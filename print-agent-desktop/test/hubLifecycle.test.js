@@ -10,7 +10,8 @@ import net from 'node:net';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { startHub, stopHub } from '../src/hub/lifecycle.js';
+import crypto from 'node:crypto';
+import { startHub, stopHub, isHubRunning } from '../src/hub/lifecycle.js';
 
 function seedBundle(dir) {
   fs.mkdirSync(path.join(dir, 'files'), { recursive: true });
@@ -128,5 +129,50 @@ describe('hub lifecycle (re-entrant start/stop)', () => {
     } finally {
       await new Promise((resolve) => blocker.close(resolve));
     }
+  });
+
+  test('isHubRunning() reflects the actual bound/unbound state — agent.js uses this to decide whether a re-asserted role needs to do anything', async () => {
+    assert.equal(isHubRunning(), false, 'nothing started yet');
+
+    const fetchImpl = async () => ({ ok: false });
+    const status = await startHub({ port: 0, bundleDir: dir, agentToken: 'a', serverUrl: 'http://x', fetchImpl, intervalMs: 20 });
+    assert.equal(status.started, true);
+    assert.equal(isHubRunning(), true);
+
+    stopHub();
+    assert.equal(isHubRunning(), false);
+  });
+
+  test('a sync already in flight is not joined by a second one from the next interval tick (guards the staging-dir race bundleStore.js\'s header warns about)', async () => {
+    let fetchCalls = 0;
+    const body = 'hello-v2';
+    const fileSha = crypto.createHash('sha256').update(body).digest('hex');
+    const manifest = { version: 'v2', files: [{ path: 'index.html', sha256: fileSha, size: body.length }] };
+
+    const fetchImpl = async (url) => {
+      fetchCalls += 1;
+      if (url.includes('/manifest')) return { ok: true, json: async () => manifest };
+      // Slow enough that several fast interval ticks land while this file download is
+      // still in flight — the exact window the non-reentrancy guard protects: a
+      // second, re-entrant syncBundle() starting here would sweep this run's
+      // staging/ out from under it, corrupting the bundle permanently (every later
+      // sync short-circuits on the version match).
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      return { ok: true, arrayBuffer: async () => new TextEncoder().encode(body).buffer };
+    };
+
+    const status = await startHub({
+      port: 0, bundleDir: dir, agentToken: 'a', serverUrl: 'http://x',
+      fetchImpl, intervalMs: 15,
+    });
+
+    assert.equal(status.started, true);
+    // Only the ONE sync's fetches (1 manifest + 1 file) should have happened, despite
+    // ~5 interval ticks (80ms sync / 15ms interval) firing while it was still in flight.
+    assert.equal(fetchCalls, 2, 'a second, re-entrant sync must not have started while the first was still downloading');
+
+    const res = await fetch(`http://127.0.0.1:${status.port}/__hub`);
+    const body2 = await res.json();
+    assert.equal(body2.bundleVersion, 'v2', 'the single completed sync must have landed cleanly, not been corrupted by an overlapping run');
   });
 });

@@ -10,6 +10,18 @@ let generation = 0;      // bumped by every stopHub(), so a startHubServer() cal
                           // still in flight from a superseded startHub() can tell it
                           // lost the race and must close itself instead of taking
                           // over as the active hub.
+let syncInFlight = false; // true while a syncBundle() call from THIS module is
+                           // running — see refreshBundle() below.
+
+/**
+ * Whether a hub is currently bound and serving. Exported so callers outside this
+ * module (agent.js's applyHubRole) can decide whether re-asserting an unchanged
+ * `hub:role` needs to do anything, without reaching into activeServer/activeTimer
+ * directly.
+ */
+export function isHubRunning() {
+  return activeServer != null;
+}
 
 /**
  * Tear down whatever hub state is currently running: clears the refresh interval (if
@@ -80,13 +92,29 @@ export function startHub({ port, bundleDir, agentToken, serverUrl, fetchImpl, in
       activeServer = server;
       console.log(`[main] Hub serving on 0.0.0.0:${server.port}`);
 
-      const refreshBundle = () => syncBundle({ serverUrl, dir: bundleDir, fetchImpl })
-        .then((r) => {
-          if (r.error) console.log(`[main] Bundle not refreshed: ${r.error} (holding ${r.version || 'nothing'})`);
-          else if (r.skipped) console.log(`[main] Bundle up to date at ${r.version}`);
-          else console.log(`[main] Bundle updated to ${r.version} (${r.downloaded} files)`);
-        })
-        .catch((e) => console.log(`[main] Bundle refresh failed: ${e.message}`));
+      // Non-reentrant: syncBundle()'s start-of-sync sweep deletes staging/ out from
+      // under any run still writing into it, so two overlapping calls (a slow
+      // first-time sync outliving one intervalMs tick, or a stale timer from a
+      // superseded generation firing after this one's own first sync has already
+      // started) would corrupt the bundle exactly the way bundleStore.js's own
+      // header warns about — see hubLifecycle.test.js's re-entrancy test. Fixing #2
+      // above (no restart on an unchanged role) removes the main trigger; this flag
+      // is the belt-and-braces guard at the actual call site.
+      const refreshBundle = () => {
+        if (syncInFlight) {
+          console.log('[main] Bundle sync already in flight — skipping this refresh');
+          return Promise.resolve();
+        }
+        syncInFlight = true;
+        return syncBundle({ serverUrl, dir: bundleDir, fetchImpl })
+          .then((r) => {
+            if (r.error) console.log(`[main] Bundle not refreshed: ${r.error} (holding ${r.version || 'nothing'})`);
+            else if (r.skipped) console.log(`[main] Bundle up to date at ${r.version}`);
+            else console.log(`[main] Bundle updated to ${r.version} (${r.downloaded} files)`);
+          })
+          .catch((e) => console.log(`[main] Bundle refresh failed: ${e.message}`))
+          .finally(() => { syncInFlight = false; });
+      };
 
       const first = refreshBundle();
       // Hourly (or whatever intervalMs a test injects). The bundle only changes on a

@@ -67,3 +67,84 @@ describe('agent:hello — lanAddresses reach printAgents[]', () => {
     assert.equal(agent.lanAddresses.length, 8);
   });
 });
+
+describe('agent:hello — hub:role obeys the offlineMode plan feature, not just flags.offlineHub', () => {
+  // GET/PUT /me/hub are gated by requireActivePlan + requirePlanFeature('offlineMode')
+  // (restaurant.routes.js), but this socket push is what actually starts a hub
+  // process on the counter PC — it needs the same gate, applied inline against
+  // Restaurant.plan the way requirePlanFeature does (planFeatures.js).
+  //
+  // Self-contained Mongo + http/socket.io scaffolding — deliberately NOT sharing the
+  // outer describe's `mongoServer`/`httpServer`/`port`, which are torn down in ITS
+  // own `after()` before this describe's tests run (sibling `describe` blocks run
+  // in file order, sequentially).
+  let mongoServer2, httpServer2, ioServer2, port2, Restaurant2;
+
+  before(async () => {
+    mongoServer2 = await MongoMemoryServer.create();
+    await mongoose.connect(mongoServer2.getUri());
+    ({ default: Restaurant2 } = await import('../models/Restaurant.js'));
+    const { attachOrderSocket: attach2 } = await import('./order.socket.js');
+    httpServer2 = createServer();
+    ioServer2 = new Server(httpServer2);
+    attach2(ioServer2);
+    await new Promise((r) => httpServer2.listen(0, r));
+    port2 = httpServer2.address().port;
+  });
+
+  after(async () => {
+    ioServer2?.close(); httpServer2?.close();
+    await mongoose.disconnect(); await mongoServer2?.stop();
+  });
+
+  const capture = async (token, payload) => {
+    const c = ioClient(`http://localhost:${port2}`, { auth: { agentToken: token }, transports: ['websocket'] });
+    await new Promise((r) => c.on('connect', r));
+    // Same connect-handler race documented above in `hello()`.
+    await new Promise((r) => setTimeout(r, 200));
+    const rolePromise = new Promise((resolve) => c.once('hub:role', resolve));
+    c.emit('agent:hello', payload);
+    const role = await Promise.race([
+      rolePromise,
+      new Promise((resolve) => setTimeout(() => resolve(undefined), 1500)),
+    ]);
+    c.close();
+    return role;
+  };
+
+  test('flags.offlineHub true + designated hub, but plan lacks offlineMode (starter) — told enabled: false', async () => {
+    const token = 'hub-plan-starter-token';
+    await Restaurant2.create({
+      name: 'Hub Plan Starter', slug: 'hub-plan-starter-' + Date.now(),
+      orderType: 'delivery',
+      owner: { name: 'O', email: 'hubplanstarter@test.com', phone: '0000000002', passwordHash: 'h' },
+      plan: { tier: 'starter', isActive: true },
+      flags: { offlineHub: true },
+      hub: { agentId: 'hub-agent-starter', port: 7180 },
+      printAgents: [{ token, agentId: 'hub-agent-starter', platform: 'windows', createdAt: new Date() }],
+    });
+
+    const role = await capture(token, { agentId: 'hub-agent-starter', version: '1.0.0' });
+    assert.ok(role, 'hub:role must still be emitted — the agent needs the answer, just a negative one');
+    assert.equal(role.enabled, false);
+  });
+
+  test('same designation on a plan WITH offlineMode (growth) — told enabled: true', async () => {
+    // Positive control: proves the false above is really the plan gate, not some
+    // unrelated mismatch (e.g. isDesignatedHub) that would produce false regardless.
+    const token = 'hub-plan-growth-token';
+    await Restaurant2.create({
+      name: 'Hub Plan Growth', slug: 'hub-plan-growth-' + Date.now(),
+      orderType: 'delivery',
+      owner: { name: 'O', email: 'hubplangrowth@test.com', phone: '0000000003', passwordHash: 'h' },
+      plan: { tier: 'growth', isActive: true },
+      flags: { offlineHub: true },
+      hub: { agentId: 'hub-agent-growth', port: 7180 },
+      printAgents: [{ token, agentId: 'hub-agent-growth', platform: 'windows', createdAt: new Date() }],
+    });
+
+    const role = await capture(token, { agentId: 'hub-agent-growth', version: '1.0.0' });
+    assert.ok(role);
+    assert.equal(role.enabled, true);
+  });
+});

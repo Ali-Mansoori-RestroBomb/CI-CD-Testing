@@ -11,6 +11,18 @@ import open from 'open';
 
 const SETUP_URL = 'http://localhost:19100';
 
+// The agent's whole reason to exist is printing. Dying silently on an unexpected
+// throw — a socket handler, a hub-role write, anything nobody anticipated — is the
+// worst outcome available to it: no crash dialog on a headless counter PC, just a
+// vanished tray icon and every ticket after it un-printed until someone notices.
+// Log and keep going instead.
+process.on('uncaughtException', (err) => {
+  console.error('[main] Uncaught exception (agent stays alive):', err);
+});
+process.on('unhandledRejection', (reason) => {
+  console.error('[main] Unhandled rejection (agent stays alive):', reason);
+});
+
 function launchAgent() {
   console.log('[main] Starting print agent...');
   startAgent();

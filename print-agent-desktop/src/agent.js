@@ -3,7 +3,7 @@ import { routeAndPrint } from './printerRouter.js';
 import { readConfigWithPrinters, writeConfig, getAppDir } from './config.js';
 import { getAgentId } from './agentId.js';
 import { getLanAddresses } from './lanAddress.js';
-import { startHub, stopHub } from './hub/lifecycle.js';
+import { startHub, stopHub, isHubRunning } from './hub/lifecycle.js';
 import { EventEmitter } from 'events';
 import { createRequire } from 'module';
 import path from 'node:path';
@@ -62,44 +62,71 @@ export function startHeartbeat(s, agentId, opts = {}) {
  * hello (connect AND the 30s heartbeat re-send), so a revoked role or a changed port
  * reach the agent within one heartbeat, not just on reconnect.
  *
- * Two things happen, in this order:
+ * Change detection FIRST: if the role is identical to what's already cached (same
+ * `enabled`, same resolved `port`) AND the hub is already in the state that implies
+ * (running when enabled, stopped when disabled), this is a no-op — no config write, no
+ * restart. Without this, re-asserting the SAME role every 30s heartbeat would restart
+ * the hub every 30s: startHub() calls stopHub() as its first act, closing and
+ * rebinding the LAN listener (a connection-refused window for any tablet mid-request)
+ * and destroying the hourly bundle-refresh timer before it can ever fire.
+ *
+ * Only on an actual transition do the two real actions happen, in this order:
  *  1. Persist it via writeConfig — so the role survives a power cut with no network to
  *     ask, which is the entire point of caching it (config.js's `hub` field). Whatever
  *     port the server sent is what gets written, so Restaurant.hub.port and
  *     cfg.hub.port can never drift apart.
- *  2. Apply it immediately through hub/lifecycle.js's startHub()/stopHub(). Both are
- *     already idempotent and generation-guarded (hubLifecycle.test.js): a re-entrant
- *     startHub() tears down the previous server + refresh interval before starting a
- *     new pair, and a failed bind schedules no refresh. So calling this on EVERY
- *     heartbeat — not just when the role changes — never leaks a listening server or a
- *     stacked timer; re-asserting the same role converges to the same single state
- *     every time, the same way a repeated startHeartbeat() call does above.
+ *  2. Apply it through hub/lifecycle.js's startHub()/stopHub(). Both are idempotent
+ *     and generation-guarded (hubLifecycle.test.js): a re-entrant startHub() tears
+ *     down the previous server + refresh interval before starting a new pair, and a
+ *     failed bind schedules no refresh — so a role that DID change (or a hub that
+ *     should be running but isn't, e.g. after a failed bind) still converges safely.
+ *
+ * The whole body is wrapped in try/catch: this runs unconditionally in a socket
+ * handler, in a process with no top-level crash handler for the socket path,
+ * for EVERY agent on EVERY heartbeat, including ones whose role is `enabled: false`.
+ * writeConfig() does mkdirSync + writeFileSync, either of which can throw EPERM/EBUSY
+ * on a Windows counter PC — a transient failure here must never kill the agent
+ * process, or printing stops for that restaurant until someone notices. Matches
+ * handlePrintJob's error handling just below.
  *
  * @param {{ enabled?: boolean, port?: number }} payload
- * @param {{ readConfig?: function, writeConfig?: function, start?: function, stop?: function }} [deps] injectable for tests
+ * @param {{ readConfig?: function, writeConfig?: function, start?: function, stop?: function, isRunning?: function }} [deps] injectable for tests
  */
 export function applyHubRole(payload, deps = {}) {
-  const { enabled, port } = payload || {};
-  const doReadConfig = deps.readConfig ?? readConfigWithPrinters;
-  const doWriteConfig = deps.writeConfig ?? writeConfig;
-  const start = deps.start ?? startHub;
-  const stop = deps.stop ?? stopHub;
+  try {
+    const { enabled, port } = payload || {};
+    const doReadConfig = deps.readConfig ?? readConfigWithPrinters;
+    const doWriteConfig = deps.writeConfig ?? writeConfig;
+    const start = deps.start ?? startHub;
+    const stop = deps.stop ?? stopHub;
+    const running = deps.isRunning ?? isHubRunning;
 
-  const current = doReadConfig();
-  // The server's port wins outright — a malformed/absent one falls back to whatever
-  // was last cached (or the 7180 default), never to a client-side guess.
-  const resolvedPort = Number(port) || current.hub?.port || 7180;
-  doWriteConfig({ hub: { ...current.hub, enabled: !!enabled, port: resolvedPort } });
+    const current = doReadConfig();
+    // The server's port wins outright — a malformed/absent one falls back to whatever
+    // was last cached (or the 7180 default), never to a client-side guess.
+    const resolvedPort = Number(port) || current.hub?.port || 7180;
+    const desiredEnabled = !!enabled;
+    const roleUnchanged = !!current.hub?.enabled === desiredEnabled && current.hub?.port === resolvedPort;
+    const hubInDesiredState = running() === desiredEnabled;
 
-  if (enabled) {
-    start({
-      port: resolvedPort,
-      bundleDir: path.join(getAppDir(), 'bundle'),
-      agentToken: current.agentToken,
-      serverUrl: current.serverUrl,
-    });
-  } else {
-    stop();
+    if (roleUnchanged && hubInDesiredState) {
+      return;
+    }
+
+    doWriteConfig({ hub: { ...current.hub, enabled: desiredEnabled, port: resolvedPort } });
+
+    if (desiredEnabled) {
+      start({
+        port: resolvedPort,
+        bundleDir: path.join(getAppDir(), 'bundle'),
+        agentToken: current.agentToken,
+        serverUrl: current.serverUrl,
+      });
+    } else {
+      stop();
+    }
+  } catch (err) {
+    console.error('[agent] applyHubRole failed:', err.message);
   }
 }
 

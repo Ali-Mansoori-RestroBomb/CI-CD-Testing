@@ -1,6 +1,6 @@
 import { test, describe, mock, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { handlePrintJob, startHeartbeat, stopHeartbeat } from '../src/agent.js';
+import { handlePrintJob, startHeartbeat, stopHeartbeat, applyHubRole } from '../src/agent.js';
 
 describe('agent — handlePrintJob', () => {
   test('routes by printerKey, emits print:ack with status=ok on success', async () => {
@@ -124,5 +124,121 @@ describe('agent — heartbeat keeps lastSeenAt fresh', () => {
 
     mock.timers.tick(30000);
     assert.equal(sent.length, 1, 'only the most recent timer fires, not both');
+  });
+});
+
+describe('agent — applyHubRole', () => {
+  // Server sends this on every agent:hello, including the 30s heartbeat re-send —
+  // so these deps get exercised twice a minute, forever, for every agent.
+  const baseConfig = (hub) => ({ agentToken: 'tok', serverUrl: 'http://x', hub });
+
+  test('does not throw when writeConfig fails — a transient EPERM/EBUSY must never kill the agent process', () => {
+    const deps = {
+      readConfig: () => baseConfig({ enabled: false, port: 7180 }),
+      writeConfig: () => { throw new Error('EPERM: operation not permitted'); },
+      start: () => { throw new Error('start must not be reached if writeConfig throws first'); },
+      stop: () => {},
+      isRunning: () => false,
+    };
+    assert.doesNotThrow(() => applyHubRole({ enabled: true, port: 7180 }, deps));
+  });
+
+  test('does not throw when start() itself throws (e.g. a synchronous bind error)', () => {
+    const deps = {
+      readConfig: () => baseConfig({ enabled: false, port: 7180 }),
+      writeConfig: () => {},
+      start: () => { throw new Error('bind failed'); },
+      stop: () => {},
+      isRunning: () => false,
+    };
+    assert.doesNotThrow(() => applyHubRole({ enabled: true, port: 7180 }, deps));
+  });
+
+  test('a repeated identical enabled role, with the hub already running, restarts nothing', () => {
+    // This is the defect with the widest blast radius: every agent gets this same
+    // payload on every 30s heartbeat, whether or not anything changed.
+    let writeCalls = 0, startCalls = 0, stopCalls = 0;
+    const deps = {
+      readConfig: () => baseConfig({ enabled: true, port: 7180 }),
+      writeConfig: () => { writeCalls += 1; },
+      start: () => { startCalls += 1; },
+      stop: () => { stopCalls += 1; },
+      isRunning: () => true,
+    };
+    applyHubRole({ enabled: true, port: 7180 }, deps);
+    assert.equal(writeCalls, 0, 'unchanged role must not write config');
+    assert.equal(startCalls, 0, 'unchanged role with a running hub must not restart it');
+    assert.equal(stopCalls, 0, 'unchanged role must not touch a running hub at all');
+  });
+
+  test('a repeated identical disabled role, with no hub running, is also a no-op', () => {
+    let writeCalls = 0, startCalls = 0, stopCalls = 0;
+    const deps = {
+      readConfig: () => baseConfig({ enabled: false, port: 7180 }),
+      writeConfig: () => { writeCalls += 1; },
+      start: () => { startCalls += 1; },
+      stop: () => { stopCalls += 1; },
+      isRunning: () => false,
+    };
+    applyHubRole({ enabled: false, port: 7180 }, deps);
+    assert.equal(writeCalls, 0);
+    assert.equal(startCalls, 0);
+    assert.equal(stopCalls, 0);
+  });
+
+  test('an actual enable transition writes config and starts the hub', () => {
+    let written = null, startArgs = null;
+    const deps = {
+      readConfig: () => baseConfig({ enabled: false, port: 7180 }),
+      writeConfig: (u) => { written = u; },
+      start: (args) => { startArgs = args; },
+      stop: () => {},
+      isRunning: () => false,
+    };
+    applyHubRole({ enabled: true, port: 7180 }, deps);
+    assert.equal(written.hub.enabled, true);
+    assert.equal(startArgs.port, 7180);
+  });
+
+  test('an actual disable transition writes config and stops the hub, never starts it', () => {
+    let stopCalls = 0, startCalls = 0, written = null;
+    const deps = {
+      readConfig: () => baseConfig({ enabled: true, port: 7180 }),
+      writeConfig: (u) => { written = u; },
+      start: () => { startCalls += 1; },
+      stop: () => { stopCalls += 1; },
+      isRunning: () => true,
+    };
+    applyHubRole({ enabled: false }, deps);
+    assert.equal(written.hub.enabled, false);
+    assert.equal(stopCalls, 1);
+    assert.equal(startCalls, 0);
+  });
+
+  test('a port change on an already-enabled, already-running hub still restarts it', () => {
+    let startArgs = null, writeCalls = 0;
+    const deps = {
+      readConfig: () => baseConfig({ enabled: true, port: 7180 }),
+      writeConfig: () => { writeCalls += 1; },
+      start: (args) => { startArgs = args; },
+      stop: () => {},
+      isRunning: () => true,
+    };
+    applyHubRole({ enabled: true, port: 9999 }, deps);
+    assert.equal(writeCalls, 1, 'a real port change must still persist');
+    assert.equal(startArgs.port, 9999, 'and still apply the new port');
+  });
+
+  test('enabled unchanged but the hub is not actually running (e.g. a previous bind failed) retries start rather than skipping forever', () => {
+    let startCalls = 0;
+    const deps = {
+      readConfig: () => baseConfig({ enabled: true, port: 7180 }),
+      writeConfig: () => {},
+      start: () => { startCalls += 1; },
+      stop: () => {},
+      isRunning: () => false,
+    };
+    applyHubRole({ enabled: true, port: 7180 }, deps);
+    assert.equal(startCalls, 1, 'a hub that should be running but is not must still be retried, not skipped forever');
   });
 });

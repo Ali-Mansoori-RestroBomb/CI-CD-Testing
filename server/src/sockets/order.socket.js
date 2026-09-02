@@ -5,6 +5,7 @@ import { RIDER_COOKIE } from '../services/cookieAuth.js';
 import WaitlistEntry from '../models/WaitlistEntry.js';
 import Restaurant from '../models/Restaurant.js';
 import PrintJob from '../models/PrintJob.js';
+import { hasPlanFeature } from '../config/plans.js';
 import { staffRoom, agentRoom, agentKeyRoom, kdsRoom, emitToBoards } from './rooms.js';
 import { isStrictIpv4 } from '../utils/ipv4.js';
 
@@ -390,15 +391,27 @@ export function attachOrderSocket(io) {
            * hub/lifecycle.js's startHub()/stopHub(), which are already idempotent and
            * generation-guarded, so re-asserting the same role on every heartbeat is
            * safe by construction — see hubLifecycle.test.js.
+           *
+           * The `offlineMode` plan feature (Growth+) is the outer gate on GET/PUT
+           * /me/hub (see restaurant.routes.js) — but this socket push is what
+           * actually starts a hub process on the counter PC, so it must be gated the
+           * same way, not just at the HTTP routes. A restaurant that loses the
+           * offlineMode feature (plan downgrade, expiry) while `flags.offlineHub`
+           * stays set on the doc must not keep getting `enabled: true` here. Mirrors
+           * requirePlanFeature's own check (planFeatures.js) rather than re-deriving
+           * the plan table inline.
            */
           const roleDoc = await Restaurant.findOne(
             { _id: restaurant._id },
-            { 'flags.offlineHub': 1, hub: 1 }
+            { 'flags.offlineHub': 1, hub: 1, plan: 1 }
           ).lean();
           const isDesignatedHub = roleDoc?.hub?.agentId != null
             && String(roleDoc.hub.agentId) === String(agentId);
+          const hubEnabled = !!roleDoc?.flags?.offlineHub
+            && isDesignatedHub
+            && hasPlanFeature(roleDoc, 'offlineMode');
           socket.emit('hub:role', {
-            enabled: !!roleDoc?.flags?.offlineHub && isDesignatedHub,
+            enabled: hubEnabled,
             port: roleDoc?.hub?.port || 7180,
           });
 
