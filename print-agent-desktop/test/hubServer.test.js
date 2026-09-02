@@ -118,12 +118,14 @@ describe('hub server', () => {
   });
 
   test('an unimplemented POST /api/v1/* path also gets a JSON 503, not a 200 HTML "success"', async () => {
-    // The dangerous case: an API POST (e.g. auth/login) must never silently 200 with
-    // HTML, or the client's offline layer thinks the request worked.
-    const res = await fetch(`${base}/api/v1/auth/login`, {
+    // The dangerous case: an API POST (e.g. placing an order) must never silently 200
+    // with HTML, or the client's offline layer thinks the request worked. Writes
+    // (orders) arrive with the op-log in a later plan — auth/login itself is now
+    // implemented (Task 4), which is exactly why this example moved off of it.
+    const res = await fetch(`${base}/api/v1/restaurants/me/orders`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ email: 'a@b.com', password: 'x' }),
+      body: JSON.stringify({ items: [] }),
     });
     assert.equal(res.status, 503);
     assert.equal(res.headers.get('content-type')?.split(';')[0], 'application/json');
@@ -149,5 +151,28 @@ describe('hub server', () => {
       assert.equal(res.status, 503);
       assert.match(await res.text(), /not ready/i);
     } finally { await h.close(); fs.rmSync(empty, { recursive: true, force: true }); }
+  });
+
+  test('auth.sweep() runs on a timer while the hub is up, and close() clears that timer — a stopped hub leaves no timer behind', async () => {
+    // Nothing else ever calls auth.sweep(): a correct function no code path reaches
+    // is exactly the failure this test guards against. A fake auth lets us count
+    // calls without waiting out the real (multi-minute) sweep cadence.
+    let sweeps = 0;
+    const fakeAuth = {
+      login: async () => null,
+      verify: () => null,
+      logout: () => {},
+      sweep: () => { sweeps += 1; },
+    };
+    const h = await startHubServer({ port: 0, bundleDir: dir, info: () => ({}), auth: fakeAuth, sweepIntervalMs: 15 });
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      assert.ok(sweeps >= 1, 'sweep() must fire on a timer while the hub is running');
+    } finally {
+      await h.close();
+    }
+    const afterClose = sweeps;
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.equal(sweeps, afterClose, 'no further sweeps should fire once the hub is closed — the timer must be cleared, not just outlived');
   });
 });

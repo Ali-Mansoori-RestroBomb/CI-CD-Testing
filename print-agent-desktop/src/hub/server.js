@@ -3,9 +3,19 @@ import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { readLocalVersion } from '../bundleStore.js';
+import { createHubApi } from './api.js';
+import { createAuth } from './auth.js';
+// Not used directly by this file yet — the next task extends describeHub() to report
+// snapshot state and needs this import already in place. Referenced below (as a no-op)
+// so an unused-import lint rule doesn't flag it in the meantime.
+import { readSnapshot } from './snapshotStore.js';
+void readSnapshot;
 
 /** One message for every "no complete bundle on disk" response, wherever it's sent from. */
 const NOT_READY_MSG = 'Hub not ready — the dashboard has not been downloaded yet.';
+
+/** How often to drop expired sessions. A long outage must not grow the map without bound. */
+const SWEEP_INTERVAL_MS = 5 * 60 * 1000;
 
 /**
  * The hub's page and API server, on 0.0.0.0 so tablets on the shop LAN can reach it.
@@ -15,7 +25,10 @@ const NOT_READY_MSG = 'Hub not ready — the dashboard has not been downloaded y
  * re-point its API calls at the LAN — it has to NAVIGATE here. Once it has, everything
  * it asks for is same-origin and the browser stops objecting.
  */
-export async function startHubServer({ port = 7180, bundleDir, info = () => ({}), host = '0.0.0.0' }) {
+export async function startHubServer({
+  port = 7180, bundleDir, info = () => ({}), host = '0.0.0.0',
+  snapshotDir, auth, sweepIntervalMs = SWEEP_INTERVAL_MS,
+}) {
   const app = express();
   const filesRoot = path.resolve(bundleDir, 'files');
 
@@ -70,6 +83,10 @@ export async function startHubServer({ port = 7180, bundleDir, info = () => ({})
   app.get('/index.html', (_req, res) => sendIndex(res));
   app.use(express.static(filesRoot, { index: false, fallthrough: true }));
 
+  // Real endpoints first; the 503 below is the answer for everything still unbuilt.
+  const hubAuth = auth || createAuth({ snapshotDir: snapshotDir || bundleDir });
+  app.use('/api/v1', createHubApi({ snapshotDir: snapshotDir || bundleDir, auth: hubAuth }));
+
   // Any /api/v1/* path this hub does not implement gets an honest, machine-readable
   // 503 — never the SPA shell. Ahead of the SPA fallback below on purpose: that
   // fallback treats any extensionless path as a client route, and every API path is
@@ -106,8 +123,18 @@ export async function startHubServer({ port = 7180, bundleDir, info = () => ({})
     s.on('error', reject);
   });
 
+  // Nothing else ever calls auth.sweep() — without this, a long outage grows the
+  // session map without bound. unref() so this timer never keeps the process alive
+  // on its own; close() below clears it outright so a stopped hub leaves no timer
+  // behind at all.
+  const sweepTimer = setInterval(() => hubAuth.sweep(), sweepIntervalMs);
+  sweepTimer.unref?.();
+
   return {
     port: server.address().port,
-    close: () => new Promise((resolve) => server.close(resolve)),
+    close: () => new Promise((resolve) => {
+      clearInterval(sweepTimer);
+      server.close(resolve);
+    }),
   };
 }
