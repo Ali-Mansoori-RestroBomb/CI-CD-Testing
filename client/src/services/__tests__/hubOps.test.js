@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { postOpToHub, HubRefused } from '../hubOps.js';
 
 describe('hubOps', () => {
@@ -79,5 +79,59 @@ describe('hubOps — refusal vs failure', () => {
   it('still returns null (not HubRefused) for a non-auth failure like 400 or 503', async () => {
     global.fetch = vi.fn(async () => ({ ok: false, status: 503, json: async () => ({ error: 'The hub has no op-log yet' }) }));
     await expect(postOpToHub({ clientOpId: 'c1' })).resolves.toBeNull();
+  });
+});
+
+/**
+ * IMPORTANT #2 — a wedged hub must not hang the punch.
+ *
+ * The counter PC runs one event loop and does every store's printing on it. A long
+ * Bluetooth print, a big readFileSync of a bundle file, thermal throttling — any of
+ * them can stop it answering for a long time without ever refusing the connection.
+ * A bare `fetch` waits for as long as that lasts: the tablet's punch never resolves,
+ * the POS spins, and the fallback to the outbox never runs at all. `localAgent.js`
+ * one file over has always done this right (3s), and spec §2b makes it a general
+ * rule.
+ *
+ * 5 seconds, not 3: a punch is worth waiting longer for than a print. Safe only
+ * because the outbox now drains back to the hub (Critical #1) — before that, giving
+ * up early would have stranded the op instead of merely delaying it.
+ */
+describe('postOpToHub — a wedged hub cannot hang the till', () => {
+  /** A hub that accepted the connection and then went quiet. Settles only on abort. */
+  const wedgedHub = () => vi.fn((_url, opts) => new Promise((_resolve, reject) => {
+    opts?.signal?.addEventListener?.('abort', () => reject(new Error('The operation was aborted')));
+  }));
+
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('gives up after 5s and reports "could not reach the hub", so the caller can fall back', async () => {
+    global.fetch = wedgedHub();
+    const pending = postOpToHub({ clientOpId: 'c1' });
+    await vi.advanceTimersByTimeAsync(5000);
+    await expect(pending).resolves.toBeNull();
+  });
+
+  it('does not give up early — at 4.9s it is still waiting for the hub', async () => {
+    global.fetch = wedgedHub();
+    let settled = false;
+    const pending = postOpToHub({ clientOpId: 'c1' }).then((v) => { settled = true; return v; });
+    await vi.advanceTimersByTimeAsync(4900);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(200);
+    await expect(pending).resolves.toBeNull();
+  });
+
+  it('a hub that answers normally leaves no timer running behind it', async () => {
+    global.fetch = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ seq: 1 }) }));
+    await expect(postOpToHub({ clientOpId: 'c1' })).resolves.toEqual({ seq: 1 });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('a refusal leaves no timer running behind it either', async () => {
+    global.fetch = vi.fn(async () => ({ ok: false, status: 403, json: async () => ({ error: 'nope' }) }));
+    await expect(postOpToHub({ clientOpId: 'c1' })).rejects.toBeInstanceOf(HubRefused);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

@@ -18,6 +18,23 @@
  * additionally re-enters axiosInstance's existing "real 401 → log out" branch, which
  * is the right outcome for a hub session that has gone stale.
  */
+/**
+ * How long a punch waits on the hub before falling back to this device's outbox.
+ *
+ * The counter PC has one event loop and does every store's printing on it: a long
+ * Bluetooth print, a large `readFileSync` of a bundle file or thermal throttling can
+ * all stop it answering without ever refusing the connection. A bare `fetch` waits
+ * out the whole stall, so the punch never resolves, the POS spins, and the fallback
+ * never runs. Spec §2b: anything tempted to "just try the hub and see" carries its
+ * own AbortController, or it wedges the caller.
+ *
+ * 5s, where `localAgent.js`'s print uses 3s — a punch is worth waiting longer for
+ * than a print. Giving up is only safe because the outbox now drains back to the hub
+ * (`syncNow`, Critical #1); without that, an early give-up would strand the op
+ * instead of merely delaying it.
+ */
+const HUB_OP_TIMEOUT_MS = 5000;
+
 export class HubRefused extends Error {
   constructor(status, body) {
     super(body?.error || `The hub refused this request (status ${status})`);
@@ -52,30 +69,42 @@ export class HubRefused extends Error {
  * across a shift would dead-letter a punch that was always perfectly good.
  */
 export async function sendOpToHub(op) {
-  let res;
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), HUB_OP_TIMEOUT_MS) : null;
   try {
-    res = await fetch('/api/v1/hub/ops', {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(op),
-    });
-  } catch {
-    return { ok: false, reachable: false };
-  }
+    let res;
+    try {
+      res = await fetch('/api/v1/hub/ops', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(op),
+        signal: controller?.signal,
+      });
+    } catch {
+      // Unreachable, or it never answered in time. Either way the hub decided
+      // nothing, so this is transient and the op is worth keeping.
+      return { ok: false, reachable: false };
+    }
 
-  if (res.status === 401 || res.status === 403) {
-    let body = null;
-    try { body = await res.json(); } catch { /* refusal with no JSON body — still a refusal */ }
-    throw new HubRefused(res.status, body);
-  }
+    if (res.status === 401 || res.status === 403) {
+      let body = null;
+      try { body = await res.json(); } catch { /* refusal with no JSON body — still a refusal */ }
+      throw new HubRefused(res.status, body);
+    }
 
-  if (!res.ok) return { ok: false, reachable: true, status: res.status };
+    if (!res.ok) return { ok: false, reachable: true, status: res.status };
 
-  try {
-    return { ok: true, body: await res.json() };
-  } catch {
-    return { ok: false, reachable: true, status: res.status };
+    try {
+      return { ok: true, body: await res.json() };
+    } catch {
+      return { ok: false, reachable: true, status: res.status };
+    }
+  } finally {
+    // Cleared only once the BODY has been read too, not just the headers: a hub that
+    // sends a status line and then stalls mid-body would otherwise hang here exactly
+    // as it did before the timeout existed.
+    if (timer) clearTimeout(timer);
   }
 }
 

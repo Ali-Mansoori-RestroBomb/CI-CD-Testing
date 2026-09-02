@@ -163,6 +163,31 @@ describe('syncNow on a hub origin — Critical #1', () => {
     expect((await allOps()).length).toBe(2);
   });
 
+  /**
+   * IMPORTANT #2 leans on Critical #1 being in the same batch: giving up on a wedged
+   * hub after 5s is only safe if the op that fell back actually gets there later.
+   * This drives that whole chain — timeout, fallback, drain — end to end.
+   */
+  it('a punch abandoned on a wedged hub after 5s still reaches /hub/ops on the next drain', async () => {
+    vi.useFakeTimers();
+    try {
+      global.fetch = vi.fn((_url, opts) => new Promise((_resolve, reject) => {
+        opts?.signal?.addEventListener?.('abort', () => reject(new Error('The operation was aborted')));
+      }));
+      const punching = queueWrite(punch());
+      await vi.advanceTimersByTimeAsync(5000);
+      await punching;
+    } finally { vi.useRealTimers(); }
+
+    expect((await allOps()).length).toBe(1);
+
+    global.fetch = hubFetch;
+    sent = [];
+    await syncNow();
+    expect(sent.filter((s) => String(s.url).includes('/hub/ops'))).toHaveLength(1);
+    expect(await allOps()).toEqual([]);
+  });
+
   it('off a hub origin nothing changes — the cloud replay route is still the drain', async () => {
     isHubOriginMock.mockReturnValue(false);
     await queueWrite(punch());
