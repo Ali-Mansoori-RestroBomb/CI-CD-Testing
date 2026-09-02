@@ -5,7 +5,7 @@ import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import { buildSnapshot, isDesignatedHub } from './hubSnapshot.controller.js';
 
-let mongoServer, Restaurant, Staff, restaurant;
+let mongoServer, Restaurant, Staff, MenuItem, Table, restaurant;
 const HUB_TOKEN = 'tok-hub';
 const OTHER_TOKEN = 'tok-other';
 
@@ -37,6 +37,8 @@ describe('hubSnapshot — buildSnapshot', () => {
     await mongoose.connect(mongoServer.getUri());
     ({ default: Restaurant } = await import('../models/Restaurant.js'));
     ({ default: Staff } = await import('../models/Staff.js'));
+    ({ default: MenuItem } = await import('../models/MenuItem.js'));
+    ({ default: Table } = await import('../models/Table.js'));
     restaurant = await Restaurant.create({
       name: 'Snapshot Test', slug: 'snap-' + Date.now(),
       orderType: 'delivery',
@@ -50,6 +52,29 @@ describe('hubSnapshot — buildSnapshot', () => {
       { restaurantId: restaurant._id, name: 'Cashier', email: 'c@x.com', passwordHash: 'cash-hash', role: 'cashier', isActive: true },
       { restaurantId: restaurant._id, name: 'Gone', email: 'g@x.com', passwordHash: 'gone-hash', role: 'cashier', isActive: false },
     ]);
+    await MenuItem.create({
+      restaurantId: restaurant._id,
+      category: 'Starters',
+      name: 'Paneer Tikka',
+      price: 240,
+      isAvailable: true,
+      availabilityMode: 'auto',
+      courseOrder: 1,
+      stationName: 'Grill',
+      imageUrl: 'https://cdn.example.com/paneer-tikka.jpg',
+      modifierGroups: [
+        { id: 'mg-1', name: 'Spice level', required: false, min: 0, max: 1, options: [{ id: 'opt-1', label: 'Extra spicy', priceAdjust: 0 }] },
+      ],
+    });
+    await Table.create({
+      restaurantId: restaurant._id,
+      tableNumber: 7,
+      label: 'T7',
+      floorOrWing: 'Ground',
+      isAc: true,
+      capacity: 4,
+      tableType: 'dine_in',
+    });
   });
 
   after(async () => { await mongoose.disconnect(); await mongoServer?.stop(); });
@@ -80,5 +105,24 @@ describe('hubSnapshot — buildSnapshot', () => {
     await Restaurant.updateOne({ _id: restaurant._id }, { $set: { name: 'Renamed' } });
     const b = await buildSnapshot(restaurant._id);
     assert.notEqual(a.version, b.version);
+  });
+
+  test('a menu item carries the fields the POS actually reads — not a select full of typos', async () => {
+    const snap = await buildSnapshot(restaurant._id);
+    const item = snap.menuItems.find((m) => m.name === 'Paneer Tikka');
+    assert.ok(item, 'the seeded menu item must be present');
+    assert.equal(item.name, 'Paneer Tikka');
+    assert.equal(item.category, 'Starters');
+    assert.equal(item.price, 240);
+    assert.equal(item.isAvailable, true);
+    assert.equal(item.imageUrl, 'https://cdn.example.com/paneer-tikka.jpg');
+  });
+
+  test('a table carries its number and label — not a select full of typos', async () => {
+    const snap = await buildSnapshot(restaurant._id);
+    const table = snap.tables.find((t) => t.label === 'T7');
+    assert.ok(table, 'the seeded table must be present');
+    assert.equal(table.tableNumber, 7);
+    assert.equal(table.label, 'T7');
   });
 });

@@ -35,7 +35,7 @@ export function isDesignatedHub(restaurant, agentToken) {
  */
 export async function buildSnapshot(restaurantId) {
   const doc = await Restaurant.findById(restaurantId)
-    .select('name slug segment settings plan flags currency timezone gst address phone owner')
+    .select('name slug segment settings plan flags owner')
     .lean();
   if (!doc) return null;
   // `owner` carries otpCode/otpExpiresAt/passwordHash alongside name/email/phone — kept
@@ -45,9 +45,9 @@ export async function buildSnapshot(restaurantId) {
 
   const [menuItems, tables, staff] = await Promise.all([
     MenuItem.find({ restaurantId, isDeleted: { $ne: true } })
-      .select('name category price priceVariants zonePrices isAvailable availabilityMode course stationName addons tags image')
+      .select('name category price priceVariants zonePrices isAvailable availabilityMode courseOrder stationName modifierGroups imageUrl')
       .lean(),
-    Table.find({ restaurantId, isActive: { $ne: false } }).select('name number label floorOrWing isAc capacity tableType').lean(),
+    Table.find({ restaurantId, isActive: { $ne: false } }).select('tableNumber label floorOrWing isAc capacity tableType').lean(),
     Staff.find({ restaurantId, isActive: true })
       .select('name email phone passwordHash role permissions customRoleId')
       .lean(),
