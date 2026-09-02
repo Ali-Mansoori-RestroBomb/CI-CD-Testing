@@ -317,7 +317,7 @@ export function attachOrderSocket(io) {
 
       socket.on('agent:hello', async (payload) => {
         if (socket.data.role !== 'print_agent') return;
-        const { agentId, version, printerKeys } = payload || {};
+        const { agentId, version, printerKeys, lanAddresses } = payload || {};
         if (!agentId) return;
         const agentToken = socket.data.agentToken;
         try {
@@ -338,6 +338,11 @@ export function attachOrderSocket(io) {
                 'printAgents.$.agentId': String(agentId).slice(0, 200),
                 'printAgents.$.version': version ? String(version).slice(0, 64) : undefined,
                 'printAgents.$.lastSeenAt': new Date(),
+                // Capped: an agent reporting dozens of interfaces (VPNs, virtual
+                // adapters) must not grow the document without bound.
+                'printAgents.$.lanAddresses': Array.isArray(lanAddresses)
+                  ? lanAddresses.map(String).filter((a) => /^\d{1,3}(\.\d{1,3}){3}$/.test(a)).slice(0, 8)
+                  : undefined,
               },
             }
           );

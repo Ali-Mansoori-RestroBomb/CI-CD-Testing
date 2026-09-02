@@ -2,6 +2,7 @@ import { io } from 'socket.io-client';
 import { routeAndPrint } from './printerRouter.js';
 import { readConfigWithPrinters } from './config.js';
 import { getAgentId } from './agentId.js';
+import { getLanAddresses } from './lanAddress.js';
 import { EventEmitter } from 'events';
 import { createRequire } from 'module';
 
@@ -20,6 +21,9 @@ function sendHello(s, agentId) {
     agentId,
     version: pkg.version,
     printerKeys: Object.keys(readConfigWithPrinters().printers || {}),
+    // Cached by every dashboard while online, so a tablet already knows where the
+    // hub lives by the time it cannot ask.
+    lanAddresses: getLanAddresses(),
   });
 }
 

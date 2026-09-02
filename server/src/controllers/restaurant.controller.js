@@ -959,6 +959,7 @@ export async function getPrintAgentStatus(req, res, next) {
       platform: a.platform || null,
       version: a.version || null,
       printerKeys: a.printerKeys || [],
+      lanAddresses: a.lanAddresses || [],
       lastSeenAt: a.lastSeenAt || null,
       connected: !!(a.lastSeenAt && now - new Date(a.lastSeenAt).getTime() < AGENT_STALE_MS),
     }));

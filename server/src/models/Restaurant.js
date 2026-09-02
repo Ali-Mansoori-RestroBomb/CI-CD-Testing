@@ -719,6 +719,14 @@ const RestaurantSchema = new Schema(
          * would wipe the assignment and collapse KOT routing back to one printer.
          */
         printerKeysManual: { type: Boolean, default: false },
+        /**
+         * This device's LAN IPv4 addresses, as it last reported them. Read by the
+         * dashboard so a tablet can cache the hub's address while the network is
+         * still up — see docs/superpowers/specs/2026-09-02-offline-hub-design.md §5.
+         * Advisory only: an address here is where the agent WAS, not proof it is
+         * reachable now, and DHCP can move it (see the printer-DHCP history).
+         */
+        lanAddresses: { type: [String], default: undefined },
         lastSeenAt: { type: Date },
         createdAt: { type: Date, default: Date.now },
       }],
