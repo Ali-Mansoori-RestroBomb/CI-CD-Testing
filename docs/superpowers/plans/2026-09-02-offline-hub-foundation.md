@@ -537,14 +537,14 @@ describe('dashboardBundle — buildManifest', () => {
     const m = buildManifest(path.join(dir, 'does-not-exist'));
     assert.deepEqual(m.files, []);
   });
-});
 
-describe('dashboardBundle — resolveBundleFile', () => {
-  test('resolves a normal path', () => {
+  // In the same describe as buildManifest on purpose: a sibling describe's tests run
+  // AFTER this one's `after` hook has deleted the fixture directory.
+  test('resolveBundleFile resolves a normal path', () => {
     assert.equal(resolveBundleFile(dir, 'assets/app.js'), path.join(dir, 'assets/app.js'));
   });
 
-  test('refuses to escape the bundle directory', () => {
+  test('resolveBundleFile refuses to escape the bundle directory', () => {
     for (const evil of ['../../../etc/passwd', '/etc/passwd', 'assets/../../secret', '..\\..\\win.ini']) {
       assert.equal(resolveBundleFile(dir, evil), null, `must refuse ${evil}`);
     }
@@ -1196,8 +1196,10 @@ describe('hub server', () => {
   });
 
   test('refuses to escape the bundle directory', async () => {
-    const res = await fetch(`${base}/assets/../../VERSION`);
-    assert.notEqual(await res.text(), 'v9');
+    // Percent-encoded: fetch normalises a literal `..` away before it is sent, so a
+    // raw `/assets/../../VERSION` would test the client, not the server.
+    const res = await fetch(`${base}/assets/%2e%2e/%2e%2e/VERSION`);
+    assert.notEqual((await res.text()).trim(), 'v9');
   });
 
   test('a hub with no complete bundle says so instead of serving a blank page', async () => {
@@ -1322,14 +1324,38 @@ and inside `launchAgent()`, after the `ensureAutostart()` call:
   // cut, when the cloud cannot be asked. Failing to bind must never stop printing.
   const cfg = readConfig();
   if (cfg.hub?.enabled) {
+    const bundleDir = path.join(getAppDir(), 'bundle');
+
+    // Start serving FIRST, then fetch. A hub with a bundle from the last deploy is
+    // useful immediately; one that waits for a download is useless for as long as the
+    // download takes, and the download is exactly what fails during an outage.
     startHubServer({
       port: cfg.hub.port || 7180,
-      bundleDir: path.join(getAppDir(), 'bundle'),
+      bundleDir,
       info: () => ({ hubId: cfg.agentToken ? 'agent' : null, cloudReachable: null }),
     })
       .then((h) => console.log(`[main] Hub serving on 0.0.0.0:${h.port}`))
       .catch((e) => console.log(`[main] Hub failed to start: ${e.message}`));
+
+    const refreshBundle = () => syncBundle({ serverUrl: cfg.serverUrl, dir: bundleDir })
+      .then((r) => {
+        if (r.error) console.log(`[main] Bundle not refreshed: ${r.error} (holding ${r.version || 'nothing'})`);
+        else if (r.skipped) console.log(`[main] Bundle up to date at ${r.version}`);
+        else console.log(`[main] Bundle updated to ${r.version} (${r.downloaded} files)`);
+      })
+      .catch((e) => console.log(`[main] Bundle refresh failed: ${e.message}`));
+
+    refreshBundle();
+    // Hourly. The bundle only changes on a deploy, and a hub that checks constantly
+    // is load on an already-strained cluster for no benefit.
+    setInterval(refreshBundle, 60 * 60 * 1000).unref?.();
   }
+```
+
+Add `syncBundle` to the imports at the top of `main.js`:
+
+```javascript
+import { syncBundle } from './bundleStore.js';
 ```
 
 - [ ] **Step 6: Run the whole agent suite**
@@ -1568,7 +1594,7 @@ navigator.serviceWorker is not merely unusable there, it is undefined."
 // client/src/services/__tests__/hubSwitch.test.js
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
-  buildHandoffUrl, readHandoff, switchToHub, HUB_FAILED_KEY,
+  buildHandoffUrl, readHandoff, switchToHub, clearHubFailure, HUB_FAILED_KEY,
 } from '../hubSwitch.js';
 
 describe('hubSwitch — buildHandoffUrl', () => {
@@ -1604,26 +1630,38 @@ describe('hubSwitch — buildHandoffUrl', () => {
 });
 
 describe('hubSwitch — switchToHub', () => {
+  // A real private address: isSafeHubUrl only accepts a dotted quad in a private
+  // range, so a placeholder hostname would be refused and every test below would
+  // pass for the wrong reason.
+  const HUB = 'http://192.168.0.10:7180';
+
   beforeEach(() => { localStorage.clear(); });
 
   it('navigates with assign, never replace, so Back still escapes a dead hub', () => {
     const nav = { assign: vi.fn(), replace: vi.fn() };
-    switchToHub({ hubUrl: 'http://h:7180', pathname: '/spot-map', cart: null, nav });
+    expect(switchToHub({ hubUrl: HUB, pathname: '/spot-map', cart: null, nav })).toBe(true);
     expect(nav.assign).toHaveBeenCalledOnce();
     expect(nav.replace).not.toHaveBeenCalled();
   });
 
   it('stamps the attempt before leaving, so a failed jump is not retried immediately', () => {
-    switchToHub({ hubUrl: 'http://h:7180', pathname: '/', cart: null, nav: { assign: vi.fn() } });
+    switchToHub({ hubUrl: HUB, pathname: '/', cart: null, nav: { assign: vi.fn() } });
     expect(Number(localStorage.getItem(HUB_FAILED_KEY))).toBeGreaterThan(0);
   });
 
   it('refuses to switch again within the cooldown', () => {
     const nav = { assign: vi.fn() };
     localStorage.setItem(HUB_FAILED_KEY, String(Date.now()));
-    const res = switchToHub({ hubUrl: 'http://h:7180', pathname: '/', cart: null, nav });
+    const res = switchToHub({ hubUrl: HUB, pathname: '/', cart: null, nav });
     expect(res).toBe(false);
     expect(nav.assign).not.toHaveBeenCalled();
+  });
+
+  it('clearHubFailure re-arms switching', () => {
+    localStorage.setItem(HUB_FAILED_KEY, String(Date.now()));
+    clearHubFailure();
+    const nav = { assign: vi.fn() };
+    expect(switchToHub({ hubUrl: HUB, pathname: '/', cart: null, nav })).toBe(true);
   });
 
   it('refuses a hubUrl that is not a plain http LAN address', () => {
@@ -1732,7 +1770,7 @@ export function clearHubFailure() {
 - [ ] **Step 4: Run the test and watch it pass**
 
 Run: `cd client && npx vitest run src/services/__tests__/hubSwitch.test.js`
-Expected: PASS, 9 tests.
+Expected: PASS, 10 tests.
 
 - [ ] **Step 5: Clear the failure stamp once we are demonstrably on a hub**
 
