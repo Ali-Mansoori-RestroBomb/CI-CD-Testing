@@ -24,6 +24,35 @@ const CLAIM_RATE_LIMIT = {
 const claimRateLimit = rateLimit(CLAIM_RATE_LIMIT);
 const kdsClaimRateLimit = rateLimit(CLAIM_RATE_LIMIT);
 
+/**
+ * Separate limiter per dashboard-bundle route, same reasoning as above: a poll
+ * hammering /manifest must not spend the budget a legitimate bulk download of
+ * /file needs, or vice versa. Both routes are unauthenticated (see the comment
+ * where they're mounted) and manifest building was, until it was cached, an
+ * unbounded per-request cost shared by every tenant on this process — this limiter
+ * is defense in depth against a few IPs still hammering either route.
+ *
+ * /manifest is a cheap poll: a hub checking hourly needs 1 request; 30/min leaves
+ * generous headroom for retries. /file is different — a hub with a stale bundle
+ * fetches all ~175 files back to back over keep-alive in one sync, so its limit
+ * has to clear that in a single window; 300/min matches the platform's generic
+ * per-IP ceiling and comfortably covers one full sync plus retries.
+ */
+const dashboardManifestRateLimit = rateLimit({
+  windowMs: 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'too_many_requests' },
+});
+const dashboardFileRateLimit = rateLimit({
+  windowMs: 60 * 1000,
+  max: 300,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'too_many_requests' },
+});
+
 /** Authenticated start — mounted under /api/v1/restaurants/me/print-agent in app.js */
 export const restaurantPairingRouter = express.Router();
 restaurantPairingRouter.post('/pair/start', requireOwnerOrManager, startPairing);
@@ -37,8 +66,8 @@ publicPairingRouter.get('/version', getAgentVersion);
  * same reason /version is: an agent needs it before it can prove anything, and the
  * contents are the public dashboard bundle that any browser can already download.
  */
-publicPairingRouter.get('/dashboard-bundle/manifest', getBundleManifest);
-publicPairingRouter.get('/dashboard-bundle/file', getBundleFile);
+publicPairingRouter.get('/dashboard-bundle/manifest', dashboardManifestRateLimit, getBundleManifest);
+publicPairingRouter.get('/dashboard-bundle/file', dashboardFileRateLimit, getBundleFile);
 /**
  * Not owner-authenticated: the caller is the agent itself, holding the agentToken
  * it was issued at pairing. It carries no owner session and cannot reach
