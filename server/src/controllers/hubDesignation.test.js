@@ -141,6 +141,71 @@ describe('hubDesignation — setHub (cross-tenant guard)', () => {
     assert.equal(fresh.hub.designatedAt, null);
   });
 
+  // --- Fix round: IMPORTANT 7 — a displaced hub is still holding a shift ---
+
+  describe('recording the previous hub', () => {
+    /** Its own restaurant: these tests move the role about, and the suite above
+     *  shares one fixture across tests in file order. */
+    async function twoAgentStore() {
+      return Restaurant.create({
+        name: 'Hub Move', slug: 'hub-move-' + Date.now() + '-' + Math.random().toString(36).slice(2),
+        orderType: 'delivery',
+        owner: { name: 'M', email: `m${Date.now()}${Math.random()}@test.com`, phone: '0000000003', passwordHash: 'h' },
+        plan: { tier: 'starter', isActive: true },
+        flags: { offlineHub: true },
+        printAgents: [
+          { token: 'tok-m1', agentId: 'm-1', platform: 'windows', createdAt: new Date() },
+          { token: 'tok-m2', agentId: 'm-2', platform: 'windows', createdAt: new Date() },
+        ],
+      });
+    }
+
+    test('moving the role records which machine lost it, and when', async () => {
+      const r = await twoAgentStore();
+      await callSetHub(r._id, { agentId: 'm-1', port: 7180 });
+      await callSetHub(r._id, { agentId: 'm-2', port: 7180 });
+      const fresh = await Restaurant.findById(r._id).lean();
+      assert.equal(fresh.hub.agentId, 'm-2');
+      assert.equal(fresh.hub.previousAgentId, 'm-1');
+      assert.ok(fresh.hub.demotedAt, 'without this stamp the old machine cannot drain what it holds');
+    });
+
+    test('clearing the designation records the demotion too', async () => {
+      const r = await twoAgentStore();
+      await callSetHub(r._id, { agentId: 'm-1', port: 7180 });
+      await callSetHub(r._id, { agentId: null });
+      const fresh = await Restaurant.findById(r._id).lean();
+      assert.equal(fresh.hub.agentId, null);
+      assert.equal(fresh.hub.previousAgentId, 'm-1');
+      assert.ok(fresh.hub.demotedAt);
+    });
+
+    test('the two-step move (clear, then designate elsewhere) keeps the demotion record', async () => {
+      // How an owner actually moves the role from the Settings screen. The second
+      // call must not wipe the record written by the first.
+      const r = await twoAgentStore();
+      await callSetHub(r._id, { agentId: 'm-1', port: 7180 });
+      await callSetHub(r._id, { agentId: null });
+      const stamped = (await Restaurant.findById(r._id).lean()).hub.demotedAt;
+      await callSetHub(r._id, { agentId: 'm-2', port: 7180 });
+      const fresh = await Restaurant.findById(r._id).lean();
+      assert.equal(fresh.hub.previousAgentId, 'm-1');
+      assert.equal(Number(fresh.hub.demotedAt), Number(stamped), 'the demotion is not restamped by a later designation');
+    });
+
+    test('re-saving the same agent does not restamp the demotion', async () => {
+      const r = await twoAgentStore();
+      await callSetHub(r._id, { agentId: 'm-1', port: 7180 });
+      await callSetHub(r._id, { agentId: 'm-2', port: 7180 });
+      const stamped = (await Restaurant.findById(r._id).lean()).hub.demotedAt;
+      await callSetHub(r._id, { agentId: 'm-2', port: 7181 });
+      const fresh = await Restaurant.findById(r._id).lean();
+      assert.equal(fresh.hub.port, 7181);
+      assert.equal(fresh.hub.previousAgentId, 'm-1');
+      assert.equal(Number(fresh.hub.demotedAt), Number(stamped));
+    });
+  });
+
   describe('flags.offlineHub gate', () => {
     // The offline hub stays off everywhere until switched on per outlet. restaurantB
     // is left at the schema default — flags.offlineHub: false — specifically so it can

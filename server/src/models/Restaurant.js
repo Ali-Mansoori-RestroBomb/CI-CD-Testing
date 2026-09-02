@@ -785,6 +785,25 @@ const RestaurantSchema = new Schema(
       agentId: { type: String, default: null },
       port: { type: Number, default: 7180, min: 1024, max: 65535 },
       designatedAt: { type: Date, default: null },
+      /**
+       * The machine that held the role immediately before this one, and when it
+       * lost it.
+       *
+       * A demoted hub is usually still holding a shift. Its op-log is the only
+       * copy of those punches — IndexedDB is per-origin, so the tablets that made
+       * them cannot see them from the cloud — and hub-replay used to 403 the
+       * moment the role moved, stranding real takings on a machine that had no
+       * way to deliver them. These two fields let it keep draining for 24 hours
+       * (HUB_DEMOTION_GRACE_MS, hubReplay.controller.js).
+       *
+       * This widens only WHICH AGENT MAY DELIVER. Every per-op check still runs —
+       * the roster resolution in particular (hubActor.service.js), so a demoted
+       * machine can deliver what it holds and nothing more. Deliberately NOT read
+       * by `isDesignatedHub`: the snapshot carries password hashes and belongs to
+       * the current hub alone.
+       */
+      previousAgentId: { type: String, default: null },
+      demotedAt: { type: Date, default: null },
     },
     /**
      * Paired kitchen screens (Android TV). Deliberately NOT reused from printAgents[]:

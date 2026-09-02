@@ -38,6 +38,46 @@ import { resolveHubActors } from '../services/hubActor.service.js';
  * `oplog.deadletter.jsonl` and reports the count). Never retried in a loop, never
  * applied under a fallback identity, and never silent.
  */
+/**
+ * How long a machine that has just lost the hub role may keep delivering.
+ *
+ * Long enough to cover a shift plus the night: the case this exists for is the
+ * owner moving the role to a new counter PC in the morning, with yesterday's
+ * takings still undrained on the old one.
+ */
+export const HUB_DEMOTION_GRACE_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Was this agent the hub until recently, and is it still inside the grace window?
+ *
+ * A demoted machine's op-log is the ONLY copy of the punches on it — IndexedDB is
+ * per-origin, so the tablets that made them cannot see them from the cloud. Checking
+ * `isDesignatedHub` alone meant the instant the owner designated a new hub, the old
+ * one's drain 403ed and a shift's takings were stranded on a machine with no way to
+ * deliver them. It holds those ops precisely because it WAS the hub when they were
+ * punched.
+ *
+ * This widens only WHICH AGENT MAY DELIVER. Everything about what may be delivered
+ * is unchanged: the plan gate below still runs, and every per-op check still runs —
+ * the roster resolution in particular, so a demoted machine can deliver what it
+ * holds and nothing more.
+ *
+ * Deliberately NOT folded into `isDesignatedHub`: that function also guards the
+ * snapshot, which carries staff password hashes and belongs to the current hub
+ * alone. A demoted machine may hand back what it holds; it may not be re-issued
+ * the roster.
+ */
+export function isRecentlyDemotedHub(restaurant, agentToken, now = Date.now()) {
+  if (!restaurant?.flags?.offlineHub) return false;
+  const previous = restaurant.hub?.previousAgentId;
+  const demotedAt = restaurant.hub?.demotedAt;
+  if (!previous || !demotedAt) return false;
+  const at = new Date(demotedAt).getTime();
+  if (!Number.isFinite(at) || now - at > HUB_DEMOTION_GRACE_MS) return false;
+  const agent = (restaurant.printAgents || []).find((a) => a.token === agentToken);
+  return !!agent && agent.agentId === previous;
+}
+
 export async function hubReplay(req, res, next) {
   try {
     const header = req.headers?.authorization || '';
@@ -55,7 +95,7 @@ export async function hubReplay(req, res, next) {
       'flags hub printAgents plan settings owner.name owner.passwordHash',
     ).lean();
     if (!restaurant) return res.status(401).json({ error: 'unknown agent token' });
-    if (!isDesignatedHub(restaurant, agentToken)) {
+    if (!isDesignatedHub(restaurant, agentToken) && !isRecentlyDemotedHub(restaurant, agentToken)) {
       return res.status(403).json({ error: 'this device is not the designated hub' });
     }
     if (!restaurant.plan?.isActive || !hasPlanFeature(restaurant, 'offlineMode')) {

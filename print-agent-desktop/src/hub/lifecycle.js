@@ -258,11 +258,13 @@ export function startHub({
             // the snapshot sync itself isn't: a stalled drain must block a
             // re-entrant run of the whole cycle, not just the half that stalled.
             //
-            // Skipped when the role was just lost: the cloud's hub-replay
-            // endpoint (Task 1) checks isDesignatedHub exactly like the snapshot
-            // endpoint does, so a drain here would just 403 — and onRoleLost()
-            // may already be tearing this hub down. Also skipped with no
-            // agentToken at all (nothing to authenticate a drain with).
+            // Skipped when the role was just lost — not because a drain would be
+            // refused (the cloud now honours a 24-hour grace for the agent that
+            // just lost the role: HUB_DEMOTION_GRACE_MS, hubReplay.controller.js),
+            // but because `drainOnStandDown` above has ALREADY delivered on this
+            // pass, and onRoleLost() may be tearing this hub down underneath us.
+            // Also skipped with no agentToken at all (nothing to authenticate a
+            // drain with).
             if (roleLost || !agentToken) return undefined;
             return drainOpLogImpl({
               opLog: server.opLog, serverUrl, agentToken, fetchImpl, emit: server.emitSynced,

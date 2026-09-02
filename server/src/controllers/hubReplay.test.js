@@ -294,6 +294,66 @@ describe('hubReplay', () => {
     assert.equal(await Order.countDocuments({ restaurantId: restaurant._id }), 0);
   });
 
+  // --- Fix round: IMPORTANT 7 — a demoted hub must still be able to deliver ---
+
+  /** Move the role to a second paired agent, `ago` ms in the past. */
+  async function demote(ago) {
+    await Restaurant.updateOne({ _id: restaurant._id }, {
+      $push: { printAgents: { token: 'tok-new-hub', agentId: 'a-2', platform: 'windows', createdAt: new Date() } },
+      $set: {
+        'hub.agentId': 'a-2',
+        'hub.previousAgentId': 'a-1',
+        'hub.demotedAt': new Date(Date.now() - ago),
+      },
+    });
+  }
+
+  test('a hub demoted an hour ago can still drain the shift it is holding', async () => {
+    await demote(60 * 60 * 1000);
+    const r = res();
+    await hubReplay(req([op('c-demoted', 'A-40')]), r, () => {});
+    assert.equal(r._code, 200, 'the ops on a demoted machine are legitimate — it WAS the hub when they were punched');
+    assert.equal(r.body.results[0].status, 'applied');
+    assert.equal(await Order.countDocuments({ restaurantId: restaurant._id }), 1);
+  });
+
+  test('the grace runs out after 24 hours', async () => {
+    await demote(25 * 60 * 60 * 1000);
+    const r = res();
+    await hubReplay(req([op('c-stale', 'A-41')]), r, () => {});
+    assert.equal(r._code, 403);
+    assert.equal(await Order.countDocuments({ restaurantId: restaurant._id }), 0);
+  });
+
+  test('a paired agent that was never the hub gets no grace', async () => {
+    await Restaurant.updateOne({ _id: restaurant._id }, {
+      $set: { 'hub.agentId': 'a-2', 'hub.previousAgentId': 'a-9', 'hub.demotedAt': new Date() },
+    });
+    const r = res();
+    await hubReplay(req([op('c-never', 'A-42')]), r, () => {});
+    assert.equal(r._code, 403);
+  });
+
+  test('the grace widens which agent may deliver, never what may be delivered', async () => {
+    // Every per-op check still applies inside the window — I3's included.
+    await demote(60 * 60 * 1000);
+    const r = res();
+    await hubReplay(req([{
+      ...op('c-demoted-escalate', 'A-43'), staffId: 'anything', staffRole: 'owner', payload: openItemPayload,
+    }]), r, () => {});
+    assert.equal(r._code, 200);
+    assert.equal(r.body.results[0].status, 'error');
+    assert.equal(await Order.countDocuments({ restaurantId: restaurant._id }), 0);
+  });
+
+  test('the flag being off still refuses a demoted hub', async () => {
+    await demote(60 * 60 * 1000);
+    await Restaurant.updateOne({ _id: restaurant._id }, { $set: { 'flags.offlineHub': false } });
+    const r = res();
+    await hubReplay(req([op('c-demoted-off', 'A-44')]), r, () => {});
+    assert.equal(r._code, 403);
+  });
+
   test('a refused op does not take the honest ops in its batch down with it', async () => {
     const r = res();
     await hubReplay(req([

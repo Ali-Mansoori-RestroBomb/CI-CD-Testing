@@ -126,7 +126,29 @@ export async function setHub(req, res, next) {
     if (agentId && !(r.printAgents || []).some((a) => a.agentId === agentId)) {
       return res.status(400).json({ error: 'That device is not paired with this restaurant' });
     }
-    r.hub = { agentId, port, designatedAt: agentId ? new Date() : null };
+    /**
+     * Record who just lost the role, and when.
+     *
+     * The machine being displaced is usually still holding an undrained shift, and
+     * its op-log is the only copy of it. `hubReplay.controller.js` keeps accepting
+     * its drain for 24 hours off these two fields — without them the takings are
+     * stranded the instant this call returns.
+     *
+     * Only an actual displacement overwrites them. Re-saving the same agent (a port
+     * change, say) must not restamp `demotedAt`, and designating a hub when there
+     * was none must not wipe the record of a machine demoted moments earlier — that
+     * two-step (clear, then designate elsewhere) is exactly how an owner moves the
+     * role from the Settings screen.
+     */
+    const priorAgentId = r.hub?.agentId || null;
+    const displaced = priorAgentId && priorAgentId !== agentId;
+    r.hub = {
+      agentId,
+      port,
+      designatedAt: agentId ? new Date() : null,
+      previousAgentId: displaced ? priorAgentId : (r.hub?.previousAgentId || null),
+      demotedAt: displaced ? new Date() : (r.hub?.demotedAt || null),
+    };
     await r.save();
     res.json(shape(r.toObject()));
   } catch (err) { next(err); }
