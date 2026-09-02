@@ -3,6 +3,7 @@ import WaitlistEntry from '../models/WaitlistEntry.js';
 import Table from '../models/Table.js';
 import TableSession from '../models/TableSession.js';
 import Restaurant from '../models/Restaurant.js';
+import Customer from '../models/Customer.js';
 import { sendWhatsApp } from '../services/whatsapp.service.js';
 import { computeWaitEstimatesSmart, getSmartAvgDining } from '../services/waitlistEngine.js';
 import { emitWaitlistUpdate, emitWaitlistEntryStatus } from '../sockets/order.socket.js';
@@ -134,10 +135,44 @@ export async function update(req, res, next) {
         { $set: { orderingEnabled: true } }
       );
       if (entry.phone) {
-        const Restaurant = (await import('../models/Restaurant.js')).default;
         const restaurant = await Restaurant.findById(restaurantId).select('name').lean();
         const msg = `Hi ${entry.guestName || 'there'}! Your table is ready at ${restaurant?.name || 'the restaurant'}. Please head to the entrance.`;
         sendWhatsApp(entry.phone, msg).catch((err) => console.error('Waitlist WhatsApp:', err));
+
+        // Seating is the moment a real name + number changed hands, independent
+        // of whether an order ever gets punched off it — a party that leaves
+        // before ordering, or whose captain clears the pre-fill, must not lose
+        // this. No lastOrderAt/lastOrderId here (mirrors createManualOrder's
+        // own Customer upsert) — no order happened yet. orderCount/totalSpend
+        // ARE set explicitly even though this isn't an order: a pipeline-style
+        // upsert (the `[...]` array form, needed for the conditional name fill)
+        // skips Mongoose's schema defaults entirely, so a brand-new customer
+        // created this way would otherwise come out with orderCount/totalSpend
+        // literally undefined instead of the schema's default 0 — fine for the
+        // $add a later real order does (it $ifNulls to 0), but wrong for
+        // anything that reads the field directly, e.g. a Customers list.
+        // Awaited (unlike the WhatsApp send above): a local DB write, not an
+        // external API call, so there's no latency reason to fire-and-forget it.
+        try {
+          const nm = (entry.guestName || '').trim();
+          await Customer.findOneAndUpdate(
+            { restaurantId, phone: entry.phone },
+            [
+              {
+                $set: {
+                  name: { $cond: [{ $in: [{ $ifNull: ['$name', ''] }, ['', null]] }, nm, '$name'] },
+                  orderCount: { $ifNull: ['$orderCount', 0] },
+                  totalSpend: { $ifNull: ['$totalSpend', 0] },
+                  lastSeenAt: update.seatedAt,
+                  firstSeenAt: { $ifNull: ['$firstSeenAt', update.seatedAt] },
+                },
+              },
+            ],
+            { upsert: true },
+          );
+        } catch (err) {
+          console.error('Waitlist Customer upsert:', err.message);
+        }
       }
     }
     const io = req.app.get('io');

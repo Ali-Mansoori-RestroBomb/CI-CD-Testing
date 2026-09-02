@@ -27,3 +27,44 @@ export const updateOpsProcess = (rid, pid, body) =>
   axiosInstance.patch(`/restaurants/${rid}/ops/processes/${pid}`, body).then((r) => r.data);
 export const deleteOpsProcess = (rid, pid) =>
   axiosInstance.delete(`/restaurants/${rid}/ops/processes/${pid}`).then((r) => r.data);
+
+// ── Assigned tasks ─────────────────────────────────────────────────────────
+// A job, as opposed to a checklist tick: assigned to a person or a role,
+// submitted with proof, reviewed, and flagged back if it is wrong.
+
+export const listOpsTasks = (rid, date) =>
+  axiosInstance.get(`/restaurants/${rid}/ops/tasks`, { params: date ? { date } : {} }).then((r) => r.data);
+export const createOpsTask = (rid, body) =>
+  axiosInstance.post(`/restaurants/${rid}/ops/tasks`, body).then((r) => r.data);
+export const submitOpsTask = (rid, taskId, body) =>
+  axiosInstance.post(`/restaurants/${rid}/ops/tasks/${taskId}/submit`, body).then((r) => r.data);
+export const reviewOpsTask = (rid, taskId, body) =>
+  axiosInstance.post(`/restaurants/${rid}/ops/tasks/${taskId}/review`, body).then((r) => r.data);
+
+export const listOpsTaskTemplates = (rid) =>
+  axiosInstance.get(`/restaurants/${rid}/ops/task-templates`).then((r) => r.data);
+export const saveOpsTaskTemplate = (rid, body, tplId) =>
+  (tplId
+    ? axiosInstance.patch(`/restaurants/${rid}/ops/task-templates/${tplId}`, body)
+    : axiosInstance.post(`/restaurants/${rid}/ops/task-templates`, body)
+  ).then((r) => r.data);
+export const deleteOpsTaskTemplate = (rid, tplId) =>
+  axiosInstance.delete(`/restaurants/${rid}/ops/task-templates/${tplId}`).then((r) => r.data);
+
+/** Compliance over a date range. Defaults to the last 30 days server-side. */
+export const getOpsReport = (rid, from, to) =>
+  axiosInstance.get(`/restaurants/${rid}/ops/report`, {
+    params: { ...(from ? { from } : {}), ...(to ? { to } : {}) },
+  }).then((r) => r.data);
+
+/** Recorded recognition. Silent — the employee is not notified. */
+export const listOpsAwards = (rid, from, to) =>
+  axiosInstance.get(`/restaurants/${rid}/ops/awards`, {
+    params: { ...(from ? { from } : {}), ...(to ? { to } : {}) },
+  }).then((r) => r.data);
+export const createOpsAward = (rid, body) =>
+  axiosInstance.post(`/restaurants/${rid}/ops/awards`, body).then((r) => r.data);
+
+/** Change an unfinished task. Refused once it has been handed in. */
+export const updateOpsTask = (rid, taskId, body) =>
+  axiosInstance.patch(`/restaurants/${rid}/ops/tasks/${taskId}`, body).then((r) => r.data);

@@ -36,6 +36,11 @@ const TableSessionSchema = new Schema(
     tableId: { type: Schema.Types.ObjectId, ref: 'Table', required: true },
     checkNumber: { type: String, default: null }, // base order number of this table's bill
     tokenNumber: { type: Number, default: null },  // the bill's daily "Order #" — shared by all rounds
+    // Business day the CURRENT tokenNumber was minted on — not startedAt, which
+    // never changes. Lets the token-rollover sweep (cron.service.js) tell "was
+    // this number minted before today's business day rolled over" without
+    // re-firing forever on the same session after its first rollover.
+    tokenMintedAt: { type: Date, default: null },
     roundCount: { type: Number, default: 0 },      // rounds punched on this session so far
     startedAt: { type: Date, default: Date.now },
     // Tables physically joined to this seating (big group across spots) — ONE

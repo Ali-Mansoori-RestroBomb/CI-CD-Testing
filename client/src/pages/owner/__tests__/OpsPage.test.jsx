@@ -14,6 +14,20 @@ vi.mock('../../../api/ops.js', () => ({
   createOpsProcess: vi.fn(),
   updateOpsProcess: vi.fn(),
   deleteOpsProcess: vi.fn(),
+  // ADDED (assigned tasks): OpsPage now loads and renders the Tasks tab from
+  // this same module. vi.mock's factory REPLACES the module, so an export
+  // missing here is `undefined` at the call site, not a passthrough.
+  getOpsReport: vi.fn(),
+  listOpsAwards: vi.fn(),
+  createOpsAward: vi.fn(),
+  listOpsTasks: vi.fn(),
+  createOpsTask: vi.fn(),
+  updateOpsTask: vi.fn(),
+  submitOpsTask: vi.fn(),
+  reviewOpsTask: vi.fn(),
+  listOpsTaskTemplates: vi.fn(),
+  saveOpsTaskTemplate: vi.fn(),
+  deleteOpsTaskTemplate: vi.fn(),
 }));
 // ADDED (task-8 review round 3, point B). OpsBuilder also imports
 // `listStaffNames` from `api/staff.js`. Left unmocked here, the "Build tab"
@@ -66,7 +80,7 @@ vi.mock('../../../store/authStore.js', () => ({
   useAuthStore: (sel) => sel({ user: getMockUser() }),
 }));
 
-import { getOpsToday, tickOpsEntry, listOpsProcesses } from '../../../api/ops.js';
+import { getOpsToday, tickOpsEntry, listOpsProcesses, listOpsTasks, getOpsReport, listOpsAwards, listOpsTaskTemplates } from '../../../api/ops.js';
 import { listStaffNames } from '../../../api/staff.js';
 import OpsPage from '../OpsPage.jsx';
 
@@ -96,6 +110,9 @@ beforeEach(() => {
   vi.clearAllMocks();
   tickOpsEntry.mockResolvedValue({ ok: true });
   listOpsProcesses.mockResolvedValue({ processes: [] });
+  listOpsTasks.mockResolvedValue({ tasks: [] });   // the Tasks tab loads on every mount
+  listOpsAwards.mockResolvedValue({ awards: [] });  // rides alongside the report
+  listOpsTaskTemplates.mockResolvedValue({ templates: [] });  // the Build tab now lists repeating jobs
   // Same axios-response shape client/src/api/staff.js's real listStaffNames
   // returns (`{ data: [...] }`, not the array directly) — matching
   // OpsBuilder.test.jsx's own mock rather than inventing a second shape.
@@ -361,12 +378,100 @@ describe('Build tab (task-8 review round 2, Important 5)', () => {
     expect(await screen.findByRole('button', { name: /new process/i })).toBeInTheDocument();
   });
 
-  it('hides the Build tab from a cashier entirely', async () => {
+  it('hides the Build tab from a cashier, but not the rest of the page', async () => {
+    // CHANGED with assigned tasks: the whole tab bar used to be gated on
+    // canBuild, so a cashier saw no tabs at all. They now have their own
+    // assigned jobs to hand in, and hiding the bar would hide their own work
+    // — so Today and Tasks are offered to everyone and only Build is gated.
+    // The original intent of this test (a cashier cannot reach the builder)
+    // is unchanged and still asserted.
     setMockUser({ restaurantId: 'rest1', role: 'cashier' });
     getOpsToday.mockResolvedValue({ date: '2026-08-12', runs: [] });
     render(<OpsPage />);
     await screen.findByText(/no operations/i);
     expect(screen.queryByRole('button', { name: 'Build' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Today' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Today' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Tasks' })).toBeInTheDocument();
+  });
+
+  it('lists real people in the task composer, not just roles', async () => {
+    // The regression this guards: listStaffNames returns the RAW axios
+    // response, so reading it as an array left `staff.length` undefined and
+    // the "A person" group never rendered — every task could only go to a
+    // role. Two named people and six roles, so a count cannot pass by luck.
+    setMockUser({ restaurantId: 'rest1', role: 'owner' });
+    getOpsToday.mockResolvedValue({ date: '2026-08-12', runs: [] });
+    listStaffNames.mockResolvedValue({ data: [
+      { _id: 's1', name: 'Rajesh Kumar', role: 'kitchen' },
+      { _id: 's2', name: 'Priya Sharma', role: 'manager' },
+    ] });
+    render(<OpsPage />);
+    await userEvent.click(screen.getByRole('button', { name: 'Tasks' }));
+    await userEvent.click(await screen.findByRole('button', { name: /new task/i }));
+
+    const who = screen.getByLabelText(/who is it for/i);
+    expect(within(who).getByRole('option', { name: 'Rajesh Kumar' })).toBeInTheDocument();
+    expect(within(who).getByRole('option', { name: 'Priya Sharma' })).toBeInTheDocument();
+    // Roles are still there alongside them.
+    expect(within(who).getByRole('option', { name: 'Kitchen' })).toBeInTheDocument();
+  });
+
+  it('still offers roles when the people list fails to load', async () => {
+    setMockUser({ restaurantId: 'rest1', role: 'owner' });
+    getOpsToday.mockResolvedValue({ date: '2026-08-12', runs: [] });
+    listStaffNames.mockRejectedValue(new Error('boom'));
+    render(<OpsPage />);
+    await userEvent.click(screen.getByRole('button', { name: 'Tasks' }));
+    await userEvent.click(await screen.findByRole('button', { name: /new task/i }));
+
+    const who = screen.getByLabelText(/who is it for/i);
+    expect(within(who).getByRole('option', { name: 'Kitchen' })).toBeInTheDocument();
+    expect(within(who).queryByRole('option', { name: 'Rajesh Kumar' })).not.toBeInTheDocument();
+  });
+
+  it('hides the Report tab from a cashier', async () => {
+    // The per-person view names colleagues and their miss rates. That is
+    // owner/manager reading, not floor reading — and the route agrees:
+    // /ops/report goes through buildGate, not buildAccessGate.
+    setMockUser({ restaurantId: 'rest1', role: 'cashier' });
+    getOpsToday.mockResolvedValue({ date: '2026-08-12', runs: [] });
+    render(<OpsPage />);
+    await screen.findByText(/no operations/i);
+    expect(screen.queryByRole('button', { name: 'Report' })).toBeNull();
+    expect(getOpsReport).not.toHaveBeenCalled();
+  });
+
+  it('shows an owner the Report tab, and loads it only when opened', async () => {
+    // Loading it on mount would put a 90-day aggregation behind every visit to
+    // the Today screen.
+    setMockUser({ restaurantId: 'rest1', role: 'owner' });
+    getOpsToday.mockResolvedValue({ date: '2026-08-12', runs: [] });
+    getOpsReport.mockResolvedValue({
+      from: '2026-07-20', to: '2026-08-18',
+      totals: { owed: 12, done: 9, rate: 75, neverFired: 2, autoDone: 0, onTime: 0, onTimeOf: 0, flagged: 0, resubmissions: 0, bySource: { checklist: 12, task: 0 } },
+      people: [], unclaimed: [], tasks: [], trend: [], photos: [],
+    });
+    render(<OpsPage />);
+    await screen.findByText(/no operations/i);
+    expect(getOpsReport).not.toHaveBeenCalled();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Report' }));
+    expect(await screen.findByText('75%')).toBeInTheDocument();
+    expect(screen.getByTestId('never-fired')).toHaveTextContent('2');
+  });
+
+  it('offers a cashier no way to create or review a task', async () => {
+    // The server refuses them on both routes; this is so the UI never implies
+    // otherwise. Their own Mark-done control stays, which is the whole point.
+    setMockUser({ restaurantId: 'rest1', role: 'cashier' });
+    getOpsToday.mockResolvedValue({ date: '2026-08-12', runs: [] });
+    listOpsTasks.mockResolvedValue({ date: '2026-08-12', tasks: [
+      { _id: 't1', title: 'Wipe the counter', status: 'submitted', proof: 'none', assignee: { kind: 'role', role: 'cashier' }, photoUrls: [], history: [] },
+    ] });
+    render(<OpsPage />);
+    await userEvent.click(screen.getByRole('button', { name: 'Tasks' }));
+    expect(await screen.findByText('Wipe the counter')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /new task/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /send back/i })).toBeNull();
   });
 });

@@ -46,6 +46,17 @@ export const GROUP_MODULES = [
     ],
   },
   {
+    key: 'operations',
+    label: 'Operations',
+    hint: 'Assign work into branches and see what came back',
+    segments: [
+      { key: 'tasks', label: 'Tasks' },
+      { key: 'compliance', label: 'Compliance' },
+      { key: 'awards', label: 'Awards' },
+    ],
+    actions: [],
+  },
+  {
     key: 'marketing',
     label: 'Marketing',
     hint: 'Reviews, campaigns, content and leads across every branch',

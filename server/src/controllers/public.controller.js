@@ -730,7 +730,13 @@ export async function getPublicMenu(req, res, next) {
     const planFeatures = getPlanFeatures(restaurant);
     const items = await MenuItem.find({ restaurantId })
       .sort({ category: 1, sortOrder: 1 })
-      .select('name description price priceVariants modifierGroups variantType category isVeg isJain isVegan spiceLevel prepTime imageUrl isAvailable unavailableReason isTodaysSpecial isChefSpecial isLimitedTime limitedUntil availableInSlots courseOrder stationName')
+      // zonePrices + zonePricingMode: the PWA's computeEffectivePrice branches on
+      // item.zonePricingMode !== undefined to pick zone-aware resolution over the
+      // legacy priceVariants ac/non_ac lookup. Omitted here, every item silently
+      // fell back to legacy — and for an item with no priceVariants (Jalaram's
+      // explicit-zone items have none) that resolves to the flat base price on
+      // every table, AC or not. See publicMenuZonePricing.test.js.
+      .select('name description price priceVariants zonePrices zonePricingMode modifierGroups variantType category isVeg isJain isVegan spiceLevel prepTime imageUrl isAvailable unavailableReason isTodaysSpecial isChefSpecial isLimitedTime limitedUntil availableInSlots courseOrder stationName')
       .lean();
 
     const currentSlotIds = getCurrentSlotIds(restaurant);

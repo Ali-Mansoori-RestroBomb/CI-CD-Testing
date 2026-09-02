@@ -6,11 +6,28 @@ describe('businessDayOffsetMinutes', () => {
     expect(businessDayOffsetMinutes({ settings: { businessDayStart: '17:00' } })).toBe(1020);
     expect(businessDayOffsetMinutes({ settings: { businessDayStart: '05:30' } })).toBe(330);
   });
-  it('derives from operating hours when businessDayStart is midnight/unset', () => {
-    expect(businessDayOffsetMinutes({ settings: { businessDayStart: '00:00', operatingHours: [{ dayOfWeek: 1, opens: '09:00', closes: '00:00' }] } })).toBe(540);
-    expect(businessDayOffsetMinutes({ settings: { operatingHours: [{ dayOfWeek: 1, opens: '17:00', closes: '02:00' }] } })).toBe(1020);
-    // earliest opening across days; closed days ignored
-    expect(businessDayOffsetMinutes({ settings: { operatingHours: [{ dayOfWeek: 1, closed: true }, { dayOfWeek: 2, opens: '08:00', closes: '22:00' }, { dayOfWeek: 3, opens: '10:00', closes: '22:00' }] } })).toBe(480);
+
+  // Regression: a real bug, caught live on Jalaram Kathiyawadi. This file is
+  // supposed to mirror server/src/utils/operatingHours.js exactly, which has
+  // NO "derive from operating hours" fallback — `businessDayStart` is the one
+  // knob, explicit "00:00" means exactly that. This file used to have the old
+  // fallback anyway (drifted from the server after the server dropped it), so
+  // an outlet with businessDayStart explicitly set to "00:00" had that treated
+  // as falsy and silently fell through to deriving from its opening hour
+  // instead. During the overnight window between real midnight and that
+  // derived hour, the Orders page's "Today" filter and Analytics both asked
+  // for the wrong calendar day, while the Dashboard (server-resolved, not this
+  // file) stayed correct the whole time — a live, visible mismatch between
+  // "today" on two screens of the same dashboard.
+  it('explicit "00:00" means exactly midnight — never derives from operating hours', () => {
+    expect(businessDayOffsetMinutes({
+      settings: { businessDayStart: '00:00', operatingHours: [{ dayOfWeek: 1, opens: '09:00', closes: '00:00' }] },
+    })).toBe(0);
+  });
+  it('unset businessDayStart also means midnight — never derives from operating hours', () => {
+    expect(businessDayOffsetMinutes({
+      settings: { operatingHours: [{ dayOfWeek: 1, opens: '17:00', closes: '02:00' }] },
+    })).toBe(0);
   });
   it('no hours + midnight → 0', () => {
     expect(businessDayOffsetMinutes({ settings: {} })).toBe(0);

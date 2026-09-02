@@ -176,6 +176,23 @@ export default function FullScreenPos() {
       <CashDrawerReminderModal restaurant={restaurant} userRole={user?.role} />
       {/* Full-bleed container — no sidebar, no header, covers the entire viewport */}
       <div className="fixed inset-0 bg-white overflow-hidden">
+        {/* ── Who's signed in — top-left, so a captain handing the tablet to the
+            next shift (or a manager walking past) can tell at a glance whose
+            login is live without opening a menu. No chrome elsewhere on this
+            route shows it. Falls back through email/role: `name` is only on
+            the token for staff who logged in after this shipped and have a
+            name set on their Staff record. ── */}
+        <div
+          className="absolute top-2 left-2 z-[60] flex items-center gap-1.5 min-h-[40px] rounded-lg bg-white border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 shadow-sm"
+          aria-label="Signed in as"
+        >
+          <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M20 21a8 8 0 0 0-16 0" />
+            <circle cx="12" cy="7" r="4" />
+          </svg>
+          <span className="truncate max-w-[140px]">{user?.name || user?.email || user?.role}</span>
+        </div>
+
         {/* ── Corner control bar — top-right, unobtrusive ── */}
         <div className="absolute top-2 right-2 z-[60] flex items-center gap-1.5">
           {/* Browser-fullscreen toggle — expand/compress icons; synced to fullscreenchange */}

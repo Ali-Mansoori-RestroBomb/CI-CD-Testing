@@ -93,6 +93,14 @@ export const ROLE_MATRIX = {
     cashier: "none",
     captain: "none",
     accountant: "none"
+  },
+  ops: {
+    manager: "full",
+    supervisor: "full",
+    kitchen: "full",
+    cashier: "full",
+    captain: "full",
+    accountant: "full"
   }
 };
 
@@ -468,6 +476,16 @@ export const FEATURE_MATRIX = {
       cashier: "none",
       captain: "none",
       accountant: "none"
+    }
+  },
+  ops: {
+    ops: {
+      manager: "full",
+      supervisor: "full",
+      kitchen: "full",
+      cashier: "full",
+      captain: "full",
+      accountant: "full"
     }
   }
 };

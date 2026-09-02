@@ -6,9 +6,30 @@ import { visibleNavFor } from '../GroupLayout.jsx';
 
 describe('chain console nav', () => {
   test('the owner sees everything', () => {
+    // 'Operations' sits after Finance, matching the order in GroupLayout's own
+    // NAV list. Added with the chain Operations module (assign tasks into a
+    // branch, and the compliance ranking).
     expect(visibleNavFor(null).map((i) => i.label)).toEqual([
-      'Overview', 'Reports', 'Finance', 'Marketing', 'Offers', 'Branches', 'Team', 'History',
+      'Overview', 'Reports', 'Finance', 'Operations', 'Marketing', 'Offers', 'Branches', 'Team', 'History',
     ]);
+  });
+
+  test('Operations appears only for a member who holds the tick', () => {
+    // Both directions. Asserting only the positive would pass even if the nav
+    // item were ungated and shown to everyone — which on a fail-closed layer
+    // is the failure that matters.
+    const withOps = visibleNavFor({ permissions: ['overview', 'operations'] }).map((i) => i.label);
+    expect(withOps).toContain('Operations');
+
+    const withoutOps = visibleNavFor({ permissions: ['overview', 'finance'] }).map((i) => i.label);
+    expect(withoutOps).not.toContain('Operations');
+  });
+
+  test('a segment tick alone opens Operations', () => {
+    // `operations:compliance` is what a read-only COO would be given; it must
+    // reach the screen without granting the whole module.
+    const labels = visibleNavFor({ permissions: ['operations:compliance'] }).map((i) => i.label);
+    expect(labels).toContain('Operations');
   });
 
   test('a CFO sees finance but not offers', () => {

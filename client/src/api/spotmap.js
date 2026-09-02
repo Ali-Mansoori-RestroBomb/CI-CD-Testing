@@ -28,3 +28,17 @@ export async function previewTableTransfer(restaurantId, sourceTableId, targetTa
   );
   return res.data;
 }
+
+/**
+ * The party a host most recently seated at this table off the waitlist (within
+ * the last hour), so the punch screen can offer their name/phone instead of
+ * asking the guest to repeat themselves.
+ * GET /restaurants/:restaurantId/tables/:tableId/pending-waitlist-guest
+ * @returns {Promise<{name: string|null, phone: string|null}|null>}
+ */
+export async function getPendingWaitlistGuest(restaurantId, tableId) {
+  const res = await axiosInstance.get(
+    `/restaurants/${restaurantId}/tables/${tableId}/pending-waitlist-guest`
+  );
+  return res.data?.guest ?? null;
+}

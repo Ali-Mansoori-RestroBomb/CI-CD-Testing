@@ -48,6 +48,37 @@ export const PRINT_RESTAURANT_FIELDS = [
 ].join(' ');
 
 /**
+ * Mongoose projection listing every `Order` field the bill/invoice builders read —
+ * directly (printer.service.js) or through the shared bill math (sessionBill.service.js,
+ * which computeSessionBill/isItemVoided/etc. all run against the SAME order objects
+ * a caller hands them). Same rule as PRINT_RESTAURANT_FIELDS: these fields are read
+ * defensively, so a narrower `.select()` does not throw — it silently drops the
+ * field off the printed bill.
+ *
+ * Found via exactly this failure mode: `buildInvoiceBuffer` (table.controller.js,
+ * feeding the settle print, the manual "print invoice" button, and the WebUSB
+ * invoice endpoint) hand-wrote its own projection and left `tokenNumber` out — so
+ * every classic-template bill printed "Bill No.: ORD-0490" instead of the daily
+ * token, even though the order had one. Widening the fix while in there surfaced
+ * `customerName`, `orderType`, `tableNumber`, `deliveryCharge`, `delivery`, and
+ * `manualDiscount` missing from the same query too — the exact class of bug
+ * `printerProjection.test.js` exists to catch, just on the Order side this time.
+ *
+ * KOT-only fields (kotPrints, staffName) are deliberately not in this list —
+ * they belong to the KOT reprint path, which already fetches the full,
+ * unrestricted order document.
+ */
+export const PRINT_ORDER_FIELDS = [
+  'orderNumber', 'tokenNumber', 'checkNumber',
+  'orderType', 'status', 'createdAt',
+  'items', 'subtotal', 'total', 'charges', 'roundOff',
+  'customerName', 'tableNumber', 'tableLabel', 'billedByName',
+  'delivery', 'deliveryCharge', 'isTakeaway', 'dataOrigin',
+  'appliedOffer', 'appliedCombos', 'manualDiscount',
+  'payment', 'billing',
+].join(' ');
+
+/**
  * Thermal receipt print: LAN ESC/POS (TCP 9100) when settings.printerType === 'lan'.
  *
  * When PRINT_MODE=relay (cloud deployment), print jobs are queued in MongoDB
@@ -337,6 +368,14 @@ export function escPosOrderBody(order, restaurant, opts = {}) {
   const dateOnly = when.toLocaleDateString('en-IN', { timeZone: tz, day: '2-digit', month: '2-digit', year: '2-digit' });
 
   if (classic) {
+    // Captain who punched this order, printed FIRST in the meta block — the owner
+    // asked for the name to be visible at a glance rather than sharing a row with
+    // Bill No. further down (which stays put, unchanged, for the reference slip).
+    // Additive only: an order with no billedByName (pre-existing orders, or the
+    // unauthenticated diner endpoint) prints exactly as before.
+    if (o.billedByName) {
+      parts.push(bufBold(true), bufLine(`Captain: ${o.billedByName}`), bufBold(false));
+    }
     /**
      * Two columns: what the shop needs on the left, what the guest quotes back on
      * the right. `Name:` prints whether or not there is one — the reference slip
@@ -348,7 +387,9 @@ export function escPosOrderBody(order, restaurant, opts = {}) {
     // "Dine In", not "DINE IN" — the reference slip is title case here, and this
     // line sits beside sentence-case labels rather than in the shouty header row.
     const titled = orderTypeLabel(o).toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
-    const seatLabel = o.tableNumber != null ? `${titled}: ${o.tableNumber}` : titled;
+    // tableLabel (e.g. "P-1") wins over the raw spot number — see Order.tableLabel.
+    const seat = o.tableLabel || o.tableNumber;
+    const seatLabel = seat != null ? `${titled}: ${seat}` : titled;
     parts.push(rowLineBoldRight(`Date: ${dateOnly}`, seatLabel, cols));
     parts.push(bufLine(when.toLocaleTimeString('en-IN', { timeZone: tz, hour: '2-digit', minute: '2-digit', hour12: false })));
     // Cashier is the point of the left column — a slip nobody signs is a slip
@@ -361,7 +402,7 @@ export function escPosOrderBody(order, restaurant, opts = {}) {
     parts.push(bufBold(true), bufLine(
       o.tokenNumber != null ? `BILL NO: ${checkNo} / Token: ${o.tokenNumber}` : `BILL NO: ${checkNo}`
     ), bufBold(false));
-    if (o.tableNumber != null) parts.push(bufLine(`TABLE NO: ${o.tableNumber}`));
+    if (o.tableLabel || o.tableNumber != null) parts.push(bufLine(`TABLE NO: ${o.tableLabel || o.tableNumber}`));
     parts.push(bufLine(`DATE: ${when.toLocaleString('en-IN', {
       timeZone: tz, day: '2-digit', month: '2-digit', year: '2-digit',
       hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
@@ -664,18 +705,28 @@ export function buildEscPosSessionInvoice({
   const dateOnly = now.toLocaleDateString('en-IN', { timeZone: tz, day: '2-digit', month: '2-digit', year: '2-digit' });
 
   if (classic) {
+    // Captain who punched this order, printed FIRST in the meta block — see
+    // escPosOrderBody's identical comment. Additive; the Cashier/Bill No. row
+    // below is untouched.
+    if (first.billedByName) {
+      parts.push(bufBold(true), bufLine(`Captain: ${first.billedByName}`), bufBold(false));
+    }
     // Same two-column layout as escPosOrderBody's classic branch — see that
     // function's comment for why each piece is shaped this way.
     if (layout.showCustomerInfo !== false) {
       parts.push(bufLine(`Name: ${first.customerName || ''}`.trimEnd()), sepLine(cols));
     }
     const titled = orderTypeLabel(first).toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
-    const seatLabel = table?.tableNumber != null ? `${titled}: ${table.tableNumber}` : titled;
+    // table.label (e.g. "P-1") wins over the raw spot number — see Order.tableLabel.
+    const seat = table?.label || table?.tableNumber;
+    const seatLabel = seat != null ? `${titled}: ${seat}` : titled;
     parts.push(rowLineBoldRight(`Date: ${dateOnly}`, seatLabel, cols));
     parts.push(bufLine(now.toLocaleTimeString('en-IN', { timeZone: tz, hour: '2-digit', minute: '2-digit', hour12: false })));
-    // Cashier has nowhere to read from yet — Order does not persist who
-    // punched or settled it — so this prints blank until that exists. The
-    // label still prints, so the column stays aligned rather than vanishing.
+    // billedByName is the staff who PUNCHED the order (Order.billedByName,
+    // snapshotted at creation) — not necessarily who's settling it now. Prints
+    // blank for an order created before this field existed, or from the
+    // unauthenticated diner endpoint. The label still prints either way, so
+    // the column stays aligned rather than vanishing.
     parts.push(rowLine(`Cashier: ${first.billedByName || ''}`.trimEnd(), `Bill No.: ${first.tokenNumber ?? checkNo}`, cols));
   } else {
     if (layout.showCustomerInfo !== false && first.customerName) {
@@ -686,7 +737,7 @@ export function buildEscPosSessionInvoice({
     parts.push(bufBold(true), bufLine(
       first.tokenNumber != null ? `BILL NO: ${checkNo} / Token: ${first.tokenNumber}` : `BILL NO: ${checkNo}`
     ), bufBold(false));
-    if (table?.tableNumber != null) parts.push(bufLine(`TABLE NO: ${table.tableNumber}`));
+    if (table?.label || table?.tableNumber != null) parts.push(bufLine(`TABLE NO: ${table?.label || table?.tableNumber}`));
     parts.push(rowLine(
       `DATE: ${now.toLocaleString('en-IN', {
         timeZone: tz, day: '2-digit', month: '2-digit', year: '2-digit',
@@ -876,19 +927,42 @@ export async function queuePrintJob(restaurantId, buffer, opts = {}) {
       type: job.type,
     };
     const keyRoom = agentKeyRoom(restaurantId, job.printerKey);
-    let owners = [];
+    // Exactly ONE agent may be handed a job.
+    //
+    // Several copies of the agent app on the same counter PC all authenticate with
+    // the same token and all join this room, so a room-wide emit gives the same
+    // ticket to every one of them and that many slips come out of the printer. The
+    // database cannot catch it: the ack is a conditional update on status
+    // 'pending', so the first ack wins and the rest are silent no-ops — the job
+    // still reads status 'printed', attempts 1, looking perfectly normal. Live on
+    // Jalaram: five agent instances, every KOT and every bill printed five times,
+    // with nothing in the job record to show for it.
+    //
+    // Addressing one socket makes the duplicate structurally impossible, rather
+    // than relying on the counter PC only ever running one copy.
+    const pickAgent = async (room) => {
+      const sockets = await _io.in(room).fetchSockets();
+      if (!sockets.length) return null;
+      // Newest connection wins — if older sockets are zombies from a crashed
+      // instance, the one that just handshook is likeliest to still be alive.
+      return sockets.reduce((a, b) => ((b.handshake?.issued || 0) > (a.handshake?.issued || 0) ? b : a));
+    };
     try {
-      owners = await _io.in(keyRoom).fetchSockets();
+      // Falls back to any agent when nobody claims the key: it prints on its
+      // default printer, which beats the ticket expiring unprinted in an hour.
+      const target = (await pickAgent(keyRoom)) || (await pickAgent(agentRoom(restaurantId)));
+      if (target) {
+        _io.to(target.id).emit('print:job', payload);
+      } else {
+        // No agent connected at all. The job stays pending and is replayed by the
+        // print-agent connect handler in the socket layer when one next appears.
+        console.warn(`[printer] no print agent connected for ${job.printerKey}; job ${job._id} left pending`);
+      }
     } catch (err) {
       // Adapter hiccup (Redis in cluster mode) — a print must not depend on it.
-      console.error('[printer] key-room lookup failed, broadcasting:', err.message);
-    }
-    if (owners.length) {
+      // Broadcasting risks a duplicate, which still beats a ticket that never prints.
+      console.error('[printer] agent lookup failed, broadcasting:', err.message);
       _io.to(keyRoom).emit('print:job', payload);
-    } else {
-      // Nobody claims this key. Still send it: the agent falls back to its default
-      // printer, which beats the ticket expiring unprinted an hour later.
-      _io.to(agentRoom(restaurantId)).emit('print:job', payload);
     }
   }
   console.log(`[printer] Queued ${job.type} print job ${job._id} (printerKey=${job.printerKey})`);

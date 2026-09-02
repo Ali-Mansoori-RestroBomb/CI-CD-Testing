@@ -124,6 +124,11 @@ const OrderSchema = new Schema(
     checkNumber: { type: String, index: true },
     roundSeq: { type: Number, default: 1 }, // 1 = first round / standalone; 2,3… = later rounds
     tokenNumber: { type: Number },
+    // Business day the CURRENT tokenNumber was minted on — not createdAt, which
+    // never changes. Lets the token-rollover sweep (cron.service.js) tell "was
+    // this number minted before today's business day rolled over" for a
+    // standalone counter/Flash-POS tab (no TableSession to track it on).
+    tokenMintedAt: { type: Date, default: null },
     orderType: { type: String, enum: ['dine_in', 'delivery', 'counter'], required: true },
     /**
      * Intake channel — which surface created this order. Distinguishes the three
@@ -137,10 +142,27 @@ const OrderSchema = new Schema(
     intake: { type: String, enum: ['pos', 'self_qr', 'kiosk', 'qr_dinein', 'online'], default: 'pos' },
     tableId: { type: Schema.Types.ObjectId, ref: 'Table' },
     tableNumber: { type: Number },
+    /**
+     * Table.label at punch time (e.g. "P-1" for a spot the owner numbers
+     * differently from its internal `tableNumber`). Snapshotted, same reason
+     * billedByName is: a table relabelled tomorrow must not rewrite what a
+     * ticket already printed. Falls back to tableNumber wherever this is
+     * absent (every order punched before this field existed, or a table with
+     * no custom label).
+     */
+    tableLabel: { type: String },
     sessionId: { type: Schema.Types.ObjectId, ref: 'TableSession' },
     customerId: { type: Schema.Types.ObjectId, ref: 'Customer' },
     customerName: { type: String },
     customerPhone: { type: String },
+    /**
+     * Staff display name at punch time — printed on the classic bill's
+     * "Cashier:" line. Snapshotted, not a ref: a captain who is renamed or
+     * deactivated tomorrow must not change who a printed bill says rang it.
+     * Absent on the unauthenticated diner endpoint (no staff involved) and on
+     * any order created before this field existed.
+     */
+    billedByName: { type: String },
     /** Order source for cloud kitchens: direct (PWA), swiggy, zomato, other. */
     source: { type: String, enum: ['direct', 'swiggy', 'zomato', 'other'], default: 'direct' },
     /** Offline-mode provenance — set when an order was created on a disconnected
@@ -486,6 +508,7 @@ OrderSchema.pre('save', async function (next) {
       offset = businessDayOffsetMinutes(r);
     }
     this.tokenNumber = await getNextToken(this.restaurantId, tz, offset);
+    this.tokenMintedAt = new Date();
   }
   next();
 });
@@ -583,6 +606,9 @@ OrderSchema.index({ restaurantId: 1, status: 1, createdAt: -1 });
 // Backs the ETA historical queries (filter by restaurant+status+createdAt window,
 // sort by readyAt) so they use an index instead of an in-memory sort.
 OrderSchema.index({ restaurantId: 1, readyAt: -1 });
+// Backs both the rollover sweep's "still open, not yet on today's token" scan and
+// listOrders's tokenMintedAt-based day-membership candidate pass.
+OrderSchema.index({ restaurantId: 1, tokenMintedAt: -1 });
 OrderSchema.index({ sessionId: 1 });
 OrderSchema.index({ customerId: 1 });
 OrderSchema.index({ 'payment.gatewayOrderId': 1 }, { sparse: true });

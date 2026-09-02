@@ -390,6 +390,10 @@ export async function login(req, res, next) {
       restaurantId: staff.restaurantId.toString(),
       email: staff.email,
       role: staff.role,
+      // So a captain's bill line and the POS header can name them without an
+      // extra lookup on every request. Rides in the token like modulePerms —
+      // a renamed staff member gets it on next sign-in, not retroactively.
+      name: staff.name || null,
       // Module ticks ride in the token (#28). Editing them revokes this staff's
       // sessions, so a narrowed member is re-issued a token on next sign-in
       // rather than keeping stale access.
@@ -403,6 +407,7 @@ export async function login(req, res, next) {
         restaurantId: staff.restaurantId,
         email: staff.email,
         role: staff.role,
+        name: staff.name || null,
         permissions: modulePerms,
       },
     });

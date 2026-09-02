@@ -162,6 +162,27 @@ async function dispatchOp(parentReq, restaurantId, op) {
 }
 
 /**
+ * Did this op fail only because what it asked for is already true?
+ *
+ * A replayed op is a statement of intent from a device that was offline, and
+ * intent can be satisfied while it waits. "Close the bill on table 7" against a
+ * table with no open session is the desired end state, not a failure — the till
+ * closed it in the meantime. Calling that failed dead-letters the op and puts
+ * "N actions on this device could not be saved" in front of staff, over work
+ * that was never lost.
+ *
+ * Deliberately narrow. Only close-the-bill is idempotent this way: its goal is
+ * an end state that either holds or does not. A rejection that turns on
+ * authority or payload (a cancel needing a password) is a real refusal and must
+ * keep surfacing, and a create is guarded separately by the clientOpId index —
+ * never treat one as already-done, or a genuinely lost order goes quiet.
+ */
+function isAlreadySatisfied(op, err) {
+  if (op?.opType !== 'bill_done') return false;
+  return /no open session for this table/i.test(String(err?.message ?? err));
+}
+
+/**
  * POST /restaurants/:rid/offline/replay  { ops: [...] }
  * Idempotent op-log replay. Dedupes by (restaurantId, clientOpId) via OfflineOpAudit
  * and the Order offline.clientOpId unique index; dispatches each op to the existing
@@ -207,6 +228,19 @@ export async function replayOps(req, res, next) {
             { upsert: true },
           ).catch(() => {});
           results.push({ clientOpId, status: 'duplicate', serverId: existing._id, orderNumber: existing.orderNumber });
+        } else if (isAlreadySatisfied(op, err)) {
+          // The op asked for an end state that already holds. Closing a bill on
+          // a table with no open session is not a failure — it is the very thing
+          // the op wanted, done already (usually by the till while this device
+          // was offline). Reporting it as failed dead-letters the op and raises
+          // "N actions could not be saved" on the device, sending staff to
+          // support over work that was never lost. Live at Jalaram: five of six
+          // stuck actions were exactly this.
+          await OfflineOpAudit.create({
+            restaurantId, clientOpId, opType: op.opType, status: 'applied',
+            clientTs: op.clientTs,
+          }).catch(() => {});
+          results.push({ clientOpId, status: 'duplicate' });
         } else {
           // Tell the client whether retrying is pointless. Without this every
           // failure is retried for ever, and a queued op keeps overriding the

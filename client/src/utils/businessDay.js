@@ -17,31 +17,24 @@ function parseTimeToMinutes(s) {
   return h * 60 + min;
 }
 
-/** Earliest opening time across non-closed operating-hours days, or null. */
-function deriveOffsetFromHours(restaurant) {
-  const hours = restaurant?.settings?.operatingHours;
-  if (!Array.isArray(hours) || hours.length === 0) return null;
-  let min = null;
-  for (const h of hours) {
-    if (h?.closed) continue;
-    const o = parseTimeToMinutes(h.opens);
-    if (o == null) continue;
-    if (min == null || o < min) min = o;
-  }
-  return min;
-}
-
 /**
  * Minutes past midnight at which the outlet's business day starts.
- * Explicit non-midnight businessDayStart wins; else derive from operating hours;
- * else 00:00. Matches server businessDayOffsetMinutes.
+ *
+ * SINGLE deterministic source, matching server/src/utils/operatingHours.js
+ * exactly: the explicit `settings.businessDayStart`, defaulting to 00:00
+ * (calendar day) when unset. Deliberately no "derive from operating hours"
+ * fallback — that used to exist here (and briefly diverged from the server,
+ * which had already dropped it) and caused a real bug: an outlet with an
+ * explicit `businessDayStart: "00:00"` had that treated as falsy and fell
+ * through to deriving from its opening hour instead, so during the overnight
+ * gap between real midnight and that derived hour, this file's "today" and
+ * the server's "today" disagreed — the Orders page's "Today" filter and
+ * Analytics both asked for the wrong calendar day, while the Dashboard (which
+ * asks the server, not this file) stayed correct the whole time.
  */
 export function businessDayOffsetMinutes(restaurant) {
   const explicit = parseTimeToMinutes(restaurant?.settings?.businessDayStart);
-  if (explicit != null && explicit !== 0) return explicit;
-  const derived = deriveOffsetFromHours(restaurant);
-  if (derived != null) return derived;
-  return explicit ?? 0;
+  return explicit != null ? explicit : 0;
 }
 
 const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];

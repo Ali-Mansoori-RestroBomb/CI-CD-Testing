@@ -115,6 +115,7 @@ const BrainPage = lazy(() => import('./pages/owner/BrainPage.jsx'));
 const GroupHome = lazy(() => import('./pages/group/GroupHome.jsx'));
 const GroupReports = lazy(() => import('./pages/group/GroupReports.jsx'));
 const GroupFinance = lazy(() => import('./pages/group/GroupFinance.jsx'));
+const GroupOperations = lazy(() => import('./pages/group/GroupOperations.jsx'));
 const GroupMarketing = lazy(() => import('./pages/group/GroupMarketing.jsx'));
 const GroupOffers = lazy(() => import('./pages/group/GroupOffers.jsx'));
 const GroupBranches = lazy(() => import('./pages/group/GroupBranches.jsx'));
@@ -189,6 +190,7 @@ function App() {
           <Route index element={<Suspense fallback={<PageLoader />}><GroupHome /></Suspense>} />
           <Route path="reports" element={<Suspense fallback={<PageLoader />}><GroupReports /></Suspense>} />
           <Route path="finance" element={<Suspense fallback={<PageLoader />}><GroupFinance /></Suspense>} />
+          <Route path="operations" element={<Suspense fallback={<PageLoader />}><GroupOperations /></Suspense>} />
           <Route path="marketing" element={<Suspense fallback={<PageLoader />}><GroupMarketing /></Suspense>} />
           <Route path="offers" element={<Suspense fallback={<PageLoader />}><GroupOffers /></Suspense>} />
           <Route path="branches" element={<Suspense fallback={<PageLoader />}><GroupBranches /></Suspense>} />

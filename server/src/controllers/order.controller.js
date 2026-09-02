@@ -16,7 +16,7 @@ import { notifyRegisterClosedOnOrder } from '../services/cashRegisterReminder.se
 import { validateDeliverability } from '../services/delivery.service.js';
 import { computeSessionBill, isItemAdjustmentReason, normalizeDiscountType, isItemVoided, orderRawSubtotal } from '../services/sessionBill.service.js';
 import { resyncSessionOrderTotals } from '../services/sessionTotals.service.js';
-import { LIVE_STATUSES, billKeyAddFields } from '../utils/orderRollup.js';
+import { billKeyAddFields, settledMatch } from '../utils/orderRollup.js';
 import {
   printOrderReceipt,
   printTokenSlip,
@@ -30,7 +30,7 @@ import { TENDER_METHODS } from '../utils/paymentTender.js';
 import { isValidPhone, isValidCustomerName } from '../utils/phone.js';
 import { resolveIntake } from '../utils/intake.js';
 import { printOrderKOT, buildEscPosKOT } from '../services/kot.service.js';
-import { areaPrintersFor } from '../utils/areaPrinters.js';
+import { BILL_KEY } from '../utils/printerRoles.js';
 import { sendPushForOrder, getOrderPushContext } from '../services/push.service.js';
 import { sendOrderWhatsApp } from '../services/whatsapp.service.js';
 import { buildOrderInvoiceBuffer } from '../services/whatsapp/orderInvoice.js';
@@ -716,6 +716,7 @@ export async function createOrder(req, res, next) {
       source: orderSource,
       tableId: table?._id,
       tableNumber: table?.tableNumber,
+      tableLabel: table?.label || undefined,
       sessionId,
       customerId: customerId || undefined,
       customerName: customerNameFinal,
@@ -777,8 +778,11 @@ export async function createOrder(req, res, next) {
       orderData.checkNumber = roundNumbering.checkNumber;
       orderData.roundSeq = roundNumbering.roundSeq;
       // Later rounds inherit the bill's daily token (pre-save hook then skips) so the
-      // whole table is ONE "Order #", not one per round.
+      // whole table is ONE "Order #", not one per round. tokenMintedAt must come with it —
+      // otherwise a round added after a rollover mid-bill would look like it's still on
+      // the old business day (see resolveBillKeysInWindow / listOrders day-membership).
       if (roundNumbering.tokenNumber != null) orderData.tokenNumber = roundNumbering.tokenNumber;
+      if (roundNumbering.tokenMintedAt != null) orderData.tokenMintedAt = roundNumbering.tokenMintedAt;
     }
 
     const order = new Order(orderData);
@@ -1218,6 +1222,7 @@ export async function createManualOrder(req, res, next) {
       orderType: isDelivery ? 'delivery' : (isCounter ? 'counter' : 'dine_in'),
       tableId: table._id,
       tableNumber: table.tableNumber,
+      tableLabel: table.label || undefined,
       sessionId: session?._id || undefined,
       tableType: (isCounter || isDelivery) ? 'counter' : table.tableType || 'dine_in',
       serviceArea: resolveServiceArea({
@@ -1227,6 +1232,12 @@ export async function createManualOrder(req, res, next) {
         isCounterOrDelivery: isCounter || isDelivery,
       }),
       isTakeaway: isCounter ? Boolean(isTakeawayBody) : false,
+      // Who punched it — the "Cashier:" line on the classic bill has always read
+      // this field defensively and printed blank, because nothing ever set it.
+      // Snapshotted at punch time, not looked up at print time: a captain who
+      // renames themselves (or leaves) tomorrow must not rewrite who rang a
+      // bill that already printed.
+      billedByName: req.user?.name || undefined,
       customerName: customerName ? String(customerName).trim().slice(0, 100) : undefined,
       customerPhone: customerPhone ? String(customerPhone).trim().slice(0, 20) : undefined,
       items: orderItems,
@@ -1262,8 +1273,11 @@ export async function createManualOrder(req, res, next) {
       orderData.checkNumber = roundNumbering.checkNumber;
       orderData.roundSeq = roundNumbering.roundSeq;
       // Later rounds inherit the bill's daily token (pre-save hook then skips) so the
-      // whole table is ONE "Order #", not one per round.
+      // whole table is ONE "Order #", not one per round. tokenMintedAt must come with it —
+      // otherwise a round added after a rollover mid-bill would look like it's still on
+      // the old business day (see resolveBillKeysInWindow / listOrders day-membership).
       if (roundNumbering.tokenNumber != null) orderData.tokenNumber = roundNumbering.tokenNumber;
+      if (roundNumbering.tokenMintedAt != null) orderData.tokenMintedAt = roundNumbering.tokenMintedAt;
     }
 
     // Offline replay: use the device's leased numbers + stamp the idempotency key.
@@ -2158,29 +2172,94 @@ export async function listOrders(req, res, next) {
           ? new mongoose.Types.ObjectId(restaurantId)
           : filter.restaurantId,
       };
-      const [agg] = await Order.aggregate([
-        { $match: aggMatch },
-        { $addFields: { _groupKey: groupKey } },
-        // $min, not $first — $group has no input order to rely on, and the bill
-        // must sort by when the table opened, matching the merged row's createdAt.
-        { $group: { _id: '$_groupKey', firstAt: { $min: '$createdAt' } } },
+
+      let keys;
+      if (filter.createdAt) {
+        // A bill's "day" for this filter follows its CURRENT token, not when it was
+        // punched — the same question the token-rollover cron answers when it renumbers
+        // a still-open table into the new business day. Otherwise a table renumbered at
+        // midnight (see cron.service.js runTokenRolloverSweep) shows its fresh #1 token
+        // but stays listed under yesterday, which is exactly the inconsistency this was
+        // built to close: the number says "new day" and the list says "old day".
+        //
+        // tokenMintedAt is set once per bill (at mint, and again by the rollover cron)
+        // and — since checkNumber.service.js's reserveRoundNumbering copies it onto every
+        // later round too — every live round of a bill agrees on the same value. So unlike
+        // createdAt (which genuinely differs per round and needs the candidate/re-verify
+        // dance below it replaces), a bill's day can be read off ANY one of its rounds
+        // directly, no unbounded re-fetch-and-verify needed for membership itself.
+        //
+        // The one exception: bills that predate this field entirely (tokenMintedAt is
+        // null on every round) have no token-based day to fall back on — those keep using
+        // their true opening time (min createdAt across all rounds), exactly as before,
+        // so historical dates are unaffected.
+        const { createdAt: dateRange, ...aggMatchNoDate } = aggMatch;
+        // $and, not a spread-in $or key: aggMatchNoDate can already own an $or (e.g. the
+        // search filter matches customerName/customerPhone/orderNumber) — overwriting it
+        // with a second top-level $or would silently drop the search filter here.
+        // Cheap candidate pass: a bill qualifies as a candidate if EITHER signal touches
+        // the window — broadened from the old createdAt-only match so a bill opened days
+        // ago but rolled over into today isn't missed just because its createdAt is old.
+        const candidates = await Order.aggregate([
+          { $match: { $and: [aggMatchNoDate, { $or: [{ createdAt: dateRange }, { tokenMintedAt: dateRange }] }] } },
+          { $addFields: { _groupKey: groupKey } },
+          { $group: { _id: '$_groupKey' } },
+        ]);
+        const candidateKeys = candidates.map((c) => c._id).filter(Boolean);
+        const allRounds = candidateKeys.length
+          ? await Order.aggregate([
+            { $match: { $and: [aggMatchNoDate, { $or: [{ sessionId: { $in: candidateKeys } }, { _id: { $in: candidateKeys } }] }] } },
+            { $addFields: { _groupKey: groupKey } },
+            { $project: { _groupKey: 1, createdAt: 1, tokenMintedAt: 1 } },
+          ])
+          : [];
+        const byGroup = new Map();
+        for (const r of allRounds) {
+          const k = String(r._groupKey);
+          let g = byGroup.get(k);
+          if (!g) { g = { key: r._groupKey, createdDay: null, tokenDay: null }; byGroup.set(k, g); }
+          if (r.createdAt && (!g.createdDay || r.createdAt < g.createdDay)) g.createdDay = r.createdAt;
+          if (r.tokenMintedAt && (!g.tokenDay || r.tokenMintedAt < g.tokenDay)) g.tokenDay = r.tokenMintedAt;
+        }
+        const inWindow = (d) => d && d >= dateRange.$gte && d < dateRange.$lt;
+        const matched = [...byGroup.values()]
+          .map((g) => ({ key: g.key, day: g.tokenDay || g.createdDay }))
+          .filter((g) => inWindow(g.day));
         // _id breaks ties so a page boundary cannot drop or repeat a bill when two
-        // sessions opened in the same millisecond.
-        { $sort: { firstAt: sortDir, _id: 1 } },
-        {
-          $facet: {
-            page: [{ $skip: parsedSkip }, { $limit: parsedLimit }],
-            count: [{ $count: 'n' }],
+        // bills land on the same millisecond.
+        matched.sort((a, b) => {
+          const diff = sortDir === 1 ? a.day - b.day : b.day - a.day;
+          if (diff !== 0) return diff;
+          const ka = String(a.key); const kb = String(b.key);
+          return ka < kb ? -1 : ka > kb ? 1 : 0;
+        });
+        total = matched.length;
+        keys = matched.slice(parsedSkip, parsedSkip + parsedLimit).map((g) => g.key);
+      } else {
+        const [pageAgg] = await Order.aggregate([
+          { $match: aggMatch },
+          { $addFields: { _groupKey: groupKey } },
+          { $group: { _id: '$_groupKey', firstAt: { $min: '$createdAt' } } },
+          { $sort: { firstAt: sortDir, _id: 1 } },
+          {
+            $facet: {
+              page: [{ $skip: parsedSkip }, { $limit: parsedLimit }],
+              count: [{ $count: 'n' }],
+            },
           },
-        },
-      ]);
-      const keys = (agg?.page || []).map((g) => g._id).filter(Boolean);
-      total = agg?.count?.[0]?.n || 0;
+        ]);
+        keys = (pageAgg?.page || []).map((g) => g._id).filter(Boolean);
+        total = pageAgg?.count?.[0]?.n || 0;
+      }
+      keys = keys.filter(Boolean);
+      // filter is re-applied, not dropped: a status/payment filter must narrow the
+      // ROUNDS too, exactly as it did before grouping existed. createdAt is deliberately
+      // excluded here — once a bill has qualified for this page, every one of its rounds
+      // belongs on it regardless of that round's own timestamp (see above). Wrapped in
+      // $and because `filter` may already own $or (search) and $and (tender).
+      const { createdAt: _omitCreatedAt, ...rowFilter } = filter;
       orders = keys.length
-        // filter is re-applied, not dropped: a status/payment filter must narrow
-        // the ROUNDS too, exactly as it did before grouping existed. Wrapped in
-        // $and because `filter` may already own $or (search) and $and (tender).
-        ? await Order.find({ $and: [filter, { $or: [{ sessionId: { $in: keys } }, { _id: { $in: keys } }] }] })
+        ? await Order.find({ $and: [rowFilter, { $or: [{ sessionId: { $in: keys } }, { _id: { $in: keys } }] }] })
           .sort({ createdAt: sortDir })
           .lean()
         : [];
@@ -2261,26 +2340,30 @@ export async function ordersSummary(req, res, next) {
     // Bogus/internal punches aren't sales — count them separately and keep them out of the totals.
     const internalMatch = { ...match, 'internal.isInternal': true };
     match['internal.isInternal'] = { $ne: true };
-    // Action-bar counts span EVERY status (incl. pending_approval / cancelled), so capture
-    // the match before the live-status filter narrows the sales figures below.
+    // Action-bar counts span EVERY status (incl. pending_approval / cancelled) and
+    // every payment state (to_settle is literally "not yet paid") — capture the
+    // match before settledMatch narrows it for the sales figures below.
     const actionMatch = { ...match };
-    // Only live (non-cancelled/rejected) orders count toward the summary — mirrors the
-    // dashboard today-summary so the two pages agree. Cancelled/voided orders are
-    // excluded from both the count and the revenue.
-    match.status = { $in: LIVE_STATUSES };
+
+    // Revenue figures (totals/byKind/topItem) count only SETTLED bills — live,
+    // non-cancelled status AND payment.status='paid' — dated by when they were
+    // paid (payment.paidAt), not punched. See settledMatch (orderRollup.js) and
+    // 2026-08-30-settlement-based-revenue-recognition-design.md.
+    const { createdAt: dateRange, ...matchNoDate } = match;
+    const salesMatch = settledMatch(matchNoDate, dateRange);
 
     const [totals, byKind, topItem, internalCount, actionAgg] = await Promise.all([
       // Count DISTINCT bills (dine-in rounds sharing a session collapse to one order),
       // then sum their revenue — so multi-round bills count once, not once per round.
       Order.aggregate([
-        { $match: match },
+        { $match: salesMatch },
         billKeyAddFields,
         { $group: { _id: '$_billKey', total: { $sum: { $ifNull: ['$total', 0] } } } },
         { $group: { _id: null, count: { $sum: 1 }, revenue: { $sum: '$total' } } },
       ]),
       // Per-channel bill counts + revenue (rounds of one bill counted once).
       Order.aggregate([
-        { $match: match },
+        { $match: salesMatch },
         billKeyAddFields,
         {
           $group: {
@@ -2294,7 +2377,7 @@ export async function ordersSummary(req, res, next) {
         { $group: { _id: '$_id.kind', count: { $sum: 1 }, revenue: { $sum: '$total' } } },
       ]),
       Order.aggregate([
-        { $match: match },
+        { $match: salesMatch },
         { $unwind: '$items' },
         { $group: { _id: '$items.name', qty: { $sum: '$items.quantity' } } },
         { $sort: { qty: -1 } },
@@ -3113,18 +3196,15 @@ export async function printOrderEscpos(req, res, next) {
         ? buildEscPosBillReceipt(order, restaurant, rounds ? { sessionOrders: rounds } : {})
         : buildEscPosOrderReceipt(order, restaurant);
     /**
-     * This was hardcoded to the generic 'bill' key, so the manual Print button
-     * ignored service-area routing entirely — every hall's bill funnelled to
-     * whichever printer that generic key happened to be bound to (Main Counter,
-     * at Jalaram), even though AC-1/AC-2/Non-AC each have their OWN configured
-     * printer and 99%+ of orders already carry the correct serviceArea to route
-     * on. Settle (markBillDone) and the auto-print-on-punch path both already
-     * call areaPrintersFor; this is the one path that did not.
+     * Deliberately NOT area-routed: this is the manual Print/Reprint action —
+     * the original bill already went to the table's area printer automatically
+     * via printOrderReceipt (order create/settle) or markBillDone. A staffer
+     * reprinting a lost or disputed bill needs it at the counter where they're
+     * standing, not chasing it to a hall printer across the restaurant.
      */
-    const { billKey } = areaPrintersFor(order, restaurant);
     await queuePrintJob(restaurantId, buf, {
       type: 'receipt',
-      printerKey: billKey,
+      printerKey: BILL_KEY,
       label: `${type === 'bill' ? 'Bill' : 'Receipt'} #${order.orderNumber || orderId}`,
     });
     res.json({ ok: true });
@@ -4241,6 +4321,7 @@ export async function moveOrderToTable(req, res, next) {
     order.isTakeaway = false;
     order.tableId = table._id;
     order.tableNumber = table.tableNumber;
+    order.tableLabel = table.label || undefined;
     order.sessionId = session._id;
     await order.save();
 

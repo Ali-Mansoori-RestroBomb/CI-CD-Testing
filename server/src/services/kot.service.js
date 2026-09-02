@@ -94,16 +94,32 @@ export function buildEscPosKOT(order, restaurant, opts = {}) {
   const hh = timeParts.find((p) => p.type === 'hour')?.value ?? '00';
   const mm = timeParts.find((p) => p.type === 'minute')?.value ?? '00';
   const checkNo = o.checkNumber || o.orderNumber || '';
-  const roundSuffix = o.roundSeq && o.roundSeq > 1 ? ` · Round ${o.roundSeq}` : '';
-  parts.push(bufLine(`${checkNo}${roundSuffix}          ${hh}:${mm}`));
+  // ASCII hyphen, not a middle dot — bufLine strips anything outside \x20-\x7E to
+  // "?" (thermal printers are single-byte codepages), so a "·" here has always
+  // printed as "Token #42 ? Round 2", never the separator it looks like in the code.
+  const roundSuffix = o.roundSeq && o.roundSeq > 1 ? ` - Round ${o.roundSeq}` : '';
+  // The classic bill template already leads with the daily token ("Bill No.: 48")
+  // instead of the internal ORD-XXXX id — see escPosOrderBody/buildEscPosSessionInvoice.
+  // The KOT used to be the one surface still leading with ORD-XXXX; same gate, same rule,
+  // so a captain reading the kitchen ticket and the bill sees the same number on both.
+  const tokenLed = restaurant?.settings?.billLayout?.template === 'classic' && o.tokenNumber != null;
+  const headerNo = tokenLed ? `Token #${o.tokenNumber}` : checkNo;
+  parts.push(bufLine(`${headerNo}${roundSuffix}          ${hh}:${mm}`));
   const meta = [];
-  if (o.tableNumber != null) meta.push(`Table ${o.tableNumber}`);
-  if (o.tokenNumber != null) meta.push(`Token #${o.tokenNumber}`);
+  // tableLabel (e.g. "P-1") wins over the raw spot number when the owner has
+  // given the spot its own name — a captain reading the ticket keys off the
+  // label printed on the table, not the internal tableNumber.
+  if (o.tableLabel || o.tableNumber != null) meta.push(`Table ${o.tableLabel || o.tableNumber}`);
+  // Not repeated when it already led the header above.
+  if (!tokenLed && o.tokenNumber != null) meta.push(`Token #${o.tokenNumber}`);
   if (meta.length) parts.push(bufLine(meta.join('    ')));
 
   parts.push(bufLine(channelLabel(o)));
 
-  if (o.staffName) parts.push(bufLine(`Server: ${o.staffName}`));
+  // Was `o.staffName`, a field that has never existed on Order — this line has
+  // silently never printed. billedByName is the captain who punched the order
+  // (snapshotted at creation), the same field the classic bill's "Cashier:" line reads.
+  if (o.billedByName) parts.push(bufLine(`Captain: ${o.billedByName}`));
 
   parts.push(bufLine('-'.repeat(cols)));
 
