@@ -80,8 +80,29 @@ export function createOpLog({ dir }) {
     }
   };
 
-  const write = (record) => {
+  /**
+   * The append-mode descriptor, opened once and held. Lazily, because a hub that
+   * never takes an op should not create the file just by starting up.
+   */
+  let fd = null;
+
+  const closeFd = () => {
+    if (fd === null) return;
+    try { fs.closeSync(fd); } catch { /* already gone — nothing to salvage */ }
+    fd = null;
+  };
+
+  const openFd = () => {
+    if (fd !== null) return fd;
     fs.mkdirSync(dir, { recursive: true });
+    // 'a' — every write lands at the end of the file as one atomic positioned
+    // write, whatever else has the file open. The mode applies on creation only,
+    // matching the `{ mode: 0o600 }` the previous appendFileSync passed.
+    fd = fs.openSync(file, 'a', 0o600);
+    return fd;
+  };
+
+  const write = (record) => {
     // If the file's current tail is NOT terminated (a power cut left a torn,
     // newline-less line behind — see the torn-final-line test), a plain append
     // would concatenate this write onto that garbled tail: one unparseable
@@ -90,7 +111,38 @@ export function createOpLog({ dir }) {
     // (still unparseable, but ISOLATED) line, so only the truly torn record is
     // ever lost — never the one written after it.
     const prefix = terminated ? '' : '\n';
-    fs.appendFileSync(file, `${prefix}${JSON.stringify(record)}\n`, { mode: 0o600 });
+    const bytes = Buffer.from(`${prefix}${JSON.stringify(record)}\n`, 'utf8');
+    try {
+      const handle = openFd();
+      // Looped, not a bare writeSync: a short write is vanishingly unlikely on a
+      // regular file, but "vanishingly unlikely" is what a torn line is made of.
+      let written = 0;
+      while (written < bytes.length) {
+        written += fs.writeSync(handle, bytes, written, bytes.length - written);
+      }
+      // THE POINT OF THIS MODULE. `appendFileSync` returns when the bytes reach the
+      // page cache; the platter is seconds to tens of seconds behind. The client
+      // discards its own copy of the op the moment `/hub/ops` answers
+      // (offlineOutbox.js's persistOp) and the kitchen is told about the order
+      // immediately after this returns (api.js's `emit`), so between those two
+      // points the hub's disk is the SOLE holder of the shift's takings. A power
+      // cut — the canonical failure this feature exists to survive — must not be
+      // able to eat an order that was already acked, cooked and printed. A shift is
+      // hundreds of rows; the cost of an fsync each is irrelevant next to that.
+      fs.fsyncSync(handle);
+    } catch (err) {
+      // Drop the descriptor so the next append reopens rather than reusing one that
+      // may be in an unknown state, and assume the tail is now unterminated: if this
+      // write got part-way out, the next one must isolate it as its own line instead
+      // of concatenating onto it.
+      closeFd();
+      terminated = false;
+      // Rethrown, never swallowed. `/hub/ops` answers 500, `postOpToHub` returns
+      // null, and the punch falls back to the device's own outbox — from where
+      // syncNow drains it back to the hub. Swallowing this would ack an order that
+      // is not on disk, which is the exact thing this function exists to prevent.
+      throw err;
+    }
     terminated = true;
   };
 
@@ -137,5 +189,14 @@ export function createOpLog({ dir }) {
       }
     },
     count() { return entries.length; },
+    /**
+     * Release the held descriptor. The hub holds one op-log for the life of the
+     * process, so production only reaches this when the server closes; tests call it
+     * so a run that creates many logs does not hold a descriptor per temp dir.
+     *
+     * Not a shutdown: every write is already on the platter before it returns, and a
+     * later append simply reopens.
+     */
+    close() { closeFd(); },
   };
 }

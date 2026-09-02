@@ -267,6 +267,11 @@ export async function startHubServer({
     emitSynced,
     close: () => new Promise((resolve) => {
       clearInterval(sweepTimer);
+      // Release the op-log's held descriptor (opLog.js keeps one open so every
+      // append can fsync without reopening). Not a flush — every record is already
+      // on the platter — just tidiness, so a re-entrant launchAgent() does not leak
+      // a descriptor per settings save. A later append reopens on its own.
+      try { opLog.close(); } catch { /* nothing to salvage from a close */ }
       // io.close() also closes the underlying http.Server it was attached to (it
       // was handed one, not asked to create its own) — see socket.io's Server#close.
       // Closing only `server` here would leave every connected socket dangling.
