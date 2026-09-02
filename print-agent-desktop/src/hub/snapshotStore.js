@@ -1,6 +1,7 @@
 // print-agent-desktop/src/hub/snapshotStore.js
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 
 const FILE = 'snapshot.json';
 
@@ -23,7 +24,8 @@ function isWellFormed(s) {
   return !!s && typeof s === 'object'
     && typeof s.version === 'string' && s.version.length > 0
     && !!s.restaurant && typeof s.restaurant === 'object'
-    && Array.isArray(s.menuItems) && Array.isArray(s.tables) && Array.isArray(s.staff);
+    && Array.isArray(s.categories) && Array.isArray(s.menuItems)
+    && Array.isArray(s.tables) && Array.isArray(s.staff);
 }
 
 /**
@@ -33,36 +35,74 @@ function isWellFormed(s) {
  * snapshot or the whole new one — never a truncated JSON document. This runs on the
  * same machine, during the same power cuts, as the bundle download.
  *
+ * The temp file carries a per-call PID + random suffix rather than a fixed name.
+ * Nothing in this module serialises overlapping calls — the caller is expected to
+ * (lifecycle.js keeps a syncInFlight guard for exactly this) — but a fixed temp name
+ * would mean two overlapping syncs could interleave: one writes tmp, the other
+ * overwrites it and renames first, then the first's own rename throws ENOENT (or,
+ * worse, silently publishes the wrong body under the wrong reported version). A
+ * unique name per call makes that impossible even if a future caller forgets to
+ * serialise — defence at this layer in addition to the one above it.
+ *
+ * Every filesystem call on the write path is guarded. A Windows EPERM/EBUSY — a file
+ * indexer or antivirus holding snapshot.json open for an instant — must not throw out
+ * of this function's documented result shape; a caller relying on `{ error }` rather
+ * than its own try/catch would otherwise see an unhandled rejection during the exact
+ * outage this feature exists to survive. See bundleStore.js's swap for the same
+ * reasoning applied to its own write path.
+ *
  * A 403 means this device is no longer the designated hub, which is a normal outcome
  * (the owner moved the role) and is reported distinctly so the caller can stop the hub
  * rather than retry for ever.
  */
 export async function syncSnapshot({ serverUrl, agentToken, dir, fetchImpl = fetch }) {
   const base = String(serverUrl || '').replace(/\/$/, '');
-  let body;
+  // Read once, up front — nothing below writes to `dir` before the checks that use
+  // this, so every early-return reports the version that was actually on disk when
+  // the call started, and that file is never touched by any of those paths.
+  const current = readSnapshot(dir);
+  const fail = (error) => ({ error, version: current?.version || null, dir });
+
+  let res;
   try {
-    const res = await fetchImpl(`${base}/api/v1/print-agent/hub-snapshot`, {
+    res = await fetchImpl(`${base}/api/v1/print-agent/hub-snapshot`, {
       headers: { Authorization: `Bearer ${agentToken}` },
     });
-    if (res.status === 403) return { error: 'not-hub', version: readSnapshot(dir)?.version || null, dir };
-    if (!res.ok) return { error: 'unreachable', version: readSnapshot(dir)?.version || null, dir };
+  } catch {
+    return fail('unreachable');
+  }
+
+  if (res.status === 403) return fail('not-hub');
+  if (!res.ok) return fail('unreachable');
+
+  let body;
+  try {
     body = await res.json();
   } catch {
-    return { error: 'unreachable', version: readSnapshot(dir)?.version || null, dir };
+    // A 200 whose body isn't even JSON (an HTML error page, a captive portal) is the
+    // same "cloud lied about success" case the shape check below exists for — refuse
+    // it the same way, not as a network failure the caller might sensibly retry as-is.
+    return fail('bad-snapshot');
   }
 
-  if (!isWellFormed(body)) {
-    return { error: 'bad-snapshot', version: readSnapshot(dir)?.version || null, dir };
-  }
+  if (!isWellFormed(body)) return fail('bad-snapshot');
 
-  const current = readSnapshot(dir);
   if (current && current.version === body.version) {
     return { version: body.version, skipped: true, dir };
   }
 
-  fs.mkdirSync(dir, { recursive: true });
-  const tmp = path.join(dir, `${FILE}.tmp`);
-  fs.writeFileSync(tmp, JSON.stringify(body));
-  fs.renameSync(tmp, path.join(dir, FILE));
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    const tmp = path.join(dir, `${FILE}.${process.pid}-${crypto.randomBytes(6).toString('hex')}.tmp`);
+    // mode 0o600: unlike config.json (one device's own token), this file holds the
+    // whole staff roster including password hashes. Windows ignores the mode bits and
+    // %APPDATA% is already per-user ACL'd, so this buys little on the actual
+    // deployment target — but it's correct on any POSIX host and costs nothing.
+    fs.writeFileSync(tmp, JSON.stringify(body), { mode: 0o600 });
+    fs.renameSync(tmp, path.join(dir, FILE));
+  } catch {
+    return fail('write-failed');
+  }
+
   return { version: body.version, skipped: false, dir };
 }
