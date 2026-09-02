@@ -161,6 +161,23 @@ export function createHubApi({
    * (hubSnapshot.controller.js leaves it out on purpose — 2A only served reads). There
    * is nothing here to check that role's permissions against, and reading that absence
    * as "allow" would be exactly the fail-open this gate exists to prevent.
+   *
+   * A non-custom role whose `permissions` array is non-empty (per-staff module ticks,
+   * #28) is refused too, for the same reason. `requirePosPunch` on the cloud runs
+   * `enforceModulePermissions` as its third stage: an owner can restrict a manager to
+   * (say) Inventory only, and the cloud refuses that manager a punch. Faithfully
+   * porting `enforceModulePermissions` here would mean copying its ~500-line route-map
+   * (server/src/config/modules.js) into the agent package — a second implementation of
+   * that rule, which is exactly the seam this whole design exists to avoid, and it
+   * would need a new cross-package dependency `pkg` cannot bundle. So the hub instead
+   * DECLINES a restricted staff member outright rather than risk evaluating the
+   * restriction wrong: `hubSnapshot.controller.js` already puts `permissions` on the
+   * roster, so the hub has the data and must not ignore it — an owner-restricted
+   * manager punching freely through the hub would not defer their restriction, it
+   * would ERASE it, since hub-replay authenticates by agent token and never re-checks
+   * per-op. Under-granting (a legitimately-narrow permission set that WOULD have
+   * allowed this specific write on the cloud is refused here too) is the accepted
+   * cost; over-granting is not.
    */
   const requireWriteRole = (req, res, next) => {
     const snap = snapshot();
@@ -174,6 +191,11 @@ export function createHubApi({
     if (current.role === 'custom') {
       return res.status(403).json({
         error: 'custom roles cannot write on the hub — the CustomRole permission preset is not in the snapshot, so the hub cannot tell what this role may do',
+      });
+    }
+    if (Array.isArray(current.permissions) && current.permissions.length > 0) {
+      return res.status(403).json({
+        error: 'this staff member\'s access has been restricted by module permissions, which the hub cannot evaluate — punching and printing are declined here rather than risking over-granting what the owner restricted on the cloud',
       });
     }
     if (!WRITE_ROLES.has(current.role)) {
@@ -269,9 +291,11 @@ export function createHubApi({
    * cost this whole design exists to avoid.
    *
    * `staffId`/`staffRole` are stamped from the SESSION, never from the request body
-   * — a client must not be able to claim to be someone else. Without this the cloud
-   * has no way to know who actually punched a hub-origin order, and had to invent an
-   * owner actor for every single one (Task 1's original design, corrected here).
+   * — a client must not be able to claim to be someone else. The cloud reads them
+   * back PER-OP in dispatchOp (server/src/controllers/offline.controller.js) and
+   * refuses an op that carries neither (server/src/controllers/hubReplay.controller.js)
+   * rather than silently attributing every hub-origin write to the owner — see that
+   * file's own comment for why a single owner actor for the whole batch was wrong.
    */
   router.post('/hub/ops', requireSession, requireWriteRole, (req, res) => {
     if (!opLog) return res.status(503).json({ error: 'The hub has no op-log yet' });
@@ -284,6 +308,13 @@ export function createHubApi({
     });
     // Fan out AFTER the append, never before: a power cut between the two would
     // otherwise leave a screen cooking something no till will ever bill for.
+    //
+    // Also fires on a DUPLICATE append (the same clientOpId posted twice — a
+    // retried request after a dropped response, say): `entry` is the FIRST
+    // stored record either way, so this re-broadcasts `order:new`/`order:updated`
+    // with the same `_id` a screen has already rendered. Left as-is deliberately:
+    // the client's merge (mergeOps, keyed on `_id`/`clientOpId`) is told to be
+    // idempotent, so a duplicate event is a no-op re-render, not a double order.
     emit(entry);
     res.json({ seq: entry.seq, ref: entry.ref, clientOpId: entry.clientOpId });
   });

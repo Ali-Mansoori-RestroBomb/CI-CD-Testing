@@ -125,6 +125,23 @@ describe('hub print', () => {
       writeSnapshot(dir);
     });
 
+    test('a role with restricted module permissions is refused — proven wired on /hub/print too', async () => {
+      writeSnapshot(dir, [{
+        id: 's-restricted', restaurantId: 'r1', name: 'Restricted Manager', email: 'restricted@x.com',
+        role: 'manager', permissions: ['inventory'], passwordHash: bcrypt.hashSync(PASSWORD, 8),
+      }]);
+      const loginRes = await fetch(`${base}/api/v1/auth/login`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ email: 'restricted@x.com', password: PASSWORD }),
+      });
+      const restrictedCookie = loginRes.headers.get('set-cookie');
+      assert.ok(restrictedCookie);
+      const r = await print({ printerKey: 'kot', escposBytes: 'AAA=' }, restrictedCookie);
+      assert.equal(r.status, 403);
+      assert.match((await r.json()).error, /permission/i);
+      writeSnapshot(dir);
+    });
+
     test('a session outlives a deleted snapshot (hub demoted mid-shift) — refused, not honoured until its 12h TTL', async () => {
       const loginRes = await fetch(`${base}/api/v1/auth/login`, {
         method: 'POST', headers: { 'content-type': 'application/json' },

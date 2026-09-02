@@ -204,6 +204,52 @@ describe('hub ops', () => {
       writeSnapshot(dir);
     });
 
+    test('a role with restricted module permissions is refused — the hub cannot evaluate what an owner restricted', async () => {
+      // requirePosPunch on the cloud runs enforceModulePermissions as its third
+      // stage: an owner can restrict a manager to (say) Inventory only, and the
+      // cloud refuses that manager a punch. The hub has the SAME data
+      // (hubSnapshot.controller.js already puts `permissions` on the roster) but
+      // no way to evaluate the ~500-line module/route map that decides what a
+      // restriction actually covers — porting that would be a second
+      // implementation of the rule. So a restricted staff member is refused
+      // outright, the same as `custom`, rather than risk over-granting what the
+      // owner explicitly narrowed on the cloud.
+      writeSnapshot(dir, [{
+        id: 's-restricted', restaurantId: 'r1', name: 'Restricted Manager', email: 'restricted@x.com',
+        role: 'manager', permissions: ['inventory'], passwordHash: bcrypt.hashSync(PASSWORD, 8),
+      }]);
+      const loginRes = await fetch(`${base}/api/v1/auth/login`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ email: 'restricted@x.com', password: PASSWORD }),
+      });
+      const restrictedCookie = loginRes.headers.get('set-cookie');
+      assert.ok(restrictedCookie, 'sanity: a restricted manager can still log in and read the hub');
+      const r = await post(opBody('restricted-op'), restrictedCookie);
+      assert.equal(r.status, 403);
+      const body = await r.json();
+      assert.match(body.error, /permission/i, 'the error must name the reason, so a stuck shift is diagnosable');
+      writeSnapshot(dir);
+    });
+
+    test('a manager with NO permissions restriction (the common case) still writes freely', async () => {
+      // Sanity check for the fix above: an ABSENT or EMPTY permissions array must
+      // not itself be refused — that is every staff member who was never
+      // restricted, which is the overwhelming majority, and refusing them would
+      // break the hub for everyone the moment this fix shipped.
+      writeSnapshot(dir, [{
+        id: 's-unrestricted', restaurantId: 'r1', name: 'Manager', email: 'unrestricted@x.com',
+        role: 'manager', passwordHash: bcrypt.hashSync(PASSWORD, 8),
+      }]);
+      const loginRes = await fetch(`${base}/api/v1/auth/login`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ email: 'unrestricted@x.com', password: PASSWORD }),
+      });
+      const managerCookie = loginRes.headers.get('set-cookie');
+      const r = await post(opBody('unrestricted-op'), managerCookie);
+      assert.equal(r.status, 200);
+      writeSnapshot(dir);
+    });
+
     test('a session outlives a deleted snapshot (hub demoted mid-shift) — refused, not honoured until its 12h TTL', async () => {
       const loginRes = await fetch(`${base}/api/v1/auth/login`, {
         method: 'POST', headers: { 'content-type': 'application/json' },
