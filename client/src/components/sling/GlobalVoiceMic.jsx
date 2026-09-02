@@ -15,7 +15,8 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import useSlingPosVoice from '../../pages/owner/voice/useSlingPosVoice.js';
 import { resolveWakeConfig } from '../../pages/owner/voice/wakeConfig.js';
 import { wakeEngineFor } from '../../pages/owner/voice/wakeWord.js';
-import { createEmbedder, bestMatch } from '../../pages/owner/voice/speakerEmbed.js';
+import { createEmbedder, verifyOwner } from '../../pages/owner/voice/speakerEmbed.js';
+import { useAuthStore } from '../../store/authStore.js';
 import { numberFromSpeech } from '../../pages/owner/voice/posVoiceLogic.js';
 import { playEarcon } from '../../pages/owner/voice/earcon.js';
 import { speakText } from '../../services/slingSpeaker.js';
@@ -27,6 +28,9 @@ export const pendingOpenKey = (rid) => `sling_pending_open:${rid}`;
 
 export default function GlobalVoiceMic({ restaurant, onQuestion }) {
   const restaurantId = restaurant?._id;
+  // The signed-in person. Their id is what turns the biometric from "is this any
+  // enrolled voice" into "is this THIS person" — see verifyOwner.
+  const user = useAuthStore((s) => s.user);
   const navigate = useNavigate();
   const location = useLocation();
   const enabledPlan = hasPlanFeature(restaurant, 'posVoice');
@@ -88,9 +92,15 @@ export default function GlobalVoiceMic({ restaurant, onQuestion }) {
   const cfg = resolveWakeConfig(restaurant, import.meta.env);
   const wakeFactory = wakeEngineFor(cfg);
 
-  // L2 biometric — load the speaker encoder once when enabled; verifySpeaker embeds the wake
-  // clip and matches it against enrolled voiceprints. If the encoder fails to load we return a
-  // sentinel (never a hard block) so voice degrades to L1-only wake instead of going dead.
+  // L2 biometric — load the speaker encoder once when enabled; verifySpeaker embeds the
+  // wake clip and checks it against THIS person's own voiceprint. If the encoder fails to
+  // load we return a sentinel (never a hard block) so voice degrades to L1-only wake
+  // instead of going dead.
+  //
+  // 1-to-1 against the signed-in staff member, not a search across the restaurant. The
+  // session already answers WHO this is, so the only open question is whether the voice
+  // matches them — which is both more accurate at the same threshold and immune to one
+  // person's print matching another's voice.
   const bio = cfg.biometric;
   const embedderRef = useRef(null);
   useEffect(() => {
@@ -105,7 +115,16 @@ export default function GlobalVoiceMic({ restaurant, onQuestion }) {
         if (!e?.ready) return { label: 'unverified' }; // encoder not ready → don't block (L1)
         const vec = await e.embed(float32);
         if (!vec) return { label: 'unverified' };
-        return bestMatch(vec, bio.enrollments, bio.acceptThreshold);
+        const r = verifyOwner(vec, bio.enrollments, {
+          staffId: user?.id,
+          channel: bio.channel,
+          threshold: bio.acceptThreshold,
+          // A roadside counter is surrounded by strangers, so those stores fail
+          // closed rather than running unprotected. Everywhere else an unenrolled
+          // staff member still works — L1 wake is unaffected.
+          requireEnrollment: bio.requireEnrollment,
+        });
+        return r.ok ? { label: r.reason, score: r.score } : null;
       }
     : undefined;
 

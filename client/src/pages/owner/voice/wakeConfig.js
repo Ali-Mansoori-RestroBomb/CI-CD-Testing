@@ -20,6 +20,16 @@ export function resolveBiometricConfig(restaurant, env = {}) {
   const enrollments = Array.isArray(restaurant?.voiceEnrollments) ? restaurant.voiceEnrollments : [];
   const encoderUrl = env.VITE_SPEAKER_ENCODER_URL || '/wake/speaker_encoder.onnx';
   const acceptThreshold = Number(env.VITE_SPEAKER_ACCEPT) || 0.70;
+  // Which audio path prints are compared on. Verification fails on channel
+  // MISMATCH rather than bandwidth, so the default names the path voice actually
+  // runs over — a Bluetooth headset — not the laptop mic an enrolment might
+  // accidentally be captured on.
+  const channel = env.VITE_SPEAKER_CHANNEL || 'sco16k';
+  // Per-store: fail CLOSED when nobody is enrolled. A roadside counter is
+  // surrounded by strangers, so running unprotected there is worse than making
+  // the operator enrol. Off by default — elsewhere an unenrolled staff member
+  // still works and L1 wake is unaffected.
+  const requireEnrollment = !!restaurant?.flags?.posVoiceRequireEnrollment;
   const enabled = flagOn && enrollments.length > 0 && !!encoderUrl;
-  return { enabled, encoderUrl, enrollments, acceptThreshold };
+  return { enabled, encoderUrl, enrollments, acceptThreshold, channel, requireEnrollment };
 }

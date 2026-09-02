@@ -82,6 +82,10 @@ const NAV_GROUPS = [
     // mobile tab bar. See `landingPathFor` below and
     // `opsNavFlag.test.jsx`'s landing-path-stability tests.
     { to: '/ops', label: 'Ops', flag: 'ops', notLanding: true, roles: ['owner', 'manager', 'supervisor', 'kitchen', 'cashier', 'captain', 'accountant'] },
+    // Every role, because every person who talks to Chotu needs a voiceprint —
+    // a chef most of all, and a chef cannot open Settings. notLanding for the
+    // same reason Ops carries it: this must never become somebody's home screen.
+    { to: '/voice-enroll', label: 'Voice unlock', flag: 'posVoiceBiometric', notLanding: true, roles: ['owner', 'manager', 'supervisor', 'kitchen', 'cashier', 'captain'] },
   ]},
   { section: 'Menu & Spots', cafeSection: 'Menu & Spots', cloudSection: 'Menu', qsrSection: 'Menu & Counter', links: [
     { to: '/menu', label: 'Menu', roles: ['owner', 'manager'] },

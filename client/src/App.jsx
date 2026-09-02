@@ -43,6 +43,7 @@ const RoomOrdersPage = lazy(() => import('./pages/owner/RoomOrdersPage.jsx'));
 const ReviewsPage = lazy(() => import('./pages/owner/ReviewsPage.jsx'));
 const ComplaintsPage = lazy(() => import('./pages/owner/ComplaintsPage.jsx'));
 const OpsPage = lazy(() => import('./pages/owner/OpsPage.jsx'));
+const VoiceEnrollPage = lazy(() => import('./pages/owner/VoiceEnrollPage.jsx'));
 const CustomersPage = lazy(() => import('./pages/owner/CustomersPage.jsx'));
 const SupportPage = lazy(() => import('./pages/owner/SupportPage.jsx'));
 const RidersPage = lazy(() => import('./pages/owner/RidersPage.jsx'));
@@ -256,6 +257,7 @@ function App() {
           <Route path="daily-stock" element={<InventoryRouteGate legacy={<InventoryPage />} next={<UnifiedInventoryPage />} legacyQuery="tab=daily-stock" newQuery="view=register" />} />
           <Route path="prep-today" element={<PrepToday />} />
           <Route path="ops" element={<OpsPage />} />
+          <Route path="voice-enroll" element={<VoiceEnrollPage />} />
           <Route path="shift-reports" element={<Navigate to="/reports/shifts" replace />} />
           <Route path="reports" element={<ReportsLayout />}>
             <Route index element={<Navigate to="/reports/sales" replace />} />

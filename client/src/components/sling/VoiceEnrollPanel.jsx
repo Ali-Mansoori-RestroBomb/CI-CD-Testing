@@ -1,13 +1,22 @@
 // client/src/components/sling/VoiceEnrollPanel.jsx
-// Owner self-enroll for the Sling voice biometric gate. Records ENROLL_TARGET "Suno Chotu"
+// Per-staff voice enrolment for the Sling biometric gate. Whoever is signed in
+// records THEIR OWN voiceprint — a chef who cannot enrol cannot be told apart
+// from a customer at the counter, which is the entire job of the L2 gate. Records ENROLL_TARGET "Suno Chotu"
 // clips, embeds each ON-DEVICE (speaker encoder), averages → a voiceprint, and saves it. Raw
 // audio never leaves the browser — only the non-reversible embedding is POSTed.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createEmbedder } from '../../pages/owner/voice/speakerEmbed.js';
 import { meanNormalize, ENROLL_TARGET, EMBED_DIM } from '../../pages/owner/voice/enrollVoice.js';
 import { listEnrollments, saveEnrollment, deleteEnrollment } from '../../api/voiceEnroll.js';
+import { useAuthStore } from '../../store/authStore.js';
 
 const SR = 16000;
+/**
+ * The path this print is captured on. It must match the path it will be VERIFIED
+ * on — a print taken on a laptop mic false-rejects the same person over an 8 kHz
+ * Bluetooth link — so enrol with the headset connected, the way you will use it.
+ */
+const CAPTURE_CHANNEL = 'sco16k';
 const CLIP_SECONDS = 1.6;
 const ENCODER_URL = import.meta.env.VITE_SPEAKER_ENCODER_URL || '/wake/speaker_encoder.onnx';
 
@@ -52,6 +61,7 @@ async function captureClip(seconds) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export default function VoiceEnrollPanel() {
+  const user = useAuthStore((st) => st.user);
   const [rows, setRows] = useState([]);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
@@ -79,7 +89,14 @@ export default function VoiceEnrollPanel() {
       if (vecs.length < 3) { setStatus('Not enough clear samples — try again'); return; }
       const voiceprint = meanNormalize(vecs);
       setStatus('Saving…');
-      await saveEnrollment({ label: 'My voice', vector: voiceprint, dim: EMBED_DIM });
+      // Name it after the person, so an owner reviewing the roster can tell whose
+      // print is whose. 'My voice' read fine when only the owner could enrol.
+      await saveEnrollment({
+        label: user?.name || user?.email || 'My voice',
+        vector: voiceprint,
+        dim: EMBED_DIM,
+        channel: CAPTURE_CHANNEL,
+      });
       setStatus('Enrolled ✓'); refresh();
     } catch (e) {
       setStatus(`Failed: ${e?.message || 'mic/error'}`);

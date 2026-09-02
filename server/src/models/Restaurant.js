@@ -962,6 +962,14 @@ const RestaurantSchema = new Schema(
        */
       posVoiceSpine: { type: Boolean, default: false },
       /**
+       * Fail CLOSED when nobody is enrolled, instead of letting an unenrolled
+       * voice through on L1 alone. For counters that trade from a roadside or a
+       * crowded floor, where the mic hears strangers all day and the biometric
+       * is the only thing between a passing conversation and the till. OFF by
+       * default: elsewhere a new hire should be able to work on day one.
+       */
+      posVoiceRequireEnrollment: { type: Boolean, default: false },
+      /**
        * Android TV kitchen-screen pairing (Settings → Kitchen & printing →
        * Kitchen screens). OFF everywhere by default per the standing rollout
        * rule — new features ship flag-gated, Sip & Kush first. Gates both the
