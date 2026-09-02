@@ -1,6 +1,11 @@
 // client/src/pages/superadmin/FlagsCard.jsx
 const FLAGS = [
   { key: 'spotMapOrdering', label: 'Spot map ordering (cafe/QSR)' },
+  { key: 'spotMapAreaSections', label: 'Spot map: section per named area' },
+  { key: 'spotMapShortLabels', label: 'Spot map: show a short spot label on the tile' },
+  { key: 'spotMapLargeTiles', label: 'Spot map: larger tiles (fewer per row)' },
+  { key: 'spotMapTakeawayBelow', label: 'Spot map: takeaway cards below the tables' },
+  { key: 'openItems', label: 'Fast POS: open items (typed name + price)' },
   { key: 'unifiedInventoryPage', label: 'Unified inventory page' },
   { key: 'inventoryHome', label: 'Inventory home (Direction D task tiles)' },
 ];

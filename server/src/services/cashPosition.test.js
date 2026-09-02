@@ -47,3 +47,28 @@ test('computes cumulative + today for both pools; reserve-paid still reduces cas
   assert.equal(pos.cashInBank.today, 5000); // 6000 - 1000
   assert.equal(pos.float, 2000);
 });
+
+test('businessDayStart as the STRING Mongoose actually stores (schema type String, default "00:00") — "today" must not silently become "all-time"', async () => {
+  // The test above seeds businessDayStart as a raw *number* via collection.insertOne,
+  // bypassing the schema entirely — Restaurant.settings.businessDayStart is
+  // `{ type: String, default: '00:00' }`, so every real restaurant's value here is a
+  // string. Passing that string straight into businessDayStartFor's numeric-minutes
+  // math produces an Invalid Date, and Mongo's $gte against an Invalid Date matches
+  // every document — so cashInHand.today silently equals cashInHand.total instead of
+  // being scoped to today.
+  const rid = new mongoose.Types.ObjectId();
+  const now = new Date();
+  const old = new Date(Date.now() - 5 * 24 * 3600_000);
+
+  await Restaurant.collection.insertOne({
+    _id: rid, name: 'T', settings: { businessDayStart: '00:00', cashRegister: { fixedFloat: 0 } },
+  });
+  await Order.collection.insertMany([
+    { restaurantId: rid, orderNumber: 'ORD-OLD1', status: 'served', paymentMethod: 'cash', total: 5000, createdAt: old },
+    { restaurantId: rid, orderNumber: 'ORD-NOW1', status: 'served', paymentMethod: 'cash', total: 4000, createdAt: now },
+  ]);
+
+  const pos = await computeCashPosition(rid);
+  assert.equal(pos.cashInHand.total, 9000); // 5000 (old) + 4000 (today)
+  assert.equal(pos.cashInHand.today, 4000); // today's sale ONLY — the old one must not count
+});

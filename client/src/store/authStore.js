@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import api from '../api/axiosInstance.js';
+import { clearKdsDeviceToken } from '../utils/kdsDeviceToken.js';
 
 // Persist the user so an offline reload stays logged in. The auth cookie itself lives
 // 7 days server-side; the only bug was treating a network error as "logged out".
@@ -38,10 +39,22 @@ export const useAuthStore = create((set) => ({
   },
   // Server has re-minted the group cookie (via POST /group/resume); restore group user.
   backToGroup: (user) => { saveUser(user); saveActiveBranch(null); set({ user, activeBranch: null }); },
-  isGroup: () => useAuthStore.getState().user?.role === 'group_owner',
+  // Both chain identities: the single owner, and the executives (CFO/CMO/...)
+  // added by the chain-roles feature. Matching only 'group_owner' bounced every
+  // executive straight back to /login — a successful sign-in that landed on the
+  // login form.
+  isGroup: () => ['group_owner', 'group_member'].includes(useAuthStore.getState().user?.role),
   logout: async () => {
     saveUser(null);
     saveActiveBranch(null);
+    /**
+     * Never present on a real staff browser — `captureKdsDeviceToken` refuses the
+     * key anywhere but /kitchen and refuses it outright while a user is logged in,
+     * and a kitchen screen has no user and so never logs out. Belt and braces for
+     * a token that reached storage before either of those guards existed: dropping
+     * it here stops the next logged-out visit turning into somebody else's board.
+     */
+    clearKdsDeviceToken();
     set({ user: null, activeBranch: null });
     try {
       await api.post('/restaurants/sessions/logout');

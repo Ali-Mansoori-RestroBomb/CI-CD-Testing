@@ -487,6 +487,10 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
   // paid-waiting lane from the same poll. Table mode's tray is a settle queue,
   // so it filters back down to unpaid here.
   const unpaidTakeawayOrders = splitFlashLanes(takeawayOrders).openTabs;
+  /** Where the takeaway tray sits relative to the floor. A table-led outlet reads
+   *  the floor first and wants takeaway as a footnote under it; a takeaway-led one
+   *  wants it up top. Per-store, because neither answer is right for both. */
+  const takeawayBelow = !!restaurant?.flags?.spotMapTakeawayBelow;
   const takeawayTilesGrid = (
     <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4">
       {unpaidTakeawayOrders.map((o) => {
@@ -496,8 +500,12 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
         return (
           <button
             key={o._id}
-            onClick={() => setSettlingOrder(o)}
-            aria-label={`Settle ${channel ? `${channel.label} order` : 'takeaway'} ${o.tokenNumber ? `token ${o.tokenNumber}` : o.orderNumber}`}
+            // Opens the token sheet (add items / void a line / settle) rather than
+            // jumping to Settle. A takeaway order could be punched but never grown —
+            // the one thing a dine-in spot has always allowed. Settle is one tap
+            // further, from the same sheet Flash POS uses.
+            onClick={() => setTokenTab(o)}
+            aria-label={`Open ${channel ? `${channel.label} order` : 'takeaway'} ${o.tokenNumber ? `token ${o.tokenNumber}` : o.orderNumber} — add items or settle`}
             className={`relative flex flex-col items-start rounded-xl border bg-amber-50 p-3 text-left transition-colors hover:bg-amber-100 ${
               overdue ? 'snake-border border-red-400' : 'border-amber-300'
             }`}
@@ -547,6 +555,14 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
   // ── Delivery orders ──────────────────────────────────────────────────────
   // Mirrors the takeaway tray (blue palette). Tapping opens the same order-mode
   // SettleSheet; rider assignment stays on the Orders page.
+  /** The takeaway tray, margin following whichever side of the floor it lands on. */
+  const takeawayTray = unpaidTakeawayOrders.length > 0 ? (
+    <div className={takeawayBelow ? 'mt-3' : 'mb-3'}>
+      <p className="mb-1.5 text-xs font-bold uppercase tracking-wide text-slate-500">Takeaway · {unpaidTakeawayOrders.length}</p>
+      {takeawayTilesGrid}
+    </div>
+  ) : null;
+
   const deliveryTilesGrid = (
     <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4">
       {deliveryOrders.map((o) => {
@@ -728,7 +744,12 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
           <OrderScreen
             fullscreen={fullscreen}
             restaurantId={restaurantId}
-            target={takeawayTarget}
+            // `ordering` IS the target in this branch — a plain counter target from
+            // "New order", a parked cart's own target on resume, or a token carrying
+            // `continueOrderId` from the tab sheet's "+ Add items". Passing the
+            // `takeawayTarget` constant here dropped that id, so add-round silently
+            // punched a SECOND token instead of growing the open one.
+            target={ordering}
             menu={menu}
             favorites={favorites}
             categoryColors={categoryColors}
@@ -784,9 +805,13 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
 
   // ── OrderScreen (dine_in / both mode) ───────────────────────────────────
   if (ordering) {
-    const target = ordering.tableId
-      ? { tableId: ordering.tableId, label: `Spot ${ordering.tableNumber}`, isAc: ordering.isAc }
-      : takeawayTarget;
+    // An add-round target is already complete — rebuilding it from `tableId` would
+    // discard `continueOrderId` and turn the round into a new token.
+    const target = ordering.continueOrderId
+      ? ordering
+      : ordering.tableId
+        ? { tableId: ordering.tableId, label: `Spot ${ordering.tableNumber}`, isAc: ordering.isAc }
+        : takeawayTarget;
     return (
       <div ref={fillRef} style={fillH ? { height: fillH } : undefined} className="flex flex-col">
         <OrderScreen
@@ -850,12 +875,7 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
 
       <div ref={spotScrollRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain bg-transparent md:bg-slate-50 rounded-none md:rounded-xl px-1.5 pt-2 pb-24 md:p-3 md:pb-3 max-md:[scrollbar-width:none] max-md:[&::-webkit-scrollbar]:hidden">
         <PullIndicator state={pull.state} distance={pull.distance} />
-        {unpaidTakeawayOrders.length > 0 && (
-          <div className="mb-3">
-            <p className="mb-1.5 text-xs font-bold uppercase tracking-wide text-slate-500">Takeaway · {unpaidTakeawayOrders.length}</p>
-            {takeawayTilesGrid}
-          </div>
-        )}
+        {!takeawayBelow && takeawayTray}
         {deliveryOrders.length > 0 && (
           <div className="mb-3">
             <p className="mb-1.5 text-xs font-bold uppercase tracking-wide text-blue-600">Delivery · {deliveryOrders.length}</p>
@@ -932,15 +952,32 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
             now={now}
             limitMin={tableLimitMin}
             bufferMin={prepBufferMin}
+            areaSections={!!restaurant?.flags?.spotMapAreaSections}
+            shortLabels={!!restaurant?.flags?.spotMapShortLabels}
+            largeTiles={!!restaurant?.flags?.spotMapLargeTiles}
           />
           </>
         )}
+        {takeawayBelow && takeawayTray}
       </div>
 
-      {/* RunningOrderSheet */}
+      {/* RunningOrderSheet
+          `sheet` is frozen at the moment the sheet was tapped open — table.runningTotal
+          on it never moves again. `items` DOES refresh live (its own /bill fetch below,
+          keyed on billRefetchKey), so the two drift apart the instant another device
+          merges a table in or punches a round while this sheet is sitting open: the
+          GST split recomputes off the fresh items, the grand total stays pinned at the
+          stale figure, and the gap between them shows up as a wild "Round off" (a real
+          report: subtotal ₹6822 vs a total frozen at ₹887, "round off" of -₹6276).
+          Re-resolving against the live-polled `tables` array on every render keeps the
+          total moving with the items instead of just the items. Falls back to `sheet`
+          itself if this table has dropped out of the current poll (e.g. mid-transition). */}
       {sheet && (
         <RunningOrderSheet
-          table={sheetItems !== null ? { ...sheet, items: sheetItems } : sheet}
+          table={(() => {
+            const live = tables.find((t) => String(t.tableId) === String(sheet.tableId)) || sheet;
+            return sheetItems !== null ? { ...live, items: sheetItems } : live;
+          })()}
           restaurantId={restaurantId}
           onAddItems={() => { setOrdering(sheet); setSheet(null); }}
           onBill={() => handleBill(sheet)}
@@ -990,6 +1027,9 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
             }}
           />
         )}
+        {/* Same sheet Flash POS uses — the takeaway tile opens it, and its
+            "Bill & pay" hands off to the settle sheet below. */}
+        {tokenTabSheet}
         {takeawaySettleSheet}
 
       {/* Rider picker — assign a delivery from the spot map */}

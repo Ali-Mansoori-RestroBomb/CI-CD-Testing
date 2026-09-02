@@ -8,6 +8,7 @@ import { auditMiddleware } from '../middleware/audit.middleware.js';
 import sessionsRouter from './sessions.routes.js';
 import { cancelOrder, voidOrderItem, decrementOrderItem, addOrderRound, updateOrderCustomer } from '../controllers/order.controller.js';
 import kioskRoutes from './kiosk.routes.js';
+import { listPosDevices, setPosDeviceArea } from '../controllers/posDevices.controller.js';
 
 const router = express.Router();
 
@@ -69,6 +70,15 @@ router.patch('/me/dismissed-flags', requireOwner, restaurantController.updateDis
 router.get('/me/print-agent/status', requireRestaurant, restaurantController.getPrintAgentStatus);
 router.post('/me/print-agent-token', requireOwnerOrManager, restaurantController.generatePrintAgentToken);
 router.delete('/me/print-agent/:agentId', requireOwnerOrManager, restaurantController.revokePrintAgent);
+
+// ── Kitchen screens (Android TV KDS pairing — Task 5) ──
+router.get('/me/kds-devices', requireOwnerOrManager, restaurantController.getKdsDevices);
+router.patch('/me/kds-devices/:deviceId', requireOwnerOrManager, restaurantController.updateKdsDevice);
+router.delete('/me/kds-devices/:deviceId', requireOwnerOrManager, restaurantController.revokeKdsDevice);
+
+// ── POS devices → service area mapping (counter printer routing — Task 4) ──
+router.get('/me/pos-devices', requireOwnerOrManager, listPosDevices);
+router.patch('/me/pos-devices/:deviceId', requireOwnerOrManager, setPosDeviceArea);
 
 router.use('/sessions', sessionsRouter);
 

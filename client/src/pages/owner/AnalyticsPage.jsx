@@ -25,7 +25,10 @@ export default function AnalyticsPage() {
   const user = useAuthStore((s) => s.user);
   const restaurantId = user?.restaurantId;
   const [restaurant, setRestaurant] = useState(null);
-  const [period, setPeriod] = useState(() => ({ preset: 'month', ...resolvePreset('month', businessToday(null)) }));
+  // Opens on TODAY. An owner reaching for Analytics mid-service is asking how
+  // today is going; landing on the month meant the first number they saw was a
+  // total they had not asked for, and every visit began with a period switch.
+  const [period, setPeriod] = useState(() => ({ preset: 'today', ...resolvePreset('today', businessToday(null)) }));
   const [overview, setOverview] = useState(null);
   const [dishes, setDishes] = useState([]);
   const [movers, setMovers] = useState(null);
@@ -64,11 +67,29 @@ export default function AnalyticsPage() {
 
   useEffect(() => {
     if (!restaurantId) return;
+    /**
+     * `live` guards against a superseded response painting over a newer one.
+     * Switching period twice quickly (month → today → week) fires three sets of
+     * eight requests with no ordering guarantee between them, and the last to
+     * ARRIVE used to win — which could be the first one asked for. The period
+     * label would then disagree with the numbers under it.
+     */
+    let live = true;
+    /**
+     * Synchronously, before any request: loading gates the skeleton, and it used
+     * to be raised only after /restaurants/me came back. Until then the previous
+     * period's figures sat on screen beneath the new period's heading, with
+     * nothing to say they were being replaced — reported as "data goes stale on
+     * switch, need to refresh".
+     */
+    setLoading(true);
+    setError('');
+
     axios.get('/restaurants/me')
       .then((meRes) => {
+        if (!live) return;
         setRestaurant(meRes.data);
         if (!hasPlanFeature(meRes.data, 'analytics')) { setLoading(false); return; }
-        setLoading(true);
         const cafe = meRes.data?.segment === 'cafe';
         return Promise.all([
           axios.get(`/restaurants/${restaurantId}/analytics/overview`, { params: { from, to } }),
@@ -83,6 +104,7 @@ export default function AnalyticsPage() {
           axios.get(`/restaurants/${restaurantId}/analytics/purchase-suggestions`).catch(() => ({ data: [] })),
         ])
           .then(([overviewRes, dishesRes, segmentsRes, sizeRes, zonesRes, upsellRes, profitRes, suggestRes]) => {
+            if (!live) return;
             setOverview(overviewRes.data);
             setDishes(dishesRes.data?.dishes ?? []);
             setMovers(dishesRes.data?.movers ?? null);
@@ -93,10 +115,21 @@ export default function AnalyticsPage() {
             setProfitability(profitRes?.data ?? []);
             setPurchaseSuggestions(suggestRes?.data ?? []);
           })
-          .catch((err) => setError(err.response?.status === 403 ? 'Upgrade to Growth to access Analytics.' : 'Failed to load analytics'))
-          .finally(() => setLoading(false));
+          .catch((err) => {
+            if (!live) return;
+            setError(err.response?.status === 403 ? 'Upgrade to Growth to access Analytics.' : 'Failed to load analytics');
+          })
+          // Superseded runs leave loading alone: the run that replaced them owns
+          // it, and clearing it here would flash the old numbers back.
+          .finally(() => { if (live) setLoading(false); });
       })
-      .catch(() => { setError('Failed to load restaurant'); setLoading(false); });
+      .catch(() => {
+        if (!live) return;
+        setError('Failed to load restaurant');
+        setLoading(false);
+      });
+
+    return () => { live = false; };
   }, [restaurantId, from, to]);
 
   const handleExportPdf = () => {

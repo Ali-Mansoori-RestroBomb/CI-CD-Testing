@@ -37,6 +37,13 @@ export const MODULES = [
     ],
   },
   {
+    key: 'aggregator',
+    label: 'Aggregator (Swiggy / Zomato)',
+    hint: 'Connect, pause, catalog and sync alerts',
+    segments: [{ key: 'aggregator', label: 'Aggregator' }],
+    actions: [],
+  },
+  {
     key: 'menu',
     label: 'Menu & offers',
     hint: 'Dishes, prices, categories, offers',
@@ -94,9 +101,25 @@ export const MODULES = [
       { key: 'customers', label: 'Customers' },
       { key: 'reviews', label: 'Reviews' },
       { key: 'complaints', label: 'Complaints' },
-      { key: 'marketing', label: 'Marketing campaigns' },
       { key: 'whatsapp', label: 'WhatsApp' },
       { key: 'riders', label: 'Riders' },
+    ],
+    actions: [],
+  },
+  {
+    key: 'marketing',
+    label: 'Marketing Kit',
+    hint: 'Google reviews, campaigns, content calendar, events',
+    segments: [
+      { key: 'home', label: 'Kit home & insights' },
+      { key: 'reviews', label: 'Google reviews' },
+      { key: 'campaigns', label: 'WhatsApp campaigns' },
+      { key: 'content', label: 'Content calendar' },
+      { key: 'events', label: 'Events' },
+      { key: 'leads', label: 'Catering leads' },
+      { key: 'redeem', label: 'Redeem rewards' },
+      { key: 'google', label: 'Google account link' },
+      { key: 'settings', label: 'Kit settings' },
     ],
     actions: [],
   },
@@ -119,9 +142,24 @@ export const MODULES = [
       { key: 'payments', label: 'Payment details & UPI QR' },
       { key: 'printers', label: 'Printers & agents' },
       { key: 'data', label: 'Data export & deletion' },
+      { key: 'kiosk-settings', label: 'Kiosk mode' },
       { key: 'support', label: 'Support tickets' },
     ],
     actions: [],
+  },
+  {
+    key: 'ops',
+    label: 'Operations',
+    hint: 'Daily processes, checklists and their history',
+    // See server/src/config/modules.js for why this is a single 'ops'
+    // segment, not 'processes'/'today' — moduleForPath keys off the first
+    // path segment, which is always 'ops' for every route under /ops/*.
+    segments: [
+      { key: 'ops', label: 'Operations' },
+    ],
+    actions: [
+      { key: 'tick', label: 'Complete tasks' },
+    ],
   },
 ];
 
@@ -142,16 +180,29 @@ export const ALL_PERMISSION_KEYS = MODULES.flatMap((m) => [
  * mid-service.
  */
 export const MODULE_NAV_PATHS = {
-  orders: ['/orders', '/take-order', '/qsr-pos', '/table-map', '/tables', '/ordering-flow', '/captain', '/kitchen', '/prep-today'],
+  orders: ['/orders', '/take-order', '/qsr-pos', '/table-map', '/tables', '/ordering-flow', '/captain', '/kitchen', '/prep-today', '/waitlist'],
   menu: ['/menu', '/menu/upsell', '/menu/intelligence', '/menu/service-slots', '/offers', '/combo-templates', '/menu-doctor'],
   inventory: ['/inventory'],
   reports: ['/reports', '/analytics', '/brain'],
   cash: ['/cash-register', '/expenses', '/payments'],
-  guests: ['/reviews', '/complaints', '/customers', '/riders', '/rooms', '/room-orders',
-    '/marketing', '/marketing-kit', '/marketing-kit/reviews', '/marketing-kit/campaigns',
+  guests: ['/reviews', '/complaints', '/customers', '/riders', '/rooms', '/room-orders'],
+  // Moved out of `guests` with the module split — leaving them here would file
+  // the nav under one module while the server enforced another, so a CMO would
+  // see no Kit link and a `guests`-only member would see one that 403s.
+  marketing: ['/marketing', '/marketing-kit', '/marketing-kit/reviews', '/marketing-kit/campaigns',
     '/marketing-kit/content', '/marketing-kit/redeem', '/marketing-kit/settings'],
   team: ['/staff'],
-  settings: ['/settings', '/connect/import', '/aggregator', '/support', '/launchpad'],
+  // /aggregator is its own module now; it was filed under settings here.
+  aggregator: ['/aggregator'],
+  settings: ['/settings', '/connect/import', '/support', '/launchpad'],
+  // task-7 review, Minor 14: this was `[]` while only the builder API existed
+  // (restaurant-operations Task 4), before the UI (Task 7) landed. Left empty
+  // after the UI shipped, `/ops` fell through canAccessNavPath's "unmapped
+  // path" branch — fine (fail-open, `!strict`) for a built-in role, but a
+  // from-scratch custom role runs `strict: true`, where an unmapped path is
+  // HIDDEN. An owner could tick the `ops` box for a custom role and the
+  // member would still never see the tab, with no way to grant it.
+  ops: ['/ops'],
 };
 
 /**

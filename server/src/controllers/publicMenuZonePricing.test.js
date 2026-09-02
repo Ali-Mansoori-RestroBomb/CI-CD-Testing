@@ -102,6 +102,36 @@ describe('getPublicMenu — settings.zonePricing exposure', () => {
     );
   });
 
+  it('returns each item\'s zonePrices and zonePricingMode — explicit-mode items need these to resolve the AC-vs-non-AC price on the PWA', async () => {
+    // Explicit per-item zone override — no priceVariants, matching Jalaram's real
+    // menu shape (item-level zonePrices, no size variants). computeEffectivePrice
+    // on the PWA branches on item.zonePricingMode !== undefined to pick the
+    // new-model resolver; if the field never arrives it silently falls back to
+    // the legacy priceVariants lookup, finds none, and serves the flat base price
+    // on every table regardless of AC/non-AC — no error, just the wrong price.
+    await MenuItem.create({
+      restaurantId,
+      name: 'AC Latte',
+      category: 'Beverages',
+      price: 100,
+      zonePricingMode: 'explicit',
+      zonePrices: [{ zone: 'ac', price: 130 }],
+    });
+
+    const req = mockReq(restaurantId);
+    const res = mockRes();
+    const next = (err) => { throw err; };
+
+    await getPublicMenu(req, res, next);
+
+    assert.equal(res.statusCode, 200);
+    const item = res.body.items.find((i) => i.name === 'AC Latte');
+    assert.ok(item, 'AC Latte must be in the response');
+    assert.equal(item.zonePricingMode, 'explicit', 'zonePricingMode must reach the PWA');
+    assert.ok(Array.isArray(item.zonePrices), 'zonePrices must reach the PWA');
+    assert.deepEqual(item.zonePrices[0], { zone: 'ac', price: 130 });
+  });
+
   it('returns settings.zonePricing as undefined when not configured', async () => {
     // Create a restaurant with no zonePricing
     const r2 = await Restaurant.create({

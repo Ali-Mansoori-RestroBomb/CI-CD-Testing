@@ -1,5 +1,5 @@
 import Notification from '../models/Notification.js';
-import { sendPushToStaffByRole } from './push.service.js';
+import { sendPushToStaffByRole, sendPushToStaffUser } from './push.service.js';
 
 const STAFF_SOURCES = ['manual', 'counter', 'upsell', 'checkout_upsell', 'reorder', 'mood', 'waiter'];
 
@@ -23,6 +23,13 @@ const PUSH_ROLES = {
   expiring_stock: ['owner', 'manager'],
   cash_register_open:  ['owner', 'manager', 'cashier'],
   cash_register_close: ['owner', 'manager', 'cashier'],
+  // The audience when a task is assigned to a ROLE rather than a person. When
+  // it is assigned to a person, doc.userId is set and fireStaffPush routes to
+  // them instead — these roles are the fallback, not the default.
+  ops_task_assigned:  ['owner', 'manager', 'supervisor', 'kitchen', 'cashier', 'captain', 'accountant'],
+  // Submissions and flags are review traffic: they go to the people who review.
+  ops_task_submitted: ['owner', 'manager'],
+  ops_task_flagged:   ['owner', 'manager'],
 };
 
 const DASHBOARD_BASE_URL = (process.env.CLIENT_URL || 'http://localhost:5173').replace(/\/$/, '');
@@ -43,16 +50,23 @@ function emit(io, restaurantId, event, payload) {
  * Errors are caught and logged so push failures never throw into createNotification.
  */
 function fireStaffPush(doc) {
-  const roles = PUSH_ROLES[doc.type];
-  if (!roles) return; // unknown type — no push
   const deepLink = doc.deepLink || '/dashboard';
   const url = deepLink.startsWith('http') ? deepLink : `${DASHBOARD_BASE_URL}${deepLink}`;
-  sendPushToStaffByRole(String(doc.restaurantId), roles, {
-    title: doc.title,
-    body: doc.body || '',
-    url,
-    tag: doc.type,
-  }).catch((err) => console.error('[push] createNotification push failed', doc.type, err.message));
+  const payload = { title: doc.title, body: doc.body || '', url, tag: doc.type };
+
+  // A doc addressed to one person goes to that person and NOT to their role.
+  // Sending both would defeat the whole point of the userId field: the twelve
+  // other people would still be pinged for one person's job.
+  if (doc.userId) {
+    sendPushToStaffUser(String(doc.restaurantId), doc.userId, payload)
+      .catch((err) => console.error('[push] createNotification user push failed', doc.type, err.message));
+    return;
+  }
+
+  const roles = PUSH_ROLES[doc.type];
+  if (!roles) return; // unknown type — no push
+  sendPushToStaffByRole(String(doc.restaurantId), roles, payload)
+    .catch((err) => console.error('[push] createNotification push failed', doc.type, err.message));
 }
 
 export async function createNotification(io, opts) {
@@ -65,6 +79,7 @@ export async function createNotification(io, opts) {
   try {
     const doc = await Notification.create({
       restaurantId, type,
+      userId: opts.userId || null,
       title: opts.title, body: opts.body || '',
       severity: opts.severity || 'info',
       refType: opts.refType || null, refId,
@@ -108,7 +123,7 @@ export async function resolveByRef(io, { restaurantId, type, refId }) {
   return res.modifiedCount;
 }
 
-export async function listNotifications({ restaurantId, status, limit = 50 }) {
+export async function listNotifications({ restaurantId, status, limit = 50, userId = null }) {
   const q = { restaurantId };
   if (status) {
     // Explicit status filter — honour exactly what the caller requested
@@ -117,5 +132,9 @@ export async function listNotifications({ restaurantId, status, limit = 50 }) {
     // Default: exclude resolved; return unread + read only
     q.status = { $ne: 'resolved' };
   }
+  // Restaurant-wide docs (userId null) plus this person's own. A caller that
+  // passes no userId keeps the old behaviour and sees everything — which is
+  // what every existing caller expects, and why this needs no migration.
+  if (userId) q.$or = [{ userId: null }, { userId }];
   return Notification.find(q).sort({ createdAt: -1 }).limit(Math.min(limit, 200)).lean();
 }

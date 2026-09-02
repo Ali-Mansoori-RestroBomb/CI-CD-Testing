@@ -3,6 +3,8 @@ import Restaurant from '../models/Restaurant.js';
 import RestaurantGroup from '../models/RestaurantGroup.js';
 import Admin from '../models/Admin.js';
 import Staff, { normalizeStaffPhone } from '../models/Staff.js';
+import GroupMember from '../models/GroupMember.js';
+import { GROUP_MEMBER_ROLE } from '../middleware/groupPermissions.middleware.js';
 import CustomRole from '../models/CustomRole.js';
 import AuditLog from '../models/AuditLog.js';
 import { slugify, ensureUniqueSlug } from '../utils/slug.js';
@@ -182,6 +184,23 @@ export async function register(req, res, next) {
 // that disagrees with the UI is a trap for the next person.
 const RESTAURANT_ROLES = ['owner', 'manager', 'supervisor', 'kitchen', 'cashier', 'captain', 'accountant'];
 
+/**
+ * The JWT claims for a chain executive.
+ *
+ * Exported so the shape is testable without a database — the one thing that
+ * must never regress here is that a member's token cannot say `group_owner`.
+ */
+export function buildGroupMemberToken(member) {
+  return {
+    id: String(member._id),
+    role: GROUP_MEMBER_ROLE,
+    groupId: String(member.groupId),
+    restaurantId: null,
+    groupPerms: member.permissions || [],
+    email: member.email,
+  };
+}
+
 export async function login(req, res, next) {
   try {
     const { email, password, role: requestedRole } = req.body;
@@ -305,6 +324,35 @@ export async function login(req, res, next) {
     // Same constant-time cost as a hit, so a miss cannot be timed. (When there
     // ARE candidates the loop above has already paid it.)
     if (!candidates.length) await comparePassword(password, DUMMY_HASH);
+
+    // Chain executives (CFO/CMO/COO/R&D) resolve LAST — after restaurant owner,
+    // chain owner and staff — so every login that works today keeps precedence
+    // and nothing about existing behaviour changes. Not gated on roleHint: the
+    // chip is a hint about which tab was clicked, never a gate (see above).
+    if (!matches.length) {
+      const typedEmail = email.trim().toLowerCase();
+      const memberIdentity = [{ email: typedEmail }];
+      if (typedPhone) memberIdentity.push({ phone: typedPhone });
+      const member = await GroupMember.findOne({ $or: memberIdentity, isActive: true });
+      if (member && (await comparePassword(password, member.passwordHash))) {
+        const token = signToken(buildGroupMemberToken(member));
+        await createSession(token, member._id, 'RestaurantGroup', null, req);
+        setAuthCookie(res, AUTH_COOKIE, token, DEFAULT_JWT_EXPIRY_MS);
+        GroupMember.updateOne({ _id: member._id }, { $set: { lastLoginAt: new Date() } }).catch(() => {});
+        return res.json({
+          kind: 'group',
+          user: {
+            id: member._id,
+            role: GROUP_MEMBER_ROLE,
+            groupId: member.groupId,
+            email: member.email,
+            name: member.name,
+            title: member.title,
+          },
+        });
+      }
+    }
+
     if (!matches.length) return res.status(401).json({ error: 'Invalid email or password' });
 
     const usable = matches.filter((m) => m.isActive !== false);
@@ -342,6 +390,10 @@ export async function login(req, res, next) {
       restaurantId: staff.restaurantId.toString(),
       email: staff.email,
       role: staff.role,
+      // So a captain's bill line and the POS header can name them without an
+      // extra lookup on every request. Rides in the token like modulePerms —
+      // a renamed staff member gets it on next sign-in, not retroactively.
+      name: staff.name || null,
       // Module ticks ride in the token (#28). Editing them revokes this staff's
       // sessions, so a narrowed member is re-issued a token on next sign-in
       // rather than keeping stale access.
@@ -355,6 +407,7 @@ export async function login(req, res, next) {
         restaurantId: staff.restaurantId,
         email: staff.email,
         role: staff.role,
+        name: staff.name || null,
         permissions: modulePerms,
       },
     });
@@ -433,6 +486,11 @@ export async function superadminLogin(req, res, next) {
       {
         id: admin._id.toString(),
         email: admin.email || admin.username,
+        // Carried so audit trails can name the human rather than their inbox.
+        // adminAudit.middleware.js has read req.user.displayName since it was
+        // written, but the claim was never signed into the token — so every
+        // platform audit row has silently shown an email address instead.
+        displayName: admin.displayName || admin.username,
         role: admin.role,
         permissions: admin.role === 'root'
           ? ['dashboard', 'leads', 'restaurants', 'complaints', 'alerts', 'support_queue', 'payments', 'revenue', 'admin_management']

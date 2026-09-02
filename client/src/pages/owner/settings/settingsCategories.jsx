@@ -18,6 +18,9 @@
 import ChargesSettings from '../../../components/owner/ChargesSettings.jsx';
 import KotSettings from '../../../components/owner/KotSettings.jsx';
 import KotStationRouting from '../../../components/owner/KotStationRouting.jsx';
+import ServiceAreasCard from '../../../components/owner/ServiceAreasCard.jsx';
+import PosDevicesCard from '../../../components/owner/PosDevicesCard.jsx';
+import SmartFeaturesSettings from '../../../components/owner/SmartFeaturesSettings.jsx';
 import LoyaltySettings from '../../../components/owner/LoyaltySettings.jsx';
 import NotificationSettings from '../../../components/owner/NotificationSettings.jsx';
 import OperatingHoursSettings from '../../../components/owner/OperatingHoursSettings.jsx';
@@ -53,6 +56,7 @@ import WhatsappSection from './sections/WhatsappSection.jsx';
 import OfflineSection from './sections/OfflineSection.jsx';
 import KioskSettingsSection from './sections/KioskSettingsSection.jsx';
 import WebAddressSection from './sections/WebAddressSection.jsx';
+import KdsScreensSection from './sections/KdsScreensSection.jsx';
 
 // ---------------------------------------------------------------------------
 // Inline SVG icons — 20×20 viewBox, 1.5 stroke-width, currentColor, no fill.
@@ -449,6 +453,22 @@ export const SETTINGS_CATEGORIES = [
         ),
       },
       {
+        // Advisory features the plan already includes, plus how the kitchen screen
+        // groups work. Flag-gated like the two sections below: house rule is new
+        // features ship OFF everywhere and go to Sip & Kush first. Nothing here
+        // grants a feature — the checkboxes can only switch one off (see
+        // getPlanFeatures), so a store that never opens this screen is unaffected.
+        id: 'smart-features',
+        label: 'Smart features',
+        gate: (r) => r?.flags?.smartFeatures === true,
+        render: ({ restaurant, refetch, notify }) => (
+          <SmartFeaturesSettings
+            restaurant={restaurant}
+            onSaved={() => { refetch(); notify('success', 'Saved'); }}
+          />
+        ),
+      },
+      {
         // Beside the KOT toggles — it is a KOT concern, not a printer-mode one.
         id: 'kot-routing',
         label: 'KOT printer routing',
@@ -460,6 +480,29 @@ export const SETTINGS_CATEGORIES = [
           <KotStationRouting
             restaurant={restaurant}
             onSaved={() => { refetch(); notify('success', 'Routing saved'); }}
+          />
+        ),
+      },
+      {
+        id: 'service-areas',
+        label: 'Service areas',
+        // Per-store opt-in. An outlet with one counter has nothing to route.
+        gate: (r) => r?.flags?.areaPrinterRouting === true,
+        render: ({ restaurant, refetch, notify }) => (
+          <ServiceAreasCard
+            restaurant={restaurant}
+            onSaved={() => { refetch(); notify('success', 'Service areas saved'); }}
+          />
+        ),
+      },
+      {
+        id: 'pos-devices',
+        label: 'Tills',
+        gate: (r) => r?.flags?.areaPrinterRouting === true,
+        render: ({ restaurant, refetch, notify }) => (
+          <PosDevicesCard
+            restaurant={restaurant}
+            onSaved={() => { refetch(); notify('success', 'Till updated'); }}
           />
         ),
       },
@@ -496,6 +539,22 @@ export const SETTINGS_CATEGORIES = [
             refetch={refetch}
             notify={notify}
           />
+        ),
+      },
+      {
+        // Same devices section as print agents (printer-mode, above) — a
+        // paired kitchen screen and a paired print agent are the same kind
+        // of thing to an owner, just two different device kinds.
+        //
+        // Flag-gated: house rule is new features ship OFF everywhere and go
+        // to Sip & Kush first (see set-store-flag.js). An outlet without the
+        // flag must not see this section at all, not a disabled one — same
+        // gate shape as kot-routing, above.
+        id: 'kitchen-screens',
+        label: 'Kitchen screens',
+        gate: (r) => r?.flags?.tvKds === true,
+        render: ({ restaurant, notify }) => (
+          <KdsScreensSection restaurant={restaurant} notify={notify} />
         ),
       },
     ],

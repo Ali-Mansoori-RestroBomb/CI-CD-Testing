@@ -8,6 +8,7 @@ import { resolveZonePrice } from '../../utils/zonePrice.js';
 import AddonsEditor from '../owner/AddonsEditor.jsx';
 import { SPICE_OPTIONS, getOrderedTemplates } from './variantTemplates.js';
 import { SERVICE_TYPES, SERVICE_TYPE_LABELS } from '../../utils/serviceTypes.js';
+import { CHANNEL_KEYS, CHANNEL_ROWS, buildChannelVariants } from '../../utils/channelPrice.js';
 
 // Derive a URL-safe slug from a label — used for price-variant keys
 function slugFromLabel(label) {
@@ -27,7 +28,6 @@ const BLANK = {
   prepTime: 10,
   sortOrder: 0,
   courseOrder: 3,
-  stationName: '',
   priceVariants: [],
   variantType: '',
   ingredients: '',
@@ -67,7 +67,6 @@ function seedFromItem(item, mode) {
     prepTime: item.prepTime ?? 10,
     sortOrder: item.sortOrder ?? 0,
     courseOrder: item.courseOrder ?? 3,
-    stationName: item.stationName || '',
     priceVariants: Array.isArray(item.priceVariants) && item.priceVariants.length > 0
       ? item.priceVariants.map((v) => ({
           key: v.key,
@@ -227,7 +226,37 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
     onClose();
   };
 
-  const usePriceVariants = form.priceVariants.length > 0;
+  /**
+   * Channel pricing — a dine-in price and a takeaway price on one item.
+   *
+   * Gated per outlet: the flag decides whether the OWNER is shown these controls. It does
+   * not gate the runtime — channelPrice.js keeps resolving these prices for any item that
+   * already carries the keys, so turning the flag off never re-prices a menu.
+   * Cloud kitchens have no dine-in, so the whole idea is meaningless there.
+   */
+  const channelPricingOn =
+    restaurant?.flags?.channelPricing === true && restaurant?.segment !== 'cloud_kitchen';
+  const isChannelForm = form.priceVariants.some((v) => CHANNEL_KEYS.includes(v.key));
+  const channelPriceFor = (key) => form.priceVariants.find((v) => v.key === key)?.price ?? '';
+
+  const setChannelPricing = (on) => {
+    patchForm((p) => (on
+      ? { ...p, variantType: 'custom', priceVariants: CHANNEL_ROWS.map((r) => ({ ...r, price: p.price ?? '', zonePriceAc: '' })) }
+      : { ...p, variantType: '', priceVariants: [] }));
+  };
+
+  const updateChannelPrice = (key, value) => {
+    patchForm((p) => ({
+      ...p,
+      priceVariants: p.priceVariants.map((v) => (v.key === key ? { ...v, price: value } : v)),
+    }));
+  };
+
+  // Sizes and channel pricing both live in priceVariants, so an item can only be one or
+  // the other — there is nowhere to put a Half-takeaway price, and the POS hides the
+  // variant picker entirely once a channel key is present, which would make Half/Full
+  // unpickable. The size editor therefore ignores channel variants outright.
+  const usePriceVariants = form.priceVariants.length > 0 && !isChannelForm;
   const applyVariantTemplate = (templateId) => {
     const t = orderedTemplates.find((x) => x.id === templateId);
     if (!t) return;
@@ -300,7 +329,17 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
     let price = Number(form.price) || 0;
     let priceVariants = undefined;
     const zonePricingMode = form.zonePricingMode || 'inherit';
-    if (usePriceVariants && form.priceVariants.length > 0) {
+    if (isChannelForm) {
+      // Dine-in FIRST: `price` below is taken from priceVariants[0], and channelVariant()
+      // falls back to dine-in for any channel it does not recognise, so a takeaway-first
+      // item would price a delivery order at the takeaway rate.
+      priceVariants = buildChannelVariants({
+        dinein: channelPriceFor('dinein'),
+        takeaway: channelPriceFor('takeaway'),
+        base: form.price,
+      });
+      price = priceVariants[0].price;
+    } else if (usePriceVariants && form.priceVariants.length > 0) {
       priceVariants = form.priceVariants
         .map((v) => {
           const base = {
@@ -332,7 +371,6 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
       prepTime: Number(form.prepTime) || 10,
       sortOrder: Number(form.sortOrder) || 0,
       courseOrder: Number(form.courseOrder) || 3,
-      stationName: form.stationName?.trim() || undefined,
       imageUrl: form.imageUrl || undefined,
       priceVariants: priceVariants && priceVariants.length > 0 ? priceVariants : undefined,
       variantType: form.variantType && ['portion', 'zone', 'serving', 'piece', 'custom'].includes(form.variantType) ? form.variantType : undefined,
@@ -504,11 +542,68 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
               label="Price (₹)"
               value={form.price}
               onChange={(e) => patchForm((p) => ({ ...p, price: e.target.value }))}
-              required={!usePriceVariants}
+              required={!usePriceVariants && !isChannelForm}
             />
 
+            {/* Channel pricing — a different price when the dish is packed to go.
+                Its own box rather than another size template, because staff never pick
+                it: the order's Dine-in/Takeaway toggle decides. */}
+            {channelPricingOn && (
+              <div className="rounded-xl border border-gray-200 bg-surface-50 p-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-gray-800">
+                      Channel pricing
+                      <span className="ml-1 text-xs font-semibold text-gray-400">· optional</span>
+                    </p>
+                    <p className="mt-0.5 text-xs text-gray-500">
+                      Charge less (or more) when the dish is packed to go — ₹230 on the table, ₹210 takeaway.
+                    </p>
+                  </div>
+                  <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-xs font-bold text-gray-700 select-none">
+                    <input
+                      type="checkbox"
+                      aria-label="Charge a different amount when packed"
+                      checked={isChannelForm}
+                      onChange={(e) => setChannelPricing(e.target.checked)}
+                      className="rounded border-gray-300"
+                    />
+                    Different when packed
+                  </label>
+                </div>
+
+                {isChannelForm && (
+                  <div className="mt-3 space-y-2">
+                    {CHANNEL_ROWS.map((row) => (
+                      <div key={row.key} className="flex items-center gap-2">
+                        <span className="w-24 shrink-0 text-sm font-medium text-gray-700">{row.label}</span>
+                        <span className="shrink-0 text-sm text-gray-500">₹</span>
+                        <input
+                          type="number"
+                          step="0.01"
+                          aria-label={`${row.label} price`}
+                          placeholder={row.label}
+                          value={channelPriceFor(row.key)}
+                          onChange={(e) => updateChannelPrice(row.key, e.target.value)}
+                          className="w-28 rounded-lg border border-gray-300 px-2.5 py-1.5 text-sm text-gray-900 focus:border-primary-500 focus:ring-2 focus:ring-primary-500"
+                        />
+                      </div>
+                    ))}
+                    <p className="flex items-start gap-1.5 text-xs text-gray-500">
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+                        strokeLinecap="round" aria-hidden="true" className="mt-0.5 shrink-0 text-gray-400">
+                        <circle cx="12" cy="12" r="9" /><path d="M12 16v-4M12 8h.01" />
+                      </svg>
+                      Staff never pick this — it follows the order&apos;s Dine-in/Takeaway toggle.
+                      An item priced this way can&apos;t also have sizes.
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Price by size — compact optional box */}
-            <div className="rounded-xl border border-gray-200 bg-surface-50 p-3">
+            <div className={`rounded-xl border border-gray-200 bg-surface-50 p-3 ${isChannelForm ? 'opacity-50' : ''}`}>
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <p className="text-sm font-bold text-gray-900">
@@ -524,6 +619,10 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
                     type="checkbox"
                     aria-label="Add sizes"
                     checked={usePriceVariants}
+                    // Both live in priceVariants, so they cannot coexist. Disabled rather
+                    // than silently clobbering the takeaway price the owner just set.
+                    disabled={isChannelForm}
+                    title={isChannelForm ? 'Turn off the takeaway price to use sizes' : undefined}
                     onChange={() => {
                       if (usePriceVariants) {
                         patchForm((p) => ({ ...p, priceVariants: [], variantType: '' }));
@@ -531,7 +630,7 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
                         addPriceVariant();
                       }
                     }}
-                    className="rounded border-gray-300"
+                    className="rounded border-gray-300 disabled:cursor-not-allowed"
                   />
                   Add sizes
                 </label>
@@ -1129,21 +1228,6 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
                     </select>
                   </div>
                 </div>
-                {restaurant?.settings?.kitchen?.stations?.length > 0 && (
-                  <div>
-                    <label className="mb-1 block text-sm font-medium text-gray-700">{labels.station} (optional)</label>
-                    <select
-                      className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary-500 focus:ring-2 focus:ring-primary-500"
-                      value={form.stationName}
-                      onChange={(e) => patchForm((p) => ({ ...p, stationName: e.target.value }))}
-                    >
-                      <option value="">Auto (based on {labels.course.toLowerCase()})</option>
-                      {restaurant.settings.kitchen.stations.map((s) => (
-                        <option key={s.name} value={s.name}>{s.name}</option>
-                      ))}
-                    </select>
-                  </div>
-                )}
                 <div className="rounded-lg border border-gray-200 bg-gray-50 p-3">
                   <label className="flex items-center gap-2 cursor-pointer">
                     <input

@@ -13,6 +13,7 @@ import { orderCategories } from '../../utils/categoryOrder.js';
 import { hasPlanFeature } from '../../config/plans.js';
 import { getLabels } from '../../utils/labels.js';
 import { isValidPhone, isValidCustomerName } from '../../utils/phone.js';
+import { getDeviceId } from '../../services/offlineDevice.js';
 import TreeFlowBuilder from './TreeFlowBuilder.jsx';
 import ItemPickerSheet from './spotmap/ItemPickerSheet.jsx';
 import B2BInvoiceFields from '../../components/billing/B2BInvoiceFields.jsx';
@@ -463,6 +464,10 @@ export default function QsrPosPage() {
         billing: billing.isB2B
           ? { gstin: billing.gstin, legalName: billing.legalName, isB2B: true }
           : undefined,
+        // Which till rang this. Counter orders share one table, so the device is the
+        // only thing that can tell the Main counter from the Toy shop when the bill
+        // needs to print at the right one.
+        deviceId: getDeviceId(),
       };
       if (isDeliveryMode) {
         payload.orderType = 'delivery';

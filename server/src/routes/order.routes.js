@@ -9,6 +9,7 @@ import {
   requireOwnerOrManager,
   requirePosPunch,
 } from '../middleware/auth.middleware.js';
+import { kdsScreenOr } from '../middleware/deviceAuth.middleware.js';
 import { requireActivePlan, requirePlanFeature } from '../middleware/planFeatures.js';
 import { validateObjectId } from '../middleware/validateObjectId.js';
 import * as orderController from '../controllers/order.controller.js';
@@ -33,9 +34,12 @@ router.get(
   orderController.ordersSummary
 );
 // Order list also feeds the QSR counter view on TablesPage (cashier) → include cashier.
+// Also the board itself: a paired Android TV reads this with a device token
+// (kdsScreenOr). Adding a route to that set widens what a stolen TV can reach —
+// see the refusal list in routes/kdsRouteScope.test.js before doing it.
 router.get(
   '/:restaurantId/orders',
-  requireOrdersOps,
+  kdsScreenOr(requireOrdersOps),
   requireActivePlan,
   orderController.listOrders
 );
@@ -73,27 +77,46 @@ router.get(
 // Status transitions drive both KDS and the QSR counter collect-payment flow (cashier).
 router.patch(
   '/:restaurantId/orders/:orderId/status',
-  requireOrdersOps,
+  kdsScreenOr(requireOrdersOps),
   requireActivePlan,
   orderController.updateOrderStatus
 );
 router.patch(
   '/:restaurantId/orders/:orderId/wave-done',
-  requireKitchen,
+  kdsScreenOr(requireKitchen),
   requireActivePlan,
   orderController.markWaveDone
 );
 router.post(
   '/:restaurantId/orders/wave-done-batch',
-  requireKitchen,
+  kdsScreenOr(requireKitchen),
   requireActivePlan,
   orderController.markWaveDoneBatch
 );
 router.post(
   '/:restaurantId/orders/mark-cafe-items-done',
-  requireKitchen,
+  kdsScreenOr(requireKitchen),
   requireActivePlan,
   orderController.markCafeItemsDone
+);
+// Reject and Start-all on the kitchen board. Both controllers survived commit
+// b89fe2cf; these two registrations did not, so the buttons in RailView/CafeView
+// have been 404ing ever since. Restored with their original guard.
+router.patch(
+  '/:restaurantId/orders/:orderId/kitchen-reject',
+  kdsScreenOr(requireKitchen),
+  requireActivePlan,
+  orderController.kitchenReject
+);
+// requireOrdersOps, not requireKitchen: this batches the same received →
+// preparing transition as PATCH /orders/:orderId/status, so the two must agree.
+// Under the guard it was restored with, a cashier on the counter view could
+// advance one ticket and got a 403 pressing Start-all.
+router.post(
+  '/:restaurantId/orders/bulk-status',
+  kdsScreenOr(requireOrdersOps),
+  requireActivePlan,
+  orderController.bulkStatus
 );
 router.post(
   '/:restaurantId/orders/mark-items-served',

@@ -1,0 +1,350 @@
+[
+  {
+    "category": "Benne Dosa",
+    "course": 2,
+    "name": "Benne Podi Dosa",
+    "price": 149
+  },
+  {
+    "category": "Benne Dosa",
+    "course": 2,
+    "name": "Benna Podi Masala Dosa",
+    "price": 199
+  },
+  {
+    "category": "Benne Dosa",
+    "course": 2,
+    "name": "Nir Dosa",
+    "price": 149
+  },
+  {
+    "category": "Best Seller Dosa",
+    "course": 2,
+    "name": "Jini Dosa",
+    "price": 199
+  },
+  {
+    "category": "Best Seller Dosa",
+    "course": 2,
+    "name": "Cheese Chilli Dosa",
+    "price": 229
+  },
+  {
+    "category": "Best Seller Dosa",
+    "course": 2,
+    "name": "Paneer Chilli Dosa",
+    "price": 249
+  },
+  {
+    "category": "Best Seller Dosa",
+    "course": 2,
+    "name": "Pizza Dosa",
+    "price": 249
+  },
+  {
+    "category": "Best Seller Dosa",
+    "course": 2,
+    "name": "Dil Khush Dosa",
+    "price": 249
+  },
+  {
+    "category": "Best Seller Dosa",
+    "course": 2,
+    "name": "Garden Dosa",
+    "price": 249
+  },
+  {
+    "category": "Best Seller Dosa",
+    "course": 2,
+    "name": "Korean Dosa",
+    "price": 299
+  },
+  {
+    "category": "Best Seller Dosa",
+    "course": 2,
+    "name": "Matka Dosa",
+    "price": 299
+  },
+  {
+    "category": "Best Seller Dosa",
+    "course": 2,
+    "name": "Avantika Special Dosa",
+    "price": 349
+  },
+  {
+    "category": "Best Seller Dosa",
+    "course": 2,
+    "name": "Ghotala Dosa",
+    "price": 349
+  },
+  {
+    "category": "Best Seller Idli",
+    "course": 1,
+    "name": "Burger Idli",
+    "price": 199
+  },
+  {
+    "category": "Best Seller Idli",
+    "course": 1,
+    "name": "Kela Patta Idli",
+    "price": 199
+  },
+  {
+    "category": "Best Seller Idli",
+    "course": 1,
+    "name": "Avantika Special Idli",
+    "price": 229
+  },
+  {
+    "category": "Kids",
+    "course": 2,
+    "name": "Mickey Mouse Dosa",
+    "price": 99
+  },
+  {
+    "category": "Pav Bhaji",
+    "course": 2,
+    "name": "Pav Bhaji",
+    "price": 199,
+    "gheeButter": true
+  },
+  {
+    "category": "Pav Bhaji",
+    "course": 2,
+    "name": "Jain Pav Bhaji",
+    "price": 199,
+    "gheeButter": true
+  },
+  {
+    "category": "Pav Bhaji",
+    "course": 2,
+    "name": "Cheese Pav Bhaji",
+    "price": 239,
+    "gheeButter": true
+  },
+  {
+    "category": "Pav Bhaji",
+    "course": 2,
+    "name": "Paneer Pav Bhaji",
+    "price": 249,
+    "gheeButter": true
+  },
+  {
+    "category": "Pav Bhaji",
+    "course": 2,
+    "name": "Avantika Spl. Pav Bhaji",
+    "price": 299,
+    "description": "Ghee, black til, paneer, cheese, makkhan.",
+    "gheeButter": true
+  },
+  {
+    "category": "Pav Bhaji",
+    "course": 2,
+    "name": "Extra Pav (1)",
+    "price": 15
+  },
+  {
+    "category": "Pav Bhaji",
+    "course": 2,
+    "name": "Kadak Pav",
+    "price": 30
+  },
+  {
+    "category": "Sada Dosa",
+    "course": 2,
+    "name": "Butter Sada Dosa",
+    "price": 79
+  },
+  {
+    "category": "Sada Dosa",
+    "course": 2,
+    "name": "Podi Sada Dosa",
+    "price": 99
+  },
+  {
+    "category": "Sada Dosa",
+    "course": 2,
+    "name": "Onion Sada Dosa",
+    "price": 99
+  },
+  {
+    "category": "Sada Dosa",
+    "course": 2,
+    "name": "Cheese Sada Dosa",
+    "price": 99
+  },
+  {
+    "category": "Sada Dosa",
+    "course": 2,
+    "name": "Ghee Sada Dosa",
+    "price": 119
+  },
+  {
+    "category": "Sada Dosa",
+    "course": 2,
+    "name": "Mysore Sada Dosa",
+    "price": 119
+  },
+  {
+    "category": "Masala Dosa",
+    "course": 2,
+    "name": "Masala Dosa",
+    "price": 119
+  },
+  {
+    "category": "Masala Dosa",
+    "course": 2,
+    "name": "Mysore Masala Dosa",
+    "price": 169
+  },
+  {
+    "category": "Masala Dosa",
+    "course": 2,
+    "name": "Cheese Masala Dosa",
+    "price": 149
+  },
+  {
+    "category": "Masala Dosa",
+    "course": 2,
+    "name": "Cheese Paneer Masala Dosa",
+    "price": 169
+  },
+  {
+    "category": "Masala Dosa",
+    "course": 2,
+    "name": "Cheese Mysore Masala Dosa",
+    "price": 199
+  },
+  {
+    "category": "Masala Dosa",
+    "course": 2,
+    "name": "Avantika Special Mysore Masala",
+    "price": 219
+  },
+  {
+    "category": "Idli (Morning Only)",
+    "course": 1,
+    "name": "Idli",
+    "price": 69
+  },
+  {
+    "category": "Idli (Morning Only)",
+    "course": 1,
+    "name": "Medu Wada",
+    "price": 79
+  },
+  {
+    "category": "Idli (Morning Only)",
+    "course": 1,
+    "name": "Idli Wada Mix",
+    "price": 79
+  },
+  {
+    "category": "Idli (Morning Only)",
+    "course": 1,
+    "name": "Plain Mini Idli",
+    "price": 99
+  },
+  {
+    "category": "Idli (Morning Only)",
+    "course": 1,
+    "name": "Mini Podi Idli",
+    "price": 149
+  },
+  {
+    "category": "Idli (Morning Only)",
+    "course": 1,
+    "name": "Tatte Podi Idli",
+    "price": 149
+  },
+  {
+    "category": "Healthy Dosa",
+    "course": 2,
+    "name": "Ragi Rawa Dosa",
+    "price": 139
+  },
+  {
+    "category": "Healthy Dosa",
+    "course": 2,
+    "name": "Beet Rawa Dosa",
+    "price": 139
+  },
+  {
+    "category": "Healthy Dosa",
+    "course": 2,
+    "name": "Ragi Rawa Onion Dosa",
+    "price": 149
+  },
+  {
+    "category": "Healthy Dosa",
+    "course": 2,
+    "name": "Ragi Rawa Masala Dosa",
+    "price": 169
+  },
+  {
+    "category": "Healthy Dosa",
+    "course": 2,
+    "name": "Avantika Special Ragi Rawa",
+    "price": 199
+  },
+  {
+    "category": "Rawa Dosa",
+    "course": 2,
+    "name": "Rawa Sada Dosa",
+    "price": 119
+  },
+  {
+    "category": "Rawa Dosa",
+    "course": 2,
+    "name": "Rawa Onion Sada Dosa",
+    "price": 139
+  },
+  {
+    "category": "Rawa Dosa",
+    "course": 2,
+    "name": "Rawa Masala Dosa",
+    "price": 149
+  },
+  {
+    "category": "Rawa Dosa",
+    "course": 2,
+    "name": "Avantika Special Rawa Dosa",
+    "price": 199
+  },
+  {
+    "category": "Uttappa",
+    "course": 2,
+    "name": "Sada Uttappa",
+    "price": 99
+  },
+  {
+    "category": "Uttappa",
+    "course": 2,
+    "name": "Podi Uttappa",
+    "price": 129
+  },
+  {
+    "category": "Uttappa",
+    "course": 2,
+    "name": "Onion / Tomato Uttappa",
+    "price": 149
+  },
+  {
+    "category": "Uttappa",
+    "course": 2,
+    "name": "Tomato / Capsicum Uttappa",
+    "price": 149
+  },
+  {
+    "category": "Uttappa",
+    "course": 2,
+    "name": "Veg Mix Uttappa",
+    "price": 199
+  },
+  {
+    "category": "Uttappa",
+    "course": 2,
+    "name": "Avantika Special Uttapa",
+    "price": 249
+  }
+]

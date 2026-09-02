@@ -183,7 +183,7 @@ export function computeSessionBill(session, orders, gstRatePercent) {
     if (o?.status === 'cancelled') continue;
     for (const it of o?.items || []) {
       if (isItemVoided(it)) continue;
-      items.push({ qty: Number(it.quantity) || 0, unitPrice: Number(it.price) || 0 });
+      items.push({ qty: Number(it.quantity) || 0, unitPrice: Number(it.price) || 0, taxExempt: it.taxExempt === true });
     }
     for (const c of o?.charges || []) {
       charges.push({ name: c.name, amount: Number(c.amount) || 0 });

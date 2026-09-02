@@ -6,6 +6,7 @@ import DailyStock from '../models/DailyStock.js';
 import StockLog from '../models/StockLog.js';
 import { brain } from '../services/brainClient.js';
 import { updateIngredientStock, recomputeAvailability } from '../services/stockMutator.service.js';
+import { markAutoSatisfied } from '../services/opsAutoSatisfy.service.js';
 
 const DEFAULT_CATEGORIES = ['Dairy', 'Produce', 'Dry Goods', 'Beverages', 'Meat', 'Spices', 'Oils', 'Bakery', 'Other'];
 
@@ -335,6 +336,12 @@ export async function submitDailyStock(req, res, next) {
 
     // Trigger Brain inventory alert scan (fire-and-forget)
     brain.scanInventory({ restaurant_id: restaurantId }).catch(() => {});
+    // Tick the ops checklist's stock-check task for the REGISTER'S OWN date, not
+    // today — a late submit of yesterday's register (a common recovery path) must
+    // tick yesterday's run, not silently satisfy today's instead. Same slicing
+    // toDateOnly (above) applies to the same param; isValidYmd falls back to
+    // today if this ever turns out malformed. (fire-and-forget)
+    markAutoSatisfied(restaurantId, 'stock_submitted', { date: String(req.params.date || '').slice(0, 10) });
   } catch (err) {
     next(err);
   }

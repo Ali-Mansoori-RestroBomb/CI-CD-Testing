@@ -13,6 +13,31 @@
 export const CHANNEL_KEYS = ['dinein', 'takeaway'];
 const DEFAULT_CHANNEL = 'dinein';
 
+/**
+ * The two channel rows, in the order they must be stored.
+ *
+ * Dine-in FIRST is load-bearing twice over: the item's headline `price` is saved from
+ * `priceVariants[0]`, and channelVariant() falls back to DEFAULT_CHANNEL for any channel
+ * it does not recognise — so a takeaway-first item would quietly price a delivery order
+ * at the takeaway rate.
+ */
+export const CHANNEL_ROWS = [
+  { key: 'dinein', label: 'Dine-in' },
+  { key: 'takeaway', label: 'Takeaway' },
+];
+
+/**
+ * Build the priceVariants array for a channel-priced item.
+ * Blank prices fall back to `base` so a half-filled form still saves something sane.
+ */
+export function buildChannelVariants({ dinein, takeaway, base = 0 }) {
+  const num = (v) => (v === '' || v == null || Number.isNaN(Number(v)) ? Number(base) || 0 : Number(v));
+  return [
+    { key: 'dinein', label: 'Dine-in', price: num(dinein) },
+    { key: 'takeaway', label: 'Takeaway', price: num(takeaway) },
+  ];
+}
+
 const variantsOf = (item) => (Array.isArray(item?.priceVariants) ? item.priceVariants : []);
 
 /** True when this item carries dine-in / takeaway prices. */

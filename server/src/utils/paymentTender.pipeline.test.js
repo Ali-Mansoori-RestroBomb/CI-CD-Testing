@@ -21,24 +21,30 @@ after(async () => { await mongoose.disconnect(); await mem.stop(); });
 describe('tenderProjectStages via computeTodaySummary.byPayment', () => {
   it('distributes a split order across cash + upi; folds a plain manual into cash', async () => {
     const now = new Date();
+    // Every row has to be genuinely settled: byPayment counts only paid bills
+    // (settledMatch, ./orderRollup.js). Two of these used to carry a paymentMethod
+    // but no payment.status, so they were silently excluded and the assertion below
+    // was measuring almost nothing.
     await Order.create([
       // Plain cash order — ₹200 all cash.
       {
         restaurantId: rid, orderNumber: 'ORD-1', orderType: 'counter', tableType: 'counter',
         status: 'served', total: 200, paymentMethod: 'cash',
+        payment: { status: 'paid', paidAt: now },
         items: [{ name: 'A', quantity: 1, price: 200 }], createdAt: now,
       },
       // Split order — ₹247 total, paid ₹100 cash + ₹147 upi (top-level collapses to manual).
       {
         restaurantId: rid, orderNumber: 'ORD-2', orderType: 'counter', tableType: 'counter',
         status: 'served', total: 247, paymentMethod: 'manual',
-        payment: { status: 'paid', split: [{ method: 'cash', amount: 100 }, { method: 'upi', amount: 147 }] },
+        payment: { status: 'paid', paidAt: now, split: [{ method: 'cash', amount: 100 }, { method: 'upi', amount: 147 }] },
         items: [{ name: 'B', quantity: 1, price: 247 }], createdAt: now,
       },
       // Legacy manual (no split) — ₹50 must fold into cash.
       {
         restaurantId: rid, orderNumber: 'ORD-3', orderType: 'counter', tableType: 'counter',
         status: 'served', total: 50, paymentMethod: 'manual',
+        payment: { status: 'paid', paidAt: now },
         items: [{ name: 'C', quantity: 1, price: 50 }], createdAt: now,
       },
     ]);

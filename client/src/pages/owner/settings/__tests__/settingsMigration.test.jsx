@@ -39,11 +39,17 @@ const CANONICAL_SECTION_IDS = [
   'receipt-designer',
   'keyboard-shortcuts',
   'kot',
+  'smart-features',
   'kot-routing',
+  'service-areas',
+  'pos-devices',
   'paper-width',
   'inventory-lock',
   'printer-mode',
   'kitchen-extras',
+  // Android TV KDS pairing (2026-08-10 spec, Task 5) — same devices section
+  // as printer-mode, one section down.
+  'kitchen-screens',
   'charges',
   'zone-pricing',
   'payment-gateway',

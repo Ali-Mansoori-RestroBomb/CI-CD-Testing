@@ -6,7 +6,11 @@
 
 const SITE_URL = "https://restrobomb.com";
 const ORG_NAME = "RestroBomb";
-const ORG_LOGO = `${SITE_URL}/logo-wordmark.svg`;
+// rb-logo-primary.svg's tagline is live text in a custom font (Riope) that
+// isn't installed wherever renders this — garbles wherever the font falls
+// back. /og.png is a PNG raster of just the monogram+wordmark, no font
+// dependency. See scripts/make-og.mjs for how it's generated.
+const ORG_LOGO = `${SITE_URL}/og.png`;
 
 export function organizationSchema() {
   return {
@@ -15,9 +19,9 @@ export function organizationSchema() {
     "@id": `${SITE_URL}/#organization`,
     name: ORG_NAME,
     url: SITE_URL,
-    logo: { "@type": "ImageObject", url: ORG_LOGO, width: 240, height: 32 },
+    logo: { "@type": "ImageObject", url: ORG_LOGO, width: 1200, height: 630 },
     description:
-      "India's restaurant management platform: QR scan-to-order, real-time kitchen display, AI-powered analytics. Plans from ₹999/month.",
+      "India's restaurant management platform: QR scan-to-order, real-time kitchen display, AI-powered analytics. From ₹6,500 a year, quoted per outlet.",
     areaServed: { "@type": "Country", name: "India" },
     foundingDate: "2025",
     contactPoint: {
@@ -160,7 +164,7 @@ export function blogPostingSchema({ title, description, slug, datePublished, dat
       name: ORG_NAME,
       logo: { "@type": "ImageObject", url: ORG_LOGO },
     },
-    image: image ? (image.startsWith("http") ? image : `${SITE_URL}${image}`) : `${SITE_URL}/logo-wordmark.svg`,
+    image: image ? (image.startsWith("http") ? image : `${SITE_URL}${image}`) : `${SITE_URL}/og.png`,
     mainEntityOfPage: { "@type": "WebPage", "@id": `${SITE_URL}/blog/${slug}` },
   };
 }
@@ -175,7 +179,7 @@ export function articleSchema({ title, description, url, datePublished, dateModi
     dateModified: dateModified || datePublished,
     author: { "@type": "Person", name: author || "RestroBomb Team" },
     publisher: { "@id": `${SITE_URL}/#organization` },
-    image: image ? (image.startsWith("http") ? image : `${SITE_URL}${image}`) : `${SITE_URL}/logo-wordmark.svg`,
+    image: image ? (image.startsWith("http") ? image : `${SITE_URL}${image}`) : `${SITE_URL}/og.png`,
     mainEntityOfPage: { "@type": "WebPage", "@id": url.startsWith("http") ? url : `${SITE_URL}${url}` },
   };
 }

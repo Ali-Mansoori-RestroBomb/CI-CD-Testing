@@ -130,6 +130,14 @@ const MenuItemSchema = new Schema(
       default: 'none',
     },
     prepTime: { type: Number, default: 10 },
+    /**
+     * Packaged goods sold at a fixed MRP (mineral water, branded drinks) are
+     * often already tax-inclusive at the source and should not carry a
+     * second GST charge on top. Snapshotted onto the order line at punch
+     * time, same as category/courseOrder — a later edit here must not
+     * retroactively change tax on a bill already printed or settled.
+     */
+    taxExempt: { type: Boolean, default: false },
     isAvailable: { type: Boolean, default: true },
     unavailableReason: { type: String, maxlength: 100 },
     availabilityMode: { type: String, enum: ['auto', 'manual'], default: 'auto' },

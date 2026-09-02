@@ -42,6 +42,9 @@ export const GUARD_ROLES = {
   requireInventoryAccess: ['owner', 'manager', 'cashier'],
   requireStaffPushSubscribe: ['owner', 'manager', 'supervisor', 'kitchen', 'cashier', 'captain', 'accountant'],
   requireRestaurant: ['owner', 'manager', 'supervisor', 'kitchen', 'cashier', 'captain', 'accountant'],
+  // Doing today's checklist, and handing in an assigned job, are not
+  // owner/manager work — every role a task can be assigned to needs them.
+  requireOpsAccess: ['owner', 'manager', 'supervisor', 'kitchen', 'cashier', 'captain', 'accountant'],
 };
 
 export const BUILT_IN_ROLES = ['manager', 'supervisor', 'kitchen', 'cashier', 'captain', 'accountant'];
@@ -62,13 +65,27 @@ export const BUILT_IN_ROLES = ['manager', 'supervisor', 'kitchen', 'cashier', 'c
  */
 function aliasRoles(src) {
   const out = {};
-  const rx = /const\s+([A-Za-z_$][\w$]*)\s*=\s*\[([^\]]*)\]/g;
-  let m;
-  while ((m = rx.exec(src))) {
-    const [, name, body] = m;
+  const collect = (name, body) => {
     const guards = Object.keys(GUARD_ROLES).filter((g) => new RegExp(`\\b${g}\\b`).test(body));
     if (guards.length) out[name] = guards;
-  }
+  };
+
+  const rx = /const\s+([A-Za-z_$][\w$]*)\s*=\s*\[([^\]]*)\]/g;
+  let m;
+  while ((m = rx.exec(src))) collect(m[1], m[2]);
+
+  // …and the FUNCTION form, e.g. ops.routes.js:
+  //   function buildGate(...idParams) {
+  //     return [...requireOwnerOrManager, validateObjectId(...idParams), …];
+  //   }
+  //
+  // Reading only the `const` form left every /ops/* route unclassified, which
+  // is why the generator refused to run and the Access panel silently
+  // under-reported Operations — and an under-reporting panel NARROWS whoever
+  // is saved through it. This was true from the day ops shipped.
+  const rxFn = /function\s+([A-Za-z_$][\w$]*)\s*\([^)]*\)\s*\{[\s\S]{0,400}?return\s*\[([^\]]*)\]/g;
+  while ((m = rxFn.exec(src))) collect(m[1], m[2]);
+
   return out;
 }
 

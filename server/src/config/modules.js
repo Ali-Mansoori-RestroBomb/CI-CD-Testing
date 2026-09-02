@@ -59,6 +59,15 @@ export const MODULES = [
     ],
   },
   {
+    key: 'aggregator',
+    label: 'Aggregator (Swiggy / Zomato)',
+    hint: 'Connect, pause, catalog and sync alerts',
+    // Mounted in app.js as `/restaurants/:rid/aggregator`, so this segment
+    // never appeared in a route file and the map never saw it.
+    segments: [{ key: 'aggregator', label: 'Aggregator' }],
+    actions: [],
+  },
+  {
     key: 'menu',
     label: 'Menu & offers',
     hint: 'Dishes, prices, categories, offers',
@@ -123,9 +132,29 @@ export const MODULES = [
       { key: 'customers', label: 'Customers' },
       { key: 'reviews', label: 'Reviews' },
       { key: 'complaints', label: 'Complaints' },
-      { key: 'marketing', label: 'Marketing campaigns' },
       { key: 'whatsapp', label: 'WhatsApp' },
       { key: 'riders', label: 'Riders' },
+    ],
+    actions: [],
+  },
+  {
+    key: 'marketing',
+    label: 'Marketing Kit',
+    hint: 'Google reviews, campaigns, content calendar, events',
+    // These are SUB-paths of /marketing/*, not top-level route segments, so
+    // they are resolved by MARKETING_FEATURE below rather than by the shared
+    // segment map — several of these words ("reviews", "settings") name other
+    // areas entirely and would collide.
+    segments: [
+      { key: 'home', label: 'Kit home & insights' },
+      { key: 'reviews', label: 'Google reviews' },
+      { key: 'campaigns', label: 'WhatsApp campaigns' },
+      { key: 'content', label: 'Content calendar' },
+      { key: 'events', label: 'Events' },
+      { key: 'leads', label: 'Catering leads' },
+      { key: 'redeem', label: 'Redeem rewards' },
+      { key: 'google', label: 'Google account link' },
+      { key: 'settings', label: 'Kit settings' },
     ],
     actions: [],
   },
@@ -148,9 +177,50 @@ export const MODULES = [
       { key: 'payments', label: 'Payment details & UPI QR' },
       { key: 'printers', label: 'Printers & agents' },
       { key: 'data', label: 'Data export & deletion' },
+      // Mounted via `router.use('/:rid', kioskRoutes)` in restaurant.routes.js,
+      // so the segment never appeared in a route file.
+      { key: 'kiosk-settings', label: 'Kiosk mode' },
       { key: 'support', label: 'Support tickets' },
     ],
     actions: [],
+  },
+  {
+    key: 'ops',
+    label: 'Operations',
+    hint: 'Daily processes, checklists and their history',
+    // Fixed by task-4 review (finding B): this used to list 'processes' and
+    // 'today' as segments, but `moduleForPath` keys off `parts[1]` — the
+    // FIRST path segment after the restaurant id — which for every /ops/*
+    // route (processes, today, and Tasks 5/6's runs/entries) is always
+    // literally 'ops'. 'processes'/'today' could never be looked up, so the
+    // permission lookup missed every time and the tick-box enforced nothing.
+    // Mirrors `inventory` below: one top-level mount, one segment, same key
+    // as the module itself.
+    segments: [
+      { key: 'ops', label: 'Operations' },
+    ],
+    actions: [
+      { key: 'tick', label: 'Complete tasks', match: [
+        ['POST', /^\/[^/]+\/ops\/runs\/[^/]+\/entries\/[^/]+$/],
+        // Handing in an assigned job is the same power as ticking a checklist
+        // entry — both are "I did this". Without this line a staff member
+        // narrowed to `ops:view` + `ops:tick` could tick today's list and then
+        // be refused on their own assigned task, which reads as a bug to them
+        // and has no defensible reason behind it.
+        ['POST', /^\/[^/]+\/ops\/tasks\/[^/]+\/submit$/],
+      ] },
+      { key: 'assign', label: 'Create and review tasks', match: [
+        // Creating a job or a recurring standard, and reviewing what comes
+        // back. The first pattern deliberately ENDS at /tasks — the submit
+        // route below it must stay open to whoever the task is FOR, or a
+        // cashier could never hand in their own work.
+        ['POST', /^\/[^/]+\/ops\/tasks$/],
+        ['POST', /^\/[^/]+\/ops\/tasks\/[^/]+\/review$/],
+        ['POST', /^\/[^/]+\/ops\/task-templates$/],
+        ['PATCH', /^\/[^/]+\/ops\/task-templates\/[^/]+$/],
+        ['DELETE', /^\/[^/]+\/ops\/task-templates\/[^/]+$/],
+      ] },
+    ],
   },
 ];
 
@@ -167,6 +237,34 @@ export const ALL_PERMISSION_KEYS = MODULES.flatMap((m) => [
   ...(m.actions || []).map((a) => `${m.key}:${a.key}`),
 ]);
 
+/**
+ * Which Kit area a `/marketing/<sub>` path belongs to.
+ *
+ * Anything unlisted falls to `home`, which is the read-only landing data —
+ * the safe default if a new Kit endpoint appears before this map is updated.
+ */
+const MARKETING_FEATURE = {
+  stats: 'home', today: 'home', attribution: 'home', competitors: 'home',
+  'qr-pdf': 'home', 'upgrade-request': 'home',
+  reviews: 'reviews', 'google-health': 'reviews',
+  broadcasts: 'campaigns',
+  social: 'content', special: 'content',
+  events: 'events',
+  'catering-leads': 'leads',
+  vouchers: 'redeem',
+  settings: 'settings',
+};
+
+/** The Kit sub-area for a marketing path, e.g. "campaigns". */
+function marketingFeature(parts) {
+  const sub = parts[2];
+  if (!sub) return 'home';
+  // /google/refresh pulls new reviews — that is review work. Everything else
+  // under /google links or unlinks the account itself.
+  if (sub === 'google') return parts[3] === 'refresh' ? 'reviews' : 'google';
+  return MARKETING_FEATURE[sub] || 'home';
+}
+
 /** Which feature inside its module a path belongs to, e.g. "reviews". */
 export function featureForPath(pathname) {
   const parts = String(pathname || '').split('?')[0].split('/').filter(Boolean);
@@ -175,6 +273,7 @@ export function featureForPath(pathname) {
     const sub = parts[1];
     return sub ? (ME_FEATURE[sub] || 'settings') : null;
   }
+  if (parts[1] === 'marketing') return marketingFeature(parts);
   return parts[1] || null;
 }
 
@@ -243,7 +342,9 @@ const ME_MODULE = {
   'combo-templates': 'menu',
   'menu-templates': 'menu',
   inventory: 'inventory',
-  'send-marketing-push': 'guests',
+  // Sending a marketing push is Kit work. It sat under `guests` because the Kit
+  // did, and was left behind when marketing was promoted to its own module.
+  'send-marketing-push': 'marketing',
 };
 
 /** …and which FEATURE inside that module, so ticks bite at the same grain. */
@@ -254,11 +355,19 @@ const ME_FEATURE = {
   logo: 'settings', settings: 'settings', onboarding: 'settings',
   'self-order-qr': 'settings', 'delivery-qr': 'settings',
   ai: 'brain', 'combo-templates': 'menu', 'menu-templates': 'menu',
-  inventory: 'inventory', 'send-marketing-push': 'marketing',
+  // 'campaigns', not 'marketing': the feature key must name a sub-area of the
+  // marketing module, and there is no `marketing:marketing`. Pointing it at the
+  // module's own name would make a `marketing:campaigns` tick miss the one
+  // route that is most obviously campaign work.
+  inventory: 'inventory', 'send-marketing-push': 'campaigns',
 };
 
 const SEGMENT_TO_MODULE = new Map();
 for (const m of MODULES) {
+  // marketing's "segments" are sub-paths of /marketing/*, not top-level
+  // segments. Registering them here would make `reviews` and `settings`
+  // resolve to the wrong module.
+  if (m.key === 'marketing') continue;
   for (const seg of m.segments) SEGMENT_TO_MODULE.set(seg.key, m.key);
 }
 const MODULE_BY_KEY = new Map(MODULES.map((m) => [m.key, m]));
@@ -289,8 +398,19 @@ export function moduleForPath(pathname, method = 'GET') {
     return ME_MODULE[sub] || 'settings';
   }
   const seg = parts[1];
+  // The dashboard bell is readable by everyone — gating it would blank the
+  // bell for restricted staff. But these two routes rewrite RESTAURANT-wide
+  // state, not the caller's own, so they are governed like any other setting.
+  if (seg === 'notifications') {
+    const verb = String(method || 'GET').toUpperCase();
+    const sub = parts[2];
+    if (verb === 'PATCH' && sub === 'settings') return 'settings';
+    if (verb === 'POST' && sub === 'read-all') return 'settings';
+    return null;
+  }
   if (!seg || ALWAYS_ALLOWED.has(seg)) return null;
   if (ALWAYS_ALLOWED_PATHS.some((rx) => rx.test(clean))) return null;
+  if (seg === 'marketing') return 'marketing';
   return SEGMENT_TO_MODULE.get(seg) || null;
 }
 
@@ -332,6 +452,13 @@ function grantedFor(permissions, modKey, path, method) {
   // Full access to the module.
   if (permissions.includes(modKey)) return true;
 
+  // A member ticked before the Kit was split still has `guests:marketing`
+  // (or full `guests`). Losing the Kit on deploy day is not an acceptable
+  // migration, so both remain aliases for the whole marketing module.
+  if (modKey === 'marketing' && (permissions.includes('guests:marketing') || permissions.includes('guests'))) {
+    return true;
+  }
+
   const verb = String(method || 'GET').toUpperCase();
 
   // A single FEATURE inside the area — "Reviews" without the rest of Guests.
@@ -352,10 +479,13 @@ function grantedFor(permissions, modKey, path, method) {
   return false;
 }
 
+/** Keys retired by the marketing split but still honoured — see grantedFor. */
+const LEGACY_PERMISSION_KEYS = ['guests:marketing'];
+
 /** Drop anything that is not a real permission key, and de-duplicate. */
 export function sanitizePermissions(input) {
   if (!Array.isArray(input)) return undefined;
-  const valid = new Set(ALL_PERMISSION_KEYS);
+  const valid = new Set([...ALL_PERMISSION_KEYS, ...LEGACY_PERMISSION_KEYS]);
   const clean = [...new Set(input.map((k) => String(k ?? '').trim()).filter((k) => valid.has(k)))];
   return clean.length ? clean : undefined;
 }

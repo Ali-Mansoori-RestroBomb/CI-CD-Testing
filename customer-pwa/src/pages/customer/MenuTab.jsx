@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { RECOMMENDED_CATEGORY, ALL_CATEGORY, getCafeCategoryPriority } from '../../constants/menu.js';
+import { useNavigate } from 'react-router-dom';
+import { RECOMMENDED_CATEGORY, ALL_CATEGORY, getCafeCategoryPriority, getCafeCategoryDisplayLabel } from '../../constants/menu.js';
 import { useCustomerSession } from '../../context/CustomerSessionContext.jsx';
+import { offerCartLines } from '../../utils/offerToCart.js';
 
 const CATEGORY_PRIORITY = {
   starter: 1, starters: 1, appetizer: 1, appetizers: 1, snacks: 1,
@@ -47,8 +49,10 @@ import GroupOrderBanner from '../../components/menu/GroupOrderBanner.jsx';
 import MenuItemCard from '../../components/menu/MenuItemCard.jsx';
 import CategoryIconGrid from '../../components/menu/CategoryIconGrid.jsx';
 import CuratedSection from '../../components/menu/CuratedSection.jsx';
+import OffersStrip from '../../components/menu/OffersStrip.jsx';
 
 export default function MenuTab() {
+  const navigate = useNavigate();
   const ctx = useCustomerSession();
   const {
     deliveryOnly,
@@ -109,6 +113,11 @@ export default function MenuTab() {
     isCounter = false,
     comboTemplates = [],
     setComboBuilderTemplate = () => {},
+    menuOffers = [],
+    setOfferCode,
+    setOfferId,
+    sessionBasePath = '',
+    registerCategoryJump,
   } = ctx;
 
   const isOpen = menu?.isOpen !== false; // treat undefined as open (legacy payloads)
@@ -157,6 +166,10 @@ export default function MenuTab() {
     [itemsFilteredByVeg]
   );
   const segment = menu?.segment;
+  /** flags.compactMenuRows — Swiggy/Zomato row geometry. Off unless the store opted in. */
+  const compactRows = menu?.settings?.compactMenuRows === true;
+  /** Compact rows carry their own bottom divider, so the 20px list gap would double-space them. */
+  const itemListClass = compactRows ? '' : 'space-y-5';
   const isCafe = segment === 'cafe';
   const categoryKeys = useMemo(
     () =>
@@ -206,6 +219,24 @@ export default function MenuTab() {
     },
     [setActiveCategory]
   );
+
+  /**
+   * The bottom bar that opens the category sheet lives in CustomerSessionLayout, but the
+   * category list and the scroll live here. Publish both up rather than duplicating the
+   * veg filter and the priority comparator in the layout.
+   */
+  useEffect(() => {
+    if (typeof registerCategoryJump !== 'function') return undefined;
+    registerCategoryJump({
+      categories: categoryKeys.map((cat) => ({
+        key: cat,
+        label: isCafe ? getCafeCategoryDisplayLabel(cat) : cat,
+        count: (itemsByCategory[cat] || []).length,
+      })),
+      jumpTo: scrollToCategory,
+    });
+    return () => registerCategoryJump(null);
+  }, [registerCategoryJump, categoryKeys, itemsByCategory, isCafe, scrollToCategory]);
 
   const todaysSpecials = useMemo(
     () => itemsFilteredByVeg.filter((item) => item.isTodaysSpecial),
@@ -339,6 +370,44 @@ export default function MenuTab() {
   const handleVariantSelectLocal = (itemId, variant) => {
     handleVariantSelect(itemId, variant);
   };
+
+  /**
+   * Take an offer. A combo drops its whole set in the cart at once — the set is
+   * what unlocks the price, and resolveAutoCombos discounts it server-side at
+   * checkout without anything being "applied". We stay on the menu afterwards:
+   * the cart strip appears with the new count, same as adding from a dish card.
+   */
+  const handleAddOffer = useCallback(
+    (offer) => {
+      offerCartLines(offer, allItems).forEach(({ item, qty }) =>
+        addToCart(item, qty, undefined, undefined, undefined, 'offer_strip')
+      );
+    },
+    [allItems, addToCart]
+  );
+
+  /**
+   * A promo code is the one card that isn't an add — apply it and show the cart.
+   *
+   * Unless the cart is empty, which is the common case here: the strip is the first
+   * thing on the page, so a code often gets tapped before any food. CartPage
+   * short-circuits an empty cart to "Nothing here yet", and landing there reads as
+   * the tap having failed. The code is set either way and shows as applied the
+   * moment a dish goes in, so an empty cart just stays on the menu.
+   */
+  const handleApplyCode = useCallback(
+    (offer) => {
+      if (offer?.code) {
+        setOfferCode?.(offer.code);
+        setOfferId?.(null);
+      } else if (offer?.id) {
+        setOfferId?.(offer.id);
+        setOfferCode?.('');
+      }
+      if (cart.length > 0) navigate(sessionBasePath ? `${sessionBasePath}/cart` : 'cart');
+    },
+    [cart.length, navigate, sessionBasePath, setOfferCode, setOfferId]
+  );
 
   const sentinelRef = useRef(null);
   const [isScrolled, setIsScrolled] = useState(false);
@@ -509,6 +578,17 @@ export default function MenuTab() {
       <div className={smartBarExpanded ? 'pointer-events-none opacity-50 transition-opacity' : 'transition-opacity'}>
         <div ref={sentinelRef} aria-hidden="true" className="h-px w-full" />
 
+        {/* First thing under the header on purpose: a scan lands here, and the
+            deals are the reason a combo is discoverable at all. Renders nothing
+            unless the store is opted into flags.offersOnMenu. */}
+        <OffersStrip
+          offers={menuOffers}
+          menuItems={allItems}
+          getEffectivePrice={getEffectivePrice}
+          onAddOffer={handleAddOffer}
+          onApplyCode={handleApplyCode}
+        />
+
         {menu?.queueInfo && (menu.queueInfo.estimatedWaitMinutes > 0 || menu.queueInfo.isBusy) && (
           <div className="mx-auto max-w-2xl px-4 py-2 sm:px-6">
             <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm text-amber-900">
@@ -564,6 +644,7 @@ export default function MenuTab() {
           items={curatedItems}
           getEffectivePrice={getEffectivePrice}
           onAddToCart={addToCart}
+          compact={compactRows}
         />
 
         {menu?.banners?.length > 0 && (
@@ -577,7 +658,7 @@ export default function MenuTab() {
           <section className="mx-auto max-w-2xl px-4 py-4 sm:px-6" id="section-must-try">
             <h2 className="mb-1 text-lg font-bold text-gray-900 sm:text-xl">Must Try</h2>
             <p className="mb-4 text-sm text-gray-500">Staff picks and today&apos;s specials</p>
-            <div className="space-y-5">
+            <div className={itemListClass}>
               {mustTryItems.map((item) => {
                 const itemId = item._id?.toString?.() ?? item._id;
                 const effZone = getEffectiveZoneForItem ? getEffectiveZoneForItem(item) : tablePriceZone;
@@ -592,6 +673,7 @@ export default function MenuTab() {
                 return (
                   <MenuItemCard
                     key={item._id}
+                    compact={compactRows}
                     item={item}
                     effectivePrice={getEffectivePrice(item)}
                     cartQty={qty}
@@ -666,7 +748,7 @@ export default function MenuTab() {
         {activeCategory === RECOMMENDED_CATEGORY && (
           <section className="mb-10 sm:mb-12">
             <h2 className="mb-6 text-xl font-bold text-gray-900 sm:mb-8 sm:text-2xl">Recommended for you</h2>
-            <div className="space-y-5">
+            <div className={itemListClass}>
               {recommendedFilteredBySearch.length === 0 ? (
                 <div className="flex flex-col items-center py-8 text-center">
                   <span className="text-4xl" aria-hidden>📋</span>
@@ -687,6 +769,7 @@ export default function MenuTab() {
                   return (
                     <MenuItemCard
                       key={item._id}
+                      compact={compactRows}
                       item={item}
                       effectivePrice={item.price}
                       cartQty={qty}
@@ -729,7 +812,7 @@ export default function MenuTab() {
                 className="mb-10 sm:mb-12"
               >
                 <h2 className="mb-6 border-l-4 border-primary-500 pl-3 text-xl font-bold text-gray-900 sm:mb-8 sm:text-2xl">{cat}<span className="ml-2 text-sm font-normal text-gray-500">({items.length})</span></h2>
-                <div className="space-y-5">
+                <div className={itemListClass}>
                   {visibleItems.map((item) => {
                     const itemId = item._id?.toString?.() ?? item._id;
                     const effZoneCat = getEffectiveZoneForItem ? getEffectiveZoneForItem(item) : tablePriceZone;
@@ -744,6 +827,7 @@ export default function MenuTab() {
                     return (
                       <MenuItemCard
                         key={item._id}
+                        compact={compactRows}
                         item={item}
                         effectivePrice={getEffectivePrice(item)}
                         basePrice={getBasePrice ? getBasePrice(item) : undefined}
@@ -794,7 +878,7 @@ export default function MenuTab() {
             return (
               <section className="mb-10 sm:mb-12">
                 <h2 className="mb-6 border-l-4 border-primary-500 pl-3 text-xl font-bold text-gray-900 sm:mb-8 sm:text-2xl">{cat}<span className="ml-2 text-sm font-normal text-gray-500">({items.length})</span></h2>
-                <div className="space-y-5">
+                <div className={itemListClass}>
                   {visibleItems.map((item) => {
                     const itemId = item._id?.toString?.() ?? item._id;
                     const effZoneCat = getEffectiveZoneForItem ? getEffectiveZoneForItem(item) : tablePriceZone;
@@ -809,6 +893,7 @@ export default function MenuTab() {
                     return (
                       <MenuItemCard
                         key={item._id}
+                        compact={compactRows}
                         item={item}
                         effectivePrice={getEffectivePrice(item)}
                         basePrice={getBasePrice ? getBasePrice(item) : undefined}

@@ -28,7 +28,10 @@ import useKdsVoice from './voice/useKdsVoice.js';
 export default function KitchenDisplay() {
   const user = useAuthStore((s) => s.user);
   const restaurant = useRestaurant();
-  const restaurantId = user?.restaurantId;
+  // A paired kitchen screen has no user to take the id from — it comes from the
+  // device token instead, via /kds/bootstrap. A human always has user.restaurantId
+  // (ProtectedOwner guarantees it), so the fallback never fires for one.
+  const restaurantId = user?.restaurantId || restaurant?._id;
   const socket = useSocket();
 
   const kitchenSettings = restaurant?.settings?.kitchen;
@@ -36,6 +39,9 @@ export default function KitchenDisplay() {
   const counterMode = restaurant?.segment === 'cafe' || restaurant?.segment === 'qsr' || kitchenSettings?.cafeMode === true;
   const labels = getLabels(restaurant?.segment);
   const stations = kitchenSettings?.stations || [];
+  // Gates the board changes that are visible without anyone opting in — see
+  // flags.kitchenBoardV2 in the Restaurant schema for what is and is not behind it.
+  const boardV2 = restaurant?.flags?.kitchenBoardV2 === true;
 
   // The adaptive (Sling) board is opt-in per store. Off — which is every store that
   // has not been switched over — the rail / cafe / fallback boards below are exactly
@@ -114,7 +120,10 @@ export default function KitchenDisplay() {
   // Push notification registration
   useEffect(() => {
     const KEY = 'rb-kds-push-registered';
-    if (localStorage.getItem(KEY) || !restaurantId) return;
+    // `!user` is the paired-screen case: a push subscription belongs to a person,
+    // and prompting for notification permission on an unattended TV — with no one
+    // to answer and nowhere for the notification to go — is not a thing to do.
+    if (localStorage.getItem(KEY) || !restaurantId || !user) return;
     import('../../utils/ownerPush.js').then(async ({ subscribeDashboardPush, isPushSupported }) => {
       if (!isPushSupported()) return;
       try {
@@ -204,7 +213,7 @@ export default function KitchenDisplay() {
         <PullIndicator state={pull.state} distance={pull.distance} />
         <CafeView
           orders={orders} cafeMakeNext={cafeMakeNext} loading={loading} error={error}
-          labels={labels} counterMode={counterMode}
+          labels={labels} counterMode={counterMode} chefCount={chefCount} boardV2={boardV2}
           stations={stations} activeStation={activeStation} setActiveStation={setActiveStation}
           markCafeItemsDone={markCafeItemsDone} updateStatus={updateStatus}
           kitchenReject={kitchenReject} bulkStart={bulkStart}
@@ -229,6 +238,31 @@ export default function KitchenDisplay() {
       <PullIndicator state={pull.state} distance={pull.distance} />
       <PageHeader title={labels.kitchen} description="Active orders — do #1 first" />
       {error && <Alert variant="error" className="mb-6">{error}</Alert>}
+      {/* Stations are not a rail-mode idea. This board had no station picker at all,
+          so an outlet that had defined stations could still only ever see the whole
+          kitchen's work on one screen. Rendered only when stations exist, so a shop
+          that has not defined any sees exactly what it saw before. */}
+      {boardV2 && stations.length > 0 && (
+        <div className="mb-4 flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setActiveStation('All')}
+            className={`min-h-[44px] rounded-lg px-4 py-2 text-sm font-medium transition-colors ${activeStation === 'All' ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`}
+          >
+            All
+          </button>
+          {stations.map((s) => (
+            <button
+              key={s.name}
+              type="button"
+              onClick={() => setActiveStation(s.name)}
+              className={`min-h-[44px] rounded-lg px-4 py-2 text-sm font-medium transition-colors ${activeStation === s.name ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`}
+            >
+              {s.name}
+            </button>
+          ))}
+        </div>
+      )}
       {!loading && orders.length > 0 && (
         <div className="mb-4 flex flex-wrap gap-2">
           {['all', 'dine_in', 'counter', 'delivery'].map((f) => (

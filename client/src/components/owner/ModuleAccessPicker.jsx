@@ -1,4 +1,5 @@
-import { MODULES, levelFor } from '../../config/modules.js';
+import { MODULES, ALL_PERMISSION_KEYS, levelFor } from '../../config/modules.js';
+import { GROUP_MODULES, ALL_GROUP_PERMISSION_KEYS } from '../../config/groupModules.js';
 
 /**
  * The None / Choose / Full grid, shared by the per-member Access panel and the
@@ -12,8 +13,14 @@ import { MODULES, levelFor } from '../../config/modules.js';
  * enforced nothing would be worse than no tick — the owner would believe they
  * had restricted something they had not.
  *
+ * `scope="group"` swaps in the chain-console module list (GROUP_MODULES) so
+ * the same grid can seed a chain executive's permissions on the superadmin
+ * screen. `levelFor` is generic over the permission-key convention, so it
+ * needs no change to serve either list.
+ *
  * @param value    string[] permission keys
  * @param onChange (next: string[]) => void
+ * @param scope    'restaurant' (default) | 'group'
  */
 
 const LEVELS = [
@@ -22,8 +29,35 @@ const LEVELS = [
   { value: 'full', label: 'Full' },
 ];
 
-export default function ModuleAccessPicker({ value, onChange }) {
+/**
+ * A key that is declared but governs no route yet. It stays in the config —
+ * removing it would make its module's own routes unresolvable, and re-adding
+ * it later would silently widen every existing wholesale grant — but offering
+ * it here would let an owner believe they granted something they did not.
+ * `sanitizeGroupPermissions` refuses to store it either way.
+ */
+function ComingSoon() {
+  return (
+    <span className="rounded bg-gray-100 px-1 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-gray-500">
+      Coming soon
+    </span>
+  );
+}
+
+export default function ModuleAccessPicker({ value, onChange, scope = 'restaurant' }) {
   const picked = Array.isArray(value) ? value : [];
+  const isGroup = scope === 'group';
+  const moduleList = isGroup ? GROUP_MODULES : MODULES;
+  const validKeys = isGroup ? ALL_GROUP_PERMISSION_KEYS : ALL_PERMISSION_KEYS;
+
+  /**
+   * Not every module has a `:view` key. The chain's `branches` area
+   * deliberately has none — its only power is entering a branch, and a
+   * view-key governing no route would be a tick that enforces nothing.
+   * Offering Choose there wrote `branches:view`, which the server then dropped
+   * as invalid, so the selection silently saved as nothing at all.
+   */
+  const canChoose = (mod) => validKeys.includes(`${mod.key}:view`);
 
   const setLevel = (mod, level) => {
     // Drop everything for this module, then add back what the level implies.
@@ -40,7 +74,7 @@ export default function ModuleAccessPicker({ value, onChange }) {
 
   return (
     <div className="space-y-2">
-      {MODULES.map((m) => {
+      {moduleList.map((m) => {
         const level = levelFor(picked, m.key);
         return (
           <div key={m.key} className="rounded-lg border border-gray-200 bg-white p-3">
@@ -54,7 +88,7 @@ export default function ModuleAccessPicker({ value, onChange }) {
                 aria-label={`${m.label} access level`}
                 className="flex shrink-0 overflow-hidden rounded-lg border border-gray-300"
               >
-                {LEVELS.map((lv) => (
+                {LEVELS.filter((lv) => lv.value !== 'choose' || canChoose(m)).map((lv) => (
                   <button
                     key={lv.value}
                     type="button"
@@ -81,14 +115,21 @@ export default function ModuleAccessPicker({ value, onChange }) {
                   </p>
                   <div className="grid gap-1 sm:grid-cols-2">
                     {m.segments.map((sg) => (
-                      <label key={sg.key} className="flex items-center gap-2 text-xs text-gray-700">
+                      <label
+                        key={sg.key}
+                        className={`flex items-center gap-2 text-xs ${
+                          sg.comingSoon ? 'text-gray-400' : 'text-gray-700'
+                        }`}
+                      >
                         <input
                           type="checkbox"
-                          checked={picked.includes(`${m.key}:${sg.key}`)}
+                          checked={!sg.comingSoon && picked.includes(`${m.key}:${sg.key}`)}
                           onChange={() => toggleKey(`${m.key}:${sg.key}`)}
-                          className="h-4 w-4 accent-orange-500"
+                          disabled={!!sg.comingSoon}
+                          className="h-4 w-4 accent-orange-500 disabled:cursor-not-allowed"
                         />
                         {sg.label}
+                        {sg.comingSoon && <ComingSoon />}
                       </label>
                     ))}
                   </div>
@@ -101,14 +142,21 @@ export default function ModuleAccessPicker({ value, onChange }) {
                     </p>
                     <div className="grid gap-1 sm:grid-cols-2">
                       {m.actions.map((a) => (
-                        <label key={a.key} className="flex items-center gap-2 text-xs text-gray-700">
+                        <label
+                          key={a.key}
+                          className={`flex items-center gap-2 text-xs ${
+                            a.comingSoon ? 'text-gray-400' : 'text-gray-700'
+                          }`}
+                        >
                           <input
                             type="checkbox"
-                            checked={picked.includes(`${m.key}:${a.key}`)}
+                            checked={!a.comingSoon && picked.includes(`${m.key}:${a.key}`)}
                             onChange={() => toggleKey(`${m.key}:${a.key}`)}
-                            className="h-4 w-4 accent-orange-500"
+                            disabled={!!a.comingSoon}
+                            className="h-4 w-4 accent-orange-500 disabled:cursor-not-allowed"
                           />
                           {a.label}
+                          {a.comingSoon && <ComingSoon />}
                         </label>
                       ))}
                     </div>

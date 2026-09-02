@@ -4,11 +4,14 @@ import Restaurant from '../models/Restaurant.js';
 import Order from '../models/Order.js';
 import MenuItem from '../models/MenuItem.js';
 import TableSession from '../models/TableSession.js';
+import WaitlistEntry from '../models/WaitlistEntry.js';
 import { slugify, ensureUniqueSlug } from '../utils/slug.js';
 import { generateTableToken, getQrUrlForToken, generateQRPdf, generateSingleTableQRPdf, generateWaitlistCounterQRPdf } from '../services/qr.service.js';
 import { generateInvoicePdf } from '../services/invoice.service.js';
 import { sendInvoiceEmail } from '../services/email.service.js';
-import { buildEscPosSessionInvoice, queuePrintJob, PRINT_RESTAURANT_FIELDS } from '../services/printer.service.js';
+import { buildEscPosSessionInvoice, queuePrintJob, PRINT_RESTAURANT_FIELDS, PRINT_ORDER_FIELDS } from '../services/printer.service.js';
+import { areaPrintersFor } from '../utils/areaPrinters.js';
+import { BILL_KEY } from '../utils/printerRoles.js';
 import { sendEbillWhatsApp } from '../services/whatsapp/ebillDelivery.js';
 import { setConsent } from '../services/whatsapp/consent.service.js';
 import { isValidPhone, isValidCustomerName, normalizePhone } from '../utils/phone.js';
@@ -41,6 +44,7 @@ import { resolveByRef } from '../services/notification.service.js';
 import { upsertCustomerContact } from '../services/customerContact.service.js';
 import { recordOrderAudit } from '../services/orderAudit.service.js';
 import { repriceOrderLinesForZone } from '../services/zoneReprice.service.js';
+import { staffRoom, emitToBoards } from '../sockets/rooms.js';
 
 const SESSION_ORDER_TYPES = ['dine_in', 'counter'];
 const SPLIT_PAYMENT_METHODS = ['cash', 'upi', 'card', 'online', 'manual'];
@@ -91,7 +95,7 @@ function normalizeBillPaymentSplits(body, grandTotal) {
 async function emitBillOrderUpdated(io, restaurantId, orderDoc) {
   if (!io || !orderDoc) return;
   const payload = await enrichOrderPayloadWithQueuePosition(orderDoc);
-  io.to(`restaurant:${restaurantId}`).emit('order:updated', payload);
+  emitToBoards(io, restaurantId, 'order:updated', payload);
   const oid = orderDoc._id?.toString?.();
   if (oid) {
     io.of('/customer').to(`order:${oid}`).emit('order:updated', payload);
@@ -148,9 +152,11 @@ export async function buildInvoiceBuffer(restaurantId, tableId, orderIds = null,
     status: { $ne: 'cancelled' },
   };
   if (orderIds?.length) orderFilter._id = { $in: orderIds };
+  // MUST be PRINT_ORDER_FIELDS: this is exactly the "UPI QR missing" bug's sibling
+  // on the Order side — see the constant's own comment for how it was found.
   const orders = await Order.find(orderFilter)
     .sort({ createdAt: 1 })
-    .select('orderNumber items subtotal total createdAt status payment appliedOffer appliedCombos billing charges roundOff')
+    .select(PRINT_ORDER_FIELDS)
     .lean();
 
   // MUST be PRINT_RESTAURANT_FIELDS: this restaurant is handed to
@@ -592,6 +598,41 @@ export async function getWaitlistCounterQrPdf(req, res, next) {
   }
 }
 
+// A waitlist join and the eventual punch are two completely disconnected
+// moments today — a guest hands over their number to get seated, then the
+// captain has to ask for it again from scratch. This closes that gap: the
+// most recent party seated at this table (via the digital waitlist, within
+// the last hour) is offered as a suggestion the punch screen can pre-fill.
+//
+// Time-boxed deliberately, not "the latest ever seated here" — a table turns
+// over all day, and a seating from three hours ago is a completely different
+// party by the time someone new sits down. An hour comfortably covers the
+// browse-the-menu gap between being seated and the first order going in,
+// without still firing for the table's SECOND occupant of the evening.
+const WAITLIST_GUEST_SUGGESTION_WINDOW_MS = 60 * 60 * 1000;
+
+export async function getPendingWaitlistGuest(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { tableId } = req.params;
+    const entry = await WaitlistEntry.findOne({
+      restaurantId,
+      tableId,
+      status: 'seated',
+      seatedAt: { $gte: new Date(Date.now() - WAITLIST_GUEST_SUGGESTION_WINDOW_MS) },
+    })
+      .sort({ seatedAt: -1 })
+      .select('guestName phone seatedAt')
+      .lean();
+    if (!entry || (!entry.guestName && !entry.phone)) {
+      return res.json({ guest: null });
+    }
+    res.json({ guest: { name: entry.guestName || null, phone: entry.phone || null } });
+  } catch (err) {
+    next(err);
+  }
+}
+
 export async function getTableBill(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
@@ -805,9 +846,14 @@ export async function postPrintInvoice(req, res, next) {
       paymentInfo,
       billSummary,
     });
+    // Deliberately NOT area-routed, same as printOrderEscpos in
+    // order.controller.js: this is the manual "print invoice" action — the
+    // original already went to the table's area printer automatically via
+    // settle (markBillDone, a few hundred lines below). A staffer reprinting
+    // needs it at the counter where they're standing, not at the hall printer.
     await queuePrintJob(restaurantId, escBuf, {
       type: 'invoice',
-      printerKey: 'bill',
+      printerKey: BILL_KEY,
       label: `Invoice #${invoiceNumber}`,
     });
     return res.json({ success: true, message: 'Invoice queued for print' });
@@ -845,6 +891,18 @@ export async function getInvoiceEscpos(req, res, next) {
   }
 }
 
+/**
+ * The dashboard's own button labels this "Close session (mark bill paid)" —
+ * so it has to actually mark the bill paid, not just free the table. Revenue
+ * now counts only settled orders (payment.status='paid', dated by
+ * payment.paidAt — see settledMatch, orderRollup.js, and
+ * 2026-08-30-settlement-based-revenue-recognition-design.md §4.5): a table
+ * closed here without this would silently vanish from every sales report
+ * forever, despite the button's own promise. No payment breakdown is
+ * collected on this path, so it stamps a single flat 'manual' payment for
+ * the whole session — mirrors markBillDone's own non-split-tender fallback,
+ * minus the split-tender UI this lightweight close never had.
+ */
 export async function closeSession(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
@@ -853,14 +911,33 @@ export async function closeSession(req, res, next) {
     if (!table) {
       return res.status(404).json({ error: 'Table not found' });
     }
+    const now = new Date();
+    const closedBy = req.user?.id?.toString() || req.user?._id?.toString() || 'owner';
     const session = await TableSession.findOneAndUpdate(
       { restaurantId, endedAt: null, $or: [{ tableId: table._id }, { mergedTableIds: table._id }] },
-      { $set: { endedAt: new Date(), closedBy: req.user?.id?.toString() || req.user?._id?.toString() || 'owner' } },
+      { $set: {
+        endedAt: now,
+        closedBy,
+        'payment.status': 'paid',
+        'payment.method': 'manual',
+        'payment.paidAt': now,
+      } },
       { new: true }
     );
     if (!session) {
       return res.status(404).json({ error: 'No open session for this table' });
     }
+    // Money reports aggregate per ORDER, not per session — every order in the
+    // session needs the same stamp, same as markBillDone.
+    await Order.updateMany(
+      { restaurantId, sessionId: session._id, status: { $ne: 'cancelled' } },
+      { $set: {
+        paymentMethod: 'manual',
+        'payment.status': 'paid',
+        'payment.method': 'manual',
+        'payment.paidAt': now,
+      } },
+    );
     const restaurant = await Restaurant.findById(restaurantId).select('name').lean();
     const restaurantName = restaurant?.name ?? '';
     const io = req.app.get('io');
@@ -1317,9 +1394,13 @@ export async function markBillDone(req, res, next) {
               paymentInfo: invoiceResult.paymentInfo,
               billSummary: invoiceResult.billSummary,
             });
+            // The bill follows the table's service area (a hall/counter), same as
+            // the auto-print on punch — otherwise an AC Hall table's customer bill
+            // (often THE bill, on "Settle & print") prints at the main counter.
+            const { billKey } = areaPrintersFor({ serviceArea: table.floorOrWing }, invoiceResult.restaurant);
             await queuePrintJob(restaurantId, escBuf, {
               type: 'invoice',
-              printerKey: 'bill',
+              printerKey: billKey,
               label: `Invoice #${invoiceResult.invoiceNumber} (settle)`,
             });
           }
@@ -1816,7 +1897,8 @@ export async function acknowledgeBillRequest(req, res, next) {
     }
     const io = req.app.get('io');
     if (io) {
-      io.to(`restaurant:${restaurantId}`).emit('bill:acknowledged', {
+      // Staff room — billing traffic, not board traffic.
+      io.to(staffRoom(restaurantId)).emit('bill:acknowledged', {
         sessionId: session._id,
         tableId: session.tableId?._id ?? session.tableId,
         tableNumber: session.tableId?.tableNumber ?? null,
@@ -1879,7 +1961,7 @@ export async function transferSession(req, res, next) {
       const io = req.app?.get?.('io');
       if (io) {
         try {
-          io.to(`restaurant:${restaurantId}`).emit('order:updated', {
+          emitToBoards(io, restaurantId, 'order:updated', {
             sessionId: String(session._id),
             sourceTableId: String(sourceTable._id),
             targetTableId: String(targetTable._id),
@@ -1985,7 +2067,7 @@ export async function transferSession(req, res, next) {
     const io = req.app?.get?.('io');
     if (io) {
       try {
-        io.to(`restaurant:${restaurantId}`).emit('order:updated', {
+        emitToBoards(io, restaurantId, 'order:updated', {
           sessionId: String(session._id),
           sourceTableId: String(sourceTable._id),
           targetTableId: String(targetTable._id),

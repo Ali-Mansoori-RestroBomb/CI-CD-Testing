@@ -18,6 +18,7 @@ vi.mock('../../../../api/axiosInstance.js', () => ({
 
 import axios from '../../../../api/axiosInstance.js';
 import SettleSheet from '../SettleSheet.jsx';
+import { RestaurantProvider } from '../../../../context/RestaurantContext.jsx';
 
 // ─── Fixtures ─────────────────────────────────────────────────────────────────
 
@@ -607,5 +608,42 @@ describe('SettleSheet — Settle & e-bill customer capture', () => {
       null,
       null,
     ));
+  });
+});
+
+describe('SettleSheet mode="cart" — exempt lines are not double-taxed in the preview', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('reverse-computes GST only off the taxable share, exempt share passes through untaxed', () => {
+    // Order total is ₹100 Thali (taxable) + ₹5 GST + ₹20 water (exempt) = ₹125.
+    // Reversing tax off the WHOLE ₹125 at 5% would be wrong (₹5.95); the exempt
+    // share (20/120 of the pre-tax value) must come out first.
+    render(
+      <RestaurantProvider restaurant={{ settings: { gstRatePercent: 5 } }}>
+        <SettleSheet
+          {...cartProps}
+          lineItems={[
+            { name: 'Thali', quantity: 1, price: 100 },
+            { name: 'Mineral Water', quantity: 1, price: 20, taxExempt: true },
+          ]}
+          total={125}
+        />
+      </RestaurantProvider>,
+    );
+    expect(screen.getByText('Taxable value')).toBeInTheDocument();
+    expect(screen.getAllByText('₹100.00').length).toBeGreaterThan(0); // taxable value
+    expect(screen.getAllByText('₹5.00').length).toBeGreaterThan(0);   // total tax
+    expect(screen.getByText('GST-exempt items')).toBeInTheDocument();
+    expect(screen.getAllByText('₹20.00').length).toBeGreaterThan(0);  // exempt share
+  });
+
+  it('with no exempt lines, the exempt row does not render at all', () => {
+    render(
+      <RestaurantProvider restaurant={{ settings: { gstRatePercent: 5 } }}>
+        <SettleSheet {...cartProps} total={cartTotal} />
+      </RestaurantProvider>,
+    );
+    expect(screen.getByText('Taxable value')).toBeInTheDocument();
+    expect(screen.queryByText('GST-exempt items')).not.toBeInTheDocument();
   });
 });
