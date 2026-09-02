@@ -167,4 +167,17 @@ describe('markIncentivePaid', () => {
     await ctrl.markIncentivePaid(owner(doc._id.toString()), res, next);
     assert.equal(res.statusCode, 400);
   });
+
+  // A voided row's approval.status deliberately stays 'approved', so this is
+  // the one guard markIncentivePaid must make on its own. Without it, a
+  // voided incentive could still be marked paid: simultaneously voided and
+  // paid, and paidAt is the field an eventual pay run reads to disburse money.
+  test('a voided incentive cannot be marked paid — voided and paid must never both be true', async () => {
+    const doc = await pendingRow({ kind: 'incentive', amount: 1500, approval: { status: 'approved' } });
+    await ctrl.voidAdjustment(owner(doc._id.toString(), { reason: 'entered twice' }), mockRes(), next);
+    const res = mockRes();
+    await ctrl.markIncentivePaid(owner(doc._id.toString()), res, next);
+    assert.equal(res.statusCode, 400);
+    assert.equal((await StaffAdjustment.findById(doc._id).lean()).paidAt, null);
+  });
 });

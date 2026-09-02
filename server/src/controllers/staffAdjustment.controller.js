@@ -200,6 +200,14 @@ export async function markIncentivePaid(req, res, next) {
     if (doc.kind !== 'incentive') {
       return res.status(400).json({ error: 'Only an incentive can be marked paid' });
     }
+    // A voided row is not a candidate for payment at all -- check this before
+    // (and regardless of) approval.status, which a void deliberately leaves
+    // at 'approved'. Without this, a voided-but-approved incentive could be
+    // marked paid: simultaneously voided and paid, and this is the field a
+    // future pay run reads to decide what actually gets disbursed.
+    if (doc.voided.isVoided) {
+      return res.status(400).json({ error: 'This incentive was voided and cannot be paid' });
+    }
     if (doc.approval.status !== 'approved') {
       return res.status(400).json({ error: 'Only an approved incentive can be marked paid' });
     }
