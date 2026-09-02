@@ -4,6 +4,8 @@ import { nextOfflineRef } from './offlineDeviceLabel.js';
 import { businessToday } from '../utils/businessDay.js';
 import { readCache } from './offlineCache.js';
 import { useConnectionStore } from '../store/connectionStore.js';
+import { isHubOrigin } from './hubOrigin.js';
+import { postOpToHub } from './hubOps.js';
 
 // POST endpoints we queue while offline (url → opType). Settle/cancel capture the
 // target order id from the URL (may be a tmp- id of a still-unsynced offline order).
@@ -98,6 +100,28 @@ async function currentBusinessDay() {
 }
 
 /**
+ * Store one op + return the optimistic value the UI renders.
+ *
+ * On a hub origin the op is handed to the hub first — that's what makes the punch
+ * visible to every other screen on the shop LAN instead of sitting invisibly in this
+ * one device's IndexedDB. A successful hub post is NOT also written to IndexedDB: the
+ * hub is now the durable copy, and double-recording it here would just be another
+ * thing that could disagree with the hub's op-log. Only a hub post that fails (network
+ * blip, hub down, hub refuses the write) falls through to the local outbox — the same
+ * path this device would take if it were never on a hub at all. Off a hub origin,
+ * `isHubOrigin()` is false and this is exactly the old idbSet + refreshUnsynced pair.
+ */
+async function persistOp(op, optimistic) {
+  if (isHubOrigin()) {
+    const result = await postOpToHub(op);
+    if (result) return optimistic;
+  }
+  await idbSet('outbox', op.clientOpId, op);
+  await refreshUnsynced();
+  return optimistic;
+}
+
+/**
  * Persist an offline write op + return an optimistic order the UI renders now.
  * Idempotent per-config.
  *
@@ -117,9 +141,8 @@ export async function queueWrite(config) {
       clientOpId, opType: match.opType, targetOrderId: match.targetOrderId,
       deviceId: getDeviceId(), clientTs: new Date().toISOString(), payload: body,
     };
-    await idbSet('outbox', clientOpId, op);
-    await refreshUnsynced();
     const optimistic = { ok: true, _id: match.targetOrderId, opType: match.opType, offlineQueued: true };
+    await persistOp(op, optimistic);
     config._queuedOpId = clientOpId;
     config._optimistic = optimistic;
     return optimistic;
@@ -133,9 +156,8 @@ export async function queueWrite(config) {
       clientOpId, opType: 'bill_done', tableId: match.tableId,
       deviceId: getDeviceId(), clientTs: new Date().toISOString(), payload: body,
     };
-    await idbSet('outbox', clientOpId, op);
-    await refreshUnsynced();
     const optimistic = { success: true, offlineQueued: true, session: { payment: { status: 'paid' } } };
+    await persistOp(op, optimistic);
     config._queuedOpId = clientOpId;
     config._optimistic = optimistic;
     return optimistic;
@@ -147,9 +169,8 @@ export async function queueWrite(config) {
       clientOpId, opType: 'transfer_session', tableId: match.tableId, targetTableId: body?.targetTableId,
       deviceId: getDeviceId(), clientTs: new Date().toISOString(), payload: body,
     };
-    await idbSet('outbox', clientOpId, op);
-    await refreshUnsynced();
     const optimistic = { ok: true, offlineQueued: true };
+    await persistOp(op, optimistic);
     config._queuedOpId = clientOpId;
     config._optimistic = optimistic;
     return optimistic;
@@ -168,8 +189,6 @@ export async function queueWrite(config) {
     clientTs: new Date().toISOString(),
     payload: body,
   };
-  await idbSet('outbox', clientOpId, op);
-  await refreshUnsynced();
 
   const subtotal = (body.items || []).reduce((s, i) => s + (Number(i.price) || 0) * (Number(i.quantity) || 1), 0);
   const optimistic = {
@@ -191,6 +210,7 @@ export async function queueWrite(config) {
     createdAt: op.clientTs,
     offlineQueued: true,
   };
+  await persistOp(op, optimistic);
   config._queuedOpId = clientOpId;
   config._optimistic = optimistic;
   // NOTE: no auto-print here. Web Bluetooth requestDevice() would pop a pairing dialog on
