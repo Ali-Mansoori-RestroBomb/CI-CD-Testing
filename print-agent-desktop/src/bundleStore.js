@@ -30,6 +30,16 @@ function rmIfExists(p) {
   fs.rmSync(p, { recursive: true, force: true });
 }
 
+/** rename(from, to), swallowing the error and reporting success/failure instead of throwing. */
+function safeRename(from, to) {
+  try {
+    fs.renameSync(from, to);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function result({ version, downloaded = 0, skipped = false, dir, error }) {
   const out = { version, downloaded, skipped, dir };
   if (error) out.error = error;
@@ -47,10 +57,23 @@ function result({ version, downloaded = 0, skipped = false, dir, error }) {
  * a staging area, a sync from version A to B that dies partway through would leave
  * `files/` holding a mix of A's and B's bytes while VERSION still said "A" —
  * `readLocalVersion` would report the bundle complete, and the hub would serve a
- * Frankenstein build whose HTML references chunks the JS no longer matches. Writing
- * into a throwaway staging directory means an interrupted sync (the same power cut
- * that caused the outage) leaves the previous good `files/` + VERSION completely
- * untouched.
+ * Frankenstein build whose HTML references chunks the JS no longer matches.
+ *
+ * The swap itself has a crash window too — between renaming `files` -> `files.old`
+ * and renaming `staging` -> `files`, `files/` is briefly ABSENT while `files.old/`
+ * holds the last good bundle. A run killed in that exact window (the power cut that
+ * caused the outage) must not be treated as "nothing to clean up": the sweep at the
+ * top of every sync is recovery-aware — if `files/` is missing and `files.old/` is
+ * present, the backup is restored FIRST, before anything is deleted. Only once
+ * `files/` is known to exist (restored, already present, or never existed) is any
+ * leftover `files.old/` or `staging/` discarded. Every filesystem call in the swap
+ * itself (`mkdirSync` of staging, both renames, and the recovery rename) is guarded,
+ * so a transient OS failure (e.g. Windows EBUSY/EPERM while a hub is serving
+ * `files/**` to a staff tablet mid-sync) returns `{ error: 'swap-failed' }` through
+ * the documented result shape instead of throwing an unhandled rejection — and a
+ * failed second rename immediately restores `files.old/` back into `files/` rather
+ * than leaving the sync in the exact absent-`files/` window this design exists to
+ * avoid, even though the next sync's sweep would also catch and fix it.
  *
  * A manifest with no files, or a missing/empty version, verifies nothing and is
  * rejected outright — otherwise it would stamp VERSION over an unverified (or absent)
@@ -67,11 +90,26 @@ export async function syncBundle({ serverUrl, dir, fetchImpl = fetch }) {
   const stagingRoot = path.resolve(dir, STAGING_DIR);
   const oldFilesRoot = path.resolve(dir, OLD_FILES_DIR);
 
-  // Sweep up anything an earlier, interrupted run left behind before doing anything else.
-  rmIfExists(stagingRoot);
-  rmIfExists(oldFilesRoot);
-
   const fail = (error) => result({ error, version: readLocalVersion(dir), dir });
+
+  // Recovery-aware sweep. A previous run may have been killed between renaming
+  // files/ -> files.old/ and renaming staging/ -> files/ — the power-cut window this
+  // whole design exists to protect. In that state files/ is ABSENT, files.old/ still
+  // holds the last good bundle, and VERSION still names it. Blindly deleting
+  // files.old/ here would destroy the only surviving good bundle and leave VERSION
+  // claiming a build that no longer exists on disk — worse than never staging at all.
+  // So: if files/ is missing and files.old/ is present, restore the backup FIRST.
+  if (!fs.existsSync(filesRoot) && fs.existsSync(oldFilesRoot)) {
+    if (!safeRename(oldFilesRoot, filesRoot)) {
+      // Could not restore — leave files.old/ and staging/ exactly as they are rather
+      // than guess at cleanup with no known-good files/ in place.
+      return fail('swap-failed');
+    }
+  }
+  // files/ is now either present (just restored, already present, or never existed) —
+  // safe to discard any backup and any staging left by an interrupted attempt.
+  rmIfExists(oldFilesRoot);
+  rmIfExists(stagingRoot);
 
   let manifest;
   try {
@@ -90,7 +128,12 @@ export async function syncBundle({ serverUrl, dir, fetchImpl = fetch }) {
     return result({ version: manifest.version, downloaded: 0, skipped: true, dir });
   }
 
-  fs.mkdirSync(stagingRoot, { recursive: true });
+  try {
+    fs.mkdirSync(stagingRoot, { recursive: true });
+  } catch {
+    return fail('swap-failed');
+  }
+
   let downloaded = 0;
   for (const file of manifest.files) {
     const abs = safeJoin(stagingRoot, file.path);
@@ -124,16 +167,26 @@ export async function syncBundle({ serverUrl, dir, fetchImpl = fetch }) {
     downloaded += 1;
   }
 
-  // Every file verified. Swap staging in for files, then stamp VERSION — in that
-  // order, so a crash between the two leaves either the old bundle (VERSION still
-  // reads the old version, and files/ is the fully-swapped-in new tree, re-downloaded
-  // harmlessly next sync) or, at worst, a missing VERSION that readLocalVersion
-  // reports as absent. Either way, never a VERSION describing a tree that isn't there.
+  // Every file verified. Swap staging in for files, then stamp VERSION.
   if (fs.existsSync(filesRoot)) {
     rmIfExists(oldFilesRoot);
-    fs.renameSync(filesRoot, oldFilesRoot);
+    if (!safeRename(filesRoot, oldFilesRoot)) {
+      // files/ untouched (the rename never happened) — nothing to restore, staging/ is
+      // left for the next sync's sweep to discard rather than risk a cleanup call
+      // failing under the same filesystem condition that just failed the rename.
+      return fail('swap-failed');
+    }
   }
-  fs.renameSync(stagingRoot, filesRoot);
+  if (!safeRename(stagingRoot, filesRoot)) {
+    // The first rename (if it ran) succeeded, so files/ is now missing while
+    // files.old/ still holds the last good bundle — restore it immediately rather
+    // than leave the sync sitting in the exact crash window this design exists to
+    // avoid, even though the next sync's own sweep would also catch this.
+    if (!fs.existsSync(filesRoot) && fs.existsSync(oldFilesRoot)) {
+      safeRename(oldFilesRoot, filesRoot);
+    }
+    return fail('swap-failed');
+  }
   fs.writeFileSync(path.join(dir, VERSION_FILE), manifest.version);
   rmIfExists(oldFilesRoot);
 

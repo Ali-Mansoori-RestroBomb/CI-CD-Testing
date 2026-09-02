@@ -122,6 +122,81 @@ describe('bundleStore — syncBundle', () => {
     assert.ok(!fs.existsSync(path.join(dir, 'files', 'app.js')), 'no partial B file should have leaked into files/');
   });
 
+  test('a mid-swap crash (files/ absent, files.old/ holds the good bundle) is restored before a same-version retry reports success', async () => {
+    // Seed the exact crash window the swap protects against: a run was killed between
+    // renaming files -> files.old and renaming staging -> files. files/ is ABSENT,
+    // files.old/ still holds version A's verified bytes, staging/ holds a fully
+    // verified (but never swapped in) B, and VERSION still names A.
+    fs.mkdirSync(path.join(dir, 'files.old'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'files.old', 'index.html'), 'hello');
+    fs.mkdirSync(path.join(dir, 'staging'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'staging', 'index.html'), 'B-index');
+    fs.writeFileSync(path.join(dir, 'VERSION'), 'vA');
+
+    const manifestA = { version: 'vA', files: [{ path: 'index.html', sha256: HELLO_SHA, size: 5 }] };
+    const res = await syncBundle({ serverUrl: 'https://x', dir, fetchImpl: fakeFetch(manifestA) });
+
+    assert.equal(res.skipped, true, 'the server is still on the same version, so no re-download is needed once restored');
+    assert.equal(readLocalVersion(dir), 'vA');
+    assert.equal(
+      fs.readFileSync(path.join(dir, 'files', 'index.html'), 'utf8'),
+      'hello',
+      'files/ must be restored from files.old, not left permanently absent'
+    );
+    assert.ok(!fs.existsSync(path.join(dir, 'files.old')), 'files.old is discarded once files/ is known to exist again');
+  });
+
+  test('a mid-swap crash is restored before an unreachable-server retry too, not destroyed by the sweep', async () => {
+    fs.mkdirSync(path.join(dir, 'files.old'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'files.old', 'index.html'), 'hello');
+    fs.mkdirSync(path.join(dir, 'staging'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'staging', 'index.html'), 'B-index');
+    fs.writeFileSync(path.join(dir, 'VERSION'), 'vA');
+
+    const res = await syncBundle({
+      serverUrl: 'https://x', dir,
+      fetchImpl: async () => { throw new Error('ENOTFOUND'); },
+    });
+
+    assert.equal(res.error, 'unreachable');
+    assert.equal(readLocalVersion(dir), 'vA', 'VERSION must still read the version the restored files/ actually holds');
+    assert.equal(
+      fs.readFileSync(path.join(dir, 'files', 'index.html'), 'utf8'),
+      'hello',
+      'files/ must be restored even when the retry itself cannot reach the server — an unreachable ' +
+      'server must never be the reason the previous good bundle is destroyed'
+    );
+  });
+
+  test('a swap failure (e.g. Windows EBUSY/EPERM, simulated here via a locked parent dir) returns the documented shape instead of throwing', async () => {
+    // Establish a real bundle at v1abc first, so there is a files/ tree for the next
+    // sync's swap to attempt to move out of the way.
+    await syncBundle({ serverUrl: 'https://x', dir, fetchImpl: fakeFetch(MANIFEST) });
+    assert.equal(readLocalVersion(dir), 'v1abc');
+
+    const manifestB = { version: 'v2', files: [{ path: 'index.html', sha256: sha256('B-index'), size: 7 }] };
+    // Staging is created and the file downloaded/verified/written normally — only once
+    // the last file's bytes are about to be handed back (i.e. right before the swap
+    // phase runs) do we lock dir/ against further renames, standing in for a Windows
+    // EBUSY/EPERM when another process holds files/ open during a sync.
+    const fetchImpl = async (url) => {
+      if (url.includes('/manifest')) return { ok: true, json: async () => manifestB };
+      fs.chmodSync(dir, 0o500);
+      return { ok: true, arrayBuffer: async () => new TextEncoder().encode('B-index').buffer };
+    };
+
+    let res;
+    try {
+      res = await syncBundle({ serverUrl: 'https://x', dir, fetchImpl });
+    } finally {
+      fs.chmodSync(dir, 0o700); // restore write access so afterEach can clean up the temp dir
+    }
+
+    assert.equal(res.error, 'swap-failed');
+    assert.deepEqual(Object.keys(res).sort(), ['dir', 'downloaded', 'error', 'skipped', 'version']);
+    assert.equal(readLocalVersion(dir), 'v1abc', 'a failed swap must not corrupt VERSION or claim a build that is not there');
+  });
+
   test('a successful update removes a file the new manifest drops', async () => {
     const manifestA = {
       version: 'vA',
