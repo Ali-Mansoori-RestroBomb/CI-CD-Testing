@@ -4,6 +4,7 @@ import { startSetupServer, stopSetupServer } from './setup-server.js';
 import { startTray, killTray } from './tray.js';
 import { closeAllBluetoothConnections } from './printers/bluetooth.js';
 import { acquireInstanceLock } from './instanceLock.js';
+import { ensureAutostart } from './autostart.js';
 import open from 'open';
 
 const SETUP_URL = 'http://localhost:19100';
@@ -11,6 +12,13 @@ const SETUP_URL = 'http://localhost:19100';
 function launchAgent() {
   console.log('[main] Starting print agent...');
   startAgent();
+
+  // Best-effort, fire-and-forget: the agent must start whether or not the machine
+  // lets us register a boot task.
+  ensureAutostart().then((r) => {
+    if (r.skipped) return;
+    console.log(r.ok ? '[main] Autostart registered.' : `[main] Autostart not registered: ${r.error}`);
+  });
 
   startTray({
     onOpenSettings: () => {
