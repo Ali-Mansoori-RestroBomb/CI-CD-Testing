@@ -76,9 +76,28 @@ export default function KitchenDisplay() {
   // was never given.
   const cafeMakeNext = hubMode ? null : cloudKitchen.cafeMakeNext;
   const loading = hubMode ? hubKitchen.loading : cloudKitchen.loading;
-  const error = hubMode ? hubKitchen.error : cloudKitchen.error;
-  const setError = hubMode ? () => {} : cloudKitchen.setError;
   const fetchOrders = hubMode ? hubKitchen.fetchOrders : cloudKitchen.fetchOrders;
+
+  /**
+   * Fix-round IMPORTANT 2: hub mode is read-only for status changes — there is no
+   * hub route for "mark ready"/"wave done"/etc., and wiring one needs a new op type
+   * the cloud's dispatch does not accept, which is a design decision beyond this
+   * batch. Silently swallowing the failure (the previous `setError: () => {}` no-op)
+   * made every action button look broken rather than intentionally limited — a chef
+   * tapping "Mark ready" for two hours with no ticket ever clearing and no
+   * explanation reads as a frozen screen, which is worse than not having the button.
+   *
+   * So in hub mode, none of these seven actions is even attempted (there is no route
+   * to fail against) — each is replaced with one function that says plainly, in the
+   * same banner every other error uses, why nothing happened.
+   */
+  const [hubActionNotice, setHubActionNotice] = useState('');
+  const HUB_ACTIONS_LOCKED_MSG =
+    "Ticket status can't be changed while the internet is down — this board is showing live orders, read-only.";
+  const hubActionBlocked = useCallback(() => setHubActionNotice(HUB_ACTIONS_LOCKED_MSG), []);
+
+  const error = hubMode ? (hubActionNotice || hubKitchen.error) : cloudKitchen.error;
+  const setError = cloudKitchen.setError;
   // Urgency re-render tick and menu stock map are both driven independently of which
   // order source is active (the tick is a bare interval; the stock map only ever
   // updates off a `menu:stock_update` socket event the hub does not emit), so both
@@ -89,8 +108,14 @@ export default function KitchenDisplay() {
   // by a dropped socket event on mobile data.
   const pull = usePullToRefresh(fetchOrders);
 
-  const { updateStatus, markWaveDone, markBatchDone, markCafeItemsDone, assignRider, kitchenReject, bulkStart } =
-    useKitchenActions({ restaurantId, fetchOrders, setError });
+  const cloudActions = useKitchenActions({ restaurantId, fetchOrders, setError });
+  const { updateStatus, markWaveDone, markBatchDone, markCafeItemsDone, assignRider, kitchenReject, bulkStart } = hubMode
+    ? {
+        updateStatus: hubActionBlocked, markWaveDone: hubActionBlocked, markBatchDone: hubActionBlocked,
+        markCafeItemsDone: hubActionBlocked, assignRider: hubActionBlocked, kitchenReject: hubActionBlocked,
+        bulkStart: hubActionBlocked,
+      }
+    : cloudActions;
 
   const { pendingOrder, secondsRemaining, dismiss } = useAggregatorRing({ screen: 'kds' });
   const ringOverlay = (

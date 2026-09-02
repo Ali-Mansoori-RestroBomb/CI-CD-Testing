@@ -250,6 +250,34 @@ describe('hub ops', () => {
       writeSnapshot(dir);
     });
 
+    test('a CustomRole preset is refused even though it shows a base role and an empty permissions array', async () => {
+      // CustomRole.baseRole can be manager|supervisor|kitchen|cashier|captain|
+      // accountant (server/src/models/CustomRole.js), and assigning a preset sets
+      // staff.role = preset.baseRole and staff.permissions = undefined
+      // (server/src/controllers/staff.controller.js) — the preset, not an array
+      // on the roster row, carries the actual restriction. Without gating on
+      // customRoleId too, this roster row passes BOTH the `custom` check (role
+      // isn't 'custom') AND the `permissions.length > 0` check (permissions is
+      // undefined) and gets a free punch — the same restriction-erasure bug,
+      // reached through a preset instead of an array.
+      writeSnapshot(dir, [{
+        id: 's-preset', restaurantId: 'r1', name: 'Preset Manager', email: 'preset@x.com',
+        role: 'manager', permissions: undefined, customRoleId: 'preset-1',
+        passwordHash: bcrypt.hashSync(PASSWORD, 8),
+      }]);
+      const loginRes = await fetch(`${base}/api/v1/auth/login`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ email: 'preset@x.com', password: PASSWORD }),
+      });
+      const presetCookie = loginRes.headers.get('set-cookie');
+      assert.ok(presetCookie, 'sanity: a preset-role member can still log in and read the hub');
+      const r = await post(opBody('preset-op'), presetCookie);
+      assert.equal(r.status, 403);
+      const body = await r.json();
+      assert.match(body.error, /custom/i, 'the error must name the reason, so a stuck shift is diagnosable');
+      writeSnapshot(dir);
+    });
+
     test('a session outlives a deleted snapshot (hub demoted mid-shift) — refused, not honoured until its 12h TTL', async () => {
       const loginRes = await fetch(`${base}/api/v1/auth/login`, {
         method: 'POST', headers: { 'content-type': 'application/json' },

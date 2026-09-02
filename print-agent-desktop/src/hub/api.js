@@ -162,6 +162,19 @@ export function createHubApi({
    * is nothing here to check that role's permissions against, and reading that absence
    * as "allow" would be exactly the fail-open this gate exists to prevent.
    *
+   * The SAME refusal applies to ANY roster entry carrying a `customRoleId`, regardless
+   * of what `role` it shows — not just `role === 'custom'`. `CustomRole.baseRole` can be
+   * `manager|supervisor|kitchen|cashier|captain|accountant` (server/src/models/
+   * CustomRole.js), and assigning a preset sets `staff.role = preset.baseRole` and
+   * `staff.permissions = undefined` (server/src/controllers/staff.controller.js) — the
+   * preset, not an array on the roster row, carries the actual restriction. Without
+   * this check, that staff member shows up as `role: 'manager'`, `permissions:
+   * undefined`, `customRoleId: '<preset>'` — passing BOTH the `custom` check above and
+   * the `permissions.length > 0` check below — and gets a free punch, exactly the
+   * restriction-erasure this whole gate exists to prevent, reached through a preset
+   * instead of a `permissions` array. `hubSnapshot.controller.js`'s own comment on
+   * `customRoleId` predicted this: "2B, which adds writes, must gate on it."
+   *
    * A non-custom role whose `permissions` array is non-empty (per-staff module ticks,
    * #28) is refused too, for the same reason. `requirePosPunch` on the cloud runs
    * `enforceModulePermissions` as its third stage: an owner can restrict a manager to
@@ -191,6 +204,14 @@ export function createHubApi({
     if (current.role === 'custom') {
       return res.status(403).json({
         error: 'custom roles cannot write on the hub — the CustomRole permission preset is not in the snapshot, so the hub cannot tell what this role may do',
+      });
+    }
+    if (current.customRoleId) {
+      // A base-role preset (role: 'manager' etc. with permissions: undefined,
+      // customRoleId set) — the SAME "cannot evaluate the restriction" case as
+      // `custom` above, just reached through a preset instead of role itself.
+      return res.status(403).json({
+        error: 'this staff member is on a custom role preset — the CustomRole permission preset is not in the snapshot, so the hub cannot tell what this role may do',
       });
     }
     if (Array.isArray(current.permissions) && current.permissions.length > 0) {

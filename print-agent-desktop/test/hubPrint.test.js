@@ -142,6 +142,24 @@ describe('hub print', () => {
       writeSnapshot(dir);
     });
 
+    test('a CustomRole preset is refused too — proven wired on /hub/print', async () => {
+      writeSnapshot(dir, [{
+        id: 's-preset', restaurantId: 'r1', name: 'Preset Manager', email: 'preset@x.com',
+        role: 'manager', permissions: undefined, customRoleId: 'preset-1',
+        passwordHash: bcrypt.hashSync(PASSWORD, 8),
+      }]);
+      const loginRes = await fetch(`${base}/api/v1/auth/login`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ email: 'preset@x.com', password: PASSWORD }),
+      });
+      const presetCookie = loginRes.headers.get('set-cookie');
+      assert.ok(presetCookie);
+      const r = await print({ printerKey: 'kot', escposBytes: 'AAA=' }, presetCookie);
+      assert.equal(r.status, 403);
+      assert.match((await r.json()).error, /custom/i);
+      writeSnapshot(dir);
+    });
+
     test('a session outlives a deleted snapshot (hub demoted mid-shift) — refused, not honoured until its 12h TTL', async () => {
       const loginRes = await fetch(`${base}/api/v1/auth/login`, {
         method: 'POST', headers: { 'content-type': 'application/json' },
