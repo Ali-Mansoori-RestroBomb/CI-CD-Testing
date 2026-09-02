@@ -5,7 +5,7 @@ import { businessToday } from '../utils/businessDay.js';
 import { readCache } from './offlineCache.js';
 import { useConnectionStore } from '../store/connectionStore.js';
 import { isHubOrigin } from './hubOrigin.js';
-import { postOpToHub } from './hubOps.js';
+import { postOpToHub, HubRefused } from './hubOps.js';
 
 // POST endpoints we queue while offline (url → opType). Settle/cancel capture the
 // target order id from the URL (may be a tmp- id of a still-unsynced offline order).
@@ -106,14 +106,30 @@ async function currentBusinessDay() {
  * visible to every other screen on the shop LAN instead of sitting invisibly in this
  * one device's IndexedDB. A successful hub post is NOT also written to IndexedDB: the
  * hub is now the durable copy, and double-recording it here would just be another
- * thing that could disagree with the hub's op-log. Only a hub post that fails (network
- * blip, hub down, hub refuses the write) falls through to the local outbox — the same
- * path this device would take if it were never on a hub at all. Off a hub origin,
- * `isHubOrigin()` is false and this is exactly the old idbSet + refreshUnsynced pair.
+ * thing that could disagree with the hub's op-log. A hub post that FAILS (network
+ * blip, hub down, hub 5xx) falls through to the local outbox — the same path this
+ * device would take if it were never on a hub at all.
+ *
+ * A hub post that is REFUSED (`HubRefused` — 401/403: this session or this role may
+ * not write here) is different and does NOT fall back to IndexedDB. Queuing it would
+ * mean `syncNow()` later replays it against the CLOUD's replay route — a different
+ * server from the one that just refused it — retried up to the attempt cap before
+ * dead-lettering, with the staff member never told why. A refusal is re-thrown
+ * instead, so it reaches the caller (and, through the normal axios error path, the
+ * screen the staff member is looking at) immediately.
+ *
+ * Off a hub origin, `isHubOrigin()` is false and this is exactly the old idbSet +
+ * refreshUnsynced pair.
  */
 async function persistOp(op, optimistic) {
   if (isHubOrigin()) {
-    const result = await postOpToHub(op);
+    let result;
+    try {
+      result = await postOpToHub(op);
+    } catch (err) {
+      if (err instanceof HubRefused) throw err;
+      result = null; // an unexpected throw is treated no differently than "unreachable"
+    }
     if (result) return optimistic;
   }
   await idbSet('outbox', op.clientOpId, op);

@@ -26,7 +26,10 @@ vi.mock('../../services/hubOrigin.js', () => ({
   apiBaseUrl: (builtIn) => builtIn,
   socketUrl: (builtIn) => builtIn,
 }));
-vi.mock('../../services/hubOps.js', () => ({ postOpToHub: (...a) => postOpToHubMock(...a) }));
+vi.mock('../../services/hubOps.js', async () => {
+  const actual = await vi.importActual('../../services/hubOps.js');
+  return { postOpToHub: (...a) => postOpToHubMock(...a), HubRefused: actual.HubRefused };
+});
 vi.mock('../../services/offlineDb.js', () => ({
   idbSet: (...a) => idbSetMock(...a),
   idbGet: async () => null,
@@ -53,6 +56,7 @@ vi.mock('../../store/authStore.js', () => ({
 // offlineDevice.js are all the real modules, backed only by the mocked offlineDb.js.)
 
 import axiosInstance from '../axiosInstance.js';
+import { HubRefused } from '../../services/hubOps.js';
 
 beforeEach(() => {
   postOpToHubMock.mockClear();
@@ -89,12 +93,27 @@ describe('a hub-origin punch reaches postOpToHub even though the hub reports onl
     expect(idbSetMock).not.toHaveBeenCalled();
   });
 
-  it('falls back to IndexedDB when the hub refuses or is unreachable, even though online is true', async () => {
+  it('falls back to IndexedDB when the hub is unreachable/fails, even though online is true', async () => {
     postOpToHubMock.mockResolvedValue(null);
     const res = await axiosInstance.post('/restaurants/r1/orders/manual', { items: [] });
     expect(postOpToHubMock).toHaveBeenCalledTimes(1);
     expect(idbSetMock).toHaveBeenCalledTimes(1);
     expect(res.status).toBe(202);
+  });
+
+  it('a role refusal (403) reaches the caller as a real error — not queued, not swallowed', async () => {
+    // IMPORTANT 1 of the fix round, proven end-to-end: a captain whose role the hub
+    // declines must find out immediately, not have the punch silently queued for a
+    // cloud retry that will fail again hours later with no explanation.
+    postOpToHubMock.mockRejectedValue(
+      new HubRefused(403, { error: "role 'custom' cannot punch or print orders on the hub" }),
+    );
+    await expect(
+      axiosInstance.post('/restaurants/r1/orders/manual', { items: [] }),
+    ).rejects.toMatchObject({
+      response: { status: 403, data: { error: "role 'custom' cannot punch or print orders on the hub" } },
+    });
+    expect(idbSetMock).not.toHaveBeenCalled();
   });
 
   it('off a hub origin, online:true still takes the ORIGINAL fast path — postOpToHub is never called', async () => {

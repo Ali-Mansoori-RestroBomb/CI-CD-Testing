@@ -23,7 +23,13 @@ vi.mock('../offlineDeviceLabel.js', () => ({ nextOfflineRef: async () => 'A-1' }
 vi.mock('../../utils/businessDay.js', () => ({ businessToday: () => '2026-09-03' }));
 vi.mock('../offlineCache.js', () => ({ readCache: async () => null }));
 vi.mock('../hubOrigin.js', () => ({ isHubOrigin: (...a) => isHubOriginMock(...a) }));
-vi.mock('../hubOps.js', () => ({ postOpToHub: (...a) => postOpToHubMock(...a) }));
+// The real `HubRefused` class, not a stand-in — `offlineOutbox.js`'s
+// `err instanceof HubRefused` check must see the genuine class the fix-round test
+// below throws, the same way it would see the genuine class the real hubOps.js throws.
+vi.mock('../hubOps.js', async () => {
+  const actual = await vi.importActual('../hubOps.js');
+  return { postOpToHub: (...a) => postOpToHubMock(...a), HubRefused: actual.HubRefused };
+});
 vi.mock('../../store/connectionStore.js', () => ({
   useConnectionStore: {
     getState: () => ({ setUnsyncedCount: setUnsyncedCountMock, setStuckCount: setStuckCountMock }),
@@ -31,6 +37,7 @@ vi.mock('../../store/connectionStore.js', () => ({
 }));
 
 import { queueWrite } from '../offlineOutbox.js';
+import { HubRefused } from '../hubOps.js';
 
 const settleConfig = () => ({ method: 'post', url: '/restaurants/r1/orders/o1/settle', data: {} });
 
@@ -76,5 +83,35 @@ describe('queueWrite — hub routing', () => {
     const second = await queueWrite(config);
     expect(second).toBe(first);
     expect(postOpToHubMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+/**
+ * Fix-round IMPORTANT 1: a refusal must not be treated like a failure. Before this,
+ * `persistOp` fell back to IndexedDB for ANY falsy/thrown result, so a 403 (role
+ * cannot write here) looked identical to a dead hub — the op got queued, and
+ * `syncNow()` would later retry it against the CLOUD's replay route, a different
+ * server from the one that refused it, for nothing.
+ */
+describe('queueWrite — a hub refusal is not a hub failure', () => {
+  it('a HubRefused (403 role refusal) propagates out of queueWrite rather than being swallowed', async () => {
+    isHubOriginMock.mockReturnValue(true);
+    postOpToHubMock.mockRejectedValue(new HubRefused(403, { error: "role 'custom' cannot punch or print orders on the hub" }));
+    await expect(queueWrite(settleConfig())).rejects.toBeInstanceOf(HubRefused);
+  });
+
+  it('does NOT fall back to IndexedDB for a refusal — queuing it would only retry it against the wrong server', async () => {
+    isHubOriginMock.mockReturnValue(true);
+    postOpToHubMock.mockRejectedValue(new HubRefused(401, { error: 'Not signed in' }));
+    await expect(queueWrite(settleConfig())).rejects.toBeInstanceOf(HubRefused);
+    expect(idbSetMock).not.toHaveBeenCalled();
+  });
+
+  it('an unexpected throw that is NOT a HubRefused is still treated as a failure — falls back to IndexedDB', async () => {
+    isHubOriginMock.mockReturnValue(true);
+    postOpToHubMock.mockRejectedValue(new TypeError('something else broke'));
+    const optimistic = await queueWrite(settleConfig());
+    expect(idbSetMock).toHaveBeenCalledTimes(1);
+    expect(optimistic).toEqual({ ok: true, _id: 'o1', opType: 'settle', offlineQueued: true });
   });
 });
