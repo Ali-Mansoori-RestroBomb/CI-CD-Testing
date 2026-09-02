@@ -1,5 +1,7 @@
-import { test, describe } from 'node:test';
+import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import mongoose from 'mongoose';
+import { MongoMemoryServer } from 'mongodb-memory-server';
 import { pickHubUrl } from './hubDesignation.controller.js';
 
 describe('hubDesignation — pickHubUrl', () => {
@@ -28,5 +30,100 @@ describe('hubDesignation — pickHubUrl', () => {
 
   test('a designation pointing at an agent that no longer exists yields no URL', () => {
     assert.equal(pickHubUrl(agents, { agentId: 'gone', port: 7180 }), null);
+  });
+
+  test('a string that merely starts with a private prefix is not treated as an address (host-injection guard)', () => {
+    // "192.168.1.1@evil.com" is not a strict dotted-quad — a browser parses it as
+    // host "evil.com" with "192.168.1.1" as userinfo. It must never survive into hubUrl.
+    const a = [{ agentId: 'x', lanAddresses: ['192.168.1.1@evil.com'], connected: true }];
+    assert.equal(pickHubUrl(a, { agentId: 'x', port: 7180 }), null);
+  });
+
+  test('an unvalidatable address never becomes a URL, even as a last-resort fallback', () => {
+    const a = [{ agentId: 'x', lanAddresses: ['not-an-ip'], connected: true }];
+    assert.equal(pickHubUrl(a, { agentId: 'x', port: 7180 }), null);
+  });
+});
+
+describe('hubDesignation — setHub (cross-tenant guard)', () => {
+  let mongoServer, Restaurant, getHub, setHub, restaurantA, restaurantB;
+
+  before(async () => {
+    mongoServer = await MongoMemoryServer.create();
+    await mongoose.connect(mongoServer.getUri());
+    ({ default: Restaurant } = await import('../models/Restaurant.js'));
+    ({ getHub, setHub } = await import('./hubDesignation.controller.js'));
+    // Fixture shape copied from server/src/sockets/agentLanAddresses.test.js — Restaurant
+    // requires slug and the owner subdoc, and creation fails validation without them.
+    restaurantA = await Restaurant.create({
+      name: 'Hub Test A', slug: 'hub-a-' + Date.now(),
+      orderType: 'delivery',
+      owner: { name: 'A', email: 'huba@test.com', phone: '0000000001', passwordHash: 'h' },
+      plan: { tier: 'starter', isActive: true },
+      printAgents: [{ token: 'tok-a', agentId: 'a-1', platform: 'windows', createdAt: new Date() }],
+    });
+    restaurantB = await Restaurant.create({
+      name: 'Hub Test B', slug: 'hub-b-' + Date.now(),
+      orderType: 'delivery',
+      owner: { name: 'B', email: 'hubb@test.com', phone: '0000000002', passwordHash: 'h' },
+      plan: { tier: 'starter', isActive: true },
+      printAgents: [{ token: 'tok-b', agentId: 'b-1', platform: 'windows', createdAt: new Date() }],
+    });
+  });
+
+  after(async () => {
+    await mongoose.disconnect();
+    await mongoServer?.stop();
+  });
+
+  function makeRes() {
+    const res = { statusCode: 200 };
+    res.status = (code) => { res.statusCode = code; return res; };
+    res.json = (payload) => { res.body = payload; return res; };
+    return res;
+  }
+
+  async function callSetHub(restaurantId, body) {
+    const req = { user: { restaurantId: restaurantId.toString() }, body };
+    const res = makeRes();
+    let nextErr = null;
+    await setHub(req, res, (err) => { nextErr = err; });
+    if (nextErr) throw nextErr;
+    return res;
+  }
+
+  test('designating a paired agent succeeds', async () => {
+    const res = await callSetHub(restaurantA._id, { agentId: 'a-1', port: 7180 });
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.agentId, 'a-1');
+    const fresh = await Restaurant.findById(restaurantA._id).lean();
+    assert.equal(fresh.hub.agentId, 'a-1');
+    assert.equal(fresh.hub.port, 7180);
+    assert.ok(fresh.hub.designatedAt);
+  });
+
+  test('designating an agentId that belongs to a DIFFERENT restaurant is refused, and does not mutate the caller', async () => {
+    const before_ = await Restaurant.findById(restaurantA._id).lean();
+    const res = await callSetHub(restaurantA._id, { agentId: 'b-1', port: 7180 });
+    assert.equal(res.statusCode, 400);
+    assert.equal(res.body.error, 'That device is not paired with this restaurant');
+    const after_ = await Restaurant.findById(restaurantA._id).lean();
+    // Unchanged from before this call — the escalation attempt left no trace.
+    assert.deepEqual(after_.hub, before_.hub);
+    // And restaurant B, whose agent was named, was never touched either.
+    const bFresh = await Restaurant.findById(restaurantB._id).lean();
+    assert.equal(bFresh.hub.agentId, null);
+  });
+
+  test('clearing the designation with agentId: null succeeds', async () => {
+    // Designate first so there is something to clear.
+    await callSetHub(restaurantA._id, { agentId: 'a-1', port: 7180 });
+    const res = await callSetHub(restaurantA._id, { agentId: null });
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.agentId, null);
+    assert.equal(res.body.hubUrl, null);
+    const fresh = await Restaurant.findById(restaurantA._id).lean();
+    assert.equal(fresh.hub.agentId, null);
+    assert.equal(fresh.hub.designatedAt, null);
   });
 });

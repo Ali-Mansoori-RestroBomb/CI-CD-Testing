@@ -6,6 +6,7 @@ import WaitlistEntry from '../models/WaitlistEntry.js';
 import Restaurant from '../models/Restaurant.js';
 import PrintJob from '../models/PrintJob.js';
 import { staffRoom, agentRoom, agentKeyRoom, kdsRoom, emitToBoards } from './rooms.js';
+import { isStrictIpv4 } from '../utils/ipv4.js';
 
 let _io = null;
 
@@ -341,7 +342,7 @@ export function attachOrderSocket(io) {
                 // Capped: an agent reporting dozens of interfaces (VPNs, virtual
                 // adapters) must not grow the document without bound.
                 'printAgents.$.lanAddresses': Array.isArray(lanAddresses)
-                  ? lanAddresses.map(String).filter((a) => /^\d{1,3}(\.\d{1,3}){3}$/.test(a)).slice(0, 8)
+                  ? lanAddresses.map(String).filter(isStrictIpv4).slice(0, 8)
                   : undefined,
               },
             }

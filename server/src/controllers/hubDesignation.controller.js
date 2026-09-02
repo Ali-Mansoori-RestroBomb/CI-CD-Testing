@@ -1,8 +1,14 @@
 import Restaurant from '../models/Restaurant.js';
+import { isStrictIpv4 } from '../utils/ipv4.js';
 
 const AGENT_STALE_MS = 90_000;
 
-/** Private ranges first: a shop tablet can reach 192.168.x.x, not a VPN or carrier-NAT address. */
+/**
+ * Private ranges first: a shop tablet can reach 192.168.x.x, not a VPN or carrier-NAT
+ * address. Only ever called on addresses already filtered through `isStrictIpv4` —
+ * these regexes are unanchored on the right on purpose (they only need to classify a
+ * known-good dotted quad), never used to validate raw input.
+ */
 function preferPrivate(addresses) {
   const isPrivate = (a) => /^192\.168\./.test(a) || /^10\./.test(a)
     || /^172\.(1[6-9]|2\d|3[01])\./.test(a);
@@ -15,12 +21,19 @@ function preferPrivate(addresses) {
  * Returning null is a normal answer, not an error: no designated hub, a hub that has
  * never reported an address, and a designation pointing at an unpaired agent all mean
  * the same thing to a client — stay in Phase 1 device-only mode.
+ *
+ * `hubUrl` ends up handed to `location.assign` in a browser, so every candidate address
+ * is validated as a strict dotted-quad IPv4 BEFORE anything is preferred or interpolated.
+ * A string that merely starts with a private prefix (e.g. "192.168.1.1@evil.com", parsed
+ * by a browser as host "evil.com") must never survive to become part of the URL — hence
+ * filter-then-prefer, and no fallback to an address that failed validation.
  */
 export function pickHubUrl(agents, hub) {
   if (!hub?.agentId) return null;
   const agent = (agents || []).find((a) => a.agentId === hub.agentId);
   if (!agent) return null;
-  const address = preferPrivate(agent.lanAddresses || []);
+  const validAddresses = (agent.lanAddresses || []).filter(isStrictIpv4);
+  const address = preferPrivate(validAddresses);
   if (!address) return null;
   return `http://${address}:${hub.port || 7180}`;
 }
@@ -53,7 +66,16 @@ export async function getHub(req, res, next) {
 export async function setHub(req, res, next) {
   try {
     const agentId = req.body?.agentId ? String(req.body.agentId).slice(0, 200) : null;
-    const port = Number(req.body?.port) || 7180;
+    // Only an ABSENT port falls back to the default — a malformed one ("abc", "")
+    // must 400 rather than silently becoming 7180, same as an out-of-range one does.
+    let port = 7180;
+    if (req.body?.port !== undefined && req.body?.port !== null && req.body?.port !== '') {
+      const parsed = Number(req.body.port);
+      if (!Number.isInteger(parsed)) {
+        return res.status(400).json({ error: 'port must be a whole number between 1024 and 65535' });
+      }
+      port = parsed;
+    }
     if (port < 1024 || port > 65535) return res.status(400).json({ error: 'port must be between 1024 and 65535' });
 
     const r = await Restaurant.findById(req.user.restaurantId).select('flags hub printAgents');

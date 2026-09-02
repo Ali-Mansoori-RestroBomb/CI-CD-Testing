@@ -743,7 +743,7 @@ const RestaurantSchema = new Schema(
      */
     hub: {
       agentId: { type: String, default: null },
-      port: { type: Number, default: 7180 },
+      port: { type: Number, default: 7180, min: 1024, max: 65535 },
       designatedAt: { type: Date, default: null },
     },
     /**
