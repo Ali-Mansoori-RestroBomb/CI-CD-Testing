@@ -1,6 +1,7 @@
 // print-agent-desktop/src/hub/api.js
 import express from 'express';
 import { readSnapshot } from './snapshotStore.js';
+import { createLoginLimiter } from './loginLimiter.js';
 
 export const HUB_COOKIE = 'rb_hub_auth';
 
@@ -67,9 +68,37 @@ function readCookie(req, name) {
  * Everything here is served from the snapshot. Nothing is computed, and nothing is
  * written — writes arrive with the op-log in the next plan.
  */
-export function createHubApi({ snapshotDir, auth }) {
+export function createHubApi({ snapshotDir, auth, loginLimiter }) {
   const router = express.Router();
   router.use(express.json({ limit: '1mb' }));
+
+  // Defaults to a real limiter so a future direct caller of createHubApi (today
+  // there is only server.js, which passes its own so it can be swept on the same
+  // timer as auth.sweep()) can't accidentally ship the login route unthrottled.
+  loginLimiter = loginLimiter || createLoginLimiter();
+
+  /**
+   * Same strict body shape as the cloud's `GET /api/v1/health` (server/src/app.js).
+   *
+   * `client/src/store/connectionStore.js` pings this path on load and every 10s,
+   * and requires `data.server === 'restrobomb' && data.db !== 'disconnected'` before
+   * it will call itself online — a bare 200 is not enough. Before this route
+   * existed, the hub answered every unimplemented `/api/v1/*` path (this one
+   * included) with the catch-all JSON 503 in server.js, so the client's own ping
+   * declared the hub offline and every request — including `POST /auth/login` —
+   * never left the browser (Critical #1 of the final review: cacheable GETs came
+   * from IndexedDB, queueable writes went to the outbox, and login is neither, so
+   * it was simply rejected with ERR_OFFLINE forever).
+   *
+   * `db` is `'not configured'` rather than `'connected'`/`'disconnected'`: the hub
+   * has no MongoDB connection of its own to report on (it serves the snapshot, not
+   * a database), and the cloud already uses this exact value for the same reason
+   * when `MONGODB_URI` is unset — reusing it means the client's `!== 'disconnected'`
+   * check passes without inventing a new, undocumented value.
+   */
+  router.get('/health', (_req, res) => {
+    res.json({ status: 'ok', ok: true, server: 'restrobomb', db: 'not configured' });
+  });
 
   const requireSession = (req, res, next) => {
     const session = auth.verify(readCookie(req, HUB_COOKIE));
@@ -81,6 +110,13 @@ export function createHubApi({ snapshotDir, auth }) {
   const snapshot = () => readSnapshot(snapshotDir);
 
   router.post('/auth/login', async (req, res) => {
+    // High/Medium #6: no reverse proxy sits in front of the hub on the LAN, so
+    // req.ip is the actual peer address. Checked before the bcrypt comparison
+    // below runs, not after — the whole point is to stop the shop's single
+    // event loop from paying for a comparison at all once an IP is over budget.
+    if (!loginLimiter.check(req.ip)) {
+      return res.status(429).json({ error: 'Too many login attempts. Please try again later.' });
+    }
     const identifier = req.body?.email || req.body?.phone || req.body?.identifier;
     const result = await auth.login(identifier, req.body?.password);
     // `login()` returns null on a plain miss and `{ error: 'ambiguous' }` when two
@@ -135,6 +171,17 @@ export function createHubApi({ snapshotDir, auth }) {
     res.json(orderCategories(snap.categories, snap.restaurant?.settings?.categoryOrder))));
 
   router.get(`${RID}/tables`, ...withSnapshot((snap, _req, res) => res.json(snap.tables)));
+
+  // High #3: table.routes.js points BOTH `/tables` and `/tables/for-order` at the
+  // exact same handler (`tableController.list`) — for-order is not a distinct
+  // read, just a distinct call site (QsrPosPage's table picker). It needs no
+  // snapshot content this hub doesn't already have, so it is the same response as
+  // `/tables` above. `hasOpenSession`/`qrUrl`, which the cloud's `list` computes
+  // from live TableSession data, are genuinely unavailable here — this plan's
+  // snapshot never collected open sessions (see the plan doc's out-of-scope note
+  // and Plan 2B) — so a table simply never reports `hasOpenSession`, same as it
+  // would if the cloud's own query found none open.
+  router.get(`${RID}/tables/for-order`, ...withSnapshot((snap, _req, res) => res.json(snap.tables)));
 
   router.get(`${RID}/frequent-items`, ...withSnapshot((_snap, _req, res) => res.json([])));
 

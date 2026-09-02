@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { syncSnapshot, readSnapshot } from '../src/hub/snapshotStore.js';
+import { syncSnapshot, readSnapshot, deleteSnapshot } from '../src/hub/snapshotStore.js';
 
 let dir;
 const SNAP = { version: 'v1', generatedAt: '2026-09-02T00:00:00.000Z', restaurant: { name: 'R' }, menuItems: [], tables: [], staff: [], categories: [] };
@@ -109,6 +109,18 @@ describe('snapshotStore', () => {
 
     assert.equal(res.error, 'write-failed');
     assert.equal(readSnapshot(dir).version, 'v1', 'a failed write must leave the previous snapshot intact');
+  });
+
+  test('deleteSnapshot removes a stored snapshot — readSnapshot sees nothing afterwards', async () => {
+    await syncSnapshot({ serverUrl: 'https://x', agentToken: 't', dir, fetchImpl: ok(SNAP) });
+    assert.ok(readSnapshot(dir), 'sanity: the snapshot must exist before deleting it');
+    deleteSnapshot(dir);
+    assert.equal(readSnapshot(dir), null);
+    assert.ok(!fs.existsSync(path.join(dir, 'snapshot.json')));
+  });
+
+  test('deleteSnapshot on a directory with nothing to delete is a safe no-op', () => {
+    assert.doesNotThrow(() => deleteSnapshot(dir));
   });
 
   test('overlapping syncs never corrupt the store or throw, even without a caller-side lock', async () => {

@@ -110,7 +110,11 @@ describe('hub server', () => {
   });
 
   test('an unimplemented GET /api/v1/* path gets a JSON 503, never the SPA shell', async () => {
-    const res = await fetch(`${base}/api/v1/health`);
+    // Deliberately not /api/v1/health any more — Critical #1 of the final review
+    // implemented that route for real (see hubApi.test.js's health tests), so this
+    // now exercises a path that genuinely is not implemented, the same way the
+    // sibling POST test below already had to move once.
+    const res = await fetch(`${base}/api/v1/__definitely-not-a-route`);
     assert.equal(res.status, 503);
     assert.equal(res.headers.get('content-type')?.split(';')[0], 'application/json');
     const body = await res.json();
@@ -177,5 +181,25 @@ describe('hub server', () => {
     const afterClose = sweeps;
     await new Promise((resolve) => setTimeout(resolve, 60));
     assert.equal(sweeps, afterClose, 'no further sweeps should fire once the hub is closed — the timer must be cleared, not just outlived');
+  });
+
+  test('loginLimiter.sweep() runs on the SAME timer as auth.sweep(), and stops when the hub closes', async () => {
+    // Medium-High #6: without this, a long outage (or someone just scanning IPs)
+    // would grow the login rate-limiter's map without bound, the same failure
+    // auth.sweep()'s own test above guards against for sessions.
+    let sweeps = 0;
+    const fakeLimiter = { check: () => true, sweep: () => { sweeps += 1; } };
+    const h = await startHubServer({
+      port: 0, bundleDir: dir, info: () => ({}), loginLimiter: fakeLimiter, sweepIntervalMs: 15,
+    });
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      assert.ok(sweeps >= 1, 'loginLimiter.sweep() must fire on a timer while the hub is running');
+    } finally {
+      await h.close();
+    }
+    const afterClose = sweeps;
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.equal(sweeps, afterClose, 'no further sweeps once the hub is closed');
   });
 });

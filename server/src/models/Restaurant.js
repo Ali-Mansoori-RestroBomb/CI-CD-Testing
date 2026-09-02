@@ -729,16 +729,26 @@ const RestaurantSchema = new Schema(
         lanAddresses: { type: [String], default: undefined },
         /**
          * The shop snapshot (menu, tables, staff roster) this device is currently
-         * holding, and when it fetched it — reported on `agent:hello` the same way
-         * `lanAddresses` is, and stored only for the device currently designated
-         * `hub.agentId` (every other paired agent is never handed a snapshot in the
-         * first place — see hubSnapshot.controller.js's `isDesignatedHub`).
+         * holding, and when it fetched it — reported on `agent:hello` (order.socket.js)
+         * the same way `lanAddresses` is.
          *
-         * This is the ONLY channel that reaches an owner reading Settings while
-         * still online: the hub's own `/__hub` marker is same-origin only when the
-         * SPA is being SERVED by the hub, which an HTTPS cloud session never is
-         * (mixed content). Read by GET /restaurants/me/hub (hubDesignation.controller.js)
-         * on the designated agent's entry.
+         * The WRITE is not scoped to the designated hub: it lands on whichever
+         * paired agent's own `printAgents.token` sent the hello, same as any other
+         * agent:hello field. A print agent in the kitchen never actually gets handed
+         * a snapshot to report (hubSnapshot.controller.js's `isDesignatedHub` sees to
+         * that), but if the owner moves the hub role elsewhere, the demoted agent's
+         * next hello reports `snapshotVersion: null` here — see
+         * print-agent-desktop/src/hub/snapshotStore.js's `deleteSnapshot` and
+         * lifecycle.js's role-lost handling — clearing the stale value rather than
+         * leaving it to look current.
+         *
+         * Only the READ is scoped to the current hub: this is the ONLY channel that
+         * reaches an owner reading Settings while still online (the hub's own
+         * `/__hub` marker is same-origin only when the SPA is being SERVED by the
+         * hub, which an HTTPS cloud session never is — mixed content), and
+         * GET /restaurants/me/hub (hubDesignation.controller.js) reads it ONLY off
+         * the entry matching `hub.agentId`, ignoring whatever any other paired
+         * agent last reported.
          */
         snapshotVersion: { type: String, maxlength: 64 },
         snapshotAt: { type: Date },

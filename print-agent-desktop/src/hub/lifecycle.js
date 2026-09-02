@@ -1,7 +1,7 @@
 // print-agent-desktop/src/hub/lifecycle.js
 import { startHubServer } from './server.js';
 import { syncBundle } from '../bundleStore.js';
-import { syncSnapshot } from './snapshotStore.js';
+import { syncSnapshot, deleteSnapshot } from './snapshotStore.js';
 
 const REFRESH_MS = 60 * 60 * 1000;
 
@@ -74,11 +74,13 @@ export function stopHub() {
  *
  * @param {{ port: number, bundleDir: string, agentToken?: string, serverUrl: string,
  *   fetchImpl?: function, intervalMs?: number, syncBundleImpl?: function,
- *   syncSnapshotImpl?: function, onRoleLost?: function }} opts — `fetchImpl` and
- *   `intervalMs` are injectable for tests; production callers omit them.
- *   `syncBundleImpl`/`syncSnapshotImpl` default to the real `syncBundle`/
+ *   syncSnapshotImpl?: function, deleteSnapshotImpl?: function, onRoleLost?: function }} opts
+ *   — `fetchImpl` and `intervalMs` are injectable for tests; production callers omit
+ *   them. `syncBundleImpl`/`syncSnapshotImpl` default to the real `syncBundle`/
  *   `syncSnapshot` and exist so tests can drive the refresh cycle (both-succeed,
- *   snapshot-fails, role-lost) without a network. `onRoleLost` defaults to `stopHub`
+ *   snapshot-fails, role-lost) without a network. `deleteSnapshotImpl` defaults to
+ *   the real `deleteSnapshot` and exists so a test can prove the file was deleted
+ *   without needing a real one on disk. `onRoleLost` defaults to `stopHub`
  *   itself — production's actual "stand down" — and is injectable so a test can
  *   observe that it fired without tearing down a real server.
  * @returns {Promise<{ started: boolean, port?: number, error?: string }>} resolves
@@ -87,7 +89,8 @@ export function stopHub() {
  */
 export function startHub({
   port, bundleDir, agentToken, serverUrl, fetchImpl, intervalMs = REFRESH_MS,
-  syncBundleImpl = syncBundle, syncSnapshotImpl = syncSnapshot, onRoleLost = stopHub,
+  syncBundleImpl = syncBundle, syncSnapshotImpl = syncSnapshot,
+  deleteSnapshotImpl = deleteSnapshot, onRoleLost = stopHub,
 }) {
   stopHub();
   const myGeneration = generation;
@@ -136,10 +139,23 @@ export function startHub({
           .then(() => syncSnapshotImpl({ serverUrl, agentToken, dir: bundleDir })
             .then((snap) => {
               if (snap?.error === 'not-hub') {
-                // The owner moved the role to another machine. Stop rather than
-                // retry: two hubs answering on one LAN is the failure this design
-                // exists to prevent.
+                // The owner moved the role to another machine, `flags.offlineHub`
+                // went off, or the plan lapsed — `syncSnapshot` collapses all three
+                // 403 reasons into this one code (see hubSnapshot.controller.js).
+                // Stop rather than retry: two hubs answering on one LAN is the
+                // failure this design exists to prevent.
                 console.log('[hub] no longer the designated hub — standing down');
+                // High #5: delete the roster on EVERY one of those reasons, not
+                // just an explicit re-designation. All three mean this machine's
+                // entitlement to hold the staff roster is gone, and a credential
+                // (bcrypt hashes for the whole shop) outliving its entitlement is a
+                // worse failure than a hub having to re-sync before the next
+                // outage. Without this, agent.js keeps reading the stale file every
+                // 30s and reporting it as if this were still the current hub, and
+                // — worse — if the role ever moves back before a fresh sync
+                // completes, the hub would serve logins out of that stale roster,
+                // including anyone deactivated since it was taken.
+                deleteSnapshotImpl(bundleDir);
                 onRoleLost?.();
                 return;
               }

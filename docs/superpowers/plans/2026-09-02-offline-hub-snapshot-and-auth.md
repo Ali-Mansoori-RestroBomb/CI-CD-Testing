@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** During an outage, a staff member logs in on the hub with their normal credentials and sees the shop's real menu, tables and open orders — served entirely from the counter PC.
+**Goal:** During an outage, a staff member logs in on the hub with their normal credentials and sees the shop's real menu and tables — served entirely from the counter PC. Open sessions and unsettled orders are NOT part of this snapshot (see "Out of scope" below) and so are not visible on the hub until Plan 2B; this line originally promised "open orders" too, which this plan's snapshot cannot deliver — corrected by the final whole-plan review (see High #3 of the final review, `.superpowers/sdd/2026-09-02-offline-hub-snapshot-and-auth/final-fix-report.md`).
 
 **Architecture:** The cloud publishes a snapshot of everything the POS needs to *read*. The agent fetches it while online and stores it atomically. The hub then answers the same API paths the cloud does, with the same response shapes, from that snapshot — so the dashboard needs no changes at all. The hub authenticates staff itself against the roster in the snapshot, because the cloud's auth cookie belongs to a different origin.
 
@@ -1177,6 +1177,8 @@ sync — a distinction that otherwise only shows up mid-outage."
 - **Opaque in-memory sessions, not signed tokens (§8 says "signed with a per-hub secret").** No key to manage, no token format to get wrong, no dependency. The cost is that a hub restart logs everyone out; that is rare and cheap next to getting token signing wrong by hand.
 
 **Out of scope, by design — this is Plan 2B:** the op-log, `POST /hub/ops`, socket fan-out so the KDS sees orders, printing through the hub, the drain to `/offline/replay`, temp→real id mapping, and the recovery upload. **A tablet on the hub after this plan can log in and read, and still cannot punch an order.** `flags.offlineHub` stays off in production until 2B ships.
+
+- **Open sessions and unsettled orders are also out of scope here, and move to Plan 2B.** `buildSnapshot` (Task 1) never collects `TableSession` or `Order` documents — only `restaurant`, `categories`, `menuItems`, `tables` and `staff` — so the hub has no open-order data to serve regardless of which read endpoint is asked. This was surfaced by the final whole-plan review (High #3): the Goal line above originally promised a staff member "sees the shop's real menu, tables and open orders," which is not achievable with this plan's snapshot and never was. `GET /restaurants/:rid/tables/for-order` is implemented in Task 4 (it needs no data beyond what's already in the snapshot — table.routes.js points it at the same `tableController.list` handler as plain `/tables`), but `/orders/active-by-table` and `/offers` genuinely need snapshot content this plan never collected and stay unimplemented (the hub's 503 catch-all answers them, same as any other unbuilt path) until Plan 2B decides how open sessions and unsettled orders reach the snapshot.
 
 **Type consistency checked:** `buildSnapshot`'s output shape (T1) → `isWellFormed` (T2) → `readSnapshot` consumers in `auth.js` (T3) and `api.js` (T4) → `describeHub` (T5). `createAuth`'s `{ login, verify, logout, sweep }` (T3) → `requireSession` and the login route (T4). `syncSnapshot`'s `{ version, skipped, error }` (T2) → the lifecycle's `not-hub` branch (T5).
 

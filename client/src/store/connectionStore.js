@@ -43,7 +43,11 @@ export const useConnectionStore = create((set, get) => ({
       set({ online });
       try { bc?.postMessage({ online }); } catch { /* ignore */ }
       // Going offline on the cloud origin with a known hub: move there. Not on the
-      // hub itself — it is already the destination, and its own /health is the cloud's.
+      // hub itself — it is already the destination. Its own /health (implemented
+      // by print-agent-desktop/src/hub/api.js) is SAME-ORIGIN there, answering the
+      // exact body shape the ping() check below requires; it is a separate route
+      // on a separate server, not somehow "the cloud's" — the two just speak the
+      // same contract so this store doesn't need to know which one it is talking to.
       //
       // navigator.onLine === true is required, not just assumed: when the browser's own
       // signal says the device has no network at all (navigator.onLine === false, or the

@@ -5,12 +5,14 @@ import path from 'node:path';
 import { readLocalVersion } from '../bundleStore.js';
 import { createHubApi } from './api.js';
 import { createAuth } from './auth.js';
+import { createLoginLimiter } from './loginLimiter.js';
 import { readSnapshot } from './snapshotStore.js';
 
 /** One message for every "no complete bundle on disk" response, wherever it's sent from. */
 const NOT_READY_MSG = 'Hub not ready — the dashboard has not been downloaded yet.';
 
-/** How often to drop expired sessions. A long outage must not grow the map without bound. */
+/** How often to drop expired sessions / expired login-limiter windows. A long
+ *  outage must not grow either map without bound. */
 const SWEEP_INTERVAL_MS = 5 * 60 * 1000;
 
 /**
@@ -23,7 +25,7 @@ const SWEEP_INTERVAL_MS = 5 * 60 * 1000;
  */
 export async function startHubServer({
   port = 7180, bundleDir, info = () => ({}), host = '0.0.0.0',
-  snapshotDir, auth, sweepIntervalMs = SWEEP_INTERVAL_MS,
+  snapshotDir, auth, loginLimiter, sweepIntervalMs = SWEEP_INTERVAL_MS,
 }) {
   const app = express();
   const filesRoot = path.resolve(bundleDir, 'files');
@@ -90,7 +92,8 @@ export async function startHubServer({
 
   // Real endpoints first; the 503 below is the answer for everything still unbuilt.
   const hubAuth = auth || createAuth({ snapshotDir: snapshotDir || bundleDir });
-  app.use('/api/v1', createHubApi({ snapshotDir: snapshotDir || bundleDir, auth: hubAuth }));
+  const hubLoginLimiter = loginLimiter || createLoginLimiter();
+  app.use('/api/v1', createHubApi({ snapshotDir: snapshotDir || bundleDir, auth: hubAuth, loginLimiter: hubLoginLimiter }));
 
   // Any /api/v1/* path this hub does not implement gets an honest, machine-readable
   // 503 — never the SPA shell. Ahead of the SPA fallback below on purpose: that
@@ -141,11 +144,11 @@ export async function startHubServer({
     s.on('error', reject);
   });
 
-  // Nothing else ever calls auth.sweep() — without this, a long outage grows the
-  // session map without bound. unref() so this timer never keeps the process alive
-  // on its own; close() below clears it outright so a stopped hub leaves no timer
-  // behind at all.
-  const sweepTimer = setInterval(() => hubAuth.sweep(), sweepIntervalMs);
+  // Nothing else ever calls auth.sweep() or loginLimiter.sweep() — without this, a
+  // long outage grows either map without bound. unref() so this timer never keeps
+  // the process alive on its own; close() below clears it outright so a stopped
+  // hub leaves no timer behind at all.
+  const sweepTimer = setInterval(() => { hubAuth.sweep(); hubLoginLimiter.sweep(); }, sweepIntervalMs);
   sweepTimer.unref?.();
 
   return {

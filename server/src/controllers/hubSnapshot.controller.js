@@ -4,6 +4,7 @@ import Restaurant from '../models/Restaurant.js';
 import Staff from '../models/Staff.js';
 import MenuItem from '../models/MenuItem.js';
 import Table from '../models/Table.js';
+import { hasPlanFeature } from '../config/plans.js';
 
 /** Roles that can actually use the POS. A kitchen screen does not log in to punch. */
 const POS_ROLES = new Set(['manager', 'supervisor', 'cashier', 'captain']);
@@ -88,10 +89,18 @@ export async function buildSnapshot(restaurantId) {
       .lean(),
   ]);
 
+  // `restaurantId` rides on every roster entry because the cloud's own login
+  // response carries it (auth.controller.js's `res.json({ user: { ... } })`, both
+  // the owner and the staff branches), and client/src/components/ProtectedOwner.jsx
+  // bounces ANY user with no `restaurantId` back to /login. Omitting it here was
+  // Critical #2 of the final review: a staff member could authenticate on the hub
+  // and then be redirected straight back to the login form on every POS screen.
+  const restaurantIdStr = String(restaurantId);
+
   const roster = staff
     .filter((s) => POS_ROLES.has(s.role) || s.role === 'custom')
     .map((s) => ({
-      id: String(s._id), name: s.name, email: s.email, phone: s.phone,
+      id: String(s._id), restaurantId: restaurantIdStr, name: s.name, email: s.email, phone: s.phone,
       role: s.role, permissions: s.permissions || undefined,
       // A custom-role member usually carries no `permissions` of their own — their
       // access comes entirely from the linked CustomRole preset (#28). Without this
@@ -105,7 +114,7 @@ export async function buildSnapshot(restaurantId) {
   // The owner is not a Staff row but must be able to log in on the hub.
   if (owner?.passwordHash) {
     roster.push({
-      id: String(restaurantId), name: owner.name, email: owner.email,
+      id: restaurantIdStr, restaurantId: restaurantIdStr, name: owner.name, email: owner.email,
       phone: owner.phone, role: 'owner', passwordHash: owner.passwordHash,
     });
   }
@@ -147,6 +156,18 @@ export async function getHubSnapshot(req, res, next) {
     }
     if (!restaurant.plan?.isActive) {
       return res.status(403).json({ error: 'plan is not active' });
+    }
+    // The snapshot is the only hub surface that was checking `plan.isActive` alone.
+    // Every sibling — the `hub:role` socket push (order.socket.js) and the HTTP
+    // routes gated by requirePlanFeature('offlineMode') (restaurant.routes.js) —
+    // also requires the `offlineMode` Growth+ feature, not just an active plan on
+    // any tier. Without this, a store that drops to Starter (or has offlineMode
+    // switched off by a plan override) keeps handing its whole staff roster —
+    // bcrypt hashes included — to anything still holding the agent token: the
+    // credential outlives the entitlement. Mirrors the socket's own check rather
+    // than re-deriving the plan table inline.
+    if (!hasPlanFeature(restaurant, 'offlineMode')) {
+      return res.status(403).json({ error: 'offline mode is not on your plan' });
     }
 
     const snapshot = await buildSnapshot(restaurant._id);

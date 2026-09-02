@@ -29,6 +29,41 @@ function isWellFormed(s) {
 }
 
 /**
+ * Remove the stored snapshot outright.
+ *
+ * High #5 of the final review: losing the hub role (a 403 from the snapshot
+ * endpoint) used to stop the hub process but never touched `snapshot.json` on
+ * disk, and `agent.js` keeps reading that file every 30s to report
+ * `snapshotVersion` regardless of whether this machine is still the hub. So an
+ * owner firing a cashier and moving the hub role to another PC left the whole
+ * staff roster's bcrypt hashes sitting on the old machine indefinitely — and if
+ * the role ever moved back before a fresh sync completed, the hub would serve
+ * logins out of that stale roster, fired cashier included.
+ *
+ * Called by lifecycle.js on ANY 403 from the snapshot endpoint (`syncSnapshot`
+ * collapses all three of "not designated any more", "flags.offlineHub went
+ * off" and "the plan lapsed" into the same 'not-hub' code) — every one of those
+ * means this machine should no longer hold the roster, and a credential
+ * outliving its entitlement is a worse failure than a hub having to re-sync
+ * before the next outage. Deliberately NOT called from inside `syncSnapshot`
+ * itself: that function's own contract (see its 403 branch above and
+ * snapshotStore.test.js) is to leave whatever was already on disk untouched and
+ * just report the error — this is a distinct, one-shot cleanup the CALLER
+ * performs once it has decided the role is actually lost. Safe to call when
+ * there is nothing to delete.
+ */
+export function deleteSnapshot(dir) {
+  try {
+    fs.rmSync(path.join(dir, FILE), { force: true });
+  } catch {
+    // Best-effort — a locked file (the same Windows EPERM/EBUSY class the write
+    // path already tolerates) must not crash the role-lost handler. The next
+    // successful sync (were this machine ever re-designated) still overwrites
+    // whatever is left, via the same temp-file-then-rename swap.
+  }
+}
+
+/**
  * Fetch the shop's read-only data so the hub can serve it during an outage.
  *
  * Written to a temp file and renamed, so a reader sees either the whole previous

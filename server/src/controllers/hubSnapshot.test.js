@@ -6,7 +6,7 @@ import { MongoMemoryServer } from 'mongodb-memory-server';
 import { buildSnapshot, isDesignatedHub, getHubSnapshot } from './hubSnapshot.controller.js';
 
 let mongoServer, Restaurant, Staff, MenuItem, Table;
-let restaurant, restaurantFlagOff, restaurantInactivePlan, restaurantOther;
+let restaurant, restaurantFlagOff, restaurantInactivePlan, restaurantNoOfflineFeature, restaurantOther;
 const HUB_TOKEN = 'tok-hub';
 const OTHER_TOKEN = 'tok-other';
 // A real-looking preset id — a custom-role staff member's access comes from the
@@ -138,6 +138,19 @@ before(async () => {
     printAgents: [{ token: 'tok-inactive', agentId: 'd-1', platform: 'windows', createdAt: new Date() }],
     hub: { agentId: 'd-1', port: 7180 },
   });
+  // Active plan, designated hub, flag on — but the tier itself has no `offlineMode`
+  // feature (starter never does). This is Critical/High #4 of the final review: the
+  // snapshot endpoint was the only hub surface checking `plan.isActive` alone,
+  // without also checking the `offlineMode` plan feature the way order.socket.js's
+  // `hub:role` push and the HTTP hub routes (requirePlanFeature('offlineMode')) do.
+  restaurantNoOfflineFeature = await Restaurant.create({
+    name: 'No Offline Feature Shop', slug: 'snap-nofeature-' + Date.now(),
+    owner: { name: 'O5', email: 'o5@x.com', phone: '4444444444', passwordHash: 'owner-hash-5' },
+    plan: { tier: 'starter', isActive: true },
+    flags: { offlineHub: true },
+    printAgents: [{ token: 'tok-nofeature', agentId: 'f-1', platform: 'windows', createdAt: new Date() }],
+    hub: { agentId: 'f-1', port: 7180 },
+  });
   restaurantOther = await Restaurant.create({
     name: 'Other Restaurant', slug: 'snap-other-' + Date.now(),
     owner: { name: 'O4', email: 'o4@x.com', phone: '3333333333', passwordHash: 'owner-hash-4' },
@@ -160,6 +173,17 @@ describe('hubSnapshot — buildSnapshot', () => {
     assert.deepEqual(emails, ['c@x.com', 'o@x.com', 'preset@x.com']);
     assert.equal(snap.staff.find((s) => s.email === 'o@x.com').role, 'owner');
     assert.ok(snap.staff.every((s) => typeof s.passwordHash === 'string' && s.passwordHash.length > 0));
+  });
+
+  test('every roster entry — owner and staff alike — carries restaurantId, like the cloud login response does', async () => {
+    // Critical #2 of the final review: client/src/components/ProtectedOwner.jsx
+    // bounces any user with no restaurantId back to /login, so a hub login that
+    // omitted this field meant every POS screen redirected straight back to sign-in.
+    const snap = await buildSnapshot(restaurant._id);
+    assert.ok(snap.staff.length > 0, 'sanity: the roster must not be empty');
+    for (const member of snap.staff) {
+      assert.equal(member.restaurantId, String(restaurant._id), `${member.email} must carry restaurantId`);
+    }
   });
 
   test('omits deactivated staff — a sacked cashier must not be able to log in on the hub', async () => {
@@ -269,6 +293,12 @@ describe('hubSnapshot — getHubSnapshot (route handler)', () => {
     const { status, body } = await callGetHubSnapshot('tok-inactive');
     assert.equal(status, 403);
     assert.equal(body.error, 'plan is not active');
+  });
+
+  test('an active plan whose tier has no offlineMode feature — 403, even though it is designated and active', async () => {
+    const { status, body } = await callGetHubSnapshot('tok-nofeature');
+    assert.equal(status, 403);
+    assert.equal(body.error, 'offline mode is not on your plan');
   });
 
   test('an agent belonging to a DIFFERENT restaurant gets its OWN snapshot, never this one\'s', async () => {
