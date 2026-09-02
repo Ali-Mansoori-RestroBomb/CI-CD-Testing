@@ -7,8 +7,9 @@ implementable as written (see "Why the old Phase 2 plan is wrong" below).
 ## 0. The problem
 
 Phase 1 is live: 27 stores carry the `offlineMode` override, 25 have registered devices, and 212
-orders were punched offline in the 30 days to 2026-08-31. It works, and it has one shape of failure
-that no amount of polish fixes.
+orders were punched offline in the 30 days to 2026-08-31 (figures from the prod audit of that date,
+not re-verified when this spec was written). It works, and it has one shape of failure that no amount
+of polish fixes.
 
 **Every device is an island.** A captain's tablet keeps selling during an outage, but its orders
 live in that tablet's IndexedDB. The kitchen screen does not see them. The till does not see them.
@@ -231,8 +232,11 @@ The hub *is* the print agent, so this is mostly wiring: `/api/v1/hub/print` hand
 the LAN can now reach every printer — the `127.0.0.1` fix from `af881ded` rescued only the agent's own
 machine, and this generalises it.
 
-`printDispatcher.js` gains a hub branch ahead of its existing agent-queue / Web-Bluetooth /
-`window.print()` choices.
+`printDispatcher.js` gains a hub branch. It currently returns four `dispatchedVia` values —
+`agent` (cloud queue), `local-agent` (the `127.0.0.1:19100` path added by `af881ded`, in
+`client/src/services/localAgent.js`), `web-bluetooth` and `browser-print` — and the hub slots in
+between `agent` and `local-agent`: cloud queue if reachable, else the hub if we are on one, else this
+counter's own agent, else the manual fallbacks.
 
 ## 10. Reconnect and drain
 
