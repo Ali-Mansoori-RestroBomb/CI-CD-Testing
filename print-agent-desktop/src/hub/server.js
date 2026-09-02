@@ -62,9 +62,29 @@ export async function startHubServer({ port = 7180, bundleDir, info = () => ({})
   });
 
   // index.html always goes through sendIndex so it carries the marker — express.static
-  // would otherwise serve the unstamped file for "/".
+  // would otherwise serve the unstamped file verbatim for "/" AND for the literal path
+  // "/index.html" (e.g. a bookmark). Both routes must be named explicitly: express.static
+  // is mounted below and would win on the exact filename before the SPA fallback ever
+  // saw it, since that fallback runs last.
   app.get('/', (_req, res) => sendIndex(res));
+  app.get('/index.html', (_req, res) => sendIndex(res));
   app.use(express.static(filesRoot, { index: false, fallthrough: true }));
+
+  // Any /api/v1/* path this hub does not implement gets an honest, machine-readable
+  // 503 — never the SPA shell. Ahead of the SPA fallback below on purpose: that
+  // fallback treats any extensionless path as a client route, and every API path is
+  // extensionless, so without this an unimplemented endpoint (including one this hub
+  // will never build, like a mistyped /api/v1/hub/ops) would silently 200 with HTML
+  // on every method — GET and POST alike. That is worse than a 404: it makes the
+  // client's whole offline layer think every request "succeeded", so neither the
+  // cache-on-network-error path nor the outbox-queue-on-network-error path ever
+  // fires, and restoreSession reads no user out of an HTML body and logs the device
+  // out. 503, not 404, because it distinguishes "this hub doesn't do that (yet)"
+  // from "no such route anywhere" — the hub is a real, if partial, implementation of
+  // this API, not a 404 generator.
+  app.use('/api/v1', (req, res) => {
+    res.status(503).json({ error: `This hub does not serve ${req.method} ${req.originalUrl}` });
+  });
 
   // SPA fallback for client routes only. Any request path that carries a file
   // extension is treated as an asset request — if express.static didn't already find

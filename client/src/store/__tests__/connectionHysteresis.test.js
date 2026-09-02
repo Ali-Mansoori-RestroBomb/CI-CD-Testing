@@ -8,6 +8,14 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 const get = vi.fn();
 vi.mock('../../api/axiosInstance.js', () => ({ default: { get: (...a) => get(...a) } }));
 
+// Spy on the actual jump so the hub-switch tests below can assert it was (or was not)
+// attempted, without a real window.location.assign in jsdom.
+const switchToHub = vi.fn();
+vi.mock('../../services/hubSwitch.js', () => ({
+  HUB_URL_KEY: 'rb_hub_url',
+  switchToHub: (...a) => switchToHub(...a),
+}));
+
 const HEALTHY = { data: { status: 'ok', ok: true, server: 'restrobomb', db: 'connected' } };
 
 let useConnectionStore;
@@ -62,5 +70,37 @@ describe('cross-tab sync goes through setOnline, not raw setState', () => {
     useConnectionStore.setState({ online: true, forcedOffline: false });
     useConnectionStore.getState().applyRemoteOnline(false);
     expect(useConnectionStore.getState().online).toBe(false);
+  });
+});
+
+describe('the hub switch only fires for a failed CLOUD ping, never for the device\'s own dead network', () => {
+  const originalOnLine = navigator.onLine;
+
+  beforeEach(() => {
+    switchToHub.mockClear();
+    try { localStorage.setItem('rb_hub_url', 'http://192.168.0.10:7180'); } catch { /* ignore */ }
+  });
+
+  afterEach(() => {
+    Object.defineProperty(navigator, 'onLine', { value: originalOnLine, configurable: true });
+    try { localStorage.removeItem('rb_hub_url'); } catch { /* ignore */ }
+  });
+
+  it('does NOT attempt a switch when navigator.onLine is false, even with a cached hub URL', async () => {
+    // No Wi-Fi at all: the LAN hub cannot be reached by definition, so the device
+    // must stay on Phase 1 device-only mode rather than blind-navigate anywhere.
+    Object.defineProperty(navigator, 'onLine', { value: false, configurable: true });
+    await useConnectionStore.getState().ping();
+    expect(useConnectionStore.getState().online).toBe(false);
+    expect(switchToHub).not.toHaveBeenCalled();
+  });
+
+  it('DOES attempt a switch on a genuine cloud-ping failure while the device still has network', async () => {
+    Object.defineProperty(navigator, 'onLine', { value: true, configurable: true });
+    get.mockRejectedValue(new Error('cloud unreachable'));
+    await useConnectionStore.getState().noteNetworkFailure();
+    await useConnectionStore.getState().noteNetworkFailure();
+    expect(useConnectionStore.getState().online).toBe(false);
+    expect(switchToHub).toHaveBeenCalledTimes(1);
   });
 });

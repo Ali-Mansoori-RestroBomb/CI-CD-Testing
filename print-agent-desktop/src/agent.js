@@ -1,10 +1,12 @@
 import { io } from 'socket.io-client';
 import { routeAndPrint } from './printerRouter.js';
-import { readConfigWithPrinters } from './config.js';
+import { readConfigWithPrinters, writeConfig, getAppDir } from './config.js';
 import { getAgentId } from './agentId.js';
 import { getLanAddresses } from './lanAddress.js';
+import { startHub, stopHub } from './hub/lifecycle.js';
 import { EventEmitter } from 'events';
 import { createRequire } from 'module';
+import path from 'node:path';
 
 const require = createRequire(import.meta.url);
 const pkg = require('../package.json');
@@ -51,6 +53,54 @@ export function startHeartbeat(s, agentId, opts = {}) {
   stopHeartbeat();
   heartbeatTimer = setInterval(() => send(s, agentId), intervalMs);
   return heartbeatTimer;
+}
+
+/**
+ * Apply a `hub:role` push from the server: the CLOUD is authoritative on whether this
+ * machine is the shop's offline hub, and on what port — see
+ * server/src/sockets/order.socket.js's agent:hello handler, which emits this on every
+ * hello (connect AND the 30s heartbeat re-send), so a revoked role or a changed port
+ * reach the agent within one heartbeat, not just on reconnect.
+ *
+ * Two things happen, in this order:
+ *  1. Persist it via writeConfig — so the role survives a power cut with no network to
+ *     ask, which is the entire point of caching it (config.js's `hub` field). Whatever
+ *     port the server sent is what gets written, so Restaurant.hub.port and
+ *     cfg.hub.port can never drift apart.
+ *  2. Apply it immediately through hub/lifecycle.js's startHub()/stopHub(). Both are
+ *     already idempotent and generation-guarded (hubLifecycle.test.js): a re-entrant
+ *     startHub() tears down the previous server + refresh interval before starting a
+ *     new pair, and a failed bind schedules no refresh. So calling this on EVERY
+ *     heartbeat — not just when the role changes — never leaks a listening server or a
+ *     stacked timer; re-asserting the same role converges to the same single state
+ *     every time, the same way a repeated startHeartbeat() call does above.
+ *
+ * @param {{ enabled?: boolean, port?: number }} payload
+ * @param {{ readConfig?: function, writeConfig?: function, start?: function, stop?: function }} [deps] injectable for tests
+ */
+export function applyHubRole(payload, deps = {}) {
+  const { enabled, port } = payload || {};
+  const doReadConfig = deps.readConfig ?? readConfigWithPrinters;
+  const doWriteConfig = deps.writeConfig ?? writeConfig;
+  const start = deps.start ?? startHub;
+  const stop = deps.stop ?? stopHub;
+
+  const current = doReadConfig();
+  // The server's port wins outright — a malformed/absent one falls back to whatever
+  // was last cached (or the 7180 default), never to a client-side guess.
+  const resolvedPort = Number(port) || current.hub?.port || 7180;
+  doWriteConfig({ hub: { ...current.hub, enabled: !!enabled, port: resolvedPort } });
+
+  if (enabled) {
+    start({
+      port: resolvedPort,
+      bundleDir: path.join(getAppDir(), 'bundle'),
+      agentToken: current.agentToken,
+      serverUrl: current.serverUrl,
+    });
+  } else {
+    stop();
+  }
 }
 
 /**
@@ -125,6 +175,7 @@ export function startAgent() {
   });
 
   socket.on('print:job', (job) => handlePrintJob(socket, job, { agentId }));
+  socket.on('hub:role', (payload) => applyHubRole(payload));
 
   return socket;
 }

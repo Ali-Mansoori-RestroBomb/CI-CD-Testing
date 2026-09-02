@@ -7,6 +7,7 @@ import { initSentry, SentryErrorBoundary } from './observability/sentry.js';
 // Offline mode: start connectivity detection + outbox sync loop (side-effect imports).
 import './store/connectionStore.js';
 import './services/offlineSync.js';
+import './services/hubDiscovery.js';
 import { isHubOrigin } from './services/hubOrigin.js';
 
 initSentry();

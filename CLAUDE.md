@@ -75,6 +75,7 @@ Requires `.env.e2e` in `e2e/` with `E2E_BASE_URL_DASHBOARD`, `E2E_BASE_URL_PWA`,
 - `PAYMENT_ENCRYPTION_KEY` — **64-char hex (32 bytes)** AES-256-GCM key for secrets-at-rest. Used by Dyno token-in-path auth, payment-gateway credentials, superadmin token rotation. Generate: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`
 - `PRINT_AGENT_{WINDOWS|ANDROID}_{VERSION|URL}` — drives `GET /print-agent/version`
 - `PUBLIC_API_BASE_URL` / `API_BASE_URL` — embedded in pairing QR payload (falls back to `https://api.restrobomb.com`)
+- `DASHBOARD_BUNDLE_DIR` — where the built dashboard lives on this server (default `../client/dist`); the offline hub (print-agent-desktop) downloads it from `GET /print-agent/dashboard-bundle/*` while online and serves it from the counter PC's LAN during an outage
 
 **`sling-agentic-module/.env`**: `MONGODB_URI` (same as server), `DATABASE_URL` (Supabase PG), `ANTHROPIC_API_KEY`, `PRIMARY_MODEL` (e.g. `claude-haiku-4-5-20251001`).
 
@@ -241,6 +242,12 @@ Spec: `docs/superpowers/specs/2026-05-06-print-agent-unification.md` + `2026-05-
 - `cd server && node src/scripts/migrate-printer-types.js` — legacy enums (`lan/usb/local/network/browser`) → new (`agent/browser_print/bluetooth`)
 - `cd server && node src/scripts/migrate-print-agents.js` — populate `printAgents[]` from legacy `printAgentToken`
 - `cd server && node src/scripts/migrate-order-external-index.js` — rebuilds the orders `externalOrderId` compound index from `sparse:true` → `partialFilterExpression`; required for the duplicate-order-number fix to take effect on prod
+
+### Offline hub
+
+Spec: `docs/superpowers/specs/2026-09-02-offline-hub-design.md`. Foundation slice (agent LAN discovery + designation, bundle publish/download, hub server, client origin override, automatic switch) is on `offline-agent`, gated by `Restaurant.flags.offlineHub` (default `false`) — **no DB migration required**, the field defaults on the schema. The op-log, `/hub/ops`, hub auth against the snapshot roster, printing through the hub, and drain-to-replay are a later plan; until that lands, a device that switches to the hub sees a login screen it cannot complete, so the flag must stay off in production.
+
+Deploying this needs a **re-released Windows agent EXE** plus a bumped `PRINT_AGENT_WINDOWS_VERSION` / `PRINT_AGENT_WINDOWS_URL` — the LAN-address reporting and hub role live in the agent binary, not the server. Without an updated agent in the field, no agent ever reports `lanAddresses` on `agent:hello`, `printAgents[].lanAddresses` stays empty, and every store gets `hubUrl: null` from `GET /restaurants/me/hub` regardless of the flag or designation.
 
 ## Key Patterns / Gotchas
 

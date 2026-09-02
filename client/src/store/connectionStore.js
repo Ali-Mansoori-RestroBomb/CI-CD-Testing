@@ -44,7 +44,17 @@ export const useConnectionStore = create((set, get) => ({
       try { bc?.postMessage({ online }); } catch { /* ignore */ }
       // Going offline on the cloud origin with a known hub: move there. Not on the
       // hub itself — it is already the destination, and its own /health is the cloud's.
-      if (!online && !isHubOrigin() && !get().forcedOffline) {
+      //
+      // navigator.onLine === true is required, not just assumed: when the browser's own
+      // signal says the device has no network at all (navigator.onLine === false, or the
+      // DOM 'offline' event below), the LAN hub cannot be reached by definition — Wi-Fi
+      // itself is down — so a switch attempt there is guaranteed to fail and has no
+      // hysteresis, unlike the /health ping's two-failure threshold. Only a failed CLOUD
+      // ping (this device still has some network, just not a route to the cloud) is a
+      // legitimate reason to try the LAN. A device that has genuinely lost Wi-Fi stays put
+      // and runs Phase 1 device-only mode.
+      const hasNetwork = typeof navigator === 'undefined' ? true : navigator.onLine;
+      if (!online && !isHubOrigin() && !get().forcedOffline && hasNetwork) {
         let hubUrl = null;
         try { hubUrl = localStorage.getItem(HUB_URL_KEY); } catch { /* ignore */ }
         if (hubUrl) {
@@ -57,7 +67,16 @@ export const useConnectionStore = create((set, get) => ({
       }
     }
   },
-  /** Set by the POS screens so an in-flight cart survives the jump. */
+  /**
+   * Set by the POS screens so an in-flight cart survives the jump.
+   *
+   * Nothing calls this yet. The producer — wiring POS screens to push the live cart in
+   * here before it might be lost to a switch — arrives with the op-log plan (Plan 2);
+   * it is moot before then, because today a tablet that switches lands on a hub it can
+   * look at but cannot punch an order into (no `/api/v1/hub/ops` yet). Until that lands,
+   * `switchToHub` always receives `cart: undefined` — `readHandoff`/`clearHandoff` in
+   * `hubSwitch.js` are tested library code with no caller, not a shipped feature.
+   */
   pendingCart: null,
   setPendingCart: (cart) => set({ pendingCart: cart }),
   /**

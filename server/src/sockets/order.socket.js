@@ -373,6 +373,35 @@ export function attachOrderSocket(io) {
           ).lean();
           syncAgentKeyRooms(socket, restaurantId, fresh?.printAgents?.[0]?.printerKeys);
 
+          /**
+           * Tell this agent whether IT is the shop's offline hub, and on what port.
+           *
+           * Nothing else ever tells the agent — setHub only writes Restaurant.hub in
+           * the cloud, and the only prior reader of that field served the CLIENT
+           * (getHub/pickHubUrl), never the agent. Without this, an owner could
+           * designate a hub and nothing would ever listen on it.
+           *
+           * Queried fresh (not reused from `fresh` above, which is scoped to a
+           * printAgents[] match and comes back null for a legacy printAgentToken-only
+           * pairing) and emitted on EVERY hello — including the 30s heartbeat re-send
+           * in agent.js — so a revoked role, a changed port, or the flag going off
+           * all reach the agent within one heartbeat, not just on reconnect. The
+           * agent side (print-agent-desktop/src/agent.js) applies this through
+           * hub/lifecycle.js's startHub()/stopHub(), which are already idempotent and
+           * generation-guarded, so re-asserting the same role on every heartbeat is
+           * safe by construction — see hubLifecycle.test.js.
+           */
+          const roleDoc = await Restaurant.findOne(
+            { _id: restaurant._id },
+            { 'flags.offlineHub': 1, hub: 1 }
+          ).lean();
+          const isDesignatedHub = roleDoc?.hub?.agentId != null
+            && String(roleDoc.hub.agentId) === String(agentId);
+          socket.emit('hub:role', {
+            enabled: !!roleDoc?.flags?.offlineHub && isDesignatedHub,
+            port: roleDoc?.hub?.port || 7180,
+          });
+
           console.log(`[print] Agent ${agentId} hello (v${version}, keys=${(printerKeys || []).join(',')}) for restaurant ${restaurantId}`);
         } catch (e) {
           console.error('[print] agent:hello handler error:', e.message);

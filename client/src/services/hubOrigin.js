@@ -23,9 +23,17 @@ function readMarker() {
 
 const hub = readMarker();
 
-// Arriving here at all proves the last jump worked, so re-arm switching for the next
-// outage. Imported lazily: hubSwitch does not depend on this module, and keeping the
-// edge one-way avoids a cycle if that ever changes.
+// Arriving here at all proves the last jump worked. This call does NOT clear the
+// cooldown stamp switchToHub() wrote, though — that stamp lives in the CLOUD origin's
+// localStorage (written there, synchronously, just before nav.assign() left that
+// origin), and this code runs on the HUB origin, a completely different localStorage
+// that never held the key. So today this only ever clears the hub origin's own
+// (always-empty) HUB_FAILED_KEY — a harmless no-op, not a re-arm. The cloud-origin
+// stamp is left in place and simply expires on its own after the five-minute cooldown.
+// Kept anyway, not removed: imported lazily so hubSwitch does not depend on this
+// module (avoids a cycle if that ever changes), and it is the right call for the next
+// plan's "back online, go home" flow, which runs code that can legitimately act on
+// this cooldown from the hub side.
 if (hub) {
   import('./hubSwitch.js').then((m) => m.clearHubFailure()).catch(() => {});
 }

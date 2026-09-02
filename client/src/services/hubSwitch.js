@@ -137,7 +137,18 @@ export function switchToHub({ hubUrl, pathname, cart, nav = window.location, now
   return true;
 }
 
-/** Called once the hub has actually answered, so the next outage may jump again. */
+/**
+ * Clears HUB_FAILED_KEY in whichever origin's localStorage this runs in.
+ *
+ * Note the caveat: the stamp switchToHub() writes lives in the CLOUD origin's
+ * localStorage (set just before nav.assign() leaves that origin), which is a
+ * different store from the HUB origin's. Calling this FROM the hub origin (as
+ * hubOrigin.js does today) therefore does not clear the jump that got you there — it
+ * clears that origin's own key, which never held the stamp. Harmless in practice, since
+ * the cooldown simply expires on its own after five minutes; call this from the CLOUD
+ * origin (e.g. the next plan's "back online, go home" flow) to actually re-arm
+ * switching before the cooldown would otherwise lapse.
+ */
 export function clearHubFailure() {
   try { localStorage.removeItem(HUB_FAILED_KEY); } catch { /* ignore */ }
 }

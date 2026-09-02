@@ -109,6 +109,38 @@ describe('hub server', () => {
     } finally { await h.close(); fs.rmSync(headDir, { recursive: true, force: true }); }
   });
 
+  test('an unimplemented GET /api/v1/* path gets a JSON 503, never the SPA shell', async () => {
+    const res = await fetch(`${base}/api/v1/health`);
+    assert.equal(res.status, 503);
+    assert.equal(res.headers.get('content-type')?.split(';')[0], 'application/json');
+    const body = await res.json();
+    assert.match(body.error, /does not serve/i);
+  });
+
+  test('an unimplemented POST /api/v1/* path also gets a JSON 503, not a 200 HTML "success"', async () => {
+    // The dangerous case: an API POST (e.g. auth/login) must never silently 200 with
+    // HTML, or the client's offline layer thinks the request worked.
+    const res = await fetch(`${base}/api/v1/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'a@b.com', password: 'x' }),
+    });
+    assert.equal(res.status, 503);
+    assert.equal(res.headers.get('content-type')?.split(';')[0], 'application/json');
+    const body = await res.json();
+    assert.match(body.error, /does not serve/i);
+    assert.match(body.error, /POST/);
+  });
+
+  test('/index.html is routed through sendIndex too, so a bookmark still carries the hub marker', async () => {
+    // Without this, express.static would serve the file verbatim — booting the
+    // dashboard in cloud mode, pointed at an unreachable cloud API, on the hub origin.
+    const res = await fetch(`${base}/index.html`);
+    assert.equal(res.status, 200);
+    const html = await res.text();
+    assert.match(html, /window\.__RB_HUB__=/);
+  });
+
   test('a hub with no complete bundle says so instead of serving a blank page', async () => {
     const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'rb-hubempty-'));
     const h = await startHubServer({ port: 0, bundleDir: empty, info: () => ({}) });

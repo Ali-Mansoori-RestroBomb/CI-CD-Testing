@@ -71,8 +71,15 @@ router.patch('/me/dismissed-flags', requireOwner, restaurantController.updateDis
 router.get('/me/print-agent/status', requireRestaurant, restaurantController.getPrintAgentStatus);
 router.post('/me/print-agent-token', requireOwnerOrManager, restaurantController.generatePrintAgentToken);
 router.delete('/me/print-agent/:agentId', requireOwnerOrManager, restaurantController.revokePrintAgent);
-router.get('/me/hub', requireRestaurant, getHub);
-router.put('/me/hub', requireOwnerOrManager, setHub);
+// Spec §14: the offlineMode plan feature (Growth+) "remains the outer gate" — the hub
+// is an upgrade within it, not a separate entitlement. Matches every comparable route
+// (offline.routes.js, push, onlinePayments, decisionTree, fastPos above): stack
+// requireActivePlan + requirePlanFeature('offlineMode') alongside flags.offlineHub,
+// which setHub/getHub check themselves. Without this a restaurant on a plan with no
+// offlineMode feature — but with the flag somehow set — could still read/write hub
+// state through the API, even though nothing else about offline mode would work for it.
+router.get('/me/hub', requireRestaurant, requireActivePlan, requirePlanFeature('offlineMode'), getHub);
+router.put('/me/hub', requireOwnerOrManager, requireActivePlan, requirePlanFeature('offlineMode'), setHub);
 
 // ── Kitchen screens (Android TV KDS pairing — Task 5) ──
 router.get('/me/kds-devices', requireOwnerOrManager, restaurantController.getKdsDevices);

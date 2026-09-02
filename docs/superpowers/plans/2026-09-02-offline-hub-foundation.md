@@ -2115,7 +2115,8 @@ row says why in a sentence rather than sitting there disabled and unexplained."
 | Agent downloads/verifies the bundle (§6) | 5 |
 | Hub serves the page + `/__hub` (§6) | 6 |
 | Client runtime origin override (§6) | 7 |
-| Automatic switch + fragment handoff (§5) | 8 |
+| Automatic switch (§5) | 8 |
+| Fragment handoff — **library only, no producer** (§5). `setPendingCart`/`readHandoff`/`clearHandoff` exist and are tested, but nothing in this plan ever calls `setPendingCart`, so `switchToHub` always passes `cart: undefined` today. The producer is POS-screen integration, scoped to the op-log plan (it is moot until the hub can accept an order). Corrected 2026-09-02 during the final whole-branch review — this row previously claimed the handoff was delivered alongside the switch. | 8 |
 | `flags.offlineHub` gate (§14) | 4, 9 |
 | Owner UI | 9 |
 
