@@ -19,10 +19,19 @@ if (!name) {
   console.error('Usage: node src/scripts/enable-voice-spine.js "<name>" [--apply]');
   process.exit(1);
 }
-const uri = process.env.MONGODB_URI;
+// Honour USE_DEV_DB the same way src/config/db.js does. Without this a script
+// run beside `npm run dev` — which sets USE_DEV_DB=1 — silently wrote to PROD
+// while everything around it was pointed at the test database.
+const useDev = process.env.USE_DEV_DB === '1';
+if (useDev && !process.env.MONGODB_URI_DEV) {
+  console.error('USE_DEV_DB=1 but MONGODB_URI_DEV is not set — refusing to fall back to prod.');
+  process.exit(1);
+}
+const uri = useDev ? process.env.MONGODB_URI_DEV : process.env.MONGODB_URI;
 if (!uri) { console.error('MONGODB_URI required (server/.env)'); process.exit(1); }
 
 await mongoose.connect(uri);
+console.log(`[db] ${mongoose.connection.name}${useDev ? '  [DEV DB — USE_DEV_DB=1]' : '  *** PRODUCTION ***'}`);
 const rx = new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
 const matches = await Restaurant.find({ name: rx })
   .select('name flags settings.kitchen.stations')
