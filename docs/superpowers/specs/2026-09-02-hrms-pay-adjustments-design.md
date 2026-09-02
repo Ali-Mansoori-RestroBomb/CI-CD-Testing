@@ -63,12 +63,33 @@ One row per movement. **The balance is derived, never stored.**
 | `kind` | `advance` \| `repayment` \| `incentive` |
 | `amount` | Number, **> 0 always** — `kind` carries the sign, not the value |
 | `occurredAt` | Date |
-| `paymentMode` | `cash` \| `upi` \| `bank` |
+| `paymentMode` | `cash` \| `upi` \| `bank` \| `payroll` (C3's, see below) |
 | `note` | free text |
 | `approval` | `{ status: 'pending' \| 'approved' \| 'rejected', by, byName, at, note }` |
 | `paidAt` | Date, `incentive` only — null until settled |
 | `recordedBy` | `{ userId, name, role }` |
 | `voided` | `{ isVoided, by, byName, at, reason }` |
+| `payRunId` | ObjectId, **C3's, unused in C1** — see below |
+
+### C1 is the schema C3 has to live in
+
+Two fields exist here for the pay run and nothing writes them today. They are two schema
+lines while this collection is empty and a backfill once it holds real rows, so they go in
+now:
+
+- **`payRunId`** — the idempotency key a pay run stamps on the rows it consumed.
+  `advanceOutstanding` is derived from the whole history, so a pay run that recovers ₹3,000
+  in October **without leaving an approved `repayment` row behind in the same transaction**
+  sees the same ₹3,000 outstanding in November and recovers it twice. Indexed with a
+  partial filter rather than `sparse: true`, because the field defaults to `null` and is
+  therefore present on every row — the same trap `migrate-order-external-index.js` exists
+  to undo on `Order.externalOrderId`.
+- **`paymentMode: 'payroll'`** — a recovery inside a pay run moves money through none of
+  cash, upi or bank, and `paymentMode` is `required`. Without this entry C3 must record one
+  of the other three as a falsehood. The record drawer does not offer it.
+
+**`recordedBy` comes from `req.user`.** C3's writes are server-side and have no request
+user, so they land unattributed unless the pay run passes a synthetic actor of its own.
 
 **Append-only, balance derived.** This is the shape `StockLog` already uses and this
 codebase already trusts. A stored balance is a number that can drift from its own history,

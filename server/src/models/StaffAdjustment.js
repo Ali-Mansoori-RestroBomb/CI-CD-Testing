@@ -6,7 +6,11 @@ const { Schema } = mongoose;
  *  `repayment` — the person pays some of it back.
  *  `incentive` — money owed TO the person, paid out later. */
 export const ADJUSTMENT_KINDS = ['advance', 'repayment', 'incentive'];
-export const PAYMENT_MODES = ['cash', 'upi', 'bank'];
+/** `payroll` is C3's, and nothing writes it today. A pay-run recovery moves
+ *  money through none of cash, upi or bank — it is deducted from wages before
+ *  they are paid — and `paymentMode` is required, so without this entry the
+ *  pay run would have to record one of the other three as a falsehood. */
+export const PAYMENT_MODES = ['cash', 'upi', 'bank', 'payroll'];
 
 /**
  * One row per movement, append-only, balance DERIVED.
@@ -41,6 +45,17 @@ const StaffAdjustmentSchema = new Schema(
     /** `incentive` only — null until it has actually been handed over. C3's
      *  pay run will set this; until then an owner marks it by hand. */
     paidAt: { type: Date, default: null },
+    /**
+     * C3's idempotency key. Nothing writes it today.
+     *
+     * `advanceOutstanding` is derived from the WHOLE history, so a pay run
+     * that recovers ₹3,000 in October without leaving an approved `repayment`
+     * row behind will see the same ₹3,000 still outstanding in November and
+     * recover it again. This is the field that says which pay run already
+     * claimed a row, so a recovery cannot be applied twice. No `ref` yet —
+     * the collection it will point at does not exist.
+     */
+    payRunId: { type: Schema.Types.ObjectId, default: null },
     recordedBy: {
       userId: { type: Schema.Types.ObjectId, default: null },
       name: { type: String, default: '' },
@@ -69,5 +84,19 @@ const StaffAdjustmentSchema = new Schema(
  */
 StaffAdjustmentSchema.index({ restaurantId: 1, staffId: 1, occurredAt: -1 });
 StaffAdjustmentSchema.index({ restaurantId: 1, occurredAt: -1 });
+
+/**
+ * Only the rows a pay run actually claimed, which will be a small minority.
+ *
+ * `partialFilterExpression`, not `sparse: true`: `payRunId` defaults to null
+ * like every other optional field here, so it is PRESENT on every row and a
+ * sparse index would happily index all of them. This repo has already paid
+ * for that confusion once — see `migrate-order-external-index.js`, which
+ * exists to move `Order.externalOrderId` off exactly this mistake.
+ */
+StaffAdjustmentSchema.index(
+  { payRunId: 1 },
+  { partialFilterExpression: { payRunId: { $type: 'objectId' } } }
+);
 
 export default mongoose.model('StaffAdjustment', StaffAdjustmentSchema);

@@ -87,6 +87,11 @@ export async function recordAdjustment(req, res, next) {
       approval: isOwner
         ? { status: 'approved', by: req.user?.id ?? null, byName: req.user?.name || '', at: now, note: '' }
         : { status: 'pending' },
+      // Attribution comes from the request, so it is only ever a PERSON. When
+      // C3's pay run writes repayment rows server-side there is no `req.user`
+      // and every one of them lands unattributed — the pay run has to pass a
+      // synthetic actor of its own (and stamp `payRunId`) rather than reuse
+      // this path as it stands.
       recordedBy: { userId: req.user?.id ?? null, name: req.user?.name || '', role: req.user?.role || '' },
     });
 
