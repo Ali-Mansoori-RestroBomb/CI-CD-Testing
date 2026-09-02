@@ -5,6 +5,7 @@ import path from 'node:path';
 import { readLocalVersion } from '../bundleStore.js';
 import { createHubApi } from './api.js';
 import { createAuth } from './auth.js';
+import { readSnapshot } from './snapshotStore.js';
 
 /** One message for every "no complete bundle on disk" response, wherever it's sent from. */
 const NOT_READY_MSG = 'Hub not ready — the dashboard has not been downloaded yet.';
@@ -27,7 +28,16 @@ export async function startHubServer({
   const app = express();
   const filesRoot = path.resolve(bundleDir, 'files');
 
-  const describeHub = () => ({ ...info(), bundleVersion: readLocalVersion(bundleDir), hub: true });
+  const describeHub = () => {
+    const snap = readSnapshot(snapshotDir || bundleDir);
+    return {
+      ...info(),
+      bundleVersion: readLocalVersion(bundleDir),
+      snapshotVersion: snap?.version || null,
+      snapshotAt: snap?.generatedAt || null,
+      hub: true,
+    };
+  };
 
   // Readable as an API too, but the page marker below is what the client actually
   // uses. Deliberately before the static handler so a bundle can never shadow it.

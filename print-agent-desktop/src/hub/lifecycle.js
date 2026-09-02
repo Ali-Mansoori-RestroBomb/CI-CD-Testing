@@ -1,6 +1,7 @@
 // print-agent-desktop/src/hub/lifecycle.js
 import { startHubServer } from './server.js';
 import { syncBundle } from '../bundleStore.js';
+import { syncSnapshot } from './snapshotStore.js';
 
 const REFRESH_MS = 60 * 60 * 1000;
 
@@ -10,8 +11,11 @@ let generation = 0;      // bumped by every stopHub(), so a startHubServer() cal
                           // still in flight from a superseded startHub() can tell it
                           // lost the race and must close itself instead of taking
                           // over as the active hub.
-let syncInFlight = false; // true while a syncBundle() call from THIS module is
-                           // running — see refreshBundle() below.
+let syncInFlight = false; // true while a refresh (bundle AND snapshot) from THIS
+                           // module is running — see refresh() below. One flag for
+                           // both: they run back-to-back inside the same cycle, so a
+                           // stalled snapshot fetch must block a re-entrant bundle
+                           // sync exactly as a stalled bundle fetch already does.
 
 /**
  * Whether a hub is currently bound and serving. Exported so callers outside this
@@ -69,13 +73,22 @@ export function stopHub() {
  * paths are caught and only logged, never thrown.
  *
  * @param {{ port: number, bundleDir: string, agentToken?: string, serverUrl: string,
- *   fetchImpl?: function, intervalMs?: number }} opts — `fetchImpl` and `intervalMs`
- *   are injectable for tests; production callers omit them.
+ *   fetchImpl?: function, intervalMs?: number, syncBundleImpl?: function,
+ *   syncSnapshotImpl?: function, onRoleLost?: function }} opts — `fetchImpl` and
+ *   `intervalMs` are injectable for tests; production callers omit them.
+ *   `syncBundleImpl`/`syncSnapshotImpl` default to the real `syncBundle`/
+ *   `syncSnapshot` and exist so tests can drive the refresh cycle (both-succeed,
+ *   snapshot-fails, role-lost) without a network. `onRoleLost` defaults to `stopHub`
+ *   itself — production's actual "stand down" — and is injectable so a test can
+ *   observe that it fired without tearing down a real server.
  * @returns {Promise<{ started: boolean, port?: number, error?: string }>} resolves
  *   once the bind attempt (and, on success, the first refresh) has settled. Callers
  *   that don't care (main.js) let it run fire-and-forget; tests can await it.
  */
-export function startHub({ port, bundleDir, agentToken, serverUrl, fetchImpl, intervalMs = REFRESH_MS }) {
+export function startHub({
+  port, bundleDir, agentToken, serverUrl, fetchImpl, intervalMs = REFRESH_MS,
+  syncBundleImpl = syncBundle, syncSnapshotImpl = syncSnapshot, onRoleLost = stopHub,
+}) {
   stopHub();
   const myGeneration = generation;
 
@@ -100,27 +113,49 @@ export function startHub({ port, bundleDir, agentToken, serverUrl, fetchImpl, in
       // header warns about — see hubLifecycle.test.js's re-entrancy test. Fixing #2
       // above (no restart on an unchanged role) removes the main trigger; this flag
       // is the belt-and-braces guard at the actual call site.
-      const refreshBundle = () => {
+      //
+      // The snapshot sync runs INSIDE the same guarded cycle, after the bundle sync,
+      // rather than under a second flag of its own: a hub with a current dashboard
+      // and a stale snapshot is worse than one that is obviously broken (it serves
+      // last week's prices), so the two must refresh together, on the same cadence,
+      // and a stalled fetch on either side must block a re-entrant run of both — not
+      // just the half that stalled.
+      const refresh = () => {
         if (syncInFlight) {
-          console.log('[main] Bundle sync already in flight — skipping this refresh');
+          console.log('[main] Hub sync already in flight — skipping this refresh');
           return Promise.resolve();
         }
         syncInFlight = true;
-        return syncBundle({ serverUrl, dir: bundleDir, fetchImpl })
+        return syncBundleImpl({ serverUrl, dir: bundleDir, fetchImpl })
           .then((r) => {
             if (r.error) console.log(`[main] Bundle not refreshed: ${r.error} (holding ${r.version || 'nothing'})`);
             else if (r.skipped) console.log(`[main] Bundle up to date at ${r.version}`);
             else console.log(`[main] Bundle updated to ${r.version} (${r.downloaded} files)`);
           })
           .catch((e) => console.log(`[main] Bundle refresh failed: ${e.message}`))
+          .then(() => syncSnapshotImpl({ serverUrl, agentToken, dir: bundleDir })
+            .then((snap) => {
+              if (snap?.error === 'not-hub') {
+                // The owner moved the role to another machine. Stop rather than
+                // retry: two hubs answering on one LAN is the failure this design
+                // exists to prevent.
+                console.log('[hub] no longer the designated hub — standing down');
+                onRoleLost?.();
+                return;
+              }
+              if (snap?.error) console.log(`[main] Snapshot not refreshed: ${snap.error} (holding ${snap.version || 'nothing'})`);
+              else if (snap?.skipped) console.log(`[main] Snapshot up to date at ${snap.version}`);
+              else console.log(`[main] Snapshot updated to ${snap?.version}`);
+            })
+            .catch((e) => console.log(`[main] Snapshot refresh failed: ${e.message}`)))
           .finally(() => { syncInFlight = false; });
       };
 
-      const first = refreshBundle();
+      const first = refresh();
       // Hourly (or whatever intervalMs a test injects). The bundle only changes on a
       // deploy, and a hub that checks constantly is load on an already-strained
       // cluster for no benefit.
-      activeTimer = setInterval(refreshBundle, intervalMs);
+      activeTimer = setInterval(refresh, intervalMs);
       activeTimer.unref?.();
 
       return first.then(() => ({ started: true, port: server.port }));

@@ -103,6 +103,9 @@ export default function HubSection() {
       {state.hubUrl && (
         <p className="text-xs text-gray-500">
           During an outage the till is at <code className="font-mono">{state.hubUrl}</code>.
+          {state.snapshotAt
+            ? ` It last copied the menu ${new Date(state.snapshotAt).toLocaleString()}.`
+            : ' It has not copied the menu yet — leave it online for a few minutes.'}
         </p>
       )}
     </section>

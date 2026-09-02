@@ -82,6 +82,18 @@ describe('HubSection', () => {
     expect(screen.queryByText('Offline server')).not.toBeInTheDocument();
   });
 
+  it('says when the hub last copied the menu, once it has a snapshot', async () => {
+    api.fetchHub.mockResolvedValue({ ...PAYLOAD, snapshotAt: '2026-09-01T12:00:00.000Z' });
+    render(<HubSection />);
+    expect(await screen.findByText(/It last copied the menu/i)).toBeInTheDocument();
+  });
+
+  it('says the hub has not copied the menu yet when it has never synced', async () => {
+    api.fetchHub.mockResolvedValue({ ...PAYLOAD, snapshotAt: null });
+    render(<HubSection />);
+    expect(await screen.findByText(/has not copied the menu yet/i)).toBeInTheDocument();
+  });
+
   it('still renders the device list when localStorage.setItem throws (private/incognito mode)', async () => {
     const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new Error('SecurityError: setItem is not allowed');
