@@ -100,7 +100,11 @@ function makeBatches(ops, batchSize, maxBatchBytes) {
  * `failed` also counts as drained: an op that can never apply would otherwise
  * be resent on every reconnect for ever, which is the exact bug that left six
  * real punches stranded for a month (2026-08-23, offline.controller.js's own
- * header). Only a transient failure stays pending, retried on the next drain.
+ * header). An `error` — the cloud REFUSING an op it cannot even attribute — is
+ * terminal for the same reason, and is additionally dead-lettered to a sibling
+ * file and counted, because unlike a `failed` the cloud stored no audit row of
+ * its own for it. Only a transient failure stays pending, retried on the next
+ * drain.
  *
  * Never throws. An unreachable cloud, a malformed response, a 5xx — all leave
  * the remaining log pending and return normally, because a stalled sync must
@@ -117,20 +121,24 @@ function makeBatches(ops, batchSize, maxBatchBytes) {
  *   id mapping a connected screen needs to stop showing a local ref.
  * @param {number} [opts.batchSize]
  * @param {number} [opts.maxBatchBytes]
- * @returns {Promise<{ drained: number, failed: number, skipped: boolean }>}
+ * @returns {Promise<{ drained: number, failed: number, deadLettered: number, skipped: boolean }>}
+ *   `deadLettered` is a SUBSET of `failed`: ops the cloud refused outright, now
+ *   parked in `oplog.deadletter.jsonl` and never re-sent. Surfaced by the caller
+ *   (lifecycle.js) so a refusal is visible rather than silent.
  */
 export async function drainOpLog({
   opLog, serverUrl, agentToken, fetchImpl = fetch, emit,
   batchSize = DEFAULT_BATCH_SIZE, maxBatchBytes = DEFAULT_MAX_BATCH_BYTES,
 }) {
   const pending = opLog.pendingDrain();
-  if (pending.length === 0) return { drained: 0, failed: 0, skipped: false };
+  if (pending.length === 0) return { drained: 0, failed: 0, deadLettered: 0, skipped: false };
 
   const base = String(serverUrl || '').replace(/\/$/, '');
   const batches = makeBatches(pending, batchSize, maxBatchBytes);
 
   let drained = 0;
   let failed = 0;
+  let deadLettered = 0;
 
   for (const batch of batches) {
     let res;
@@ -144,7 +152,7 @@ export async function drainOpLog({
       // Unreachable cloud. Everything in this batch, and every batch after it
       // (we stop rather than trying the next one against a cloud that just
       // failed), stays pending for the next drain cycle.
-      return { drained, failed, skipped: true };
+      return { drained, failed, deadLettered, skipped: true };
     }
 
     let body = null;
@@ -154,10 +162,11 @@ export async function drainOpLog({
     if (!res?.ok || !body || !Array.isArray(body.results)) {
       // The cloud answered but not usefully (a 5xx, a malformed body). Treat
       // exactly like unreachable rather than guessing at partial progress.
-      return { drained, failed, skipped: true };
+      return { drained, failed, deadLettered, skipped: true };
     }
 
     const toMarkDrained = [];
+    const refused = [];
     for (const result of body.results) {
       const { clientOpId, status, terminal } = result;
       if (!clientOpId) continue;
@@ -169,6 +178,18 @@ export async function drainOpLog({
         toMarkDrained.push(clientOpId);
         failed += 1;
         emit?.(result);
+      } else if (status === 'error') {
+        // The cloud REFUSED this op — hubReplay.controller.js answers `error` for
+        // one it cannot even attribute (no staffId/staffRole, realistically a log
+        // that survived an agent upgrade from a build before stamping). A
+        // validation refusal cannot be fixed by retrying: before this it fell into
+        // the "leave it pending" branch below and rode every future batch for the
+        // life of the file — the same bug this file's header says it exists to
+        // prevent. Terminal, then: dead-lettered to a sibling file (never deleted —
+        // it is still a real punch) and counted, so it is visible rather than
+        // silent.
+        refused.push({ clientOpId, error: result.error });
+        failed += 1;
       } else {
         // Transient failure ('failed' with terminal !== true) or an
         // unrecognised status — leave it pending, retried on the next drain.
@@ -176,7 +197,8 @@ export async function drainOpLog({
       }
     }
     opLog.markDrained(toMarkDrained);
+    if (refused.length) deadLettered += opLog.deadLetter(refused);
   }
 
-  return { drained, failed, skipped: false };
+  return { drained, failed, deadLettered, skipped: false };
 }

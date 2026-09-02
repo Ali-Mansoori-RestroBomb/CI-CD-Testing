@@ -188,7 +188,10 @@ export function startHub({
             })
               .then((out) => {
                 if (out.drained || out.failed) {
-                  console.log(`[hub] drain: ${out.drained} delivered, ${out.failed} not applied${out.skipped ? ' (cloud unreachable)' : ''}`);
+                  const refused = out.deadLettered
+                    ? `, ${out.deadLettered} refused outright (parked in oplog.deadletter.jsonl)`
+                    : '';
+                  console.log(`[hub] drain: ${out.drained} delivered, ${out.failed} not applied${refused}${out.skipped ? ' (cloud unreachable)' : ''}`);
                 }
               })
               .catch((e) => console.log(`[hub] drain failed: ${e.message}`));
