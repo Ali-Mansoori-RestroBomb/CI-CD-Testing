@@ -67,11 +67,46 @@ describe('hub server', () => {
     assert.equal((await fetch(`${base}/assets/gone.js`)).status, 404);
   });
 
+  test('a missing asset of a type an allowlist would miss still 404s — any extension is an asset', async () => {
+    // The real client/dist bundle ships sample-menu-import.csv and
+    // sounds/aggregator-ring.mp3; an extension allowlist that doesn't happen to name
+    // .csv/.mp3 would wrongly hand back the SPA fallback (200 HTML) for these. The
+    // rule has to be "any extension is an asset", not a list that can go stale.
+    assert.equal((await fetch(`${base}/sample-menu-import.csv`)).status, 404);
+    assert.equal((await fetch(`${base}/sounds/aggregator-ring.mp3`)).status, 404);
+  });
+
   test('refuses to escape the bundle directory', async () => {
     // Percent-encoded: fetch normalises a literal `..` away before it is sent, so a
     // raw `/assets/../../VERSION` would test the client, not the server.
     const res = await fetch(`${base}/assets/%2e%2e/%2e%2e/VERSION`);
     assert.notEqual((await res.text()).trim(), 'v9');
+  });
+
+  test('a realistic index.html with a real <head> gets the marker injected inside head, before the bundle script — the branch production actually takes', async () => {
+    // The shared fixture above is deliberately headless, to exercise the fallback
+    // injection path. The real dashboard build always HAS a <head>, so that's the
+    // primary `</head>`-replace branch — and until now nothing in this suite ever
+    // built a fixture with one, so that branch had zero coverage anywhere.
+    const headDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rb-hubsrv-head-'));
+    fs.mkdirSync(path.join(headDir, 'files'), { recursive: true });
+    fs.writeFileSync(path.join(headDir, 'VERSION'), 'v9');
+    fs.writeFileSync(
+      path.join(headDir, 'files', 'index.html'),
+      '<!doctype html><html lang="en"><head><meta charset="utf-8"/><title>POS</title>'
+      + '<script type="module" crossorigin src="/assets/app.js"></script></head>'
+      + '<body><div id="root"></div></body></html>',
+    );
+    const h = await startHubServer({ port: 0, bundleDir: headDir, info: () => ({ hubId: 'h-1' }) });
+    try {
+      const html = await (await fetch(`http://127.0.0.1:${h.port}/`)).text();
+      const markerIdx = html.indexOf('window.__RB_HUB__=');
+      const headCloseIdx = html.indexOf('</head>');
+      const bundleScriptIdx = html.indexOf('src="/assets/app.js"');
+      assert.ok(markerIdx > -1, 'marker must be present');
+      assert.ok(markerIdx < headCloseIdx, 'marker must land inside <head>, not after it');
+      assert.ok(markerIdx < bundleScriptIdx, "marker must run before the bundle's own module script");
+    } finally { await h.close(); fs.rmSync(headDir, { recursive: true, force: true }); }
   });
 
   test('a hub with no complete bundle says so instead of serving a blank page', async () => {

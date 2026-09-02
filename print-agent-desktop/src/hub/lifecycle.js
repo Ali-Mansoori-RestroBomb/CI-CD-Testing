@@ -1,0 +1,106 @@
+// print-agent-desktop/src/hub/lifecycle.js
+import { startHubServer } from './server.js';
+import { syncBundle } from '../bundleStore.js';
+
+const REFRESH_MS = 60 * 60 * 1000;
+
+let activeServer = null; // { port, close } from startHubServer, once bound
+let activeTimer = null;  // setInterval id for the refresh cadence
+let generation = 0;      // bumped by every stopHub(), so a startHubServer() call
+                          // still in flight from a superseded startHub() can tell it
+                          // lost the race and must close itself instead of taking
+                          // over as the active hub.
+
+/**
+ * Tear down whatever hub state is currently running: clears the refresh interval (if
+ * any) and closes the bound server (if any).
+ *
+ * Safe to call at any time, including when nothing is running — launchAgent() is
+ * re-entrant (it runs again on every settings save, via setup-server.js's onComplete
+ * callback), so this has to be idempotent the same way stopHeartbeat() in agent.js
+ * is for reconnects.
+ */
+export function stopHub() {
+  generation += 1;
+  if (activeTimer) {
+    clearInterval(activeTimer);
+    activeTimer = null;
+  }
+  if (activeServer) {
+    const server = activeServer;
+    activeServer = null;
+    server.close().catch(() => {});
+  }
+}
+
+/**
+ * Start (or restart) the hub role: bind the LAN server and, ONLY once the bind
+ * actually succeeds, begin refreshing the bundle from the cloud — once immediately,
+ * then every `intervalMs`.
+ *
+ * Idempotent like startHeartbeat(): calls stopHub() first, so a re-entrant
+ * launchAgent() (settings save) tears down the previous server + interval before
+ * starting a new pair, instead of stacking another interval on top of a live one on
+ * every save forever.
+ *
+ * Gating the refresh cadence on bind success matters on its own, independent of the
+ * idempotency above: from the SECOND launchAgent() call onward — before this
+ * function existed — binding the same port was guaranteed to fail EADDRINUSE against
+ * the still-running previous server, yet a whole new sync cadence was scheduled
+ * anyway. A printer-troubleshooting loop of a few dozen settings saves in a minute
+ * would trip the dashboard-bundle manifest rate limit, and in steady state the leak
+ * had no cap short of restarting the process. If the bind fails, some other instance
+ * already holds the port and is presumably already refreshing, so scheduling nothing
+ * here is correct, not merely convenient.
+ *
+ * Failing to bind, or failing to sync, must never stop the agent printing — both
+ * paths are caught and only logged, never thrown.
+ *
+ * @param {{ port: number, bundleDir: string, agentToken?: string, serverUrl: string,
+ *   fetchImpl?: function, intervalMs?: number }} opts — `fetchImpl` and `intervalMs`
+ *   are injectable for tests; production callers omit them.
+ * @returns {Promise<{ started: boolean, port?: number, error?: string }>} resolves
+ *   once the bind attempt (and, on success, the first refresh) has settled. Callers
+ *   that don't care (main.js) let it run fire-and-forget; tests can await it.
+ */
+export function startHub({ port, bundleDir, agentToken, serverUrl, fetchImpl, intervalMs = REFRESH_MS }) {
+  stopHub();
+  const myGeneration = generation;
+
+  const info = () => ({ hubId: agentToken ? 'agent' : null, cloudReachable: null });
+
+  return startHubServer({ port, bundleDir, info })
+    .then((server) => {
+      if (myGeneration !== generation) {
+        // A later startHub()/stopHub() ran while this bind was still in flight —
+        // don't take over as the active hub, just close what we opened.
+        server.close().catch(() => {});
+        return { started: false, error: 'superseded' };
+      }
+      activeServer = server;
+      console.log(`[main] Hub serving on 0.0.0.0:${server.port}`);
+
+      const refreshBundle = () => syncBundle({ serverUrl, dir: bundleDir, fetchImpl })
+        .then((r) => {
+          if (r.error) console.log(`[main] Bundle not refreshed: ${r.error} (holding ${r.version || 'nothing'})`);
+          else if (r.skipped) console.log(`[main] Bundle up to date at ${r.version}`);
+          else console.log(`[main] Bundle updated to ${r.version} (${r.downloaded} files)`);
+        })
+        .catch((e) => console.log(`[main] Bundle refresh failed: ${e.message}`));
+
+      const first = refreshBundle();
+      // Hourly (or whatever intervalMs a test injects). The bundle only changes on a
+      // deploy, and a hub that checks constantly is load on an already-strained
+      // cluster for no benefit.
+      activeTimer = setInterval(refreshBundle, intervalMs);
+      activeTimer.unref?.();
+
+      return first.then(() => ({ started: true, port: server.port }));
+    })
+    .catch((e) => {
+      if (myGeneration === generation) {
+        console.log(`[main] Hub failed to start: ${e.message}`);
+      }
+      return { started: false, error: e.message };
+    });
+}

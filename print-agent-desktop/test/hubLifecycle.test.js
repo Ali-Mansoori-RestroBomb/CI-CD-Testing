@@ -1,0 +1,132 @@
+// print-agent-desktop/test/hubLifecycle.test.js
+//
+// Covers the module-level start/stop pair directly, rather than driving
+// launchAgent() (which pulls in the system tray, instance lock, and sockets — not
+// practical to run headless in a test). startHub()/stopHub() are the exact functions
+// main.js calls on every launchAgent() re-entry (settings save) and on shutdown().
+import { test, describe, beforeEach, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import net from 'node:net';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { startHub, stopHub } from '../src/hub/lifecycle.js';
+
+function seedBundle(dir) {
+  fs.mkdirSync(path.join(dir, 'files'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'VERSION'), 'v1');
+  fs.writeFileSync(path.join(dir, 'files', 'index.html'), '<html><head></head><body>POS</body></html>');
+}
+
+describe('hub lifecycle (re-entrant start/stop)', () => {
+  let dir;
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rb-hublife-'));
+    seedBundle(dir);
+  });
+
+  afterEach(async () => {
+    stopHub();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  test('binds and refreshes exactly once immediately on a clean start', async () => {
+    let calls = 0;
+    const fetchImpl = async () => { calls += 1; return { ok: false }; };
+
+    const status = await startHub({
+      port: 0, bundleDir: dir, agentToken: 'a', serverUrl: 'http://example.invalid',
+      fetchImpl, intervalMs: 20,
+    });
+
+    assert.equal(status.started, true);
+    assert.equal(calls, 1);
+
+    const res = await fetch(`http://127.0.0.1:${status.port}/__hub`);
+    assert.equal(res.status, 200);
+  });
+
+  test('a re-entrant start closes the previous server rather than leaving it dangling', async () => {
+    // Mirrors launchAgent() re-running on every settings save.
+    const fetchImpl = async () => ({ ok: false });
+
+    const first = await startHub({ port: 0, bundleDir: dir, agentToken: 'a', serverUrl: 'http://x', fetchImpl, intervalMs: 20 });
+    assert.equal(first.started, true);
+
+    const second = await startHub({ port: 0, bundleDir: dir, agentToken: 'a', serverUrl: 'http://x', fetchImpl, intervalMs: 20 });
+    assert.equal(second.started, true);
+
+    await assert.rejects(
+      fetch(`http://127.0.0.1:${first.port}/__hub`),
+      'the first server must be closed by the re-entrant start, not left bound',
+    );
+    // The second server is still live.
+    assert.equal((await fetch(`http://127.0.0.1:${second.port}/__hub`)).status, 200);
+  });
+
+  test('a re-entrant start does not stack a second refresh interval on top of the first', async () => {
+    let calls = 0;
+    const fetchImpl = async () => { calls += 1; return { ok: false }; };
+
+    await startHub({ port: 0, bundleDir: dir, agentToken: 'a', serverUrl: 'http://x', fetchImpl, intervalMs: 20 });
+    const second = await startHub({ port: 0, bundleDir: dir, agentToken: 'a', serverUrl: 'http://x', fetchImpl, intervalMs: 20 });
+    assert.equal(second.started, true);
+
+    // If the first interval had never been cleared (the bug this test guards
+    // against), the two intervals firing side by side over this window would produce
+    // roughly double the calls a single interval would. 130ms / 20ms is ~6 fires for
+    // one live timer; two stacked timers would produce ~12.
+    const before = calls;
+    await new Promise((resolve) => setTimeout(resolve, 130));
+    const fired = calls - before;
+    assert.ok(fired >= 1, `expected the surviving interval to fire at least once, got ${fired}`);
+    assert.ok(fired <= 9, `expected roughly one interval's worth of calls (~6), got ${fired} — looks like a leaked second timer`);
+  });
+
+  test('stopHub() clears the interval and closes the server', async () => {
+    let calls = 0;
+    const fetchImpl = async () => { calls += 1; return { ok: false }; };
+
+    const status = await startHub({ port: 0, bundleDir: dir, agentToken: 'a', serverUrl: 'http://x', fetchImpl, intervalMs: 15 });
+    assert.equal(status.started, true);
+
+    stopHub();
+
+    await assert.rejects(fetch(`http://127.0.0.1:${status.port}/__hub`), 'server must be closed');
+
+    const before = calls;
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.equal(calls, before, 'no further refreshes should fire after stopHub()');
+  });
+
+  test('stopHub() is idempotent — safe to call when nothing is running', () => {
+    assert.doesNotThrow(() => stopHub());
+    assert.doesNotThrow(() => stopHub());
+  });
+
+  test('a failed bind schedules no refresh at all — printing must never inherit a leaked cadence', async () => {
+    // Occupy a real port first so startHub()'s own bind is guaranteed to fail,
+    // independent of startHub()'s internal stopHub()-on-entry (which only tears down
+    // hub state startHub() itself owns, not an unrelated listener).
+    const blocker = net.createServer();
+    await new Promise((resolve, reject) => {
+      blocker.listen(0, '0.0.0.0', resolve);
+      blocker.on('error', reject);
+    });
+    const port = blocker.address().port;
+
+    let calls = 0;
+    const fetchImpl = async () => { calls += 1; return { ok: false }; };
+
+    try {
+      const status = await startHub({ port, bundleDir: dir, agentToken: 'a', serverUrl: 'http://x', fetchImpl, intervalMs: 15 });
+      assert.equal(status.started, false);
+
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      assert.equal(calls, 0, 'a failed bind must not schedule any refresh, immediate or interval');
+    } finally {
+      await new Promise((resolve) => blocker.close(resolve));
+    }
+  });
+});

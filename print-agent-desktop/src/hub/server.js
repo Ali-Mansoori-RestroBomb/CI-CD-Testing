@@ -4,9 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { readLocalVersion } from '../bundleStore.js';
 
-/** Files the browser must get byte-for-byte, never an SPA fallback. */
-const ASSET_EXT = new Set(['.js', '.mjs', '.css', '.json', '.png', '.jpg', '.jpeg', '.svg',
-  '.ico', '.woff', '.woff2', '.webmanifest', '.map', '.txt']);
+/** One message for every "no complete bundle on disk" response, wherever it's sent from. */
+const NOT_READY_MSG = 'Hub not ready — the dashboard has not been downloaded yet.';
 
 /**
  * The hub's page and API server, on 0.0.0.0 so tablets on the shop LAN can reach it.
@@ -36,15 +35,19 @@ export async function startHubServer({ port = 7180, bundleDir, info = () => ({})
    */
   const sendIndex = (res) => {
     const index = path.join(filesRoot, 'index.html');
-    if (!fs.existsSync(index)) return res.status(503).type('text/plain').send('Hub not ready');
+    if (!fs.existsSync(index)) return res.status(503).type('text/plain').send(NOT_READY_MSG);
     const marker = `<script>window.__RB_HUB__=${JSON.stringify(describeHub()).replace(/</g, '\\u003c')};</script>`;
     const raw = fs.readFileSync(index, 'utf8');
-    // Prefer injecting before </head> — earliest safe point in a normal document. Fall
-    // back to right after the opening <html> tag (or, failing that, prepending outright)
-    // for a bundle whose index.html has no <head> at all — the marker still has to land
-    // before any other script tag runs, wherever the document actually puts one.
-    const html = raw.includes('</head>')
-      ? raw.replace('</head>', `${marker}</head>`)
+    // Inject immediately after the opening <head> tag — the FIRST thing in <head>,
+    // not the last. Landing just before </head> would put the marker after whatever
+    // the bundle already put in its head (its module script included), which only
+    // happens to be safe because module scripts are deferred; a classic, synchronous
+    // script in that same head would run before the marker did. Being first sidesteps
+    // that entirely, regardless of what kind of scripts the bundle ships. Falls back
+    // to right after the opening <html> tag (or, failing that, prepending outright)
+    // for a bundle whose index.html has no <head> at all.
+    const html = /<head[^>]*>/i.test(raw)
+      ? raw.replace(/<head[^>]*>/i, (m) => `${m}${marker}`)
       : /<html[^>]*>/i.test(raw)
         ? raw.replace(/<html[^>]*>/i, (m) => `${m}${marker}`)
         : `${marker}${raw}`;
@@ -53,7 +56,7 @@ export async function startHubServer({ port = 7180, bundleDir, info = () => ({})
 
   app.use((req, res, next) => {
     if (!readLocalVersion(bundleDir)) {
-      return res.status(503).type('text/plain').send('Hub not ready — the dashboard has not been downloaded yet.');
+      return res.status(503).type('text/plain').send(NOT_READY_MSG);
     }
     next();
   });
@@ -63,11 +66,16 @@ export async function startHubServer({ port = 7180, bundleDir, info = () => ({})
   app.get('/', (_req, res) => sendIndex(res));
   app.use(express.static(filesRoot, { index: false, fallthrough: true }));
 
-  // SPA fallback for client routes only. A missing .js must 404 rather than receive
-  // index.html, or the browser reports a syntax error inside the bundle — a miserable
-  // thing to debug standing at a counter mid-outage.
+  // SPA fallback for client routes only. Any request path that carries a file
+  // extension is treated as an asset request — if express.static didn't already find
+  // it, that's a 404, never the SPA fallback. A missing .js must 404 rather than
+  // receive index.html, or the browser reports a syntax error inside the bundle — a
+  // miserable thing to debug standing at a counter mid-outage. This is deliberately
+  // an inverted rule rather than an allowlist of extensions: the real bundle ships
+  // file types (.csv, .mp3, ...) an allowlist would miss and keeps growing, while
+  // client-side routes (e.g. /spot-map) never carry an extension at all.
   app.use((req, res) => {
-    if (ASSET_EXT.has(path.extname(req.path).toLowerCase())) {
+    if (path.extname(req.path)) {
       return res.status(404).type('text/plain').send('not found');
     }
     sendIndex(res);
