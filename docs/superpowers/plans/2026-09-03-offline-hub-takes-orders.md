@@ -1174,10 +1174,14 @@ import { MongoMemoryServer } from 'mongodb-memory-server';
 
 let mongoServer, Restaurant, Order, OfflineOpAudit, recoverFromLog, restaurant;
 
+// The payload must carry a real menuItemId. A bare { name, price, quantity } trips
+// createManualOrder's open-item guard, which requires flags.openItems, and the whole
+// op fails with "No valid items" — see offline.replay.test.js for the working pattern.
+let menuItemId;
 const line = (id, ref) => JSON.stringify({
   seq: 1, clientOpId: id, opType: 'create_order', ref, deviceId: 'd1',
   clientTs: new Date().toISOString(),
-  payload: { orderType: 'counter', items: [{ name: 'Chai', price: 20, quantity: 1 }] },
+  payload: { orderType: 'counter', items: [{ menuItemId: String(menuItemId), name: 'Chai', price: 20, quantity: 1 }] },
 });
 
 function res() {
@@ -1208,6 +1212,11 @@ describe('hubRecovery', () => {
       plan: { tier: 'growth', isActive: true },
       flags: { offlineHub: true },
     });
+    const { default: MenuItem } = await import('../models/MenuItem.js');
+    await MenuItem.deleteMany({});
+    menuItemId = (await MenuItem.create({
+      restaurantId: restaurant._id, name: 'Chai', category: 'Beverages', price: 20, isAvailable: true,
+    }))._id;
   });
 
   test('a valid log replays and creates the orders', async () => {
