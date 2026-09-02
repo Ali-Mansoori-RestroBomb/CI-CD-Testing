@@ -125,6 +125,28 @@ describe('computeBalances', () => {
     });
   });
 
+  // Binary floats do not sum to zero here: 0.10 + 0.20 - 0.30 leaves 5.55e-17,
+  // which is `> 0`. Unrounded, that keeps a fully settled person in the
+  // balances table for ever showing "₹0", and every later repayment is refused
+  // for exceeding an outstanding balance of five hundredths of a femto-rupee.
+  test('rounds to paise, so 0.10 + 0.20 − 0.30 settles to exactly zero', () => {
+    const b = computeBalances([
+      row({ kind: 'advance', amount: 0.10 }),
+      row({ kind: 'advance', amount: 0.20 }),
+      row({ kind: 'repayment', amount: 0.30 }),
+    ]);
+    assert.equal(b.advanceOutstanding, 0);
+    assert.equal(b.overRecovered, 0);
+  });
+
+  test('rounds an incentive total to paise too', () => {
+    const b = computeBalances([
+      row({ kind: 'incentive', amount: 0.10 }),
+      row({ kind: 'incentive', amount: 0.20 }),
+    ]);
+    assert.equal(b.incentiveOwed, 0.3);
+  });
+
   test('throws on a non-finite amount, naming the row', () => {
     assert.throws(
       () => computeBalances([

@@ -11,6 +11,15 @@ export function countsTowardBalance(row) {
 }
 
 /**
+ * Money in rupees, snapped to the smallest unit that exists.
+ *
+ * Binary floats do not settle: 0.10 + 0.20 − 0.30 leaves 5.55e-17, which is
+ * `> 0`. Unrounded, a fully repaid person stays in the balances table for ever
+ * reading "₹0", and their next repayment is refused for exceeding it.
+ */
+const toPaise = (n) => Math.round(n * 100) / 100;
+
+/**
  * @param {Array<object>} rows plain StaffAdjustment objects for ONE person
  * @returns {{ advanceOutstanding: number, incentiveOwed: number, overRecovered: number }}
  *
@@ -45,14 +54,14 @@ export function computeBalances(rows) {
 
   return {
     // Clamped for display: a negative debt is not a readable figure.
-    advanceOutstanding: Math.max(0, advances - repayments),
-    incentiveOwed: incentives,
+    advanceOutstanding: toPaise(Math.max(0, advances - repayments)),
+    incentiveOwed: toPaise(incentives),
     // The other half of that clamp, kept rather than discarded. Over-recovery
     // is refused where it can be — recordAdjustment and approveAdjustment both
     // check — but VOIDING an approved advance leaves its approved repayments
     // standing, and two approvals can still race. On its own the clamp reports
     // both balances as zero and the person disappears from the table with
     // their repaid money owed to them and nowhere shown. This is that money.
-    overRecovered: Math.max(0, repayments - advances),
+    overRecovered: toPaise(Math.max(0, repayments - advances)),
   };
 }
