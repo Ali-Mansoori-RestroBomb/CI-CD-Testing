@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { fetchHub, saveHub } from '../../../api/hub.js';
 import { HUB_URL_KEY } from '../../../services/hubSwitch.js';
+import HubRecovery from './HubRecovery.jsx';
 
 /**
  * Which machine is the shop's offline hub.
@@ -108,6 +109,10 @@ export default function HubSection() {
             : ' It has not copied the menu yet — leave it online for a few minutes.'}
         </p>
       )}
+
+      {/* Inside the same `enabled` gate as everything above: a shop that cannot run a
+          hub has no op-log to recover, and offering the upload would only confuse. */}
+      <HubRecovery />
     </section>
   );
 }
