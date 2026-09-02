@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import Staff from '../models/Staff.js';
 import StaffAdjustment, { ADJUSTMENT_KINDS, PAYMENT_MODES } from '../models/StaffAdjustment.js';
 import { computeBalances } from '../services/adjustmentBalance.service.js';
@@ -46,7 +47,19 @@ export async function recordAdjustment(req, res, next) {
       return res.status(400).json({ error: 'amount must be greater than 0' });
     }
 
-    // Scoped lookup — a staffId from another restaurant must not resolve.
+    // Checked before the lookup, not left to Mongoose: an unusable id reaches
+    // the query as a CastError and surfaces as a 500 on a write endpoint that
+    // moves money. Same shape project A uses for joinedOn/exitedOn — name the
+    // field, refuse with 400.
+    if (!mongoose.Types.ObjectId.isValid(String(b.staffId))) {
+      return res.status(400).json({ error: 'staffId must be a valid id' });
+    }
+
+    // Scoped lookup — a staffId from another restaurant must not resolve. It
+    // is a TENANCY check, not an input guard: the id it is handed is already
+    // known to be well-formed (above), because on its own this lookup would
+    // happily run an operator object like `{ $ne: null }` as a query and
+    // match somebody arbitrary.
     const person = await Staff.findOne({ _id: b.staffId, restaurantId }).select('_id').lean();
     if (!person) return res.status(404).json({ error: 'No such team member' });
 

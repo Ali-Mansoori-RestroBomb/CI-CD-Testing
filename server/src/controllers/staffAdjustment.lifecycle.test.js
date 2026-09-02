@@ -163,6 +163,27 @@ describe('over-recovery', () => {
 // malformed payload 500'd instead. One shared catch, so the fifth handler
 // cannot be the one that forgets.
 describe('a malformed payload is the caller\'s fault, not a server error', () => {
+  const record = (body) => {
+    const res = mockRes();
+    return ctrl
+      .recordAdjustment(owner(null, { kind: 'advance', amount: 500, paymentMode: 'cash', ...body }), res, next)
+      .then(() => res);
+  };
+
+  test('a staffId that is not an id is refused with 400, not a CastError 500', async () => {
+    const res = await record({ staffId: 'not-an-id' });
+    assert.equal(res.statusCode, 400);
+    assert.equal(await StaffAdjustment.countDocuments({}), 0, 'and nothing is written');
+  });
+
+  // Pins existing behaviour as much as the guard above: the scoped Staff
+  // lookup is not what refuses this, and a reader should not assume it is.
+  test('an operator object in staffId is refused rather than run as a query', async () => {
+    const res = await record({ staffId: { $ne: null } });
+    assert.equal(res.statusCode, 400);
+    assert.equal(await StaffAdjustment.countDocuments({}), 0);
+  });
+
   test('approve refuses a non-string note with 400 rather than 500ing', async () => {
     const doc = await pendingRow();
     const res = mockRes();
