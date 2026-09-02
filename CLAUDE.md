@@ -245,7 +245,15 @@ Spec: `docs/superpowers/specs/2026-05-06-print-agent-unification.md` + `2026-05-
 
 ### Offline hub
 
-Spec: `docs/superpowers/specs/2026-09-02-offline-hub-design.md`. Foundation slice (agent LAN discovery + designation, bundle publish/download, hub server, client origin override, automatic switch) is on `offline-agent`, gated by `Restaurant.flags.offlineHub` (default `false`) — **no DB migration required**, the field defaults on the schema. The op-log, `/hub/ops`, hub auth against the snapshot roster, printing through the hub, and drain-to-replay are a later plan; until that lands, a device that switches to the hub sees a login screen it cannot complete, so the flag must stay off in production.
+Spec: `docs/superpowers/specs/2026-09-02-offline-hub-design.md`. Deploy steps: `docs/RUNBOOK-offline-hub-deploy.md`. All of it is on `offline-agent` (unmerged), gated by `Restaurant.flags.offlineHub` (default `false`) AND the `offlineMode` plan feature — both locks must be open. **No DB migration required**, the field defaults on the schema.
+
+Built across three plans: agent LAN discovery + designation, bundle publish/download, hub server, client origin override and the automatic switch; then the snapshot the hub learns the shop from and staff login against its roster; then the op-log, `/hub/ops`, printing through the hub, and drain-to-replay.
+
+The load-bearing invariant is `OfflineOpAudit`'s unique index on `(restaurantId, clientOpId)`: every op carries a `clientOpId`, so replaying one twice is a no-op. That is what makes the drain safe to retry, and it is why the op envelope shape (`clientOpId, opType, ref, targetOrderId, tableId, targetTableId, deviceId, clientTs, payload`; opTypes `create_order | settle | cancel | bill_done | transfer_session`) must not be reshaped. Order labels are per-device (`A-3`, `B-7`) so the hub never has to arbitrate order numbers.
+
+Two constraints that shaped the design and are easy to undo by accident: an HTTPS page cannot `fetch` `http://192.168.x.x` (mixed content) and such a fetch **hangs rather than rejecting**, so the hub must SERVE THE PAGE and the device NAVIGATES to it — there is no health probe from the cloud origin. And a LAN origin is not a secure context, so `crypto.randomUUID` and `navigator.serviceWorker` are `undefined` there, not merely failing.
+
+Known gaps while running offline: the KDS accepts no status changes (no status op exists in the vocabulary, so tickets accumulate), the drain rides the hourly refresh cycle so orders can reach the cloud up to an hour after reconnect, and the customer scan-to-order PWA is not served by the hub.
 
 Deploying this needs a **re-released Windows agent EXE** plus a bumped `PRINT_AGENT_WINDOWS_VERSION` / `PRINT_AGENT_WINDOWS_URL` — the LAN-address reporting and hub role live in the agent binary, not the server. Without an updated agent in the field, no agent ever reports `lanAddresses` on `agent:hello`, `printAgents[].lanAddresses` stays empty, and every store gets `hubUrl: null` from `GET /restaurants/me/hub` regardless of the flag or designation.
 
