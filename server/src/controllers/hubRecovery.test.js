@@ -104,4 +104,37 @@ describe('hubRecovery', () => {
     assert.equal(r._code, 200);
     assert.equal(r.body.recovered, 0);
   });
+
+  // --- Fix round: IMPORTANT 3 — attribution comes from the roster, not the file ---
+
+  test("a recovered op is attributed with the roster's role, not the one the file claims", async () => {
+    const { default: Staff } = await import('../models/Staff.js');
+    await Staff.deleteMany({});
+    const cashier = await Staff.create({
+      restaurantId: restaurant._id, name: 'Asha', phone: '9990000011', passwordHash: 'h', role: 'cashier',
+    });
+    const doctored = JSON.parse(line('c-role', 'A-30'));
+    doctored.staffId = String(cashier._id);
+    doctored.staffRole = 'owner';
+    const r = res();
+    await recoverFromLog(req(JSON.stringify(doctored) + '\n'), r, () => {});
+    assert.equal(r.body.recovered, 1);
+    const audit = await OfflineOpAudit.findOne({ restaurantId: restaurant._id, clientOpId: 'c-role' }).lean();
+    assert.equal(audit.staffRole, 'cashier', 'the role must come from the Staff row, not from the uploaded file');
+  });
+
+  test('an op whose staff member has since left is still recovered, attributed to the owner who uploaded it', async () => {
+    // The takings are real. Refusing them (as the hub-replay endpoint does, where
+    // the credential is a device token) would destroy a shift's orders to guard
+    // against an escalation that cannot happen on an owner-only route.
+    const orphan = JSON.parse(line('c-orphan', 'A-31'));
+    orphan.staffId = 'someone-who-left';
+    orphan.staffRole = 'owner';
+    const r = res();
+    await recoverFromLog(req(JSON.stringify(orphan) + '\n'), r, () => {});
+    assert.equal(r.body.recovered, 1, 'a shift\'s takings must not be lost because someone left');
+    const audit = await OfflineOpAudit.findOne({ restaurantId: restaurant._id, clientOpId: 'c-orphan' }).lean();
+    assert.equal(audit.staffId, String(restaurant._id), 'attributed to the owner who recovered it');
+    assert.equal(audit.staffRole, 'owner');
+  });
 });

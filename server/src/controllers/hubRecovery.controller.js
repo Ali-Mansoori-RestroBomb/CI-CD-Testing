@@ -1,6 +1,7 @@
 import Restaurant from '../models/Restaurant.js';
 import { replayOpsFor } from './offline.controller.js';
 import { hasPlanFeature } from '../config/plans.js';
+import { resolveHubActors } from '../services/hubActor.service.js';
 
 /**
  * Replay a hub's op-log from an uploaded file.
@@ -18,7 +19,8 @@ import { hasPlanFeature } from '../config/plans.js';
 export async function recoverFromLog(req, res, next) {
   try {
     const restaurantId = req.user.restaurantId;
-    const restaurant = await Restaurant.findById(restaurantId).select('flags plan settings').lean();
+    const restaurant = await Restaurant.findById(restaurantId)
+      .select('flags plan settings owner.name owner.passwordHash').lean();
     if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
     if (!restaurant.flags?.offlineHub) {
       return res.status(403).json({ error: 'Offline hub is not enabled for this restaurant' });
@@ -42,12 +44,29 @@ export async function recoverFromLog(req, res, next) {
       ops.push(parsed);
     }
 
-    // trustOpActor: true — this route is owner-only (requireOwner, restaurant.routes.js)
-    // and replays the hub's own genuine op-log file, whose staffId/staffRole were
-    // stamped by the hub at write time from real sessions, the same as the drain this
-    // recovers for. There is no lower-privileged caller here for a doctored file to
-    // escalate through — the owner uploading it already holds the ceiling role.
-    const results = await replayOpsFor(req, String(restaurantId), ops, { trustOpActor: true });
+    /**
+     * Attribution, resolved against the DATABASE roster — the same resolver the
+     * hub-replay endpoint uses, so `op.staffRole` decides nothing here either.
+     *
+     * The one difference is what happens when an id does not resolve, and it is
+     * deliberate. Hub replay REFUSES: its only credential is a device token, so an
+     * unresolvable actor is a potential escalation. This route is owner-only
+     * (requireOwner, restaurant.routes.js) and is the last way back for a shift's
+     * takings after the counter PC died — often days later, by which time a member
+     * of that shift may well have been deactivated. Refusing there would destroy
+     * real orders to protect against an escalation that cannot happen: the owner
+     * uploading the file already holds the ceiling role, so falling back to them
+     * grants nothing, and attributing the punch to the person who recovered it is
+     * honest rather than invented.
+     */
+    const roster = await resolveHubActors({ _id: restaurantId, owner: restaurant.owner }, ops.map((o) => o?.staffId));
+    const results = await replayOpsFor(req, String(restaurantId), ops, {
+      resolveActor: (op) => {
+        const who = roster.get(op?.staffId ? String(op.staffId) : '');
+        if (!who || who.error) return req.user;
+        return { ...req.user, id: op.staffId ? String(op.staffId) : req.user?.id, role: who.role, name: who.name };
+      },
+    });
     res.json({
       recovered: results.filter((r) => r.status === 'applied').length,
       alreadyPresent: results.filter((r) => r.status === 'duplicate').length,

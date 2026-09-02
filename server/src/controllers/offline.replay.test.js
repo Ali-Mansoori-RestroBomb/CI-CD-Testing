@@ -110,9 +110,10 @@ describe('offline replay (idempotent op-log)', () => {
   });
 
   // --- Fix round 3: a client-supplied staffId/staffRole must NOT be trusted on
-  // this route. replayOps (the direct staff replay route) omits trustOpActor, so
-  // replayOpsFor must ignore any staffId/staffRole an op carries and use the
-  // REAL, JWT-authenticated req.user for both the write and the audit row.
+  // this route. replayOps (the direct staff replay route) supplies no
+  // `resolveActor`, so replayOpsFor uses the REAL, JWT-authenticated req.user for
+  // both the write and the audit row — an op's own staffId/staffRole is never read
+  // by replayOpsFor at all any more, on this route or any other.
   test('a captain cannot smuggle staffRole:"owner" on their own op to bypass the open-items gate', async () => {
     const { r } = await seed();
     const captainId = new mongoose.Types.ObjectId().toString();

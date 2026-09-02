@@ -234,22 +234,26 @@ async function recordOutcome(restaurantId, clientOpId, fields) {
  * out of an uploaded file rather than a JSON body, so it passes the array directly
  * instead of faking one onto `req.body`.
  *
- * `trustOpActor` — false unless a caller explicitly opts in — decides whether an
- * op's own `staffId`/`staffRole` may override `req.user` for THAT op. Resolved
- * once per op, in the loop below, into `actorUser` — the SAME object used both
- * for the actual dispatched write and for what gets recorded on the
- * `OfflineOpAudit` row, so there is exactly one notion of "who did this," never
- * two that could disagree. Only `hubReplay.controller.js` and
- * `hubRecovery.controller.js` pass `true` (both already verify the identity
- * they attach before it reaches here — see each file's own comment); the
- * direct staff route (`replayOps` below) omits it, so any `staffId`/`staffRole`
- * a client puts on an op there is silently ignored — never trusted, and never a
- * reason to refuse the op (refusing would let one client break someone ELSE's
- * replay batch just by adding junk fields to their own op). Ignoring it falls
- * back to `req.user`, the real, JWT-authenticated caller — exactly right for
- * this route, since that IS the actual actor.
+ * `resolveActor` — omitted unless a caller explicitly supplies it — names the
+ * actor for THAT op. This function no longer reads `op.staffId`/`op.staffRole`
+ * itself, and must not be changed back to: whether an op may name its own actor
+ * depends on how the batch was authenticated, which only the CALLER knows.
+ * `hubReplay.controller.js` supplies one built from the database roster (the
+ * agent token there is a device credential that must never confer a person's
+ * identity — see that file); `hubRecovery.controller.js` supplies one for its
+ * owner-only upload. Whatever it returns is used BOTH for the dispatched write
+ * and for the `OfflineOpAudit` row, so there is exactly one notion of "who did
+ * this," never two that could disagree — and if it returns nothing the op is
+ * refused rather than falling back to a placeholder.
+ *
+ * The direct staff route (`replayOps` below) omits it, so any `staffId`/
+ * `staffRole` a client puts on an op there is silently ignored — never trusted,
+ * and never a reason to refuse the op (refusing would let one client break
+ * someone ELSE's replay batch just by adding junk fields to their own op).
+ * Ignoring it falls back to `req.user`, the real, JWT-authenticated caller —
+ * exactly right for this route, since that IS the actual actor.
  */
-export async function replayOpsFor(req, restaurantId, ops = req.body?.ops, { trustOpActor = false } = {}) {
+export async function replayOpsFor(req, restaurantId, ops = req.body?.ops, { resolveActor = null } = {}) {
   const list = Array.isArray(ops) ? ops : [];
   const results = [];
   for (const op of list) {
@@ -291,16 +295,24 @@ export async function replayOpsFor(req, restaurantId, ops = req.body?.ops, { tru
      * see the real caller while the audit row still recorded whatever the op
      * claimed.
      *
-     * Trusted per-op attribution (`trustOpActor`, opt-in per caller — see this
-     * function's own doc comment above) overrides `req.user`'s id/role from
-     * `op.staffId`/`op.staffRole`. Every other case — untrusted, or trusted but
-     * the op happens to carry neither field — uses `req.user` unchanged, which
-     * for the direct staff replay route IS the real, JWT-authenticated caller
-     * already.
+     * Per-op attribution comes from the caller's `resolveActor` (opt-in per
+     * caller — see this function's own doc comment above), never from fields on
+     * the op. With no resolver the actor is `req.user` unchanged, which for the
+     * direct staff replay route IS the real, JWT-authenticated caller already.
+     *
+     * A resolver that returns nothing is a refusal, not a licence to fall back:
+     * dispatching under `req.user` there would attribute someone else's punch to
+     * whoever the route happened to authenticate — on hub replay, a placeholder
+     * carrying no role at all.
      */
-    const actorUser = (trustOpActor && op.staffId && op.staffRole)
-      ? { ...req.user, id: op.staffId, role: op.staffRole }
-      : req.user;
+    let actorUser = req.user;
+    if (resolveActor) {
+      actorUser = resolveActor(op);
+      if (!actorUser) {
+        results.push({ clientOpId, status: 'error', error: 'this op has no resolved actor' });
+        continue;
+      }
+    }
     const reqForOp = { ...req, user: actorUser };
 
     try {

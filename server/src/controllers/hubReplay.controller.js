@@ -2,6 +2,7 @@ import Restaurant from '../models/Restaurant.js';
 import { isDesignatedHub } from './hubSnapshot.controller.js';
 import { replayOpsFor } from './offline.controller.js';
 import { hasPlanFeature } from '../config/plans.js';
+import { resolveHubActors } from '../services/hubActor.service.js';
 
 /**
  * Replay a hub's op-log into the cloud, authenticated by the AGENT's token.
@@ -18,13 +19,24 @@ import { hasPlanFeature } from '../config/plans.js';
  *
  * The agent token authenticates the DEVICE, not a person — but a batch here can carry
  * ops from several different staff members punched over one shift, so a single actor
- * for the whole request is wrong. Each op is required to carry the acting staff
- * member's own `staffId`/`staffRole` (stamped by the hub at write time, from their
- * session — see print-agent-desktop/src/hub/api.js) and is refused, not silently
- * attributed to the owner, if it carries neither: `dispatchOp`'s `actorFor`
- * (offline.controller.js) then builds the actual per-op actor from it, so the write
- * this op performs sees the real staff member's role — including any module
- * permissions restriction the owner placed on them — not a blanket owner escalation.
+ * for the whole request is wrong. Each op carries the acting staff member's own
+ * `staffId` (stamped by the hub at write time, from their session — see
+ * print-agent-desktop/src/hub/api.js), and that id is resolved against THIS
+ * restaurant's active roster before anything is dispatched.
+ *
+ * The op's `staffRole` is deliberately not read. Identity comes from the database,
+ * never from the payload: this endpoint's only credential is a token that sits in
+ * plaintext in a counter PC's config file, so an op that could name its own role
+ * would let whoever holds that token BE an owner — past createManualOrder's open-item
+ * gate ("a field where you type your own price is how a POS gets robbed"), and into
+ * the audit trail under someone else's name. Validating the claimed role against a
+ * list would not fix that; a payload field would still be deciding who you are.
+ *
+ * An op whose `staffId` does not resolve to an active roster member is refused with
+ * `status: 'error'` — the terminal, dead-lettering answer the agent's drain already
+ * understands (print-agent-desktop/src/hub/drain.js parks it in
+ * `oplog.deadletter.jsonl` and reports the count). Never retried in a loop, never
+ * applied under a fallback identity, and never silent.
  */
 export async function hubReplay(req, res, next) {
   try {
@@ -34,9 +46,13 @@ export async function hubReplay(req, res, next) {
       : String(req.headers?.['x-agent-token'] || '').trim();
     if (!agentToken) return res.status(401).json({ error: 'agent token required' });
 
+    // `owner.name`/`owner.passwordHash` ride along because the owner's roster row is
+    // this document, not a Staff row — resolveHubActors needs them to decide whether
+    // an op attributed to the owner is attributed to somebody who can actually sign in.
+    // Nothing else off `owner` is selected: it also holds otpCode and otpExpiresAt.
     const restaurant = await Restaurant.findOne(
       { $or: [{ 'printAgents.token': agentToken }, { printAgentToken: agentToken }] },
-      'flags hub printAgents plan settings',
+      'flags hub printAgents plan settings owner.name owner.passwordHash',
     ).lean();
     if (!restaurant) return res.status(401).json({ error: 'unknown agent token' });
     if (!isDesignatedHub(restaurant, agentToken)) {
@@ -47,36 +63,42 @@ export async function hubReplay(req, res, next) {
     }
 
     // The BASE actor every dispatched op's user object is spread over — carries
-    // only restaurantId. dispatchOp's actorFor (offline.controller.js) overrides
-    // id/role PER OP from that op's own staffId/staffRole, so no punch here is
-    // ever actually attributed to this placeholder.
-    const actor = { restaurantId: String(restaurant._id) };
+    // only restaurantId. `resolveActor` below names the real person PER OP, so no
+    // punch here is ever actually attributed to this placeholder.
+    const base = { restaurantId: String(restaurant._id) };
 
     const ops = Array.isArray(req.body?.ops) ? req.body.ops : [];
+    // One roster query for the whole batch. A drained shift is up to a hundred ops
+    // from a handful of people.
+    const roster = await resolveHubActors(restaurant, ops.map((o) => o?.staffId));
+
     const results = [];
     const attributed = [];
+    const actors = new Map();
     for (const op of ops) {
-      if (!op?.staffId || !op?.staffRole) {
+      const staffId = op?.staffId ? String(op.staffId) : '';
+      if (!staffId) {
         // Every op this hub accepts is stamped with the acting staff member's id
-        // and role at write time, from their SESSION — never from a request
-        // body a client could spoof (POST /hub/ops, requireWriteRole,
-        // print-agent-desktop/src/hub/api.js). An op reaching here with neither
-        // is refused outright rather than silently attributed to the owner: a
-        // hub write must never be able to escalate its own audit trail, or
-        // bypass a restriction the owner placed on the actual staff member's
-        // module permissions, just by omitting who made it.
-        results.push({ clientOpId: op?.clientOpId || null, status: 'error', error: 'missing staffId/staffRole' });
+        // at write time, from their SESSION — never from a request body a client
+        // could spoof (POST /hub/ops, requireWriteRole, print-agent-desktop/src/
+        // hub/api.js). An op reaching here without one is refused outright rather
+        // than silently attributed to the owner.
+        results.push({ clientOpId: op?.clientOpId || null, status: 'error', error: 'missing staffId' });
         continue;
       }
+      const who = roster.get(staffId);
+      if (!who || who.error) {
+        results.push({ clientOpId: op?.clientOpId || null, status: 'error', error: who?.error || 'unknown staffId' });
+        continue;
+      }
+      // `role` from the roster row, NOT from op.staffRole, which is not read at all.
+      actors.set(staffId, { ...base, id: staffId, role: who.role, name: who.name });
       attributed.push(op);
     }
 
-    // trustOpActor: true — requireWriteRole (print-agent-desktop/src/hub/api.js) already
-    // verified the session server-side before this op's staffId/staffRole were stamped,
-    // so this is not client-supplied JSON the way it would be on the direct staff
-    // replay route.
     const dispatched = await replayOpsFor(
-      { ...req, body: { ops: attributed }, user: actor }, String(restaurant._id), attributed, { trustOpActor: true },
+      { ...req, body: { ops: attributed }, user: base }, String(restaurant._id), attributed,
+      { resolveActor: (op) => actors.get(op?.staffId ? String(op.staffId) : '') || null },
     );
     res.json({ results: [...results, ...dispatched] });
   } catch (err) { next(err); }
