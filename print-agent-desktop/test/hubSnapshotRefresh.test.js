@@ -63,6 +63,49 @@ describe('hub lifecycle — snapshot refresh', () => {
     assert.equal(deletedDir, dir, 'deleteSnapshot must run against this hub\'s own bundleDir');
   });
 
+  // --- Task 7: the drain runs in the same guarded refresh cycle ---
+
+  test('a successful start also drains the op-log, in the same cycle as the bundle and snapshot', async () => {
+    let drainCalls = 0;
+    let seenArgs = null;
+    await startHub({
+      port: 0, bundleDir: dir, agentToken: 't', serverUrl: 'https://x',
+      syncBundleImpl: async () => ({ version: 'b1', skipped: true }),
+      syncSnapshotImpl: async () => ({ version: 's1', skipped: true }),
+      drainOpLogImpl: async (args) => { drainCalls += 1; seenArgs = args; return { drained: 0, failed: 0, skipped: false }; },
+    });
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(drainCalls, 1, 'the drain must run every cycle, not just once ever');
+    assert.equal(seenArgs.agentToken, 't');
+    assert.equal(seenArgs.serverUrl, 'https://x');
+    assert.ok(seenArgs.opLog, 'must be handed the SAME opLog instance the running server appends to');
+    assert.equal(typeof seenArgs.emit, 'function', 'must be handed a way to announce the temp→real id mapping');
+  });
+
+  test('losing the hub role skips the drain — the cloud would just 403 it anyway', async () => {
+    let drainCalls = 0;
+    await startHub({
+      port: 0, bundleDir: dir, agentToken: 't', serverUrl: 'https://x',
+      syncBundleImpl: async () => ({ version: 'b1', skipped: true }),
+      syncSnapshotImpl: async () => ({ error: 'not-hub' }),
+      drainOpLogImpl: async () => { drainCalls += 1; return { drained: 0, failed: 0, skipped: false }; },
+      onRoleLost: () => {},
+    });
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(drainCalls, 0, 'a demoted hub is no longer the designated hub — draining would just 403');
+  });
+
+  test('a drain failure does not stop the hub serving the page', async () => {
+    const hub = await startHub({
+      port: 0, bundleDir: dir, agentToken: 't', serverUrl: 'https://x',
+      syncBundleImpl: async () => ({ version: 'b1', skipped: true }),
+      syncSnapshotImpl: async () => ({ version: 's1', skipped: true }),
+      drainOpLogImpl: async () => { throw new Error('boom'); },
+    });
+    await new Promise((r) => setTimeout(r, 50));
+    assert.ok(hub, 'the hub must still be running');
+  });
+
   test('losing the hub role removes a REAL snapshot.json from disk — the roster does not outlive the entitlement', async () => {
     fs.writeFileSync(path.join(dir, 'snapshot.json'), JSON.stringify({
       version: 'v1', restaurant: { name: 'R' }, categories: [], menuItems: [], tables: [],

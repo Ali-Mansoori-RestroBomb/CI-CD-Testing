@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import bcrypt from 'bcryptjs';
+import { io as ioClient } from 'socket.io-client';
 import { startHubServer } from '../src/hub/server.js';
 
 let dir, hub, base;
@@ -201,5 +203,52 @@ describe('hub server', () => {
     const afterClose = sweeps;
     await new Promise((resolve) => setTimeout(resolve, 60));
     assert.equal(sweeps, afterClose, 'no further sweeps once the hub is closed');
+  });
+});
+
+/**
+ * The temp→real id mapping a drain (Task 7) produces — "A-3 is now ORD-0042" —
+ * has to reach a connected screen somehow. `emitSynced` is that hook: a distinct
+ * event from the op fan-out (`order:new`/`order:updated`, driven by opToOrder),
+ * because a drain result carries `{clientOpId, serverId, orderNumber, status}`,
+ * not a full order. lifecycle.js's refresh cycle is the one production caller
+ * (see hubLifecycle.test.js's drain tests); this proves the wiring itself,
+ * independent of when the drain happens to run.
+ */
+describe('hub server — order:synced (the drain\'s temp→real id mapping)', () => {
+  test('emitSynced reaches a connected, authenticated screen as order:synced', async () => {
+    const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'rb-hubsrv-synced-'));
+    fs.mkdirSync(path.join(dir2, 'files'), { recursive: true });
+    fs.writeFileSync(path.join(dir2, 'VERSION'), 'v1');
+    fs.writeFileSync(path.join(dir2, 'files', 'index.html'), '<html><head></head><body>POS</body></html>');
+    fs.writeFileSync(path.join(dir2, 'snapshot.json'), JSON.stringify({
+      version: 's1', restaurant: {}, categories: [], menuItems: [], tables: [],
+      staff: [{ id: 's1', restaurantId: 'r1', email: 'c@x.com', role: 'captain', passwordHash: bcrypt.hashSync('pw', 8) }],
+    }));
+    const h = await startHubServer({ port: 0, bundleDir: dir2, snapshotDir: dir2, info: () => ({}) });
+    try {
+      const loginRes = await fetch(`http://127.0.0.1:${h.port}/api/v1/auth/login`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ email: 'c@x.com', password: 'pw' }),
+      });
+      const cookie = loginRes.headers.get('set-cookie');
+
+      const socket = ioClient(`http://127.0.0.1:${h.port}`, { extraHeaders: { cookie }, transports: ['websocket'] });
+      await new Promise((r) => socket.on('connect', r));
+      const seen = new Promise((resolve) => socket.on('order:synced', resolve));
+
+      h.emitSynced({ clientOpId: 'c1', status: 'applied', serverId: 'oid1', orderNumber: 'ORD-9' });
+
+      const mapping = await Promise.race([
+        seen,
+        new Promise((_r, rej) => setTimeout(() => rej(new Error('no order:synced within 2s')), 2000)),
+      ]);
+      assert.equal(mapping.clientOpId, 'c1');
+      assert.equal(mapping.orderNumber, 'ORD-9');
+      socket.close();
+    } finally {
+      await h.close();
+      fs.rmSync(dir2, { recursive: true, force: true });
+    }
   });
 });

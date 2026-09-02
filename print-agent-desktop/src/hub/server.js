@@ -106,6 +106,20 @@ export async function startHubServer({
     io.emit(event, opToOrder(entry));
   };
 
+  /**
+   * Announce a drain's temp→real id mapping (Task 7's drainOpLog) to every
+   * connected screen — a DISTINCT event from `emit` above: a drain result is
+   * `{ clientOpId, serverId, orderNumber, status }`, not a full order, so running
+   * it through `opToOrder` would build a nonsense object. A screen that showed
+   * the local ref "A-3" for an order can listen for this to switch to the real
+   * "ORD-0042" once the hub reaches the cloud, without needing to re-fetch or lose
+   * its place. Exposed on the returned handle (below) so lifecycle.js's refresh
+   * cycle can hand it to drainOpLog as its `emit` option.
+   */
+  const emitSynced = (result) => {
+    io.emit('order:synced', result);
+  };
+
   const describeHub = () => {
     const snap = readSnapshot(snapshotDir || bundleDir);
     return {
@@ -234,6 +248,9 @@ export async function startHubServer({
     // rather than opening a second one against the same file — see the comment
     // where it's created above.
     opLog,
+    // Same call: lifecycle.js passes this as drainOpLog's `emit` option, so a
+    // drain's temp→real id mapping reaches every connected screen.
+    emitSynced,
     close: () => new Promise((resolve) => {
       clearInterval(sweepTimer);
       // io.close() also closes the underlying http.Server it was attached to (it

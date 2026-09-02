@@ -2,6 +2,7 @@
 import { startHubServer } from './server.js';
 import { syncBundle } from '../bundleStore.js';
 import { syncSnapshot, deleteSnapshot } from './snapshotStore.js';
+import { drainOpLog } from './drain.js';
 
 const REFRESH_MS = 60 * 60 * 1000;
 
@@ -74,7 +75,8 @@ export function stopHub() {
  *
  * @param {{ port: number, bundleDir: string, agentToken?: string, serverUrl: string,
  *   fetchImpl?: function, intervalMs?: number, syncBundleImpl?: function,
- *   syncSnapshotImpl?: function, deleteSnapshotImpl?: function, onRoleLost?: function }} opts
+ *   syncSnapshotImpl?: function, deleteSnapshotImpl?: function, onRoleLost?: function,
+ *   drainOpLogImpl?: function }} opts
  *   — `fetchImpl` and `intervalMs` are injectable for tests; production callers omit
  *   them. `syncBundleImpl`/`syncSnapshotImpl` default to the real `syncBundle`/
  *   `syncSnapshot` and exist so tests can drive the refresh cycle (both-succeed,
@@ -82,7 +84,10 @@ export function stopHub() {
  *   the real `deleteSnapshot` and exists so a test can prove the file was deleted
  *   without needing a real one on disk. `onRoleLost` defaults to `stopHub`
  *   itself — production's actual "stand down" — and is injectable so a test can
- *   observe that it fired without tearing down a real server.
+ *   observe that it fired without tearing down a real server. `drainOpLogImpl`
+ *   defaults to the real `drainOpLog` (Task 7) and runs in the SAME guarded cycle,
+ *   after the snapshot sync, delivering whatever this hub has collected to the
+ *   cloud — skipped when the role was just lost (see the refresh cycle below).
  * @returns {Promise<{ started: boolean, port?: number, error?: string }>} resolves
  *   once the bind attempt (and, on success, the first refresh) has settled. Callers
  *   that don't care (main.js) let it run fire-and-forget; tests can await it.
@@ -90,7 +95,7 @@ export function stopHub() {
 export function startHub({
   port, bundleDir, agentToken, serverUrl, fetchImpl, intervalMs = REFRESH_MS,
   syncBundleImpl = syncBundle, syncSnapshotImpl = syncSnapshot,
-  deleteSnapshotImpl = deleteSnapshot, onRoleLost = stopHub,
+  deleteSnapshotImpl = deleteSnapshot, onRoleLost = stopHub, drainOpLogImpl = drainOpLog,
 }) {
   stopHub();
   const myGeneration = generation;
@@ -129,6 +134,7 @@ export function startHub({
           return Promise.resolve();
         }
         syncInFlight = true;
+        let roleLost = false;
         return syncBundleImpl({ serverUrl, dir: bundleDir, fetchImpl })
           .then((r) => {
             if (r.error) console.log(`[main] Bundle not refreshed: ${r.error} (holding ${r.version || 'nothing'})`);
@@ -156,6 +162,7 @@ export function startHub({
                 // completes, the hub would serve logins out of that stale roster,
                 // including anyone deactivated since it was taken.
                 deleteSnapshotImpl(bundleDir);
+                roleLost = true;
                 onRoleLost?.();
                 return;
               }
@@ -164,6 +171,28 @@ export function startHub({
               else console.log(`[main] Snapshot updated to ${snap?.version}`);
             })
             .catch((e) => console.log(`[main] Snapshot refresh failed: ${e.message}`)))
+          .then(() => {
+            // The drain (Task 7) runs in the SAME guarded cycle, after the
+            // snapshot sync — not under a flag of its own, for the same reason
+            // the snapshot sync itself isn't: a stalled drain must block a
+            // re-entrant run of the whole cycle, not just the half that stalled.
+            //
+            // Skipped when the role was just lost: the cloud's hub-replay
+            // endpoint (Task 1) checks isDesignatedHub exactly like the snapshot
+            // endpoint does, so a drain here would just 403 — and onRoleLost()
+            // may already be tearing this hub down. Also skipped with no
+            // agentToken at all (nothing to authenticate a drain with).
+            if (roleLost || !agentToken) return undefined;
+            return drainOpLogImpl({
+              opLog: server.opLog, serverUrl, agentToken, fetchImpl, emit: server.emitSynced,
+            })
+              .then((out) => {
+                if (out.drained || out.failed) {
+                  console.log(`[hub] drain: ${out.drained} delivered, ${out.failed} not applied${out.skipped ? ' (cloud unreachable)' : ''}`);
+                }
+              })
+              .catch((e) => console.log(`[hub] drain failed: ${e.message}`));
+          })
           .finally(() => { syncInFlight = false; });
       };
 
