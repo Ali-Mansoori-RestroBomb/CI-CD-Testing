@@ -4,20 +4,39 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { syncBundle, readLocalVersion } from '../src/bundleStore.js';
+
+const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
+const HELLO_SHA = sha256('hello');
 
 let dir;
 const MANIFEST = {
   version: 'v1abc',
   files: [
     // sha256 of "hello"
-    { path: 'index.html', sha256: '2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824', size: 5 },
+    { path: 'index.html', sha256: HELLO_SHA, size: 5 },
   ],
 };
 
 const fakeFetch = (manifest, body = 'hello', log = []) => async (url) => {
   log.push(url);
   if (url.includes('/manifest')) return { ok: true, json: async () => manifest };
+  return { ok: true, arrayBuffer: async () => new TextEncoder().encode(body).buffer };
+};
+
+/**
+ * A more capable fake: serves `manifest`, and per-file bodies looked up by the
+ * `path` query param (falling back to `defaultBody`). `failOn` throws instead of
+ * responding when the requested file path matches, simulating a network blip
+ * partway through a sync.
+ */
+const multiFileFetch = ({ manifest, bodies = {}, defaultBody = 'hello', failOn = null }) => async (url) => {
+  if (url.includes('/manifest')) return { ok: true, json: async () => manifest };
+  const u = new URL(url);
+  const p = u.searchParams.get('path');
+  if (failOn && p === failOn) throw new Error('simulated network blip');
+  const body = Object.prototype.hasOwnProperty.call(bodies, p) ? bodies[p] : defaultBody;
   return { ok: true, arrayBuffer: async () => new TextEncoder().encode(body).buffer };
 };
 
@@ -53,6 +72,10 @@ describe('bundleStore — syncBundle', () => {
     const evil = { version: 'v2', files: [{ path: '../../escape.js', sha256: 'x'.repeat(64), size: 1 }] };
     const res = await syncBundle({ serverUrl: 'https://x', dir, fetchImpl: fakeFetch(evil) });
     assert.equal(res.error, 'bad-path');
+    // Files are staged under <dir>/staging before being swapped into <dir>/files, so
+    // '../../escape.js' resolved from either root lands one level ABOVE dir, i.e. as a
+    // sibling of the temp dir itself — not two levels up. Check the real target.
+    assert.ok(!fs.existsSync(path.join(dir, '..', 'escape.js')));
     assert.ok(!fs.existsSync(path.join(dir, '..', '..', 'escape.js')));
   });
 
@@ -64,5 +87,103 @@ describe('bundleStore — syncBundle', () => {
     });
     assert.equal(res.error, 'unreachable');
     assert.equal(readLocalVersion(dir), 'v1abc', 'the previous good bundle must survive');
+  });
+
+  test('an interrupted UPDATE leaves the previous version, bytes and all, exactly as it was', async () => {
+    // Sync to A: one file.
+    const manifestA = { version: 'vA', files: [{ path: 'index.html', sha256: HELLO_SHA, size: 5 }] };
+    await syncBundle({ serverUrl: 'https://x', dir, fetchImpl: multiFileFetch({ manifest: manifestA }) });
+    assert.equal(readLocalVersion(dir), 'vA');
+
+    // Sync to B: two files, the second of which fails mid-download.
+    const manifestB = {
+      version: 'vB',
+      files: [
+        { path: 'index.html', sha256: sha256('B-index'), size: 7 },
+        { path: 'app.js', sha256: sha256('B-app'), size: 5 },
+      ],
+    };
+    const res = await syncBundle({
+      serverUrl: 'https://x', dir,
+      fetchImpl: multiFileFetch({
+        manifest: manifestB,
+        bodies: { 'index.html': 'B-index' },
+        failOn: 'app.js',
+      }),
+    });
+
+    assert.equal(res.error, 'unreachable');
+    assert.equal(readLocalVersion(dir), 'vA', 'VERSION must still read the last complete version');
+    assert.equal(
+      fs.readFileSync(path.join(dir, 'files', 'index.html'), 'utf8'),
+      'hello',
+      "files/ must still hold A's bytes, not a partial mix of A and B"
+    );
+    assert.ok(!fs.existsSync(path.join(dir, 'files', 'app.js')), 'no partial B file should have leaked into files/');
+  });
+
+  test('a successful update removes a file the new manifest drops', async () => {
+    const manifestA = {
+      version: 'vA',
+      files: [
+        { path: 'index.html', sha256: HELLO_SHA, size: 5 },
+        { path: 'old-chunk.js', sha256: HELLO_SHA, size: 5 },
+      ],
+    };
+    await syncBundle({ serverUrl: 'https://x', dir, fetchImpl: multiFileFetch({ manifest: manifestA }) });
+    assert.ok(fs.existsSync(path.join(dir, 'files', 'old-chunk.js')));
+
+    const manifestB = { version: 'vB', files: [{ path: 'index.html', sha256: HELLO_SHA, size: 5 }] };
+    const res = await syncBundle({ serverUrl: 'https://x', dir, fetchImpl: multiFileFetch({ manifest: manifestB }) });
+
+    assert.equal(res.version, 'vB');
+    assert.ok(fs.existsSync(path.join(dir, 'files', 'index.html')));
+    assert.ok(!fs.existsSync(path.join(dir, 'files', 'old-chunk.js')), 'a file dropped from the manifest must not survive an update');
+  });
+
+  test('an empty files array is rejected, does not stamp VERSION, and does not wedge a later correct sync at the same version', async () => {
+    const emptyManifest = { version: 'vEmpty', files: [] };
+    const res1 = await syncBundle({ serverUrl: 'https://x', dir, fetchImpl: fakeFetch(emptyManifest) });
+    assert.equal(res1.error, 'bad-manifest');
+    assert.equal(readLocalVersion(dir), null);
+
+    const fixedManifest = { version: 'vEmpty', files: [{ path: 'index.html', sha256: HELLO_SHA, size: 5 }] };
+    const res2 = await syncBundle({ serverUrl: 'https://x', dir, fetchImpl: fakeFetch(fixedManifest) });
+    assert.equal(res2.skipped, false, 'a correct manifest at the same version string must not be treated as already-synced');
+    assert.equal(res2.downloaded, 1);
+    assert.equal(readLocalVersion(dir), 'vEmpty');
+  });
+
+  test('a manifest missing a version is rejected the same way', async () => {
+    const noVersion = { files: [{ path: 'index.html', sha256: HELLO_SHA, size: 5 }] };
+    const res = await syncBundle({ serverUrl: 'https://x', dir, fetchImpl: fakeFetch(noVersion) });
+    assert.equal(res.error, 'bad-manifest');
+    assert.equal(readLocalVersion(dir), null);
+  });
+
+  test('stray staging/ and files.old/ left by an interrupted run are cleaned up, not reused', async () => {
+    fs.mkdirSync(path.join(dir, 'staging'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'staging', 'stale.txt'), 'leftover');
+    fs.mkdirSync(path.join(dir, 'files.old'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'files.old', 'stale.txt'), 'leftover');
+
+    const res = await syncBundle({ serverUrl: 'https://x', dir, fetchImpl: fakeFetch(MANIFEST) });
+
+    assert.equal(res.version, 'v1abc');
+    assert.equal(readLocalVersion(dir), 'v1abc');
+    assert.ok(!fs.existsSync(path.join(dir, 'files.old')), 'files.old must not survive a completed sync');
+    assert.ok(!fs.existsSync(path.join(dir, 'staging', 'stale.txt')), 'a stale staging file must not leak into the result');
+    assert.equal(fs.readFileSync(path.join(dir, 'files', 'index.html'), 'utf8'), 'hello');
+  });
+
+  test('every return path carries the same shape: { version, downloaded, skipped, dir } plus error when present', async () => {
+    const ok = await syncBundle({ serverUrl: 'https://x', dir, fetchImpl: fakeFetch(MANIFEST) });
+    assert.deepEqual(Object.keys(ok).sort(), ['dir', 'downloaded', 'skipped', 'version']);
+
+    const err = await syncBundle({
+      serverUrl: 'https://x', dir,
+      fetchImpl: async () => { throw new Error('nope'); },
+    });
+    assert.deepEqual(Object.keys(err).sort(), ['dir', 'downloaded', 'error', 'skipped', 'version']);
   });
 });
