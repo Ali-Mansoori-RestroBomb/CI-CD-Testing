@@ -86,6 +86,53 @@ describe('mergeOps vs opToOrder — one order shape, not two', () => {
   });
 });
 
+/**
+ * Critical #3. The punch payload carries menuItemId/quantity/price and NO name — the
+ * cloud stamps `name` from the menu at save time, and offline there is no cloud. Both
+ * hub-side builders spread `{ ...payload }` and resolved nothing, so `KitchenDisplay`
+ * rendered `×2 ` and `buildKotBytes` printed `2 x `. The kitchen cannot cook from that.
+ *
+ * The fixtures below carry NO item names, exactly as the three real producers build them
+ * (QsrPosPage.jsx, spotmap/ItemGridCart.jsx). The expected name comes from the menu.
+ */
+describe('mergeOps resolves dish names from the menu this device already has', () => {
+  const MENU = [
+    { _id: 'm-dosa', name: 'Masala Dosa', price: 120 },
+    { _id: 'm-coffee', name: 'Filter Coffee', price: 60 },
+  ];
+  const punch = {
+    clientOpId: 'p1', seq: 1, opType: 'create_order', ref: 'A-1', deviceId: 'd1',
+    clientTs: '2026-09-03T10:00:00.000Z',
+    payload: { items: [{ menuItemId: 'm-dosa', quantity: 2, price: 120 }, { menuItemId: 'm-coffee', quantity: 1, price: 60 }] },
+  };
+
+  it('an order built from a nameless payload shows the real dishes', () => {
+    const [built] = mergeOps([], [punch], MENU);
+    expect(built.items.map((i) => i.name)).toEqual(['Masala Dosa', 'Filter Coffee']);
+  });
+
+  it('an id the menu no longer knows lands on "Item", never on a blank', () => {
+    const [built] = mergeOps([], [{ ...punch, payload: { items: [{ menuItemId: 'gone', quantity: 1, price: 10 }] } }], MENU);
+    expect(built.items[0].name).toBe('Item');
+  });
+
+  it('a name the payload does carry wins — an open item typed at the till keeps its text', () => {
+    const [built] = mergeOps([], [{ ...punch, payload: { items: [{ name: 'Open item', quantity: 1, price: 99 }] } }], MENU);
+    expect(built.items[0].name).toBe('Open item');
+  });
+
+  it('no menu yet is not a crash — the board still renders', () => {
+    const [built] = mergeOps([], [punch]);
+    expect(built.items).toHaveLength(2);
+  });
+
+  it('resolves IDENTICALLY to the hub\'s own opToOrder, given the same menu', () => {
+    // The two builders must never drift — that drift is the seam that produced three
+    // separate defects in the previous plan. Same op, same menu, same order.
+    expect(mergeOps([], [punch], MENU)[0]).toEqual(opToOrder(punch, MENU));
+  });
+});
+
 describe('applySynced — the drain\'s temp→real id mapping', () => {
   it('switches a ticket from its local reference to the real order number', () => {
     const created = mergeOps([], [order('A-1', 1)]);

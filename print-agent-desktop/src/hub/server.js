@@ -113,7 +113,11 @@ export async function startHubServer({
    */
   const emit = (entry) => {
     const event = entry.opType === 'create_order' ? 'order:new' : 'order:updated';
-    io.emit(event, opToOrder(entry));
+    // The snapshot's menu goes with it: the punch payload carries no dish names (the
+    // cloud stamps those at save time, and there is no cloud), so without this every
+    // KDS card read `×2 ` and every KOT printed `2 x `. Read fresh rather than
+    // captured, so a menu that syncs mid-shift is used for the next ticket.
+    io.emit(event, opToOrder(entry, readSnapshot(snapshotDir || bundleDir)?.menuItems));
   };
 
   /**

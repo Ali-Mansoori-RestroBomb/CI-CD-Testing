@@ -4,6 +4,32 @@ import axios from '../api/axiosInstance.js';
 import { isHubOrigin } from './hubOrigin.js';
 
 /**
+ * Resolve each punched line to a dish name, from a menu.
+ *
+ * Byte-for-byte the rule `withNames` applies in print-agent-desktop/src/hub/ops.js, and
+ * the same precedence the two existing offline surfaces already use
+ * (`offlineOrders.js`'s `opItems` and `useSpotMapData.js:26`): a name the payload
+ * carries wins (an open item typed at the till has no menuItemId at all), then the
+ * menu, then "Item" — never a blank.
+ *
+ * It is needed because the punch payload deliberately carries no `name`: the cloud
+ * stamps it from the real menu at save time (offlineOrders.js:23-28), and offline
+ * there is no cloud. Without this the KDS rendered `×2 ` and the KOT printed `2 x `.
+ */
+function withNames(items, menuItems) {
+  if (!Array.isArray(items)) return items;
+  const nameById = new Map();
+  for (const m of (menuItems || [])) {
+    const id = m?._id ?? m?.id;
+    if (id != null) nameById.set(String(id), m.name);
+  }
+  return items.map((it) => ({
+    ...it,
+    name: it?.name || nameById.get(String(it?.menuItemId)) || 'Item',
+  }));
+}
+
+/**
  * Turn one op-log entry into the order shape the KDS renders.
  *
  * This MUST stay byte-for-byte the same rule as `opToOrder` in
@@ -11,15 +37,19 @@ import { isHubOrigin } from './hubOrigin.js';
  * built, for the live socket path. Two implementations of one rule is the seam that
  * produced three separate defects in the previous plan (see that file's own comment).
  * `hubOrders.test.js`'s "shape parity with opToOrder" test checks the two cannot drift
- * by comparing this function's output keys against a fixture copied from that file.
+ * by comparing this function's output keys against a fixture copied from that file,
+ * and its name-resolution test runs both over the same op and the same menu.
  *
  * Like the hub side, this computes NOTHING — no prices, no totals, no tax. The
- * punching client already finished that and put the result in `op.payload`.
+ * punching client already finished that and put the result in `op.payload`. Looking a
+ * dish name up is not that kind of computation: it restores something the cloud would
+ * have stamped and cannot.
  */
-function buildOrder(op) {
+function buildOrder(op, menuItems) {
   const payload = op.payload || {};
   return {
     ...payload,
+    ...(Array.isArray(payload.items) ? { items: withNames(payload.items, menuItems) } : {}),
     _id: `hub-${op.clientOpId}`,
     status: payload.status || 'received',
     createdAt: op.clientTs || op.receivedAt,
@@ -52,8 +82,13 @@ function matchesTarget(order, op) {
  * `ops` need not arrive in order; this sorts by `seq` before folding, so out-of-order
  * delivery (or a caller that doesn't bother to sort) can never build an order before
  * the create it depends on has been seen.
+ *
+ * `menuItems` is the shop's menu, used to give each punched line its dish name (the
+ * payload carries none — see `withNames`). Optional, and the same third argument shape
+ * `opToOrder` takes, so the two builders stay mirror images: a caller with no menu yet
+ * still gets a board, with lines reading "Item" rather than blank.
  */
-export function mergeOps(existing, ops) {
+export function mergeOps(existing, ops, menuItems) {
   const sorted = [...(ops || [])].sort((a, b) => (Number(a?.seq) || 0) - (Number(b?.seq) || 0));
   let orders = existing || [];
 
@@ -63,7 +98,7 @@ export function mergeOps(existing, ops) {
       case 'create_order': {
         const id = `hub-${op.clientOpId}`;
         if (orders.some((o) => o._id === id)) break; // already on the board — replay is a no-op
-        orders = [...orders, buildOrder(op)];
+        orders = [...orders, buildOrder(op, menuItems)];
         break;
       }
       case 'settle':
@@ -155,15 +190,30 @@ export function useHubOrders(socket) {
   const [loading, setLoading] = useState(isHubOrigin());
   const [error, setError] = useState('');
   const sinceRef = useRef(0);
+  // The shop's menu, for resolving dish names onto ops that carry none (Critical #3).
+  // Held as a PROMISE, not a value, and awaited before each fold: a live `order:new`
+  // re-runs `fetchSince`, and the menu must never be re-downloaded per ticket (it is
+  // 124 KB at 9 Teas and 208 KB at Bestie Toastie — megabytes a minute per tablet) nor
+  // race the ops it has to name. One request per mount, reused for the whole shift.
+  const menuRef = useRef(null);
 
   const fetchSince = useCallback(async () => {
     if (!isHubOrigin()) { setLoading(false); return; }
+    if (!menuRef.current) {
+      // Its own try/catch, and never surfaced as an error: a menu that fails to load
+      // means lines read "Item" (`withNames`'s last fallback), which is worse than the
+      // dish name and far better than no board at all. The kitchen still gets tickets.
+      menuRef.current = axios.get('/restaurants/me/menu/order-items')
+        .then(({ data }) => (Array.isArray(data) ? data : data?.items || []))
+        .catch(() => []);
+    }
     try {
+      const menuItems = await menuRef.current;
       const { data } = await axios.get('/hub/ops', { params: { since: sinceRef.current } });
       const ops = Array.isArray(data?.ops) ? data.ops : [];
       if (ops.length) {
         sinceRef.current = ops.reduce((max, o) => Math.max(max, Number(o?.seq) || 0), sinceRef.current);
-        setOrders((prev) => mergeOps(prev, ops));
+        setOrders((prev) => mergeOps(prev, ops, menuItems));
       }
       setError('');
     } catch {

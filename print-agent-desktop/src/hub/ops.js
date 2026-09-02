@@ -1,6 +1,41 @@
 // print-agent-desktop/src/hub/ops.js
 
 /**
+ * Resolve each punched line to a dish name, from a menu.
+ *
+ * The punch payload carries `menuItemId`/`quantity`/`price` and NO `name` — stated
+ * outright at client/src/services/offlineOrders.js:23-28 ("the server stamps `name`
+ * from the menu when it saves") and true at all three producers (QsrPosPage.jsx,
+ * spotmap/ItemGridCart.jsx, TakeOrderPage). Offline there is no server to stamp it, so
+ * whoever renders the order has to look it up.
+ *
+ * The precedence — `it.name || nameById[...] || 'Item'` — is copied exactly from the
+ * two places in this repo that already do it (offlineOrders.js's `opItems` and
+ * useSpotMapData.js:26), NOT re-invented: a name the payload does carry (an open item,
+ * typed at the till, with no menuItemId at all) must win, and an id the menu no longer
+ * knows must land on "Item" rather than a blank.
+ *
+ * Resolved HERE rather than by adding `name` to the punch payload: three producers
+ * build that payload and the cloud re-stamps `name` from the real menu at replay
+ * anyway, so widening it would touch more code and buy nothing.
+ *
+ * @param {Array} items the payload's item lines
+ * @param {Array} menuItems the snapshot's menu
+ */
+function withNames(items, menuItems) {
+  if (!Array.isArray(items)) return items;
+  const nameById = new Map();
+  for (const m of (menuItems || [])) {
+    const id = m?._id ?? m?.id;
+    if (id != null) nameById.set(String(id), m.name);
+  }
+  return items.map((it) => ({
+    ...it,
+    name: it?.name || nameById.get(String(it?.menuItemId)) || 'Item',
+  }));
+}
+
+/**
  * Turn a stored op into the order shape a screen renders.
  *
  * The hub does NOT compute anything here — no prices, no totals, no tax. The client
@@ -8,6 +43,11 @@
  * `op.payload`; this only wraps it so the KDS sees the same shape it gets from the
  * cloud's `order:new`. Recomputing would mean a second implementation of the billing
  * rules, which is the one thing this design refuses to have.
+ *
+ * Resolving dish names is not a computation in that sense — it is a lookup of
+ * something the cloud would have stamped at save time and cannot, because there is no
+ * cloud. Without it the KDS rendered `×2 ` and the KOT printed `2 x `: a ticket the
+ * kitchen cannot cook from (Critical #3 of the final review).
  *
  * This is the ONE place that shape gets built on the hub side. `mergeOps` on the
  * client (Task 5) builds the same shape from the same op for catch-up, and the two
@@ -17,12 +57,16 @@
  *
  * @param {object} entry a stored op-log record (see opLog.js) — a client op plus
  *   `seq`/`receivedAt` (and, once drained, `drainedAt`).
+ * @param {Array} [menuItems] the snapshot's menu, for resolving item names. Optional so
+ *   a caller with no menu to hand still gets an order (items land on "Item") rather
+ *   than a throw — this runs inside the process that does every store's printing.
  * @returns {object} the order object a screen renders.
  */
-export function opToOrder(entry) {
+export function opToOrder(entry, menuItems) {
   const payload = entry.payload || {};
   return {
     ...payload,
+    ...(Array.isArray(payload.items) ? { items: withNames(payload.items, menuItems) } : {}),
     _id: `hub-${entry.clientOpId}`,
     status: payload.status || 'received',
     createdAt: entry.clientTs || entry.receivedAt,
