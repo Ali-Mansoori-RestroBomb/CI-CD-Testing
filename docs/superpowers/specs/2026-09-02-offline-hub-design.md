@@ -70,6 +70,41 @@ for a private IP; a real hostname needs DNS, which is the first thing an interne
 a self-signed cert means installing a CA on every tablet, which is per-device ops burden and a durable
 security hole in the shop.
 
+## 2b. What the spike proved (2026-09-02)
+
+Before planning, the load-bearing assumption was tested for real: `client/dist` was built, served
+over plain HTTP from a laptop on the LAN, and driven from a live HTTPS origin in Chrome.
+
+| Question | Result |
+|---|---|
+| Does the dashboard boot from a plain-HTTP LAN origin? | **Yes.** Router, assets, brand, login screen. 13 requests, 8 distinct assets, zero failures. |
+| Is HTTPS → LAN-HTTP top-level navigation allowed? | **Yes.** Proved from `https://restrobomb.com` → `http://192.168.0.188:7180`. |
+| Does a cart survive the hop in the fragment? | **Yes.** Round-tripped intact and scrubbed from history with `replaceState`. |
+| Is Back a real escape hatch? | **Yes.** `history.back()` returned to the HTTPS origin. |
+| Do localStorage and IndexedDB work on the insecure origin? | **Yes**, both. |
+| Same-origin `/__hub` probe? | **Yes**, 200. |
+| Bundle size | 5.2 MB raw, **1.7 MB gzipped**, 175 files. |
+
+Two findings that change the design, and one that pleasantly did not:
+
+- **A blocked mixed-content fetch HANGS — it does not reject.** An `await fetch()` from HTTPS to a
+  LAN address sat for 45 seconds in the spike rather than failing fast. Any place we are tempted to
+  "just try the hub and see" must carry its own `AbortController` timeout, or it wedges the caller.
+  This is a second, independent reason the switch cannot be gated on a probe from the HTTPS origin.
+- **Device identity is per-origin.** `offlineDevice.js` keeps its deviceId in localStorage, so on the
+  hub origin a tablet generates a *different* deviceId — and would therefore be issued a *different*
+  label — than it holds on the cloud origin. Two labels for one physical tablet means two refs for
+  one shift. **The hub must assign the ref itself** from its snapshot of registered devices, rather
+  than trusting a label the device brings with it. See §6.
+- `crypto.randomUUID` and `navigator.serviceWorker` are both **absent** (not merely failing) on an
+  insecure origin — but all five call sites in the client are already guarded
+  (`crypto?.randomUUID?.() || fallback`, `!navigator.serviceWorker`). **No client changes needed** for
+  secure-context APIs, which was not a given.
+
+Still untested, because it needs real hardware: Chrome on an Android tablet, iOS Safari, and what an
+**installed** PWA does when navigation leaves its scope. That last one decides how ugly the
+no-shell path looks, not whether the design works.
+
 ## 3. Decisions
 
 | Decision | Choice | Why |
@@ -120,7 +155,9 @@ is needed. **Discovery must not require the network at the moment the network di
 
 **Whether it can check the hub is alive first depends on the surface, and this matters.** The same
 mixed-content rule that blocks the API also blocks a health probe — an HTTPS page cannot XHR, fetch,
-`sendBeacon` or open a WebSocket to a LAN address, and an `<img>` probe is not reliable either. So:
+`sendBeacon` or open a WebSocket to a LAN address, and an `<img>` probe is not reliable either. Worse,
+the spike showed a blocked fetch **hangs rather than rejecting** (45 seconds, no error), so a probe
+would not merely fail — it would stall whatever awaited it. So:
 
 | Surface | Can it probe before switching? |
 |---|---|
@@ -182,9 +219,15 @@ dashboard as a versioned artifact the agent can fetch — `GET /print-agent/dash
 the current build plus its version, alongside the existing `GET /print-agent/version`. The agent
 downloads it while online and keeps it on disk. Downloading beats embedding it in the EXE because the
 bundle must stay in step with the deployed server, and the EXE update cycle is far slower than a
-deploy. Bundle size should be measured before this is built: `client/dist` has never been produced in
-this worktree, and if it is large the fetch wants to be incremental or compressed rather than a
-whole-build download on every deploy.
+deploy. **Measured in the spike: 5.2 MB raw, 1.7 MB gzipped, 175 files** — small enough to fetch
+whole on each deploy, so no incremental-sync machinery is needed.
+
+**The hub assigns the ref, not the device.** The spike found that a tablet on the hub origin generates
+a different `deviceId` than it holds on the cloud origin, because localStorage is per-origin — so a
+label the device brings with it would be a second identity for the same physical tablet. The hub
+therefore issues the ref from its own snapshot of `Restaurant.offlineDevices`, keyed on something
+stable the device can present (its hub login plus a hub-issued device id). A device's own Phase-1
+label is still used when it is running device-only with no hub, which is unchanged.
 
 **Life of an order.** A captain punches two dosa:
 
