@@ -1,0 +1,181 @@
+// client/src/services/hubOrders.js
+import { useState, useEffect, useCallback, useRef } from 'react';
+import axios from '../api/axiosInstance.js';
+import { isHubOrigin } from './hubOrigin.js';
+
+/**
+ * Turn one op-log entry into the order shape the KDS renders.
+ *
+ * This MUST stay byte-for-byte the same rule as `opToOrder` in
+ * `print-agent-desktop/src/hub/ops.js` — that is the ONE other place this shape gets
+ * built, for the live socket path. Two implementations of one rule is the seam that
+ * produced three separate defects in the previous plan (see that file's own comment).
+ * `hubOrders.test.js`'s "shape parity with opToOrder" test checks the two cannot drift
+ * by comparing this function's output keys against a fixture copied from that file.
+ *
+ * Like the hub side, this computes NOTHING — no prices, no totals, no tax. The
+ * punching client already finished that and put the result in `op.payload`.
+ */
+function buildOrder(op) {
+  const payload = op.payload || {};
+  return {
+    ...payload,
+    _id: `hub-${op.clientOpId}`,
+    status: payload.status || 'received',
+    createdAt: op.clientTs || op.receivedAt,
+    offline: { ref: op.ref, clientOpId: op.clientOpId, deviceId: op.deviceId, seq: op.seq },
+    _hubPending: true,
+  };
+}
+
+/** Does this order carry the op's target — by order id (settle/cancel) or by table (bill_done)? */
+function matchesTarget(order, op) {
+  if (op.targetOrderId) return order._id === op.targetOrderId;
+  if (op.tableId) return order.tableId === op.tableId;
+  return false;
+}
+
+/**
+ * Fold an ordered list of ops onto a list of orders.
+ *
+ * The one place both the live socket path and the catch-up fetch converge: a live
+ * `order:new`/`order:updated` event re-triggers a catch-up fetch (`useHubOrders`
+ * below), so both eventually hand their ops to this same function — a reconnect
+ * lands the board in exactly the state it would have reached had it never dropped.
+ *
+ * Idempotent on `clientOpId`: a `create_order` op whose `hub-<clientOpId>` id is
+ * already on the board is skipped rather than re-added, which is also what keeps a
+ * replayed create from clobbering a settle/cancel that landed on it since. The other
+ * op types (settle, bill_done, cancel, transfer_session) are naturally idempotent —
+ * setting the same status or the same table twice changes nothing further.
+ *
+ * `ops` need not arrive in order; this sorts by `seq` before folding, so out-of-order
+ * delivery (or a caller that doesn't bother to sort) can never build an order before
+ * the create it depends on has been seen.
+ */
+export function mergeOps(existing, ops) {
+  const sorted = [...(ops || [])].sort((a, b) => (Number(a?.seq) || 0) - (Number(b?.seq) || 0));
+  let orders = existing || [];
+
+  for (const op of sorted) {
+    if (!op || typeof op !== 'object') continue;
+    switch (op.opType) {
+      case 'create_order': {
+        const id = `hub-${op.clientOpId}`;
+        if (orders.some((o) => o._id === id)) break; // already on the board — replay is a no-op
+        orders = [...orders, buildOrder(op)];
+        break;
+      }
+      case 'settle':
+      case 'bill_done': {
+        orders = orders.map((o) => (matchesTarget(o, op) ? { ...o, status: 'settled' } : o));
+        break;
+      }
+      case 'cancel': {
+        orders = orders.map((o) => (matchesTarget(o, op) ? { ...o, status: 'cancelled' } : o));
+        break;
+      }
+      case 'transfer_session': {
+        orders = orders.map((o) => (o.tableId === op.tableId ? { ...o, tableId: op.targetTableId } : o));
+        break;
+      }
+      default:
+        // An opType this board doesn't know — ignored, never thrown. A hub can be
+        // running an older/newer build than the client; an unrecognised op must not
+        // take the board down.
+        break;
+    }
+  }
+  return orders;
+}
+
+/**
+ * Apply the drain's temp→real id mapping (`order:synced` — Task 7's `drainOpLog`,
+ * fanned out by `emitSynced` in print-agent-desktop/src/hub/server.js).
+ *
+ * A ticket showing the device reference ("A-3", from `offline.ref`) switches to its
+ * real `orderNumber` the moment the hub confirms the cloud accepted it — without this,
+ * every hub-origin ticket would carry only a local reference for the rest of the
+ * shift, even long after connectivity came back. `serverId` is deliberately NOT
+ * written onto `_id` here: `_id` is `hub-<clientOpId>` for the life of the ticket on
+ * this board (every other piece of local state — waves, station assignments — keys off
+ * it), and swapping it out from under the board would break exactly what this update
+ * is trying to preserve continuity of.
+ */
+export function applySynced(orders, result) {
+  if (!result?.clientOpId) return orders;
+  const id = `hub-${result.clientOpId}`;
+  return (orders || []).map((o) => (
+    o._id === id
+      ? { ...o, orderNumber: result.orderNumber ?? o.orderNumber, serverId: result.serverId ?? o.serverId, _hubPending: false }
+      : o
+  ));
+}
+
+/** Statuses the board shows — the same set the cloud fetch itself filters to
+ *  (`useKitchenOrders`'s `status: 'received,preparing,ready,out_for_delivery'`). A
+ *  settled or cancelled order stays in local state (so a late-arriving op can still
+ *  find it by id) but drops off what the KDS renders. */
+const BOARD_STATUSES = new Set(['received', 'preparing', 'ready', 'out_for_delivery']);
+
+/**
+ * The shop's orders, as the hub knows them, live.
+ *
+ * Loads everything the hub has seen once (`GET /hub/ops?since=0`), then keeps up to
+ * date two ways: a live `order:new`/`order:updated` event re-fetches everything since
+ * the last seq it has seen (the exact same request the initial load makes, just with a
+ * non-zero `since`) and folds the result through `mergeOps` — so a live event and a
+ * reconnect's catch-up are, literally, the same code path. `order:synced` is handled
+ * separately (`applySynced`): it is not an op in the hub's log, just a drain result.
+ */
+export function useHubOrders(socket) {
+  // This hook is called unconditionally from KitchenDisplay.jsx (rules of hooks) even
+  // off a hub origin — where it must do NOTHING. `loading` starts false and every
+  // effect below bails on `isHubOrigin()` before touching the network or the socket,
+  // so a real dashboard (every store running today) never sees a stray request to a
+  // route ("/hub/ops") its own cloud server doesn't implement.
+  const [orders, setOrders] = useState([]);
+  const [loading, setLoading] = useState(isHubOrigin());
+  const [error, setError] = useState('');
+  const sinceRef = useRef(0);
+
+  const fetchSince = useCallback(async () => {
+    if (!isHubOrigin()) { setLoading(false); return; }
+    try {
+      const { data } = await axios.get('/hub/ops', { params: { since: sinceRef.current } });
+      const ops = Array.isArray(data?.ops) ? data.ops : [];
+      if (ops.length) {
+        sinceRef.current = ops.reduce((max, o) => Math.max(max, Number(o?.seq) || 0), sinceRef.current);
+        setOrders((prev) => mergeOps(prev, ops));
+      }
+      setError('');
+    } catch {
+      setError('Failed to load orders');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { fetchSince(); }, [fetchSince]);
+
+  useEffect(() => {
+    if (!isHubOrigin() || !socket) return;
+    const catchUp = () => fetchSince();
+    const onSynced = (result) => setOrders((prev) => applySynced(prev, result));
+    socket.on('order:new', catchUp);
+    socket.on('order:updated', catchUp);
+    socket.on('order:synced', onSynced);
+    return () => {
+      socket.off('order:new', catchUp);
+      socket.off('order:updated', catchUp);
+      socket.off('order:synced', onSynced);
+    };
+  }, [socket, fetchSince]);
+
+  return {
+    orders: orders.filter((o) => BOARD_STATUSES.has(o.status)),
+    loading,
+    error,
+    fetchOrders: fetchSince,
+  };
+}

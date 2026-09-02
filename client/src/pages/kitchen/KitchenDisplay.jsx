@@ -12,6 +12,8 @@ import usePullToRefresh from '../../hooks/usePullToRefresh.js';
 import PullIndicator from '../../components/ui/PullIndicator.jsx';
 import useKitchenOrders from './hooks/useKitchenOrders.js';
 import useKitchenActions from './hooks/useKitchenActions.js';
+import { isHubOrigin } from '../../services/hubOrigin.js';
+import { useHubOrders } from '../../services/hubOrders.js';
 import RailView from './RailView.jsx';
 import CafeView from './CafeView.jsx';
 import KdsOrderHeadline from './components/KdsOrderHeadline.jsx';
@@ -53,8 +55,35 @@ export default function KitchenDisplay() {
     return s?.chefCount || 2;
   }, [activeStation, stations]);
 
-  const { orders, cafeMakeNext, loading, error, setError, tick, stockMap, fetchOrders } =
-    useKitchenOrders({ restaurantId, railMode, activeStation, socket });
+  // A hub origin has no cloud `/orders` endpoint at all — the hub's whole design is
+  // "compute nothing, store and forward". `useKitchenOrders` is still called
+  // unconditionally (rules of hooks), but handed `restaurantId: null` on a hub, which
+  // makes its own fetch/socket-listener guards (`if (!restaurantId) return`) turn it
+  // into a no-op rather than pinging a route the hub answers with a 503 on every
+  // reconnect event. `useHubOrders` is the mirror image: it no-ops off a hub origin.
+  // Off a hub origin this whole block reduces to exactly what it was before — one
+  // hook doing nothing, the other doing everything, same as always.
+  const hubMode = isHubOrigin();
+  const cloudKitchen = useKitchenOrders({
+    restaurantId: hubMode ? null : restaurantId, railMode, activeStation, socket,
+  });
+  const hubKitchen = useHubOrders(socket);
+
+  const orders = hubMode ? hubKitchen.orders : cloudKitchen.orders;
+  // The cafe "make next" batching queue is computed cloud-side (todayReport-style
+  // aggregation) — the hub has no equivalent, so a hub-origin cafe/qsr board falls
+  // through to the generic per-order grid below rather than crashing on a shape it
+  // was never given.
+  const cafeMakeNext = hubMode ? null : cloudKitchen.cafeMakeNext;
+  const loading = hubMode ? hubKitchen.loading : cloudKitchen.loading;
+  const error = hubMode ? hubKitchen.error : cloudKitchen.error;
+  const setError = hubMode ? () => {} : cloudKitchen.setError;
+  const fetchOrders = hubMode ? hubKitchen.fetchOrders : cloudKitchen.fetchOrders;
+  // Urgency re-render tick and menu stock map are both driven independently of which
+  // order source is active (the tick is a bare interval; the stock map only ever
+  // updates off a `menu:stock_update` socket event the hub does not emit), so both
+  // stay sourced from `cloudKitchen` in every mode rather than being duplicated.
+  const { tick, stockMap } = cloudKitchen;
 
   // Installed tills have no browser refresh; the board is also the screen most hurt
   // by a dropped socket event on mobile data.
