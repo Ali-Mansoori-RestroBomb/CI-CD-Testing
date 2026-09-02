@@ -9,6 +9,9 @@ let mongoServer, Restaurant, Staff, MenuItem, Table;
 let restaurant, restaurantFlagOff, restaurantInactivePlan, restaurantOther;
 const HUB_TOKEN = 'tok-hub';
 const OTHER_TOKEN = 'tok-other';
+// A real-looking preset id — a custom-role staff member's access comes from the
+// CustomRole doc this points at (#28), not from anything on the Staff row itself.
+const CUSTOM_ROLE_ID = new mongoose.Types.ObjectId();
 
 describe('hubSnapshot — isDesignatedHub', () => {
   test('only the designated agent qualifies', () => {
@@ -85,6 +88,14 @@ before(async () => {
   await Staff.create([
     { restaurantId: restaurant._id, name: 'Cashier', email: 'c@x.com', passwordHash: 'cash-hash', role: 'cashier', isActive: true },
     { restaurantId: restaurant._id, name: 'Gone', email: 'g@x.com', passwordHash: 'gone-hash', role: 'cashier', isActive: false },
+    // A custom-role member: access comes entirely from CUSTOM_ROLE_ID's preset, plus
+    // whatever this row's own `permissions` narrows further (#28).
+    {
+      restaurantId: restaurant._id, name: 'Preset Staffer', email: 'preset@x.com', passwordHash: 'preset-hash',
+      role: 'custom', customRoleId: CUSTOM_ROLE_ID, permissions: ['inventory.view', 'orders.view'], isActive: true,
+    },
+    // A role that cannot use the POS at all — must never reach the roster.
+    { restaurantId: restaurant._id, name: 'Kitchen Hand', email: 'kitchen@x.com', passwordHash: 'kitchen-hash', role: 'kitchen', isActive: true },
   ]);
   await MenuItem.create({
     restaurantId: restaurant._id,
@@ -143,7 +154,10 @@ describe('hubSnapshot — buildSnapshot', () => {
   test('carries the owner and active staff, with their hashes', async () => {
     const snap = await buildSnapshot(restaurant._id);
     const emails = snap.staff.map((s) => s.email).sort();
-    assert.deepEqual(emails, ['c@x.com', 'o@x.com']);
+    // c@x.com (cashier) + o@x.com (owner) + preset@x.com (custom role, POS-eligible).
+    // g@x.com (deactivated) and kitchen@x.com (kitchen role) must NOT appear — each has
+    // its own dedicated test below.
+    assert.deepEqual(emails, ['c@x.com', 'o@x.com', 'preset@x.com']);
     assert.equal(snap.staff.find((s) => s.email === 'o@x.com').role, 'owner');
     assert.ok(snap.staff.every((s) => typeof s.passwordHash === 'string' && s.passwordHash.length > 0));
   });
@@ -151,6 +165,21 @@ describe('hubSnapshot — buildSnapshot', () => {
   test('omits deactivated staff — a sacked cashier must not be able to log in on the hub', async () => {
     const snap = await buildSnapshot(restaurant._id);
     assert.ok(!snap.staff.some((s) => s.email === 'g@x.com'));
+  });
+
+  test('a custom-role member carries customRoleId and permissions intact — the hub has to enforce against them (2B)', async () => {
+    const snap = await buildSnapshot(restaurant._id);
+    const preset = snap.staff.find((s) => s.email === 'preset@x.com');
+    assert.ok(preset, 'the custom-role staff member must be present');
+    assert.equal(preset.role, 'custom');
+    assert.equal(typeof preset.customRoleId, 'string');
+    assert.equal(preset.customRoleId, String(CUSTOM_ROLE_ID));
+    assert.deepEqual(preset.permissions, ['inventory.view', 'orders.view']);
+  });
+
+  test('a kitchen-role member never reaches the roster — that role cannot use the POS', async () => {
+    const snap = await buildSnapshot(restaurant._id);
+    assert.ok(!snap.staff.some((s) => s.email === 'kitchen@x.com'));
   });
 
   test('never leaks credentials — a structural scan, not a name-by-name guess', async () => {
