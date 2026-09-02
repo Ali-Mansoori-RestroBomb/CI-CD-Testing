@@ -96,4 +96,34 @@ describe('hubSwitch — switchToHub', () => {
     expect(switchToHub({ hubUrl: 'http://192.168.999.1:7180', pathname: '/', cart: null, nav })).toBe(false);
     expect(nav.assign).not.toHaveBeenCalled();
   });
+
+  // The port group used to be validated by digit COUNT (\d{2,5}), not by numeric
+  // range — so "99999" and "65536" (5 digits, same shape as a real port) passed,
+  // even though neither is a valid TCP port, and a browser's URL parser throws on
+  // them. A real numeric bound is the only thing that tells "65535" (valid) apart
+  // from "99999" (not) or "65536" (one past the top of the range).
+  it('accepts a port at the edges of the valid TCP range', () => {
+    expect(isSafeHubUrl('http://192.168.0.10:80')).toBe(true);
+    expect(isSafeHubUrl('http://192.168.0.10:65535')).toBe(true);
+  });
+
+  it('refuses a port outside the valid TCP range even though it matches a digit-count shape', () => {
+    const nav = { assign: vi.fn() };
+    expect(isSafeHubUrl('http://192.168.0.10:99999')).toBe(false);
+    expect(isSafeHubUrl('http://192.168.0.10:65536')).toBe(false);
+    expect(switchToHub({ hubUrl: 'http://192.168.0.10:99999', pathname: '/', cart: null, nav })).toBe(false);
+    expect(switchToHub({ hubUrl: 'http://192.168.0.10:65536', pathname: '/', cart: null, nav })).toBe(false);
+    expect(nav.assign).not.toHaveBeenCalled();
+  });
+
+  // Belt and braces beyond isSafeHubUrl: location.assign can still throw for reasons
+  // outside our control, and this call sits on the offline-detection path, so it
+  // must not be allowed to propagate out of switchToHub.
+  it('returns false instead of throwing when nav.assign itself throws', () => {
+    const nav = { assign: vi.fn(() => { throw new DOMException('blocked', 'SecurityError'); }) };
+    let result;
+    expect(() => { result = switchToHub({ hubUrl: HUB, pathname: '/', cart: null, nav }); }).not.toThrow();
+    expect(result).toBe(false);
+    expect(nav.assign).toHaveBeenCalledOnce();
+  });
 });
