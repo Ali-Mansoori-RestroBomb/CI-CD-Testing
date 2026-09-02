@@ -5,11 +5,6 @@ import path from 'node:path';
 import { readLocalVersion } from '../bundleStore.js';
 import { createHubApi } from './api.js';
 import { createAuth } from './auth.js';
-// Not used directly by this file yet — the next task extends describeHub() to report
-// snapshot state and needs this import already in place. Referenced below (as a no-op)
-// so an unused-import lint rule doesn't flag it in the meantime.
-import { readSnapshot } from './snapshotStore.js';
-void readSnapshot;
 
 /** One message for every "no complete bundle on disk" response, wherever it's sent from. */
 const NOT_READY_MSG = 'Hub not ready — the dashboard has not been downloaded yet.';
@@ -116,6 +111,19 @@ export async function startHubServer({
       return res.status(404).type('text/plain').send('not found');
     }
     sendIndex(res);
+  });
+
+  // Error-handling middleware, last in the stack (Express finds it by signature —
+  // four args — not position, but "last" is the standard place so it always sits
+  // after everything that could throw or call next(err)). Without this, an error
+  // anywhere upstream — a cookie's decodeURIComponent choking on malformed percent-
+  // encoding, express.json() choking on a malformed body — falls through to
+  // Express's own default handler, which answers with a text/html 500 carrying a
+  // full stack trace, local file paths included. This is a server bound to the shop
+  // LAN; it must never hand that out to whoever can reach it, session or not.
+  app.use((err, req, res, _next) => {
+    const status = Number.isInteger(err?.status) && err.status >= 400 && err.status < 600 ? err.status : 500;
+    res.status(status).json({ error: 'Bad request' });
   });
 
   const server = await new Promise((resolve, reject) => {

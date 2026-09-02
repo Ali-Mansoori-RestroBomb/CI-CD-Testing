@@ -4,13 +4,28 @@ import { readSnapshot } from './snapshotStore.js';
 
 export const HUB_COOKIE = 'rb_hub_auth';
 
-/** Parse one cookie without pulling in cookie-parser — the agent takes no new deps. */
+/**
+ * Parse one cookie without pulling in cookie-parser — the agent takes no new deps.
+ *
+ * Resolves first-wins on a duplicate name (returns on the first match found while
+ * scanning left to right), which differs from the last-wins convention some parsers
+ * use — worth knowing if a caller ever sends the cookie twice.
+ */
 function readCookie(req, name) {
   const raw = req.headers?.cookie;
   if (!raw) return null;
   for (const part of raw.split(';')) {
     const [k, ...v] = part.trim().split('=');
-    if (k === name) return decodeURIComponent(v.join('='));
+    if (k === name) {
+      try {
+        return decodeURIComponent(v.join('='));
+      } catch {
+        // Malformed percent-encoding (e.g. a bare "%"). Fail closed — treat it the
+        // same as no cookie at all rather than letting URIError bubble up as a 500
+        // with a stack trace, on a path that requires no session to reach.
+        return null;
+      }
+    }
   }
   return null;
 }
@@ -41,7 +56,11 @@ export function createHubApi({ snapshotDir, auth }) {
   router.post('/auth/login', async (req, res) => {
     const identifier = req.body?.email || req.body?.phone || req.body?.identifier;
     const result = await auth.login(identifier, req.body?.password);
-    if (!result) return res.status(401).json({ error: 'Could not sign you in' });
+    // `login()` returns null on a plain miss and `{ error: 'ambiguous' }` when two
+    // roster entries share an identifier — neither is a session. Same 401 message
+    // either way: it must not tell a caller on the shop wifi WHICH case it was, or
+    // that would itself leak that a given email appears twice in the roster.
+    if (!result || result.error) return res.status(401).json({ error: 'Could not sign you in' });
     // HttpOnly so a script on the page cannot read it, mirroring the cloud. No Secure
     // flag: this origin is plain http by necessity, and setting it would stop the
     // cookie being stored at all.
@@ -74,10 +93,14 @@ export function createHubApi({ snapshotDir, auth }) {
 
   router.get(`${RID}`, ...withSnapshot((snap, _req, res) => res.json(snap.restaurant)));
 
-  router.get(`${RID}/menu/order-items`, ...withSnapshot((snap, _req, res) =>
-    res.json({ items: snap.menuItems, categories: snap.categories })));
+  // Bare arrays, matching the cloud's controllers exactly (menu.controller.js's
+  // getOrderItems, table.controller.js's list) — not `{ items: [...] }` /
+  // `{ tables: [...] }`. Callers that don't shape-check (TakeOrderPage.jsx among
+  // them) call .find/.filter/.map straight on the response; wrapping it would 200
+  // and then crash the page on the very first array method.
+  router.get(`${RID}/menu/order-items`, ...withSnapshot((snap, _req, res) => res.json(snap.menuItems)));
 
-  router.get(`${RID}/tables`, ...withSnapshot((snap, _req, res) => res.json({ tables: snap.tables })));
+  router.get(`${RID}/tables`, ...withSnapshot((snap, _req, res) => res.json(snap.tables)));
 
   router.get(`${RID}/frequent-items`, ...withSnapshot((_snap, _req, res) => res.json([])));
 

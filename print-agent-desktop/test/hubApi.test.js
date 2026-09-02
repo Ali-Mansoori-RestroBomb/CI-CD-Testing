@@ -69,13 +69,26 @@ describe('hub api', () => {
 
   test('the menu comes from the snapshot, addressed BOTH ways the client addresses it', async () => {
     const { cookie } = await login();
-    // QsrPosPage asks by id; other screens ask by `me`. Both must work.
+    // QsrPosPage asks by id; other screens ask by `me`. Both must work. The response
+    // is a BARE array, matching menu.controller.js's getOrderItems exactly — not
+    // `{ items: [...] }` — because a caller that doesn't shape-check (TakeOrderPage.jsx)
+    // calls array methods straight on it.
     for (const rid of ['me', '507f1f77bcf86cd799439011']) {
       const r = await fetch(`${base}/api/v1/restaurants/${rid}/menu/order-items`, { headers: { cookie } });
       const body = await r.json();
       assert.equal(r.status, 200, `/${rid}/menu/order-items must answer`);
-      assert.equal(body.items[0].name, 'Flat White');
+      assert.ok(Array.isArray(body), 'menu/order-items must be a bare array, like the cloud');
+      assert.equal(body[0].name, 'Flat White');
     }
+  });
+
+  test('tables come back as a bare array too, matching table.controller.js exactly', async () => {
+    const { cookie } = await login();
+    const r = await fetch(`${base}/api/v1/restaurants/me/tables`, { headers: { cookie } });
+    const body = await r.json();
+    assert.equal(r.status, 200);
+    assert.ok(Array.isArray(body), 'tables must be a bare array — TablesPage.jsx calls .find/.filter/.map straight on it');
+    assert.equal(body[0].name, 'T1');
   });
 
   test('an endpoint the hub still does not implement is 503, not 404 and not HTML', async () => {
@@ -102,5 +115,55 @@ describe('hub api', () => {
       });
       assert.equal(r.status, 401);
     } finally { await h.close(); fs.rmSync(bare, { recursive: true, force: true }); }
+  });
+
+  test('a malformed cookie value fails closed with a clean 401, not a decode crash', async () => {
+    // decodeURIComponent throws on a bare "%" — this must be treated as "no cookie",
+    // not surfaced as a 500 with a stack trace, on a path that requires no session.
+    const r = await fetch(`${base}/api/v1/auth/me`, { headers: { cookie: 'rb_hub_auth=%' } });
+    assert.equal(r.status, 401);
+    assert.match(r.headers.get('content-type'), /application\/json/);
+    const body = await r.json();
+    assert.ok(body.error);
+  });
+
+  test('a malformed JSON body gets a clean JSON error, not an HTML stack trace', async () => {
+    const r = await fetch(`${base}/api/v1/auth/login`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: '{not-valid-json',
+    });
+    assert.notEqual(r.status, 200);
+    assert.match(r.headers.get('content-type'), /application\/json/, 'must never fall back to Express\'s default HTML error page');
+    const body = await r.json();
+    assert.ok(body.error);
+    assert.doesNotMatch(body.error, /at\s+\S+\s+\(.*:\d+:\d+\)/, 'must not leak a stack trace');
+  });
+
+  test('an ambiguous identifier (two staff sharing an email) is rejected, not silently signed in as undefined', async () => {
+    const dupDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rb-hubapi-dup-'));
+    fs.mkdirSync(path.join(dupDir, 'files'), { recursive: true });
+    fs.writeFileSync(path.join(dupDir, 'VERSION'), 'v1');
+    fs.writeFileSync(path.join(dupDir, 'files', 'index.html'), '<html><head></head><body>POS</body></html>');
+    fs.writeFileSync(path.join(dupDir, 'snapshot.json'), JSON.stringify({
+      version: 'snap1',
+      restaurant: { name: 'Dup Cafe' },
+      categories: [], menuItems: [], tables: [],
+      staff: [
+        { id: 's1', name: 'A', email: 'dup@x.com', role: 'cashier', passwordHash: bcrypt.hashSync(PASSWORD, 8) },
+        { id: 's2', name: 'B', email: 'dup@x.com', role: 'cashier', passwordHash: bcrypt.hashSync(PASSWORD, 8) },
+      ],
+    }));
+    const h = await startHubServer({ port: 0, bundleDir: dupDir, snapshotDir: dupDir, info: () => ({}) });
+    try {
+      const r = await fetch(`http://127.0.0.1:${h.port}/api/v1/auth/login`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ email: 'dup@x.com', password: PASSWORD }),
+      });
+      assert.equal(r.status, 401, 'an ambiguous identifier must never reach the success path');
+      assert.equal(r.headers.get('set-cookie'), null, 'must not set a cookie for a non-session');
+      const body = await r.json();
+      assert.ok(body.error);
+      assert.doesNotMatch(body.error, /ambiguous/i, 'must not tell the caller WHY, or that leaks the collision itself');
+    } finally { await h.close(); fs.rmSync(dupDir, { recursive: true, force: true }); }
   });
 });

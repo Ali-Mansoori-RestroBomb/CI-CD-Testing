@@ -119,10 +119,13 @@ describe('hub server', () => {
 
   test('an unimplemented POST /api/v1/* path also gets a JSON 503, not a 200 HTML "success"', async () => {
     // The dangerous case: an API POST (e.g. placing an order) must never silently 200
-    // with HTML, or the client's offline layer thinks the request worked. Writes
-    // (orders) arrive with the op-log in a later plan — auth/login itself is now
-    // implemented (Task 4), which is exactly why this example moved off of it.
-    const res = await fetch(`${base}/api/v1/restaurants/me/orders`, {
+    // with HTML, or the client's offline layer thinks the request worked. This test's
+    // example path has already had to move once — it was originally /auth/login,
+    // which Task 4 then implemented for real, and /restaurants/me/orders is a named
+    // future write path too (the op-log plan). Deliberately absurd instead: a path no
+    // real feature will ever want, so this test never again needs to chase a route
+    // that became real out from under it.
+    const res = await fetch(`${base}/api/v1/__definitely-not-a-route`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ items: [] }),
