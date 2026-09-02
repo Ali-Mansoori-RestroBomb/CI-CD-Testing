@@ -51,4 +51,50 @@ describe('HubSection', () => {
     await userEvent.click(await screen.findByRole('button', { name: /make this the hub/i }));
     await waitFor(() => expect(api.saveHub).toHaveBeenCalledWith({ agentId: 'a-1', port: 7180 }));
   });
+
+  it('renders nothing when the offline hub is not enabled for this restaurant', async () => {
+    // The server always nulls hubUrl when the flag is off (see shape() in
+    // hubDesignation.controller.js) — this fixture matches that real contract rather
+    // than an enabled:false/hubUrl:truthy combination that can't actually occur.
+    api.fetchHub.mockResolvedValue({ ...PAYLOAD, enabled: false, agentId: null, hubUrl: null });
+    const { container } = render(<HubSection />);
+    await waitFor(() => expect(api.fetchHub).toHaveBeenCalled());
+    // Give the resolved fetch a tick to flow through state before asserting emptiness.
+    await waitFor(() => expect(container).toBeEmptyDOMElement());
+  });
+
+  it('keeps the device list on screen when a save fails, and shows the error inline', async () => {
+    api.fetchHub.mockResolvedValue({ ...PAYLOAD, agentId: null, hubUrl: null });
+    api.saveHub.mockRejectedValue({ response: { data: { error: 'Agent unreachable' } } });
+    render(<HubSection />);
+    await userEvent.click(await screen.findByRole('button', { name: /make this the hub/i }));
+    expect(await screen.findByText('Agent unreachable')).toBeInTheDocument();
+    // The panel — header and device list — is still there; a failed save does not
+    // wipe the screen the owner was just looking at.
+    expect(screen.getByText('Counter PC')).toBeInTheDocument();
+    expect(screen.getByText('Kitchen tablet')).toBeInTheDocument();
+  });
+
+  it('still shows just the message when the INITIAL load fails (nothing to keep on screen)', async () => {
+    api.fetchHub.mockRejectedValue({ response: { data: { error: 'Could not reach the server' } } });
+    render(<HubSection />);
+    expect(await screen.findByText('Could not reach the server')).toBeInTheDocument();
+    expect(screen.queryByText('Offline server')).not.toBeInTheDocument();
+  });
+
+  it('still renders the device list when localStorage.setItem throws (private/incognito mode)', async () => {
+    const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('SecurityError: setItem is not allowed');
+    });
+    try {
+      api.fetchHub.mockResolvedValue(PAYLOAD);
+      render(<HubSection />);
+      // setState (and therefore the render) happens before the try/catch around
+      // localStorage — the throw must not stop the panel from appearing.
+      expect(await screen.findByText('Counter PC')).toBeInTheDocument();
+      expect(screen.getByText('Kitchen tablet')).toBeInTheDocument();
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });

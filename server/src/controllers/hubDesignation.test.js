@@ -70,6 +70,10 @@ describe('hubDesignation — setHub (cross-tenant guard)', () => {
       orderType: 'delivery',
       owner: { name: 'A', email: 'huba@test.com', phone: '0000000001', passwordHash: 'h' },
       plan: { tier: 'starter', isActive: true },
+      // offlineHub ON for A — the rest of this suite exercises designation mechanics,
+      // not the flag gate itself (that has its own describe block below), and B is
+      // left at the schema default (off) specifically to cover the gated case.
+      flags: { offlineHub: true },
       printAgents: [{ token: 'tok-a', agentId: 'a-1', platform: 'windows', createdAt: new Date() }],
     });
     restaurantB = await Restaurant.create({
@@ -135,5 +139,36 @@ describe('hubDesignation — setHub (cross-tenant guard)', () => {
     const fresh = await Restaurant.findById(restaurantA._id).lean();
     assert.equal(fresh.hub.agentId, null);
     assert.equal(fresh.hub.designatedAt, null);
+  });
+
+  describe('flags.offlineHub gate', () => {
+    // The offline hub stays off everywhere until switched on per outlet. restaurantB
+    // is left at the schema default — flags.offlineHub: false — specifically so it can
+    // stand in for a shop that has not had the feature turned on; restaurantA has it
+    // on from setup, standing in for a shop that has.
+
+    test('a restaurant without flags.offlineHub cannot designate a hub', async () => {
+      const before_ = await Restaurant.findById(restaurantB._id).lean();
+      const res = await callSetHub(restaurantB._id, { agentId: 'b-1', port: 7180 });
+      assert.equal(res.statusCode, 403);
+      assert.equal(res.body.error, 'Offline hub is not enabled for this restaurant');
+      const after_ = await Restaurant.findById(restaurantB._id).lean();
+      // The refusal left no trace — same as the cross-tenant guard above.
+      assert.deepEqual(after_.hub, before_.hub);
+    });
+
+    test('a restaurant with flags.offlineHub can designate a hub', async () => {
+      const res = await callSetHub(restaurantA._id, { agentId: 'a-1', port: 7180 });
+      assert.equal(res.statusCode, 200);
+      assert.equal(res.body.agentId, 'a-1');
+      const fresh = await Restaurant.findById(restaurantA._id).lean();
+      assert.equal(fresh.hub.agentId, 'a-1');
+    });
+
+    test('the 403 fires even when clearing (agentId: null) — the flag gates every write, not just designation', async () => {
+      const res = await callSetHub(restaurantB._id, { agentId: null });
+      assert.equal(res.statusCode, 403);
+      assert.equal(res.body.error, 'Offline hub is not enabled for this restaurant');
+    });
   });
 });

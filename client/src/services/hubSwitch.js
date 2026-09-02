@@ -27,6 +27,14 @@ const OCTET = '(25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)';
  * A private dotted quad, built from strict octets end to end (including the varying
  * positions inside the 192.168 / 10 / 172.16-31 prefixes, so "192.168.010.1" and
  * "192.168.999.1" are both refused, not just out-of-range ones in an obvious spot).
+ *
+ * 127.0.0.1 is deliberately included here even though the server's `preferPrivate`
+ * (server/src/controllers/hubDesignation.controller.js) never emits it: this is the
+ * till's OWN address for itself, a secure context and the best case in the whole
+ * design, so the client accepts it while the server simply never advertises it to
+ * other devices. Do not remove it, and do not "fix" the server to match by treating
+ * loopback as a shareable private range — the agent already filters internal
+ * addresses at source (lanAddress.js), so the server side can never emit it anyway.
  */
 const PRIVATE_HOST = new RegExp(
   '^('

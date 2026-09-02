@@ -36,7 +36,16 @@ export default function HubSection() {
     finally { setSaving(false); }
   };
 
-  if (error) return <p className="text-sm text-red-600">{error}</p>;
+  // Off means off, per outlet, until Plan 2 ships (see the plan's self-review). Not a
+  // disabled panel or a teaser — an owner who cannot use this feature does not benefit
+  // from seeing it, and showing an interactive panel here would let them persist
+  // Restaurant.hub anyway (the server refuses the write regardless, but the UI should
+  // not offer what it cannot deliver).
+  if (state && !state.enabled) return null;
+
+  // A failed INITIAL load has nothing underneath it to keep on screen — no device list
+  // exists yet — so the error message is the whole story here.
+  if (error && !state) return <p className="text-sm text-red-600">{error}</p>;
   if (!state) return <p className="text-sm text-gray-500">Loading…</p>;
 
   return (
@@ -48,6 +57,13 @@ export default function HubSection() {
           own — staff do not need to do anything.
         </p>
       </header>
+
+      {error && (
+        // A save failure (e.g. a transient blip while clicking "Make this the hub")
+        // must not blank the panel the owner is looking at — it stays right here, next
+        // to the list and the button they can just try again.
+        <p className="text-sm text-red-600" role="alert">{error}</p>
+      )}
 
       <ul className="divide-y divide-gray-200 rounded-lg border border-gray-200">
         {state.agents.map((a) => {

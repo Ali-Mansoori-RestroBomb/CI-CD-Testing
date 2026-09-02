@@ -15,6 +15,14 @@ const AGENT_STALE_MS = 90_000;
  * to navigate to — the worst failure mode, since the owner sees a hub configured and
  * nothing happens during an outage. A shop whose counter PC has only a non-private
  * address genuinely has no reachable hub, so null is the honest answer.
+ *
+ * Deliberately NOT treating 127.0.0.1 as private, unlike the client's `isSafeHubUrl`:
+ * that asymmetry is intentional, not a gap to close. `isSafeHubUrl` accepts loopback
+ * because it is the till's own address for itself; this function must never
+ * *advertise* loopback to OTHER devices, for whom it would resolve to themselves, not
+ * the hub. The agent already filters internal addresses at source (lanAddress.js), so
+ * this path can never actually receive 127.0.0.1 anyway — do not add it here to
+ * "match" the client.
  */
 function preferPrivate(addresses) {
   const isPrivate = (a) => /^192\.168\./.test(a) || /^10\./.test(a)
@@ -72,6 +80,17 @@ export async function getHub(req, res, next) {
 
 export async function setHub(req, res, next) {
   try {
+    const r = await Restaurant.findById(req.user.restaurantId).select('flags hub printAgents');
+    if (!r) return res.status(404).json({ error: 'Restaurant not found' });
+    // The real gate: the offline hub is off everywhere until enabled per outlet
+    // (flags.offlineHub). getHub is harmless to read while off — it always answers
+    // enabled: false / hubUrl: null — but setHub is a write, and a restaurant without
+    // the flag must not be able to persist Restaurant.hub at all, regardless of what
+    // any client happens to render.
+    if (!r.flags?.offlineHub) {
+      return res.status(403).json({ error: 'Offline hub is not enabled for this restaurant' });
+    }
+
     const agentId = req.body?.agentId ? String(req.body.agentId).slice(0, 200) : null;
     // Only an ABSENT port falls back to the default — a malformed one ("abc", "")
     // must 400 rather than silently becoming 7180, same as an out-of-range one does.
@@ -85,8 +104,6 @@ export async function setHub(req, res, next) {
     }
     if (port < 1024 || port > 65535) return res.status(400).json({ error: 'port must be between 1024 and 65535' });
 
-    const r = await Restaurant.findById(req.user.restaurantId).select('flags hub printAgents');
-    if (!r) return res.status(404).json({ error: 'Restaurant not found' });
     if (agentId && !(r.printAgents || []).some((a) => a.agentId === agentId)) {
       return res.status(400).json({ error: 'That device is not paired with this restaurant' });
     }
