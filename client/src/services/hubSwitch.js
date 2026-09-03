@@ -13,6 +13,15 @@ const COOLDOWN_MS = 5 * 60 * 1000;
 
 /** Browsers vary on URL length; stay well under the most conservative practical limit. */
 const MAX_HANDOFF_CHARS = 8000;
+/**
+ * How old a handed-over cart may be. Sized to cover the real path and exclude the
+ * dangerous one: the Android shell refreshes its stored handoff URL every 60s and
+ * probes the hub for up to 3s before swapping, so a genuine failover arrives well
+ * inside this. A tablet relaunched minutes later does not.
+ */
+const MAX_HANDOFF_AGE_MS = 90 * 1000;
+/** Tablets drift. A stamp slightly in the future is skew, not evidence of a forgery. */
+const CLOCK_SKEW_MS = 60 * 1000;
 
 /**
  * Strict decimal octet: 0-255, no leading zeros. Mirrors the octet alternation in
@@ -82,11 +91,14 @@ export function isSafeHubUrl(url) {
  * server, so it cannot land in an access log. Here it also simply has to survive an
  * origin change, which nothing else the page holds does.
  */
-export function buildHandoffUrl(hubUrl, pathname, cart) {
+export function buildHandoffUrl(hubUrl, pathname, cart, now = Date.now()) {
   const base = `${hubUrl}${pathname || '/'}`;
   if (!cart) return base;
   let encoded;
-  try { encoded = btoa(unescape(encodeURIComponent(JSON.stringify(cart)))); }
+  // Stamped so the reader can tell a cart in flight from a cart left over. The
+  // Android shell holds this URL for up to a poll interval before it is ever used,
+  // and holds it indefinitely if the switch never happens — see readHandoff.
+  try { encoded = btoa(unescape(encodeURIComponent(JSON.stringify({ ...cart, _rbts: now })))); }
   catch { return base; }
   const full = `${base}#rbhandoff=${encoded}`;
   // A cart too big for a URL is dropped whole rather than truncated: half a cart
@@ -94,12 +106,30 @@ export function buildHandoffUrl(hubUrl, pathname, cart) {
   return full.length > MAX_HANDOFF_CHARS ? base : full;
 }
 
-/** The cart handed over by the previous origin, if any. */
-export function readHandoff() {
+/**
+ * The cart handed over by the previous origin, if any.
+ *
+ * Refused if it cannot be shown to be FRESH, because a stale one is not a lost
+ * cart — it is a DUPLICATE ORDER. The Android shell asks the page for a handoff
+ * URL on a poll and keeps the answer until a switch happens, so the sequence
+ * "punch, cart clears, tablet relaunches later in the outage" would otherwise
+ * restore a cart that has already been rung up and send it to the hub a second
+ * time. The customer is charged twice and the kitchen cooks it twice.
+ *
+ * A missing stamp is refused for the same reason: unverifiable freshness gets the
+ * safe answer, not the convenient one. The window comfortably covers the real
+ * path (a poll interval plus a probe) and excludes a relaunch.
+ */
+export function readHandoff(now = Date.now()) {
   try {
     const m = (window.location.hash || '').match(/rbhandoff=([^&]+)/);
     if (!m) return null;
-    return JSON.parse(decodeURIComponent(escape(atob(m[1]))));
+    const parsed = JSON.parse(decodeURIComponent(escape(atob(m[1]))));
+    const ts = Number(parsed?._rbts);
+    if (!Number.isFinite(ts) || now - ts > MAX_HANDOFF_AGE_MS || ts > now + CLOCK_SKEW_MS) return null;
+    // The stamp is transport, not cart state — never hand it to the screen.
+    const { _rbts, ...cart } = parsed;
+    return cart;
   } catch {
     return null;
   }

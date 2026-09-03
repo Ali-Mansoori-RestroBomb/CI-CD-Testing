@@ -34,6 +34,44 @@ describe('hubSwitch — buildHandoffUrl', () => {
     window.location.hash = '';
     expect(readHandoff()).toBeNull();
   });
+
+  it('refuses a cart old enough to have been punched already', () => {
+    // The money case, not a tidiness case. The Android shell keeps the handoff URL
+    // it last polled for and uses it whenever a switch happens; if the cart was
+    // rung up and cleared in between, restoring it sends the same order to the hub
+    // a second time — charged twice, cooked twice.
+    const cart = { surface: 'take-order', items: [{ n: 'Undhiyu', q: 2 }] };
+    const t0 = 1_000_000_000_000;
+    const url = buildHandoffUrl('http://h:7180', '/take-order', cart, t0);
+    window.location.hash = url.slice(url.indexOf('#'));
+
+    expect(readHandoff(t0 + 5_000)).toEqual(cart);        // a real failover
+    expect(readHandoff(t0 + 5 * 60_000)).toBeNull();      // a later relaunch
+  });
+
+  it('refuses a handoff with no timestamp at all', () => {
+    // Unverifiable freshness gets the safe answer. A fragment from an older build,
+    // or one someone pasted, cannot be shown not to be a duplicate.
+    const encoded = btoa(unescape(encodeURIComponent(JSON.stringify({ surface: 'qsr-pos', items: [] }))));
+    window.location.hash = `#rbhandoff=${encoded}`;
+    expect(readHandoff()).toBeNull();
+  });
+
+  it('does not leak the timestamp into restored cart state', () => {
+    const cart = { surface: 'qsr-pos', items: [] };
+    const url = buildHandoffUrl('http://h:7180', '/qsr-pos', cart, 1_000);
+    window.location.hash = url.slice(url.indexOf('#'));
+    expect(readHandoff(1_500)).not.toHaveProperty('_rbts');
+  });
+
+  it('tolerates a tablet whose clock runs slightly fast', () => {
+    // Cheap tablets drift. A stamp a little in the future is skew, not a forgery,
+    // and refusing it would lose a real cart.
+    const cart = { surface: 'qsr-pos', items: [{ n: 'Chai', q: 1 }] };
+    const url = buildHandoffUrl('http://h:7180', '/qsr-pos', cart, 1_000_000_030_000);
+    window.location.hash = url.slice(url.indexOf('#'));
+    expect(readHandoff(1_000_000_000_000)).toEqual(cart);
+  });
 });
 
 describe('hubSwitch — switchToHub', () => {
