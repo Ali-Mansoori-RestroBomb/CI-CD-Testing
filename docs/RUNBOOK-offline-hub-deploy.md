@@ -223,7 +223,18 @@ Printing STOPS while the agent restarts. Everything else here is reversible in s
 step that can visibly hurt service, so treat it as the only real risk.
 
 - [ ] Pick a genuine lull. Tell the counter staff what is about to happen.
-- [ ] Stop the old agent, install the new EXE, start it. Expect well under a minute.
+- [ ] Stop the old agent, install the new EXE, and **start it with Run as administrator**.
+
+      Elevation is not optional. Without it two things fail, and only one of them is visible:
+      `schtasks /Create ... ERROR: Access is denied` scrolls past in the console, so the agent never
+      registers its boot task and will NOT come back after a power cut — and a power cut and an
+      outage are usually the same event, which is precisely when the hub is needed. Printing also
+      does not work unelevated. Started by Windows at boot the task runs `/RL HIGHEST`, so the agent
+      is elevated there; started by hand it is not, and it looks like a broken build rather than a
+      missing right. This cost a rollback at a live shop on 2026-09-03.
+
+- [ ] The agent logs to the console only — there is no log file. If anything looks wrong, run the EXE
+      from an **administrator Command Prompt** rather than double-clicking it, or you get silence.
 - [ ] **Immediately** place one real order and confirm the KOT and the bill both print.
 - [ ] If anything does not print: reinstall the previous EXE straight away. Do not debug during
       service — the shop's printing matters more than today's rollout.
