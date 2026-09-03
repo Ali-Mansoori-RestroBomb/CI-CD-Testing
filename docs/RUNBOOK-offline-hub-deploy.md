@@ -170,3 +170,67 @@ back, redeploy the prior SHA; the agent tolerates the bundle endpoints disappear
   reconnect.
 - The customer scan-to-order PWA is **not** served by the hub. Customers cannot self-order during an
   outage; staff punch for them.
+
+---
+
+## Appendix: setting up while the shop is mid-service
+
+Written for JK, where the install happens during trading rather than on a quiet morning. The ordering
+matters: everything in Phases 1 and 3 is invisible to a working till, Phase 2 is the only step that
+interrupts anything, and Phase 4 cannot honestly be done during service at all.
+
+### Phase 0 — before leaving (nothing touches the shop)
+
+- [ ] Cloud server deployed. The hub endpoints are additive: no existing store's behaviour changes,
+      and every store's flag stays off.
+- [ ] Windows agent EXE built and on a USB stick, **plus a copy of the currently installed version**
+      next to it. The rollback matters more than the upgrade.
+- [ ] Hub exercised end to end on a development machine with the WAN actually unplugged.
+
+### Phase 1 — at the shop, zero disruption (safe during service)
+
+- [ ] **DHCP reservation** for the counter PC on the router — a reservation, not an IP change, so it
+      takes effect at the next lease renewal and drops nothing now. Note the address.
+- [ ] **Firewall rule** on the counter PC. No restart, no interruption:
+      ```
+      netsh advfirewall firewall add rule name="RestroBomb Offline Hub" ^
+        dir=in action=allow protocol=TCP localport=7180
+      ```
+- [ ] **Install the Android shell on a spare tablet**, never on a till that is currently taking
+      orders. Working tablets keep using the browser PWA; the shell coexists with it.
+
+### Phase 2 — the one disruptive step: replacing the print agent
+
+Printing STOPS while the agent restarts. Everything else here is reversible in seconds; this is the
+step that can visibly hurt service, so treat it as the only real risk.
+
+- [ ] Pick a genuine lull. Tell the counter staff what is about to happen.
+- [ ] Stop the old agent, install the new EXE, start it. Expect well under a minute.
+- [ ] **Immediately** place one real order and confirm the KOT and the bill both print.
+- [ ] If anything does not print: reinstall the previous EXE straight away. Do not debug during
+      service — the shop's printing matters more than today's rollout.
+
+### Phase 3 — switch it on (safe during service)
+
+The hub is inert while the internet is up, so enabling it mid-service changes nothing a customer sees.
+
+- [ ] `node src/scripts/set-store-flag.js offlineHub on "<store>" --apply`
+- [ ] Settings > Offline server > designate the counter PC.
+- [ ] Wait, then re-open the panel and confirm it says it has copied the menu, with a timestamp.
+      Until that line appears the hub holds no menu and no staff roster, and an outage would strand
+      the shop. This takes a few minutes; do not skip the confirmation.
+
+### Phase 4 — the validation, which service does not allow
+
+Proving failover means taking the internet away, and that interrupts trading. There is no version of
+this that is both honest and invisible.
+
+- [ ] Do it **before opening or after close**: unplug the WAN, punch an order from a tablet, confirm
+      the KOT prints and the kitchen screen shows it, restore the WAN, confirm the order reaches the
+      cloud exactly once and the day's total is right.
+
+If it genuinely must happen during service, a two-minute WAN unplug in a lull with staff briefed is
+the only workable form, and someone must be watching the tills throughout.
+
+**Do not treat an installed hub as a working hub until Phase 4 has passed.** An untested failover
+reveals itself during a real outage, which is the exact moment nobody is free to debug it.
