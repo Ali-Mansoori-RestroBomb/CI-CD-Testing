@@ -26,7 +26,16 @@ import { readHandoff, clearHandoff } from './hubSwitch.js';
  */
 export const CART_SURFACES = {
   qsrPos: 'qsr-pos',
+  /** The spot-map's counter/takeaway grid — `ItemGridCart`, mounted by `CounterMode`. */
   spotMapCart: 'spotmap-cart',
+  /**
+   * The dine-in punch screen — `OrderScreen`, mounted by `SpotMapPage` when a
+   * captain taps a spot. Its own entry rather than sharing `spotMapCart`: the two
+   * screens hold different state (this one also carries the customer row and the
+   * dine-in/takeaway channel), so a cart handed from one must not be poured into
+   * the other.
+   */
+  spotMapOrder: 'spotmap-order',
 };
 
 /**

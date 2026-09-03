@@ -18,9 +18,11 @@
 //   • Sticky cart footer trigger: visible on narrow, hidden on md+
 //   • No fixed pixel widths on outer containers (overflow-safe)
 
-import { useState, useMemo, useEffect, useRef } from 'react';
+import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import axios from '../../../api/axiosInstance.js';
 import { getDeviceId } from '../../../services/offlineDevice.js';
+import useCartHandoff from '../../../hooks/useCartHandoff.js';
+import { CART_SURFACES } from '../../../services/cartHandoff.js';
 import { getPendingWaitlistGuest } from '../../../api/spotmap.js';
 import {
   PlusIcon,
@@ -191,6 +193,36 @@ export default function OrderScreen({
   // path and no dine-in/takeaway toggle — the tab already decided both.
   const isAddRound = Boolean(target.continueOrderId);
   const addRoundLabel = `Add to token #${target.tokenNumber ?? ''}`.trim();
+
+  /**
+   * The half-typed order travels to the hub when the network drops, and comes back
+   * out of the URL fragment on arrival.
+   *
+   * This is the DINE-IN punch screen — the surface a 70-table floor spends its
+   * whole service on. The switch to the hub is automatic and has no countdown
+   * (spec §3, "safe only because the in-flight cart travels with the navigation"),
+   * so without this a captain standing at a table loses every line they have taken
+   * the instant the line drops. The counter grid (ItemGridCart) publishes under its
+   * own surface tag; the two must not be poured into each other, which is why this
+   * screen has its own.
+   *
+   * Charges and the customer row ride along because they are typed here and punched
+   * with the order, not after it. The spot itself does not: `switchToHub` reuses the
+   * pathname, so the hub mounts the spot grid and the captain re-taps the table —
+   * whatever they re-open is a visible draft with the destination in its header, and
+   * it has to be reviewed before PUNCH either way.
+   */
+  useCartHandoff(
+    CART_SURFACES.spotMapOrder,
+    { items: cart, charges, customerName, customerPhone, isTakeaway },
+    useCallback((handed) => {
+      setCart(Array.isArray(handed.items) ? handed.items : []);
+      setCharges(Array.isArray(handed.charges) ? handed.charges : []);
+      setCustomerName(handed.customerName || '');
+      setCustomerPhone(handed.customerPhone || '');
+      setIsTakeaway(!!handed.isTakeaway);
+    }, []),
+  );
 
   const [isDelivery, setIsDelivery] = useState(false);
   /**

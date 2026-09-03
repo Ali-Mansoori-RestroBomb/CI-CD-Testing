@@ -5,9 +5,12 @@ import { publishPendingCart, clearPendingCart, takeHandoff } from '../services/c
  * Wire a punch screen to the hub handoff: publish the live cart, and pick up
  * whatever the previous origin handed over.
  *
- * One hook for both real punch surfaces (QsrPosPage and the spot-map's
- * ItemGridCart) so the two cannot drift — the failure this fixes was one half of
- * the mechanism existing without the other.
+ * One hook for every punch surface so they cannot drift — the failure this fixes
+ * was one half of the mechanism existing without the other, and then one surface
+ * being wired while another was not. The routed surfaces are `QsrPosPage` and the
+ * spot map's `OrderScreen` (which SpotMapPage mounts for BOTH the dine-in floor
+ * and the takeaway lane); `ItemGridCart` is wired too, but nothing routes to it
+ * today — see spotmap/__tests__/cartHandoff.test.jsx.
  *
  * @param {string} surface a value from CART_SURFACES
  * @param {object|null} payload `{ items, ...anything else the screen needs back }`

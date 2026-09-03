@@ -1,6 +1,7 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
   buildHandoffUrl, readHandoff, switchToHub, clearHubFailure, isSafeHubUrl, HUB_FAILED_KEY,
+  HUB_URL_KEY, hubHandoffUrl, installHubHandoffBridge, HUB_HANDOFF_BRIDGE,
 } from '../hubSwitch.js';
 
 describe('hubSwitch — buildHandoffUrl', () => {
@@ -125,5 +126,117 @@ describe('hubSwitch — switchToHub', () => {
     expect(() => { result = switchToHub({ hubUrl: HUB, pathname: '/', cart: null, nav }); }).not.toThrow();
     expect(result).toBe(false);
     expect(nav.assign).toHaveBeenCalledOnce();
+  });
+});
+
+/**
+ * The bridge the Android POS shell reads (print-agent-android/pos-shell).
+ *
+ * The shell is a WebView with no URL bar. When the cloud page fails to load it has
+ * to know where the hub is WITHOUT building an address itself — so this function is
+ * the one place that answers "where would you jump, right now, and with what?", and
+ * the shell only ever remembers the string it returns.
+ *
+ * Everything here is about that contract holding under conditions the shell cannot
+ * see: no hub designated, junk in storage, storage that throws, a cart getter that
+ * throws. Every one of them must be a null, never an exception — an exception out
+ * of evaluateJavascript reaches the shell as a bare "null" string anyway, so a throw
+ * would be indistinguishable from "no hub" while also breaking the page it ran on.
+ */
+describe('hubSwitch — the Android shell bridge', () => {
+  const HUB = 'http://192.168.0.10:7180';
+
+  beforeEach(() => { localStorage.clear(); });
+  afterEach(() => { delete window[HUB_HANDOFF_BRIDGE]; });
+
+  const loc = (pathname) => ({ pathname });
+
+  it('returns null when no hub has ever been designated', () => {
+    expect(hubHandoffUrl({ loc: loc('/spot-map') })).toBeNull();
+  });
+
+  it('returns null when the cached hub address is not a private http address', () => {
+    // isSafeHubUrl is the gate. Anything looser here would hand the shell an address
+    // it is then asked to navigate to, natively, outside the browser's own checks.
+    for (const bad of ['https://evil.com', 'http://evil.com:7180', 'javascript:alert(1)', '//evil.com', '']) {
+      localStorage.setItem(HUB_URL_KEY, bad);
+      expect(hubHandoffUrl({ loc: loc('/spot-map') })).toBeNull();
+    }
+  });
+
+  it('returns the handoff url for the current path when a hub is designated', () => {
+    localStorage.setItem(HUB_URL_KEY, HUB);
+    expect(hubHandoffUrl({ loc: loc('/spot-map') })).toBe('http://192.168.0.10:7180/spot-map');
+  });
+
+  it('carries the in-flight cart, in the fragment, exactly as buildHandoffUrl would', () => {
+    localStorage.setItem(HUB_URL_KEY, HUB);
+    const cart = { surface: 'qsr-pos', items: [{ n: 'Masala Dosa', q: 2 }] };
+    const url = hubHandoffUrl({ loc: loc('/qsr-pos'), getCart: () => cart });
+    // Not "contains #rbhandoff": byte-identical to the format's own output, so this
+    // fails the day the bridge and the format stop agreeing.
+    expect(url).toBe(buildHandoffUrl(HUB, '/qsr-pos', cart));
+    expect(url).toContain('#rbhandoff=');
+  });
+
+  it('returns null rather than throwing when localStorage itself throws', () => {
+    // A tablet with site data blocked, or a WebView whose storage is not ready yet.
+    const storage = { getItem: () => { throw new DOMException('denied', 'SecurityError'); } };
+    let result;
+    expect(() => { result = hubHandoffUrl({ loc: loc('/'), storage }); }).not.toThrow();
+    expect(result).toBeNull();
+  });
+
+  it('returns null rather than throwing when the cart getter throws', () => {
+    localStorage.setItem(HUB_URL_KEY, HUB);
+    let result;
+    expect(() => {
+      result = hubHandoffUrl({ loc: loc('/'), getCart: () => { throw new Error('store not ready'); } });
+    }).not.toThrow();
+    expect(result).toBeNull();
+  });
+
+  it('is safe on a page that has no cart at all', () => {
+    localStorage.setItem(HUB_URL_KEY, HUB);
+    expect(hubHandoffUrl({ loc: loc('/reports/master') })).toBe('http://192.168.0.10:7180/reports/master');
+  });
+
+  it('installs exactly one zero-argument function on window', () => {
+    installHubHandoffBridge(() => null);
+    expect(typeof window[HUB_HANDOFF_BRIDGE]).toBe('function');
+    expect(window[HUB_HANDOFF_BRIDGE].length).toBe(0);
+  });
+
+  it('the installed function reports null with no hub, and a url once there is one', () => {
+    installHubHandoffBridge(() => null);
+    expect(window[HUB_HANDOFF_BRIDGE]()).toBeNull();
+
+    localStorage.setItem(HUB_URL_KEY, HUB);
+    expect(window[HUB_HANDOFF_BRIDGE]()).toBe(`${HUB}${window.location.pathname}`);
+  });
+
+  /**
+   * The shell polls this every 60s on a live till. It must read the cart at CALL
+   * time, not at install time — a bridge that closed over the cart once would hand
+   * the shell the cart from app start for the rest of the shift.
+   */
+  it('reads the cart fresh on every call', () => {
+    localStorage.setItem(HUB_URL_KEY, HUB);
+    let cart = null;
+    installHubHandoffBridge(() => cart);
+    expect(window[HUB_HANDOFF_BRIDGE]()).not.toContain('#');
+
+    cart = { surface: 'qsr-pos', items: [{ n: 'Chai', q: 1 }] };
+    expect(window[HUB_HANDOFF_BRIDGE]()).toContain('#rbhandoff=');
+
+    cart = null;
+    expect(window[HUB_HANDOFF_BRIDGE]()).not.toContain('#');
+  });
+
+  it('an installed bridge never throws, whatever the getter does', () => {
+    localStorage.setItem(HUB_URL_KEY, HUB);
+    installHubHandoffBridge(() => { throw new Error('boom'); });
+    expect(() => window[HUB_HANDOFF_BRIDGE]()).not.toThrow();
+    expect(window[HUB_HANDOFF_BRIDGE]()).toBeNull();
   });
 });

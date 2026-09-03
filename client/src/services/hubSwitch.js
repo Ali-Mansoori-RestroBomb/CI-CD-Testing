@@ -152,3 +152,74 @@ export function switchToHub({ hubUrl, pathname, cart, nav = window.location, now
 export function clearHubFailure() {
   try { localStorage.removeItem(HUB_FAILED_KEY); } catch { /* ignore */ }
 }
+
+/**
+ * The name the Android POS shell looks for on `window`.
+ *
+ * Exported so the test and the Kotlin side can be seen to agree. The Kotlin half is
+ * `PosActivity.HANDOFF_BRIDGE` in print-agent-android/pos-shell — change this string
+ * and you must change that one in the same commit.
+ */
+export const HUB_HANDOFF_BRIDGE = '__RB_HUB_HANDOFF__';
+
+/**
+ * "Where would this page jump right now, and carrying what?" — or null.
+ *
+ * This exists for ONE caller: the Android POS shell
+ * (print-agent-android/pos-shell/.../PosActivity.kt), a WebView with no URL bar. On
+ * a tablet the browser's own failover is a blind `location.assign` from a dead page;
+ * the shell can instead probe the hub natively over http and only then move. To do
+ * that it needs the address — but it must NOT work the address out for itself.
+ *
+ * That is the whole design constraint here. There are two pieces of knowledge in
+ * play — which machine is the hub, and how a handed-over cart is encoded into a URL
+ * — and both already live in this file. A Kotlin reimplementation of either would be
+ * a second copy that drifts with nothing at runtime to notice: exactly the hazard
+ * print-agent-android/tv-kds/.../BoardUrl.kt documents for its own token separator,
+ * where the only symptom of a mismatch is a login page nobody can explain. So the
+ * shell calls this, stores the string verbatim, and understands none of it.
+ *
+ * Returns null — never throws — whenever there is nothing usable: no hub designated,
+ * a hub address that fails `isSafeHubUrl`, storage that refuses to answer, or a cart
+ * getter that blows up. The shell reads the result of `evaluateJavascript`, where a
+ * thrown exception arrives as the string "null" anyway; so a throw would be
+ * indistinguishable from "no hub" while additionally breaking the page it ran on.
+ *
+ * @param getCart  reads the in-flight cart at CALL time. Defaults to none, so this is
+ *                 safe to call from any page of the dashboard, cart or no cart.
+ * @param storage  injectable for the test; `localStorage` in production.
+ * @param loc      injectable for the test; `window.location` in production.
+ */
+export function hubHandoffUrl({
+  getCart = () => null,
+  storage = typeof localStorage === 'undefined' ? null : localStorage,
+  loc = typeof window === 'undefined' ? null : window.location,
+} = {}) {
+  try {
+    const hubUrl = storage?.getItem(HUB_URL_KEY);
+    // The same gate switchToHub uses, deliberately. Anything this returns is
+    // something the shell will later navigate to natively, outside the browser's
+    // own mixed-content and scheme checks — so it must not be looser than the
+    // in-page path, and it is the reason a null here is a feature.
+    if (!isSafeHubUrl(hubUrl)) return null;
+    return buildHandoffUrl(hubUrl, loc?.pathname || '/', getCart());
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Publish the bridge on `window` for the shell to poll.
+ *
+ * Installed from `store/connectionStore.js`, which is where the in-flight cart lives
+ * and which `main.jsx` imports on every dashboard load. It is installed there rather
+ * than here because this module must not import the store — the store already
+ * imports this one, and the cycle would be real.
+ *
+ * A no-op outside a browser, so importing this module under SSR or a plain node test
+ * runner stays free of side effects.
+ */
+export function installHubHandoffBridge(getCart) {
+  if (typeof window === 'undefined') return;
+  window[HUB_HANDOFF_BRIDGE] = () => hubHandoffUrl({ getCart });
+}

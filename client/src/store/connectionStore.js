@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import axios from '../api/axiosInstance.js';
-import { HUB_URL_KEY, switchToHub } from '../services/hubSwitch.js';
+import { HUB_URL_KEY, switchToHub, installHubHandoffBridge } from '../services/hubSwitch.js';
 import { isHubOrigin } from '../services/hubOrigin.js';
 
 // Phase 1: online | offline (relay mode arrives in Phase 2).
@@ -75,10 +75,10 @@ export const useConnectionStore = create((set, get) => ({
    * The in-flight cart, so it survives the jump to the hub.
    *
    * Written by the punch screens through `useCartHandoff`
-   * (hooks/useCartHandoff.js + services/cartHandoff.js): QsrPosPage and the
-   * spot-map's ItemGridCart publish here whenever their cart changes, and read the
-   * fragment back on the far side. `switchToHub` picks it up below at the moment
-   * it decides to jump.
+   * (hooks/useCartHandoff.js + services/cartHandoff.js): QsrPosPage and the spot
+   * map's OrderScreen — the dine-in floor and the takeaway lane both — publish here
+   * whenever their cart changes, and read the fragment back on the far side.
+   * `switchToHub` picks it up below at the moment it decides to jump.
    *
    * This is what makes the automatic switch safe to do with no countdown (spec §3:
    * "Safe only because the in-flight cart travels with the navigation"). It must
@@ -137,4 +137,17 @@ if (typeof window !== 'undefined') {
   window.addEventListener('offline', () => useConnectionStore.getState().setOnline(false));
   setInterval(() => useConnectionStore.getState().ping(), PING_MS);
   useConnectionStore.getState().ping();
+
+  /**
+   * Tell the Android POS shell where this page would jump, so it can probe the hub
+   * natively before moving instead of navigating blind.
+   *
+   * Installed here and not in hubSwitch.js for one reason: the cart lives in this
+   * store, and hubSwitch.js must not import it — this file already imports
+   * hubSwitch, and the reverse import would be a real cycle. main.jsx imports this
+   * store on every dashboard load, so the bridge exists on every page.
+   *
+   * Harmless in a plain browser: it defines one function nothing calls.
+   */
+  installHubHandoffBridge(() => useConnectionStore.getState().pendingCart);
 }
