@@ -10,6 +10,8 @@ import EmptyState from '../../components/ui/EmptyState.jsx';
 import Skeleton from '../../components/ui/Skeleton.jsx';
 import Input from '../../components/ui/Input.jsx';
 import { IconOrders } from '../../components/icons/index.jsx';
+import useCartHandoff from '../../hooks/useCartHandoff.js';
+import { CART_SURFACES } from '../../services/cartHandoff.js';
 import { useRestaurant } from '../../context/RestaurantContext.jsx';
 import { channelFor, itemAllowedIn, hiddenHint } from '../../utils/serviceTypes.js';
 import { isChannelItem, channelVariant, channelPrice } from '../../utils/channelPrice.js';
@@ -88,6 +90,32 @@ export default function TakeOrderPage() {
   useEffect(() => {
     if (tableIdFromUrl) setSelectedTableId(tableIdFromUrl);
   }, [tableIdFromUrl]);
+
+  /**
+   * The cart travels to the hub when the network drops mid-order, and comes back
+   * out of the URL fragment on arrival. The switch is automatic and has no
+   * countdown (spec §3), so without this whoever is punching loses the order they
+   * were halfway through.
+   *
+   * This screen carries more than a list of items: which TABLE the order is for,
+   * the counter customer row, the takeaway channel, and any per-item course
+   * overrides. Hand back less than that and the restore is worse than useless —
+   * the items reappear pointed at no table, and someone rings them up against the
+   * wrong one.
+   */
+  useCartHandoff(
+    CART_SURFACES.takeOrder,
+    { items: cart, mode, selectedTableId, counterName, counterPhone, isTakeaway, courseOverrides },
+    useCallback((handed) => {
+      setCart(handed.items || []);
+      if (handed.mode) setMode(handed.mode);
+      setSelectedTableId(handed.selectedTableId || '');
+      setCounterName(handed.counterName || '');
+      setCounterPhone(handed.counterPhone || '');
+      setIsTakeaway(!!handed.isTakeaway);
+      setCourseOverrides(handed.courseOverrides || {});
+    }, []),
+  );
 
   const fetchTables = useCallback(() => {
     if (!restaurantId) return;

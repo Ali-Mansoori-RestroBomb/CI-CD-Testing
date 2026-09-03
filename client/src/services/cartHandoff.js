@@ -36,6 +36,13 @@ export const CART_SURFACES = {
    * the other.
    */
   spotMapOrder: 'spotmap-order',
+  /**
+   * `TakeOrderPage`, routed at /take-order. Easy to miss and the most costly to
+   * miss: it is the PINNED LANDING for cashier and supervisor on every non-cafe
+   * segment (see OwnerLayout's PINNED_LANDING), so at a dine-in restaurant it is
+   * the first screen those roles see and the one they punch from all shift.
+   */
+  takeOrder: 'take-order',
 };
 
 /**
