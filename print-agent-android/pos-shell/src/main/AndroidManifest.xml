@@ -32,6 +32,19 @@
         android:networkSecurityConfig="@xml/network_security_config"
         android:supportsRtl="true"
         android:theme="@style/Theme.RestroBombPosShell">
-        <!-- Activities are added in the tasks that introduce them. -->
+        <!--
+          The launcher for now. PosActivity takes the launcher over in the next task
+          and this becomes a screen you can only reach from the retry state, which is
+          where it belongs — staff must never land on a settings page.
+        -->
+        <activity
+            android:name=".SetupActivity"
+            android:exported="true"
+            android:label="@string/setup_title">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
     </application>
 </manifest>

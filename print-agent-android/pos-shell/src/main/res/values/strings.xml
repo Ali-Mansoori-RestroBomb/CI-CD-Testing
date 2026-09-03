@@ -2,4 +2,16 @@
     <!-- What staff see under the icon. "POS", not "Shell" — nobody at a counter
          should have to know this is a wrapper around a web page. -->
     <string name="app_name">RestroBomb POS</string>
+
+    <!-- Setup. Reached from the retry screen; not on the normal path. -->
+    <string name="setup_title">Server address</string>
+    <string name="setup_help">Leave this alone unless you were told to change it. It must start with https:// and must be the address your dashboard is on. Clear the box and press Save to go back to the standard address.</string>
+    <string name="setup_url_hint">https://app.restrobomb.com</string>
+    <string name="setup_save">Save</string>
+    <!-- %1$s = the address actually stored, after trimming. Echoing what was SAVED
+         rather than what was typed is the point: it shows a trailing slash or a
+         stray space being removed, and it shows the default coming back. -->
+    <string name="setup_saved">Saved. This tablet will use %1$s.</string>
+    <!-- %1$s = e.g. "1.0.0-debug" -->
+    <string name="setup_version">App version %1$s</string>
 </resources>
