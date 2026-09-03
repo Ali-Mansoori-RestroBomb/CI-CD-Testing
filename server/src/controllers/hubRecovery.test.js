@@ -90,8 +90,28 @@ describe('hubRecovery', () => {
     assert.ok(r.body.error);
   });
 
-  test('the flag being off refuses the upload and writes nothing', async () => {
+  /**
+   * This route is the LAST way back for a shift: the counter PC died, or the owner
+   * rolled the feature back, and `oplog.jsonl` is the only copy of those punches.
+   * Gating it on the same flag that gates taking new orders meant the rollback the
+   * deploy runbook recommends also closed the door on the takings already recorded
+   * — and closed the drain at the same time, so there was no other way in either.
+   *
+   * The flag governs what may be TAKEN. This route only hands back what was.
+   */
+  test('the flag being off does not block the owner recovering a shift', async () => {
     await Restaurant.updateOne({ _id: restaurant._id }, { $set: { 'flags.offlineHub': false } });
+    const r = res();
+    await recoverFromLog(req(line('c1', 'A-1') + '\n'), r, () => {});
+    assert.equal(r._code, 200, 'a rollback must not make an uploaded shift unrecoverable');
+    assert.equal(r.body.recovered, 1);
+    assert.equal(await Order.countDocuments({ restaurantId: restaurant._id }), 1);
+  });
+
+  test('the plan gate is NOT widened — an inactive plan still refuses the upload', async () => {
+    await Restaurant.updateOne({ _id: restaurant._id }, {
+      $set: { 'flags.offlineHub': false, 'plan.isActive': false },
+    });
     const r = res();
     await recoverFromLog(req(line('c1', 'A-1') + '\n'), r, () => {});
     assert.equal(r._code, 403);

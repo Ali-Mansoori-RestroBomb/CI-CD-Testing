@@ -68,14 +68,54 @@ export const HUB_DEMOTION_GRACE_MS = 24 * 60 * 60 * 1000;
  * the roster.
  */
 export function isRecentlyDemotedHub(restaurant, agentToken, now = Date.now()) {
-  if (!restaurant?.flags?.offlineHub) return false;
-  const previous = restaurant.hub?.previousAgentId;
-  const demotedAt = restaurant.hub?.demotedAt;
+  const previous = restaurant?.hub?.previousAgentId;
+  const demotedAt = restaurant?.hub?.demotedAt;
   if (!previous || !demotedAt) return false;
   const at = new Date(demotedAt).getTime();
   if (!Number.isFinite(at) || now - at > HUB_DEMOTION_GRACE_MS) return false;
   const agent = (restaurant.printAgents || []).find((a) => a.token === agentToken);
   return !!agent && agent.agentId === previous;
+}
+
+/**
+ * May this agent hand back the ops it is holding?
+ *
+ * The distinction this function exists to draw: `flags.offlineHub` governs whether
+ * a machine may TAKE NEW ORDERS. It must not govern whether takings already
+ * recorded may be HANDED BACK.
+ *
+ * They used to be the same switch, and that made the flag a trap. The deploy
+ * runbook names "turn the flag off" as the fastest rollback; an owner who does
+ * that with an undrained shift on the counter PC used to close BOTH ways home at
+ * once — this drain 403ed and `recoverFromLog`'s upload 403ed — leaving a file of
+ * real orders that no route would accept and nothing anywhere to say that turning
+ * the flag back on was the remedy. The op-log is the only copy: the tablets that
+ * punched those orders wrote them to the HUB's origin, and IndexedDB is per-origin.
+ *
+ * `isDesignatedHub` is deliberately not the thing that changed. It also guards the
+ * snapshot, which carries the staff roster's password hashes, and that must keep
+ * requiring the flag: a machine may hand back what it holds without ever being
+ * re-issued the roster. So the widening lives here, on the delivery path only.
+ *
+ * What is NOT widened, and is asserted in hubReplay.test.js:
+ *   - the plan gate in `hubReplay` below (an inactive plan still refuses);
+ *   - WHO may deliver — the agent must still be this restaurant's current hub or
+ *     its recently demoted one, both resolved from the database;
+ *   - the 24-hour grace, which still expires;
+ *   - every per-op check, the roster resolution above all.
+ */
+export function mayHandBackHeldOps(restaurant, agentToken, now = Date.now()) {
+  if (isDesignatedHub(restaurant, agentToken)) return true;
+  // The flag-off case: the role never moved, so there is no `previousAgentId` to
+  // fall back on — the machine simply stopped being allowed to be the hub while
+  // still holding the shift. Matched the same way `isDesignatedHub` matches, minus
+  // the flag.
+  const designated = restaurant?.hub?.agentId;
+  if (designated) {
+    const agent = (restaurant.printAgents || []).find((a) => a.token === agentToken);
+    if (agent && agent.agentId === designated) return true;
+  }
+  return isRecentlyDemotedHub(restaurant, agentToken, now);
 }
 
 export async function hubReplay(req, res, next) {
@@ -95,7 +135,7 @@ export async function hubReplay(req, res, next) {
       'flags hub printAgents plan settings owner.name owner.passwordHash',
     ).lean();
     if (!restaurant) return res.status(401).json({ error: 'unknown agent token' });
-    if (!isDesignatedHub(restaurant, agentToken) && !isRecentlyDemotedHub(restaurant, agentToken)) {
+    if (!mayHandBackHeldOps(restaurant, agentToken)) {
       return res.status(403).json({ error: 'this device is not the designated hub' });
     }
     if (!restaurant.plan?.isActive || !hasPlanFeature(restaurant, 'offlineMode')) {

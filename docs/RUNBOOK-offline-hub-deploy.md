@@ -157,13 +157,19 @@ cd server && node src/scripts/set-store-flag.js offlineHub off "Sip & Ku" --appl
 ```
 The shop returns to cloud-only immediately.
 
-**Check for undrained orders BEFORE you switch the flag off.** The hub settings panel reports how many
-the counter PC is still holding. Until the N2 fix ships, turning the flag off with a non-zero count
-strands those takings: the demoted machine cannot deliver them, and the recovery upload is blocked by
-the same flag, so the only remedy is turning the flag back on — which nobody would guess. If the count
-is not zero, wait for the drain, or accept that rollback means turning it on again to get the money
-out. If the server itself must be rolled
-back, redeploy the prior SHA; the agent tolerates the bundle endpoints disappearing.
+**Orders already on the counter PC still come home after the flag goes off.** The flag decides whether
+the hub may take NEW orders; it no longer decides whether takings already recorded may be handed back.
+An undrained log still drains on the agent's next cycle, and Settings > Offline server > Recovery still
+accepts the upload. Check the count the hub settings panel reports anyway, so you know whether to wait
+for the drain before you walk away — but a non-zero count is no longer a reason to keep the flag on.
+
+Two things a rollback does NOT reopen: the plan gate (an inactive plan, or `offlineMode` off the plan,
+still refuses both routes) and the 24-hour window a machine gets after the hub role moves to a
+different PC. Move the role and leave the old machine undrained for more than a day and the log has to
+come back by upload.
+
+If the server itself must be rolled back, redeploy the prior SHA; the agent tolerates the bundle
+endpoints disappearing.
 
 ---
 

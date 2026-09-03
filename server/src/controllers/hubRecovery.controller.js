@@ -22,9 +22,23 @@ export async function recoverFromLog(req, res, next) {
     const restaurant = await Restaurant.findById(restaurantId)
       .select('flags plan settings owner.name owner.passwordHash').lean();
     if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
-    if (!restaurant.flags?.offlineHub) {
-      return res.status(403).json({ error: 'Offline hub is not enabled for this restaurant' });
-    }
+    /**
+     * `flags.offlineHub` is deliberately NOT checked here.
+     *
+     * The flag governs whether the counter PC may TAKE NEW ORDERS. This route takes
+     * none: it hands back ops that were already punched and are sitting in a file.
+     * Gating it on the flag made a rollback — the very thing the deploy runbook
+     * recommends as the fastest way out of trouble — the act that stranded the
+     * shift, because it closed this route and the hub's own drain
+     * (`hubReplay.controller.js`) in the same stroke, and nothing told the owner
+     * that turning the flag back on was the way in.
+     *
+     * The plan gate below stays, and so does everything that decides WHAT may be
+     * applied: the route is owner-only (requireOwner, restaurant.routes.js), the
+     * roster resolution below names the actor from the database, and
+     * `OfflineOpAudit`'s unique (restaurantId, clientOpId) index still means a
+     * second upload of the same file cannot double the takings.
+     */
     if (!restaurant.plan?.isActive || !hasPlanFeature(restaurant, 'offlineMode')) {
       return res.status(403).json({ error: 'Offline mode is not enabled for this restaurant' });
     }

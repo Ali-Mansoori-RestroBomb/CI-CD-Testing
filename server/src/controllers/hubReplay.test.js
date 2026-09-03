@@ -79,11 +79,60 @@ describe('hubReplay', () => {
     assert.equal(r._code, 403);
   });
 
-  test('the flag being off refuses the replay', async () => {
+  /**
+   * The flag decides whether the hub may TAKE NEW ORDERS. It must not decide
+   * whether takings already recorded may be HANDED BACK.
+   *
+   * The deploy runbook names "turn the flag off" as the fastest rollback, and a
+   * plan can lapse mid-shift. Either way the ops already on the counter PC exist,
+   * were legitimate when they were punched, and are held in a file no tablet can
+   * see — IndexedDB is per-origin. Refusing them here left the takings unreachable
+   * by BOTH ways back (this drain and the owner's upload), with nothing anywhere
+   * telling anyone that switching the flag on again was the remedy.
+   */
+  test('the flag being off does not strand the shift the hub is still holding', async () => {
     await Restaurant.updateOne({ _id: restaurant._id }, { $set: { 'flags.offlineHub': false } });
     const r = res();
     await hubReplay(req([op('c1', 'A-1')]), r, () => {});
+    assert.equal(r._code, 200, 'a rollback must not make a punched order unrecoverable');
+    assert.equal(r.body.results[0].status, 'applied');
+    assert.equal(await Order.countDocuments({ restaurantId: restaurant._id }), 1);
+  });
+
+  test('the flag being off widens what may be DELIVERED, never what may be taken', async () => {
+    // The per-op checks are the ones that decide what a batch may contain, and
+    // they are untouched: an op naming an identity the roster does not have is
+    // still refused, flag or no flag.
+    await Restaurant.updateOne({ _id: restaurant._id }, { $set: { 'flags.offlineHub': false } });
+    const r = res();
+    await hubReplay(req([{
+      ...op('c-off-escalate', 'A-45'), staffId: 'anything', staffRole: 'owner', payload: openItemPayload,
+    }]), r, () => {});
+    assert.equal(r._code, 200);
+    assert.equal(r.body.results[0].status, 'error');
+    assert.equal(await Order.countDocuments({ restaurantId: restaurant._id }), 0);
+  });
+
+  test('the plan gate is NOT widened — an inactive plan still refuses the replay', async () => {
+    await Restaurant.updateOne({ _id: restaurant._id }, {
+      $set: { 'flags.offlineHub': false, 'plan.isActive': false },
+    });
+    const r = res();
+    await hubReplay(req([op('c-noplan', 'A-46')]), r, () => {});
     assert.equal(r._code, 403);
+    assert.equal(await Order.countDocuments({ restaurantId: restaurant._id }), 0);
+  });
+
+  test('the flag being off does not turn a stranger into a hub', async () => {
+    // Widening the flag must not widen WHO. An agent that is neither the current
+    // hub nor a recently demoted one is still refused.
+    await Restaurant.updateOne({ _id: restaurant._id }, {
+      $set: { 'flags.offlineHub': false, 'hub.agentId': 'someone-else' },
+    });
+    const r = res();
+    await hubReplay(req([op('c-stranger', 'A-47')]), r, () => {});
+    assert.equal(r._code, 403);
+    assert.equal(await Order.countDocuments({ restaurantId: restaurant._id }), 0);
   });
 
   test('applies an op and reports the real order number the cloud assigned', async () => {
@@ -346,12 +395,25 @@ describe('hubReplay', () => {
     assert.equal(await Order.countDocuments({ restaurantId: restaurant._id }), 0);
   });
 
-  test('the flag being off still refuses a demoted hub', async () => {
+  test('a demoted hub delivers even with the flag off — the two worst days at once', async () => {
+    // The role moved to a new counter PC AND the owner rolled the feature back.
+    // Both of the old machine's ways home used to close at once; neither may.
     await demote(60 * 60 * 1000);
     await Restaurant.updateOne({ _id: restaurant._id }, { $set: { 'flags.offlineHub': false } });
     const r = res();
     await hubReplay(req([op('c-demoted-off', 'A-44')]), r, () => {});
+    assert.equal(r._code, 200);
+    assert.equal(r.body.results[0].status, 'applied');
+    assert.equal(await Order.countDocuments({ restaurantId: restaurant._id }), 1);
+  });
+
+  test('the grace still expires with the flag off — it is a window, not an exemption', async () => {
+    await demote(25 * 60 * 60 * 1000);
+    await Restaurant.updateOne({ _id: restaurant._id }, { $set: { 'flags.offlineHub': false } });
+    const r = res();
+    await hubReplay(req([op('c-demoted-off-stale', 'A-48')]), r, () => {});
     assert.equal(r._code, 403);
+    assert.equal(await Order.countDocuments({ restaurantId: restaurant._id }), 0);
   });
 
   test('a refused op does not take the honest ops in its batch down with it', async () => {
