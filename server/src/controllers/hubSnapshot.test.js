@@ -114,6 +114,12 @@ before(async () => {
     category: 'Starters',
     name: 'Paneer Tikka',
     price: 240,
+    // Zone pricing, shaped like the pilot store's menu: `price` is the NON-AC
+    // number and the AC number rides in zonePrices. Nothing else in this fixture
+    // carries zonePrices, so before this the select could have dropped the field
+    // and every test here would still have passed.
+    zonePrices: [{ zone: 'ac', price: 300 }],
+    zonePricingMode: 'explicit',
     isAvailable: true,
     availabilityMode: 'auto',
     courseOrder: 1,
@@ -331,6 +337,29 @@ describe('hubSnapshot — buildSnapshot', () => {
     assert.equal(item.price, 240);
     assert.equal(item.isAvailable, true);
     assert.equal(item.imageUrl, 'https://cdn.example.com/paneer-tikka.jpg');
+  });
+
+  test('zone pricing survives the snapshot — or every AC table bills at non-AC rates', async () => {
+    // This is the one field whose loss costs money silently, and it has been lost
+    // before: a getPublicMenu select once omitted zonePrices. That time it was
+    // display-only, because the SERVER priced the order. Offline there is no
+    // server — the client resolves the price from the menu the hub handed it and
+    // that number is what gets stored, printed and billed. So a dropped field here
+    // undercharges every AC table for the length of the outage, on every item,
+    // with nothing in any log to say why the takings are short.
+    const snap = await buildSnapshot(restaurant._id);
+    const item = snap.menuItems.find((m) => m.name === 'Paneer Tikka');
+    assert.ok(item, 'the seeded menu item must be present');
+    assert.deepEqual(
+      (item.zonePrices || []).map((z) => ({ zone: z.zone, price: z.price })),
+      [{ zone: 'ac', price: 300 }],
+      'the AC price must reach the hub intact',
+    );
+    // Half of zone pricing is knowing which zone the table is in. The price is
+    // useless without it, so the two are asserted together rather than apart.
+    const acTable = snap.tables.find((t) => t.label === 'T7');
+    assert.ok(acTable, 'the seeded table must be present');
+    assert.equal(acTable.isAc, true, 'without isAc the client cannot select the AC price it was sent');
   });
 
   test('a table carries its number and label — not a select full of typos', async () => {
