@@ -65,6 +65,20 @@
             android:text="@string/setup_save"
             android:textSize="18sp" />
 
+        <!--
+          Only ever visible when the server actually publishes a newer build. This is
+          the only screen an operator opens on purpose, so it is the only place an
+          update can be offered without interrupting service.
+        -->
+        <Button
+            android:id="@+id/updateButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="28dp"
+            android:minHeight="56dp"
+            android:textSize="16sp"
+            android:visibility="gone" />
+
         <TextView
             android:id="@+id/versionLabel"
             android:layout_width="match_parent"

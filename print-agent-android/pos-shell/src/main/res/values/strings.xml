@@ -28,4 +28,9 @@
     <string name="setup_saved">Saved. This tablet will use %1$s.</string>
     <!-- %1$s = e.g. "1.0.0-debug" -->
     <string name="setup_version">App version %1$s</string>
+    <!-- %1$s = the published version, e.g. "1.2.0". -->
+    <string name="update_available">Install POS update (%1$s)</string>
+    <!-- %1$s = the APK URL, so someone can type it into another device if this tablet
+         has nothing that can open a link. -->
+    <string name="update_no_handler">This tablet has nothing that can open a download link. Install the update from another device: %1$s</string>
 </resources>

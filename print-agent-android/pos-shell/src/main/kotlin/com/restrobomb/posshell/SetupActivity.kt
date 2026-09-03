@@ -1,5 +1,8 @@
 package com.restrobomb.posshell
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.view.View
 import androidx.appcompat.app.AppCompatActivity
@@ -31,7 +34,9 @@ class SetupActivity : AppCompatActivity() {
         binding.versionLabel.text = getString(R.string.setup_version, BuildConfig.VERSION_NAME)
 
         lifecycleScope.launch {
-            binding.serverUrlInput.setText(store.serverUrl())
+            val current = store.serverUrl()
+            binding.serverUrlInput.setText(current)
+            checkForUpdate(current)
         }
 
         binding.saveButton.setOnClickListener {
@@ -49,6 +54,39 @@ class SetupActivity : AppCompatActivity() {
                 binding.serverUrlInput.setText(saved)
                 binding.setupMessage.text = getString(R.string.setup_saved, saved)
                 binding.setupMessage.visibility = View.VISIBLE
+                checkForUpdate(saved)
+            }
+        }
+    }
+
+    /**
+     * Fire-and-forget. [UpdateChecker] returns null on every failure, so the worst case
+     * is that the button stays hidden — a setup screen that refused to open because it
+     * could not reach a version endpoint would be a far worse thing to hand someone
+     * standing at a counter with a broken till.
+     *
+     * Checked here and nowhere else. This is the only screen an operator opens on
+     * purpose; offering an APK install over a live till, or on the outage screen, would
+     * interrupt service at the worst possible moment. That is a real limitation and the
+     * runbook should say so rather than implying the fleet announces its own updates.
+     */
+    private fun checkForUpdate(serverUrl: String) {
+        lifecycleScope.launch {
+            val info = UpdateChecker().check(serverUrl, BuildConfig.VERSION_NAME) ?: return@launch
+            binding.updateButton.text = getString(R.string.update_available, info.latestVersion)
+            binding.updateButton.visibility = View.VISIBLE
+            binding.updateButton.setOnClickListener {
+                // V1: hand the APK URL to whatever can open it and let the operator
+                // install. A tablet with no such handler would crash on an unguarded
+                // startActivity, so the failure is caught and said out loud.
+                // TODO(update-v2): FileProvider + ACTION_INSTALL_PACKAGE.
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(info.downloadUrl)))
+                } catch (_: ActivityNotFoundException) {
+                    binding.setupMessage.text =
+                        getString(R.string.update_no_handler, info.downloadUrl)
+                    binding.setupMessage.visibility = View.VISIBLE
+                }
             }
         }
     }

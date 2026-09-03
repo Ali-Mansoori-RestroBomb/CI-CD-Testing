@@ -309,5 +309,15 @@ export function getAgentVersion(req, res) {
       latest: process.env.PRINT_AGENT_KDS_VERSION || '0.0.0',
       url: process.env.PRINT_AGENT_KDS_URL || null,
     },
+    // The Android POS shell (print-agent-android/pos-shell) — the counter/captain
+    // till. A fourth device kind on the same unauthenticated route rather than a
+    // route of its own, because it is the same question: "is my APK current?".
+    // Its UpdateChecker reads THIS key and no other; reading `android` would offer a
+    // till the print agent's APK, which has a different applicationId, so Android
+    // would install it alongside and the till would never update.
+    posShell: {
+      latest: process.env.PRINT_AGENT_POS_SHELL_VERSION || '0.0.0',
+      url: process.env.PRINT_AGENT_POS_SHELL_URL || null,
+    },
   });
 }

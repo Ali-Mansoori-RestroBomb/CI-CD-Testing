@@ -65,5 +65,15 @@
             android:name=".SetupActivity"
             android:exported="false"
             android:label="@string/setup_title" />
+
+        <!-- A counter tablet that reboots must come back to the till on its own. -->
+        <receiver
+            android:name=".BootCompletedReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>
