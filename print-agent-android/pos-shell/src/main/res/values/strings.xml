@@ -1,0 +1,5 @@
+<resources>
+    <!-- What staff see under the icon. "POS", not "Shell" — nobody at a counter
+         should have to know this is a wrapper around a web page. -->
+    <string name="app_name">RestroBomb POS</string>
+</resources>
