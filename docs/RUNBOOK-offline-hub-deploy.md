@@ -52,7 +52,13 @@ Run this on **Sip & Kush only** first. Do not widen until it has held for a full
 
 - [ ] Verify the bundle manifest answers (unauthenticated, rate-limited):
       ```bash
-      curl -s https://api.restrobomb.com/api/v1/print-agent/dashboard-bundle/manifest | head -c 300
+      curl -s https://app.restrobomb.com/api/v1/print-agent/dashboard-bundle/manifest | head -c 300
+      ```
+      Note the host: **app**.restrobomb.com, not api.restrobomb.com. nginx serves the dashboard AND
+      proxies /api/ from the same host; `api.restrobomb.com` answers every /api/ path with the SPA's
+      index.html at status 200. A wrong host here does not look like an error — it looks like HTML,
+      which reads as "the deploy is broken" when the deploy is fine.
+      ```
       ```
       Expect a JSON manifest with a version and a non-empty file list. An empty list means
       `DASHBOARD_BUNDLE_DIR` is wrong — fix before going further.
