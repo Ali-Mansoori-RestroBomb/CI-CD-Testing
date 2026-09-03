@@ -42,6 +42,66 @@ export function isItemVoided(item) {
 }
 
 /** Line total using current quantity × price (0 if voided). */
+/**
+ * What makes two punched lines the SAME line on a printed bill.
+ *
+ * Strict on purpose. Merging is a convenience for the reader, so anything that
+ * could make two lines genuinely different sales — a different price, a
+ * variant, a modifier, a kitchen note, a line-level adjustment, a tax
+ * exemption — must keep them apart. Getting this wrong hides a real difference
+ * behind a bigger number, which is far worse than a long bill.
+ *
+ * MIRRORED IN `client/src/services/billLines.js`, which prints the same bill
+ * from a tablet during an outage. Change one, change the other.
+ */
+function billLineKey(item) {
+  return JSON.stringify([
+    item.menuItemId ? String(item.menuItemId) : (item.name || ''),
+    item.name || '',
+    item.variantLabel || '',
+    Number(item.price) || 0,
+    (item.selectedModifiers || []).map((m) => [m?.label ?? '', m?.priceAdjust ?? '']),
+    item.instructions || '',
+    item.taxExempt === true,
+    item.billAdjustment ?? null,
+  ]);
+}
+
+/**
+ * Collapse identical lines into one, summing the quantity.
+ *
+ * A dine-in bill covers the whole session, so every round a captain punches
+ * adds its own line: Jalaram bill 28 printed "Fulka Roti Ghee" fourteen times,
+ * 21 lines for 7 dishes. The money was right and the paper was unreadable.
+ *
+ * Never mutates the input — the same order documents are used to compute the
+ * money — and the sum of qty x price is unchanged by construction, since only
+ * lines that already share a price are ever combined. Voided lines pass through
+ * untouched: they carry their own meaning and must not absorb a live sale.
+ *
+ * @param {object[]} items
+ * @returns {object[]} new line objects, in first-seen order
+ */
+export function mergeBillLines(items) {
+  const merged = [];
+  const byKey = new Map();
+  for (const item of items || []) {
+    if (!item) continue;
+    const plain = item.toObject?.() ?? item;
+    if (isItemVoided(plain)) { merged.push(plain); continue; }
+    const key = billLineKey(plain);
+    const seen = byKey.get(key);
+    if (seen) {
+      seen.quantity = (Number(seen.quantity) || 0) + (Number(plain.quantity) || 0);
+      continue;
+    }
+    const copy = { ...plain, quantity: Number(plain.quantity) || 0 };
+    byKey.set(key, copy);
+    merged.push(copy);
+  }
+  return merged;
+}
+
 export function lineTotal(item) {
   if (!item || isItemVoided(item)) return 0;
   const q = Number(item.quantity) || 0;

@@ -43,6 +43,7 @@ import { isValidPhone } from '../../../utils/phone.js';
 import { useRestaurant } from '../../../context/RestaurantContext.jsx';
 import { dispatchPrint } from '../../../services/printDispatcher.js';
 import { printOrderReceiptViaBrowser } from '../../../services/browserPrinter.js';
+import { mergeBillLines } from '../../../services/billLines.js';
 
 // ─── Inline SVG Icons (no emoji) ─────────────────────────────────────────────
 
@@ -1163,7 +1164,8 @@ export default function SettleSheet({
           <div className="px-4 pt-2 pb-1">
             {/* Items — session: flattened from bill.orders; cart/order: from lineItems prop */}
             {isSession
-              ? (bill?.orders ?? []).flatMap((o) => o.items ?? []).map((item, i) => (
+              // One row per dish, not one per punch — matches the printed bill.
+              ? mergeBillLines((bill?.orders ?? []).flatMap((o) => o.items ?? [])).map((item, i) => (
                   <div key={i} className="flex justify-between py-1 border-b border-gray-50">
                     <span className="text-sm text-gray-700">
                       {item.quantity} × {item.name}
