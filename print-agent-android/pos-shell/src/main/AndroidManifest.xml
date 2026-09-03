@@ -33,18 +33,37 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.RestroBombPosShell">
         <!--
-          The launcher for now. PosActivity takes the launcher over in the next task
-          and this becomes a screen you can only reach from the retry state, which is
-          where it belongs — staff must never land on a settings page.
+          The till.
+
+          configChanges is not an optimisation: without it Android destroys and
+          recreates the activity on every rotation, keyboard show and day/night flip,
+          which reloads the WebView and throws away a half-punched order. A POS may
+          not lose a cart because someone turned the tablet.
+
+          singleTask so the launcher icon, the boot receiver and a notification tap
+          all land on the SAME till rather than stacking a second WebView behind the
+          first, each with its own idea of the cart.
         -->
         <activity
-            android:name=".SetupActivity"
+            android:name=".PosActivity"
             android:exported="true"
-            android:label="@string/setup_title">
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|uiMode|density|fontScale"
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!--
+          Not exported and not on the launcher: staff must never land on a settings
+          page. Reached from the retry screen in PosActivity, which is exactly where
+          someone whose server address is wrong ends up.
+        -->
+        <activity
+            android:name=".SetupActivity"
+            android:exported="false"
+            android:label="@string/setup_title" />
     </application>
 </manifest>
