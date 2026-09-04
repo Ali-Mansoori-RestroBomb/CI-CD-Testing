@@ -49,12 +49,38 @@ export function configExists() {
   }
 }
 
+/**
+ * One base URL, with no trailing slash, for every caller.
+ *
+ * `serverUrl` is joined with paths that already begin with '/' in at least five places
+ * (the socket, the bundle sync, the snapshot sync, the drain, the ops post). A stored
+ * "https://host/" turns each of those into "https://host//api/v1/...", which this API
+ * answers 404 — and callers that report a 404 as "cannot reach the server" then send
+ * everyone hunting for a network fault that does not exist.
+ *
+ * It cost a live restaurant a day: on 2026-09-04 Jalaram's hub logged "Bundle not
+ * refreshed: unreachable (holding nothing)" on every cycle while the very same host
+ * answered the snapshot fetch seconds later — because syncSnapshot stripped the slash
+ * and syncBundle did not. The hub had never once downloaded the dashboard, so an
+ * outage would have left every tablet with no page to load.
+ *
+ * Normalising HERE, once, is what makes that class of bug impossible rather than
+ * fixed-one-call-site-at-a-time. The strips inside bundleStore/snapshotStore stay as
+ * defence in depth for callers that pass a URL in directly (tests do).
+ */
+export function normalizeServerUrl(url) {
+  const s = String(url ?? '').trim();
+  return s.replace(/\/+$/, '');
+}
+
 export function readConfig() {
   ensureAppDir();
   if (!fs.existsSync(CONFIG_PATH)) return { ...DEFAULT_CONFIG };
   try {
     const raw = fs.readFileSync(CONFIG_PATH, 'utf-8');
-    return { ...DEFAULT_CONFIG, ...JSON.parse(raw) };
+    const cfg = { ...DEFAULT_CONFIG, ...JSON.parse(raw) };
+    cfg.serverUrl = normalizeServerUrl(cfg.serverUrl) || DEFAULT_CONFIG.serverUrl;
+    return cfg;
   } catch {
     return { ...DEFAULT_CONFIG };
   }
@@ -66,6 +92,12 @@ export function writeConfig(updates) {
   const merged = { ...current, ...updates };
   if (updates.printer) {
     merged.printer = { ...current.printer, ...updates.printer };
+  }
+  // Also on the way IN, so the file on disk is clean for anything that reads it
+  // without going through readConfig — the pairing response and the setup form both
+  // hand us whatever the server or a human typed, trailing slash included.
+  if (merged.serverUrl != null) {
+    merged.serverUrl = normalizeServerUrl(merged.serverUrl) || DEFAULT_CONFIG.serverUrl;
   }
   fs.writeFileSync(CONFIG_PATH, JSON.stringify(merged, null, 2), 'utf-8');
   return merged;

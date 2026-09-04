@@ -83,9 +83,12 @@ describe('bundleStore — syncBundle', () => {
     await syncBundle({ serverUrl: 'https://x', dir, fetchImpl: fakeFetch(MANIFEST) });
     const res = await syncBundle({
       serverUrl: 'https://x', dir,
-      fetchImpl: async () => { throw new Error('ENOTFOUND'); },
+      fetchImpl: async () => { throw Object.assign(new Error('fetch failed'), { cause: { code: 'ENOTFOUND' } }); },
     });
-    assert.equal(res.error, 'unreachable');
+    // 'dns-failed', not the old catch-all 'unreachable'. The word is the whole point:
+    // a name that cannot be resolved and a server that answered 404 need opposite
+    // responses at the till, and one word for both sent us debugging the wrong thing.
+    assert.equal(res.error, 'dns-failed');
     assert.equal(readLocalVersion(dir), 'v1abc', 'the previous good bundle must survive');
   });
 
@@ -112,7 +115,8 @@ describe('bundleStore — syncBundle', () => {
       }),
     });
 
-    assert.equal(res.error, 'unreachable');
+    // A mid-download throw with no error code — all we can honestly say is 'offline'.
+    assert.equal(res.error, 'offline');
     assert.equal(readLocalVersion(dir), 'vA', 'VERSION must still read the last complete version');
     assert.equal(
       fs.readFileSync(path.join(dir, 'files', 'index.html'), 'utf8'),
@@ -155,10 +159,10 @@ describe('bundleStore — syncBundle', () => {
 
     const res = await syncBundle({
       serverUrl: 'https://x', dir,
-      fetchImpl: async () => { throw new Error('ENOTFOUND'); },
+      fetchImpl: async () => { throw Object.assign(new Error('fetch failed'), { cause: { code: 'ENOTFOUND' } }); },
     });
 
-    assert.equal(res.error, 'unreachable');
+    assert.equal(res.error, 'dns-failed');
     assert.equal(readLocalVersion(dir), 'vA', 'VERSION must still read the version the restored files/ actually holds');
     assert.equal(
       fs.readFileSync(path.join(dir, 'files', 'index.html'), 'utf8'),
@@ -290,5 +294,42 @@ test('a serverUrl with a trailing slash still builds a single-slash URL', async 
   for (const u of urls) {
     assert.ok(!u.includes('.example//'), `double slash in ${u}`);
   }
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('a 404 is reported as http-404, never as a network failure', async () => {
+  // The line a person reads at the till is the only diagnostic they have, so it has to
+  // name the cause. On 2026-09-04 the counter PC at Jalaram printed "Bundle not
+  // refreshed: unreachable" for what was really a 404 on a doubled slash — and the
+  // shop's internet got investigated while a socket to that very host stayed open.
+  //
+  // 'unreachable' was one word for four causes: a thrown fetch, an abort, a 404 and a
+  // 401. Each needs a different response, so each now has a different name.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rb-bundle-404-'));
+  const res = await syncBundle({
+    serverUrl: 'https://x', dir,
+    fetchImpl: async () => ({ ok: false, status: 404 }),
+  });
+  assert.equal(res.error, 'http-404', 'a server that ANSWERED must not be called unreachable');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('an expired agent token reads as http-401, not as a dead network', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rb-bundle-401-'));
+  const res = await syncBundle({
+    serverUrl: 'https://x', dir,
+    fetchImpl: async () => ({ ok: false, status: 401 }),
+  });
+  assert.equal(res.error, 'http-401');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('a timeout says timeout — the server never answered, a third thing again', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rb-bundle-timeout-'));
+  const res = await syncBundle({
+    serverUrl: 'https://x', dir,
+    fetchImpl: async () => { throw Object.assign(new Error('aborted'), { name: 'AbortError' }); },
+  });
+  assert.equal(res.error, 'timeout');
   fs.rmSync(dir, { recursive: true, force: true });
 });

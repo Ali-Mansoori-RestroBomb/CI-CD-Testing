@@ -29,6 +29,32 @@ async function fetchWithTimeout(fetchImpl, url, ms) {
   }
 }
 
+/**
+ * Say what actually went wrong.
+ *
+ * This used to report the single word 'unreachable' for four unrelated conditions: a
+ * thrown fetch, an abort, and ANY non-2xx — a 404 and a 401 included. On 2026-09-04 a
+ * counter PC printed "Bundle not refreshed: unreachable" for what was really a 404 on a
+ * doubled slash, and the word sent us looking at the restaurant's internet, which was
+ * working the whole time and had a socket open to that very host.
+ *
+ * The person reading this line is standing at a till in a busy restaurant. They cannot
+ * attach a debugger, so the line itself has to carry the diagnosis: `http-404` says the
+ * server answered and refused, `timeout` says it did not answer, `offline` says we never
+ * reached it. Those three lead to three completely different actions.
+ */
+const httpError = (res) => `http-${res.status}`;
+
+export function networkError(err) {
+  if (err?.name === 'AbortError' || err?.name === 'TimeoutError') return 'timeout';
+  const code = err?.cause?.code || err?.code;
+  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return 'dns-failed';
+  if (code === 'ECONNREFUSED') return 'refused';
+  if (code === 'CERT_HAS_EXPIRED' || String(code).startsWith('UNABLE_TO_VERIFY')
+    || String(code).startsWith('SELF_SIGNED')) return `tls:${code}`;
+  return code ? `offline:${code}` : 'offline';
+}
+
 
 const VERSION_FILE = 'VERSION';
 const FILES_DIR = 'files';
@@ -154,10 +180,10 @@ export async function syncBundle({ serverUrl, dir, fetchImpl = fetch }) {
   let manifest;
   try {
     const res = await fetchWithTimeout(fetchImpl, `${base}/api/v1/print-agent/dashboard-bundle/manifest`, MANIFEST_TIMEOUT_MS);
-    if (!res.ok) return fail('unreachable');
+    if (!res.ok) return fail(httpError(res));
     manifest = await res.json();
-  } catch {
-    return fail('unreachable');
+  } catch (e) {
+    return fail(networkError(e));
   }
 
   if (!manifest || !manifest.version || !Array.isArray(manifest.files) || manifest.files.length === 0) {
@@ -186,11 +212,11 @@ export async function syncBundle({ serverUrl, dir, fetchImpl = fetch }) {
         `${base}/api/v1/print-agent/dashboard-bundle/file?path=${encodeURIComponent(file.path)}`,
         FETCH_TIMEOUT_MS,
       );
-      if (!res.ok) { rmIfExists(stagingRoot); return fail('unreachable'); }
+      if (!res.ok) { rmIfExists(stagingRoot); return fail(httpError(res)); }
       buf = Buffer.from(await res.arrayBuffer());
-    } catch {
+    } catch (e) {
       rmIfExists(stagingRoot);
-      return fail('unreachable');
+      return fail(networkError(e));
     }
 
     if (crypto.createHash('sha256').update(buf).digest('hex') !== file.sha256) {

@@ -41,9 +41,9 @@ describe('snapshotStore', () => {
     await syncSnapshot({ serverUrl: 'https://x', agentToken: 't', dir, fetchImpl: ok(SNAP) });
     const res = await syncSnapshot({
       serverUrl: 'https://x', agentToken: 't', dir,
-      fetchImpl: async () => { throw new Error('ENOTFOUND'); },
+      fetchImpl: async () => { throw Object.assign(new Error('fetch failed'), { cause: { code: 'ENOTFOUND' } }); },
     });
-    assert.equal(res.error, 'unreachable');
+    assert.equal(res.error, 'dns-failed');
     assert.equal(readSnapshot(dir).version, 'v1');
   });
 

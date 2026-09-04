@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { networkError } from '../bundleStore.js';
 
 const FILE = 'snapshot.json';
 
@@ -116,17 +117,19 @@ export async function syncSnapshot({ serverUrl, agentToken, dir, fetchImpl = fet
       headers: { Authorization: `Bearer ${agentToken}` },
       ...(controller ? { signal: controller.signal } : {}),
     });
-  } catch {
-    // An abort lands here too, and 'unreachable' is the honest word for it: nothing
-    // came back in time, the old snapshot on disk is untouched, and the caller should
-    // treat it exactly as it treats a dropped connection.
-    return fail('unreachable');
+  } catch (e) {
+    // Distinguished rather than collapsed — see bundleStore.js's networkError for why
+    // one word for four causes cost a live restaurant a day. A timeout and a dead DNS
+    // lead to different actions at the till; both leave the snapshot on disk untouched.
+    return fail(networkError(e));
   } finally {
     if (timer) clearTimeout(timer);
   }
 
+  // 403 keeps its own name: the caller acts on it (stands the hub down), so it is a
+  // control signal, not a diagnostic.
   if (res.status === 403) return fail('not-hub');
-  if (!res.ok) return fail('unreachable');
+  if (!res.ok) return fail(`http-${res.status}`);
 
   let body;
   try {

@@ -7,7 +7,10 @@ import { acquireInstanceLock } from './instanceLock.js';
 import { ensureAutostart } from './autostart.js';
 import { startHub, stopHub } from './hub/lifecycle.js';
 import path from 'node:path';
+import { createRequire } from 'node:module';
 import open from 'open';
+
+const pkg = createRequire(import.meta.url)('../package.json');
 
 const SETUP_URL = 'http://localhost:19100';
 
@@ -24,6 +27,14 @@ process.on('unhandledRejection', (reason) => {
 });
 
 function launchAgent() {
+  // The version and the server it will talk to, on the FIRST line, before anything can
+  // fail. On 2026-09-04 a counter PC at Jalaram was failing every bundle download and
+  // there was no way to tell from the screen — or from the cloud — whether it was
+  // running the build that fixed exactly that, because both builds reported 1.2.0 and
+  // nothing printed the URL being used. Diagnosing it took a day; this line would have
+  // taken a second.
+  const cfgNow = readConfig();
+  console.log(`[main] RestroBomb Print Agent v${pkg.version} — server ${cfgNow.serverUrl}`);
   console.log('[main] Starting print agent...');
   startAgent();
 
