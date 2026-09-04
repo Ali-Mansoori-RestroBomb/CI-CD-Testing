@@ -43,6 +43,10 @@ import { isValidPhone } from '../../../utils/phone.js';
 import { useRestaurant } from '../../../context/RestaurantContext.jsx';
 import { dispatchPrint, printThroughHubOnly } from '../../../services/printDispatcher.js';
 import { isHubOrigin } from '../../../services/hubOrigin.js';
+// The cloud's own billing maths, imported rather than mirrored — see
+// print-agent-desktop/src/hub/sessionBillView.js for why this is the one rule that
+// must never have two implementations.
+import { computeSessionBill } from '../../../../../server/src/services/sessionBill.service.js';
 import { printOrderReceiptViaBrowser } from '../../../services/browserPrinter.js';
 import { mergeBillLines } from '../../../services/billLines.js';
 
@@ -288,9 +292,39 @@ export default function SettleSheet({
   const [promoCode, setPromoCode] = useState('');
   const [promoError, setPromoError] = useState('');
 
+  /**
+   * Offline, a session discount cannot be written to the session when it is applied
+   * (see applyDiscount), so the bill the hub just served does not know about it yet.
+   * Recompute here with the CLOUD'S OWN `computeSessionBill` — the same function the
+   * hub and the server call — so the figure on screen is the figure the customer will
+   * be charged when this replays. Without it a captain applies a discount, watches the
+   * total not move, and collects the wrong amount.
+   *
+   * Online this never runs: the discount is already on the session and `bill` carries it.
+   */
+  const offlineDiscountedBill = useMemo(() => {
+    if (!isSession || !manualDiscount || !isHubOrigin() || !bill?.orders) return null;
+    try {
+      return computeSessionBill(
+        { manualDiscount: {
+          type: manualDiscount.type,
+          discountType: manualDiscount.type,
+          value: manualDiscount.value,
+          ...(manualDiscount.maxAmount != null ? { maxAmount: manualDiscount.maxAmount } : {}),
+        } },
+        bill.orders,
+        Number(restaurant?.settings?.gstRatePercent) || 0,
+      );
+    } catch {
+      return null; // never let a preview break the ability to settle
+    }
+  }, [isSession, manualDiscount, bill, restaurant]);
+
   // Derived totals differ by mode
-  const grandTotal = isSession ? (bill?.grandTotal ?? 0) : (propTotal ?? 0);
-  const breakdown = isSession ? (bill?.billBreakdown ?? {}) : {};
+  const grandTotal = isSession
+    ? (offlineDiscountedBill?.grandTotal ?? bill?.grandTotal ?? 0)
+    : (propTotal ?? 0);
+  const breakdown = isSession ? (offlineDiscountedBill ?? bill?.billBreakdown ?? {}) : {};
 
   // ── Evaluated offers (client-side preview) ──────────────────────────────────
   // cart/order: evaluate against lineItems; session: evaluate against bill items
@@ -447,7 +481,19 @@ export default function SettleSheet({
     setRedeemPoints('');
     setSelectedOfferId(null);
     try {
-      if (isSession) {
+      if (isSession && isHubOrigin()) {
+        // Offline. POST /tables/:id/discount mutates a SESSION, and the hub serves reads
+        // and the op-log — not session writes — so that call cannot land. The discount
+        // instead travels in the bill_done op at settle (handleSettle below) and is
+        // applied server-side at replay by markBillDone, onto the same
+        // `session.manualDiscount` the online endpoint writes.
+        //
+        // Held in local state exactly as cart/order mode already does, and the total on
+        // screen is recomputed from it so the captain sees the discounted figure BEFORE
+        // taking the money — otherwise they would apply a discount, watch nothing
+        // change, and collect the wrong amount.
+        setManualDiscount(preset);
+      } else if (isSession) {
         await axios.post(`/restaurants/${restaurantId}/tables/${table.tableId}/discount`, {
           name: preset.name,
           type: preset.type,
@@ -649,6 +695,20 @@ export default function SettleSheet({
             ...body,
             ...(selectedOfferId ? { offerId: selectedOfferId } : {}),
             ...(promoCode && !selectedOfferId ? { offerCode: promoCode } : {}),
+          };
+        } else if (manualDiscount && isHubOrigin()) {
+          // Offline: the discount could not be written to the session when the staffer
+          // applied it (see applyDiscount above), so it rides here and markBillDone puts
+          // it on the session at replay. Only offline — online it is already on the
+          // session and re-sending it would be a second source of truth.
+          body = {
+            ...body,
+            manualDiscount: {
+              name: manualDiscount.name,
+              type: manualDiscount.type,
+              value: manualDiscount.value,
+              ...(manualDiscount.maxAmount != null ? { maxAmount: manualDiscount.maxAmount } : {}),
+            },
           };
         }
         const { data: settleRes } = await axios.post(`/restaurants/${restaurantId}/tables/${table.tableId}/bill-done`, body);

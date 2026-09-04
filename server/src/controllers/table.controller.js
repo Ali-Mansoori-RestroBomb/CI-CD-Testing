@@ -1114,6 +1114,54 @@ export async function markBillDone(req, res, next) {
     }
     // ---------- End loyalty redeem setup ----------
 
+    /**
+     * A discount applied while the shop was OFFLINE arrives here, in the settle itself.
+     *
+     * Online a staffer applies one through POST /tables/:id/discount, which writes it to
+     * the session before the settle is ever sent. During an outage that endpoint is
+     * unreachable — the hub serves reads and the op-log, not session mutations — so the
+     * discount travels in the bill_done op's own body and lands here at replay, applied
+     * to the same `sessionDoc.manualDiscount` the offer and loyalty branches above use.
+     * Same field, same `computeSessionBill`, so an offline discount bills exactly as an
+     * online one would.
+     *
+     * `maxAmount` is passed through UNCAPPED on purpose: computeSessionBill applies the
+     * cap itself (a "10% up to 100" preset), and pre-capping here would be a second
+     * implementation of the rule that already lives there.
+     *
+     * Inert online: the dashboard never puts `manualDiscount` in a session settle body,
+     * because online the discount is already on the session by the time it settles. The
+     * mutual-exclusivity guard above has already rejected this combined with an offer or
+     * loyalty, so reaching here means it is the only discount in play.
+     */
+    if (manualDiscountBill && !offerIdBill && !offerCodeBill && !(loyaltyPointsCheck > 0)) {
+      const rawType = manualDiscountBill.type ?? manualDiscountBill.discountType;
+      const dType = (rawType === 'flat' || rawType === 'fixed') ? 'fixed'
+        : (rawType === 'percent' || rawType === 'percentage') ? 'percentage'
+          : null;
+      const dValue = Number(manualDiscountBill.value);
+      const dMax = manualDiscountBill.maxAmount != null ? Number(manualDiscountBill.maxAmount) : null;
+
+      // Refused rather than silently ignored: a malformed discount that quietly does
+      // nothing bills the customer the FULL amount after a staffer watched a discount
+      // go on at the till, and nothing anywhere would say why.
+      if (!dType) return res.status(400).json({ error: "manualDiscount.type must be 'flat', 'fixed', 'percent', or 'percentage'" });
+      if (!Number.isFinite(dValue) || dValue < 0) return res.status(400).json({ error: 'manualDiscount.value must be a non-negative number' });
+      if (dType === 'percentage' && dValue > 100) return res.status(400).json({ error: 'Percentage value cannot exceed 100' });
+      if (dMax != null && (!Number.isFinite(dMax) || dMax < 0)) return res.status(400).json({ error: 'manualDiscount.maxAmount must be a non-negative number' });
+
+      sessionDoc.manualDiscount = {
+        name: manualDiscountBill.name || manualDiscountBill.presetName || undefined,
+        presetName: manualDiscountBill.name || manualDiscountBill.presetName || undefined,
+        type: dType,
+        discountType: dType,
+        value: dValue,
+        ...(dMax != null ? { maxAmount: dMax } : {}),
+        appliedBy: req.user?.id || req.user?._id,
+        appliedAt: new Date(),
+      };
+    }
+
     // Lucky bill: every Nth settled bill is automatically free (100% off). The counter is
     // separate from order numbers. Atomic $inc + modulo makes it race-safe (no reset needed:
     // count 90, 180, 270… are the free ones). It overrides any other discount on that bill.
