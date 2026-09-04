@@ -34,20 +34,66 @@ async function getRestaurant() {
  * a missing cache — none of them may break the punch that triggered this. The order
  * is already durably recorded before this runs.
  */
+/**
+ * Shared gate for every automatic offline print. Returns the restaurant when printing
+ * is allowed at all, or null.
+ *
+ * 'browser_print' would open the system dialog and 'none' means the outlet does not
+ * print; neither belongs on a path with no human behind it. 'agent' and 'bluetooth'
+ * both end up at the hub relay, which is silent either way.
+ */
+async function printableRestaurant(order) {
+  if (!order || !isHubOrigin()) return null;
+  const restaurant = await getRestaurant();
+  const pt = restaurant?.settings?.printerType;
+  if (!restaurant || !pt || pt === 'none' || pt === 'browser_print') return null;
+  return restaurant;
+}
+
 export async function printQueuedOrderKot(order) {
   try {
-    if (!order || !isHubOrigin()) return false;
-    const restaurant = await getRestaurant();
-    const pt = restaurant?.settings?.printerType;
-    // 'browser_print' would open the system dialog and 'none' means the outlet does
-    // not print at all; neither belongs on an automatic path. 'agent' and
-    // 'bluetooth' both end up at the hub relay here, which is silent either way.
-    if (!restaurant || !pt || pt === 'none' || pt === 'browser_print') return false;
+    const restaurant = await printableRestaurant(order);
+    if (!restaurant) return false;
     if (restaurant?.settings?.kot?.enabled === false) return false;
     return await printThroughHubOnly({ restaurant, order, type: 'kot' });
   } catch {
     return false; // printer unreachable offline — non-fatal, never surfaced to the punch
   }
+}
+
+/**
+ * The customer's bill for a punch that took the money at the till.
+ *
+ * Mirrors `createManualOrder`, which online prints the receipt only when a payment was
+ * captured at punch time (`if (paid && req.body?.print !== false)`). An unpaid counter
+ * punch is a running tab — its bill prints at settle, not now — and a dine-in round is
+ * settled later against the whole table, so neither prints here.
+ *
+ * The slip carries the hub's reference ("A-3") where a live order would carry its
+ * orderNumber, and no GST invoice number: `markBillDone` mints that server-side on
+ * replay precisely because the device cannot. See the note in the commit for why that
+ * makes an offline bill a payment receipt rather than a tax invoice.
+ */
+export async function printQueuedOrderBill(order) {
+  try {
+    const restaurant = await printableRestaurant(order);
+    if (!restaurant) return false;
+    if (order?.payment?.status !== 'paid') return false;
+    return await printThroughHubOnly({ restaurant, order, type: 'bill' });
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Everything the server would have printed for this punch, had there been a server.
+ * KOT first — the kitchen is what the shop is waiting on — then the bill, and a
+ * failure of either must not stop the other.
+ */
+export async function printForQueuedOrder(order) {
+  const kot = await printQueuedOrderKot(order);
+  const bill = await printQueuedOrderBill(order);
+  return { kot, bill };
 }
 
 /**
@@ -63,5 +109,5 @@ export async function printQueuedOrderKot(order) {
  * imported, and nothing ever dispatched the event either.
  */
 if (typeof window !== 'undefined') {
-  window.addEventListener('rb-offline-order-queued', (e) => { printQueuedOrderKot(e.detail?.order); });
+  window.addEventListener('rb-offline-order-queued', (e) => { printForQueuedOrder(e.detail?.order); });
 }

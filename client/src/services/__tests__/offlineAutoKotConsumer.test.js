@@ -25,7 +25,7 @@ vi.mock('../printDispatcher.js', () => ({
   printThroughHubOnly: (...a) => tryHubPrintMock(...a),
 }));
 
-import { printQueuedOrderKot } from '../offlinePrint.js';
+import { printQueuedOrderKot, printQueuedOrderBill, printForQueuedOrder } from '../offlinePrint.js';
 
 const order = { _id: 'tmp-1', offlineRef: 'C-4', items: [{ menuItemId: 'm1', quantity: 1 }] };
 
@@ -79,5 +79,53 @@ describe('offline auto-KOT — the consumer prints through the hub relay only', 
   it('survives having no cached restaurant to read settings from', async () => {
     readCacheMock.mockResolvedValue(null);
     await expect(printQueuedOrderKot(order)).resolves.toBe(false);
+  });
+});
+
+describe('offline auto-bill — only when the till already took the money', () => {
+  const paid = { ...order, payment: { status: 'paid', method: 'cash' } };
+  const unpaid = { ...order, payment: { status: 'unpaid', method: null } };
+
+  it('prints the customer a bill for a punch that captured payment', async () => {
+    expect(await printQueuedOrderBill(paid)).toBe(true);
+    expect(tryHubPrintMock).toHaveBeenCalledTimes(1);
+    expect(tryHubPrintMock.mock.calls[0][0].type).toBe('bill');
+  });
+
+  it('prints nothing for an unpaid punch — that is a running tab', async () => {
+    // Mirrors createManualOrder, which prints the receipt only `if (paid && ...)`.
+    // An unpaid counter punch bills at settle and a dine-in round bills against the
+    // whole table; printing here would hand the customer a bill for money not taken.
+    expect(await printQueuedOrderBill(unpaid)).toBe(false);
+    expect(tryHubPrintMock).not.toHaveBeenCalled();
+  });
+
+  it('prints nothing when the order carries no payment block at all', async () => {
+    expect(await printQueuedOrderBill(order)).toBe(false);
+    expect(tryHubPrintMock).not.toHaveBeenCalled();
+  });
+
+  it('declines off the hub, like every other automatic print', async () => {
+    isHubOriginMock.mockReturnValue(false);
+    expect(await printQueuedOrderBill(paid)).toBe(false);
+    expect(tryHubPrintMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('printForQueuedOrder — the kitchen first, then the customer', () => {
+  it('prints both for a paid punch, KOT before bill', async () => {
+    const paid = { ...order, payment: { status: 'paid', method: 'cash' } };
+    const res = await printForQueuedOrder(paid);
+    expect(res).toEqual({ kot: true, bill: true });
+    expect(tryHubPrintMock.mock.calls.map((c) => c[0].type)).toEqual(['kot', 'bill']);
+  });
+
+  it('still prints the bill when the KOT fails — the two are independent', async () => {
+    // A jammed kitchen printer must not cost the customer their bill.
+    const paid = { ...order, payment: { status: 'paid', method: 'cash' } };
+    tryHubPrintMock.mockImplementationOnce(async () => { throw new Error('kitchen printer jammed'); });
+    const res = await printForQueuedOrder(paid);
+    expect(res.kot).toBe(false);
+    expect(res.bill).toBe(true);
   });
 });

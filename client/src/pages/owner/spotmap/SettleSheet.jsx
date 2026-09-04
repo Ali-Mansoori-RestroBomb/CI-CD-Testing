@@ -41,7 +41,8 @@ import { evaluateOffers } from './offerEligibility.js';
 import { rupees2 } from '../../../utils/money.js';
 import { isValidPhone } from '../../../utils/phone.js';
 import { useRestaurant } from '../../../context/RestaurantContext.jsx';
-import { dispatchPrint } from '../../../services/printDispatcher.js';
+import { dispatchPrint, printThroughHubOnly } from '../../../services/printDispatcher.js';
+import { isHubOrigin } from '../../../services/hubOrigin.js';
 import { printOrderReceiptViaBrowser } from '../../../services/browserPrinter.js';
 import { mergeBillLines } from '../../../services/billLines.js';
 
@@ -653,6 +654,24 @@ export default function SettleSheet({
         const { data: settleRes } = await axios.post(`/restaurants/${restaurantId}/tables/${table.tableId}/bill-done`, body);
         if (settleRes?.luckyBill) {
           window.alert('90TH CUSTOMER!\n\nThis order is FREE — collect ₹0 from the customer.');
+        }
+        // ONLINE the server prints this bill: markBillDone builds the session invoice
+        // and queues it to the table's area printer. During an outage that never runs,
+        // and until 2026-09-04 a shop settling a table offline simply got no bill —
+        // the customer paid and walked away with nothing.
+        //
+        // Only on the hub, and only through its relay: an automatic print has no user
+        // gesture behind it, so falling through to Web Bluetooth would pop a pairing
+        // dialog over the till on every settle. Same rule as the offline KOT.
+        //
+        // `print` is the staffer's own choice — "Settle" means no paper, "Settle &
+        // print" means paper — and it is honoured here exactly as the server honours
+        // `body.print` when it is online.
+        //
+        // Not awaited into the settle's own success: the table is already closed and a
+        // jammed printer must not make a completed settle look like a failure.
+        if (print && isHubOrigin()) {
+          printThroughHubOnly({ restaurant, bill, type: 'invoice' }).catch(() => {});
         }
         onSettled?.();
       } else {
