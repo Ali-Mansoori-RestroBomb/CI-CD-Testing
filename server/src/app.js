@@ -261,11 +261,36 @@ app.use(enforceViewOnly);
 app.use('/uploads', express.static(path.join(__dirname, '..', 'uploads')));
 
 const globalMax = Math.max(100, parseInt(process.env.RATE_LIMIT_GLOBAL_MAX, 10) || 300);
+
+/**
+ * Paths the global per-IP limiter must not count.
+ *
+ * The limiter keys on IP, and a restaurant is ONE IP: a dozen tablets, the KDS and the
+ * counter PC all sit behind the same NAT, so they share a single 300/min budget. That
+ * makes any burst from one device an outage for all the others.
+ *
+ * The offline hub's bundle sync is exactly such a burst — 174 files fetched back to
+ * back. It has its own dedicated per-IP limiters below (30/min for the manifest and
+ * snapshot, and a wider one for files), so counting it a SECOND time here bought no
+ * protection and cost the shop its tills: on 2026-09-04 Jalaram's hub reported
+ * "Bundle not refreshed: http-429" on every cycle and never once downloaded the
+ * dashboard, while staff reported tablets flipping to "Offline" at random — the same
+ * exhausted bucket, seen from both ends.
+ *
+ * `/health` stays exempt for the reason it always was: it is the offline detector's own
+ * probe, and rate-limiting it makes a working shop look disconnected.
+ */
+const GLOBAL_LIMIT_EXEMPT = [
+  '/api/v1/health',
+  '/api/v1/print-agent/hub-snapshot',
+  '/api/v1/print-agent/dashboard-bundle/manifest',
+  '/api/v1/print-agent/dashboard-bundle/file',
+];
 const limiter = rateLimit({
   windowMs: 60 * 1000,
   max: globalMax,
   message: { error: 'Too many requests' },
-  skip: (req) => req.path === '/api/v1/health',
+  skip: (req) => GLOBAL_LIMIT_EXEMPT.includes(req.path),
 });
 app.use(limiter);
 

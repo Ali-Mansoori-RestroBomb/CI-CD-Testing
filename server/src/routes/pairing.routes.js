@@ -37,19 +37,44 @@ const kdsClaimRateLimit = rateLimit(CLAIM_RATE_LIMIT);
  * /manifest is a cheap poll: a hub checking hourly needs 1 request; 30/min leaves
  * generous headroom for retries. /file is different — a hub with a stale bundle
  * fetches all ~175 files back to back over keep-alive in one sync, so its limit
- * has to clear that in a single window; 300/min matches the platform's generic
- * per-IP ceiling and comfortably covers one full sync plus retries.
+ * has to clear that in a single window.
+ *
+ * These are also the ONLY limiters on these routes: app.js exempts all three paths
+ * from the global per-IP limiter. That is deliberate. The limiter keys on IP and a
+ * restaurant is one IP, so counting a hub's bulk sync against the same 300/min bucket
+ * the tills draw on made the sync fail AND knocked the tablets offline — one exhausted
+ * bucket, two symptoms (Jalaram, 2026-09-04).
  */
 const dashboardManifestRateLimit = rateLimit({
   windowMs: 60 * 1000,
-  max: 30,
+  max: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'too_many_requests' },
+});
+/**
+ * The snapshot gets its OWN limiter, not a share of the manifest's.
+ *
+ * One `rateLimit()` object is one counter, so mounting the same instance on two routes
+ * makes each able to starve the other. An agent asks for the manifest AND the snapshot
+ * on every startup, so restarting it — which is the first thing anyone does when a hub
+ * misbehaves, and was done repeatedly at Jalaram on 2026-09-04 — spent both budgets at
+ * twice the rate and then answered the next honest request with a 429.
+ */
+const hubSnapshotRateLimit = rateLimit({
+  windowMs: 60 * 1000,
+  max: 60,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'too_many_requests' },
 });
 const dashboardFileRateLimit = rateLimit({
   windowMs: 60 * 1000,
-  max: 300,
+  // 174 files today, so 300 covered exactly one sync and nothing else. A sync that
+  // failed partway and retried inside the same minute needed 348 and got a 429 — and
+  // because syncBundle discards staging on failure, that retry left the hub with
+  // nothing and cost it another full refresh cycle. 600 clears two complete syncs.
+  max: 600,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'too_many_requests' },
@@ -75,7 +100,7 @@ publicPairingRouter.get('/dashboard-bundle/file', dashboardFileRateLimit, getBun
  * Unlike the bundle routes this is NOT public — it carries the staff roster, so it is
  * gated on the agent token AND on that agent being the current hub.
  */
-publicPairingRouter.get('/hub-snapshot', dashboardManifestRateLimit, getHubSnapshot);
+publicPairingRouter.get('/hub-snapshot', hubSnapshotRateLimit, getHubSnapshot);
 /**
  * A hub draining its op-log. Its own rate limiter, not the manifest's: a hub coming
  * back from a long outage posts several large batches in a row, and sharing a bucket
