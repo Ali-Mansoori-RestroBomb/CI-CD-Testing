@@ -115,6 +115,31 @@ async function tryLocalAgent({ order, bill, type, restaurant }) {
  * caller still has this counter's own 127.0.0.1 agent, Web Bluetooth and the
  * system print dialog to try.
  */
+/**
+ * Print through the hub relay and NOWHERE ELSE.
+ *
+ * `dispatchPrint` is the MANUAL path: a person clicked something, so when the hub
+ * cannot take the job it is right to keep going — Web Bluetooth, the system print
+ * dialog — because a human is standing there to answer the pairing prompt they
+ * asked for.
+ *
+ * An AUTOMATIC print has no such person. Every punch during an outage would fire
+ * `requestDevice()` and pop a Bluetooth pairing dialog over the till, or open the
+ * system print dialog, mid-service. That is the exact cost the Phase 1 note in
+ * `offlineOutbox.js` weighed when it made offline printing manual and said the
+ * silent path "arrives in Phase 2, via the counter relay". This IS that relay, and
+ * this function is the half of `dispatchPrint` that is safe without a gesture: the
+ * counter PC's own agent holds the printers, so nothing here needs consent.
+ *
+ * Returns true when the hub took the bytes, false for every other outcome. Never
+ * throws and never falls back — a printer that cannot be reached must not break the
+ * punch that triggered it.
+ */
+export async function printThroughHubOnly({ order, bill, type, restaurant }) {
+  if (!isHubOrigin()) return false;
+  return tryHubPrint({ order, bill, type, restaurant });
+}
+
 async function tryHubPrint({ order, bill, type, restaurant }) {
   let bytes;
   try {

@@ -8,6 +8,10 @@ import { initSentry, SentryErrorBoundary } from './observability/sentry.js';
 import './store/connectionStore.js';
 import './services/offlineSync.js';
 import './services/hubDiscovery.js';
+// Registers the listener that auto-prints a KOT for an order punched during an
+// outage. Without this import the listener never registers and the kitchen gets
+// no ticket — offline auto-KOT was dead for exactly that reason until 2026-09-04.
+import './services/offlinePrint.js';
 import { isHubOrigin } from './services/hubOrigin.js';
 
 initSentry();

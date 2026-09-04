@@ -239,8 +239,30 @@ export async function queueWrite(config) {
   await persistOp(op, optimistic);
   config._queuedOpId = clientOpId;
   config._optimistic = optimistic;
-  // NOTE: no auto-print here. Web Bluetooth requestDevice() would pop a pairing dialog on
-  // every offline punch. Offline KOT/bill printing stays MANUAL (a user gesture provides the
-  // pairing consent) and, in Phase 2, silent via the counter relay.
+
+  // Phase 1's note here read: "no auto-print. Web Bluetooth requestDevice() would pop a
+  // pairing dialog on every offline punch. Offline KOT/bill printing stays MANUAL ...
+  // and, in Phase 2, silent via the counter relay." Phase 2 is the hub, and this is that
+  // relay: `POST /hub/print` hands the bytes to the counter PC's own agent, which holds
+  // the printers and needs no gesture from anybody.
+  //
+  // Off the hub the original reasoning is untouched — `printQueuedOrderKot` returns
+  // immediately when `isHubOrigin()` is false, so device-only offline stays manual and
+  // every Phase 1 store behaves exactly as it does today.
+  //
+  // Only `create_order`: a KOT is the ticket for a NEW order. A settle or a cancel has
+  // nothing for the kitchen to cook.
+  //
+  // Fired as an EVENT, not a call: this module is imported by `axiosInstance`, which
+  // `printDispatcher` imports in turn, so importing the printer here would close a module
+  // cycle. Deliberately not awaited — the punch must return to the till at once, and a
+  // slow or jammed printer must never hold up the screen.
+  if (op.opType === 'create_order' && typeof window !== 'undefined') {
+    try {
+      window.dispatchEvent(new CustomEvent('rb-offline-order-queued', {
+        detail: { order: { ...optimistic, offlineRef: optimistic.offlineRef } },
+      }));
+    } catch { /* CustomEvent unavailable (jsdom edge) — printing is best-effort */ }
+  }
   return optimistic;
 }
