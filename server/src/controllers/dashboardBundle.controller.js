@@ -21,6 +21,30 @@ function walk(root, dir = root, out = []) {
 }
 
 /**
+ * A file the manifest must not advertise, because `getBundleFile` cannot serve it.
+ *
+ * `res.sendFile` refuses dotfiles by default ("dotfiles: serve dotfiles, defaulting to
+ * false" — express/lib/response.js), so a dot-prefixed FILENAME comes back 404 even
+ * though it is really there and passes the existsSync check right above the send. The
+ * manifest, scanning the same tree with a plain readdir, happily listed it.
+ *
+ * That disagreement bricked the offline hub. `client/public/icons/.gitkeep` — a
+ * zero-byte placeholder — is copied into dist by Vite, so every manifest advertised a
+ * file the file route would always refuse. syncBundle fails the WHOLE sync on any bad
+ * file and discards its staging directory, so Jalaram's hub logged "holding nothing" on
+ * every cycle from the day it was set up: it had never once downloaded the dashboard,
+ * and an outage would have left every tablet with no page to load.
+ *
+ * Only the BASENAME is tested, never the whole path: `.well-known/assetlinks.json` is a
+ * dot-DIRECTORY, serves fine, and is needed for Android app links. Dot-prefixed
+ * filenames (.gitkeep, .DS_Store, .gitignore) are VCS and OS leftovers the dashboard
+ * never loads, so dropping them from the manifest costs nothing.
+ */
+export function isUnservable(rel) {
+  return rel.split('/').pop().startsWith('.');
+}
+
+/**
  * Stats every file in the tree once — NO content reads — producing both a cheap
  * fingerprint (path + mtime + size, sorted and joined) to decide whether a
  * previously hashed manifest is still valid, and the file list to hash if it isn't.
@@ -32,7 +56,7 @@ function scanTree(root) {
     let st;
     try { st = fs.statSync(full); } catch { return null; }
     return { full, rel: path.relative(root, full).split(path.sep).join('/'), st };
-  }).filter(Boolean);
+  }).filter(Boolean).filter(({ rel }) => !isUnservable(rel));
   const signature = statPairs.map((p) => `${p.rel}:${p.st.mtimeMs}:${p.st.size}`).sort().join('|');
   return { statPairs, signature };
 }

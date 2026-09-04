@@ -118,3 +118,54 @@ describe('dashboardBundle — buildManifest', () => {
     assert.doesNotThrow(() => resolveBundleFile(dir, 'assets/does-not-exist.js'));
   });
 });
+
+describe('the manifest never advertises a file the file route cannot serve', () => {
+  // This one disagreement bricked the offline hub for its whole life. `res.sendFile`
+  // refuses dotfiles by default, so `icons/.gitkeep` — a zero-byte placeholder Vite
+  // copies from client/public into dist — 404'd every time, while the manifest listed
+  // it because a plain readdir sees it. syncBundle fails the WHOLE sync on one bad file
+  // and throws its staging away, so Jalaram's hub reported "holding nothing" on every
+  // cycle from the day it was set up. An outage would have left every tablet with no
+  // page to load.
+  let d;
+  before(() => {
+    d = fs.mkdtempSync(path.join(os.tmpdir(), 'rb-bundle-dot-'));
+    fs.mkdirSync(path.join(d, 'icons'), { recursive: true });
+    fs.mkdirSync(path.join(d, '.well-known'), { recursive: true });
+    fs.writeFileSync(path.join(d, 'index.html'), '<html>hi</html>');
+    fs.writeFileSync(path.join(d, 'icons', '.gitkeep'), '');
+    fs.writeFileSync(path.join(d, 'icons', 'logo.png'), 'PNG');
+    fs.writeFileSync(path.join(d, '.DS_Store'), 'junk');
+    fs.writeFileSync(path.join(d, '.well-known', 'assetlinks.json'), '[]');
+  });
+  after(() => fs.rmSync(d, { recursive: true, force: true }));
+
+  test('a dot-prefixed FILENAME is left out — it is the one the hub choked on', () => {
+    const paths = buildManifest(d).files.map((f) => f.path);
+    assert.ok(!paths.includes('icons/.gitkeep'), '.gitkeep must not be advertised');
+    assert.ok(!paths.includes('.DS_Store'), 'OS junk must not be advertised either');
+  });
+
+  test('a dot-DIRECTORY is kept — .well-known serves fine and Android app links need it', () => {
+    // The reason the rule tests the basename and not the whole path. Dropping this
+    // would silently break app-link verification to fix an unrelated bug.
+    const paths = buildManifest(d).files.map((f) => f.path);
+    assert.ok(paths.includes('.well-known/assetlinks.json'));
+  });
+
+  test('ordinary files are untouched', () => {
+    const paths = buildManifest(d).files.map((f) => f.path).sort();
+    assert.deepEqual(paths, ['.well-known/assetlinks.json', 'icons/logo.png', 'index.html']);
+  });
+
+  test('every file the manifest lists can actually be resolved for sending', () => {
+    // The invariant the whole bug was a violation of: advertise nothing you cannot
+    // serve. Anything the manifest names must resolve inside the bundle and exist.
+    for (const f of buildManifest(d).files) {
+      const abs = resolveBundleFile(d, f.path);
+      assert.ok(abs, `${f.path} must resolve`);
+      assert.ok(fs.existsSync(abs), `${f.path} must exist on disk`);
+      assert.ok(!path.basename(abs).startsWith('.'), `${f.path} would be refused by res.sendFile`);
+    }
+  });
+});

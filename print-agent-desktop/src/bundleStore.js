@@ -156,7 +156,11 @@ export async function syncBundle({ serverUrl, dir, fetchImpl = fetch }) {
   const stagingRoot = path.resolve(dir, STAGING_DIR);
   const oldFilesRoot = path.resolve(dir, OLD_FILES_DIR);
 
-  const fail = (error) => result({ error, version: readLocalVersion(dir), dir });
+  // `at` names the file a per-file failure happened on. The error CODE stays a stable
+  // token callers can compare; the path rides alongside it. Without this, a bundle of
+  // 174 files reported a bare "http-404" and finding which one meant fetching all 174
+  // by hand from another machine.
+  const fail = (error, at) => result({ error, ...(at ? { at } : {}), version: readLocalVersion(dir), dir });
 
   // Recovery-aware sweep. A previous run may have been killed between renaming
   // files/ -> files.old/ and renaming staging/ -> files/ — the power-cut window this
@@ -203,7 +207,7 @@ export async function syncBundle({ serverUrl, dir, fetchImpl = fetch }) {
   let downloaded = 0;
   for (const file of manifest.files) {
     const abs = safeJoin(stagingRoot, file.path);
-    if (!abs) { rmIfExists(stagingRoot); return fail('bad-path'); }
+    if (!abs) { rmIfExists(stagingRoot); return fail('bad-path', file.path); }
 
     let buf;
     try {
@@ -212,16 +216,16 @@ export async function syncBundle({ serverUrl, dir, fetchImpl = fetch }) {
         `${base}/api/v1/print-agent/dashboard-bundle/file?path=${encodeURIComponent(file.path)}`,
         FETCH_TIMEOUT_MS,
       );
-      if (!res.ok) { rmIfExists(stagingRoot); return fail(httpError(res)); }
+      if (!res.ok) { rmIfExists(stagingRoot); return fail(httpError(res), file.path); }
       buf = Buffer.from(await res.arrayBuffer());
     } catch (e) {
       rmIfExists(stagingRoot);
-      return fail(networkError(e));
+      return fail(networkError(e), file.path);
     }
 
     if (crypto.createHash('sha256').update(buf).digest('hex') !== file.sha256) {
       rmIfExists(stagingRoot);
-      return fail('hash-mismatch');
+      return fail('hash-mismatch', file.path);
     }
 
     fs.mkdirSync(path.dirname(abs), { recursive: true });

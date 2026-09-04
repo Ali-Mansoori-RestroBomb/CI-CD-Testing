@@ -221,7 +221,7 @@ export function startHub({
         let roleLost = false;
         return syncBundleImpl({ serverUrl, dir: bundleDir, fetchImpl })
           .then((r) => {
-            if (r.error) console.log(`[main] Bundle not refreshed: ${r.error} (holding ${r.version || 'nothing'})`);
+            if (r.error) console.log(`[main] Bundle not refreshed: ${r.error}${r.at ? ` on ${r.at}` : ''} (holding ${r.version || 'nothing'})`);
             else if (r.skipped) console.log(`[main] Bundle up to date at ${r.version}`);
             else console.log(`[main] Bundle updated to ${r.version} (${r.downloaded} files)`);
           })
