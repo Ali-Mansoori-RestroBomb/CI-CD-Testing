@@ -136,7 +136,14 @@ export async function buildSnapshot(restaurantId) {
     // `ownerTokenHash` — a real bcrypt credential on this document — is deliberately
     // not selected.
     TableSession.find({ restaurantId, endedAt: null })
-      .select('tableId startedAt billRequestedAt payment.status manualDiscount.amount mergedTableIds')
+      // The WHOLE manualDiscount, not just its amount: computeSessionBill reads
+      // `replacedOffer`, `discountType`/`type`, `value` and `maxAmount` to reproduce the
+      // legacy percentage/fixed semantics, and falls back to `amount` only when those
+      // are missing. Selecting `.amount` alone silently pushed every hub bill down that
+      // fallback, so a "10% up to 100" preset would have billed differently offline
+      // than online — the one thing sharing the math exists to prevent.
+      // customerName/Phone ride along because getTableBill's payload carries them.
+      .select('tableId startedAt billRequestedAt payment.status manualDiscount mergedTableIds customerName customerPhone')
       .lean(),
     Offer.find({ restaurantId, isActive: true, endAt: { $gte: new Date() } })
       .select(OFFER_FIELDS.join(' '))
@@ -150,7 +157,11 @@ export async function buildSnapshot(restaurantId) {
   // `tableId` (the hub folds op-log punches in by table).
   const openOrderRows = openSessionRows.length
     ? await Order.find({ restaurantId, sessionId: { $in: openSessionRows.map((s) => s._id) } })
-      .select('orderNumber status sessionId tableId customerName total items createdAt')
+      // `charges`, `appliedOffer` and `appliedCombos` are read by computeSessionBill
+      // (cappedOfferDiscountForOrder / cappedComboDiscountForOrder and the charges
+      // loop). Without them an order that carried an offer or a service charge online
+      // would total differently on the hub.
+      .select('orderNumber status sessionId tableId customerName total subtotal roundOff items charges appliedOffer appliedCombos createdAt')
       .sort({ createdAt: -1 })
       .lean()
     : [];

@@ -6,6 +6,7 @@ import { validateOp, WRITE_ROLES } from './ops.js';
 import { businessToday } from './businessDay.js';
 import { buildActiveByTable } from './tableState.js';
 import { buildOrderList } from './orderList.js';
+import { buildSessionBill } from './sessionBillView.js';
 import { isOfferLiveNow } from './offerTiming.js';
 import { routeAndPrint as realRouteAndPrint } from '../printerRouter.js';
 
@@ -330,6 +331,24 @@ export function createHubApi({
    */
   router.get(`${RID}/orders/active-by-table`, ...withSnapshot((snap, _req, res) =>
     res.json(buildActiveByTable(snap, opLog ? opLog.all() : []))));
+
+  /**
+   * The running bill for one table — what a captain settles against.
+   *
+   * Until this existed the route hit the 503 catch-all, `SettleSheet` self-populated
+   * with nothing, and a dine-in table could not be closed during an outage: the
+   * captain saw no total at all. Counter and takeaway settles were never affected —
+   * they pass their bill as a prop and never fetch.
+   *
+   * The money is the CLOUD'S OWN `computeSessionBill`, imported rather than
+   * reimplemented — see sessionBillView.js for why that is the one place the hub is
+   * allowed near a total.
+   */
+  router.get(`${RID}/tables/:tableId/bill`, ...withSnapshot((snap, req, res) => {
+    const bill = buildSessionBill(snap, opLog ? opLog.all() : [], req.params.tableId);
+    if (bill?.notFound) return res.status(404).json({ error: 'Table not found' });
+    res.json(bill);
+  }));
 
   /**
    * The Orders page.
