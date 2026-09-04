@@ -999,6 +999,8 @@ export default function OrderScreen({
         );
         setCart([]);
         setCharges([]);
+        // Per-order, like every other punch — see the note in the main reset below.
+        setSkipKot(false);
         onPunched?.(data);
         return;
       }
@@ -1071,6 +1073,13 @@ export default function OrderScreen({
       // Was missing, so one stray toggle silently diverted EVERY later punch on
       // this screen to counter — including punches onto a spot.
       setIsTakeaway(fastOrderMode === 'takeaway');
+      // Same bug, same block, found the same way — this time at a live shop. "Skip
+      // KOT" is a PER-ORDER choice (order.controller.js says so where it reads the
+      // flag), but nothing put it back, so one tap sent every later punch from this
+      // screen to the kitchen with no ticket. Nothing on screen said so and nothing
+      // in the data did either: the order saves normally, and `kotPrints` is simply
+      // empty, so the counter only finds out when the food never comes.
+      setSkipKot(false);
       setDelivery({ address: '', landmark: '', pinCode: '', phone: '' });
       setDeliveryFee(''); setDeliveryEta(null); setDeliveryNote('');
       setShowDeliveryModal(false);
