@@ -5,6 +5,7 @@ import { createLoginLimiter } from './loginLimiter.js';
 import { validateOp, WRITE_ROLES } from './ops.js';
 import { businessToday } from './businessDay.js';
 import { buildActiveByTable } from './tableState.js';
+import { buildOrderList } from './orderList.js';
 import { isOfferLiveNow } from './offerTiming.js';
 import { routeAndPrint as realRouteAndPrint } from '../printerRouter.js';
 
@@ -329,6 +330,22 @@ export function createHubApi({
    */
   router.get(`${RID}/orders/active-by-table`, ...withSnapshot((snap, _req, res) =>
     res.json(buildActiveByTable(snap, opLog ? opLog.all() : []))));
+
+  /**
+   * The Orders page.
+   *
+   * Two things it unlocks during an outage. Staff can see what has been punched — the
+   * spot map shows only OPEN tables, so a settled counter sale is otherwise invisible
+   * — and `KotReprintMenu` lives on this page, which is the only manual way to
+   * re-print a kitchen ticket when an auto-print fails. On a hub that is the
+   * difference between one lost ticket and a lost order.
+   *
+   * `{ orders, total }`, matching order.controller.js's list handler exactly. See
+   * orderList.js for why the cloud's filters are answered uniformly rather than
+   * half-implemented.
+   */
+  router.get(`${RID}/orders`, ...withSnapshot((snap, _req, res) =>
+    res.json(buildOrderList(snap, opLog ? opLog.all() : []))));
 
   /**
    * Offers, so a deal can still be applied at the till during an outage.
