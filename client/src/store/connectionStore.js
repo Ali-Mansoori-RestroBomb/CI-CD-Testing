@@ -7,7 +7,16 @@ import { isHubOrigin } from '../services/hubOrigin.js';
 // Hysteresis: slow to go offline (2 consecutive ping failures), quick to return
 // (1 valid ping), so flaky wifi doesn't thrash the banner.
 const PING_MS = 10000;
-const PING_TIMEOUT = 4000;
+// 8s, not 4s. The first request from a tablet that has just woken is slow — the radio
+// reassociates, DNS re-resolves — and timing it out turned a normal wake into a strike.
+// Being slower to declare an outage costs nothing: a punch made while the flag is still
+// optimistically `true` hits a real network error and the outbox catches it either way.
+const PING_TIMEOUT = 8000;
+// Deliberately still 2. Raising it to 3 looked like a cheap way to stop false offline
+// flips, but it breaks a stronger signal: `noteNetworkFailure` + a confirming failed
+// ping is TWO independent observations that the network is gone, and that path is meant
+// to flip fast. The false flips came from waking, not from this — see the
+// visibilitychange handler below.
 const FAIL_THRESHOLD = 2;
 
 let bc = null;
@@ -135,6 +144,26 @@ export const useConnectionStore = create((set, get) => ({
 if (typeof window !== 'undefined') {
   window.addEventListener('online', () => { fails = 0; useConnectionStore.getState().ping(); });
   window.addEventListener('offline', () => useConnectionStore.getState().setOnline(false));
+
+  /**
+   * Re-check the moment the till is picked up again.
+   *
+   * A restaurant tablet sleeps between every order. Android suspends timers and drops
+   * the wifi association while it does, so the ping either never fires or fires into a
+   * radio that has not reassociated yet. Two of those and the banner goes up — and with
+   * only a 10s interval to clear it, a captain who picks up a tablet is shown "Offline"
+   * for another 10-20 seconds while nothing is actually wrong. Staff at Jalaram
+   * described it as "sometimes it connects, sometimes it doesn't".
+   *
+   * Waking clears the strike count first: those failures happened while the device was
+   * asleep and say nothing about the network now. This is the same reset the `online`
+   * event above performs, for the same reason.
+   */
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    fails = 0;
+    useConnectionStore.getState().ping();
+  });
   setInterval(() => useConnectionStore.getState().ping(), PING_MS);
   useConnectionStore.getState().ping();
 
