@@ -166,6 +166,11 @@ before(async () => {
     startedAt: new Date('2026-09-03T12:00:00.000Z'),
     billRequestedAt: new Date('2026-09-03T13:00:00.000Z'),
     payment: { status: 'unpaid' },
+    customerName: 'Riya', customerPhone: '9876543210',
+    // A "10% up to 20" preset — the shape that exposed the bug. computeSessionBill
+    // reads type/value/maxAmount and only falls back to `amount`, so a snapshot that
+    // sends the amount alone bills 999 instead of the capped 20.
+    manualDiscount: { discountType: 'percentage', type: 'percentage', value: 10, maxAmount: 20, amount: 999, presetName: 'Regular' },
     // A real credential on this document — it must never ride out to a shop PC.
     ownerTokenHash: '$2b$10$fakeSessionOwnerTokenHashXXXXXXXXXXXXXXXXXXXXXXXXXXXX',
   });
@@ -177,8 +182,14 @@ before(async () => {
     {
       restaurantId: restaurant._id, sessionId: openSession._id, tableId: openTable._id,
       orderNumber: 'ORD-0101', status: 'preparing', orderType: 'dine_in', customerName: 'Riya',
-      total: 480, createdAt: new Date('2026-09-03T12:05:00.000Z'),
-      items: [{ menuItemId: dosa._id, name: 'Paneer Tikka', price: 240, quantity: 2 }],
+      total: 480, subtotal: 480, roundOff: 0, createdAt: new Date('2026-09-03T12:05:00.000Z'),
+      charges: [{ name: 'Service', amount: 30 }],
+      appliedOffer: { label: 'Lunch 10%', discountAmount: 48 },
+      items: [
+        { menuItemId: dosa._id, name: 'Paneer Tikka', price: 240, quantity: 2 },
+        { name: 'Mineral Water', price: 20, quantity: 1, taxExempt: true },
+        { name: 'Cancelled line', price: 100, quantity: 1, billAdjustment: { voided: true } },
+      ],
     },
     {
       restaurantId: restaurant._id, sessionId: closedSession._id, tableId: closedTable._id,
@@ -339,6 +350,42 @@ describe('hubSnapshot — buildSnapshot', () => {
     assert.equal(item.imageUrl, 'https://cdn.example.com/paneer-tikka.jpg');
   });
 
+  test('the whole discount reaches the hub, not just its amount', async () => {
+    // The hub bills with the cloud's own computeSessionBill, which reads
+    // type/value/maxAmount FIRST and falls back to `amount` only when they are absent.
+    // Sending the amount alone did not fail — it billed 999 where the preset says 20.
+    //
+    // This asserts on buildSnapshot's OUTPUT deliberately. The first version of this
+    // fix widened the database select and left the output mapping untouched, so every
+    // added field was dropped one line later and the hub-side tests still passed
+    // because they fed a hand-built snapshot instead of this function.
+    const snap = await buildSnapshot(restaurant._id);
+    const s = snap.openSessions.find((x) => String(x._id) === String(openSession._id));
+    assert.ok(s, 'the open session must be in the snapshot');
+    assert.equal(s.manualDiscount.type, 'percentage');
+    assert.equal(s.manualDiscount.value, 10);
+    assert.equal(s.manualDiscount.maxAmount, 20, 'without the cap the hub bills the persisted amount');
+    assert.equal(s.customerName, 'Riya', 'the settle screen shows the guest');
+    assert.equal(s.customerPhone, '9876543210');
+  });
+
+  test('an order carries the money fields the bill is computed from', async () => {
+    // Each of these silently changes the total when missing: a charge disappears, an
+    // offer stops discounting, an exempt line gets taxed, a voided line gets billed.
+    const snap = await buildSnapshot(restaurant._id);
+    const o = snap.openOrders.find((x) => x.orderNumber === 'ORD-0101');
+    assert.ok(o);
+    assert.deepEqual(o.charges, [{ name: 'Service', amount: 30 }]);
+    assert.equal(o.appliedOffer.discountAmount, 48);
+    assert.equal(o.subtotal, 480);
+
+    const exempt = o.items.find((it) => it.name === 'Mineral Water');
+    assert.equal(exempt.taxExempt, true, 'an exempt line must not enter the tax base');
+
+    const voided = o.items.find((it) => it.name === 'Cancelled line');
+    assert.equal(voided.billAdjustment?.voided, true, 'a voided line must not be billed');
+  });
+
   test('zone pricing survives the snapshot — or every AC table bills at non-AC rates', async () => {
     // This is the one field whose loss costs money silently, and it has been lost
     // before: a getPublicMenu select once omitted zonePrices. That time it was
@@ -438,9 +485,14 @@ describe('hubSnapshot — buildSnapshot', () => {
     const snap = await buildSnapshot(restaurant._id);
     for (const s of snap.openSessions) {
       assert.equal(s.ownerTokenHash, undefined, 'a bcrypt session-ownership hash must never reach a shop PC');
+      // A closed allow-list, not a spread: every key here was chosen. `manualDiscount`,
+      // `customerName` and `customerPhone` earn their place because computeSessionBill
+      // and the bill header read them; anything NOT listed (ownerTokenHash above all)
+      // must fail this assertion rather than ride along.
       assert.deepEqual(
         Object.keys(s).sort(),
-        ['_id', 'billRequestedAt', 'manualDiscountAmount', 'mergedTableIds', 'paymentStatus', 'startedAt', 'tableId'].sort(),
+        ['_id', 'billRequestedAt', 'customerName', 'customerPhone', 'manualDiscount',
+          'manualDiscountAmount', 'mergedTableIds', 'paymentStatus', 'startedAt', 'tableId'].sort(),
       );
     }
   });
@@ -454,7 +506,13 @@ describe('hubSnapshot — buildSnapshot', () => {
     assert.equal(o.sessionId, String(openSession._id));
     assert.equal(o.total, 480);
     assert.equal(o.customerName, 'Riya');
-    assert.deepEqual(o.items, [{ menuItemId: String(dosa._id), name: 'Paneer Tikka', price: 240, quantity: 2 }]);
+    // Spelled out in full: the two billing flags are added ONLY when true, so an
+    // ordinary line must stay clean and the exempt/voided lines must carry theirs.
+    assert.deepEqual(o.items, [
+      { menuItemId: String(dosa._id), name: 'Paneer Tikka', price: 240, quantity: 2 },
+      { menuItemId: null, name: 'Mineral Water', price: 20, quantity: 1, taxExempt: true },
+      { menuItemId: null, name: 'Cancelled line', price: 100, quantity: 1, billAdjustment: { voided: true } },
+    ]);
   });
 
   test('menu items carry prepTime — the spot map colours a tile overdue off prep + buffer', async () => {

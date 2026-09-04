@@ -219,7 +219,30 @@ export async function buildSnapshot(restaurantId) {
     startedAt: s.startedAt,
     billRequestedAt: s.billRequestedAt,
     paymentStatus: s.payment?.status === 'paid' ? 'paid' : 'unpaid',
+    // Kept: the spot map's tile reads this one number.
     manualDiscountAmount: s.manualDiscount?.amount ?? null,
+    /**
+     * The WHOLE discount, not just its amount, because the hub bills with the cloud's
+     * own `computeSessionBill` and that reads `discountType`/`type`, `value`,
+     * `maxAmount` and `replacedOffer` FIRST, falling back to `amount` only when they
+     * are absent. Sending the amount alone pushed every preset down that fallback: a
+     * "10% up to 20" would have billed the persisted amount instead of the cap.
+     */
+    manualDiscount: s.manualDiscount
+      ? {
+        type: s.manualDiscount.type ?? s.manualDiscount.discountType ?? null,
+        discountType: s.manualDiscount.discountType ?? s.manualDiscount.type ?? null,
+        value: s.manualDiscount.value ?? null,
+        amount: s.manualDiscount.amount ?? null,
+        maxAmount: s.manualDiscount.maxAmount ?? null,
+        replacedOffer: s.manualDiscount.replacedOffer === true,
+        name: s.manualDiscount.name ?? s.manualDiscount.presetName ?? null,
+      }
+      : null,
+    // The guest the table was opened for — getTableBill's payload carries these, and
+    // the settle screen shows them.
+    customerName: s.customerName || null,
+    customerPhone: s.customerPhone || null,
     mergedTableIds: (s.mergedTableIds || []).map(String),
   }));
 
@@ -231,14 +254,31 @@ export async function buildSnapshot(restaurantId) {
     tableId: o.tableId ? String(o.tableId) : null,
     customerName: o.customerName || null,
     total: o.total,
+    // Everything below is read by `computeSessionBill` when the hub bills a table.
+    // Omitting them did not fail loudly — it billed a DIFFERENT number: an offer or a
+    // service charge silently vanished from the total.
+    subtotal: o.subtotal ?? null,
+    roundOff: o.roundOff ?? null,
+    charges: (o.charges || []).map((c) => ({ name: c.name, amount: c.amount })),
+    appliedOffer: o.appliedOffer
+      ? { discountAmount: o.appliedOffer.discountAmount ?? 0, label: o.appliedOffer.label ?? null }
+      : null,
+    appliedCombos: (o.appliedCombos || []).map((c) => ({
+      discountAmount: c.discountAmount ?? 0,
+      label: c.label ?? null,
+    })),
     createdAt: o.createdAt,
-    // Named, not spread: an order line also carries `openItemBy`, aggregator ids and
-    // per-line bill adjustments the POS has no use for on a hub.
+    // Named, not spread: an order line also carries `openItemBy` and aggregator ids the
+    // POS has no use for on a hub. `taxExempt` and the voided flag DO travel — the
+    // first keeps an exempt line out of the tax base, the second keeps a cancelled line
+    // off the bill entirely, and dropping either bills the customer the wrong amount.
     items: (o.items || []).map((it) => ({
       menuItemId: it.menuItemId ? String(it.menuItemId) : null,
       name: it.name,
       quantity: it.quantity,
       price: it.price,
+      ...(it.taxExempt === true ? { taxExempt: true } : {}),
+      ...(it.billAdjustment?.voided === true ? { billAdjustment: { voided: true } } : {}),
     })),
   }));
 
