@@ -16,6 +16,16 @@ const ManualDiscountSchema = new Schema(
     discountType: { type: String, enum: ['percentage', 'fixed'] },
     value: { type: Number },
     amount: { type: Number },
+    /**
+     * Cap on a percentage discount — the "up to ₹100" half of a "10% up to ₹100" preset.
+     * computeSessionBill has always applied this cap (see its manualDiscount branch) and
+     * both Order.manualDiscount and the preset itself store it; only this schema omitted
+     * it, so a cap set on a SESSION was silently dropped on save and the customer got the
+     * uncapped percentage. Online that never showed, because applyDiscountPreset pre-caps
+     * and stores a plain `fixed`; the offline settle path sends the preset as-is and
+     * relies on the cap being honoured here.
+     */
+    maxAmount: { type: Number },
     /** Human-readable preset label (e.g. "10% off") — surfaced on the bill + Orders drawer. */
     presetName: { type: String },
     reason: {

@@ -80,6 +80,15 @@ const applyTheDiscount = async () => {
   await waitFor(() => expect(screen.queryByText(/Failed to apply discount/)).not.toBeInTheDocument());
 };
 
+/** A preset with a ceiling — "10% off, up to ₹20". */
+const capped = { name: '10% up to 20', type: 'percent', value: 10, maxAmount: 20 };
+
+const applyCappedDiscount = async () => {
+  fireEvent.click(screen.getByRole('button', { name: /discount/i }));
+  fireEvent.click(await screen.findByText(/10% up to 20/i));
+  await waitFor(() => expect(screen.queryByText(/Failed to apply discount/)).not.toBeInTheDocument());
+};
+
 beforeEach(() => {
   vi.clearAllMocks();
   isHubOriginMock.mockReturnValue(false);
@@ -133,6 +142,34 @@ describe('settling a dine-in table offline — the discount', () => {
       const settle = axios.post.mock.calls.find(([url]) => String(url).includes('/bill-done'));
       expect(settle, 'the settle must be sent').toBeTruthy();
       expect(settle[1].manualDiscount).toMatchObject({ type: 'percent', value: 10 });
+    });
+  });
+
+  it('caps a "10% up to 20" preset on screen — the captain sees what will be billed', async () => {
+    // A capped preset is where the two sides most easily disagree: the cap lives on the
+    // preset, and every hop that drops it bills double. 260 raw, 10% = 26, capped at 20,
+    // so 240 — hand-computed, not read back.
+    isHubOriginMock.mockReturnValue(true);
+    render(<SettleSheet {...props} discounts={[capped]} />);
+
+    await applyCappedDiscount();
+
+    await waitFor(() => expect(screen.getAllByText(/240/).length).toBeGreaterThan(0));
+  });
+
+  it('sends maxAmount with the settle, so the cloud caps it the same way at replay', async () => {
+    // Without this the server has nothing to cap with and the replayed bill gives away
+    // 26 where the till showed 20.
+    isHubOriginMock.mockReturnValue(true);
+    render(<SettleSheet {...props} discounts={[capped]} />);
+    await applyCappedDiscount();
+
+    fireEvent.click(settleButton());
+
+    await waitFor(() => {
+      const settle = axios.post.mock.calls.find(([url]) => String(url).includes('/bill-done'));
+      expect(settle, 'the settle must be sent').toBeTruthy();
+      expect(settle[1].manualDiscount).toMatchObject({ type: 'percent', value: 10, maxAmount: 20 });
     });
   });
 

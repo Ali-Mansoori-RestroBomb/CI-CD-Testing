@@ -1150,10 +1150,12 @@ export async function markBillDone(req, res, next) {
       if (dType === 'percentage' && dValue > 100) return res.status(400).json({ error: 'Percentage value cannot exceed 100' });
       if (dMax != null && (!Number.isFinite(dMax) || dMax < 0)) return res.status(400).json({ error: 'manualDiscount.maxAmount must be a non-negative number' });
 
+      // Only fields ManualDiscountSchema declares — Mongoose drops the rest without a
+      // word, which is exactly how `maxAmount` used to vanish. `discountType` is the
+      // stored name (computeSessionBill reads `discountType || type`) and `presetName`
+      // the stored label, so a `type`/`name` alias here would persist nothing.
       sessionDoc.manualDiscount = {
-        name: manualDiscountBill.name || manualDiscountBill.presetName || undefined,
         presetName: manualDiscountBill.name || manualDiscountBill.presetName || undefined,
-        type: dType,
         discountType: dType,
         value: dValue,
         ...(dMax != null ? { maxAmount: dMax } : {}),
