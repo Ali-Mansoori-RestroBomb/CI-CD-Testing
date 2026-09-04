@@ -3,6 +3,33 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 
+/**
+ * How long any single download may take before it is abandoned.
+ *
+ * Without this the whole refresh could hang for ever on one stalled response, and
+ * `lifecycle.js`'s `syncInFlight` guard — cleared only in a `.finally` that then never
+ * runs — would skip every later refresh with "sync already in flight". A hub in that
+ * state never re-fetches anything again until the agent process is restarted, which at
+ * Jalaram on 2026-09-04 meant a hub sitting with no snapshot and no way back.
+ *
+ * Generous, because this runs on a shop's uplink during service and a slow download is
+ * not a broken one: 30s for the manifest, 60s per file.
+ */
+const FETCH_TIMEOUT_MS = 60_000;
+const MANIFEST_TIMEOUT_MS = 30_000;
+
+/** `fetch` that gives up rather than hanging. Rejects like any other network failure. */
+async function fetchWithTimeout(fetchImpl, url, ms) {
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), ms) : null;
+  try {
+    return await fetchImpl(url, controller ? { signal: controller.signal } : undefined);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+
 const VERSION_FILE = 'VERSION';
 const FILES_DIR = 'files';
 const STAGING_DIR = 'staging';
@@ -86,6 +113,19 @@ function result({ version, downloaded = 0, skipped = false, dir, error }) {
  * top of staging always starting from a clean, freshly created directory.
  */
 export async function syncBundle({ serverUrl, dir, fetchImpl = fetch }) {
+  // Trailing slash stripped, exactly as snapshotStore.js's syncSnapshot does with the
+  // same value. Without it a configured `https://host/` builds `https://host//api/v1/...`,
+  // which the API answers 404 — and a 404 is `!res.ok`, so it comes back as the
+  // catch-all 'unreachable'. That is a bad word for it: the host is perfectly
+  // reachable and the snapshot fetched from it seconds earlier over the same
+  // connection, because THAT function normalises and this one did not.
+  //
+  // Live at Jalaram on 2026-09-04: the hub reported "Snapshot updated to ..." and
+  // "Bundle not refreshed: unreachable (holding nothing)" in consecutive lines, and had
+  // in fact never once downloaded the dashboard — so every device that switched to it
+  // during an outage got "Hub not ready — the dashboard has not been downloaded yet"
+  // and could not punch at all.
+  const base = String(serverUrl || '').replace(/\/+$/, '');
   const filesRoot = path.resolve(dir, FILES_DIR);
   const stagingRoot = path.resolve(dir, STAGING_DIR);
   const oldFilesRoot = path.resolve(dir, OLD_FILES_DIR);
@@ -113,7 +153,7 @@ export async function syncBundle({ serverUrl, dir, fetchImpl = fetch }) {
 
   let manifest;
   try {
-    const res = await fetchImpl(`${serverUrl}/api/v1/print-agent/dashboard-bundle/manifest`);
+    const res = await fetchWithTimeout(fetchImpl, `${base}/api/v1/print-agent/dashboard-bundle/manifest`, MANIFEST_TIMEOUT_MS);
     if (!res.ok) return fail('unreachable');
     manifest = await res.json();
   } catch {
@@ -141,8 +181,10 @@ export async function syncBundle({ serverUrl, dir, fetchImpl = fetch }) {
 
     let buf;
     try {
-      const res = await fetchImpl(
-        `${serverUrl}/api/v1/print-agent/dashboard-bundle/file?path=${encodeURIComponent(file.path)}`
+      const res = await fetchWithTimeout(
+        fetchImpl,
+        `${base}/api/v1/print-agent/dashboard-bundle/file?path=${encodeURIComponent(file.path)}`,
+        FETCH_TIMEOUT_MS,
       );
       if (!res.ok) { rmIfExists(stagingRoot); return fail('unreachable'); }
       buf = Buffer.from(await res.arrayBuffer());

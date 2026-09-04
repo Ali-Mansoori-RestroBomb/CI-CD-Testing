@@ -32,6 +32,42 @@ describe('hub lifecycle (re-entrant start/stop)', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
+  test('a hung sync does not wedge the hub for ever — stopHub releases the guard', async () => {
+    // Jalaram, 2026-09-04. `syncInFlight` is cleared in refresh()'s `.finally`, which a
+    // HUNG fetch never reaches, so every later refresh was skipped with "sync already
+    // in flight". Re-designating the hub did not help: stopHub() closed the server but
+    // left the flag set, so the restart's own first refresh was skipped too, and only
+    // restarting the agent process recovered it.
+    //
+    // NOTE the deliberate lack of `await` on the first startHub: it resolves only once
+    // its first refresh settles, and this one never does — awaiting it would hang the
+    // suite rather than test it. That mistake is the whole reason this comment exists.
+    let hungCalls = 0;
+    const hung = () => { hungCalls += 1; return new Promise(() => {}); };
+
+    const neverSettles = startHub({
+      port: 0, bundleDir: dir, agentToken: 'a', serverUrl: 'http://example.invalid',
+      syncBundleImpl: hung,
+      syncSnapshotImpl: async () => ({ version: 'v1' }),
+      drainOpLogImpl: async () => ({ drained: 0 }),
+    });
+    neverSettles.catch(() => {}); // it cannot settle; do not leave it unhandled
+    await new Promise((r) => setTimeout(r, 50)); // let the bind + first refresh start
+    assert.equal(hungCalls, 1, 'the first refresh should have started');
+
+    stopHub(); // the operator stands the hub down — the remote recovery lever
+
+    let secondCalls = 0;
+    await startHub({
+      port: 0, bundleDir: dir, agentToken: 'a', serverUrl: 'http://example.invalid',
+      syncBundleImpl: async () => { secondCalls += 1; return { version: 'v2', downloaded: 1 }; },
+      syncSnapshotImpl: async () => ({ version: 'v1' }),
+      drainOpLogImpl: async () => ({ drained: 0 }),
+    });
+
+    assert.equal(secondCalls, 1, 'the restart must run its own refresh, not skip it as already in flight');
+  });
+
   test('binds and refreshes exactly once immediately on a clean start', async () => {
     let calls = 0;
     const fetchImpl = async () => { calls += 1; return { ok: false }; };

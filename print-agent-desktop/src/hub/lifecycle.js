@@ -44,6 +44,22 @@ export function isHubRunning() {
 export function stopHub() {
   generation += 1;
   activeContext = null;
+  // Release the refresh guard.
+  //
+  // `syncInFlight` is cleared in refresh()'s own `.finally`, which a HUNG fetch never
+  // reaches — so before the timeouts in bundleStore/snapshotStore existed, one stalled
+  // download left this true for the life of the process and every later refresh was
+  // skipped with "sync already in flight". The hub then sat with whatever it had, or
+  // with nothing at all if it had just stood down, and no amount of re-designating it
+  // helped: stopHub() closed the server but left the flag set, so the restart's own
+  // first refresh was skipped too. Recovering needed someone physically at the counter
+  // PC to restart the agent — which is exactly what happened at Jalaram on 2026-09-04.
+  //
+  // The timeouts make the hang self-limiting; this makes a stand-down a real reset, so
+  // the role can be toggled remotely to recover a hub instead of sending someone.
+  // Safe because the generation counter above already tells any in-flight refresh that
+  // its results are stale: a late arrival cannot resurrect a superseded hub.
+  syncInFlight = false;
   if (activeTimer) {
     clearInterval(activeTimer);
     activeTimer = null;

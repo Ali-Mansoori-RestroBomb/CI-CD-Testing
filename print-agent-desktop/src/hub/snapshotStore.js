@@ -52,6 +52,16 @@ function isWellFormed(s) {
  * performs once it has decided the role is actually lost. Safe to call when
  * there is nothing to delete.
  */
+/**
+ * How long to wait for the snapshot before giving up.
+ *
+ * A hang here is worse than a failure: `lifecycle.js` runs the bundle and snapshot
+ * syncs in one guarded cycle, and its `syncInFlight` flag clears only in a `.finally`
+ * that a hung fetch never reaches — so one stalled response stops the hub refreshing
+ * ever again until the process restarts.
+ */
+const SNAPSHOT_TIMEOUT_MS = 30_000;
+
 export function deleteSnapshot(dir) {
   try {
     fs.rmSync(path.join(dir, FILE), { force: true });
@@ -99,12 +109,20 @@ export async function syncSnapshot({ serverUrl, agentToken, dir, fetchImpl = fet
   const fail = (error) => ({ error, version: current?.version || null, dir });
 
   let res;
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), SNAPSHOT_TIMEOUT_MS) : null;
   try {
     res = await fetchImpl(`${base}/api/v1/print-agent/hub-snapshot`, {
       headers: { Authorization: `Bearer ${agentToken}` },
+      ...(controller ? { signal: controller.signal } : {}),
     });
   } catch {
+    // An abort lands here too, and 'unreachable' is the honest word for it: nothing
+    // came back in time, the old snapshot on disk is untouched, and the caller should
+    // treat it exactly as it treats a dropped connection.
     return fail('unreachable');
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 
   if (res.status === 403) return fail('not-hub');

@@ -262,3 +262,33 @@ describe('bundleStore — syncBundle', () => {
     assert.deepEqual(Object.keys(err).sort(), ['dir', 'downloaded', 'error', 'skipped', 'version']);
   });
 });
+
+test('a serverUrl with a trailing slash still builds a single-slash URL', async () => {
+  // Jalaram, 2026-09-04. syncSnapshot normalises this value and syncBundle did not, so
+  // a configured `https://host/` produced `https://host//api/v1/...`. The API answers
+  // that 404, `!res.ok` maps it to the catch-all 'unreachable', and the hub logged
+  // "Snapshot updated" and "Bundle not refreshed: unreachable" on consecutive lines
+  // while the host was perfectly reachable. The hub had never downloaded the dashboard
+  // at all, so every device that switched to it got "Hub not ready".
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rb-bundle-slash-'));
+  const urls = [];
+  const body = '<html><head></head><body>POS</body></html>';
+  const sha = crypto.createHash('sha256').update(Buffer.from(body)).digest('hex');
+
+  const fetchImpl = async (url) => {
+    urls.push(url);
+    if (url.includes('/manifest')) {
+      return { ok: true, json: async () => ({ version: 'v9', files: [{ path: 'index.html', sha256: sha, size: body.length }] }) };
+    }
+    return { ok: true, arrayBuffer: async () => Buffer.from(body) };
+  };
+
+  const res = await syncBundle({ serverUrl: 'https://host.example/', dir, fetchImpl });
+
+  assert.equal(res.error, undefined, `expected a clean sync, got ${res.error}`);
+  assert.equal(res.version, 'v9');
+  for (const u of urls) {
+    assert.ok(!u.includes('.example//'), `double slash in ${u}`);
+  }
+  fs.rmSync(dir, { recursive: true, force: true });
+});
