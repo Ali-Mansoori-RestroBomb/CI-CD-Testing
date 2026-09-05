@@ -753,6 +753,21 @@ const RestaurantSchema = new Schema(
         snapshotVersion: { type: String, maxlength: 64 },
         snapshotAt: { type: Date },
         /**
+         * The dashboard build this device holds on disk and can serve during an
+         * outage — null when it holds none.
+         *
+         * Declared here deliberately: an undeclared subdocument field is dropped by
+         * Mongoose on save WITHOUT an error, which is how a session `maxAmount` was
+         * silently discarded and billed customers the wrong amount (fixed 2026-09-04,
+         * same week). A field the agent reports but the schema does not know is a
+         * field that never arrives.
+         *
+         * It exists because `snapshotVersion` alone made a broken hub look healthy: a
+         * connected agent with a fresh snapshot and NO bundle cannot serve the
+         * dashboard at all, which is the one thing a hub is for.
+         */
+        bundleVersion: { type: String, maxlength: 64 },
+        /**
          * What this device is still holding in its own `oplog.jsonl`, as it last
          * reported on `agent:hello` — `undrainedOps` is orders not yet delivered to
          * the cloud, `deadLetteredOps` orders the cloud refused outright and that

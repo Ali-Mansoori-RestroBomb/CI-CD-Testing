@@ -1,6 +1,6 @@
 {
   "name": "restrobomb-print-agent-desktop",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "RestroBomb Print Agent — standalone Windows installer with setup wizard",
   "type": "module",
   "main": "src/main.js",

@@ -948,21 +948,43 @@ export async function getPrintAgentStatus(req, res, next) {
     const restaurantId = req.user.restaurantId;
     if (!restaurantId) return res.status(404).json({ error: 'Restaurant not found' });
     const r = await Restaurant.findById(restaurantId)
-      .select('printAgents printAgentStatus')
+      .select('printAgents printAgentStatus hub flags.offlineHub')
       .lean();
     if (!r) return res.status(404).json({ error: 'Restaurant not found' });
 
     const now = Date.now();
-    const arrayAgents = (r.printAgents || []).map((a) => ({
-      agentId: a.agentId || null,
-      deviceLabel: a.deviceLabel || null,
-      platform: a.platform || null,
-      version: a.version || null,
-      printerKeys: a.printerKeys || [],
-      lanAddresses: a.lanAddresses || [],
-      lastSeenAt: a.lastSeenAt || null,
-      connected: !!(a.lastSeenAt && now - new Date(a.lastSeenAt).getTime() < AGENT_STALE_MS),
-    }));
+    const hubAgentId = r.hub?.agentId || null;
+    const hubEnabled = r.flags?.offlineHub === true;
+    const arrayAgents = (r.printAgents || []).map((a) => {
+      const connected = !!(a.lastSeenAt && now - new Date(a.lastSeenAt).getTime() < AGENT_STALE_MS);
+      const isHub = !!(hubAgentId && a.agentId === hubAgentId);
+      return {
+        agentId: a.agentId || null,
+        deviceLabel: a.deviceLabel || null,
+        platform: a.platform || null,
+        version: a.version || null,
+        printerKeys: a.printerKeys || [],
+        lanAddresses: a.lanAddresses || [],
+        lastSeenAt: a.lastSeenAt || null,
+        connected,
+        // --- offline-hub readiness -------------------------------------------
+        // A hub needs BOTH halves to be of any use in a power cut: the dashboard
+        // build to serve (bundleVersion) and the shop's data to serve it with
+        // (snapshotVersion). Reporting them separately, rather than one boolean,
+        // is deliberate — "which half is missing" is the question worth answering,
+        // and a single flag would have hidden it just as thoroughly as having
+        // nothing did.
+        isHub,
+        bundleVersion: a.bundleVersion || null,
+        snapshotVersion: a.snapshotVersion || null,
+        snapshotAt: a.snapshotAt || null,
+        undrainedOps: a.undrainedOps || 0,
+        // Only meaningful for the designated hub; null elsewhere so the UI never
+        // shows a readiness verdict about a plain print agent, which has no bundle
+        // and is not supposed to have one.
+        hubReady: isHub ? !!(hubEnabled && connected && a.bundleVersion && a.snapshotVersion) : null,
+      };
+    });
 
     // Legacy single-field fallback: if no printAgents[] entries but the legacy
     // printAgentStatus subdoc has data, surface it as a single "legacy" agent.
@@ -983,6 +1005,12 @@ export async function getPrintAgentStatus(req, res, next) {
       agents: arrayAgents,
       anyConnected: arrayAgents.some((a) => a.connected),
       totalAgents: arrayAgents.length,
+      hub: {
+        enabled: hubEnabled,
+        agentId: hubAgentId,
+        // The one line worth reading: is this shop actually covered for a power cut?
+        ready: arrayAgents.some((a) => a.hubReady === true),
+      },
     });
   } catch (err) {
     next(err);

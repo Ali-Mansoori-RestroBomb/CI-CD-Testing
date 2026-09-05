@@ -320,7 +320,7 @@ export function attachOrderSocket(io) {
       socket.on('agent:hello', async (payload) => {
         if (socket.data.role !== 'print_agent') return;
         const { agentId, version, printerKeys, lanAddresses, snapshotVersion, snapshotAt,
-          undrainedOps, deadLetteredOps } = payload || {};
+          bundleVersion, undrainedOps, deadLetteredOps } = payload || {};
         if (!agentId) return;
         const agentToken = socket.data.agentToken;
         // A timestamp must actually parse — an agent-reported value gets no more
@@ -367,6 +367,13 @@ export function attachOrderSocket(io) {
                 // version/timestamp from whenever it last held one.
                 'printAgents.$.snapshotVersion': snapshotVersion ? String(snapshotVersion).slice(0, 64) : null,
                 'printAgents.$.snapshotAt': parsedSnapshotAt,
+                // The dashboard build this machine can SERVE during an outage. Null on
+                // the same terms as snapshotVersion: a hub that loses its bundle must
+                // stop claiming one. Without this a hub with no dashboard looked
+                // identical to a healthy one from the cloud, which is how Jalaram's
+                // stayed broken for weeks — connected agent, fresh snapshot, and no
+                // page to serve.
+                'printAgents.$.bundleVersion': bundleVersion ? String(bundleVersion).slice(0, 64) : null,
                 'printAgents.$.undrainedOps': asCount(undrainedOps),
                 'printAgents.$.deadLetteredOps': asCount(deadLetteredOps),
               },

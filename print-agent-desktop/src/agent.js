@@ -5,6 +5,7 @@ import { getAgentId } from './agentId.js';
 import { getLanAddresses } from './lanAddress.js';
 import { startHub, stopHub, standDown, isHubRunning } from './hub/lifecycle.js';
 import { readSnapshot, deleteSnapshot } from './hub/snapshotStore.js';
+import { readLocalVersion } from './bundleStore.js';
 import { readOpLogHoldings } from './hub/opLog.js';
 import { EventEmitter } from 'events';
 import { createRequire } from 'module';
@@ -52,6 +53,14 @@ export function sendHello(s, agentId, deps = {}) {
     lanAddresses: getLanAddresses(),
     snapshotVersion: snapshot?.version || null,
     snapshotAt: snapshot?.generatedAt || null,
+    // Which dashboard build this machine can actually SERVE during an outage, or null
+    // if it holds none. Reported because a hub with no bundle is indistinguishable
+    // from a healthy one everywhere else: Jalaram's sat broken for weeks while the
+    // cloud showed a connected agent with a fresh snapshot, and the only way to learn
+    // the truth was to read the counter PC's own console. A hub that cannot serve the
+    // page cannot do the one job it exists for, so that fact belongs where the owner
+    // and we can see it.
+    bundleVersion: readLocalVersion(bundleDir),
     undrainedOps: holdings.undrained,
     deadLetteredOps: holdings.deadLettered,
   });

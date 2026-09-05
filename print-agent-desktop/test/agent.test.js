@@ -152,6 +152,28 @@ describe('agent — sendHello reports the snapshot it is holding', () => {
     assert.equal(emitted.snapshotAt, '2026-09-02T00:00:00.000Z');
   });
 
+  test('reports the bundle version it can actually SERVE, read from the VERSION file', () => {
+    // Read off disk, not remembered in memory: a hub that was wiped, or whose swap was
+    // interrupted, must report what it really holds. Anything else re-creates the blind
+    // spot this field exists to close.
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rb-agent-hello-bundle-'));
+    fs.writeFileSync(path.join(dir, 'VERSION'), '1b7d090627d8af20\n');
+    let emitted = null;
+    const socket = { emit: (event, payload) => { if (event === 'agent:hello') emitted = payload; } };
+    sendHello(socket, 'agent-x', { bundleDir: dir });
+    assert.equal(emitted.bundleVersion, '1b7d090627d8af20');
+  });
+
+  test('reports bundleVersion null when it holds NO dashboard — the state that must be visible', () => {
+    // A hub in this state cannot serve a page during an outage. Reporting null is what
+    // turns that from invisible into a warning on the owner's device list.
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rb-agent-hello-nobundle-'));
+    let emitted = null;
+    const socket = { emit: (event, payload) => { if (event === 'agent:hello') emitted = payload; } };
+    sendHello(socket, 'agent-x', { bundleDir: dir });
+    assert.equal(emitted.bundleVersion, null);
+  });
+
   test('reports null/null when there is no snapshot yet — never a stale or fabricated value', () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rb-agent-hello-empty-'));
     let emitted = null;

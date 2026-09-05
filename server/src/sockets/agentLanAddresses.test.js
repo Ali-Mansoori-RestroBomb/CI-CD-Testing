@@ -122,6 +122,34 @@ describe('agent:hello — snapshotVersion/snapshotAt reach printAgents[]', () =>
     assert.equal(new Date(agent.snapshotAt).toISOString(), '2026-09-02T10:00:00.000Z');
   });
 
+  test('stores the reported bundleVersion — read back through Mongoose, not asserted on the payload', async () => {
+    // Deliberately a round trip through a real save + findById. An undeclared
+    // subdocument field is dropped by Mongoose WITHOUT an error, which is exactly how
+    // a session `maxAmount` was silently discarded and billed customers the wrong
+    // amount three days ago. Asserting on the emitted object would have passed either
+    // way and proved nothing about what the database actually holds.
+    const agent = await hello3({
+      agentId: 'a-1', version: '1.4.0',
+      snapshotVersion: 'snap-1', bundleVersion: '1b7d090627d8af20',
+    });
+    assert.equal(agent.bundleVersion, '1b7d090627d8af20');
+  });
+
+  test('a hub that has LOST its bundle reports null, and the stale version is cleared', async () => {
+    // The failure this catches is the dangerous direction. A hub whose bundle was
+    // wiped must stop claiming one: leaving yesterday's version behind would show a
+    // green "ready" for a machine that can no longer serve the dashboard at all,
+    // which is precisely the blind spot this field exists to remove.
+    await hello3({ agentId: 'a-1', bundleVersion: 'abc123' });
+    const agent = await hello3({ agentId: 'a-1', bundleVersion: null });
+    assert.equal(agent.bundleVersion, null);
+  });
+
+  test('an over-long bundleVersion is capped like every other agent-reported string', async () => {
+    const agent = await hello3({ agentId: 'a-1', bundleVersion: 'v'.repeat(500) });
+    assert.equal(agent.bundleVersion.length, 64);
+  });
+
   test('a device reporting no snapshot is stored as null, not left undefined or stale', async () => {
     const agent = await hello3({ agentId: 'a-1', version: '1.3.0', snapshotVersion: null, snapshotAt: null });
     assert.equal(agent.snapshotVersion, null);
