@@ -36,6 +36,7 @@ const BLANK = {
   unavailableReason: '',
   isTodaysSpecial: false,
   isChefSpecial: false,
+  taxExempt: false,
   serviceTypes: [...SERVICE_TYPES],
   isManualBestseller: false,
   isLimitedTime: false,
@@ -84,6 +85,7 @@ function seedFromItem(item, mode) {
     unavailableReason: isEdit ? (item.unavailableReason || '') : '',
     isTodaysSpecial: item.isTodaysSpecial === true,
     isChefSpecial: item.isChefSpecial === true,
+    taxExempt: item.taxExempt === true,
     // Absent means all three, so an untouched item shows every box ticked.
     serviceTypes: Array.isArray(item.serviceTypes) && item.serviceTypes.length > 0
       ? item.serviceTypes
@@ -380,6 +382,7 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
       unavailableReason: form.unavailableReason?.trim()?.slice(0, 100) || undefined,
       isTodaysSpecial: !!form.isTodaysSpecial,
       isChefSpecial: !!form.isChefSpecial,
+      taxExempt: !!form.taxExempt,
       // null when everything is ticked, so an unrestricted item keeps NO field
       // rather than storing a full array — one meaning, one encoding.
       serviceTypes: form.serviceTypes.length === SERVICE_TYPES.length ? null : form.serviceTypes,
@@ -544,6 +547,32 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
               onChange={(e) => patchForm((p) => ({ ...p, price: e.target.value }))}
               required={!usePriceVariants && !isChannelForm}
             />
+
+            {/*
+              Next to the price, not buried under "Specials", because it changes what
+              the customer pays. A sealed bottle sold at its printed MRP already has tax
+              in that number; adding the outlet's GST on top charges it twice.
+
+              The flag is snapshotted onto the order line at punch time, so ticking this
+              never re-taxes a bill that has already been printed or settled.
+            */}
+            <label className="flex cursor-pointer items-start gap-2 rounded-xl border border-gray-200 bg-surface-50 p-3">
+              <input
+                type="checkbox"
+                checked={!!form.taxExempt}
+                onChange={(e) => patchForm((p) => ({ ...p, taxExempt: e.target.checked }))}
+                className="mt-0.5 rounded border-gray-300"
+              />
+              <span className="min-w-0">
+                <span className="block text-sm font-bold text-gray-800">No GST on this item</span>
+                <span className="mt-0.5 block text-xs text-gray-500">
+                  For packaged goods sold at a printed MRP — bottled soft drinks, mineral
+                  water, branded snacks. Their price already includes tax, so the outlet&apos;s
+                  GST must not be added again. Leave this off for anything you make in the
+                  kitchen, including fresh juice, lassi and milkshakes.
+                </span>
+              </span>
+            </label>
 
             {/* Channel pricing — a different price when the dish is packed to go.
                 Its own box rather than another size template, because staff never pick
