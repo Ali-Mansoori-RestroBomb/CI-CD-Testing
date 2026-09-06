@@ -118,9 +118,12 @@ export async function buildPnlPeriod(restaurantId, fromYmd, toYmd) {
   const { start } = dateRangeInTZ(fromYmd, tz, undefined, offset);
   const { end } = dateRangeInTZ(toYmd, tz, undefined, offset);
 
-  const revenue = await computePnlRevenue(restaurantId, start, end, tz, gstRate);
-  const costs = await computePnlCosts(restaurantId, start, end);
-  const recipe = await computeRecipeCogs(restaurantId, start, end);
+  // All three are independent reads over the same window — no ordering dependency.
+  const [revenue, costs, recipe] = await Promise.all([
+    computePnlRevenue(restaurantId, start, end, tz, gstRate),
+    computePnlCosts(restaurantId, start, end),
+    computeRecipeCogs(restaurantId, start, end),
+  ]);
 
   const netSales = revenue.netSales;
   const cogs = costs.cogs;
