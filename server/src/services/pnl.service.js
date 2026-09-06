@@ -110,7 +110,7 @@ function ymd(date) {
 }
 
 export async function buildPnlPeriod(restaurantId, fromYmd, toYmd) {
-  const restaurant = await Restaurant.findById(restaurantId).lean();
+  const restaurant = await Restaurant.findById(restaurantId).select('settings').lean();
   if (!restaurant) throw new Error('Restaurant not found');
   const tz = restaurant.settings?.timezone || 'Asia/Kolkata';
   const gstRate = Number(restaurant.settings?.gstRatePercent) || 0;
