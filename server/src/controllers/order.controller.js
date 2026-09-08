@@ -4196,6 +4196,37 @@ export async function decrementOrderItem(req, res, next) {
     const io = req.app.get('io');
     if (io) await emitOrderUpdatedWithQueuePosition(io, restaurantId, order);
 
+    // Free the spot — same rule as cancelOrder's step 8, and needed for the same
+    // reason: the spot grid marks a table occupied purely by an open TableSession
+    // (endedAt: null), not by order status. cancelOrder already closed the session
+    // when a cancel left no billable orders; this decrement path never did, so a
+    // captain removing the table's only item via "−" left the session open
+    // FOREVER — invisible on the spot map (no live orders, looks free), but still
+    // `endedAt: null` in the database, which is all the midnight token-rollover
+    // sweep checks. Confirmed live at Jalaram 2026-09-08/09: exactly this table
+    // was rolled into the next business day and silently took token #1, so the
+    // day's visible numbering started at #2 — a phantom table nobody could see
+    // had taken the slot.
+    if (cancelledEmpty && order.sessionId) {
+      const billableRemaining = await Order.countDocuments({
+        restaurantId,
+        sessionId: order.sessionId,
+        status: { $nin: ['cancelled', 'rejected'] },
+      });
+      if (billableRemaining === 0) {
+        const closedSession = await TableSession.findOneAndUpdate(
+          { _id: order.sessionId, endedAt: null },
+          { $set: { endedAt: new Date(), closedBy: req.user?.id?.toString() || req.user?.role || 'owner' } },
+          { new: true }
+        );
+        if (closedSession && io && order.tableId) {
+          io.of('/customer')
+            .to(`table:${restaurantId}:${order.tableId}`)
+            .emit('session:closed', {});
+        }
+      }
+    }
+
     return res.status(200).json({ ok: true, order, removedItem, cancelledEmpty });
   } catch (err) {
     next(err);

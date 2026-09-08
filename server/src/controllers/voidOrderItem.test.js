@@ -332,6 +332,57 @@ describe('voidOrderItem', () => {
     } finally { server.close(); }
   });
 
+  /**
+   * Regression: cancelOrder already frees the spot when a cancel leaves no
+   * billable orders (step 8, "Free the spot"); decrementOrderItem never did
+   * the same. A captain removing the only item on a table's only round left
+   * the TableSession open forever — invisible on the spot map (no live
+   * orders, looks free), but still `endedAt: null` in the database, which is
+   * ALL the midnight token-rollover sweep checks. Confirmed live at Jalaram
+   * on 2026-09-08/09: one such table (P-1, cancelled 13:57 IST) was rolled
+   * into the next business day and silently took token #1, so the visible
+   * numbering for the day started at #2 — nobody had done anything wrong,
+   * a phantom table nobody could see or find had simply taken the slot.
+   */
+  it('decrement: cancelling the session\'s only live round closes the session too — same as cancelOrder', async () => {
+    // seed() attaches its own two-item order to this session — cancel it first
+    // so the "Solo" order below really is the session's only live round, same
+    // as it genuinely was for the Jalaram table this bug was found on.
+    const { restaurant, table, session, order: seedOrder } = await seed();
+    await Order.updateOne({ _id: seedOrder._id }, { $set: { status: 'cancelled' } });
+    const order = await Order.create({ restaurantId: restaurant._id, tableId: table._id, sessionId: session._id,
+      orderType: 'dine_in', tableType: 'dine_in', status: 'received',
+      items: [{ name: 'Solo', price: 50, quantity: 1 }], subtotal: 50, total: 53 });
+    const item = order.items[0];
+    const server = app.listen(0);
+    try {
+      const r = await jsonPost(server, `/test/${restaurant._id}/orders/${order._id}/items/${item._id}/decrement`, {}, { 'X-User-Role': 'owner' });
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      const freshSession = await TableSession.findById(session._id).lean();
+      assert.ok(freshSession.endedAt, 'the table\'s only LIVE round is gone — the session must not stay open forever');
+    } finally { server.close(); }
+  });
+
+  it('decrement: a round left open on the SAME table is not closed just because a sibling round was cancelled', async () => {
+    const { restaurant, table, session } = await seed();
+    // A second, still-live round on the same session — cancelling the first
+    // round must NOT close a table that genuinely still has an open bill.
+    await Order.create({ restaurantId: restaurant._id, tableId: table._id, sessionId: session._id,
+      orderType: 'dine_in', tableType: 'dine_in', status: 'received', roundSeq: 2,
+      items: [{ name: 'Chai', price: 20, quantity: 1 }], subtotal: 20, total: 21 });
+    const order = await Order.create({ restaurantId: restaurant._id, tableId: table._id, sessionId: session._id,
+      orderType: 'dine_in', tableType: 'dine_in', status: 'received', roundSeq: 1,
+      items: [{ name: 'Solo', price: 50, quantity: 1 }], subtotal: 50, total: 53 });
+    const item = order.items[0];
+    const server = app.listen(0);
+    try {
+      const r = await jsonPost(server, `/test/${restaurant._id}/orders/${order._id}/items/${item._id}/decrement`, {}, { 'X-User-Role': 'owner' });
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      const freshSession = await TableSession.findById(session._id).lean();
+      assert.equal(freshSession.endedAt, null, 'a live sibling round means the table is genuinely still occupied');
+    } finally { server.close(); }
+  });
+
   it('decrement: settled order without password → 403', async () => {
     const { restaurant, order, itemA } = await seed({ settled: true });
     const server = app.listen(0);
