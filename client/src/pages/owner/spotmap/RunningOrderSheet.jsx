@@ -7,6 +7,7 @@ import { removeOp } from '../../../services/offlineOutbox.js';
 import { useRestaurant } from '../../../context/RestaurantContext.jsx';
 import { gstOnBase } from '../../../utils/orderBill.js';
 import { rupees2 } from '../../../utils/money.js';
+import { useAuthStore } from '../../../store/authStore.js';
 
 const rupee = (n) => `₹${Math.round(Number(n) || 0)}`;
 
@@ -307,6 +308,9 @@ function CancelModal({ settled, onConfirm, onDismiss, busy }) {
 export default function RunningOrderSheet({ table, restaurantId, onAddItems, onBill, onClose, onItemsChanged, freeTables = [], occupiedTables = [], onTransferred }) {
   const c = statusColor(table.status);
   const restaurant = useRestaurant();
+  // Server gate: requireOrderCancel (auth.middleware.js) — a captain runs the
+  // floor, not the books, so cancelling a whole order or voiding a line is not theirs to do.
+  const canCancel = useAuthStore((s) => s.user?.role) !== 'captain';
   const [showCancel,  setShowCancel]  = useState(false);
   const [cancelBusy,  setCancelBusy]  = useState(false);
   const [cancelError, setCancelError] = useState('');
@@ -576,7 +580,7 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
                             </button>
                           )}
                           {/* Cancel button — only for non-voided items that have ids */}
-                          {!voided && hasIds(item) && (
+                          {!voided && canCancel && hasIds(item) && (
                             <button
                               aria-label="Cancel item"
                               onClick={() =>
@@ -814,21 +818,23 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
           )}
 
           {/* Cancel order link */}
-          <div className="px-4 pb-4 pt-1 text-center">
-            {cancelError && (
-              <div className="mb-1 text-xs text-red-600 font-bold">{cancelError}</div>
-            )}
-            <button
-              onClick={() => { setCancelError(''); setShowCancel(true); }}
-              className="bg-transparent border-0 text-red-600 text-sm font-extrabold py-1.5 px-2 rounded hover:bg-red-50 transition-colors"
-              style={{ minHeight: 36 }}
-            >
-              Cancel order
-            </button>
-            <div className="text-xs text-slate-400 mt-0.5">
-              restores inventory · password only if settled
+          {canCancel && (
+            <div className="px-4 pb-4 pt-1 text-center">
+              {cancelError && (
+                <div className="mb-1 text-xs text-red-600 font-bold">{cancelError}</div>
+              )}
+              <button
+                onClick={() => { setCancelError(''); setShowCancel(true); }}
+                className="bg-transparent border-0 text-red-600 text-sm font-extrabold py-1.5 px-2 rounded hover:bg-red-50 transition-colors"
+                style={{ minHeight: 36 }}
+              >
+                Cancel order
+              </button>
+              <div className="text-xs text-slate-400 mt-0.5">
+                restores inventory · password only if settled
+              </div>
             </div>
-          </div>
+          )}
         </div>
       </div>
 

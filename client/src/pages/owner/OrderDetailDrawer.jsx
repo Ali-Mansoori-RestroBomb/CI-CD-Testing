@@ -361,6 +361,10 @@ export default function OrderDetailDrawer({
   );
   const canReconcile = (role === 'owner' || role === 'manager') && order?.status !== 'cancelled';
   const canViewHistory = role === 'owner' || role === 'manager';
+  // Server gate: requireOrderCancel (auth.middleware.js) — a captain runs the
+  // floor, not the books, so cancelling a whole order or voiding a line is not
+  // theirs to do.
+  const canCancel = role !== 'captain';
   // Whole-order cancel flow (shared hook — settled-password gate + inventory restore).
   const cancel = useCancelOrder({
     restaurantId,
@@ -612,7 +616,7 @@ export default function OrderDetailDrawer({
                             </svg>
                             Voided
                           </span>
-                        ) : (
+                        ) : canCancel ? (
                           /* Cancel control — 44×44 hit area via p-2.5 (10px padding around 24px icon).
                              On a consolidated line this cancels every unit it represents. */
                           <button
@@ -633,7 +637,7 @@ export default function OrderDetailDrawer({
                               <path strokeLinecap="round" d="M6 18 18 6M6 6l12 12" />
                             </svg>
                           </button>
-                        )}
+                        ) : null}
                       </div>
                     </div>
 
@@ -879,7 +883,7 @@ export default function OrderDetailDrawer({
               </button>
             )}
             {printerActions?.(order)}
-            {canCancelOrder(order) && (
+            {canCancel && canCancelOrder(order) && (
               <button
                 onClick={() => cancel.open(order)}
                 className="rounded-full border border-red-200 bg-red-50 px-5 py-2 text-[13px] font-medium text-red-700 transition hover:bg-red-100"

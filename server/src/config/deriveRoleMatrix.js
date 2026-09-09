@@ -30,6 +30,7 @@ export const GUARD_ROLES = {
   requireCaptain: ['owner', 'manager', 'captain'],
   requireBilling: ['owner', 'manager', 'cashier'],
   requireTableMapOrBilling: ['owner', 'manager', 'supervisor', 'cashier', 'captain'],
+  requireOrderCancel: ['owner', 'manager', 'supervisor', 'cashier'],
   requireReports: ['owner', 'manager', 'accountant'],
   requireExpenseAccess: ['owner', 'manager', 'cashier', 'supervisor', 'accountant'],
   requireOrdersOps: ['owner', 'manager', 'supervisor', 'kitchen', 'cashier', 'captain'],
