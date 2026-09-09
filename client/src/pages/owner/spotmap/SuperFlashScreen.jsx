@@ -178,7 +178,11 @@ export default function SuperFlashScreen({
                     <XIcon className="w-3.5 h-3.5" />
                   </button>
                 </div>
-                {presetCharges.filter((p) => p.enabled !== false).map((p, i) => (
+                {/* Presets with autoApplyTo === 'takeaway' | 'all' are already added by the
+                    server on every punch (SuperFlashScreen always sends isTakeaway: true) —
+                    offering them here too would let a cashier double-bill the customer by
+                    tapping what looks like a manual charge. Matches OrderScreen.jsx:2169. */}
+                {presetCharges.filter((p) => p.enabled !== false && (p.autoApplyTo || 'none') === 'none').map((p, i) => (
                   <button
                     key={i}
                     onClick={() => addPresetCharge(p)}

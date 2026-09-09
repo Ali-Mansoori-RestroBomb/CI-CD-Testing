@@ -107,6 +107,19 @@ describe('SuperFlashScreen', () => {
     expect(screen.getAllByText('₹130').length).toBeGreaterThan(0);
   });
 
+  it('does not offer an auto-applied preset in the panel — the server already adds it on every takeaway punch', () => {
+    render(<SuperFlashScreen {...props({
+      presetCharges: [
+        { name: 'Packaging', type: 'fixed', value: 10 },
+        { name: 'Service Fee', type: 'fixed', value: 25, autoApplyTo: 'takeaway' },
+      ],
+    })} />);
+    fireEvent.click(screen.getByRole('button', { name: /Cold Coffee/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^add charge$/i }));
+    expect(screen.getByRole('button', { name: /packaging/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /service fee/i })).not.toBeInTheDocument();
+  });
+
   it('punches with charges included in the payload when one was added', async () => {
     render(<SuperFlashScreen {...props({ presetCharges: [{ name: 'Packaging', type: 'fixed', value: 10 }] })} />);
     fireEvent.click(screen.getByRole('button', { name: /Cold Coffee/ }));
