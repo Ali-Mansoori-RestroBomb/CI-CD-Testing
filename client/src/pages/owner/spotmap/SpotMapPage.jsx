@@ -29,6 +29,7 @@ import { splitFlashLanes } from './flashLanes.js';
 import { businessToday } from '../../../utils/businessDay.js';
 import LuckyBillCounter from '../../../components/LuckyBillCounter.jsx';
 import OrderScreen from './OrderScreen.jsx';
+import SuperFlashScreen from './SuperFlashScreen.jsx';
 import RunningOrderSheet from './RunningOrderSheet.jsx';
 import SettleSheet from './SettleSheet.jsx';
 import AddSpotModal from './AddSpotModal.jsx';
@@ -630,30 +631,48 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
 
   if (fastOrderMode === 'takeaway') {
     if (ordering) {
+      const punchScreen = restaurant?.settings?.fastPos?.punchScreen || 'standard';
       return (
         <div ref={fillRef} style={fillH ? { height: fillH } : undefined} className="flex flex-col">
-          <OrderScreen
-            fullscreen={fullscreen}
-            restaurantId={restaurantId}
-            // `ordering` IS the target in this branch — a plain counter target from
-            // "New order", a parked cart's own target on resume, or a token carrying
-            // `continueOrderId` from the tab sheet's "+ Add items". Passing the
-            // `takeawayTarget` constant here dropped that id, so add-round silently
-            // punched a SECOND token instead of growing the open one.
-            target={ordering}
-            menu={menu}
-            favorites={favorites}
-            categoryColors={categoryColors}
-            fastOrderMode="takeaway"
-            fastKeys={fastKeys}
-            presetCharges={presetCharges}
-            offers={offers}
-            restaurant={restaurant}
-            initialCart={resumedCart ?? []}
-            onPunched={afterPunch}
-            onBack={() => { setOrdering(null); setResumedCart(null); }}
-            onHold={handleHold}
-          />
+          {punchScreen === 'super' ? (
+            <SuperFlashScreen
+              restaurantId={restaurantId}
+              target={ordering}
+              menu={menu}
+              categoryColors={categoryColors}
+              presetCharges={presetCharges}
+              offers={offers}
+              restaurant={restaurant}
+              fastKeys={fastKeys}
+              initialCart={resumedCart ?? []}
+              onPunched={afterPunch}
+              onBack={() => { setOrdering(null); setResumedCart(null); }}
+              onHold={handleHold}
+            />
+          ) : (
+            <OrderScreen
+              fullscreen={fullscreen}
+              restaurantId={restaurantId}
+              // `ordering` IS the target in this branch — a plain counter target from
+              // "New order", a parked cart's own target on resume, or a token carrying
+              // `continueOrderId` from the tab sheet's "+ Add items". Passing the
+              // `takeawayTarget` constant here dropped that id, so add-round silently
+              // punched a SECOND token instead of growing the open one.
+              target={ordering}
+              menu={menu}
+              favorites={favorites}
+              categoryColors={categoryColors}
+              fastOrderMode="takeaway"
+              fastKeys={fastKeys}
+              presetCharges={presetCharges}
+              offers={offers}
+              restaurant={restaurant}
+              initialCart={resumedCart ?? []}
+              onPunched={afterPunch}
+              onBack={() => { setOrdering(null); setResumedCart(null); }}
+              onHold={handleHold}
+            />
+          )}
         </div>
       );
     }
