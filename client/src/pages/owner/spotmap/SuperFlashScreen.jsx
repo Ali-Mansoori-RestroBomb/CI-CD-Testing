@@ -4,13 +4,15 @@
 // SuperFlashHome (the grid) is presentational; this is where punching happens,
 // mirroring OrderScreen's punchWithPayload/payAndPunch (OrderScreen.jsx:1030-1109)
 // exactly — same POST /orders/manual shape, same single atomic call.
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useMemo } from 'react';
 import axios from '../../../api/axiosInstance.js';
 import SuperFlashHome from './SuperFlashHome.jsx';
 import SettleSheet from './SettleSheet.jsx';
 import { getDeviceId } from '../../../services/offlineDevice.js';
 import useCartHandoff from '../../../hooks/useCartHandoff.js';
 import { CART_SURFACES } from '../../../services/cartHandoff.js';
+import { evaluateOffers } from './offerEligibility.js';
+import { resolveAutoCombos } from './autoCombos.js';
 
 const rupee = (n) => `₹${Math.round(Number(n) || 0)}`;
 
@@ -78,7 +80,43 @@ export default function SuperFlashScreen({
   // the session bill breakdown); mode="cart" has no server-side charge, so these
   // have to be folded into the total client-side and forwarded on punch.
   const chargesTotal = charges.reduce((s, c) => s + (Number(c.amount) || 0), 0);
-  const total = itemsTotal + chargesTotal;
+
+  // Evaluated offers for the current cart (pure, no side effects) — same call shape
+  // OrderScreen.jsx:827-840 uses. price_override offers are already baked into each
+  // item's price by SuperFlashHome (item.offerPrice), so this is only needed to find
+  // the live `combo` offers below; Super Flash POS has no manual offer-selection UI
+  // (no deal cards, no offerId), so evaluatedOffers' non-combo rows go unused here.
+  const evaluatedOffers = useMemo(
+    () =>
+      (offers?.length
+        ? evaluateOffers(
+            offers,
+            cart.map((c) => ({ menuItemId: c.menuItemId, price: c.price + (c.modifierTotal || 0), quantity: c.quantity })),
+            itemsTotal
+          )
+        : []),
+    [offers, cart, itemsTotal]
+  );
+
+  // Auto-combos: every live combo whose items are in the cart applies automatically
+  // and stacks — mirrors OrderScreen.jsx:869-880 exactly (minus the excludeOfferId
+  // term, since there is no selectable offer slot in Super Flash POS to exclude).
+  const autoCombo = useMemo(() => {
+    const activeComboIds = new Set(
+      evaluatedOffers.filter((r) => r.type === 'combo' && r.active).map((r) => String(r.offerId)));
+    const comboOffers = (offers || []).filter(
+      (o) => o.type === 'combo' && activeComboIds.has(String(o._id)));
+    return resolveAutoCombos(
+      comboOffers,
+      cart.map((c) => ({ menuItemId: c.menuItemId, price: c.price, quantity: c.quantity })));
+  }, [offers, evaluatedOffers, cart]);
+  const comboDiscount = autoCombo.totalDiscount || 0;
+
+  // netTotal = itemsTotal - comboDiscount, then charges layer on top — same order of
+  // operations as OrderScreen.jsx:882 (netTotal = itemsTotal - offerDiscount - comboDiscount,
+  // charges/GST after). No offerDiscount term here: Super Flash POS never has a manually
+  // selected offer to subtract, only auto-stacked combos.
+  const total = Math.max(0, itemsTotal - comboDiscount) + chargesTotal;
 
   function addPresetCharge(p) {
     const amount = p.type === 'percent' ? Math.round(itemsTotal * p.value) / 100 : p.value;
@@ -316,6 +354,7 @@ export default function SuperFlashScreen({
             table={{ tableId: null, tableNumber: target.label || 'Counter' }}
             lineItems={cart.map((c) => ({ name: c.name, quantity: c.quantity, price: c.price + (c.modifierTotal || 0) }))}
             total={total}
+            appliedCombos={autoCombo.appliedCombos}
             discounts={[]}
             offers={offers}
             customerName={customerName || undefined}

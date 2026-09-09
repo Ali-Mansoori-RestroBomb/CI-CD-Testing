@@ -19,6 +19,18 @@ export default function SuperFlashHome({ restaurantId, restaurant, menu, categor
   const needsPicker = (item) => needsPickerBase(item, isChannelItem);
   const hasOptions = (item) => hasOptionsBase(item);
 
+  // price-override offers (type: 'price_override') are baked into item.offerPrice
+  // SERVER-SIDE (menu.controller.js#listItems -> getActivePriceOverrides), the same
+  // way OrderScreen.jsx's effectivePrice()/baseDisplayPrice() (OrderScreen.jsx:426-436)
+  // read it — no client-side offer evaluation needed here.
+  const baseDisplayPrice = (item) => channelPrice(item, 'takeaway') ?? item.price;
+  const effectivePrice = (item) => {
+    const base = baseDisplayPrice(item);
+    const op = item?.offerPrice != null ? Number(item.offerPrice) : null;
+    if (op != null && op < base) return op;
+    return base;
+  };
+
   const qtyFor = (menuItemId) =>
     (cart || []).filter((c) => String(c.menuItemId) === String(menuItemId))
       .reduce((s, c) => s + c.quantity, 0);
@@ -37,7 +49,7 @@ export default function SuperFlashHome({ restaurantId, restaurant, menu, categor
   }, [menu, query]);
 
   const addDirect = (item) => {
-    const price = channelPrice(item, 'takeaway') ?? item.price;
+    const price = effectivePrice(item);
     const next = [...(cart || [])];
     const i = next.findIndex((c) => String(c.menuItemId) === String(item._id) && !c.selectedModifiers?.length);
     if (i >= 0) next[i] = { ...next[i], quantity: next[i].quantity + 1 };
@@ -80,11 +92,14 @@ export default function SuperFlashHome({ restaurantId, restaurant, menu, categor
               {items.map((m) => {
                 const qty = qtyFor(m._id);
                 const optioned = hasOptions(m);
+                const base = baseDisplayPrice(m);
+                const effective = effectivePrice(m);
+                const hasOffer = effective < base;
                 return (
                   <button
                     key={m._id}
                     onClick={() => handleTap(m)}
-                    aria-label={`${m.name} — ${rupee(channelPrice(m, 'takeaway') ?? m.price)}`}
+                    aria-label={`${m.name} — ${rupee(effective)}`}
                     className="relative flex flex-col items-center justify-center rounded-2xl border border-gray-200 bg-white p-4 text-center shadow-sm transition hover:shadow-md active:scale-[0.96] min-h-[104px]"
                     style={{ borderTopColor: categoryColors?.[category] || '#e5e7eb', borderTopWidth: 4 }}
                   >
@@ -97,8 +112,26 @@ export default function SuperFlashHome({ restaurantId, restaurant, menu, categor
                       </span>
                     )}
                     <span className="text-sm font-semibold text-gray-800 leading-tight">{m.name}</span>
-                    <span className="mt-1.5 text-lg font-extrabold text-gray-900" style={{ fontVariantNumeric: 'tabular-nums' }}>
-                      {rupee(channelPrice(m, 'takeaway') ?? m.price)}
+                    {/* Price-override offers (item.offerPrice, baked in server-side) drop the
+                        price automatically — same markup as OrderScreen.jsx's hasOffer display
+                        (struck-through base + effective price + "offer" tag). Silent/automatic:
+                        no offers-rail or badge is added to this grid beyond this per-item price. */}
+                    <span className="mt-1.5 flex items-center justify-center gap-1 flex-wrap">
+                      {hasOffer ? (
+                        <>
+                          <span className="line-through tabular-nums text-sm text-gray-400 font-medium">{rupee(base)}</span>
+                          <span className="text-lg font-extrabold tabular-nums text-orange-600">{rupee(effective)}</span>
+                          <span className="inline-flex items-center gap-0.5 bg-orange-100 text-orange-700 rounded px-1 py-0.5 text-[10px] font-black leading-none">
+                            <svg className="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
+                              <path d="M20.59 13.41 13.42 20.6a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82Z" />
+                              <circle cx="7" cy="7" r="1.5" />
+                            </svg>
+                            offer
+                          </span>
+                        </>
+                      ) : (
+                        <span className="text-lg font-extrabold tabular-nums text-gray-900">{rupee(base)}</span>
+                      )}
                     </span>
                     {qty > 0 && !optioned && (
                       <span
@@ -137,7 +170,7 @@ export default function SuperFlashHome({ restaurantId, restaurant, menu, categor
       {pickerItem && (
         <ItemPickerSheet
           item={pickerItem}
-          effectivePrice={channelPrice(pickerItem, 'takeaway') ?? pickerItem.price}
+          effectivePrice={effectivePrice(pickerItem)}
           zoneVariant={null}
           channel="takeaway"
           spotZone={null}
@@ -145,7 +178,7 @@ export default function SuperFlashHome({ restaurantId, restaurant, menu, categor
           upsellItems={(pickerItem.upsellItemIds || [])
             .map((id) => (menu || []).find((m) => String(m._id) === String(id)))
             .filter((u) => u && u.isAvailable !== false)
-            .map((u) => ({ _id: u._id, name: u.name, price: channelPrice(u, 'takeaway') ?? u.price }))}
+            .map((u) => ({ _id: u._id, name: u.name, price: effectivePrice(u) }))}
           onAdd={(line, upsellPicks) => {
             const next = [...(cart || []), line];
             for (const u of upsellPicks || []) {
