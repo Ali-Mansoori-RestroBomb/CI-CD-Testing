@@ -49,6 +49,17 @@ function MinusIcon({ className = 'w-3.5 h-3.5' }) {
   );
 }
 
+function FullScreenIcon({ className = 'w-3.5 h-3.5' }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M8 3H5a2 2 0 0 0-2 2v3" />
+      <path d="M21 8V5a2 2 0 0 0-2-2h-3" />
+      <path d="M3 16v3a2 2 0 0 0 2 2h3" />
+      <path d="M16 21h3a2 2 0 0 0 2-2v-3" />
+    </svg>
+  );
+}
+
 /**
  * One cart line, with decrement/remove controls — used by both the desktop
  * sidebar and the mobile cart-review panel below (Important #3: re-tapping a
@@ -58,18 +69,18 @@ function MinusIcon({ className = 'w-3.5 h-3.5' }) {
  */
 function CartLineRow({ c, onDec, onRemove }) {
   return (
-    <div className="flex items-center justify-between gap-2 py-1.5 border-b border-gray-100 last:border-b-0">
+    <div className="flex items-center justify-between gap-2 py-1.5 border-b border-slate-100 last:border-b-0">
       <div className="min-w-0 flex-1">
-        <div className="text-sm text-gray-700 truncate">{c.name} ×{c.quantity}</div>
-        {c.variantLabel && <div className="text-[11px] text-gray-400 truncate">{c.variantLabel}</div>}
+        <div className="text-sm text-slate-700 truncate">{c.name} ×{c.quantity}</div>
+        {c.variantLabel && <div className="text-[11px] text-slate-400 truncate">{c.variantLabel}</div>}
       </div>
       <div className="flex items-center gap-1 shrink-0">
-        <span className="text-sm font-semibold text-gray-900">{rupee((c.price + (c.modifierTotal || 0)) * c.quantity)}</span>
+        <span className="text-sm font-bold tabular-nums text-slate-900">{rupee((c.price + (c.modifierTotal || 0)) * c.quantity)}</span>
         <button
           type="button"
           onClick={onDec}
           aria-label={`Decrease ${c.name}`}
-          className="flex h-7 w-7 items-center justify-center rounded-lg bg-gray-100 text-gray-600 hover:bg-gray-200 transition-colors"
+          className="flex h-7 w-7 items-center justify-center rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200 transition-colors"
         >
           <MinusIcon className="w-3.5 h-3.5" />
         </button>
@@ -77,7 +88,7 @@ function CartLineRow({ c, onDec, onRemove }) {
           type="button"
           onClick={onRemove}
           aria-label={`Remove ${c.name}`}
-          className="flex h-7 w-7 items-center justify-center rounded-lg bg-gray-100 text-gray-400 hover:bg-red-50 hover:text-red-500 transition-colors"
+          className="flex h-7 w-7 items-center justify-center rounded-lg bg-slate-100 text-slate-400 hover:bg-red-50 hover:text-red-500 transition-colors"
         >
           <XIcon className="w-3.5 h-3.5" />
         </button>
@@ -97,6 +108,7 @@ function CartLineRow({ c, onDec, onRemove }) {
 export default function SuperFlashScreen({
   restaurantId, target = {}, menu = [], categoryColors = {}, presetCharges = [],
   offers = [], restaurant, fastKeys = {}, initialCart = [], onPunched, onBack, onHold,
+  fullscreen = false,
 }) {
   const [cart, setCart] = useState(initialCart);
   const [charges, setCharges] = useState([]);
@@ -318,37 +330,54 @@ export default function SuperFlashScreen({
           or, when punchScreen is 'super', as the takeaway landing screen
           itself — nothing to go "back" to on this screen, so onBack is
           omitted and the button doesn't render. */}
-      <div className="shrink-0 flex items-center gap-2 border-b bg-white px-4 py-2">
-        {onBack && (
+      <div className="shrink-0 flex items-center justify-between gap-2 border-b border-slate-100 bg-white px-4 py-2">
+        <div className="flex items-center gap-2">
+          {onBack && (
+            <button
+              onClick={onBack}
+              aria-label="Back"
+              className="p-2 rounded-lg bg-slate-100 border border-slate-200 text-slate-700 hover:bg-slate-200 transition-colors"
+            >
+              <BackIcon className="w-4 h-4" />
+            </button>
+          )}
+          <span className="text-sm font-black text-slate-900">{target.label || 'Counter'}</span>
+        </div>
+        {/* Full screen — same "/pos" chrome-free route the spot-grid home already
+            offers (SpotMapPage.jsx's own Full-screen button); Super Flash POS is a
+            counter kiosk screen, so it earns the same escape hatch. Hidden when
+            we're already there (mounted via FullScreenPos with fullscreen=true —
+            that route has its own corner fullscreen toggle already). */}
+        {!fullscreen && (
           <button
-            onClick={onBack}
-            aria-label="Back"
-            className="p-2 rounded-lg bg-gray-100 border border-gray-200 text-gray-700 hover:bg-gray-200 transition-colors"
+            onClick={() => { window.location.href = '/pos'; }}
+            aria-label="Full screen"
+            className="flex items-center gap-1.5 min-h-[36px] rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-500 hover:bg-slate-200 hover:text-slate-800 transition-colors"
           >
-            <BackIcon className="w-4 h-4" />
+            <FullScreenIcon className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Full screen</span>
           </button>
         )}
-        <span className="text-sm font-black text-gray-900">{target.label || 'Counter'}</span>
       </div>
 
       <div className="flex flex-1 min-h-0">
         <div className="flex-1 min-w-0 flex flex-col">
           {captureCustomer && (
-            <div className="shrink-0 border-b bg-white px-4 py-2 flex items-center gap-2">
+            <div className="shrink-0 border-b border-slate-100 bg-white px-4 py-2 flex items-center gap-2">
               <input
                 value={customerName}
                 onChange={(e) => setCustomerName(e.target.value)}
                 placeholder="Customer name (optional)"
-                className="flex-1 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-sm"
+                className="flex-1 rounded-lg border border-slate-200 bg-[#f6f6f4] px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 transition-colors"
               />
               <input
                 value={customerPhone}
                 onChange={(e) => setCustomerPhone(e.target.value)}
                 placeholder="Phone (optional)"
-                className="w-40 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-sm"
+                className="w-40 rounded-lg border border-slate-200 bg-[#f6f6f4] px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 transition-colors"
               />
-              <label className="flex items-center gap-1.5 text-xs font-medium text-gray-500 whitespace-nowrap pl-1">
-                <input type="checkbox" checked={skipKot} onChange={(e) => setSkipKot(e.target.checked)} className="h-4 w-4 rounded border-gray-300" />
+              <label className="flex items-center gap-1.5 text-xs font-medium text-slate-500 whitespace-nowrap pl-1">
+                <input type="checkbox" checked={skipKot} onChange={(e) => setSkipKot(e.target.checked)} className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500" />
                 Skip KOT
               </label>
             </div>
@@ -356,7 +385,7 @@ export default function SuperFlashScreen({
 
           {/* Add charge — single instance (not duplicated per breakpoint), minimal UI:
               a toggle button that expands to preset charges + an ad-hoc name/amount pair. */}
-          <div className="shrink-0 border-b bg-white px-4 py-2 flex flex-wrap items-center gap-1.5">
+          <div className="shrink-0 border-b border-slate-100 bg-white px-4 py-2 flex flex-wrap items-center gap-1.5">
             {!showChargePanel ? (
               <button
                 onClick={() => setShowChargePanel(true)}
@@ -437,11 +466,11 @@ export default function SuperFlashScreen({
         </div>
 
         {/* Desktop persistent cart */}
-        <div className="hidden md:flex w-80 shrink-0 flex-col border-l bg-white">
+        <div className="hidden md:flex w-80 shrink-0 flex-col border-l border-slate-100 bg-white">
           <div className="flex-1 overflow-y-auto p-4">
-            <h3 className="mb-3 text-sm font-semibold uppercase text-gray-500">Cart · {cart.length} items</h3>
+            <h3 className="mb-3 text-sm font-bold uppercase tracking-wide text-slate-500">Cart · {cart.length} items</h3>
             {cart.length === 0 ? (
-              <p className="text-sm text-gray-400">Cart empty — tap items to add</p>
+              <p className="text-sm text-slate-400">Cart empty — tap items to add</p>
             ) : cart.map((c) => (
               <CartLineRow
                 key={c.lineId ?? c.menuItemId}
@@ -452,15 +481,15 @@ export default function SuperFlashScreen({
             ))}
           </div>
           {cart.length > 0 && (
-            <div className="shrink-0 border-t p-4 space-y-3">
+            <div className="shrink-0 border-t border-slate-100 p-4 space-y-3">
               <div className="flex justify-between items-baseline">
-                <span className="text-sm font-semibold text-gray-500 uppercase">Total</span>
-                <span className="text-2xl font-extrabold text-gray-900">{rupee(payableTotal)}</span>
+                <span className="text-sm font-bold uppercase tracking-wide text-slate-500">Total</span>
+                <span className="text-2xl font-black tabular-nums tracking-tight text-slate-900">{rupee(payableTotal)}</span>
               </div>
               <button
                 onClick={() => setShowSettle(true)}
                 disabled={placing}
-                className="w-full rounded-2xl bg-primary-600 py-4 text-lg font-extrabold text-white shadow-md hover:bg-primary-700 disabled:opacity-50 disabled:cursor-not-allowed"
+                className="w-full rounded-2xl bg-gradient-to-b from-blue-600 to-blue-700 py-4 text-lg font-extrabold text-white shadow-md transition hover:from-blue-700 hover:to-blue-800 active:scale-[0.99] motion-reduce:transition-none disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {placing ? 'Punching…' : 'Pay'}
               </button>
@@ -470,7 +499,7 @@ export default function SuperFlashScreen({
 
         {/* Mobile persistent bottom bar */}
         {cart.length === 0 ? (
-          <div className="md:hidden fixed inset-x-0 bottom-0 border-t bg-white px-4 py-3 text-center text-sm text-gray-500">
+          <div className="md:hidden fixed inset-x-0 bottom-0 border-t border-slate-100 bg-white px-4 py-3 text-center text-sm text-slate-500">
             Cart empty — tap items to add
           </div>
         ) : (
@@ -479,14 +508,14 @@ export default function SuperFlashScreen({
                 mobile, so a wrong pick had no way to be corrected short of
                 Back. Toggled by tapping the summary itself (below). */}
             {showMobileCart && (
-              <div className="md:hidden fixed inset-x-0 bottom-[52px] z-10 max-h-64 overflow-y-auto rounded-t-2xl border border-b-0 bg-white px-4 py-3 shadow-[0_-4px_16px_rgba(0,0,0,0.08)]">
+              <div className="md:hidden fixed inset-x-0 bottom-[52px] z-10 max-h-64 overflow-y-auto rounded-t-2xl border border-b-0 border-slate-100 bg-white px-4 py-3 shadow-[0_-4px_16px_rgba(12,10,9,0.08)]">
                 <div className="mb-1.5 flex items-center justify-between">
-                  <span className="text-xs font-semibold uppercase text-gray-500">Cart · {cart.length} items</span>
+                  <span className="text-xs font-bold uppercase tracking-wide text-slate-500">Cart · {cart.length} items</span>
                   <button
                     type="button"
                     onClick={() => setShowMobileCart(false)}
                     aria-label="Close cart"
-                    className="p-1 text-gray-400 hover:text-gray-600"
+                    className="p-1 text-slate-400 hover:text-slate-600"
                   >
                     <XIcon className="w-4 h-4" />
                   </button>
@@ -501,7 +530,7 @@ export default function SuperFlashScreen({
                 ))}
               </div>
             )}
-            <div className="md:hidden fixed inset-x-0 bottom-0 border-t bg-white px-4 py-2.5 flex items-center gap-3">
+            <div className="md:hidden fixed inset-x-0 bottom-0 border-t border-slate-100 bg-white px-4 py-2.5 flex items-center gap-3">
               <button
                 type="button"
                 onClick={() => setShowMobileCart((v) => !v)}
@@ -509,13 +538,13 @@ export default function SuperFlashScreen({
                 aria-expanded={showMobileCart}
                 className="flex-1 text-left"
               >
-                <div className="text-[10px] text-gray-400">{cart.length} items</div>
-                <div className="text-base font-extrabold text-gray-900">{rupee(payableTotal)}</div>
+                <div className="text-[10px] text-slate-400">{cart.length} items</div>
+                <div className="text-base font-black tabular-nums tracking-tight text-slate-900">{rupee(payableTotal)}</div>
               </button>
               <button
                 onClick={() => setShowSettle(true)}
                 disabled={placing}
-                className="rounded-xl bg-primary-600 px-6 py-2.5 text-sm font-extrabold text-white shadow-md disabled:opacity-50 disabled:cursor-not-allowed"
+                className="rounded-xl bg-gradient-to-b from-blue-600 to-blue-700 px-6 py-2.5 text-sm font-extrabold text-white shadow-md transition hover:from-blue-700 hover:to-blue-800 active:scale-[0.99] motion-reduce:transition-none disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {placing ? 'Punching…' : 'Pay'}
               </button>

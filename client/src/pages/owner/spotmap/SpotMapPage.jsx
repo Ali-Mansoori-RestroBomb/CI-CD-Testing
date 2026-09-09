@@ -662,6 +662,7 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
             initialCart={[]}
             onPunched={refresh}
             onHold={handleHold}
+            fullscreen={fullscreen}
           />
         </div>
       );

@@ -99,6 +99,21 @@ describe('SuperFlashScreen', () => {
     expect(onBack).toHaveBeenCalled();
   });
 
+  // Same "/pos" chrome-free entry point SpotMapPage's spot-grid home already
+  // offers (fullScreenPos.test.jsx's "SpotMapPage fullscreen prop" block) —
+  // Super Flash POS is a counter kiosk screen and earns the same escape hatch.
+  describe('Full screen entry', () => {
+    it('shows a "Full screen" button by default', () => {
+      render(<SuperFlashScreen {...props()} />);
+      expect(screen.getByRole('button', { name: /full screen/i })).toBeInTheDocument();
+    });
+
+    it('hides it when already mounted inside the chrome-free /pos shell (fullscreen prop true)', () => {
+      render(<SuperFlashScreen {...props({ fullscreen: true })} />);
+      expect(screen.queryByRole('button', { name: /full screen/i })).not.toBeInTheDocument();
+    });
+  });
+
   it('adding a preset charge increases the running total', () => {
     render(<SuperFlashScreen {...props({ presetCharges: [{ name: 'Packaging', type: 'fixed', value: 10 }] })} />);
     fireEvent.click(screen.getByRole('button', { name: /Cold Coffee/ })); // ₹120

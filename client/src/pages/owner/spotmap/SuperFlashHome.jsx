@@ -5,6 +5,14 @@
 // tap-routing decision (needsPicker/hasOptions, menuItemPicker.js) and the
 // real ItemPickerSheet for anything that needs a choice. Cart state lives in
 // the parent (SuperFlashScreen, Task 4) so it can also feed SettleSheet.
+//
+// Visual language copied from FlashHome (FlashHome.jsx:9-12) rather than
+// invented fresh: warm canvas (#f6f6f4), white cards with the same layered
+// soft shadow, tabular-nums numerals, blue as the one accent colour, calm
+// press motion. The two screens are the same product family and looked like
+// two different apps before this pass — Fast POS used `primary` (an ORANGE,
+// tailwind.config.js:37-46) with flat 1px-bordered cards on a plain white
+// canvas; nothing here shares a token with FlashHome on purpose anymore.
 import { useMemo, useState } from 'react';
 import ItemPickerSheet from './ItemPickerSheet.jsx';
 import { needsPicker as needsPickerBase, hasOptions as hasOptionsBase } from '../../../utils/menuItemPicker.js';
@@ -12,6 +20,19 @@ import { channelPrice, isChannelItem } from '../../../utils/channelPrice.js';
 import { orderCategories } from '../../../utils/categoryOrder.js';
 
 const rupee = (n) => `₹${Number(n || 0)}`;
+
+// Exact tokens from FlashHome.jsx (CARD/LANE_HEADER) — same card family, same
+// sticky-header treatment, so scrolling from one screen's visual grammar to
+// the other never happens because they're now literally the same grammar.
+const ITEM_CARD =
+  'relative flex flex-col items-center justify-center rounded-2xl bg-white p-4 text-center ' +
+  'shadow-[0_1px_2px_rgba(12,10,9,0.05),0_10px_22px_-16px_rgba(12,10,9,0.35)] ' +
+  'transition active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 ' +
+  'min-h-[104px] cursor-pointer';
+
+const CATEGORY_HEADER =
+  'sticky top-0 z-10 -mx-4 mb-2 bg-[#f6f6f4]/90 px-4 py-1.5 text-xs font-bold uppercase ' +
+  'tracking-wide text-slate-500 backdrop-blur';
 
 export default function SuperFlashHome({ restaurantId, restaurant, menu, categoryColors, cart, onCartChange }) {
   const [query, setQuery] = useState('');
@@ -92,23 +113,23 @@ export default function SuperFlashHome({ restaurantId, restaurant, menu, categor
 
   return (
     <div className="flex h-full flex-col">
-      <div className="shrink-0 border-b bg-white px-4 py-3">
+      <div className="shrink-0 border-b border-slate-100 bg-white px-4 py-3">
         <input
           type="search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Search menu items…"
-          className="w-full rounded-lg border border-gray-200 bg-gray-50 py-2.5 px-3 text-sm focus:border-primary-400 focus:bg-white focus:outline-none"
+          className="w-full rounded-xl border border-slate-200 bg-[#f6f6f4] py-2.5 px-3 text-sm text-slate-900 placeholder:text-slate-400 transition-colors focus:border-blue-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20"
         />
       </div>
 
       {/* pb-24 on mobile compensates for SuperFlashScreen's `fixed bottom-0` bar
           (md:hidden) sitting over the last row of cards — same convention
           QsrPosPage uses for its own fixed bottom bar (QsrPosPage.jsx:1019). */}
-      <div className="flex-1 overflow-y-auto p-4 pb-24 md:pb-4 space-y-6">
+      <div className="flex-1 overflow-y-auto bg-[#f6f6f4] p-4 pb-24 md:pb-4 space-y-6">
         {grouped.map(([category, items]) => (
           <div key={category}>
-            <h3 className="sticky top-0 z-10 -mx-4 mb-2 bg-white/95 backdrop-blur px-4 py-1.5 text-xs font-bold uppercase tracking-wide text-gray-400">
+            <h3 className={CATEGORY_HEADER}>
               {category}
             </h3>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
@@ -123,18 +144,18 @@ export default function SuperFlashHome({ restaurantId, restaurant, menu, categor
                     key={m._id}
                     onClick={() => handleTap(m)}
                     aria-label={`${m.name} — ${rupee(effective)}`}
-                    className="relative flex flex-col items-center justify-center rounded-2xl border border-gray-200 bg-white p-4 text-center shadow-sm transition hover:shadow-md active:scale-[0.96] min-h-[104px]"
-                    style={{ borderTopColor: categoryColors?.[category] || '#e5e7eb', borderTopWidth: 4 }}
+                    className={ITEM_CARD}
+                    style={{ borderTop: `4px solid ${categoryColors?.[category] || '#e2e8f0'}` }}
                   >
                     {m.isVeg && qty === 0 && (
                       <span className="absolute left-3 top-3 h-2.5 w-2.5 rounded-full bg-green-500" />
                     )}
                     {qty > 0 && optioned && (
-                      <span className="absolute -right-2 -top-2 flex h-7 w-7 items-center justify-center rounded-full bg-primary-600 text-sm font-extrabold text-white shadow">
+                      <span className="absolute -right-2 -top-2 flex h-7 w-7 items-center justify-center rounded-full bg-gradient-to-b from-blue-600 to-blue-700 text-sm font-extrabold text-white shadow-md">
                         {qty}
                       </span>
                     )}
-                    <span className="text-sm font-semibold text-gray-800 leading-tight">{m.name}</span>
+                    <span className="text-sm font-semibold text-slate-800 leading-tight">{m.name}</span>
                     {/* Price-override offers (item.offerPrice, baked in server-side) drop the
                         price automatically — same markup as OrderScreen.jsx's hasOffer display
                         (struck-through base + effective price + "offer" tag). Silent/automatic:
@@ -142,8 +163,8 @@ export default function SuperFlashHome({ restaurantId, restaurant, menu, categor
                     <span className="mt-1.5 flex items-center justify-center gap-1 flex-wrap">
                       {hasOffer ? (
                         <>
-                          <span className="line-through tabular-nums text-sm text-gray-400 font-medium">{rupee(base)}</span>
-                          <span className="text-lg font-extrabold tabular-nums text-orange-600">{rupee(effective)}</span>
+                          <span className="line-through tabular-nums text-sm text-slate-400 font-medium">{rupee(base)}</span>
+                          <span className="text-lg font-black tabular-nums tracking-tight text-orange-600">{rupee(effective)}</span>
                           <span className="inline-flex items-center gap-0.5 bg-orange-100 text-orange-700 rounded px-1 py-0.5 text-[10px] font-black leading-none">
                             <svg className="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
                               <path d="M20.59 13.41 13.42 20.6a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82Z" />
@@ -153,12 +174,12 @@ export default function SuperFlashHome({ restaurantId, restaurant, menu, categor
                           </span>
                         </>
                       ) : (
-                        <span className="text-lg font-extrabold tabular-nums text-gray-900">{rupee(base)}</span>
+                        <span className="text-lg font-black tabular-nums tracking-tight text-slate-900">{rupee(base)}</span>
                       )}
                     </span>
                     {qty > 0 && !optioned && (
                       <span
-                        className="mt-1.5 inline-flex items-center overflow-hidden rounded-lg border-2 border-primary-600"
+                        className="mt-1.5 inline-flex items-center overflow-hidden rounded-xl bg-blue-50 border border-blue-100"
                         onClick={(e) => e.stopPropagation()}
                       >
                         <span
@@ -166,17 +187,17 @@ export default function SuperFlashHome({ restaurantId, restaurant, menu, categor
                           tabIndex={0}
                           aria-label="Decrease quantity"
                           onClick={(e) => { e.stopPropagation(); decDirect(m._id); }}
-                          className="flex h-8 w-8 select-none items-center justify-center text-lg font-black text-primary-600"
+                          className="flex h-8 w-8 select-none items-center justify-center text-lg font-black text-blue-600"
                         >
                           −
                         </span>
-                        <span className="w-6 select-none text-center text-sm font-black">{qty}</span>
+                        <span className="w-6 select-none text-center text-sm font-black tabular-nums text-slate-900">{qty}</span>
                         <span
                           role="button"
                           tabIndex={0}
                           aria-label="Increase quantity"
                           onClick={(e) => { e.stopPropagation(); addDirect(m); }}
-                          className="flex h-8 w-8 select-none items-center justify-center text-lg font-black text-primary-600"
+                          className="flex h-8 w-8 select-none items-center justify-center text-lg font-black text-blue-600"
                         >
                           +
                         </span>

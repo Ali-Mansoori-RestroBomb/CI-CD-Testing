@@ -81,6 +81,17 @@ describe('SpotMapPage — Super Flash POS punch screen selection', () => {
     expect(screen.queryByRole('button', { name: /walk-in/i })).not.toBeInTheDocument();
   });
 
+  // The spot-grid home's own "Full screen" button (SpotMapPage.jsx:~784) only
+  // ever renders on the dine-in/'both' fallback branch — Super Flash POS
+  // returns early before reaching it, so it needs its own entry point
+  // (carried on SuperFlashScreen itself) or a counter running it would have
+  // no way into the chrome-free /pos kiosk shell at all.
+  it('offers a Full screen entry point on the direct Super Flash POS screen', () => {
+    mockPunchScreen = 'super';
+    render(<SpotMapPage />);
+    expect(screen.getByRole('button', { name: /full screen/i })).toBeInTheDocument();
+  });
+
   it('mounts OrderScreen (standard) when punchScreen is standard', () => {
     mockPunchScreen = 'standard';
     render(<SpotMapPage />);
