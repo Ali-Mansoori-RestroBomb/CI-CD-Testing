@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildSidebarGroups } from '../OwnerLayout.jsx';
+import { buildSidebarGroups, buildBottomTabs } from '../OwnerLayout.jsx';
 
 /**
  * Fast POS used to be reachable only from cafe and qsr outlets: the Live-section
@@ -79,5 +79,64 @@ describe('OwnerLayout — Fast POS outside cafe/qsr', () => {
   it('is available to a captain, who is the one punching orders', () => {
     const links = liveLinks(restro({ fastPos: true }), 'captain');
     expect(links.some((l) => l.to === '/qsr-pos')).toBe(true);
+  });
+});
+
+/**
+ * Super Flash POS only actually renders at /qsr-pos when BOTH settings agree
+ * (spotMapOrdering flag routes /qsr-pos onto SpotMapPage — SpotMapRouteGate.jsx
+ * — and fastOrderMode 'takeaway' + fastPos.punchScreen 'super' is what makes
+ * SpotMapPage mount SuperFlashScreen). Before this fix an owner who switched it
+ * on for their store saw the exact same generic "Fast POS" label as every other
+ * store, with nothing on screen confirming anything had changed.
+ */
+describe('OwnerLayout — Super Flash POS nav label', () => {
+  const superFlashCafe = () => ({
+    _id: 'sf1',
+    segment: 'cafe',
+    plan: { tier: 'custom', isActive: true, featureOverrides: { fastPos: true } },
+    settings: { fastOrderMode: 'takeaway', fastPos: { punchScreen: 'super' } },
+    flags: { spotMapOrdering: true },
+  });
+
+  it('labels it "Super Flash POS" when spotMapOrdering + takeaway + punchScreen super all agree', () => {
+    const links = liveLinks(superFlashCafe());
+    const entry = links.find((l) => l.to === '/qsr-pos');
+    expect(entry?.label).toBe('Super Flash POS');
+  });
+
+  it('stays "Fast POS" without the spotMapOrdering flag — /qsr-pos would still be the legacy screen', () => {
+    const r = superFlashCafe();
+    r.flags.spotMapOrdering = false;
+    const links = liveLinks(r);
+    expect(links.find((l) => l.to === '/qsr-pos')?.label).toBe('Fast POS');
+  });
+
+  it('stays "Fast POS" when fastOrderMode is not takeaway — punchScreen is never read outside that mode', () => {
+    const r = superFlashCafe();
+    r.settings.fastOrderMode = 'both';
+    const links = liveLinks(r);
+    expect(links.find((l) => l.to === '/qsr-pos')?.label).toBe('Fast POS');
+  });
+
+  it('stays "Fast POS" when punchScreen is standard', () => {
+    const r = superFlashCafe();
+    r.settings.fastPos.punchScreen = 'standard';
+    const links = liveLinks(r);
+    expect(links.find((l) => l.to === '/qsr-pos')?.label).toBe('Fast POS');
+  });
+
+  it('applies on a non-cafe/qsr restro too, same as the plain Fast POS swap does', () => {
+    const r = restro({ fastPos: true });
+    r.settings = { fastOrderMode: 'takeaway', fastPos: { punchScreen: 'super' } };
+    r.flags = { spotMapOrdering: true };
+    const links = liveLinks(r);
+    expect(links.find((l) => l.to === '/qsr-pos')?.label).toBe('Super Flash POS');
+  });
+
+  it('also renames the mobile bottom tab', () => {
+    const tabs = buildBottomTabs(superFlashCafe(), 'owner');
+    const entry = tabs.find((t) => t.to === '/qsr-pos');
+    expect(entry?.label).toBe('Super Flash POS');
   });
 });
