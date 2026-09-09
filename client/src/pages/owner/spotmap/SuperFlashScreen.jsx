@@ -4,11 +4,13 @@
 // SuperFlashHome (the grid) is presentational; this is where punching happens,
 // mirroring OrderScreen's punchWithPayload/payAndPunch (OrderScreen.jsx:1030-1109)
 // exactly — same POST /orders/manual shape, same single atomic call.
-import { useState } from 'react';
+import { useState, useCallback } from 'react';
 import axios from '../../../api/axiosInstance.js';
 import SuperFlashHome from './SuperFlashHome.jsx';
 import SettleSheet from './SettleSheet.jsx';
 import { getDeviceId } from '../../../services/offlineDevice.js';
+import useCartHandoff from '../../../hooks/useCartHandoff.js';
+import { CART_SURFACES } from '../../../services/cartHandoff.js';
 
 const rupee = (n) => `₹${Math.round(Number(n) || 0)}`;
 
@@ -50,6 +52,24 @@ export default function SuperFlashScreen({
   const [skipKot, setSkipKot] = useState(false);
   const [showSettle, setShowSettle] = useState(false);
   const [placing, setPlacing] = useState(false);
+
+  // Cart + charges + customer row ride along on a switch to the offline hub, same
+  // as OrderScreen (OrderScreen.jsx:216-226) — a charge or a name typed here and
+  // not yet punched must not vanish just because the connection dropped. Its own
+  // surface (CART_SURFACES.superFlashOrder), not spotMapOrder: this screen has no
+  // isTakeaway toggle (always counter/takeaway) and a different cart-line shape,
+  // so a cart handed from OrderScreen must not be poured in here.
+  useCartHandoff(
+    CART_SURFACES.superFlashOrder,
+    { items: cart, charges, customerName, customerPhone, skipKot },
+    useCallback((handed) => {
+      setCart(Array.isArray(handed.items) ? handed.items : []);
+      setCharges(Array.isArray(handed.charges) ? handed.charges : []);
+      setCustomerName(handed.customerName || '');
+      setCustomerPhone(handed.customerPhone || '');
+      setSkipKot(!!handed.skipKot);
+    }, []),
+  );
 
   const captureCustomer = restaurant?.settings?.fastPos?.captureCustomer ?? true;
   const itemsTotal = cart.reduce((s, c) => s + (c.price + (c.modifierTotal || 0)) * c.quantity, 0);

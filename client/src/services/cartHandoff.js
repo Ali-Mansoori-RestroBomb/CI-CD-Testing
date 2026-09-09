@@ -43,6 +43,14 @@ export const CART_SURFACES = {
    * the first screen those roles see and the one they punch from all shift.
    */
   takeOrder: 'take-order',
+  /**
+   * Super Flash POS's punch screen — `SuperFlashScreen`, mounted by `SpotMapPage`
+   * instead of `OrderScreen` when `settings.fastPos.punchScreen === 'super'`. Its
+   * own entry because its payload shape differs from `spotMapOrder` (no
+   * `isTakeaway` toggle — this screen is always counter/takeaway) — a cart
+   * handed from one must not be poured into the other.
+   */
+  superFlashOrder: 'super-flash-order',
 };
 
 /**
