@@ -83,6 +83,14 @@ export default function SuperFlashScreen({
 
   const captureCustomer = restaurant?.settings?.fastPos?.captureCustomer ?? true;
   const itemsTotal = cart.reduce((s, c) => s + (c.price + (c.modifierTotal || 0)) * c.quantity, 0);
+  // Exemption is a property of the menu item (MenuItem.taxExempt), not the screen —
+  // SuperFlashHome.addDirect stamps it the same way OrderScreen's add() does
+  // (OrderScreen.jsx:692). isOpenItem lines are exempt outright too, same as the
+  // server (buildOrderItems) — mirrors OrderScreen.jsx:820-822 exactly. A resumed
+  // cart is the only way an open item reaches this screen (Super Flash POS has no
+  // open-item UI of its own), but it must still be priced correctly if one does.
+  const exemptItemsTotal = cart.reduce(
+    (s, c) => ((c.taxExempt || c.isOpenItem) ? s + (c.price + (c.modifierTotal || 0)) * c.quantity : s), 0);
   // Charges (packaging, service, etc.) — added at order time via the panel below.
   // SettleSheet's own `charges` prop only renders in mode="session" (it reads from
   // the session bill breakdown); mode="cart" has no server-side charge, so these
@@ -127,12 +135,12 @@ export default function SuperFlashScreen({
   const netTotal = Math.max(0, itemsTotal - comboDiscount) + chargesTotal;
   // The punch stores a GST-inclusive total (server-side, same as OrderScreen's punch), so
   // the cart has to quote one too — mirrors OrderScreen.jsx:885-893 exactly, minus the
-  // exempt-item and delivery-fee terms Super Flash POS v1 has no concept of yet.
+  // delivery-fee term (Super Flash POS is always counter/takeaway — no delivery leg).
   // gstOnBase returns null when the restaurant isn't GST-registered, so the ternary
   // below falls back to the plain netTotal for that store.
   const cartGst = gstOnBase({
     subtotal: itemsTotal,
-    exemptSubtotal: 0,
+    exemptSubtotal: exemptItemsTotal,
     discount: comboDiscount,
     chargesTotal,
     gstRatePercent: restaurant?.settings?.gstRatePercent,
@@ -392,7 +400,7 @@ export default function SuperFlashScreen({
             mode="cart"
             restaurantId={restaurantId}
             table={{ tableId: null, tableNumber: target.label || 'Counter' }}
-            lineItems={cart.map((c) => ({ name: c.name, quantity: c.quantity, price: c.price + (c.modifierTotal || 0) }))}
+            lineItems={cart.map((c) => ({ name: c.name, quantity: c.quantity, price: c.price + (c.modifierTotal || 0), taxExempt: c.taxExempt || c.isOpenItem || undefined }))}
             total={payableTotal}
             appliedCombos={autoCombo.appliedCombos}
             discounts={[]}

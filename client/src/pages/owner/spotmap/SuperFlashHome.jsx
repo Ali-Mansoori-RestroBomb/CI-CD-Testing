@@ -9,6 +9,7 @@ import { useMemo, useState } from 'react';
 import ItemPickerSheet from './ItemPickerSheet.jsx';
 import { needsPicker as needsPickerBase, hasOptions as hasOptionsBase } from '../../../utils/menuItemPicker.js';
 import { channelPrice, isChannelItem } from '../../../utils/channelPrice.js';
+import { orderCategories } from '../../../utils/categoryOrder.js';
 
 const rupee = (n) => `₹${Number(n || 0)}`;
 
@@ -23,6 +24,12 @@ export default function SuperFlashHome({ restaurantId, restaurant, menu, categor
   // SERVER-SIDE (menu.controller.js#listItems -> getActivePriceOverrides), the same
   // way OrderScreen.jsx's effectivePrice()/baseDisplayPrice() (OrderScreen.jsx:426-436)
   // read it — no client-side offer evaluation needed here.
+  // No zone (AC/non-AC) resolution here — a counter target always has a null
+  // zone (mirrors OrderScreen's own effectivePrice()), so reading the item's
+  // plain price/channelPrice is currently always correct for Super Flash POS.
+  // Stays safe only because this screen has no dine-in zone concept; a
+  // new-model item defined with exactly ONE size variant (no explicit AC/
+  // non-AC pair) could theoretically diverge if that assumption ever changes.
   const baseDisplayPrice = (item) => channelPrice(item, 'takeaway') ?? item.price;
   const effectivePrice = (item) => {
     const base = baseDisplayPrice(item);
@@ -35,6 +42,12 @@ export default function SuperFlashHome({ restaurantId, restaurant, menu, categor
     (cart || []).filter((c) => String(c.menuItemId) === String(menuItemId))
       .reduce((s, c) => s + c.quantity, 0);
 
+  // Owner-arranged first, then alphabetical — same as OrderScreen's left rail
+  // (OrderScreen.jsx:482-486, orderCategories from categoryOrder.js). On a
+  // single continuous scroll, category order IS the navigation model, so
+  // ignoring settings.categoryOrder here would silently discard the owner's
+  // arrangement on exactly the screen built for finding things fast.
+  const savedOrder = restaurant?.settings?.categoryOrder;
   const grouped = useMemo(() => {
     const q = query.trim().toLowerCase();
     const visible = (menu || []).filter((m) =>
@@ -45,15 +58,22 @@ export default function SuperFlashHome({ restaurantId, restaurant, menu, categor
       if (!byCategory.has(cat)) byCategory.set(cat, []);
       byCategory.get(cat).push(m);
     }
-    return [...byCategory.entries()];
-  }, [menu, query]);
+    const ordered = orderCategories([...byCategory.keys()], savedOrder);
+    return ordered.map((cat) => [cat, byCategory.get(cat)]);
+  }, [menu, query, savedOrder]);
 
   const addDirect = (item) => {
     const price = effectivePrice(item);
     const next = [...(cart || [])];
     const i = next.findIndex((c) => String(c.menuItemId) === String(item._id) && !c.selectedModifiers?.length);
     if (i >= 0) next[i] = { ...next[i], quantity: next[i].quantity + 1 };
-    else next.push({ menuItemId: item._id, name: item.name, price, quantity: 1 });
+    else next.push({
+      menuItemId: item._id, name: item.name, price, quantity: 1,
+      // Mineral water and any other MenuItem.taxExempt dish — same flag
+      // OrderScreen's add() stamps (OrderScreen.jsx:692), read by
+      // SuperFlashScreen's exemptItemsTotal to keep GST off an exempt line.
+      ...(item.taxExempt ? { taxExempt: true } : {}),
+    });
     onCartChange(next);
   };
 

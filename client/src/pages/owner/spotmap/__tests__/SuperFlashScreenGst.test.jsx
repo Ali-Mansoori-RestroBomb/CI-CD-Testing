@@ -43,4 +43,24 @@ describe('Super Flash POS — GST on the total', () => {
     // since there's no GST to inflate the summary above the line-item figure.
     expect(screen.getAllByText('₹100').length).toBeGreaterThan(0);
   });
+
+  // Important #5 (final-review-findings.md): exemption is a property of the menu
+  // item (MenuItem.taxExempt), not the screen. Worked example from the finding —
+  // 5% GST store, ₹20 mineral water (exempt) + ₹100 chai. Correct total:
+  // 100×1.05 + 20 = ₹125. The old `exemptSubtotal: 0` over-quoted at ₹126
+  // (120×1.05) — GST charged on the exempt item too.
+  it('does not charge GST on a taxExempt item (mineral water)', () => {
+    const exemptMenu = [
+      { _id: 'm1', name: 'Chai', price: 100, category: 'Beverages', isAvailable: true },
+      { _id: 'm2', name: 'Mineral Water', price: 20, category: 'Beverages', isAvailable: true, taxExempt: true },
+    ];
+    render(<SuperFlashScreen {...props({
+      menu: exemptMenu,
+      restaurant: { _id: 'r1', settings: { gstRatePercent: 5 } },
+    })} />);
+    fireEvent.click(screen.getByRole('button', { name: /^Chai/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Mineral Water/ }));
+    expect(screen.getAllByText('₹125').length).toBe(2);
+    expect(screen.queryByText('₹126')).not.toBeInTheDocument();
+  });
 });

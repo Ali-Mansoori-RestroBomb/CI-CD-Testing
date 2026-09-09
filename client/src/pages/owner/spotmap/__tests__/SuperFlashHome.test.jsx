@@ -69,4 +69,24 @@ describe('SuperFlashHome', () => {
     expect(screen.getByText('Fries')).toBeInTheDocument();
     expect(screen.queryByText('Cold Coffee')).not.toBeInTheDocument();
   });
+
+  // Important #6 (final-review-findings.md): on a single continuous scroll,
+  // category order IS the navigation model — settings.categoryOrder must be
+  // honored here the same way OrderScreen's left rail honors it
+  // (OrderScreen.jsx:482-486, orderCategories from categoryOrder.js).
+  it('orders category headers by settings.categoryOrder, not raw menu-array insertion order', () => {
+    // Menu-array order is Beverages, then Snacks (Cold Coffee/Cappuccino are
+    // Beverages, Fries is Snacks) — the owner has arranged Snacks first.
+    render(<SuperFlashHome {...props({
+      restaurant: { _id: 'r1', settings: { categoryOrder: ['Snacks', 'Beverages'] } },
+    })} />);
+    const headers = screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent);
+    expect(headers).toEqual(['Snacks', 'Beverages']);
+  });
+
+  it('falls back to alphabetical for categories the owner never arranged', () => {
+    render(<SuperFlashHome {...props()} />); // no categoryOrder in settings
+    const headers = screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent);
+    expect(headers).toEqual(['Beverages', 'Snacks']); // alphabetical, unchanged default
+  });
 });
