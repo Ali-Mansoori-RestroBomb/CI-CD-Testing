@@ -1,0 +1,72 @@
+import { render, screen, fireEvent } from '@testing-library/react';
+import { describe, it, expect, vi } from 'vitest';
+import SuperFlashHome from '../SuperFlashHome.jsx';
+
+const menu = [
+  { _id: 'm1', name: 'Cold Coffee', price: 120, category: 'Beverages', isVeg: true, isAvailable: true },
+  { _id: 'm2', name: 'Cappuccino', price: 150, category: 'Beverages', isVeg: true, isAvailable: true,
+    priceVariants: [{ key: 'reg', label: 'Regular', price: 150 }, { key: 'lg', label: 'Large', price: 180 }] },
+  { _id: 'm3', name: 'Fries', price: 99, category: 'Snacks', isVeg: true, isAvailable: true },
+];
+
+const props = (over = {}) => ({
+  restaurantId: 'r1',
+  restaurant: { _id: 'r1', settings: {} },
+  menu,
+  categoryColors: {},
+  cart: [],
+  onCartChange: vi.fn(),
+  ...over,
+});
+
+describe('SuperFlashHome', () => {
+  it('renders every item across every category on one scroll, no category tabs', () => {
+    render(<SuperFlashHome {...props()} />);
+    expect(screen.getByText('Cold Coffee')).toBeInTheDocument();
+    expect(screen.getByText('Cappuccino')).toBeInTheDocument();
+    expect(screen.getByText('Fries')).toBeInTheDocument();
+    expect(screen.getByText('Beverages')).toBeInTheDocument();
+    expect(screen.getByText('Snacks')).toBeInTheDocument();
+    expect(screen.queryByRole('tab')).not.toBeInTheDocument();
+  });
+
+  it('tapping a plain item adds it directly, no picker', () => {
+    const onCartChange = vi.fn();
+    render(<SuperFlashHome {...props({ onCartChange })} />);
+    fireEvent.click(screen.getByRole('button', { name: /Cold Coffee/ }));
+    expect(onCartChange).toHaveBeenCalledWith([
+      expect.objectContaining({ menuItemId: 'm1', name: 'Cold Coffee', price: 120, quantity: 1 }),
+    ]);
+  });
+
+  it('tapping the same plain item again increments its quantity in place', () => {
+    const onCartChange = vi.fn();
+    const cart = [{ menuItemId: 'm1', name: 'Cold Coffee', price: 120, quantity: 1 }];
+    render(<SuperFlashHome {...props({ cart, onCartChange })} />);
+    fireEvent.click(screen.getByRole('button', { name: /Cold Coffee/ }));
+    expect(onCartChange).toHaveBeenCalledWith([
+      expect.objectContaining({ menuItemId: 'm1', quantity: 2 }),
+    ]);
+  });
+
+  it('shows the qty badge on a plain item already in the cart', () => {
+    const cart = [{ menuItemId: 'm1', name: 'Cold Coffee', price: 120, quantity: 2 }];
+    render(<SuperFlashHome {...props({ cart })} />);
+    expect(screen.getByText('2')).toBeInTheDocument();
+  });
+
+  it('tapping an item with variants opens the picker instead of adding directly', () => {
+    const onCartChange = vi.fn();
+    render(<SuperFlashHome {...props({ onCartChange })} />);
+    fireEvent.click(screen.getByRole('button', { name: /Cappuccino/ }));
+    expect(onCartChange).not.toHaveBeenCalled();
+    expect(screen.getByText('Regular')).toBeInTheDocument(); // ItemPickerSheet rendered
+  });
+
+  it('search filters the grid across all categories', () => {
+    render(<SuperFlashHome {...props()} />);
+    fireEvent.change(screen.getByPlaceholderText(/search menu items/i), { target: { value: 'fries' } });
+    expect(screen.getByText('Fries')).toBeInTheDocument();
+    expect(screen.queryByText('Cold Coffee')).not.toBeInTheDocument();
+  });
+});
