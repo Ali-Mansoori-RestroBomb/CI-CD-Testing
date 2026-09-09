@@ -632,9 +632,14 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
   if (fastOrderMode === 'takeaway') {
     if (ordering) {
       const punchScreen = restaurant?.settings?.fastPos?.punchScreen || 'standard';
+      // "+ Add items" on an open token sets `ordering.continueOrderId` — that round
+      // MUST land on OrderScreen (POST /orders/:id/round), never Super Flash POS,
+      // which always POSTs /orders/manual and would punch a SECOND token and take
+      // payment again for a tab that's still open. Same bug class as
+      // `project_takeaway_add_items` (already fixed once for the standard screen).
       return (
         <div ref={fillRef} style={fillH ? { height: fillH } : undefined} className="flex flex-col">
-          {punchScreen === 'super' ? (
+          {punchScreen === 'super' && !ordering.continueOrderId ? (
             <SuperFlashScreen
               restaurantId={restaurantId}
               target={ordering}
