@@ -10,13 +10,41 @@ import SuperFlashHome from './SuperFlashHome.jsx';
 import SettleSheet from './SettleSheet.jsx';
 import { getDeviceId } from '../../../services/offlineDevice.js';
 
-const rupee = (n) => `₹${Number(n || 0)}`;
+const rupee = (n) => `₹${Math.round(Number(n) || 0)}`;
+
+function BackIcon({ className = 'w-4 h-4' }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
+      <path d="m15 18-6-6 6-6" />
+    </svg>
+  );
+}
+
+function PlusIcon({ className = 'w-3.5 h-3.5' }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 5v14M5 12h14" />
+    </svg>
+  );
+}
+
+function XIcon({ className = 'w-3.5 h-3.5' }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M18 6 6 18M6 6l12 12" />
+    </svg>
+  );
+}
 
 export default function SuperFlashScreen({
   restaurantId, target = {}, menu = [], categoryColors = {}, presetCharges = [],
   offers = [], restaurant, fastKeys = {}, initialCart = [], onPunched, onBack, onHold,
 }) {
   const [cart, setCart] = useState(initialCart);
+  const [charges, setCharges] = useState([]);
+  const [showChargePanel, setShowChargePanel] = useState(false);
+  const [adHocName, setAdHocName] = useState('');
+  const [adHocAmount, setAdHocAmount] = useState('');
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [skipKot, setSkipKot] = useState(false);
@@ -25,6 +53,32 @@ export default function SuperFlashScreen({
 
   const captureCustomer = restaurant?.settings?.fastPos?.captureCustomer ?? true;
   const itemsTotal = cart.reduce((s, c) => s + (c.price + (c.modifierTotal || 0)) * c.quantity, 0);
+  // Charges (packaging, service, etc.) — added at order time via the panel below.
+  // SettleSheet's own `charges` prop only renders in mode="session" (it reads from
+  // the session bill breakdown); mode="cart" has no server-side charge, so these
+  // have to be folded into the total client-side and forwarded on punch.
+  const chargesTotal = charges.reduce((s, c) => s + (Number(c.amount) || 0), 0);
+  const total = itemsTotal + chargesTotal;
+
+  function addPresetCharge(p) {
+    const amount = p.type === 'percent' ? Math.round(itemsTotal * p.value) / 100 : p.value;
+    setCharges((c) => [...c, { name: p.name, amount }]);
+    setShowChargePanel(false);
+  }
+
+  function addAdHocCharge() {
+    const name = adHocName.trim();
+    const amount = Number(adHocAmount);
+    if (!name || !amount) return;
+    setCharges((c) => [...c, { name, amount }]);
+    setAdHocName('');
+    setAdHocAmount('');
+    setShowChargePanel(false);
+  }
+
+  function removeCharge(idx) {
+    setCharges((c) => c.filter((_, i) => i !== idx));
+  }
 
   const punch = async (paymentBody) => {
     setPlacing(true);
@@ -53,8 +107,10 @@ export default function SuperFlashScreen({
       if (paymentBody?.paymentSplits) payload.paymentSplits = paymentBody.paymentSplits;
       if (customerName.trim()) payload.customerName = customerName.trim();
       if (customerPhone.trim()) payload.customerPhone = customerPhone.trim();
+      if (charges.length) payload.charges = charges.map((c) => ({ name: c.name, amount: c.amount }));
       const { data } = await axios.post(`/restaurants/${restaurantId}/orders/manual`, payload);
       setCart([]);
+      setCharges([]);
       setCustomerName('');
       setCustomerPhone('');
       setSkipKot(false);
@@ -66,105 +122,186 @@ export default function SuperFlashScreen({
   };
 
   return (
-    <div className="flex h-full">
-      <div className="flex-1 min-w-0 flex flex-col">
-        {captureCustomer && (
-          <div className="shrink-0 border-b bg-white px-4 py-2 flex items-center gap-2">
-            <input
-              value={customerName}
-              onChange={(e) => setCustomerName(e.target.value)}
-              placeholder="Customer name (optional)"
-              className="flex-1 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-sm"
-            />
-            <input
-              value={customerPhone}
-              onChange={(e) => setCustomerPhone(e.target.value)}
-              placeholder="Phone (optional)"
-              className="w-40 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-sm"
-            />
-            <label className="flex items-center gap-1.5 text-xs font-medium text-gray-500 whitespace-nowrap pl-1">
-              <input type="checkbox" checked={skipKot} onChange={(e) => setSkipKot(e.target.checked)} className="h-4 w-4 rounded border-gray-300" />
-              Skip KOT
-            </label>
-          </div>
-        )}
-        <div className="flex-1 min-h-0">
-          <SuperFlashHome
-            restaurantId={restaurantId}
-            restaurant={restaurant}
-            menu={menu}
-            categoryColors={categoryColors}
-            cart={cart}
-            onCartChange={setCart}
-          />
-        </div>
+    <div className="flex h-full flex-col">
+      {/* Top bar: back button + spot label — the only way off this screen */}
+      <div className="shrink-0 flex items-center gap-2 border-b bg-white px-4 py-2">
+        <button
+          onClick={onBack}
+          aria-label="Back"
+          className="p-2 rounded-lg bg-gray-100 border border-gray-200 text-gray-700 hover:bg-gray-200 transition-colors"
+        >
+          <BackIcon className="w-4 h-4" />
+        </button>
+        <span className="text-sm font-black text-gray-900">{target.label || 'Counter'}</span>
       </div>
 
-      {/* Desktop persistent cart */}
-      <div className="hidden md:flex w-80 shrink-0 flex-col border-l bg-white">
-        <div className="flex-1 overflow-y-auto p-4">
-          <h3 className="mb-3 text-sm font-semibold uppercase text-gray-500">Cart · {cart.length} items</h3>
-          {cart.length === 0 ? (
-            <p className="text-sm text-gray-400">Cart empty — tap items to add</p>
-          ) : cart.map((c, i) => (
-            <div key={i} className="flex items-center justify-between text-sm py-1">
-              <span className="text-gray-700">{c.name} ×{c.quantity}</span>
-              <span className="font-semibold">{rupee(c.price * c.quantity)}</span>
+      <div className="flex flex-1 min-h-0">
+        <div className="flex-1 min-w-0 flex flex-col">
+          {captureCustomer && (
+            <div className="shrink-0 border-b bg-white px-4 py-2 flex items-center gap-2">
+              <input
+                value={customerName}
+                onChange={(e) => setCustomerName(e.target.value)}
+                placeholder="Customer name (optional)"
+                className="flex-1 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-sm"
+              />
+              <input
+                value={customerPhone}
+                onChange={(e) => setCustomerPhone(e.target.value)}
+                placeholder="Phone (optional)"
+                className="w-40 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-sm"
+              />
+              <label className="flex items-center gap-1.5 text-xs font-medium text-gray-500 whitespace-nowrap pl-1">
+                <input type="checkbox" checked={skipKot} onChange={(e) => setSkipKot(e.target.checked)} className="h-4 w-4 rounded border-gray-300" />
+                Skip KOT
+              </label>
             </div>
-          ))}
+          )}
+
+          {/* Add charge — single instance (not duplicated per breakpoint), minimal UI:
+              a toggle button that expands to preset charges + an ad-hoc name/amount pair. */}
+          <div className="shrink-0 border-b bg-white px-4 py-2 flex flex-wrap items-center gap-1.5">
+            {!showChargePanel ? (
+              <button
+                onClick={() => setShowChargePanel(true)}
+                aria-label="Add charge"
+                className="flex items-center gap-1 text-xs font-bold text-blue-600 border border-blue-200 bg-blue-50 rounded-lg px-2.5 py-1.5 hover:bg-blue-100 transition-colors"
+              >
+                <PlusIcon className="w-3 h-3" />
+                Add charge
+              </button>
+            ) : (
+              <div className="w-full border border-slate-200 rounded-lg p-2 bg-slate-50">
+                <div className="flex items-center justify-between mb-1.5">
+                  <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Add charge</span>
+                  <button onClick={() => setShowChargePanel(false)} aria-label="Close charge panel" className="p-1 text-slate-400 hover:text-slate-600">
+                    <XIcon className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                {presetCharges.filter((p) => p.enabled !== false).map((p, i) => (
+                  <button
+                    key={i}
+                    onClick={() => addPresetCharge(p)}
+                    className="w-full text-left text-sm px-2 py-1.5 rounded-lg hover:bg-blue-50 flex justify-between items-center mb-1 text-slate-700"
+                  >
+                    <span className="font-medium">{p.name}</span>
+                    <span className="text-slate-400 text-xs">{p.type === 'percent' ? `${p.value}%` : rupee(p.value)}</span>
+                  </button>
+                ))}
+                <div className="flex gap-1.5 mt-1">
+                  <input
+                    className="flex-1 min-w-0 border border-slate-200 rounded-lg px-2 py-1 text-sm text-slate-800 outline-none"
+                    placeholder="Name"
+                    aria-label="Charge name"
+                    value={adHocName}
+                    onChange={(e) => setAdHocName(e.target.value)}
+                  />
+                  <input
+                    className="w-20 min-w-0 shrink-0 border border-slate-200 rounded-lg px-2 py-1 text-sm text-slate-800 outline-none"
+                    placeholder="Amt"
+                    aria-label="Charge amount"
+                    type="number"
+                    value={adHocAmount}
+                    onChange={(e) => setAdHocAmount(e.target.value)}
+                  />
+                  <button
+                    onClick={addAdHocCharge}
+                    aria-label="Add ad-hoc charge"
+                    className="bg-blue-600 text-white rounded-lg px-2 py-1.5 hover:bg-blue-700 transition-colors"
+                  >
+                    <PlusIcon className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            )}
+            {charges.map((c, i) => (
+              <span key={i} className="flex items-center gap-1 text-xs bg-slate-100 rounded-full pl-2.5 pr-1.5 py-1 text-slate-700">
+                {c.name} · {rupee(c.amount)}
+                <button onClick={() => removeCharge(i)} aria-label={`Remove charge ${c.name}`} className="text-slate-400 hover:text-red-500">
+                  <XIcon className="w-3 h-3" />
+                </button>
+              </span>
+            ))}
+          </div>
+
+          <div className="flex-1 min-h-0">
+            <SuperFlashHome
+              restaurantId={restaurantId}
+              restaurant={restaurant}
+              menu={menu}
+              categoryColors={categoryColors}
+              cart={cart}
+              onCartChange={setCart}
+            />
+          </div>
         </div>
-        {cart.length > 0 && (
-          <div className="shrink-0 border-t p-4 space-y-3">
-            <div className="flex justify-between items-baseline">
-              <span className="text-sm font-semibold text-gray-500 uppercase">Total</span>
-              <span className="text-2xl font-extrabold text-gray-900">{rupee(itemsTotal)}</span>
+
+        {/* Desktop persistent cart */}
+        <div className="hidden md:flex w-80 shrink-0 flex-col border-l bg-white">
+          <div className="flex-1 overflow-y-auto p-4">
+            <h3 className="mb-3 text-sm font-semibold uppercase text-gray-500">Cart · {cart.length} items</h3>
+            {cart.length === 0 ? (
+              <p className="text-sm text-gray-400">Cart empty — tap items to add</p>
+            ) : cart.map((c, i) => (
+              <div key={i} className="flex items-center justify-between text-sm py-1">
+                <span className="text-gray-700">{c.name} ×{c.quantity}</span>
+                <span className="font-semibold">{rupee(c.price * c.quantity)}</span>
+              </div>
+            ))}
+          </div>
+          {cart.length > 0 && (
+            <div className="shrink-0 border-t p-4 space-y-3">
+              <div className="flex justify-between items-baseline">
+                <span className="text-sm font-semibold text-gray-500 uppercase">Total</span>
+                <span className="text-2xl font-extrabold text-gray-900">{rupee(total)}</span>
+              </div>
+              <button
+                onClick={() => setShowSettle(true)}
+                className="w-full rounded-2xl bg-primary-600 py-4 text-lg font-extrabold text-white shadow-md hover:bg-primary-700"
+              >
+                Pay
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Mobile persistent bottom bar */}
+        {cart.length === 0 ? (
+          <div className="md:hidden fixed inset-x-0 bottom-0 border-t bg-white px-4 py-3 text-center text-sm text-gray-500">
+            Cart empty — tap items to add
+          </div>
+        ) : (
+          <div className="md:hidden fixed inset-x-0 bottom-0 border-t bg-white px-4 py-2.5 flex items-center gap-3">
+            <div className="flex-1">
+              <div className="text-[10px] text-gray-400">{cart.length} items</div>
+              <div className="text-base font-extrabold text-gray-900">{rupee(total)}</div>
             </div>
             <button
               onClick={() => setShowSettle(true)}
-              className="w-full rounded-2xl bg-primary-600 py-4 text-lg font-extrabold text-white shadow-md hover:bg-primary-700"
+              className="rounded-xl bg-primary-600 px-6 py-2.5 text-sm font-extrabold text-white shadow-md"
             >
               Pay
             </button>
           </div>
         )}
+
+        {showSettle && (
+          <SettleSheet
+            mode="cart"
+            restaurantId={restaurantId}
+            table={{ tableId: null, tableNumber: target.label || 'Counter' }}
+            lineItems={cart.map((c) => ({ name: c.name, quantity: c.quantity, price: c.price + (c.modifierTotal || 0) }))}
+            total={total}
+            discounts={[]}
+            offers={offers}
+            customerName={customerName || undefined}
+            customerPhone={customerPhone || undefined}
+            primaryLabel="Pay & punch"
+            onConfirm={punch}
+            onClose={() => setShowSettle(false)}
+          />
+        )}
       </div>
-
-      {/* Mobile persistent bottom bar */}
-      {cart.length === 0 ? (
-        <div className="md:hidden fixed inset-x-0 bottom-0 border-t bg-white px-4 py-3 text-center text-sm text-gray-500">
-          Cart empty — tap items to add
-        </div>
-      ) : (
-        <div className="md:hidden fixed inset-x-0 bottom-0 border-t bg-white px-4 py-2.5 flex items-center gap-3">
-          <div className="flex-1">
-            <div className="text-[10px] text-gray-400">{cart.length} items</div>
-            <div className="text-base font-extrabold text-gray-900">{rupee(itemsTotal)}</div>
-          </div>
-          <button
-            onClick={() => setShowSettle(true)}
-            className="rounded-xl bg-primary-600 px-6 py-2.5 text-sm font-extrabold text-white shadow-md"
-          >
-            Pay
-          </button>
-        </div>
-      )}
-
-      {showSettle && (
-        <SettleSheet
-          mode="cart"
-          restaurantId={restaurantId}
-          table={{ tableId: null, tableNumber: target.label || 'Counter' }}
-          lineItems={cart.map((c) => ({ name: c.name, quantity: c.quantity, price: c.price + (c.modifierTotal || 0) }))}
-          total={itemsTotal}
-          discounts={[]}
-          offers={offers}
-          customerName={customerName || undefined}
-          customerPhone={customerPhone || undefined}
-          primaryLabel="Pay & punch"
-          onConfirm={punch}
-          onClose={() => setShowSettle(false)}
-        />
-      )}
     </div>
   );
 }

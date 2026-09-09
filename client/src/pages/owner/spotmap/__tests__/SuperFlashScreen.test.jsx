@@ -91,4 +91,35 @@ describe('SuperFlashScreen', () => {
     await waitFor(() => expect(onPunched).toHaveBeenCalled());
     expect(screen.getAllByText(/cart empty/i).length).toBeGreaterThan(0);
   });
+
+  it('the Back button calls onBack — the only way off this screen', () => {
+    const onBack = vi.fn();
+    render(<SuperFlashScreen {...props({ onBack })} />);
+    fireEvent.click(screen.getByRole('button', { name: /^back$/i }));
+    expect(onBack).toHaveBeenCalled();
+  });
+
+  it('adding a preset charge increases the running total', () => {
+    render(<SuperFlashScreen {...props({ presetCharges: [{ name: 'Packaging', type: 'fixed', value: 10 }] })} />);
+    fireEvent.click(screen.getByRole('button', { name: /Cold Coffee/ })); // ₹120
+    fireEvent.click(screen.getByRole('button', { name: /^add charge$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /packaging/i }));
+    expect(screen.getAllByText('₹130').length).toBeGreaterThan(0);
+  });
+
+  it('punches with charges included in the payload when one was added', async () => {
+    render(<SuperFlashScreen {...props({ presetCharges: [{ name: 'Packaging', type: 'fixed', value: 10 }] })} />);
+    fireEvent.click(screen.getByRole('button', { name: /Cold Coffee/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^add charge$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /packaging/i }));
+    fireEvent.click(screen.getAllByRole('button', { name: /^pay$/i })[0]);
+    fireEvent.click(screen.getByRole('button', { name: /^cash$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /pay & punch/i }));
+    await waitFor(() => expect(axios.post).toHaveBeenCalledWith(
+      '/restaurants/r1/orders/manual',
+      expect.objectContaining({
+        charges: expect.arrayContaining([expect.objectContaining({ name: 'Packaging', amount: 10 })]),
+      }),
+    ));
+  });
 });
