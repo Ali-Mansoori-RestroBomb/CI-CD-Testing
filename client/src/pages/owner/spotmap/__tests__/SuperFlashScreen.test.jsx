@@ -213,4 +213,58 @@ describe('SuperFlashScreen', () => {
       alertSpy.mockRestore();
     });
   });
+
+  // Important #3 (final-review-findings.md): the desktop cart sidebar rendered
+  // name/qty/price only, no controls — a wrong pick could only be corrected by
+  // abandoning the whole cart via Back. Mobile had no cart-line list at all.
+  describe('Important #3 — per-line cart edit controls', () => {
+    it('desktop sidebar: decrementing a line reduces its quantity, and removes it at zero', () => {
+      render(<SuperFlashScreen {...props()} />);
+      // Anchored (`^`) so the query doesn't also match the CartLineRow's own
+      // "Decrease Cold Coffee"/"Remove Cold Coffee" buttons once the cart has
+      // the item — those aria-labels contain "Cold Coffee" too.
+      fireEvent.click(screen.getByRole('button', { name: /^Cold Coffee/ }));
+      fireEvent.click(screen.getByRole('button', { name: /^Cold Coffee/ })); // qty 2
+      expect(screen.getByText('Cold Coffee ×2')).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: /Decrease Cold Coffee/i }));
+      expect(screen.getByText('Cold Coffee ×1')).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: /Decrease Cold Coffee/i }));
+      expect(screen.queryByText(/Cold Coffee ×/)).not.toBeInTheDocument();
+      expect(screen.getAllByText(/cart empty/i).length).toBeGreaterThan(0);
+    });
+
+    it('desktop sidebar: removing a line drops it regardless of quantity', () => {
+      render(<SuperFlashScreen {...props()} />);
+      fireEvent.click(screen.getByRole('button', { name: /^Cold Coffee/ }));
+      fireEvent.click(screen.getByRole('button', { name: /^Cold Coffee/ })); // qty 2
+      fireEvent.click(screen.getByRole('button', { name: /Remove Cold Coffee/i }));
+      expect(screen.queryByText(/Cold Coffee ×/)).not.toBeInTheDocument();
+      expect(screen.getAllByText(/cart empty/i).length).toBeGreaterThan(0);
+    });
+
+    it('a wrong pick can be corrected without abandoning the whole cart via Back', () => {
+      render(<SuperFlashScreen {...props()} />);
+      fireEvent.click(screen.getByRole('button', { name: /^Cold Coffee/ }));
+      fireEvent.click(screen.getByRole('button', { name: /^Fries/ }));
+      fireEvent.click(screen.getByRole('button', { name: /Remove Fries/i }));
+      // Cold Coffee survives — only the mis-tapped line was removed.
+      expect(screen.getByText('Cold Coffee ×1')).toBeInTheDocument();
+      expect(screen.queryByText(/Fries ×/)).not.toBeInTheDocument();
+    });
+
+    it('mobile: tapping the cart summary reveals the same per-line controls', () => {
+      render(<SuperFlashScreen {...props()} />);
+      fireEvent.click(screen.getByRole('button', { name: /^Cold Coffee/ }));
+      expect(screen.queryByRole('button', { name: /Decrease Cold Coffee/i })).toBeInTheDocument(); // desktop's is always mounted
+      fireEvent.click(screen.getByRole('button', { name: /^view cart$/i }));
+      // Now two "Decrease Cold Coffee" controls exist — desktop sidebar + the
+      // newly-revealed mobile panel (both mounted at once in jsdom, per the
+      // dual-render note at the top of this file).
+      expect(screen.getAllByRole('button', { name: /Decrease Cold Coffee/i }).length).toBe(2);
+      fireEvent.click(screen.getByRole('button', { name: /^close cart$/i }));
+      expect(screen.getAllByRole('button', { name: /Decrease Cold Coffee/i }).length).toBe(1);
+    });
+  });
 });

@@ -41,6 +41,51 @@ function XIcon({ className = 'w-3.5 h-3.5' }) {
   );
 }
 
+function MinusIcon({ className = 'w-3.5 h-3.5' }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M5 12h14" />
+    </svg>
+  );
+}
+
+/**
+ * One cart line, with decrement/remove controls — used by both the desktop
+ * sidebar and the mobile cart-review panel below (Important #3: re-tapping a
+ * card with options opens the picker and APPENDS another line rather than
+ * editing the existing one, and until now there was no other way to correct
+ * a wrong pick short of abandoning the whole cart via Back).
+ */
+function CartLineRow({ c, onDec, onRemove }) {
+  return (
+    <div className="flex items-center justify-between gap-2 py-1.5 border-b border-gray-100 last:border-b-0">
+      <div className="min-w-0 flex-1">
+        <div className="text-sm text-gray-700 truncate">{c.name} ×{c.quantity}</div>
+        {c.variantLabel && <div className="text-[11px] text-gray-400 truncate">{c.variantLabel}</div>}
+      </div>
+      <div className="flex items-center gap-1 shrink-0">
+        <span className="text-sm font-semibold text-gray-900">{rupee((c.price + (c.modifierTotal || 0)) * c.quantity)}</span>
+        <button
+          type="button"
+          onClick={onDec}
+          aria-label={`Decrease ${c.name}`}
+          className="flex h-7 w-7 items-center justify-center rounded-lg bg-gray-100 text-gray-600 hover:bg-gray-200 transition-colors"
+        >
+          <MinusIcon className="w-3.5 h-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={onRemove}
+          aria-label={`Remove ${c.name}`}
+          className="flex h-7 w-7 items-center justify-center rounded-lg bg-gray-100 text-gray-400 hover:bg-red-50 hover:text-red-500 transition-colors"
+        >
+          <XIcon className="w-3.5 h-3.5" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export default function SuperFlashScreen({
   restaurantId, target = {}, menu = [], categoryColors = {}, presetCharges = [],
   offers = [], restaurant, fastKeys = {}, initialCart = [], onPunched, onBack, onHold,
@@ -54,6 +99,10 @@ export default function SuperFlashScreen({
   const [customerPhone, setCustomerPhone] = useState('');
   const [skipKot, setSkipKot] = useState(false);
   const [showSettle, setShowSettle] = useState(false);
+  // Mobile has no persistent cart list (only the summary bar) — tapping the
+  // item-count/total in that bar reveals this small review panel so a wrong
+  // pick can be corrected there too, mirroring the desktop sidebar's list.
+  const [showMobileCart, setShowMobileCart] = useState(false);
   const [placing, setPlacing] = useState(false);
   // Mirrors OrderScreen.jsx's placingRef (:924,941,1076): a ref, not just the
   // `placing` state, because SettleSheet's own handleSettle does NOT await
@@ -166,6 +215,23 @@ export default function SuperFlashScreen({
   function removeCharge(idx) {
     setCharges((c) => c.filter((_, i) => i !== idx));
   }
+
+  // Important #3: correct a wrong pick in place instead of abandoning the
+  // whole cart via Back. Keyed by lineId ?? menuItemId — picker lines carry a
+  // unique lineId (mirrors OrderScreen's decByLineId, OrderScreen.jsx:712-719);
+  // direct-add lines merge onto menuItemId so that key alone is already unique.
+  const lineKeyOf = (c) => c.lineId ?? c.menuItemId;
+
+  const decCartLine = useCallback((line) => {
+    const key = lineKeyOf(line);
+    setCart((prev) => prev.flatMap((x) =>
+      lineKeyOf(x) !== key ? [x] : x.quantity > 1 ? [{ ...x, quantity: x.quantity - 1 }] : []));
+  }, []);
+
+  const removeCartLine = useCallback((line) => {
+    const key = lineKeyOf(line);
+    setCart((prev) => prev.filter((x) => lineKeyOf(x) !== key));
+  }, []);
 
   // SettleSheet's onConfirm contract (SettleSheet.jsx:35, called :744):
   //   onConfirm(body, manualDiscount, offerPayload)
@@ -350,11 +416,13 @@ export default function SuperFlashScreen({
             <h3 className="mb-3 text-sm font-semibold uppercase text-gray-500">Cart · {cart.length} items</h3>
             {cart.length === 0 ? (
               <p className="text-sm text-gray-400">Cart empty — tap items to add</p>
-            ) : cart.map((c, i) => (
-              <div key={i} className="flex items-center justify-between text-sm py-1">
-                <span className="text-gray-700">{c.name} ×{c.quantity}</span>
-                <span className="font-semibold">{rupee(c.price * c.quantity)}</span>
-              </div>
+            ) : cart.map((c) => (
+              <CartLineRow
+                key={c.lineId ?? c.menuItemId}
+                c={c}
+                onDec={() => decCartLine(c)}
+                onRemove={() => removeCartLine(c)}
+              />
             ))}
           </div>
           {cart.length > 0 && (
@@ -380,19 +448,53 @@ export default function SuperFlashScreen({
             Cart empty — tap items to add
           </div>
         ) : (
-          <div className="md:hidden fixed inset-x-0 bottom-0 border-t bg-white px-4 py-2.5 flex items-center gap-3">
-            <div className="flex-1">
-              <div className="text-[10px] text-gray-400">{cart.length} items</div>
-              <div className="text-base font-extrabold text-gray-900">{rupee(payableTotal)}</div>
+          <>
+            {/* Cart-review panel — no persistent cart list otherwise exists on
+                mobile, so a wrong pick had no way to be corrected short of
+                Back. Toggled by tapping the summary itself (below). */}
+            {showMobileCart && (
+              <div className="md:hidden fixed inset-x-0 bottom-[52px] z-10 max-h-64 overflow-y-auto rounded-t-2xl border border-b-0 bg-white px-4 py-3 shadow-[0_-4px_16px_rgba(0,0,0,0.08)]">
+                <div className="mb-1.5 flex items-center justify-between">
+                  <span className="text-xs font-semibold uppercase text-gray-500">Cart · {cart.length} items</span>
+                  <button
+                    type="button"
+                    onClick={() => setShowMobileCart(false)}
+                    aria-label="Close cart"
+                    className="p-1 text-gray-400 hover:text-gray-600"
+                  >
+                    <XIcon className="w-4 h-4" />
+                  </button>
+                </div>
+                {cart.map((c) => (
+                  <CartLineRow
+                    key={c.lineId ?? c.menuItemId}
+                    c={c}
+                    onDec={() => decCartLine(c)}
+                    onRemove={() => removeCartLine(c)}
+                  />
+                ))}
+              </div>
+            )}
+            <div className="md:hidden fixed inset-x-0 bottom-0 border-t bg-white px-4 py-2.5 flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setShowMobileCart((v) => !v)}
+                aria-label="View cart"
+                aria-expanded={showMobileCart}
+                className="flex-1 text-left"
+              >
+                <div className="text-[10px] text-gray-400">{cart.length} items</div>
+                <div className="text-base font-extrabold text-gray-900">{rupee(payableTotal)}</div>
+              </button>
+              <button
+                onClick={() => setShowSettle(true)}
+                disabled={placing}
+                className="rounded-xl bg-primary-600 px-6 py-2.5 text-sm font-extrabold text-white shadow-md disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {placing ? 'Punching…' : 'Pay'}
+              </button>
             </div>
-            <button
-              onClick={() => setShowSettle(true)}
-              disabled={placing}
-              className="rounded-xl bg-primary-600 px-6 py-2.5 text-sm font-extrabold text-white shadow-md disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {placing ? 'Punching…' : 'Pay'}
-            </button>
-          </div>
+          </>
         )}
 
         {showSettle && (
