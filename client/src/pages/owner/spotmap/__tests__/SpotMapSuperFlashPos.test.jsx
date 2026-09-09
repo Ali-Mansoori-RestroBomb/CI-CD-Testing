@@ -62,13 +62,23 @@ import SpotMapPage from '../SpotMapPage.jsx';
 describe('SpotMapPage — Super Flash POS punch screen selection', () => {
   beforeEach(() => { vi.clearAllMocks(); mockPunchScreen = 'standard'; });
 
-  it('mounts SuperFlashHome (not OrderScreen) when punchScreen is super', () => {
+  // Super Flash POS IS the takeaway screen now (product decision after seeing
+  // it live: no token-lane home to land on first, no "New order" tap needed
+  // to reach it — direct to the ordering grid, mirroring QsrPosPage's
+  // single-screen shape rather than FlashHome's multi-lane one).
+  it('mounts SuperFlashHome directly on render — no New order tap needed', () => {
     mockPunchScreen = 'super';
     render(<SpotMapPage />);
-    fireEvent.click(screen.getByRole('button', { name: /new order/i }));
     // SuperFlashHome's search box; OrderScreen's is "Search items…" — distinct strings.
     expect(screen.getByPlaceholderText(/search menu items/i)).toBeInTheDocument();
     expect(screen.queryByPlaceholderText('Search items…')).not.toBeInTheDocument();
+  });
+
+  it('shows no "New order" button and no token-lane home when punchScreen is super', () => {
+    mockPunchScreen = 'super';
+    render(<SpotMapPage />);
+    expect(screen.queryByRole('button', { name: /new order/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /walk-in/i })).not.toBeInTheDocument();
   });
 
   it('mounts OrderScreen (standard) when punchScreen is standard', () => {

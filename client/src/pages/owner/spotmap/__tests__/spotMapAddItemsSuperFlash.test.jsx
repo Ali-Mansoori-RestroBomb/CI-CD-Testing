@@ -1,14 +1,20 @@
 /**
- * Important #4 (final-review-findings.md): "+ Add items" on an open token must
- * ALWAYS land on OrderScreen — even when the store has `punchScreen: 'super'`
- * turned on. SuperFlashScreen always POSTs /orders/manual (never
- * /orders/:id/round), so routing a continueOrderId target there would punch a
- * SECOND token and take payment again for a tab that's still open. Mirrors
- * addItemsWiring.test.jsx's harness, but with Super Flash POS enabled.
+ * Important #4 (final-review-findings.md) + the follow-up product decision:
+ * "+ Add items" on an open token must never reach Super Flash POS's punch
+ * (it always POSTs /orders/manual, never /orders/:id/round — routing a
+ * continueOrderId target there would punch a SECOND token and take payment
+ * again for a tab that's still open).
+ *
+ * Originally fixed defensively (`punchScreen === 'super' && !ordering.continueOrderId`
+ * routed such a target to OrderScreen instead). After seeing Super Flash POS live,
+ * the product decision changed to something stronger: Super Flash POS IS the whole
+ * takeaway screen now — no token-lane home (FlashHome) to land on first, so there
+ * is no "Walk-in" tile and no TokenTabSheet "+ Add items" button to ever set
+ * `ordering.continueOrderId` in the first place. The bug class is now
+ * structurally unreachable rather than merely guarded against.
  */
 import { render, screen, waitFor } from '@testing-library/react';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import userEvent from '@testing-library/user-event';
 
 vi.mock('react-router-dom', async (orig) => {
   const actual = await orig();
@@ -47,6 +53,9 @@ vi.mock('../useSpotMapData.js', async (orig) => {
   };
 });
 
+// An open token exists — under the standard punch screen this would show a
+// "Walk-in" tile on FlashHome that opens TokenTabSheet's "+ Add items". Under
+// Super Flash POS, FlashHome never mounts, so neither should ever appear.
 const OPEN_TOKEN = {
   _id: 'order-1',
   tokenNumber: 7,
@@ -68,8 +77,6 @@ vi.mock('../../../../api/axiosInstance.js', () => ({
   },
 }));
 
-// Capture what OrderScreen is actually handed, and whether SuperFlashScreen
-// ever mounts at all — the wrong outcome for a continueOrderId target.
 const seenTargets = [];
 vi.mock('../OrderScreen.jsx', () => ({
   default: (props) => {
@@ -93,37 +100,28 @@ import SpotMapPage from '../SpotMapPage.jsx';
 
 const buttons = () => [...document.querySelectorAll('button')];
 const byText = (re) => buttons().find((b) => re.test((b.textContent || '').trim()));
-const byExactText = (t) => buttons().find((b) => (b.textContent || '').trim() === t);
 
 beforeEach(() => {
   seenTargets.length = 0;
   superFlashMounted = false;
 });
 
-describe('add-items wiring — Super Flash POS punch screen enabled', () => {
-  it('a NEW order (no continueOrderId) mounts SuperFlashScreen, not OrderScreen', async () => {
-    const user = userEvent.setup();
+describe('Super Flash POS punch screen enabled — the open-token add-round bug is unreachable', () => {
+  it('mounts SuperFlashScreen directly, no New order tap, no OrderScreen', async () => {
     render(<SpotMapPage />);
-
-    await waitFor(() => expect(byText(/New order/i)).toBeTruthy());
-    await user.click(byText(/New order/i));
-
     await waitFor(() => expect(screen.getByTestId('super-flash-screen')).toBeInTheDocument());
+    expect(superFlashMounted).toBe(true);
     expect(screen.queryByTestId('order-screen')).not.toBeInTheDocument();
   });
 
-  it('"+ Add items" on an open token routes to OrderScreen with continueOrderId, never SuperFlashScreen', async () => {
-    const user = userEvent.setup();
+  it('never renders a token-lane tile or "+ Add items" for an existing open token — nothing sets continueOrderId', async () => {
     render(<SpotMapPage />);
-
-    await waitFor(() => expect(byText(/Walk-in/)).toBeTruthy());
-    await user.click(byText(/Walk-in/));
-    await waitFor(() => expect(byExactText('+ Add items')).toBeTruthy());
-    await user.click(byExactText('+ Add items'));
-
-    await waitFor(() => expect(screen.getByTestId('order-screen')).toBeInTheDocument());
-    expect(seenTargets.at(-1)?.continueOrderId).toBe('order-1');
-    expect(superFlashMounted).toBe(false);
-    expect(screen.queryByTestId('super-flash-screen')).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId('super-flash-screen')).toBeInTheDocument());
+    // FlashHome (the only place a "Walk-in"/token tile or "+ Add items" button
+    // could come from) never mounts under Super Flash POS.
+    expect(byText(/Walk-in/)).toBeUndefined();
+    expect(byText(/\+\s*Add items/i)).toBeUndefined();
+    expect(screen.queryByTestId('order-screen')).not.toBeInTheDocument();
+    expect(seenTargets).toHaveLength(0);
   });
 });

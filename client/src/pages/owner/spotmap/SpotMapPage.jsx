@@ -130,10 +130,17 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
   const [addSpotOpen, setAddSpotOpen] = useState(false);
   const [parkedOpen, setParkedOpen] = useState(false);
 
+  // Super Flash POS IS the takeaway screen (no token-lane home to land on
+  // first — see the render branch below), so it's never reached by setting
+  // `ordering` the way every other flow here is. Its own fixed-bottom Pay bar
+  // would otherwise sit under (or fight with) the global mobile tab bar the
+  // same way every other full-screen POS flow's bottom bar does.
+  const superFlashActive = fastOrderMode === 'takeaway' && (restaurant?.settings?.fastPos?.punchScreen || 'standard') === 'super';
+
   // Tell the /pos shell whether a flow (order screen / running sheet / settle) is
   // open — it hides the floating tab bar so tabs can't be switched mid-flow and
   // the bar never floats over a modal.
-  const flowActive = Boolean(ordering || sheet || settling || settlingOrder || parkedOpen || tokenTab || paidToken);
+  const flowActive = Boolean(ordering || sheet || settling || settlingOrder || parkedOpen || tokenTab || paidToken || superFlashActive);
   useEffect(() => { onFlowChange?.(flowActive); }, [flowActive, onFlowChange]);
   // A full-screen POS flow (OrderScreen/SettleSheet/running sheet) owns the bottom with
   // its own cart/settle bar — hide the global mobile tab bar so the two don't overlap.
@@ -630,54 +637,61 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
   ) : null;
 
   if (fastOrderMode === 'takeaway') {
-    if (ordering) {
-      const punchScreen = restaurant?.settings?.fastPos?.punchScreen || 'standard';
-      // "+ Add items" on an open token sets `ordering.continueOrderId` — that round
-      // MUST land on OrderScreen (POST /orders/:id/round), never Super Flash POS,
-      // which always POSTs /orders/manual and would punch a SECOND token and take
-      // payment again for a tab that's still open. Same bug class as
-      // `project_takeaway_add_items` (already fixed once for the standard screen).
+    // Super Flash POS IS the whole screen for this mode — no token-lane home
+    // to land on first, no "New order" tap to reach it, and no add-to-open-
+    // token flow to route around (SettleSheet always collects payment before
+    // punch inside SuperFlashScreen, so nothing punched here is ever left
+    // open/unpaid — there is no "continue" case). `onPunched` just refreshes
+    // the background token/order lists and stays put; SuperFlashScreen
+    // already clears its own cart after a successful punch, so the screen is
+    // immediately ready for the next customer. Mirrors the shape of QsrPosPage
+    // (the equivalent single-screen counter POS) rather than FlashHome's
+    // multi-lane model.
+    if (superFlashActive) {
       return (
         <div ref={fillRef} style={fillH ? { height: fillH } : undefined} className="flex flex-col">
-          {punchScreen === 'super' && !ordering.continueOrderId ? (
-            <SuperFlashScreen
-              restaurantId={restaurantId}
-              target={ordering}
-              menu={menu}
-              categoryColors={categoryColors}
-              presetCharges={presetCharges}
-              offers={offers}
-              restaurant={restaurant}
-              fastKeys={fastKeys}
-              initialCart={resumedCart ?? []}
-              onPunched={afterPunch}
-              onBack={() => { setOrdering(null); setResumedCart(null); }}
-              onHold={handleHold}
-            />
-          ) : (
-            <OrderScreen
-              fullscreen={fullscreen}
-              restaurantId={restaurantId}
-              // `ordering` IS the target in this branch — a plain counter target from
-              // "New order", a parked cart's own target on resume, or a token carrying
-              // `continueOrderId` from the tab sheet's "+ Add items". Passing the
-              // `takeawayTarget` constant here dropped that id, so add-round silently
-              // punched a SECOND token instead of growing the open one.
-              target={ordering}
-              menu={menu}
-              favorites={favorites}
-              categoryColors={categoryColors}
-              fastOrderMode="takeaway"
-              fastKeys={fastKeys}
-              presetCharges={presetCharges}
-              offers={offers}
-              restaurant={restaurant}
-              initialCart={resumedCart ?? []}
-              onPunched={afterPunch}
-              onBack={() => { setOrdering(null); setResumedCart(null); }}
-              onHold={handleHold}
-            />
-          )}
+          <SuperFlashScreen
+            restaurantId={restaurantId}
+            target={takeawayTarget}
+            menu={menu}
+            categoryColors={categoryColors}
+            presetCharges={presetCharges}
+            offers={offers}
+            restaurant={restaurant}
+            fastKeys={fastKeys}
+            initialCart={[]}
+            onPunched={refresh}
+            onHold={handleHold}
+          />
+        </div>
+      );
+    }
+
+    if (ordering) {
+      return (
+        <div ref={fillRef} style={fillH ? { height: fillH } : undefined} className="flex flex-col">
+          <OrderScreen
+            fullscreen={fullscreen}
+            restaurantId={restaurantId}
+            // `ordering` IS the target in this branch — a plain counter target from
+            // "New order", a parked cart's own target on resume, or a token carrying
+            // `continueOrderId` from the tab sheet's "+ Add items". Passing the
+            // `takeawayTarget` constant here dropped that id, so add-round silently
+            // punched a SECOND token instead of growing the open one.
+            target={ordering}
+            menu={menu}
+            favorites={favorites}
+            categoryColors={categoryColors}
+            fastOrderMode="takeaway"
+            fastKeys={fastKeys}
+            presetCharges={presetCharges}
+            offers={offers}
+            restaurant={restaurant}
+            initialCart={resumedCart ?? []}
+            onPunched={afterPunch}
+            onBack={() => { setOrdering(null); setResumedCart(null); }}
+            onHold={handleHold}
+          />
         </div>
       );
     }

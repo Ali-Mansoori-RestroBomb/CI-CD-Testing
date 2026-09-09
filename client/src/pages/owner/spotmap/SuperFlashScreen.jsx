@@ -312,15 +312,22 @@ export default function SuperFlashScreen({
 
   return (
     <div className="flex h-full flex-col">
-      {/* Top bar: back button + spot label — the only way off this screen */}
+      {/* Top bar: spot label, + a back button only when there's somewhere to go
+          back TO. SpotMapPage mounts this screen two ways: as a step reached
+          from FlashHome's "New order" (onBack provided — back button shows),
+          or, when punchScreen is 'super', as the takeaway landing screen
+          itself — nothing to go "back" to on this screen, so onBack is
+          omitted and the button doesn't render. */}
       <div className="shrink-0 flex items-center gap-2 border-b bg-white px-4 py-2">
-        <button
-          onClick={onBack}
-          aria-label="Back"
-          className="p-2 rounded-lg bg-gray-100 border border-gray-200 text-gray-700 hover:bg-gray-200 transition-colors"
-        >
-          <BackIcon className="w-4 h-4" />
-        </button>
+        {onBack && (
+          <button
+            onClick={onBack}
+            aria-label="Back"
+            className="p-2 rounded-lg bg-gray-100 border border-gray-200 text-gray-700 hover:bg-gray-200 transition-colors"
+          >
+            <BackIcon className="w-4 h-4" />
+          </button>
+        )}
         <span className="text-sm font-black text-gray-900">{target.label || 'Counter'}</span>
       </div>
 
