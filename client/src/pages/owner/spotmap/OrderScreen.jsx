@@ -39,6 +39,7 @@ import { resolveAutoCombos } from './autoCombos.js';
 import { isValidPhone, isValidCustomerName } from '../../../utils/phone.js';
 import CustomerAutocomplete from './CustomerAutocomplete.jsx';
 import { isChannelItem, channelVariant, channelPrice } from '../../../utils/channelPrice.js';
+import { isZoneMenuItem as isZoneMenuItemBase, needsPicker as needsPickerBase, hasOptions as hasOptionsBase } from '../../../utils/menuItemPicker.js';
 import { resolveZonePrice } from '../../../utils/zonePrice.js';
 import { orderCategories } from '../../../utils/categoryOrder.js';
 import { gstOnBase } from '../../../utils/orderBill.js';
@@ -751,39 +752,24 @@ export default function OrderScreen({
    * Handles both items with an explicit `variantType: 'zone'` and legacy items
    * whose priceVariants use ac/non_ac keys without the field set.
    * Mirrors the effectivePrice() zone-detection convention.
+   * (Pure logic lives in utils/menuItemPicker.js — shared with SuperFlashHome.)
    */
-  const isZoneMenuItem = (item) => {
-    const m = fullItem(item);
-    const pv = Array.isArray(m?.priceVariants) ? m.priceVariants : [];
-    return (
-      m?.variantType === 'zone' ||
-      (pv.length > 0 && pv.some((v) => v?.key === 'ac' || v?.key === 'non_ac'))
-    );
-  };
+  const isZoneMenuItem = (item) => isZoneMenuItemBase(fullItem(item));
 
   /**
    * needsPicker — true when the item requires variant or modifier selection:
    *   • non-zone priceVariants.length > 1  (portion/serving/custom picker)
    *   • any modifierGroups present          (add-on picker)
    * Zone variants (AC/non-AC) are auto-picked from spot.isAc — no picker shown.
+   * (Pure logic lives in utils/menuItemPicker.js — shared with SuperFlashHome.)
    */
-  const needsPicker = (item) => {
-    const m = fullItem(item);
-    const pv = Array.isArray(m?.priceVariants) ? m.priceVariants : [];
-    const mg = Array.isArray(m?.modifierGroups) ? m.modifierGroups : [];
-    const up = Array.isArray(m?.upsellItemIds) ? m.upsellItemIds : [];
-    return mg.length > 0 || up.length > 0 || (pv.length > 1 && !isZoneMenuItem(m) && !isChannelItem(m));
-  };
+  const needsPicker = (item) => needsPickerBase(fullItem(item), isChannelItem);
 
   /** True only when the item has a real size or add-on group (needsPicker minus the
       upsell-only case). Drives the on-card control: options → qty badge (tap re-opens
-      the picker); no options → inline − n + stepper. */
-  const hasOptions = (item) => {
-    const m = fullItem(item);
-    const pv = Array.isArray(m?.priceVariants) ? m.priceVariants : [];
-    const mg = Array.isArray(m?.modifierGroups) ? m.modifierGroups : [];
-    return mg.length > 0 || (pv.length > 1 && !isZoneMenuItem(m));
-  };
+      the picker); no options → inline − n + stepper.
+      (Pure logic lives in utils/menuItemPicker.js — shared with SuperFlashHome.) */
+  const hasOptions = (item) => hasOptionsBase(fullItem(item));
 
   /** Push a picker line (no merge — each Add from picker is its own line). */
   const addPickedLine = (line) => setCart((c) => [...c, line]);
