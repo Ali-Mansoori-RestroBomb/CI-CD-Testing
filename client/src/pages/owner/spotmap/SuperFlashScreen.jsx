@@ -86,6 +86,14 @@ function CartLineRow({ c, onDec, onRemove }) {
   );
 }
 
+// `onHold` and `fastKeys` are accepted but intentionally UNUSED for v1 — a
+// controller ruling from Task 4's fix loop: do NOT wire Hold-to-park or
+// keyboard shortcuts here, they're out of scope for v1 (see the spec's
+// "Out of scope (v1)" section), not in the user's confirmed feature list.
+// One asymmetry worth knowing: `initialCart` CAN still receive a cart parked
+// from OrderScreen (ParkedTray's resume() is shared across SpotMapPage), even
+// though Super Flash POS has no way to park a cart of its own — a cart can
+// arrive here, never leave via Hold.
 export default function SuperFlashScreen({
   restaurantId, target = {}, menu = [], categoryColors = {}, presetCharges = [],
   offers = [], restaurant, fastKeys = {}, initialCart = [], onPunched, onBack, onHold,
@@ -256,10 +264,18 @@ export default function SuperFlashScreen({
         // adds the modifier total itself), and selectedModifiers/variantKey must be
         // forwarded or an ItemPickerSheet-picked line silently loses its add-ons and
         // its size on punch — the order would bill and print short of what was picked.
+        // Super Flash POS has no UI of its own to create an open item, set a
+        // per-item note, or tag a line's upsell source — but `initialCart` can
+        // still arrive from a resumed parked cart or a hub-switch cart handoff
+        // built on OrderScreen, which does have all three. Silently dropping
+        // `source` loses upsell attribution; mishandling an open line (sending
+        // `menuItemId: undefined`) would 400 on the server (Important #8).
         items: cart.map((c) => ({
-          menuItemId: c.menuItemId,
+          ...(c.isOpenItem ? { isOpenItem: true, name: c.name } : { menuItemId: c.menuItemId }),
           quantity: c.quantity,
           price: c.price,
+          ...(c.source ? { source: c.source } : {}),
+          ...(c.instructions?.trim() ? { instructions: c.instructions.trim().slice(0, 140) } : {}),
           ...(c.variantKey ? { variantKey: c.variantKey, variantLabel: c.variantLabel } : {}),
           ...(c.selectedModifiers?.length
             ? { selectedModifiers: c.selectedModifiers.map((m) => ({ modifierGroupId: m.modifierGroupId, optionId: m.optionId })) }
@@ -272,8 +288,11 @@ export default function SuperFlashScreen({
       if (paymentBody?.paymentSplits) payload.paymentSplits = paymentBody.paymentSplits;
       if (manualDiscount) payload.manualDiscount = manualDiscount;
       if (offerPayload?.offerId) payload.offerId = offerPayload.offerId;
-      if (customerName.trim()) payload.customerName = customerName.trim();
-      if (customerPhone.trim()) payload.customerPhone = customerPhone.trim();
+      // captureCustomer-gated, same as OrderScreen.jsx:1034-1038 (Important #13) —
+      // only reachable via a restored cart handoff, since Super Flash's own UI
+      // already hides the name/phone fields when the setting is off.
+      if (captureCustomer && customerName.trim()) payload.customerName = customerName.trim();
+      if (captureCustomer && customerPhone.trim()) payload.customerPhone = customerPhone.trim();
       if (charges.length) payload.charges = charges.map((c) => ({ name: c.name, amount: c.amount }));
       const { data } = await axios.post(`/restaurants/${restaurantId}/orders/manual`, payload);
       setCart([]);

@@ -46,9 +46,11 @@ export const CART_SURFACES = {
   /**
    * Super Flash POS's punch screen — `SuperFlashScreen`, mounted by `SpotMapPage`
    * instead of `OrderScreen` when `settings.fastPos.punchScreen === 'super'`. Its
-   * own entry because its payload shape differs from `spotMapOrder` (no
-   * `isTakeaway` toggle — this screen is always counter/takeaway) — a cart
-   * handed from one must not be poured into the other.
+   * own entry because its payload shape differs from `spotMapOrder`: no
+   * `isTakeaway` toggle (this screen is always counter/takeaway) — but it DOES
+   * carry `charges` (SuperFlashScreen grew its own charges panel in a later fix
+   * round; see superFlashScreenCartHandoff.test.jsx) — a cart handed from one
+   * must not be poured into the other.
    */
   superFlashOrder: 'super-flash-order',
 };

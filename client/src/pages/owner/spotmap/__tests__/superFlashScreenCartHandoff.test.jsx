@@ -17,6 +17,7 @@ vi.mock('../../../../api/axiosInstance.js', () => ({
   },
 }));
 
+import axios from '../../../../api/axiosInstance.js';
 import SuperFlashScreen from '../SuperFlashScreen.jsx';
 import { useConnectionStore } from '../../../../store/connectionStore.js';
 import { buildHandoffUrl } from '../../../../services/hubSwitch.js';
@@ -115,5 +116,73 @@ describe('Super Flash POS punch screen — handing the cart to the hub', () => {
     await waitFor(() => expect(screen.getAllByText(/cart empty/i).length).toBeGreaterThan(0));
     expect(screen.getByText(/Cart · 0 items/)).toBeInTheDocument();
     expect(screen.queryByText(/Fries\s*×2/)).not.toBeInTheDocument();
+  });
+});
+
+// Important #8 + #13 (final-review-findings.md): Super Flash POS has no UI of its
+// own to create an open item, tag a line's upsell source, set a per-item note, or
+// (when captureCustomer is off) collect a customer name/phone — a resumed/handed-
+// off cart built on OrderScreen is the ONLY way any of these reach this screen, so
+// this is the one place they're reachable to test at all.
+describe('Super Flash POS punch screen — payload fields only reachable via a handed-off cart', () => {
+  beforeEach(() => {
+    window.location.hash = '';
+    useConnectionStore.setState({ pendingCart: null });
+    axios.post.mockClear();
+  });
+
+  async function punchHandedCart(handed, over = {}) {
+    const url = buildHandoffUrl('http://192.168.0.10:7180', '/spot-map', handed);
+    window.location.hash = url.slice(url.indexOf('#'));
+    renderScreen(over);
+    // Substring match, not exact: the cart line renders `{c.name} ×{c.quantity}`
+    // as sibling text nodes (" ×1" trails the name in the same element), so an
+    // exact getAllByText(name) never matches — same gotcha noted elsewhere in
+    // this file for "Fries ×2".
+    await waitFor(() => expect(screen.getAllByText(new RegExp(handed.items[0].name)).length).toBeGreaterThan(0));
+    fireEvent.click(screen.getAllByRole('button', { name: /^pay$/i })[0]);
+    fireEvent.click(screen.getByRole('button', { name: /^cash$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /pay & punch/i }));
+    await waitFor(() => expect(axios.post).toHaveBeenCalledWith('/restaurants/r1/orders/manual', expect.anything()));
+    return axios.post.mock.calls.find(([u]) => u === '/restaurants/r1/orders/manual')[1];
+  }
+
+  it('an open item punches with isOpenItem+name, never menuItemId', async () => {
+    const payload = await punchHandedCart({
+      surface: 'super-flash-order',
+      items: [{ lineId: 'open-1', isOpenItem: true, name: 'Wafer', price: 15, quantity: 1 }],
+    });
+    expect(payload.items).toEqual([expect.objectContaining({ isOpenItem: true, name: 'Wafer', price: 15, quantity: 1 })]);
+    expect(payload.items[0].menuItemId).toBeUndefined();
+  });
+
+  it('forwards an upsell-tagged line\'s source', async () => {
+    const payload = await punchHandedCart({
+      surface: 'super-flash-order',
+      items: [{ menuItemId: 'm2', name: 'Fries', price: 99, quantity: 1, source: 'upsell' }],
+    });
+    expect(payload.items[0]).toMatchObject({ menuItemId: 'm2', source: 'upsell' });
+  });
+
+  it('forwards a per-item instructions note, trimmed', async () => {
+    const payload = await punchHandedCart({
+      surface: 'super-flash-order',
+      items: [{ menuItemId: 'm2', name: 'Fries', price: 99, quantity: 1, instructions: '  less spicy  ' }],
+    });
+    expect(payload.items[0]).toMatchObject({ menuItemId: 'm2', instructions: 'less spicy' });
+  });
+
+  it('does not forward customerName/customerPhone when captureCustomer is off', async () => {
+    const payload = await punchHandedCart(
+      {
+        surface: 'super-flash-order',
+        items: [{ menuItemId: 'm2', name: 'Fries', price: 99, quantity: 1 }],
+        customerName: 'Nikhil',
+        customerPhone: '9876500011',
+      },
+      { restaurant: { _id: 'r1', settings: { fastPos: { captureCustomer: false } } } },
+    );
+    expect(payload.customerName).toBeUndefined();
+    expect(payload.customerPhone).toBeUndefined();
   });
 });

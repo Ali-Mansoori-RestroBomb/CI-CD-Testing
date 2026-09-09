@@ -102,7 +102,10 @@ export default function SuperFlashHome({ restaurantId, restaurant, menu, categor
         />
       </div>
 
-      <div className="flex-1 overflow-y-auto p-4 space-y-6">
+      {/* pb-24 on mobile compensates for SuperFlashScreen's `fixed bottom-0` bar
+          (md:hidden) sitting over the last row of cards — same convention
+          QsrPosPage uses for its own fixed bottom bar (QsrPosPage.jsx:1019). */}
+      <div className="flex-1 overflow-y-auto p-4 pb-24 md:pb-4 space-y-6">
         {grouped.map(([category, items]) => (
           <div key={category}>
             <h3 className="sticky top-0 z-10 -mx-4 mb-2 bg-white/95 backdrop-blur px-4 py-1.5 text-xs font-bold uppercase tracking-wide text-gray-400">
