@@ -4,7 +4,7 @@
 // SuperFlashHome (the grid) is presentational; this is where punching happens,
 // mirroring OrderScreen's punchWithPayload/payAndPunch (OrderScreen.jsx:1030-1109)
 // exactly — same POST /orders/manual shape, same single atomic call.
-import { useState, useCallback, useMemo } from 'react';
+import { useState, useCallback, useMemo, useRef } from 'react';
 import axios from '../../../api/axiosInstance.js';
 import SuperFlashHome from './SuperFlashHome.jsx';
 import SettleSheet from './SettleSheet.jsx';
@@ -55,6 +55,13 @@ export default function SuperFlashScreen({
   const [skipKot, setSkipKot] = useState(false);
   const [showSettle, setShowSettle] = useState(false);
   const [placing, setPlacing] = useState(false);
+  // Mirrors OrderScreen.jsx's placingRef (:924,941,1076): a ref, not just the
+  // `placing` state, because SettleSheet's own handleSettle does NOT await
+  // onConfirm — its `settling` flag flips back to false in the same tick,
+  // re-enabling "Pay & punch" while our POST is still in flight. Only a
+  // synchronously-checked ref closes that window; state alone re-renders too
+  // late to block the second tap.
+  const placingRef = useRef(false);
 
   // Cart + charges + customer row ride along on a switch to the offline hub, same
   // as OrderScreen (OrderScreen.jsx:216-226) — a charge or a name typed here and
@@ -152,7 +159,19 @@ export default function SuperFlashScreen({
     setCharges((c) => c.filter((_, i) => i !== idx));
   }
 
-  const punch = async (paymentBody) => {
+  // SettleSheet's onConfirm contract (SettleSheet.jsx:35, called :744):
+  //   onConfirm(body, manualDiscount, offerPayload)
+  // Mirrors OrderScreen.jsx's payAndPunch (:1089-1095) exactly — forwards all
+  // three args into the payload instead of silently dropping the discount/offer
+  // a cashier picked inside the sheet (Critical #1: the sheet showed a lower
+  // figure, the customer paid that, and the punched order recorded full price).
+  const punch = async (paymentBody, manualDiscount = null, offerPayload = null) => {
+    // Re-entry guard (Critical #2), mirrors OrderScreen.jsx:924 exactly. The ref
+    // check is what actually stops a double-tap; `placing` state is also checked
+    // for parity with OrderScreen but the ref is load-bearing (see the note above
+    // placingRef's declaration).
+    if (placingRef.current || placing || cart.length === 0) return;
+    placingRef.current = true;
     setPlacing(true);
     try {
       const payload = {
@@ -177,6 +196,8 @@ export default function SuperFlashScreen({
       if (skipKot) payload.skipKot = true;
       if (paymentBody?.paymentMethod) payload.paymentMethod = paymentBody.paymentMethod;
       if (paymentBody?.paymentSplits) payload.paymentSplits = paymentBody.paymentSplits;
+      if (manualDiscount) payload.manualDiscount = manualDiscount;
+      if (offerPayload?.offerId) payload.offerId = offerPayload.offerId;
       if (customerName.trim()) payload.customerName = customerName.trim();
       if (customerPhone.trim()) payload.customerPhone = customerPhone.trim();
       if (charges.length) payload.charges = charges.map((c) => ({ name: c.name, amount: c.amount }));
@@ -188,7 +209,10 @@ export default function SuperFlashScreen({
       setSkipKot(false);
       setShowSettle(false);
       onPunched?.(data);
+    } catch (e) {
+      alert(e?.response?.data?.error || 'Failed to punch order');
     } finally {
+      placingRef.current = false;
       setPlacing(false);
     }
   };
@@ -333,9 +357,10 @@ export default function SuperFlashScreen({
               </div>
               <button
                 onClick={() => setShowSettle(true)}
-                className="w-full rounded-2xl bg-primary-600 py-4 text-lg font-extrabold text-white shadow-md hover:bg-primary-700"
+                disabled={placing}
+                className="w-full rounded-2xl bg-primary-600 py-4 text-lg font-extrabold text-white shadow-md hover:bg-primary-700 disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                Pay
+                {placing ? 'Punching…' : 'Pay'}
               </button>
             </div>
           )}
@@ -354,9 +379,10 @@ export default function SuperFlashScreen({
             </div>
             <button
               onClick={() => setShowSettle(true)}
-              className="rounded-xl bg-primary-600 px-6 py-2.5 text-sm font-extrabold text-white shadow-md"
+              disabled={placing}
+              className="rounded-xl bg-primary-600 px-6 py-2.5 text-sm font-extrabold text-white shadow-md disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              Pay
+              {placing ? 'Punching…' : 'Pay'}
             </button>
           </div>
         )}

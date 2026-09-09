@@ -135,4 +135,82 @@ describe('SuperFlashScreen', () => {
       }),
     ));
   });
+
+  // Critical #1 + #2 (final-review-findings.md): `punch` used to take one arg and
+  // silently drop SettleSheet's manualDiscount/offerPayload (order punched at full
+  // price while the customer paid less), and had no re-entry guard or error
+  // handling (double-tap → double-charge; a failed POST showed nothing).
+  describe('Critical #1 + #2 — discount/offer forwarding, re-entry guard, error handling', () => {
+    const pastDate = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const futureDate = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+    const flatOffer = [{
+      _id: 'off1', label: 'Flat 30 off', type: 'fixed', value: 30,
+      isActive: true, startAt: pastDate, endAt: futureDate,
+    }];
+
+    it('a manual discount picked inside SettleSheet reaches the punch payload as manualDiscount', async () => {
+      render(<SuperFlashScreen {...props()} />);
+      fireEvent.click(screen.getByRole('button', { name: /Cold Coffee/ }));
+      fireEvent.click(screen.getAllByRole('button', { name: /^pay$/i })[0]);
+      fireEvent.click(screen.getByRole('button', { name: /^discount$/i }));
+      fireEvent.change(screen.getByLabelText(/custom discount value/i), { target: { value: '30' } });
+      fireEvent.click(screen.getByRole('button', { name: /apply custom discount/i }));
+      fireEvent.click(screen.getByRole('button', { name: /^cash$/i }));
+      fireEvent.click(screen.getByRole('button', { name: /pay & punch/i }));
+      await waitFor(() => expect(axios.post).toHaveBeenCalledWith(
+        '/restaurants/r1/orders/manual',
+        expect.objectContaining({
+          manualDiscount: expect.objectContaining({ type: 'fixed', value: 30 }),
+        }),
+      ));
+    });
+
+    it('an offer picked inside SettleSheet reaches the punch payload as offerId', async () => {
+      render(<SuperFlashScreen {...props({ offers: flatOffer })} />);
+      fireEvent.click(screen.getByRole('button', { name: /Cold Coffee/ }));
+      fireEvent.click(screen.getAllByRole('button', { name: /^pay$/i })[0]);
+      fireEvent.click(screen.getByRole('button', { name: /flat 30 off offer/i }));
+      fireEvent.click(screen.getByRole('button', { name: /^cash$/i }));
+      fireEvent.click(screen.getByRole('button', { name: /pay & punch/i }));
+      await waitFor(() => expect(axios.post).toHaveBeenCalledWith(
+        '/restaurants/r1/orders/manual',
+        expect.objectContaining({ offerId: 'off1' }),
+      ));
+      // Never both — offerId takes precedence, matching payAndPunch's contract.
+      expect(axios.post).toHaveBeenCalledWith(
+        '/restaurants/r1/orders/manual',
+        expect.not.objectContaining({ manualDiscount: expect.anything() }),
+      );
+    });
+
+    it('a double-tap on Pay & punch does not double-POST', async () => {
+      render(<SuperFlashScreen {...props()} />);
+      fireEvent.click(screen.getByRole('button', { name: /Cold Coffee/ }));
+      fireEvent.click(screen.getAllByRole('button', { name: /^pay$/i })[0]);
+      fireEvent.click(screen.getByRole('button', { name: /^cash$/i }));
+      const punchBtn = screen.getByRole('button', { name: /pay & punch/i });
+      // Two synchronous taps, back to back — before the in-flight POST's promise
+      // has a chance to resolve. SettleSheet's own `settling` flag flips back to
+      // false in the same tick (it does not await onConfirm), so without
+      // SuperFlashScreen's own placingRef guard this fires twice.
+      fireEvent.click(punchBtn);
+      fireEvent.click(punchBtn);
+      await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+    });
+
+    it('a failed POST shows an alert and leaves the cart intact for retry', async () => {
+      const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
+      axios.post.mockImplementationOnce(() => Promise.reject({ response: { data: { error: 'Card declined' } } }));
+      render(<SuperFlashScreen {...props()} />);
+      fireEvent.click(screen.getByRole('button', { name: /Cold Coffee/ }));
+      fireEvent.click(screen.getAllByRole('button', { name: /^pay$/i })[0]);
+      fireEvent.click(screen.getByRole('button', { name: /^cash$/i }));
+      fireEvent.click(screen.getByRole('button', { name: /pay & punch/i }));
+      await waitFor(() => expect(alertSpy).toHaveBeenCalledWith('Card declined'));
+      // Cart survives the failure — not silently cleared, so the cashier can retry
+      // without re-picking every item.
+      expect(screen.getByText(/Cart · 1 items/)).toBeInTheDocument();
+      alertSpy.mockRestore();
+    });
+  });
 });
