@@ -13,6 +13,7 @@ import useCartHandoff from '../../../hooks/useCartHandoff.js';
 import { CART_SURFACES } from '../../../services/cartHandoff.js';
 import { evaluateOffers } from './offerEligibility.js';
 import { resolveAutoCombos } from './autoCombos.js';
+import { gstOnBase } from '../../../utils/orderBill.js';
 
 const rupee = (n) => `₹${Math.round(Number(n) || 0)}`;
 
@@ -116,7 +117,20 @@ export default function SuperFlashScreen({
   // operations as OrderScreen.jsx:882 (netTotal = itemsTotal - offerDiscount - comboDiscount,
   // charges/GST after). No offerDiscount term here: Super Flash POS never has a manually
   // selected offer to subtract, only auto-stacked combos.
-  const total = Math.max(0, itemsTotal - comboDiscount) + chargesTotal;
+  const netTotal = Math.max(0, itemsTotal - comboDiscount) + chargesTotal;
+  // The punch stores a GST-inclusive total (server-side, same as OrderScreen's punch), so
+  // the cart has to quote one too — mirrors OrderScreen.jsx:885-893 exactly, minus the
+  // exempt-item and delivery-fee terms Super Flash POS v1 has no concept of yet.
+  // gstOnBase returns null when the restaurant isn't GST-registered, so the ternary
+  // below falls back to the plain netTotal for that store.
+  const cartGst = gstOnBase({
+    subtotal: itemsTotal,
+    exemptSubtotal: 0,
+    discount: comboDiscount,
+    chargesTotal,
+    gstRatePercent: restaurant?.settings?.gstRatePercent,
+  });
+  const payableTotal = cartGst ? cartGst.grandTotal : netTotal;
 
   function addPresetCharge(p) {
     const amount = p.type === 'percent' ? Math.round(itemsTotal * p.value) / 100 : p.value;
@@ -315,7 +329,7 @@ export default function SuperFlashScreen({
             <div className="shrink-0 border-t p-4 space-y-3">
               <div className="flex justify-between items-baseline">
                 <span className="text-sm font-semibold text-gray-500 uppercase">Total</span>
-                <span className="text-2xl font-extrabold text-gray-900">{rupee(total)}</span>
+                <span className="text-2xl font-extrabold text-gray-900">{rupee(payableTotal)}</span>
               </div>
               <button
                 onClick={() => setShowSettle(true)}
@@ -336,7 +350,7 @@ export default function SuperFlashScreen({
           <div className="md:hidden fixed inset-x-0 bottom-0 border-t bg-white px-4 py-2.5 flex items-center gap-3">
             <div className="flex-1">
               <div className="text-[10px] text-gray-400">{cart.length} items</div>
-              <div className="text-base font-extrabold text-gray-900">{rupee(total)}</div>
+              <div className="text-base font-extrabold text-gray-900">{rupee(payableTotal)}</div>
             </div>
             <button
               onClick={() => setShowSettle(true)}
@@ -353,7 +367,7 @@ export default function SuperFlashScreen({
             restaurantId={restaurantId}
             table={{ tableId: null, tableNumber: target.label || 'Counter' }}
             lineItems={cart.map((c) => ({ name: c.name, quantity: c.quantity, price: c.price + (c.modifierTotal || 0) }))}
-            total={total}
+            total={payableTotal}
             appliedCombos={autoCombo.appliedCombos}
             discounts={[]}
             offers={offers}
