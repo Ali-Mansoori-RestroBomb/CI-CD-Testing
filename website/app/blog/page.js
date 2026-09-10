@@ -1,4 +1,4 @@
-import { BLOG_POSTS } from '../../data/blog/posts';
+import { fetchPublishedPosts } from '../../lib/cms';
 import BlogIndex from './BlogIndex';
 import SiteNav from '../../components/site/Nav';
 import SiteFooter from '../../components/site/Footer';
@@ -33,18 +33,18 @@ export const metadata = {
   },
 };
 
-/* `Content` is a function and cannot cross into a Client Component, so the
-   index gets everything except it. */
-const posts = Object.values(BLOG_POSTS)
-  .filter((p) => !p.draft)
-  .map(({ Content, ...rest }) => ({ ...rest, description: rest.metaDescription }));
-
 const breadcrumbs = breadcrumbSchema([
   { name: 'Home', url: '/' },
   { name: 'Writing', url: '/blog' },
 ]);
 
-export default function BlogPage() {
+export default async function BlogPage() {
+  // `Content` no longer exists — bodies are MDX strings — but the index still
+  // has no use for them, so they are dropped here rather than shipped to a
+  // client component that renders a list of titles.
+  const all = await fetchPublishedPosts();
+  const posts = all.map(({ body, ...rest }) => rest);
+
   return (
     <main className="relative bg-void text-hi">
       <StructuredData data={breadcrumbs} />
