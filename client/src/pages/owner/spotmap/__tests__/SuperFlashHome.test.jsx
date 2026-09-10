@@ -1,4 +1,4 @@
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, within } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 import SuperFlashHome from '../SuperFlashHome.jsx';
 
@@ -52,7 +52,14 @@ describe('SuperFlashHome', () => {
   it('shows the qty badge on a plain item already in the cart', () => {
     const cart = [{ menuItemId: 'm1', name: 'Cold Coffee', price: 120, quantity: 2 }];
     render(<SuperFlashHome {...props({ cart })} />);
-    expect(screen.getByText('2')).toBeInTheDocument();
+    // Scoped to the Cold Coffee card itself: a fast-key keycap on another card
+    // (position-based, 1-9) can coincidentally show the same digit as this
+    // item's quantity, so an unscoped getByText('2') is ambiguous. Within the
+    // card, the quantity legitimately renders twice by design (a desktop-only
+    // top badge plus the mobile-visible inline stepper), so assert presence
+    // via getAllByText rather than the exact-one-match getByText.
+    const card = screen.getByRole('button', { name: /Cold Coffee/ });
+    expect(within(card).getAllByText('2').length).toBeGreaterThan(0);
   });
 
   it('tapping an item with variants opens the picker instead of adding directly', () => {

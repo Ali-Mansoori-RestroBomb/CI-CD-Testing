@@ -482,7 +482,27 @@ export default function SuperFlashScreen({
           </div>
           {cart.length > 0 && (
             <div className="shrink-0 border-t border-slate-100 p-4 space-y-3">
-              <div className="flex justify-between items-baseline">
+              {/* Tax breakdown — same fields gstOnBase returns for OrderScreen's own
+                  cart footer; cartGst is null for a non-GST-registered store, so
+                  this block (and the "CGST 0.0%" line it would otherwise print)
+                  simply doesn't render there. */}
+              {cartGst && (
+                <div className="space-y-1 text-sm">
+                  <div className="flex justify-between text-slate-500">
+                    <span>Subtotal</span>
+                    <span className="tabular-nums">{rupee(itemsTotal - comboDiscount)}</span>
+                  </div>
+                  <div className="flex justify-between text-slate-500">
+                    <span>CGST @ {cartGst.cgstPercent}%</span>
+                    <span className="tabular-nums">{rupee(cartGst.cgstAmount)}</span>
+                  </div>
+                  <div className="flex justify-between text-slate-500">
+                    <span>SGST @ {cartGst.sgstPercent}%</span>
+                    <span className="tabular-nums">{rupee(cartGst.sgstAmount)}</span>
+                  </div>
+                </div>
+              )}
+              <div className="flex justify-between items-baseline border-t border-slate-100 pt-3">
                 <span className="text-sm font-bold uppercase tracking-wide text-slate-500">Total</span>
                 <span className="text-2xl font-black tabular-nums tracking-tight text-slate-900">{rupee(payableTotal)}</span>
               </div>

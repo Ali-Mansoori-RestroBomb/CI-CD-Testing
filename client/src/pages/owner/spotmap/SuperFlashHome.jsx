@@ -24,8 +24,11 @@ const rupee = (n) => `₹${Number(n || 0)}`;
 // Exact tokens from FlashHome.jsx (CARD/LANE_HEADER) — same card family, same
 // sticky-header treatment, so scrolling from one screen's visual grammar to
 // the other never happens because they're now literally the same grammar.
+// No padding here — with showImages on, the photo tile has to bleed to the
+// card's own rounded edge (OrderScreen.jsx:1915-1946 does the same: padding
+// lives on the "Info" block below the photo, not on the card itself).
 const ITEM_CARD =
-  'relative flex flex-col items-center justify-center rounded-2xl bg-white p-4 text-center ' +
+  'relative flex flex-col items-center overflow-hidden rounded-2xl bg-white text-center ' +
   'shadow-[0_1px_2px_rgba(12,10,9,0.05),0_10px_22px_-16px_rgba(12,10,9,0.35)] ' +
   'transition active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 ' +
   'min-h-[104px] cursor-pointer';
@@ -37,6 +40,11 @@ const CATEGORY_HEADER =
 export default function SuperFlashHome({ restaurantId, restaurant, menu, categoryColors, cart, onCartChange }) {
   const [query, setQuery] = useState('');
   const [pickerItem, setPickerItem] = useState(null);
+
+  // Same gate + fallback OrderScreen.jsx:291,1915-1946 uses: photos are opt-in
+  // (denser text-only grid otherwise), and a missing image falls back to a
+  // colour tile + first-letter mark rather than blank white.
+  const showImages = restaurant?.settings?.fastPos?.showImages === true;
 
   const needsPicker = (item) => needsPickerBase(item, isChannelItem);
   const hasOptions = (item) => hasOptionsBase(item);
@@ -133,28 +141,66 @@ export default function SuperFlashHome({ restaurantId, restaurant, menu, categor
               {category}
             </h3>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-              {items.map((m) => {
+              {items.map((m, idx) => {
                 const qty = qtyFor(m._id);
                 const optioned = hasOptions(m);
                 const base = baseDisplayPrice(m);
                 const effective = effectivePrice(m);
                 const hasOffer = effective < base;
+                const colour = categoryColors?.[category] || '#e2e8f0';
                 return (
                   <button
                     key={m._id}
                     onClick={() => handleTap(m)}
                     aria-label={`${m.name} — ${rupee(effective)}`}
                     className={ITEM_CARD}
-                    style={{ borderTop: `4px solid ${categoryColors?.[category] || '#e2e8f0'}` }}
+                    style={{ borderTop: `4px solid ${colour}` }}
                   >
-                    {m.isVeg && qty === 0 && (
-                      <span className="absolute left-3 top-3 h-2.5 w-2.5 rounded-full bg-green-500" />
-                    )}
-                    {qty > 0 && optioned && (
-                      <span className="absolute -right-2 -top-2 flex h-7 w-7 items-center justify-center rounded-full bg-gradient-to-b from-blue-600 to-blue-700 text-sm font-extrabold text-white shadow-md">
-                        {qty}
+                    {/* Fast-key keycap — visual parity with OrderScreen.jsx:1885-1894
+                        (keyboard-only, hidden on touch); this screen has no key
+                        listener wired to it yet — it's the same affordance, not
+                        yet the same behavior. */}
+                    {idx < 9 && (
+                      <span
+                        className="absolute top-1.5 left-1.5 z-10 max-md:hidden bg-slate-900 text-white rounded-[5px] text-[11px] font-black leading-none px-1.5 py-[3px]"
+                        style={{ fontFamily: 'monospace' }}
+                        aria-hidden="true"
+                      >
+                        {idx + 1}
                       </span>
                     )}
+                    {qty > 0 ? (
+                      <span className={`absolute top-1.5 right-1.5 z-10 bg-gradient-to-b from-blue-600 to-blue-700 text-white rounded-full text-[11px] font-black min-w-[20px] h-5 items-center justify-center px-1 shadow-md ${optioned ? 'flex' : 'hidden md:flex'}`}>
+                        {qty}
+                      </span>
+                    ) : m.isVeg ? (
+                      <span
+                        className="absolute top-2 right-2 z-10 w-3 h-3 rounded-full border-2 border-white"
+                        style={{ backgroundColor: '#22c55e' }}
+                        aria-label="Veg"
+                      />
+                    ) : null}
+
+                    {/* Photo / colour tile — same gate + fallback as OrderScreen.jsx:1915-1946. */}
+                    {showImages && (
+                      <div
+                        data-testid="menu-tile-media"
+                        className="aspect-[4/3] w-full flex items-center justify-center overflow-hidden"
+                        style={
+                          m.imageUrl
+                            ? { backgroundImage: `url(${m.imageUrl})`, backgroundSize: 'cover', backgroundPosition: 'center', backgroundColor: `${colour}22` }
+                            : { background: `linear-gradient(135deg, ${colour}33, ${colour}66)` }
+                        }
+                      >
+                        {!m.imageUrl && (
+                          <span className="text-[28px] font-black leading-none select-none" style={{ color: colour, opacity: 0.55 }} aria-hidden="true">
+                            {(m.name || '?').trim().charAt(0).toUpperCase()}
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    <div className={`flex flex-col items-center text-center ${showImages ? 'p-2' : `px-2.5 py-3 min-h-[104px] justify-center${idx < 9 ? ' md:pl-7' : ''}`}`}>
                     <span className="text-sm font-semibold text-slate-800 leading-tight">{m.name}</span>
                     {/* Price-override offers (item.offerPrice, baked in server-side) drop the
                         price automatically — same markup as OrderScreen.jsx's hasOffer display
@@ -203,6 +249,7 @@ export default function SuperFlashHome({ restaurantId, restaurant, menu, categor
                         </span>
                       </span>
                     )}
+                    </div>
                   </button>
                 );
               })}
