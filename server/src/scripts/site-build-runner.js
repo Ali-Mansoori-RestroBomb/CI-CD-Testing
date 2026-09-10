@@ -11,6 +11,7 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
+import { rm, mkdir } from 'node:fs/promises';
 import mongoose from 'mongoose';
 
 import { claimNextBuild, finishBuild } from '../services/siteBuild.service.js';
@@ -23,12 +24,25 @@ const RUNNER_ID = `${process.env.HOSTNAME || 'host'}-${randomUUID().slice(0, 8)}
 const WEBSITE_DIR = process.env.WEBSITE_DIR || join(process.cwd(), '..', 'website');
 const RELEASES_DIR = process.env.WEBSITE_RELEASES_DIR || join(WEBSITE_DIR, 'releases');
 const CURRENT_LINK = process.env.WEBSITE_CURRENT_LINK || join(WEBSITE_DIR, 'current');
+const OUT_DIR = join(WEBSITE_DIR, 'out');
 
 /** Run `npm run build` under nice so it cannot starve the API on this box. */
-function runBuild() {
+async function runBuild() {
+  // out/ is shared across builds, not per-build. If a previous build's
+  // process was orphaned past its timeout (see below) and is still writing
+  // here, starting the next build into the same directory could produce a
+  // corrupted-but-present index.html that slips past publishRelease's
+  // empty-output check. Delete and recreate it before every build so that
+  // cannot happen.
+  await rm(OUT_DIR, { recursive: true, force: true });
+  await mkdir(OUT_DIR, { recursive: true });
+
   return new Promise((resolve) => {
     const child = spawn('nice', ['-n', '10', 'npm', 'run', 'build'], {
       cwd: WEBSITE_DIR,
+      // Own process group so a timeout can kill the whole tree, not just the
+      // immediate child — see the timeout handler below.
+      detached: true,
       env: {
         ...process.env,
         CMS_BUILD_URL: process.env.CMS_BUILD_URL,
@@ -42,7 +56,17 @@ function runBuild() {
     child.stderr.on('data', capture);
 
     const timer = setTimeout(() => {
-      child.kill('SIGKILL');
+      // `nice -n 10 npm run build` can fork `next build` as a further
+      // descendant rather than exec-replacing itself. Killing only `child`
+      // (the `nice`/`npm` process) can leave that descendant running,
+      // orphaned, still writing into out/ after we've already moved on to
+      // the next queued build. `detached: true` makes `child` the leader of
+      // its own process group, so the negative pid reaches the whole group.
+      try {
+        process.kill(-child.pid, 'SIGKILL');
+      } catch {
+        // Group may already be gone (build finished right as the timer fired).
+      }
       output += `\n[runner] killed after ${BUILD_TIMEOUT_MS / 1000}s`;
     }, BUILD_TIMEOUT_MS);
 
@@ -79,7 +103,7 @@ async function drainOnce() {
 
   try {
     const releasePath = await publishRelease({
-      outDir: join(WEBSITE_DIR, 'out'),
+      outDir: OUT_DIR,
       releasesDir: RELEASES_DIR,
       currentLink: CURRENT_LINK,
       name: releaseName(),

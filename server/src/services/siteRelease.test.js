@@ -67,6 +67,39 @@ describe('siteRelease', () => {
     assert.equal(await readFile(join(currentLink, 'index.html'), 'utf8'), 'r4');
   });
 
+  test('pruning protects the live release even when it does not sort as newest', async () => {
+    // A release's name is not a reliable stand-in for "is it live" — rollback
+    // can point `current` at an old one, and a build's own name need not sort
+    // as "newest" either. Prune must trust readlink(current), not name order,
+    // or it can delete what is actually serving the site.
+    for (const name of ['r1', 'r2', 'r3']) {
+      await mkdir(outDir, { recursive: true });
+      await buildOutput(name);
+      await publishRelease({ outDir, releasesDir, currentLink, name, keep: 10 });
+    }
+    // Point current at an old release, as a rollback would.
+    await rollbackTo({ releasesDir, currentLink, name: 'r1' });
+
+    // Publish a release whose name sorts BEFORE the existing ones (as if this
+    // build's clock lagged) with a tight keep-window. Name-sort alone would
+    // rank 'a-new' as the oldest of the bunch and prune it — even though it
+    // is the one 'current' now points at, being the release this very call
+    // just published.
+    await mkdir(outDir, { recursive: true });
+    await buildOutput('a-new');
+    await publishRelease({ outDir, releasesDir, currentLink, name: 'a-new', keep: 1 });
+
+    const live = await readlink(currentLink);
+    assert.equal(live, join(releasesDir, 'a-new'));
+    assert.equal(existsSync(live), true, 'the live release must survive its own publish\'s prune');
+    assert.equal(await readFile(join(currentLink, 'index.html'), 'utf8'), 'a-new');
+
+    // r1 and r2 are neither live nor within the sorted top-keep bucket, so
+    // normal pruning still removes them.
+    assert.equal(existsSync(join(releasesDir, 'r1')), false, 'non-live releases are still pruned');
+    assert.equal(existsSync(join(releasesDir, 'r2')), false, 'non-live releases are still pruned');
+  });
+
   test('rollback repoints current without rebuilding', async () => {
     for (const name of ['r1', 'r2']) {
       await mkdir(outDir, { recursive: true });
