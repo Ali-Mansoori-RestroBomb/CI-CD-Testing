@@ -7,10 +7,12 @@
  * with no moment where `current` points at nothing.
  */
 
-import { rename, mkdir, readdir, rm, symlink, stat, readlink, readFile, writeFile } from 'node:fs/promises';
+import { rename, mkdir, readdir, rm, symlink, stat, readlink } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join, basename } from 'node:path';
 import { randomUUID } from 'node:crypto';
+
+import ReleaseLock from '../models/ReleaseLock.js';
 
 const DEFAULT_KEEP = 3;
 
@@ -95,133 +97,92 @@ export async function pruneReleases({ releasesDir, currentLink, keep }) {
   }
 }
 
-// mkdir being atomic only guarantees exactly one caller wins the directory
-// entry. It does NOT, by itself, guarantee mutual exclusion once staleness
-// recovery exists: two waiters can each independently judge the same lock
-// stale, and without an ownership check, whichever one loses the re-`mkdir`
-// race can go on to `rm` the WINNER's brand-new lock — at which point a third
-// waiter's `mkdir` succeeds too, and two holders both believe they hold it.
-// The owner-token file below, and re-verifying the token immediately before
-// ever breaking or releasing a lock, is what actually closes that gap.
-//
-// This assumes the lock holders — the API server (rollback) and the PM2
-// runner (publish) — run on the SAME host, per DEPLOYMENT-STEPS.md's single
-// VPS. `process.kill(pid, 0)` only tests processes on this machine; a future
-// multi-host deploy would need a different staleness signal (e.g. a
-// heartbeat), or this liveness check silently always reports "dead" for a
-// holder on another host and the lock stops protecting anything.
-const LOCK_BACKSTOP_MS = 10 * 60 * 1000; // absolute age ceiling: PID reuse can't wedge the lock forever
-const OWNER_FILE_GRACE_MS = 3 * 1000; // a holder crashing between mkdir and writing its owner file
+/**
+ * The release lock is a MongoDB lease, not a filesystem lock. Both processes
+ * that take it (the PM2 runner and the API server) already hold a Mongo
+ * connection, and a lease is claimed in ONE `findOneAndUpdate` whose filter is
+ * "free or expired": the check and the claim are a single atomic operation on
+ * a single document, so there is no gap for a second acquirer to land in. A
+ * filesystem lock that breaks stale holders cannot offer that — its "is it
+ * still stale?" check and its `rm` are always two separate steps.
+ *
+ * Accepted residual: a lease cannot fence a holder that pauses for longer
+ * than LEASE_TTL_MS (GC pause, SIGSTOP, VM suspend) and then resumes. Its
+ * lease will have expired, another process may have taken it, and the paused
+ * holder carries on with its critical section anyway; it only finds out at
+ * release time (see the warning in `releaseLease`). The critical sections
+ * guarded here are sub-second filesystem work under a 60s TTL, so this needs
+ * a pathological stall. The lock provides mutual exclusion only for holders
+ * that finish within their TTL, and claims nothing beyond that.
+ *
+ * Expiry is judged against this process's clock, which is sound while both
+ * processes share one host (the single VPS in DEPLOYMENT-STEPS.md).
+ */
+const LOCK_ID = 'site-release';
+const LEASE_TTL_MS = 60 * 1000;
 const LOCK_RETRY_MS = 100;
 const LOCK_MAX_WAIT_MS = 5000;
 
-/**
- * Kept as a sibling of `releasesDir`, not inside it — `listReleases` would
- * otherwise report the lock directory itself as a release.
- */
-function lockDir(releasesDir) {
-  return join(releasesDir, '..', '.release-lock');
-}
-
-function ownerFile(lock) {
-  return join(lock, 'owner.json');
-}
-
-/** null if the owner file is missing, unreadable, or mid-write (truncated JSON). */
-async function readOwner(lock) {
-  try {
-    return JSON.parse(await readFile(ownerFile(lock), 'utf8'));
-  } catch {
-    return null;
+/** Thrown when the lease stays held past the wait deadline. Task 9 maps it to 409. */
+export class ReleaseLockHeldError extends Error {
+  constructor(waitedMs) {
+    super(`The site release lock is held by another publish or rollback — gave up after waiting ${waitedMs}ms`);
+    this.name = 'ReleaseLockHeldError';
+    this.code = 'RELEASE_LOCK_HELD';
   }
 }
 
-/**
- * Same-host liveness check (see the file-level note above): ESRCH means no
- * process has this pid — dead. EPERM means a process has it but we lack
- * permission to signal it — it exists, so alive. Anything else: assume alive,
- * the safe default for "should we ever delete someone else's lock".
- */
-function isPidAlive(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    return err.code !== 'ESRCH';
-  }
-}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /**
- * Whether an existing lock looks abandoned, and what to verify before ever
- * breaking it. Returns `undefined` if it should be left alone (a live
- * holder, or too fresh to judge either way — a legitimate in-flight acquire
- * that just hasn't written its owner file yet). Returns the token to
- * re-verify against (possibly `null`, for "no owner file") if it looks
- * stale.
+ * Claim the lease, waiting up to `maxWaitMs`. When the document exists and is
+ * held, the filter matches nothing and the upsert tries to insert a second
+ * document with the same `_id`: E11000 is the "held" signal. Any other error
+ * is real and propagates.
  */
-async function judgeStaleToken(lock, owner) {
-  if (owner) {
-    // Judge by whether the holder process is actually still alive, not by
-    // how long it has held the lock — a legitimately slow holder must never
-    // be broken just for taking a while. `LOCK_BACKSTOP_MS` only catches the
-    // pathological case of the recorded pid having been reused by an
-    // unrelated new process.
-    const stats = await stat(lock).catch(() => null);
-    const tooOld = stats && Date.now() - stats.mtimeMs > LOCK_BACKSTOP_MS;
-    return (!isPidAlive(owner.pid) || tooOld) ? owner.token : undefined;
-  }
-
-  // No owner file: either a holder crashed between `mkdir` and writing it,
-  // or it was acquired microseconds ago and hasn't written it yet. Give it a
-  // short grace period before treating the absence itself as abandonment.
-  const stats = await stat(lock).catch(() => null);
-  return (stats && Date.now() - stats.mtimeMs > OWNER_FILE_GRACE_MS) ? null : undefined;
-}
-
-/**
- * `mkdir` (no `recursive`) is atomic across processes: exactly one caller's
- * call can succeed when the directory does not yet exist, which is what
- * makes this usable as a lock between the API server (rollback) and the PM2
- * runner (publish) — two different processes, so an in-memory mutex cannot
- * see across them. Returns `{ lock, token }`; the token is what proves, at
- * release time, that the lock removed is still the one this call acquired.
- */
-async function acquireLock(releasesDir) {
-  const lock = lockDir(releasesDir);
-  const deadline = Date.now() + LOCK_MAX_WAIT_MS;
+async function acquireLease({ maxWaitMs, retryMs }) {
+  const deadline = Date.now() + maxWaitMs;
+  const token = randomUUID();
 
   for (;;) {
+    const now = new Date();
     try {
-      await mkdir(lock);
-      const token = randomUUID();
-      await writeFile(ownerFile(lock), JSON.stringify({ token, pid: process.pid }));
-      return { lock, token };
+      await ReleaseLock.findOneAndUpdate(
+        { _id: LOCK_ID, $or: [{ holder: null }, { expiresAt: { $lte: now } }] },
+        {
+          $set: {
+            holder: token,
+            holderPid: process.pid,
+            acquiredAt: now,
+            expiresAt: new Date(now.getTime() + LEASE_TTL_MS),
+          },
+        },
+        { upsert: true, new: true }
+      );
+      return token;
     } catch (err) {
-      if (err.code !== 'EEXIST') throw err;
-
-      // A holder that crashed without releasing would otherwise wedge every
-      // future publish/rollback forever.
-      const owner = await readOwner(lock);
-      const staleToken = await judgeStaleToken(lock, owner);
-
-      if (staleToken !== undefined) {
-        // Re-verify immediately before removing: re-read the owner file and
-        // only break the lock if it still holds the same token we judged
-        // stale. If it changed, someone else already broke and re-acquired
-        // it — go back to waiting instead of deleting their fresh lock.
-        const recheck = await readOwner(lock);
-        const recheckToken = recheck ? recheck.token : null;
-        if (recheckToken === staleToken) {
-          await rm(lock, { recursive: true, force: true }).catch(() => {});
-        }
-        continue;
-      }
-
-      if (Date.now() >= deadline) {
-        throw new Error(`release lock at ${lock} is held — timed out waiting for it`);
-      }
-      await new Promise((r) => setTimeout(r, LOCK_RETRY_MS));
+      if (err?.code !== 11000) throw err;
     }
+
+    if (Date.now() >= deadline) throw new ReleaseLockHeldError(maxWaitMs);
+    await sleep(retryMs);
+  }
+}
+
+/**
+ * Free the lease only if this token still holds it. If nothing matched, the
+ * lease expired while we held it and another process may own it now; clearing
+ * it would hand a live holder's lock to whoever asks next.
+ */
+async function releaseLease(token) {
+  const res = await ReleaseLock.updateOne(
+    { _id: LOCK_ID, holder: token },
+    { $set: { holder: null, expiresAt: null } }
+  );
+  if (res.matchedCount === 0) {
+    console.warn(
+      `[siteRelease] release lock lease ${token} expired before release and is now held by someone else (or nobody); leaving it alone`
+    );
   }
 }
 
@@ -233,23 +194,20 @@ async function acquireLock(releasesDir) {
  * rollback repoints `current` at a directory that is no longer there — a
  * dangling symlink, a total outage, and the exact moment an operator is most
  * likely to be rolling back because of an incident.
+ *
+ * Requires an open mongoose connection. `maxWaitMs`/`retryMs` exist for tests;
+ * production callers use the defaults.
  */
-export async function withReleaseLock(releasesDir, fn) {
-  const { lock, token } = await acquireLock(releasesDir);
+export async function withReleaseLock(fn, { maxWaitMs = LOCK_MAX_WAIT_MS, retryMs = LOCK_RETRY_MS } = {}) {
+  const token = await acquireLease({ maxWaitMs, retryMs });
   try {
     return await fn();
   } finally {
-    // Only remove the lock if it is still ours. If another process already
-    // judged it stale and broke it (however rare — that requires this holder
-    // to have crashed mid-critical-section, which it didn't, since we're
-    // here running the finally block) removing whatever is there now would
-    // delete THEIR fresh lock instead of ours.
-    const owner = await readOwner(lock);
-    if (owner && owner.token === token) {
-      await rm(lock, { recursive: true, force: true }).catch(() => {});
-    } else {
-      console.warn(`[siteRelease] release lock at ${lock} was already broken by another process — leaving its lock alone`);
-    }
+    // A failed release must not replace fn's own result or error. The lease
+    // then simply expires after LEASE_TTL_MS.
+    await releaseLease(token).catch((err) => {
+      console.error(`[siteRelease] failed to release lock lease ${token}: ${err.message}`);
+    });
   }
 }
 
@@ -261,7 +219,7 @@ export async function publishRelease({ outDir, releasesDir, currentLink, name, k
     throw new Error(`Build output at ${outDir} has no index.html — refusing to publish an empty release`);
   }
 
-  return withReleaseLock(releasesDir, async () => {
+  return withReleaseLock(async () => {
     await mkdir(releasesDir, { recursive: true });
     const releasePath = join(releasesDir, name);
     await rename(outDir, releasePath);
@@ -274,7 +232,7 @@ export async function publishRelease({ outDir, releasesDir, currentLink, name, k
 }
 
 export async function rollbackTo({ releasesDir, currentLink, name }) {
-  return withReleaseLock(releasesDir, async () => {
+  return withReleaseLock(async () => {
     const releasePath = join(releasesDir, name);
     const stats = await stat(releasePath).catch(() => null);
     if (!stats?.isDirectory()) throw new Error(`Release "${name}" not found`);

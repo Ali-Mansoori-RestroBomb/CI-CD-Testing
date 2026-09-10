@@ -1,27 +1,38 @@
 // The symlink swap is the only thing standing between a bad build and a blank
-// marketing site, so it gets tested against a real temp filesystem.
+// marketing site, so it gets tested against a real temp filesystem. The
+// release lock is a MongoDB lease, so publish/rollback/lock tests also need a
+// real (in-memory) database.
 
-import { test, beforeEach, afterEach, describe } from 'node:test';
+import { test, before, after, beforeEach, afterEach, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, rm, readlink, symlink, utimes } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, rm, readlink } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { spawn } from 'node:child_process';
-
-import {
-  releaseName,
-  publishRelease,
-  rollbackTo,
-  listReleases,
-  pruneReleases,
-  withReleaseLock,
-} from './siteRelease.js';
+import mongoose from 'mongoose';
+import { MongoMemoryServer } from 'mongodb-memory-server';
 
 describe('siteRelease', () => {
+  let mongoServer, ReleaseLock;
+  let releaseName, publishRelease, rollbackTo, listReleases, pruneReleases, withReleaseLock, ReleaseLockHeldError;
   let root, outDir, releasesDir, currentLink;
 
+  before(async () => {
+    mongoServer = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
+    await mongoose.connect(mongoServer.getUri());
+    ReleaseLock = (await import('../models/ReleaseLock.js')).default;
+    ({
+      releaseName, publishRelease, rollbackTo, listReleases, pruneReleases, withReleaseLock, ReleaseLockHeldError,
+    } = await import('./siteRelease.js'));
+  });
+
+  after(async () => {
+    await mongoose.disconnect();
+    await mongoServer.stop();
+  });
+
   beforeEach(async () => {
+    await ReleaseLock.deleteMany({});
     root = await mkdtemp(join(tmpdir(), 'siterelease-'));
     outDir = join(root, 'out');
     releasesDir = join(root, 'releases');
@@ -36,15 +47,8 @@ describe('siteRelease', () => {
     await writeFile(join(outDir, 'index.html'), marker);
   }
 
-  /** A pid that is guaranteed dead: spawn a process and wait for it to exit. */
-  async function deadPid() {
-    return new Promise((resolve, reject) => {
-      const child = spawn(process.execPath, ['-e', 'process.exit(0)']);
-      const pid = child.pid;
-      child.on('error', reject);
-      child.on('close', () => resolve(pid));
-    });
-  }
+  const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+  const lockDoc = () => ReleaseLock.findById('site-release').lean();
 
   test('releaseName is sortable and second-resolution', () => {
     assert.equal(releaseName(new Date('2026-09-10T12:00:00Z')), '20260910-120000');
@@ -172,16 +176,37 @@ describe('siteRelease', () => {
     }
   });
 
+  test('withReleaseLock: two concurrent acquirers never run their critical sections at the same time', async () => {
+    // Without this test a lock that excludes nobody passes every other test.
+    let active = 0;
+    let maxActive = 0;
+    const ran = [];
+    const critical = (label) => async () => {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      assert.equal(active, 1, `${label} entered while another holder was inside`);
+      await delay(150); // long enough that an unserialized pair would overlap
+      ran.push(label);
+      active -= 1;
+    };
+
+    await Promise.all([withReleaseLock(critical('a')), withReleaseLock(critical('b'))]);
+
+    assert.deepEqual([...ran].sort(), ['a', 'b'], 'both callers ran');
+    assert.equal(maxActive, 1, 'never more than one holder inside at once');
+    assert.equal((await lockDoc()).holder, null, 'the lease is free afterwards');
+  });
+
   test('withReleaseLock: a second acquirer waits for the first to release', async () => {
     const order = [];
-    const first = withReleaseLock(releasesDir, async () => {
+    const first = withReleaseLock(async () => {
       order.push('first-start');
-      await new Promise((r) => setTimeout(r, 300));
+      await delay(300);
       order.push('first-end');
     });
     // Let `first` actually win the lock before `second` tries.
-    await new Promise((r) => setTimeout(r, 20));
-    const second = withReleaseLock(releasesDir, async () => {
+    await delay(20);
+    const second = withReleaseLock(async () => {
       order.push('second-start');
     });
 
@@ -189,71 +214,71 @@ describe('siteRelease', () => {
     assert.deepEqual(order, ['first-start', 'first-end', 'second-start']);
   });
 
-  test('withReleaseLock: a lock owned by a dead pid is broken and acquired', async () => {
-    const pid = await deadPid();
-    const lockPath = join(releasesDir, '..', '.release-lock');
-    await mkdir(lockPath); // simulates a lock abandoned by a crashed holder
-    await writeFile(join(lockPath, 'owner.json'), JSON.stringify({ token: 'stale-token', pid }));
-
-    const start = Date.now();
-    await withReleaseLock(releasesDir, async () => {});
-    const elapsed = Date.now() - start;
-
-    // Breaking a dead-pid lock is immediate; only an unbroken lock would fall
-    // through to the ~5s bounded wait-and-timeout path.
-    assert.ok(elapsed < 2000, `dead-pid lock should be broken immediately, took ${elapsed}ms`);
-    assert.equal(existsSync(lockPath), false, 'the lock is released after use');
-  });
-
-  test('withReleaseLock: a lock owned by a LIVE pid is not broken, even backdated past the old threshold', async () => {
-    // This is the test that proves the earlier mtime-only staleness bug is
-    // closed: a lock this old used to be broken purely on age. Now it must
-    // survive as long as its owning pid is actually alive.
-    const lockPath = join(releasesDir, '..', '.release-lock');
-    await mkdir(lockPath);
-    await writeFile(join(lockPath, 'owner.json'), JSON.stringify({ token: 'someone-elses-token', pid: process.pid }));
-    const longAgo = new Date(Date.now() - 5 * 60 * 1000); // well past the old 60s mtime threshold
-    await utimes(lockPath, longAgo, longAgo);
-
-    await assert.rejects(
-      () => withReleaseLock(releasesDir, async () => {}),
-      /held|timed out/i
-    );
-    // Never broken — still there, still owned by someone else's token.
-    assert.equal(existsSync(lockPath), true, 'a live holder\'s lock must never be broken, however long it has been held');
-    const owner = JSON.parse(await readFile(join(lockPath, 'owner.json'), 'utf8'));
-    assert.equal(owner.token, 'someone-elses-token');
-  });
-
-  test('withReleaseLock: release does not remove a lock whose token is not its own', async () => {
-    const lockPath = join(releasesDir, '..', '.release-lock');
-    const ownerPath = join(lockPath, 'owner.json');
-
-    // Inside the critical section, simulate another process having broken
-    // this holder's lock and re-acquired it under a different token.
-    await withReleaseLock(releasesDir, async () => {
-      await writeFile(ownerPath, JSON.stringify({ token: 'not-mine', pid: process.pid }));
+  test('withReleaseLock: an expired lease is taken over', async () => {
+    // Simulates a holder that crashed mid-critical-section and never released.
+    await ReleaseLock.create({
+      _id: 'site-release',
+      holder: 'crashed-holder',
+      holderPid: 999999,
+      acquiredAt: new Date(Date.now() - 120000),
+      expiresAt: new Date(Date.now() - 60000),
     });
 
-    // Release must see the token mismatch and leave the (successor's) lock
-    // alone rather than deleting it.
-    assert.equal(existsSync(lockPath), true, 'a lock whose token changed under us must not be deleted on release');
-    const owner = JSON.parse(await readFile(ownerPath, 'utf8'));
-    assert.equal(owner.token, 'not-mine');
+    let holderInside;
+    const start = Date.now();
+    await withReleaseLock(async () => { holderInside = (await lockDoc()).holder; });
+
+    assert.ok(Date.now() - start < 1000, 'an expired lease is taken at once, not after the wait deadline');
+    assert.ok(holderInside && holderInside !== 'crashed-holder', 'the new acquirer held the lease under its own token');
+    assert.equal((await lockDoc()).holder, null, 'and released it afterwards');
   });
 
-  test('withReleaseLock: releases the lock even when fn throws', async () => {
-    const lockPath = join(releasesDir, '..', '.release-lock');
+  test('withReleaseLock: an unexpired lease held by another token is not taken over', async () => {
+    const expiresAt = new Date(Date.now() + 60000);
+    await ReleaseLock.create({ _id: 'site-release', holder: 'someone-elses-token', expiresAt });
+
+    let ran = false;
     await assert.rejects(
-      () => withReleaseLock(releasesDir, async () => { throw new Error('boom'); }),
+      () => withReleaseLock(async () => { ran = true; }, { maxWaitMs: 300, retryMs: 50 }),
+      (err) => err instanceof ReleaseLockHeldError && err.code === 'RELEASE_LOCK_HELD' && /held/i.test(err.message)
+    );
+
+    assert.equal(ran, false, 'the waiter never entered the critical section');
+    const doc = await lockDoc();
+    assert.equal(doc.holder, 'someone-elses-token', 'the live lease is untouched');
+    assert.equal(doc.expiresAt.getTime(), expiresAt.getTime());
+  });
+
+  test('withReleaseLock: release does not clear a lease now held by a different token', async (t) => {
+    const warn = t.mock.method(console, 'warn', () => {});
+    const theirExpiry = new Date(Date.now() + 60000);
+
+    // Inside the critical section, simulate this holder's lease having expired
+    // and another process having taken it under its own token.
+    await withReleaseLock(async () => {
+      await ReleaseLock.updateOne(
+        { _id: 'site-release' },
+        { $set: { holder: 'not-mine', expiresAt: theirExpiry } }
+      );
+    });
+
+    const doc = await lockDoc();
+    assert.equal(doc.holder, 'not-mine', 'the successor still holds its lease');
+    assert.equal(doc.expiresAt.getTime(), theirExpiry.getTime());
+    assert.equal(warn.mock.callCount(), 1, 'the lost lease is reported');
+    assert.match(warn.mock.calls[0].arguments[0], /expired before release/);
+  });
+
+  test('withReleaseLock: releases the lease when fn throws, and the throw propagates', async () => {
+    await assert.rejects(
+      () => withReleaseLock(async () => { throw new Error('boom'); }),
       /boom/
     );
-    assert.equal(existsSync(lockPath), false, 'the lock must not be left behind after a throw');
+    assert.equal((await lockDoc()).holder, null, 'the lease must not be left held after a throw');
 
-    // A prompt second acquire proves the lock was actually released, not just
-    // eventually broken as stale after the multi-second wait.
+    // A prompt second acquire proves it was released, not left to expire.
     const start = Date.now();
-    await withReleaseLock(releasesDir, async () => {});
-    assert.ok(Date.now() - start < 1000, 'lock was released promptly, not left for the stale-timeout path');
+    await withReleaseLock(async () => {});
+    assert.ok(Date.now() - start < 1000, 'lease was released promptly');
   });
 });
