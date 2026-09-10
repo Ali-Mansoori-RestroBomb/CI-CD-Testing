@@ -279,10 +279,17 @@ without that change.**
 
 ### Failure is visible
 
-A failed build raises an entry in the existing `Alert` model and shows a
-persistent CMS banner: *"Last build failed — the site is still showing the
-previous version."* The wording matters. The dangerous failure mode for a
-publish queue is a writer believing their post is live when it is not.
+A failed build shows a persistent CMS banner: *"Last build failed — the site is
+still showing the previous version."* The wording matters. The dangerous
+failure mode for a publish queue is a writer believing their post is live when
+it is not.
+
+The failure state lives on the `SiteBuild` document, not in the existing
+`Alert` model. `Alert` requires `restaurantId` and `restaurantName` and its
+`type` enum covers restaurant health only (`no_orders`, `volume_drop`,
+`no_login`, `health_decline`, `trial_expiring`). A site build belongs to no
+restaurant, so reusing it would mean widening a restaurant-scoped model to
+carry a platform-scoped event — the CMS reads the latest `SiteBuild` instead.
 
 ### Rollback
 
