@@ -140,6 +140,13 @@ function requestJson(targetUrl, headers) {
     const client = targetUrl.protocol === 'https:' ? https : http;
     const req = client.get(targetUrl, { headers }, (res) => {
       const chunks = [];
+      // Once a response has started, a dropped connection surfaces on `res`,
+      // not `req`. Unhandled, it either crashes the build worker or (Node
+      // 24) leaves this promise pending forever with no timer left to fire.
+      const midResponse = (reason) =>
+        reject(new Error(`CMS content fetch failed mid-response: ${reason}`));
+      res.on('error', (err) => midResponse(err.message));
+      res.on('close', () => { if (!res.complete) midResponse('connection closed before the body finished'); });
       res.on('data', (chunk) => chunks.push(chunk));
       res.on('end', () => {
         resolve({
