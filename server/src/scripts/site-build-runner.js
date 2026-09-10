@@ -8,6 +8,15 @@
  * to completion, and only then looks for another.
  */
 
+// Must stay the FIRST import. PM2 does not load .env, and ES module imports
+// are hoisted and evaluated in order before this file's body runs, so a
+// dotenv.config() call in the body would run after every import had already
+// been evaluated. Loading it here, first, guarantees process.env is populated
+// before anything reads it: this file's top-level WEBSITE_DIR/RELEASES/CURRENT
+// constants, MONGODB_URI in main(), and CMS_BUILD_URL/CMS_BUILD_TOKEN passed to
+// the build child.
+import './loadServerEnv.js';
+
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
