@@ -9,7 +9,9 @@ import crypto from 'node:crypto';
  */
 export function verifyBuildToken(req, res, next) {
   const expected = process.env.CMS_BUILD_TOKEN;
-  if (!expected) return res.status(401).json({ error: 'Unauthorized' });
+  // Whitespace-only (a quoted env in Docker/k8s) counts as unset: it would
+  // otherwise be a secret anyone could guess.
+  if (!expected || !expected.trim()) return res.status(401).json({ error: 'Unauthorized' });
 
   const provided = req.get('x-cms-build-token') || '';
   const a = Buffer.from(provided);

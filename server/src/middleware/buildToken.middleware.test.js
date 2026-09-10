@@ -41,6 +41,15 @@ describe('verifyBuildToken', () => {
     assert.equal(res._status, 401);
   });
 
+  test('a whitespace-only server token refuses everything, even that same whitespace', () => {
+    // A quoted env value in Docker/k8s can arrive as "   ". Accepting it would
+    // silently downgrade the secret to something trivially guessable.
+    process.env.CMS_BUILD_TOKEN = '   ';
+    const res = fakeRes();
+    verifyBuildToken(req('   '), res, () => assert.fail('should not have continued'));
+    assert.equal(res._status, 401);
+  });
+
   test('an unset server token refuses everything rather than allowing everything', () => {
     delete process.env.CMS_BUILD_TOKEN;
     const res = fakeRes();
