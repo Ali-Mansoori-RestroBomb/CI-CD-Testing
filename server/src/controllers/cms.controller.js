@@ -47,7 +47,7 @@ export async function listPosts(req, res, next) {
   try {
     const filter = req.query.status ? { status: req.query.status } : {};
     const rows = await BlogPost.find(filter).select(LIST_FIELDS).sort({ updatedAt: -1 }).lean();
-    res.json({ posts: rows });
+    res.json({ posts: rows, viewer: { canPublish: canPublish(req.user) } });
   } catch (err) { next(err); }
 }
 
@@ -55,7 +55,7 @@ export async function getPost(req, res, next) {
   try {
     const post = await BlogPost.findById(req.params.id).lean();
     if (!post) return res.status(404).json({ error: 'Post not found' });
-    res.json({ post });
+    res.json({ post, viewer: { canPublish: canPublish(req.user) } });
   } catch (err) { next(err); }
 }
 

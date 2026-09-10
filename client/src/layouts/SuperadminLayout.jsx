@@ -20,6 +20,15 @@ export default function SuperadminLayout() {
     { to: '/superadmin/aggregator/health', label: 'Aggregator Health' },
     { to: '/superadmin/finder-insights', label: 'Finder Insights' },
     { to: '/superadmin/whatsapp', label: 'WhatsApp' },
+    // Visible to every superadmin role (root/support/sales), same as the
+    // rest of this base list. The finer-grained content/content_publish
+    // permissions are enforced server-side and by BlogEditorPage's
+    // viewer.canPublish — the client never learns an admin's permission
+    // array (superadminLogin's `user` carries only `role`), and root's JWT
+    // permission list is a stale hardcoded one that omits content/
+    // content_publish. Gating this link on a client-side permission check
+    // would therefore hide it from root too, not just from a writer.
+    { to: '/superadmin/blog', label: 'Blog' },
   ];
 
   if (user?.role === 'root') {

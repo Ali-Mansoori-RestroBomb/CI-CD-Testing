@@ -320,4 +320,36 @@ describe('cms.controller', () => {
     await ctrl.draftWithAi({ params: { id: post._id.toString() }, body: {}, user: writer }, res, next);
     assert.equal(res._status, 409);
   });
+
+  test('GET /posts/:id tells a writer they cannot publish', async () => {
+    const post = await svc.createPost({ data: goodData(), actor: writer });
+    const res = fakeRes();
+    const { next } = collector();
+    await ctrl.getPost({ params: { id: post._id.toString() }, user: writer }, res, next);
+    assert.equal(res._body.viewer.canPublish, false);
+  });
+
+  test('GET /posts/:id tells root they can publish', async () => {
+    const post = await svc.createPost({ data: goodData(), actor: editor });
+    const res = fakeRes();
+    const { next } = collector();
+    await ctrl.getPost({ params: { id: post._id.toString() }, user: editor }, res, next);
+    assert.equal(res._body.viewer.canPublish, true);
+  });
+
+  test('GET /posts tells a writer they cannot publish', async () => {
+    await svc.createPost({ data: goodData(), actor: writer });
+    const res = fakeRes();
+    const { next } = collector();
+    await ctrl.listPosts({ query: {}, user: writer }, res, next);
+    assert.equal(res._body.viewer.canPublish, false);
+  });
+
+  test('GET /posts tells root they can publish', async () => {
+    await svc.createPost({ data: goodData(), actor: editor });
+    const res = fakeRes();
+    const { next } = collector();
+    await ctrl.listPosts({ query: {}, user: editor }, res, next);
+    assert.equal(res._body.viewer.canPublish, true);
+  });
 });
