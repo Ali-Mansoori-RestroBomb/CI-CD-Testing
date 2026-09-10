@@ -107,6 +107,7 @@ describe('blogPost.service', () => {
 
     const firstStamp = published.publishedAt.getTime();
     await svc.transition({ postId: post._id, to: 'draft', actor: editor });
+    await svc.transition({ postId: post._id, to: 'in_review', actor: editor });
     const republished = await svc.transition({ postId: post._id, to: 'published', actor: editor });
     assert.equal(republished.publishedAt.getTime(), firstStamp, 'publishedAt records first publication');
   });

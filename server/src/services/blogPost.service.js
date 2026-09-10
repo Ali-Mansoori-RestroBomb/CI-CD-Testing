@@ -100,11 +100,7 @@ export async function transition({ postId, to, actor }) {
   if (!post) throw new Error('Post not found');
 
   const legal = TRANSITIONS[post.status] || [];
-  // A post that has already been live once may go straight back to published
-  // from draft without another review pass. A post that has never been
-  // published must still go through in_review first.
-  const isRepublish = post.status === 'draft' && to === 'published' && !!post.publishedAt;
-  if (!legal.includes(to) && !isRepublish) {
+  if (!legal.includes(to)) {
     throw new Error(`"${post.status}" → "${to}" is not a legal transition`);
   }
 
