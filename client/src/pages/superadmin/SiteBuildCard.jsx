@@ -1,0 +1,126 @@
+import { useEffect, useState, useCallback } from 'react';
+import * as cmsApi from '../../api/cms.js';
+
+const POLL_MS = 5000;
+const IN_FLIGHT = new Set(['pending', 'running']);
+
+/**
+ * Build status + one-click rollback for the live site.
+ *
+ * `canPublish` gates the rollback controls: the server requires
+ * `content_publish` (or role `root`) for the rollback endpoint and returns
+ * 403 to everyone else, so a writer should never be offered a button that
+ * only fails. A missing prop defaults to false — the restrictive default,
+ * matching Task 12's `viewer.canPublish` rule.
+ */
+export default function SiteBuildCard({ canPublish = false }) {
+  const [build, setBuild] = useState(undefined);
+  const [releases, setReleases] = useState([]);
+  const [rollbackMessage, setRollbackMessage] = useState('');
+  const [rollingBack, setRollingBack] = useState(false);
+
+  const refresh = useCallback(async () => {
+    const [{ build: latest }, { releases: list }] = await Promise.all([
+      cmsApi.getLatestBuild(),
+      cmsApi.listReleases(),
+    ]);
+    setBuild(latest);
+    setReleases(list);
+    return latest;
+  }, []);
+
+  useEffect(() => { refresh(); }, [refresh]);
+
+  // Only poll while something is actually happening.
+  useEffect(() => {
+    if (!build || !IN_FLIGHT.has(build.status)) return undefined;
+    const timer = setInterval(refresh, POLL_MS);
+    return () => clearInterval(timer);
+  }, [build, refresh]);
+
+  async function rollback(name) {
+    if (!window.confirm(`Roll the live site back to ${name}? This takes effect immediately.`)) return;
+    setRollingBack(true);
+    try {
+      await cmsApi.rollbackTo(name);
+      // Clear any earlier failure message on a successful refresh — the site
+      // did change, the operator no longer needs the old warning.
+      setRollbackMessage('');
+      await refresh();
+    } catch (err) {
+      // Rollback is reached for during an incident: a silent failure here is
+      // the worst possible behaviour, so every path below must make clear
+      // that the live site did NOT change.
+      if (err?.response?.status === 409) {
+        setRollbackMessage('Another publish or rollback is in progress. Try again in a moment. The site has not changed.');
+      } else {
+        const detail = err?.response?.data?.error;
+        setRollbackMessage(
+          detail
+            ? `Rollback failed: ${detail}. The site has not changed.`
+            : 'Rollback failed. The site has not changed.',
+        );
+      }
+    } finally {
+      setRollingBack(false);
+    }
+  }
+
+  if (build === undefined) return <div className="rounded-lg border p-4 text-gray-500">Checking build status…</div>;
+
+  const buildInFlight = IN_FLIGHT.has(build?.status);
+
+  return (
+    <div className="space-y-3 rounded-lg border p-4">
+      {build === null && <p className="text-gray-600">No builds yet.</p>}
+
+      {build?.status === 'failed' && (
+        <div className="rounded border border-red-300 bg-red-50 p-3 text-red-900">
+          <strong>Last build failed</strong> — the site is still showing the previous version.
+          {build.log && <pre className="mt-2 max-h-40 overflow-auto text-xs">{build.log.slice(-2000)}</pre>}
+        </div>
+      )}
+
+      {buildInFlight && (
+        <p className="text-blue-800">Building the site — this takes a minute or two.</p>
+      )}
+
+      {build?.status === 'succeeded' && <p className="text-green-800">Site is up to date.</p>}
+
+      {/* A rollback made while a build is running takes effect immediately and
+          is then superseded when that build publishes a moment later. This
+          only concerns people who can actually roll back. */}
+      {buildInFlight && canPublish && (
+        <p className="text-amber-700">
+          A build is in progress. A rollback now will be replaced when it finishes.
+        </p>
+      )}
+
+      {rollbackMessage && (
+        <div className="rounded border border-amber-300 bg-amber-50 p-3 text-amber-900">{rollbackMessage}</div>
+      )}
+
+      {releases.length > 0 && (
+        <ul className="divide-y text-sm">
+          {releases.map((r) => (
+            <li key={r.name} className="flex items-center justify-between py-2">
+              <span className={r.current ? 'font-semibold' : ''}>
+                {r.name}{r.current ? ' — live' : ''}
+              </span>
+              {!r.current && canPublish && (
+                <button
+                  type="button"
+                  disabled={rollingBack}
+                  className="rounded border px-3 py-1 disabled:opacity-50"
+                  onClick={() => rollback(r.name)}
+                >
+                  Roll back to {r.name}
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}

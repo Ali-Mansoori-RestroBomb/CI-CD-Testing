@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import * as cmsApi from '../../api/cms.js';
+import SiteBuildCard from './SiteBuildCard.jsx';
 
 const STATUS_STYLES = {
   draft: { bg: 'bg-gray-100', text: 'text-gray-500', label: 'Draft' },
@@ -19,6 +20,7 @@ function StatusPill({ status }) {
 
 export default function BlogPostsPage() {
   const [posts, setPosts] = useState([]);
+  const [canPublish, setCanPublish] = useState(false);
   const [loading, setLoading] = useState(true);
   const [showNewForm, setShowNewForm] = useState(false);
   const [newTitle, setNewTitle] = useState('');
@@ -28,7 +30,10 @@ export default function BlogPostsPage() {
 
   useEffect(() => {
     cmsApi.listPosts()
-      .then(({ posts: rows }) => setPosts(rows || []))
+      .then(({ posts: rows, viewer }) => {
+        setPosts(rows || []);
+        setCanPublish(!!viewer?.canPublish);
+      })
       .catch(() => setError('Could not load posts'))
       .finally(() => setLoading(false));
   }, []);
@@ -50,6 +55,8 @@ export default function BlogPostsPage() {
 
   return (
     <div className="min-h-screen space-y-6 px-8 py-8 lg:px-12 lg:py-10">
+      <SiteBuildCard canPublish={canPublish} />
+
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-[28px] font-semibold tracking-tight text-gray-900">Blog</h1>

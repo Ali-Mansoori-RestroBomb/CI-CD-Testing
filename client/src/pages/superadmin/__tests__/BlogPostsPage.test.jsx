@@ -28,6 +28,9 @@ describe('BlogPostsPage', () => {
   beforeEach(() => {
     vi.resetAllMocks();
     cmsApi.listPosts.mockResolvedValue({ posts: POSTS, viewer: { canPublish: true } });
+    // BlogPostsPage mounts SiteBuildCard, which fetches build status on mount.
+    cmsApi.getLatestBuild.mockResolvedValue({ build: null });
+    cmsApi.listReleases.mockResolvedValue({ releases: [] });
   });
 
   test('lists posts with their status, category and date', async () => {
