@@ -528,9 +528,17 @@ export default function SuperFlashScreen({
           )}
         </div>
 
-        {/* Mobile persistent bottom bar */}
+        {/* Mobile persistent bottom bar. z-40 + an opaque background + its own
+            shadow: without an explicit z-index this sat BELOW the grid's sticky
+            category header (z-20) in the browser's stacking order, so the header
+            of whatever category happened to be docked at that scroll position
+            rendered visually on top of/through the bar — looked exactly like the
+            two clashing on a real device (a live screenshot caught it). */}
         {cart.length === 0 ? (
-          <div className="md:hidden fixed inset-x-0 bottom-0 border-t border-slate-100 bg-white px-4 py-3 text-center text-sm text-slate-500">
+          <div
+            className="md:hidden fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white px-4 py-3 text-center text-sm text-slate-500 shadow-[0_-4px_16px_rgba(12,10,9,0.08)]"
+            style={{ paddingBottom: 'calc(0.75rem + env(safe-area-inset-bottom))' }}
+          >
             Cart empty — tap items to add
           </div>
         ) : (
@@ -539,7 +547,7 @@ export default function SuperFlashScreen({
                 mobile, so a wrong pick had no way to be corrected short of
                 Back. Toggled by tapping the summary itself (below). */}
             {showMobileCart && (
-              <div className="md:hidden fixed inset-x-0 bottom-[52px] z-10 max-h-64 overflow-y-auto rounded-t-2xl border border-b-0 border-slate-100 bg-white px-4 py-3 shadow-[0_-4px_16px_rgba(12,10,9,0.08)]">
+              <div className="md:hidden fixed inset-x-0 bottom-[52px] z-40 max-h-64 overflow-y-auto rounded-t-2xl border border-b-0 border-slate-100 bg-white px-4 py-3 shadow-[0_-4px_16px_rgba(12,10,9,0.08)]">
                 <div className="mb-1.5 flex items-center justify-between">
                   <span className="text-xs font-bold uppercase tracking-wide text-slate-500">Cart · {cart.length} items</span>
                   <button
@@ -561,7 +569,10 @@ export default function SuperFlashScreen({
                 ))}
               </div>
             )}
-            <div className="md:hidden fixed inset-x-0 bottom-0 border-t border-slate-100 bg-white px-4 py-2.5 flex items-center gap-3">
+            <div
+              className="md:hidden fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white px-4 py-2.5 flex items-center gap-3 shadow-[0_-4px_16px_rgba(12,10,9,0.08)]"
+              style={{ paddingBottom: 'calc(0.625rem + env(safe-area-inset-bottom))' }}
+            >
               <button
                 type="button"
                 onClick={() => setShowMobileCart((v) => !v)}
