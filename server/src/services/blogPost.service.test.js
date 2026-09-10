@@ -282,6 +282,93 @@ describe('blogPost.service', () => {
     assert.equal(saved.status, 'published', 'editing a live post does not change its status');
   });
 
+  // Fix round 2 / Fix D: policy must guard live-post saves, not only the
+  // publish transition — otherwise a competitor name (or any other
+  // violation) can land straight on the live site through an edit, and
+  // Task 11's site build fails on exactly this post until someone notices.
+  test("an editor's savePost that puts a competitor name in a live post's metaTitle throws PolicyError, unchanged", async () => {
+    const post = await svc.createPost({ data: goodData(), actor: editor });
+    await svc.transition({ postId: post._id, to: 'in_review', actor: editor });
+    await svc.transition({ postId: post._id, to: 'published', actor: editor });
+    const revisionsBefore = await svc.listRevisions(post._id);
+
+    await assert.rejects(
+      () => svc.savePost({
+        postId: post._id, data: { metaTitle: 'Beating Petpooja Once And For All' }, actor: editor,
+      }),
+      (err) => {
+        assert.equal(err.name, 'PolicyError');
+        assert.ok(err.violations.some((v) => v.rule === 'competitor_named'));
+        return true;
+      }
+    );
+
+    const unchanged = await BlogPost.findById(post._id);
+    assert.equal(unchanged.metaTitle, 'How to Reduce Wrong Orders: 7 Proven Methods', 'the stored post is untouched');
+    const revisionsAfter = await svc.listRevisions(post._id);
+    assert.equal(revisionsAfter.length, revisionsBefore.length, 'a refused save writes no revision');
+  });
+
+  test('the same policy guard applies to restoreRevision onto a live post', async () => {
+    const post = await svc.createPost({ data: goodData(), actor: editor });
+    // A draft-era revision that would violate policy if it ever shipped.
+    await svc.savePost({ postId: post._id, data: { metaTitle: 'Beating Petpooja | RestroBomb' }, actor: editor });
+    const badRevisions = await svc.listRevisions(post._id);
+    const badRevision = badRevisions[0];
+    assert.equal(badRevision.snapshot.metaTitle, 'Beating Petpooja | RestroBomb');
+
+    // Fix the title and publish for real.
+    await svc.savePost({ postId: post._id, data: { metaTitle: 'How to Reduce Wrong Orders: 7 Proven Methods' }, actor: editor });
+    await svc.transition({ postId: post._id, to: 'in_review', actor: editor });
+    await svc.transition({ postId: post._id, to: 'published', actor: editor });
+    const revisionsBefore = await svc.listRevisions(post._id);
+
+    await assert.rejects(
+      () => svc.restoreRevision({ postId: post._id, revisionId: badRevision._id, actor: editor }),
+      (err) => {
+        assert.equal(err.name, 'PolicyError');
+        assert.ok(err.violations.some((v) => v.rule === 'competitor_named' || v.rule === 'brand_repeated'));
+        return true;
+      }
+    );
+
+    const unchanged = await BlogPost.findById(post._id);
+    assert.equal(unchanged.metaTitle, 'How to Reduce Wrong Orders: 7 Proven Methods');
+    const revisionsAfter = await svc.listRevisions(post._id);
+    assert.equal(revisionsAfter.length, revisionsBefore.length, 'a refused restore writes no revision');
+  });
+
+  test('a live post that relates to other live posts still saves cleanly', async () => {
+    // publishedSlugs() includes the post's own slug, and validateForPublish
+    // already excludes a post's own slug from the dangling-link check — this
+    // proves that combination doesn't false-positive on a normal live edit.
+    const other = await svc.createPost({ data: goodData({ title: 'Other Live Post' }), actor: editor });
+    await svc.transition({ postId: other._id, to: 'in_review', actor: editor });
+    await svc.transition({ postId: other._id, to: 'published', actor: editor });
+
+    const post = await svc.createPost({
+      data: goodData({ title: 'Related Live Post', relatedSlugs: ['other-live-post'] }),
+      actor: editor,
+    });
+    await svc.transition({ postId: post._id, to: 'in_review', actor: editor });
+    await svc.transition({ postId: post._id, to: 'published', actor: editor });
+
+    const saved = await svc.savePost({ postId: post._id, data: { title: 'Related Live Post, Lightly Edited' }, actor: editor });
+    assert.equal(saved.title, 'Related Live Post, Lightly Edited');
+    assert.equal(saved.status, 'published');
+  });
+
+  test('a writer saving a policy-violating DRAFT still succeeds: drafts are not validated on save', async () => {
+    const post = await svc.createPost({
+      data: goodData({ title: 'Draft With Issues' }), actor: writer,
+    });
+    const saved = await svc.savePost({
+      postId: post._id, data: { metaTitle: 'Beating Petpooja | RestroBomb' }, actor: writer,
+    });
+    assert.equal(saved.metaTitle, 'Beating Petpooja | RestroBomb');
+    assert.equal(saved.status, 'draft');
+  });
+
   test('publishedSlugs lists only published posts', async () => {
     const live = await svc.createPost({ data: goodData({ title: 'Live One' }), actor: editor });
     await svc.transition({ postId: live._id, to: 'in_review', actor: editor });

@@ -63,6 +63,25 @@ export async function publishedSlugs() {
   return rows.map((r) => r.slug).sort();
 }
 
+/**
+ * A live post's edit must still meet the same editorial policy a publish
+ * transition would enforce. Round 1 made an editor's save/restore on a
+ * `published` post ship immediately (it enqueues a build); without this, a
+ * competitor name or repeated brand suffix could land straight on the site.
+ * Worse than bad copy: Task 11's site build runs its own `assertPublishable`
+ * over every published post and throws on exactly these violations, so that
+ * build would fail and every later publish's build would fail with it, until
+ * someone found and fixed this one post. Validates the post AFTER the edit
+ * is applied in memory — that is what would actually ship — and never the
+ * stored version. A draft/in_review post is not validated here; writers must
+ * be able to save work in progress that doesn't meet policy yet.
+ */
+async function assertMeetsLivePolicy(post) {
+  if (post.status !== 'published') return;
+  const result = validateForPublish(post.toObject(), { publishedSlugs: await publishedSlugs() });
+  if (!result.ok) throw new PolicyError(result.violations);
+}
+
 /** Snapshot the post as it stands and append it to history. */
 async function recordRevision(post, { actor, note = '', aiGenerated = false }) {
   await BlogPostRevision.create({
@@ -113,6 +132,7 @@ export async function savePost({ postId, data, actor, note = '', aiGenerated = f
   }
 
   applyWritable(post, next);
+  await assertMeetsLivePolicy(post);
   await post.save();
   await recordRevision(post, { actor, note, aiGenerated });
   return post;
@@ -145,7 +165,11 @@ export async function transition({ postId, to, actor }) {
 }
 
 export async function listRevisions(postId) {
-  return BlogPostRevision.find({ postId }).sort({ createdAt: -1 });
+  // `createdAt` alone has millisecond resolution: two revisions written in
+  // the same tick (create → save → save happens easily under test load) sort
+  // in no guaranteed order. ObjectIds are monotonic within a process, so
+  // `_id` breaks the tie in actual insertion order.
+  return BlogPostRevision.find({ postId }).sort({ createdAt: -1, _id: -1 });
 }
 
 export async function restoreRevision({ postId, revisionId, actor }) {
@@ -158,6 +182,7 @@ export async function restoreRevision({ postId, revisionId, actor }) {
   // Content comes back; liveness does not. Restoring an old revision must
   // never republish a post as a side effect.
   applyWritable(post, revision.snapshot);
+  await assertMeetsLivePolicy(post);
   await post.save();
   await recordRevision(post, { actor, note: `restored revision ${revisionId}` });
   return post;

@@ -256,6 +256,26 @@ describe('cms.controller', () => {
     assert.equal(await SiteBuild.countDocuments({}), 0);
   });
 
+  // Fix round 2 / Fix D: a violating edit to a live post is refused before
+  // it ships, not merely reported.
+  test("an editor's violating update to a live post is 422 with violations, and enqueues NO build", async () => {
+    const post = await svc.createPost({ data: goodData(), actor: editor });
+    await svc.transition({ postId: post._id, to: 'in_review', actor: editor });
+    await svc.transition({ postId: post._id, to: 'published', actor: editor });
+    await SiteBuild.deleteMany({});
+
+    const res = fakeRes();
+    const { next } = collector();
+    await ctrl.updatePost(
+      { params: { id: post._id.toString() }, body: { metaTitle: 'Beating Petpooja Once And For All' }, user: editor },
+      res, next
+    );
+
+    assert.equal(res._status, 422);
+    assert.ok(res._body.violations.some((v) => v.rule === 'competitor_named'));
+    assert.equal(await SiteBuild.countDocuments({}), 0);
+  });
+
   test("an editor's revision restore on a published post also enqueues a build", async () => {
     const post = await svc.createPost({ data: goodData({ title: 'Original' }), actor: editor });
     await svc.savePost({ postId: post._id, data: { title: 'Changed' }, actor: editor });
