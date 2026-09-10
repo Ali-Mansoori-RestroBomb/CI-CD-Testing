@@ -33,6 +33,9 @@
     "mongodb": "^7.5.0",
     "playwright": "^1.62.1",
     "sharp": "^0.35.3",
-    "tailwindcss": "^4"
+    "tailwindcss": "^4",
+    "tsx": "^4.23.13",
+    "turndown": "^7.2.4",
+    "turndown-plugin-gfm": "^1.0.2"
   }
 }
