@@ -1,0 +1,108 @@
+// Two properties matter here. One build runs at a time, and a run of publishes
+// collapses into a single rebuild rather than a queue of identical ones.
+
+import { test, before, after, beforeEach, describe } from 'node:test';
+import assert from 'node:assert/strict';
+import mongoose from 'mongoose';
+import { MongoMemoryServer } from 'mongodb-memory-server';
+
+describe('siteBuild.service', () => {
+  let mongoServer, SiteBuild, svc;
+  const adminId = new mongoose.Types.ObjectId();
+
+  before(async () => {
+    mongoServer = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
+    await mongoose.connect(mongoServer.getUri());
+    SiteBuild = (await import('../models/SiteBuild.js')).default;
+    svc = await import('./siteBuild.service.js');
+  });
+
+  after(async () => {
+    await mongoose.disconnect();
+    await mongoServer.stop();
+  });
+
+  beforeEach(async () => {
+    await SiteBuild.deleteMany({});
+  });
+
+  test('enqueue creates a pending build', async () => {
+    const build = await svc.enqueueBuild({ triggeredBy: adminId, reason: 'published wrong-orders' });
+    assert.equal(build.status, 'pending');
+    assert.equal(build.reason, 'published wrong-orders');
+  });
+
+  test('publishes during a pending build coalesce into one', async () => {
+    const first = await svc.enqueueBuild({ triggeredBy: adminId, reason: 'one' });
+    const second = await svc.enqueueBuild({ triggeredBy: adminId, reason: 'two' });
+    assert.equal(String(first._id), String(second._id));
+    assert.equal(await SiteBuild.countDocuments({ status: 'pending' }), 1);
+  });
+
+  test('a publish during a RUNNING build queues a fresh one', async () => {
+    // The running build already read its content. A publish after that read
+    // needs its own rebuild or the post never reaches the site.
+    const first = await svc.enqueueBuild({ triggeredBy: adminId, reason: 'one' });
+    await svc.claimNextBuild({ runnerId: 'runner-a' });
+    const second = await svc.enqueueBuild({ triggeredBy: adminId, reason: 'two' });
+    assert.notEqual(String(first._id), String(second._id));
+  });
+
+  test('exactly one of two racing runners claims a build', async () => {
+    await svc.enqueueBuild({ triggeredBy: adminId, reason: 'one' });
+    const [a, b] = await Promise.all([
+      svc.claimNextBuild({ runnerId: 'runner-a' }),
+      svc.claimNextBuild({ runnerId: 'runner-b' }),
+    ]);
+    const winners = [a, b].filter(Boolean);
+    assert.equal(winners.length, 1);
+    assert.equal(winners[0].status, 'running');
+    assert.ok(winners[0].startedAt instanceof Date);
+  });
+
+  test('claiming an empty queue returns null rather than throwing', async () => {
+    assert.equal(await svc.claimNextBuild({ runnerId: 'runner-a' }), null);
+  });
+
+  test('a failed build records its log and never reports success', async () => {
+    await svc.enqueueBuild({ triggeredBy: adminId, reason: 'one' });
+    const claimed = await svc.claimNextBuild({ runnerId: 'runner-a' });
+    const done = await svc.finishBuild({
+      buildId: claimed._id,
+      status: 'failed',
+      log: 'Error: Module not found',
+    });
+    assert.equal(done.status, 'failed');
+    assert.match(done.log, /Module not found/);
+    assert.equal(done.releasePath, '');
+    assert.ok(done.finishedAt instanceof Date);
+  });
+
+  test('a successful build records the release it swapped to', async () => {
+    await svc.enqueueBuild({ triggeredBy: adminId, reason: 'one' });
+    const claimed = await svc.claimNextBuild({ runnerId: 'runner-a' });
+    const done = await svc.finishBuild({
+      buildId: claimed._id,
+      status: 'succeeded',
+      log: 'ok',
+      releasePath: '/var/www/restrobomb/website/releases/20260910-120000',
+    });
+    assert.equal(done.status, 'succeeded');
+    assert.match(done.releasePath, /releases\/20260910-120000$/);
+  });
+
+  test('the log is truncated so one broken build cannot bloat the document', async () => {
+    await svc.enqueueBuild({ triggeredBy: adminId, reason: 'one' });
+    const claimed = await svc.claimNextBuild({ runnerId: 'runner-a' });
+    const done = await svc.finishBuild({ buildId: claimed._id, status: 'failed', log: 'x'.repeat(100000) });
+    assert.ok(done.log.length <= 20000, `log kept at ${done.log.length} chars`);
+  });
+
+  test('latestBuild returns the newest build whatever its status', async () => {
+    await svc.enqueueBuild({ triggeredBy: adminId, reason: 'one' });
+    const claimed = await svc.claimNextBuild({ runnerId: 'runner-a' });
+    await svc.finishBuild({ buildId: claimed._id, status: 'failed', log: 'boom' });
+    const newest = await svc.latestBuild();
+    assert.equal(newest.status, 'failed');
+  });
+});

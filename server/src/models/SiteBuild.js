@@ -1,0 +1,36 @@
+import mongoose from 'mongoose';
+
+const { Schema } = mongoose;
+
+/**
+ * One rebuild of the marketing site. Publishing enqueues one of these; the
+ * site-build-runner drains the queue.
+ *
+ * This is deliberately NOT the Alert model: Alert requires a restaurantId and
+ * its type enum covers restaurant health only. A site build belongs to no
+ * restaurant.
+ */
+const SiteBuildSchema = new Schema(
+  {
+    status: {
+      type: String,
+      enum: ['pending', 'running', 'succeeded', 'failed'],
+      default: 'pending',
+      index: true,
+    },
+    triggeredBy: { type: Schema.Types.ObjectId, ref: 'Admin', default: null },
+    reason: { type: String, default: '' },
+    runnerId: { type: String, default: '' },
+    startedAt: { type: Date, default: null },
+    finishedAt: { type: Date, default: null },
+    /** Tail of the build output, truncated. */
+    log: { type: String, default: '' },
+    /** Release directory this build swapped `current` to, on success. */
+    releasePath: { type: String, default: '' },
+  },
+  { timestamps: true }
+);
+
+SiteBuildSchema.index({ createdAt: -1 });
+
+export default mongoose.model('SiteBuild', SiteBuildSchema);
