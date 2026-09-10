@@ -7,6 +7,7 @@ import { mkdtemp, mkdir, writeFile, readFile, rm, readlink, symlink, utimes } fr
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { spawn } from 'node:child_process';
 
 import {
   releaseName,
@@ -33,6 +34,16 @@ describe('siteRelease', () => {
 
   async function buildOutput(marker) {
     await writeFile(join(outDir, 'index.html'), marker);
+  }
+
+  /** A pid that is guaranteed dead: spawn a process and wait for it to exit. */
+  async function deadPid() {
+    return new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, ['-e', 'process.exit(0)']);
+      const pid = child.pid;
+      child.on('error', reject);
+      child.on('close', () => resolve(pid));
+    });
   }
 
   test('releaseName is sortable and second-resolution', () => {
@@ -178,20 +189,57 @@ describe('siteRelease', () => {
     assert.deepEqual(order, ['first-start', 'first-end', 'second-start']);
   });
 
-  test('withReleaseLock: a lock older than the stale threshold is broken', async () => {
+  test('withReleaseLock: a lock owned by a dead pid is broken and acquired', async () => {
+    const pid = await deadPid();
     const lockPath = join(releasesDir, '..', '.release-lock');
     await mkdir(lockPath); // simulates a lock abandoned by a crashed holder
-    const longAgo = new Date(Date.now() - 5 * 60 * 1000); // well past the 60s threshold
-    await utimes(lockPath, longAgo, longAgo);
+    await writeFile(join(lockPath, 'owner.json'), JSON.stringify({ token: 'stale-token', pid }));
 
     const start = Date.now();
     await withReleaseLock(releasesDir, async () => {});
     const elapsed = Date.now() - start;
 
-    // Breaking a stale lock is immediate; only an unbroken stale lock would
-    // fall through to the ~5s bounded wait-and-timeout path.
-    assert.ok(elapsed < 2000, `stale lock should be broken immediately, took ${elapsed}ms`);
+    // Breaking a dead-pid lock is immediate; only an unbroken lock would fall
+    // through to the ~5s bounded wait-and-timeout path.
+    assert.ok(elapsed < 2000, `dead-pid lock should be broken immediately, took ${elapsed}ms`);
     assert.equal(existsSync(lockPath), false, 'the lock is released after use');
+  });
+
+  test('withReleaseLock: a lock owned by a LIVE pid is not broken, even backdated past the old threshold', async () => {
+    // This is the test that proves the earlier mtime-only staleness bug is
+    // closed: a lock this old used to be broken purely on age. Now it must
+    // survive as long as its owning pid is actually alive.
+    const lockPath = join(releasesDir, '..', '.release-lock');
+    await mkdir(lockPath);
+    await writeFile(join(lockPath, 'owner.json'), JSON.stringify({ token: 'someone-elses-token', pid: process.pid }));
+    const longAgo = new Date(Date.now() - 5 * 60 * 1000); // well past the old 60s mtime threshold
+    await utimes(lockPath, longAgo, longAgo);
+
+    await assert.rejects(
+      () => withReleaseLock(releasesDir, async () => {}),
+      /held|timed out/i
+    );
+    // Never broken — still there, still owned by someone else's token.
+    assert.equal(existsSync(lockPath), true, 'a live holder\'s lock must never be broken, however long it has been held');
+    const owner = JSON.parse(await readFile(join(lockPath, 'owner.json'), 'utf8'));
+    assert.equal(owner.token, 'someone-elses-token');
+  });
+
+  test('withReleaseLock: release does not remove a lock whose token is not its own', async () => {
+    const lockPath = join(releasesDir, '..', '.release-lock');
+    const ownerPath = join(lockPath, 'owner.json');
+
+    // Inside the critical section, simulate another process having broken
+    // this holder's lock and re-acquired it under a different token.
+    await withReleaseLock(releasesDir, async () => {
+      await writeFile(ownerPath, JSON.stringify({ token: 'not-mine', pid: process.pid }));
+    });
+
+    // Release must see the token mismatch and leave the (successor's) lock
+    // alone rather than deleting it.
+    assert.equal(existsSync(lockPath), true, 'a lock whose token changed under us must not be deleted on release');
+    const owner = JSON.parse(await readFile(ownerPath, 'utf8'));
+    assert.equal(owner.token, 'not-mine');
   });
 
   test('withReleaseLock: releases the lock even when fn throws', async () => {
