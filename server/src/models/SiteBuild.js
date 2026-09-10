@@ -21,6 +21,14 @@ const SiteBuildSchema = new Schema(
     triggeredBy: { type: Schema.Types.ObjectId, ref: 'Admin', default: null },
     reason: { type: String, default: '' },
     runnerId: { type: String, default: '' },
+    /**
+     * Process-group id of this build's spawned child, recorded right after a
+     * successful spawn (the runner spawns detached, so the child's pid IS the
+     * pgid). Lets a freshly-started runner find and kill a build's orphaned
+     * process group if the previous runner died mid-build — see
+     * `reclaimOrphanedBuilds` in siteBuild.service.js.
+     */
+    pgid: { type: Number, default: null },
     startedAt: { type: Date, default: null },
     finishedAt: { type: Date, default: null },
     /** Tail of the build output, truncated. */

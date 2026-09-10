@@ -105,4 +105,37 @@ describe('siteBuild.service', () => {
     const newest = await svc.latestBuild();
     assert.equal(newest.status, 'failed');
   });
+
+  test('recordBuildPgid stores the process-group id on the build', async () => {
+    await svc.enqueueBuild({ triggeredBy: adminId, reason: 'one' });
+    const claimed = await svc.claimNextBuild({ runnerId: 'runner-a' });
+    const updated = await svc.recordBuildPgid({ buildId: claimed._id, pgid: 999999999 });
+    assert.equal(updated.pgid, 999999999);
+  });
+
+  test('reclaimOrphanedBuilds fails a build stranded in running and explains why', async () => {
+    // Simulates a runner that died mid-build: the build was claimed (status
+    // 'running') but nothing ever called finishBuild on it.
+    await svc.enqueueBuild({ triggeredBy: adminId, reason: 'one' });
+    const claimed = await svc.claimNextBuild({ runnerId: 'runner-a' });
+    // A sentinel far past any real pid_max, not a "plausible" pid like 4242 —
+    // reclaimOrphanedBuilds sends SIGKILL to -pgid for real, and this must
+    // not risk hitting an actual process group on whatever machine runs this.
+    await svc.recordBuildPgid({ buildId: claimed._id, pgid: 999999999 });
+
+    const count = await svc.reclaimOrphanedBuilds();
+    assert.equal(count, 1);
+
+    const after = await SiteBuild.findById(claimed._id);
+    assert.equal(after.status, 'failed');
+    assert.ok(after.finishedAt instanceof Date);
+    assert.match(after.log, /reclaimed after a runner restart/i);
+  });
+
+  test('reclaimOrphanedBuilds is a no-op when nothing is stranded', async () => {
+    await svc.enqueueBuild({ triggeredBy: adminId, reason: 'one' });
+    // Left pending, never claimed — reclaim only touches 'running' builds.
+    assert.equal(await svc.reclaimOrphanedBuilds(), 0);
+    assert.equal(await SiteBuild.countDocuments({ status: 'pending' }), 1);
+  });
 });

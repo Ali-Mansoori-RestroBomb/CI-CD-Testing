@@ -3,12 +3,19 @@
 
 import { test, beforeEach, afterEach, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, rm, readlink, symlink } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, rm, readlink, symlink, utimes } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { releaseName, publishRelease, rollbackTo, listReleases } from './siteRelease.js';
+import {
+  releaseName,
+  publishRelease,
+  rollbackTo,
+  listReleases,
+  pruneReleases,
+  withReleaseLock,
+} from './siteRelease.js';
 
 describe('siteRelease', () => {
   let root, outDir, releasesDir, currentLink;
@@ -133,5 +140,72 @@ describe('siteRelease', () => {
 
   test('listReleases on a fresh install is empty rather than an error', async () => {
     assert.deepEqual(await listReleases(join(root, 'nothing-here')), []);
+  });
+
+  test('pruneReleases skips entirely when current cannot be read as a symlink — never guess what is live', async () => {
+    // Seeded directly on disk: publishRelease's own repoint would immediately
+    // turn `current` back into a valid symlink before prune ever ran, so an
+    // unreadable-current corruption can only be observed below the public API.
+    for (const name of ['r1', 'r2', 'r3', 'r4']) {
+      await mkdir(join(releasesDir, name), { recursive: true });
+      await writeFile(join(releasesDir, name, 'index.html'), name);
+    }
+    // A regular file where a symlink is expected: readlink throws EINVAL, not
+    // ENOENT — the branch that must refuse to prune rather than guess.
+    await writeFile(currentLink, 'not a symlink');
+
+    await pruneReleases({ releasesDir, currentLink, keep: 1 });
+
+    for (const name of ['r1', 'r2', 'r3', 'r4']) {
+      assert.equal(existsSync(join(releasesDir, name)), true, `${name} must survive when current is unreadable`);
+    }
+  });
+
+  test('withReleaseLock: a second acquirer waits for the first to release', async () => {
+    const order = [];
+    const first = withReleaseLock(releasesDir, async () => {
+      order.push('first-start');
+      await new Promise((r) => setTimeout(r, 300));
+      order.push('first-end');
+    });
+    // Let `first` actually win the lock before `second` tries.
+    await new Promise((r) => setTimeout(r, 20));
+    const second = withReleaseLock(releasesDir, async () => {
+      order.push('second-start');
+    });
+
+    await Promise.all([first, second]);
+    assert.deepEqual(order, ['first-start', 'first-end', 'second-start']);
+  });
+
+  test('withReleaseLock: a lock older than the stale threshold is broken', async () => {
+    const lockPath = join(releasesDir, '..', '.release-lock');
+    await mkdir(lockPath); // simulates a lock abandoned by a crashed holder
+    const longAgo = new Date(Date.now() - 5 * 60 * 1000); // well past the 60s threshold
+    await utimes(lockPath, longAgo, longAgo);
+
+    const start = Date.now();
+    await withReleaseLock(releasesDir, async () => {});
+    const elapsed = Date.now() - start;
+
+    // Breaking a stale lock is immediate; only an unbroken stale lock would
+    // fall through to the ~5s bounded wait-and-timeout path.
+    assert.ok(elapsed < 2000, `stale lock should be broken immediately, took ${elapsed}ms`);
+    assert.equal(existsSync(lockPath), false, 'the lock is released after use');
+  });
+
+  test('withReleaseLock: releases the lock even when fn throws', async () => {
+    const lockPath = join(releasesDir, '..', '.release-lock');
+    await assert.rejects(
+      () => withReleaseLock(releasesDir, async () => { throw new Error('boom'); }),
+      /boom/
+    );
+    assert.equal(existsSync(lockPath), false, 'the lock must not be left behind after a throw');
+
+    // A prompt second acquire proves the lock was actually released, not just
+    // eventually broken as stale after the multi-second wait.
+    const start = Date.now();
+    await withReleaseLock(releasesDir, async () => {});
+    assert.ok(Date.now() - start < 1000, 'lock was released promptly, not left for the stale-timeout path');
   });
 });

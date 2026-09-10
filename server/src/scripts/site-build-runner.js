@@ -14,7 +14,7 @@ import { join } from 'node:path';
 import { rm, mkdir } from 'node:fs/promises';
 import mongoose from 'mongoose';
 
-import { claimNextBuild, finishBuild } from '../services/siteBuild.service.js';
+import { claimNextBuild, finishBuild, recordBuildPgid, reclaimOrphanedBuilds } from '../services/siteBuild.service.js';
 import { publishRelease, releaseName } from '../services/siteRelease.js';
 
 const POLL_MS = 10000;
@@ -27,7 +27,7 @@ const CURRENT_LINK = process.env.WEBSITE_CURRENT_LINK || join(WEBSITE_DIR, 'curr
 const OUT_DIR = join(WEBSITE_DIR, 'out');
 
 /** Run `npm run build` under nice so it cannot starve the API on this box. */
-async function runBuild() {
+async function runBuild(buildId) {
   // out/ is shared across builds, not per-build. If a previous build's
   // process was orphaned past its timeout (see below) and is still writing
   // here, starting the next build into the same directory could produce a
@@ -49,6 +49,19 @@ async function runBuild() {
         CMS_BUILD_TOKEN: process.env.CMS_BUILD_TOKEN,
       },
     });
+
+    // detached: true makes `child` the leader of its own process group, so
+    // its pid IS the pgid. Record it so that if THIS runner dies mid-build
+    // (crash, deploy, memory cap), the next runner's startup sweep
+    // (reclaimOrphanedBuilds) can find and kill the orphaned group instead of
+    // leaving it to keep writing into out/ underneath a fresh build. Best
+    // effort — fire-and-forget; losing this write only means the eventual
+    // reclaim can't kill the group, not that the build fails to be reclaimed.
+    if (child.pid) {
+      recordBuildPgid({ buildId, pgid: child.pid }).catch((err) => {
+        console.error(`[runner] failed to record pgid for build ${buildId}: ${err.message}`);
+      });
+    }
 
     let output = '';
     const capture = (chunk) => { output += chunk.toString(); };
@@ -92,7 +105,7 @@ async function drainOnce() {
   if (!build) return false;
 
   console.log(`[runner] building ${build._id} (${build.reason})`);
-  const { code, output } = await runBuild();
+  const { code, output } = await runBuild(build._id);
 
   if (code !== 0) {
     // The symlink is untouched, so the site keeps serving the last good build.
@@ -119,6 +132,16 @@ async function drainOnce() {
 
 async function main() {
   await mongoose.connect(process.env.MONGODB_URI);
+
+  // A previous runner (crash, deploy, memory cap) may have died mid-build,
+  // leaving a SiteBuild stuck in 'running' and possibly a detached process
+  // group still writing into out/. Reclaim before this runner starts its own
+  // build into that same directory.
+  const reclaimed = await reclaimOrphanedBuilds();
+  if (reclaimed > 0) {
+    console.log(`[runner] reclaimed ${reclaimed} build(s) orphaned by a previous runner`);
+  }
+
   console.log(`[runner] ${RUNNER_ID} watching for builds`);
   for (;;) {
     try {
