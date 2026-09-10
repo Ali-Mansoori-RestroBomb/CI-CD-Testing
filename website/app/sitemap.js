@@ -1,6 +1,6 @@
 export const dynamic = 'force-static';
 
-import { BLOG_POSTS } from '@/data/blog/posts';
+import { fetchPublishedPosts } from '../lib/cms.js';
 
 const SITE = 'https://restrobomb.com';
 const LAUNCH = new Date('2026-05-24');
@@ -14,7 +14,7 @@ const withAlternates = (path) => ({
   },
 });
 
-export default function sitemap() {
+export default async function sitemap() {
   const staticRoutes = [
     { path: '/', priority: 1.0, changeFrequency: 'weekly' },
     { path: '/pricing', priority: 0.9, changeFrequency: 'weekly' },
@@ -36,9 +36,14 @@ export default function sitemap() {
     { path: '/terms', priority: 0.3, changeFrequency: 'yearly' },
   ];
 
-  // Drafts have no route — [slug]/page.js does not generate them — so listing
-  // one here is submitting a 404 to Google.
-  const blogEntries = Object.values(BLOG_POSTS).filter((p) => !p.draft).map((post) => {
+  // fetchPublishedPosts() only ever returns published posts — an unpublished
+  // one has no route ([slug]/page.js only generates published slugs) — so
+  // nothing here needs to filter that out itself. This also means the
+  // sitemap follows the same fail-loud rule as the blog pages: an unset
+  // CMS_BUILD_URL/CMS_BUILD_TOKEN or a failed fetch fails the build instead
+  // of publishing a sitemap with no posts in it.
+  const posts = await fetchPublishedPosts();
+  const blogEntries = posts.map((post) => {
     const path = `/blog/${post.slug}`;
     return {
       url: `${SITE}${path}`,

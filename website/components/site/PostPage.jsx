@@ -12,16 +12,19 @@ import { breadcrumbSchema } from '../../lib/seo/schema';
 /**
  * One post.
  *
- * The article body is JSX inside data/blog/posts.jsx and carries light-theme
- * Tailwind classes — `text-gray-900`, `border-gray-300` and so on — a hundred
- * and twenty of them across ten posts. Rewriting all of that inline is a
- * mechanical edit with real risk of breaking a paragraph nobody re-reads, so
- * the body keeps `.rb-legacy`, the documented bridge in globals.css that
- * remaps those eleven utilities onto the dark palette. The chrome around it —
- * header, meta, related, footer — is written properly.
+ * The article body is MDX fetched from the CMS at build time
+ * (`lib/cms.js#fetchPublishedPosts`) and rendered through `MDXRemote` with
+ * the component palette in `mdx-components.jsx`, inside `.rb-prose`.
+ *
+ * `.rb-legacy` is kept below as a CSS bridge only — it remaps a set of
+ * light-theme Tailwind utilities (`text-gray-900`, `border-gray-300` and so
+ * on) onto the dark palette, for whichever migrated posts' MDX still carries
+ * them from the original hand-written JSX bodies. New posts written directly
+ * in the CMS editor don't need it. Whether anything still depends on it is a
+ * separate cleanup, not this one.
  *
  * `.rb-prose` handles the parts the bridge cannot: heading sizes and link
- * colour, which the posts do not set at all and which inherit badly.
+ * colour, which posts do not set at all and which inherit badly.
  */
 export default function PostPage({ post, children, related = [] }) {
   const crumbs = breadcrumbSchema([

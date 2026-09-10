@@ -92,6 +92,24 @@ describe('validateForPublish', () => {
     assert.ok(rules(result).includes('bad_category'));
   });
 
+  // Addendum §7(d): this used to be caught only by lib/pricing.test.js
+  // scanning posts.jsx as source text. Once content lives in MongoDB, that
+  // scan sees nothing — the rule has to run where a post actually goes live.
+  test('a body claiming full pricing is published on the site blocks publish', () => {
+    const result = validateForPublish(cleanPost({
+      body: 'Unlike other tools, our price is on the website, no calls needed.',
+    }));
+    assert.equal(result.ok, false);
+    assert.ok(rules(result).includes('pricing_boast'));
+  });
+
+  test('ordinary prose that mentions price without boasting does not block publish', () => {
+    const result = validateForPublish(cleanPost({
+      body: 'Our price varies depending on your menu size and the add-ons you pick.',
+    }));
+    assert.equal(result.ok, true);
+  });
+
   test('every violation is reported at once, not one at a time', () => {
     // An editor fixing one problem only to find another is a bad afternoon.
     const result = validateForPublish(cleanPost({
