@@ -129,6 +129,7 @@ export class ReleaseLockHeldError extends Error {
     super(`The site release lock is held by another publish or rollback — gave up after waiting ${waitedMs}ms`);
     this.name = 'ReleaseLockHeldError';
     this.code = 'RELEASE_LOCK_HELD';
+    this.status = 409;
   }
 }
 
@@ -235,7 +236,11 @@ export async function rollbackTo({ releasesDir, currentLink, name }) {
   return withReleaseLock(async () => {
     const releasePath = join(releasesDir, name);
     const stats = await stat(releasePath).catch(() => null);
-    if (!stats?.isDirectory()) throw new Error(`Release "${name}" not found`);
+    if (!stats?.isDirectory()) {
+      const err = new Error(`Release "${name}" not found`);
+      err.status = 404;
+      throw err;
+    }
     await repoint(currentLink, releasePath);
     return releasePath;
   });

@@ -1,5 +1,9 @@
+import { join, basename } from 'node:path';
+import { readlink } from 'node:fs/promises';
 import * as posts from '../services/blogPost.service.js';
 import * as builds from '../services/siteBuild.service.js';
+import * as release from '../services/siteRelease.js';
+import { canPublish } from '../services/blogPost.service.js';
 import BlogPost from '../models/BlogPost.js';
 
 const LIST_FIELDS = '-body';
@@ -106,4 +110,53 @@ export async function getLatestBuild(req, res, next) {
   try {
     res.json({ build: await builds.latestBuild() });
   } catch (err) { next(err); }
+}
+
+/** Release names are directory names we generate; nothing else is valid. */
+const RELEASE_NAME = /^[0-9]{8}-[0-9]{6}$|^r[0-9]+$/;
+
+function releasePaths() {
+  const websiteDir = process.env.WEBSITE_DIR || join(process.cwd(), '..', 'website');
+  return {
+    releasesDir: process.env.WEBSITE_RELEASES_DIR || join(websiteDir, 'releases'),
+    currentLink: process.env.WEBSITE_CURRENT_LINK || join(websiteDir, 'current'),
+  };
+}
+
+export async function listReleases(req, res, next) {
+  try {
+    const { releasesDir, currentLink } = releasePaths();
+    const names = await release.listReleases(releasesDir);
+    const live = await readlink(currentLink).catch(() => '');
+    // Compare by basename, not by full joined path: the runner that writes
+    // `current` and this API server each build `releasesDir` independently
+    // from their own env/cwd, so the stored symlink target and a `join(...)`
+    // built here are not reliably the same string even for the same
+    // directory. basename is the one representation both sides agree on.
+    const liveName = live ? basename(live) : '';
+    res.json({
+      releases: names.map((name) => ({ name, current: liveName === name })),
+    });
+  } catch (err) { next(err); }
+}
+
+export async function rollback(req, res, next) {
+  try {
+    if (!canPublish(req.user)) {
+      return res.status(403).json({ error: 'You do not have permission to roll back the site' });
+    }
+    const { name } = req.params;
+    if (!RELEASE_NAME.test(name)) {
+      return res.status(400).json({ error: 'That is not a release name' });
+    }
+    // No pre-check that the release exists: that would reopen a
+    // check-then-act gap where a concurrent publish's prune deletes it
+    // between the check and the swap. rollbackTo does its existence check
+    // inside the lease for exactly this reason — let it throw and map that.
+    const { releasesDir, currentLink } = releasePaths();
+    const path = await release.rollbackTo({ releasesDir, currentLink, name });
+    res.json({ release: { name, path } });
+  } catch (err) {
+    sendError(res, next, err);
+  }
 }
