@@ -16,7 +16,21 @@ const read = (p) => readFileSync(p, 'utf8');
 function quotedList(source, marker) {
   const start = source.indexOf(marker);
   assert.notEqual(start, -1, `could not find ${marker}`);
-  const block = source.slice(start, source.indexOf(']', start));
+
+  // Handle Mongoose schema fields where enum is nested (e.g., "permissions: { type: ..., enum: [...] }")
+  // by locating the enum: key's opening bracket before extracting the array.
+  let sliceStart = start;
+  const enumPos = source.indexOf('enum:', start);
+
+  // If enum: is found in the near vicinity, it's likely nested; find its opening bracket
+  if (enumPos !== -1 && enumPos - start < 200) {
+    const enumBracket = source.indexOf('[', enumPos);
+    if (enumBracket !== -1) {
+      sliceStart = enumBracket;
+    }
+  }
+
+  const block = source.slice(sliceStart, source.indexOf(']', sliceStart));
   return [...block.matchAll(/'([a-z_]+)'/g)].map(([, v]) => v);
 }
 
