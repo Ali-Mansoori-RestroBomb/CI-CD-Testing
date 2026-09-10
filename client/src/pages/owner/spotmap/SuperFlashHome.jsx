@@ -21,17 +21,16 @@ import { orderCategories } from '../../../utils/categoryOrder.js';
 
 const rupee = (n) => `₹${Number(n || 0)}`;
 
-// Exact tokens from FlashHome.jsx (CARD/LANE_HEADER) — same card family, same
-// sticky-header treatment, so scrolling from one screen's visual grammar to
-// the other never happens because they're now literally the same grammar.
-// No padding here — with showImages on, the photo tile has to bleed to the
-// card's own rounded edge (OrderScreen.jsx:1915-1946 does the same: padding
-// lives on the "Info" block below the photo, not on the card itself).
+// Row card, not a tall tile: a small thumbnail beside the name/price rather
+// than a bled-full-width photo. A rush-line screen's whole point is "more of
+// the menu visible at once" — a photo occupying 2/3 of a card's height only
+// wastes vertical space this screen is supposed to be saving. Shadow/radius/
+// press-motion tokens still match FlashHome's card family.
 const ITEM_CARD =
-  'relative flex flex-col items-center overflow-hidden rounded-2xl bg-white text-center ' +
+  'relative flex items-center gap-2 overflow-hidden rounded-xl bg-white px-2 py-2 text-left ' +
   'shadow-[0_1px_2px_rgba(12,10,9,0.05),0_10px_22px_-16px_rgba(12,10,9,0.35)] ' +
   'transition active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 ' +
-  'min-h-[104px] cursor-pointer';
+  'min-h-[60px] cursor-pointer';
 
 const CATEGORY_HEADER =
   'sticky top-0 z-10 -mx-4 mb-2 bg-[#f6f6f4]/90 px-4 py-1.5 text-xs font-bold uppercase ' +
@@ -140,7 +139,11 @@ export default function SuperFlashHome({ restaurantId, restaurant, menu, categor
             <h3 className={CATEGORY_HEADER}>
               {category}
             </h3>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+            {/* Wide, short row cards (not tall square tiles) pack far more of the
+                menu into one screen — a 3-4 column grid of ~60px rows shows
+                20-30+ items above the fold on a counter monitor, versus ~8 tall
+                tiles before. */}
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
               {items.map((m, idx) => {
                 const qty = qtyFor(m._id);
                 const optioned = hasOptions(m);
@@ -154,7 +157,7 @@ export default function SuperFlashHome({ restaurantId, restaurant, menu, categor
                     onClick={() => handleTap(m)}
                     aria-label={`${m.name} — ${rupee(effective)}`}
                     className={ITEM_CARD}
-                    style={{ borderTop: `4px solid ${colour}` }}
+                    style={{ borderLeft: `4px solid ${colour}` }}
                   >
                     {/* Fast-key keycap — visual parity with OrderScreen.jsx:1885-1894
                         (keyboard-only, hidden on touch); this screen has no key
@@ -162,7 +165,7 @@ export default function SuperFlashHome({ restaurantId, restaurant, menu, categor
                         yet the same behavior. */}
                     {idx < 9 && (
                       <span
-                        className="absolute top-1.5 left-1.5 z-10 max-md:hidden bg-slate-900 text-white rounded-[5px] text-[11px] font-black leading-none px-1.5 py-[3px]"
+                        className="absolute top-1 left-1 z-10 max-md:hidden bg-slate-900 text-white rounded-[4px] text-[10px] font-black leading-none px-1 py-[2px]"
                         style={{ fontFamily: 'monospace' }}
                         aria-hidden="true"
                       >
@@ -170,22 +173,23 @@ export default function SuperFlashHome({ restaurantId, restaurant, menu, categor
                       </span>
                     )}
                     {qty > 0 ? (
-                      <span className={`absolute top-1.5 right-1.5 z-10 bg-gradient-to-b from-blue-600 to-blue-700 text-white rounded-full text-[11px] font-black min-w-[20px] h-5 items-center justify-center px-1 shadow-md ${optioned ? 'flex' : 'hidden md:flex'}`}>
+                      <span className={`absolute top-1 right-1 z-10 bg-gradient-to-b from-blue-600 to-blue-700 text-white rounded-full text-[11px] font-black min-w-[20px] h-5 items-center justify-center px-1 shadow-md ${optioned ? 'flex' : 'hidden md:flex'}`}>
                         {qty}
                       </span>
                     ) : m.isVeg ? (
                       <span
-                        className="absolute top-2 right-2 z-10 w-3 h-3 rounded-full border-2 border-white"
+                        className="absolute top-1.5 right-1.5 z-10 w-2.5 h-2.5 rounded-full border-2 border-white"
                         style={{ backgroundColor: '#22c55e' }}
                         aria-label="Veg"
                       />
                     ) : null}
 
-                    {/* Photo / colour tile — same gate + fallback as OrderScreen.jsx:1915-1946. */}
+                    {/* Small thumbnail, not a full-bleed photo — same gate + fallback as
+                        OrderScreen.jsx:1915-1946, just sized for a compact row. */}
                     {showImages && (
                       <div
                         data-testid="menu-tile-media"
-                        className="aspect-[4/3] w-full flex items-center justify-center overflow-hidden"
+                        className="h-11 w-11 shrink-0 rounded-lg flex items-center justify-center overflow-hidden"
                         style={
                           m.imageUrl
                             ? { backgroundImage: `url(${m.imageUrl})`, backgroundSize: 'cover', backgroundPosition: 'center', backgroundColor: `${colour}22` }
@@ -193,26 +197,26 @@ export default function SuperFlashHome({ restaurantId, restaurant, menu, categor
                         }
                       >
                         {!m.imageUrl && (
-                          <span className="text-[28px] font-black leading-none select-none" style={{ color: colour, opacity: 0.55 }} aria-hidden="true">
+                          <span className="text-sm font-black leading-none select-none" style={{ color: colour, opacity: 0.55 }} aria-hidden="true">
                             {(m.name || '?').trim().charAt(0).toUpperCase()}
                           </span>
                         )}
                       </div>
                     )}
 
-                    <div className={`flex flex-col items-center text-center ${showImages ? 'p-2' : `px-2.5 py-3 min-h-[104px] justify-center${idx < 9 ? ' md:pl-7' : ''}`}`}>
-                    <span className="text-sm font-semibold text-slate-800 leading-tight">{m.name}</span>
+                    <div className="min-w-0 flex-1">
+                    <span className="block w-full truncate text-sm font-semibold text-slate-800 leading-tight">{m.name}</span>
                     {/* Price-override offers (item.offerPrice, baked in server-side) drop the
                         price automatically — same markup as OrderScreen.jsx's hasOffer display
                         (struck-through base + effective price + "offer" tag). Silent/automatic:
                         no offers-rail or badge is added to this grid beyond this per-item price. */}
-                    <span className="mt-1.5 flex items-center justify-center gap-1 flex-wrap">
+                    <span className="mt-0.5 flex items-center gap-1 flex-wrap">
                       {hasOffer ? (
                         <>
-                          <span className="line-through tabular-nums text-sm text-slate-400 font-medium">{rupee(base)}</span>
-                          <span className="text-lg font-black tabular-nums tracking-tight text-orange-600">{rupee(effective)}</span>
-                          <span className="inline-flex items-center gap-0.5 bg-orange-100 text-orange-700 rounded px-1 py-0.5 text-[10px] font-black leading-none">
-                            <svg className="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
+                          <span className="line-through tabular-nums text-xs text-slate-400 font-medium">{rupee(base)}</span>
+                          <span className="text-sm font-black tabular-nums tracking-tight text-orange-600">{rupee(effective)}</span>
+                          <span className="inline-flex items-center gap-0.5 bg-orange-100 text-orange-700 rounded px-1 py-0.5 text-[9px] font-black leading-none">
+                            <svg className="w-2 h-2" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
                               <path d="M20.59 13.41 13.42 20.6a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82Z" />
                               <circle cx="7" cy="7" r="1.5" />
                             </svg>
@@ -220,12 +224,13 @@ export default function SuperFlashHome({ restaurantId, restaurant, menu, categor
                           </span>
                         </>
                       ) : (
-                        <span className="text-lg font-black tabular-nums tracking-tight text-slate-900">{rupee(base)}</span>
+                        <span className="text-sm font-black tabular-nums tracking-tight text-slate-900">{rupee(base)}</span>
                       )}
                     </span>
+                    </div>
                     {qty > 0 && !optioned && (
                       <span
-                        className="mt-1.5 inline-flex items-center overflow-hidden rounded-xl bg-blue-50 border border-blue-100"
+                        className="shrink-0 inline-flex items-center overflow-hidden rounded-lg bg-blue-50 border border-blue-100"
                         onClick={(e) => e.stopPropagation()}
                       >
                         <span
@@ -233,23 +238,22 @@ export default function SuperFlashHome({ restaurantId, restaurant, menu, categor
                           tabIndex={0}
                           aria-label="Decrease quantity"
                           onClick={(e) => { e.stopPropagation(); decDirect(m._id); }}
-                          className="flex h-8 w-8 select-none items-center justify-center text-lg font-black text-blue-600"
+                          className="flex h-7 w-7 select-none items-center justify-center text-base font-black text-blue-600"
                         >
                           −
                         </span>
-                        <span className="w-6 select-none text-center text-sm font-black tabular-nums text-slate-900">{qty}</span>
+                        <span className="w-5 select-none text-center text-xs font-black tabular-nums text-slate-900">{qty}</span>
                         <span
                           role="button"
                           tabIndex={0}
                           aria-label="Increase quantity"
                           onClick={(e) => { e.stopPropagation(); addDirect(m); }}
-                          className="flex h-8 w-8 select-none items-center justify-center text-lg font-black text-blue-600"
+                          className="flex h-7 w-7 select-none items-center justify-center text-base font-black text-blue-600"
                         >
                           +
                         </span>
                       </span>
                     )}
-                    </div>
                   </button>
                 );
               })}
