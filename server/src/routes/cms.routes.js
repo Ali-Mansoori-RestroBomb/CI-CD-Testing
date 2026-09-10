@@ -16,6 +16,7 @@ router.patch('/posts/:id', ...write(), cms.updatePost);
 router.post('/posts/:id/transition', ...write(), cms.transitionPost);
 router.get('/posts/:id/revisions', ...write(), cms.listRevisions);
 router.post('/posts/:id/revisions/:revisionId/restore', ...write(), cms.restoreRevision);
+router.post('/posts/:id/ai-draft', ...write(), cms.draftWithAi);
 router.get('/build/latest', ...write(), cms.getLatestBuild);
 router.get('/releases', ...write(), cms.listReleases);
 router.post('/releases/:name/rollback', ...write(), cms.rollback);

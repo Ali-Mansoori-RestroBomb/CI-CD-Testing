@@ -4,6 +4,7 @@ import * as posts from '../services/blogPost.service.js';
 import * as builds from '../services/siteBuild.service.js';
 import * as release from '../services/siteRelease.js';
 import { canPublish } from '../services/blogPost.service.js';
+import { draftPost } from '../services/blogDraft.service.js';
 import BlogPost from '../models/BlogPost.js';
 
 const LIST_FIELDS = '-body';
@@ -159,4 +160,26 @@ export async function rollback(req, res, next) {
   } catch (err) {
     sendError(res, next, err);
   }
+}
+
+export async function draftWithAi(req, res, next) {
+  try {
+    const post = await BlogPost.findById(req.params.id).lean();
+    if (!post) return res.status(404).json({ error: 'Post not found' });
+
+    const draft = await draftPost({
+      title: req.body.title || post.title,
+      keywords: req.body.keywords || post.keywords,
+      category: req.body.category || post.category,
+    });
+
+    const saved = await posts.savePost({
+      postId: req.params.id,
+      data: draft,
+      actor: req.user,
+      note: 'AI draft',
+      aiGenerated: true,
+    });
+    res.json({ post: saved });
+  } catch (err) { sendError(res, next, err); }
 }
