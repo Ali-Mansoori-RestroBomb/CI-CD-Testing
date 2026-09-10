@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
-import { assertPublishable, normalizePost } from './cms.js';
+import { assertPublishable, normalizePost, UNSAFE_MARKUP } from './cms.js';
 
 function post(overrides = {}) {
   return {
@@ -129,6 +129,54 @@ describe('assertPublishable', () => {
     // The word boundary must not fire mid-word: "<scripts>" is a made-up
     // tag name, not the dangerous element, and "t" -> "s" is not a boundary.
     assert.doesNotThrow(() => assertPublishable([post({ body: 'See our <scripts>library</scripts> page.' })]));
+  });
+});
+
+// Final review I2: deferred at ledger line 265, now closed on both sides.
+describe('assertPublishable: document-level tags', () => {
+  test('<base>, <meta>, <style> and <link> in a body throw', () => {
+    // <base href> retargets every relative link on the page; <meta
+    // httpEquiv="refresh"> redirects the reader; <style>/<link> restyle or
+    // pull in a stylesheet from anywhere.
+    assert.throws(() => assertPublishable([post({ body: '<base href="https://evil.example/" />' })]), /<base>/);
+    assert.throws(() => assertPublishable([post({ body: '<meta httpEquiv="refresh" content="0;url=x" />' })]), /<meta>/);
+    assert.throws(() => assertPublishable([post({ body: '<style>{"p{color:red}"}</style>' })]), /<style>/);
+    assert.throws(() => assertPublishable([post({ body: '<link rel="stylesheet" href="x.css" />' })]), /<link>/);
+  });
+
+  test('words that merely start with those tag names are not blocked', () => {
+    assert.doesNotThrow(() => assertPublishable([post({ body: 'A <baseline>, <metadata>, <styled> and <links> page.' })]));
+  });
+});
+
+// One rule list, two enforcement points: the server refuses the post at
+// publish (where an editor can fix it), and this build refuses it again
+// against the exact bytes that ship. The website build cannot import from
+// server/ (Next's build root is website/), so the list is written twice and
+// this test is what keeps the two copies identical.
+describe('unsafe-markup parity with the server', () => {
+  test('lib/cms.js and server blogPolicy.js hold the identical rule list', async () => {
+    const { UNSAFE_MARKUP: serverRules } = await import('../../server/src/services/blogPolicy.js');
+    const shape = (rules) => rules.map(([re, description]) => [re.source, re.flags, description]);
+    assert.deepEqual(shape(UNSAFE_MARKUP), shape(serverRules));
+  });
+});
+
+// Final review I5: GFM tables (and the styled table/th/td components) only
+// exist if the renderer runs remark-gfm. Adding options must not switch
+// off next-mdx-remote's JavaScript blocking, which defaults to on only
+// while nobody sets it.
+describe('post renderer options', () => {
+  const pageSource = () => readFileSync(
+    join(dirname(fileURLToPath(import.meta.url)), '..', 'app', 'blog', '[slug]', 'page.js'), 'utf8');
+
+  test('app/blog/[slug]/page.js renders with remark-gfm', () => {
+    assert.match(pageSource(), /import remarkGfm from 'remark-gfm'/);
+    assert.match(pageSource(), /remarkPlugins:\s*\[remarkGfm\]/);
+  });
+
+  test('it never turns JavaScript blocking off', () => {
+    assert.doesNotMatch(pageSource(), /blockJS\s*:\s*false|blockDangerousJS\s*:\s*false/);
   });
 });
 

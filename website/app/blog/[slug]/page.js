@@ -1,4 +1,5 @@
 import { MDXRemote } from 'next-mdx-remote/rsc';
+import remarkGfm from 'remark-gfm';
 import PostPage from '../../../components/site/PostPage';
 import { mdxComponents } from '../../../components/site/mdx-components';
 import { fetchPublishedPosts, fetchPostBySlug } from '../../../lib/cms';
@@ -50,8 +51,21 @@ export default async function BlogPost({ params }) {
   return (
     <PostPage post={post} related={related}>
       <div className="rb-prose">
-        <MDXRemote source={post.body} components={mdxComponents} />
+        <MDXRemote source={post.body} components={mdxComponents} options={MDX_OPTIONS} />
       </div>
     </PostPage>
   );
 }
+
+/*
+ * remark-gfm gives posts real tables (styled by mdx-components' table/th/td),
+ * which the spec promises; without it they render as raw pipes. The server
+ * compiles with the same plugin at publish (blogPolicy.mdxCompileError), so
+ * both sides agree on what parses.
+ *
+ * Only `mdxOptions` is set. next-mdx-remote 6 defaults `blockJS` and
+ * `blockDangerousJS` to true when they are absent, which is what strips MDX
+ * JavaScript expressions from post bodies. Never set either to false here —
+ * lib/blog.test.js checks for it.
+ */
+const MDX_OPTIONS = { mdxOptions: { remarkPlugins: [remarkGfm] } };

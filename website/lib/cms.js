@@ -27,11 +27,25 @@ const PUBLIC_TEXT_FIELDS = ['title', 'metaTitle', 'metaDescription'];
  * *expressions* by default: v6 does not block raw JSX *elements*, so a
  * <script> or <iframe> in a post body still renders into the built page. The
  * two protections cover different attacks — see task-11-addendum.md §3.
+ *
+ * <base>, <meta>, <style> and <link> are document-level tags: a <base href>
+ * retargets every relative link on the page, <meta httpEquiv="refresh">
+ * redirects the reader, and <style>/<link> restyle it from anywhere.
+ *
+ * The server refuses the same list at publish (server/src/services/
+ * blogPolicy.js `UNSAFE_MARKUP`), so a bad body is stopped where an editor
+ * can fix it instead of failing every later build. This build cannot import
+ * from server/, so the list is kept in both places and blog.test.js asserts
+ * the two are identical. Change both together.
  */
-const UNSAFE_MARKUP = [
+export const UNSAFE_MARKUP = [
   [/<script\b/i, '<script> in the body'],
   [/<iframe\b/i, '<iframe> in the body'],
   [/<(object|embed)\b/i, '<object>/<embed> in the body'],
+  [/<base\b/i, '<base> in the body'],
+  [/<meta\b/i, '<meta> in the body'],
+  [/<style\b/i, '<style> in the body'],
+  [/<link\b/i, '<link> in the body'],
   [/\bon[a-z]+\s*=\s*["']/i, 'an inline event handler in the body'],
   [/javascript:/i, 'a javascript: URL in the body'],
 ];

@@ -78,7 +78,7 @@ export async function publishedSlugs() {
  */
 async function assertMeetsLivePolicy(post) {
   if (post.status !== 'published') return;
-  const result = validateForPublish(post.toObject(), { publishedSlugs: await publishedSlugs() });
+  const result = await validateForPublish(post.toObject(), { publishedSlugs: await publishedSlugs() });
   if (!result.ok) throw new PolicyError(result.violations);
 }
 
@@ -176,7 +176,7 @@ export async function transition({ postId, to, actor }) {
     // before validating so `date` is never the reason a publish fails; a
     // refused publish throws before save, so nothing persists.
     if (!String(post.date ?? '').trim()) post.date = publishDay();
-    const result = validateForPublish(post.toObject(), { publishedSlugs: await publishedSlugs() });
+    const result = await validateForPublish(post.toObject(), { publishedSlugs: await publishedSlugs() });
     if (!result.ok) throw new PolicyError(result.violations);
     if (!post.publishedAt) post.publishedAt = new Date();
     // Publishing is the editor's sign-off on an AI draft's facts.

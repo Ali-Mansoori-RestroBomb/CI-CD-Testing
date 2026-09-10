@@ -205,7 +205,7 @@ if (process.argv[1]?.endsWith('migrate-blog-to-cms.mjs')) {
     // Addendum §5: validate exactly what is about to be written, for every
     // post that will publish — before this script writes anything.
     if (isPublished) {
-      const { ok, violations } = validateForPublish(doc, { publishedSlugs: [...publishedSlugs] });
+      const { ok, violations } = await validateForPublish(doc, { publishedSlugs: [...publishedSlugs] });
       if (ok) {
         console.log(`  ✓ policy: publishable`);
       } else {
