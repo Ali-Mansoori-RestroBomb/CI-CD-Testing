@@ -50,12 +50,34 @@ In the body you may use these components and no others:
 /** Pull `key: value` pairs out of a leading --- fenced block. */
 function splitFrontmatter(text) {
   const match = text.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
-  if (!match) return { meta: {}, body: text.trim() };
-  const meta = {};
-  for (const [, key, value] of match[1].matchAll(/^([a-zA-Z]+):\s*(.*)$/gm)) {
-    meta[key] = value.trim();
+  if (match) {
+    const meta = {};
+    for (const [, key, value] of match[1].matchAll(/^([a-zA-Z]+):\s*(.*)$/gm)) {
+      meta[key] = value.trim();
+    }
+    return { meta, body: match[2].trim() };
   }
-  return { meta, body: match[2].trim() };
+
+  // Opened a fence but never closed it: the reply is not "no frontmatter",
+  // it's a truncated/malformed one. Falling through to "the whole reply is
+  // the body" would leak the frontmatter lines into the post and blank out
+  // metaTitle/metaDescription. The fault is upstream (the model), not the
+  // post being saved, so this is thrown rather than silently degraded.
+  if (/^---\r?\n/.test(text)) {
+    const err = new Error('The model opened a frontmatter fence but never closed it');
+    err.status = 502;
+    throw err;
+  }
+
+  // Genuinely no frontmatter at all: the whole reply is the body. Kept
+  // exactly as before — this fallback is intentional and tested.
+  return { meta: {}, body: text.trim() };
+}
+
+/** '' and undefined both mean "the model didn't supply this" — never ''. */
+function blankToUndefined(value) {
+  const trimmed = (value || '').trim();
+  return trimmed || undefined;
 }
 
 /**
@@ -71,7 +93,7 @@ function splitFrontmatter(text) {
 export async function draftPost({
   title, keywords = [], category, client = defaultClient, checkBudget = checkAndIncrement,
 }) {
-  if (!checkBudget()) {
+  if (!(await checkBudget())) {
     const err = new Error('The daily AI drafting limit has been reached. Try again tomorrow.');
     err.status = 429;
     throw err;
@@ -97,8 +119,11 @@ export async function draftPost({
   return {
     body,
     // Strip a brand suffix the model added rather than handing the writer a
-    // policy violation to fix by hand.
-    metaTitle: (meta.metaTitle || '').replace(/\s*\|\s*RestroBomb\s*$/i, '').trim(),
-    metaDescription: (meta.metaDescription || '').trim(),
+    // policy violation to fix by hand. A blank result becomes `undefined`,
+    // never `''` — savePost's applyWritable only overwrites a field the data
+    // actually carries, so `undefined` leaves whatever the editor already
+    // set alone instead of wiping it.
+    metaTitle: blankToUndefined((meta.metaTitle || '').replace(/\s*\|\s*RestroBomb\s*$/i, '')),
+    metaDescription: blankToUndefined(meta.metaDescription),
   };
 }

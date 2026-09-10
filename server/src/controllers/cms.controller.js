@@ -28,6 +28,21 @@ function sendError(res, next, err) {
   return next(err);
 }
 
+/**
+ * An edit that lands on a post already `published` ships now. Otherwise the
+ * change sits on the document until some *unrelated* publish elsewhere
+ * enqueues a rebuild and carries it out — with nobody having decided that
+ * specific edit should go live. A save that leaves a post out of `published`
+ * enqueues nothing; the transition into `published` already owns that.
+ */
+async function enqueueBuildIfLive(post, actor) {
+  if (post.status !== 'published') return null;
+  return builds.enqueueBuild({
+    triggeredBy: actor?.id,
+    reason: `updated live post ${post.slug}`,
+  });
+}
+
 export async function listPosts(req, res, next) {
   try {
     const filter = req.query.status ? { status: req.query.status } : {};
@@ -59,7 +74,7 @@ export async function updatePost(req, res, next) {
       actor: req.user,
       note: req.body.note || '',
     });
-    res.json({ post });
+    res.json({ post, build: await enqueueBuildIfLive(post, req.user) });
   } catch (err) { sendError(res, next, err); }
 }
 
@@ -103,7 +118,7 @@ export async function restoreRevision(req, res, next) {
       revisionId: req.params.revisionId,
       actor: req.user,
     });
-    res.json({ post });
+    res.json({ post, build: await enqueueBuildIfLive(post, req.user) });
   } catch (err) { sendError(res, next, err); }
 }
 
@@ -166,6 +181,13 @@ export async function draftWithAi(req, res, next) {
   try {
     const post = await BlogPost.findById(req.params.id).lean();
     if (!post) return res.status(404).json({ error: 'Post not found' });
+    // Draft with AI is an action on a new post, not a way to rewrite one
+    // already in flight. The check comes before the model is called: no
+    // budget spent, no API call made, for a post it was never going to save
+    // over anyway.
+    if (post.status !== 'draft') {
+      return res.status(409).json({ error: 'Draft with AI only works on a post that is still a draft' });
+    }
 
     const draft = await draftPost({
       title: req.body.title || post.title,

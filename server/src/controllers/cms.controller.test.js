@@ -202,4 +202,102 @@ describe('cms.controller', () => {
     await ctrl.getLatestBuild({ user: editor }, res, next);
     assert.equal(res._body.build, null, 'no builds yet reads as null, not an error');
   });
+
+  // Fix round 1 / Fix A: a save to a live post ships now, not on the next
+  // unrelated publish.
+  test("an editor's PATCH to a published post enqueues exactly one build", async () => {
+    const post = await svc.createPost({ data: goodData(), actor: editor });
+    await svc.transition({ postId: post._id, to: 'in_review', actor: editor });
+    await svc.transition({ postId: post._id, to: 'published', actor: editor });
+    await SiteBuild.deleteMany({});
+
+    const res = fakeRes();
+    const { next } = collector();
+    await ctrl.updatePost(
+      { params: { id: post._id.toString() }, body: { title: 'Fixed a typo live' }, user: editor },
+      res, next
+    );
+
+    assert.equal(res._status, 200);
+    assert.equal(res._body.post.status, 'published');
+    assert.equal(await SiteBuild.countDocuments({ status: 'pending' }), 1);
+    assert.ok(res._body.build, 'the enqueued build is returned in the response');
+  });
+
+  test("an editor's PATCH to a draft enqueues no build", async () => {
+    const post = await svc.createPost({ data: goodData(), actor: editor });
+
+    const res = fakeRes();
+    const { next } = collector();
+    await ctrl.updatePost(
+      { params: { id: post._id.toString() }, body: { title: 'Still just a draft' }, user: editor },
+      res, next
+    );
+
+    assert.equal(res._status, 200);
+    assert.equal(await SiteBuild.countDocuments({}), 0);
+    assert.equal(res._body.build, null);
+  });
+
+  test("a writer's PATCH to a published post is 403 and enqueues no build", async () => {
+    const post = await svc.createPost({ data: goodData(), actor: editor });
+    await svc.transition({ postId: post._id, to: 'in_review', actor: editor });
+    await svc.transition({ postId: post._id, to: 'published', actor: editor });
+    await SiteBuild.deleteMany({});
+
+    const res = fakeRes();
+    const { next } = collector();
+    await ctrl.updatePost(
+      { params: { id: post._id.toString() }, body: { title: 'Sneaked in' }, user: writer },
+      res, next
+    );
+
+    assert.equal(res._status, 403);
+    assert.equal(await SiteBuild.countDocuments({}), 0);
+  });
+
+  test("an editor's revision restore on a published post also enqueues a build", async () => {
+    const post = await svc.createPost({ data: goodData({ title: 'Original' }), actor: editor });
+    await svc.savePost({ postId: post._id, data: { title: 'Changed' }, actor: editor });
+    const revisions = await svc.listRevisions(post._id);
+    const original = revisions[revisions.length - 1];
+    await svc.transition({ postId: post._id, to: 'in_review', actor: editor });
+    await svc.transition({ postId: post._id, to: 'published', actor: editor });
+    await SiteBuild.deleteMany({});
+
+    const res = fakeRes();
+    const { next } = collector();
+    await ctrl.restoreRevision(
+      { params: { id: post._id.toString(), revisionId: original._id.toString() }, user: editor },
+      res, next
+    );
+
+    assert.equal(res._status, 200);
+    assert.equal(await SiteBuild.countDocuments({ status: 'pending' }), 1);
+  });
+
+  // Fix round 1 / Fix A: Draft with AI is an action on a new post. The check
+  // happens before draftPost is ever called, so these never reach the model
+  // — client.messages.create is unreachable from this code path, not merely
+  // unobserved.
+  test('draftWithAi on a published post is 409', async () => {
+    const post = await svc.createPost({ data: goodData(), actor: editor });
+    await svc.transition({ postId: post._id, to: 'in_review', actor: editor });
+    await svc.transition({ postId: post._id, to: 'published', actor: editor });
+
+    const res = fakeRes();
+    const { next } = collector();
+    await ctrl.draftWithAi({ params: { id: post._id.toString() }, body: {}, user: editor }, res, next);
+    assert.equal(res._status, 409);
+  });
+
+  test('draftWithAi on an in_review post is 409', async () => {
+    const post = await svc.createPost({ data: goodData(), actor: writer });
+    await svc.transition({ postId: post._id, to: 'in_review', actor: writer });
+
+    const res = fakeRes();
+    const { next } = collector();
+    await ctrl.draftWithAi({ params: { id: post._id.toString() }, body: {}, user: writer }, res, next);
+    assert.equal(res._status, 409);
+  });
 });

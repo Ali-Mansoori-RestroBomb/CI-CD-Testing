@@ -47,6 +47,17 @@ export function canPublish(actor) {
   return actor?.role === 'root' || (actor?.permissions || []).includes('content_publish');
 }
 
+/**
+ * A post that is already live only changes at an editor's say-so — they are
+ * the approver, so they may still edit it. Anyone else (a writer holding only
+ * `content`) is refused before either write path touches the document.
+ */
+function assertCanTouchLive(post, actor) {
+  if (post.status === 'published' && !canPublish(actor)) {
+    throw fail('Only an editor can change a live post', 403);
+  }
+}
+
 export async function publishedSlugs() {
   const rows = await BlogPost.find({ status: 'published' }).select('slug').lean();
   return rows.map((r) => r.slug).sort();
@@ -87,6 +98,7 @@ export async function createPost({ data, actor }) {
 export async function savePost({ postId, data, actor, note = '', aiGenerated = false }) {
   const post = await BlogPost.findById(postId);
   if (!post) throw fail('Post not found', 404);
+  assertCanTouchLive(post, actor);
 
   // The slug only moves when it is asked to move by name. A title edit must
   // never quietly change a published URL.
@@ -139,6 +151,7 @@ export async function listRevisions(postId) {
 export async function restoreRevision({ postId, revisionId, actor }) {
   const post = await BlogPost.findById(postId);
   if (!post) throw fail('Post not found', 404);
+  assertCanTouchLive(post, actor);
   const revision = await BlogPostRevision.findOne({ _id: revisionId, postId });
   if (!revision) throw fail('Revision not found', 404);
 

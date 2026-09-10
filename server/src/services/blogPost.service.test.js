@@ -231,6 +231,57 @@ describe('blogPost.service', () => {
     assert.equal(restored.status, 'draft', 'restore brings back content, not liveness');
   });
 
+  // Fix round 1 / Fix A: nothing reaches a live post without an editor. Both
+  // write paths refuse a writer on a `published` post, and an editor may
+  // still edit one — they are the approver.
+  test('a writer cannot savePost on a published post: 403, post unchanged', async () => {
+    const post = await svc.createPost({ data: goodData(), actor: editor });
+    await svc.transition({ postId: post._id, to: 'in_review', actor: editor });
+    await svc.transition({ postId: post._id, to: 'published', actor: editor });
+
+    await assert.rejects(
+      () => svc.savePost({ postId: post._id, data: { title: 'Sneaked in' }, actor: writer }),
+      (err) => {
+        assert.equal(err.status, 403);
+        return true;
+      }
+    );
+
+    const unchanged = await BlogPost.findById(post._id);
+    assert.equal(unchanged.title, 'How To Reduce Wrong Orders');
+  });
+
+  test('a writer cannot restoreRevision on a published post: 403, post unchanged', async () => {
+    const post = await svc.createPost({ data: goodData(), actor: editor });
+    await svc.savePost({ postId: post._id, data: { title: 'A Later Draft Title' }, actor: editor });
+    const revisions = await svc.listRevisions(post._id);
+    const original = revisions[revisions.length - 1];
+
+    await svc.transition({ postId: post._id, to: 'in_review', actor: editor });
+    await svc.transition({ postId: post._id, to: 'published', actor: editor });
+
+    await assert.rejects(
+      () => svc.restoreRevision({ postId: post._id, revisionId: original._id, actor: writer }),
+      (err) => {
+        assert.equal(err.status, 403);
+        return true;
+      }
+    );
+
+    const unchanged = await BlogPost.findById(post._id);
+    assert.equal(unchanged.title, 'A Later Draft Title');
+  });
+
+  test('an editor CAN savePost on a published post: they are the approver', async () => {
+    const post = await svc.createPost({ data: goodData(), actor: editor });
+    await svc.transition({ postId: post._id, to: 'in_review', actor: editor });
+    await svc.transition({ postId: post._id, to: 'published', actor: editor });
+
+    const saved = await svc.savePost({ postId: post._id, data: { title: 'Editor Fixed A Typo' }, actor: editor });
+    assert.equal(saved.title, 'Editor Fixed A Typo');
+    assert.equal(saved.status, 'published', 'editing a live post does not change its status');
+  });
+
   test('publishedSlugs lists only published posts', async () => {
     const live = await svc.createPost({ data: goodData({ title: 'Live One' }), actor: editor });
     await svc.transition({ postId: live._id, to: 'in_review', actor: editor });

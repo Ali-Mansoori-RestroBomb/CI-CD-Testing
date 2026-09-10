@@ -69,12 +69,16 @@ describe('draftPost', () => {
     assert.doesNotMatch(result.body, /metaTitle/, 'frontmatter does not leak into the body');
   });
 
-  test('a reply with no frontmatter still yields a usable body', async () => {
+  test('a reply with no frontmatter still yields a usable body, and leaves meta undefined', async () => {
+    // Fix round 1 / Fix C: '' would wipe an existing title/description on
+    // save (applyWritable only skips `undefined`), so a reply that supplies
+    // no meta must come back as `undefined`, not `''`.
     const result = await draftPost({
       title: 'Wrong orders', keywords: [], category: 'Operations', client: fakeClient('## Just a heading\n\nWords.'),
     });
     assert.match(result.body, /Just a heading/);
-    assert.equal(result.metaTitle, '');
+    assert.equal(result.metaTitle, undefined);
+    assert.equal(result.metaDescription, undefined);
   });
 
   test('a metaTitle that repeats the brand is stripped before it reaches the editor', async () => {
@@ -117,5 +121,40 @@ describe('draftPost', () => {
       }
     );
     assert.equal(client.calls.length, 0, 'a refused budget must not spend a model call');
+  });
+
+  // Fix round 1 / Fix C: an unclosed frontmatter fence is a malformed reply,
+  // not "no frontmatter". The model genuinely ran (unlike the budget-refusal
+  // case above), but what it returned can't be trusted to become a draft.
+  test('a reply that opens a frontmatter fence but never closes it is a 502, not a corrupted draft', async () => {
+    const client = fakeClient('---\nmetaTitle: Oops\nThis just keeps going with no closing fence.');
+    await assert.rejects(
+      () => draftPost({ title: 'x', keywords: [], category: 'Operations', client }),
+      (err) => {
+        assert.equal(err.status, 502);
+        return true;
+      }
+    );
+    assert.equal(client.calls.length, 1, 'the model was actually called; the fault is in what it returned');
+  });
+
+  test("an existing post's metaTitle survives an AI draft whose reply omits it", async () => {
+    // Mirrors blogPost.service.js's applyWritable: only a field present in
+    // the data (`!== undefined`) overwrites the post. This is the actual
+    // point of returning `undefined` instead of `''` above — prove the merge
+    // it feeds actually preserves the editor's existing value.
+    const existingPost = { metaTitle: 'Original Title Set By Editor', metaDescription: 'Original description.' };
+    const draft = await draftPost({
+      title: 'x', keywords: [], category: 'Operations', client: fakeClient('## Just a heading\n\nWords.'),
+    });
+
+    const merged = { ...existingPost };
+    for (const key of ['metaTitle', 'metaDescription', 'body']) {
+      if (draft[key] !== undefined) merged[key] = draft[key];
+    }
+
+    assert.equal(merged.metaTitle, 'Original Title Set By Editor');
+    assert.equal(merged.metaDescription, 'Original description.');
+    assert.equal(merged.body, draft.body, 'body is always supplied by a draft, so it still updates');
   });
 });
