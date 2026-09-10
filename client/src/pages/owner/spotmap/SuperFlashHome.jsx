@@ -166,10 +166,16 @@ export default function SuperFlashHome({ restaurantId, restaurant, menu, categor
                     {/* Fast-key keycap — visual parity with OrderScreen.jsx:1885-1894
                         (keyboard-only, hidden on touch); this screen has no key
                         listener wired to it yet — it's the same affordance, not
-                        yet the same behavior. */}
+                        yet the same behavior.
+                        `hidden md:inline-flex`, NOT `max-md:hidden` — this app's
+                        tailwind.config.js extends `screens` with two `raw` entries
+                        (rail-v/rail-h), which suppresses `max-*` variant generation
+                        entirely (see project_fastpos_shortcut_bar_mobile memory —
+                        OrderScreen's own keyboard-hint bar has the identical bug).
+                        The mobile-first direction always works regardless. */}
                     {idx < 9 && (
                       <span
-                        className="absolute top-1 left-1 z-10 max-md:hidden bg-slate-900 text-white rounded-[4px] text-[10px] font-black leading-none px-1 py-[2px]"
+                        className="absolute top-1 left-1 z-10 hidden md:inline-flex bg-slate-900 text-white rounded-[4px] text-[10px] font-black leading-none px-1 py-[2px]"
                         style={{ fontFamily: 'monospace' }}
                         aria-hidden="true"
                       >

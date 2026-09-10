@@ -331,7 +331,15 @@ export default function SuperFlashScreen({
           screen two ways — as a step reached from FlashHome's "New order" (onBack
           provided), or, when punchScreen is 'super', as the takeaway landing screen
           itself (nothing to go "back" to, onBack omitted, button doesn't render). */}
-      <div className="shrink-0 flex flex-wrap items-center gap-1.5 border-b border-slate-100 bg-white px-3 py-1.5">
+      {/* Two predictable rows, not one row of flex-wrap chaos — cramming the
+          label, both customer fields, Skip KOT, the charge button/chips, and
+          Full screen into a single wrapping row read fine at desktop width
+          but broke on a phone: elements wrapped mid-group with no visual
+          grouping, and text overlapped (visible in a real device screenshot).
+          Row 1 is short and never wraps badly even on a narrow phone; Row 2
+          (customer info, the widest content) gets its own full-width line
+          only when it's actually needed (captureCustomer on). */}
+      <div className="shrink-0 flex items-center gap-1.5 border-b border-slate-100 bg-white px-3 py-1.5">
         {onBack && (
           <button
             onClick={onBack}
@@ -341,27 +349,7 @@ export default function SuperFlashScreen({
             <BackIcon className="w-4 h-4" />
           </button>
         )}
-        <span className="text-sm font-black text-slate-900 shrink-0">{target.label || 'Counter'}</span>
-        {captureCustomer && (
-          <>
-            <input
-              value={customerName}
-              onChange={(e) => setCustomerName(e.target.value)}
-              placeholder="Customer name (optional)"
-              className="min-w-[120px] flex-1 rounded-lg border border-slate-200 bg-[#f6f6f4] px-2.5 py-1.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 transition-colors"
-            />
-            <input
-              value={customerPhone}
-              onChange={(e) => setCustomerPhone(e.target.value)}
-              placeholder="Phone (optional)"
-              className="w-32 shrink-0 rounded-lg border border-slate-200 bg-[#f6f6f4] px-2.5 py-1.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 transition-colors"
-            />
-            <label className="flex items-center gap-1 text-xs font-medium text-slate-500 whitespace-nowrap shrink-0">
-              <input type="checkbox" checked={skipKot} onChange={(e) => setSkipKot(e.target.checked)} className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500" />
-              Skip KOT
-            </label>
-          </>
-        )}
+        <span className="text-sm font-black text-slate-900 shrink-0 truncate">{target.label || 'Counter'}</span>
         <button
           onClick={() => setShowChargePanel((v) => !v)}
           aria-label="Add charge"
@@ -369,16 +357,20 @@ export default function SuperFlashScreen({
           className="flex items-center gap-1 text-xs font-bold text-blue-600 border border-blue-200 bg-blue-50 rounded-lg px-2 py-1.5 hover:bg-blue-100 transition-colors shrink-0"
         >
           <PlusIcon className="w-3 h-3" />
-          Charge
+          <span className="hidden sm:inline">Charge</span>
         </button>
-        {charges.map((c, i) => (
-          <span key={i} className="flex items-center gap-1 text-xs bg-slate-100 rounded-full pl-2 pr-1 py-1 text-slate-700 shrink-0">
-            {c.name} · {rupee(c.amount)}
-            <button onClick={() => removeCharge(i)} aria-label={`Remove charge ${c.name}`} className="text-slate-400 hover:text-red-500">
-              <XIcon className="w-3 h-3" />
-            </button>
-          </span>
-        ))}
+        {charges.length > 0 && (
+          <div className="flex items-center gap-1 overflow-x-auto min-w-0">
+            {charges.map((c, i) => (
+              <span key={i} className="flex items-center gap-1 text-xs bg-slate-100 rounded-full pl-2 pr-1 py-1 text-slate-700 shrink-0 whitespace-nowrap">
+                {c.name} · {rupee(c.amount)}
+                <button onClick={() => removeCharge(i)} aria-label={`Remove charge ${c.name}`} className="text-slate-400 hover:text-red-500">
+                  <XIcon className="w-3 h-3" />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
         {/* Full screen — same "/pos" chrome-free route the spot-grid home already
             offers (SpotMapPage.jsx's own Full-screen button); Super Flash POS is a
             counter kiosk screen, so it earns the same escape hatch. Hidden when
@@ -395,6 +387,27 @@ export default function SuperFlashScreen({
           </button>
         )}
       </div>
+
+      {captureCustomer && (
+        <div className="shrink-0 flex flex-wrap items-center gap-1.5 border-b border-slate-100 bg-white px-3 py-1.5">
+          <input
+            value={customerName}
+            onChange={(e) => setCustomerName(e.target.value)}
+            placeholder="Customer name (optional)"
+            className="min-w-[120px] flex-1 rounded-lg border border-slate-200 bg-[#f6f6f4] px-2.5 py-1.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 transition-colors"
+          />
+          <input
+            value={customerPhone}
+            onChange={(e) => setCustomerPhone(e.target.value)}
+            placeholder="Phone (optional)"
+            className="w-32 shrink-0 rounded-lg border border-slate-200 bg-[#f6f6f4] px-2.5 py-1.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 transition-colors"
+          />
+          <label className="flex items-center gap-1 text-xs font-medium text-slate-500 whitespace-nowrap shrink-0">
+            <input type="checkbox" checked={skipKot} onChange={(e) => setSkipKot(e.target.checked)} className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500" />
+            Skip KOT
+          </label>
+        </div>
+      )}
 
       {/* Add-charge panel — a dropdown-style popover, not a permanent row, so it
           costs zero vertical space when closed (the common case). */}
