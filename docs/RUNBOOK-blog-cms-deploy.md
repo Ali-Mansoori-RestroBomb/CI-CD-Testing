@@ -13,9 +13,41 @@ release-publish pipeline (`site-build-runner.js` + `siteRelease.js`) that builds
 atomically swaps a `current` symlink, a MongoDB-backed release lease that replaces the old
 filesystem lock, and a blog editor in the superadmin dashboard.
 
+**A note on `server/.env` and your shell.** Several steps below run a command (`mongosh`, `redis-cli`,
+`npm run build`) that needs a value that lives only in `server/.env` — `MONGODB_URI`, `REDIS_URL`,
+`CMS_BUILD_URL`, `CMS_BUILD_TOKEN`. Your operator shell does not have these set just because the API
+process does — `server/.env` is loaded by `dotenv` inside the Node processes (`loadServerEnv.js`),
+never by your shell. Every step that needs one of these values says **"source `server/.env`
+first"**, meaning:
+```bash
+set -a; . /var/www/restrobomb/server/.env; set +a
+```
+Skipping this silently points the command at `localhost`/empty defaults instead of erroring — e.g.
+`mongosh "$MONGODB_URI"` with nothing sourced connects to `localhost:27017`, not production, and
+looks like it worked.
+
 ---
 
-## Step 1 — Environment variables
+## Step 1 — Deploy the code
+
+```bash
+cd /var/www/restrobomb
+git pull
+cd server && npm ci
+cd ../website && npm ci
+```
+
+- [ ] `npm ci` in **both** directories — `website/package.json` picked up new dependencies this
+      release (`tsx`, `turndown`, `turndown-plugin-gfm`, `next-mdx-remote`), and `server/` gained the
+      CMS build/release-lease code this runbook depends on. Skipping either leaves the migration
+      script or the build-token endpoint missing at runtime.
+- [ ] Do **not** restart the API yet — `server/.env` doesn't have the new keys yet (Step 2). Restart
+      once, after both the code and the env are in place, so you don't chase a stale-process red
+      herring.
+
+---
+
+## Step 2 — Environment variables
 
 Task 8's `site-build-runner.js` (and the API's rollback endpoint) load `server/.env` themselves —
 see `server/src/scripts/loadServerEnv.js`. Neither PM2 nor any wrapper script supplies configuration;
@@ -23,7 +55,7 @@ every key below must be **present in `server/.env`** before you go further.
 
 - [ ] `MONGODB_URI` — must already be set (this is the existing API connection string). Both the
       build queue (`SiteBuild` documents) and the release lease (`ReleaseLock` document) live in
-      this database, so if the API is up, this is already correct. Confirmed as part of Step 2 below.
+      this database, so if the API is up, this is already correct. Confirmed as part of Step 3 below.
 
 - [ ] `CMS_BUILD_URL` — point this at the API **over loopback**, not the public domain:
       ```
@@ -53,14 +85,15 @@ every key below must be **present in `server/.env`** before you go further.
       `cwd`-derived default, the two can disagree about where releases live — the API could roll back
       a directory the runner never wrote to. Set it once, in `server/.env`, so both processes agree.
 
-- [ ] **Restart the API** after editing `server/.env` — it does not hot-reload environment variables,
-      and `WEBSITE_DIR` in particular must be live in the API process before Step 9's rollback path is
-      trustworthy.
+- [ ] **Restart the API now** — the new code from Step 1 and the new env vars above both need a
+      fresh process; it does not hot-reload either. `WEBSITE_DIR` in particular must be live in the
+      API process before Step 10's rollback path is trustworthy.
 
 - [ ] **Confirm the build endpoint is actually reachable on loopback**, at the port you configured
-      above, before relying on it:
+      above, before relying on it. Source `server/.env` first so `$PORT` is the real value:
       ```bash
-      curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:<PORT>/api/v1/cms/build/posts
+      set -a; . /var/www/restrobomb/server/.env; set +a
+      curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:${PORT:-5000}/api/v1/cms/build/posts"
       ```
       Expect `401` (no token supplied). That proves the route is reachable and the gate is closed —
       anything else (connection refused, a 404, a 200) means `CMS_BUILD_URL` or the API itself is
@@ -68,7 +101,7 @@ every key below must be **present in `server/.env`** before you go further.
 
 ---
 
-## Step 2 — Confirm the database write concern
+## Step 3 — Confirm the database write concern
 
 The release lease (`ReleaseLock`, a single document with `_id: 'site-release'` — see the
 "release lock is held" troubleshooting entry below) only serializes publishes and rollbacks
@@ -78,8 +111,11 @@ then each believe they hold the lock at once.
 
 - [ ] Confirm `MONGODB_URI` requests **majority** write concern — either `w=majority` appears
       explicitly in the connection string, or the cluster's default write concern is majority.
-      MongoDB Atlas defaults to majority, but verify it rather than assume it:
+      MongoDB Atlas defaults to majority, but verify it rather than assume it. **Source `server/.env`
+      first** — `mongosh "$MONGODB_URI"` with nothing sourced silently connects to
+      `localhost:27017`, not production, which looks like a pass for the wrong reason:
       ```bash
+      set -a; . /var/www/restrobomb/server/.env; set +a
       mongosh "$MONGODB_URI" --quiet --eval "db.adminCommand({ getDefaultRWConcern: 1 }).defaultWriteConcern"
       ```
       Expect `{ w: 'majority', ... }` (or the connection string itself to already carry
@@ -88,76 +124,13 @@ then each believe they hold the lock at once.
 
 ---
 
-## Step 3 — First release directory
+## Step 4 — Migrate content (runs exactly once)
 
-Do this **before** starting the runner in Step 5 — a manual `ln` here does not take the release
-lease, and it is only safe while nothing else can publish.
-
-```bash
-cd /var/www/restrobomb/website
-mkdir -p releases
-npm run build            # still reads posts.jsx at this point — migration hasn't run yet
-mv out releases/$(date -u +%Y%m%d-%H%M%S)
-ln -sfn releases/$(ls -1 releases | tail -1) current
-```
-
-- [ ] The `ln -sfn` target above is a **relative** symlink (`releases/<name>`, not an absolute path).
-      That is intentional and fine: both the runner's prune logic and the dashboard's release listing
-      identify the live release by `basename`, so a relative or absolute target both work.
-
-- [ ] Confirm `current` resolves and serves real content:
-      ```bash
-      ls -la /var/www/restrobomb/website/current/index.html
-      ```
-
----
-
-## Step 4 — Nginx
-
-Do this only **after** `current` exists (Step 3). Change
-
-```
-root /var/www/restrobomb/website/out;
-```
-
-to
-
-```
-root /var/www/restrobomb/website/current;
-```
-
-in **both** the `restrobomb.com` and `www.restrobomb.com` server blocks. Then:
-
-```bash
-nginx -t && systemctl reload nginx
-```
-
-- [ ] **Verify the site loads before continuing.** Load `https://restrobomb.com` and confirm it
-      renders. This step edits the config **on the VPS only** — do not commit `nginx-restrobomb.conf`
-      yet. That edit is folded into the cutover commit in Step 10, once the CMS path is verified live
-      (Step 9), so the repo's tracked copy never describes a config the site isn't actually running
-      yet.
-
----
-
-## Step 5 — Start the runner
-
-```bash
-cd /var/www/restrobomb/server
-pm2 start src/scripts/site-build-runner.js --name restrobomb-site-builder
-pm2 save
-```
-
-- [ ] **What to expect on startup:** the runner first reclaims any builds a previous runner left
-      stranded in `running` (crash, deploy, memory cap), marking each `failed` with a log line noting
-      it was reclaimed after a restart. On a fresh install there should be none. On a redeploy, the
-      dashboard (`/superadmin/blog`) may briefly show one or two builds marked failed this way —
-      that is expected and is **not** a sign of a broken deploy. Don't roll back a healthy deploy
-      because of it.
-
----
-
-## Step 6 — Migrate content (runs exactly once)
+Do this **before** the first manual build in Step 5. The blog pages (`app/blog/page.js`,
+`app/blog/[slug]/page.js`) and the sitemap (`app/sitemap.js`) all read published posts from the CMS
+now, not from `posts.jsx` — so a build attempted before this step has run finds zero published posts
+in the database and fails on purpose (`assertPublishable` in `lib/cms.js` refuses to ship a blog with
+nothing in it). Migrating first is what makes Step 5's build succeed.
 
 ```bash
 cd /var/www/restrobomb/website
@@ -180,15 +153,94 @@ npx tsx scripts/migrate-blog-to-cms.mjs
 > `posts.jsx`. It writes no revision recording that this happened — `BlogPostRevision` only gets an
 > "imported" entry the *first* time a post is migrated (see the script's own header comment), so a
 > re-run leaves no trace in the post's history for an editor to notice or undo from. Do this step
-> once, confirm it in Step 9, and then never run it again — not even after the cutover commit in
-> Step 10, when `posts.jsx` no longer exists to read from anyway.
+> once, confirm it in Step 10, and then never run it again — not even after the cutover commit in
+> Step 11, when `posts.jsx` no longer exists to read from anyway.
 
 - [ ] Run `npx tsx`, not bare `node` — the script imports `posts.jsx`, which is JSX; bare `node`
       cannot parse it (see the comment at the top of `migrate-blog-to-cms.mjs`).
+- [ ] The migration script loads `server/.env` itself (same `loadServerEnv.js` side-effect import
+      `site-build-runner.js` uses — see the script's own imports), so it does not need `server/.env`
+      sourced into your shell first. It does need `MONGODB_URI` to already be set in `server/.env`
+      from Step 2.
 
 ---
 
-## Step 7 — Grant permissions
+## Step 5 — First release directory
+
+```bash
+set -a; . /var/www/restrobomb/server/.env; set +a
+cd /var/www/restrobomb/website
+mkdir -p releases
+npm run build
+mv out releases/$(date -u +%Y%m%d-%H%M%S)
+ln -sfn releases/$(ls -1 releases | tail -1) current
+```
+
+- [ ] **Source `server/.env` before `npm run build`.** The build fetches published posts from the
+      CMS at build time (`lib/cms.js#fetchPublishedPosts`) and needs `CMS_BUILD_URL` and
+      `CMS_BUILD_TOKEN` as real environment variables in the shell that runs `next build` — they are
+      not read from a `.env` file by the website build itself. Without them sourced, this build fails
+      with `CMS_BUILD_URL and CMS_BUILD_TOKEN must be set to build the site`, not because anything is
+      broken, but because your shell doesn't have what the API process has.
+- [ ] Do this **before** starting the runner in Step 7, and **after** Step 4's migration — a manual
+      `ln` here does not take the release lease, and it is only safe while nothing else can publish;
+      the migration is what puts real content behind this first build.
+- [ ] The `ln -sfn` target above is a **relative** symlink (`releases/<name>`, not an absolute path).
+      That is intentional and fine: both the runner's prune logic and the dashboard's release listing
+      identify the live release by `basename`, so a relative or absolute target both work.
+- [ ] Confirm `current` resolves and serves real content:
+      ```bash
+      ls -la /var/www/restrobomb/website/current/index.html
+      ```
+
+---
+
+## Step 6 — Nginx
+
+Do this only **after** `current` exists (Step 5). Change
+
+```
+root /var/www/restrobomb/website/out;
+```
+
+to
+
+```
+root /var/www/restrobomb/website/current;
+```
+
+in **both** the `restrobomb.com` and `www.restrobomb.com` server blocks. Then:
+
+```bash
+nginx -t && systemctl reload nginx
+```
+
+- [ ] **Verify the site loads before continuing.** Load `https://restrobomb.com` and confirm it
+      renders. This step edits the config **on the VPS only** — do not commit `nginx-restrobomb.conf`
+      yet. That edit is folded into the cutover commit in Step 11, once the CMS path is verified live
+      (Step 10), so the repo's tracked copy never describes a config the site isn't actually running
+      yet.
+
+---
+
+## Step 7 — Start the runner
+
+```bash
+cd /var/www/restrobomb/server
+pm2 start src/scripts/site-build-runner.js --name restrobomb-site-builder
+pm2 save
+```
+
+- [ ] **What to expect on startup:** the runner first reclaims any builds a previous runner left
+      stranded in `running` (crash, deploy, memory cap), marking each `failed` with a log line noting
+      it was reclaimed after a restart. On a fresh install there should be none. On a redeploy, the
+      dashboard (`/superadmin/blog`) may briefly show one or two builds marked failed this way —
+      that is expected and is **not** a sign of a broken deploy. Don't roll back a healthy deploy
+      because of it.
+
+---
+
+## Step 8 — Grant permissions
 
 In the dashboard, at `/superadmin/admins`:
 
@@ -198,60 +250,77 @@ In the dashboard, at `/superadmin/admins`:
 
 ---
 
-## Step 8 — Decide on the AI drafting budget
+## Step 9 — Decide on the AI drafting budget, and Redis
 
 "Draft with AI" (Task 10, in the blog editor) sends one smart-model request per click, up to 8000
-output tokens each, through the platform's global daily Claude cap in
-`server/src/services/claudeBudget.js`.
+output tokens each, through `checkAndIncrement()` in `server/src/services/claudeBudget.js` — the
+legacy, global, non-restaurant-scoped guard gated by `CLAUDE_DAILY_MAX_CALLS`
+(`blogDraft.service.js` calls this one, not the per-restaurant `checkAndIncrementBudget`).
 
 - [ ] **With `CLAUDE_DAILY_MAX_CALLS` unset — the default — drafting has no daily cap.** The only
       thing slowing repeated clicks down is the generic per-minute IP rate limiter, which limits
-      request *rate*, not daily *spend*. Decide whether you want a cap. If so, set
-      `CLAUDE_DAILY_MAX_CALLS=<n>` in `server/.env` and restart the API.
+      request *rate*, not daily *spend*. Decide whether you want a cap.
 
-- [ ] **The cap is only accurate across cluster workers when `REDIS_URL` is set AND a Redis server
-      is actually reachable at that address** — `claudeBudget.js` falls back to `redis://localhost:6379`
-      when `REDIS_URL` is unset, and to an **in-memory, per-process** counter whenever the Redis
-      connection attempt fails, whether or not the variable is set. Under `npm run start:cluster`
-      (`server/cluster.js`), each worker gets its own in-memory counter in that fallback case, so the
-      effective cap silently becomes `CLAUDE_DAILY_MAX_CALLS × workers` — not what the operator
-      configured. If you run cluster mode and want the cap to mean what it says, confirm Redis is
-      actually reachable, not just that `REDIS_URL` is present:
-      ```bash
-      redis-cli -u "${REDIS_URL:-redis://localhost:6379}" ping
-      ```
-      Expect `PONG`. Anything else (connection refused, timeout) means the cap is silently per-worker
-      right now, regardless of what `CLAUDE_DAILY_MAX_CALLS` says.
+- [ ] **If you DO set `CLAUDE_DAILY_MAX_CALLS`, Redis stops being optional for correctness — and an
+      unreachable Redis can HANG "Draft with AI" rather than degrade it.** This was confirmed by
+      calling `checkAndIncrement()` directly with `REDIS_URL` pointed at a closed port and a cap set:
+      the call neither resolved nor rejected within 20 seconds. This matches `claudeBudget.js`'s own
+      comment on `_setRedisClientForTests` — node-redis's default `reconnectStrategy` retries forever
+      on `ECONNREFUSED` rather than rejecting, so `getRedis()` can simply never resolve against an
+      actually-unreachable Redis. The in-memory fallback code path in `checkAndIncrement()` is real,
+      but it only runs once `getRedis()` resolves to `null` — which an unreachable Redis may never do.
+      **Do not rely on "it'll just fall back to in-memory" once a cap is set.**
+      - [ ] If you set a cap, confirm Redis answers before you start (or restart) the API — source
+            `server/.env` first so `$REDIS_URL` is the real value, not the shell's default:
+            ```bash
+            set -a; . /var/www/restrobomb/server/.env; set +a
+            redis-cli -u "${REDIS_URL:-redis://localhost:6379}" ping
+            ```
+            Expect `PONG`. Anything else and the API must not be (re)started with
+            `CLAUDE_DAILY_MAX_CALLS` set until Redis is reachable.
+      - [ ] If Redis was unreachable when the API last started and you've since fixed it, **restart
+            the API.** `claudeBudget.js` latches `redisFailedOnce` for the life of the process the
+            first time a connection attempt fails — a running process that saw Redis down at boot
+            does not retry it on its own once Redis comes back.
+
+- [ ] **The cap is only accurate across cluster workers when Redis is reachable.** Under
+      `npm run start:cluster` (`server/cluster.js`), each worker that falls back to its own
+      in-memory counter multiplies the effective cap to `CLAUDE_DAILY_MAX_CALLS × workers` instead of
+      the operator's actual number — on top of the hang risk above, this is the other reason cluster
+      mode needs Redis actually up, not just configured.
 
 - [ ] The cap resets at **UTC midnight (05:30 IST)**, not IST midnight — note this so an early-morning
       count reset isn't mistaken for a bug.
 
 ---
 
-## Step 9 — Verify the new path before cutting over
+## Step 10 — Verify the new path before cutting over
 
 - [ ] Publish a trivial edit to a live post from the CMS editor (`/superadmin/blog`).
 - [ ] Watch the build card on that page reach **"Site is up to date."**
 - [ ] Confirm the edit is live on `https://restrobomb.com`.
 - [ ] Confirm **all seven published posts** still render correctly (title, body, related links).
 
-Do not proceed to Step 10 until every one of these is true.
+Do not proceed to Step 11 until every one of these is true.
 
 ---
 
-## Step 10 — Cutover
+## Step 11 — Cutover
 
-**Only after Step 9 is verified in production.** In one commit:
+**Only after Step 10 is verified in production.** In one commit:
 
 ```bash
 git rm website/data/blog/posts.jsx
 ```
 
-and fold in the `nginx-restrobomb.conf` edit from Step 4 (the repo's tracked copy, matching what has
-been live on the VPS since Step 4), so the commit records both the code and the infrastructure change
-that made it safe to delete the file. Then:
+and fold in the `nginx-restrobomb.conf` edit from Step 6 (the repo's tracked copy, matching what has
+been live on the VPS since Step 6), so the commit records both the code and the infrastructure change
+that made it safe to delete the file. Then, **with `server/.env` sourced** (same reason as Step 5 —
+the build needs `CMS_BUILD_URL`/`CMS_BUILD_TOKEN` as real environment variables, and by this point
+they're the only source of blog content there is):
 
 ```bash
+set -a; . /var/www/restrobomb/server/.env; set +a
 cd website && npm run build
 ```
 
