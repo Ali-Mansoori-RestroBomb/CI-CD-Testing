@@ -136,6 +136,43 @@ describe('SiteBuildCard', () => {
     expect(screen.queryByText(/a rollback now will be replaced when it finishes/i)).not.toBeInTheDocument();
   });
 
+  // --- final review: a failed load must not leave the card spinning forever ---
+
+  test('a first-load failure says build status could not be loaded, not "Checking…" forever', async () => {
+    cmsApi.getLatestBuild.mockRejectedValue(new Error('Network Error'));
+    render(<SiteBuildCard canPublish={true} />);
+    expect(await screen.findByText(/could not load build status/i)).toBeInTheDocument();
+    expect(screen.queryByText(/checking build status/i)).not.toBeInTheDocument();
+  });
+
+  test('"Try again" after a failed first load recovers once the API answers', async () => {
+    cmsApi.getLatestBuild.mockRejectedValueOnce(new Error('Network Error'));
+    cmsApi.getLatestBuild.mockResolvedValue({ build: { _id: 'b1', status: 'succeeded' } });
+    render(<SiteBuildCard canPublish={true} />);
+    await userEvent.click(await screen.findByRole('button', { name: /try again/i }));
+    expect(await screen.findByText(/up to date/i)).toBeInTheDocument();
+    expect(screen.queryByText(/could not load build status/i)).not.toBeInTheDocument();
+  });
+
+  test('a poll that fails mid-build keeps the last known state and shows one quiet note', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      cmsApi.getLatestBuild.mockResolvedValueOnce({ build: { _id: 'b1', status: 'running' } });
+      cmsApi.getLatestBuild.mockRejectedValue(new Error('Network Error'));
+      render(<SiteBuildCard canPublish={true} />);
+      expect(await screen.findByText(/building the site/i)).toBeInTheDocument();
+
+      await vi.advanceTimersByTimeAsync(5000);
+      await vi.advanceTimersByTimeAsync(5000);
+
+      expect(await screen.findByText(/could not refresh build status/i)).toBeInTheDocument();
+      expect(screen.getAllByText(/could not refresh build status/i)).toHaveLength(1);
+      expect(screen.getByText(/building the site/i)).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test('a missing canPublish prop defaults to false (no rollback buttons)', async () => {
     cmsApi.getLatestBuild.mockResolvedValue({ build: { _id: 'b1', status: 'succeeded' } });
     cmsApi.listReleases.mockResolvedValue({

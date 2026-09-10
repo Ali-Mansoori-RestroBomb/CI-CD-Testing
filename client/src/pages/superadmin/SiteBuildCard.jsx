@@ -18,15 +18,25 @@ export default function SiteBuildCard({ canPublish = false }) {
   const [releases, setReleases] = useState([]);
   const [rollbackMessage, setRollbackMessage] = useState('');
   const [rollingBack, setRollingBack] = useState(false);
+  // One flag, not a message per attempt: a poll that keeps failing must not
+  // stack up errors, and a later success clears it.
+  const [loadFailed, setLoadFailed] = useState(false);
 
   const refresh = useCallback(async () => {
-    const [{ build: latest }, { releases: list }] = await Promise.all([
-      cmsApi.getLatestBuild(),
-      cmsApi.listReleases(),
-    ]);
-    setBuild(latest);
-    setReleases(list);
-    return latest;
+    try {
+      const [{ build: latest }, { releases: list }] = await Promise.all([
+        cmsApi.getLatestBuild(),
+        cmsApi.listReleases(),
+      ]);
+      setBuild(latest);
+      setReleases(list || []);
+      setLoadFailed(false);
+      return latest;
+    } catch {
+      // Keep whatever was last known on screen; the flag says it is stale.
+      setLoadFailed(true);
+      return undefined;
+    }
   }, []);
 
   useEffect(() => { refresh(); }, [refresh]);
@@ -66,12 +76,28 @@ export default function SiteBuildCard({ canPublish = false }) {
     }
   }
 
-  if (build === undefined) return <div className="rounded-lg border p-4 text-gray-500">Checking build status…</div>;
+  if (build === undefined) {
+    if (loadFailed) {
+      return (
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-red-300 bg-red-50 p-4 text-red-900">
+          <span>Could not load build status. The live site is unaffected.</span>
+          <button type="button" className="rounded border border-red-300 px-3 py-1" onClick={refresh}>
+            Try again
+          </button>
+        </div>
+      );
+    }
+    return <div className="rounded-lg border p-4 text-gray-500">Checking build status…</div>;
+  }
 
   const buildInFlight = IN_FLIGHT.has(build?.status);
 
   return (
     <div className="space-y-3 rounded-lg border p-4">
+      {loadFailed && (
+        <p className="text-sm text-gray-500">Could not refresh build status — showing the last known state.</p>
+      )}
+
       {build === null && <p className="text-gray-600">No builds yet.</p>}
 
       {build?.status === 'failed' && (
