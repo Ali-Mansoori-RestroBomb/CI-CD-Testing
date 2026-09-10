@@ -14,11 +14,8 @@ const AdminSchema = new Schema(
       required: true,
     },
     permissions: {
+      enum: ['dashboard', 'leads', 'restaurants', 'complaints', 'alerts', 'support_queue', 'payments', 'revenue', 'admin_management', 'finder_analytics', 'content', 'content_publish'],
       type: [String],
-      enum: [
-        'dashboard', 'leads', 'restaurants', 'complaints',
-        'alerts', 'support_queue', 'payments', 'revenue', 'admin_management',
-      ],
       default: [],
     },
     isActive: { type: Boolean, default: true },
