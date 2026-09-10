@@ -345,6 +345,53 @@ describe('cms.controller', () => {
     assert.equal(res._body.viewer.canPublish, false);
   });
 
+  // ── Final review I3: the flag reaches whoever opens the post next ──────
+  test('GET /posts/:id and GET /posts report aiDrafted from another session, and it clears on publish', async () => {
+    const post = await svc.createPost({ data: goodData(), actor: writer });
+    // "Session A": the writer clicks Draft with AI.
+    await svc.savePost({ postId: post._id, data: {}, actor: writer, note: 'AI draft', aiGenerated: true });
+    await svc.transition({ postId: post._id, to: 'in_review', actor: writer });
+
+    // "Session B": the editor opens the post fresh.
+    let res = fakeRes();
+    await ctrl.getPost({ params: { id: post._id.toString() }, user: editor }, res, collector().next);
+    assert.equal(res._body.post.aiDrafted, true);
+
+    res = fakeRes();
+    await ctrl.listPosts({ query: {}, user: editor }, res, collector().next);
+    assert.equal(res._body.posts[0].aiDrafted, true);
+
+    await ctrl.transitionPost(
+      { params: { id: post._id.toString() }, body: { to: 'published' }, user: editor },
+      fakeRes(), collector().next
+    );
+    res = fakeRes();
+    await ctrl.getPost({ params: { id: post._id.toString() }, user: editor }, res, collector().next);
+    assert.equal(res._body.post.aiDrafted, false);
+  });
+
+  test('GET /posts?status=in_review lists only the review queue', async () => {
+    const queued = await svc.createPost({ data: goodData({ title: 'Waiting For Review' }), actor: writer });
+    await svc.transition({ postId: queued._id, to: 'in_review', actor: writer });
+    await svc.createPost({ data: goodData({ title: 'Still A Draft' }), actor: writer });
+
+    const res = fakeRes();
+    await ctrl.listPosts({ query: { status: 'in_review' }, user: editor }, res, collector().next);
+    assert.deepEqual(res._body.posts.map((p) => p.title), ['Waiting For Review']);
+  });
+
+  test('GET /posts with a status outside the three is 400, and an operator object never reaches the query', async () => {
+    await svc.createPost({ data: goodData(), actor: writer });
+    for (const status of ['archived', { $ne: 'draft' }, ['draft', 'published']]) {
+      const res = fakeRes();
+      const { next, errors } = collector();
+      await ctrl.listPosts({ query: { status }, user: editor }, res, next);
+      assert.equal(res._status, 400, `status=${JSON.stringify(status)} should be refused`);
+      assert.deepEqual(Object.keys(res._body), ['error']);
+      assert.equal(errors.length, 0);
+    }
+  });
+
   test('GET /posts tells root they can publish', async () => {
     await svc.createPost({ data: goodData(), actor: editor });
     const res = fakeRes();

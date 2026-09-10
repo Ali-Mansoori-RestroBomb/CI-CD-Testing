@@ -38,6 +38,14 @@ const BlogPostSchema = new Schema(
       held: { type: Boolean, default: false },
       reason: { type: String, default: '' },
     },
+    /**
+     * True from a "Draft with AI" save until the post next publishes. Its
+     * facts and figures are unverified until an editor signs off, and the
+     * editor doing that is usually in a different session from the writer
+     * who clicked the button — so this lives on the post, not in the page.
+     * Written only by blogPost.service.js; never caller-settable.
+     */
+    aiDrafted: { type: Boolean, default: false },
     publishedAt: { type: Date, default: null },
     lastBuiltAt: { type: Date, default: null },
   },

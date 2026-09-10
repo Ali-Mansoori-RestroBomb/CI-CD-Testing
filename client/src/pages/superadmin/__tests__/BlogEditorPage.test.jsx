@@ -1,5 +1,5 @@
 import { describe, test, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 
@@ -154,6 +154,85 @@ describe('BlogEditorPage', () => {
     await screen.findByDisplayValue('How to Reduce Wrong Orders');
     expect(screen.queryByRole('button', { name: /^publish$/i })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /back to draft/i })).toBeInTheDocument();
+  });
+
+  // ── Final review C1: every field publishing needs has an input ─────────
+  test('a CMS-born post with no date can be filled in and published from the editor', async () => {
+    // Nothing seeds a date: this is exactly what createPost({ title }) returns.
+    const fresh = {
+      ...POST, date: '', keywords: [], relatedSlugs: [], heroImage: '', status: 'in_review',
+    };
+    cmsApi.getPost.mockResolvedValue({ post: fresh, viewer: { canPublish: true } });
+    cmsApi.updatePost.mockResolvedValue({ post: fresh });
+    cmsApi.transitionPost.mockResolvedValue({ post: { ...fresh, status: 'published', date: '2026-09-10' } });
+
+    renderEditor();
+    await screen.findByDisplayValue('How to Reduce Wrong Orders');
+
+    const date = screen.getByLabelText(/publish date/i);
+    expect(date).toHaveValue('');
+    expect(screen.getByText(/left blank, it is set to the day the post publishes/i)).toBeInTheDocument();
+
+    await userEvent.type(screen.getByLabelText(/keywords/i), 'wrong orders, kitchen display');
+    await userEvent.type(screen.getByLabelText(/related posts/i), 'why-qsrs-need-a-kds');
+    await userEvent.type(screen.getByLabelText(/hero image url/i), 'https://cdn.example/hero.jpg');
+    await userEvent.click(screen.getByRole('button', { name: /^publish$/i }));
+
+    await waitFor(() => expect(cmsApi.transitionPost).toHaveBeenCalledWith('p1', 'published'));
+    const [, payload] = cmsApi.updatePost.mock.calls[0];
+    expect(payload.keywords).toEqual(['wrong orders', 'kitchen display']);
+    expect(payload.relatedSlugs).toEqual(['why-qsrs-need-a-kds']);
+    expect(payload.heroImage).toBe('https://cdn.example/hero.jpg');
+    expect(payload.date).toBe('');
+  });
+
+  test('the publish date can be set explicitly', async () => {
+    cmsApi.getPost.mockResolvedValue({ post: { ...POST, date: '' }, viewer: { canPublish: true } });
+    renderEditor();
+    await screen.findByDisplayValue('How to Reduce Wrong Orders');
+    fireEvent.change(screen.getByLabelText(/publish date/i), { target: { value: '2026-04-01' } });
+    await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
+    await waitFor(() => expect(cmsApi.updatePost).toHaveBeenCalled());
+    expect(cmsApi.updatePost.mock.calls[0][1].date).toBe('2026-04-01');
+  });
+
+  test('uploading a hero image goes through the existing upload endpoint and fills the URL', async () => {
+    cmsApi.uploadImage.mockResolvedValue('https://cdn.example/uploads/abc.png');
+    renderEditor();
+    await screen.findByDisplayValue('How to Reduce Wrong Orders');
+
+    const file = new File(['png-bytes'], 'hero.png', { type: 'image/png' });
+    await userEvent.upload(screen.getByLabelText(/upload hero image/i), file);
+
+    await waitFor(() => expect(cmsApi.uploadImage).toHaveBeenCalled());
+    expect(cmsApi.uploadImage.mock.calls[0][0]).toMatch(/^data:image\/png;base64,/);
+    expect(await screen.findByDisplayValue('https://cdn.example/uploads/abc.png')).toBeInTheDocument();
+  });
+
+  // ── Final review I3: the banner survives a page load ───────────────────
+  test('a post drafted by AI in another session shows the unverified banner when opened fresh', async () => {
+    cmsApi.getPost.mockResolvedValue({
+      post: { ...POST, status: 'in_review', aiDrafted: true },
+      viewer: { canPublish: true },
+    });
+    renderEditor();
+    await screen.findByDisplayValue('How to Reduce Wrong Orders');
+    expect(screen.getByText(/facts.*not been verified/i)).toBeInTheDocument();
+  });
+
+  test('once published the banner is gone', async () => {
+    cmsApi.getPost.mockResolvedValue({
+      post: { ...POST, status: 'in_review', aiDrafted: true },
+      viewer: { canPublish: true },
+    });
+    cmsApi.transitionPost.mockResolvedValue({
+      post: { ...POST, status: 'published', aiDrafted: false },
+      viewer: { canPublish: true },
+    });
+    renderEditor();
+    await screen.findByDisplayValue('How to Reduce Wrong Orders');
+    await userEvent.click(screen.getByRole('button', { name: /^publish$/i }));
+    await waitFor(() => expect(screen.queryByText(/facts.*not been verified/i)).not.toBeInTheDocument());
   });
 
   test('Draft with AI only appears for a draft post', async () => {

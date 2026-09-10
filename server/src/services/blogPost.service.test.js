@@ -369,6 +369,92 @@ describe('blogPost.service', () => {
     assert.equal(saved.status, 'draft');
   });
 
+  // ── Final review C1: a post created in the CMS must be publishable ──────
+  // The editor had no date input and createPost left `date` at '', so
+  // `validateForPublish` refused every CMS-born post with missing_field: date.
+  // This deliberately seeds NO date anywhere.
+  test('a post created from a title alone, filled in, publishes — and gets a date on the way out', async () => {
+    const created = await svc.createPost({ data: { title: 'A Brand New Post' }, actor: editor });
+    assert.equal(created.date, '', 'no date is invented at creation');
+
+    await svc.savePost({
+      postId: created._id,
+      data: {
+        metaTitle: 'A Brand New Post: What It Covers',
+        metaDescription: 'Everything a new post needs to say.',
+        body: new Array(50).fill('word').join(' '),
+        keywords: ['qr ordering'],
+      },
+      actor: editor,
+    });
+    await svc.transition({ postId: created._id, to: 'in_review', actor: editor });
+    const published = await svc.transition({ postId: created._id, to: 'published', actor: editor });
+
+    assert.equal(published.status, 'published');
+    const todayIST = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+    assert.equal(published.date, todayIST, 'a blank date becomes the publish day, YYYY-MM-DD in IST');
+  });
+
+  test('a date the editor chose is kept at publish, not overwritten', async () => {
+    const created = await svc.createPost({ data: goodData({ date: '2026-01-05' }), actor: editor });
+    await svc.transition({ postId: created._id, to: 'in_review', actor: editor });
+    const published = await svc.transition({ postId: created._id, to: 'published', actor: editor });
+    assert.equal(published.date, '2026-01-05');
+  });
+
+  // ── Final review I3: the reviewer must see "drafted by AI" ─────────────
+  test('an AI-drafted post carries aiDrafted until it publishes, then it clears', async () => {
+    const post = await svc.createPost({ data: goodData(), actor: writer });
+    assert.equal(post.aiDrafted, false);
+
+    const drafted = await svc.savePost({ postId: post._id, data: { body: goodData().body }, actor: writer, note: 'AI draft', aiGenerated: true });
+    assert.equal(drafted.aiDrafted, true);
+
+    // A human touching it up afterwards has not verified the figures.
+    const touched = await svc.savePost({ postId: post._id, data: { title: 'Touched Up By Hand' }, actor: writer });
+    assert.equal(touched.aiDrafted, true, 'a later human save does not clear the flag');
+
+    // Fetched fresh — a different session sees the same flag.
+    assert.equal((await BlogPost.findById(post._id).lean()).aiDrafted, true);
+
+    await svc.transition({ postId: post._id, to: 'in_review', actor: writer });
+    assert.equal((await BlogPost.findById(post._id).lean()).aiDrafted, true, 'still flagged while in review');
+
+    const published = await svc.transition({ postId: post._id, to: 'published', actor: editor });
+    assert.equal(published.aiDrafted, false, 'publishing is the review sign-off');
+  });
+
+  test('a caller cannot clear aiDrafted through the save payload', async () => {
+    const post = await svc.createPost({ data: goodData(), actor: writer });
+    await svc.savePost({ postId: post._id, data: {}, actor: writer, aiGenerated: true });
+    const saved = await svc.savePost({ postId: post._id, data: { aiDrafted: false }, actor: writer });
+    assert.equal(saved.aiDrafted, true);
+  });
+
+  // ── Final review I4: restore never renames a post ──────────────────────
+  test('restoring an older revision keeps the current slug', async () => {
+    const post = await svc.createPost({ data: goodData({ title: 'Original Title' }), actor: editor });
+    await svc.savePost({ postId: post._id, data: { slug: 'renamed-on-purpose', title: 'Newer Title' }, actor: editor });
+    const revisions = await svc.listRevisions(post._id);
+    const original = revisions[revisions.length - 1];
+    assert.equal(original.snapshot.slug, 'original-title');
+
+    const restored = await svc.restoreRevision({ postId: post._id, revisionId: original._id, actor: editor });
+    assert.equal(restored.title, 'Original Title', 'content comes back');
+    assert.equal(restored.slug, 'renamed-on-purpose', 'the URL does not move');
+  });
+
+  test('restoring a revision whose old slug another post now holds does not throw', async () => {
+    const post = await svc.createPost({ data: goodData({ title: 'Shared Name' }), actor: editor });
+    await svc.savePost({ postId: post._id, data: { slug: 'moved-away' }, actor: editor });
+    await svc.createPost({ data: goodData({ title: 'Shared Name' }), actor: editor }); // takes "shared-name"
+
+    const revisions = await svc.listRevisions(post._id);
+    const original = revisions[revisions.length - 1];
+    const restored = await svc.restoreRevision({ postId: post._id, revisionId: original._id, actor: editor });
+    assert.equal(restored.slug, 'moved-away');
+  });
+
   test('publishedSlugs lists only published posts', async () => {
     const live = await svc.createPost({ data: goodData({ title: 'Live One' }), actor: editor });
     await svc.transition({ postId: live._id, to: 'in_review', actor: editor });

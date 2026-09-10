@@ -63,6 +63,35 @@ describe('BlogPostsPage', () => {
     expect(await screen.findByText(/editor for the created/i)).toBeInTheDocument();
   });
 
+  // ── Final review I3: the review queue the spec promised ────────────────
+  test('the "In review" filter asks the server for the review queue only', async () => {
+    renderList();
+    await screen.findByText('How to Reduce Wrong Orders');
+    cmsApi.listPosts.mockResolvedValue({
+      posts: [{ _id: 'p4', title: 'Awaiting An Editor', status: 'in_review', category: 'Growth', date: '' }],
+      viewer: { canPublish: true },
+    });
+
+    await userEvent.click(screen.getByRole('button', { name: /^in review$/i }));
+
+    await waitFor(() => expect(cmsApi.listPosts).toHaveBeenLastCalledWith({ status: 'in_review' }));
+    expect(await screen.findByText('Awaiting An Editor')).toBeInTheDocument();
+    expect(screen.queryByText('How to Reduce Wrong Orders')).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: /^all$/i }));
+    await waitFor(() => expect(cmsApi.listPosts).toHaveBeenLastCalledWith(undefined));
+  });
+
+  test('an AI-drafted post is marked in the list', async () => {
+    cmsApi.listPosts.mockResolvedValue({
+      posts: [{ ...POSTS[0], aiDrafted: true }, POSTS[1]],
+      viewer: { canPublish: true },
+    });
+    renderList();
+    expect(await screen.findByText(/ai draft · unverified/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/ai draft · unverified/i)).toHaveLength(1);
+  });
+
   test('shows an empty state when there are no posts', async () => {
     cmsApi.listPosts.mockResolvedValue({ posts: [], viewer: { canPublish: true } });
     renderList();

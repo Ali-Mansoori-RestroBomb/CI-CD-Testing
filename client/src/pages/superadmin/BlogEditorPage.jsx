@@ -4,6 +4,17 @@ import * as cmsApi from '../../api/cms.js';
 
 const CATEGORIES = ['Operations', 'Technology', 'Growth', 'Industry'];
 
+const INPUT = 'mt-1 w-full rounded border px-3 py-2 disabled:bg-gray-100 disabled:text-gray-500';
+
+function readAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
+
 /** Which actions a post's current status offers. */
 function actionsFor(status) {
   if (status === 'draft') return [{ to: 'in_review', label: 'Submit for review' }];
@@ -28,7 +39,6 @@ export default function BlogEditorPage() {
   const [slugUnlocked, setSlugUnlocked] = useState(false);
   const [violations, setViolations] = useState([]);
   const [error, setError] = useState('');
-  const [aiDrafted, setAiDrafted] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -40,9 +50,10 @@ export default function BlogEditorPage() {
       setViewer(v || { canPublish: false });
       setForm({
         title: p.title, metaTitle: p.metaTitle, metaDescription: p.metaDescription,
-        body: p.body, category: p.category, date: p.date,
+        body: p.body, category: p.category, date: p.date || '',
         keywords: (p.keywords || []).join(', '),
         relatedSlugs: (p.relatedSlugs || []).join(', '),
+        heroImage: p.heroImage || '',
       });
     });
   }, [id]);
@@ -84,6 +95,8 @@ export default function BlogEditorPage() {
     await cmsApi.updatePost(id, payload());
     const { post: moved, viewer: v } = await cmsApi.transitionPost(id, to);
     setPost(moved);
+    // Publishing fills in a blank date server-side; show what it chose.
+    if (moved?.date) setForm((f) => ({ ...f, date: moved.date }));
     if (v) setViewer(v);
   });
 
@@ -97,8 +110,19 @@ export default function BlogEditorPage() {
       metaTitle: drafted.metaTitle || f.metaTitle,
       metaDescription: drafted.metaDescription || f.metaDescription,
     }));
-    setAiDrafted(true);
+    // The server stored the flag on the post; mirror it so the banner shows
+    // now, not only on the next load.
+    setPost((p) => ({ ...p, aiDrafted: drafted.aiDrafted ?? true }));
   });
+
+  const uploadHero = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return undefined;
+    return run(async () => {
+      const url = await cmsApi.uploadImage(await readAsDataUrl(file));
+      setForm((f) => ({ ...f, heroImage: url }));
+    });
+  };
 
   const held = post.policyHold?.held;
   const canPublishNow = !!viewer?.canPublish;
@@ -132,7 +156,10 @@ export default function BlogEditorPage() {
         </div>
       )}
 
-      {aiDrafted && (
+      {/* Keyed on the stored flag, so the editor reviewing the post — usually
+          in a different session from whoever clicked Draft with AI — sees it
+          too. It clears when the post publishes. */}
+      {post.aiDrafted && (
         <div className="rounded-lg border border-blue-300 bg-blue-50 p-4 text-blue-900">
           Drafted by AI. Its facts and figures have not been verified — check every number before publishing.
         </div>
@@ -223,6 +250,46 @@ export default function BlogEditorPage() {
             disabled={readOnly}
           />
         </label>
+
+        <div className="block">
+          <label className="block">
+            <span className="text-sm text-gray-600">Publish date</span>
+            <input type="date" className={INPUT} value={form.date} onChange={set('date')} disabled={readOnly} />
+          </label>
+          <p className="mt-1 text-xs text-gray-500">Left blank, it is set to the day the post publishes.</p>
+        </div>
+
+        <label className="block">
+          <span className="text-sm text-gray-600">Keywords (comma-separated)</span>
+          <input className={INPUT} value={form.keywords} onChange={set('keywords')} disabled={readOnly} />
+        </label>
+
+        <label className="block">
+          <span className="text-sm text-gray-600">Related posts (comma-separated, as they appear in the post URL)</span>
+          <input
+            className={INPUT}
+            value={form.relatedSlugs}
+            onChange={set('relatedSlugs')}
+            placeholder="qr-code-ordering-guide, why-qsrs-need-a-kds"
+            disabled={readOnly}
+          />
+        </label>
+
+        {/* Two separate labels, not one wrapping both inputs: happy-dom ties
+            every labelable descendant of a wrapping <label> to it. */}
+        <div className="block">
+          <label className="block">
+            <span className="text-sm text-gray-600">Hero image URL</span>
+            <input className={INPUT} value={form.heroImage} onChange={set('heroImage')} disabled={readOnly} />
+          </label>
+          {!readOnly && (
+            <label className="mt-2 inline-block cursor-pointer rounded border px-3 py-1 text-sm">
+              Upload hero image
+              <input type="file" accept="image/*" className="sr-only" onChange={uploadHero} disabled={busy} />
+            </label>
+          )}
+          {form.heroImage && <img src={form.heroImage} alt="" className="mt-2 h-24 rounded object-cover" />}
+        </div>
       </div>
 
       <label className="block">

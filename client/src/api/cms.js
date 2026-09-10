@@ -13,4 +13,11 @@ export const restoreRevision = (id, revisionId) =>
 export const aiDraft = (id, data) => api.post(`${base}/posts/${id}/ai-draft`, data).then((r) => r.data);
 export const getLatestBuild = () => api.get(`${base}/build/latest`).then((r) => r.data);
 export const listReleases = () => api.get(`${base}/releases`).then((r) => r.data);
+/**
+ * Upload an image (base64 data URL) through the shared photo-upload endpoint
+ * the rest of the dashboard already uses (menu, offers, kiosk). The spec
+ * adds no new storage path for blog images. Resolves to the hosted URL.
+ */
+export const uploadImage = (dataUrl) =>
+  api.post('/public/upload-photo', { image: dataUrl }).then((r) => r.data.url);
 export const rollbackTo = (name) => api.post(`${base}/releases/${name}/rollback`).then((r) => r.data);

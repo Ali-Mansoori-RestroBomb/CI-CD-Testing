@@ -43,11 +43,23 @@ async function enqueueBuildIfLive(post, actor) {
   });
 }
 
+/** The only values `?status=` may take. Anything else — including an
+ *  operator object like `status[$ne]=draft` — is refused, never queried. */
+const LIST_STATUSES = ['draft', 'in_review', 'published'];
+
+/** Lean reads skip schema defaults, so a post saved before `aiDrafted`
+ *  existed (every migrated post) would otherwise come back without it. */
+const withFlags = (post) => ({ ...post, aiDrafted: !!post.aiDrafted });
+
 export async function listPosts(req, res, next) {
   try {
-    const filter = req.query.status ? { status: req.query.status } : {};
+    const { status } = req.query;
+    if (status !== undefined && !LIST_STATUSES.includes(status)) {
+      return res.status(400).json({ error: `status must be one of: ${LIST_STATUSES.join(', ')}` });
+    }
+    const filter = status ? { status } : {};
     const rows = await BlogPost.find(filter).select(LIST_FIELDS).sort({ updatedAt: -1 }).lean();
-    res.json({ posts: rows, viewer: { canPublish: canPublish(req.user) } });
+    res.json({ posts: rows.map(withFlags), viewer: { canPublish: canPublish(req.user) } });
   } catch (err) { next(err); }
 }
 
@@ -55,7 +67,7 @@ export async function getPost(req, res, next) {
   try {
     const post = await BlogPost.findById(req.params.id).lean();
     if (!post) return res.status(404).json({ error: 'Post not found' });
-    res.json({ post, viewer: { canPublish: canPublish(req.user) } });
+    res.json({ post: withFlags(post), viewer: { canPublish: canPublish(req.user) } });
   } catch (err) { next(err); }
 }
 

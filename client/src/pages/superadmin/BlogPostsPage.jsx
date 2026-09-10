@@ -9,6 +9,12 @@ const STATUS_STYLES = {
   published: { bg: 'bg-emerald-50', text: 'text-emerald-600', label: 'Published' },
 };
 
+/** The review queue the spec promised: "All", or only what awaits an editor. */
+const FILTERS = [
+  { key: 'all', label: 'All' },
+  { key: 'in_review', label: 'In review' },
+];
+
 function StatusPill({ status }) {
   const s = STATUS_STYLES[status] || STATUS_STYLES.draft;
   return (
@@ -26,17 +32,22 @@ export default function BlogPostsPage() {
   const [newTitle, setNewTitle] = useState('');
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState('');
+  const [filter, setFilter] = useState('all');
   const navigate = useNavigate();
 
   useEffect(() => {
-    cmsApi.listPosts()
+    let cancelled = false;
+    setLoading(true);
+    cmsApi.listPosts(filter === 'all' ? undefined : { status: filter })
       .then(({ posts: rows, viewer }) => {
+        if (cancelled) return;
         setPosts(rows || []);
         setCanPublish(!!viewer?.canPublish);
       })
-      .catch(() => setError('Could not load posts'))
-      .finally(() => setLoading(false));
-  }, []);
+      .catch(() => { if (!cancelled) setError('Could not load posts'); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [filter]);
 
   async function handleCreate(e) {
     e.preventDefault();
@@ -94,6 +105,22 @@ export default function BlogPostsPage() {
         </form>
       )}
 
+      <div className="flex gap-2">
+        {FILTERS.map((f) => (
+          <button
+            key={f.key}
+            type="button"
+            aria-pressed={filter === f.key}
+            onClick={() => setFilter(f.key)}
+            className={`rounded-full px-3 py-1 text-[13px] font-medium ${
+              filter === f.key ? 'bg-gray-900 text-white' : 'bg-black/[0.04] text-gray-600 hover:bg-black/[0.07]'
+            }`}
+          >
+            {f.label}
+          </button>
+        ))}
+      </div>
+
       {error && <div className="rounded-lg border border-red-300 bg-red-50 p-4 text-red-800">{error}</div>}
 
       {loading ? (
@@ -102,8 +129,14 @@ export default function BlogPostsPage() {
         </div>
       ) : posts.length === 0 ? (
         <div className="flex h-52 flex-col items-center justify-center rounded-3xl bg-black/[0.02]">
-          <p className="text-[15px] font-medium text-gray-400">No posts yet</p>
-          <p className="mt-1 text-[13px] text-gray-300">Click "New post" to write the first one</p>
+          {filter === 'in_review' ? (
+            <p className="text-[15px] font-medium text-gray-400">Nothing is waiting for review</p>
+          ) : (
+            <>
+              <p className="text-[15px] font-medium text-gray-400">No posts yet</p>
+              <p className="mt-1 text-[13px] text-gray-300">Click "New post" to write the first one</p>
+            </>
+          )}
         </div>
       ) : (
         <div className="overflow-x-auto rounded-2xl bg-white shadow-sm">
@@ -128,7 +161,14 @@ export default function BlogPostsPage() {
                     if (e.key === 'Enter') navigate(`/superadmin/blog/${p._id}`);
                   }}
                 >
-                  <td className="px-4 py-3 font-medium text-gray-900">{p.title}</td>
+                  <td className="px-4 py-3 font-medium text-gray-900">
+                    {p.title}
+                    {p.aiDrafted && (
+                      <span className="ml-2 rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700">
+                        AI draft · unverified
+                      </span>
+                    )}
+                  </td>
                   <td className="px-4 py-3"><StatusPill status={p.status} /></td>
                   <td className="px-4 py-3 text-gray-500">{p.category}</td>
                   <td className="px-4 py-3 text-gray-500">{p.date}</td>

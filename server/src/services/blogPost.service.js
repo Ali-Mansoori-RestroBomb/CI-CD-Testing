@@ -132,10 +132,26 @@ export async function savePost({ postId, data, actor, note = '', aiGenerated = f
   }
 
   applyWritable(post, next);
+  // Set here, cleared only by publishing (see `transition`). A human save
+  // after an AI draft does not clear it: touching up prose is not the same
+  // as checking every figure, and publishing is where that sign-off happens.
+  if (aiGenerated) post.aiDrafted = true;
   await assertMeetsLivePolicy(post);
   await post.save();
   await recordRevision(post, { actor, note, aiGenerated });
   return post;
+}
+
+/**
+ * Today in India, as YYYY-MM-DD — the format every stored post date uses
+ * (`BlogPost.date`, the migrated posts, the site's date display). IST
+ * because the blog's readers and editors are in India: a post published at
+ * 01:00 IST should not carry yesterday's UTC date.
+ */
+function publishDay(now = new Date()) {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).format(now);
 }
 
 export async function transition({ postId, to, actor }) {
@@ -153,9 +169,18 @@ export async function transition({ postId, to, actor }) {
   }
 
   if (to === 'published') {
+    // A post born in the CMS has no date until someone picks one. The date
+    // shown on a post is its publication date, so a blank one is filled in
+    // here — at the moment it becomes true — rather than at creation, which
+    // could be weeks earlier. A date an editor chose is left alone. Filled
+    // before validating so `date` is never the reason a publish fails; a
+    // refused publish throws before save, so nothing persists.
+    if (!String(post.date ?? '').trim()) post.date = publishDay();
     const result = validateForPublish(post.toObject(), { publishedSlugs: await publishedSlugs() });
     if (!result.ok) throw new PolicyError(result.violations);
     if (!post.publishedAt) post.publishedAt = new Date();
+    // Publishing is the editor's sign-off on an AI draft's facts.
+    post.aiDrafted = false;
   }
 
   post.status = to;
@@ -180,8 +205,11 @@ export async function restoreRevision({ postId, revisionId, actor }) {
   if (!revision) throw fail('Revision not found', 404);
 
   // Content comes back; liveness does not. Restoring an old revision must
-  // never republish a post as a side effect.
-  applyWritable(post, revision.snapshot);
+  // never republish a post as a side effect. Nor does the URL: the slug only
+  // ever moves when someone asks for it by name (see savePost). Restoring it
+  // would silently rename a live post, and throw a raw E11000 if another
+  // post has since taken the old slug.
+  applyWritable(post, { ...revision.snapshot, slug: undefined });
   await assertMeetsLivePolicy(post);
   await post.save();
   await recordRevision(post, { actor, note: `restored revision ${revisionId}` });
