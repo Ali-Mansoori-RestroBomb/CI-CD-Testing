@@ -57,6 +57,8 @@ export async function updateSettings(req, res, next) {
     const patch = {};
     if (typeof req.body?.ebillEnabled === 'boolean') patch['settings.whatsapp.ebillEnabled'] = req.body.ebillEnabled;
     if (typeof req.body?.pulseEnabled === 'boolean') patch['settings.whatsapp.pulseEnabled'] = req.body.pulseEnabled;
+    if (typeof req.body?.ebillMessageTemplate === 'string') patch['settings.whatsapp.ebillMessageTemplate'] = req.body.ebillMessageTemplate;
+    if (typeof req.body?.ebillSafeModeTemplate === 'string') patch['settings.whatsapp.ebillSafeModeTemplate'] = req.body.ebillSafeModeTemplate;
     if (Object.keys(patch).length) await Restaurant.updateOne({ _id: restaurantId }, { $set: patch });
     const r = await Restaurant.findById(restaurantId).select('settings.whatsapp').lean();
     res.json({ whatsapp: r?.settings?.whatsapp || {} });
