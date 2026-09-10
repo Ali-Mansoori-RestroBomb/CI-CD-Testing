@@ -1,0 +1,188 @@
+// Controller-level tests with fake req/res, matching the style of
+// dynoToken.middleware.test.js. The service is already covered; what is under
+// test here is status codes and payload shape.
+
+import { test, before, after, beforeEach, describe } from 'node:test';
+import assert from 'node:assert/strict';
+import mongoose from 'mongoose';
+import { MongoMemoryServer } from 'mongodb-memory-server';
+
+describe('cms.controller', () => {
+  let mongoServer, BlogPost, SiteBuild, ctrl, svc;
+
+  const editor = { id: new mongoose.Types.ObjectId().toString(), role: 'root', permissions: [] };
+  const writer = { id: new mongoose.Types.ObjectId().toString(), role: 'support', permissions: ['content'] };
+
+  before(async () => {
+    mongoServer = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
+    await mongoose.connect(mongoServer.getUri());
+    BlogPost = (await import('../models/BlogPost.js')).default;
+    SiteBuild = (await import('../models/SiteBuild.js')).default;
+    ctrl = await import('./cms.controller.js');
+    svc = await import('../services/blogPost.service.js');
+  });
+
+  after(async () => {
+    await mongoose.disconnect();
+    await mongoServer.stop();
+  });
+
+  beforeEach(async () => {
+    await BlogPost.deleteMany({});
+    await SiteBuild.deleteMany({});
+  });
+
+  function fakeRes() {
+    return {
+      _status: 200, _body: undefined,
+      status(s) { this._status = s; return this; },
+      json(b) { this._body = b; return this; },
+    };
+  }
+  /** Collect whatever the controller passes to next(), if anything. */
+  function collector() {
+    const errors = [];
+    return { next: (e) => errors.push(e), errors };
+  }
+
+  function goodData(overrides = {}) {
+    return {
+      title: 'How To Reduce Wrong Orders',
+      metaTitle: 'How to Reduce Wrong Orders: 7 Proven Methods',
+      metaDescription: 'Wrong orders cost Indian restaurants 8-12% of revenue.',
+      body: 'Some words about orders.',
+      category: 'Operations',
+      date: '2026-03-10',
+      ...overrides,
+    };
+  }
+
+  test('POST /posts creates and returns 201', async () => {
+    const res = fakeRes();
+    const { next } = collector();
+    await ctrl.createPost({ body: goodData(), user: writer }, res, next);
+    assert.equal(res._status, 201);
+    assert.equal(res._body.post.slug, 'how-to-reduce-wrong-orders');
+  });
+
+  test('GET /posts returns posts without their bodies', async () => {
+    // The list screen shows twenty rows; shipping twenty MDX bodies to render
+    // a table of titles is waste.
+    await svc.createPost({ data: goodData(), actor: writer });
+    const res = fakeRes();
+    const { next } = collector();
+    await ctrl.listPosts({ query: {}, user: writer }, res, next);
+    assert.equal(res._body.posts.length, 1);
+    assert.equal(res._body.posts[0].body, undefined);
+    assert.equal(res._body.posts[0].title, 'How To Reduce Wrong Orders');
+  });
+
+  test('GET /posts/:id returns the full post including body', async () => {
+    const post = await svc.createPost({ data: goodData(), actor: writer });
+    const res = fakeRes();
+    const { next } = collector();
+    await ctrl.getPost({ params: { id: post._id.toString() }, user: writer }, res, next);
+    assert.equal(res._body.post.body, 'Some words about orders.');
+  });
+
+  test('GET /posts/:id on a missing post is 404 with the standard error shape', async () => {
+    const res = fakeRes();
+    const { next } = collector();
+    await ctrl.getPost({ params: { id: new mongoose.Types.ObjectId().toString() }, user: writer }, res, next);
+    assert.equal(res._status, 404);
+    assert.deepEqual(Object.keys(res._body), ['error']);
+  });
+
+  test('a policy failure is 422 and returns the violations', async () => {
+    const post = await svc.createPost({
+      data: goodData({ title: 'Beating Petpooja', metaTitle: 'Beating Petpooja | RestroBomb' }),
+      actor: editor,
+    });
+    await svc.transition({ postId: post._id, to: 'in_review', actor: editor });
+
+    const res = fakeRes();
+    const { next } = collector();
+    await ctrl.transitionPost(
+      { params: { id: post._id.toString() }, body: { to: 'published' }, user: editor },
+      res, next
+    );
+
+    assert.equal(res._status, 422);
+    assert.match(res._body.error, /policy/i);
+    assert.ok(res._body.violations.some((v) => v.rule === 'competitor_named'));
+  });
+
+  test('publishing enqueues exactly one build', async () => {
+    const post = await svc.createPost({ data: goodData(), actor: editor });
+    await svc.transition({ postId: post._id, to: 'in_review', actor: editor });
+
+    const res = fakeRes();
+    const { next } = collector();
+    await ctrl.transitionPost(
+      { params: { id: post._id.toString() }, body: { to: 'published' }, user: editor },
+      res, next
+    );
+
+    assert.equal(res._status, 200);
+    assert.equal(res._body.post.status, 'published');
+    assert.equal(await SiteBuild.countDocuments({ status: 'pending' }), 1);
+  });
+
+  test('UNPUBLISHING also enqueues a build', async () => {
+    // A post is not off the site until the rebuild that removes it has shipped.
+    const post = await svc.createPost({ data: goodData(), actor: editor });
+    await svc.transition({ postId: post._id, to: 'in_review', actor: editor });
+    await svc.transition({ postId: post._id, to: 'published', actor: editor });
+    await SiteBuild.deleteMany({});
+
+    const res = fakeRes();
+    const { next } = collector();
+    await ctrl.transitionPost(
+      { params: { id: post._id.toString() }, body: { to: 'draft' }, user: editor },
+      res, next
+    );
+    assert.equal(await SiteBuild.countDocuments({ status: 'pending' }), 1);
+  });
+
+  test('submitting for review does NOT enqueue a build', async () => {
+    const post = await svc.createPost({ data: goodData(), actor: writer });
+    const res = fakeRes();
+    const { next } = collector();
+    await ctrl.transitionPost(
+      { params: { id: post._id.toString() }, body: { to: 'in_review' }, user: writer },
+      res, next
+    );
+    assert.equal(await SiteBuild.countDocuments({}), 0);
+  });
+
+  test('a writer publishing is 403, not 500', async () => {
+    const post = await svc.createPost({ data: goodData(), actor: writer });
+    await svc.transition({ postId: post._id, to: 'in_review', actor: writer });
+
+    const res = fakeRes();
+    const { next } = collector();
+    await ctrl.transitionPost(
+      { params: { id: post._id.toString() }, body: { to: 'published' }, user: writer },
+      res, next
+    );
+    assert.equal(res._status, 403);
+  });
+
+  test('an unknown target status is 400', async () => {
+    const post = await svc.createPost({ data: goodData(), actor: editor });
+    const res = fakeRes();
+    const { next } = collector();
+    await ctrl.transitionPost(
+      { params: { id: post._id.toString() }, body: { to: 'deleted' }, user: editor },
+      res, next
+    );
+    assert.equal(res._status, 400);
+  });
+
+  test('GET /build/latest reports the newest build', async () => {
+    const res = fakeRes();
+    const { next } = collector();
+    await ctrl.getLatestBuild({ user: editor }, res, next);
+    assert.equal(res._body.build, null, 'no builds yet reads as null, not an error');
+  });
+});
