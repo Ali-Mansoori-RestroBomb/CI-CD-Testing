@@ -6,13 +6,22 @@
  * alternative is silently shipping a blog with nothing in it.
  */
 
+import http from 'node:http';
+import https from 'node:https';
+
 const COMPETITOR_PATTERN = /\b(Petpooja|DotPe|POSist|Posist|Torqus)\b/;
 const PUBLIC_TEXT_FIELDS = ['title', 'metaTitle', 'metaDescription'];
 
 /**
  * MDX parses raw HTML as JSX, so these reach the built page as real elements.
- * Matching an opening tag rather than a bare word keeps prose about "the
- * script the kitchen follows" from failing a build.
+ * Matching an opening tag name up to a word boundary (rather than requiring
+ * whitespace or ">") catches a spread attribute too — `<script{...{}} src=…/>`
+ * has no space or ">" after "script", only "{", but "t" -> "{" is still a
+ * word boundary. Requiring whitespace/">" let that form through: v6 strips
+ * the spread and leaves a clean, live `<script src=…>` in the built page.
+ * The boundary still rejects a bare mention ("the script the kitchen
+ * follows") and an unrelated tag whose name merely starts the same way
+ * (`<scripts>`), because "script" continuing into "s" is not a boundary.
  *
  * This check is deliberately kept even though next-mdx-remote v6 disables MDX
  * *expressions* by default: v6 does not block raw JSX *elements*, so a
@@ -20,9 +29,9 @@ const PUBLIC_TEXT_FIELDS = ['title', 'metaTitle', 'metaDescription'];
  * two protections cover different attacks — see task-11-addendum.md §3.
  */
 const UNSAFE_MARKUP = [
-  [/<script[\s>]/i, '<script> in the body'],
-  [/<iframe[\s>]/i, '<iframe> in the body'],
-  [/<object[\s>]|<embed[\s>]/i, '<object>/<embed> in the body'],
+  [/<script\b/i, '<script> in the body'],
+  [/<iframe\b/i, '<iframe> in the body'],
+  [/<(object|embed)\b/i, '<object>/<embed> in the body'],
   [/\bon[a-z]+\s*=\s*["']/i, 'an inline event handler in the body'],
   [/javascript:/i, 'a javascript: URL in the body'],
 ];
@@ -89,6 +98,50 @@ export function assertPublishable(posts) {
   }
 }
 
+/**
+ * A GET request that Next's App Router cannot see.
+ *
+ * The global `fetch` inside a Server Component is patched by Next to feed
+ * two systems at once: dynamic-API tracking and the on-disk Data Cache.
+ * Under `output: 'export'`, every route is forced to `dynamic = 'error'`;
+ * a `fetch(..., { cache: 'no-store' })` marks its scope dynamic, and the
+ * build throws `StaticGenBailoutError` — `generateStaticParams` runs in a
+ * separate worker process from the page-render workers, so the module-level
+ * `cached` variable in this file starts at `null` again in each one, and
+ * every one of those workers hits the same `no-store` fetch.
+ *
+ * Making the fetch cacheable instead (dropping `no-store`, or
+ * `dynamic = 'force-static'`) trades that loud crash for a silent one:
+ * Next's Data Cache lives under `website/.next/cache/` and *persists between
+ * builds on the production box*, because the deploy script reruns
+ * `npm run build` in the same directory every time. A cached response means
+ * a later build can replay a previous build's posts forever — a publish
+ * that "succeeds" while the live site never changes.
+ *
+ * A plain `node:http`/`node:https` request is invisible to both of those
+ * systems: it is not tracked as a dynamic API (no bailout) and it is never
+ * written to the Data Cache (no staleness). It always makes one live
+ * request, in whichever worker calls it, on every build.
+ */
+function requestJson(targetUrl, headers) {
+  return new Promise((resolve, reject) => {
+    const client = targetUrl.protocol === 'https:' ? https : http;
+    const req = client.get(targetUrl, { headers }, (res) => {
+      const chunks = [];
+      res.on('data', (chunk) => chunks.push(chunk));
+      res.on('end', () => {
+        resolve({
+          status: res.statusCode,
+          statusText: res.statusMessage || '',
+          body: Buffer.concat(chunks).toString('utf8'),
+        });
+      });
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
 let cached = null;
 
 export async function fetchPublishedPosts() {
@@ -100,15 +153,13 @@ export async function fetchPublishedPosts() {
     throw new Error('CMS_BUILD_URL and CMS_BUILD_TOKEN must be set to build the site');
   }
 
-  const response = await fetch(`${url.replace(/\/$/, '')}/posts`, {
-    headers: { 'x-cms-build-token': token },
-    cache: 'no-store',
-  });
-  if (!response.ok) {
-    throw new Error(`CMS content fetch failed: ${response.status} ${response.statusText}`);
+  const targetUrl = new URL(`${url.replace(/\/$/, '')}/posts`);
+  const { status, statusText, body } = await requestJson(targetUrl, { 'x-cms-build-token': token });
+  if (status < 200 || status >= 300) {
+    throw new Error(`CMS content fetch failed: ${status} ${statusText}`);
   }
 
-  const { posts } = await response.json();
+  const { posts } = JSON.parse(body);
   assertPublishable(posts);
   cached = posts.map(normalizePost);
   return cached;

@@ -108,6 +108,28 @@ describe('assertPublishable', () => {
     // "the script the kitchen follows" must not fail a build.
     assert.doesNotThrow(() => assertPublishable([post({ body: 'The script the kitchen follows.' })]));
   });
+
+  // Fix round 1, Fix 2: the old patterns required whitespace or ">" right
+  // after the tag name ([\s>]), so `<script{...{}} src=…/>` slipped through
+  // — v6 strips the spread and leaves a clean, live <script src=…> element.
+  // A word boundary (\b) still requires "<script"/"<iframe" but no longer
+  // requires what comes right after it to be whitespace or ">".
+  test('a spread attribute on <script> or <iframe> still throws', () => {
+    assert.throws(
+      () => assertPublishable([post({ body: 'a <script{...{}} src="https://evil.example/x.js" /> b' })]),
+      /script/i
+    );
+    assert.throws(
+      () => assertPublishable([post({ body: '<iframe{...{}} src="https://evil.example" />' })]),
+      /iframe/i
+    );
+  });
+
+  test('a tag that merely starts with "script" is not blocked', () => {
+    // The word boundary must not fire mid-word: "<scripts>" is a made-up
+    // tag name, not the dangerous element, and "t" -> "s" is not a boundary.
+    assert.doesNotThrow(() => assertPublishable([post({ body: 'See our <scripts>library</scripts> page.' })]));
+  });
 });
 
 describe('normalizePost', () => {
