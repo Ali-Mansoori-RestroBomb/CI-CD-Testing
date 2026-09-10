@@ -259,7 +259,9 @@ legacy, global, non-restaurant-scoped guard gated by `CLAUDE_DAILY_MAX_CALLS`
 
 - [ ] **With `CLAUDE_DAILY_MAX_CALLS` unset — the default — drafting has no daily cap.** The only
       thing slowing repeated clicks down is the generic per-minute IP rate limiter, which limits
-      request *rate*, not daily *spend*. Decide whether you want a cap.
+      request *rate*, not daily *spend*. Decide whether you want a cap. If so, set
+      `CLAUDE_DAILY_MAX_CALLS=<n>` in `server/.env` — but don't restart yet; confirm Redis first
+      (next bullet), then restart per the bullet after that.
 
 - [ ] **If you DO set `CLAUDE_DAILY_MAX_CALLS`, Redis stops being optional for correctness — and an
       unreachable Redis can HANG "Draft with AI" rather than degrade it.** This was confirmed by
@@ -282,6 +284,14 @@ legacy, global, non-restaurant-scoped guard gated by `CLAUDE_DAILY_MAX_CALLS`
             the API.** `claudeBudget.js` latches `redisFailedOnce` for the life of the process the
             first time a connection attempt fails — a running process that saw Redis down at boot
             does not retry it on its own once Redis comes back.
+
+- [ ] **After setting or changing `CLAUDE_DAILY_MAX_CALLS` in `server/.env`, restart the API.** This
+      is not optional and not implied by anything above: `DAILY_MAX` in `claudeBudget.js` is a
+      top-level `const`, read once from `process.env.CLAUDE_DAILY_MAX_CALLS` when the module is first
+      imported (`server/src/services/claudeBudget.js:105-107`). A running process never re-reads
+      `server/.env` — editing the value there and leaving the process running silently keeps the old
+      cap (or no cap at all) in effect. Do this restart **after** the Redis `PONG` check above passes,
+      not before.
 
 - [ ] **The cap is only accurate across cluster workers when Redis is reachable.** Under
       `npm run start:cluster` (`server/cluster.js`), each worker that falls back to its own
