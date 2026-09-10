@@ -144,6 +144,23 @@ describe('cms.controller', () => {
     assert.equal(await SiteBuild.countDocuments({ status: 'pending' }), 1);
   });
 
+  test('rejecting a submission (in_review → draft) does NOT enqueue a build', async () => {
+    // The post was never live. Rejecting it is not an unpublish and must not
+    // spend a full site rebuild.
+    const post = await svc.createPost({ data: goodData(), actor: writer });
+    await svc.transition({ postId: post._id, to: 'in_review', actor: writer });
+
+    const res = fakeRes();
+    const { next } = collector();
+    await ctrl.transitionPost(
+      { params: { id: post._id.toString() }, body: { to: 'draft' }, user: editor },
+      res, next
+    );
+    assert.equal(res._status, 200);
+    assert.equal(res._body.post.status, 'draft');
+    assert.equal(await SiteBuild.countDocuments({}), 0);
+  });
+
   test('submitting for review does NOT enqueue a build', async () => {
     const post = await svc.createPost({ data: goodData(), actor: writer });
     const res = fakeRes();

@@ -19,6 +19,17 @@ export class PolicyError extends Error {
   }
 }
 
+/**
+ * Tag a business error with the HTTP status it maps to, so callers (the
+ * controller) can act on an explicit signal instead of guessing from message
+ * text.
+ */
+function fail(message, status) {
+  const err = new Error(message);
+  err.status = status;
+  return err;
+}
+
 /** Legal moves. Anything not listed here is refused. */
 const TRANSITIONS = {
   draft: ['in_review'],
@@ -61,9 +72,9 @@ function applyWritable(post, data) {
 
 export async function createPost({ data, actor }) {
   const slug = data.slug ? blogSlug(data.slug) : blogSlug(data.title);
-  if (!slug) throw new Error('A post needs a title that produces a usable slug');
+  if (!slug) throw fail('A post needs a title that produces a usable slug', 400);
   if (await BlogPost.exists({ slug })) {
-    throw new Error(`The slug "${slug}" is already taken by another post`);
+    throw fail(`The slug "${slug}" is already taken by another post`, 400);
   }
 
   const post = new BlogPost({ slug, status: 'draft', authorId: actor?.id || null });
@@ -75,16 +86,16 @@ export async function createPost({ data, actor }) {
 
 export async function savePost({ postId, data, actor, note = '', aiGenerated = false }) {
   const post = await BlogPost.findById(postId);
-  if (!post) throw new Error('Post not found');
+  if (!post) throw fail('Post not found', 404);
 
   // The slug only moves when it is asked to move by name. A title edit must
   // never quietly change a published URL.
   const next = { ...data };
   if (next.slug !== undefined) {
     const slug = blogSlug(next.slug);
-    if (!slug) throw new Error('That slug reduces to nothing usable');
+    if (!slug) throw fail('That slug reduces to nothing usable', 400);
     if (slug !== post.slug && (await BlogPost.exists({ slug, _id: { $ne: post._id } }))) {
-      throw new Error(`The slug "${slug}" is already taken by another post`);
+      throw fail(`The slug "${slug}" is already taken by another post`, 400);
     }
     next.slug = slug;
   }
@@ -97,16 +108,16 @@ export async function savePost({ postId, data, actor, note = '', aiGenerated = f
 
 export async function transition({ postId, to, actor }) {
   const post = await BlogPost.findById(postId);
-  if (!post) throw new Error('Post not found');
+  if (!post) throw fail('Post not found', 404);
 
   const legal = TRANSITIONS[post.status] || [];
   if (!legal.includes(to)) {
-    throw new Error(`"${post.status}" → "${to}" is not a legal transition`);
+    throw fail(`"${post.status}" → "${to}" is not a legal transition`, 400);
   }
 
   // Leaving or entering published is an editor's call. Submitting is not.
   if ((to === 'published' || post.status === 'published') && !canPublish(actor)) {
-    throw new Error('You do not have permission to publish or unpublish posts');
+    throw fail('You do not have permission to publish or unpublish posts', 403);
   }
 
   if (to === 'published') {
@@ -127,9 +138,9 @@ export async function listRevisions(postId) {
 
 export async function restoreRevision({ postId, revisionId, actor }) {
   const post = await BlogPost.findById(postId);
-  if (!post) throw new Error('Post not found');
+  if (!post) throw fail('Post not found', 404);
   const revision = await BlogPostRevision.findOne({ _id: revisionId, postId });
-  if (!revision) throw new Error('Revision not found');
+  if (!revision) throw fail('Revision not found', 404);
 
   // Content comes back; liveness does not. Restoring an old revision must
   // never republish a post as a side effect.

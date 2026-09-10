@@ -3,23 +3,24 @@ import * as builds from '../services/siteBuild.service.js';
 import BlogPost from '../models/BlogPost.js';
 
 const LIST_FIELDS = '-body';
-const BUILD_TRIGGERING = new Set(['published', 'draft']);
 
 /**
  * Map a thrown service error onto a status code. PolicyError carries the
- * violations an editor needs to fix; a permission refusal is 403 rather than a
- * generic failure so the UI can say something useful.
+ * violations an editor needs to fix. Every other business error is tagged
+ * with `err.status` at its throw site in blogPost.service.js — an untagged
+ * error is genuinely unexpected, so it goes to `next()` and the global
+ * handler logs it, alerts, and masks it in prod rather than leaking raw
+ * internals to the client.
  */
-function sendError(res, err) {
+function sendError(res, next, err) {
   if (err.name === 'PolicyError') {
     return res.status(422).json({
       error: 'Post does not meet publishing policy',
       violations: err.violations,
     });
   }
-  if (/permission/i.test(err.message)) return res.status(403).json({ error: err.message });
-  if (/not found/i.test(err.message)) return res.status(404).json({ error: err.message });
-  return res.status(400).json({ error: err.message });
+  if (err.status) return res.status(err.status).json({ error: err.message });
+  return next(err);
 }
 
 export async function listPosts(req, res, next) {
@@ -42,7 +43,7 @@ export async function createPost(req, res, next) {
   try {
     const post = await posts.createPost({ data: req.body, actor: req.user });
     res.status(201).json({ post });
-  } catch (err) { sendError(res, err); }
+  } catch (err) { sendError(res, next, err); }
 }
 
 export async function updatePost(req, res, next) {
@@ -54,7 +55,7 @@ export async function updatePost(req, res, next) {
       note: req.body.note || '',
     });
     res.json({ post });
-  } catch (err) { sendError(res, err); }
+  } catch (err) { sendError(res, next, err); }
 }
 
 export async function transitionPost(req, res, next) {
@@ -63,25 +64,31 @@ export async function transitionPost(req, res, next) {
     if (!['draft', 'in_review', 'published'].includes(to)) {
       return res.status(400).json({ error: `"${to}" is not a status a post can be moved to` });
     }
+
+    // Capture the status before the move: a rebuild is only owed when what
+    // the live site serves actually changes. `in_review → draft` (rejecting
+    // a submission that was never live) must not pay for one.
+    const before = await BlogPost.findById(req.params.id).select('status').lean();
+    const wasPublished = before?.status === 'published';
+
     const post = await posts.transition({ postId: req.params.id, to, actor: req.user });
 
-    // Publishing and unpublishing both change what the site should serve.
     let build = null;
-    if (BUILD_TRIGGERING.has(to)) {
+    if (to === 'published' || (to === 'draft' && wasPublished)) {
       build = await builds.enqueueBuild({
         triggeredBy: req.user?.id,
         reason: `${to === 'published' ? 'published' : 'unpublished'} ${post.slug}`,
       });
     }
     res.json({ post, build });
-  } catch (err) { sendError(res, err); }
+  } catch (err) { sendError(res, next, err); }
 }
 
 export async function listRevisions(req, res, next) {
   try {
     const revisions = await posts.listRevisions(req.params.id);
     res.json({ revisions });
-  } catch (err) { sendError(res, err); }
+  } catch (err) { sendError(res, next, err); }
 }
 
 export async function restoreRevision(req, res, next) {
@@ -92,7 +99,7 @@ export async function restoreRevision(req, res, next) {
       actor: req.user,
     });
     res.json({ post });
-  } catch (err) { sendError(res, err); }
+  } catch (err) { sendError(res, next, err); }
 }
 
 export async function getLatestBuild(req, res, next) {
