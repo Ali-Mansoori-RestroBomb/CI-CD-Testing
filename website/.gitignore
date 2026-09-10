@@ -17,6 +17,12 @@
 /.next/
 /out/
 
+# site-build-runner releases: full static builds, and the `current` symlink
+# nginx serves from. Machine state on the VPS, never source — a commit that
+# picked these up could let a later `git pull` repoint the live site.
+/releases/
+/current
+
 # production
 /build
 

@@ -317,29 +317,57 @@ Do not proceed to Step 11 until every one of these is true.
 
 ## Step 11 — Cutover
 
-**Only after Step 10 is verified in production.** In one commit:
+**Only after Step 10 is verified in production.** One commit holds exactly two changes: the deletion
+of `posts.jsx`, and the `nginx-restrobomb.conf` edit from Step 6 (the repo's tracked copy, matching
+what has been live on the VPS since Step 6), so the commit records both the code and the
+infrastructure change that made it safe to delete the file.
 
 ```bash
+cd /var/www/restrobomb
 git rm website/data/blog/posts.jsx
 ```
 
-and fold in the `nginx-restrobomb.conf` edit from Step 6 (the repo's tracked copy, matching what has
-been live on the VPS since Step 6), so the commit records both the code and the infrastructure change
-that made it safe to delete the file. Then, **with `server/.env` sourced** (same reason as Step 5 —
-the build needs `CMS_BUILD_URL`/`CMS_BUILD_TOKEN` as real environment variables, and by this point
-they're the only source of blog content there is):
+Then edit the repo's `nginx-restrobomb.conf` so its `root` lines read
+`root /var/www/restrobomb/website/current;`, the same change Step 6 made on the live config.
+
+**Stop the build runner before building by hand.** The build below runs inside the runner's own
+`website/` directory, and a publish that starts during it makes the runner `rm -rf website/out`
+under your build:
+
+```bash
+pm2 stop restrobomb-site-builder
+```
+
+Then, **with `server/.env` sourced** (same reason as Step 5 — the build needs
+`CMS_BUILD_URL`/`CMS_BUILD_TOKEN` as real environment variables, and by this point they're the only
+source of blog content there is):
 
 ```bash
 set -a; . /var/www/restrobomb/server/.env; set +a
-cd website && npm run build
+(cd /var/www/restrobomb/website && npm run build)
+pm2 start restrobomb-site-builder
 ```
 
-Expected: the build succeeds reading only from the CMS (no `posts.jsx` to fall back to). Then:
+- [ ] Restart the runner **whether or not the build succeeded**. The live site is unaffected either
+      way (this build never touches `current`); a stopped runner just means every publish queues
+      and nothing ships.
+
+Expected: the build succeeds reading only from the CMS (no `posts.jsx` to fall back to). Then stage
+the two paths by name — **never `git add -A` or `git add .` here**. This checkout is the live box:
+it holds `website/releases/` (every full static build) and the `website/current` symlink nginx
+serves from. Both are gitignored now, but a commit that picked them up would let a later `git pull`
+repoint the live site.
 
 ```bash
-git add -A
+git add nginx-restrobomb.conf        # the deletion is already staged by `git rm`
+git status --short                   # expect exactly two lines:
+                                     #   D  website/data/blog/posts.jsx
+                                     #   M  nginx-restrobomb.conf
 git commit -m "feat(cms): cut the blog over to the CMS and delete the hardcoded posts"
 ```
+
+- [ ] If `git status --short` shows anything other than those two staged lines, stop and unstage
+      it (`git restore --staged <path>`) before committing.
 
 ---
 
