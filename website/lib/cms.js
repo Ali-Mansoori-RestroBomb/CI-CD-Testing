@@ -122,7 +122,19 @@ export function assertPublishable(posts) {
  * systems: it is not tracked as a dynamic API (no bailout) and it is never
  * written to the Data Cache (no staleness). It always makes one live
  * request, in whichever worker calls it, on every build.
+ *
+ * The trade-off for stepping outside Next's fetch is that nothing bounds it
+ * either: Node's HTTP client has no default timeout, and this runs during
+ * "Collecting page data", a static-generation phase with no watchdog of its
+ * own (`staticPageGenerationTimeout` only covers the later export phase). A
+ * CMS that accepts the connection and never responds would otherwise stall
+ * the build until something outside Node kills it — in production, the
+ * deploy runner's own timeout, holding the one-at-a-time build queue the
+ * whole time it waits. CMS_REQUEST_TIMEOUT_MS exists to fail that loudly
+ * and quickly instead.
  */
+const CMS_REQUEST_TIMEOUT_MS = 30_000;
+
 function requestJson(targetUrl, headers) {
   return new Promise((resolve, reject) => {
     const client = targetUrl.protocol === 'https:' ? https : http;
@@ -136,6 +148,9 @@ function requestJson(targetUrl, headers) {
           body: Buffer.concat(chunks).toString('utf8'),
         });
       });
+    });
+    req.setTimeout(CMS_REQUEST_TIMEOUT_MS, () => {
+      req.destroy(new Error(`CMS content fetch timed out after ${CMS_REQUEST_TIMEOUT_MS / 1000}s`));
     });
     req.on('error', reject);
     req.end();
