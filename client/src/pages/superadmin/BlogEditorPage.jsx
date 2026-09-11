@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import * as cmsApi from '../../api/cms.js';
+import SeoForm from './SeoForm.jsx';
 
 const CATEGORIES = ['Operations', 'Technology', 'Growth', 'Industry'];
 
@@ -40,6 +41,7 @@ export default function BlogEditorPage() {
   const [violations, setViolations] = useState([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [tab, setTab] = useState('post');
 
   useEffect(() => {
     cmsApi.getPost(id).then(({ post: p, viewer: v }) => {
@@ -54,6 +56,8 @@ export default function BlogEditorPage() {
         keywords: (p.keywords || []).join(', '),
         relatedSlugs: (p.relatedSlugs || []).join(', '),
         heroImage: p.heroImage || '',
+        canonical: p.canonical || '', ogTitle: p.ogTitle || '', ogDescription: p.ogDescription || '',
+        ogImage: p.ogImage || '', noindex: !!p.noindex,
       });
     });
   }, [id]);
@@ -176,6 +180,23 @@ export default function BlogEditorPage() {
 
       {error && <div className="rounded-lg border border-red-300 bg-red-50 p-4 text-red-800">{error}</div>}
 
+      <div role="tablist" className="flex gap-2 border-b">
+        {[['post', 'Post'], ['seo', 'SEO Settings']].map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            aria-selected={tab === key}
+            className={`px-3 py-2 ${tab === key ? 'border-b-2 border-gray-900 font-medium' : 'text-gray-500'}`}
+            onClick={() => setTab(key)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'post' && (
+      <>
       <div className="grid gap-4 md:grid-cols-2">
         <label className="block">
           <span className="text-sm text-gray-600">Title</span>
@@ -220,16 +241,6 @@ export default function BlogEditorPage() {
         </div>
 
         <label className="block">
-          <span className="text-sm text-gray-600">Meta title</span>
-          <input
-            className="mt-1 w-full rounded border px-3 py-2 disabled:bg-gray-100 disabled:text-gray-500"
-            value={form.metaTitle}
-            onChange={set('metaTitle')}
-            disabled={readOnly}
-          />
-        </label>
-
-        <label className="block">
           <span className="text-sm text-gray-600">Category</span>
           <select
             className="mt-1 w-full rounded border px-3 py-2 disabled:bg-gray-100 disabled:text-gray-500"
@@ -239,16 +250,6 @@ export default function BlogEditorPage() {
           >
             {CATEGORIES.map((c) => <option key={c}>{c}</option>)}
           </select>
-        </label>
-
-        <label className="block md:col-span-2">
-          <span className="text-sm text-gray-600">Meta description</span>
-          <input
-            className="mt-1 w-full rounded border px-3 py-2 disabled:bg-gray-100 disabled:text-gray-500"
-            value={form.metaDescription}
-            onChange={set('metaDescription')}
-            disabled={readOnly}
-          />
         </label>
 
         <div className="block">
@@ -301,6 +302,22 @@ export default function BlogEditorPage() {
           disabled={readOnly}
         />
       </label>
+      </>
+      )}
+
+      {tab === 'seo' && (
+        <SeoForm
+          value={{
+            metaTitle: form.metaTitle, metaDescription: form.metaDescription, canonical: form.canonical,
+            ogTitle: form.ogTitle, ogDescription: form.ogDescription, ogImage: form.ogImage, noindex: form.noindex,
+          }}
+          onChange={(seo) => setForm((f) => ({ ...f, ...seo }))}
+          path={`/blog/${post.slug}`}
+          disabled={readOnly}
+          problems={violations}
+          uploadImage={cmsApi.uploadImage}
+        />
+      )}
 
       <div className="flex flex-wrap gap-2">
         {!readOnly && (

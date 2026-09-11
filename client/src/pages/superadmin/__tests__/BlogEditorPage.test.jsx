@@ -244,4 +244,24 @@ describe('BlogEditorPage', () => {
     await screen.findByDisplayValue('How to Reduce Wrong Orders');
     expect(screen.queryByRole('button', { name: /draft with ai/i })).not.toBeInTheDocument();
   });
+
+  test('SEO Settings holds the meta fields and saves the new ones', async () => {
+    renderEditor();
+    await screen.findByDisplayValue('How to Reduce Wrong Orders');
+    // The meta fields no longer sit on the Post tab.
+    expect(screen.queryByDisplayValue('How to Reduce Wrong Orders: 7 Proven Methods')).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('tab', { name: /seo settings/i }));
+    expect(screen.getByDisplayValue('How to Reduce Wrong Orders: 7 Proven Methods')).toBeInTheDocument();
+    expect(screen.getByLabelText(/canonical url/i)).toHaveAttribute('placeholder', 'https://restrobomb.com/blog/how-to-reduce-wrong-orders');
+
+    await userEvent.type(screen.getByLabelText(/canonical url/i), 'https://restrobomb.com/blog/x');
+    await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
+
+    await waitFor(() => expect(cmsApi.updatePost).toHaveBeenCalled());
+    const [, payload] = cmsApi.updatePost.mock.calls[0];
+    expect(payload.canonical).toBe('https://restrobomb.com/blog/x');
+    expect(payload.noindex).toBe(false);
+    expect(payload.metaTitle).toBe('How to Reduce Wrong Orders: 7 Proven Methods');
+  });
 });
