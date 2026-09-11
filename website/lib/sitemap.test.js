@@ -9,6 +9,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { SITE_ROUTES } from '../../server/src/cms/pure/siteRoutes.js';
 
 const TOKEN = 'sitemap-test-token';
 
@@ -35,15 +39,15 @@ const STUB_POSTS = [
   },
 ];
 
-/** The 18 non-blog routes on the site, unchanged by this task. */
-const STATIC_PATHS = [
-  '/', '/pricing', '/faq', '/roi-calculator', '/glossary',
-  '/features/qr-ordering', '/features/kitchen-display', '/features/ai-engine',
-  '/features/inventory', '/features/analytics',
-  '/for/cafes', '/for/restaurants',
-  '/vs/petpooja', '/vs/dotpe', '/vs/posist',
-  '/blog', '/privacy', '/terms',
-];
+/** Every registry route that is a URL — 20, now including /chotu and /book-demo. */
+const STATIC_PATHS = SITE_ROUTES.filter((r) => r.sitemap).map((r) => r.route);
+
+/** Point the sitemap at a snapshot holding exactly these CMS pages. */
+function useSnapshot(pages) {
+  const file = join(mkdtempSync(join(tmpdir(), 'sitemap-snap-')), 'pages.json');
+  writeFileSync(file, JSON.stringify({ routes: SITE_ROUTES, pages }));
+  process.env.CMS_SNAPSHOT_PATH = file;
+}
 
 function startStubCms() {
   return new Promise((resolve) => {
@@ -66,6 +70,8 @@ test('sitemap lists every non-blog route plus one entry per published CMS post',
   process.env.CMS_BUILD_URL = `http://127.0.0.1:${port}`;
   process.env.CMS_BUILD_TOKEN = TOKEN;
 
+  useSnapshot([]);
+
   try {
     const { default: sitemap } = await import('../app/sitemap.js');
     const entries = await sitemap();
@@ -75,6 +81,8 @@ test('sitemap lists every non-blog route plus one entry per published CMS post',
       assert.ok(urls.includes(`https://restrobomb.com${path}`), `missing static route ${path}`);
     }
     assert.equal(entries.length, STATIC_PATHS.length + STUB_POSTS.length);
+    assert.ok(urls.includes('https://restrobomb.com/chotu'), '/chotu was missing from the sitemap before the registry');
+    assert.ok(urls.includes('https://restrobomb.com/book-demo'), '/book-demo was missing from the sitemap before the registry');
 
     for (const post of STUB_POSTS) {
       const entry = entries.find((e) => e.url === `https://restrobomb.com/blog/${post.slug}`);
@@ -93,5 +101,6 @@ test('sitemap lists every non-blog route plus one entry per published CMS post',
     server.close();
     delete process.env.CMS_BUILD_URL;
     delete process.env.CMS_BUILD_TOKEN;
+    delete process.env.CMS_SNAPSHOT_PATH;
   }
 });
