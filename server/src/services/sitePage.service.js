@@ -4,12 +4,19 @@
  * Every change is a conditional update on `draftRevision`, so two editors can
  * never silently overwrite each other and approve always applies exactly the
  * draft that policy just checked.
+ *
+ * Three gates, all from server/src/cms/pure/ (spec, "Validation and policy"):
+ * a save is shape-checked, a submit must be complete, an approve must meet
+ * policy. The website's prebuild runs the same checkPage again.
  */
 
 import SitePage from '../models/SitePage.js';
 import SitePageRevision from '../models/SitePageRevision.js';
-import { SITE_ROUTES } from '../cms/pure/siteRoutes.js';
-import { normalizeSeo, checkSeo } from '../cms/pure/seoRules.js';
+import { SITE_ROUTES, routeEntry } from '../cms/pure/siteRoutes.js';
+import { normalizeSeo } from '../cms/pure/seoRules.js';
+import { schemaFor, migrateContent } from '../cms/pure/schemas/index.js';
+import { validateContent } from '../cms/pure/validate.js';
+import { checkPage, contentViolation } from '../cms/pure/pageCheck.js';
 import { canPublish } from './blogPost.service.js';
 import { enqueueBuild } from './siteBuild.service.js';
 
@@ -30,6 +37,28 @@ function fail(message, status) {
 }
 
 const STALE = 'Someone else changed this page since you opened it. Reload to see their changes.';
+
+/**
+ * Where the service looks up a route's registry entry and a page's schema.
+ * Until Plan 3 no page has cut over and no schema exists, so tests swap these
+ * to exercise content editing — the same idea as content.js's
+ * _resetSnapshotForTests. Production never calls the setters.
+ */
+const DEFAULT_RULES = { routeEntry, schemaFor: (key) => schemaFor(key) };
+let rules = DEFAULT_RULES;
+
+export function _setContentRulesForTests(overrides) {
+  rules = { ...DEFAULT_RULES, ...overrides };
+}
+
+export function _resetContentRulesForTests() {
+  rules = DEFAULT_RULES;
+}
+
+/** The schema for a page's content, or null while it has none. */
+export function contentSchemaFor(page) {
+  return rules.schemaFor(page.schemaKey) || null;
+}
 
 /**
  * Makes sure every registry route has a document and carries the registry's
@@ -85,9 +114,45 @@ function baseDraft(page) {
   };
 }
 
+/**
+ * The schema a content edit is checked against. Refuses when the page is
+ * still served from code, has no live content to edit yet (its wave's seed
+ * has not run), or its live content is behind its schema (someone forgot
+ * migrate-site-content.js after a schema change).
+ */
+function editableSchema(page) {
+  const entry = rules.routeEntry(page.route);
+  if (entry?.contentSource !== 'cms') {
+    throw fail(`This page's content is still served from code. It becomes editable here in wave ${entry?.wave ?? '?'}.`, 400);
+  }
+  const schema = contentSchemaFor(page);
+  if (!schema) throw fail(`There is no content schema for "${page.schemaKey}"`, 500);
+  if (page.live?.content === null || page.live?.content === undefined) {
+    throw fail('This page has no live content yet — run the seed for its wave before editing it here.', 400);
+  }
+  const liveVersion = page.live.schemaVersion || 0;
+  if (liveVersion !== schema.version) {
+    throw fail(`This page's content is at schema version ${liveVersion}, but its schema is at ${schema.version}. Run migrate-site-content.js first.`, 409);
+  }
+  return schema;
+}
+
+/** Run one gate over a page's draft ('complete' for submit, 'policy' for approve and advice). */
+function checkDraft(page, level) {
+  const draft = page.draft || {};
+  const content = draft.content ?? null;
+  return checkPage({
+    route: page.route,
+    schema: content !== null ? contentSchemaFor(page) : null,
+    seo: draft.seo || null,
+    content,
+    live: page.live?.content ?? null,
+    level,
+  });
+}
+
 export async function saveDraft({ pageId, seo, content, draftRevision, actor, note = '' }) {
   const page = await getPage(pageId);
-  if (content !== undefined) throw fail('Content editing for this page is not available yet', 400);
   if (seo !== undefined && page.route === '@shared') throw fail('Shared blocks have no SEO of their own', 400);
   if (!Number.isInteger(draftRevision)) throw fail('draftRevision is required', 400);
 
@@ -97,16 +162,27 @@ export async function saveDraft({ pageId, seo, content, draftRevision, actor, no
     if (errors.length) throw new PolicyError(errors, { status: 400, message: 'SEO settings are malformed' });
     draft.seo = clean;
   }
+  if (content !== undefined) {
+    const schema = editableSchema(page);
+    const { errors, content: clean } = validateContent({
+      schema, content, live: page.live.content, route: page.route, level: 'shape',
+    });
+    if (errors.length) {
+      throw new PolicyError(errors.map(contentViolation), { status: 400, message: 'The content does not fit this page' });
+    }
+    draft.content = clean;
+    draft.schemaVersion = schema.version;
+  }
 
   const saved = await SitePage.findOneAndUpdate(
     { _id: pageId, draftRevision },
-    { $set: { draft, draftStatus: 'draft' }, $inc: { draftRevision: 1 } },
+    { $set: { draft, draftStatus: 'draft', draftSavedAt: new Date() }, $inc: { draftRevision: 1 } },
     { new: true },
   ).lean();
   if (!saved) throw fail(STALE, 409);
 
   await record(saved._id, saved.draft, 'save', actor, note);
-  return { page: saved, advice: checkSeo(saved.draft.seo, { route: saved.route }) };
+  return { page: saved, advice: checkDraft(saved, 'policy') };
 }
 
 function requirePublisher(actor) {
@@ -148,7 +224,15 @@ export async function transitionPage({ pageId, action, draftRevision, actor }) {
 
   if (action === 'submit') {
     if (status !== 'draft') throw fail(`Only a draft can be submitted (this page is "${status}")`, 400);
-    return { page: await move(page, ['draft'], { draftStatus: 'in_review' }), build: null };
+    const { errors } = checkDraft(page, 'complete');
+    if (errors.length) throw new PolicyError(errors, { message: 'This draft is not finished yet' });
+    // Queued before the move so the page records it in the same guarded
+    // update. If the move then loses a race, an extra preview is harmless.
+    const build = await enqueueBuild({
+      kind: 'preview', pageId: page._id, triggeredBy: actor?.id || null, reason: `preview ${page.route}`,
+    });
+    const submitted = await move(page, ['draft'], { draftStatus: 'in_review', previewBuildId: build._id });
+    return { page: submitted, build };
   }
 
   if (action === 'discard') {
@@ -163,7 +247,7 @@ export async function transitionPage({ pageId, action, draftRevision, actor }) {
 
   if (action === 'approve') {
     if (status !== 'in_review') throw fail('Only a page in review can be approved', 400);
-    const { errors } = checkSeo(page.draft?.seo, { route: page.route });
+    const { errors } = checkDraft(page, 'policy');
     if (errors.length) throw new PolicyError(errors);
 
     const applied = await move(page, ['in_review'], {
@@ -186,14 +270,26 @@ export async function listRevisions(pageId) {
   return SitePageRevision.find({ pageId }).sort({ createdAt: -1, _id: -1 }).lean();
 }
 
+/**
+ * Copies an old snapshot forward into the draft; history is never mutated.
+ * A snapshot saved under an older schema version is migrated on the way in,
+ * so the draft is always in the current shape.
+ */
 export async function restoreRevision({ pageId, revisionId, actor }) {
   const page = await getPage(pageId);
   const revision = await SitePageRevision.findOne({ _id: revisionId, pageId }).lean();
   if (!revision) throw fail('Revision not found', 404);
 
+  let snapshot = revision.snapshot;
+  const schema = contentSchemaFor(page);
+  const version = snapshot?.schemaVersion || 0;
+  if (schema && snapshot?.content != null && version !== schema.version) {
+    snapshot = { ...snapshot, content: migrateContent(schema, snapshot.content, version), schemaVersion: schema.version };
+  }
+
   const restored = await SitePage.findOneAndUpdate(
     { _id: page._id, draftRevision: page.draftRevision },
-    { $set: { draft: revision.snapshot, draftStatus: 'draft' }, $inc: { draftRevision: 1 } },
+    { $set: { draft: snapshot, draftStatus: 'draft', draftSavedAt: new Date() }, $inc: { draftRevision: 1 } },
     { new: true },
   ).lean();
   if (!restored) throw fail(STALE, 409);

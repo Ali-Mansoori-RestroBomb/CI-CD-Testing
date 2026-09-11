@@ -6,6 +6,8 @@ import { test, before, after, beforeEach, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
+import { routeEntry } from '../cms/pure/siteRoutes.js';
+import { text, textarea, group, list } from '../cms/pure/fields.js';
 
 describe('sitePage.service', () => {
   let mongoServer, SitePage, SitePageRevision, SiteBuild, svc;
@@ -139,7 +141,8 @@ describe('sitePage.service', () => {
     assert.ok(applied.lastAppliedAt);
     assert.equal(String(applied.lastAppliedBy), editor.id);
     assert.equal(build.status, 'pending');
-    assert.equal(await SiteBuild.countDocuments({}), 1);
+    // Submit also queued a preview build; approve queues exactly one live one.
+    assert.equal(await SiteBuild.countDocuments({ kind: 'live' }), 1);
     assert.equal(await SitePageRevision.countDocuments({ pageId: p._id, kind: 'apply' }), 1);
 
     await assert.rejects(
@@ -159,7 +162,8 @@ describe('sitePage.service', () => {
     const after = await SitePage.findById(p._id).lean();
     assert.equal(after.live.seo, null);
     assert.equal(after.draftStatus, 'in_review');
-    assert.equal(await SiteBuild.countDocuments({}), 0);
+    // Submit queued a preview build; the refused approve queues no live one.
+    assert.equal(await SiteBuild.countDocuments({ kind: 'live' }), 0);
   });
 
   test('reject sends a submission back to draft', async () => {
@@ -191,7 +195,8 @@ describe('sitePage.service', () => {
     assert.equal(after.live.seo, null);
     assert.equal(after.draftStatus, 'in_review');
     assert.equal(after.draft.seo.metaTitle, 'Nobody reviewed this');
-    assert.equal(await SiteBuild.countDocuments({}), 0);
+    // Both submits queued preview builds; neither stale approve/reject queues a live one.
+    assert.equal(await SiteBuild.countDocuments({ kind: 'live' }), 0);
   });
 
   test('approve and reject need the draftRevision the approver saw; missing is a 400', async () => {
@@ -276,5 +281,143 @@ describe('sitePage.service', () => {
     assert.ok(!(await SitePage.findOne({ route: '/glossary' }).lean()).lastBuiltAt, 'applied after the build read the CMS');
     assert.ok(!(await SitePage.findOne({ route: '/pricing' }).lean()).lastBuiltAt, 'never applied');
     assert.equal(await svc.markPagesBuilt({ startedAt, finishedAt }), 0, 'already stamped');
+  });
+
+  test('submit queues a preview build and records it on the page', async () => {
+    const p = await page();
+    await svc.saveDraft({ pageId: p._id, seo: GOOD, draftRevision: 0, actor: writer });
+    const { page: submitted, build } = await svc.transitionPage({ pageId: p._id, action: 'submit', actor: writer });
+    assert.equal(build.kind, 'preview');
+    assert.equal(String(build.pageId), String(p._id));
+    assert.equal(String(submitted.previewBuildId), String(build._id));
+    assert.equal(await SiteBuild.countDocuments({ kind: 'live' }), 0);
+  });
+
+  test('every save and restore stamps draftSavedAt', async () => {
+    const p = await page();
+    const { page: saved } = await svc.saveDraft({ pageId: p._id, seo: GOOD, draftRevision: 0, actor: writer });
+    assert.ok(saved.draftSavedAt instanceof Date);
+    const [revision] = await svc.listRevisions(p._id);
+    await new Promise((r) => setTimeout(r, 5));
+    const restored = await svc.restoreRevision({ pageId: p._id, revisionId: revision._id, actor: writer });
+    assert.ok(restored.draftSavedAt > saved.draftSavedAt);
+  });
+
+  describe('content', () => {
+    const FAQ = {
+      key: 'faq',
+      version: 1,
+      tokens: ['priceFrom'],
+      fields: {
+        hero: group({ title: text({ max: 60 }), sub: textarea({ max: 200, optional: true }) }),
+        questions: list({ min: 1, item: group({ q: text({ max: 120 }), a: textarea({ max: 600 }) }) }),
+      },
+    };
+    const LIVE = { hero: { title: 'Questions', sub: '' }, questions: [{ q: 'How long?', a: 'An afternoon.' }] };
+    const edited = (fn) => { const c = JSON.parse(JSON.stringify(LIVE)); fn(c); return c; };
+
+    before(() => {
+      svc._setContentRulesForTests({
+        routeEntry: (route) => (route === '/faq' ? { ...routeEntry(route), contentSource: 'cms' } : routeEntry(route)),
+        schemaFor: (key) => (key === 'faq' ? FAQ : null),
+      });
+    });
+    after(() => svc._resetContentRulesForTests());
+
+    async function seeded({ schemaVersion = 1 } = {}) {
+      const p = await page('/faq');
+      await SitePage.updateOne({ _id: p._id }, { $set: { 'live.content': LIVE, 'live.schemaVersion': schemaVersion } });
+      return SitePage.findById(p._id).lean();
+    }
+
+    test('a page on the CMS saves content into the draft, normalized, and live is untouched', async () => {
+      const p = await seeded();
+      const { page: saved } = await svc.saveDraft({ pageId: p._id, content: edited((c) => { c.hero.title = '  Answers  '; }), draftRevision: 0, actor: writer });
+      assert.equal(saved.draft.content.hero.title, 'Answers');
+      assert.equal(saved.draft.schemaVersion, 1);
+      assert.equal(saved.live.content.hero.title, 'Questions');
+      assert.equal(await SitePageRevision.countDocuments({ pageId: p._id, kind: 'save' }), 1);
+    });
+
+    test('content that does not fit is a 400 naming content.<path>, and nothing is saved', async () => {
+      const p = await seeded();
+      await assert.rejects(
+        () => svc.saveDraft({ pageId: p._id, content: edited((c) => { c.hero.extra = 'x'; }), draftRevision: 0, actor: writer }),
+        (err) => err.name === 'PolicyError' && err.status === 400 && err.violations[0].field === 'content.hero.extra',
+      );
+      assert.equal((await SitePage.findById(p._id).lean()).draftStatus, 'none');
+    });
+
+    test('an unfinished draft saves, and submit refuses it with 422', async () => {
+      const p = await seeded();
+      await svc.saveDraft({ pageId: p._id, content: edited((c) => { c.hero.title = ''; }), draftRevision: 0, actor: writer });
+      await assert.rejects(
+        () => svc.transitionPage({ pageId: p._id, action: 'submit', actor: writer }),
+        (err) => err.status === 422 && err.violations.some((v) => v.rule === 'required' && v.field === 'content.hero.title'),
+      );
+      assert.equal((await SitePage.findById(p._id).lean()).draftStatus, 'draft');
+      assert.equal(await SiteBuild.countDocuments({}), 0, 'a refused submit queues no preview');
+    });
+
+    test('save advice shows what approve would refuse, without blocking the save', async () => {
+      const p = await seeded();
+      const { page: saved, advice } = await svc.saveDraft({ pageId: p._id, content: edited((c) => { c.questions[0].a = 'From ₹999 a month.'; }), draftRevision: 0, actor: writer });
+      assert.equal(saved.draftStatus, 'draft');
+      assert.equal(advice.errors[0].rule, 'price_figure');
+      assert.equal(advice.errors[0].field, 'content.questions[0].a');
+    });
+
+    test('approve refuses content that breaks policy, and applies content that meets it', async () => {
+      const p = await seeded();
+      await svc.saveDraft({ pageId: p._id, content: edited((c) => { c.questions[0].a = 'From ₹999 a month.'; }), draftRevision: 0, actor: writer });
+      const { page: s1 } = await svc.transitionPage({ pageId: p._id, action: 'submit', actor: writer });
+      await assert.rejects(
+        () => svc.transitionPage({ pageId: p._id, action: 'approve', draftRevision: s1.draftRevision, actor: editor }),
+        (err) => err.status === 422 && err.violations[0].rule === 'price_figure',
+      );
+      const { page: rejected } = await svc.transitionPage({ pageId: p._id, action: 'reject', draftRevision: s1.draftRevision, actor: editor });
+      await svc.saveDraft({ pageId: p._id, content: edited((c) => { c.questions[0].a = 'From {priceFrom} a year.'; }), draftRevision: rejected.draftRevision, actor: writer });
+      const { page: s2 } = await svc.transitionPage({ pageId: p._id, action: 'submit', actor: writer });
+      const { page: applied } = await svc.transitionPage({ pageId: p._id, action: 'approve', draftRevision: s2.draftRevision, actor: editor });
+      assert.equal(applied.live.content.questions[0].a, 'From {priceFrom} a year.');
+      assert.equal(applied.live.schemaVersion, 1);
+      assert.equal(await SiteBuild.countDocuments({ kind: 'live' }), 1);
+    });
+
+    test('a page still on code refuses content and says which wave frees it', async () => {
+      const p = await page('/glossary');
+      await assert.rejects(
+        () => svc.saveDraft({ pageId: p._id, content: {}, draftRevision: 0, actor: writer }),
+        (err) => err.status === 400 && /wave 1/.test(err.message),
+      );
+    });
+
+    test('a page with no live content yet cannot be edited', async () => {
+      const p = await page('/faq');
+      await assert.rejects(
+        () => svc.saveDraft({ pageId: p._id, content: LIVE, draftRevision: 0, actor: writer }),
+        (err) => err.status === 400 && /seed/.test(err.message),
+      );
+    });
+
+    test('live content behind its schema version is a 409 until it is migrated', async () => {
+      const p = await seeded({ schemaVersion: 0 });
+      await assert.rejects(
+        () => svc.saveDraft({ pageId: p._id, content: LIVE, draftRevision: 0, actor: writer }),
+        (err) => err.status === 409 && /migrate-site-content/.test(err.message),
+      );
+    });
+
+    test('an SEO-only save on a CMS page keeps the live content in the draft', async () => {
+      const p = await seeded();
+      const { page: saved } = await svc.saveDraft({ pageId: p._id, seo: GOOD, draftRevision: 0, actor: writer });
+      assert.deepEqual(saved.draft.content, LIVE);
+    });
+
+    test('contentSchemaFor follows the rules in force', async () => {
+      const p = await seeded();
+      assert.equal(svc.contentSchemaFor(p), FAQ);
+      assert.equal(svc.contentSchemaFor({ schemaKey: 'glossary' }), null);
+    });
   });
 });

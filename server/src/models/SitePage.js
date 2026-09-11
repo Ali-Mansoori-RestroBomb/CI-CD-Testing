@@ -9,8 +9,8 @@ const { Schema } = mongoose;
  * model anywhere else.
  *
  * `live.seo`, `live.content` and `draft` are Mixed: their shape is owned by
- * server/src/cms/pure/ (seoRules.js now, page schemas in Plan 2), not by
- * Mongoose.
+ * server/src/cms/pure/ (seoRules.js and the page schemas in pure/schemas/),
+ * not by Mongoose.
  */
 const SitePageSchema = new Schema(
   {
@@ -29,6 +29,11 @@ const SitePageSchema = new Schema(
     draftStatus: { type: String, enum: ['none', 'draft', 'in_review'], default: 'none' },
     /** Bumped on every draft change; the optimistic-concurrency token. */
     draftRevision: { type: Number, default: 0 },
+    /** When the draft last changed (save or restore). A preview built before
+     *  this is stale — draftRevision cannot say so, transitions bump it too. */
+    draftSavedAt: { type: Date, default: null },
+    /** The preview build queued by the last submit or "Rebuild preview". */
+    previewBuildId: { type: Schema.Types.ObjectId, ref: 'SiteBuild', default: null },
     /** The code defaults, copied in by website/scripts/seed-site-pages.mjs.
      *  Informational only: the editor shows them as placeholders. */
     seoDefaults: { type: Schema.Types.Mixed, default: null },
