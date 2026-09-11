@@ -88,6 +88,24 @@ describe('sitePages.controller', () => {
     assert.equal(res._body.violations[0].field, 'noindex');
   });
 
+  test('a non-string note is a 400 and nothing is saved; a long note is trimmed and capped at 500', async () => {
+    const SitePageRevision = (await import('../models/SitePageRevision.js')).default;
+    const id = await faqId();
+    for (const note of [{ text: 'x' }, 42, ['a']]) {
+      const res = fakeRes();
+      await ctrl.updateDraft({ params: { id }, body: { seo: {}, draftRevision: 0, note }, user: writer }, res, noNext);
+      assert.equal(res._status, 400, JSON.stringify(note));
+      assert.match(res._body.error, /note/i);
+    }
+    assert.equal((await SitePage.findById(id).lean()).draftRevision, 0, 'the page was not touched');
+
+    const res = fakeRes();
+    await ctrl.updateDraft({ params: { id }, body: { seo: {}, draftRevision: 0, note: `  ${'n'.repeat(600)}  ` }, user: writer }, res, noNext);
+    assert.equal(res._status, 200);
+    const [rev] = await SitePageRevision.find({ pageId: id }).lean();
+    assert.equal(rev.note, 'n'.repeat(500));
+  });
+
   test('approving a policy-breaking draft is a 422 carrying violations', async () => {
     const id = await faqId();
     await ctrl.updateDraft({ params: { id }, body: { seo: { canonical: 'https://evil.com/' }, draftRevision: 0 }, user: writer }, fakeRes(), noNext);

@@ -49,11 +49,20 @@ export async function getPage(req, res, next) {
   } catch (err) { sendError(res, next, err); }
 }
 
+const MAX_NOTE = 500;
+
 export async function updateDraft(req, res, next) {
   try {
     if (!validId(req.params.id)) return notFound(res);
     const { seo, content, draftRevision, note } = req.body || {};
-    const result = await pages.saveDraft({ pageId: req.params.id, seo, content, draftRevision, actor: req.user, note: note || '' });
+    // Checked before the service: the revision row that stores the note is
+    // written after the page update, so a bad note there would 500 with the
+    // draft already saved.
+    if (note !== undefined && note !== null && typeof note !== 'string') {
+      return res.status(400).json({ error: 'note must be text' });
+    }
+    const cleanNote = (note || '').trim().slice(0, MAX_NOTE);
+    const result = await pages.saveDraft({ pageId: req.params.id, seo, content, draftRevision, actor: req.user, note: cleanNote });
     res.json(result);
   } catch (err) { sendError(res, next, err); }
 }
