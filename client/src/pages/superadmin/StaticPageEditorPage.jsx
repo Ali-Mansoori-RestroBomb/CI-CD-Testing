@@ -147,7 +147,9 @@ export default function StaticPageEditorPage() {
           onChange={setSeo}
           path={page.route}
           defaults={page.seoDefaults || {}}
-          disabled={busy}
+          // Read-only in review: Approve applies the submitted draft, not the
+          // form, so an edit made here would be silently dropped.
+          disabled={busy || inReview}
           problems={problems}
           uploadImage={uploadImage}
         />

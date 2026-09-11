@@ -87,6 +87,21 @@ describe('StaticPageEditorPage', () => {
     expect(pagesApi.transitionPage).toHaveBeenLastCalledWith('pg1', 'reject', 7);
   });
 
+  test('while in review the SEO form is read-only, for the approver and the writer alike', async () => {
+    for (const canPublish of [true, false]) {
+      const { unmount } = renderEditor({ canPublish, page: pageWith({ draftStatus: 'in_review', draft: { seo: { ...LIVE, metaTitle: 'Proposed' } } }) });
+      expect(await screen.findByDisplayValue('Proposed')).toBeDisabled();
+      expect(screen.getByDisplayValue('Live description')).toBeDisabled();
+      expect(screen.getByRole('checkbox')).toBeDisabled();
+      unmount();
+    }
+  });
+
+  test('a draft page keeps the SEO form editable', async () => {
+    renderEditor({ page: pageWith({ draftStatus: 'draft', draft: { seo: { ...LIVE, metaTitle: 'Working' } } }) });
+    expect(await screen.findByDisplayValue('Working')).toBeEnabled();
+  });
+
   test('a refused approve shows the violation under its field', async () => {
     pagesApi.transitionPage.mockRejectedValue({
       response: { status: 422, data: { error: 'Page does not meet publishing policy', violations: [{ rule: 'canonical_off_domain', field: 'canonical', message: 'Canonical must be on restrobomb.com.' }] } },
