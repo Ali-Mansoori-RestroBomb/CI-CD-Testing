@@ -6,6 +6,7 @@ import * as release from '../services/siteRelease.js';
 import { canPublish } from '../services/blogPost.service.js';
 import { draftPost } from '../services/blogDraft.service.js';
 import BlogPost from '../models/BlogPost.js';
+import { previewUrl } from '../utils/previewUrl.js';
 
 const LIST_FIELDS = '-body';
 
@@ -67,7 +68,12 @@ export async function getPost(req, res, next) {
   try {
     const post = await BlogPost.findById(req.params.id).lean();
     if (!post) return res.status(404).json({ error: 'Post not found' });
-    res.json({ post: withFlags(post), viewer: { canPublish: canPublish(req.user) } });
+    res.json({
+      post: withFlags(post),
+      viewer: { canPublish: canPublish(req.user) },
+      // Where the post shows while it is in review (spec, "Preview builds").
+      previewUrl: previewUrl(`/blog/${post.slug}`),
+    });
   } catch (err) { next(err); }
 }
 
@@ -111,6 +117,14 @@ export async function transitionPost(req, res, next) {
         triggeredBy: req.user?.id,
         reason: `${to === 'published' ? 'published' : 'unpublished'} ${post.slug}`,
       });
+    } else if (to === 'in_review') {
+      // A post waiting for review is shown on the preview site, which only
+      // changes when a preview build runs. The live site is untouched.
+      build = await builds.enqueueBuild({
+        kind: 'preview',
+        triggeredBy: req.user?.id,
+        reason: `preview post ${post.slug}`,
+      });
     }
     res.json({ post, build });
   } catch (err) { sendError(res, next, err); }
@@ -134,9 +148,19 @@ export async function restoreRevision(req, res, next) {
   } catch (err) { sendError(res, next, err); }
 }
 
+/**
+ * The live site's latest build and the preview site's, separately. The
+ * newest build of either kind would let a failed preview hide a failed live
+ * build, and "the site is still showing the previous version" is only true
+ * of a live one.
+ */
 export async function getLatestBuild(req, res, next) {
   try {
-    res.json({ build: await builds.latestBuild() });
+    const [build, preview] = await Promise.all([
+      builds.latestBuild({ kind: 'live' }),
+      builds.latestBuild({ kind: 'preview' }),
+    ]);
+    res.json({ build, preview });
   } catch (err) { next(err); }
 }
 

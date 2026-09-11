@@ -12,6 +12,7 @@
 
 import SitePage from '../models/SitePage.js';
 import SitePageRevision from '../models/SitePageRevision.js';
+import SiteBuild from '../models/SiteBuild.js';
 import { SITE_ROUTES, routeEntry } from '../cms/pure/siteRoutes.js';
 import { normalizeSeo } from '../cms/pure/seoRules.js';
 import { schemaFor, migrateContent } from '../cms/pure/schemas/index.js';
@@ -314,4 +315,26 @@ export async function markPagesBuilt({ startedAt, finishedAt = new Date() }) {
     { timestamps: false },
   );
   return res.modifiedCount;
+}
+
+/**
+ * Queue a fresh preview build for this page's draft — the editor's "Build
+ * preview" / "Rebuild preview". A preview build renders every draft on the
+ * site, so this is also how a stale preview catches up. It changes no draft,
+ * so draftRevision stays where it is.
+ */
+export async function requestPreview({ pageId, actor }) {
+  const page = await getPage(pageId);
+  if (page.draftStatus === 'none') throw fail('There is no draft to preview', 400);
+  const build = await enqueueBuild({
+    kind: 'preview', pageId: page._id, triggeredBy: actor?.id || null, reason: `preview ${page.route}`,
+  });
+  const updated = await SitePage.findByIdAndUpdate(page._id, { $set: { previewBuildId: build._id } }, { new: true }).lean();
+  return { page: updated, build };
+}
+
+/** The preview build recorded on this page, trimmed to what the editor shows. */
+export async function previewBuildFor(page) {
+  if (!page?.previewBuildId) return null;
+  return SiteBuild.findById(page.previewBuildId).select('kind status startedAt finishedAt createdAt').lean();
 }

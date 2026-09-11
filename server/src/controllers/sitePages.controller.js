@@ -2,6 +2,8 @@ import mongoose from 'mongoose';
 import * as pages from '../services/sitePage.service.js';
 import { canPublish } from '../services/blogPost.service.js';
 import { routeEntry } from '../cms/pure/siteRoutes.js';
+import { serializeSchema } from '../cms/pure/schemas/index.js';
+import { previewUrl } from '../utils/previewUrl.js';
 
 /**
  * Service errors carry their status (and, for policy/shape failures, the
@@ -45,7 +47,16 @@ export async function getPage(req, res, next) {
   try {
     if (!validId(req.params.id)) return notFound(res);
     const page = await pages.getPage(req.params.id);
-    res.json({ page, entry: routeEntry(page.route), viewer: { canPublish: canPublish(req.user) } });
+    res.json({
+      page,
+      entry: routeEntry(page.route),
+      // The editor builds the Content tab from this; null until the page's
+      // wave adds its schema.
+      schema: serializeSchema(pages.contentSchemaFor(page)),
+      previewBuild: await pages.previewBuildFor(page),
+      previewUrl: previewUrl(page.route),
+      viewer: { canPublish: canPublish(req.user) },
+    });
   } catch (err) { sendError(res, next, err); }
 }
 
@@ -73,6 +84,13 @@ export async function transitionPage(req, res, next) {
     const { action, draftRevision } = req.body || {};
     const result = await pages.transitionPage({ pageId: req.params.id, action, draftRevision, actor: req.user });
     res.json(result);
+  } catch (err) { sendError(res, next, err); }
+}
+
+export async function requestPreview(req, res, next) {
+  try {
+    if (!validId(req.params.id)) return notFound(res);
+    res.json(await pages.requestPreview({ pageId: req.params.id, actor: req.user }));
   } catch (err) { sendError(res, next, err); }
 }
 

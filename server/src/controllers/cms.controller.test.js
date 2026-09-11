@@ -161,7 +161,9 @@ describe('cms.controller', () => {
     assert.equal(await SiteBuild.countDocuments({}), 0);
   });
 
-  test('submitting for review does NOT enqueue a build', async () => {
+  test('submitting for review does NOT enqueue a live build', async () => {
+    // It queues a preview build instead — see "submitting a post for review
+    // queues a preview build, not a live one" below.
     const post = await svc.createPost({ data: goodData(), actor: writer });
     const res = fakeRes();
     const { next } = collector();
@@ -169,7 +171,7 @@ describe('cms.controller', () => {
       { params: { id: post._id.toString() }, body: { to: 'in_review' }, user: writer },
       res, next
     );
-    assert.equal(await SiteBuild.countDocuments({}), 0);
+    assert.equal(await SiteBuild.countDocuments({ kind: 'live' }), 0);
   });
 
   test('a writer publishing is 403, not 500', async () => {
@@ -398,5 +400,31 @@ describe('cms.controller', () => {
     const { next } = collector();
     await ctrl.listPosts({ query: {}, user: editor }, res, next);
     assert.equal(res._body.viewer.canPublish, true);
+  });
+
+  test('submitting a post for review queues a preview build, not a live one', async () => {
+    const post = await svc.createPost({ data: goodData(), actor: writer });
+    const res = fakeRes();
+    await ctrl.transitionPost({ params: { id: String(post._id) }, body: { to: 'in_review' }, user: writer }, res, collector().next);
+    assert.equal(res._status, 200);
+    assert.equal(res._body.build.kind, 'preview');
+    assert.equal(await SiteBuild.countDocuments({ kind: 'live' }), 0);
+  });
+
+  test('a post carries its address on the preview site', async () => {
+    const post = await svc.createPost({ data: goodData(), actor: writer });
+    const res = fakeRes();
+    await ctrl.getPost({ params: { id: String(post._id) }, user: writer }, res, collector().next);
+    assert.equal(res._body.previewUrl, `https://preview.restrobomb.com/blog/${post.slug}`);
+  });
+
+  test('the latest build is reported per kind, so a failed preview never reads as a failed site', async () => {
+    const builds = await import('../services/siteBuild.service.js');
+    await builds.enqueueBuild({ reason: 'live one' });
+    await builds.enqueueBuild({ reason: 'preview one', kind: 'preview' });
+    const res = fakeRes();
+    await ctrl.getLatestBuild({ user: writer }, res, collector().next);
+    assert.equal(res._body.build.reason, 'live one');
+    assert.equal(res._body.preview.reason, 'preview one');
   });
 });

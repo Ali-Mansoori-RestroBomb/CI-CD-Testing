@@ -152,4 +152,49 @@ describe('sitePages.controller', () => {
       assert.equal(res._status, 404, id);
     }
   });
+
+  test('GET /pages/:id carries the schema (none yet), the preview build and the preview address', async () => {
+    const id = await faqId();
+    const res = fakeRes();
+    await ctrl.getPage({ params: { id }, user: writer }, res, noNext);
+    assert.equal(res._body.schema, null);
+    assert.equal(res._body.previewBuild, null);
+    assert.equal(res._body.previewUrl, 'https://preview.restrobomb.com/faq');
+  });
+
+  test('WEBSITE_PREVIEW_URL moves the preview address', async () => {
+    process.env.WEBSITE_PREVIEW_URL = 'https://staging.example.com/';
+    try {
+      const id = await faqId();
+      const res = fakeRes();
+      await ctrl.getPage({ params: { id }, user: writer }, res, noNext);
+      assert.equal(res._body.previewUrl, 'https://staging.example.com/faq');
+    } finally {
+      delete process.env.WEBSITE_PREVIEW_URL;
+    }
+  });
+
+  test('POST /pages/:id/preview needs a draft, then queues a preview build', async () => {
+    const id = await faqId();
+    const refused = fakeRes();
+    await ctrl.requestPreview({ params: { id }, user: writer }, refused, noNext);
+    assert.equal(refused._status, 400);
+
+    await ctrl.updateDraft({ params: { id }, body: { seo: { metaTitle: 'Questions' }, draftRevision: 0 }, user: writer }, fakeRes(), noNext);
+    const res = fakeRes();
+    await ctrl.requestPreview({ params: { id }, user: writer }, res, noNext);
+    assert.equal(res._status, 200);
+    assert.equal(res._body.build.kind, 'preview');
+    assert.equal(String(res._body.page.previewBuildId), String(res._body.build._id));
+
+    const detail = fakeRes();
+    await ctrl.getPage({ params: { id }, user: writer }, detail, noNext);
+    assert.equal(String(detail._body.previewBuild._id), String(res._body.build._id));
+  });
+
+  test('POST /pages/:id/preview with a malformed id is a 404', async () => {
+    const res = fakeRes();
+    await ctrl.requestPreview({ params: { id: 'nope' }, user: writer }, res, noNext);
+    assert.equal(res._status, 404);
+  });
 });

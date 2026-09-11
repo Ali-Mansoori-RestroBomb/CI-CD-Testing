@@ -23,6 +23,7 @@ router.get('/pages', ...write(), sitePages.listPages);
 router.get('/pages/:id', ...write(), sitePages.getPage);
 router.patch('/pages/:id/draft', ...write(), sitePages.updateDraft);
 router.post('/pages/:id/transition', ...write(), sitePages.transitionPage);
+router.post('/pages/:id/preview', ...write(), sitePages.requestPreview);
 router.get('/pages/:id/revisions', ...write(), sitePages.listRevisions);
 router.post('/pages/:id/revisions/:revisionId/restore', ...write(), sitePages.restoreRevision);
 

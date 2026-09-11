@@ -303,6 +303,18 @@ describe('sitePage.service', () => {
     assert.ok(restored.draftSavedAt > saved.draftSavedAt);
   });
 
+  test('requestPreview needs a draft, queues a preview, and never bumps draftRevision', async () => {
+    const p = await page();
+    await assert.rejects(() => svc.requestPreview({ pageId: p._id, actor: writer }), (err) => err.status === 400);
+    const { page: saved } = await svc.saveDraft({ pageId: p._id, seo: GOOD, draftRevision: 0, actor: writer });
+    const { page: after, build } = await svc.requestPreview({ pageId: p._id, actor: writer });
+    assert.equal(build.kind, 'preview');
+    assert.equal(after.draftRevision, saved.draftRevision);
+    assert.equal(String(after.previewBuildId), String(build._id));
+    assert.equal((await svc.previewBuildFor(after)).status, 'pending');
+    assert.equal(await svc.previewBuildFor({ previewBuildId: null }), null);
+  });
+
   describe('content', () => {
     const FAQ = {
       key: 'faq',
