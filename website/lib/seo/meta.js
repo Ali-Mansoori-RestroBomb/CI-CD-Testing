@@ -58,11 +58,18 @@ export function pageMetadata(route, { values = tokenValues(route) } = {}) {
   return buildMetadata({ path: route, seo: pageRecord(route)?.seo, defaults, values });
 }
 
-/** Posts carry their own SEO fields and never use tokens. */
-export function postMetadata(post) {
+/**
+ * Posts carry their own SEO fields. Tokens resolve with the values for the
+ * post's own /blog/ route, so {competitorName} is not available; the server's
+ * blog policy refuses an unknown or out-of-scope token at publish, and one
+ * that slips through fails the build here, as it does for pages.
+ */
+export function postMetadata(post, { values } = {}) {
+  const path = `/blog/${post.slug}`;
   return buildMetadata({
-    path: `/blog/${post.slug}`,
+    path,
     seo: post,
+    values: values || tokenValues(path),
     type: 'article',
     publishedTime: post.date || undefined,
   });

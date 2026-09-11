@@ -112,12 +112,26 @@ describe('pageMetadata and postMetadata', () => {
     assert.throws(() => pageMetadata('/faq', { values: VALUES }), /fetch-cms-snapshot/);
   });
 
-  test('postMetadata: article type, publish date, the post’s own SEO fields, no token resolution', () => {
-    const md = postMetadata({ slug: 'wrong-orders', metaTitle: 'Wrong {orders}', metaDescription: 'D', date: '2026-03-10', ogTitle: '', noindex: true });
-    assert.equal(md.title, 'Wrong {orders}');
+  test('postMetadata: article type, publish date, the post’s own SEO fields', () => {
+    const md = postMetadata({ slug: 'wrong-orders', metaTitle: 'Wrong orders', metaDescription: 'D', date: '2026-03-10', ogTitle: '', noindex: true });
+    assert.equal(md.title, 'Wrong orders');
     assert.equal(md.openGraph.type, 'article');
     assert.equal(md.openGraph.publishedTime, '2026-03-10');
     assert.equal(md.alternates.canonical, 'https://restrobomb.com/blog/wrong-orders');
     assert.deepEqual(md.robots, { index: false, follow: true });
+  });
+
+  test('postMetadata resolves tokens in the post’s SEO fields with the real values', () => {
+    const { priceFrom } = tokenValues('/blog/pricing-explained');
+    const md = postMetadata({ slug: 'pricing-explained', metaTitle: 'Plans from {priceFrom}', metaDescription: '{priceLine}.', ogTitle: 'From {priceFrom}', date: '2026-03-10' });
+    assert.equal(md.title, `Plans from ${priceFrom}`);
+    assert.equal(md.openGraph.title, `From ${priceFrom}`);
+    assert.equal(md.twitter.title, `From ${priceFrom}`);
+    assert.ok(!md.description.includes('{'), md.description);
+  });
+
+  test('postMetadata scopes tokens to the post’s /blog/ route: {competitorName} and unknown tokens fail loudly', () => {
+    assert.throws(() => postMetadata({ slug: 'x', metaTitle: 'Versus {competitorName}', metaDescription: 'D' }), /competitorName/);
+    assert.throws(() => postMetadata({ slug: 'x', metaTitle: 'T', metaDescription: 'D', ogDescription: '{nope}' }), /\{nope\}/);
   });
 });

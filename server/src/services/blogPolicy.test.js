@@ -55,6 +55,22 @@ describe('validateForPublish — SEO fields', () => {
   test('metaTitle is still checked once, by the existing rule', async () => {
     assert.deepEqual(await rulesOf({ ...base, metaTitle: 'Beat Petpooja' }), ['competitor_named:metaTitle']);
   });
+
+  // The build resolves tokens in every post SEO field (website/lib/seo/meta.js
+  // postMetadata) and fails on one it cannot fill, so publish must refuse it.
+  test('an unknown token, or {competitorName} off a /vs/ page, in metaTitle or metaDescription blocks publishing', async () => {
+    assert.deepEqual(await rulesOf({ ...base, metaTitle: 'Wrong orders {nope}' }), ['bad_token:metaTitle']);
+    assert.deepEqual(await rulesOf({ ...base, metaTitle: 'Us vs {competitorName}' }), ['bad_token:metaTitle']);
+    assert.deepEqual(await rulesOf({ ...base, metaDescription: 'Costs {cost}.' }), ['bad_token:metaDescription']);
+  });
+
+  test('known tokens pass in every post SEO text field', async () => {
+    assert.deepEqual(await rulesOf({ ...base, metaTitle: 'From {priceFrom}', metaDescription: '{priceLine}', ogTitle: '{outletsLive} outlets', ogDescription: '{pricePeriod}' }), []);
+  });
+
+  test('a bad token in a social field is still reported once, under that field', async () => {
+    assert.deepEqual(await rulesOf({ ...base, ogTitle: 'From {competitorName}' }), ['bad_token:ogTitle']);
+  });
 });
 
 describe('validateForPublish', () => {

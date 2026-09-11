@@ -9,6 +9,7 @@
  */
 
 import { COMPETITOR_PATTERN, checkSeo } from '../cms/pure/seoRules.js';
+import { tokenProblems } from '../cms/pure/tokens.js';
 
 /** One competitor list for posts and pages alike; see cms/pure/seoRules.js. */
 export { COMPETITOR_PATTERN };
@@ -146,11 +147,19 @@ export async function validateForPublish(post, { publishedSlugs = [] } = {}) {
   // The SEO fields added for the pages CMS share the pages' rules. Only the
   // new fields go through checkSeo — metaTitle/metaDescription are already
   // policed above, and checking them twice would report every problem twice.
+  const route = `/blog/${post?.slug || ''}`;
   const seo = checkSeo(
     { canonical: post?.canonical, ogTitle: post?.ogTitle, ogDescription: post?.ogDescription, ogImage: post?.ogImage },
-    { route: `/blog/${post?.slug || ''}` },
+    { route },
   );
   for (const v of seo.errors) add(v.rule, v.field, v.message);
+
+  // The build resolves {tokens} in metaTitle and metaDescription too
+  // (website/lib/seo/meta.js postMetadata) and fails on one it cannot fill,
+  // so a post must not publish with an unknown or /vs/-only token there.
+  for (const field of ['metaTitle', 'metaDescription']) {
+    for (const problem of tokenProblems(String(post?.[field] ?? ''), route)) add('bad_token', field, problem);
+  }
 
   const body = String(post?.body ?? '');
   for (const [pattern, description] of UNSAFE_MARKUP) {
