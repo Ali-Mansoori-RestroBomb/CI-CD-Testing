@@ -19,6 +19,12 @@ describe('resolveTokens', () => {
   test('an unknown token fails loudly', () => {
     assert.throws(() => resolveTokens('{nope}', VALUES), /\{nope\}/);
   });
+  test('a name every object inherits is not a token: it fails rather than printing a function', () => {
+    for (const name of ['constructor', 'toString', 'hasOwnProperty', 'valueOf']) {
+      assert.throws(() => resolveTokens(`Title {${name}}`, VALUES), new RegExp(`Unknown token \\{${name}\\}`), name);
+      assert.throws(() => resolveTokens(`Title {${name}}`, tokenValues('/faq')), /Unknown token/, name);
+    }
+  });
   test('tokenValues reads the price and the live outlet count; /vs/ pages get the vendor name', () => {
     const v = tokenValues('/vs/dotpe');
     assert.equal(v.priceFrom, '₹6,500');

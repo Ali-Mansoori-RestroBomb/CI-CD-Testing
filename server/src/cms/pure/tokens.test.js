@@ -25,6 +25,14 @@ describe('tokens', () => {
     assert.match(tokenProblems('vs {competitorName}', '/pricing')[0], /only works on the \/vs\//);
   });
 
+  test('a name every object inherits is not a token', () => {
+    // TOKENS is a plain object: {constructor} or {toString} must not pass as
+    // known and go on to print a function's source into a page title.
+    for (const name of ['constructor', 'toString', 'hasOwnProperty', 'valueOf']) {
+      assert.match(tokenProblems(`{${name}}`, '/pricing')[0] ?? '', new RegExp(`\\{${name}\\} is not a token`), name);
+    }
+  });
+
   test('the token set is exactly the one the spec lists', () => {
     assert.deepEqual(Object.keys(TOKENS).sort(), ['competitorName', 'outletsLive', 'priceFrom', 'priceLine', 'pricePeriod']);
   });

@@ -24,7 +24,9 @@ export function tokenValues(route = '') {
 
 export function resolveTokens(text, values) {
   return String(text ?? '').replace(/\{([A-Za-z][A-Za-z0-9]*)\}/g, (match, name) => {
-    if (!values || !(name in values)) throw new Error(`Unknown token {${name}} in "${text}"`);
+    // Own keys only: `in` would find {constructor} on Object.prototype and
+    // print a function's source into the page.
+    if (!values || !Object.hasOwn(values, name)) throw new Error(`Unknown token {${name}} in "${text}"`);
     return String(values[name]);
   });
 }

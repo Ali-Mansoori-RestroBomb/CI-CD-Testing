@@ -30,7 +30,8 @@ export function tokenProblems(text, route, allowed) {
   const known = Object.keys(TOKENS).map((t) => `{${t}}`).join(', ');
   const problems = [];
   for (const name of findTokens(text)) {
-    const scope = TOKENS[name];
+    // Own keys only: {constructor} must not find Object.prototype's.
+    const scope = Object.hasOwn(TOKENS, name) ? TOKENS[name] : null;
     if (!scope) problems.push(`{${name}} is not a token this site knows. Tokens: ${known}.`);
     else if (scope === 'compare' && !isCompareRoute(route)) problems.push(`{${name}} only works on the /vs/ comparison pages.`);
     else if (Array.isArray(allowed) && !allowed.includes(name)) problems.push(`{${name}} is not available on this page.`);
