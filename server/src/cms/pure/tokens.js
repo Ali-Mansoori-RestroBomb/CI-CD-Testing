@@ -1,0 +1,34 @@
+/**
+ * Values that must not go stale or be edited in the CMS are code-owned and
+ * written as {tokens}; the website resolves them at build time
+ * (website/lib/seo/tokens.js). This file only decides which names are legal
+ * where — resolution lives on the website, where the values are.
+ */
+
+import { isCompareRoute } from './siteRoutes.js';
+
+/** name → where it may appear: 'any' page, or only 'compare' (/vs/*) pages. */
+export const TOKENS = {
+  priceFrom: 'any',
+  pricePeriod: 'any',
+  priceLine: 'any',
+  outletsLive: 'any',
+  competitorName: 'compare',
+};
+
+const TOKEN = /\{([A-Za-z][A-Za-z0-9]*)\}/g;
+
+export function findTokens(text) {
+  return [...String(text ?? '').matchAll(TOKEN)].map((m) => m[1]);
+}
+
+export function tokenProblems(text, route) {
+  const known = Object.keys(TOKENS).map((t) => `{${t}}`).join(', ');
+  const problems = [];
+  for (const name of findTokens(text)) {
+    const scope = TOKENS[name];
+    if (!scope) problems.push(`{${name}} is not a token this site knows. Tokens: ${known}.`);
+    else if (scope === 'compare' && !isCompareRoute(route)) problems.push(`{${name}} only works on the /vs/ comparison pages.`);
+  }
+  return problems;
+}
