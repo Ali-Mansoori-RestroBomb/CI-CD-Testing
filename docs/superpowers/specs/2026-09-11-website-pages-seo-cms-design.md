@@ -550,9 +550,13 @@ delete the old source.
 
 | Wave | Pages | Main preparation |
 |---|---|---|
-| 1 | `/faq`, `/glossary`, `/privacy`, `/terms`, `/book-demo`, `/blog` index copy | hero accents → `titleAccent`; book-demo reassurance to data |
+| 1 | `/`, `/pricing`, `/faq`, `/glossary`, `/privacy`, `/terms`, `/book-demo`, `/blog` index copy | hero accents → `titleAccent`; book-demo reassurance to data; `PRICE_LINE` → token; `journeys.js` string keys; `Hero.jsx` captions and the pricing page's inline copy to data |
 | 2 | `/for/*`, `/vs/*`, `/features/{qr-ordering,kitchen-display,inventory,analytics}`, `/features/ai-engine`, `/roi-calculator` | `SHARED_FAQS` → token; ROI and ai-engine inline copy to data |
-| 3 | `/pricing`, `/`, `/chotu`, `@shared` | `PRICE_LINE` → token; `journeys.js` string keys; Chotu, Hero, Nav, Footer, DemoForm and template copy to data |
+| 3 | `/chotu`, `@shared` | Chotu, Nav, Footer, DemoForm and template copy to data |
+
+Home and Pricing moved from wave 3 to wave 1 on 2026-09-11 at the owner's
+request: they are the pages changed most often. Their Nav and Footer are
+`@shared`, which stays in wave 3, so wave 1 does not depend on it.
 
 SEO for **all** routes and blog posts ships before wave 1 — it depends only on
 `lib/seo/defaults.js`, not on content migration.

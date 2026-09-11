@@ -38,4 +38,11 @@ describe('siteRoutes', () => {
     assert.equal(isCompareRoute('/pricing'), false);
     assert.equal(isCompareRoute(undefined), false);
   });
+
+  test('home and pricing cut over in wave 1; chotu and the shared blocks stay in wave 3', () => {
+    assert.equal(routeEntry('/').wave, 1);
+    assert.equal(routeEntry('/pricing').wave, 1);
+    assert.equal(routeEntry('/chotu').wave, 3);
+    assert.equal(routeEntry('@shared').wave, 3);
+  });
 });

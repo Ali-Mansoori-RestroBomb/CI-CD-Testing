@@ -15,8 +15,8 @@ const monthly = (priority) => ({ priority, changeFrequency: 'monthly' });
 export const SITE_ROUTES = [
   { route: '@shared', label: 'Shared blocks (nav, footer, demo form, templates)', group: 'Global', schemaKey: 'shared', contentSource: 'code', wave: 3, sitemap: null },
 
-  { route: '/', label: 'Home', group: 'Core', schemaKey: 'home', contentSource: 'code', wave: 3, sitemap: { priority: 1.0, changeFrequency: 'weekly' } },
-  { route: '/pricing', label: 'Pricing', group: 'Core', schemaKey: 'pricing', contentSource: 'code', wave: 3, sitemap: { priority: 0.9, changeFrequency: 'weekly' } },
+  { route: '/', label: 'Home', group: 'Core', schemaKey: 'home', contentSource: 'code', wave: 1, sitemap: { priority: 1.0, changeFrequency: 'weekly' } },
+  { route: '/pricing', label: 'Pricing', group: 'Core', schemaKey: 'pricing', contentSource: 'code', wave: 1, sitemap: { priority: 0.9, changeFrequency: 'weekly' } },
   { route: '/book-demo', label: 'Book a demo', group: 'Core', schemaKey: 'bookDemo', contentSource: 'code', wave: 1, sitemap: monthly(0.6) },
   { route: '/roi-calculator', label: 'Software cost calculator', group: 'Core', schemaKey: 'roi', contentSource: 'code', wave: 2, sitemap: monthly(0.6) },
 
