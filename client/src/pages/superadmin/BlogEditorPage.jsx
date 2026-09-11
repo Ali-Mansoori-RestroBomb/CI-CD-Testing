@@ -42,10 +42,12 @@ export default function BlogEditorPage() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState('post');
+  const [previewUrl, setPreviewUrl] = useState('');
 
   useEffect(() => {
-    cmsApi.getPost(id).then(({ post: p, viewer: v }) => {
+    cmsApi.getPost(id).then(({ post: p, viewer: v, previewUrl: u }) => {
       setPost(p);
+      setPreviewUrl(u || '');
       // A missing `viewer` (defensive — every current server response sends
       // one) means the restrictive default: treat the viewer as unable to
       // publish rather than silently unlocking live-post editing.
@@ -157,6 +159,14 @@ export default function BlogEditorPage() {
       {held && (
         <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-amber-900">
           <strong>This post is held from publishing.</strong> {post.policyHold.reason}
+        </div>
+      )}
+
+      {post.status === 'in_review' && previewUrl && (
+        <div className="rounded-lg border bg-white p-3 text-sm text-gray-700">
+          Waiting for review. See it on the preview site:{' '}
+          <a href={previewUrl} target="_blank" rel="noreferrer" className="text-blue-700 underline">{previewUrl}</a>
+          <span className="text-gray-500"> — rebuilt each time a post is submitted, so allow a minute or two.</span>
         </div>
       )}
 

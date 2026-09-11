@@ -3,6 +3,14 @@ import * as cmsApi from '../../api/cms.js';
 
 const POLL_MS = 5000;
 const IN_FLIGHT = new Set(['pending', 'running']);
+const inFlight = (b) => !!b && IN_FLIGHT.has(b.status);
+/** The preview site's build, in words that never suggest the live site changed. */
+const PREVIEW_STATUS = {
+  pending: 'queued',
+  running: 'updating now',
+  succeeded: 'up to date with every draft',
+  failed: 'its last build failed — the live site is unaffected',
+};
 
 /**
  * Build status + one-click rollback for the live site.
@@ -15,6 +23,7 @@ const IN_FLIGHT = new Set(['pending', 'running']);
  */
 export default function SiteBuildCard({ canPublish = false }) {
   const [build, setBuild] = useState(undefined);
+  const [preview, setPreview] = useState(null);
   const [releases, setReleases] = useState([]);
   const [rollbackMessage, setRollbackMessage] = useState('');
   const [rollingBack, setRollingBack] = useState(false);
@@ -24,11 +33,12 @@ export default function SiteBuildCard({ canPublish = false }) {
 
   const refresh = useCallback(async () => {
     try {
-      const [{ build: latest }, { releases: list }] = await Promise.all([
+      const [{ build: latest, preview: latestPreview }, { releases: list }] = await Promise.all([
         cmsApi.getLatestBuild(),
         cmsApi.listReleases(),
       ]);
       setBuild(latest);
+      setPreview(latestPreview ?? null);
       setReleases(list || []);
       setLoadFailed(false);
       return latest;
@@ -41,12 +51,12 @@ export default function SiteBuildCard({ canPublish = false }) {
 
   useEffect(() => { refresh(); }, [refresh]);
 
-  // Only poll while something is actually happening.
+  // Only poll while something is actually happening, on either site.
   useEffect(() => {
-    if (!build || !IN_FLIGHT.has(build.status)) return undefined;
+    if (!inFlight(build) && !inFlight(preview)) return undefined;
     const timer = setInterval(refresh, POLL_MS);
     return () => clearInterval(timer);
-  }, [build, refresh]);
+  }, [build, preview, refresh]);
 
   async function rollback(name) {
     if (!window.confirm(`Roll the live site back to ${name}? This takes effect immediately.`)) return;
@@ -112,6 +122,12 @@ export default function SiteBuildCard({ canPublish = false }) {
       )}
 
       {build?.status === 'succeeded' && <p className="text-green-800">Site is up to date.</p>}
+
+      {/* Everything above is the live site. The preview site is reported on
+          its own, so a failed preview never reads as a failed publish. */}
+      {preview && (
+        <p className="text-sm text-gray-600">Preview site: {PREVIEW_STATUS[preview.status] || preview.status}</p>
+      )}
 
       {/* A rollback made while a build is running takes effect immediately and
           is then superseded when that build publishes a moment later. This

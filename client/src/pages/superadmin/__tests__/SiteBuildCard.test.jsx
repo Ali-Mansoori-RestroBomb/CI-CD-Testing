@@ -182,4 +182,19 @@ describe('SiteBuildCard', () => {
     await screen.findByText(/20260909-090000/);
     expect(screen.queryByRole('button', { name: /roll back to/i })).not.toBeInTheDocument();
   });
+
+  test('a failed preview is reported as the preview\'s, never as the live site\'s', async () => {
+    cmsApi.getLatestBuild.mockResolvedValue({ build: { _id: 'b1', status: 'succeeded' }, preview: { _id: 'p1', status: 'failed' } });
+    render(<SiteBuildCard canPublish={true} />);
+    expect(await screen.findByText(/preview site: its last build failed/i)).toBeInTheDocument();
+    expect(screen.getByText(/site is up to date/i)).toBeInTheDocument();
+    expect(screen.queryByText(/still showing the previous version/i)).toBeNull();
+  });
+
+  test('no preview build yet means no preview line', async () => {
+    cmsApi.getLatestBuild.mockResolvedValue({ build: { _id: 'b1', status: 'succeeded' }, preview: null });
+    render(<SiteBuildCard canPublish={true} />);
+    await screen.findByText(/site is up to date/i);
+    expect(screen.queryByText(/preview site/i)).toBeNull();
+  });
 });
