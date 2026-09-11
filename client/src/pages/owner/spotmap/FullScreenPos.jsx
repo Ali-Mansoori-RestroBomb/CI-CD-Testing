@@ -13,6 +13,7 @@ import { Navigate, useNavigate } from 'react-router-dom';
 import axios from '../../../api/axiosInstance.js';
 import { useAuthStore } from '../../../store/authStore.js';
 import BrandLoader from '../../../components/ui/BrandLoader.jsx';
+import SignedInAvatar from '../../../components/ui/SignedInAvatar.jsx';
 import { RestaurantProvider } from '../../../context/RestaurantContext.jsx';
 import SpotMapPage from './SpotMapPage.jsx';
 import CashDrawerReminderModal from '../../../components/CashDrawerReminderModal.jsx';
@@ -99,6 +100,10 @@ export default function FullScreenPos() {
   // Hide the tab bar while a POS flow (order screen / running sheet / settle) is
   // open — no mid-flow tab switches, no bar floating over modals.
   const [posFlowActive, setPosFlowActive] = useState(false);
+  // Whether SuperFlashScreen/OrderScreen (which render their own inline
+  // "Signed in as" avatar) currently own the POS tab, vs. the spot-grid home
+  // screen, which has no header of its own and still needs the floating one.
+  const [hasOwnHeaderAvatar, setHasOwnHeaderAvatar] = useState(false);
   // The board IS the point of a token system, so Flash POS always gets it; the
   // flag remains the opt-in for table-mode stores.
   const flashMode = restaurant?.settings?.fastOrderMode === 'takeaway';
@@ -178,20 +183,14 @@ export default function FullScreenPos() {
       <div className="fixed inset-0 bg-white overflow-hidden">
         {/* ── Who's signed in — top-left, so a captain handing the tablet to the
             next shift (or a manager walking past) can tell at a glance whose
-            login is live without opening a menu. No chrome elsewhere on this
-            route shows it. Falls back through email/role: `name` is only on
-            the token for staff who logged in after this shipped and have a
-            name set on their Staff record. ── */}
-        <div
-          className="absolute top-2 left-2 z-[60] flex items-center gap-1.5 min-h-[40px] rounded-lg bg-white border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 shadow-sm"
-          aria-label="Signed in as"
-        >
-          <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M20 21a8 8 0 0 0-16 0" />
-            <circle cx="12" cy="7" r="4" />
-          </svg>
-          <span className="truncate max-w-[140px]">{user?.name || user?.email || user?.role}</span>
-        </div>
+            login is live without opening a menu. On the POS view it renders
+            INLINE in SuperFlashScreen/OrderScreen's own header, beside the
+            spot label — so it only floats as an absolute overlay here for the
+            other tabs (Dashboard/Orders/Expenses/Board), which have no header
+            row of their own to sit in. ── */}
+        {!(activeView === 'pos' && hasOwnHeaderAvatar) && (
+          <SignedInAvatar user={user} className="absolute top-2 left-2 z-[60] shadow-sm" />
+        )}
 
         {/* ── Corner control bar — top-right, unobtrusive ── */}
         <div className="absolute top-2 right-2 z-[60] flex items-center gap-1.5">
@@ -238,7 +237,9 @@ export default function FullScreenPos() {
         {/* ── Active view. Inactive views unmount (SpotMap keyboard shortcuts and
             polling must stop when it's hidden). Embedded pages scroll inside a
             padded container with room for the floating tab bar. ── */}
-        {activeView === 'pos' && <SpotMapPage fullscreen onFlowChange={setPosFlowActive} />}
+        {activeView === 'pos' && (
+          <SpotMapPage fullscreen onFlowChange={setPosFlowActive} onHeaderAvatarChange={setHasOwnHeaderAvatar} />
+        )}
         {activeView === 'board' && (
           <div className="h-full overflow-y-auto bg-slate-50 px-4 pt-4 pb-28 sm:px-6">
             <Suspense fallback={<PageFallback />}><KitchenDisplay /></Suspense>

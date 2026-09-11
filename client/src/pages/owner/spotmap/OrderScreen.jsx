@@ -32,6 +32,7 @@ import {
   StarIcon,
 } from './spotIcons.jsx';
 import SettleSheet from './SettleSheet.jsx';
+import SignedInAvatar from '../../../components/ui/SignedInAvatar.jsx';
 import ItemPickerSheet from './ItemPickerSheet.jsx';
 import BogusPunchSheet from './BogusPunchSheet.jsx';
 import { evaluateOffers } from './offerEligibility.js';
@@ -162,6 +163,7 @@ export default function OrderScreen({
   fastKeys = {},
   initialCart = [],
   fullscreen = false,
+  user = null,
 }) {
   /* ── state ─────────────────────────────────────────────── */
   const [q, setQ] = useState('');
@@ -1070,6 +1072,14 @@ export default function OrderScreen({
       setDeliveryFee(''); setDeliveryEta(null); setDeliveryNote('');
       setShowDeliveryModal(false);
       onPunched?.(data);
+      // Server-confirmed: every routed printer genuinely failed to queue the
+      // kitchen ticket (not a deliberate skip). The order still saved — the
+      // captain needs to know RIGHT NOW so the kitchen hears about it some
+      // other way, not whenever someone notices the food never came. Live
+      // incident: Jalaram, 2026-09-10, 4 tables during a network blip.
+      if (data?.kotPrintFailed) {
+        alert('Order saved, but the kitchen ticket did NOT print. Please tell the kitchen directly.');
+      }
     } catch (e) {
       alert(e?.response?.data?.error || 'Failed to punch order');
     } finally {
@@ -1379,6 +1389,10 @@ export default function OrderScreen({
     <div className="flex flex-col h-full bg-slate-50 overflow-hidden">
       {/* ── Top bar: back + spot label + search + compact customer inputs (md+) ── */}
       <div className={`flex items-center gap-2 pl-3.5 py-2 bg-white max-md:bg-[#f6f6f4] border-b border-slate-200 max-md:border-b-transparent shrink-0 ${fullscreen ? 'pr-[132px]' : 'pr-3.5'}`}>
+        {/* In fullscreen, this replaces FullScreenPos's floating top-left
+            "Signed in as" badge — shown inline, beside the spot label,
+            instead of an absolute overlay with no reserved space. */}
+        {fullscreen && <SignedInAvatar user={user} />}
         <button
           onClick={onBack}
           aria-label="Back"

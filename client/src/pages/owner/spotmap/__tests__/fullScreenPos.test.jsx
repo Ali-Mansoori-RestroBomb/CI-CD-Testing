@@ -150,7 +150,7 @@ describe('FullScreenPos', () => {
     expect(screen.queryByRole('navigation')).toBeNull();
   });
 
-  it('shows the signed-in captain\'s name in the corner, not just their role', async () => {
+  it('shows the signed-in captain\'s initials in the corner, full name in the accessible label and tooltip', async () => {
     mockUser = { restaurantId: 'r1', role: 'captain', name: 'Ravi Captain', email: 'ravi@x.com' };
     render(
       <MemoryRouter>
@@ -158,7 +158,10 @@ describe('FullScreenPos', () => {
       </MemoryRouter>
     );
     await waitFor(() => expect(screen.getByLabelText(/signed in as/i)).toBeInTheDocument());
-    expect(screen.getByLabelText(/signed in as/i)).toHaveTextContent('Ravi Captain');
+    const badge = screen.getByLabelText(/signed in as/i);
+    expect(badge).toHaveTextContent('RC');
+    expect(badge).toHaveAttribute('aria-label', 'Signed in as Ravi Captain');
+    expect(badge).toHaveAttribute('title', 'Ravi Captain');
   });
 
   it('falls back to email, then role, when the account has no name set', async () => {
@@ -168,7 +171,7 @@ describe('FullScreenPos', () => {
         <FullScreenPos />
       </MemoryRouter>
     );
-    await waitFor(() => expect(screen.getByLabelText(/signed in as/i)).toHaveTextContent('noname@x.com'));
+    await waitFor(() => expect(screen.getByLabelText(/signed in as/i)).toHaveAttribute('title', 'noname@x.com'));
 
     mockUser = { restaurantId: 'r1', role: 'cashier' };
     render(
@@ -176,7 +179,7 @@ describe('FullScreenPos', () => {
         <FullScreenPos />
       </MemoryRouter>
     );
-    await waitFor(() => expect(screen.getAllByLabelText(/signed in as/i).at(-1)).toHaveTextContent('cashier'));
+    await waitFor(() => expect(screen.getAllByLabelText(/signed in as/i).at(-1)).toHaveAttribute('title', 'cashier'));
   });
 
   it('restaurant from /restaurants/me flows through RestaurantProvider to SpotMapPage via context', async () => {

@@ -7,6 +7,7 @@
 import { useState, useCallback, useMemo, useRef } from 'react';
 import axios from '../../../api/axiosInstance.js';
 import SuperFlashHome from './SuperFlashHome.jsx';
+import SignedInAvatar from '../../../components/ui/SignedInAvatar.jsx';
 import SettleSheet from './SettleSheet.jsx';
 import { getDeviceId } from '../../../services/offlineDevice.js';
 import useCartHandoff from '../../../hooks/useCartHandoff.js';
@@ -108,7 +109,7 @@ function CartLineRow({ c, onDec, onRemove }) {
 export default function SuperFlashScreen({
   restaurantId, target = {}, menu = [], categoryColors = {}, presetCharges = [],
   offers = [], restaurant, fastKeys = {}, initialCart = [], onPunched, onBack, onHold,
-  fullscreen = false,
+  fullscreen = false, user = null,
 }) {
   const [cart, setCart] = useState(initialCart);
   const [charges, setCharges] = useState([]);
@@ -340,6 +341,10 @@ export default function SuperFlashScreen({
           (customer info, the widest content) gets its own full-width line
           only when it's actually needed (captureCustomer on). */}
       <div className="shrink-0 flex items-center gap-1.5 border-b border-slate-100 bg-white px-3 py-1.5">
+        {/* In fullscreen, this replaces FullScreenPos's floating top-left
+            "Signed in as" badge — shown inline, beside the spot label,
+            instead of an absolute overlay with no reserved space. */}
+        {fullscreen && <SignedInAvatar user={user} />}
         {onBack && (
           <button
             onClick={onBack}
