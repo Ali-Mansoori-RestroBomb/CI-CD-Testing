@@ -10,6 +10,7 @@
 import { SEO_DEFAULTS } from './defaults.js';
 import { resolveTokens, tokenValues } from './tokens.js';
 import { pageRecord } from '../content.js';
+import { isPreview } from '../preview.js';
 
 export const SITE_URL = 'https://restrobomb.com';
 export const DEFAULT_OG_IMAGE = { url: '/og.png', width: 1200, height: 630, alt: 'RestroBomb — the restaurant OS with a brain' };
@@ -48,7 +49,9 @@ export function buildMetadata({ path, seo, defaults = {}, values = null, type = 
     },
     twitter: { card: 'summary_large_image', title: ogTitle, description: ogDescription, images: images.map((i) => i.url) },
   };
-  if (seo?.noindex === true) metadata.robots = { index: false, follow: true };
+  // A preview page is never indexed or followed, whatever the CMS says.
+  if (isPreview()) metadata.robots = { index: false, follow: false };
+  else if (seo?.noindex === true) metadata.robots = { index: false, follow: true };
   return metadata;
 }
 
