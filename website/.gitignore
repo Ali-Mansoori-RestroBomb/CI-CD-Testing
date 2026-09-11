@@ -23,6 +23,12 @@
 /releases/
 /current
 
+# The same for preview builds: preview-releases/ holds the draft builds and
+# the `preview` symlink points nginx's preview host at the newest. Machine
+# state, never source — drafts must not ride a commit either.
+/preview-releases/
+/preview
+
 # CMS page snapshot written by scripts/fetch-cms-snapshot.mjs before every
 # build and dev run. Generated from the live CMS; never source.
 /.cms/
