@@ -11,3 +11,5 @@ export const transitionPage = (id, action, draftRevision) =>
 export const listRevisions = (id) => api.get(`${base}/${id}/revisions`).then((r) => r.data);
 export const restoreRevision = (id, revisionId) =>
   api.post(`${base}/${id}/revisions/${revisionId}/restore`).then((r) => r.data);
+/** Queue a fresh preview build of this page's draft. */
+export const requestPreview = (id) => api.post(`${base}/${id}/preview`).then((r) => r.data);
