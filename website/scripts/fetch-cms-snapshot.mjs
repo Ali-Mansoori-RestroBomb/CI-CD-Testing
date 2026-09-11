@@ -13,8 +13,10 @@
  *
  * CMS_MODE=preview (set by the site-build runner for preview builds) fetches
  * drafts instead of live content. In preview, editorial policy is reported as
- * warnings so an editor can see a draft that approve would still refuse;
- * shape, completeness, schema versions and code integrity block in both modes.
+ * warnings so an editor can see a draft that approve would still refuse, and
+ * a draft that cannot be built at all (unfinished, wrong schema version,
+ * broken against the code) is replaced by that page's live values, with a
+ * warning. Anything live itself gets wrong blocks in both modes.
  *
  * Every failure deletes the snapshot before throwing. A stale snapshot left
  * behind would let a failed fetch ship the previous run's content silently.
@@ -36,6 +38,37 @@ const TIMEOUT_MS = 30_000;
 
 const same = (a, b) => a.rule === b.rule && a.field === b.field && a.message === b.message;
 
+/**
+ * One candidate's problems, route prefix left off: `hard` blocks in both
+ * modes (wrong schema version, incomplete content, content with no schema,
+ * code integrity); `soft` is editorial policy, which blocks only live.
+ */
+function assess(p, { schemas, integrity }) {
+  const content = p.content ?? null;
+  const schema = content !== null && Object.hasOwn(schemas, p.schemaKey) ? schemas[p.schemaKey] : null;
+  const version = p.schemaVersion ?? 0;
+  if (schema && version !== schema.version) {
+    return {
+      hard: [`content is at schema version ${version} but the "${p.schemaKey}" schema is at ${schema.version} — run server/src/scripts/migrate-site-content.js`],
+      soft: [],
+    };
+  }
+  const args = { route: p.route, schema, seo: p.seo ?? null, content, live: content };
+  const hardErrors = checkPage({ ...args, level: 'complete' }).errors;
+  const hard = hardErrors.map((e) => e.message);
+  const soft = checkPage({ ...args, level: 'policy' }).errors.filter((e) => !hardErrors.some((h) => same(h, e))).map((e) => e.message);
+  if (content !== null) hard.push(...integrity({ route: p.route, schemaKey: p.schemaKey, content }));
+  return { hard, soft };
+}
+
+/**
+ * In preview, a page shown from its draft carries its live values as
+ * `fallback`. A draft that could not be built (unfinished, at the wrong
+ * schema version, broken against the code) is swapped for live with a
+ * warning, so one half-finished draft cannot fail everyone's preview. If live
+ * itself cannot be built, that blocks as it would in a live build. Live mode
+ * never looks at `fallback`.
+ */
 export function validatePages(pages, { mode = 'live', schemas = SCHEMAS, integrity = integrityProblems } = {}) {
   if (!Array.isArray(pages)) return { problems: ['the CMS feed did not return a pages array'], warnings: [], kept: [] };
 
@@ -47,29 +80,23 @@ export function validatePages(pages, { mode = 'live', schemas = SCHEMAS, integri
       console.warn(`[cms] ignoring a page for unknown route "${p?.route}"`);
       continue;
     }
-    const content = p.content ?? null;
-    const schema = content !== null && Object.hasOwn(schemas, p.schemaKey) ? schemas[p.schemaKey] : null;
-    const version = p.schemaVersion ?? 0;
 
-    if (schema && version !== schema.version) {
-      problems.push(`${p.route}: content is at schema version ${version} but the "${p.schemaKey}" schema is at ${schema.version} — run server/src/scripts/migrate-site-content.js`);
-    } else {
-      const args = { route: p.route, schema, seo: p.seo ?? null, content, live: content };
-      const hard = checkPage({ ...args, level: 'complete' }).errors;
-      const soft = checkPage({ ...args, level: 'policy' }).errors.filter((e) => !hard.some((h) => same(h, e)));
-      for (const e of hard) problems.push(`${p.route}: ${e.message}`);
-      for (const e of soft) (mode === 'live' ? problems : warnings).push(`${p.route}: ${e.message}`);
-      if (content !== null) {
-        for (const message of integrity({ route: p.route, schemaKey: p.schemaKey, content })) problems.push(`${p.route}: ${message}`);
-      }
+    let shown = p;
+    let result = assess(p, { schemas, integrity });
+    if (mode === 'preview' && result.hard.length && p.fallback && typeof p.fallback === 'object') {
+      warnings.push(`${p.route}: draft not shown in the preview — ${result.hard.join('; ')}`);
+      shown = { ...p, ...p.fallback };
+      result = assess(shown, { schemas, integrity });
     }
+    for (const message of result.hard) problems.push(`${p.route}: ${message}`);
+    for (const message of result.soft) (mode === 'live' ? problems : warnings).push(`${p.route}: ${message}`);
 
     kept.push({
       route: p.route,
       schemaKey: p.schemaKey ?? '',
-      schemaVersion: version,
-      seo: p.seo ?? null,
-      content,
+      schemaVersion: shown.schemaVersion ?? 0,
+      seo: shown.seo ?? null,
+      content: shown.content ?? null,
       lastAppliedAt: p.lastAppliedAt ?? null,
     });
   }
@@ -104,7 +131,7 @@ export async function fetchSnapshot({
 
   const { pages } = await res.json();
   const { problems, warnings, kept } = validatePages(pages, { mode, schemas, integrity });
-  if (warnings.length) console.warn(`[cms] preview — not blocking, but approve would refuse:\n  - ${warnings.join('\n  - ')}`);
+  if (warnings.length) console.warn(`[cms] preview — built anyway, but not ready to approve:\n  - ${warnings.join('\n  - ')}`);
   if (problems.length) throw new Error(`CMS pages failed validation:\n  - ${problems.join('\n  - ')}`);
 
   await mkdir(dirname(out), { recursive: true });

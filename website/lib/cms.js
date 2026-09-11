@@ -9,6 +9,8 @@
 import http from 'node:http';
 import https from 'node:https';
 
+import { resolveTokens, tokenValues } from './seo/tokens.js';
+
 const COMPETITOR_PATTERN = /\b(Petpooja|DotPe|POSist|Posist|Torqus)\b/;
 const PUBLIC_TEXT_FIELDS = ['title', 'metaTitle', 'metaDescription'];
 
@@ -120,6 +122,41 @@ export function assertPublishable(posts, { preview = false } = {}) {
   }
 }
 
+/** Post text that postMetadata and the page resolve {tokens} in. */
+const TOKEN_FIELDS = ['title', 'metaTitle', 'metaDescription', 'ogTitle', 'ogDescription'];
+
+/**
+ * A preview shows posts still in review, and nothing has checked those
+ * against the build yet. One that could not render — unsafe markup in its
+ * body, or a {token} that does not resolve on its /blog/ route — is left out
+ * of the preview with a warning rather than failing everyone's preview.
+ * Published posts are never dropped: assertPublishable still stops the build
+ * on their unsafe markup, and a bad token in one still fails it loudly.
+ * (MDX that will not compile is not detectable here.)
+ */
+export function dropUnbuildableReviews(posts) {
+  if (!Array.isArray(posts)) return posts;
+  return posts.filter((post) => {
+    if (post?.status !== 'in_review') return true;
+    const reasons = [];
+    for (const [pattern, description] of UNSAFE_MARKUP) {
+      if (pattern.test(String(post.body || ''))) reasons.push(description);
+    }
+    const values = tokenValues(`/blog/${post.slug}`);
+    for (const field of TOKEN_FIELDS) {
+      try {
+        resolveTokens(post[field], values);
+      } catch (err) {
+        reasons.push(`${field}: ${err.message}`);
+      }
+    }
+    if (reasons.length) {
+      console.warn(`[cms] preview: "${post.slug}" (in review) is left out of the preview — ${reasons.join('; ')}`);
+    }
+    return reasons.length === 0;
+  });
+}
+
 /**
  * A GET request that Next's App Router cannot see.
  *
@@ -207,7 +244,8 @@ export async function fetchPublishedPosts() {
     throw new Error(`CMS content fetch failed: ${status} ${statusText}`);
   }
 
-  const { posts } = JSON.parse(body);
+  const { posts: fetched } = JSON.parse(body);
+  const posts = preview ? dropUnbuildableReviews(fetched) : fetched;
   assertPublishable(posts, { preview });
   cached = posts.map(normalizePost);
   return cached;

@@ -45,6 +45,8 @@ describe('GET /api/v1/cms/build/posts', () => {
   test('preview adds posts waiting for review, and never drafts', async () => {
     const res = await request(app).get('/api/v1/cms/build/posts?mode=preview').set('x-cms-build-token', TOKEN).expect(200);
     assert.deepEqual(slugs(res), ['live-post', 'waiting-post']);
+    // The website's preview gate tells the two apart by status.
+    assert.deepEqual(Object.fromEntries(res.body.posts.map((p) => [p.slug, p.status])), { 'live-post': 'published', 'waiting-post': 'in_review' });
   });
 
   test('an unknown mode is refused', async () => {

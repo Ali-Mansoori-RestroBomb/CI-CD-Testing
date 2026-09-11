@@ -77,6 +77,44 @@ describe('GET /api/v1/cms/build/pages', () => {
     assert.equal(glossary.seo.metaTitle, 'Glossary live');
   });
 
+  test('preview mode sends live as the fallback for a page whose draft it used, and only then', async () => {
+    const live = { seo: { metaTitle: 'Live title' }, content: { hero: { title: 'Live copy' } }, schemaVersion: 1 };
+    await SitePage.create({
+      route: '/faq', schemaKey: 'faq', order: 1, live,
+      draft: { seo: { metaTitle: 'Draft title' }, content: { hero: { title: '' } }, schemaVersion: 1 },
+      draftStatus: 'draft',
+    });
+    await SitePage.create({
+      route: '/glossary', schemaKey: 'glossary', order: 2,
+      live: { seo: { metaTitle: 'Glossary live' }, content: null, schemaVersion: 0 },
+      draft: null,
+    });
+
+    const preview = await request(app).get('/api/v1/cms/build/pages?mode=preview').set('x-cms-build-token', TOKEN).expect(200);
+    const [faq, glossary] = preview.body.pages;
+    assert.deepEqual(faq.content, { hero: { title: '' } }, 'the draft is what the preview tries first');
+    assert.deepEqual(faq.fallback, live);
+    assert.equal(Object.hasOwn(glossary, 'fallback'), false, 'no draft used, no fallback');
+
+    const liveFeed = await request(app).get('/api/v1/cms/build/pages').set('x-cms-build-token', TOKEN).expect(200);
+    for (const p of liveFeed.body.pages) assert.equal(Object.hasOwn(p, 'fallback'), false, `${p.route} in live mode`);
+  });
+
+  test('in preview, a draft with no content change shows the live content', async () => {
+    // An SEO draft copied from live before the page's wave seeded it.
+    const live = { seo: null, content: { hero: { title: 'Seeded copy' } }, schemaVersion: 1 };
+    await SitePage.create({
+      route: '/faq', schemaKey: 'faq', live,
+      draft: { seo: { metaTitle: 'Draft title' }, content: null, schemaVersion: 0 },
+      draftStatus: 'in_review',
+    });
+    const res = await request(app).get('/api/v1/cms/build/pages?mode=preview').set('x-cms-build-token', TOKEN).expect(200);
+    const [faq] = res.body.pages;
+    assert.equal(faq.seo.metaTitle, 'Draft title');
+    assert.deepEqual(faq.content, live.content);
+    assert.equal(faq.schemaVersion, 1);
+  });
+
   test('an unknown mode is refused, so a typo can never build the wrong site', async () => {
     await request(app).get('/api/v1/cms/build/pages?mode=draft').set('x-cms-build-token', TOKEN).expect(400);
     await request(app).get('/api/v1/cms/build/pages?mode=live').set('x-cms-build-token', TOKEN).expect(200);

@@ -49,10 +49,68 @@ describe('validatePages — content', () => {
     assert.match(problems[0], /\/faq: .*migrate-site-content/);
   });
 
-  test('unfinished content stops even a preview', () => {
+  test('unfinished content stops a live build', () => {
     const unfinished = faq({ content: { ...GOOD, hero: { title: '' } } });
     assert.match(check([unfinished]).problems.join(), /hero\.title is required/);
+  });
+
+  test('in a preview, an unfinished draft shows the live values instead, with a warning', () => {
+    const LIVE_SEO = { metaTitle: 'Questions — Live' };
+    const draft = faq({
+      seo: { metaTitle: 'Questions — Draft' },
+      content: { ...GOOD, hero: { title: '' } },
+      fallback: { seo: LIVE_SEO, content: GOOD, schemaVersion: 1 },
+    });
+    const { problems, warnings, kept } = check([draft], { mode: 'preview' });
+    assert.deepEqual(problems, []);
+    assert.match(warnings.join(), /\/faq: draft not shown in the preview — hero\.title is required/);
+    assert.deepEqual(kept[0].content, GOOD);
+    assert.deepEqual(kept[0].seo, LIVE_SEO);
+    assert.equal(kept[0].schemaVersion, 1);
+    assert.equal(Object.hasOwn(kept[0], 'fallback'), false, 'the snapshot holds what is shown, nothing else');
+  });
+
+  test('in a preview, an unfinished draft with no fallback still stops the build', () => {
+    const unfinished = faq({ content: { ...GOOD, hero: { title: '' } } });
     assert.match(check([unfinished], { mode: 'preview' }).problems.join(), /hero\.title is required/);
+  });
+
+  test('in a preview, every blocking draft problem falls back: schema version, no schema, integrity', () => {
+    const fallback = { seo: null, content: GOOD, schemaVersion: 1 };
+    const stale = check([faq({ schemaVersion: 0, fallback })], { mode: 'preview' });
+    assert.deepEqual(stale.problems, []);
+    assert.match(stale.warnings.join(), /draft not shown in the preview — .*migrate-site-content/);
+
+    const integrity = ({ content }) => (content.hero.title === 'Broken' ? ['frame "kds/9" is not in the frame manifest'] : []);
+    const broken = check([faq({ content: { ...GOOD, hero: { title: 'Broken' } }, fallback })], { mode: 'preview', integrity });
+    assert.deepEqual(broken.problems, []);
+    assert.match(broken.warnings.join(), /draft not shown in the preview — frame "kds\/9"/);
+    assert.deepEqual(broken.kept[0].content, GOOD);
+
+    const noSchema = check([faq({ fallback: { seo: null, content: null, schemaVersion: 0 } })], { mode: 'preview', schemas: {} });
+    assert.deepEqual(noSchema.problems, []);
+    assert.match(noSchema.warnings.join(), /draft not shown in the preview — .*no content schema/);
+  });
+
+  test('in a preview, a draft that only breaks policy is still shown, with a warning', () => {
+    const page = { ...withAnswer('From ₹999 a month.'), fallback: { seo: null, content: GOOD, schemaVersion: 1 } };
+    const { problems, warnings, kept } = check([page], { mode: 'preview' });
+    assert.deepEqual(problems, []);
+    assert.doesNotMatch(warnings.join(), /draft not shown/);
+    assert.equal(kept[0].content.questions[0].a, 'From ₹999 a month.');
+  });
+
+  test('in a preview, a fallback that cannot be built blocks as it would live', () => {
+    const page = faq({ content: { ...GOOD, hero: { title: '' } }, fallback: { seo: null, content: { ...GOOD, questions: [] }, schemaVersion: 1 } });
+    const { problems } = check([page], { mode: 'preview' });
+    assert.match(problems.join(), /\/faq: questions needs at least 1 item/);
+  });
+
+  test('a live build never uses a fallback, even if one is sent', () => {
+    const page = faq({ content: { ...GOOD, hero: { title: '' } }, fallback: { seo: null, content: GOOD, schemaVersion: 1 } });
+    const { problems, kept } = check([page]);
+    assert.match(problems.join(), /hero\.title is required/);
+    assert.equal(kept[0].content.hero.title, '');
   });
 
   test('a policy problem stops a live build and is only a warning in a preview', () => {
@@ -101,6 +159,14 @@ describe('fetchSnapshot — modes', () => {
     assert.equal(impl.lastUrl, 'http://cms.test/api/v1/cms/build/pages?mode=preview');
     assert.equal(JSON.parse(readFileSync(out, 'utf8')).mode, 'preview');
     assert.match(warned.join('\n'), /₹999/);
+  });
+
+  test('a preview writes live values for a page whose draft is unfinished, and says so', async () => {
+    const impl = feed([faq({ content: { ...GOOD, hero: { title: '' } }, fallback: { seo: null, content: GOOD, schemaVersion: 1 } })]);
+    const { warned } = await quietly(() => fetchSnapshot(opts(impl, { mode: 'preview' })));
+    const [page] = JSON.parse(readFileSync(out, 'utf8')).pages;
+    assert.deepEqual(page.content, GOOD);
+    assert.match(warned.join('\n'), /\/faq: draft not shown in the preview — hero\.title is required/);
   });
 
   test('a live build asks for /pages exactly as before, and records the mode', async () => {
