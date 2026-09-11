@@ -338,3 +338,58 @@ export async function previewBuildFor(page) {
   if (!page?.previewBuildId) return null;
   return SiteBuild.findById(page.previewBuildId).select('kind status startedAt finishedAt createdAt').lean();
 }
+
+/**
+ * Upgrade every page's live and draft content to its schema's current
+ * version (spec, "Schema changes after launch"). Run on deploy after any
+ * schema bumps `version` — see scripts/migrate-site-content.js — before the
+ * next site build, which refuses content at the wrong version.
+ *
+ * A migrate() that produces content its own schema refuses is a bug in the
+ * migration, so it stops here, naming the page, before that page is written.
+ * Idempotent: content already at the current version is left alone.
+ */
+export async function migrateAllPages({ schemaFor: lookup = (key) => rules.schemaFor(key) } = {}) {
+  const report = { migrated: [], skipped: 0 };
+
+  for (const page of await SitePage.find({}).sort({ order: 1 }).lean()) {
+    const schema = lookup(page.schemaKey);
+    if (!schema) {
+      report.skipped += 1;
+      continue;
+    }
+
+    const set = {};
+    let live = page.live?.content ?? null;
+    const liveVersion = page.live?.schemaVersion || 0;
+    if (live !== null && liveVersion !== schema.version) {
+      live = migrateContent(schema, live, liveVersion);
+      const { errors } = validateContent({ schema, content: live, live, route: page.route, level: 'complete' });
+      if (errors.length) {
+        throw new Error(`${page.route}: migrated live content does not fit schema "${schema.key}" v${schema.version}: ${errors.map((e) => `${e.path} ${e.message}`).join('; ')}`);
+      }
+      set['live.content'] = live;
+      set['live.schemaVersion'] = schema.version;
+    }
+
+    const draft = page.draft;
+    const draftVersion = draft?.schemaVersion || 0;
+    if (draft?.content != null && draftVersion !== schema.version) {
+      const content = migrateContent(schema, draft.content, draftVersion);
+      const { errors } = validateContent({ schema, content, live, route: page.route, level: 'shape' });
+      if (errors.length) {
+        throw new Error(`${page.route}: migrated draft does not fit schema "${schema.key}" v${schema.version}: ${errors.map((e) => `${e.path} ${e.message}`).join('; ')}`);
+      }
+      set.draft = { ...draft, content, schemaVersion: schema.version };
+    }
+
+    if (Object.keys(set).length === 0) continue;
+    const update = { $set: set };
+    if (set.draft) update.$inc = { draftRevision: 1 };
+    const done = await SitePage.findOneAndUpdate({ _id: page._id, draftRevision: page.draftRevision }, update, { new: true }).lean();
+    if (!done) throw new Error(`${page.route} changed while it was being migrated — run the migration again`);
+    report.migrated.push(page.route);
+  }
+
+  return report;
+}

@@ -432,4 +432,55 @@ describe('sitePage.service', () => {
       assert.equal(svc.contentSchemaFor({ schemaKey: 'glossary' }), null);
     });
   });
+
+  test('migrateAllPages upgrades live and draft content, bumps the draft revision, and is idempotent', async () => {
+    const V2 = {
+      key: 'faq',
+      version: 2,
+      tokens: [],
+      fields: { hero: group({ title: text({ max: 60 }) }) },
+      migrate(content, from) {
+        if (from !== 1) throw new Error(`no path from ${from}`);
+        return { hero: { title: content.title } };
+      },
+    };
+    const lookup = (key) => (key === 'faq' ? V2 : null);
+    const p = await page('/faq');
+    await SitePage.updateOne({ _id: p._id }, {
+      $set: {
+        'live.content': { title: 'Live' },
+        'live.schemaVersion': 1,
+        draft: { seo: null, content: { title: 'Draft' }, schemaVersion: 1 },
+        draftStatus: 'draft',
+        draftRevision: 4,
+      },
+    });
+
+    const first = await svc.migrateAllPages({ schemaFor: lookup });
+    assert.deepEqual(first.migrated, ['/faq']);
+    assert.equal(first.skipped, 20);
+    const after = await SitePage.findById(p._id).lean();
+    assert.deepEqual(after.live.content, { hero: { title: 'Live' } });
+    assert.equal(after.live.schemaVersion, 2);
+    assert.deepEqual(after.draft.content, { hero: { title: 'Draft' } });
+    assert.equal(after.draft.schemaVersion, 2);
+    assert.equal(after.draftRevision, 5, 'a migrated draft sends open editors to reload');
+
+    const second = await svc.migrateAllPages({ schemaFor: lookup });
+    assert.deepEqual(second.migrated, []);
+  });
+
+  test('a migration that produces content its schema refuses stops, naming the page, and changes nothing', async () => {
+    const BAD = {
+      key: 'faq',
+      version: 2,
+      tokens: [],
+      fields: { hero: group({ title: text({ max: 5 }) }) },
+      migrate: (content) => ({ hero: { title: content.title } }),
+    };
+    const p = await page('/faq');
+    await SitePage.updateOne({ _id: p._id }, { $set: { 'live.content': { title: 'Much too long' }, 'live.schemaVersion': 1 } });
+    await assert.rejects(() => svc.migrateAllPages({ schemaFor: (k) => (k === 'faq' ? BAD : null) }), /\/faq/);
+    assert.equal((await SitePage.findById(p._id).lean()).live.schemaVersion, 1);
+  });
 });
