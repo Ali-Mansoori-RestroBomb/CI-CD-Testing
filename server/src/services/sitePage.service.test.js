@@ -426,6 +426,35 @@ describe('sitePage.service', () => {
       assert.deepEqual(saved.draft.content, LIVE);
     });
 
+    test('an SEO draft opened before the seed does not wipe the seeded content on approve', async () => {
+      // The draft copied live.content = null; the wave's seed then filled live.
+      const p = await page('/faq');
+      await svc.saveDraft({ pageId: p._id, seo: GOOD, draftRevision: 0, actor: writer });
+      await SitePage.updateOne({ _id: p._id }, { $set: { 'live.content': LIVE, 'live.schemaVersion': 1 } });
+      const { page: submitted } = await svc.transitionPage({ pageId: p._id, action: 'submit', actor: writer });
+      assert.equal(submitted.draft.content, null, 'the draft itself still says "no content change"');
+
+      const { page: applied } = await svc.transitionPage({ pageId: p._id, action: 'approve', draftRevision: submitted.draftRevision, actor: editor });
+      assert.equal(applied.live.seo.metaTitle, GOOD.metaTitle);
+      assert.deepEqual(applied.live.content, LIVE);
+      assert.equal(applied.live.schemaVersion, 1);
+      const [apply] = await SitePageRevision.find({ pageId: p._id, kind: 'apply' }).lean();
+      assert.deepEqual(apply.snapshot.content, LIVE, 'the apply revision records what went live');
+    });
+
+    test('restoring a revision from before the cutover keeps the live content in the draft', async () => {
+      const p = await page('/faq');
+      await svc.saveDraft({ pageId: p._id, seo: { metaTitle: 'Before the cutover' }, draftRevision: 0, actor: writer });
+      const [old] = await svc.listRevisions(p._id);
+      assert.equal(old.snapshot.content, null);
+      await SitePage.updateOne({ _id: p._id }, { $set: { 'live.content': LIVE, 'live.schemaVersion': 1 } });
+
+      const restored = await svc.restoreRevision({ pageId: p._id, revisionId: old._id, actor: writer });
+      assert.equal(restored.draft.seo.metaTitle, 'Before the cutover');
+      assert.deepEqual(restored.draft.content, LIVE);
+      assert.equal(restored.draft.schemaVersion, 1);
+    });
+
     test('contentSchemaFor follows the rules in force', async () => {
       const p = await seeded();
       assert.equal(svc.contentSchemaFor(p), FAQ);

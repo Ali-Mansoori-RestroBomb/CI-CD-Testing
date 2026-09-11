@@ -116,6 +116,19 @@ function baseDraft(page) {
 }
 
 /**
+ * A draft or snapshot whose content is null means "no content change": it was
+ * copied from live before the page's wave seeded it (an SEO draft opened
+ * early, a pre-cutover revision). Carry the current live content and version
+ * instead, so approving or restoring it can never replace live content with
+ * nothing — which would fail the next live build and leave the page with no
+ * content to edit.
+ */
+function withLiveContent(snapshot, page) {
+  if (snapshot?.content !== null && snapshot?.content !== undefined) return snapshot;
+  return { ...snapshot, content: page.live?.content ?? null, schemaVersion: page.live?.schemaVersion || 0 };
+}
+
+/**
  * The schema a content edit is checked against. Refuses when the page is
  * still served from code, has no live content to edit yet (its wave's seed
  * has not run), or its live content is behind its schema (someone forgot
@@ -252,7 +265,7 @@ export async function transitionPage({ pageId, action, draftRevision, actor }) {
     if (errors.length) throw new PolicyError(errors);
 
     const applied = await move(page, ['in_review'], {
-      live: page.draft,
+      live: withLiveContent(page.draft, page),
       draft: null,
       draftStatus: 'none',
       lastAppliedAt: new Date(),
@@ -274,14 +287,15 @@ export async function listRevisions(pageId) {
 /**
  * Copies an old snapshot forward into the draft; history is never mutated.
  * A snapshot saved under an older schema version is migrated on the way in,
- * so the draft is always in the current shape.
+ * so the draft is always in the current shape. One with no content (saved
+ * before the cutover) keeps the current live content.
  */
 export async function restoreRevision({ pageId, revisionId, actor }) {
   const page = await getPage(pageId);
   const revision = await SitePageRevision.findOne({ _id: revisionId, pageId }).lean();
   if (!revision) throw fail('Revision not found', 404);
 
-  let snapshot = revision.snapshot;
+  let snapshot = withLiveContent(revision.snapshot, page);
   const schema = contentSchemaFor(page);
   const version = snapshot?.schemaVersion || 0;
   if (schema && snapshot?.content != null && version !== schema.version) {
