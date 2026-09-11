@@ -1,0 +1,117 @@
+// Status codes and payload shape. The rules themselves are covered in
+// sitePage.service.test.js.
+
+import { test, before, after, beforeEach, describe } from 'node:test';
+import assert from 'node:assert/strict';
+import mongoose from 'mongoose';
+import { MongoMemoryServer } from 'mongodb-memory-server';
+
+describe('sitePages.controller', () => {
+  let mongoServer, SitePage, ctrl;
+  const editor = { id: new mongoose.Types.ObjectId().toString(), role: 'root', permissions: [] };
+  const writer = { id: new mongoose.Types.ObjectId().toString(), role: 'support', permissions: ['content'] };
+
+  before(async () => {
+    mongoServer = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
+    await mongoose.connect(mongoServer.getUri());
+    SitePage = (await import('../models/SitePage.js')).default;
+    ctrl = await import('./sitePages.controller.js');
+  });
+
+  after(async () => {
+    await mongoose.disconnect();
+    await mongoServer.stop();
+  });
+
+  beforeEach(async () => {
+    await SitePage.deleteMany({});
+  });
+
+  function fakeRes() {
+    return {
+      _status: 200, _body: undefined,
+      status(s) { this._status = s; return this; },
+      json(b) { this._body = b; return this; },
+    };
+  }
+  const noNext = (err) => { throw err; };
+
+  async function faqId() {
+    const res = fakeRes();
+    await ctrl.listPages({ user: writer }, res, noNext);
+    return res._body.pages.find((p) => p.route === '/faq')._id;
+  }
+
+  test('GET /pages lists every registry page with its source and wave', async () => {
+    const res = fakeRes();
+    await ctrl.listPages({ user: writer }, res, noNext);
+    assert.equal(res._body.pages.length, 21);
+    const faq = res._body.pages.find((p) => p.route === '/faq');
+    assert.equal(faq.contentSource, 'code');
+    assert.equal(faq.wave, 1);
+    assert.equal(faq.hasLiveSeo, false);
+    assert.equal(res._body.viewer.canPublish, false);
+  });
+
+  test('GET /pages/:id returns the page, its registry entry and the viewer', async () => {
+    const id = await faqId();
+    const res = fakeRes();
+    await ctrl.getPage({ params: { id }, user: editor }, res, noNext);
+    assert.equal(res._body.page.route, '/faq');
+    assert.equal(res._body.entry.schemaKey, 'faq');
+    assert.equal(res._body.viewer.canPublish, true);
+  });
+
+  test('PATCH draft returns the page and advice', async () => {
+    const id = await faqId();
+    const res = fakeRes();
+    await ctrl.updateDraft({ params: { id }, body: { seo: { metaTitle: 'FAQ | RestroBomb' }, draftRevision: 0 }, user: writer }, res, noNext);
+    assert.equal(res._status, 200);
+    assert.equal(res._body.page.draftStatus, 'draft');
+    assert.equal(res._body.advice.errors[0].rule, 'brand_repeated');
+  });
+
+  test('a stale revision is a 409', async () => {
+    const id = await faqId();
+    await ctrl.updateDraft({ params: { id }, body: { seo: {}, draftRevision: 0 }, user: writer }, fakeRes(), noNext);
+    const res = fakeRes();
+    await ctrl.updateDraft({ params: { id }, body: { seo: {}, draftRevision: 0 }, user: writer }, res, noNext);
+    assert.equal(res._status, 409);
+    assert.match(res._body.error, /someone else/i);
+  });
+
+  test('a malformed payload is a 400 carrying violations', async () => {
+    const id = await faqId();
+    const res = fakeRes();
+    await ctrl.updateDraft({ params: { id }, body: { seo: { noindex: 'yes' }, draftRevision: 0 }, user: writer }, res, noNext);
+    assert.equal(res._status, 400);
+    assert.equal(res._body.violations[0].field, 'noindex');
+  });
+
+  test('approving a policy-breaking draft is a 422 carrying violations', async () => {
+    const id = await faqId();
+    await ctrl.updateDraft({ params: { id }, body: { seo: { canonical: 'https://evil.com/' }, draftRevision: 0 }, user: writer }, fakeRes(), noNext);
+    await ctrl.transitionPage({ params: { id }, body: { action: 'submit' }, user: writer }, fakeRes(), noNext);
+    const res = fakeRes();
+    await ctrl.transitionPage({ params: { id }, body: { action: 'approve' }, user: editor }, res, noNext);
+    assert.equal(res._status, 422);
+    assert.equal(res._body.violations[0].rule, 'canonical_off_domain');
+  });
+
+  test('a writer approving is a 403', async () => {
+    const id = await faqId();
+    await ctrl.updateDraft({ params: { id }, body: { seo: {}, draftRevision: 0 }, user: writer }, fakeRes(), noNext);
+    await ctrl.transitionPage({ params: { id }, body: { action: 'submit' }, user: writer }, fakeRes(), noNext);
+    const res = fakeRes();
+    await ctrl.transitionPage({ params: { id }, body: { action: 'approve' }, user: writer }, res, noNext);
+    assert.equal(res._status, 403);
+  });
+
+  test('an unknown id is a 404; a malformed id is a 404 too', async () => {
+    for (const id of [new mongoose.Types.ObjectId().toString(), 'not-an-id']) {
+      const res = fakeRes();
+      await ctrl.getPage({ params: { id }, user: writer }, res, noNext);
+      assert.equal(res._status, 404, id);
+    }
+  });
+});

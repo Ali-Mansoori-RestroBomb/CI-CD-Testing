@@ -1,6 +1,7 @@
 import express from 'express';
 import { requirePermission } from '../middleware/auth.middleware.js';
 import * as cms from '../controllers/cms.controller.js';
+import * as sitePages from '../controllers/sitePages.controller.js';
 
 const router = express.Router();
 
@@ -17,6 +18,14 @@ router.post('/posts/:id/transition', ...write(), cms.transitionPost);
 router.get('/posts/:id/revisions', ...write(), cms.listRevisions);
 router.post('/posts/:id/revisions/:revisionId/restore', ...write(), cms.restoreRevision);
 router.post('/posts/:id/ai-draft', ...write(), cms.draftWithAi);
+
+router.get('/pages', ...write(), sitePages.listPages);
+router.get('/pages/:id', ...write(), sitePages.getPage);
+router.patch('/pages/:id/draft', ...write(), sitePages.updateDraft);
+router.post('/pages/:id/transition', ...write(), sitePages.transitionPage);
+router.get('/pages/:id/revisions', ...write(), sitePages.listRevisions);
+router.post('/pages/:id/revisions/:revisionId/restore', ...write(), sitePages.restoreRevision);
+
 router.get('/build/latest', ...write(), cms.getLatestBuild);
 router.get('/releases', ...write(), cms.listReleases);
 router.post('/releases/:name/rollback', ...write(), cms.rollback);
