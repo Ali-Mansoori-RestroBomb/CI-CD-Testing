@@ -1552,8 +1552,18 @@ export async function createManualOrder(req, res, next) {
       !skipKot &&
       (!isCounter || restaurant.settings?.kot?.printForTakeaway !== false);
 
+    // kotResult.reason === 'print_failed' means every routed printer genuinely
+    // failed (queuePrintJob threw for each one) — not a deliberate skip like
+    // disabled/no_printer/no_items, which are legitimate no-ops. printOrderKOT
+    // is deliberately silent on failure (never blocks the punch), which used to
+    // mean a punch could save with an empty kitchen and nothing anywhere said
+    // so — the food just never came. Surfaced in the response so the punching
+    // screen can tell the captain immediately instead of the kitchen finding
+    // out from a customer. Live incident: Jalaram, 2026-09-10, 4 tables.
+    let kotPrintFailed = false;
     if (printKot) {
-      await printOrderKOT(order, restaurant, { triggeredBy: 'auto-punch' });
+      const kotResult = await printOrderKOT(order, restaurant, { triggeredBy: 'auto-punch' });
+      kotPrintFailed = kotResult?.printed === false && kotResult?.reason === 'print_failed';
     }
 
     // Bill: print when a payment was captured at punch time, unless the caller
@@ -1577,7 +1587,13 @@ export async function createManualOrder(req, res, next) {
     if (Date.now() - _t0 >= PUNCH_SLOW_MS) {
       console.warn(`[punch] slow ${order.orderNumber} ${_marks.join(' ')} items=${orderItems.length} type=${order.orderType}`);
     }
-    res.status(201).json(order);
+    if (kotPrintFailed) {
+      const body = order.toObject ? order.toObject() : { ...order };
+      body.kotPrintFailed = true;
+      res.status(201).json(body);
+    } else {
+      res.status(201).json(order);
+    }
 
     // Deferred, fire-and-forget — must NOT block the punch response. Stock
     // deduction (recomputeAvailability), the notification, and the accurate ETA
