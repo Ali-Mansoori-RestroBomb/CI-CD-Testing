@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import { routeEntry } from '../cms/pure/siteRoutes.js';
-import { text, textarea, group, list } from '../cms/pure/fields.js';
+import { text, textarea, group, list, locked } from '../cms/pure/fields.js';
 
 describe('sitePage.service', () => {
   let mongoServer, SitePage, SitePageRevision, SiteBuild, svc;
@@ -497,6 +497,142 @@ describe('sitePage.service', () => {
       const p = await seeded();
       assert.equal(svc.contentSchemaFor(p), FAQ);
       assert.equal(svc.contentSchemaFor({ schemaKey: 'glossary' }), null);
+    });
+  });
+
+  // Editors change copy, never structure: a locked value must equal live, a
+  // fixed list keeps live's length, and a keyed free list's items must each
+  // match a live item. These pin the server's refusals.
+  describe('content structure', () => {
+    const TOUR = {
+      key: 'faq',
+      version: 1,
+      tokens: [],
+      fields: {
+        tabs: list({ fixed: true, item: group({ frame: locked(), label: text({ max: 30 }) }) }),
+        cards: list({ item: group({ id: locked(), title: text({ max: 60 }) }) }),
+      },
+    };
+    const LIVE = {
+      tabs: [{ frame: 'orders', label: 'Orders' }, { frame: 'kds', label: 'Kitchen' }],
+      cards: [{ id: 'qr', title: 'Scan to order' }, { id: 'pos', title: 'Bill at the counter' }],
+    };
+    const edited = (fn, from = LIVE) => { const c = JSON.parse(JSON.stringify(from)); fn(c); return c; };
+    const useSchema = (schema) => svc._setContentRulesForTests({
+      routeEntry: (route) => (route === '/faq' ? { ...routeEntry(route), contentSource: 'cms' } : routeEntry(route)),
+      schemaFor: (key) => (key === 'faq' ? schema : null),
+    });
+    beforeEach(() => useSchema(TOUR));
+    after(() => svc._resetContentRulesForTests());
+
+    async function seeded(content = LIVE, schemaVersion = 1) {
+      const p = await page('/faq');
+      await SitePage.updateOne({ _id: p._id }, { $set: { 'live.content': content, 'live.schemaVersion': schemaVersion } });
+      return SitePage.findById(p._id).lean();
+    }
+
+    // The code shipped a new tab and dropped the "pos" card; live was reseeded.
+    const RESHAPED = {
+      tabs: [{ frame: 'orders', label: 'Orders' }, { frame: 'menu', label: 'Menu' }],
+      cards: [{ id: 'qr', title: 'Scan to order' }, { id: 'waitlist', title: 'Join the queue' }],
+    };
+
+    test('saveDraft refuses a changed locked value with 400 naming content.<path>, and saves nothing', async () => {
+      const p = await seeded();
+      await assert.rejects(
+        () => svc.saveDraft({ pageId: p._id, content: edited((c) => { c.tabs[1].frame = 'menu'; }), draftRevision: 0, actor: writer }),
+        (err) => err.status === 400 && err.violations.some((v) => v.rule === 'locked_changed' && v.field === 'content.tabs[1].frame'),
+      );
+      await assert.rejects(
+        () => svc.saveDraft({ pageId: p._id, content: edited((c) => { c.cards[0].id = 'loyalty'; }), draftRevision: 0, actor: writer }),
+        (err) => err.status === 400 && err.violations.some((v) => v.rule === 'locked_changed' && v.field === 'content.cards[0]'),
+      );
+      const after = await SitePage.findById(p._id).lean();
+      assert.equal(after.draftStatus, 'none');
+      assert.equal(await SitePageRevision.countDocuments({ pageId: p._id }), 0);
+    });
+
+    test('saveDraft refuses a fixed list that grows or shrinks with 400', async () => {
+      const p = await seeded();
+      for (const change of [(c) => { c.tabs.pop(); }, (c) => { c.tabs.push({ frame: 'kds', label: 'Again' }); }]) {
+        await assert.rejects(
+          () => svc.saveDraft({ pageId: p._id, content: edited(change), draftRevision: 0, actor: writer }),
+          (err) => err.status === 400 && err.violations.some((v) => v.rule === 'fixed_list' && v.field === 'content.tabs'),
+        );
+      }
+      assert.equal((await SitePage.findById(p._id).lean()).draftStatus, 'none');
+    });
+
+    test('reordering and retitling a keyed free list is a copy change, and saves', async () => {
+      const p = await seeded();
+      const content = edited((c) => { c.cards.reverse(); c.cards[0].title = 'Bill in seconds'; });
+      const { page: saved } = await svc.saveDraft({ pageId: p._id, content, draftRevision: 0, actor: writer });
+      assert.deepEqual(saved.draft.content.cards.map((c) => c.id), ['pos', 'qr']);
+    });
+
+    test('a restored snapshot that no longer fits live is refused at submit with 422', async () => {
+      const p = await seeded();
+      await svc.saveDraft({ pageId: p._id, content: edited((c) => { c.cards[1].title = 'Bill in seconds'; }), draftRevision: 0, actor: writer });
+      const [old] = await svc.listRevisions(p._id);
+      await SitePage.updateOne({ _id: p._id }, { $set: { 'live.content': RESHAPED, draft: null, draftStatus: 'none' } });
+
+      // Restore copies history forward without judging it…
+      const restored = await svc.restoreRevision({ pageId: p._id, revisionId: old._id, actor: writer });
+      assert.equal(restored.draft.content.tabs[1].frame, 'kds');
+      // …so submit is where a snapshot that points at code live no longer has stops.
+      await assert.rejects(
+        () => svc.transitionPage({ pageId: p._id, action: 'submit', draftRevision: restored.draftRevision, actor: writer }),
+        (err) => err.status === 422
+          && err.violations.some((v) => v.rule === 'locked_changed' && v.field === 'content.tabs[1].frame')
+          && err.violations.some((v) => v.rule === 'locked_changed' && v.field === 'content.cards[1]'),
+      );
+      assert.equal((await SitePage.findById(p._id).lean()).draftStatus, 'draft');
+      assert.equal(await SiteBuild.countDocuments({}), 0);
+    });
+
+    test('a restored snapshot that stops fitting live while in review is refused at approve with 422', async () => {
+      const p = await seeded();
+      await svc.saveDraft({ pageId: p._id, content: edited((c) => { c.tabs[0].label = 'All orders'; }), draftRevision: 0, actor: writer });
+      const [old] = await svc.listRevisions(p._id);
+      const { page: resaved } = await svc.saveDraft({ pageId: p._id, content: LIVE, draftRevision: 1, actor: writer });
+      const restored = await svc.restoreRevision({ pageId: p._id, revisionId: old._id, actor: writer });
+      assert.ok(restored.draftRevision > resaved.draftRevision);
+      const { page: submitted } = await svc.transitionPage({ pageId: p._id, action: 'submit', actor: writer });
+
+      // Live is reshaped by the code while the restored draft waits for review.
+      await SitePage.updateOne({ _id: p._id }, { $set: { 'live.content': RESHAPED } });
+      await assert.rejects(
+        () => svc.transitionPage({ pageId: p._id, action: 'approve', draftRevision: submitted.draftRevision, actor: editor }),
+        (err) => err.status === 422 && err.violations.some((v) => v.rule === 'locked_changed' && v.field === 'content.tabs[1].frame'),
+      );
+      const after = await SitePage.findById(p._id).lean();
+      assert.deepEqual(after.live.content, RESHAPED, 'live untouched');
+      assert.equal(after.draftStatus, 'in_review');
+      assert.equal(await SiteBuild.countDocuments({ kind: 'live' }), 0);
+    });
+
+    test('restore migrates a snapshot saved under an older schema version to the current one', async () => {
+      const V2 = {
+        ...TOUR,
+        version: 2,
+        // v1 called a card's title `name`.
+        migrate(content, from) {
+          if (from !== 1) throw new Error(`no path from ${from}`);
+          return { ...content, cards: content.cards.map(({ id, name }) => ({ id, title: name })) };
+        },
+      };
+      useSchema(V2);
+      const p = await seeded(LIVE, 2);
+      const v1 = { tabs: LIVE.tabs, cards: [{ id: 'pos', name: 'Old counter copy' }, { id: 'qr', name: 'Old scan copy' }] };
+      const old = await SitePageRevision.create({ pageId: p._id, snapshot: { seo: null, content: v1, schemaVersion: 1 }, kind: 'save' });
+
+      const restored = await svc.restoreRevision({ pageId: p._id, revisionId: old._id, actor: writer });
+      assert.equal(restored.draft.schemaVersion, 2);
+      assert.deepEqual(restored.draft.content.cards, [{ id: 'pos', title: 'Old counter copy' }, { id: 'qr', title: 'Old scan copy' }]);
+      assert.deepEqual(old.snapshot.content, v1, 'history is not rewritten');
+      // The migrated draft is in the current shape, so it can go to review.
+      const { page: submitted } = await svc.transitionPage({ pageId: p._id, action: 'submit', actor: writer });
+      assert.equal(submitted.draftStatus, 'in_review');
     });
   });
 
