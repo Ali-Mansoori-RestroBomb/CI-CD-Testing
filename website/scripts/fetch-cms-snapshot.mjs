@@ -36,6 +36,32 @@ export const DEFAULT_SNAPSHOT_PATH = join(WEBSITE_DIR, '.cms', 'pages.json');
 export const MODES = ['live', 'preview'];
 const TIMEOUT_MS = 30_000;
 
+const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
+
+/**
+ * CMS_ROUTE_SOURCE={"/faq":"cms"} overrides a route's contentSource for one
+ * build. It exists for scripts/cutover-diff.mjs, which builds a wave's pages
+ * both ways to prove the move changed nothing, and it is only honoured against
+ * a CMS on this machine (the stub): a real build can never be pointed at the
+ * other source by an environment variable.
+ */
+export function routesWithOverride(routes, override, url) {
+  if (!override) return routes;
+  let host = '';
+  try {
+    host = new URL(url).hostname;
+  } catch {
+    host = '';
+  }
+  if (!LOCAL_HOSTS.has(host)) throw new Error('CMS_ROUTE_SOURCE is only for local builds against the stub CMS');
+  const map = typeof override === 'string' ? JSON.parse(override) : override;
+  for (const [route, source] of Object.entries(map)) {
+    if (!routes.some((r) => r.route === route)) throw new Error(`CMS_ROUTE_SOURCE names "${route}", which is not in the registry`);
+    if (source !== 'code' && source !== 'cms') throw new Error(`CMS_ROUTE_SOURCE: "${route}" must be "code" or "cms"`);
+  }
+  return routes.map((r) => (Object.hasOwn(map, r.route) ? { ...r, contentSource: map[r.route] } : r));
+}
+
 const same = (a, b) => a.rule === b.rule && a.field === b.field && a.message === b.message;
 
 /**
@@ -69,7 +95,7 @@ function assess(p, { schemas, integrity }) {
  * itself cannot be built, that blocks as it would in a live build. Live mode
  * never looks at `fallback`.
  */
-export function validatePages(pages, { mode = 'live', schemas = SCHEMAS, integrity = integrityProblems } = {}) {
+export function validatePages(pages, { mode = 'live', schemas = SCHEMAS, integrity = integrityProblems, routes = SITE_ROUTES } = {}) {
   if (!Array.isArray(pages)) return { problems: ['the CMS feed did not return a pages array'], warnings: [], kept: [] };
 
   const problems = [];
@@ -101,7 +127,7 @@ export function validatePages(pages, { mode = 'live', schemas = SCHEMAS, integri
     });
   }
 
-  for (const r of SITE_ROUTES) {
+  for (const r of routes) {
     if (r.contentSource === 'cms' && !kept.some((k) => k.route === r.route && k.content)) {
       problems.push(`${r.route}: served from the CMS, but the CMS has no content for it`);
     }
@@ -118,6 +144,8 @@ export async function fetchSnapshot({
   sitePreview = process.env.SITE_PREVIEW,
   schemas = SCHEMAS,
   integrity = integrityProblems,
+  routes = SITE_ROUTES,
+  routeSource = process.env.CMS_ROUTE_SOURCE,
 } = {}) {
   await rm(out, { force: true });
   if (!MODES.includes(mode)) throw new Error(`CMS_MODE must be "live" or "preview", not "${mode}"`);
@@ -128,6 +156,8 @@ export async function fetchSnapshot({
   }
   if (!url || !token) throw new Error('CMS_BUILD_URL and CMS_BUILD_TOKEN must be set to build the site');
 
+  const registry = routesWithOverride(routes, routeSource, url);
+
   const query = mode === 'preview' ? '?mode=preview' : '';
   const res = await fetchImpl(`${url.replace(/\/$/, '')}/pages${query}`, {
     headers: { 'x-cms-build-token': token },
@@ -136,12 +166,12 @@ export async function fetchSnapshot({
   if (!res.ok) throw new Error(`CMS page fetch failed: ${res.status} ${res.statusText}`);
 
   const { pages } = await res.json();
-  const { problems, warnings, kept } = validatePages(pages, { mode, schemas, integrity });
+  const { problems, warnings, kept } = validatePages(pages, { mode, schemas, integrity, routes: registry });
   if (warnings.length) console.warn(`[cms] preview — built anyway, but not ready to approve:\n  - ${warnings.join('\n  - ')}`);
   if (problems.length) throw new Error(`CMS pages failed validation:\n  - ${problems.join('\n  - ')}`);
 
   await mkdir(dirname(out), { recursive: true });
-  await writeFile(out, JSON.stringify({ fetchedAt: new Date().toISOString(), mode, routes: SITE_ROUTES, pages: kept }, null, 2));
+  await writeFile(out, JSON.stringify({ fetchedAt: new Date().toISOString(), mode, routes: registry, pages: kept }, null, 2));
   return { out, count: kept.length };
 }
 
