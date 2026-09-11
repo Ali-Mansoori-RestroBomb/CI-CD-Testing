@@ -18,6 +18,16 @@ const SiteBuildSchema = new Schema(
       default: 'pending',
       index: true,
     },
+    /**
+     * 'live' publishes to `current`; 'preview' to the preview site (see
+     * services/siteBuildTarget.js) and never touches `current`. Documents
+     * written before previews existed have no kind and are live — every
+     * query in siteBuild.service.js reads a missing kind that way.
+     */
+    kind: { type: String, enum: ['live', 'preview'], default: 'live' },
+    /** The page whose submit queued this preview. Informational: a preview
+     *  build renders every draft on the site, not only this page's. */
+    pageId: { type: Schema.Types.ObjectId, ref: 'SitePage', default: null },
     triggeredBy: { type: Schema.Types.ObjectId, ref: 'Admin', default: null },
     reason: { type: String, default: '' },
     runnerId: { type: String, default: '' },
@@ -40,5 +50,6 @@ const SiteBuildSchema = new Schema(
 );
 
 SiteBuildSchema.index({ createdAt: -1 });
+SiteBuildSchema.index({ status: 1, kind: 1, createdAt: 1 });
 
 export default mongoose.model('SiteBuild', SiteBuildSchema);

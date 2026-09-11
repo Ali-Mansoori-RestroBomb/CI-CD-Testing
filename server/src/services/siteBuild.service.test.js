@@ -138,4 +138,45 @@ describe('siteBuild.service', () => {
     assert.equal(await svc.reclaimOrphanedBuilds(), 0);
     assert.equal(await SiteBuild.countDocuments({ status: 'pending' }), 1);
   });
+
+  test('a preview never coalesces into a pending live build; previews coalesce with each other', async () => {
+    const live = await svc.enqueueBuild({ triggeredBy: adminId, reason: 'applied /faq' });
+    const preview = await svc.enqueueBuild({ triggeredBy: adminId, reason: 'preview /faq', kind: 'preview' });
+    const again = await svc.enqueueBuild({ triggeredBy: adminId, reason: 'preview /glossary', kind: 'preview' });
+    assert.notEqual(String(live._id), String(preview._id));
+    assert.equal(String(preview._id), String(again._id));
+    assert.equal(live.kind, 'live');
+    assert.equal(preview.kind, 'preview');
+  });
+
+  test('a pending live build is claimed before an older pending preview', async () => {
+    await svc.enqueueBuild({ reason: 'preview first', kind: 'preview' });
+    await new Promise((r) => setTimeout(r, 5));
+    await svc.enqueueBuild({ reason: 'live second' });
+    assert.equal((await svc.claimNextBuild({ runnerId: 'runner-a' })).kind, 'live');
+    assert.equal((await svc.claimNextBuild({ runnerId: 'runner-a' })).kind, 'preview');
+    assert.equal(await svc.claimNextBuild({ runnerId: 'runner-a' }), null);
+  });
+
+  test('a build written before kinds existed counts as live', async () => {
+    const now = new Date();
+    await SiteBuild.collection.insertOne({ status: 'pending', reason: 'legacy', createdAt: now, updatedAt: now });
+    const coalesced = await svc.enqueueBuild({ reason: 'new publish' });
+    assert.equal(coalesced.reason, 'legacy');
+    assert.equal(await SiteBuild.countDocuments({}), 1);
+    assert.equal((await svc.claimNextBuild({ runnerId: 'runner-a' })).reason, 'legacy');
+  });
+
+  test('latestBuild can be asked for one kind', async () => {
+    await svc.enqueueBuild({ reason: 'live' });
+    await new Promise((r) => setTimeout(r, 5));
+    await svc.enqueueBuild({ reason: 'preview', kind: 'preview', pageId: new mongoose.Types.ObjectId() });
+    assert.equal((await svc.latestBuild()).reason, 'preview');
+    assert.equal((await svc.latestBuild({ kind: 'live' })).reason, 'live');
+    assert.equal((await svc.latestBuild({ kind: 'preview' })).reason, 'preview');
+  });
+
+  test('an unknown build kind is refused', async () => {
+    await assert.rejects(() => svc.enqueueBuild({ kind: 'staging' }), /unknown build kind/);
+  });
 });
