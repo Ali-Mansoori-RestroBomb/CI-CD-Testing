@@ -1,0 +1,122 @@
+// The prebuild is the last gate before content becomes HTML: it runs the
+// server's own checkPage on exactly the bytes that ship. Its own file because
+// it injects fixture schemas — no real schema exists until the first wave.
+
+import { test, describe, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { fetchSnapshot, validatePages } from '../scripts/fetch-cms-snapshot.mjs';
+import { text, textarea, group, list } from '../../server/src/cms/pure/fields.js';
+
+const FAQ = {
+  key: 'faq',
+  version: 1,
+  tokens: ['priceFrom'],
+  fields: {
+    hero: group({ title: text({ max: 60 }) }),
+    questions: list({ min: 1, item: group({ q: text({ max: 120 }), a: textarea({ max: 600 }) }) }),
+  },
+};
+const SCHEMAS = { faq: FAQ };
+const GOOD = { hero: { title: 'Questions' }, questions: [{ q: 'How long?', a: 'An afternoon.' }] };
+const faq = (over = {}) => ({ route: '/faq', schemaKey: 'faq', schemaVersion: 1, seo: null, content: GOOD, lastAppliedAt: null, ...over });
+const withAnswer = (a) => faq({ content: { ...GOOD, questions: [{ q: 'How much?', a }] } });
+
+const check = (pages, opts = {}) => validatePages(pages, { schemas: SCHEMAS, ...opts });
+
+async function quietly(fn) {
+  const original = console.warn;
+  const warned = [];
+  console.warn = (...args) => warned.push(args.join(' '));
+  try {
+    return { result: await fn(), warned };
+  } finally {
+    console.warn = original;
+  }
+}
+
+describe('validatePages — content', () => {
+  test('content that fits its schema and meets policy passes in both modes', () => {
+    assert.deepEqual(check([faq()]).problems, []);
+    assert.deepEqual(check([faq()], { mode: 'preview' }).problems, []);
+  });
+
+  test('content at the wrong schema version stops the build and names the fix', () => {
+    const { problems } = check([faq({ schemaVersion: 0 })]);
+    assert.match(problems[0], /\/faq: .*migrate-site-content/);
+  });
+
+  test('unfinished content stops even a preview', () => {
+    const unfinished = faq({ content: { ...GOOD, hero: { title: '' } } });
+    assert.match(check([unfinished]).problems.join(), /hero\.title is required/);
+    assert.match(check([unfinished], { mode: 'preview' }).problems.join(), /hero\.title is required/);
+  });
+
+  test('a policy problem stops a live build and is only a warning in a preview', () => {
+    const live = check([withAnswer('From ₹999 a month.')]);
+    assert.match(live.problems.join(), /₹999/);
+    const preview = check([withAnswer('From ₹999 a month.')], { mode: 'preview' });
+    assert.deepEqual(preview.problems, []);
+    assert.match(preview.warnings.join(), /₹999/);
+  });
+
+  test('SEO policy is a warning in a preview too', () => {
+    const page = faq({ seo: { canonical: 'https://evil.com/' } });
+    assert.match(check([page]).problems.join(), /Canonical/);
+    assert.match(check([page], { mode: 'preview' }).warnings.join(), /Canonical/);
+  });
+
+  test('content with no schema to check it against stops the build', () => {
+    assert.match(check([faq()], { schemas: {} }).problems.join(), /no content schema/);
+  });
+
+  test('code-integrity problems stop the build', () => {
+    const integrity = ({ route }) => [`frame "kds/9" named on ${route} is not in the frame manifest`];
+    assert.match(check([faq()], { integrity }).problems.join(), /kds\/9/);
+  });
+});
+
+describe('fetchSnapshot — modes', () => {
+  let out;
+  beforeEach(() => {
+    out = join(mkdtempSync(join(tmpdir(), 'cms-snap-')), 'pages.json');
+    writeFileSync(out, '{"stale":true}');
+  });
+
+  const feed = (pages) => {
+    const impl = async (url) => {
+      impl.lastUrl = url;
+      return { ok: true, status: 200, statusText: 'OK', json: async () => ({ pages }) };
+    };
+    return impl;
+  };
+  const opts = (fetchImpl, extra = {}) => ({ url: 'http://cms.test/api/v1/cms/build', token: 't0k', out, fetchImpl, schemas: SCHEMAS, ...extra });
+
+  test('a preview asks for ?mode=preview, records the mode, and prints policy warnings', async () => {
+    const impl = feed([withAnswer('From ₹999 a month.')]);
+    const { warned } = await quietly(() => fetchSnapshot(opts(impl, { mode: 'preview' })));
+    assert.equal(impl.lastUrl, 'http://cms.test/api/v1/cms/build/pages?mode=preview');
+    assert.equal(JSON.parse(readFileSync(out, 'utf8')).mode, 'preview');
+    assert.match(warned.join('\n'), /₹999/);
+  });
+
+  test('a live build asks for /pages exactly as before, and records the mode', async () => {
+    const impl = feed([faq()]);
+    await fetchSnapshot(opts(impl, { mode: 'live' }));
+    assert.equal(impl.lastUrl, 'http://cms.test/api/v1/cms/build/pages');
+    assert.equal(JSON.parse(readFileSync(out, 'utf8')).mode, 'live');
+  });
+
+  test('an unknown mode throws and leaves no snapshot', async () => {
+    await assert.rejects(() => fetchSnapshot(opts(feed([]), { mode: 'draft' })), /CMS_MODE/);
+    assert.equal(existsSync(out), false);
+  });
+
+  test('content at the wrong schema version throws and leaves no snapshot', async () => {
+    await assert.rejects(() => fetchSnapshot(opts(feed([faq({ schemaVersion: 0 })]))), /migrate-site-content/);
+    assert.equal(existsSync(out), false);
+  });
+});
