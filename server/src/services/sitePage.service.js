@@ -165,6 +165,22 @@ function checkDraft(page, level) {
   });
 }
 
+/**
+ * A draft's content must be at its schema's current version to be judged or
+ * applied: checking v1 content against a v2 schema would refuse it for the
+ * wrong reasons, or pass it and put v1 content live under a v2 schema.
+ * migrate-site-content.js upgrades drafts along with live.
+ */
+function requireCurrentDraftVersion(page) {
+  const content = page.draft?.content;
+  if (content === null || content === undefined) return;
+  const schema = contentSchemaFor(page);
+  const version = page.draft.schemaVersion || 0;
+  if (schema && version !== schema.version) {
+    throw fail(`This draft's content is at schema version ${version}, but its schema is at ${schema.version}. Run migrate-site-content.js first.`, 409);
+  }
+}
+
 export async function saveDraft({ pageId, seo, content, draftRevision, actor, note = '' }) {
   const page = await getPage(pageId);
   if (seo !== undefined && page.route === '@shared') throw fail('Shared blocks have no SEO of their own', 400);
@@ -238,6 +254,7 @@ export async function transitionPage({ pageId, action, draftRevision, actor }) {
 
   if (action === 'submit') {
     if (status !== 'draft') throw fail(`Only a draft can be submitted (this page is "${status}")`, 400);
+    requireCurrentDraftVersion(page);
     const { errors } = checkDraft(page, 'complete');
     if (errors.length) throw new PolicyError(errors, { message: 'This draft is not finished yet' });
     // Queued before the move so the page records it in the same guarded
@@ -261,6 +278,7 @@ export async function transitionPage({ pageId, action, draftRevision, actor }) {
 
   if (action === 'approve') {
     if (status !== 'in_review') throw fail('Only a page in review can be approved', 400);
+    requireCurrentDraftVersion(page);
     const { errors } = checkDraft(page, 'policy');
     if (errors.length) throw new PolicyError(errors);
 

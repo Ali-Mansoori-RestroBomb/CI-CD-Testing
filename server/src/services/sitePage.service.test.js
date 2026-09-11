@@ -328,12 +328,13 @@ describe('sitePage.service', () => {
     const LIVE = { hero: { title: 'Questions', sub: '' }, questions: [{ q: 'How long?', a: 'An afternoon.' }] };
     const edited = (fn) => { const c = JSON.parse(JSON.stringify(LIVE)); fn(c); return c; };
 
-    before(() => {
-      svc._setContentRulesForTests({
-        routeEntry: (route) => (route === '/faq' ? { ...routeEntry(route), contentSource: 'cms' } : routeEntry(route)),
-        schemaFor: (key) => (key === 'faq' ? FAQ : null),
-      });
+    // /faq is on the CMS under `schema`; a test that changes the schema
+    // mid-way calls this again, and the next test starts from FAQ.
+    const useSchema = (schema) => svc._setContentRulesForTests({
+      routeEntry: (route) => (route === '/faq' ? { ...routeEntry(route), contentSource: 'cms' } : routeEntry(route)),
+      schemaFor: (key) => (key === 'faq' ? schema : null),
     });
+    beforeEach(() => useSchema(FAQ));
     after(() => svc._resetContentRulesForTests());
 
     async function seeded({ schemaVersion = 1 } = {}) {
@@ -453,6 +454,29 @@ describe('sitePage.service', () => {
       assert.equal(restored.draft.seo.metaTitle, 'Before the cutover');
       assert.deepEqual(restored.draft.content, LIVE);
       assert.equal(restored.draft.schemaVersion, 1);
+    });
+
+    test('a draft behind its schema version is refused at submit and approve until it is migrated', async () => {
+      const p = await seeded();
+      await svc.saveDraft({ pageId: p._id, content: edited((c) => { c.hero.title = 'Answers'; }), draftRevision: 0, actor: writer });
+      const { page: submitted } = await svc.transitionPage({ pageId: p._id, action: 'submit', actor: writer });
+
+      // A deploy bumps the schema; migrate-site-content.js has not run yet.
+      useSchema({ ...FAQ, version: 2, migrate: (content) => content });
+      await assert.rejects(
+        () => svc.transitionPage({ pageId: p._id, action: 'approve', draftRevision: submitted.draftRevision, actor: editor }),
+        (err) => err.status === 409 && /migrate-site-content\.js/.test(err.message),
+      );
+      const after = await SitePage.findById(p._id).lean();
+      assert.equal(after.live.content.hero.title, 'Questions', 'live untouched');
+      assert.equal(after.draftStatus, 'in_review');
+      assert.equal(await SiteBuild.countDocuments({ kind: 'live' }), 0);
+
+      const { page: rejected } = await svc.transitionPage({ pageId: p._id, action: 'reject', draftRevision: after.draftRevision, actor: editor });
+      await assert.rejects(
+        () => svc.transitionPage({ pageId: p._id, action: 'submit', draftRevision: rejected.draftRevision, actor: writer }),
+        (err) => err.status === 409 && /migrate-site-content\.js/.test(err.message),
+      );
     });
 
     test('contentSchemaFor follows the rules in force', async () => {
