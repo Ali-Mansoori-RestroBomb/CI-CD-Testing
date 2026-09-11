@@ -4,7 +4,7 @@
 // SuperFlashHome (the grid) is presentational; this is where punching happens,
 // mirroring OrderScreen's punchWithPayload/payAndPunch (OrderScreen.jsx:1030-1109)
 // exactly — same POST /orders/manual shape, same single atomic call.
-import { useState, useCallback, useMemo, useRef } from 'react';
+import { useState, useCallback, useMemo, useRef, useEffect } from 'react';
 import axios from '../../../api/axiosInstance.js';
 import SuperFlashHome from './SuperFlashHome.jsx';
 import SignedInAvatar from '../../../components/ui/SignedInAvatar.jsx';
@@ -141,7 +141,7 @@ function CartLineRow({ c, onDec, onRemove, isEditingNote, onStartEditNote, onCha
 export default function SuperFlashScreen({
   restaurantId, target = {}, menu = [], categoryColors = {}, presetCharges = [],
   offers = [], restaurant, fastKeys = {}, initialCart = [], onPunched, onBack, onHold,
-  fullscreen = false, user = null,
+  fullscreen = false, user = null, onSettleOpenChange,
 }) {
   const [cart, setCart] = useState(initialCart);
   const [charges, setCharges] = useState([]);
@@ -152,6 +152,11 @@ export default function SuperFlashScreen({
   const [customerPhone, setCustomerPhone] = useState('');
   const [skipKot, setSkipKot] = useState(false);
   const [showSettle, setShowSettle] = useState(false);
+  // SpotMapPage narrows /pos's floating tab-switcher visibility to real
+  // checkout, not merely "this screen is mounted" — so it needs to know when
+  // OUR settle sheet specifically opens, distinct from SuperFlashScreen being
+  // the active view at all.
+  useEffect(() => { onSettleOpenChange?.(showSettle); }, [showSettle, onSettleOpenChange]);
   // Mobile has no persistent cart list (only the summary bar) — tapping the
   // item-count/total in that bar reveals this small review panel so a wrong
   // pick can be corrected there too, mirroring the desktop sidebar's list.

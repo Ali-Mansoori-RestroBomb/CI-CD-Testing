@@ -64,6 +64,19 @@ describe('SuperFlashScreen', () => {
     expect(within(dialog).getByText(/Cold Coffee/)).toBeInTheDocument(); // line item listed inside SettleSheet
   });
 
+  // /pos's floating tab switcher needs to know when OUR settle sheet specifically
+  // opens (not merely that this screen is mounted) to hide only during real
+  // checkout — SpotMapPage wires this into a narrower signal than the old
+  // "Super Flash POS active" flag, which never let the switcher show at all.
+  it('reports settle-sheet open/close via onSettleOpenChange', () => {
+    const onSettleOpenChange = vi.fn();
+    render(<SuperFlashScreen {...props({ onSettleOpenChange })} />);
+    expect(onSettleOpenChange).toHaveBeenLastCalledWith(false);
+    fireEvent.click(screen.getByRole('button', { name: /Cold Coffee/ }));
+    fireEvent.click(screen.getAllByRole('button', { name: /^pay$/i })[0]);
+    expect(onSettleOpenChange).toHaveBeenLastCalledWith(true);
+  });
+
   it('confirming SettleSheet punches via POST /orders/manual with paymentMethod set (single atomic call)', async () => {
     render(<SuperFlashScreen {...props()} />);
     fireEvent.click(screen.getByRole('button', { name: /Cold Coffee/ }));

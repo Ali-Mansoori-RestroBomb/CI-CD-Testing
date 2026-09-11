@@ -90,6 +90,15 @@ const dineInRestaurant = {
   flags: {},
 };
 
+const superFlashRestaurant = {
+  ...dineInRestaurant,
+  settings: {
+    ...dineInRestaurant.settings,
+    fastOrderMode: 'takeaway',
+    fastPos: { punchScreen: 'super' },
+  },
+};
+
 // ── FullScreenPos tests ────────────────────────────────────────────────────
 describe('FullScreenPos', () => {
   beforeEach(() => {
@@ -148,6 +157,23 @@ describe('FullScreenPos', () => {
 
     // No OwnerLayout sidebar/navigation chrome in the tree
     expect(screen.queryByRole('navigation')).toBeNull();
+  });
+
+  // Super Flash POS IS its own landing screen — no separate grid step to reach
+  // it from, unlike OrderScreen — so treating it as "a flow is open" the same
+  // way OrderScreen is meant the /pos tab switcher could never show there at
+  // all while merely browsing/building a cart (before Pay is even tapped).
+  it('shows the /pos tab switcher while browsing Super Flash POS (before Pay)', async () => {
+    axios.get.mockImplementation(() => Promise.resolve({ data: superFlashRestaurant }));
+    render(
+      <MemoryRouter>
+        <FullScreenPos />
+      </MemoryRouter>
+    );
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /back to fast pos/i })).toBeInTheDocument()
+    );
+    expect(screen.getByRole('navigation', { name: /pos views/i })).toBeInTheDocument();
   });
 
   it('shows the signed-in captain\'s initials in the corner, full name in the accessible label and tooltip', async () => {

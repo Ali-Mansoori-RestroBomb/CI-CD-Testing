@@ -136,12 +136,29 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange, onHeader
   // would otherwise sit under (or fight with) the global mobile tab bar the
   // same way every other full-screen POS flow's bottom bar does.
   const superFlashActive = fastOrderMode === 'takeaway' && (restaurant?.settings?.fastPos?.punchScreen || 'standard') === 'super';
+  // Whether SuperFlashScreen's OWN settle sheet (not just the screen itself)
+  // is open — reported up via onSettleOpenChange. Unlike `superFlashActive`,
+  // which is permanently true the entire time this mode is active (there is
+  // no separate "browsing" vs "ordering" step to distinguish), this is only
+  // true during actual checkout — see checkoutSheetOpen below.
+  const [superFlashSettling, setSuperFlashSettling] = useState(false);
 
   // Tell the /pos shell whether a flow (order screen / running sheet / settle) is
   // open — it hides the floating tab bar so tabs can't be switched mid-flow and
-  // the bar never floats over a modal.
+  // the bar never floats over a modal. Also drives the mobile OwnerLayout's own
+  // bottom nav outside fullscreen (below), where Super Flash POS's cart bar
+  // competes with it the whole time the screen is active, not just at
+  // checkout — so THAT usage keeps the broad `superFlashActive`.
   const flowActive = Boolean(ordering || sheet || settling || settlingOrder || parkedOpen || tokenTab || paidToken || superFlashActive);
-  useEffect(() => { onFlowChange?.(flowActive); }, [flowActive, onFlowChange]);
+  // Narrower signal for the /pos shell's floating tab bar specifically: Super
+  // Flash POS IS its own landing screen (no separate grid step before it, the
+  // way OrderScreen has), so treating `superFlashActive` as "a flow is open"
+  // meant the tab bar could never show there at all. Swapping in
+  // `superFlashSettling` lets it show while merely browsing/building a cart,
+  // and hide only once the settle sheet actually covers the screen — matching
+  // how the spot-grid home screen already behaves for its own sheets.
+  const checkoutSheetOpen = Boolean(ordering || sheet || settling || settlingOrder || parkedOpen || tokenTab || paidToken || superFlashSettling);
+  useEffect(() => { onFlowChange?.(checkoutSheetOpen); }, [checkoutSheetOpen, onFlowChange]);
   // Precisely "SuperFlashScreen or OrderScreen is mounted" (narrower than
   // flowActive, which also covers sheets open over the spot-grid home) — those
   // two screens render their own inline "Signed in as" avatar in their header,
@@ -671,6 +688,7 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange, onHeader
             onHold={handleHold}
             fullscreen={fullscreen}
             user={user}
+            onSettleOpenChange={setSuperFlashSettling}
           />
         </div>
       );
