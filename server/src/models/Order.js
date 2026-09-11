@@ -353,7 +353,13 @@ const OrderSchema = new Schema(
         _id: false,
         sequence: { type: Number, required: true },
         isReprint: { type: Boolean, default: false },
-        triggeredBy: { type: String, enum: ['auto-punch', 'manual-reprint'] },
+        // 'reconcile' is kot.service.js's third real value (order.controller.js's
+        // "add items to an existing round" path) — omitting it here did nothing at
+        // WRITE time (printOrderKOT writes via findByIdAndUpdate + $push, which
+        // skips validators), so it landed silently. The first plain .save() on that
+        // same order afterward — settle, cancel, decrement, any of them — validates
+        // the whole document and refused it. The Paratha Point, 2026-09-11.
+        triggeredBy: { type: String, enum: ['auto-punch', 'manual-reprint', 'reconcile'] },
         itemSnapshot: {
           type: [{
             _id: false,
