@@ -53,11 +53,26 @@ vhost answers 404, which is expected.
 
 ## 4. Deploy and restart
 
-Deploy the server and website code, then:
+Deploy the server and website code, then restart the API **and** the runner
+together, in one command:
 
 ```bash
 pm2 restart <api-process> restrobomb-site-builder
 ```
+
+Never restart only the API. The new API queues preview builds on every
+submit; a runner still on the old code does not know a build's `kind`, claims
+the preview build as a live one, builds the drafts and publishes them to
+`current` — the live site. If the two cannot restart together, stop the
+runner first (`pm2 stop restrobomb-site-builder`), restart the API, then start
+the runner on the new code.
+
+`website/.gitignore` now ignores `preview-releases/` and `preview` beside
+`releases/` and `current`. If this checkout deploys by `git pull`, pull this
+release before the first preview build runs, and afterwards check that
+`git status --short` in `website/` lists neither. Never commit them, and never
+run `git clean -x` in the checkout — it deletes ignored files, the live
+releases included.
 
 Optional runner env (defaults shown): `WEBSITE_PREVIEW_RELEASES_DIR=/var/www/restrobomb/website/preview-releases`,
 `WEBSITE_PREVIEW_LINK=/var/www/restrobomb/website/preview`. Optional API env:
