@@ -8,27 +8,9 @@ import SectionIntro from '../../components/site/SectionIntro';
 import StructuredData from '../../components/StructuredData';
 import { GLOSSARY } from '../../data/glossary';
 import { definedTermSetSchema, breadcrumbSchema } from '../../lib/seo/schema';
+import { pageMetadata } from '../../lib/seo/meta.js';
 
-export const metadata = {
-  // No "| RestroBomb" — the root layout template appends it.
-  title: 'Glossary — KOT, KDS, BOM, Par Level and the Rest',
-  description:
-    'Plain definitions of the terms restaurant software uses: KOT, KDS, POS, BOM, par level, food cost percentage, variance, AOV, table turnover and more.',
-  alternates: { canonical: 'https://restrobomb.com/glossary' },
-  openGraph: {
-    title: 'Restaurant glossary — the words the software uses',
-    description: 'Plain definitions of KOT, KDS, POS, BOM, par level, food cost percentage, variance and the rest.',
-    url: 'https://restrobomb.com/glossary',
-    type: 'website',
-    siteName: 'RestroBomb',
-    locale: 'en_IN',
-  },
-  twitter: {
-    card: 'summary_large_image',
-    title: 'Restaurant glossary — the words the software uses',
-    description: 'Plain definitions of KOT, KDS, POS, BOM, par level and the rest.',
-  },
-};
+export const generateMetadata = () => pageMetadata('/glossary');
 
 /* Grouped by first letter, computed rather than declared: the old page hard-
    coded A-D / E-K / L-R / S-Z bands, which quietly went lopsided every time a

@@ -11,6 +11,7 @@ import PlanMatrix from '../../components/site/PlanMatrix';
 import StructuredData from '../../components/StructuredData';
 import { IN_EVERY_PLAN, WHY_QUOTED, PRICING_FAQS, PRICE_FROM, PRICE_PERIOD } from '../../data/pricing';
 import { breadcrumbSchema, faqPageSchema } from '../../lib/seo/schema';
+import { pageMetadata } from '../../lib/seo/meta.js';
 
 /**
  * Pricing — one number and a conversation.
@@ -21,27 +22,7 @@ import { breadcrumbSchema, faqPageSchema } from '../../lib/seo/schema';
  * reads as an expensive one. So the reason sits above the fold and the "what
  * you get regardless" list does the work the table used to.
  */
-export const metadata = {
-  // No "| RestroBomb" — the root layout's title template appends it.
-  title: 'Pricing — From ₹6,500 a Year, Quoted Per Outlet',
-  description:
-    'Starts at ₹6,500 a year. Priced per outlet with unlimited devices and staff, no setup fee and no per-order commission. Fifteen minutes and you get one number for the year.',
-  alternates: { canonical: 'https://restrobomb.com/pricing' },
-  openGraph: {
-    title: 'RestroBomb pricing — from ₹6,500 a year',
-    description:
-      'Priced per outlet. Unlimited devices and staff, no setup fee, no commission. One number for the year, after fifteen minutes on your actual menu.',
-    url: 'https://restrobomb.com/pricing',
-    type: 'website',
-    siteName: 'RestroBomb',
-    locale: 'en_IN',
-  },
-  twitter: {
-    card: 'summary_large_image',
-    title: 'RestroBomb pricing — from ₹6,500 a year',
-    description: 'Per outlet, unlimited devices and staff, no setup fee, no commission.',
-  },
-};
+export const generateMetadata = () => pageMetadata('/pricing');
 
 export default function PricingPage() {
   const crumbs = breadcrumbSchema([

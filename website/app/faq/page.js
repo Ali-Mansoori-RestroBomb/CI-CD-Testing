@@ -10,28 +10,9 @@ import Faq from '../../components/site/Faq';
 import StructuredData from '../../components/StructuredData';
 import { FAQ_CATEGORIES } from '../../data/faqs';
 import { breadcrumbSchema, faqPageSchema } from '../../lib/seo/schema';
+import { pageMetadata } from '../../lib/seo/meta.js';
 
-export const metadata = {
-  // No "| RestroBomb" — the root layout template appends it.
-  title: 'Questions — Setup, Price, and What It Actually Does',
-  description:
-    'How long it takes to go live, what it costs per outlet, what happens when the internet drops, how the kitchen board and inventory work, and how to switch.',
-  alternates: { canonical: 'https://restrobomb.com/faq' },
-  openGraph: {
-    title: 'RestroBomb — questions people actually ask',
-    description:
-      'Setup, price, what happens when the internet drops, how the kitchen board and inventory work, and how switching goes.',
-    url: 'https://restrobomb.com/faq',
-    type: 'website',
-    siteName: 'RestroBomb',
-    locale: 'en_IN',
-  },
-  twitter: {
-    card: 'summary_large_image',
-    title: 'RestroBomb — questions people actually ask',
-    description: 'Setup, price, reliability, features and switching.',
-  },
-};
+export const generateMetadata = () => pageMetadata('/faq');
 
 const ALL = FAQ_CATEGORIES.flatMap((c) => c.questions);
 

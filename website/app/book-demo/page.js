@@ -5,12 +5,9 @@ import MeshBackdrop from '../../components/site/MeshBackdrop';
 import { IconCheck } from '../../components/site/icons';
 import { SITE } from '../../data/site';
 import { waLink } from '../../lib/lead';
+import { pageMetadata } from '../../lib/seo/meta.js';
 
-export const metadata = {
-  title: 'Book a Demo',
-  description: 'Book a free 15-minute RestroBomb demo for your cafe or restaurant. We’ll take an order by voice while you watch. Same-day callback.',
-  alternates: { canonical: '/book-demo' },
-};
+export const generateMetadata = () => pageMetadata('/book-demo');
 
 const REASSURANCE = [
   'A live voice order during the call',

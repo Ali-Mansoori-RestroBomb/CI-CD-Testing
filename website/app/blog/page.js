@@ -8,30 +8,9 @@ import Reveal from '../../components/site/Reveal';
 import SectionIntro from '../../components/site/SectionIntro';
 import StructuredData from '../../components/StructuredData';
 import { breadcrumbSchema } from '../../lib/seo/schema';
+import { pageMetadata } from '../../lib/seo/meta.js';
 
-const BLOG_URL = 'https://restrobomb.com/blog';
-
-export const metadata = {
-  // No "| RestroBomb" — the root layout template appends it.
-  title: 'Writing — Restaurant Operations, From People Who Run the Software',
-  description:
-    'Notes on running an Indian cafe or restaurant: QR ordering, the kitchen pass, inventory that counts itself, and what the numbers are actually telling you.',
-  alternates: { canonical: BLOG_URL },
-  openGraph: {
-    title: 'RestroBomb — writing on restaurant operations',
-    description:
-      'Notes on running an Indian cafe or restaurant: QR ordering, the kitchen pass, inventory, and reading your own numbers.',
-    url: BLOG_URL,
-    type: 'website',
-    siteName: 'RestroBomb',
-    locale: 'en_IN',
-  },
-  twitter: {
-    card: 'summary_large_image',
-    title: 'RestroBomb — writing on restaurant operations',
-    description: 'Notes on running an Indian cafe or restaurant.',
-  },
-};
+export const generateMetadata = () => pageMetadata('/blog');
 
 const breadcrumbs = breadcrumbSchema([
   { name: 'Home', url: '/' },

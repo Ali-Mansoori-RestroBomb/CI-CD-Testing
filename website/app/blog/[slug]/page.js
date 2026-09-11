@@ -3,6 +3,7 @@ import remarkGfm from 'remark-gfm';
 import PostPage from '../../../components/site/PostPage';
 import { mdxComponents } from '../../../components/site/mdx-components';
 import { fetchPublishedPosts, fetchPostBySlug } from '../../../lib/cms';
+import { postMetadata } from '../../../lib/seo/meta.js';
 
 export async function generateStaticParams() {
   const posts = await fetchPublishedPosts();
@@ -13,22 +14,7 @@ export async function generateMetadata({ params }) {
   const { slug } = await params;
   const post = await fetchPostBySlug(slug);
   if (!post) return {};
-  const url = `https://restrobomb.com/blog/${slug}`;
-  return {
-    title: post.metaTitle,
-    description: post.metaDescription,
-    alternates: { canonical: url },
-    openGraph: {
-      title: post.metaTitle,
-      description: post.metaDescription,
-      url,
-      type: 'article',
-      siteName: 'RestroBomb',
-      locale: 'en_IN',
-      publishedTime: post.date,
-    },
-    twitter: { card: 'summary_large_image', title: post.metaTitle, description: post.metaDescription },
-  };
+  return postMetadata(post);
 }
 
 export default async function BlogPost({ params }) {
