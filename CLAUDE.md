@@ -243,6 +243,17 @@ Spec: `docs/superpowers/specs/2026-05-06-print-agent-unification.md` + `2026-05-
 - `cd server && node src/scripts/migrate-print-agents.js` — populate `printAgents[]` from legacy `printAgentToken`
 - `cd server && node src/scripts/migrate-order-external-index.js` — rebuilds the orders `externalOrderId` compound index from `sparse:true` → `partialFilterExpression`; required for the duplicate-order-number fix to take effect on prod
 
+### Website CMS — pages + SEO
+
+Specs: `docs/superpowers/specs/2026-09-10-website-blog-cms-design.md` (blog) and `2026-09-11-website-pages-seo-cms-design.md` (pages + SEO). Plans in `docs/superpowers/plans/`.
+
+- **One page = one `SitePage`** (`live` / `draft` / `draftStatus` / `draftRevision`). Only `sitePage.service.js` writes it; every change is a conditional update on `draftRevision` (stale → 409). Approve runs the SEO rules, copies draft → live, queues a `SiteBuild`.
+- **`server/src/cms/pure/`** is the single source of the page registry (`siteRoutes.js`), price constants, tokens and SEO rules. It imports nothing outside itself (a test enforces it), so `website/scripts/*` and website tests import it by relative path. The Next bundle cannot — pages get the registry through the snapshot.
+- **Website build**: `prebuild`/`predev` run `website/scripts/fetch-cms-snapshot.mjs` → `website/.cms/pages.json` (deleted on any failure). Pages call `pageMetadata('<route>')`, posts `postMetadata(post)` (`website/lib/seo/meta.js`); code defaults live in `website/lib/seo/defaults.js`. Tokens `{priceFrom}` `{pricePeriod}` `{priceLine}` `{outletsLive}` (`{competitorName}` on `/vs/*`).
+- **Adding a page** = page file + registry entry + defaults entry (tests fail otherwise).
+- Local build without Mongo: `node website/scripts/stub-cms.mjs` then `CMS_BUILD_URL=http://127.0.0.1:4545 CMS_BUILD_TOKEN=stub npm run build`.
+- Seed once per environment: `node website/scripts/seed-site-pages.mjs --seo`.
+
 ### Offline hub
 
 Spec: `docs/superpowers/specs/2026-09-02-offline-hub-design.md`. Deploy steps: `docs/RUNBOOK-offline-hub-deploy.md`. All of it is on `offline-agent` (unmerged), gated by `Restaurant.flags.offlineHub` (default `false`) AND the `offlineMode` plan feature — both locks must be open. **No DB migration required**, the field defaults on the schema.

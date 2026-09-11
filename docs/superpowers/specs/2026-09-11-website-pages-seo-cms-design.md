@@ -476,8 +476,10 @@ question and answer text in the FAQPage JSON-LD on `/faq`, `/pricing`,
 
 ### Navigation
 
-`SuperadminLayout` gets a **Website** group containing **Blog Posts**
-(existing `/superadmin/blog`) and **Static Pages** (`/superadmin/pages`).
+`SuperadminLayout` gets two adjacent sidebar links, **Blog Posts** (existing
+`/superadmin/blog`, renamed from "Blog") and **Static Pages**
+(`/superadmin/pages`). The superadmin sidebar is a flat link list; grouping it
+would restructure every superadmin link, so the pair stands in for a group.
 Visibility follows the existing Blog entry. `AdminManagementPage` relabels the
 permissions "Website — write" and "Website — publish".
 
