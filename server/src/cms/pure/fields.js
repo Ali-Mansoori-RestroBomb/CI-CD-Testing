@@ -24,6 +24,12 @@ function containsLocked(field) {
   return false;
 }
 
+function containsFixed(field) {
+  if (field.type === 'group') return Object.values(field.fields).some(containsFixed);
+  if (field.type === 'list') return field.fixed === true || containsFixed(field.item);
+  return false;
+}
+
 export function text({ max = 200, optional = false } = {}) {
   return { type: 'text', max: positive(max, 'text max'), optional: optional === true };
 }
@@ -58,6 +64,10 @@ export function group(fields) {
  * (add, remove, reorder) whose items point at code must key them on a
  * locked field directly on the item — the validator matches draft items to
  * live ones by it — so a locked field any deeper is refused here.
+ *
+ * A fixed list cannot sit inside a free list at all: its length is held to
+ * its live counterpart, and a row an editor adds to a free list has none —
+ * nothing would check it, and the form could never fill it.
  */
 export function list({ item, min = 0, max = null, fixed = false } = {}) {
   if (!isField(item)) throw new Error('list() needs an item descriptor');
@@ -71,6 +81,9 @@ export function list({ item, min = 0, max = null, fixed = false } = {}) {
       : item.type === 'list' && containsLocked(item);
     if (deeper) {
       throw new Error('In a free list, a locked field must sit directly on the item: nothing deeper can be matched to its live value');
+    }
+    if (containsFixed(item)) {
+      throw new Error('A fixed list cannot sit inside a free list: its length is held to the live page, and a row added to a free list has no live counterpart');
     }
   }
   return { type: 'list', item, min, max, fixed: fixed === true };

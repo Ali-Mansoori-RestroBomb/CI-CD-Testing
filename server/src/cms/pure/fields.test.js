@@ -54,6 +54,28 @@ describe('field descriptors', () => {
     );
   });
 
+  test('a fixed list cannot sit inside a free list, at any depth', () => {
+    // A fixed list keeps live's length, so it needs a live counterpart: an
+    // editor-added row of a free list has none, and nothing could hold it to
+    // a length (nor could the form grow it from empty).
+    const steps = () => list({ fixed: true, item: group({ label: text() }) });
+    for (const build of [
+      () => list({ item: steps() }),
+      () => list({ item: group({ title: text(), steps: steps() }) }),
+      () => list({ item: group({ meta: group({ steps: steps() }) }) }),
+      () => list({ item: list({ item: group({ steps: steps() }) }) }),
+      () => list({ item: group({ id: locked(), steps: steps() }) }),
+    ]) {
+      assert.throws(build, /a fixed list cannot sit inside a free list/i);
+    }
+  });
+
+  test('a fixed list may sit inside a fixed list, and a free list inside either', () => {
+    assert.doesNotThrow(() => list({ fixed: true, item: group({ steps: list({ fixed: true, item: text() }) }) }));
+    assert.doesNotThrow(() => list({ fixed: true, item: group({ tags: list({ item: text() }) }) }));
+    assert.doesNotThrow(() => list({ item: group({ tags: list({ item: text() }) }) }));
+  });
+
   test('a fixed list may hold locked fields at any depth — its items match live by position', () => {
     assert.doesNotThrow(() => list({ fixed: true, item: group({ title: text(), meta: group({ art: locked() }) }) }));
   });
