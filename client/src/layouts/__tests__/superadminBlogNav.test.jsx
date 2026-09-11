@@ -40,14 +40,14 @@ function desktopSidebar() {
   return document.querySelectorAll('aside')[0];
 }
 
-describe('SuperadminLayout — Blog nav entry', () => {
+describe('SuperadminLayout — Website nav entries', () => {
   beforeEach(() => {
     localStorage.clear();
   });
 
   it('is visible to root', () => {
     renderAs('root');
-    expect(within(desktopSidebar()).getByRole('link', { name: 'Blog' })).toHaveAttribute(
+    expect(within(desktopSidebar()).getByRole('link', { name: 'Blog Posts' })).toHaveAttribute(
       'href',
       '/superadmin/blog',
     );
@@ -58,7 +58,7 @@ describe('SuperadminLayout — Blog nav entry', () => {
   // admin, since it never sees the permissions array itself.
   it('is visible to a support-role admin (the role a content-only writer holds)', () => {
     renderAs('support');
-    expect(within(desktopSidebar()).getByRole('link', { name: 'Blog' })).toHaveAttribute(
+    expect(within(desktopSidebar()).getByRole('link', { name: 'Blog Posts' })).toHaveAttribute(
       'href',
       '/superadmin/blog',
     );
@@ -66,9 +66,17 @@ describe('SuperadminLayout — Blog nav entry', () => {
 
   it('is visible to a sales-role admin too', () => {
     renderAs('sales');
-    expect(within(desktopSidebar()).getByRole('link', { name: 'Blog' })).toHaveAttribute(
+    expect(within(desktopSidebar()).getByRole('link', { name: 'Blog Posts' })).toHaveAttribute(
       'href',
       '/superadmin/blog',
+    );
+  });
+
+  it.each(['root', 'support', 'sales'])('shows Static Pages to %s', (role) => {
+    renderAs(role);
+    expect(within(desktopSidebar()).getByRole('link', { name: 'Static Pages' })).toHaveAttribute(
+      'href',
+      '/superadmin/pages',
     );
   });
 });

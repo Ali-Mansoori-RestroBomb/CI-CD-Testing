@@ -28,7 +28,8 @@ export default function SuperadminLayout() {
     // permission list is a stale hardcoded one that omits content/
     // content_publish. Gating this link on a client-side permission check
     // would therefore hide it from root too, not just from a writer.
-    { to: '/superadmin/blog', label: 'Blog' },
+    { to: '/superadmin/blog', label: 'Blog Posts' },
+    { to: '/superadmin/pages', label: 'Static Pages' },
   ];
 
   if (user?.role === 'root') {
