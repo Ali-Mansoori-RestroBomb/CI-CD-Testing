@@ -1,8 +1,8 @@
-/** Every text and textarea value in a page's content, with its path. */
+/** Every text, textarea and cell string in a page's content, with its path. */
 export function contentStrings(schema, content) {
   const out = [];
   const walk = (field, value, path) => {
-    if (field.type === 'text' || field.type === 'textarea') {
+    if (field.type === 'text' || field.type === 'textarea' || field.type === 'cell') {
       if (typeof value === 'string') out.push({ path, value });
       return;
     }

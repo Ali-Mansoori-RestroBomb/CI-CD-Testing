@@ -120,3 +120,40 @@ describe('SchemaForm helpers', () => {
     expect(emptyValue(SCHEMA.fields.faqs)).toEqual([]);
   });
 });
+
+describe('SchemaForm — comparison cells', () => {
+  const CELLS = { key: 'm', version: 1, tokens: [], fields: { cells: { type: 'list', min: 0, max: null, fixed: false, item: { type: 'cell', max: 30 } } } };
+
+  function CellHarness({ onChange = () => {} }) {
+    const [value, setValue] = useState({ cells: [true, false, 'Up to 10'] });
+    return <SchemaForm schema={CELLS} value={value} onChange={(v) => { setValue(v); onChange(v); }} />;
+  }
+
+  test('each cell shows included, not included, or its amount', () => {
+    render(<CellHarness />);
+    expect(screen.getByLabelText('Cells 1')).toHaveValue('yes');
+    expect(screen.getByLabelText('Cells 2')).toHaveValue('no');
+    expect(screen.getByLabelText('Cells 3')).toHaveValue('text');
+    expect(screen.getByLabelText('Cells 3 amount')).toHaveValue('Up to 10');
+    expect(screen.queryByLabelText('Cells 1 amount')).toBeNull();
+  });
+
+  test('switching a cell hands back true, false or its text', async () => {
+    const onChange = vi.fn();
+    render(<CellHarness onChange={onChange} />);
+    await userEvent.selectOptions(screen.getByLabelText('Cells 1'), 'no');
+    expect(last(onChange).cells[0]).toBe(false);
+    await userEvent.selectOptions(screen.getByLabelText('Cells 2'), 'text');
+    expect(last(onChange).cells[1]).toBe('');
+    await userEvent.type(screen.getByLabelText('Cells 2 amount'), 'Unlimited');
+    expect(last(onChange).cells[1]).toBe('Unlimited');
+  });
+
+  test('a new cell starts as not included', async () => {
+    const onChange = vi.fn();
+    render(<CellHarness onChange={onChange} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Add to Cells' }));
+    expect(last(onChange).cells).toEqual([true, false, 'Up to 10', false]);
+    expect(emptyValue({ type: 'cell', max: 30 })).toBe(false);
+  });
+});

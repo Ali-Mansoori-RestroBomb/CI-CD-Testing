@@ -30,6 +30,7 @@ export function emptyValue(field) {
   }
   if (field.type === 'list') return [];
   if (field.type === 'locked') return undefined;
+  if (field.type === 'cell') return false;
   return '';
 }
 
@@ -130,6 +131,41 @@ function ImageField({ field, label, value, parts, ctx }) {
   );
 }
 
+/** A comparison-table cell: included, not included, or a short amount. */
+function CellField({ field, label, value, parts, ctx }) {
+  const kind = value === true ? 'yes' : value === false ? 'no' : 'text';
+  const id = fieldId(parts);
+  const amount = typeof value === 'string' ? value : '';
+  const choose = (e) => {
+    const next = e.target.value;
+    ctx.update(parts, next === 'yes' ? true : next === 'no' ? false : '');
+  };
+  return (
+    <div>
+      <label htmlFor={id} className="block text-sm text-gray-600">{label}</label>
+      <div className="mt-1 flex gap-2">
+        <select id={id} className="rounded border px-2 py-2 disabled:bg-gray-100 disabled:text-gray-500" value={kind} onChange={choose} disabled={ctx.disabled}>
+          <option value="yes">Included</option>
+          <option value="no">Not included</option>
+          <option value="text">Amount…</option>
+        </select>
+        {kind === 'text' && (
+          <input
+            aria-label={`${label} amount`}
+            className={INPUT}
+            value={amount}
+            maxLength={field.max}
+            placeholder="Up to 10"
+            onChange={(e) => ctx.update(parts, e.target.value)}
+            disabled={ctx.disabled}
+          />
+        )}
+      </div>
+      <Problems problems={ctx.problems} path={pathString(parts)} />
+    </div>
+  );
+}
+
 function LockedField({ label, value }) {
   return (
     <div>
@@ -210,6 +246,8 @@ function Field(props) {
       return <TextField {...props} />;
     case 'image':
       return <ImageField {...props} />;
+    case 'cell':
+      return <CellField {...props} />;
     case 'locked':
       return <LockedField {...props} />;
     case 'group':

@@ -3,7 +3,7 @@
 
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { text, textarea, url, image, group, list, locked, FIELD_TYPES } from './fields.js';
+import { text, textarea, url, image, group, list, locked, cell, FIELD_TYPES } from './fields.js';
 
 describe('field descriptors', () => {
   test('each helper returns plain data with its defaults', () => {
@@ -24,8 +24,14 @@ describe('field descriptors', () => {
     assert.deepEqual(JSON.parse(JSON.stringify(fields)), fields);
   });
 
-  test('FIELD_TYPES names all seven', () => {
-    assert.deepEqual([...FIELD_TYPES].sort(), ['group', 'image', 'list', 'locked', 'text', 'textarea', 'url']);
+  test('FIELD_TYPES names all eight', () => {
+    assert.deepEqual([...FIELD_TYPES].sort(), ['cell', 'group', 'image', 'list', 'locked', 'text', 'textarea', 'url']);
+  });
+
+  test('cell defaults to a 30-character amount and refuses a bad max', () => {
+    assert.deepEqual(cell(), { type: 'cell', max: 30 });
+    assert.deepEqual(cell({ max: 12 }), { type: 'cell', max: 12 });
+    assert.throws(() => cell({ max: 0 }), /max/);
   });
 
   test('malformed calls throw', () => {

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { checkPage, contentViolation } from './pageCheck.js';
 import { checkContent, SITEWIDE } from './policy/index.js';
 import { contentStrings } from './policy/strings.js';
-import { text, textarea, group, list } from './fields.js';
+import { text, textarea, group, list, cell } from './fields.js';
 
 const SCHEMA = {
   key: 'fixture',
@@ -64,6 +64,12 @@ describe('site-wide content policy', () => {
     assert.deepEqual(fields(check(GOOD, { policies: { fixture: [noQuestionMarks] } })), ['house_style@content.hero.title']);
     assert.deepEqual(check(GOOD, { policies: { other: [noQuestionMarks] } }).errors, []);
     assert.equal(checkContent({ schema: SCHEMA, content: GOOD, policies: {} }).length, 0);
+  });
+
+  test('a rupee figure in a comparison cell is caught too', () => {
+    const S = { key: 'm', version: 1, tokens: [], fields: { cells: list({ item: cell() }) } };
+    const r = checkPage({ route: '/pricing', schema: S, content: { cells: ['₹999', true] }, level: 'policy' });
+    assert.deepEqual(r.errors.map((e) => `${e.rule}@${e.field}`), ['price_figure@content.cells[0]']);
   });
 });
 

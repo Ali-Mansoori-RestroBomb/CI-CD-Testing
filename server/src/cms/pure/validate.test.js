@@ -4,7 +4,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { validateContent, sameValue, lockedKeys } from './validate.js';
-import { text, textarea, url, image, group, list, locked } from './fields.js';
+import { text, textarea, url, image, group, list, locked, cell } from './fields.js';
 
 const SCHEMA = {
   key: 'fixture',
@@ -139,6 +139,29 @@ describe('validateContent', () => {
   test('messages are predicate fragments callers prefix with the path', () => {
     const [e] = run(edit((c) => { c.hero.title = 'x'.repeat(21); })).errors;
     assert.equal(e.message, 'is 21 characters; the limit is 20');
+  });
+
+  describe('cell fields', () => {
+    const S = { key: 'm', version: 1, tokens: [], fields: { cells: list({ item: cell({ max: 12 }) }) } };
+    const v = (cells, level = 'shape') => validateContent({ schema: S, content: { cells }, live: { cells: [] }, route: '/pricing', level });
+
+    test('included, not included and a short amount are all valid', () => {
+      const r = v([true, false, ' Up to 10 ']);
+      assert.deepEqual(r.errors, []);
+      assert.deepEqual(r.content.cells, [true, false, 'Up to 10']);
+    });
+
+    test('anything else is refused', () => {
+      assert.deepEqual(
+        v([1, {}, 'x'.repeat(13), 'a\nb', '{priceFrom}']).errors.map((e) => `${e.rule}@${e.path}`),
+        ['bad_type@cells[0]', 'bad_type@cells[1]', 'too_long@cells[2]', 'multiline@cells[3]', 'bad_token@cells[4]'],
+      );
+    });
+
+    test('a blank amount can be saved but not submitted', () => {
+      assert.deepEqual(v(['']).errors, []);
+      assert.deepEqual(v([''], 'complete').errors.map((e) => `${e.rule}@${e.path}`), ['required@cells[0]']);
+    });
   });
 });
 

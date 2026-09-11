@@ -148,6 +148,21 @@ export function validateContent({ schema, content, live = null, route = '', leve
     });
   }
 
+  function cellValue(field, value, path) {
+    if (value === true || value === false) return value;
+    if (value === undefined || value === null) value = '';
+    if (typeof value !== 'string') {
+      add('bad_type', path, 'must be included, not included, or a short amount');
+      return '';
+    }
+    const v = value.trim();
+    if (/[\r\n]/.test(v)) add('multiline', path, 'must be a single line');
+    if (v.length > field.max) add('too_long', path, `is ${v.length} characters; the limit is ${field.max}`);
+    if (v && findTokens(v).length) add('bad_token', path, 'cannot hold a token');
+    if (complete && !v) add('required', path, 'needs included, not included, or a short amount');
+    return v;
+  }
+
   function walk(field, value, liveValue, path) {
     switch (field.type) {
       case 'text': return str(field, value, path, false);
@@ -157,6 +172,7 @@ export function validateContent({ schema, content, live = null, route = '', leve
       case 'locked': return lockedValue(value, liveValue, path);
       case 'group': return walkGroup(field, value, liveValue, path);
       case 'list': return walkList(field, value, liveValue, path);
+      case 'cell': return cellValue(field, value, path);
       default:
         add('bad_type', path, `has an unknown field type "${field.type}" in its schema`);
         return value;

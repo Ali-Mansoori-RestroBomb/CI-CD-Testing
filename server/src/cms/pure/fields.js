@@ -8,7 +8,7 @@
  * form that can never be saved.
  */
 
-export const FIELD_TYPES = ['text', 'textarea', 'url', 'image', 'group', 'list', 'locked'];
+export const FIELD_TYPES = ['text', 'textarea', 'url', 'image', 'group', 'list', 'locked', 'cell'];
 
 function positive(n, what) {
   if (!Number.isInteger(n) || n < 1) throw new Error(`${what} must be a whole number of at least 1`);
@@ -92,4 +92,12 @@ export function list({ item, min = 0, max = null, fixed = false } = {}) {
 /** Any JSON value the code owns (an id, an art key, a frame). Shown, never edited. */
 export function locked() {
   return { type: 'locked' };
+}
+
+/**
+ * One cell of a comparison table: true (included), false (not included) or a
+ * short amount such as "Up to 10" or "Unlimited".
+ */
+export function cell({ max = 30 } = {}) {
+  return { type: 'cell', max: positive(max, 'cell max') };
 }
