@@ -15,6 +15,12 @@
  * changes on purpose: it compares HTML only, without Next's scripts, script
  * preloads and React's text separators — so it still catches any change to
  * text, attributes, links or JSON-LD.
+ *
+ * A build id is replaced in both the raw form and the form Next's
+ * output:export prefetch encoding writes into the doctype comment, where
+ * every '-' becomes '_' so the id can't break the HTML comment — otherwise a
+ * build id that happens to contain a hyphen leaves that one comment
+ * unneutralised and shows up as a false difference.
  */
 
 import { spawn, spawnSync } from 'node:child_process';
@@ -48,9 +54,16 @@ function firstDifference(x, y) {
   return `at character ${i}: …${x.slice(from, i + 60)}… vs …${y.slice(from, i + 60)}…`;
 }
 
+function buildIdForms(id) {
+  const escaped = id.replace(/-/g, '_');
+  return escaped === id ? [id] : [id, escaped];
+}
+
 export function compareDirs({ a, b, routes, markup = false }) {
   const idA = readFileSync(join(a, 'BUILD_ID'), 'utf8').trim();
   const idB = readFileSync(join(b, 'BUILD_ID'), 'utf8').trim();
+  const formsA = buildIdForms(idA);
+  const formsB = buildIdForms(idB);
   const diffs = [];
   for (const route of routes) {
     for (const file of routeFiles(route)) {
@@ -64,8 +77,10 @@ export function compareDirs({ a, b, routes, markup = false }) {
         diffs.push({ file, reason: `only in the ${inA ? 'first' : 'second'} build` });
         continue;
       }
-      let x = readFileSync(pa, 'utf8').replaceAll(idA, BUILD_ID_TOKEN);
-      let y = readFileSync(pb, 'utf8').replaceAll(idB, BUILD_ID_TOKEN);
+      let x = readFileSync(pa, 'utf8');
+      for (const form of formsA) x = x.replaceAll(form, BUILD_ID_TOKEN);
+      let y = readFileSync(pb, 'utf8');
+      for (const form of formsB) y = y.replaceAll(form, BUILD_ID_TOKEN);
       if (markup) {
         x = normalizeMarkup(x);
         y = normalizeMarkup(y);

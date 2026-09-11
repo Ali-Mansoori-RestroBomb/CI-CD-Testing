@@ -65,4 +65,24 @@ describe('compareDirs', () => {
     const c = capture({ 'faq.html': '<p>A C</p>' }, 'ccc');
     assert.equal(compareDirs({ a, b: c, routes: ['/faq'], markup: true }).length, 1);
   });
+
+  test('a build id containing hyphens is neutralised in both the raw form and the escaped form Next writes into the doctype comment', () => {
+    const a = capture({
+      'faq.html': '<!--a_b_c--><a href="/_next/static/a-b-c/x">Q</a>',
+      'faq.txt': 'id:a-b-c',
+    }, 'a-b-c');
+    const b = capture({
+      'faq.html': '<!--x_y_z--><a href="/_next/static/x-y-z/x">Q</a>',
+      'faq.txt': 'id:x-y-z',
+    }, 'x-y-z');
+    assert.deepEqual(compareDirs({ a, b, routes: ['/faq'] }), []);
+  });
+
+  test('a real text change is still reported when the build ids contain hyphens', () => {
+    const a = capture({ 'faq.html': '<!--a_b_c--><p>Questions</p>', 'faq.txt': '' }, 'a-b-c');
+    const b = capture({ 'faq.html': '<!--x_y_z--><p>Answers</p>', 'faq.txt': '' }, 'x-y-z');
+    const diffs = compareDirs({ a, b, routes: ['/faq'] });
+    assert.equal(diffs.length, 1);
+    assert.equal(diffs[0].file, 'faq.html');
+  });
 });
