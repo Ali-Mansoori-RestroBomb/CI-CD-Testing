@@ -33,4 +33,13 @@ describe('tokens', () => {
     assert.equal(PRICE_FROM, '₹6,500');
     assert.equal(PRICE_LINE, 'Starts at ₹6,500 a year');
   });
+
+  test('with a page\'s token list, a known token the page does not allow is refused', () => {
+    assert.deepEqual(tokenProblems('From {priceFrom}', '/faq', ['priceFrom']), []);
+    assert.match(tokenProblems('{outletsLive} outlets', '/faq', ['priceFrom'])[0], /not available on this page/);
+    // Scope still applies first: {competitorName} off /vs/ says why.
+    assert.match(tokenProblems('{competitorName}', '/faq', ['competitorName'])[0], /\/vs\//);
+    // Without a list, behaviour is unchanged (SEO fields use this).
+    assert.deepEqual(tokenProblems('{outletsLive}', '/faq'), []);
+  });
 });

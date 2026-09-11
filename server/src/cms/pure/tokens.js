@@ -22,13 +22,18 @@ export function findTokens(text) {
   return [...String(text ?? '').matchAll(TOKEN)].map((m) => m[1]);
 }
 
-export function tokenProblems(text, route) {
+/**
+ * `allowed` is a page schema's token list. Without it (SEO fields), every
+ * token legal on the route is allowed.
+ */
+export function tokenProblems(text, route, allowed) {
   const known = Object.keys(TOKENS).map((t) => `{${t}}`).join(', ');
   const problems = [];
   for (const name of findTokens(text)) {
     const scope = TOKENS[name];
     if (!scope) problems.push(`{${name}} is not a token this site knows. Tokens: ${known}.`);
     else if (scope === 'compare' && !isCompareRoute(route)) problems.push(`{${name}} only works on the /vs/ comparison pages.`);
+    else if (Array.isArray(allowed) && !allowed.includes(name)) problems.push(`{${name}} is not available on this page.`);
   }
   return problems;
 }
