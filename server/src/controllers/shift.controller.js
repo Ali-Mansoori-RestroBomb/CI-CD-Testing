@@ -289,8 +289,9 @@ export async function getCurrentShift(req, res, next) {
     const from = shift.windowFrom || shift.openedAt || shift.createdAt;
     const to = new Date();
 
-    // All four window reads are independent — fetch in parallel, then tally in memory.
-    const [orders, expenses, discSessions, creditPOsRaw] = await Promise.all([
+    // All four window reads plus the restaurant's GST rate are independent —
+    // fetch in one round trip, then tally in memory.
+    const [orders, expenses, discSessions, creditPOsRaw, restaurantDoc] = await Promise.all([
       Order.find({ restaurantId: rid, createdAt: { $gte: from, $lte: to }, 'internal.isInternal': { $ne: true } })
         .select('total paymentMethod payment.split payment.status orderType status orderNumber createdAt tableNumber items discountAmount sessionId charges appliedOffer appliedCombos manualDiscount').lean(),
       Expense.find({
@@ -306,8 +307,9 @@ export async function getCurrentShift(req, res, next) {
         restaurantId: rid, paymentStatus: 'unpaid', status: 'received',
         receivedAt: { $gte: from, $lte: to },
       }).select('totalAmount supplierId receivedAt').populate('supplierId', 'name').lean(),
+      Restaurant.findById(rid).select('settings.gstRatePercent').lean(),
     ]);
-    const gstRatePercent = (await Restaurant.findById(rid).select('settings.gstRatePercent').lean())?.settings?.gstRatePercent;
+    const gstRatePercent = restaurantDoc?.settings?.gstRatePercent;
     let cashSales = 0, upi = 0, card = 0, online = 0, unpaid = 0, revenue = 0, count = 0;
     const saleEntries = [];
     for (const o of orders) {
