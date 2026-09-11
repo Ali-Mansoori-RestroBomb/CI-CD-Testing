@@ -455,6 +455,22 @@ describe('blogPost.service', () => {
     assert.equal(restored.slug, 'moved-away');
   });
 
+  test('the SEO fields are writable and default to blank', async () => {
+    const post = await svc.createPost({ data: goodData(), actor: writer });
+    assert.equal(post.canonical, '');
+    assert.equal(post.noindex, false);
+    const saved = await svc.savePost({
+      postId: post._id,
+      data: { canonical: 'https://restrobomb.com/blog/x', ogTitle: 'Social', ogDescription: 'Card', ogImage: 'https://cdn/x.png', noindex: true },
+      actor: writer,
+    });
+    assert.equal(saved.canonical, 'https://restrobomb.com/blog/x');
+    assert.equal(saved.ogTitle, 'Social');
+    assert.equal(saved.ogDescription, 'Card');
+    assert.equal(saved.ogImage, 'https://cdn/x.png');
+    assert.equal(saved.noindex, true);
+  });
+
   test('publishedSlugs lists only published posts', async () => {
     const live = await svc.createPost({ data: goodData({ title: 'Live One' }), actor: editor });
     await svc.transition({ postId: live._id, to: 'in_review', actor: editor });

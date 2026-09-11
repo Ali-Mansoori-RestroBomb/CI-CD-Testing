@@ -8,7 +8,10 @@
  * instead, where they run against the post an editor is actually looking at.
  */
 
-export const COMPETITOR_PATTERN = /\b(Petpooja|DotPe|POSist|Posist|Torqus)\b/;
+import { COMPETITOR_PATTERN, checkSeo } from '../cms/pure/seoRules.js';
+
+/** One competitor list for posts and pages alike; see cms/pure/seoRules.js. */
+export { COMPETITOR_PATTERN };
 
 export const BLOG_CATEGORIES = ['Operations', 'Technology', 'Growth', 'Industry'];
 
@@ -139,6 +142,15 @@ export async function validateForPublish(post, { publishedSlugs = [] } = {}) {
       }
     }
   }
+
+  // The SEO fields added for the pages CMS share the pages' rules. Only the
+  // new fields go through checkSeo — metaTitle/metaDescription are already
+  // policed above, and checking them twice would report every problem twice.
+  const seo = checkSeo(
+    { canonical: post?.canonical, ogTitle: post?.ogTitle, ogDescription: post?.ogDescription, ogImage: post?.ogImage },
+    { route: `/blog/${post?.slug || ''}` },
+  );
+  for (const v of seo.errors) add(v.rule, v.field, v.message);
 
   const body = String(post?.body ?? '');
   for (const [pattern, description] of UNSAFE_MARKUP) {

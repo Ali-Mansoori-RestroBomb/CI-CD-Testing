@@ -41,6 +41,7 @@ const TRANSITIONS = {
 const WRITABLE = [
   'slug', 'title', 'metaTitle', 'metaDescription', 'body',
   'category', 'date', 'keywords', 'relatedSlugs', 'heroImage',
+  'canonical', 'ogTitle', 'ogDescription', 'ogImage', 'noindex',
 ];
 
 export function canPublish(actor) {

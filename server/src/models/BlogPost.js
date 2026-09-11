@@ -23,6 +23,15 @@ const BlogPostSchema = new Schema(
     keywords: { type: [String], default: [] },
     relatedSlugs: { type: [String], default: [] },
     heroImage: { type: String, default: '' },
+    /** SEO overrides. Blank means "derive it": canonical = this post's own
+     *  URL, social title/description = metaTitle/metaDescription, social image
+     *  = the site default. Rules: server/src/cms/pure/seoRules.js. */
+    canonical: { type: String, default: '' },
+    ogTitle: { type: String, default: '' },
+    ogDescription: { type: String, default: '' },
+    ogImage: { type: String, default: '' },
+    /** Robots noindex + dropped from the sitemap. Still listed on /blog. */
+    noindex: { type: Boolean, default: false },
     authorId: { type: Schema.Types.ObjectId, ref: 'Admin', default: null },
     status: {
       type: String,

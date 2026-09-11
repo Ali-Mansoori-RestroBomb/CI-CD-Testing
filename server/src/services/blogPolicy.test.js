@@ -28,6 +28,35 @@ function rules(result) {
   return result.violations.map((v) => v.rule).sort();
 }
 
+describe('validateForPublish — SEO fields', () => {
+  const base = {
+    slug: 'how-to-reduce-wrong-orders', title: 'How to Reduce Wrong Orders',
+    metaTitle: 'How to Reduce Wrong Orders', metaDescription: 'Wrong orders cost money.',
+    body: 'Words.', category: 'Operations', date: '2026-03-10', relatedSlugs: [],
+  };
+  const rulesOf = async (post) => (await validateForPublish(post)).violations.map((v) => `${v.rule}:${v.field}`);
+
+  test('blank SEO fields add no violations', async () => {
+    assert.deepEqual(await rulesOf(base), []);
+  });
+
+  test('an off-domain canonical blocks publishing', async () => {
+    assert.deepEqual(await rulesOf({ ...base, canonical: 'https://medium.com/x' }), ['canonical_off_domain:canonical']);
+  });
+
+  test('a social title repeating the brand blocks publishing', async () => {
+    assert.deepEqual(await rulesOf({ ...base, ogTitle: 'Wrong orders | RestroBomb' }), ['brand_repeated:ogTitle']);
+  });
+
+  test('a non-https social image blocks publishing', async () => {
+    assert.deepEqual(await rulesOf({ ...base, ogImage: 'http://cdn.example/x.png' }), ['og_image_not_https:ogImage']);
+  });
+
+  test('metaTitle is still checked once, by the existing rule', async () => {
+    assert.deepEqual(await rulesOf({ ...base, metaTitle: 'Beat Petpooja' }), ['competitor_named:metaTitle']);
+  });
+});
+
 describe('validateForPublish', () => {
   test('a clean post publishes', async () => {
     const result = await validateForPublish(cleanPost(), { publishedSlugs: [] });
