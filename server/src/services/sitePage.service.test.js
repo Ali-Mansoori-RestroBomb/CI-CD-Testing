@@ -50,6 +50,14 @@ describe('sitePage.service', () => {
     assert.equal(faq.live.seo, null);
   });
 
+  test('listing pages again does not rewrite them: updatedAt is unchanged', async () => {
+    const stamps = async () => Object.fromEntries((await svc.listPages()).map((p) => [p.route, p.updatedAt?.toISOString()]));
+    const first = await stamps();
+    assert.ok(first['/faq'], 'a new page gets timestamps');
+    await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(await stamps(), first);
+  });
+
   test('listPages returns registry order with @shared first', async () => {
     const rows = await svc.listPages();
     assert.equal(rows[0].route, '@shared');

@@ -31,7 +31,15 @@ function fail(message, status) {
 
 const STALE = 'Someone else changed this page since you opened it. Reload to see their changes.';
 
+/**
+ * Makes sure every registry route has a document and carries the registry's
+ * current label/group/order. Runs on every list, so it must be a true no-op
+ * when nothing changed: Mongoose's automatic timestamps would add
+ * `$set: { updatedAt }` to every op and rewrite all 21 documents per GET.
+ * They are off here; a new page gets its timestamps on insert instead.
+ */
 export async function ensurePages() {
+  const now = new Date();
   await SitePage.bulkWrite(SITE_ROUTES.map((r, order) => ({
     updateOne: {
       filter: { route: r.route },
@@ -43,9 +51,12 @@ export async function ensurePages() {
           draft: null,
           draftStatus: 'none',
           draftRevision: 0,
+          createdAt: now,
+          updatedAt: now,
         },
       },
       upsert: true,
+      timestamps: false,
     },
   })));
 }
