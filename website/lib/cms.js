@@ -75,13 +75,14 @@ export function normalizePost(post) {
  * validator (blogPolicy.validateForPublish) still enforces this rule where a
  * human is present to fix it immediately.
  */
-export function assertPublishable(posts) {
+export function assertPublishable(posts, { preview = false } = {}) {
   if (!Array.isArray(posts) || posts.length === 0) {
     throw new Error('CMS returned no published posts — refusing to build a blog with nothing in it');
   }
 
   const slugs = new Set(posts.map((p) => p.slug));
   const problems = [];
+  const markup = [];
 
   for (const post of posts) {
     for (const field of PUBLIC_TEXT_FIELDS) {
@@ -102,13 +103,20 @@ export function assertPublishable(posts) {
     }
     for (const [pattern, description] of UNSAFE_MARKUP) {
       if (pattern.test(String(post.body || ''))) {
-        problems.push(`${post.slug}: ${description}`);
+        markup.push(`${post.slug}: ${description}`);
       }
     }
   }
 
-  if (problems.length) {
-    throw new Error(`Content policy violations:\n  - ${problems.join('\n  - ')}`);
+  // A preview shows posts still in review, which may not meet policy yet —
+  // the editor is meant to see them. Unsafe markup is different: it is the
+  // one thing that must never render, preview or not.
+  if (preview && problems.length) {
+    console.warn(`[cms] preview: these posts would not pass a live build:\n  - ${problems.join('\n  - ')}`);
+  }
+  const blocking = preview ? markup : [...problems, ...markup];
+  if (blocking.length) {
+    throw new Error(`Content policy violations:\n  - ${blocking.join('\n  - ')}`);
   }
 }
 
@@ -189,14 +197,18 @@ export async function fetchPublishedPosts() {
     throw new Error('CMS_BUILD_URL and CMS_BUILD_TOKEN must be set to build the site');
   }
 
+  // A preview build (CMS_MODE=preview, set by the runner) also shows posts
+  // waiting for review.
+  const preview = process.env.CMS_MODE === 'preview';
   const targetUrl = new URL(`${url.replace(/\/$/, '')}/posts`);
+  if (preview) targetUrl.searchParams.set('mode', 'preview');
   const { status, statusText, body } = await requestJson(targetUrl, { 'x-cms-build-token': token });
   if (status < 200 || status >= 300) {
     throw new Error(`CMS content fetch failed: ${status} ${statusText}`);
   }
 
   const { posts } = JSON.parse(body);
-  assertPublishable(posts);
+  assertPublishable(posts, { preview });
   cached = posts.map(normalizePost);
   return cached;
 }

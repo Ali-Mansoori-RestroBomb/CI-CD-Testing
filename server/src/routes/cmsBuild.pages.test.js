@@ -57,7 +57,28 @@ describe('GET /api/v1/cms/build/pages', () => {
     assert.deepEqual(res.body, { pages: [] });
   });
 
-  test('preview mode is not available yet', async () => {
-    await request(app).get('/api/v1/cms/build/pages?mode=preview').set('x-cms-build-token', TOKEN).expect(400);
+  test('preview mode serves each page\'s draft where there is one, else live', async () => {
+    await SitePage.create({
+      route: '/faq', schemaKey: 'faq', order: 1,
+      live: { seo: { metaTitle: 'Live title' }, content: null, schemaVersion: 0 },
+      draft: { seo: { metaTitle: 'Draft title' }, content: { hero: { title: 'Draft copy' } }, schemaVersion: 1 },
+      draftStatus: 'in_review',
+    });
+    await SitePage.create({
+      route: '/glossary', schemaKey: 'glossary', order: 2,
+      live: { seo: { metaTitle: 'Glossary live' }, content: null, schemaVersion: 0 },
+      draft: null,
+    });
+    const res = await request(app).get('/api/v1/cms/build/pages?mode=preview').set('x-cms-build-token', TOKEN).expect(200);
+    const [faq, glossary] = res.body.pages;
+    assert.equal(faq.seo.metaTitle, 'Draft title');
+    assert.deepEqual(faq.content, { hero: { title: 'Draft copy' } });
+    assert.equal(faq.schemaVersion, 1);
+    assert.equal(glossary.seo.metaTitle, 'Glossary live');
+  });
+
+  test('an unknown mode is refused, so a typo can never build the wrong site', async () => {
+    await request(app).get('/api/v1/cms/build/pages?mode=draft').set('x-cms-build-token', TOKEN).expect(400);
+    await request(app).get('/api/v1/cms/build/pages?mode=live').set('x-cms-build-token', TOKEN).expect(200);
   });
 });
