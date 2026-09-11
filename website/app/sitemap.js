@@ -6,6 +6,21 @@ import { siteRoutes, pageRecord } from '../lib/content.js';
 const SITE = 'https://restrobomb.com';
 const LAUNCH = new Date('2026-05-24');
 
+const OWN_DOMAIN = /^https:\/\/restrobomb\.com(\/\S*)?$/;
+
+/**
+ * True when the page's CMS canonical sends search engines to another URL.
+ * Same reading as lib/seo/meta.js: blank or off-domain renders the page's own
+ * URL, so only an on-domain value that differs counts. The home page is
+ * itself with or without the trailing slash.
+ */
+function canonicalisedElsewhere(route, seo) {
+  const custom = typeof seo?.canonical === 'string' ? seo.canonical.trim() : '';
+  if (!custom || !OWN_DOMAIN.test(custom)) return false;
+  const self = route === '/' ? [SITE, `${SITE}/`] : [`${SITE}${route}`];
+  return !self.includes(custom);
+}
+
 const withAlternates = (path) => ({
   alternates: {
     languages: {
@@ -19,9 +34,13 @@ export default async function sitemap() {
   // The CMS page registry, carried in the build snapshot. Entries without
   // sitemap hints (@shared) are not URLs. A page an editor marked noindex is
   // left out: listing a URL while telling crawlers not to index it is a
-  // contradiction Search Console reports as an error.
+  // contradiction Search Console reports as an error. So is listing a page
+  // whose canonical names a different URL.
   const pages = siteRoutes()
-    .filter((r) => r.sitemap && !pageRecord(r.route)?.seo?.noindex)
+    .filter((r) => {
+      const seo = pageRecord(r.route)?.seo;
+      return r.sitemap && !seo?.noindex && !canonicalisedElsewhere(r.route, seo);
+    })
     .map((r) => {
       const applied = pageRecord(r.route)?.lastAppliedAt;
       return {
