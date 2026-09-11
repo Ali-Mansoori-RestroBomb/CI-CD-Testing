@@ -151,6 +151,47 @@ describe('SuperFlashScreen', () => {
     ));
   });
 
+  // Super Flash POS's own cart lines never had a way to set a per-item kitchen
+  // note ("no onion", "extra spicy") — OrderScreen has had this since launch
+  // (OrderScreen.jsx's "+ Note" inline-edit pattern), but it was never ported
+  // here, even though the cart-line data model and the punch payload
+  // (SuperFlashScreen.jsx's `instructions` forwarding) already support it.
+  describe('per-item kitchen note', () => {
+    it('shows a "+ Note" control on a cart line', () => {
+      render(<SuperFlashScreen {...props()} />);
+      fireEvent.click(screen.getByRole('button', { name: /Cold Coffee/ }));
+      expect(screen.getAllByRole('button', { name: /\+ note/i }).length).toBeGreaterThan(0);
+    });
+
+    it('typing a note and blurring shows it on the line', () => {
+      render(<SuperFlashScreen {...props()} />);
+      fireEvent.click(screen.getByRole('button', { name: /Cold Coffee/ }));
+      fireEvent.click(screen.getAllByRole('button', { name: /\+ note/i })[0]);
+      const input = screen.getAllByPlaceholderText(/no onion/i)[0];
+      fireEvent.change(input, { target: { value: 'less spicy' } });
+      fireEvent.blur(input);
+      expect(screen.getAllByText(/note: less spicy/i).length).toBeGreaterThan(0);
+    });
+
+    it('forwards the note as instructions on the punch payload', async () => {
+      render(<SuperFlashScreen {...props()} />);
+      fireEvent.click(screen.getByRole('button', { name: /Cold Coffee/ }));
+      fireEvent.click(screen.getAllByRole('button', { name: /\+ note/i })[0]);
+      const input = screen.getAllByPlaceholderText(/no onion/i)[0];
+      fireEvent.change(input, { target: { value: 'less spicy' } });
+      fireEvent.blur(input);
+      fireEvent.click(screen.getAllByRole('button', { name: /^pay$/i })[0]);
+      fireEvent.click(screen.getByRole('button', { name: /^cash$/i }));
+      fireEvent.click(screen.getByRole('button', { name: /pay & punch/i }));
+      await waitFor(() => expect(axios.post).toHaveBeenCalledWith(
+        '/restaurants/r1/orders/manual',
+        expect.objectContaining({
+          items: expect.arrayContaining([expect.objectContaining({ instructions: 'less spicy' })]),
+        }),
+      ));
+    });
+  });
+
   // Critical #1 + #2 (final-review-findings.md): `punch` used to take one arg and
   // silently drop SettleSheet's manualDiscount/offerPayload (order punched at full
   // price while the customer paid less), and had no re-entry guard or error

@@ -68,12 +68,44 @@ function FullScreenIcon({ className = 'w-3.5 h-3.5' }) {
  * editing the existing one, and until now there was no other way to correct
  * a wrong pick short of abandoning the whole cart via Back).
  */
-function CartLineRow({ c, onDec, onRemove }) {
+function CartLineRow({ c, onDec, onRemove, isEditingNote, onStartEditNote, onChangeNote, onStopEditNote }) {
   return (
     <div className="flex items-center justify-between gap-2 py-1.5 border-b border-slate-100 last:border-b-0">
       <div className="min-w-0 flex-1">
         <div className="text-sm text-slate-700 truncate">{c.name} ×{c.quantity}</div>
         {c.variantLabel && <div className="text-[11px] text-slate-400 truncate">{c.variantLabel}</div>}
+        {/* Per-item kitchen note — mirrors OrderScreen.jsx's own "+ Note"
+            inline-edit pattern exactly (same placeholder, same 140-char cap). */}
+        {isEditingNote ? (
+          <input
+            autoFocus
+            type="text"
+            value={c.instructions || ''}
+            onChange={(e) => onChangeNote(e.target.value)}
+            onBlur={onStopEditNote}
+            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); onStopEditNote(); } }}
+            placeholder="Note e.g. no onion, less spicy"
+            maxLength={140}
+            className="mt-1 w-full text-[12px] px-2 py-1 rounded-md border border-slate-200 bg-white focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+          />
+        ) : c.instructions ? (
+          <button
+            type="button"
+            onClick={onStartEditNote}
+            className="mt-0.5 max-w-full truncate text-left text-[11px] italic text-amber-700 hover:text-amber-800"
+            title="Edit note"
+          >
+            Note: {c.instructions}
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={onStartEditNote}
+            className="mt-0.5 text-[11px] font-semibold text-blue-600 hover:text-blue-700"
+          >
+            + Note
+          </button>
+        )}
       </div>
       <div className="flex items-center gap-1 shrink-0">
         <span className="text-sm font-bold tabular-nums text-slate-900">{rupee((c.price + (c.modifierTotal || 0)) * c.quantity)}</span>
@@ -124,6 +156,10 @@ export default function SuperFlashScreen({
   // item-count/total in that bar reveals this small review panel so a wrong
   // pick can be corrected there too, mirroring the desktop sidebar's list.
   const [showMobileCart, setShowMobileCart] = useState(false);
+  // Cart lineKey whose note input is open — mirrors OrderScreen.jsx's own
+  // editingNoteLine (a single global id works fine since only one line's
+  // note can be open at once, desktop sidebar and mobile sheet included).
+  const [editingNoteLine, setEditingNoteLine] = useState(null);
   const [placing, setPlacing] = useState(false);
   // Mirrors OrderScreen.jsx's placingRef (:924,941,1076): a ref, not just the
   // `placing` state, because SettleSheet's own handleSettle does NOT await
@@ -252,6 +288,13 @@ export default function SuperFlashScreen({
   const removeCartLine = useCallback((line) => {
     const key = lineKeyOf(line);
     setCart((prev) => prev.filter((x) => lineKeyOf(x) !== key));
+  }, []);
+
+  // Mirrors OrderScreen.jsx's setLineNote (:749-750) exactly — same field,
+  // same forwarding on punch (below), so a note set here survives identically.
+  const setLineNote = useCallback((line, text) => {
+    const key = lineKeyOf(line);
+    setCart((prev) => prev.map((x) => (lineKeyOf(x) === key ? { ...x, instructions: text } : x)));
   }, []);
 
   // SettleSheet's onConfirm contract (SettleSheet.jsx:35, called :744):
@@ -493,6 +536,10 @@ export default function SuperFlashScreen({
                 c={c}
                 onDec={() => decCartLine(c)}
                 onRemove={() => removeCartLine(c)}
+                isEditingNote={editingNoteLine === lineKeyOf(c)}
+                onStartEditNote={() => setEditingNoteLine(lineKeyOf(c))}
+                onChangeNote={(text) => setLineNote(c, text)}
+                onStopEditNote={() => setEditingNoteLine(null)}
               />
             ))}
           </div>
@@ -570,6 +617,10 @@ export default function SuperFlashScreen({
                     c={c}
                     onDec={() => decCartLine(c)}
                     onRemove={() => removeCartLine(c)}
+                    isEditingNote={editingNoteLine === lineKeyOf(c)}
+                    onStartEditNote={() => setEditingNoteLine(lineKeyOf(c))}
+                    onChangeNote={(text) => setLineNote(c, text)}
+                    onStopEditNote={() => setEditingNoteLine(null)}
                   />
                 ))}
               </div>
