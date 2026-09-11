@@ -5,16 +5,18 @@
  *   pm2 start src/scripts/site-build-runner.js --name restrobomb-site-builder
  *
  * One build at a time by construction — this process claims a build, runs it
- * to completion, and only then looks for another.
+ * to completion, and only then looks for another. A build's kind decides
+ * where it publishes (services/siteBuildTarget.js): live builds to `current`,
+ * preview builds to `preview`.
  */
 
 // Must stay the FIRST import. PM2 does not load .env, and ES module imports
 // are hoisted and evaluated in order before this file's body runs, so a
 // dotenv.config() call in the body would run after every import had already
 // been evaluated. Loading it here, first, guarantees process.env is populated
-// before anything reads it: this file's top-level WEBSITE_DIR/RELEASES/CURRENT
-// constants, MONGODB_URI in main(), and CMS_BUILD_URL/CMS_BUILD_TOKEN passed to
-// the build child.
+// before anything reads it: this file's top-level WEBSITE_DIR constant,
+// MONGODB_URI in main(), the release directories in siteBuildTarget.js, and
+// CMS_BUILD_URL/CMS_BUILD_TOKEN passed to the build child.
 import './loadServerEnv.js';
 
 import { spawn } from 'node:child_process';
@@ -25,18 +27,18 @@ import mongoose from 'mongoose';
 
 import { claimNextBuild, finishBuild, recordBuildPgid, reclaimOrphanedBuilds } from '../services/siteBuild.service.js';
 import { publishRelease, releaseName } from '../services/siteRelease.js';
+import { buildTarget, finalizeOutput } from '../services/siteBuildTarget.js';
+import { markPagesBuilt } from '../services/sitePage.service.js';
 
 const POLL_MS = 10000;
 const BUILD_TIMEOUT_MS = 15 * 60 * 1000;
 const RUNNER_ID = `${process.env.HOSTNAME || 'host'}-${randomUUID().slice(0, 8)}`;
 
 const WEBSITE_DIR = process.env.WEBSITE_DIR || join(process.cwd(), '..', 'website');
-const RELEASES_DIR = process.env.WEBSITE_RELEASES_DIR || join(WEBSITE_DIR, 'releases');
-const CURRENT_LINK = process.env.WEBSITE_CURRENT_LINK || join(WEBSITE_DIR, 'current');
 const OUT_DIR = join(WEBSITE_DIR, 'out');
 
 /** Run `npm run build` under nice so it cannot starve the API on this box. */
-async function runBuild(buildId) {
+async function runBuild(buildId, target) {
   // out/ is shared across builds, not per-build. If a previous build's
   // process was orphaned past its timeout (see below) and is still writing
   // here, starting the next build into the same directory could produce a
@@ -56,6 +58,9 @@ async function runBuild(buildId) {
         ...process.env,
         CMS_BUILD_URL: process.env.CMS_BUILD_URL,
         CMS_BUILD_TOKEN: process.env.CMS_BUILD_TOKEN,
+        // Last, so the kind of build — not whatever the runner inherited —
+        // decides CMS_MODE and SITE_PREVIEW.
+        ...target.buildEnv,
       },
     });
 
@@ -113,28 +118,40 @@ async function drainOnce() {
   const build = await claimNextBuild({ runnerId: RUNNER_ID });
   if (!build) return false;
 
-  console.log(`[runner] building ${build._id} (${build.reason})`);
-  const { code, output } = await runBuild(build._id);
+  const target = buildTarget(build.kind);
+  console.log(`[runner] building ${target.kind} ${build._id} (${build.reason})`);
+  const { code, output } = await runBuild(build._id, target);
 
   if (code !== 0) {
     // The symlink is untouched, so the site keeps serving the last good build.
     await finishBuild({ buildId: build._id, status: 'failed', log: output });
-    console.error(`[runner] build ${build._id} failed with code ${code}`);
+    console.error(`[runner] ${target.kind} build ${build._id} failed with code ${code}`);
     return true;
   }
 
   try {
+    await finalizeOutput(target.kind, OUT_DIR);
     const releasePath = await publishRelease({
       outDir: OUT_DIR,
-      releasesDir: RELEASES_DIR,
-      currentLink: CURRENT_LINK,
+      releasesDir: target.releasesDir,
+      currentLink: target.currentLink,
       name: releaseName(),
+      keep: target.keep,
     });
     await finishBuild({ buildId: build._id, status: 'succeeded', log: output, releasePath });
-    console.log(`[runner] published ${releasePath}`);
+    console.log(`[runner] published ${target.kind} ${releasePath}`);
   } catch (err) {
     await finishBuild({ buildId: build._id, status: 'failed', log: `${output}\n[runner] ${err.message}` });
     console.error(`[runner] release failed: ${err.message}`);
+    return true;
+  }
+
+  if (target.kind === 'live') {
+    // Best effort: the site is already published; a missed stamp only
+    // leaves an older lastBuiltAt on the dashboard.
+    await markPagesBuilt({ startedAt: build.startedAt }).catch((err) => {
+      console.error(`[runner] could not record which pages this build carried: ${err.message}`);
+    });
   }
   return true;
 }

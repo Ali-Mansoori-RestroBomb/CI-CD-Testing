@@ -263,4 +263,18 @@ describe('sitePage.service', () => {
     const id = new mongoose.Types.ObjectId();
     await assert.rejects(() => svc.getPage(id), (err) => err.status === 404);
   });
+
+  test('markPagesBuilt stamps pages applied before the build read them, and only those', async () => {
+    await svc.ensurePages();
+    const startedAt = new Date();
+    await SitePage.updateOne({ route: '/faq' }, { $set: { lastAppliedAt: new Date(startedAt.getTime() - 1000) } });
+    await SitePage.updateOne({ route: '/glossary' }, { $set: { lastAppliedAt: new Date(startedAt.getTime() + 1000) } });
+    const finishedAt = new Date(startedAt.getTime() + 60000);
+
+    assert.equal(await svc.markPagesBuilt({ startedAt, finishedAt }), 1);
+    assert.equal((await SitePage.findOne({ route: '/faq' }).lean()).lastBuiltAt.getTime(), finishedAt.getTime());
+    assert.ok(!(await SitePage.findOne({ route: '/glossary' }).lean()).lastBuiltAt, 'applied after the build read the CMS');
+    assert.ok(!(await SitePage.findOne({ route: '/pricing' }).lean()).lastBuiltAt, 'never applied');
+    assert.equal(await svc.markPagesBuilt({ startedAt, finishedAt }), 0, 'already stamped');
+  });
 });

@@ -201,3 +201,21 @@ export async function restoreRevision({ pageId, revisionId, actor }) {
   await record(restored._id, restored.draft, 'restore', actor, `restored revision ${revisionId}`);
   return restored;
 }
+
+/**
+ * A live build read the CMS at `startedAt`, so every apply made at or before
+ * then is now on the site. The runner calls this after a live build
+ * publishes; the spec's `lastBuiltAt`.
+ */
+export async function markPagesBuilt({ startedAt, finishedAt = new Date() }) {
+  if (!startedAt) return 0;
+  const res = await SitePage.updateMany(
+    {
+      lastAppliedAt: { $ne: null, $lte: startedAt },
+      $expr: { $lt: [{ $ifNull: ['$lastBuiltAt', new Date(0)] }, '$lastAppliedAt'] },
+    },
+    { $set: { lastBuiltAt: finishedAt } },
+    { timestamps: false },
+  );
+  return res.modifiedCount;
+}
