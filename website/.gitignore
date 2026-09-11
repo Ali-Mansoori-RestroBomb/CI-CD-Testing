@@ -23,6 +23,10 @@
 /releases/
 /current
 
+# CMS page snapshot written by scripts/fetch-cms-snapshot.mjs before every
+# build and dev run. Generated from the live CMS; never source.
+/.cms/
+
 # production
 /build
 

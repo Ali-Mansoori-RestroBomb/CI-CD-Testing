@@ -4,6 +4,8 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
+    "prebuild": "node scripts/fetch-cms-snapshot.mjs",
+    "predev": "node scripts/fetch-cms-snapshot.mjs",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
