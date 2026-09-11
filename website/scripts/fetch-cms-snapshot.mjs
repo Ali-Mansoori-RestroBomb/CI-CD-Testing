@@ -115,11 +115,17 @@ export async function fetchSnapshot({
   out = process.env.CMS_SNAPSHOT_PATH || DEFAULT_SNAPSHOT_PATH,
   fetchImpl = fetch,
   mode = process.env.CMS_MODE || 'live',
+  sitePreview = process.env.SITE_PREVIEW,
   schemas = SCHEMAS,
   integrity = integrityProblems,
 } = {}) {
   await rm(out, { force: true });
   if (!MODES.includes(mode)) throw new Error(`CMS_MODE must be "live" or "preview", not "${mode}"`);
+  // Drafts are only ever built into a site that nobody indexes or counts:
+  // SITE_PREVIEW=1 is what makes every page noindex and drops analytics.
+  if (mode === 'preview' && sitePreview !== '1') {
+    throw new Error('CMS_MODE=preview needs SITE_PREVIEW=1 as well — without it drafts would build into an indexable site with analytics on');
+  }
   if (!url || !token) throw new Error('CMS_BUILD_URL and CMS_BUILD_TOKEN must be set to build the site');
 
   const query = mode === 'preview' ? '?mode=preview' : '';

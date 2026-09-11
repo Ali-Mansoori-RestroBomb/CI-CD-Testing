@@ -155,7 +155,7 @@ describe('fetchSnapshot — modes', () => {
 
   test('a preview asks for ?mode=preview, records the mode, and prints policy warnings', async () => {
     const impl = feed([withAnswer('From ₹999 a month.')]);
-    const { warned } = await quietly(() => fetchSnapshot(opts(impl, { mode: 'preview' })));
+    const { warned } = await quietly(() => fetchSnapshot(opts(impl, { mode: 'preview', sitePreview: '1' })));
     assert.equal(impl.lastUrl, 'http://cms.test/api/v1/cms/build/pages?mode=preview');
     assert.equal(JSON.parse(readFileSync(out, 'utf8')).mode, 'preview');
     assert.match(warned.join('\n'), /₹999/);
@@ -163,7 +163,7 @@ describe('fetchSnapshot — modes', () => {
 
   test('a preview writes live values for a page whose draft is unfinished, and says so', async () => {
     const impl = feed([faq({ content: { ...GOOD, hero: { title: '' } }, fallback: { seo: null, content: GOOD, schemaVersion: 1 } })]);
-    const { warned } = await quietly(() => fetchSnapshot(opts(impl, { mode: 'preview' })));
+    const { warned } = await quietly(() => fetchSnapshot(opts(impl, { mode: 'preview', sitePreview: '1' })));
     const [page] = JSON.parse(readFileSync(out, 'utf8')).pages;
     assert.deepEqual(page.content, GOOD);
     assert.match(warned.join('\n'), /\/faq: draft not shown in the preview — hero\.title is required/);
@@ -173,6 +173,23 @@ describe('fetchSnapshot — modes', () => {
     const impl = feed([faq()]);
     await fetchSnapshot(opts(impl, { mode: 'live' }));
     assert.equal(impl.lastUrl, 'http://cms.test/api/v1/cms/build/pages');
+    assert.equal(JSON.parse(readFileSync(out, 'utf8')).mode, 'live');
+  });
+
+  test('a preview refuses to run without SITE_PREVIEW=1, and leaves no snapshot', async () => {
+    // Drafts must never be built into a site that is indexable and counts
+    // visits: CMS_MODE=preview needs SITE_PREVIEW=1 beside it.
+    for (const sitePreview of [undefined, '', '0', 'true']) {
+      writeFileSync(out, '{"stale":true}');
+      const impl = feed([faq()]);
+      await assert.rejects(() => fetchSnapshot(opts(impl, { mode: 'preview', sitePreview })), /SITE_PREVIEW=1/, String(sitePreview));
+      assert.equal(existsSync(out), false, String(sitePreview));
+      assert.equal(impl.lastUrl, undefined, 'nothing is fetched');
+    }
+  });
+
+  test('a live build does not need SITE_PREVIEW', async () => {
+    await fetchSnapshot(opts(feed([faq()]), { mode: 'live', sitePreview: undefined }));
     assert.equal(JSON.parse(readFileSync(out, 'utf8')).mode, 'live');
   });
 
