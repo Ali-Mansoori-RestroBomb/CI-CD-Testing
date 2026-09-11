@@ -317,7 +317,15 @@ export async function restoreRevision({ pageId, revisionId, actor }) {
   const schema = contentSchemaFor(page);
   const version = snapshot?.schemaVersion || 0;
   if (schema && snapshot?.content != null && version !== schema.version) {
-    snapshot = { ...snapshot, content: migrateContent(schema, snapshot.content, version), schemaVersion: schema.version };
+    let content;
+    try {
+      content = migrateContent(schema, snapshot.content, version);
+    } catch (err) {
+      // A snapshot the schema cannot carry forward is a refused restore, not
+      // a server fault: say which revision and why.
+      throw fail(`Revision ${revisionId} cannot be restored: its content is at schema version ${version} and could not be migrated to ${schema.version} (${err.message})`, 400);
+    }
+    snapshot = { ...snapshot, content, schemaVersion: schema.version };
   }
 
   const restored = await SitePage.findOneAndUpdate(

@@ -479,6 +479,20 @@ describe('sitePage.service', () => {
       );
     });
 
+    test('a revision its schema cannot migrate is a 400 naming the revision and why, and the draft is untouched', async () => {
+      useSchema({ ...FAQ, version: 2, migrate: (content, from) => { throw new Error(`no path from ${from}`); } });
+      const p = await seeded({ schemaVersion: 2 });
+      const old = await SitePageRevision.create({ pageId: p._id, snapshot: { seo: null, content: LIVE, schemaVersion: 1 }, kind: 'save' });
+      await assert.rejects(
+        () => svc.restoreRevision({ pageId: p._id, revisionId: old._id, actor: writer }),
+        (err) => err.status === 400 && err.message.includes(String(old._id)) && /no path from 1/.test(err.message),
+      );
+      const after = await SitePage.findById(p._id).lean();
+      assert.equal(after.draft, null);
+      assert.equal(after.draftRevision, 0);
+      assert.equal(await SitePageRevision.countDocuments({ pageId: p._id, kind: 'restore' }), 0);
+    });
+
     test('contentSchemaFor follows the rules in force', async () => {
       const p = await seeded();
       assert.equal(svc.contentSchemaFor(p), FAQ);
