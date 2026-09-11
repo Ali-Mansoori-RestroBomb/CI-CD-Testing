@@ -73,6 +73,20 @@ describe('StaticPageEditorPage', () => {
     expect(diff).not.toHaveTextContent('Meta description');
   });
 
+  test('approve and reject send the draftRevision the diff was built from', async () => {
+    const inReview = pageWith({ draftStatus: 'in_review', draftRevision: 7, draft: { seo: { ...LIVE, metaTitle: 'Proposed' } } });
+    pagesApi.transitionPage.mockResolvedValue({ page: inReview });
+    renderEditor({ canPublish: true, page: inReview });
+
+    await userEvent.click(await screen.findByRole('button', { name: /approve/i }));
+    await waitFor(() => expect(pagesApi.transitionPage).toHaveBeenCalledTimes(1));
+    expect(pagesApi.transitionPage).toHaveBeenLastCalledWith('pg1', 'approve', 7);
+
+    await userEvent.click(await screen.findByRole('button', { name: /reject/i }));
+    await waitFor(() => expect(pagesApi.transitionPage).toHaveBeenCalledTimes(2));
+    expect(pagesApi.transitionPage).toHaveBeenLastCalledWith('pg1', 'reject', 7);
+  });
+
   test('a refused approve shows the violation under its field', async () => {
     pagesApi.transitionPage.mockRejectedValue({
       response: { status: 422, data: { error: 'Page does not meet publishing policy', violations: [{ rule: 'canonical_off_domain', field: 'canonical', message: 'Canonical must be on restrobomb.com.' }] } },

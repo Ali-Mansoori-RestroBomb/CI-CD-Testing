@@ -75,15 +75,17 @@ export default function StaticPageEditorPage() {
   });
 
   const submit = () => run(async () => {
-    await saveOnly();
-    const { page: p } = await pagesApi.transitionPage(id, 'submit');
+    const saved = await saveOnly();
+    const { page: p } = await pagesApi.transitionPage(id, 'submit', saved.draftRevision);
     adopt(p);
     setNotice('Submitted for review.');
     await refreshRevisions();
   });
 
+  // Every action carries the revision on screen, so Approve applies exactly
+  // the diff the approver read — never a draft resubmitted since.
   const act = (action, message) => run(async () => {
-    const { page: p } = await pagesApi.transitionPage(id, action);
+    const { page: p } = await pagesApi.transitionPage(id, action, page.draftRevision);
     adopt(p);
     setNotice(message);
     await refreshRevisions();

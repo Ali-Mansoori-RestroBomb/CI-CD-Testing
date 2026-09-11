@@ -525,7 +525,7 @@ link while a post is `in_review`.
 | GET | `/` | list with states |
 | GET | `/:id` | document + serialized schema + code defaults for SEO placeholders |
 | PATCH | `/:id/draft` | body `{ seo?, content?, draftRevision }`; shape check; returns warnings |
-| POST | `/:id/transition` | `{ action: submit \| approve \| reject \| discard }`; approve and reject require `content_publish` |
+| POST | `/:id/transition` | `{ action: submit \| approve \| reject \| discard, draftRevision? }`; approve and reject require `content_publish` and `draftRevision` (the revision the reviewed diff was built from — missing → 400, not the page's current revision → 409, so a draft resubmitted after the approver opened it is never applied unseen); optional for submit/discard (stale → 409) |
 | POST | `/:id/preview` | re-queue the preview build |
 | GET | `/:id/revisions` | |
 | POST | `/:id/revisions/:revId/restore` | writes forward into the draft |

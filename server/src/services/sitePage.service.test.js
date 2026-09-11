@@ -122,8 +122,8 @@ describe('sitePage.service', () => {
   test('approve applies the draft once, queues exactly one build, writes an apply revision', async () => {
     const p = await page();
     await svc.saveDraft({ pageId: p._id, seo: GOOD, draftRevision: 0, actor: writer });
-    await svc.transitionPage({ pageId: p._id, action: 'submit', actor: writer });
-    const { page: applied, build } = await svc.transitionPage({ pageId: p._id, action: 'approve', actor: editor });
+    const { page: submitted } = await svc.transitionPage({ pageId: p._id, action: 'submit', actor: writer });
+    const { page: applied, build } = await svc.transitionPage({ pageId: p._id, action: 'approve', draftRevision: submitted.draftRevision, actor: editor });
 
     assert.equal(applied.live.seo.metaTitle, GOOD.metaTitle);
     assert.equal(applied.draft, null);
@@ -134,15 +134,18 @@ describe('sitePage.service', () => {
     assert.equal(await SiteBuild.countDocuments({}), 1);
     assert.equal(await SitePageRevision.countDocuments({ pageId: p._id, kind: 'apply' }), 1);
 
-    await assert.rejects(() => svc.transitionPage({ pageId: p._id, action: 'approve', actor: editor }), (err) => err.status === 400);
+    await assert.rejects(
+      () => svc.transitionPage({ pageId: p._id, action: 'approve', draftRevision: applied.draftRevision, actor: editor }),
+      (err) => err.status === 400,
+    );
   });
 
   test('approve refuses a draft that breaks policy, and live is untouched', async () => {
     const p = await page();
     await svc.saveDraft({ pageId: p._id, seo: { canonical: 'https://evil.com/' }, draftRevision: 0, actor: writer });
-    await svc.transitionPage({ pageId: p._id, action: 'submit', actor: writer });
+    const { page: submitted } = await svc.transitionPage({ pageId: p._id, action: 'submit', actor: writer });
     await assert.rejects(
-      () => svc.transitionPage({ pageId: p._id, action: 'approve', actor: editor }),
+      () => svc.transitionPage({ pageId: p._id, action: 'approve', draftRevision: submitted.draftRevision, actor: editor }),
       (err) => err.name === 'PolicyError' && err.status === 422 && err.violations[0].rule === 'canonical_off_domain',
     );
     const after = await SitePage.findById(p._id).lean();
@@ -154,10 +157,65 @@ describe('sitePage.service', () => {
   test('reject sends a submission back to draft', async () => {
     const p = await page();
     await svc.saveDraft({ pageId: p._id, seo: GOOD, draftRevision: 0, actor: writer });
-    await svc.transitionPage({ pageId: p._id, action: 'submit', actor: writer });
-    const { page: rejected } = await svc.transitionPage({ pageId: p._id, action: 'reject', actor: editor });
+    const { page: submitted } = await svc.transitionPage({ pageId: p._id, action: 'submit', actor: writer });
+    const { page: rejected } = await svc.transitionPage({ pageId: p._id, action: 'reject', draftRevision: submitted.draftRevision, actor: editor });
     assert.equal(rejected.draftStatus, 'draft');
     assert.equal(rejected.draft.seo.metaTitle, GOOD.metaTitle);
+  });
+
+  test('content resubmitted after the approver opened the page: approve with the old revision is 409, live untouched', async () => {
+    const p = await page();
+    await svc.saveDraft({ pageId: p._id, seo: GOOD, draftRevision: 0, actor: writer });
+    const { page: seen } = await svc.transitionPage({ pageId: p._id, action: 'submit', actor: writer });
+
+    // The approver is looking at `seen`. Meanwhile the writer changes it and resubmits.
+    const { page: resaved } = await svc.saveDraft({ pageId: p._id, seo: { metaTitle: 'Nobody reviewed this' }, draftRevision: seen.draftRevision, actor: writer });
+    await svc.transitionPage({ pageId: p._id, action: 'submit', draftRevision: resaved.draftRevision, actor: writer });
+
+    for (const action of ['approve', 'reject']) {
+      await assert.rejects(
+        () => svc.transitionPage({ pageId: p._id, action, draftRevision: seen.draftRevision, actor: editor }),
+        (err) => err.status === 409 && /someone else/i.test(err.message),
+        action,
+      );
+    }
+    const after = await SitePage.findById(p._id).lean();
+    assert.equal(after.live.seo, null);
+    assert.equal(after.draftStatus, 'in_review');
+    assert.equal(after.draft.seo.metaTitle, 'Nobody reviewed this');
+    assert.equal(await SiteBuild.countDocuments({}), 0);
+  });
+
+  test('approve and reject need the draftRevision the approver saw; missing is a 400', async () => {
+    const p = await page();
+    await svc.saveDraft({ pageId: p._id, seo: GOOD, draftRevision: 0, actor: writer });
+    await svc.transitionPage({ pageId: p._id, action: 'submit', actor: writer });
+    for (const action of ['approve', 'reject']) {
+      for (const draftRevision of [undefined, '2', null]) {
+        await assert.rejects(
+          () => svc.transitionPage({ pageId: p._id, action, draftRevision, actor: editor }),
+          (err) => err.status === 400 && /draftRevision/.test(err.message),
+          `${action} with ${draftRevision}`,
+        );
+      }
+    }
+    assert.equal((await SitePage.findById(p._id).lean()).draftStatus, 'in_review');
+  });
+
+  test('submit and discard take an optional draftRevision; a stale one is a 409', async () => {
+    const p = await page();
+    const { page: saved } = await svc.saveDraft({ pageId: p._id, seo: GOOD, draftRevision: 0, actor: writer });
+    await assert.rejects(
+      () => svc.transitionPage({ pageId: p._id, action: 'submit', draftRevision: saved.draftRevision - 1, actor: writer }),
+      (err) => err.status === 409,
+    );
+    const { page: submitted } = await svc.transitionPage({ pageId: p._id, action: 'submit', draftRevision: saved.draftRevision, actor: writer });
+    await assert.rejects(
+      () => svc.transitionPage({ pageId: p._id, action: 'discard', draftRevision: saved.draftRevision, actor: writer }),
+      (err) => err.status === 409,
+    );
+    const { page: discarded } = await svc.transitionPage({ pageId: p._id, action: 'discard', draftRevision: submitted.draftRevision, actor: writer });
+    assert.equal(discarded.draftStatus, 'none');
   });
 
   test('saving during review returns the page to draft', async () => {

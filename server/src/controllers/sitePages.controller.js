@@ -61,7 +61,8 @@ export async function updateDraft(req, res, next) {
 export async function transitionPage(req, res, next) {
   try {
     if (!validId(req.params.id)) return notFound(res);
-    const result = await pages.transitionPage({ pageId: req.params.id, action: req.body?.action, actor: req.user });
+    const { action, draftRevision } = req.body || {};
+    const result = await pages.transitionPage({ pageId: req.params.id, action, draftRevision, actor: req.user });
     res.json(result);
   } catch (err) { sendError(res, next, err); }
 }

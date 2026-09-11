@@ -93,7 +93,7 @@ describe('sitePages.controller', () => {
     await ctrl.updateDraft({ params: { id }, body: { seo: { canonical: 'https://evil.com/' }, draftRevision: 0 }, user: writer }, fakeRes(), noNext);
     await ctrl.transitionPage({ params: { id }, body: { action: 'submit' }, user: writer }, fakeRes(), noNext);
     const res = fakeRes();
-    await ctrl.transitionPage({ params: { id }, body: { action: 'approve' }, user: editor }, res, noNext);
+    await ctrl.transitionPage({ params: { id }, body: { action: 'approve', draftRevision: 2 }, user: editor }, res, noNext);
     assert.equal(res._status, 422);
     assert.equal(res._body.violations[0].rule, 'canonical_off_domain');
   });
@@ -105,6 +105,26 @@ describe('sitePages.controller', () => {
     const res = fakeRes();
     await ctrl.transitionPage({ params: { id }, body: { action: 'approve' }, user: writer }, res, noNext);
     assert.equal(res._status, 403);
+  });
+
+  test('transition passes draftRevision through: stale is a 409, missing on approve is a 400, current applies', async () => {
+    const id = await faqId();
+    await ctrl.updateDraft({ params: { id }, body: { seo: { metaTitle: 'Reviewed' }, draftRevision: 0 }, user: writer }, fakeRes(), noNext);
+    await ctrl.transitionPage({ params: { id }, body: { action: 'submit' }, user: writer }, fakeRes(), noNext);
+
+    const missing = fakeRes();
+    await ctrl.transitionPage({ params: { id }, body: { action: 'approve' }, user: editor }, missing, noNext);
+    assert.equal(missing._status, 400);
+    assert.match(missing._body.error, /draftRevision/);
+
+    const stale = fakeRes();
+    await ctrl.transitionPage({ params: { id }, body: { action: 'approve', draftRevision: 1 }, user: editor }, stale, noNext);
+    assert.equal(stale._status, 409);
+
+    const ok = fakeRes();
+    await ctrl.transitionPage({ params: { id }, body: { action: 'approve', draftRevision: 2 }, user: editor }, ok, noNext);
+    assert.equal(ok._status, 200);
+    assert.equal(ok._body.page.live.seo.metaTitle, 'Reviewed');
   });
 
   test('an unknown id is a 404; a malformed id is a 404 too', async () => {

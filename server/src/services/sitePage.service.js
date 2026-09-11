@@ -113,9 +113,27 @@ async function move(page, fromStatuses, set) {
   return moved;
 }
 
-export async function transitionPage({ pageId, action, actor }) {
+/**
+ * `draftRevision` pins a transition to the draft its caller was looking at.
+ * Approve and reject require it: an approver judges a diff, and a writer can
+ * save and resubmit new content while that diff is on screen — without the
+ * pin, Approve would apply content no human reviewed. Submit and discard
+ * accept it and check it when given.
+ */
+export async function transitionPage({ pageId, action, draftRevision, actor }) {
   const page = await getPage(pageId);
   const status = page.draftStatus;
+
+  if (action === 'approve' || action === 'reject') {
+    requirePublisher(actor);
+    if (draftRevision === undefined || draftRevision === null) {
+      throw fail(`draftRevision is required to ${action} a page`, 400);
+    }
+  }
+  if (draftRevision !== undefined && draftRevision !== null) {
+    if (!Number.isInteger(draftRevision)) throw fail('draftRevision must be a whole number', 400);
+    if (draftRevision !== page.draftRevision) throw fail(STALE, 409);
+  }
 
   if (action === 'submit') {
     if (status !== 'draft') throw fail(`Only a draft can be submitted (this page is "${status}")`, 400);
@@ -128,13 +146,11 @@ export async function transitionPage({ pageId, action, actor }) {
   }
 
   if (action === 'reject') {
-    requirePublisher(actor);
     if (status !== 'in_review') throw fail('Only a page in review can be rejected', 400);
     return { page: await move(page, ['in_review'], { draftStatus: 'draft' }), build: null };
   }
 
   if (action === 'approve') {
-    requirePublisher(actor);
     if (status !== 'in_review') throw fail('Only a page in review can be approved', 400);
     const { errors } = checkSeo(page.draft?.seo, { route: page.route });
     if (errors.length) throw new PolicyError(errors);
