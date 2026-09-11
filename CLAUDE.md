@@ -253,6 +253,10 @@ Specs: `docs/superpowers/specs/2026-09-10-website-blog-cms-design.md` (blog) and
 - **Adding a page** = page file + registry entry + defaults entry (tests fail otherwise).
 - Local build without Mongo: `node website/scripts/stub-cms.mjs` then `CMS_BUILD_URL=http://127.0.0.1:4545 CMS_BUILD_TOKEN=stub npm run build`.
 - Seed once per environment: `node website/scripts/seed-site-pages.mjs --seo`. Once it has run, `live.seo` holds full copies of the defaults, so edits to `website/lib/seo/defaults.js` (or PLATFORM/SEGMENTS meta) only change the editor's placeholders — live SEO changes go through the CMS.
+- **Page content (Plan 2):** schemas in `server/src/cms/pure/schemas/` (plain data from `pure/fields.js`; only `migrate` may be a function), checked by `pure/validate.js` (shape on save, complete on submit) and `pure/pageCheck.js` (+ SEO rules + `pure/policy/` on approve and every build). Editors change copy and safe lists: locked values must equal live, fixed lists keep length and order, and a free list whose items carry a locked field can be trimmed or reordered but never grown. `SCHEMAS`, `POLICIES`, `website/lib/codeContent.js` and `website/lib/integrity.js` are empty until each wave adds its pages.
+- **Pages read copy through `getPage(route)`** (`website/lib/content.js`): the snapshot's content when the registry says `cms`, the `CODE_CONTENT` entry when `code`, tokens resolved either way.
+- **Preview builds:** submit (pages and blog posts) queues a `SiteBuild` of kind `preview`; the runner claims live builds first and publishes previews to `website/preview` (never `current`) with `CMS_MODE=preview SITE_PREVIEW=1` — drafts in the feed, banner, no analytics, `noindex`, disallow-all `robots.txt`. Served at `preview.restrobomb.com` behind basic auth.
+- **Schema version bump ⇒ run `node server/src/scripts/migrate-site-content.js` on deploy**, before the next build; the prebuild refuses content at the wrong version. Runbook: `docs/RUNBOOK-website-content-cms-deploy.md`.
 
 ### Offline hub
 
