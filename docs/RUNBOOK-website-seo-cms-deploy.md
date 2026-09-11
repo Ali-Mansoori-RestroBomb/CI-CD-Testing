@@ -9,8 +9,13 @@ No new env vars, no Nginx change, no new PM2 process.
 1. Deploy the server and restart the API and the runner:
    `pm2 restart <api> site-build-runner`
 2. Seed page SEO from the code (idempotent; never overwrites an applied value):
-   `cd website && MONGODB_URI="$(grep ^MONGODB_URI ../server/.env | cut -d= -f2-)" node scripts/seed-site-pages.mjs --seo`
-   Expect `upserted 21` on the first run, `upserted 0` afterwards.
+   `cd website && MONGODB_URI="$(grep ^MONGODB_URI ../server/.env | cut -d= -f2- | sed -e 's/^["'\'']//' -e 's/["'\'']$//')" node scripts/seed-site-pages.mjs --seo`
+   (the `sed` strips quotes around the value in `.env`, which would otherwise
+   become part of the URI). Expect `upserted 21` on the first run, `upserted 0`
+   afterwards.
+   From here on `live.seo` holds full copies of the code defaults, so editing
+   `website/lib/seo/defaults.js` (or the PLATFORM/SEGMENTS meta) only changes
+   the editor's placeholders; live SEO changes go through the CMS.
 3. Check the feed: `curl -s -H "x-cms-build-token: $CMS_BUILD_TOKEN" "$CMS_BUILD_URL/pages" | head -c 400`
    — 21 pages, `/faq` carrying its metaTitle.
 4. Trigger a build (approve any trivial page edit, or publish a post) and watch

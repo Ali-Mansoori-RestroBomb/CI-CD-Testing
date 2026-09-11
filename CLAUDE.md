@@ -252,7 +252,7 @@ Specs: `docs/superpowers/specs/2026-09-10-website-blog-cms-design.md` (blog) and
 - **Website build**: `prebuild`/`predev` run `website/scripts/fetch-cms-snapshot.mjs` → `website/.cms/pages.json` (deleted on any failure). Pages call `pageMetadata('<route>')`, posts `postMetadata(post)` (`website/lib/seo/meta.js`); code defaults live in `website/lib/seo/defaults.js`. Tokens `{priceFrom}` `{pricePeriod}` `{priceLine}` `{outletsLive}` (`{competitorName}` on `/vs/*`).
 - **Adding a page** = page file + registry entry + defaults entry (tests fail otherwise).
 - Local build without Mongo: `node website/scripts/stub-cms.mjs` then `CMS_BUILD_URL=http://127.0.0.1:4545 CMS_BUILD_TOKEN=stub npm run build`.
-- Seed once per environment: `node website/scripts/seed-site-pages.mjs --seo`.
+- Seed once per environment: `node website/scripts/seed-site-pages.mjs --seo`. Once it has run, `live.seo` holds full copies of the defaults, so edits to `website/lib/seo/defaults.js` (or PLATFORM/SEGMENTS meta) only change the editor's placeholders — live SEO changes go through the CMS.
 
 ### Offline hub
 
