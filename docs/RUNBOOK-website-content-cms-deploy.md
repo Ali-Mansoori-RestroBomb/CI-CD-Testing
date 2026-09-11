@@ -69,9 +69,11 @@ Optional runner env (defaults shown): `WEBSITE_PREVIEW_RELEASES_DIR=/var/www/res
 cd /var/www/restrobomb/server && node src/scripts/migrate-site-content.js
 ```
 
-This release has no schemas, so it prints `migrated 0 page(s)`. Run it anyway to
-confirm it connects. From the first wave on, run it on **every** deploy, before
-the next build: the build refuses content at the wrong schema version.
+This release has no schemas, so every page is still on code and it prints
+`[migrate-site-content] migrated 0 page(s); 21 page(s) have no content schema
+yet` (21 = every `SitePage` in the collection). Run it anyway to confirm it
+connects. From the first wave on, run it on **every** deploy, before the next
+build: the build refuses content at the wrong schema version.
 
 ## 6. Verify
 
