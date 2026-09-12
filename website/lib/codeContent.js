@@ -10,4 +10,9 @@
  * lib/schemaData.test.js proves the fit before anything is seeded.
  */
 
-export const CODE_CONTENT = {};
+import { PRIVACY_PAGE, TERMS_PAGE } from '../data/pages/legal.js';
+
+export const CODE_CONTENT = {
+  '/privacy': PRIVACY_PAGE,
+  '/terms': TERMS_PAGE,
+};

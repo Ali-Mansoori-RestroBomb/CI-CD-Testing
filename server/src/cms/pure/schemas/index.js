@@ -20,8 +20,11 @@
 
 import { FIELD_TYPES } from '../fields.js';
 import { TOKENS } from '../tokens.js';
+import legal from './legal.js';
 
-export const SCHEMAS = {};
+export const SCHEMAS = {
+  legal,
+};
 
 export function schemaFor(key, schemas = SCHEMAS) {
   return Object.hasOwn(schemas, key) ? schemas[key] : null;

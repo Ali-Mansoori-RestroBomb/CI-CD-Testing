@@ -17,6 +17,7 @@
 
 import { contentStrings } from './strings.js';
 import { PRICE_FROM } from '../siteConstants.js';
+import { LEGAL_POLICIES } from './legal.js';
 
 /** Same pattern website/lib/pricing.test.js sweeps the source tree with. */
 const PRICE_FIGURE = /₹\s?\d[\d,]{2,}/g;
@@ -51,7 +52,9 @@ function pricingBoasts(content, { schema }) {
 
 export const SITEWIDE = [priceFigures, pricingBoasts];
 
-export const POLICIES = {};
+export const POLICIES = {
+  legal: LEGAL_POLICIES,
+};
 
 export function checkContent({ schema, content, route = '', policies = POLICIES }) {
   const own = Object.hasOwn(policies, schema.key) ? policies[schema.key] : [];
