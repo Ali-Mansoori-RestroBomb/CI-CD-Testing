@@ -11,8 +11,10 @@
  */
 
 import { PRIVACY_PAGE, TERMS_PAGE } from '../data/pages/legal.js';
+import { GLOSSARY_PAGE } from '../data/pages/glossary.js';
 
 export const CODE_CONTENT = {
   '/privacy': PRIVACY_PAGE,
   '/terms': TERMS_PAGE,
+  '/glossary': GLOSSARY_PAGE,
 };

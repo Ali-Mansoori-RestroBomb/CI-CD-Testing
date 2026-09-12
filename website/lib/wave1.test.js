@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 
 import { CODE_CONTENT } from './codeContent.js';
 import { PRIVACY, TERMS, LEGAL_UPDATED } from '../data/legal.js';
+import { GLOSSARY } from '../data/glossary.js';
 
 describe('/privacy and /terms', () => {
   test('carry every section of today\'s policy, dated as today', () => {
@@ -19,5 +20,17 @@ describe('/privacy and /terms', () => {
       assert.equal(page.updated, LEGAL_UPDATED);
       assert.deepEqual(page.sections, source.sections.map((s) => ({ h: s.h, p: s.p })));
     }
+  });
+});
+
+describe('/glossary', () => {
+  test('carries every term of today\'s glossary, in order, with today\'s heading', () => {
+    const page = CODE_CONTENT['/glossary'];
+    assert.ok(page, '/glossary has no code content');
+    assert.equal(page.hero.eyebrow, 'Glossary');
+    assert.equal(page.hero.title, 'The words the software uses,');
+    assert.equal(page.hero.titleAccent, 'in plain ones.');
+    assert.equal(page.seeItWorking, 'See it working');
+    assert.deepEqual(page.terms, GLOSSARY.map((t) => ({ term: t.term, full: t.full ?? '', definition: t.definition, related: t.related ?? '' })));
   });
 });
