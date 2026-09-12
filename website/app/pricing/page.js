@@ -9,7 +9,7 @@ import DemoForm from '../../components/site/DemoForm';
 import Faq from '../../components/site/Faq';
 import PlanMatrix from '../../components/site/PlanMatrix';
 import StructuredData from '../../components/StructuredData';
-import { IN_EVERY_PLAN, WHY_QUOTED, PRICING_FAQS, PRICE_FROM, PRICE_PERIOD } from '../../data/pricing';
+import { getPage } from '../../lib/content.js';
 import { breadcrumbSchema, faqPageSchema } from '../../lib/seo/schema';
 import { pageMetadata } from '../../lib/seo/meta.js';
 
@@ -25,6 +25,7 @@ import { pageMetadata } from '../../lib/seo/meta.js';
 export const generateMetadata = () => pageMetadata('/pricing');
 
 export default function PricingPage() {
+  const page = getPage('/pricing');
   const crumbs = breadcrumbSchema([
     { name: 'Home', url: '/' },
     { name: 'Pricing', url: '/pricing' },
@@ -33,18 +34,14 @@ export default function PricingPage() {
   return (
     <main className="relative bg-void text-hi">
       <StructuredData data={crumbs} />
-      <StructuredData data={faqPageSchema(PRICING_FAQS)} />
+      <StructuredData data={faqPageSchema(page.faqs)} />
       <MeshBackdrop />
       <SiteNav />
 
       <section className="relative z-10 pt-14 pb-12 md:pt-20">
         <div className="mx-auto w-[min(1100px,92%)]">
           <Reveal>
-            <SectionIntro
-              eyebrow="Pricing"
-              title={<>Starts at {PRICE_FROM} <span className="text-mesh-ember">{PRICE_PERIOD}.</span></>}
-              sub="Per outlet, with unlimited devices and unlimited staff logins. No setup fee, no hardware to buy from us, and no commission on your own orders. What it comes to for you depends on what you actually run, so we quote it in fifteen minutes rather than guess it on a page."
-            />
+            <SectionIntro eyebrow={page.hero.eyebrow} title={page.hero.title} titleAccent={page.hero.titleAccent} sub={page.hero.sub} />
           </Reveal>
 
           <Reveal delay={120}>
@@ -54,13 +51,13 @@ export default function PricingPage() {
                 data-track="pricing_quote"
                 className="inline-flex rounded-full bg-gradient-to-b from-white to-[#e8e2ff] px-6 py-3 text-[14px] font-semibold text-[#170d2e] transition-opacity hover:opacity-90"
               >
-                Get your number
+                {page.hero.quoteCta}
               </a>
               <a
                 href="/features/qr-ordering"
                 className="inline-flex rounded-full border border-glassline px-6 py-3 text-[14px] font-semibold text-hi transition-colors hover:border-ember/40"
               >
-                See what it does first
+                {page.hero.exploreCta}
               </a>
             </div>
           </Reveal>
@@ -71,15 +68,15 @@ export default function PricingPage() {
         <div className="mx-auto grid w-[min(1100px,92%)] gap-10 lg:grid-cols-[minmax(0,.8fr)_minmax(0,1.2fr)] lg:gap-16">
           <Reveal>
             <h2 className="text-[26px] font-semibold leading-[1.12] tracking-[-.032em] text-hi md:text-[32px]">
-              Why we quote it
+              {page.why.title}
             </h2>
             <p className="mt-3 max-w-[42ch] text-[13.5px] leading-relaxed text-mid">
-              A missing price usually means an expensive one, so here is the actual reason.
+              {page.why.sub}
             </p>
           </Reveal>
           <Reveal delay={70}>
             <ol className="space-y-6">
-              {WHY_QUOTED.map((w, i) => (
+              {page.why.items.map((w, i) => (
                 <li key={w.title} className="flex gap-4">
                   <span className="mt-0.5 w-5 shrink-0 font-mono text-[12px] tabular-nums text-low">{String(i + 1).padStart(2, '0')}</span>
                   <span>
@@ -97,15 +94,13 @@ export default function PricingPage() {
         <div className="mx-auto w-[min(1100px,92%)]">
           <Reveal>
             <h2 className="text-[26px] font-semibold leading-[1.12] tracking-[-.032em] text-hi md:text-[32px]">
-              What separates the tiers
+              {page.tiersIntro.title}
             </h2>
             <p className="mt-3 max-w-[62ch] text-[14px] leading-relaxed text-mid">
-              The number is quoted, but what you would actually be getting is not a secret. Pick the
-              kind of place you run and here is every tier, line by line, read off the same config
-              the product gates on.
+              {page.tiersIntro.sub}
             </p>
           </Reveal>
-          <div className="mt-8"><PlanMatrix /></div>
+          <div className="mt-8"><PlanMatrix segments={page.segments} footer={page.matrixFooter} /></div>
         </div>
       </section>
 
@@ -113,15 +108,15 @@ export default function PricingPage() {
         <div className="mx-auto grid w-[min(1100px,92%)] gap-10 lg:grid-cols-[minmax(0,.8fr)_minmax(0,1.2fr)] lg:gap-16">
           <Reveal>
             <h2 className="text-[26px] font-semibold leading-[1.12] tracking-[-.032em] text-hi md:text-[32px]">
-              In it at every size
+              {page.everyPlan.title}
             </h2>
             <p className="mt-3 max-w-[42ch] text-[13.5px] leading-relaxed text-mid">
-              Whatever your quote comes to, none of this is the upgrade. It is the floor.
+              {page.everyPlan.sub}
             </p>
           </Reveal>
           <Reveal delay={70}>
             <ul className="grid gap-3 sm:grid-cols-2">
-              {IN_EVERY_PLAN.map((line) => (
+              {page.everyPlan.items.map((line) => (
                 <li key={line} className="flex gap-2.5 text-[13.5px] leading-relaxed text-mid">
                   <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="mt-[4px] shrink-0 text-mesh-ember" aria-hidden="true">
                     <path d="M3 8.5l3.2 3.2L13 4.8" />
@@ -136,8 +131,8 @@ export default function PricingPage() {
 
       <section className="relative z-10 border-t border-glassline py-14">
         <div className="mx-auto w-[min(820px,92%)]">
-          <Reveal><h2 className="text-[26px] font-semibold leading-[1.12] tracking-[-.032em] text-hi md:text-[32px]">Questions people actually ask</h2></Reveal>
-          <Reveal delay={70}><div className="mt-7"><Faq items={PRICING_FAQS} /></div></Reveal>
+          <Reveal><h2 className="text-[26px] font-semibold leading-[1.12] tracking-[-.032em] text-hi md:text-[32px]">{page.faqTitle}</h2></Reveal>
+          <Reveal delay={70}><div className="mt-7"><Faq items={page.faqs} /></div></Reveal>
         </div>
       </section>
 
@@ -145,9 +140,9 @@ export default function PricingPage() {
         <div className="mx-auto w-[min(680px,93%)]">
           <Reveal>
             <div className="mb-10 text-center">
-              <h2 className="text-[30px] font-semibold leading-[1.1] tracking-[-.032em] text-hi md:text-[38px]">Get your number.</h2>
+              <h2 className="text-[30px] font-semibold leading-[1.1] tracking-[-.032em] text-hi md:text-[38px]">{page.quote.title}</h2>
               <p className="mt-4 text-[15px] text-mid">
-                Fifteen minutes on your own menu and your own channels, and you leave with one figure for the year — including when the answer is that you need less than you thought.
+                {page.quote.sub}
               </p>
             </div>
           </Reveal>

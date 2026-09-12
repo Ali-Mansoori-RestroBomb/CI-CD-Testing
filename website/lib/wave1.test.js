@@ -9,6 +9,9 @@ import { CODE_CONTENT } from './codeContent.js';
 import { PRIVACY, TERMS, LEGAL_UPDATED } from '../data/legal.js';
 import { GLOSSARY } from '../data/glossary.js';
 import { FAQ_CATEGORIES } from '../data/faqs.js';
+import { IN_EVERY_PLAN, WHY_QUOTED, PRICING_FAQS, TIERS, PRICE_LINE } from '../data/pricing.js';
+import { resolveContentTokens } from './content.js';
+import { tokenValues } from './seo/tokens.js';
 
 describe('/privacy and /terms', () => {
   test('carry every section of today\'s policy, dated as today', () => {
@@ -72,5 +75,26 @@ describe('/book-demo', () => {
       chatPrompt: 'Prefer chat?',
       chatLink: 'WhatsApp us instead',
     });
+  });
+});
+
+describe('/pricing', () => {
+  test('carries today\'s reasons, plan list, FAQ and every comparison table', () => {
+    const page = CODE_CONTENT['/pricing'];
+    assert.ok(page, '/pricing has no code content');
+    assert.deepEqual(page.why.items, WHY_QUOTED.map((w) => ({ title: w.title, line: w.line })));
+    assert.deepEqual(page.everyPlan.items, IN_EVERY_PLAN);
+    assert.deepEqual(page.faqs.map((f) => f.q), PRICING_FAQS.map((f) => f.q));
+    assert.deepEqual(page.segments.map((s) => s.key), TIERS.map((t) => t.key));
+    assert.deepEqual(page.segments[0].groups[0].rows[0], { label: TIERS[0].groups[0].rows[0].label, cells: TIERS[0].groups[0].rows[0].cells });
+  });
+
+  test('the price is written as tokens, and resolves to today\'s figure', () => {
+    const page = CODE_CONTENT['/pricing'];
+    assert.equal(page.hero.title, 'Starts at {priceFrom}');
+    assert.equal(page.hero.titleAccent, '{pricePeriod}.');
+    assert.match(page.faqs[0].a, /\{priceLine\} is the floor/);
+    const resolved = resolveContentTokens(page, tokenValues('/pricing'));
+    assert.ok(resolved.faqs[0].a.includes(`${PRICE_LINE} is the floor`));
   });
 });

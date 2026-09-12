@@ -25,6 +25,7 @@ import glossary from './glossary.js';
 import faq from './faq.js';
 import blogIndex from './blogIndex.js';
 import bookDemo from './bookDemo.js';
+import pricing from './pricing.js';
 
 export const SCHEMAS = {
   legal,
@@ -32,6 +33,7 @@ export const SCHEMAS = {
   faq,
   blogIndex,
   bookDemo,
+  pricing,
 };
 
 export function schemaFor(key, schemas = SCHEMAS) {

@@ -15,6 +15,7 @@ import { GLOSSARY_PAGE } from '../data/pages/glossary.js';
 import { FAQ_PAGE } from '../data/pages/faq.js';
 import { BLOG_INDEX_PAGE } from '../data/pages/blogIndex.js';
 import { BOOK_DEMO_PAGE } from '../data/pages/bookDemo.js';
+import { PRICING_PAGE } from '../data/pages/pricing.js';
 
 export const CODE_CONTENT = {
   '/privacy': PRIVACY_PAGE,
@@ -23,4 +24,5 @@ export const CODE_CONTENT = {
   '/faq': FAQ_PAGE,
   '/blog': BLOG_INDEX_PAGE,
   '/book-demo': BOOK_DEMO_PAGE,
+  '/pricing': PRICING_PAGE,
 };
