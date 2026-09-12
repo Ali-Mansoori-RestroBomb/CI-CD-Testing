@@ -21,6 +21,21 @@ function sendError(res, next, err) {
 const validId = (id) => mongoose.isValidObjectId(id);
 const notFound = (res) => res.status(404).json({ error: 'Page not found' });
 
+const sameJson = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+/**
+ * One draft covers a page's SEO and its content. The list shows them apart:
+ * each part the draft actually changes takes the draft's status.
+ */
+function partStates(page) {
+  if (!page.draft || page.draftStatus === 'none') return { seoState: 'live', contentState: 'live' };
+  const pending = page.draftStatus;
+  return {
+    seoState: sameJson(page.draft.seo, page.live?.seo) ? 'live' : pending,
+    contentState: sameJson(page.draft.content, page.live?.content) ? 'live' : pending,
+  };
+}
+
 function summary(page) {
   const entry = routeEntry(page.route) || {};
   return {
@@ -29,6 +44,7 @@ function summary(page) {
     label: page.label,
     group: page.group,
     draftStatus: page.draftStatus,
+    ...partStates(page),
     contentSource: entry.contentSource || 'code',
     wave: entry.wave ?? null,
     hasLiveSeo: !!page.live?.seo,

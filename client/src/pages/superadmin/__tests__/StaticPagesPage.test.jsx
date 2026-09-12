@@ -9,9 +9,9 @@ vi.mock('../../../api/sitePages.js');
 vi.mock('../SiteBuildCard.jsx', () => ({ default: () => <div>build card</div> }));
 
 const ROWS = [
-  { _id: 's', route: '@shared', label: 'Shared blocks (nav, footer, demo form, templates)', group: 'Global', draftStatus: 'none', contentSource: 'code', wave: 3, lastAppliedAt: null },
-  { _id: 'h', route: '/', label: 'Home', group: 'Core', draftStatus: 'draft', contentSource: 'code', wave: 3, lastAppliedAt: null },
-  { _id: 'f', route: '/faq', label: 'FAQ', group: 'Resources', draftStatus: 'in_review', contentSource: 'code', wave: 1, lastAppliedAt: '2026-09-01T10:00:00Z' },
+  { _id: 's', route: '@shared', label: 'Shared blocks (nav, footer, demo form, templates)', group: 'Global', draftStatus: 'none', seoState: 'live', contentState: 'live', contentSource: 'code', wave: 3, lastAppliedAt: null },
+  { _id: 'h', route: '/', label: 'Home', group: 'Core', draftStatus: 'draft', seoState: 'draft', contentState: 'draft', contentSource: 'code', wave: 3, lastAppliedAt: null },
+  { _id: 'f', route: '/faq', label: 'FAQ', group: 'Resources', draftStatus: 'in_review', seoState: 'in_review', contentState: 'live', contentSource: 'code', wave: 1, lastAppliedAt: '2026-09-01T10:00:00Z' },
 ];
 
 describe('StaticPagesPage', () => {
@@ -39,5 +39,15 @@ describe('StaticPagesPage', () => {
     render(<MemoryRouter><StaticPagesPage /></MemoryRouter>);
     const shared = (await screen.findByText(/shared blocks/i)).closest('a');
     expect(within(shared).getByText('Live')).toBeInTheDocument();
+  });
+
+  test('each row shows its SEO and its content state; shared blocks have no SEO chip', async () => {
+    render(<MemoryRouter><StaticPagesPage /></MemoryRouter>);
+    const faq = (await screen.findByText('FAQ')).closest('a');
+    expect(within(faq).getByText('SEO').nextSibling).toHaveTextContent('In review');
+    expect(within(faq).getByText('Content').nextSibling).toHaveTextContent('Live');
+    const shared = screen.getByText(/shared blocks/i).closest('a');
+    expect(within(shared).queryByText('SEO')).toBeNull();
+    expect(within(shared).getByText('Content').nextSibling).toHaveTextContent('Live');
   });
 });

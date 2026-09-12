@@ -4,10 +4,20 @@ import * as pagesApi from '../../api/sitePages.js';
 import SiteBuildCard from './SiteBuildCard.jsx';
 
 const STATE = {
-  none: { label: 'Live', cls: 'bg-emerald-50 text-emerald-600' },
+  live: { label: 'Live', cls: 'bg-emerald-50 text-emerald-600' },
   draft: { label: 'Draft', cls: 'bg-gray-100 text-gray-500' },
   in_review: { label: 'In review', cls: 'bg-amber-50 text-amber-600' },
 };
+
+function Chip({ name, state }) {
+  const s = STATE[state] || STATE.live;
+  return (
+    <span className="inline-flex items-center gap-1">
+      <span className="text-[11px] text-gray-400">{name}</span>
+      <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${s.cls}`}>{s.label}</span>
+    </span>
+  );
+}
 
 /** Keep the server's registry order, grouping consecutive rows. */
 function grouped(rows) {
@@ -53,13 +63,13 @@ export default function StaticPagesPage() {
           <h2 className="text-sm font-semibold uppercase tracking-wide text-gray-500">{group.name}</h2>
           <ul className="divide-y rounded-lg border bg-white">
             {group.rows.map((p) => {
-              const state = STATE[p.draftStatus] || STATE.none;
               return (
                 <li key={p._id}>
                   <Link to={`/superadmin/pages/${p._id}`} className="flex flex-wrap items-center gap-3 px-4 py-3 hover:bg-gray-50">
                     <span className="font-medium text-gray-900">{p.label}</span>
                     <span className="font-mono text-xs text-gray-400">{p.route}</span>
-                    <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${state.cls}`}>{state.label}</span>
+                    {p.route !== '@shared' && <Chip name="SEO" state={p.seoState} />}
+                    <Chip name="Content" state={p.contentState} />
                     <span className="rounded bg-gray-50 px-2 py-0.5 text-[11px] text-gray-500">
                       {p.contentSource === 'cms' ? 'Content from CMS' : 'Content from code'}
                     </span>

@@ -197,4 +197,23 @@ describe('sitePages.controller', () => {
     await ctrl.requestPreview({ params: { id: 'nope' }, user: writer }, res, noNext);
     assert.equal(res._status, 404);
   });
+
+  test('GET /pages reports SEO and content states separately', async () => {
+    const id = await faqId();
+    await SitePage.updateOne({ _id: id }, {
+      $set: {
+        live: { seo: { metaTitle: 'Live' }, content: { hero: { title: 'Same' } }, schemaVersion: 1 },
+        draft: { seo: { metaTitle: 'Changed' }, content: { hero: { title: 'Same' } }, schemaVersion: 1 },
+        draftStatus: 'in_review',
+      },
+    });
+    const res = fakeRes();
+    await ctrl.listPages({ user: writer }, res, noNext);
+    const faq = res._body.pages.find((p) => p.route === '/faq');
+    assert.equal(faq.seoState, 'in_review');
+    assert.equal(faq.contentState, 'live');
+    const pricing = res._body.pages.find((p) => p.route === '/pricing');
+    assert.equal(pricing.seoState, 'live');
+    assert.equal(pricing.contentState, 'live');
+  });
 });
