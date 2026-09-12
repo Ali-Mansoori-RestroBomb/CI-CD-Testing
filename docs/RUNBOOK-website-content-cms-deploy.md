@@ -109,3 +109,41 @@ build: the build refuses content at the wrong schema version.
 The preview site is separate; removing its vhost removes it. A live rollback is
 unchanged (dashboard → build card → Roll back). Builds queued before this
 release have no `kind` and run as live builds.
+
+## Wave 1 cutover (Plan 3)
+
+Home, Pricing, FAQ, Glossary, Privacy, Terms, Book a demo and the Blog index
+move to the CMS. From this release a site build **needs their content in the
+CMS**: a build with it missing fails (the live site keeps serving the last good
+release), so the seed runs before anything builds.
+
+1. Deploy the server and website code. **Do not restart the runner yet.**
+2. Seed wave 1's content — idempotent, never overwrites an edit already made
+   in the CMS:
+
+   ```bash
+   cd /var/www/restrobomb/website
+   MONGODB_URI="$(grep ^MONGODB_URI ../server/.env | cut -d= -f2- | sed -e 's/^["'\'']//' -e 's/["'\'']$//')" \
+     node scripts/seed-site-pages.mjs --wave 1
+   ```
+
+   Expect `wave 1: wrote content for 8 page(s); 0 already had content`. A
+   second run prints `wrote content for 0 page(s); 8 already had content`. If it
+   says to run `--seo` first, run the SEO seed (Plan 1 runbook), then this.
+3. Run the content migration (a no-op today, but part of every deploy):
+   `cd ../server && node src/scripts/migrate-site-content.js`
+4. Restart the API and the runner together: `pm2 restart <api-process> restrobomb-site-builder`.
+5. Trigger a build (approve any trivial page edit) and watch the build card.
+   The log shows `[cms] snapshot: 21 page(s)`.
+6. Spot-check that nothing changed: `/`, `/pricing`, `/faq` read exactly as
+   before. In the dashboard, Static Pages → FAQ → Content is now an editable
+   form, and each row shows "SEO" and "Content" states.
+
+Rollback: revert the commit `feat(cms): wave 1 — …` and redeploy. The pages go
+back to code; the content already in the CMS stays and is used again on the
+next cutover. The release rollback on the build card restores the previous
+HTML instantly while that happens.
+
+After a week of the pages being edited from the CMS without trouble, the
+spec's cutover step 5 — deleting the wave's `data/` exports and the
+`data/pages/` modules they feed — is a separate change.
