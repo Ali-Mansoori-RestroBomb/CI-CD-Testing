@@ -32,7 +32,7 @@ function partStates(page) {
   const pending = page.draftStatus;
   return {
     seoState: sameJson(page.draft.seo, page.live?.seo) ? 'live' : pending,
-    contentState: sameJson(page.draft.content, page.live?.content) ? 'live' : pending,
+    contentState: page.draft.content == null || sameJson(page.draft.content, page.live?.content) ? 'live' : pending,
   };
 }
 

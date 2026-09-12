@@ -231,4 +231,20 @@ describe('sitePages.controller', () => {
     assert.equal(pricing.seoState, 'live');
     assert.equal(pricing.contentState, 'live');
   });
+
+  test('a draft with no content change (draft.content: null) reports contentState live even before the wave is seeded', async () => {
+    const id = await faqId();
+    await SitePage.updateOne({ _id: id }, {
+      $set: {
+        live: { seo: { metaTitle: 'Live' }, content: { hero: { title: 'Same' } }, schemaVersion: 1 },
+        draft: { seo: { metaTitle: 'Changed' }, content: null, schemaVersion: 1 },
+        draftStatus: 'in_review',
+      },
+    });
+    const res = fakeRes();
+    await ctrl.listPages({ user: writer }, res, noNext);
+    const faq = res._body.pages.find((p) => p.route === '/faq');
+    assert.equal(faq.seoState, 'in_review');
+    assert.equal(faq.contentState, 'live');
+  });
 });
