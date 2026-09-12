@@ -147,6 +147,15 @@ export const requireCaptain = [authenticate, requireRestaurantRole('owner', 'man
 export const requireBilling = [authenticate, requireRestaurantRole('owner', 'manager', 'cashier'), enforceModulePermissions];
 /** Table map data (active-by-table). Cashier can see table status / asked for bill. */
 export const requireTableMapOrBilling = [authenticate, requireRestaurantRole('owner', 'manager', 'supervisor', 'cashier', 'captain'), enforceModulePermissions];
+/**
+ * Cancelling a whole order or voiding a line.
+ *
+ * Deliberately narrower than requireTableMapOrBilling, which fronts the same
+ * route file for punching/moving/rounds: a captain runs the floor and can
+ * touch a running order every other way that guard allows, but writing off a
+ * bill is a manager-level call, not a floor one.
+ */
+export const requireOrderCancel = [authenticate, requireRestaurantRole('owner', 'manager', 'supervisor', 'cashier'), enforceModulePermissions];
 /** Financial reports the accountant reviews (GST, shift summaries). P&L uses requireOwnerOrAccountant. Shift *close* stays owner/manager (operational). */
 export const requireReports = [authenticate, requireRestaurantRole('owner', 'manager', 'accountant'), enforceModulePermissions];
 /** Expense ledger read + record. Cashier and supervisor record petty cash; accountant reviews/records. Approve / void / settings stay owner(-or-manager). */

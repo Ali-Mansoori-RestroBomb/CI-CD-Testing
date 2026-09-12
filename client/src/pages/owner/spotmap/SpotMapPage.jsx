@@ -29,6 +29,7 @@ import { splitFlashLanes } from './flashLanes.js';
 import { businessToday } from '../../../utils/businessDay.js';
 import LuckyBillCounter from '../../../components/LuckyBillCounter.jsx';
 import OrderScreen from './OrderScreen.jsx';
+import SuperFlashScreen from './SuperFlashScreen.jsx';
 import RunningOrderSheet from './RunningOrderSheet.jsx';
 import SettleSheet from './SettleSheet.jsx';
 import AddSpotModal from './AddSpotModal.jsx';
@@ -66,7 +67,7 @@ function useFillHeight() {
   return [ref, h];
 }
 
-export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
+export default function SpotMapPage({ fullscreen = false, onFlowChange, onHeaderAvatarChange }) {
   const user = useAuthStore((s) => s.user);
   // Mirrors requireOwnerOrManager on POST /tables — see SpotGrid (#20).
   const canAddSpot = ['owner', 'manager'].includes(user?.role);
@@ -129,11 +130,25 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
   const [addSpotOpen, setAddSpotOpen] = useState(false);
   const [parkedOpen, setParkedOpen] = useState(false);
 
+  // Super Flash POS IS the takeaway screen (no token-lane home to land on
+  // first — see the render branch below), so it's never reached by setting
+  // `ordering` the way every other flow here is. Its own fixed-bottom Pay bar
+  // would otherwise sit under (or fight with) the global mobile tab bar the
+  // same way every other full-screen POS flow's bottom bar does.
+  const superFlashActive = fastOrderMode === 'takeaway' && (restaurant?.settings?.fastPos?.punchScreen || 'standard') === 'super';
+
   // Tell the /pos shell whether a flow (order screen / running sheet / settle) is
   // open — it hides the floating tab bar so tabs can't be switched mid-flow and
   // the bar never floats over a modal.
-  const flowActive = Boolean(ordering || sheet || settling || settlingOrder || parkedOpen || tokenTab || paidToken);
+  const flowActive = Boolean(ordering || sheet || settling || settlingOrder || parkedOpen || tokenTab || paidToken || superFlashActive);
   useEffect(() => { onFlowChange?.(flowActive); }, [flowActive, onFlowChange]);
+  // Precisely "SuperFlashScreen or OrderScreen is mounted" (narrower than
+  // flowActive, which also covers sheets open over the spot-grid home) — those
+  // two screens render their own inline "Signed in as" avatar in their header,
+  // so /pos's floating one should stand down only while one of them owns the
+  // screen, not for every sheet/modal.
+  const hasOwnHeaderAvatar = Boolean(ordering) || superFlashActive;
+  useEffect(() => { onHeaderAvatarChange?.(hasOwnHeaderAvatar); }, [hasOwnHeaderAvatar, onHeaderAvatarChange]);
   // A full-screen POS flow (OrderScreen/SettleSheet/running sheet) owns the bottom with
   // its own cart/settle bar — hide the global mobile tab bar so the two don't overlap.
   const setBottomNavHidden = useUiStore((s) => s.setBottomNavHidden);
@@ -629,11 +644,44 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
   ) : null;
 
   if (fastOrderMode === 'takeaway') {
+    // Super Flash POS IS the whole screen for this mode — no token-lane home
+    // to land on first, no "New order" tap to reach it, and no add-to-open-
+    // token flow to route around (SettleSheet always collects payment before
+    // punch inside SuperFlashScreen, so nothing punched here is ever left
+    // open/unpaid — there is no "continue" case). `onPunched` just refreshes
+    // the background token/order lists and stays put; SuperFlashScreen
+    // already clears its own cart after a successful punch, so the screen is
+    // immediately ready for the next customer. Mirrors the shape of QsrPosPage
+    // (the equivalent single-screen counter POS) rather than FlashHome's
+    // multi-lane model.
+    if (superFlashActive) {
+      return (
+        <div ref={fillRef} style={fillH ? { height: fillH } : undefined} className="flex flex-col">
+          <SuperFlashScreen
+            restaurantId={restaurantId}
+            target={takeawayTarget}
+            menu={menu}
+            categoryColors={categoryColors}
+            presetCharges={presetCharges}
+            offers={offers}
+            restaurant={restaurant}
+            fastKeys={fastKeys}
+            initialCart={[]}
+            onPunched={refresh}
+            onHold={handleHold}
+            fullscreen={fullscreen}
+            user={user}
+          />
+        </div>
+      );
+    }
+
     if (ordering) {
       return (
         <div ref={fillRef} style={fillH ? { height: fillH } : undefined} className="flex flex-col">
           <OrderScreen
             fullscreen={fullscreen}
+            user={user}
             restaurantId={restaurantId}
             // `ordering` IS the target in this branch — a plain counter target from
             // "New order", a parked cart's own target on resume, or a token carrying
@@ -704,6 +752,7 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
       <div ref={fillRef} style={fillH ? { height: fillH } : undefined} className="flex flex-col">
         <OrderScreen
           fullscreen={fullscreen}
+          user={user}
           restaurantId={restaurantId}
           target={target}
           menu={menu}
@@ -771,8 +820,12 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
           const counts = spotCounts(tables); // counts read the FULL set so they don't change while filtering
           // Status dot per chip — these ARE the colour legend now (the old KEY strip is gone).
           const DOT = { free: '#22c55e', running: '#f59e0b', bill: '#6b7280' };
+          // pl-16 when fullscreen clears FullScreenPos's floating fixed 44px
+          // "Signed in as" avatar (absolute top-2 left-2) — this row scrolls
+          // with the grid, but starts flush at the top on load, same as every
+          // other fullscreen header this avatar had to be cleared from.
           return (
-            <div className="mb-3 flex items-center gap-1.5 md:overflow-x-auto" role="tablist" aria-label="Filter spots">
+            <div className={`mb-3 flex items-center gap-1.5 md:overflow-x-auto ${fullscreen ? 'pl-16' : ''}`} role="tablist" aria-label="Filter spots">
               {SPOT_FILTERS.map((f) => {
                 const active = spotFilter === f.key;
                 return (

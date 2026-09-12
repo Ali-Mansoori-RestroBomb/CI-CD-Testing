@@ -1,0 +1,285 @@
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+vi.mock('../../../../api/axiosInstance.js', () => ({
+  default: { post: vi.fn(() => Promise.resolve({ data: { order: { _id: 'o1' } } })) },
+}));
+
+import axios from '../../../../api/axiosInstance.js';
+import SuperFlashScreen from '../SuperFlashScreen.jsx';
+
+const menu = [
+  { _id: 'm1', name: 'Cold Coffee', price: 120, category: 'Beverages', isAvailable: true },
+  { _id: 'm2', name: 'Fries', price: 99, category: 'Snacks', isAvailable: true },
+];
+
+const props = (over = {}) => ({
+  restaurantId: 'r1',
+  target: { label: 'Counter' },
+  menu,
+  categoryColors: {},
+  presetCharges: [],
+  offers: [],
+  restaurant: { _id: 'r1', settings: { fastPos: { captureCustomer: true } } },
+  fastKeys: {},
+  initialCart: [],
+  onPunched: vi.fn(),
+  onBack: vi.fn(),
+  onHold: vi.fn(),
+  ...over,
+});
+
+// SuperFlashScreen renders BOTH a desktop cart sidebar and a mobile bottom bar at once
+// (visibility between them is CSS-media-query-only via Tailwind `hidden`/`md:hidden`,
+// which jsdom does not evaluate) — so "empty cart" text and the "Pay" button each exist
+// twice in the DOM once mounted. Queries below use getAllBy*/within to disambiguate
+// rather than assuming a single match, matching the pattern OrderScreen's own tests use
+// for its dual desktop/mobile cart layout.
+describe('SuperFlashScreen', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('shows an empty-cart state and no Pay button with nothing punched yet', () => {
+    render(<SuperFlashScreen {...props()} />);
+    expect(screen.getAllByText(/cart empty/i).length).toBeGreaterThan(0);
+    expect(screen.queryAllByRole('button', { name: /^pay$/i })).toHaveLength(0);
+  });
+
+  it('adding an item shows the running total and a Pay button, no "view cart" step', () => {
+    render(<SuperFlashScreen {...props()} />);
+    fireEvent.click(screen.getByRole('button', { name: /Cold Coffee/ }));
+    expect(screen.getAllByText('₹120').length).toBeGreaterThan(0);
+    expect(screen.getAllByRole('button', { name: /^pay$/i }).length).toBeGreaterThan(0);
+  });
+
+  it('tapping Pay opens SettleSheet with the cart as lineItems', () => {
+    render(<SuperFlashScreen {...props()} />);
+    fireEvent.click(screen.getByRole('button', { name: /Cold Coffee/ }));
+    fireEvent.click(screen.getAllByRole('button', { name: /^pay$/i })[0]);
+    // SettleSheet's own primary CTA carries the "Pay & punch" primaryLabel passed to it —
+    // that's the real rendered text (SettleSheet has no "Confirm" button anywhere).
+    expect(screen.getByText(/pay & punch/i)).toBeInTheDocument();
+    const dialog = screen.getByRole('dialog');
+    // The line-item span renders "{qty} × {name}" as sibling text nodes, so match by
+    // substring rather than an exact "Cold Coffee" node.
+    expect(within(dialog).getByText(/Cold Coffee/)).toBeInTheDocument(); // line item listed inside SettleSheet
+  });
+
+  it('confirming SettleSheet punches via POST /orders/manual with paymentMethod set (single atomic call)', async () => {
+    render(<SuperFlashScreen {...props()} />);
+    fireEvent.click(screen.getByRole('button', { name: /Cold Coffee/ }));
+    fireEvent.click(screen.getAllByRole('button', { name: /^pay$/i })[0]);
+    fireEvent.click(screen.getByRole('button', { name: /^cash$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /pay & punch/i }));
+    await waitFor(() => expect(axios.post).toHaveBeenCalledWith(
+      '/restaurants/r1/orders/manual',
+      expect.objectContaining({
+        orderType: 'counter',
+        isTakeaway: true,
+        paymentMethod: 'cash',
+        items: expect.arrayContaining([expect.objectContaining({ menuItemId: 'm1', quantity: 1 })]),
+      }),
+    ));
+  });
+
+  it('after a successful punch, calls onPunched and clears the cart', async () => {
+    const onPunched = vi.fn();
+    render(<SuperFlashScreen {...props({ onPunched })} />);
+    fireEvent.click(screen.getByRole('button', { name: /Cold Coffee/ }));
+    fireEvent.click(screen.getAllByRole('button', { name: /^pay$/i })[0]);
+    fireEvent.click(screen.getByRole('button', { name: /^cash$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /pay & punch/i }));
+    await waitFor(() => expect(onPunched).toHaveBeenCalled());
+    expect(screen.getAllByText(/cart empty/i).length).toBeGreaterThan(0);
+  });
+
+  it('the Back button calls onBack — the only way off this screen', () => {
+    const onBack = vi.fn();
+    render(<SuperFlashScreen {...props({ onBack })} />);
+    fireEvent.click(screen.getByRole('button', { name: /^back$/i }));
+    expect(onBack).toHaveBeenCalled();
+  });
+
+  // Same "/pos" chrome-free entry point SpotMapPage's spot-grid home already
+  // offers (fullScreenPos.test.jsx's "SpotMapPage fullscreen prop" block) —
+  // Super Flash POS is a counter kiosk screen and earns the same escape hatch.
+  describe('Full screen entry', () => {
+    it('shows a "Full screen" button by default', () => {
+      render(<SuperFlashScreen {...props()} />);
+      expect(screen.getByRole('button', { name: /full screen/i })).toBeInTheDocument();
+    });
+
+    it('hides it when already mounted inside the chrome-free /pos shell (fullscreen prop true)', () => {
+      render(<SuperFlashScreen {...props({ fullscreen: true })} />);
+      expect(screen.queryByRole('button', { name: /full screen/i })).not.toBeInTheDocument();
+    });
+  });
+
+  it('adding a preset charge increases the running total', () => {
+    render(<SuperFlashScreen {...props({ presetCharges: [{ name: 'Packaging', type: 'fixed', value: 10 }] })} />);
+    fireEvent.click(screen.getByRole('button', { name: /Cold Coffee/ })); // ₹120
+    fireEvent.click(screen.getByRole('button', { name: /^add charge$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /packaging/i }));
+    expect(screen.getAllByText('₹130').length).toBeGreaterThan(0);
+  });
+
+  it('does not offer an auto-applied preset in the panel — the server already adds it on every takeaway punch', () => {
+    render(<SuperFlashScreen {...props({
+      presetCharges: [
+        { name: 'Packaging', type: 'fixed', value: 10 },
+        { name: 'Service Fee', type: 'fixed', value: 25, autoApplyTo: 'takeaway' },
+      ],
+    })} />);
+    fireEvent.click(screen.getByRole('button', { name: /Cold Coffee/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^add charge$/i }));
+    expect(screen.getByRole('button', { name: /packaging/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /service fee/i })).not.toBeInTheDocument();
+  });
+
+  it('punches with charges included in the payload when one was added', async () => {
+    render(<SuperFlashScreen {...props({ presetCharges: [{ name: 'Packaging', type: 'fixed', value: 10 }] })} />);
+    fireEvent.click(screen.getByRole('button', { name: /Cold Coffee/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^add charge$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /packaging/i }));
+    fireEvent.click(screen.getAllByRole('button', { name: /^pay$/i })[0]);
+    fireEvent.click(screen.getByRole('button', { name: /^cash$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /pay & punch/i }));
+    await waitFor(() => expect(axios.post).toHaveBeenCalledWith(
+      '/restaurants/r1/orders/manual',
+      expect.objectContaining({
+        charges: expect.arrayContaining([expect.objectContaining({ name: 'Packaging', amount: 10 })]),
+      }),
+    ));
+  });
+
+  // Critical #1 + #2 (final-review-findings.md): `punch` used to take one arg and
+  // silently drop SettleSheet's manualDiscount/offerPayload (order punched at full
+  // price while the customer paid less), and had no re-entry guard or error
+  // handling (double-tap → double-charge; a failed POST showed nothing).
+  describe('Critical #1 + #2 — discount/offer forwarding, re-entry guard, error handling', () => {
+    const pastDate = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const futureDate = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+    const flatOffer = [{
+      _id: 'off1', label: 'Flat 30 off', type: 'fixed', value: 30,
+      isActive: true, startAt: pastDate, endAt: futureDate,
+    }];
+
+    it('a manual discount picked inside SettleSheet reaches the punch payload as manualDiscount', async () => {
+      render(<SuperFlashScreen {...props()} />);
+      fireEvent.click(screen.getByRole('button', { name: /Cold Coffee/ }));
+      fireEvent.click(screen.getAllByRole('button', { name: /^pay$/i })[0]);
+      fireEvent.click(screen.getByRole('button', { name: /^discount$/i }));
+      fireEvent.change(screen.getByLabelText(/custom discount value/i), { target: { value: '30' } });
+      fireEvent.click(screen.getByRole('button', { name: /apply custom discount/i }));
+      fireEvent.click(screen.getByRole('button', { name: /^cash$/i }));
+      fireEvent.click(screen.getByRole('button', { name: /pay & punch/i }));
+      await waitFor(() => expect(axios.post).toHaveBeenCalledWith(
+        '/restaurants/r1/orders/manual',
+        expect.objectContaining({
+          manualDiscount: expect.objectContaining({ type: 'fixed', value: 30 }),
+        }),
+      ));
+    });
+
+    it('an offer picked inside SettleSheet reaches the punch payload as offerId', async () => {
+      render(<SuperFlashScreen {...props({ offers: flatOffer })} />);
+      fireEvent.click(screen.getByRole('button', { name: /Cold Coffee/ }));
+      fireEvent.click(screen.getAllByRole('button', { name: /^pay$/i })[0]);
+      fireEvent.click(screen.getByRole('button', { name: /flat 30 off offer/i }));
+      fireEvent.click(screen.getByRole('button', { name: /^cash$/i }));
+      fireEvent.click(screen.getByRole('button', { name: /pay & punch/i }));
+      await waitFor(() => expect(axios.post).toHaveBeenCalledWith(
+        '/restaurants/r1/orders/manual',
+        expect.objectContaining({ offerId: 'off1' }),
+      ));
+      // Never both — offerId takes precedence, matching payAndPunch's contract.
+      expect(axios.post).toHaveBeenCalledWith(
+        '/restaurants/r1/orders/manual',
+        expect.not.objectContaining({ manualDiscount: expect.anything() }),
+      );
+    });
+
+    it('a double-tap on Pay & punch does not double-POST', async () => {
+      render(<SuperFlashScreen {...props()} />);
+      fireEvent.click(screen.getByRole('button', { name: /Cold Coffee/ }));
+      fireEvent.click(screen.getAllByRole('button', { name: /^pay$/i })[0]);
+      fireEvent.click(screen.getByRole('button', { name: /^cash$/i }));
+      const punchBtn = screen.getByRole('button', { name: /pay & punch/i });
+      // Two synchronous taps, back to back — before the in-flight POST's promise
+      // has a chance to resolve. SettleSheet's own `settling` flag flips back to
+      // false in the same tick (it does not await onConfirm), so without
+      // SuperFlashScreen's own placingRef guard this fires twice.
+      fireEvent.click(punchBtn);
+      fireEvent.click(punchBtn);
+      await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+    });
+
+    it('a failed POST shows an alert and leaves the cart intact for retry', async () => {
+      const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
+      axios.post.mockImplementationOnce(() => Promise.reject({ response: { data: { error: 'Card declined' } } }));
+      render(<SuperFlashScreen {...props()} />);
+      fireEvent.click(screen.getByRole('button', { name: /Cold Coffee/ }));
+      fireEvent.click(screen.getAllByRole('button', { name: /^pay$/i })[0]);
+      fireEvent.click(screen.getByRole('button', { name: /^cash$/i }));
+      fireEvent.click(screen.getByRole('button', { name: /pay & punch/i }));
+      await waitFor(() => expect(alertSpy).toHaveBeenCalledWith('Card declined'));
+      // Cart survives the failure — not silently cleared, so the cashier can retry
+      // without re-picking every item.
+      expect(screen.getByText(/Cart · 1 items/)).toBeInTheDocument();
+      alertSpy.mockRestore();
+    });
+  });
+
+  // Important #3 (final-review-findings.md): the desktop cart sidebar rendered
+  // name/qty/price only, no controls — a wrong pick could only be corrected by
+  // abandoning the whole cart via Back. Mobile had no cart-line list at all.
+  describe('Important #3 — per-line cart edit controls', () => {
+    it('desktop sidebar: decrementing a line reduces its quantity, and removes it at zero', () => {
+      render(<SuperFlashScreen {...props()} />);
+      // Anchored (`^`) so the query doesn't also match the CartLineRow's own
+      // "Decrease Cold Coffee"/"Remove Cold Coffee" buttons once the cart has
+      // the item — those aria-labels contain "Cold Coffee" too.
+      fireEvent.click(screen.getByRole('button', { name: /^Cold Coffee/ }));
+      fireEvent.click(screen.getByRole('button', { name: /^Cold Coffee/ })); // qty 2
+      expect(screen.getByText('Cold Coffee ×2')).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: /Decrease Cold Coffee/i }));
+      expect(screen.getByText('Cold Coffee ×1')).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: /Decrease Cold Coffee/i }));
+      expect(screen.queryByText(/Cold Coffee ×/)).not.toBeInTheDocument();
+      expect(screen.getAllByText(/cart empty/i).length).toBeGreaterThan(0);
+    });
+
+    it('desktop sidebar: removing a line drops it regardless of quantity', () => {
+      render(<SuperFlashScreen {...props()} />);
+      fireEvent.click(screen.getByRole('button', { name: /^Cold Coffee/ }));
+      fireEvent.click(screen.getByRole('button', { name: /^Cold Coffee/ })); // qty 2
+      fireEvent.click(screen.getByRole('button', { name: /Remove Cold Coffee/i }));
+      expect(screen.queryByText(/Cold Coffee ×/)).not.toBeInTheDocument();
+      expect(screen.getAllByText(/cart empty/i).length).toBeGreaterThan(0);
+    });
+
+    it('a wrong pick can be corrected without abandoning the whole cart via Back', () => {
+      render(<SuperFlashScreen {...props()} />);
+      fireEvent.click(screen.getByRole('button', { name: /^Cold Coffee/ }));
+      fireEvent.click(screen.getByRole('button', { name: /^Fries/ }));
+      fireEvent.click(screen.getByRole('button', { name: /Remove Fries/i }));
+      // Cold Coffee survives — only the mis-tapped line was removed.
+      expect(screen.getByText('Cold Coffee ×1')).toBeInTheDocument();
+      expect(screen.queryByText(/Fries ×/)).not.toBeInTheDocument();
+    });
+
+    it('mobile: tapping the cart summary reveals the same per-line controls', () => {
+      render(<SuperFlashScreen {...props()} />);
+      fireEvent.click(screen.getByRole('button', { name: /^Cold Coffee/ }));
+      expect(screen.queryByRole('button', { name: /Decrease Cold Coffee/i })).toBeInTheDocument(); // desktop's is always mounted
+      fireEvent.click(screen.getByRole('button', { name: /^view cart$/i }));
+      // Now two "Decrease Cold Coffee" controls exist — desktop sidebar + the
+      // newly-revealed mobile panel (both mounted at once in jsdom, per the
+      // dual-render note at the top of this file).
+      expect(screen.getAllByRole('button', { name: /Decrease Cold Coffee/i }).length).toBe(2);
+      fireEvent.click(screen.getByRole('button', { name: /^close cart$/i }));
+      expect(screen.getAllByRole('button', { name: /Decrease Cold Coffee/i }).length).toBe(1);
+    });
+  });
+});

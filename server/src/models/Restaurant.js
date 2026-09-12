@@ -186,6 +186,16 @@ const RestaurantSchema = new Schema(
       whatsapp: {
         ebillEnabled: { type: Boolean, default: false },
         pulseEnabled: { type: Boolean, default: false },
+        /**
+         * Owner-customizable e-bill message wording. Empty string = use the
+         * hardcoded default in ebillDelivery.js, so an owner who never touches
+         * this sees no change. Placeholders substituted at send time: {name},
+         * {invoiceNumber}, {total}, {link} (the uploaded invoice PDF's public URL).
+         */
+        ebillMessageTemplate: { type: String, default: '' },
+        /** Same placeholders, used only during a new WhatsApp number's warm-up
+         *  (safe-mode) window — see ebillDelivery.js's isSafeMode branch. */
+        ebillSafeModeTemplate: { type: String, default: '' },
       },
       kitchen: {
         railModeEnabled: { type: Boolean, default: false },
@@ -323,6 +333,15 @@ const RestaurantSchema = new Schema(
       },
       fastPos: {
         captureCustomer: { type: Boolean, default: true },
+        /**
+         * Which punch screen Flash POS renders for this store (#super-flash-pos).
+         * 'standard' = today's OrderScreen (category tabs, "View cart" sheet on
+         * mobile). 'super' = the single-scroll grid with an always-visible cart.
+         * Independent of `fastOrderMode` below — this is a UI-paradigm choice,
+         * not an order-type choice, and only means anything when fastOrderMode
+         * is 'takeaway' (Flash POS already selected).
+         */
+        punchScreen: { type: String, enum: ['standard', 'super'], default: 'standard' },
         showImages: { type: Boolean, default: false },
         // Offers + promo-code block on the settle sheet — some counters don't
         // want cashiers seeing/choosing offers at settle time.

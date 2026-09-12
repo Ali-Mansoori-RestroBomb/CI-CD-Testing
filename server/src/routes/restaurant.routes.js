@@ -1,6 +1,6 @@
 import express from 'express';
 import multer from 'multer';
-import { requireOwner, requireOwnerOrManager, requireRestaurant, requireTableMapOrBilling } from '../middleware/auth.middleware.js';
+import { requireOwner, requireOwnerOrManager, requireRestaurant, requireTableMapOrBilling, requireOrderCancel } from '../middleware/auth.middleware.js';
 import { requireActivePlan, requirePlanFeature } from '../middleware/planFeatures.js';
 import * as restaurantController from '../controllers/restaurant.controller.js';
 import * as selfOrderQrController from '../controllers/selfOrderQr.controller.js';
@@ -110,10 +110,11 @@ router.get('/me/data/export', requireOwner, auditMiddleware('export.full'), expo
 router.delete('/me/data', requireOwner, (_req, res) => res.status(501).json({ error: 'Not implemented yet', code: 'NOT_IMPLEMENTED' }));
 
 // ── Order cancellation ──
-// Spot-map cancel/void: floor + billing staff (owner/manager/supervisor/cashier). Settled
-// orders still require the acting user's password inside the controller.
-router.post('/:restaurantId/orders/:orderId/cancel', requireTableMapOrBilling, requireActivePlan, cancelOrder);
-router.post('/:restaurantId/orders/:orderId/items/:itemId/cancel', requireTableMapOrBilling, requireActivePlan, voidOrderItem);
+// Spot-map cancel/void: floor + billing staff (owner/manager/supervisor/cashier) — NOT
+// captain, who can touch a running order every other way below but does not write off a
+// bill. Settled orders still require the acting user's password inside the controller.
+router.post('/:restaurantId/orders/:orderId/cancel', requireOrderCancel, requireActivePlan, cancelOrder);
+router.post('/:restaurantId/orders/:orderId/items/:itemId/cancel', requireOrderCancel, requireActivePlan, voidOrderItem);
 // "−" on the spot sheet — remove one unit (undo an accidental extra).
 router.post('/:restaurantId/orders/:orderId/items/:itemId/decrement', requireTableMapOrBilling, requireActivePlan, decrementOrderItem);
 

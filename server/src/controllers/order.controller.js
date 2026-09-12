@@ -1552,8 +1552,18 @@ export async function createManualOrder(req, res, next) {
       !skipKot &&
       (!isCounter || restaurant.settings?.kot?.printForTakeaway !== false);
 
+    // kotResult.reason === 'print_failed' means every routed printer genuinely
+    // failed (queuePrintJob threw for each one) — not a deliberate skip like
+    // disabled/no_printer/no_items, which are legitimate no-ops. printOrderKOT
+    // is deliberately silent on failure (never blocks the punch), which used to
+    // mean a punch could save with an empty kitchen and nothing anywhere said
+    // so — the food just never came. Surfaced in the response so the punching
+    // screen can tell the captain immediately instead of the kitchen finding
+    // out from a customer. Live incident: Jalaram, 2026-09-10, 4 tables.
+    let kotPrintFailed = false;
     if (printKot) {
-      await printOrderKOT(order, restaurant, { triggeredBy: 'auto-punch' });
+      const kotResult = await printOrderKOT(order, restaurant, { triggeredBy: 'auto-punch' });
+      kotPrintFailed = kotResult?.printed === false && kotResult?.reason === 'print_failed';
     }
 
     // Bill: print when a payment was captured at punch time, unless the caller
@@ -1577,7 +1587,13 @@ export async function createManualOrder(req, res, next) {
     if (Date.now() - _t0 >= PUNCH_SLOW_MS) {
       console.warn(`[punch] slow ${order.orderNumber} ${_marks.join(' ')} items=${orderItems.length} type=${order.orderType}`);
     }
-    res.status(201).json(order);
+    if (kotPrintFailed) {
+      const body = order.toObject ? order.toObject() : { ...order };
+      body.kotPrintFailed = true;
+      res.status(201).json(body);
+    } else {
+      res.status(201).json(order);
+    }
 
     // Deferred, fire-and-forget — must NOT block the punch response. Stock
     // deduction (recomputeAvailability), the notification, and the accurate ETA
@@ -4195,6 +4211,37 @@ export async function decrementOrderItem(req, res, next) {
 
     const io = req.app.get('io');
     if (io) await emitOrderUpdatedWithQueuePosition(io, restaurantId, order);
+
+    // Free the spot — same rule as cancelOrder's step 8, and needed for the same
+    // reason: the spot grid marks a table occupied purely by an open TableSession
+    // (endedAt: null), not by order status. cancelOrder already closed the session
+    // when a cancel left no billable orders; this decrement path never did, so a
+    // captain removing the table's only item via "−" left the session open
+    // FOREVER — invisible on the spot map (no live orders, looks free), but still
+    // `endedAt: null` in the database, which is all the midnight token-rollover
+    // sweep checks. Confirmed live at Jalaram 2026-09-08/09: exactly this table
+    // was rolled into the next business day and silently took token #1, so the
+    // day's visible numbering started at #2 — a phantom table nobody could see
+    // had taken the slot.
+    if (cancelledEmpty && order.sessionId) {
+      const billableRemaining = await Order.countDocuments({
+        restaurantId,
+        sessionId: order.sessionId,
+        status: { $nin: ['cancelled', 'rejected'] },
+      });
+      if (billableRemaining === 0) {
+        const closedSession = await TableSession.findOneAndUpdate(
+          { _id: order.sessionId, endedAt: null },
+          { $set: { endedAt: new Date(), closedBy: req.user?.id?.toString() || req.user?.role || 'owner' } },
+          { new: true }
+        );
+        if (closedSession && io && order.tableId) {
+          io.of('/customer')
+            .to(`table:${restaurantId}:${order.tableId}`)
+            .emit('session:closed', {});
+        }
+      }
+    }
 
     return res.status(200).json({ ok: true, order, removedItem, cancelledEmpty });
   } catch (err) {

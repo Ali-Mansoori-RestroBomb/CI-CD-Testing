@@ -237,7 +237,23 @@ export async function printOrderKOT(order, restaurant, opts = {}) {
   // kitchen ticket — a store that never asked for routing must print exactly what
   // it printed before, even if a station was mapped to a printer at some point.
   const stations = restaurant?.flags?.kotStationRouting ? (settings.kitchen?.stations || []) : [];
-  let routedItems = opts.items?.length ? opts.items : snapshotFromOrderItems(order.items);
+  // opts.onlyItems (reconcile: "print just what I added") named the item ids to
+  // print, but nothing here ever read it — every reconcile ticket fell through
+  // to the whole-order fallback below, voided lines included. The Paratha
+  // Point, 2026-09-11: 2 of 3 items on a printed "Round 2" ticket had already
+  // been voided before it printed. Scoped to the onlyItems path only — the
+  // whole-order fallback (auto-punch, manual-reprint) is unchanged; a manual
+  // reprint showing full order history, voided lines included, is a separate,
+  // deliberate case this bug report never touched.
+  let routedItems = opts.items?.length
+    ? opts.items
+    : opts.onlyItems?.length
+    ? snapshotFromOrderItems(
+        (order.items || []).filter(
+          (it) => !it?.billAdjustment?.voided && opts.onlyItems.some((id) => String(id) === String(it._id))
+        )
+      )
+    : snapshotFromOrderItems(order.items);
   const anyRouted = stations.some((st) => st?.printerKey);
 
   // Fallback ONLY for orders whose lines predate the `category` field — fills
@@ -326,8 +342,12 @@ export async function printOrderKOT(order, restaurant, opts = {}) {
   if (!printedAny) return { printed: false, reason: 'print_failed' };
 
   // Stamp audit. For reprints we still append (audit trail), but the snapshot
-  // is whatever was sent — either the explicit replay or a fresh items dump.
-  const itemSnapshot = opts.items?.length ? opts.items : snapshotFromOrderItems(order.items);
+  // is whatever was sent — literally `routedItems`, not a second independent
+  // computation of it. The two used to be computed separately and agreed by
+  // coincidence in every existing case; the onlyItems fix above only touched
+  // one of them; reusing it here is what keeps the audit trail from ever
+  // drifting from the actual ticket again.
+  const itemSnapshot = routedItems;
   try {
     await Order.findByIdAndUpdate(order._id, {
       $push: {

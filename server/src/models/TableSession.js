@@ -88,6 +88,12 @@ const TableSessionSchema = new Schema(
 
 TableSessionSchema.index({ restaurantId: 1, tableId: 1, endedAt: 1 });
 TableSessionSchema.index({ endedAt: 1, lastActivityAt: 1 });
+// getCurrentShift (Cash Register) filters by exactly this shape on every
+// load and every order-event refresh — see
+// docs/superpowers/plans/2026-09-06-cash-register-perf.md. Not unique, so
+// (unlike uniq_open_session_per_table below) autoIndex can build this safely
+// even with pre-existing duplicate open sessions in prod.
+TableSessionSchema.index({ restaurantId: 1, 'payment.status': 1, 'payment.paidAt': 1 });
 // At most ONE open session per table — bulletproofs the upsert against the
 // find-then-create race that produced duplicate open sessions. Partial filter
 // matches open sessions (endedAt absent/null); closed sessions (endedAt set) are
