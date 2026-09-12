@@ -60,3 +60,17 @@ describe('/blog', () => {
     assert.equal(page.emptyState, 'Nothing under that topic yet.');
   });
 });
+
+describe('/book-demo', () => {
+  test('carries the page\'s heading, reassurance list and chat line', () => {
+    const page = CODE_CONTENT['/book-demo'];
+    assert.ok(page, '/book-demo has no code content');
+    assert.deepEqual(page, {
+      title: 'Book a 15-minute demo.',
+      sub: 'We’ll take an order by voice while you watch.',
+      reassurance: ['A live voice order during the call', 'An exact pricing quote on the spot', 'No obligation, no card, no pressure'],
+      chatPrompt: 'Prefer chat?',
+      chatLink: 'WhatsApp us instead',
+    });
+  });
+});

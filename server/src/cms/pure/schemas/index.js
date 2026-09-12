@@ -24,12 +24,14 @@ import legal from './legal.js';
 import glossary from './glossary.js';
 import faq from './faq.js';
 import blogIndex from './blogIndex.js';
+import bookDemo from './bookDemo.js';
 
 export const SCHEMAS = {
   legal,
   glossary,
   faq,
   blogIndex,
+  bookDemo,
 };
 
 export function schemaFor(key, schemas = SCHEMAS) {

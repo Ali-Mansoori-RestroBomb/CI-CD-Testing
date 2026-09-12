@@ -5,17 +5,13 @@ import MeshBackdrop from '../../components/site/MeshBackdrop';
 import { IconCheck } from '../../components/site/icons';
 import { SITE } from '../../data/site';
 import { waLink } from '../../lib/lead';
+import { getPage } from '../../lib/content.js';
 import { pageMetadata } from '../../lib/seo/meta.js';
 
 export const generateMetadata = () => pageMetadata('/book-demo');
 
-const REASSURANCE = [
-  'A live voice order during the call',
-  'An exact pricing quote on the spot',
-  'No obligation, no card, no pressure',
-];
-
 export default function BookDemoPage() {
+  const page = getPage('/book-demo');
   const wa = waLink(SITE.whatsapp.number, SITE.whatsapp.prefill);
   return (
     /* No `overflow-hidden` here — see app/page.js for why: any ancestor with a
@@ -27,10 +23,10 @@ export default function BookDemoPage() {
       <section className="relative z-10 mx-auto max-w-6xl px-6 py-16 md:py-24">
         <div className="grid gap-12 lg:grid-cols-2 lg:gap-16">
           <div>
-            <h1 className="font-heading text-4xl md:text-5xl font-bold tracking-tight">{SITE.finale.title}</h1>
-            <p className="mt-4 text-xl text-low">{SITE.finale.sub}</p>
+            <h1 className="font-heading text-4xl md:text-5xl font-bold tracking-tight">{page.title}</h1>
+            <p className="mt-4 text-xl text-low">{page.sub}</p>
             <ul className="mt-8 space-y-4">
-              {REASSURANCE.map((r) => (
+              {page.reassurance.map((r) => (
                 <li key={r} className="flex items-start gap-3 text-mid">
                   <IconCheck width={22} height={22} className="mt-0.5 shrink-0 text-ember" />
                   <span className="text-lg">{r}</span>
@@ -42,9 +38,9 @@ export default function BookDemoPage() {
             <DemoForm sourcePage="book_demo" />
             {wa && (
               <p className="mt-4 text-center text-sm text-low">
-                Prefer chat?{' '}
+                {page.chatPrompt}{' '}
                 <a href={wa} target="_blank" rel="noopener noreferrer" className="font-semibold text-ember">
-                  WhatsApp us instead
+                  {page.chatLink}
                 </a>
               </p>
             )}
