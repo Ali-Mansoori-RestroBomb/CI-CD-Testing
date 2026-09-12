@@ -12,6 +12,7 @@ import { FAQ_CATEGORIES } from '../data/faqs.js';
 import { IN_EVERY_PLAN, WHY_QUOTED, PRICING_FAQS, TIERS, PRICE_LINE } from '../data/pricing.js';
 import { resolveContentTokens } from './content.js';
 import { tokenValues } from './seo/tokens.js';
+import { JOURNEYS } from '../data/journeys.js';
 
 describe('/privacy and /terms', () => {
   test('carry every section of today\'s policy, dated as today', () => {
@@ -96,5 +97,25 @@ describe('/pricing', () => {
     assert.match(page.faqs[0].a, /\{priceLine\} is the floor/);
     const resolved = resolveContentTokens(page, tokenValues('/pricing'));
     assert.ok(resolved.faqs[0].a.includes(`${PRICE_LINE} is the floor`));
+  });
+});
+
+describe('/', () => {
+  test('carries the rail, the twelve skills, every journey and the FAQ', () => {
+    const page = CODE_CONTENT['/'];
+    assert.ok(page, '/ has no code content');
+    assert.deepEqual(page.sections.map((s) => s.id), ['counter-flow', 'guest-order', 'delivery', 'kiosk', 'brain', 'marketing', 'compare', 'finale']);
+    assert.equal(page.brain.skills.length, 12);
+    assert.deepEqual(Object.keys(page.journeys), Object.keys(JOURNEYS));
+    assert.deepEqual(page.journeys.floor[0], { char: 'CharOwner', label: 'You see the floor', cta: 'Tap Spot 4', enter: null, cut: false });
+    assert.equal(page.faqs[0].question, 'What is RestroBomb?');
+  });
+
+  test('the price is written as tokens, and resolves to today\'s figure', () => {
+    const page = CODE_CONTENT['/'];
+    assert.equal(page.pricingAnchor.line, '{priceLine}, quoted per outlet.');
+    const resolved = resolveContentTokens(page, tokenValues('/'));
+    assert.equal(resolved.pricingAnchor.line, `${PRICE_LINE}, quoted per outlet.`);
+    assert.ok(resolved.faqs.some((f) => f.answer.startsWith('It starts at ₹6,500 a year')));
   });
 });
