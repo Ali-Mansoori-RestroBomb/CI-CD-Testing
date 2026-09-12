@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { CODE_CONTENT } from './codeContent.js';
 import { PRIVACY, TERMS, LEGAL_UPDATED } from '../data/legal.js';
 import { GLOSSARY } from '../data/glossary.js';
+import { FAQ_CATEGORIES } from '../data/faqs.js';
 
 describe('/privacy and /terms', () => {
   test('carry every section of today\'s policy, dated as today', () => {
@@ -32,5 +33,16 @@ describe('/glossary', () => {
     assert.equal(page.hero.titleAccent, 'in plain ones.');
     assert.equal(page.seeItWorking, 'See it working');
     assert.deepEqual(page.terms, GLOSSARY.map((t) => ({ term: t.term, full: t.full ?? '', definition: t.definition, related: t.related ?? '' })));
+  });
+});
+
+describe('/faq', () => {
+  test('carries every category and question of today\'s FAQ, in order', () => {
+    const page = CODE_CONTENT['/faq'];
+    assert.ok(page, '/faq has no code content');
+    assert.equal(page.hero.title, 'Everything people ask');
+    assert.equal(page.hero.titleAccent, 'before they sign.');
+    assert.deepEqual(page.categories, FAQ_CATEGORIES.map((c) => ({ id: c.id, title: c.title, questions: c.questions.map((q) => ({ q: q.q, a: q.a })) })));
+    assert.equal(page.closing.title, 'Still something unanswered?');
   });
 });

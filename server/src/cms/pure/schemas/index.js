@@ -22,10 +22,12 @@ import { FIELD_TYPES } from '../fields.js';
 import { TOKENS } from '../tokens.js';
 import legal from './legal.js';
 import glossary from './glossary.js';
+import faq from './faq.js';
 
 export const SCHEMAS = {
   legal,
   glossary,
+  faq,
 };
 
 export function schemaFor(key, schemas = SCHEMAS) {

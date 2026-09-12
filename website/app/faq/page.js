@@ -8,15 +8,15 @@ import GlassPanel from '../../components/site/GlassPanel';
 import DemoForm from '../../components/site/DemoForm';
 import Faq from '../../components/site/Faq';
 import StructuredData from '../../components/StructuredData';
-import { FAQ_CATEGORIES } from '../../data/faqs';
+import { getPage } from '../../lib/content.js';
 import { breadcrumbSchema, faqPageSchema } from '../../lib/seo/schema';
 import { pageMetadata } from '../../lib/seo/meta.js';
 
 export const generateMetadata = () => pageMetadata('/faq');
 
-const ALL = FAQ_CATEGORIES.flatMap((c) => c.questions);
-
 export default function FaqPage() {
+  const page = getPage('/faq');
+  const all = page.categories.flatMap((c) => c.questions);
   const crumbs = breadcrumbSchema([
     { name: 'Home', url: '/' },
     { name: 'Questions', url: '/faq' },
@@ -25,25 +25,21 @@ export default function FaqPage() {
   return (
     <main className="relative bg-void text-hi">
       <StructuredData data={crumbs} />
-      <StructuredData data={faqPageSchema(ALL)} />
+      <StructuredData data={faqPageSchema(all)} />
       <MeshBackdrop />
       <SiteNav />
 
       <section className="relative z-10 pt-14 pb-10 md:pt-20">
         <div className="mx-auto w-[min(1100px,92%)]">
           <Reveal>
-            <SectionIntro
-              eyebrow="Questions"
-              title={<>Everything people ask <span className="text-mesh-ember">before they sign.</span></>}
-              sub="Including the ones with an awkward answer. If something you need is not here, the form at the bottom reaches a person."
-            />
+            <SectionIntro {...page.hero} />
           </Reveal>
 
           {/* Jump links rather than an accordion of accordions — five sections
               on one page is a scroll, not a navigation problem. */}
           <Reveal delay={90}>
             <nav aria-label="Sections" className="mt-9 flex flex-wrap gap-2">
-              {FAQ_CATEGORIES.map((c) => (
+              {page.categories.map((c) => (
                 <a
                   key={c.id}
                   href={`#${c.id}`}
@@ -57,7 +53,7 @@ export default function FaqPage() {
         </div>
       </section>
 
-      {FAQ_CATEGORIES.map((c) => (
+      {page.categories.map((c) => (
         <section key={c.id} id={c.id} className="relative z-10 scroll-mt-28 border-t border-glassline py-14">
           <div className="mx-auto grid w-[min(1100px,92%)] gap-8 lg:grid-cols-[minmax(0,.55fr)_minmax(0,1.45fr)] lg:gap-16">
             <Reveal>
@@ -74,8 +70,8 @@ export default function FaqPage() {
         <div className="mx-auto w-[min(680px,93%)]">
           <Reveal>
             <div className="mb-10 text-center">
-              <h2 className="text-[30px] font-semibold leading-[1.1] tracking-[-.032em] text-hi md:text-[38px]">Still something unanswered?</h2>
-              <p className="mt-4 text-[15px] text-mid">Ask it here and a person will answer, including when the answer is no.</p>
+              <h2 className="text-[30px] font-semibold leading-[1.1] tracking-[-.032em] text-hi md:text-[38px]">{page.closing.title}</h2>
+              <p className="mt-4 text-[15px] text-mid">{page.closing.sub}</p>
             </div>
           </Reveal>
           <GlassPanel className="p-6 md:p-8"><DemoForm sourcePage="faq" /></GlassPanel>
