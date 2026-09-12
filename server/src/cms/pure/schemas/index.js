@@ -23,11 +23,13 @@ import { TOKENS } from '../tokens.js';
 import legal from './legal.js';
 import glossary from './glossary.js';
 import faq from './faq.js';
+import blogIndex from './blogIndex.js';
 
 export const SCHEMAS = {
   legal,
   glossary,
   faq,
+  blogIndex,
 };
 
 export function schemaFor(key, schemas = SCHEMAS) {

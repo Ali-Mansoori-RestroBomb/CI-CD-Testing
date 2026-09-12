@@ -46,3 +46,17 @@ describe('/faq', () => {
     assert.equal(page.closing.title, 'Still something unanswered?');
   });
 });
+
+describe('/blog', () => {
+  test('carries the index page\'s own heading and empty state', () => {
+    const page = CODE_CONTENT['/blog'];
+    assert.ok(page, '/blog has no code content');
+    assert.deepEqual(page.hero, {
+      eyebrow: 'Writing',
+      title: 'How the job actually',
+      titleAccent: 'gets done.',
+      sub: 'Notes on running the floor, the pass and the store — written against the same product the rest of this site shows you.',
+    });
+    assert.equal(page.emptyState, 'Nothing under that topic yet.');
+  });
+});

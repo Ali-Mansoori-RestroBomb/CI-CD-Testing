@@ -9,6 +9,7 @@ import SectionIntro from '../../components/site/SectionIntro';
 import StructuredData from '../../components/StructuredData';
 import { breadcrumbSchema } from '../../lib/seo/schema';
 import { pageMetadata } from '../../lib/seo/meta.js';
+import { getPage } from '../../lib/content.js';
 
 export const generateMetadata = () => pageMetadata('/blog');
 
@@ -23,6 +24,7 @@ export default async function BlogPage() {
   // client component that renders a list of titles.
   const all = await fetchPublishedPosts();
   const posts = all.map(({ body, ...rest }) => rest);
+  const page = getPage('/blog');
 
   return (
     <main className="relative bg-void text-hi">
@@ -33,18 +35,14 @@ export default async function BlogPage() {
       <section className="relative z-10 pt-14 pb-10 md:pt-20">
         <div className="mx-auto w-[min(1100px,92%)]">
           <Reveal>
-            <SectionIntro
-              eyebrow="Writing"
-              title={<>How the job actually <span className="text-mesh-ember">gets done.</span></>}
-              sub="Notes on running the floor, the pass and the store — written against the same product the rest of this site shows you."
-            />
+            <SectionIntro {...page.hero} />
           </Reveal>
         </div>
       </section>
 
       <section className="relative z-10 pb-20">
         <div className="mx-auto w-[min(1100px,92%)]">
-          <BlogIndex posts={posts} />
+          <BlogIndex posts={posts} emptyState={page.emptyState} />
         </div>
       </section>
 

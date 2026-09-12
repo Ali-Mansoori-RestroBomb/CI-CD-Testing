@@ -15,7 +15,7 @@ import Reveal from '../../components/site/Reveal';
  * them as strings is correct for that format and avoids constructing a Date per
  * comparison during render.
  */
-export default function BlogIndex({ posts }) {
+export default function BlogIndex({ posts, emptyState }) {
   const [category, setCategory] = useState('All');
 
   const categories = useMemo(
@@ -79,7 +79,7 @@ export default function BlogIndex({ posts }) {
       </ul>
 
       {shown.length === 0 && (
-        <p className="mt-9 text-[14px] text-mid">Nothing under that topic yet.</p>
+        <p className="mt-9 text-[14px] text-mid">{emptyState}</p>
       )}
     </div>
   );
