@@ -398,10 +398,10 @@ describe('sitePage.service', () => {
     });
 
     test('a page still on code refuses content and says which wave frees it', async () => {
-      const p = await page('/glossary');
+      const p = await page('/roi-calculator');
       await assert.rejects(
         () => svc.saveDraft({ pageId: p._id, content: {}, draftRevision: 0, actor: writer }),
-        (err) => err.status === 400 && /wave 1/.test(err.message),
+        (err) => err.status === 400 && /wave 2/.test(err.message),
       );
     });
 

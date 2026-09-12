@@ -15,9 +15,9 @@ const monthly = (priority) => ({ priority, changeFrequency: 'monthly' });
 export const SITE_ROUTES = [
   { route: '@shared', label: 'Shared blocks (nav, footer, demo form, templates)', group: 'Global', schemaKey: 'shared', contentSource: 'code', wave: 3, sitemap: null },
 
-  { route: '/', label: 'Home', group: 'Core', schemaKey: 'home', contentSource: 'code', wave: 1, sitemap: { priority: 1.0, changeFrequency: 'weekly' } },
-  { route: '/pricing', label: 'Pricing', group: 'Core', schemaKey: 'pricing', contentSource: 'code', wave: 1, sitemap: { priority: 0.9, changeFrequency: 'weekly' } },
-  { route: '/book-demo', label: 'Book a demo', group: 'Core', schemaKey: 'bookDemo', contentSource: 'code', wave: 1, sitemap: monthly(0.6) },
+  { route: '/', label: 'Home', group: 'Core', schemaKey: 'home', contentSource: 'cms', wave: 1, sitemap: { priority: 1.0, changeFrequency: 'weekly' } },
+  { route: '/pricing', label: 'Pricing', group: 'Core', schemaKey: 'pricing', contentSource: 'cms', wave: 1, sitemap: { priority: 0.9, changeFrequency: 'weekly' } },
+  { route: '/book-demo', label: 'Book a demo', group: 'Core', schemaKey: 'bookDemo', contentSource: 'cms', wave: 1, sitemap: monthly(0.6) },
   { route: '/roi-calculator', label: 'Software cost calculator', group: 'Core', schemaKey: 'roi', contentSource: 'code', wave: 2, sitemap: monthly(0.6) },
 
   { route: '/features/qr-ordering', label: 'QR ordering', group: 'Features', schemaKey: 'platform', contentSource: 'code', wave: 2, sitemap: monthly(0.8) },
@@ -33,13 +33,13 @@ export const SITE_ROUTES = [
   { route: '/vs/dotpe', label: 'vs DotPe', group: 'Compare', schemaKey: 'compare', contentSource: 'code', wave: 2, sitemap: monthly(0.8) },
   { route: '/vs/posist', label: 'vs POSist', group: 'Compare', schemaKey: 'compare', contentSource: 'code', wave: 2, sitemap: monthly(0.8) },
 
-  { route: '/faq', label: 'FAQ', group: 'Resources', schemaKey: 'faq', contentSource: 'code', wave: 1, sitemap: monthly(0.7) },
-  { route: '/glossary', label: 'Glossary', group: 'Resources', schemaKey: 'glossary', contentSource: 'code', wave: 1, sitemap: monthly(0.6) },
-  { route: '/blog', label: 'Blog index', group: 'Resources', schemaKey: 'blogIndex', contentSource: 'code', wave: 1, sitemap: { priority: 0.7, changeFrequency: 'weekly' } },
+  { route: '/faq', label: 'FAQ', group: 'Resources', schemaKey: 'faq', contentSource: 'cms', wave: 1, sitemap: monthly(0.7) },
+  { route: '/glossary', label: 'Glossary', group: 'Resources', schemaKey: 'glossary', contentSource: 'cms', wave: 1, sitemap: monthly(0.6) },
+  { route: '/blog', label: 'Blog index', group: 'Resources', schemaKey: 'blogIndex', contentSource: 'cms', wave: 1, sitemap: { priority: 0.7, changeFrequency: 'weekly' } },
   { route: '/chotu', label: 'Chotu (voice)', group: 'Resources', schemaKey: 'chotu', contentSource: 'code', wave: 3, sitemap: monthly(0.7) },
 
-  { route: '/privacy', label: 'Privacy policy', group: 'Legal', schemaKey: 'legal', contentSource: 'code', wave: 1, sitemap: { priority: 0.3, changeFrequency: 'yearly' } },
-  { route: '/terms', label: 'Terms of service', group: 'Legal', schemaKey: 'legal', contentSource: 'code', wave: 1, sitemap: { priority: 0.3, changeFrequency: 'yearly' } },
+  { route: '/privacy', label: 'Privacy policy', group: 'Legal', schemaKey: 'legal', contentSource: 'cms', wave: 1, sitemap: { priority: 0.3, changeFrequency: 'yearly' } },
+  { route: '/terms', label: 'Terms of service', group: 'Legal', schemaKey: 'legal', contentSource: 'cms', wave: 1, sitemap: { priority: 0.3, changeFrequency: 'yearly' } },
 ];
 
 export const PAGE_ROUTES = SITE_ROUTES.filter((r) => r.route.startsWith('/'));

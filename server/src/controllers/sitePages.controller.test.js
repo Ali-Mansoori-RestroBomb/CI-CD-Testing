@@ -37,9 +37,13 @@ describe('sitePages.controller', () => {
   const noNext = (err) => { throw err; };
 
   async function faqId() {
+    return pageIdFor('/faq');
+  }
+
+  async function pageIdFor(route) {
     const res = fakeRes();
     await ctrl.listPages({ user: writer }, res, noNext);
-    return res._body.pages.find((p) => p.route === '/faq')._id;
+    return res._body.pages.find((p) => p.route === route)._id;
   }
 
   test('GET /pages lists every registry page with its source and wave', async () => {
@@ -47,7 +51,7 @@ describe('sitePages.controller', () => {
     await ctrl.listPages({ user: writer }, res, noNext);
     assert.equal(res._body.pages.length, 21);
     const faq = res._body.pages.find((p) => p.route === '/faq');
-    assert.equal(faq.contentSource, 'code');
+    assert.equal(faq.contentSource, 'cms');
     assert.equal(faq.wave, 1);
     assert.equal(faq.hasLiveSeo, false);
     assert.equal(res._body.viewer.canPublish, false);
@@ -153,13 +157,24 @@ describe('sitePages.controller', () => {
     }
   });
 
-  test('GET /pages/:id carries the schema (none yet), the preview build and the preview address', async () => {
+  test('GET /pages/:id carries the schema, the preview build and the preview address', async () => {
     const id = await faqId();
+    const res = fakeRes();
+    await ctrl.getPage({ params: { id }, user: writer }, res, noNext);
+    assert.notEqual(res._body.schema, null);
+    assert.equal(res._body.schema.key, 'faq');
+    assert.ok(res._body.schema.fields.categories, 'faq schema should carry a categories field');
+    assert.equal(res._body.previewBuild, null);
+    assert.equal(res._body.previewUrl, 'https://preview.restrobomb.com/faq');
+  });
+
+  test('GET /pages/:id carries no schema for a route whose wave has not shipped one', async () => {
+    const id = await pageIdFor('/roi-calculator');
     const res = fakeRes();
     await ctrl.getPage({ params: { id }, user: writer }, res, noNext);
     assert.equal(res._body.schema, null);
     assert.equal(res._body.previewBuild, null);
-    assert.equal(res._body.previewUrl, 'https://preview.restrobomb.com/faq');
+    assert.equal(res._body.previewUrl, 'https://preview.restrobomb.com/roi-calculator');
   });
 
   test('WEBSITE_PREVIEW_URL moves the preview address', async () => {

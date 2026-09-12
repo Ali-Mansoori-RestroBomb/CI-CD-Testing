@@ -10,6 +10,9 @@ import { join } from 'node:path';
 
 import { fetchSnapshot, validatePages } from '../scripts/fetch-cms-snapshot.mjs';
 import { text, textarea, group, list } from '../../server/src/cms/pure/fields.js';
+import { SITE_ROUTES } from '../../server/src/cms/pure/siteRoutes.js';
+
+const ALL_ON_CODE = SITE_ROUTES.map((r) => ({ ...r, contentSource: 'code' }));
 
 const FAQ = {
   key: 'faq',
@@ -25,7 +28,7 @@ const GOOD = { hero: { title: 'Questions' }, questions: [{ q: 'How long?', a: 'A
 const faq = (over = {}) => ({ route: '/faq', schemaKey: 'faq', schemaVersion: 1, seo: null, content: GOOD, lastAppliedAt: null, ...over });
 const withAnswer = (a) => faq({ content: { ...GOOD, questions: [{ q: 'How much?', a }] } });
 
-const check = (pages, opts = {}) => validatePages(pages, { schemas: SCHEMAS, ...opts });
+const check = (pages, opts = {}) => validatePages(pages, { schemas: SCHEMAS, routes: ALL_ON_CODE, ...opts });
 
 async function quietly(fn) {
   const original = console.warn;
@@ -151,7 +154,7 @@ describe('fetchSnapshot — modes', () => {
     };
     return impl;
   };
-  const opts = (fetchImpl, extra = {}) => ({ url: 'http://cms.test/api/v1/cms/build', token: 't0k', out, fetchImpl, schemas: SCHEMAS, ...extra });
+  const opts = (fetchImpl, extra = {}) => ({ url: 'http://cms.test/api/v1/cms/build', token: 't0k', out, fetchImpl, schemas: SCHEMAS, routes: ALL_ON_CODE, ...extra });
 
   test('a preview asks for ?mode=preview, records the mode, and prints policy warnings', async () => {
     const impl = feed([withAnswer('From ₹999 a month.')]);

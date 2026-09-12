@@ -9,6 +9,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { fetchSnapshot, validatePages } from '../scripts/fetch-cms-snapshot.mjs';
+import { SITE_ROUTES } from '../../server/src/cms/pure/siteRoutes.js';
+
+const ALL_ON_CODE = SITE_ROUTES.map((r) => ({ ...r, contentSource: 'code' }));
 
 const feed = (pages, { status = 200 } = {}) => async (url, init) => {
   feed.lastUrl = url;
@@ -23,7 +26,7 @@ describe('fetchSnapshot', () => {
     writeFileSync(out, '{"stale":true}');
   });
 
-  const opts = (fetchImpl) => ({ url: 'http://cms.test/api/v1/cms/build/', token: 't0k', out, fetchImpl });
+  const opts = (fetchImpl) => ({ url: 'http://cms.test/api/v1/cms/build/', token: 't0k', out, fetchImpl, routes: ALL_ON_CODE });
 
   test('writes routes and pages, and asks the feed with the token', async () => {
     const { count } = await fetchSnapshot(opts(feed([{ route: '/faq', schemaKey: 'faq', schemaVersion: 0, seo: { metaTitle: 'FAQ' }, content: null, lastAppliedAt: null }])));
@@ -66,12 +69,17 @@ describe('fetchSnapshot', () => {
 
 describe('validatePages', () => {
   test('pages for routes the registry does not know are dropped, not fatal', () => {
-    const { problems, kept } = validatePages([{ route: '/gone', seo: null }, { route: '/faq', seo: null }]);
+    const { problems, kept } = validatePages([{ route: '/gone', seo: null }, { route: '/faq', seo: null }], { routes: ALL_ON_CODE });
     assert.deepEqual(problems, []);
     assert.deepEqual(kept.map((p) => p.route), ['/faq']);
   });
 
   test('a non-array feed is a problem', () => {
     assert.equal(validatePages(undefined).problems.length, 1);
+  });
+
+  test('a route on the CMS with no content in the feed stops the build', () => {
+    const { problems } = validatePages([]);
+    assert.match(problems.join('\n'), /\/faq: served from the CMS, but the CMS has no content for it/);
   });
 });

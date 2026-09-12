@@ -27,8 +27,12 @@ describe('siteRoutes', () => {
     }
   });
 
-  test('nothing is on the CMS yet — Plan 1 ships no content cutover', () => {
-    assert.deepEqual(SITE_ROUTES.filter((r) => r.contentSource === 'cms'), []);
+  test('wave 1 is on the CMS, and nothing else is', () => {
+    const onCms = SITE_ROUTES.filter((r) => r.contentSource === 'cms').map((r) => r.route).sort();
+    assert.deepEqual(onCms, ['/', '/blog', '/book-demo', '/faq', '/glossary', '/pricing', '/privacy', '/terms']);
+    for (const r of SITE_ROUTES) {
+      assert.equal(r.contentSource === 'cms', r.wave === 1 && r.route.startsWith('/'), `${r.route} is on the wrong source for wave ${r.wave}`);
+    }
   });
 
   test('routeEntry and isCompareRoute', () => {
