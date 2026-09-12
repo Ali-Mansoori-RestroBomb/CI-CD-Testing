@@ -125,6 +125,18 @@ describe('SuperFlashScreen', () => {
       render(<SuperFlashScreen {...props({ fullscreen: true })} />);
       expect(screen.queryByRole('button', { name: /full screen/i })).not.toBeInTheDocument();
     });
+
+    // Full screen is a counter-kiosk concept — a phone is never the counter.
+    // jsdom doesn't evaluate media queries, so `hidden md:flex` still renders
+    // the button in the DOM; assert the responsive classes directly instead,
+    // matching SpotMapPage.jsx's own identical Full-screen button (`hidden
+    // md:flex`), which this one is meant to stay consistent with.
+    it('is hidden below the md breakpoint (mobile is never a counter kiosk)', () => {
+      render(<SuperFlashScreen {...props()} />);
+      const btn = screen.getByRole('button', { name: /full screen/i });
+      expect(btn.className).toMatch(/\bhidden\b/);
+      expect(btn.className).toMatch(/\bmd:flex\b/);
+    });
   });
 
   it('adding a preset charge increases the running total', () => {

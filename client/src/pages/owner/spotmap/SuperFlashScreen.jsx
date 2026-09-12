@@ -425,18 +425,20 @@ export default function SuperFlashScreen({
           </div>
         )}
         {/* Full screen — same "/pos" chrome-free route the spot-grid home already
-            offers (SpotMapPage.jsx's own Full-screen button); Super Flash POS is a
-            counter kiosk screen, so it earns the same escape hatch. Hidden when
-            we're already there (mounted via FullScreenPos with fullscreen=true —
-            that route has its own corner fullscreen toggle already). */}
+            offers (SpotMapPage.jsx's own Full-screen button, also desktop-only —
+            `hidden md:flex` there too); Super Flash POS is a counter kiosk screen,
+            so it earns the same escape hatch, but only on a screen actually big
+            enough to be a counter kiosk. Hidden when we're already there (mounted
+            via FullScreenPos with fullscreen=true — that route has its own corner
+            fullscreen toggle already). */}
         {!fullscreen && (
           <button
             onClick={() => { window.location.href = '/pos'; }}
             aria-label="Full screen"
-            className="ml-auto flex items-center gap-1.5 min-h-[32px] rounded-lg bg-slate-100 px-2.5 py-1.5 text-xs font-medium text-slate-500 hover:bg-slate-200 hover:text-slate-800 transition-colors shrink-0"
+            className="ml-auto hidden md:flex items-center gap-1.5 min-h-[32px] rounded-lg bg-slate-100 px-2.5 py-1.5 text-xs font-medium text-slate-500 hover:bg-slate-200 hover:text-slate-800 transition-colors shrink-0"
           >
             <FullScreenIcon className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Full screen</span>
+            <span>Full screen</span>
           </button>
         )}
       </div>
