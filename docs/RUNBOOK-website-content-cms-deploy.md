@@ -117,27 +117,41 @@ move to the CMS. From this release a site build **needs their content in the
 CMS**: a build with it missing fails (the live site keeps serving the last good
 release), so the seed runs before anything builds.
 
-1. Deploy the server and website code. **Do not restart the runner yet.**
-2. Seed wave 1's content — idempotent, never overwrites an edit already made
-   in the CMS:
+The runner spawns `npm run build` in the checkout on disk, so any build it
+claims between the code deploy and the seed builds new code against an
+unseeded CMS and fails (safe — the live site keeps serving the last good
+release — but a spurious failed build card). Stop it before deploying:
+
+1. Stop the runner first (`pm2 stop restrobomb-site-builder`).
+2. Deploy the server and website code.
+3. Seed wave 1's content — idempotent, never overwrites an edit already made
+   in the CMS. Dry run first:
 
    ```bash
    cd /var/www/restrobomb/website
    MONGODB_URI="$(grep ^MONGODB_URI ../server/.env | cut -d= -f2- | sed -e 's/^["'\'']//' -e 's/["'\'']$//')" \
-     node scripts/seed-site-pages.mjs --wave 1
+     node scripts/seed-site-pages.mjs --wave 1 --dry-run
    ```
 
-   Expect `wave 1: wrote content for 8 page(s); 0 already had content`. A
-   second run prints `wrote content for 0 page(s); 8 already had content`. If it
+   Then for real, dropping `--dry-run`. Expect
+   `[seed] wave 1: wrote content for 8 page(s); 0 already had content in the
+   CMS and were left alone`. A second run prints `[seed] wave 1: wrote content
+   for 0 page(s); 8 already had content in the CMS and were left alone`. If it
    says to run `--seo` first, run the SEO seed (Plan 1 runbook), then this.
-3. Run the content migration (a no-op today, but part of every deploy):
+4. Run the content migration (a no-op today, but part of every deploy):
    `cd ../server && node src/scripts/migrate-site-content.js`
-4. Restart the API and the runner together: `pm2 restart <api-process> restrobomb-site-builder`.
-5. Trigger a build (approve any trivial page edit) and watch the build card.
+5. Restart the API: `pm2 restart <api-process>`.
+6. Start the runner on the new code: `pm2 start restrobomb-site-builder`.
+7. Trigger a build (approve any trivial page edit) and watch the build card.
    The log shows `[cms] snapshot: 21 page(s)`.
-6. Spot-check that nothing changed: `/`, `/pricing`, `/faq` read exactly as
+8. Spot-check that nothing changed: `/`, `/pricing`, `/faq` read exactly as
    before. In the dashboard, Static Pages → FAQ → Content is now an editable
    form, and each row shows "SEO" and "Content" states.
+
+Once this seed has run, changing a homepage journey (its steps, `char`,
+`enter` or `cut`) needs a `home` schema version bump with a `migrate` that
+rewrites `journeys` from code — editing `website/data/journeys.js` alone no
+longer reaches the CMS homepage.
 
 Rollback: revert the commit `feat(cms): wave 1 — …` and redeploy. The pages go
 back to code; the content already in the CMS stays and is used again on the

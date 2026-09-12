@@ -20,7 +20,7 @@ import JourneySteps from './JourneySteps';
  * page. The border and shadow do the reconciling; a darkened screenshot is no
  * longer a screenshot of the product.
  *
- * `journeys` (sequence id → steps) comes from the page's content; without it every sequence gets plain step dots, as the platform pages do.
+ * `journeys` (sequence id → steps) comes from the page's content; plain step dots appear for any sequence it has no journey for.
  */
 /* Half-width of the rect the container transform opens from, as a fraction of
    the frame. ASPECT converts it to the vertical axis so the opening rect stays

@@ -126,7 +126,7 @@ export function faqPageSchema(faqs) {
   return {
     "@context": "https://schema.org",
     "@type": "FAQPage",
-    // Page data uses {q, a}; the homepage's PAGE_FAQS uses {question, answer}.
+    // Page data uses {q, a}; the homepage's HOME_PAGE.faqs (website/data/pages/home.js) uses {question, answer}.
     // Reading only one of them shipped FAQPage JSON-LD with no text in it.
     mainEntity: faqs.map((f) => ({
       "@type": "Question",

@@ -1,6 +1,7 @@
 // The prebuild is the last gate before content becomes HTML: it runs the
 // server's own checkPage on exactly the bytes that ship. Its own file because
-// it injects fixture schemas — no real schema exists until the first wave.
+// it injects a fixture schema, kept independent of the real wave-1 schemas so
+// this test doesn't drift with them.
 
 import { test, describe, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';

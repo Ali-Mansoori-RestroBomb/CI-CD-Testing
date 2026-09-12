@@ -5,8 +5,8 @@
  * components get the same shape either way, so a cutover is a one-line
  * registry change.
  *
- * Empty until the first wave. A wave adds its pages here in the same change
- * that reshapes their data/ exports to match their schemas, and
+ * Holds wave 1's eight pages. A later wave adds its pages here in the same
+ * change that reshapes their data/ exports to match their schemas, and
  * lib/schemaData.test.js proves the fit before anything is seeded.
  */
 
