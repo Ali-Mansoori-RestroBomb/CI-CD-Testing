@@ -109,6 +109,10 @@ const SystemHealthPage = lazy(() => import('./pages/superadmin/SystemHealthPage.
 const FinderInsightsPage = lazy(() => import('./pages/superadmin/FinderInsightsPage.jsx'));
 const WhatsappAdminPage = lazy(() => import('./pages/superadmin/WhatsappAdminPage.jsx'));
 const GroupsPage = lazy(() => import('./pages/superadmin/GroupsPage.jsx'));
+const BlogPostsPage = lazy(() => import('./pages/superadmin/BlogPostsPage.jsx'));
+const BlogEditorPage = lazy(() => import('./pages/superadmin/BlogEditorPage.jsx'));
+const StaticPagesPage = lazy(() => import('./pages/superadmin/StaticPagesPage.jsx'));
+const StaticPageEditorPage = lazy(() => import('./pages/superadmin/StaticPageEditorPage.jsx'));
 const BrainPage = lazy(() => import('./pages/owner/BrainPage.jsx'));
 const GroupHome = lazy(() => import('./pages/group/GroupHome.jsx'));
 const GroupReports = lazy(() => import('./pages/group/GroupReports.jsx'));
@@ -307,6 +311,10 @@ function App() {
           <Route path="finder-insights" element={<Suspense fallback={<PageLoader />}><FinderInsightsPage /></Suspense>} />
           <Route path="whatsapp" element={<Suspense fallback={<PageLoader />}><WhatsappAdminPage /></Suspense>} />
           <Route path="groups" element={<Suspense fallback={<PageLoader />}><GroupsPage /></Suspense>} />
+          <Route path="blog" element={<BlogPostsPage />} />
+          <Route path="blog/:id" element={<BlogEditorPage />} />
+          <Route path="pages" element={<StaticPagesPage />} />
+          <Route path="pages/:id" element={<StaticPageEditorPage />} />
         </Route>
         <Route path="*" element={<Navigate to="/login" replace />} />
       </Routes>

@@ -35,6 +35,9 @@ const PERMISSIONS = [
   { key: 'payments', label: 'Payments', desc: 'Record and manage payments' },
   { key: 'revenue', label: 'Revenue', desc: 'View revenue reports' },
   { key: 'admin_management', label: 'Admin Management', desc: 'Create and manage admins' },
+  { key: 'finder_analytics', label: 'Finder Analytics', desc: 'View finder analytics and reports' },
+  { key: 'content', label: 'Website — write', desc: 'Edit blog posts and page SEO, and submit them for review' },
+  { key: 'content_publish', label: 'Website — publish', desc: 'Approve, publish, unpublish and roll back the site' },
 ];
 
 const ROLE_PRESETS = {

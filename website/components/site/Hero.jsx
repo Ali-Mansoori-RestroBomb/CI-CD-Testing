@@ -1,11 +1,10 @@
-import { SITE } from '../../data/site';
 import Button from './Button';
 import AdvisorEscalator from './AdvisorEscalator';
 import { BrainChip } from './StatusChips';
 import { IconArrowRight } from './icons';
 
-export default function Hero() {
-  const { hero, stats } = SITE;
+/** The homepage hero. Its copy is the page's CMS content (`hero`); the live numbers stay generated. */
+export default function Hero({ hero, stats }) {
   return (
     <section className="relative overflow-hidden pb-20 pt-10 md:pb-28">
       <div className="relative z-10 mx-auto grid w-[min(1240px,93%)] items-center gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
@@ -52,14 +51,14 @@ export default function Hero() {
         <div>
           <div className="relative z-10 mb-8 flex items-baseline justify-between px-1">
             <h2 className="text-[15.5px] font-semibold tracking-[-.012em]">
-              Aaj kya karna hai
-              <span lang="hi" className="ml-2.5 font-deva text-[17px] font-normal text-mid">आज क्या करना है</span>
+              {hero.panelTitle}
+              <span lang="hi" className="ml-2.5 font-deva text-[17px] font-normal text-mid">{hero.panelTitleHindi}</span>
             </h2>
-            <span className="text-[11.5px] text-low">Sample day · Sip &amp; Kush</span>
+            <span className="text-[11.5px] text-low">{hero.panelSample}</span>
           </div>
           <AdvisorEscalator />
           <p className="mt-3 px-1 text-[11px] text-low">
-            Illustrative advice in the brain&rsquo;s own words. Hover to pause, scroll to step through.
+            {hero.panelNote}
           </p>
         </div>
       </div>

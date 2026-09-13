@@ -8,6 +8,11 @@ import Button from './Button';
 import GlassPanel from './GlassPanel';
 import DemoForm from './DemoForm';
 import FrameSequence from './FrameSequence';
+// The platform pages' journeys are still code (they are not in wave 1); the
+// homepage passes its own from its CMS content. FrameSequence no longer
+// reaches for them itself, so without this /features/qr-ordering would lose
+// the journey it renders beside its "guest" frames.
+import { JOURNEYS } from '../../data/journeys';
 import FrameTabs from './FrameTabs';
 import Faq from './Faq';
 import { ART } from './illustrations';
@@ -47,6 +52,7 @@ export default function PlatformPage({ page }) {
                 sequence={page.sequence.id}
                 shape={page.sequence.shape}
                 mobileSequence={page.sequence.mobile}
+                journeys={JOURNEYS}
                 intro={
                   <SectionIntro
                     eyebrow={page.eyebrow}

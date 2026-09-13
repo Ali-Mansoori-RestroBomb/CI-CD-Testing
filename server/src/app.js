@@ -67,6 +67,7 @@ import { kdsBootstrapRouter } from './routes/kdsBootstrap.routes.js';
 import notificationRoutes from './routes/notification.routes.js';
 import connectRoutes from './routes/connect.routes.js';
 import connectFunnelRoutes from './routes/connectFunnel.routes.js';
+import cmsBuildRouter from './routes/cmsBuild.routes.js';
 import connectPairingRoutes, { claimRouter as connectPairClaimRouter } from './routes/connectPairing.routes.js';
 import brainExtensionRoutes from './routes/brainExtension.routes.js';
 import * as paymentWebhook from './controllers/payment.controller.js';
@@ -367,6 +368,7 @@ app.use('/api/v1/superadmin', superadminRoutes);
 app.use('/api/v1/superadmin', superadminAggregatorRoutes);
 app.use('/api/v1/superadmin', superadminWhatsappRoutes);
 app.use('/api/v1/superadmin/connect', connectFunnelRoutes);
+app.use('/api/v1/cms/build', cmsBuildRouter);
 app.post('/api/v1/orders', requireOrderQuota(), orderController.createOrder);
 const publicMax = Math.max(30, parseInt(process.env.RATE_LIMIT_PUBLIC_MAX, 10) || 200);
 const publicLimiter = rateLimit({

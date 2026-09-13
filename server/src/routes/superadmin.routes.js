@@ -15,6 +15,7 @@ import { getSystemHealth } from '../controllers/systemHealth.controller.js';
 import * as finderInsights from '../controllers/finderInsights.controller.js';
 import * as groupAdmin from '../controllers/groupAdmin.controller.js';
 import * as marketingKitAdmin from '../controllers/marketingKit.superadmin.controller.js';
+import cmsRouter from './cms.routes.js';
 
 const router = express.Router();
 router.use(validateObjectId('id'));
@@ -88,5 +89,6 @@ router.post('/finder/push/broadcast',    ...requirePermission('finder_analytics'
 router.get('/system-health', ...requirePermission('dashboard'), getSystemHealth);
 router.patch('/admins/me/password', ...requirePermission('dashboard'), changeAdminPassword);
 router.use('/admins', adminManagementRouter);
+router.use('/cms', cmsRouter);
 
 export default router;

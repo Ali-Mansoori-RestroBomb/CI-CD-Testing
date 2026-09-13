@@ -10,7 +10,7 @@ import { SITE } from '../../data/site';
  * where the loop restarts. Copies after the first are aria-hidden, so a screen
  * reader hears the list once.
  */
-export default function Marquee() {
+export default function Marquee({ trustLine }) {
   const names = SITE.customers;
   if (names.length === 0) return null;
 
@@ -18,7 +18,7 @@ export default function Marquee() {
 
   return (
     <div className="w-full overflow-hidden">
-      <p className="mb-8 text-center text-sm font-medium uppercase tracking-widest text-low">{SITE.trustLine}</p>
+      <p className="mb-8 text-center text-sm font-medium uppercase tracking-widest text-low">{trustLine}</p>
       <div className="relative">
         {/* edge fades */}
         <div className="pointer-events-none absolute inset-y-0 left-0 z-10 w-24 bg-gradient-to-r from-void to-transparent" />

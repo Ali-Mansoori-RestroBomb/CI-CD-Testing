@@ -4,7 +4,6 @@ import MeshBackdrop from './MeshBackdrop';
 import Reveal from './Reveal';
 import StructuredData from '../StructuredData';
 import { breadcrumbSchema } from '../../lib/seo/schema';
-import { LEGAL_UPDATED } from '../../data/legal';
 
 /**
  * The privacy policy and the terms, on one layout.
@@ -24,7 +23,7 @@ export default function LegalPage({ page }) {
   ]);
 
   const id = (h) => h.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-  const updated = new Date(`${LEGAL_UPDATED}T00:00:00Z`).toLocaleDateString('en-IN', {
+  const updated = new Date(`${page.updated}T00:00:00Z`).toLocaleDateString('en-IN', {
     day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC',
   });
 
@@ -43,7 +42,7 @@ export default function LegalPage({ page }) {
             </h1>
             <p className="mt-5 max-w-[62ch] text-[15.5px] leading-relaxed text-mid">{page.intro}</p>
             <p className="mt-5 text-[12.5px] text-low">
-              Last updated <time dateTime={LEGAL_UPDATED}>{updated}</time>
+              Last updated <time dateTime={page.updated}>{updated}</time>
             </p>
           </Reveal>
 
