@@ -14,7 +14,7 @@ import { validateBuildYourComboLine, isBuildYourComboRequestLine } from '../serv
 import { enrichOrderPayloadWithQueuePosition } from '../services/queuePosition.service.js';
 import { notifyRegisterClosedOnOrder } from '../services/cashRegisterReminder.service.js';
 import { validateDeliverability } from '../services/delivery.service.js';
-import { computeSessionBill, isItemAdjustmentReason, normalizeDiscountType, isItemVoided, orderRawSubtotal } from '../services/sessionBill.service.js';
+import { computeSessionBill, isItemAdjustmentReason, normalizeDiscountType, isItemVoided, orderRawSubtotal, lineTotal } from '../services/sessionBill.service.js';
 import { resyncSessionOrderTotals } from '../services/sessionTotals.service.js';
 import { billKeyAddFields, settledMatch } from '../utils/orderRollup.js';
 import {
@@ -3986,7 +3986,7 @@ export async function voidOrderItem(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
     const { orderId, itemId } = req.params;
-    const { password, reason, reasonNote } = req.body || {};
+    const { password, reason, reasonNote, refund } = req.body || {};
 
     // 1. Load order, assert it belongs to this restaurant
     const order = await Order.findOne({ _id: orderId, restaurantId });
@@ -4045,9 +4045,32 @@ export async function voidOrderItem(req, res, next) {
       }
     }
 
+    // 6b. Refund requested on a settled order (BUG-004) — a plain void (e.g. a
+    // goodwill comp) needs nothing beyond the password check above; only the
+    // stricter "customer gets money back" path needs the role gate. Meaningless
+    // (and ignored) on an unsettled order — nothing was collected to give back.
+    const refundRequested = isSettled && refund === true;
+    if (refundRequested && req.user.role !== 'owner') {
+      const r = await Restaurant.findById(restaurantId).select('settings.refundApproval.allowedRoles').lean();
+      // Unset (the common case) falls back to owner/manager — same
+      // one-source-of-truth pattern as settings.fastPos.openItemRoles above.
+      const allowedRoles = r?.settings?.refundApproval?.allowedRoles?.length
+        ? r.settings.refundApproval.allowedRoles
+        : ['owner', 'manager'];
+      if (!allowedRoles.includes(req.user.role)) {
+        return res.status(403).json({
+          error: 'Only a manager or higher can approve a refund. Void without a refund, or ask a manager.',
+          code: 'REFUND_ROLE_REQUIRED',
+        });
+      }
+    }
+
     // 7. Apply the void
     const validatedReason = isItemAdjustmentReason(reason) ? reason : 'cancelled';
     const trimmedNote = reasonNote ? String(reasonNote).trim().slice(0, 200) : undefined;
+    // Snapshot the line's value BEFORE voiding — lineTotal() reads
+    // isItemVoided() and returns 0 once billAdjustment.voided is set below.
+    const refundAmount = refundRequested ? lineTotal(item) : undefined;
 
     item.billAdjustment = {
       voided: true,
@@ -4057,6 +4080,9 @@ export async function voidOrderItem(req, res, next) {
       originalPrice: item.price,
       adjustedBy: req.user.id,
       adjustedAt: new Date(),
+      ...(refundRequested
+        ? { refund: { amount: refundAmount, approvedBy: req.user.id, approvedAt: new Date() } }
+        : {}),
     };
 
     // 8. Restore recipe stock (best-effort)
@@ -4099,12 +4125,13 @@ export async function voidOrderItem(req, res, next) {
       if (fresh) { order.total = fresh.total; order.discountAmount = fresh.discountAmount; }
     }
 
+    const refundNote = refundRequested ? `Refunded ₹${refundAmount}` : '';
     await recordOrderAudit({
       req,
       order,
       action: 'void_item',
       changes: [{ field: 'item', from: `${item.name}×${item.billAdjustment?.originalQty ?? item.quantity}`, to: 'voided' }],
-      note: trimmedNote || '',
+      note: [trimmedNote, refundNote].filter(Boolean).join(' — '),
     });
 
     // 10. Emit socket update (safe — io may be null in tests)

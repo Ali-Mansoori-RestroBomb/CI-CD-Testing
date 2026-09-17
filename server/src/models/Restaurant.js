@@ -368,6 +368,19 @@ const RestaurantSchema = new Schema(
          */
         openItemRoles: { type: [String], default: undefined },
       },
+      /**
+       * Who may approve a REFUND when voiding an item on an already-settled
+       * (paid) order — as opposed to a plain void (e.g. a goodwill comp), which
+       * any role that can reach the cancel endpoint may still do with just a
+       * password. Same reasoning and same shape as fastPos.openItemRoles above:
+       * `default: undefined` so unset stays unset and the fallback
+       * (['owner','manager']) lives in exactly one place — voidOrderItem in
+       * order.controller.js — never duplicated into a second source of truth
+       * here.
+       */
+      refundApproval: {
+        allowedRoles: { type: [String], default: undefined },
+      },
       fastOrderMode: { type: String, enum: ['both', 'dine_in', 'takeaway'], default: 'both' },
       kiosk: {
         enabled: { type: Boolean, default: false },

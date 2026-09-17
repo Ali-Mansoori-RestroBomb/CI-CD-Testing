@@ -99,6 +99,18 @@ const OrderItemSchema = new Schema({
     },
     reasonNote: { type: String },
     voided: { type: Boolean, default: false },
+    /**
+     * Set only when the acting staff member explicitly chose "refund" while
+     * voiding this line on an already-settled (paid) order — a plain void
+     * (e.g. a goodwill comp) leaves this unset. Audit-trail note only: it
+     * does not itself move money in cash/UPI/gateway records (BUG-004).
+     * amount is the line's value at void time (lineTotal() before voiding).
+     */
+    refund: {
+      amount: { type: Number },
+      approvedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+      approvedAt: { type: Date },
+    },
   },
 });
 

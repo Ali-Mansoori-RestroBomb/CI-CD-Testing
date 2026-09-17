@@ -74,14 +74,17 @@ export async function rejectOrder(restaurantId, orderId, reason) {
  * @param {string} restaurantId
  * @param {string} orderId
  * @param {string} itemId  - order.items[n]._id
- * @param {{ reason: string, reasonNote?: string, password?: string }} body
+ * @param {{ reason: string, reasonNote?: string, password?: string, refund?: boolean }} body
  *   reason: 'cancelled'|'wrong_qty'|'wrong_price'|'customer_complaint'|'other'
  *   password: required by server when order.payment.status === 'paid'
+ *   refund: customer gets money back — server checks the acting role can
+ *     approve one (BUG-004), only meaningful alongside password
  */
-export async function voidOrderItem(restaurantId, orderId, itemId, { reason, reasonNote, password } = {}) {
+export async function voidOrderItem(restaurantId, orderId, itemId, { reason, reasonNote, password, refund } = {}) {
   const body = { reason };
   if (reasonNote) body.reasonNote = reasonNote;
   if (password) body.password = password;
+  if (refund) body.refund = true;
   const { data } = await axios.post(
     `/restaurants/${restaurantId}/orders/${orderId}/items/${itemId}/cancel`,
     body
