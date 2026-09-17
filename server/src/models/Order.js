@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import { getNextToken } from '../services/token.service.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
+import OrderNumberCounter from './OrderNumberCounter.js';
 
 const { Schema } = mongoose;
 
@@ -464,21 +465,23 @@ const OrderSchema = new Schema(
 );
 
 /**
- * Compute the next order number for a restaurant by finding the maximum
- * existing numeric suffix and adding 1.  This is gap-immune: deleting
- * orders (e.g. cancelled / test) can never cause a collision because we
- * never use COUNT(*) — we use MAX(suffix) + 1.
+ * One-time-per-restaurant seed: the MAX-scan computeNextOrderNumber used to run
+ * on EVERY order (PERF-001 — cost grows with lifetime order count, and two
+ * concurrent punches could read the same MAX and collide). Now only runs once,
+ * the first time a restaurant's OrderNumberCounter doc doesn't exist yet, to
+ * pick numbering up exactly where the scan-based scheme left off.
+ *
+ * This used to also skip past any active offline NumberLease, so an online order could
+ * never land inside a range reserved to a disconnected device. That join is gone with
+ * the leases (2026-08-10): offline devices no longer reserve numbers at all, they label
+ * their orders in their own namespace and get a real number at replay.
+ *
+ * Removing the join is also what makes the 98 stale leases on prod stop mattering: they
+ * were never expired, and every one of them was still pushing this sequence up — Sip &
+ * Kush reached ORD-6253 on 1,692 real orders. Numbers never move backwards (MAX+1 over
+ * real orders), so nothing already issued is affected.
  */
-async function computeNextOrderNumber(restaurantId) {
-  // This used to also skip past any active offline NumberLease, so an online order could
-  // never land inside a range reserved to a disconnected device. That join is gone with
-  // the leases (2026-08-10): offline devices no longer reserve numbers at all, they label
-  // their orders in their own namespace and get a real number at replay.
-  //
-  // Removing the join is also what makes the 98 stale leases on prod stop mattering: they
-  // were never expired, and every one of them was still pushing this sequence up — Sip &
-  // Kush reached ORD-6253 on 1,692 real orders. Numbers never move backwards (MAX+1 over
-  // real orders), so nothing already issued is affected.
+async function computeMaxExistingOrderNumber(restaurantId) {
   const result = await mongoose.model('Order').aggregate([
     { $match: { restaurantId, orderNumber: { $regex: /^ORD-\d+$/ } } },
     {
@@ -490,8 +493,49 @@ async function computeNextOrderNumber(restaurantId) {
     },
     { $group: { _id: null, max: { $max: '$num' } } },
   ]);
-  const next = (result[0]?.max ?? 0) + 1;
-  return `ORD-${String(next).padStart(4, '0')}`;
+  return result[0]?.max ?? 0;
+}
+
+/**
+ * Compute the next order number for a restaurant via an atomic per-restaurant
+ * counter ($inc on OrderNumberCounter) instead of scanning every historical
+ * order and taking MAX+1 (PERF-001). This is both faster (O(1) instead of
+ * O(lifetime order count) on every single order) and race-safe: MAX+1 could
+ * have two concurrent punches both read the same MAX before either saved,
+ * producing a duplicate orderNumber — $inc on a single document is atomic, so
+ * that collision is now structurally impossible.
+ */
+async function computeNextOrderNumber(restaurantId) {
+  // Fast path — the overwhelming majority of calls: the counter already
+  // exists for this restaurant, one atomic increment, no scan.
+  let counterDoc = await OrderNumberCounter.findOneAndUpdate(
+    { restaurantId },
+    { $inc: { seq: 1 } },
+    { returnDocument: 'after' }
+  );
+
+  if (!counterDoc) {
+    // First order for this restaurant since this migration shipped — seed the
+    // counter from the historical MAX (once, ever, per restaurant), then claim
+    // the next number. If two concurrent "first ever" requests race here, only
+    // one of them actually inserts the seed doc (the unique index on
+    // restaurantId enforces that); the other gets a duplicate-key error, which
+    // just means the seed already landed — it falls through to the same $inc
+    // below as the fast path would.
+    const seed = await computeMaxExistingOrderNumber(restaurantId);
+    try {
+      await OrderNumberCounter.create({ restaurantId, seq: seed });
+    } catch (err) {
+      if (err?.code !== 11000) throw err;
+    }
+    counterDoc = await OrderNumberCounter.findOneAndUpdate(
+      { restaurantId },
+      { $inc: { seq: 1 } },
+      { returnDocument: 'after' }
+    );
+  }
+
+  return `ORD-${String(counterDoc.seq).padStart(4, '0')}`;
 }
 
 OrderSchema.pre('save', async function (next) {
@@ -615,6 +659,14 @@ OrderSchema.index({ restaurantId: 1, readyAt: -1 });
 // Backs both the rollover sweep's "still open, not yet on today's token" scan and
 // listOrders's tokenMintedAt-based day-membership candidate pass.
 OrderSchema.index({ restaurantId: 1, tokenMintedAt: -1 });
+// PERF-002: the rollover sweep's openCounterFilter ({orderType:'counter', sessionId
+// missing/null, status not cancelled/rejected, payment.status not paid}) had no
+// index touching orderType/payment.status at all, so `Order.distinct('restaurantId',
+// openCounterFilter)` — which runs every minute and, unlike the per-restaurant scan
+// above, has no restaurantId to seek on — fell back to a full collection scan (Atlas
+// Performance Advisor: ~51,700 docs scanned per run). orderType leads because
+// 'counter' narrows the collection hardest before restaurantId even matters.
+OrderSchema.index({ orderType: 1, restaurantId: 1, sessionId: 1, createdAt: 1, 'payment.status': 1, status: 1 });
 OrderSchema.index({ sessionId: 1 });
 OrderSchema.index({ customerId: 1 });
 OrderSchema.index({ 'payment.gatewayOrderId': 1 }, { sparse: true });
