@@ -330,7 +330,7 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange, onHeader
 
   const settleTakeaway = (orderId, payment) =>
     axios.post(`/restaurants/${restaurantId}/orders/${orderId}/settle`, payment)
-      .then(() => { setSettlingOrder(null); fetchTakeaway(); fetchDelivery(); refresh(); })
+      .then(() => { setSettlingOrder(null); fetchTakeaway(); fetchDelivery(); refreshTables(); })
       .catch((err) => window.alert(err.response?.data?.error || 'Settle failed'));
 
   // Fetch bill items whenever the RunningOrderSheet opens for an occupied spot
@@ -363,7 +363,11 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange, onHeader
   function afterPunch() {
     setOrdering(null);
     setResumedCart(null);
-    refresh();
+    // Grid only — the full refresh() (menu + offers + favorites + tables) is what
+    // the refreshGridThrottled comment above documents as putting the punch POST
+    // behind a queue of large GETs; the socket 'menu:availability_changed' handler
+    // (onAvail) already covers the case where a punch actually changes the menu.
+    refreshTables();
   }
 
   function handleHold(cart) {
@@ -391,7 +395,7 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange, onHeader
 
   function handleSettled() {
     setSettling(null);
-    refresh();
+    refreshTables();
   }
 
   async function handleDeleteSpot(table) {
