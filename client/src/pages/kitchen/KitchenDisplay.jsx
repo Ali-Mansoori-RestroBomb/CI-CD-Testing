@@ -277,7 +277,16 @@ export default function KitchenDisplay() {
               <OrderAge createdAt={order.createdAt} className="mb-1" warnAfterMin={order.status === 'ready' ? 15 : 30} />
               <ul className="mb-3 text-sm text-gray-700">
                 {(order.items || []).slice(0, 5).map((item, i) => (
-                  <li key={i}>{'\u00d7'}{item.quantity} {item.name}</li>
+                  <li key={i}>
+                    {'\u00d7'}{item.quantity} {item.name}
+                    {/* BUG-003: this fallback board (non-rail, non-cafe \u2014 or cafe
+                        segments while cafeMakeNext is unavailable, e.g. offline/hub
+                        mode) never rendered the per-item kitchen note at all, even
+                        though it prints correctly on the KOT (kot.service.js reads
+                        the same item.instructions). CafeView/RailView already show
+                        it \u2014 same pattern here. */}
+                    {item.instructions && <span className="block text-xs font-normal text-gray-500">{item.instructions}</span>}
+                  </li>
                 ))}
                 {(order.items || []).length > 5 && <li className="text-xs text-gray-400">+{order.items.length - 5} more</li>}
               </ul>
