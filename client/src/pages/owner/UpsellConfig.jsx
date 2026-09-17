@@ -165,11 +165,16 @@ export default function UpsellConfig() {
     setError('');
     setSaving(true);
     const priorityItemIds = [...selectedIds];
+    // BUG-002: this used to send `upsell: { priorityItemIds }` — no other upsell
+    // fields — which silently reset enabled/aggressiveness/maxSuggestionsPerOrder/
+    // excludedItemIds/customPairings (set on the main Upsell Settings screen) back
+    // to nothing on every save here. Spreading the existing upsell object first
+    // is the same fix as UpsellSection.jsx already applies for its own save.
     axios
       .patch('/restaurants/me', {
         settings: {
           ...(restaurant?.settings || {}),
-          upsell: { priorityItemIds },
+          upsell: { ...(restaurant?.settings?.upsell || {}), priorityItemIds },
         },
       })
       .then(({ data }) => {

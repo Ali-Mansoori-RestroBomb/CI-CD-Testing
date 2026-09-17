@@ -273,6 +273,43 @@ export async function patchMe(req, res, next) {
         if (typeof k.batchItems === 'boolean') validKitchen.batchItems = k.batchItems;
         incoming.kitchen = { ...(current?.settings?.kitchen || {}), ...validKitchen };
       }
+      if (incoming.upsell !== undefined) {
+        // BUG-002: same shape of bug as kitchen above, same fix. Two screens save
+        // this object — UpsellSection.jsx (enabled/aggressiveness/maxSuggestionsPerOrder/
+        // excludedItemIds/customPairings) and UpsellConfig.jsx, the Waiter Upsell
+        // priority-items picker, whose save sent ONLY `{ priorityItemIds }`. Before
+        // this fix that request landed here as `incoming.upsell`, and the generic
+        // shallow `updates.settings = {...current.settings, ...incoming}` below
+        // replaced the ENTIRE upsell object with it — every save of priority items
+        // silently reset enabled/aggressiveness/maxSuggestionsPerOrder/excludedItemIds/
+        // customPairings to nothing, which is why "old" behaviour (upselling default
+        // off) kept "applying" no matter what the owner had configured earlier.
+        const u = incoming.upsell;
+        if (u && typeof u === 'object' && !Array.isArray(u)) {
+          const validUpsell = {};
+          const asObjectIdList = (arr) => Array.isArray(arr)
+            ? [...new Set(arr.map(String))].filter((id) => mongoose.Types.ObjectId.isValid(id))
+            : undefined;
+          if (typeof u.enabled === 'boolean') validUpsell.enabled = u.enabled;
+          if (['subtle', 'moderate', 'active'].includes(u.aggressiveness)) validUpsell.aggressiveness = u.aggressiveness;
+          if (u.maxSuggestionsPerOrder !== undefined) {
+            const n = Number(u.maxSuggestionsPerOrder);
+            if (Number.isFinite(n)) validUpsell.maxSuggestionsPerOrder = Math.max(1, Math.min(5, Math.round(n)));
+          }
+          if (u.priorityItemIds !== undefined) validUpsell.priorityItemIds = asObjectIdList(u.priorityItemIds);
+          if (u.excludedItemIds !== undefined) validUpsell.excludedItemIds = asObjectIdList(u.excludedItemIds);
+          if (u.customPairings !== undefined) {
+            validUpsell.customPairings = Array.isArray(u.customPairings)
+              ? u.customPairings
+                  .filter((p) => p && mongoose.Types.ObjectId.isValid(p.triggerItemId) && mongoose.Types.ObjectId.isValid(p.suggestItemId))
+                  .map((p) => ({ triggerItemId: String(p.triggerItemId), suggestItemId: String(p.suggestItemId) }))
+              : undefined;
+          }
+          incoming.upsell = { ...(current?.settings?.upsell || {}), ...validUpsell };
+        } else {
+          delete incoming.upsell;
+        }
+      }
       if (incoming.smartFeatures !== undefined) {
         // Owner opt-outs, merged onto what is stored so switching one feature off
         // does not wipe the rest. Only known feature keys, only booleans, and never
