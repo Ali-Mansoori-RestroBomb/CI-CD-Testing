@@ -1,7 +1,9 @@
 import express from 'express';
+import multer from 'multer';
 import rateLimit from 'express-rate-limit';
 import { requireOwner, requireOwnerOrManager } from '../middleware/auth.middleware.js';
 import { requireActivePlan, requirePlanFeature } from '../middleware/planFeatures.js';
+import { requireHrKiosk, requireKioskOwnsRestaurant } from '../middleware/hrKioskAuth.middleware.js';
 import { requireOutletMatch } from './ops.routes.js';
 import { validateObjectId } from '../middleware/validateObjectId.js';
 import Restaurant from '../models/Restaurant.js';
@@ -9,6 +11,7 @@ import * as attendance from '../controllers/attendance.controller.js';
 import * as people from '../controllers/staffEmployment.controller.js';
 import * as adjustments from '../controllers/staffAdjustment.controller.js';
 import * as kiosks from '../controllers/hrKiosk.controller.js';
+import * as selfMark from '../controllers/selfMark.controller.js';
 
 const router = express.Router();
 const requireHr = requirePlanFeature('hr');
@@ -85,6 +88,36 @@ router.post('/:restaurantId/hr/adjustments/:id/mark-paid', ...gate(...requireOwn
 router.post('/:restaurantId/hr/kiosks/pair/start', ...gate(...requireOwner), kiosks.startKioskPairing);
 router.get('/:restaurantId/hr/kiosks', ...gate(...requireOwnerOrManager), kiosks.listKiosks);
 router.delete('/:restaurantId/hr/kiosks/:deviceId', ...gate(...requireOwner), kiosks.revokeKiosk);
+
+// 2MB is generous for a 640x480 JPEG at quality 0.7 (~40KB). Memory storage,
+// like expenses.routes.js — the buffer goes straight to object storage and
+// never touches this disk.
+const selfieUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 2 * 1024 * 1024, files: 1 } });
+
+const kioskMarkRateLimit = rateLimit({
+  windowMs: 60 * 1000, max: 20, standardHeaders: true, legacyHeaders: false,
+  keyGenerator: (req) => `${req.headers?.authorization || req.ip}`,
+  message: { error: 'too_many_requests' },
+});
+
+/**
+ * The kiosk's own gate. It cannot use `gate(...)` above: its caller is a
+ * device with no JWT, so there is no role guard to run.
+ *
+ * ORDER IS LOAD-BEARING. requireKioskOwnsRestaurant runs BEFORE requireHrFlag,
+ * exactly as requireOutletMatch does for the human routes above: reversing
+ * them turns the 404-vs-403 split into an oracle, letting a cross-tenant
+ * caller learn whether another outlet has HRMS purely from the status code.
+ */
+const kioskGate = [requireHrKiosk, requireKioskOwnsRestaurant, requireHrFlag, requireActivePlan, requireHr];
+
+router.post(
+  '/:restaurantId/hr/self-mark',
+  kioskMarkRateLimit,
+  ...kioskGate,
+  selfieUpload.single('selfie'),
+  selfMark.selfMark,
+);
 
 export default router;
 

@@ -1,0 +1,142 @@
+import { randomUUID } from 'node:crypto';
+import mongoose from 'mongoose';
+import Staff from '../models/Staff.js';
+import StaffEmployment from '../models/StaffEmployment.js';
+import AttendanceMark, { MARK_KINDS } from '../models/AttendanceMark.js';
+import Restaurant from '../models/Restaurant.js';
+import { decideFence } from '../services/selfMarkFence.service.js';
+import { businessDateIST } from '../services/drawerClose.service.js';
+import { putPublicObject } from '../services/storage.service.js';
+
+/** The consent notice's version. Bumping it re-prompts everyone — do that when
+ *  the WORDING changes materially, not for a typo. */
+export const CONSENT_VERSION = 'v1';
+
+/** Seam for tests. Production always uses the real object store; the node:test
+ *  runner has no module mocking, so the uploader is injectable instead. */
+let uploader = putPublicObject;
+export function __setUploader(fn) { uploader = fn; }
+
+const num = (v) => {
+  if (v === '' || v === null || v === undefined) return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+/**
+ * A staff member marks themselves in or out on a paired kiosk.
+ *
+ * Order matters. Everything that can refuse the request outright runs BEFORE
+ * the upload, so a rejected mark never costs an object-store write. Once we
+ * commit to storing a selfie, the mark is written whatever the fence decides —
+ * a refused attempt is evidence.
+ *
+ * The register is untouched here — the write-through into DailyAttendance is
+ * Task 7. `register` in the response is always null.
+ */
+export async function selfMark(req, res, next) {
+  try {
+    const { restaurantId } = req.params;
+    // Defense in depth, same shape as the owner-route controllers' own
+    // assertRestaurantMatch alongside requireOutletMatch: the mount-level
+    // requireKioskOwnsRestaurant already enforces this, but a handler reused
+    // elsewhere someday must not be able to forget it.
+    if (String(req.kiosk?.restaurantId) !== String(restaurantId)) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+
+    const kind = String(req.body?.kind || '');
+    if (!MARK_KINDS.includes(kind)) {
+      return res.status(400).json({ error: 'kind must be in or out' });
+    }
+
+    // No selfie, no mark. On a shared tablet the photo is the ONLY thing tying
+    // this mark to a person — without it the record says nothing more than
+    // "someone touched the tablet". This is why a missing photo refuses while a
+    // missing location merely flags.
+    if (!req.file?.buffer?.length) {
+      return res.status(400).json({ error: 'A selfie is required' });
+    }
+
+    const restaurant = await Restaurant.findById(restaurantId)
+      .select('location settings.hrSelfMarking')
+      .lean();
+    if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
+    if (restaurant.settings?.hrSelfMarking?.enabled !== true) {
+      return res.status(403).json({ error: 'Self-marking is not switched on for this restaurant' });
+    }
+
+    // A malformed id is a 400, not a CastError 500.
+    if (!mongoose.isValidObjectId(String(req.body?.staffId))) {
+      return res.status(400).json({ error: 'Unknown staff member' });
+    }
+    const staffId = new mongoose.Types.ObjectId(String(req.body.staffId));
+
+    // Scoped to this restaurant: a kiosk must not be able to mark someone from
+    // another outlet by guessing an id.
+    const staff = await Staff.findOne({ _id: staffId, restaurantId, isActive: true }).select('_id name').lean();
+    if (!staff) return res.status(400).json({ error: 'Unknown staff member' });
+
+    const employment = await StaffEmployment.findOne({ restaurantId, staffId }).lean();
+    if (!employment) {
+      return res.status(400).json({ error: 'This person is not set up in HR yet' });
+    }
+
+    // Same call attendance.controller.js makes, with NO offset argument. The
+    // register a self-mark writes into must be the one getDay shows the
+    // manager; a different business-day offset would silently split them.
+    const ymd = businessDateIST(new Date());
+    const date = new Date(`${ymd}T00:00:00.000Z`);
+    const at = new Date();
+
+    const key = `hr/selfies/${restaurantId}/${ymd}/${staffId}-${randomUUID()}.jpg`;
+    let selfieUrl = null;
+    try {
+      selfieUrl = await uploader({ key, body: req.file.buffer, contentType: 'image/jpeg' });
+    } catch {
+      // A mark whose selfie never landed is a mark with no evidence, so it is
+      // not written at all. The kiosk offers a retry.
+      return res.status(502).json({ error: 'Could not store the photo — try again' });
+    }
+
+    const [anchorLng, anchorLat] = restaurant.location?.coordinates ?? [null, null];
+    const lat = num(req.body?.lat);
+    const lng = num(req.body?.lng);
+    const accuracy = num(req.body?.accuracy);
+
+    // The client's own distanceMeters/verdict/accepted, if it sent any, are
+    // ignored entirely. A kiosk that lies about its verdict must not be able to
+    // write a mark.
+    const { verdict, accepted, distanceMeters } = decideFence({
+      lat, lng, accuracy,
+      anchorLat: num(anchorLat), anchorLng: num(anchorLng),
+      fenceMeters: restaurant.settings?.hrSelfMarking?.fenceMeters ?? 10,
+    });
+
+    await AttendanceMark.create({
+      restaurantId, staffId, date, kind, at,
+      selfieKey: key, selfieUrl,
+      lat, lng, accuracy, distanceMeters,
+      verdict, accepted,
+      deviceId: req.kiosk?.deviceId || '',
+    });
+
+    // Recorded once, on the first mark — never restamped, or the record would
+    // say the person consented today rather than when they actually did.
+    if (!employment.selfConsent?.acceptedAt) {
+      await StaffEmployment.updateOne(
+        { _id: employment._id, 'selfConsent.acceptedAt': null },
+        { $set: { 'selfConsent.acceptedAt': at, 'selfConsent.acceptedVersion': CONSENT_VERSION } },
+      );
+    }
+
+    return res.json({
+      accepted, verdict, distanceMeters,
+      kind,
+      name: staff.name || '',
+      at,
+      // Filled in by the write-through in Task 7.
+      register: null,
+    });
+  } catch (err) { return next(err); }
+}
