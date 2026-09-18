@@ -29,6 +29,20 @@ Copied verbatim from the spec. **Every task's requirements implicitly include th
 - **Run server tests with:** `cd server && node --test src/path/to/file.test.js`
 - **Commit after every task.** End each commit message with:
   `Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>`
+- **Every test must be able to fail for exactly one reason.** Three defects of
+  this shape were found in this plan's own test data during execution and
+  corrected: a required-fields test that omitted all four fields at once (so it
+  passed if any one was enforced), and two fence tests that used a point 4 km
+  away to check an accuracy clamp (so they passed whether or not the clamp
+  existed). Before accepting a test, ask what single change to the production
+  code would make it fail — if the honest answer is "several unrelated ones", or
+  "none", the inputs are too far from the boundary being tested. Where a test
+  guards a specific guard clause, break that clause deliberately, watch the test
+  go red, then revert.
+- **Revert a deliberate break with a named path, never `git checkout -- .` or
+  `git restore .`.** The worktree is shared with the controller session, which
+  may hold uncommitted edits to the plan or the docs; a broad revert silently
+  destroys them. This happened once during execution.
 
 ### Shared test helpers
 
@@ -368,13 +382,20 @@ describe('decideFence — boundaries', () => {
   });
 
   test('a fix with no accuracy reported is treated as accuracy 0', () => {
-    const r = call({ lat: 13.0076, lng: 77.5946, accuracy: null });
+    // 15m from the anchor against a 10m fence. Margin 0 refuses; any positive
+    // default margin of 5m or more would accept. A point kilometres away
+    // cannot tell those apart — it refuses under either.
+    const r = call({ lat: 12.971735, lng: 77.5946, accuracy: null });
     assert.equal(r.verdict, 'outside_fence');
   });
 
   test('a negative or nonsense accuracy is clamped to 0, never widening the fence', () => {
-    const r = call({ lat: 13.0076, lng: 77.5946, accuracy: -999999 });
-    assert.equal(r.verdict, 'outside_fence');
+    // 5m from the anchor. Clamped to 0: 5 - 0 = 5, inside the fence, so ok.
+    // NOT clamped: 5 - (-50) = 55, which would refuse someone standing at the
+    // counter. The two outcomes differ, which is what makes this a test.
+    const r = call({ lat: 12.971645, lng: 77.5946, accuracy: -50 });
+    assert.equal(r.verdict, 'ok');
+    assert.equal(r.accepted, true);
   });
 
   test('no anchor configured means the fence cannot judge — flagged, not refused', () => {
@@ -495,7 +516,7 @@ export function istHhmm(instant) {
 - [ ] **Step 4: Run test to verify it passes**
 
 Run: `cd server && node --test src/services/selfMarkFence.service.test.js`
-Expected: PASS, 13 tests
+Expected: PASS, 14 tests
 
 - [ ] **Step 5: Commit**
 
