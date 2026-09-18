@@ -7,35 +7,32 @@ import {
   spanHours,
 } from './payrollRules.service.js';
 
-// Shared fixtures for all tasks 1-7
-const PERIOD = {
-  year: 2026,
-  month: 1, // January
-  startDate: new Date(Date.UTC(2026, 0, 1)),
-  endDate: new Date(Date.UTC(2026, 0, 31)),
-};
-
-const day = (dateNumber, over = {}) => ({
-  date: new Date(Date.UTC(PERIOD.year, PERIOD.month, dateNumber)),
+/** A day of the period. `d` is the day of month; the rest overrides. */
+const day = (d, over = {}) => ({
+  date: new Date(Date.UTC(2026, 8, d)), // September 2026
   status: 'present',
+  leaveType: null,
+  leavePaid: null,
   inTime: null,
   outTime: null,
+  shiftCount: null,
+  lateMinutes: null,
+  incomplete: false,
   ...over,
 });
 
 const employment = (over = {}) => ({
-  staffId: 'staff_1',
-  designation: 'Kitchen Staff',
-  employmentType: 'permanent',
-  joiningDate: new Date(Date.UTC(2025, 0, 1)),
-  exitDate: null,
   wageBasis: 'monthly',
-  wageAmount: 15000,
+  wageAmount: 30000,
   dutyStart: '09:00',
   dutyEnd: '18:00',
-  weeklyOff: [0], // Sunday
+  joinedOn: null,
+  exitedOn: null,
   ...over,
 });
+
+/** September 2026 has 30 days. */
+const PERIOD = { year: 2026, month: 9, daysInMonth: 30 };
 
 describe('resolvePayrollRules', () => {
   test('an empty config is every default', () => {
