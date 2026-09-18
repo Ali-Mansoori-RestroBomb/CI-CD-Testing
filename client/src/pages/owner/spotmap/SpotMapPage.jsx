@@ -18,6 +18,7 @@ import { useUiStore } from '../../../store/uiStore.js';
 import { useRestaurant } from '../../../context/RestaurantContext.jsx';
 import { useSpotMapData, flattenBillOrders, elapsedLabel, isOverdue, intakeChannel, SPOT_FILTERS, spotCounts, filterSpots } from './useSpotMapData.js';
 import { useSocket } from '../../../hooks/useSocket.js';
+import useTrailingThrottle from '../../../hooks/useTrailingThrottle.js';
 import usePullToRefresh from '../../../hooks/usePullToRefresh.js';
 import PullIndicator from '../../../components/ui/PullIndicator.jsx';
 import { useParkedCarts } from './useParkedCarts.js';
@@ -282,11 +283,22 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange, onHeader
       .catch((err) => window.alert(err.response?.data?.error || 'Failed to send out'));
   };
 
+  // Grid only. This fires on every order event and every 15s; pulling the
+  // whole menu with it is what put the punch behind a queue of large GETs.
+  // Trailing, not leading: the last event of a burst must still refresh.
+  const refreshGridThrottled = useTrailingThrottle(refreshTables, 2000);
+
+  // Both lanes on every order event used to fire two /orders GETs per event on
+  // every open Spot Map (pairs every ~2s at a busy store, 2026-09-19 logs).
+  const refreshLanesThrottled = useTrailingThrottle(() => { fetchTakeaway(); fetchDelivery(); }, 2000);
+
   useEffect(() => {
     fetchTakeaway();
     fetchDelivery();
     fetchRiders();
-    const id = setInterval(() => { fetchTakeaway(); fetchDelivery(); }, 8000);
+    // Fallback only — socket order events drive the lanes (throttled above). This
+    // was 8s and ran even with a live socket, doubling every store's /orders load.
+    const id = setInterval(() => { fetchTakeaway(); fetchDelivery(); }, 30000);
     return () => clearInterval(id);
   }, [fetchTakeaway, fetchDelivery, fetchRiders]);
 
@@ -295,18 +307,9 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange, onHeader
   // ANOTHER device (manager's phone) never appeared on this screen until some
   // local action refetched — the two-device Kebabji bug. Throttled so an order
   // burst doesn't stampede the 4 refresh endpoints.
-  const lastGridRefreshRef = useRef(0);
-  const refreshGridThrottled = useCallback(() => {
-    const now = Date.now();
-    if (now - lastGridRefreshRef.current < 2000) return;
-    lastGridRefreshRef.current = now;
-    // Grid only. This fires on every order event and every 15s; pulling the
-    // whole menu with it is what put the punch behind a queue of large GETs.
-    refreshTables();
-  }, [refreshTables]);
   useEffect(() => {
     if (!socket) return;
-    const onOrder = () => { fetchTakeaway(); fetchDelivery(); refreshGridThrottled(); };
+    const onOrder = () => { refreshLanesThrottled(); refreshGridThrottled(); };
     // table:updated (table assignment, settle, transfer/merge) and bill:requested
     // (customer PWA "request bill") already exist on the server — nothing here
     // ever listened for them, so a settle or a bill request only reached this
@@ -323,7 +326,7 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange, onHeader
       socket.off('table:updated', onGridEvent);
       socket.off('bill:requested', onGridEvent);
     };
-  }, [socket, fetchTakeaway, fetchDelivery, refreshGridThrottled]);
+  }, [socket, refreshLanesThrottled, refreshGridThrottled]);
 
   // Polling fallback for the dine-in grid: if the socket silently dies (laptop
   // tab open for days), the map must not freeze looking "all free". Visible
