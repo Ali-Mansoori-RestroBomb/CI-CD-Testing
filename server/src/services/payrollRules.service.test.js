@@ -8,6 +8,7 @@ import {
   classifyDays,
   summariseWork,
   computeBase,
+  computeOvertime,
 } from './payrollRules.service.js';
 
 /** A day of the period. `d` is the day of month; the rest overrides. */
@@ -523,5 +524,44 @@ describe('computeBase — no wage', () => {
     for (const emp of [employment({ wageAmount: undefined }), employment({ wageBasis: undefined })]) {
       assert.equal(base({ employment: emp, dayCounts: { present: 30, paidDays: 30 } }).base, 0);
     }
+  });
+});
+
+const ot = (over = {}) => computeOvertime({
+  employment: over.employment ?? employment({ wageBasis: 'hourly', wageAmount: 100 }),
+  work: { hoursWorked: 0, overtimeHours: 0, shiftCount: 0, ...over.work },
+  rules: resolvePayrollRules(over.rules ?? {}),
+});
+
+describe('computeOvertime', () => {
+  test('hourly overtime pays at the multiplier', () => {
+    assert.equal(ot({ work: { overtimeHours: 10 } }), 1500, '10h at 100 x 1.5');
+  });
+
+  test('a multiplier of 1 pays the flat rate', () => {
+    assert.equal(ot({ work: { overtimeHours: 10 }, rules: { overtimeMultiplier: 1 } }), 1000);
+  });
+
+  test('a multiplier of 0 turns overtime off', () => {
+    assert.equal(ot({ work: { overtimeHours: 10 }, rules: { overtimeMultiplier: 0 } }), 0);
+  });
+
+  // Per-shift already earns by shiftCount, so a multiplier on top would pay
+  // the extra shift twice. Monthly and daily earn none at all.
+  test('no other wage basis earns overtime', () => {
+    for (const basis of ['monthly', 'daily', 'per_shift']) {
+      const amount = ot({
+        employment: employment({ wageBasis: basis, wageAmount: 100 }),
+        work: { overtimeHours: 10 },
+      });
+      assert.equal(amount, 0, `${basis} must not earn overtime here`);
+    }
+  });
+
+  test('a missing wage earns no overtime rather than NaN', () => {
+    assert.equal(ot({
+      employment: employment({ wageBasis: 'hourly', wageAmount: undefined }),
+      work: { overtimeHours: 10 },
+    }), 0);
   });
 });

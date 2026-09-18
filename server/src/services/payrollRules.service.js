@@ -303,3 +303,16 @@ export function computeBase({ employment, dayCounts, work, rules, period }) {
 
   return { base: toPaise(base), dayRate, employedDays };
 }
+
+/**
+ * Overtime earning. Hourly only — see the spec.
+ *
+ * A per-shift worker who works an extra shift is already paid for it, because
+ * `computeBase` multiplies by `shiftCount`; a multiplier here would pay that
+ * shift twice. Monthly and daily earn none.
+ */
+export function computeOvertime({ employment, work, rules }) {
+  if (employment?.wageBasis !== 'hourly') return 0;
+  if (!Number.isFinite(employment?.wageAmount)) return 0;
+  return toPaise((work?.overtimeHours || 0) * employment.wageAmount * rules.overtimeMultiplier);
+}
