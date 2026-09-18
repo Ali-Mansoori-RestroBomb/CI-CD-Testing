@@ -1,8 +1,9 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import axios from '../../api/axiosInstance.js';
 import { useAuthStore } from '../../store/authStore.js';
 import { useRestaurant } from '../../context/RestaurantContext.jsx';
+import { useSocket } from '../../hooks/useSocket.js';
 import { hasPlanFeature } from '../../config/plans.js';
 import Alert from '../../components/ui/Alert.jsx';
 import PageHeader from '../../components/ui/PageHeader.jsx';
@@ -20,7 +21,11 @@ import useAggregatorRing from '../../hooks/useAggregatorRing.js';
 import AggregatorRingModal from '../../components/aggregator/AggregatorRingModal.jsx';
 import AudioUnlockBanner from '../../components/aggregator/AudioUnlockBanner.jsx';
 
-const POLL_INTERVAL_MS = 20000;
+// Was the ONLY signal this page had (no socket listener existed at all) — now a
+// fallback in case a socket silently dies on a tab left open for days, same
+// reasoning as SpotMapPage's 15s fallback (SpotMapPage.jsx:315-318). Longer here
+// because it's genuinely a fallback now, not the primary refresh mechanism.
+const POLL_INTERVAL_MS = 60000;
 
 const BADGE_VARIANT = {
   free: 'success',
@@ -224,6 +229,7 @@ export default function TableMapPage() {
   const user = useAuthStore((s) => s.user);
   const restaurant = useRestaurant();
   const restaurantId = user?.restaurantId;
+  const socket = useSocket();
   const isCashier = user?.role === 'cashier';
   const canManageBill = user?.role === 'owner' || user?.role === 'manager';
   const showWaitlist = !isCashier && restaurant && hasPlanFeature(restaurant, 'waitlist');
@@ -297,6 +303,32 @@ export default function TableMapPage() {
     const id = setInterval(fetchTables, POLL_INTERVAL_MS);
     return () => clearInterval(id);
   }, [fetchTables]);
+
+  // Same 2s throttle shape as SpotMapPage's refreshGridThrottled — a burst of
+  // order events (e.g. three items punched in the same second) must not
+  // stampede this into three back-to-back GETs.
+  const lastSocketRefreshRef = useRef(0);
+  const refreshTablesThrottled = useCallback(() => {
+    const now = Date.now();
+    if (now - lastSocketRefreshRef.current < 2000) return;
+    lastSocketRefreshRef.current = now;
+    fetchTables();
+  }, [fetchTables]);
+
+  useEffect(() => {
+    if (!socket) return;
+    const onEvent = () => refreshTablesThrottled();
+    socket.on('order:new', onEvent);
+    socket.on('order:updated', onEvent);
+    socket.on('table:updated', onEvent);
+    socket.on('bill:requested', onEvent);
+    return () => {
+      socket.off('order:new', onEvent);
+      socket.off('order:updated', onEvent);
+      socket.off('table:updated', onEvent);
+      socket.off('bill:requested', onEvent);
+    };
+  }, [socket, refreshTablesThrottled]);
 
   const fetchMergedGroups = useCallback(() => {
     if (!restaurantId || !showWaitlist) return;
