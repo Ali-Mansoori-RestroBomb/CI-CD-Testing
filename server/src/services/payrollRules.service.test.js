@@ -785,9 +785,159 @@ describe('computePayLine — gross', () => {
   });
 });
 
+// A per-shift worker sent home at midday. `worked` includes half_day and the
+// register's default shiftCount is null, so a whole shift used to be counted.
+describe('summariseWork — a half day is half a shift', () => {
+  test('a per-shift half day counts half a shift', () => {
+    const w = work([day(1, { status: 'half_day' })], {
+      employment: employment({ wageBasis: 'per_shift', wageAmount: 400 }),
+    });
+    assert.equal(w.shiftCount, 0.5);
+  });
+
+  test('and it earns half a shift wage, not a whole one', () => {
+    const out = line({
+      employment: employment({ wageBasis: 'per_shift', wageAmount: 400 }),
+      days: [day(1, { status: 'half_day' })],
+    });
+    assert.equal(out.earnings.base, 200);
+  });
+
+  test('a full present day is still a whole shift', () => {
+    const w = work([day(1, { status: 'present' })], {
+      employment: employment({ wageBasis: 'per_shift', wageAmount: 400 }),
+    });
+    assert.equal(w.shiftCount, 1);
+  });
+});
+
+describe('computePayLine — the employed window comes from the calendar', () => {
+  // The register CANNOT hold a row for a day outside employment:
+  // attendancePrefill builds its entries through `isEmployedOn`, so somebody
+  // who joined on the 15th simply has no row for the 1st-14th. These pass only
+  // the rows the register would really hold, and hand-feed no `outsideEmployment`
+  // anywhere -- which is precisely what the Task 4 unit test did, and why it
+  // never noticed that proration was unreachable in production.
+  test('a 15th joiner is pro-rated from the sixteen rows that really exist', () => {
+    const out = line({
+      employment: employment({ joinedOn: new Date(Date.UTC(2026, 8, 15)) }),
+      days: Array.from({ length: 16 }, (_, i) => day(i + 15)),
+    });
+    assert.equal(out.dayCounts.outsideEmployment, 0, 'the register never held such a row');
+    assert.equal(out.earnings.base, 16000, 'sixteen days of September, not a full month');
+    assert.equal(out.gross, 16000);
+    assert.equal(out.payable, true);
+  });
+
+  test('a leaver is pro-rated to the exit day the same way', () => {
+    const out = line({
+      employment: employment({ exitedOn: new Date(Date.UTC(2026, 8, 10)) }),
+      days: Array.from({ length: 10 }, (_, i) => day(i + 1)),
+    });
+    assert.equal(out.earnings.base, 10000, 'ten days, not thirty');
+  });
+
+  test('somebody who joined after the period ends earns nothing', () => {
+    const out = line({
+      employment: employment({ joinedOn: new Date(Date.UTC(2026, 9, 5)) }),
+      days: [],
+    });
+    assert.equal(out.earnings.base, 0);
+  });
+});
+
+describe('computePayLine — a partially locked month', () => {
+  // Same root cause as the window above: the engine must never infer the
+  // expected calendar from whichever rows it was handed. Ten locked days out
+  // of thirty is a month nobody finished, not a month with twenty free days.
+  test('fewer rows than employed days is blocked, not quietly paid in full', () => {
+    const out = line({ days: Array.from({ length: 10 }, (_, i) => day(i + 1)) });
+    assert.equal(out.payable, false);
+    assert.ok(out.blockers.some((b) => b.reason === 'partial_attendance'));
+    assert.equal(out.earnings.base, 30000, 'the preview is still the undeducted salary');
+  });
+
+  test('an entirely empty month is no_attendance, never partial_attendance', () => {
+    assert.deepEqual(line({ days: [] }).blockers.map((b) => b.reason), ['no_attendance']);
+  });
+
+  test('a mid-month joiner with a complete register raises neither', () => {
+    const out = line({
+      employment: employment({ joinedOn: new Date(Date.UTC(2026, 8, 15)) }),
+      days: Array.from({ length: 16 }, (_, i) => day(i + 15)),
+    });
+    assert.deepEqual(out.blockers, [], 'sixteen rows IS the whole of their month');
+  });
+});
+
+describe('computePayLine — an unusable wage is never a zero-rupee payslip', () => {
+  // `StaffEmployment` declares `wageAmount: { min: 0 }`, so zero is storable.
+  // It is not a wage: unguarded, the run reports payable with a gross of 0 --
+  // exactly the failure the no_wage blocker exists to prevent.
+  test('a zero wage is not payable', () => {
+    const out = line({ employment: employment({ wageAmount: 0 }), days: monthOf((d) => day(d)) });
+    assert.equal(out.payable, false);
+    assert.ok(out.blockers.some((b) => b.reason === 'no_wage'));
+    assert.equal(out.gross, 0);
+  });
+
+  // Truthy, and matched by none of computeBase's four branches.
+  test('a wage basis this engine cannot price is not payable', () => {
+    const out = line({ employment: employment({ wageBasis: 'weekly' }), days: monthOf((d) => day(d)) });
+    assert.equal(out.payable, false);
+    assert.ok(out.blockers.some((b) => b.reason === 'no_wage'));
+    assert.equal(out.gross, 0);
+  });
+
+  test('the four bases this engine does price stay payable', () => {
+    for (const [wageBasis, wageAmount] of [['monthly', 30000], ['daily', 700], ['per_shift', 450], ['hourly', 100]]) {
+      const out = line({
+        employment: employment({ wageBasis, wageAmount }),
+        days: monthOf((d) => day(d, { inTime: '09:00', outTime: '18:00' })),
+      });
+      assert.ok(!out.blockers.some((b) => b.reason === 'no_wage'), wageBasis);
+    }
+  });
+});
+
+describe('computePayLine — the period', () => {
+  // `daysInMonth` divides the monthly wage. A missing one makes `dayRate` NaN
+  // and `base` NaN, and `Math.max(0, NaN)` is NaN -- so the clamp that exists
+  // to stop a bad figure reaching the payslip lets it straight through.
+  // Refused at the door for the same reason a non-finite rule is.
+  test('an unusable period is refused, not carried into the figures', () => {
+    assert.throws(() => line({ period: { year: 2026, month: 9 } }), /period\.daysInMonth/);
+    assert.throws(() => line({ period: { year: 2026, month: 9, daysInMonth: NaN } }), /period\.daysInMonth/);
+    assert.throws(() => line({ period: { year: 2026, month: 9, daysInMonth: 27 } }), /period\.daysInMonth/);
+    assert.throws(() => line({ period: { year: 2026, month: 9, daysInMonth: 30.5 } }), /period\.daysInMonth/);
+    assert.throws(() => line({ period: { year: 2026, month: 13, daysInMonth: 30 } }), /period\.month/);
+    assert.throws(() => line({ period: { year: 2026, month: 0, daysInMonth: 30 } }), /period\.month/);
+    assert.throws(() => line({ period: { year: 0, month: 9, daysInMonth: 30 } }), /period\.year/);
+  });
+
+  test('a missing period names a field rather than producing NaN', () => {
+    assert.throws(
+      () => computePayLine({ employment: employment(), days: [], rules: {}, period: undefined }),
+      /period\./
+    );
+  });
+
+  test('every real month length is accepted', () => {
+    for (const daysInMonth of [28, 29, 30, 31]) {
+      assert.doesNotThrow(() => line({ period: { year: 2026, month: 2, daysInMonth }, days: [] }));
+    }
+  });
+});
+
 // The module's whole contract. A single `new Date()` here makes a payslip
 // unreproducible, and a model import drags mongoose into a pure unit.
 describe('purity', () => {
+  // WARNING to whoever trips this: it is a RAW SOURCE GREP. It cannot tell code
+  // from a comment or a string, so prose in a docstring that happens to contain
+  // `new Date()` or `Date.now()` fails it even though the module is still pure.
+  // The correct response is to REWORD THE PROSE. Never loosen the regex to
+  // exempt comments: the same loosening would exempt the real thing, and this
+  // grep is the only mechanism enforcing a contract the whole module rests on.
   const source = readFileSync(new URL('./payrollRules.service.js', import.meta.url), 'utf8');
 
   test('imports nothing from models', () => {

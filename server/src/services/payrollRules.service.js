@@ -104,6 +104,17 @@ const EARNS_ON_NON_WORKED_DAYS = new Set(['monthly']);
 /** Wage bases on which a paid leave day earns money. */
 const EARNS_ON_PAID_LEAVE = new Set(['monthly', 'daily']);
 
+/**
+ * The only four bases `computeBase` knows how to price.
+ *
+ * Restated rather than imported from `models/StaffEmployment.js` — importing
+ * it would drag mongoose into a pure unit and break the purity test. The cost
+ * of restating is that the two can drift; the guard against that is that a
+ * basis this list does not name is REFUSED (`no_wage`) rather than priced at
+ * zero, so drift surfaces as a blocked payslip and never as a silent ₹0 one.
+ */
+const WAGE_BASES = ['monthly', 'daily', 'per_shift', 'hourly'];
+
 const dayStart = (d) => (d instanceof Date ? Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) : null);
 
 /**
@@ -195,6 +206,12 @@ export function classifyDays({ employment, days, rules, paidLeaveAlreadyTaken = 
       if (paid) {
         leaveUsed += 1;
         dayCounts.paidLeave += 1;
+        // Deliberately neither paidDays nor unpaidDays on per_shift/hourly:
+        // paidFraction is 0 there, and nothing is added to unpaidDays. The
+        // person was on APPROVED leave — not expected to work — so there is no
+        // shortfall to charge them for, exactly as `week_off` reasons above.
+        // (Contrast the absence branch, which IS a shortfall: nobody approved
+        // it.) On monthly and daily the day earns in full instead.
         paidFraction = earnsOnPaidLeave ? 1 : 0;
       } else {
         dayCounts.unpaidLeave += 1;
@@ -230,7 +247,7 @@ const NEEDS_HOURS = new Set(['hourly']);
  */
 export function summariseWork({ employment, days, classified }) {
   const scheduled = spanHours(employment?.dutyStart, employment?.dutyEnd);
-  const inEmployment = new Map(
+  const classifiedByDate = new Map(
     (classified || []).map((c) => [dayStart(c.date), c])
   );
 
@@ -240,7 +257,7 @@ export function summariseWork({ employment, days, classified }) {
   const blockers = [];
 
   for (const entry of days || []) {
-    const row = inEmployment.get(dayStart(entry.date));
+    const row = classifiedByDate.get(dayStart(entry.date));
     if (!row?.inEmployment) continue;
     const worked = row.status === 'present' || row.status === 'half_day';
     if (!worked) continue;
@@ -254,8 +271,12 @@ export function summariseWork({ employment, days, classified }) {
     }
 
     // They turned up; a null shiftCount means the register did not say how
-    // many, not that they worked none.
-    shiftCount += Number.isFinite(entry.shiftCount) ? entry.shiftCount : 1;
+    // many, not that they worked none. A half day is half a shift, not a whole
+    // one: `computeBase` prices per_shift as shiftCount x wage, so counting a
+    // whole shift here pays a worker sent home at midday in full.
+    shiftCount += Number.isFinite(entry.shiftCount)
+      ? entry.shiftCount
+      : (row.status === 'half_day' ? 0.5 : 1);
   }
 
   return {
@@ -276,7 +297,23 @@ export function summariseWork({ employment, days, classified }) {
 export function computeBase({ employment, dayCounts, work, rules, period }) {
   const basis = employment?.wageBasis;
   const wage = employment?.wageAmount;
-  const employedDays = Math.max(0, period.daysInMonth - (dayCounts.outsideEmployment || 0));
+
+  // The employed window comes from the CALENDAR, never from the rows handed in.
+  //
+  // `dayCounts.outsideEmployment` counts rows that fall outside
+  // [joinedOn, exitedOn] — and the register cannot contain one:
+  // `attendancePrefill.service.js` builds its entries through `isEmployedOn`,
+  // so somebody who joined on the 15th has no `DailyAttendance` entry at all
+  // for the 1st-14th. Counting rows can therefore only ever report zero, which
+  // made every mid-month joiner draw a full month's salary. Deriving the
+  // window from the period's own first and last day needs no rows to exist.
+  const first = Date.UTC(period.year, period.month - 1, 1); // period.month is 1-12
+  const last = Date.UTC(period.year, period.month - 1, period.daysInMonth);
+  const joinedAt = dayStart(employment?.joinedOn);
+  const exitedAt = dayStart(employment?.exitedOn);
+  const from = joinedAt && joinedAt > first ? joinedAt : first;
+  const to = exitedAt && exitedAt < last ? exitedAt : last;
+  const employedDays = to < from ? 0 : Math.round((to - from) / 86400000) + 1;
 
   if (!basis || !Number.isFinite(wage)) return { base: 0, dayRate: 0, employedDays };
 
@@ -395,6 +432,31 @@ export function computeDeductions({ employment, dayCounts, dayRate, rules }) {
 }
 
 /**
+ * Refuse a period this engine cannot divide by.
+ *
+ * `daysInMonth` is the divisor for a monthly wage, and `year`/`month` are what
+ * the employed window is measured between. A missing or non-numeric
+ * `daysInMonth` makes `dayRate` NaN, then `base` NaN — and `Math.max(0, NaN)`
+ * is NaN, not 0, so the clamp that exists to keep a bad figure off the payslip
+ * lets it straight through. Same call `resolvePayrollRules` makes about a
+ * non-finite rule, and for the same stated reason: a silently poisoned figure
+ * is a wrong payslip nobody can trace, whereas a throw lands on the owner's
+ * screen the moment the run is computed.
+ */
+function assertPeriod(period) {
+  const { year, month, daysInMonth } = period || {};
+  if (!Number.isInteger(year) || year < 1) {
+    throw new Error(`period.year must be a positive whole number, got ${year} (${typeof year})`);
+  }
+  if (!Number.isInteger(month) || month < 1 || month > 12) {
+    throw new Error(`period.month must be a whole number from 1 to 12, got ${month} (${typeof month})`);
+  }
+  if (!Number.isInteger(daysInMonth) || daysInMonth < 28 || daysInMonth > 31) {
+    throw new Error(`period.daysInMonth must be a whole number from 28 to 31, got ${daysInMonth} (${typeof daysInMonth})`);
+  }
+}
+
+/**
  * One person, one period, one gross figure — the module's only public entry
  * point. Everything above is exported for its own tests; the pay run calls
  * this.
@@ -413,6 +475,7 @@ export function computePayLine({
   paidLeaveAlreadyTaken = 0,
   incentiveTotal = 0,
 }) {
+  assertPeriod(period);
   const rules = resolvePayrollRules(rawRules);
   const { classified, dayCounts, blockers: dayBlockers } = classifyDays({
     employment, days, rules, paidLeaveAlreadyTaken,
@@ -420,15 +483,28 @@ export function computePayLine({
   const work = summariseWork({ employment, days, classified });
   const blockers = [...dayBlockers, ...work.blockers];
 
+  const { base, dayRate, employedDays } = computeBase({ employment, dayCounts, work, rules, period });
+
   // No attendance at all is not "a month with no deductions" -- it is a month
   // nobody locked. Left unblocked, every monthly employee draws a full salary
   // off an empty register.
+  //
+  // A PARTLY locked month is the same failure at a smaller scale: ten locked
+  // days out of thirty deducts for ten and lets the other twenty cost nothing.
+  // The expected count is the employed window (calendar-derived, above), never
+  // `days.length` -- inferring the month from the rows handed in is the very
+  // mistake this blocker exists to catch.
   if (!(days || []).length) blockers.push({ date: null, reason: 'no_attendance' });
+  else if (days.length < employedDays) blockers.push({ date: null, reason: 'partial_attendance' });
 
-  const hasWage = Boolean(employment?.wageBasis) && Number.isFinite(employment?.wageAmount);
+  // A basis this engine cannot price, or a wage of zero, is NOT a wage.
+  // `StaffEmployment` stores `wageAmount` with `min: 0`, so zero is a value the
+  // database will hold; an unrecognised basis ('weekly', say) is truthy and
+  // matches none of `computeBase`'s branches. Either one used to produce a
+  // payable, zero-rupee payslip -- precisely what `no_wage` exists to prevent.
+  const hasWage = WAGE_BASES.includes(employment?.wageBasis)
+    && Number.isFinite(employment?.wageAmount) && employment.wageAmount > 0;
   if (!hasWage) blockers.unshift({ date: null, reason: 'no_wage' });
-
-  const { base, dayRate } = computeBase({ employment, dayCounts, work, rules, period });
   const overtime = computeOvertime({ employment, work, rules });
   const deductions = hasWage ? computeDeductions({ employment, dayCounts, dayRate, rules }) : [];
   const incentives = Number.isFinite(incentiveTotal) ? incentiveTotal : 0;
