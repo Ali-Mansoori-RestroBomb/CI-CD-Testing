@@ -48,6 +48,31 @@ const pendingRow = (over = {}) => StaffAdjustment.create({
   restaurantId: rid, staffId, kind: 'advance', amount: 5000, paymentMode: 'cash', ...over,
 });
 
+/**
+ * Runs `mutate()` in the window between a handler's FIRST read and its write.
+ *
+ * Both handlers under test here read the row, verify it, then write — so the
+ * race that matters is a state change landing in between. Promise.all cannot
+ * stage that reliably (the two handlers do different numbers of round trips),
+ * so the read itself is intercepted once: real query, then the interleaved
+ * write, then the stale row is handed back to the handler exactly as it was.
+ */
+async function interleave(mutate, run) {
+  const real = StaffAdjustment.findOne;
+  let fired = false;
+  StaffAdjustment.findOne = function (...args) {
+    if (fired) return real.apply(this, args);
+    fired = true;
+    const self = this;
+    return (async () => {
+      const row = await real.apply(self, args);
+      await mutate();
+      return row;
+    })();
+  };
+  try { return await run(); } finally { StaffAdjustment.findOne = real; }
+}
+
 describe('approveAdjustment', () => {
   test('a pending row becomes approved and stamped', async () => {
     const doc = await pendingRow();
@@ -210,6 +235,27 @@ describe('rejectAdjustment', () => {
     assert.equal(after.approval.note, 'wrong person');
   });
 
+  // Both endpoints are owner-only on the same row, and reject writes the very
+  // field countsTowardBalance reads. Left as a read-then-doc.save(), a reject
+  // that read the row as pending overwrote an approval that landed while it
+  // was deciding — and for a repayment that means the owner is told the money
+  // was recorded while the row says rejected, so the advance stays outstanding
+  // and the employee is charged for it a second time.
+  test('a reject cannot overwrite an approval that landed in between', async () => {
+    const doc = await pendingRow({ kind: 'repayment', amount: 800 });
+    const res = mockRes();
+    await interleave(
+      () => StaffAdjustment.collection.updateOne(
+        { _id: doc._id }, { $set: { 'approval.status': 'approved' } }),
+      () => ctrl.rejectAdjustment(owner(doc._id.toString(), { note: 'too late' }), res, next)
+    );
+    assert.equal(res.statusCode, 409, 'a conflict the caller may retry, not a silent overwrite');
+    assert.equal(
+      (await StaffAdjustment.findById(doc._id).lean()).approval.status, 'approved',
+      'the approval stands — the repayment really was recorded'
+    );
+  });
+
   test('an approved row cannot be rejected — void it instead', async () => {
     const doc = await pendingRow({ approval: { status: 'approved' } });
     const res = mockRes();
@@ -274,6 +320,24 @@ describe('markIncentivePaid', () => {
     const res = mockRes();
     await ctrl.markIncentivePaid(owner(doc._id.toString()), res, next);
     assert.equal(res.statusCode, 400);
+  });
+
+  // The voided/paidAt guards above are read-then-write, so a void landing
+  // between them produced exactly the state the comment beside them says must
+  // never happen: voided and paid at once, with paidAt the field a pay run
+  // reads to decide what gets disbursed. The CAS is the backstop.
+  test('a void landing concurrently cannot leave the row both voided and paid', async () => {
+    const doc = await pendingRow({ kind: 'incentive', amount: 1500, approval: { status: 'approved' } });
+    const res = mockRes();
+    await interleave(
+      () => StaffAdjustment.collection.updateOne(
+        { _id: doc._id }, { $set: { 'voided.isVoided': true } }),
+      () => ctrl.markIncentivePaid(owner(doc._id.toString()), res, next)
+    );
+    assert.equal(res.statusCode, 409);
+    const after = await StaffAdjustment.findById(doc._id).lean();
+    assert.equal(after.paidAt, null, 'voided and paid must never both be true');
+    assert.equal(after.voided.isVoided, true);
   });
 
   // A voided row's approval.status deliberately stays 'approved', so this is

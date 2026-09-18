@@ -260,21 +260,40 @@ export async function approveAdjustment(req, res, next) {
 
 export async function rejectAdjustment(req, res, next) {
   try {
-    const { doc } = await findOwnRow(req);
+    const { restaurantId, doc } = await findOwnRow(req);
     if (!doc) return res.status(404).json({ error: 'No such adjustment' });
     // Reject is for a request. An approved row is already a fact — void it.
     if (doc.approval.status !== 'pending') {
       return res.status(400).json({ error: 'Only a pending adjustment can be rejected' });
     }
-    doc.approval = {
-      status: 'rejected',
-      by: req.user?.id ?? null,
-      byName: req.user?.name || '',
-      at: new Date(),
-      note: req.body?.note ?? '',
-    };
-    await doc.save();
-    return res.json(doc.toObject());
+    // Compare-and-set, like the neighbouring handlers — not `doc.save()`.
+    //
+    // No lease is needed: a PENDING row moves no balance, so there is no
+    // read-verify-write over the ledger here to serialise. What there is, is a
+    // lost update: reject and approve are both owner-only on the same row and
+    // both write `approval.status`, the field `countsTowardBalance` reads. Read
+    // as pending, approved by the other call, then saved as rejected — and for
+    // a repayment the owner is told the money was recorded while the row says
+    // rejected, so the advance stays outstanding and the person is charged for
+    // it twice.
+    const updated = await StaffAdjustment.findOneAndUpdate(
+      { _id: req.params.id, restaurantId, 'approval.status': 'pending' },
+      {
+        $set: {
+          approval: {
+            status: 'rejected',
+            by: req.user?.id ?? null,
+            byName: req.user?.name || '',
+            at: new Date(),
+            note: req.body?.note ?? '',
+          },
+        },
+      },
+      { new: true, runValidators: true }
+    );
+    if (!updated) return res.status(409).json({ error: 'This adjustment is no longer pending' });
+
+    return res.json(updated.toObject());
   } catch (err) {
     return respondToError(err, res, next);
   }
@@ -333,7 +352,7 @@ export async function voidAdjustment(req, res, next) {
 
 export async function markIncentivePaid(req, res, next) {
   try {
-    const { doc } = await findOwnRow(req);
+    const { restaurantId, doc } = await findOwnRow(req);
     if (!doc) return res.status(404).json({ error: 'No such adjustment' });
     if (doc.kind !== 'incentive') {
       return res.status(400).json({ error: 'Only an incentive can be marked paid' });
@@ -351,9 +370,30 @@ export async function markIncentivePaid(req, res, next) {
     }
     if (doc.paidAt) return res.status(400).json({ error: 'Already paid' });
 
-    doc.paidAt = new Date();
-    await doc.save();
-    return res.json(doc.toObject());
+    // The four checks above are read-then-write, and `paidAt` is the field an
+    // eventual pay run reads to decide what actually gets disbursed. A void
+    // landing between the `voided` check and this write produced precisely the
+    // state the comment above says must never happen: voided AND paid. The CAS
+    // repeats every precondition atomically. It is the backstop, not a
+    // replacement — the checks above stay so the ordinary refusals keep their
+    // specific 400 messages instead of collapsing into one opaque conflict.
+    const updated = await StaffAdjustment.findOneAndUpdate(
+      {
+        _id: req.params.id,
+        restaurantId,
+        kind: 'incentive',
+        'approval.status': 'approved',
+        'voided.isVoided': false,
+        paidAt: null,
+      },
+      { $set: { paidAt: new Date() } },
+      { new: true, runValidators: true }
+    );
+    if (!updated) {
+      return res.status(409).json({ error: 'This incentive changed while it was being paid' });
+    }
+
+    return res.json(updated.toObject());
   } catch (err) {
     return respondToError(err, res, next);
   }
