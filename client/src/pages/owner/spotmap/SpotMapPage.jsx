@@ -307,9 +307,22 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange, onHeader
   useEffect(() => {
     if (!socket) return;
     const onOrder = () => { fetchTakeaway(); fetchDelivery(); refreshGridThrottled(); };
+    // table:updated (table assignment, settle, transfer/merge) and bill:requested
+    // (customer PWA "request bill") already exist on the server — nothing here
+    // ever listened for them, so a settle or a bill request only reached this
+    // screen via the 15s fallback poll below. Grid-only refresh: neither event
+    // implies the takeaway/delivery trays changed.
+    const onGridEvent = () => refreshGridThrottled();
     socket.on('order:new', onOrder);
     socket.on('order:updated', onOrder);
-    return () => { socket.off('order:new', onOrder); socket.off('order:updated', onOrder); };
+    socket.on('table:updated', onGridEvent);
+    socket.on('bill:requested', onGridEvent);
+    return () => {
+      socket.off('order:new', onOrder);
+      socket.off('order:updated', onOrder);
+      socket.off('table:updated', onGridEvent);
+      socket.off('bill:requested', onGridEvent);
+    };
   }, [socket, fetchTakeaway, fetchDelivery, refreshGridThrottled]);
 
   // Polling fallback for the dine-in grid: if the socket silently dies (laptop
