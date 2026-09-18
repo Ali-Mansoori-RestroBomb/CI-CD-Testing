@@ -5,6 +5,7 @@ import { test, before, after, beforeEach, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
+import { businessDayKey } from '../utils/analyticsPeriod.js';
 
 let mongoServer, Order, Restaurant, getTodaySummary, _clearSummaryCache;
 
@@ -26,10 +27,10 @@ describe('today-summary 15s micro-cache', () => {
   function res() {
     return { code: 200, body: null, status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; } };
   }
-  async function call(rid, query = { preset: 'today' }) {
+  async function call(rid, query = { preset: 'today' }, role = 'owner') {
     const out = res();
     await getTodaySummary(
-      { params: { restaurantId: String(rid) }, query, user: { restaurantId: String(rid), role: 'owner' } },
+      { params: { restaurantId: String(rid) }, query, user: { restaurantId: String(rid), role } },
       out,
       (e) => { if (e) throw e; },
     );
@@ -70,5 +71,38 @@ describe('today-summary 15s micro-cache', () => {
     const today = await call(r._id, { preset: 'today' });
     const yesterday = await call(r._id, { preset: 'yesterday' });
     assert.notEqual(today.meta.from, yesterday.meta.from);
+  });
+
+  test('?date=<today> and ?preset=today resolve to the same window but must not share a cache entry — meta differs', async () => {
+    const r = await Restaurant.create({
+      name: 'Cache Cafe 3',
+      owner: { name: 'O', email: `o${Math.random().toString(36).slice(2)}@x.com`, phone: '9999999997', passwordHash: 'h' },
+    });
+    // Default restaurant (no settings.timezone / businessDayStart) resolves timezone
+    // 'Asia/Kolkata' and offset 0, same as the controller — see resolveWindow/
+    // businessDayOffsetMinutes.
+    const todayYmd = businessDayKey(new Date(), 'Asia/Kolkata', 0);
+
+    const byDate = await call(r._id, { date: todayYmd });
+    assert.equal(byDate.meta.preset, null, 'sanity: ?date= resolves with no preset');
+    assert.equal(byDate.meta.from, todayYmd);
+
+    const byPreset = await call(r._id, { preset: 'today' });
+    assert.equal(byPreset.meta.from, todayYmd, 'sanity: same window as the ?date= call');
+    assert.equal(byPreset.meta.preset, 'today', 'a preset=today request must report meta.preset=today, not the earlier ?date= call\'s cached null');
+    assert.equal(byPreset.meta.mode, 'day');
+    assert.equal(byPreset.meta.label, 'Today');
+  });
+
+  test('the same window requested by two different roles gets each role its own roleView', async () => {
+    const r = await Restaurant.create({
+      name: 'Cache Cafe 4',
+      owner: { name: 'O', email: `o${Math.random().toString(36).slice(2)}@x.com`, phone: '9999999996', passwordHash: 'h' },
+    });
+    const asOwner = await call(r._id, { preset: 'today' }, 'owner');
+    assert.equal(asOwner.roleView, 'owner');
+
+    const asManager = await call(r._id, { preset: 'today' }, 'manager');
+    assert.equal(asManager.roleView, 'manager', 'a manager request must not be served the owner call\'s cached roleView');
   });
 });

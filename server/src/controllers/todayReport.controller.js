@@ -206,7 +206,15 @@ export async function getTodaySummary(req, res, next) {
     }
     const { start, end, fromYmd, toYmd, mode, preset, label, days, isLive, today } = win;
 
-    const cacheKey = [restaurantId, timezone, offset, win.fromYmd, win.toYmd, req.user?.role || ''].join('|');
+    // Same fromYmd/toYmd can be reached by different query shapes (no params,
+    // ?preset=today, ?date=<todayYmd>) that resolve to identical figures but a
+    // different meta.mode/meta.preset/meta.label — TodayReportCard's picker trust
+    // check (pickerResolved()) keys off meta.preset, so those must be part of the
+    // cache key too, not just the dates.
+    const cacheKey = [
+      restaurantId, timezone, offset, win.fromYmd, win.toYmd,
+      win.mode, win.preset ?? '', win.label, req.user?.role || '',
+    ].join('|');
     const cached = summaryCacheGet(cacheKey);
     if (cached) return res.json(cached);
 
