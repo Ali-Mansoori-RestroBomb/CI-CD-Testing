@@ -265,3 +265,41 @@ export function summariseWork({ employment, days, classified }) {
     blockers,
   };
 }
+
+/**
+ * What the person earned before deductions, by wage basis.
+ *
+ * `monthly` starts from the WHOLE salary and lets Task 6 name each shortfall
+ * as its own payslip line. The other three earn from what was actually worked,
+ * so an absence deducts nothing there — it simply never earned.
+ */
+export function computeBase({ employment, dayCounts, work, rules, period }) {
+  const basis = employment?.wageBasis;
+  const wage = employment?.wageAmount;
+  const employedDays = Math.max(0, period.daysInMonth - (dayCounts.outsideEmployment || 0));
+
+  if (!basis || !Number.isFinite(wage)) return { base: 0, dayRate: 0, employedDays };
+
+  const divisor = rules.monthlyDaysBasis === 'fixed_30' ? 30 : period.daysInMonth;
+  const dayRate = basis === 'monthly' ? toPaise(wage / divisor)
+    : basis === 'daily' ? wage
+    : 0;
+
+  let base = 0;
+  if (basis === 'monthly') {
+    // Pro-rated by employment, not by attendance: a day before joining is not
+    // an absence, it is outside the job.
+    base = employedDays >= period.daysInMonth ? wage : toPaise(dayRate * employedDays);
+  } else if (basis === 'daily') {
+    base = toPaise(wage * (dayCounts.paidDays || 0));
+  } else if (basis === 'per_shift') {
+    base = toPaise(wage * (work.shiftCount || 0));
+  } else if (basis === 'hourly') {
+    // Overtime hours are paid at the multiplier in `computeOvertime`; counting
+    // them here as well would pay them twice.
+    const ordinary = Math.max(0, (work.hoursWorked || 0) - (work.overtimeHours || 0));
+    base = toPaise(wage * ordinary);
+  }
+
+  return { base: toPaise(base), dayRate, employedDays };
+}

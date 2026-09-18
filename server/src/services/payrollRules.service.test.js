@@ -7,6 +7,7 @@ import {
   spanHours,
   classifyDays,
   summariseWork,
+  computeBase,
 } from './payrollRules.service.js';
 
 /** A day of the period. `d` is the day of month; the rest overrides. */
@@ -415,5 +416,95 @@ describe('summariseWork — blockers', () => {
   test('an absent hourly day raises nothing', () => {
     const w = work([day(1, { status: 'absent' })]);
     assert.deepEqual(w.blockers, []);
+  });
+});
+
+const base = (over = {}) => computeBase({
+  employment: over.employment ?? employment(),
+  dayCounts: { present: 0, halfDay: 0, weekOff: 0, paidLeave: 0, unpaidLeave: 0,
+    absent: 0, lateDays: 0, outsideEmployment: 0, paidDays: 0, unpaidDays: 0, ...over.dayCounts },
+  work: { hoursWorked: 0, overtimeHours: 0, shiftCount: 0, ...over.work },
+  rules: resolvePayrollRules(over.rules ?? {}),
+  period: PERIOD,
+});
+
+describe('computeBase — monthly', () => {
+  // The full salary is the starting point; shortfalls become deduction LINES
+  // in Task 6, so that a payslip can name each one.
+  test('a full month is the whole wage', () => {
+    assert.equal(base({ dayCounts: { present: 30, paidDays: 30 } }).base, 30000);
+  });
+
+  test('the day rate divides by the calendar length by default', () => {
+    assert.equal(base().dayRate, 1000, '30000 over 30 days in September');
+  });
+
+  test("monthlyDaysBasis 'fixed_30' pins the divisor", () => {
+    const b = computeBase({
+      employment: employment(),
+      dayCounts: { present: 31, paidDays: 31, unpaidDays: 0, outsideEmployment: 0 },
+      work: { hoursWorked: 0, overtimeHours: 0, shiftCount: 0 },
+      rules: resolvePayrollRules({ monthlyDaysBasis: 'fixed_30' }),
+      period: { year: 2026, month: 10, daysInMonth: 31 },
+    });
+    assert.equal(b.dayRate, 1000, 'not 30000/31');
+  });
+
+  test('joining mid-month pro-rates the salary', () => {
+    // Employed 16 of 30 days (15th to 30th inclusive).
+    const b = base({
+      employment: employment({ joinedOn: new Date(Date.UTC(2026, 8, 15)) }),
+      dayCounts: { present: 16, paidDays: 16, outsideEmployment: 14 },
+    });
+    assert.equal(b.employedDays, 16);
+    assert.equal(b.base, 16000);
+  });
+});
+
+describe('computeBase — daily', () => {
+  test('paid days times the day wage', () => {
+    const b = base({
+      employment: employment({ wageBasis: 'daily', wageAmount: 700 }),
+      dayCounts: { present: 24, paidLeave: 1, paidDays: 25 },
+    });
+    assert.equal(b.base, 17500);
+  });
+
+  test('a half day earns half', () => {
+    const b = base({
+      employment: employment({ wageBasis: 'daily', wageAmount: 700 }),
+      dayCounts: { halfDay: 1, paidDays: 0.5 },
+    });
+    assert.equal(b.base, 350);
+  });
+});
+
+describe('computeBase — per_shift', () => {
+  test('shifts times the shift wage', () => {
+    const b = base({
+      employment: employment({ wageBasis: 'per_shift', wageAmount: 450 }),
+      work: { shiftCount: 22 },
+    });
+    assert.equal(b.base, 9900);
+  });
+});
+
+describe('computeBase — hourly', () => {
+  // Overtime is paid separately at a multiplier in Task 5; paying the overtime
+  // hours here as well would pay them twice.
+  test('scheduled hours only, with overtime hours excluded', () => {
+    const b = base({
+      employment: employment({ wageBasis: 'hourly', wageAmount: 120 }),
+      work: { hoursWorked: 100, overtimeHours: 10 },
+    });
+    assert.equal(b.base, 10800, '90 ordinary hours at 120');
+  });
+});
+
+describe('computeBase — no wage', () => {
+  test('a missing wage produces zero and never guesses', () => {
+    for (const emp of [employment({ wageAmount: undefined }), employment({ wageBasis: undefined })]) {
+      assert.equal(base({ employment: emp, dayCounts: { present: 30, paidDays: 30 } }).base, 0);
+    }
   });
 });
