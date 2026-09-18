@@ -80,8 +80,27 @@ export async function _closeRedisForTests() {
 }
 
 /**
+ * Test-only: install a stand-in for the Redis client so the Redis branch of
+ * checkAndIncrement can be exercised without a live Redis. Mirrors
+ * `_closeRedisForTests` in touching the same module-level slot directly
+ * rather than adding new production surface.
+ *
+ * Pass `null` to force the in-memory fallback deterministically, instead of
+ * exercising the real connection attempt: node-redis's default
+ * `reconnectStrategy` retries forever on ECONNREFUSED rather than rejecting,
+ * so `getRedis()` never resolves against an actually-unreachable Redis. The
+ * real `try/catch` around it degrades gracefully once *some* attempt fails,
+ * but there is no live attempt here to fail — it would just hang.
+ */
+export function _setRedisClientForTests(client) {
+  redisClient = client;
+  redisFailedOnce = client == null;
+}
+
+/**
  * Legacy: returns true if allowed and increments. Use checkAndIncrementBudget(restaurantId, planTier) for per-restaurant limits.
- * When CLAUDE_DAILY_MAX_CALLS is set, uses global cap; otherwise always allows (no per-restaurant check).
+ * When CLAUDE_DAILY_MAX_CALLS is set, uses a global cap shared by every
+ * caller (there is no restaurant to key it by); otherwise always allows.
  */
 const DAILY_MAX = process.env.CLAUDE_DAILY_MAX_CALLS
   ? Math.max(0, parseInt(process.env.CLAUDE_DAILY_MAX_CALLS, 10))
@@ -93,8 +112,39 @@ function getTodayKey() {
   return new Date().toLocaleDateString('en-CA', { timeZone: 'UTC' });
 }
 
-export function checkAndIncrement() {
+function getGlobalBudgetKey() {
+  return `budget:global:${getTodayKey()}`;
+}
+
+/**
+ * Mirrors checkAndIncrementBudget's Redis-first pattern above: this cap is
+ * meant to bound the whole platform, but `server/cluster.js` runs several
+ * worker processes, each with its own copy of the `count` variable below. An
+ * in-memory-only counter would silently become CLAUDE_DAILY_MAX_CALLS ×
+ * workers instead of the operator's actual cap. Counting in Redis (when it's
+ * reachable) keeps one shared counter across every worker; the in-memory
+ * fallback is what runs when Redis is not configured/reachable, and it is
+ * only ever a single process's count — correct for one process, silently
+ * multiplied under cluster mode.
+ */
+export async function checkAndIncrement() {
   if (DAILY_MAX == null) return true;
+  const key = getGlobalBudgetKey();
+
+  try {
+    const r = await getRedis();
+    if (r) {
+      const c = await r.incr(key);
+      if (c === 1) await r.expire(key, 86400);
+      if (c > DAILY_MAX) {
+        await r.decr(key);
+        return false;
+      }
+      return true;
+    }
+  } catch (_) {}
+
+  // In-memory fallback — per PROCESS, not cluster-wide. See the comment above.
   const today = getTodayKey();
   if (today !== currentDate) {
     currentDate = today;

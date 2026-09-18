@@ -1,6 +1,8 @@
 import { Instrument_Sans, Tiro_Devanagari_Hindi, Anton } from "next/font/google";
 import Script from "next/script";
 import "./globals.css";
+import PreviewBanner from "../components/site/PreviewBanner";
+import { isPreview } from "../lib/preview.js";
 
 const instrumentSans = Instrument_Sans({
   subsets: ["latin"],
@@ -65,32 +67,42 @@ export const metadata = {
   verification: {
     google: "oVBM8WHcroHJYVxPFa1Uq1ooiHLtbGhHdoCjdHQ_KPE",
   },
+  // The preview site must never be indexed (see lib/preview.js).
+  ...(isPreview() ? { robots: { index: false, follow: false } } : {}),
 };
 
 export default function RootLayout({ children }) {
+  // Preview builds show drafts: a banner says so, and no analytics run —
+  // editors checking a draft are not visitors.
+  const preview = isPreview();
   return (
     <html lang="en" className={`scroll-smooth ${instrumentSans.variable} ${tiroDeva.variable} ${anton.variable}`}>
       <body className="bg-void text-hi font-sans antialiased">
+        {preview && <PreviewBanner />}
         {children}
-        <Script
-          defer
-          data-domain="restrobomb.com"
-          src="https://plausible.io/js/script.js"
-          strategy="afterInteractive"
-        />
-        {/* Google Analytics 4. `afterInteractive` is next/script's equivalent of
-            the snippet's `async` — Next owns the loading, so the attribute is
-            not repeated here. Runs alongside Plausible, not instead of it. */}
-        <Script
-          src="https://www.googletagmanager.com/gtag/js?id=G-V5CKS4VCMM"
-          strategy="afterInteractive"
-        />
-        <Script id="ga4" strategy="afterInteractive">
-          {`window.dataLayer = window.dataLayer || [];
+        {!preview && (
+          <>
+            <Script
+              defer
+              data-domain="restrobomb.com"
+              src="https://plausible.io/js/script.js"
+              strategy="afterInteractive"
+            />
+            {/* Google Analytics 4. `afterInteractive` is next/script's equivalent of
+                the snippet's `async` — Next owns the loading, so the attribute is
+                not repeated here. Runs alongside Plausible, not instead of it. */}
+            <Script
+              src="https://www.googletagmanager.com/gtag/js?id=G-V5CKS4VCMM"
+              strategy="afterInteractive"
+            />
+            <Script id="ga4" strategy="afterInteractive">
+              {`window.dataLayer = window.dataLayer || [];
 function gtag(){dataLayer.push(arguments);}
 gtag('js', new Date());
 gtag('config', 'G-V5CKS4VCMM');`}
-        </Script>
+            </Script>
+          </>
+        )}
       </body>
     </html>
   );

@@ -1,5 +1,7 @@
 'use client';
 
+import Character from './Character';
+
 /**
  * The journey under a frame sequence: who is doing what, at each step.
  *
@@ -35,7 +37,8 @@ export default function JourneyRail({ steps, active, onSelect }) {
                 <span className={`h-px w-full transition-colors duration-500 ${done ? 'bg-ember' : 'bg-glassline'}`} />
               </span>
 
-              <step.Char
+              <Character
+                name={step.char}
                 className={`h-6 w-6 shrink-0 transition-colors duration-500 sm:h-7 sm:w-7 ${
                   isActive ? 'text-ember' : done ? 'text-mid' : 'text-low'
                 } group-hover:text-hi`}

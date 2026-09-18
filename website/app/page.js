@@ -1,6 +1,4 @@
 import { SITE } from '../data/site';
-import stats from '../data/stats.json';
-import { PAGE_FAQS } from '../data/page-faqs';
 import SiteNav from '../components/site/Nav';
 import SiteFooter from '../components/site/Footer';
 import StickyDemoBar from '../components/site/StickyDemoBar';
@@ -21,34 +19,20 @@ import CompetitorPeek from '../components/site/CompetitorPeek';
 import SectionRail from '../components/site/SectionRail';
 import StructuredData from '../components/StructuredData';
 import { organizationSchema, websiteSchema, softwareApplicationSchema, breadcrumbSchema, faqPageSchema } from '../lib/seo/schema';
+import { getPage } from '../lib/content.js';
+import { pageMetadata } from '../lib/seo/meta.js';
 
-export const metadata = {
-  title: 'RestroBomb — One System to Run Your Entire Restaurant',
-  /* The outlet count is interpolated, not typed. It said "Live in 30+ outlets"
-     while the file behind it said 31, and both were wrong by the time anyone
-     read them — a number in prose is a number nobody re-runs. */
-  description: `Billing, QR ordering, kitchen display, live inventory and AI insights — one system for cafes, QSRs and restaurants across India. Live in ${stats.outletsLive}+ outlets. Book a demo.`,
-  alternates: { canonical: '/' },
-};
-
-/* The rail's labels, and the only list of the page's sections. Every id here
-   must be an id rendered below — lib/homepage.test.js holds them together. */
-const SECTIONS = [
-  { id: 'counter-flow', label: 'At the counter' },
-  { id: 'guest-order', label: 'At the table' },
-  { id: 'delivery', label: 'Delivery' },
-  { id: 'kiosk', label: 'Kiosk' },
-  { id: 'brain', label: 'The brain' },
-  { id: 'marketing', label: 'Marketing' },
-  { id: 'compare', label: 'Compare' },
-  { id: 'finale', label: 'Book a demo' },
-];
+export const generateMetadata = () => pageMetadata('/');
 
 const homeBreadcrumbs = breadcrumbSchema([{ name: 'Home', url: '/' }]);
-const homeFaqs = PAGE_FAQS['/'] || [];
-const homeFaqSchema = homeFaqs.length > 0 ? faqPageSchema(homeFaqs) : null;
 
 export default function Home() {
+  // The copy is the page's CMS content (data/pages/home.js while on code).
+  // Every id the section rail links to is rendered below — lib/integrity.js
+  // and lib/homepage.test.js hold them together.
+  const home = getPage('/');
+  const homeFaqSchema = home.faqs.length > 0 ? faqPageSchema(home.faqs) : null;
+
   return (
     /* No `overflow-hidden` here. `<main>` sits between the document scroller and
        the sticky header, and any ancestor with a non-visible overflow becomes the
@@ -66,8 +50,8 @@ export default function Home() {
 
       <MeshBackdrop />
       <SiteNav />
-      <SectionRail items={SECTIONS} />
-      <Hero />
+      <SectionRail items={home.sections} />
+      <Hero hero={home.hero} stats={SITE.stats} />
 
       {/* The numbers moved up here rather than out. They used to sit in their
           own band two thirds down the page — the trough NN/g's eyetracking
@@ -76,7 +60,7 @@ export default function Home() {
           claim it supports. */}
       <section className="relative z-10 border-y border-glassline py-12">
         <div className="mx-auto w-[min(1240px,93%)]">
-          <Marquee />
+          <Marquee trustLine={home.trustLine} />
           <div className="mt-9 grid grid-cols-3 gap-3 border-t border-glassline pt-9 sm:gap-6">
             {SITE.stats.map((s) => (<Reveal key={s.label} className="min-w-0"><StatCounter {...s} /></Reveal>))}
           </div>
@@ -89,15 +73,15 @@ export default function Home() {
           slider that used to argue the same thing with drawn panels. */}
       <section id="counter-flow" className="relative z-10 scroll-mt-28 py-12">
         <div className="mx-auto w-[min(1040px,92%)]">
-          <Reveal><SectionIntro {...SITE.counterFlow} /></Reveal>
-          <Reveal delay={80}><FrameSequence sequence="floor" mobileSequence="floor-m" className="mt-7" /></Reveal>
+          <Reveal><SectionIntro {...home.counterFlow} /></Reveal>
+          <Reveal delay={80}><FrameSequence sequence="floor" mobileSequence="floor-m" journeys={home.journeys} className="mt-7" /></Reveal>
         </div>
       </section>
 
       <section id="guest-order" className="relative z-10 scroll-mt-28 border-t border-glassline py-12">
         <div className="mx-auto w-[min(1040px,92%)]">
           <Reveal>
-            <FrameSequence sequence="guest" shape="phone" intro={<SectionIntro {...SITE.guestOrder} />} />
+            <FrameSequence sequence="guest" shape="phone" journeys={home.journeys} intro={<SectionIntro {...home.guestOrder} />} />
           </Reveal>
         </div>
       </section>
@@ -108,7 +92,7 @@ export default function Home() {
             {/* Mirrored: the frame sits left here and right in the sections
                 either side of it, so the three portrait sections alternate
                 instead of reading as one long column. */}
-            <FrameSequence sequence="delivery" shape="phone" mirror intro={<SectionIntro {...SITE.delivery} />} />
+            <FrameSequence sequence="delivery" shape="phone" mirror journeys={home.journeys} intro={<SectionIntro {...home.delivery} />} />
           </Reveal>
         </div>
       </section>
@@ -116,7 +100,7 @@ export default function Home() {
       <section id="kiosk" className="relative z-10 scroll-mt-28 border-t border-glassline py-12">
         <div className="mx-auto w-[min(1040px,92%)]">
           <Reveal>
-            <FrameSequence sequence="kiosk" shape="tablet" intro={<SectionIntro {...SITE.kiosk} />} />
+            <FrameSequence sequence="kiosk" shape="tablet" journeys={home.journeys} intro={<SectionIntro {...home.kiosk} />} />
           </Reveal>
         </div>
       </section>
@@ -131,24 +115,24 @@ export default function Home() {
               product the words belong to. */}
           <div className="grid gap-10 lg:grid-cols-[minmax(0,.92fr)_minmax(0,1.08fr)] lg:gap-16">
             <Reveal>
-              <SectionIntro eyebrow={SITE.brain.eyebrow} title={SITE.brain.title} sub={SITE.brain.sub} />
-              <p className="mt-4 max-w-[600px] text-[13px] leading-relaxed text-low">{SITE.brain.caveat}</p>
+              <SectionIntro eyebrow={home.brain.eyebrow} title={home.brain.title} sub={home.brain.sub} />
+              <p className="mt-4 max-w-[600px] text-[13px] leading-relaxed text-low">{home.brain.caveat}</p>
             </Reveal>
             {/* The day sits beside the argument rather than under it: the
                 claim and its evidence should be readable in one glance. */}
             <Reveal delay={80}>
-              <h3 className="font-mono text-[11px] uppercase tracking-[.16em] text-low">{SITE.brain.dayTitle}</h3>
-              <BrainDay moments={SITE.brain.day} />
+              <h3 className="font-mono text-[11px] uppercase tracking-[.16em] text-low">{home.brain.dayTitle}</h3>
+              <BrainDay moments={home.brain.day} />
             </Reveal>
           </div>
           <Reveal delay={120}>
             <div className="mt-10 border-t border-glassline pt-6">
               <h3 className="text-[13px] font-semibold tracking-[-.01em] text-hi">
-                {SITE.brain.skillsTitle}
-                <span className="ml-2 font-normal text-low">{SITE.brain.skillsNote}</span>
+                {home.brain.skillsTitle}
+                <span className="ml-2 font-normal text-low">{home.brain.skillsNote}</span>
               </h3>
               <p className="mt-2.5 max-w-[860px] text-[13.5px] leading-relaxed text-mid">
-                {SITE.brain.skills.map((s, i) => (
+                {home.brain.skills.map((s, i) => (
                   <span key={s.name}>
                     {i > 0 && <span className="text-low"> · </span>}
                     {s.name}
@@ -159,7 +143,7 @@ export default function Home() {
           </Reveal>
           <Reveal delay={140}>
             <div className="mt-8">
-              <Button href="/features/ai-engine" variant="ghost" track="home_brain">See how the brain works</Button>
+              <Button href="/features/ai-engine" variant="ghost" track="home_brain">{home.brain.cta}</Button>
             </div>
           </Reveal>
         </div>
@@ -167,23 +151,23 @@ export default function Home() {
 
       <section id="marketing" className="relative z-10 scroll-mt-28 border-t border-glassline py-12">
         <div className="mx-auto w-[min(1040px,92%)]">
-          <Reveal><SectionIntro {...SITE.marketing} /></Reveal>
-          <Reveal delay={80}><FrameSequence sequence="marketing" mobileSequence="marketing-m" className="mt-7" /></Reveal>
+          <Reveal><SectionIntro {...home.marketing} /></Reveal>
+          <Reveal delay={80}><FrameSequence sequence="marketing" mobileSequence="marketing-m" journeys={home.journeys} className="mt-7" /></Reveal>
         </div>
       </section>
 
       <section id="compare" className="relative z-10 scroll-mt-28 border-t border-glassline py-14">
         <div className="mx-auto w-[min(1040px,92%)]">
-          <Reveal><SectionIntro eyebrow={SITE.compare.eyebrow} title={SITE.compare.title} sub={SITE.compare.sub} /></Reveal>
+          <Reveal><SectionIntro eyebrow={home.compare.eyebrow} title={home.compare.title} sub={home.compare.sub} /></Reveal>
           <Reveal delay={80}><div className="mt-8"><CompetitorPeek /></div></Reveal>
         </div>
       </section>
 
       <section className="relative z-10 border-t border-glassline py-20">
         <div className="mx-auto w-[min(1040px,92%)]">
-          <Reveal><SectionHeading title={SITE.howItWorks.title} align="left" /></Reveal>
+          <Reveal><SectionHeading title={home.howItWorks.title} align="left" /></Reveal>
           <div className="grid gap-10 md:grid-cols-3">
-            {SITE.howItWorks.steps.map((s, i) => (
+            {home.howItWorks.steps.map((s, i) => (
               <Reveal key={s.title} delay={i * 120}>
                 <div>
                   <span className="glass flex h-11 w-11 items-center justify-center rounded-full text-lg font-semibold">{i + 1}</span>
@@ -202,10 +186,10 @@ export default function Home() {
           Wave 1 already shipped one whole class of orphaned-route bug. */}
       <section className="relative z-10 border-t border-glassline py-20">
         <div className="mx-auto w-[min(1040px,92%)]">
-          <Reveal><SectionHeading title={SITE.fork.title} align="left" /></Reveal>
+          <Reveal><SectionHeading title={home.fork.title} align="left" /></Reveal>
           <div className="grid gap-6 md:grid-cols-2">
-            <Reveal><SegmentCard {...SITE.fork.cafes} /></Reveal>
-            <Reveal delay={120}><SegmentCard {...SITE.fork.restaurants} /></Reveal>
+            <Reveal><SegmentCard {...home.fork.cafes} prompt={home.fork.prompt} cta={home.fork.cta} /></Reveal>
+            <Reveal delay={120}><SegmentCard {...home.fork.restaurants} prompt={home.fork.prompt} cta={home.fork.cta} /></Reveal>
           </div>
         </div>
       </section>
@@ -213,11 +197,11 @@ export default function Home() {
       <section className="relative z-10 py-20 text-center">
         <div className="mx-auto w-[min(760px,93%)]">
           <Reveal>
-            <p className="text-3xl font-semibold tracking-[-.03em] text-hi md:text-4xl">{SITE.pricingAnchor.line}</p>
-            <p className="mt-3 text-mid">{SITE.pricingAnchor.note}</p>
+            <p className="text-3xl font-semibold tracking-[-.03em] text-hi md:text-4xl">{home.pricingAnchor.line}</p>
+            <p className="mt-3 text-mid">{home.pricingAnchor.note}</p>
             <div className="mt-8 flex flex-wrap justify-center gap-3">
-              <Button href="/pricing" variant="ghost" track="home_pricing_anchor">What it costs</Button>
-              <Button href="/book-demo" track="home_pricing_anchor_demo">Book a demo</Button>
+              <Button href="/pricing" variant="ghost" track="home_pricing_anchor">{home.pricingAnchor.pricingCta}</Button>
+              <Button href="/book-demo" track="home_pricing_anchor_demo">{home.pricingAnchor.demoCta}</Button>
             </div>
           </Reveal>
         </div>
@@ -225,7 +209,7 @@ export default function Home() {
 
       <section id="finale" className="relative z-10 scroll-mt-24 border-t border-glassline py-24">
         <div className="mx-auto w-[min(680px,93%)]">
-          <Reveal><SectionHeading title={SITE.finale.title} sub={SITE.finale.sub} /></Reveal>
+          <Reveal><SectionHeading title={home.finale.title} sub={home.finale.sub} /></Reveal>
           <GlassPanel className="p-6 md:p-8"><DemoForm sourcePage="home_finale" /></GlassPanel>
         </div>
       </section>
