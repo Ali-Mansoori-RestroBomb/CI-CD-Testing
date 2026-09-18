@@ -114,9 +114,13 @@ reliably balloons, and no restaurant has asked for one.
 as `adjustmentBalance.service.js`, and for the same reason: this decides money.
 
 ```js
-computePayLine({ employment, days, rules, period, paidLeaveAlreadyTaken })
-  → { dayCounts, earnings, deductions[], gross }
+computePayLine({ employment, days, rules, period, paidLeaveAlreadyTaken, incentiveTotal })
+  → { payable, blockers[], dayCounts, work, earnings, deductions[], gross }
 ```
+
+`incentiveTotal` arrives as a plain number — the caller sums the person's approved, unpaid
+C1 incentives — so step 6 of the order below stays inside the engine without the engine
+ever touching the database.
 
 Everything impure is the caller's job: loading `StaffEmployment`, loading the month's
 `DailyAttendance` entries, and counting how much paid leave the person has already used in
@@ -140,7 +144,7 @@ count, for how many days, ends them.
 3. **Base earning** by wage basis.
 4. **Overtime.**
 5. **Deductions** subtract from base.
-6. **Incentives** (approved, unpaid) add.
+6. **Incentives** add (`incentiveTotal`, passed in).
 7. **Advance recovery** (C3, under the lease).
 8. **Over-recovery returned** (C3).
 
@@ -157,12 +161,45 @@ invisible state that makes a payslip unexplainable from its own period. **[DECID
 | `present` | paid 1.0 | paid |
 | `half_day`, or present with hours < `halfDayThresholdHours` | 0.5 | 0.5 |
 | `week_off` | paid 1.0 | **0** — not worked, not paid |
-| `leave`, `leavePaid` true, within entitlement | 1.0 | 1.0 |
-| `leave`, beyond `paidLeavePerYear`, or `leavePaid` false | 0 | 0 |
+| `leave`, `leavePaid: true` (manager override) | 1.0 | 1.0 (monthly/daily only) |
+| `leave`, `leavePaid: false` (manager override) | 0 | 0 |
+| `leave`, `leavePaid: null`, within entitlement | 1.0 | 1.0 (monthly/daily only) |
+| `leave`, `leavePaid: null`, beyond `paidLeavePerYear` | 0 | 0 |
 | `absent` | 0 (or 1.0 when `absenceDeduction: 'none'`) | 0 |
 
 A weekly off is paid for a monthly salary and unpaid for everyone else. That asymmetry is
-not a special case — it is what those wage bases mean.
+not a special case — it is what those wage bases mean. Paid leave follows the same logic:
+it earns for `monthly` and `daily`, and earns nothing on `per_shift` or `hourly`, which pay
+for work actually done. `paidLeavePerYear` therefore only bites on the first two.
+
+### `leavePaid` is a manager override and the run honours it
+
+Project A is explicit: `leavePaid: null` means "C's rules decide", and a set value is a
+manager saying *this one's on me*. So an override is never recomputed against entitlement
+— but a `true` override **does consume** entitlement, otherwise the allowance is bypassed
+by simply ticking every leave paid. **[DECIDED]**
+
+### Half-day by hours needs both times
+
+`halfDayThresholdHours` converts a `present` day to 0.5 — but **only when both `inTime`
+and `outTime` are recorded**. Project A deliberately collects an out-time only for hourly
+and per-shift staff; monthly and daily staff are finished from the morning. Without that
+guard, every monthly employee's every day would fall under the threshold and halve their
+salary. A `present` day with no out-time is a full day. **[DECIDED]**
+
+### A person with no wage is not payable
+
+`StaffEmployment.wageBasis` and `wageAmount` are **optional** — a manager can set someone
+up without being able to decide what they are paid. Project A's design says project C must
+treat that as "cannot pay, surface it", never as zero. The engine returns
+`payable: false` with a `no_wage` blocker and no figures. A zero-rupee payslip for someone
+who worked all month is the exact failure the rule exists to prevent. **[DECIDED]**
+
+### Joining and exit mid-period
+
+Days outside `[joinedOn, exitedOn]` are not absence — they are outside employment, and are
+excluded from every count. A monthly salary is pro-rated by employed days over
+`daysInBasis`. **[DECIDED]**
 
 ### Base earning by wage basis
 
@@ -172,6 +209,15 @@ not a special case — it is what those wage bases mean.
 - **daily** — `paidDays × wageAmount`.
 - **per_shift** — `totalShiftCount × wageAmount`, from the `shiftCount` project A records.
 - **hourly** — `hoursWorked × wageAmount`, from in/out times.
+
+### Deductions are lines for monthly, and absence of earning for the rest
+
+On `monthly`, base is the full `wageAmount` and every shortfall is its own deduction line —
+`absent_days`, `unpaid_leave`, `half_day`, `late_to_absence`. On `daily`, `per_shift` and
+`hourly`, base is earned from what was actually worked, so an absence deducts nothing
+because it never earned anything; only `late_to_absence` is a line, since it takes back pay
+that was earned. Same arithmetic either way; the difference is which one a payslip can
+explain.
 
 ### Overtime — hourly only, and why
 
@@ -184,6 +230,22 @@ So `overtimeMultiplier` applies to the **hourly** basis only — hours beyond
 `dutyEnd − dutyStart` on a given day earn `hours × wageAmount × overtimeMultiplier`.
 Per-shift overtime is expressed by the shift count and needs no rule. Monthly and daily
 earn none. **[DECIDED]** — recorded explicitly rather than quietly narrowed.
+
+Hours are computed from `inTime`/`outTime`, both `'HH:mm'`. When `outTime` is earlier than
+`inTime` the shift crossed midnight and gains 24 hours — a restaurant closing at 00:30 is
+the normal case here, not an edge case. The same reading applies to `dutyEnd` before
+`dutyStart` when deriving scheduled hours.
+
+### Blockers
+
+The engine returns a `blockers[]` alongside its figures, and **approval refuses while any
+line has one**. The vocabulary is closed: `no_wage` (no wage on the employment record),
+`no_attendance` (not one locked day in the period), `incomplete_attendance` (project A
+flagged a row at lock), `missing_hours` (an hourly worker present with no out-time).
+
+`no_attendance` is worth naming explicitly. An empty register produces no deductions, so a
+monthly salary computes at its full amount — which means a month nobody locked would pay
+everybody in full and look entirely normal doing it. **[DECIDED]**
 
 ### `incomplete` blocks approval, not computation
 
