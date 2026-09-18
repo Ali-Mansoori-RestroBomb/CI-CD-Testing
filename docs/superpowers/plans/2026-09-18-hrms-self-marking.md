@@ -1116,9 +1116,21 @@ describe('claimKioskPairing', () => {
   });
 
   test('requires code and deviceId', async () => {
+    // A real, live code — not an arbitrary string against an empty
+    // collection. Posting { code: 'ABC123' } with beforeEach having just
+    // cleared PairingSession passes even with the presence check deleted:
+    // String(undefined).trim() is the string 'undefined', which PASSES
+    // DEVICE_ID_RE, so the claim proceeds, misses on the fake code, and
+    // returns 400 from the wrong branch. Claiming a REAL code with deviceId
+    // omitted is the only way this test fails for exactly the presence
+    // check being gone. (Fifth defect of this class found during execution
+    // — see Global Constraints.)
+    const start = await startPair();
     const res = mockRes();
-    await ctrl.claimKioskPairing(claimReq({ code: 'ABC123' }), res, next);
+    await ctrl.claimKioskPairing(claimReq({ code: start.body.shortCode }), res, next);
     assert.equal(res.statusCode, 400);
+    const doc = await Restaurant.findById(rid).lean();
+    assert.equal((doc.hrKiosks ?? []).length, 0, 'a missing deviceId must not pair a kiosk');
   });
 
   test('an expired code is refused', async () => {
@@ -1364,11 +1376,15 @@ import * as kiosks from '../controllers/hrKiosk.controller.js';
 // else in this module — NOT /restaurants/me/, which print-agent pairing uses:
 // a /me/ path carries no :restaurantId, so moduleForPath would resolve nothing
 // and the hr permission tick would enforce nothing. See config/modules.js.
-router.post('/:restaurantId/hr/kiosks/pair/start', ...gate(...requireOwnerOrManager), kiosks.startKioskPairing);
+// Owner-only, both ends: a kiosk token is what lets marks be written at all,
+// so minting one is at least as sensitive as removing one — a manager could
+// pair a personal phone and produce marks carrying selfie and geofence
+// evidence (evidence STRONGER than that manager's own DailyAttendance edits),
+// and could not un-pair it afterwards, so the rogue device would outlive
+// their intent. Same reasoning C1 used for advance approval and voiding.
+// Reading the paired list is not minting, so GET stays owner-or-manager.
+router.post('/:restaurantId/hr/kiosks/pair/start', ...gate(...requireOwner), kiosks.startKioskPairing);
 router.get('/:restaurantId/hr/kiosks', ...gate(...requireOwnerOrManager), kiosks.listKiosks);
-// Owner-only: a kiosk token is what lets marks be written at all, and the
-// manager whose register would be affected is the wrong person to hold that
-// switch — same reasoning C1 used for advance approval and voiding.
 router.delete('/:restaurantId/hr/kiosks/:deviceId', ...gate(...requireOwner), kiosks.revokeKiosk);
 ```
 
