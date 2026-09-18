@@ -111,6 +111,17 @@ describe('selfMark — refusals that write nothing', () => {
     await ctrl.selfMark(kioskReq({ staffId: s._id, body: { kind: 'lunch' } }), res, next);
     assert.equal(res.statusCode, 400);
   });
+
+  test('400 on an unsupported file type — a photo cannot be silently mislabelled', async () => {
+    const s = await addPerson('Asha');
+    const res = mockRes();
+    await ctrl.selfMark(
+      kioskReq({ staffId: s._id, file: { buffer: Buffer.from('heicbytes'), mimetype: 'image/heic', size: 9 } }),
+      res, next,
+    );
+    assert.equal(res.statusCode, 400);
+    assert.equal(await AttendanceMark.countDocuments({}), 0, 'an unsupported type must not be uploaded or stored');
+  });
 });
 
 describe('selfMark — the mark is recorded', () => {
@@ -128,6 +139,11 @@ describe('selfMark — the mark is recorded', () => {
     assert.equal(m.selfieUrl, `https://cdn.test/${putCalls[0]}`);
     assert.equal(m.deviceId, 'tab-1');
     assert.equal(m.date.toISOString().slice(0, 10), businessDateIST(new Date()));
+
+    // Task 6's own boundary: the mark is recorded, the register is untouched.
+    // The write-through into DailyAttendance is Task 7 — this pins the line so
+    // that task has to consciously invert it rather than silently satisfy it.
+    assert.equal(await DailyAttendance.countDocuments({}), 0);
   });
 
   test('a mark from 4km away is REFUSED and still written', async () => {
@@ -191,6 +207,14 @@ describe('selfMark — the mark is recorded', () => {
     const res = mockRes();
     await ctrl.selfMark(kioskReq({ staffId: foreign._id }), res, next);
     assert.equal(res.statusCode, 400);
+    // Pins WHY this is refused, not just that it is 400. The foreign Staff
+    // row exists with no StaffEmployment row at all, so dropping the
+    // restaurantId scope from the Staff.findOne query would fall through to
+    // the "not set up in HR yet" 400 one line later — same status code, same
+    // zero-marks outcome, test still green. Matching the actual "Unknown
+    // staff member" string is what makes this test fail if that scoping is
+    // ever deleted.
+    assert.match(res.body.error, /Unknown staff member/i);
     assert.equal(await AttendanceMark.countDocuments({}), 0);
   });
 });

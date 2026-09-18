@@ -96,3 +96,32 @@ describe('every HR route carries the flag gate', () => {
     }
   });
 });
+
+// The kiosk gate is a separate chain from the human routes above: its caller
+// is a device with no JWT, so it has no `requireOutletMatch` at all — the
+// equivalent tenant check is `requireKioskOwnsRestaurant`. Nothing enforced
+// its presence or its ordering before this: self-mark is the first (and so
+// far only) route on this chain, and hr.routes.js's own docblock calling the
+// order "LOAD-BEARING" was, until now, asserted nowhere.
+describe('the self-mark kiosk gate carries the same ordering guarantee', () => {
+  const R = '/api/v1/restaurants/:restaurantId';
+  const SELF_MARK = [`${R}/hr/self-mark`, 'POST'];
+
+  test('every kiosk-chain middleware is present', () => {
+    const [path, method] = SELF_MARK;
+    const chain = routeHandlerNames(app, path, method);
+    assert.ok(chain, `${method} ${path} is not mounted`);
+    assert.ok(chain.includes('requireHrKiosk'), `${method} ${path} is missing requireHrKiosk`);
+    assert.ok(chain.includes('requireKioskOwnsRestaurant'), `${method} ${path} is missing requireKioskOwnsRestaurant`);
+    assert.ok(chain.includes('requireHrFlag'), `${method} ${path} is missing requireHrFlag`);
+  });
+
+  test('requireKioskOwnsRestaurant runs BEFORE requireHrFlag, so status codes are not an oracle', () => {
+    const [path, method] = SELF_MARK;
+    const chain = routeHandlerNames(app, path, method);
+    assert.ok(
+      chain.indexOf('requireKioskOwnsRestaurant') < chain.indexOf('requireHrFlag'),
+      `${method} ${path}: a cross-tenant kiosk caller must be refused before the flag is consulted`
+    );
+  });
+});

@@ -23,6 +23,10 @@ const num = (v) => {
   return Number.isFinite(n) ? n : null;
 };
 
+/** Same allowlist shape as expenses.controller.js's uploadReceipt and
+ *  opsRun.controller.js's uploadOpsPhoto. */
+const ALLOWED_SELFIE_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
+
 /**
  * A staff member marks themselves in or out on a paired kiosk.
  *
@@ -58,6 +62,13 @@ export async function selfMark(req, res, next) {
       return res.status(400).json({ error: 'A selfie is required' });
     }
 
+    // The photo is the only thing binding a mark to a person on a shared
+    // tablet, so a mislabelled or exotic upload (HEIC, PNG-as-jpg, arbitrary
+    // bytes) is refused rather than stored public-read under an extension it
+    // doesn't match — that would degrade the evidence instead of refusing it.
+    const selfieExt = ALLOWED_SELFIE_TYPES[req.file.mimetype];
+    if (!selfieExt) return res.status(400).json({ error: 'Unsupported file type' });
+
     const restaurant = await Restaurant.findById(restaurantId)
       .select('location settings.hrSelfMarking')
       .lean();
@@ -89,14 +100,22 @@ export async function selfMark(req, res, next) {
     const date = new Date(`${ymd}T00:00:00.000Z`);
     const at = new Date();
 
-    const key = `hr/selfies/${restaurantId}/${ymd}/${staffId}-${randomUUID()}.jpg`;
+    const key = `hr/selfies/${restaurantId}/${ymd}/${staffId}-${randomUUID()}.${selfieExt}`;
     let selfieUrl = null;
     try {
-      selfieUrl = await uploader({ key, body: req.file.buffer, contentType: 'image/jpeg' });
-    } catch {
-      // A mark whose selfie never landed is a mark with no evidence, so it is
-      // not written at all. The kiosk offers a retry.
-      return res.status(502).json({ error: 'Could not store the photo — try again' });
+      selfieUrl = await uploader({ key, body: req.file.buffer, contentType: req.file.mimetype });
+    } catch (e) {
+      // Same discrimination as expenses.controller.js's uploadReceipt and
+      // opsRun.controller.js's uploadOpsPhoto: a storage misconfiguration is a
+      // distinct, known failure mode the kiosk can be told to retry once
+      // fixed. Anything else is a genuine bug — swallowing it here (a bare
+      // `catch {}`) would hide a transient outage, expired credentials, or a
+      // real defect behind one opaque status with nothing in the logs, so it
+      // is rethrown to reach the global error handler instead. A mark whose
+      // selfie never landed is a mark with no evidence, so it is not written
+      // at all either way.
+      if (/storage/i.test(e.message || '')) return res.status(503).json({ error: 'Photo storage is not configured' });
+      throw e;
     }
 
     const [anchorLng, anchorLat] = restaurant.location?.coordinates ?? [null, null];
@@ -113,6 +132,14 @@ export async function selfMark(req, res, next) {
       fenceMeters: restaurant.settings?.hrSelfMarking?.fenceMeters ?? 10,
     });
 
+    // No auditWrite here — deliberately, not by omission. AttendanceMark is
+    // itself the append-only record and already carries deviceId, so a
+    // self-mark needs no separate audit row. Adding one today would silently
+    // DROP it: ConnectAuditLog.actorId is an ObjectId and actorType's enum has
+    // no device value, so 'kiosk:' + deviceId can never cast — the same gap
+    // Task 5's review named as OPEN for the kiosk pairing/revoke routes. Do
+    // not "fix" this absence by adding a lossy auditWrite call before
+    // ConnectAuditLog admits a device principal.
     await AttendanceMark.create({
       restaurantId, staffId, date, kind, at,
       selfieKey: key, selfieUrl,
