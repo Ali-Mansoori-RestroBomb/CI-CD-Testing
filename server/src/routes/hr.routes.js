@@ -1,4 +1,5 @@
 import express from 'express';
+import rateLimit from 'express-rate-limit';
 import { requireOwner, requireOwnerOrManager } from '../middleware/auth.middleware.js';
 import { requireActivePlan, requirePlanFeature } from '../middleware/planFeatures.js';
 import { requireOutletMatch } from './ops.routes.js';
@@ -7,6 +8,7 @@ import Restaurant from '../models/Restaurant.js';
 import * as attendance from '../controllers/attendance.controller.js';
 import * as people from '../controllers/staffEmployment.controller.js';
 import * as adjustments from '../controllers/staffAdjustment.controller.js';
+import * as kiosks from '../controllers/hrKiosk.controller.js';
 
 const router = express.Router();
 const requireHr = requirePlanFeature('hr');
@@ -69,4 +71,29 @@ router.post('/:restaurantId/hr/adjustments/:id/reject', ...gate(...requireOwner)
 router.post('/:restaurantId/hr/adjustments/:id/void', ...gate(...requireOwner), validateObjectId('id'), adjustments.voidAdjustment);
 router.post('/:restaurantId/hr/adjustments/:id/mark-paid', ...gate(...requireOwner), validateObjectId('id'), adjustments.markIncentivePaid);
 
+// HR self-marking kiosks (project B). Under /:restaurantId/hr/ like everything
+// else in this module — NOT /restaurants/me/, which print-agent pairing uses:
+// a /me/ path carries no :restaurantId, so moduleForPath would resolve nothing
+// and the hr permission tick would enforce nothing. See config/modules.js.
+router.post('/:restaurantId/hr/kiosks/pair/start', ...gate(...requireOwnerOrManager), kiosks.startKioskPairing);
+router.get('/:restaurantId/hr/kiosks', ...gate(...requireOwnerOrManager), kiosks.listKiosks);
+// Owner-only: a kiosk token is what lets marks be written at all, and the
+// manager whose register would be affected is the wrong person to hold that
+// switch — same reasoning C1 used for advance approval and voiding.
+router.delete('/:restaurantId/hr/kiosks/:deviceId', ...gate(...requireOwner), kiosks.revokeKiosk);
+
 export default router;
+
+/**
+ * The tablet's claim endpoint. Its own router because the caller has no
+ * session and no outlet id yet, so it cannot live under /:restaurantId/.
+ * Mounted at /api/v1/hr-kiosk in app.js, beside publicKdsRouter.
+ */
+export const publicHrKioskRouter = express.Router();
+
+const kioskClaimRateLimit = rateLimit({
+  windowMs: 60 * 1000, max: 5, standardHeaders: true, legacyHeaders: false,
+  message: { error: 'too_many_requests' },
+});
+
+publicHrKioskRouter.post('/pair/claim', kioskClaimRateLimit, kiosks.claimKioskPairing);
