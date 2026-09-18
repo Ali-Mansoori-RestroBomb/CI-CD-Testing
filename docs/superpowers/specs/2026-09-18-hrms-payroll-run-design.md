@@ -201,6 +201,15 @@ Days outside `[joinedOn, exitedOn]` are not absence — they are outside employm
 excluded from every count. A monthly salary is pro-rated by employed days over
 `daysInBasis`. **[DECIDED]**
 
+**The employed window is derived from the CALENDAR, never by counting rows**, and this is
+not a stylistic choice. `attendancePrefill.service.js` builds the register with
+`.filter((e) => isEmployedOn(e, date))`, so a person who joined on the 15th has no row at
+all for the 1st to the 14th. Counting "rows outside employment" therefore always returns
+zero in production, the proration never fires, and every mid-month joiner draws a full
+month's salary. The first implementation did exactly that and its unit test passed, because
+the test hand-fed the count the engine can never derive. Anything reading the employed
+window out of the attendance rows is wrong the same way.
+
 ### Base earning by wage basis
 
 - **monthly** — `wageAmount − (unpaidDays × dayRate)`, where
@@ -231,6 +240,12 @@ So `overtimeMultiplier` applies to the **hourly** basis only — hours beyond
 Per-shift overtime is expressed by the shift count and needs no rule. Monthly and daily
 earn none. **[DECIDED]** — recorded explicitly rather than quietly narrowed.
 
+**Overtime hours earn 1.5x in total, not 2.5x.** The base excludes them
+(`hoursWorked - overtimeHours`) and `computeOvertime` then pays them at
+`hours x wage x overtimeMultiplier`. Read literally, the two rules above could be taken to
+mean the base pays every hour AND overtime pays the excess again; it does not, and a future
+reader must not "correct" it into paying overtime twice.
+
 Hours are computed from `inTime`/`outTime`, both `'HH:mm'`. When `outTime` is earlier than
 `inTime` the shift crossed midnight and gains 24 hours — a restaurant closing at 00:30 is
 the normal case here, not an edge case. The same reading applies to `dutyEnd` before
@@ -239,13 +254,21 @@ the normal case here, not an edge case. The same reading applies to `dutyEnd` be
 ### Blockers
 
 The engine returns a `blockers[]` alongside its figures, and **approval refuses while any
-line has one**. The vocabulary is closed: `no_wage` (no wage on the employment record),
-`no_attendance` (not one locked day in the period), `incomplete_attendance` (project A
-flagged a row at lock), `missing_hours` (an hourly worker present with no out-time).
+line has one**. The vocabulary is closed: `no_wage` (no wage on the employment record, or a wage of
+zero, or a `wageBasis` outside the four known values), `no_attendance` (not one locked day
+in the period), `partial_attendance` (some days locked but fewer than the employed window
+holds), `incomplete_attendance` (project A flagged a row at lock), `missing_hours` (an
+hourly worker present with no out-time).
 
 `no_attendance` is worth naming explicitly. An empty register produces no deductions, so a
 monthly salary computes at its full amount — which means a month nobody locked would pay
 everybody in full and look entirely normal doing it. **[DECIDED]**
+
+`partial_attendance` is the same failure at smaller scale, and was missed on the first pass:
+ten locked days out of thirty deducts for ten and silently gifts the other twenty. Both come
+from the same mistake — inferring the expected calendar from whichever rows the engine was
+handed. The engine derives the employed window from the calendar instead, and blocks when it
+holds fewer days than that window. **[DECIDED]**
 
 ### `incomplete` blocks approval, not computation
 
@@ -290,6 +313,12 @@ payslip stops matching the money that left the bank. **[DECIDED]**
 
 `adjustmentIds` per line is the audit trail in the other direction: from a payslip figure
 back to the exact ledger rows it consumed.
+
+**Two different figures are called `gross`, and C3 must not add one to the other.** The
+engine's `computePayLine` returns `gross` meaning *everything owed before advance recovery* —
+base plus overtime plus incentives, less deductions. `PayRun.totals.gross` sits beside
+`totals.deductions` and means *earnings before deductions*. C3 names its own field
+explicitly rather than summing the engine's `gross` into it.
 
 ### Lifecycle: draft → approved → paid
 
