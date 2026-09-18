@@ -53,11 +53,22 @@ describe('AttendanceMark', () => {
     await assert.rejects(() => AttendanceMark.create(base({ kind: 'lunch' })));
   });
 
-  test('requires restaurantId, staffId, date and kind', async () => {
-    await assert.rejects(() => AttendanceMark.create({ verdict: 'ok', accepted: true }));
-  });
+  for (const field of ['restaurantId', 'staffId', 'date', 'kind']) {
+    test(`requires ${field}`, async () => {
+      const doc = base();
+      delete doc[field];
+      await assert.rejects(() => AttendanceMark.create(doc));
+    });
+  }
 
   test('MARK_VERDICTS is exactly the three the fence can produce', () => {
     assert.deepEqual(MARK_VERDICTS, ['ok', 'outside_fence', 'no_location']);
+  });
+
+  test('the selfie index is a partial filter, not sparse — a null key must not be indexed', () => {
+    const idx = AttendanceMark.schema.indexes().find(([keys]) => keys.selfieKey === 1 && keys.at === 1);
+    assert.ok(idx, 'the selfieKey+at index should exist');
+    assert.equal(idx[1].sparse, undefined);
+    assert.deepEqual(idx[1].partialFilterExpression, { selfieKey: { $type: 'string' } });
   });
 });

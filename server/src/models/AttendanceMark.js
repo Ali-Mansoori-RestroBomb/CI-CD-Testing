@@ -58,7 +58,16 @@ const AttendanceMarkSchema = new Schema(
 /** The review screen's query, and the write-through's "is this the first
  *  accepted in-mark today" test. */
 AttendanceMarkSchema.index({ restaurantId: 1, date: 1, staffId: 1 });
-/** The purge scans by age over rows that still hold an object. */
-AttendanceMarkSchema.index({ selfieKey: 1, at: 1 }, { sparse: true });
+/** The purge scans by age over rows that STILL hold an object.
+ *  partialFilterExpression, not sparse: `selfieKey` defaults to null, so the
+ *  field is always present and `sparse` would exclude nothing — and a row would
+ *  stay indexed after the purge nulled its key. `$type: 'string'` is the form
+ *  GroupMember and LoyaltyTransaction already use, and the form
+ *  migrate-order-external-index.js exists to convert Order's index TO, after
+ *  exactly this bug. */
+AttendanceMarkSchema.index(
+  { selfieKey: 1, at: 1 },
+  { partialFilterExpression: { selfieKey: { $type: 'string' } } }
+);
 
 export default mongoose.model('AttendanceMark', AttendanceMarkSchema);
