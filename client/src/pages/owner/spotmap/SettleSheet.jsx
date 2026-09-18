@@ -48,6 +48,7 @@ import { isHubOrigin } from '../../../services/hubOrigin.js';
 // must never have two implementations.
 import { computeSessionBill } from '../../../../../server/src/services/sessionBill.service.js';
 import { printOrderReceiptViaBrowser } from '../../../services/browserPrinter.js';
+import { withLogoPrint } from '../../../services/logoPrint.js';
 import { mergeBillLines } from '../../../services/billLines.js';
 
 // ─── Inline SVG Icons (no emoji) ─────────────────────────────────────────────
@@ -783,7 +784,7 @@ export default function SettleSheet({
           orderType: 'counter',
           createdAt: new Date().toISOString(),
         };
-        printOrderReceiptViaBrowser(draft, restaurant, 'bill');
+        printOrderReceiptViaBrowser(draft, await withLogoPrint(restaurant), 'bill');
       }
     } catch (e) {
       setError(e?.response?.data?.error || e?.message || 'Could not print the bill.');
