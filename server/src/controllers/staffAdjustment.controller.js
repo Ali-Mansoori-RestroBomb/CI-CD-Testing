@@ -17,10 +17,10 @@ function assertRestaurantMatch(req) {
 /**
  * The one place an error in this file becomes a status code.
  *
- * All five handlers reach the same collection through `doc.save()` or
- * `create()`, so a malformed payload is the caller's fault in every one of
- * them — not only in `recordAdjustment`, where the catch happened to be
- * written first. Five copies of the block is how the fifth one gets forgotten.
+ * All five handlers write through the same collection (via `findOneAndUpdate`),
+ * so a malformed payload is the caller's fault in every one of them — not only
+ * in `recordAdjustment`, where the catch happened to be written first. Five
+ * copies of the block is how the fifth one gets forgotten.
  */
 function respondToError(err, res, next) {
   if (err.status === 403) return res.status(403).json({ error: 'Forbidden' });
