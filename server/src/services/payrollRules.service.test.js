@@ -459,6 +459,23 @@ describe('computeBase — monthly', () => {
     assert.equal(b.employedDays, 16);
     assert.equal(b.base, 16000);
   });
+
+  // A full month must pay the EXACT wage, even when the calendar length does
+  // not divide it evenly. `dayRate` here is toPaise(30000 / 31) = 967.74, and
+  // 967.74 * 31 = 29999.94 -- a few paise short. computeBase special-cases full
+  // employment (`employedDays >= daysInMonth`) to return `wage` directly and
+  // skip that drift; this pins the guarantee so the special case cannot be
+  // refactored away without a test noticing the shortfall.
+  test('a full month pays the exact wage even when the divisor is not exact', () => {
+    const b = computeBase({
+      employment: employment(),
+      dayCounts: { present: 31, paidDays: 31, unpaidDays: 0, outsideEmployment: 0 },
+      work: { hoursWorked: 0, overtimeHours: 0, shiftCount: 0 },
+      rules: resolvePayrollRules({}),
+      period: { year: 2026, month: 10, daysInMonth: 31 },
+    });
+    assert.equal(b.base, 30000, 'not 29999.94');
+  });
 });
 
 describe('computeBase — daily', () => {
