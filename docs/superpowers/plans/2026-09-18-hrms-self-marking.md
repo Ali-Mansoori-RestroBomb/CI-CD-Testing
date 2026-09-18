@@ -609,20 +609,24 @@ describe('Restaurant.settings.hrSelfMarking', () => {
 });
 
 describe('StaffEmployment.selfConsent', () => {
+  // dutyStart/dutyEnd are unconditionally required on StaffEmployment. Omit them
+  // and these tests fail in RED on an unrelated ValidationError rather than on
+  // selfConsent — passing for the wrong reason once the field exists.
+  const employment = (over = {}) => ({
+    restaurantId: new mongoose.Types.ObjectId(), staffId: new mongoose.Types.ObjectId(),
+    wageBasis: 'monthly', wageAmount: 1000,
+    dutyStart: '09:00', dutyEnd: '18:00', ...over,
+  });
+
   test('is absent until the person consents', async () => {
-    const e = await StaffEmployment.create({
-      restaurantId: new mongoose.Types.ObjectId(), staffId: new mongoose.Types.ObjectId(),
-      wageBasis: 'monthly', wageAmount: 1000,
-    });
+    const e = await StaffEmployment.create(employment());
     assert.equal(e.selfConsent?.acceptedAt ?? null, null);
   });
 
   test('records when and which version was accepted', async () => {
-    const e = await StaffEmployment.create({
-      restaurantId: new mongoose.Types.ObjectId(), staffId: new mongoose.Types.ObjectId(),
-      wageBasis: 'monthly', wageAmount: 1000,
+    const e = await StaffEmployment.create(employment({
       selfConsent: { acceptedAt: new Date(), acceptedVersion: 'v1' },
-    });
+    }));
     assert.equal(e.selfConsent.acceptedVersion, 'v1');
   });
 });
@@ -663,7 +667,13 @@ In `server/src/models/Restaurant.js`, immediately **after** the `kdsDevices` blo
     },
 ```
 
-Inside the `settings` sub-schema, beside the other HR-adjacent settings, add:
+Inside the top-level `settings` sub-schema, add the block below. Note that there
+are no other HR settings in there to sit beside — the `hrms` flag lives in the
+separate `flags` sub-schema — and `settings` contains an `integrations` object
+whose contents look superficially similar, so locate `settings`' own closing
+brace rather than grepping for a neighbour. Verify placement by loading the
+model and checking `Restaurant.schema.paths['settings.hrSelfMarking.enabled']`
+exists, not by reading indentation.
 
 ```js
       /**
