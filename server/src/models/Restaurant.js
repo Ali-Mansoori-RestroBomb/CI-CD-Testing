@@ -613,6 +613,18 @@ const RestaurantSchema = new Schema(
       zonePricing: { type: Schema.Types.Mixed, default: undefined },
       /** Per-type notification prefs (enabled/sound/volume/tone/reAlertMinutes). Defaults applied on read via mergeNotificationSettings(). */
       notifications: { type: Schema.Types.Mixed, default: {} },
+      /**
+       * The per-store A-vs-B switch. `enabled: false` means attendance is
+       * manager-marked (project A) and the kiosk refuses to mark.
+       *
+       * fenceMeters is stored rather than hard-coded — not as a feature, but
+       * because a store whose counter sits in a basement will need it changed
+       * and a code deploy is the wrong tool for that.
+       */
+      hrSelfMarking: {
+        enabled: { type: Boolean, default: false },
+        fenceMeters: { type: Number, default: 10, min: 1 },
+      },
     },
     onboarding: {
       phase: {
@@ -879,6 +891,29 @@ const RestaurantSchema = new Schema(
          * a kitchen board and must stay one.
          */
         screen: { type: String, enum: ['kitchen', 'pickup'], default: 'kitchen' },
+        lastSeenAt: { type: Date },
+        createdAt: { type: Date, default: Date.now },
+      }],
+      default: undefined,
+    },
+    /**
+     * Paired HR self-marking kiosks — the shared counter tablets staff mark
+     * themselves on. Mirrors kdsDevices field for field, and for the same
+     * reason: the device is unattended between marks, so a 24h user JWT would
+     * drop it out mid-service and someone would retype a password on a shared
+     * screen.
+     *
+     * Security note: token is plaintext, parity with kdsDevices[].token.
+     * TODO(print-agent-v2): hash at rest alongside that migration.
+     */
+    hrKiosks: {
+      type: [{
+        _id: false,
+        token: { type: String, required: true },
+        // Required for the same reason as kdsDevices.deviceId: revocation
+        // $pulls by deviceId, and without it the row cannot be targeted.
+        deviceId: { type: String, required: true },
+        deviceLabel: { type: String, maxlength: 80 },
         lastSeenAt: { type: Date },
         createdAt: { type: Date, default: Date.now },
       }],
@@ -1174,6 +1209,13 @@ RestaurantSchema.index({ 'printAgents.token': 1 }, { sparse: true });
  *  which stayed non-unique for historical reasons.
  *  Sparse — only restaurants with paired screens are indexed. */
 RestaurantSchema.index({ 'kdsDevices.token': 1 }, { unique: true, sparse: true });
+
+/** Unique multikey index on hrKiosks[].token — requireHrKiosk resolves this token
+ *  to a tenant on every mark, so a collision (e.g. a restaurant doc cloned for a
+ *  chain-branch seed, carrying its hrKiosks along) would silently let a tablet in
+ *  outlet A write attendance into outlet B. Same reasoning, same shape, as the
+ *  kdsDevices.token index directly above. */
+RestaurantSchema.index({ 'hrKiosks.token': 1 }, { unique: true, sparse: true });
 
 /** Connect: unique multikey index on connectAgents[].token — collisions across tenants must fail loudly at write time. */
 RestaurantSchema.index({ 'connectAgents.token': 1 }, { unique: true, sparse: true });

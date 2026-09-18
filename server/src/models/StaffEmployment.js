@@ -58,6 +58,20 @@ const StaffEmploymentSchema = new Schema(
         message: 'weeklyOff days must be integers 0-6',
       },
     },
+    /**
+     * DPDP Act 2023. A selfie plus a location is personal data, so the person
+     * consents before the camera ever opens, and we record which version of the
+     * notice they agreed to — a reworded notice re-prompts.
+     *
+     * This lives here and NOT on Staff for the reason the whole module turns on:
+     * staff.controller.js:list projects with a BLACKLIST (-passwordHash), so any
+     * field added to Staff is returned to every manager. Nothing is ever added
+     * to Staff. See staffListNoWages.test.js.
+     */
+    selfConsent: {
+      acceptedAt: { type: Date, default: null },
+      acceptedVersion: { type: String, default: null },
+    },
   },
   { timestamps: true }
 );
