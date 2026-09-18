@@ -6,6 +6,7 @@ import {
   minutesOfDay,
   spanHours,
   classifyDays,
+  summariseWork,
 } from './payrollRules.service.js';
 
 /** A day of the period. `d` is the day of month; the rest overrides. */
@@ -320,5 +321,99 @@ describe('classifyDays — blockers', () => {
 
   test('a clean month has no blockers', () => {
     assert.deepEqual(classify([day(1), day(2)]).blockers, []);
+  });
+});
+
+const work = (days, over = {}) => {
+  const emp = over.employment ?? employment({ wageBasis: 'hourly', wageAmount: 100 });
+  const { classified } = classifyDays({
+    employment: emp, days, rules: resolvePayrollRules({}), paidLeaveAlreadyTaken: 0,
+  });
+  return summariseWork({ employment: emp, days, classified });
+};
+
+describe('summariseWork — hours', () => {
+  test('hours come from in and out times', () => {
+    const w = work([day(1, { inTime: '09:00', outTime: '18:00' })]);
+    assert.equal(w.hoursWorked, 9);
+  });
+
+  test('a shift crossing midnight is not negative', () => {
+    const w = work([day(1, { inTime: '18:00', outTime: '02:00' })]);
+    assert.equal(w.hoursWorked, 8);
+  });
+
+  test('hours accumulate across the period', () => {
+    const w = work([
+      day(1, { inTime: '09:00', outTime: '18:00' }),
+      day(2, { inTime: '09:00', outTime: '13:30' }),
+    ]);
+    assert.equal(w.hoursWorked, 13.5);
+  });
+
+  test('a day outside employment contributes no hours', () => {
+    const w = work([day(1, { inTime: '09:00', outTime: '18:00' })], {
+      employment: employment({ wageBasis: 'hourly', wageAmount: 100, joinedOn: new Date(Date.UTC(2026, 8, 5)) }),
+    });
+    assert.equal(w.hoursWorked, 0);
+  });
+});
+
+describe('summariseWork — overtime hours', () => {
+  test('hours past the duty span are overtime', () => {
+    // Duty 09:00-18:00 is 9 scheduled hours; 11 worked leaves 2 over.
+    const w = work([day(1, { inTime: '09:00', outTime: '20:00' })]);
+    assert.equal(w.hoursWorked, 11);
+    assert.equal(w.overtimeHours, 2);
+  });
+
+  test('a short day produces no negative overtime', () => {
+    const w = work([day(1, { inTime: '09:00', outTime: '14:00' })]);
+    assert.equal(w.overtimeHours, 0);
+  });
+
+  test('overtime is measured per day, not against a monthly total', () => {
+    const w = work([
+      day(1, { inTime: '09:00', outTime: '20:00' }), // +2
+      day(2, { inTime: '09:00', outTime: '14:00' }), // -4, must not cancel it
+    ]);
+    assert.equal(w.overtimeHours, 2);
+  });
+});
+
+describe('summariseWork — shifts', () => {
+  test('shift counts add up', () => {
+    const w = work([day(1, { shiftCount: 1 }), day(2, { shiftCount: 2 })], {
+      employment: employment({ wageBasis: 'per_shift', wageAmount: 400 }),
+    });
+    assert.equal(w.shiftCount, 3);
+  });
+
+  test('a present per-shift day with no shiftCount is one shift, not zero', () => {
+    const w = work([day(1, { shiftCount: null })], {
+      employment: employment({ wageBasis: 'per_shift', wageAmount: 400 }),
+    });
+    assert.equal(w.shiftCount, 1, 'they turned up; the register just did not say how many');
+  });
+});
+
+describe('summariseWork — blockers', () => {
+  test('an hourly worker present with no out-time is a blocker', () => {
+    const w = work([day(9, { inTime: '09:00', outTime: null })]);
+    assert.equal(w.blockers.length, 1);
+    assert.equal(w.blockers[0].reason, 'missing_hours');
+    assert.equal(w.blockers[0].date.getUTCDate(), 9);
+  });
+
+  // Guessing the hours is inventing the number the system exists to stop
+  // people inventing.
+  test('a monthly worker with no out-time is NOT a blocker', () => {
+    const w = work([day(1, { inTime: '09:00', outTime: null })], { employment: employment() });
+    assert.deepEqual(w.blockers, []);
+  });
+
+  test('an absent hourly day raises nothing', () => {
+    const w = work([day(1, { status: 'absent' })]);
+    assert.deepEqual(w.blockers, []);
   });
 });

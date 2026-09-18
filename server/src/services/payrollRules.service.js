@@ -216,3 +216,52 @@ export function classifyDays({ employment, days, rules, paidLeaveAlreadyTaken = 
   dayCounts.unpaidDays = toPaise(dayCounts.unpaidDays);
   return { classified, dayCounts, blockers };
 }
+
+/** Only these two are paid from the clock, so only these two can be blocked by
+ *  a missing out-time. */
+const NEEDS_HOURS = new Set(['hourly']);
+
+/**
+ * Hours, overtime hours and shifts, over the days inside employment.
+ *
+ * Overtime is measured PER DAY against the duty span. A monthly total would
+ * let a short Tuesday cancel a long Monday, which is not how anybody who
+ * worked the long Monday understands it.
+ */
+export function summariseWork({ employment, days, classified }) {
+  const scheduled = spanHours(employment?.dutyStart, employment?.dutyEnd);
+  const inEmployment = new Map(
+    (classified || []).map((c) => [dayStart(c.date), c])
+  );
+
+  let hoursWorked = 0;
+  let overtimeHours = 0;
+  let shiftCount = 0;
+  const blockers = [];
+
+  for (const entry of days || []) {
+    const row = inEmployment.get(dayStart(entry.date));
+    if (!row?.inEmployment) continue;
+    const worked = row.status === 'present' || row.status === 'half_day';
+    if (!worked) continue;
+
+    if (entry.inTime && entry.outTime) {
+      const hours = spanHours(entry.inTime, entry.outTime);
+      hoursWorked += hours;
+      if (scheduled > 0) overtimeHours += Math.max(0, hours - scheduled);
+    } else if (NEEDS_HOURS.has(employment?.wageBasis)) {
+      blockers.push({ date: entry.date, reason: 'missing_hours' });
+    }
+
+    // They turned up; a null shiftCount means the register did not say how
+    // many, not that they worked none.
+    shiftCount += Number.isFinite(entry.shiftCount) ? entry.shiftCount : 1;
+  }
+
+  return {
+    hoursWorked: toPaise(hoursWorked),
+    overtimeHours: toPaise(overtimeHours),
+    shiftCount,
+    blockers,
+  };
+}
