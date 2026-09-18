@@ -80,6 +80,13 @@ export function createAuth({ snapshotDir, ttlMs = DEFAULT_TTL_MS, now = () => Da
 
     logout(token) { if (token) sessions.delete(token); },
 
+    /**
+     * The TTL this instance was actually configured with — exposed so the cookie
+     * the login route sets can carry a matching Max-Age, rather than a second,
+     * hand-copied constant that can drift from this one (see api.js's login route).
+     */
+    ttlMs,
+
     /** Drop expired sessions. Called on a timer so a long outage cannot grow the map. */
     sweep() {
       const t = now();

@@ -254,8 +254,16 @@ export function createHubApi({
     // HttpOnly so a script on the page cannot read it, mirroring the cloud. No Secure
     // flag: this origin is plain http by necessity, and setting it would stop the
     // cookie being stored at all.
+    //
+    // Max-Age matters as much as HttpOnly does here: without one this is a browser
+    // SESSION cookie, gone the moment the browser/WebView decides its session ended
+    // — which, on a tablet, can mean gone the moment the screen times out and the
+    // WebView gets recreated, minutes into a 12h server-side session the cookie was
+    // supposed to represent. Jalaram, 2026-09-17: captains re-logging in on the hub
+    // roughly every 5 minutes, entirely invisible to the cloud (this cookie's jar
+    // never leaves the hub's own origin) — traced to exactly this missing Max-Age.
     res.setHeader('Set-Cookie',
-      `${HUB_COOKIE}=${encodeURIComponent(result.token)}; Path=/; HttpOnly; SameSite=Lax`);
+      `${HUB_COOKIE}=${encodeURIComponent(result.token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${Math.round(auth.ttlMs / 1000)}`);
     res.json({ user: result.user });
   });
 
