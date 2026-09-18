@@ -316,3 +316,80 @@ export function computeOvertime({ employment, work, rules }) {
   if (!Number.isFinite(employment?.wageAmount)) return 0;
   return toPaise((work?.overtimeHours || 0) * employment.wageAmount * rules.overtimeMultiplier);
 }
+
+/**
+ * What one day off costs, whatever the basis.
+ *
+ * Needed because the late-to-absence rule cuts *a day* from everybody, and a
+ * per-shift or hourly worker has no day rate of their own. Their day is a
+ * shift, or a scheduled day of hours.
+ */
+function cutRateForOneDay({ employment, dayRate }) {
+  const wage = employment?.wageAmount;
+  if (!Number.isFinite(wage)) return 0;
+  if (employment.wageBasis === 'per_shift') return wage;
+  if (employment.wageBasis === 'hourly') return toPaise(wage * spanHours(employment.dutyStart, employment.dutyEnd));
+  return dayRate || 0;
+}
+
+/**
+ * Deductions, one labelled line each — never a lump sum.
+ *
+ * A payslip reading "deductions ₹1,200" starts arguments; one reading "6 lates
+ * → 2 days, ₹1,200" ends them. That is the whole reason this engine exists.
+ *
+ * Absence, unpaid leave and half days are lines for `monthly` ONLY, because
+ * only a monthly salary starts from the full amount. The other bases never
+ * earned for those days, so deducting would charge them a second time.
+ */
+export function computeDeductions({ employment, dayCounts, dayRate, rules }) {
+  const lines = [];
+  const isMonthly = employment?.wageBasis === 'monthly';
+
+  if (isMonthly && rules.absenceDeduction === 'full_day' && dayCounts.absent > 0) {
+    lines.push({
+      ruleKey: 'absent_days',
+      label: `${dayCounts.absent} ${dayCounts.absent === 1 ? 'absence' : 'absences'}`,
+      basis: { days: dayCounts.absent },
+      days: dayCounts.absent,
+      amount: toPaise(dayCounts.absent * dayRate),
+    });
+  }
+
+  if (isMonthly && dayCounts.unpaidLeave > 0) {
+    lines.push({
+      ruleKey: 'unpaid_leave',
+      label: `${dayCounts.unpaidLeave} unpaid leave`,
+      basis: { days: dayCounts.unpaidLeave, allowance: rules.paidLeavePerYear },
+      days: dayCounts.unpaidLeave,
+      amount: toPaise(dayCounts.unpaidLeave * dayRate),
+    });
+  }
+
+  if (isMonthly && dayCounts.halfDay > 0) {
+    const days = toPaise(dayCounts.halfDay * 0.5);
+    lines.push({
+      ruleKey: 'half_day',
+      label: `${dayCounts.halfDay} half ${dayCounts.halfDay === 1 ? 'day' : 'days'}`,
+      basis: { days: dayCounts.halfDay },
+      days,
+      amount: toPaise(days * dayRate),
+    });
+  }
+
+  // Lateness takes back pay that WAS earned, so it applies to every basis.
+  // The remainder is discarded at the period boundary: a carried remainder is
+  // invisible state that makes a payslip unexplainable from its own period.
+  if (rules.latesPerDayCut > 0 && dayCounts.lateDays >= rules.latesPerDayCut) {
+    const days = Math.floor(dayCounts.lateDays / rules.latesPerDayCut);
+    lines.push({
+      ruleKey: 'late_to_absence',
+      label: `${dayCounts.lateDays} lates → ${days} ${days === 1 ? 'day' : 'days'}`,
+      basis: { lates: dayCounts.lateDays, per: rules.latesPerDayCut },
+      days,
+      amount: toPaise(days * cutRateForOneDay({ employment, dayRate })),
+    });
+  }
+
+  return lines;
+}

@@ -9,6 +9,7 @@ import {
   summariseWork,
   computeBase,
   computeOvertime,
+  computeDeductions,
 } from './payrollRules.service.js';
 
 /** A day of the period. `d` is the day of month; the rest overrides. */
@@ -563,5 +564,106 @@ describe('computeOvertime', () => {
       employment: employment({ wageBasis: 'hourly', wageAmount: undefined }),
       work: { overtimeHours: 10 },
     }), 0);
+  });
+});
+
+const deduct = (dayCounts, over = {}) => computeDeductions({
+  employment: over.employment ?? employment(),
+  dayCounts: { present: 0, halfDay: 0, weekOff: 0, paidLeave: 0, unpaidLeave: 0,
+    absent: 0, lateDays: 0, outsideEmployment: 0, paidDays: 0, unpaidDays: 0, ...dayCounts },
+  dayRate: over.dayRate ?? 1000,
+  rules: resolvePayrollRules(over.rules ?? {}),
+});
+
+const keys = (lines) => lines.map((l) => l.ruleKey);
+const find = (lines, key) => lines.find((l) => l.ruleKey === key);
+
+describe('computeDeductions — monthly', () => {
+  test('absences are their own line', () => {
+    const lines = deduct({ absent: 3 });
+    assert.equal(find(lines, 'absent_days').days, 3);
+    assert.equal(find(lines, 'absent_days').amount, 3000);
+  });
+
+  test("no absence line when absenceDeduction is 'none'", () => {
+    assert.equal(find(deduct({ absent: 3 }, { rules: { absenceDeduction: 'none' } }), 'absent_days'), undefined);
+  });
+
+  test('unpaid leave is a separate line from absence', () => {
+    const lines = deduct({ absent: 1, unpaidLeave: 2 });
+    assert.deepEqual(keys(lines).sort(), ['absent_days', 'unpaid_leave']);
+    assert.equal(find(lines, 'unpaid_leave').amount, 2000);
+  });
+
+  test('half days deduct half a day each', () => {
+    const lines = deduct({ halfDay: 3 });
+    assert.equal(find(lines, 'half_day').days, 1.5);
+    assert.equal(find(lines, 'half_day').amount, 1500);
+  });
+
+  test('a clean month has no lines at all', () => {
+    assert.deepEqual(deduct({ present: 30, paidDays: 30 }), []);
+  });
+});
+
+describe('computeDeductions — late to absence', () => {
+  test('three lates become one day cut', () => {
+    const line = find(deduct({ lateDays: 3 }), 'late_to_absence');
+    assert.equal(line.days, 1);
+    assert.equal(line.amount, 1000);
+    assert.deepEqual(line.basis, { lates: 3, per: 3 });
+  });
+
+  test('seven lates become two days, and the remainder is discarded', () => {
+    const line = find(deduct({ lateDays: 7 }), 'late_to_absence');
+    assert.equal(line.days, 2, 'floor(7/3) -- the odd one does not carry to next month');
+  });
+
+  test('fewer lates than the threshold cost nothing', () => {
+    assert.equal(find(deduct({ lateDays: 2 }), 'late_to_absence'), undefined);
+  });
+
+  test('latesPerDayCut of 0 disables the rule entirely', () => {
+    assert.equal(find(deduct({ lateDays: 30 }, { rules: { latesPerDayCut: 0 } }), 'late_to_absence'), undefined);
+  });
+
+  test('the label names the arithmetic', () => {
+    assert.equal(find(deduct({ lateDays: 6 }), 'late_to_absence').label, '6 lates → 2 days');
+  });
+});
+
+describe('computeDeductions — the other wage bases', () => {
+  // They never earned for those days, so deducting would charge them twice.
+  test('daily, per_shift and hourly get no absence or leave lines', () => {
+    for (const basis of ['daily', 'per_shift', 'hourly']) {
+      const lines = deduct({ absent: 5, unpaidLeave: 2, halfDay: 3 }, {
+        employment: employment({ wageBasis: basis, wageAmount: 700 }),
+        dayRate: 700,
+      });
+      assert.deepEqual(lines, [], basis);
+    }
+  });
+
+  // But lateness takes back pay that WAS earned, so it is a line everywhere.
+  test('lateness still cuts a daily wage', () => {
+    const lines = deduct({ lateDays: 3 }, {
+      employment: employment({ wageBasis: 'daily', wageAmount: 700 }), dayRate: 700,
+    });
+    assert.equal(find(lines, 'late_to_absence').amount, 700);
+  });
+
+  test('a per-shift worker is cut at the shift rate', () => {
+    const lines = deduct({ lateDays: 3 }, {
+      employment: employment({ wageBasis: 'per_shift', wageAmount: 450 }), dayRate: 0,
+    });
+    assert.equal(find(lines, 'late_to_absence').amount, 450);
+  });
+
+  test('an hourly worker is cut at a scheduled day of hours', () => {
+    // Duty 09:00-18:00 is 9 hours, at 120 = 1080 for the day.
+    const lines = deduct({ lateDays: 3 }, {
+      employment: employment({ wageBasis: 'hourly', wageAmount: 120 }), dayRate: 0,
+    });
+    assert.equal(find(lines, 'late_to_absence').amount, 1080);
   });
 });
