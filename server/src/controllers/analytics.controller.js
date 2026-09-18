@@ -11,6 +11,7 @@ import { isSingleDay, comparisonYmdRange, businessDayKey, localHour } from '../u
 import { dateRangeInTZ } from '../utils/dateRange.js';
 import { businessWindow } from '../utils/businessWindow.js';
 import { billKeyAddFields } from '../utils/orderRollup.js';
+import { isItemVoided } from '../services/sessionBill.service.js';
 
 /**
  * Every revenue-shaped handler below counts only SETTLED orders, landing on the
@@ -223,6 +224,11 @@ function buildDishMapFromOrders(orders) {
   const map = {};
   orders.forEach((order) => {
     (order.items || []).forEach((item) => {
+      // BUG-004: a voided line is excluded from the bill total (voidOrderItem /
+      // computeSessionBill), but this map still counted its qty/revenue — a
+      // dish cancelled post-settlement kept inflating its own performance
+      // numbers here even after the order it belonged to shrank.
+      if (isItemVoided(item)) return;
       const name = item.name || 'Unknown';
       const id = item.menuItemId?.toString() || name;
       if (!map[id]) {

@@ -216,6 +216,10 @@ function VoidItemForm({ sources, formId, isSettled, restaurantId, onSuccess, onC
   // needsPassword starts true for proactively-known settled orders;
   // flips true reactively when server responds 403 (session-settled case).
   const [needsPassword, setNeedsPassword] = useState(isSettled);
+  // "Refund" is a separate choice from a plain void (e.g. a goodwill comp
+  // needs no refund) — only meaningful once the order is settled/paid, and
+  // gated server-side to manager-or-higher (or a store-granted role).
+  const [refund, setRefund] = useState(false);
 
   async function handleConfirm() {
     setError('');
@@ -231,13 +235,21 @@ function VoidItemForm({ sources, formId, isSettled, restaurantId, onSuccess, onC
           reason,
           reasonNote: note.trim() || undefined,
           password:   needsPassword ? password : undefined,
+          refund:     needsPassword && refund ? true : undefined,
         });
       }
       onSuccess(result);
     } catch (err) {
       const status  = err?.response?.status;
-      const message = err?.response?.data?.error || '';
-      if (status === 403) {
+      const data     = err?.response?.data || {};
+      const message = data.error || '';
+      if (data.code === 'REFUND_ROLE_REQUIRED') {
+        // Password was correct — the acting user just isn't allowed to
+        // approve a refund. Uncheck it so a retry (plain void, or asking a
+        // manager to do it) doesn't just repeat the same refusal.
+        setRefund(false);
+        setError(message || 'Only a manager or higher can approve a refund.');
+      } else if (status === 403) {
         // Server says password required (order is session-settled).
         // Reveal the password field and prompt the user to re-submit.
         setNeedsPassword(true);
@@ -304,6 +316,20 @@ function VoidItemForm({ sources, formId, isSettled, restaurantId, onSuccess, onC
             className="w-full rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-[13px] text-gray-700 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-red-300"
           />
         </div>
+      )}
+
+      {/* Refund — only meaningful once the order is settled; a manager approval
+          check happens server-side, this is just the customer's own request. */}
+      {needsPassword && (
+        <label className="flex items-center gap-2 text-[12px] text-gray-600">
+          <input
+            type="checkbox"
+            checked={refund}
+            onChange={(e) => setRefund(e.target.checked)}
+            className="h-3.5 w-3.5 rounded border-gray-300 text-red-600 focus:ring-red-300"
+          />
+          Refund this item to the customer (needs manager approval)
+        </label>
       )}
 
       {error && (

@@ -64,6 +64,19 @@ describe('SuperFlashScreen', () => {
     expect(within(dialog).getByText(/Cold Coffee/)).toBeInTheDocument(); // line item listed inside SettleSheet
   });
 
+  // /pos's floating tab switcher needs to know when OUR settle sheet specifically
+  // opens (not merely that this screen is mounted) to hide only during real
+  // checkout — SpotMapPage wires this into a narrower signal than the old
+  // "Super Flash POS active" flag, which never let the switcher show at all.
+  it('reports settle-sheet open/close via onSettleOpenChange', () => {
+    const onSettleOpenChange = vi.fn();
+    render(<SuperFlashScreen {...props({ onSettleOpenChange })} />);
+    expect(onSettleOpenChange).toHaveBeenLastCalledWith(false);
+    fireEvent.click(screen.getByRole('button', { name: /Cold Coffee/ }));
+    fireEvent.click(screen.getAllByRole('button', { name: /^pay$/i })[0]);
+    expect(onSettleOpenChange).toHaveBeenLastCalledWith(true);
+  });
+
   it('confirming SettleSheet punches via POST /orders/manual with paymentMethod set (single atomic call)', async () => {
     render(<SuperFlashScreen {...props()} />);
     fireEvent.click(screen.getByRole('button', { name: /Cold Coffee/ }));
@@ -112,6 +125,18 @@ describe('SuperFlashScreen', () => {
       render(<SuperFlashScreen {...props({ fullscreen: true })} />);
       expect(screen.queryByRole('button', { name: /full screen/i })).not.toBeInTheDocument();
     });
+
+    // Full screen is a counter-kiosk concept — a phone is never the counter.
+    // jsdom doesn't evaluate media queries, so `hidden md:flex` still renders
+    // the button in the DOM; assert the responsive classes directly instead,
+    // matching SpotMapPage.jsx's own identical Full-screen button (`hidden
+    // md:flex`), which this one is meant to stay consistent with.
+    it('is hidden below the md breakpoint (mobile is never a counter kiosk)', () => {
+      render(<SuperFlashScreen {...props()} />);
+      const btn = screen.getByRole('button', { name: /full screen/i });
+      expect(btn.className).toMatch(/\bhidden\b/);
+      expect(btn.className).toMatch(/\bmd:flex\b/);
+    });
   });
 
   it('adding a preset charge increases the running total', () => {
@@ -149,6 +174,47 @@ describe('SuperFlashScreen', () => {
         charges: expect.arrayContaining([expect.objectContaining({ name: 'Packaging', amount: 10 })]),
       }),
     ));
+  });
+
+  // Super Flash POS's own cart lines never had a way to set a per-item kitchen
+  // note ("no onion", "extra spicy") — OrderScreen has had this since launch
+  // (OrderScreen.jsx's "+ Note" inline-edit pattern), but it was never ported
+  // here, even though the cart-line data model and the punch payload
+  // (SuperFlashScreen.jsx's `instructions` forwarding) already support it.
+  describe('per-item kitchen note', () => {
+    it('shows a "+ Note" control on a cart line', () => {
+      render(<SuperFlashScreen {...props()} />);
+      fireEvent.click(screen.getByRole('button', { name: /Cold Coffee/ }));
+      expect(screen.getAllByRole('button', { name: /\+ note/i }).length).toBeGreaterThan(0);
+    });
+
+    it('typing a note and blurring shows it on the line', () => {
+      render(<SuperFlashScreen {...props()} />);
+      fireEvent.click(screen.getByRole('button', { name: /Cold Coffee/ }));
+      fireEvent.click(screen.getAllByRole('button', { name: /\+ note/i })[0]);
+      const input = screen.getAllByPlaceholderText(/no onion/i)[0];
+      fireEvent.change(input, { target: { value: 'less spicy' } });
+      fireEvent.blur(input);
+      expect(screen.getAllByText(/note: less spicy/i).length).toBeGreaterThan(0);
+    });
+
+    it('forwards the note as instructions on the punch payload', async () => {
+      render(<SuperFlashScreen {...props()} />);
+      fireEvent.click(screen.getByRole('button', { name: /Cold Coffee/ }));
+      fireEvent.click(screen.getAllByRole('button', { name: /\+ note/i })[0]);
+      const input = screen.getAllByPlaceholderText(/no onion/i)[0];
+      fireEvent.change(input, { target: { value: 'less spicy' } });
+      fireEvent.blur(input);
+      fireEvent.click(screen.getAllByRole('button', { name: /^pay$/i })[0]);
+      fireEvent.click(screen.getByRole('button', { name: /^cash$/i }));
+      fireEvent.click(screen.getByRole('button', { name: /pay & punch/i }));
+      await waitFor(() => expect(axios.post).toHaveBeenCalledWith(
+        '/restaurants/r1/orders/manual',
+        expect.objectContaining({
+          items: expect.arrayContaining([expect.objectContaining({ instructions: 'less spicy' })]),
+        }),
+      ));
+    });
   });
 
   // Critical #1 + #2 (final-review-findings.md): `punch` used to take one arg and

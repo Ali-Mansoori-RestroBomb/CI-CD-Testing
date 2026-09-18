@@ -4,7 +4,7 @@
 // SuperFlashHome (the grid) is presentational; this is where punching happens,
 // mirroring OrderScreen's punchWithPayload/payAndPunch (OrderScreen.jsx:1030-1109)
 // exactly — same POST /orders/manual shape, same single atomic call.
-import { useState, useCallback, useMemo, useRef } from 'react';
+import { useState, useCallback, useMemo, useRef, useEffect } from 'react';
 import axios from '../../../api/axiosInstance.js';
 import SuperFlashHome from './SuperFlashHome.jsx';
 import SignedInAvatar from '../../../components/ui/SignedInAvatar.jsx';
@@ -68,12 +68,44 @@ function FullScreenIcon({ className = 'w-3.5 h-3.5' }) {
  * editing the existing one, and until now there was no other way to correct
  * a wrong pick short of abandoning the whole cart via Back).
  */
-function CartLineRow({ c, onDec, onRemove }) {
+function CartLineRow({ c, onDec, onRemove, isEditingNote, onStartEditNote, onChangeNote, onStopEditNote }) {
   return (
     <div className="flex items-center justify-between gap-2 py-1.5 border-b border-slate-100 last:border-b-0">
       <div className="min-w-0 flex-1">
         <div className="text-sm text-slate-700 truncate">{c.name} ×{c.quantity}</div>
         {c.variantLabel && <div className="text-[11px] text-slate-400 truncate">{c.variantLabel}</div>}
+        {/* Per-item kitchen note — mirrors OrderScreen.jsx's own "+ Note"
+            inline-edit pattern exactly (same placeholder, same 140-char cap). */}
+        {isEditingNote ? (
+          <input
+            autoFocus
+            type="text"
+            value={c.instructions || ''}
+            onChange={(e) => onChangeNote(e.target.value)}
+            onBlur={onStopEditNote}
+            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); onStopEditNote(); } }}
+            placeholder="Note e.g. no onion, less spicy"
+            maxLength={140}
+            className="mt-1 w-full text-[12px] px-2 py-1 rounded-md border border-slate-200 bg-white focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+          />
+        ) : c.instructions ? (
+          <button
+            type="button"
+            onClick={onStartEditNote}
+            className="mt-0.5 max-w-full truncate text-left text-[11px] italic text-amber-700 hover:text-amber-800"
+            title="Edit note"
+          >
+            Note: {c.instructions}
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={onStartEditNote}
+            className="mt-0.5 text-[11px] font-semibold text-blue-600 hover:text-blue-700"
+          >
+            + Note
+          </button>
+        )}
       </div>
       <div className="flex items-center gap-1 shrink-0">
         <span className="text-sm font-bold tabular-nums text-slate-900">{rupee((c.price + (c.modifierTotal || 0)) * c.quantity)}</span>
@@ -109,7 +141,7 @@ function CartLineRow({ c, onDec, onRemove }) {
 export default function SuperFlashScreen({
   restaurantId, target = {}, menu = [], categoryColors = {}, presetCharges = [],
   offers = [], restaurant, fastKeys = {}, initialCart = [], onPunched, onBack, onHold,
-  fullscreen = false, user = null,
+  fullscreen = false, user = null, onSettleOpenChange,
 }) {
   const [cart, setCart] = useState(initialCart);
   const [charges, setCharges] = useState([]);
@@ -120,10 +152,19 @@ export default function SuperFlashScreen({
   const [customerPhone, setCustomerPhone] = useState('');
   const [skipKot, setSkipKot] = useState(false);
   const [showSettle, setShowSettle] = useState(false);
+  // SpotMapPage narrows /pos's floating tab-switcher visibility to real
+  // checkout, not merely "this screen is mounted" — so it needs to know when
+  // OUR settle sheet specifically opens, distinct from SuperFlashScreen being
+  // the active view at all.
+  useEffect(() => { onSettleOpenChange?.(showSettle); }, [showSettle, onSettleOpenChange]);
   // Mobile has no persistent cart list (only the summary bar) — tapping the
   // item-count/total in that bar reveals this small review panel so a wrong
   // pick can be corrected there too, mirroring the desktop sidebar's list.
   const [showMobileCart, setShowMobileCart] = useState(false);
+  // Cart lineKey whose note input is open — mirrors OrderScreen.jsx's own
+  // editingNoteLine (a single global id works fine since only one line's
+  // note can be open at once, desktop sidebar and mobile sheet included).
+  const [editingNoteLine, setEditingNoteLine] = useState(null);
   const [placing, setPlacing] = useState(false);
   // Mirrors OrderScreen.jsx's placingRef (:924,941,1076): a ref, not just the
   // `placing` state, because SettleSheet's own handleSettle does NOT await
@@ -254,6 +295,13 @@ export default function SuperFlashScreen({
     setCart((prev) => prev.filter((x) => lineKeyOf(x) !== key));
   }, []);
 
+  // Mirrors OrderScreen.jsx's setLineNote (:749-750) exactly — same field,
+  // same forwarding on punch (below), so a note set here survives identically.
+  const setLineNote = useCallback((line, text) => {
+    const key = lineKeyOf(line);
+    setCart((prev) => prev.map((x) => (lineKeyOf(x) === key ? { ...x, instructions: text } : x)));
+  }, []);
+
   // SettleSheet's onConfirm contract (SettleSheet.jsx:35, called :744):
   //   onConfirm(body, manualDiscount, offerPayload)
   // Mirrors OrderScreen.jsx's payAndPunch (:1089-1095) exactly — forwards all
@@ -377,18 +425,20 @@ export default function SuperFlashScreen({
           </div>
         )}
         {/* Full screen — same "/pos" chrome-free route the spot-grid home already
-            offers (SpotMapPage.jsx's own Full-screen button); Super Flash POS is a
-            counter kiosk screen, so it earns the same escape hatch. Hidden when
-            we're already there (mounted via FullScreenPos with fullscreen=true —
-            that route has its own corner fullscreen toggle already). */}
+            offers (SpotMapPage.jsx's own Full-screen button, also desktop-only —
+            `hidden md:flex` there too); Super Flash POS is a counter kiosk screen,
+            so it earns the same escape hatch, but only on a screen actually big
+            enough to be a counter kiosk. Hidden when we're already there (mounted
+            via FullScreenPos with fullscreen=true — that route has its own corner
+            fullscreen toggle already). */}
         {!fullscreen && (
           <button
             onClick={() => { window.location.href = '/pos'; }}
             aria-label="Full screen"
-            className="ml-auto flex items-center gap-1.5 min-h-[32px] rounded-lg bg-slate-100 px-2.5 py-1.5 text-xs font-medium text-slate-500 hover:bg-slate-200 hover:text-slate-800 transition-colors shrink-0"
+            className="ml-auto hidden md:flex items-center gap-1.5 min-h-[32px] rounded-lg bg-slate-100 px-2.5 py-1.5 text-xs font-medium text-slate-500 hover:bg-slate-200 hover:text-slate-800 transition-colors shrink-0"
           >
             <FullScreenIcon className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Full screen</span>
+            <span>Full screen</span>
           </button>
         )}
       </div>
@@ -493,6 +543,10 @@ export default function SuperFlashScreen({
                 c={c}
                 onDec={() => decCartLine(c)}
                 onRemove={() => removeCartLine(c)}
+                isEditingNote={editingNoteLine === lineKeyOf(c)}
+                onStartEditNote={() => setEditingNoteLine(lineKeyOf(c))}
+                onChangeNote={(text) => setLineNote(c, text)}
+                onStopEditNote={() => setEditingNoteLine(null)}
               />
             ))}
           </div>
@@ -570,6 +624,10 @@ export default function SuperFlashScreen({
                     c={c}
                     onDec={() => decCartLine(c)}
                     onRemove={() => removeCartLine(c)}
+                    isEditingNote={editingNoteLine === lineKeyOf(c)}
+                    onStartEditNote={() => setEditingNoteLine(lineKeyOf(c))}
+                    onChangeNote={(text) => setLineNote(c, text)}
+                    onStopEditNote={() => setEditingNoteLine(null)}
                   />
                 ))}
               </div>

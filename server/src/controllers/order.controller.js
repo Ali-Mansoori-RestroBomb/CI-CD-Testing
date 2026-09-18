@@ -14,7 +14,7 @@ import { validateBuildYourComboLine, isBuildYourComboRequestLine } from '../serv
 import { enrichOrderPayloadWithQueuePosition } from '../services/queuePosition.service.js';
 import { notifyRegisterClosedOnOrder } from '../services/cashRegisterReminder.service.js';
 import { validateDeliverability } from '../services/delivery.service.js';
-import { computeSessionBill, isItemAdjustmentReason, normalizeDiscountType, isItemVoided, orderRawSubtotal } from '../services/sessionBill.service.js';
+import { computeSessionBill, isItemAdjustmentReason, normalizeDiscountType, isItemVoided, orderRawSubtotal, lineTotal } from '../services/sessionBill.service.js';
 import { resyncSessionOrderTotals } from '../services/sessionTotals.service.js';
 import { billKeyAddFields, settledMatch } from '../utils/orderRollup.js';
 import {
@@ -1566,18 +1566,15 @@ export async function createManualOrder(req, res, next) {
       kotPrintFailed = kotResult?.printed === false && kotResult?.reason === 'print_failed';
     }
 
-    // Bill: print when a payment was captured at punch time, unless the caller
-    // settled without printing (print: false).
-    if (paid && req.body?.print !== false) {
-      await printOrderReceipt(order, restaurant);
-    }
-
-    // Flash POS: an UNPAID counter punch is a "continue order" tab — the customer
-    // walks away with a token slip (token number + items + PAY AT COUNTER) and the
-    // real bill prints at settle. A direct-pay punch printed its bill just above.
-    if (isCounter && !paid && req.body?.print !== false) {
-      await printTokenSlip(order, restaurant);
-    }
+    // Bill / token-slip printing is deferred into res.punchSideEffects below —
+    // it must not block the punch response the same way KOT is allowed to
+    // (KOT stays synchronous only because kotPrintFailed needs to ride the
+    // response body itself; the bill has no such requirement). Each queuePrintJob
+    // call is a Mongo write plus a Socket.IO room lookup (a Redis round-trip in
+    // cluster mode) — awaiting it here was adding a full print-queue cycle to
+    // every paid counter punch for no reason the response body needed.
+    const wantsBillPrint = paid && req.body?.print !== false;
+    const wantsTokenSlipPrint = isCounter && !paid && req.body?.print !== false;
 
     const wantsEbill = Boolean(paid && req.body?.sendEbill);
 
@@ -1609,11 +1606,18 @@ export async function createManualOrder(req, res, next) {
         //
         // Non-fatal AT THIS CALL SITE by design — same reasoning as createOrder:
         // the order is saved and the 201 is out, so a stock failure must not
-        // swallow the notification, the ETA refine and the e-bill below. (This
-        // punch prints its KOT and bill before responding, so those are already
-        // safe.) applyOrderStock raises a stock_apply_failed InventoryAlert
-        // before it rethrows, so nothing is hidden by catching; callers that
-        // must abort on a stock failure (orderRound.service.js) do not catch.
+        // swallow the notification, the ETA refine and the e-bill below. (KOT
+        // already printed synchronously before the response — see kotPrintFailed
+        // above — so only the bill/token-slip print below is deferred here.)
+        // applyOrderStock raises a stock_apply_failed InventoryAlert before it
+        // rethrows, so nothing is hidden by catching; callers that must abort on
+        // a stock failure (orderRound.service.js) do not catch.
+        try {
+          if (wantsBillPrint) await printOrderReceipt(order, restaurant);
+          if (wantsTokenSlipPrint) await printTokenSlip(order, restaurant);
+        } catch (printErr) {
+          console.error('[punch] manual bill/token-slip print failed (order already placed):', printErr?.message);
+        }
         try {
           if (!(await isInventoryV2(restaurantId))) {
             await deductItemStock(orderItems, restaurantId, io);
@@ -2874,93 +2878,108 @@ export async function updateOrderStatus(req, res, next) {
       }
     }
 
-    if (order.status === 'preparing') {
-      const etaMin = order.estimatedTime != null ? Number(order.estimatedTime) : 15;
-      const pushCtxPreparing = await getOrderPushContext(order);
-      sendPushForOrder(order._id, 'Order preparing', `Your order is being prepared. Ready in ~${etaMin} min.`, pushCtxPreparing)
-        .catch((err) => console.error('[push]', err.message));
-      const restaurant = await Restaurant.findById(restaurantId).select('name settings.whatsappOrderAlerts').lean();
-      if (restaurant?.settings?.whatsappOrderAlerts && order.customerPhone) {
-        sendOrderWhatsApp(order.customerPhone, restaurant.name, order.orderNumber, 'preparing', etaMin, order.checkNumber, order.tokenNumber)
-          .catch((err) => console.error('[whatsapp] order alert failed:', err.message));
-      }
-    }
-    if (order.status === 'ready') {
-      const pushCtxReady = await getOrderPushContext(order);
-      const readyTitle = order.tokenNumber ? `Token #${order.tokenNumber} ready!` : 'Order ready';
-      const readyBody = order.orderType === 'counter'
-        ? `Token #${order.tokenNumber || order.orderNumber} is ready! Pick up at counter.`
-        : 'Your order is ready and being prepared to serve.';
-      sendPushForOrder(order._id, readyTitle, readyBody, pushCtxReady)
-        .catch((err) => console.error('[push]', err.message));
-      const restaurant = await Restaurant.findById(restaurantId).select('name settings.whatsappOrderAlerts').lean();
-      if (restaurant?.settings?.whatsappOrderAlerts && order.customerPhone) {
-        sendOrderWhatsApp(order.customerPhone, restaurant.name, order.orderNumber, 'ready', undefined, order.checkNumber, order.tokenNumber)
-          .catch((err) => console.error('[whatsapp] order alert failed:', err.message));
-      }
-    }
-    if (order.status === 'served') {
-      let serveBody = 'Tap to see what to try next.';
+    res.json(order);
+
+    // Deferred, fire-and-forget — every branch below exists only to build the
+    // payload for an already-fire-and-forget push/WhatsApp send (sendPushForOrder
+    // and sendOrderWhatsApp were already .catch()-guarded, never awaited by the
+    // caller), yet the context-gathering itself (getOrderPushContext, the
+    // Restaurant lookup, and — worst of all — the 'served' upsell computation's
+    // MenuItem/Order.aggregate chain) was awaited before the response on this,
+    // the highest-frequency endpoint in the app (every KDS status tap). None of
+    // it needs to block the tap. Exposed so tests can `await res.statusSideEffects`.
+    res.statusSideEffects = (async () => {
       try {
-        const restaurant = await Restaurant.findById(restaurantId).select('settings.upsell.priorityItemIds').lean();
-        const priorityIds = restaurant?.settings?.upsell?.priorityItemIds;
-        let upsellItem = null;
-        if (Array.isArray(priorityIds) && priorityIds.length > 0) {
-          const items = await MenuItem.find({ _id: { $in: priorityIds }, restaurantId, isAvailable: { $ne: false } })
-            .select('name category')
-            .lean();
-          const dessertOrDrink = items.find((i) => {
-            const c = (i.category || '').toLowerCase();
-            return c.includes('dessert') || c.includes('sweet') || c.includes('beverage') || c.includes('drink');
-          });
-          upsellItem = dessertOrDrink || items[0];
-        }
-        if (!upsellItem) {
-          const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
-          const top = await Order.aggregate([
-            {
-              $match: {
-                restaurantId: new mongoose.Types.ObjectId(restaurantId),
-                status: { $in: ['served', 'delivered'] },
-                createdAt: { $gte: sevenDaysAgo },
-              },
-            },
-            { $unwind: '$items' },
-            { $group: { _id: '$items.menuItemId', c: { $sum: '$items.quantity' } } },
-            { $sort: { c: -1 } },
-            { $limit: 1 },
-          ]);
-          if (top.length > 0 && top[0]._id) {
-            const one = await MenuItem.findById(top[0]._id).select('name').lean();
-            if (one) upsellItem = one;
+        if (order.status === 'preparing') {
+          const etaMin = order.estimatedTime != null ? Number(order.estimatedTime) : 15;
+          const pushCtxPreparing = await getOrderPushContext(order);
+          sendPushForOrder(order._id, 'Order preparing', `Your order is being prepared. Ready in ~${etaMin} min.`, pushCtxPreparing)
+            .catch((err) => console.error('[push]', err.message));
+          const restaurant = await Restaurant.findById(restaurantId).select('name settings.whatsappOrderAlerts').lean();
+          if (restaurant?.settings?.whatsappOrderAlerts && order.customerPhone) {
+            sendOrderWhatsApp(order.customerPhone, restaurant.name, order.orderNumber, 'preparing', etaMin, order.checkNumber, order.tokenNumber)
+              .catch((err) => console.error('[whatsapp] order alert failed:', err.message));
           }
         }
-        if (upsellItem?.name) {
-          serveBody = `How about a ${upsellItem.name} to finish? 🍮`;
+        if (order.status === 'ready') {
+          const pushCtxReady = await getOrderPushContext(order);
+          const readyTitle = order.tokenNumber ? `Token #${order.tokenNumber} ready!` : 'Order ready';
+          const readyBody = order.orderType === 'counter'
+            ? `Token #${order.tokenNumber || order.orderNumber} is ready! Pick up at counter.`
+            : 'Your order is ready and being prepared to serve.';
+          sendPushForOrder(order._id, readyTitle, readyBody, pushCtxReady)
+            .catch((err) => console.error('[push]', err.message));
+          const restaurant = await Restaurant.findById(restaurantId).select('name settings.whatsappOrderAlerts').lean();
+          if (restaurant?.settings?.whatsappOrderAlerts && order.customerPhone) {
+            sendOrderWhatsApp(order.customerPhone, restaurant.name, order.orderNumber, 'ready', undefined, order.checkNumber, order.tokenNumber)
+              .catch((err) => console.error('[whatsapp] order alert failed:', err.message));
+          }
         }
-      } catch (_) {
-        /* keep default body */
+        if (order.status === 'served') {
+          let serveBody = 'Tap to see what to try next.';
+          try {
+            const restaurant = await Restaurant.findById(restaurantId).select('settings.upsell.priorityItemIds').lean();
+            const priorityIds = restaurant?.settings?.upsell?.priorityItemIds;
+            let upsellItem = null;
+            if (Array.isArray(priorityIds) && priorityIds.length > 0) {
+              const items = await MenuItem.find({ _id: { $in: priorityIds }, restaurantId, isAvailable: { $ne: false } })
+                .select('name category')
+                .lean();
+              const dessertOrDrink = items.find((i) => {
+                const c = (i.category || '').toLowerCase();
+                return c.includes('dessert') || c.includes('sweet') || c.includes('beverage') || c.includes('drink');
+              });
+              upsellItem = dessertOrDrink || items[0];
+            }
+            if (!upsellItem) {
+              const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+              const top = await Order.aggregate([
+                {
+                  $match: {
+                    restaurantId: new mongoose.Types.ObjectId(restaurantId),
+                    status: { $in: ['served', 'delivered'] },
+                    createdAt: { $gte: sevenDaysAgo },
+                  },
+                },
+                { $unwind: '$items' },
+                { $group: { _id: '$items.menuItemId', c: { $sum: '$items.quantity' } } },
+                { $sort: { c: -1 } },
+                { $limit: 1 },
+              ]);
+              if (top.length > 0 && top[0]._id) {
+                const one = await MenuItem.findById(top[0]._id).select('name').lean();
+                if (one) upsellItem = one;
+              }
+            }
+            if (upsellItem?.name) {
+              serveBody = `How about a ${upsellItem.name} to finish? 🍮`;
+            }
+          } catch (_) {
+            /* keep default body */
+          }
+          const pushCtxServe = await getOrderPushContext(order);
+          sendPushForOrder(order._id, 'Enjoy your meal!', serveBody, {
+            ...pushCtxServe,
+            tag: 'serve-' + order._id,
+            action: 'open_waiter_after_serve',
+            orderNumber: order.orderNumber,
+            restaurantId: order.restaurantId?.toString?.(),
+          }).catch((err) => console.error('[push]', err.message));
+        }
+        if (order.status === 'out_for_delivery') {
+          const pushCtxOfd = await getOrderPushContext(order);
+          sendPushForOrder(order._id, 'Out for delivery', 'Your order is on the way.', pushCtxOfd)
+            .catch((err) => console.error('[push]', err.message));
+        }
+
+        if (order.status === 'served' || order.status === 'delivered') {
+          scheduleBrainCustomerMemoryUpdate(restaurantId, order);
+        }
+      } catch (bgErr) {
+        console.error('[updateOrderStatus] deferred side-effects failed for', order?._id?.toString(), '—', bgErr?.message);
       }
-      const pushCtxServe = await getOrderPushContext(order);
-      sendPushForOrder(order._id, 'Enjoy your meal!', serveBody, {
-        ...pushCtxServe,
-        tag: 'serve-' + order._id,
-        action: 'open_waiter_after_serve',
-        orderNumber: order.orderNumber,
-        restaurantId: order.restaurantId?.toString?.(),
-      }).catch((err) => console.error('[push]', err.message));
-    }
-    if (order.status === 'out_for_delivery') {
-      const pushCtxOfd = await getOrderPushContext(order);
-      sendPushForOrder(order._id, 'Out for delivery', 'Your order is on the way.', pushCtxOfd)
-        .catch((err) => console.error('[push]', err.message));
-    }
-
-    if (order.status === 'served' || order.status === 'delivered') {
-      scheduleBrainCustomerMemoryUpdate(restaurantId, order);
-    }
-
-    res.json(order);
+    })();
+    return;
   } catch (err) {
     next(err);
   }
@@ -3967,7 +3986,7 @@ export async function voidOrderItem(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
     const { orderId, itemId } = req.params;
-    const { password, reason, reasonNote } = req.body || {};
+    const { password, reason, reasonNote, refund } = req.body || {};
 
     // 1. Load order, assert it belongs to this restaurant
     const order = await Order.findOne({ _id: orderId, restaurantId });
@@ -4026,9 +4045,32 @@ export async function voidOrderItem(req, res, next) {
       }
     }
 
+    // 6b. Refund requested on a settled order (BUG-004) — a plain void (e.g. a
+    // goodwill comp) needs nothing beyond the password check above; only the
+    // stricter "customer gets money back" path needs the role gate. Meaningless
+    // (and ignored) on an unsettled order — nothing was collected to give back.
+    const refundRequested = isSettled && refund === true;
+    if (refundRequested && req.user.role !== 'owner') {
+      const r = await Restaurant.findById(restaurantId).select('settings.refundApproval.allowedRoles').lean();
+      // Unset (the common case) falls back to owner/manager — same
+      // one-source-of-truth pattern as settings.fastPos.openItemRoles above.
+      const allowedRoles = r?.settings?.refundApproval?.allowedRoles?.length
+        ? r.settings.refundApproval.allowedRoles
+        : ['owner', 'manager'];
+      if (!allowedRoles.includes(req.user.role)) {
+        return res.status(403).json({
+          error: 'Only a manager or higher can approve a refund. Void without a refund, or ask a manager.',
+          code: 'REFUND_ROLE_REQUIRED',
+        });
+      }
+    }
+
     // 7. Apply the void
     const validatedReason = isItemAdjustmentReason(reason) ? reason : 'cancelled';
     const trimmedNote = reasonNote ? String(reasonNote).trim().slice(0, 200) : undefined;
+    // Snapshot the line's value BEFORE voiding — lineTotal() reads
+    // isItemVoided() and returns 0 once billAdjustment.voided is set below.
+    const refundAmount = refundRequested ? lineTotal(item) : undefined;
 
     item.billAdjustment = {
       voided: true,
@@ -4038,6 +4080,9 @@ export async function voidOrderItem(req, res, next) {
       originalPrice: item.price,
       adjustedBy: req.user.id,
       adjustedAt: new Date(),
+      ...(refundRequested
+        ? { refund: { amount: refundAmount, approvedBy: req.user.id, approvedAt: new Date() } }
+        : {}),
     };
 
     // 8. Restore recipe stock (best-effort)
@@ -4080,12 +4125,13 @@ export async function voidOrderItem(req, res, next) {
       if (fresh) { order.total = fresh.total; order.discountAmount = fresh.discountAmount; }
     }
 
+    const refundNote = refundRequested ? `Refunded ₹${refundAmount}` : '';
     await recordOrderAudit({
       req,
       order,
       action: 'void_item',
       changes: [{ field: 'item', from: `${item.name}×${item.billAdjustment?.originalQty ?? item.quantity}`, to: 'voided' }],
-      note: trimmedNote || '',
+      note: [trimmedNote, refundNote].filter(Boolean).join(' — '),
     });
 
     // 10. Emit socket update (safe — io may be null in tests)

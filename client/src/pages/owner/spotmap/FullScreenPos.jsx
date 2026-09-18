@@ -266,7 +266,11 @@ export default function FullScreenPos() {
         {!(activeView === 'pos' && posFlowActive) && (
         <nav
           aria-label="POS views"
-          className="absolute bottom-3 left-1/2 z-[60] -translate-x-1/2 flex items-center gap-1 rounded-full border border-slate-200 bg-white/90 p-1.5 shadow-lg backdrop-blur"
+          // bottom-20 (mobile only, cleared at md+) when SuperFlashScreen/OrderScreen
+          // owns the screen — both pin their own full-width cart/Pay bar to the very
+          // bottom on mobile (no such bar exists on desktop, where their cart lives in
+          // a side panel), and this pill would otherwise render on top of it.
+          className={`absolute ${activeView === 'pos' && hasOwnHeaderAvatar ? 'bottom-20' : 'bottom-3'} md:bottom-3 left-1/2 z-[60] -translate-x-1/2 flex items-center gap-1 rounded-full border border-slate-200 bg-white/90 p-1.5 shadow-lg backdrop-blur`}
         >
           {tabs.map((t) => {
             const active = activeView === t.key;

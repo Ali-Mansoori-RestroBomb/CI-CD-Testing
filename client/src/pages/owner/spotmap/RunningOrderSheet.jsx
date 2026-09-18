@@ -39,6 +39,9 @@ function VoidItemForm({ item, isSettled, restaurantId, onSuccess, onCancel }) {
   // needsPassword starts true for proactively-known settled orders;
   // flips true reactively when server responds 403 (session-settled case).
   const [needsPassword, setNeedsPassword] = useState(isSettled);
+  // Separate from a plain void (e.g. a goodwill comp needs no refund) — only
+  // meaningful once settled, gated server-side to manager-or-higher.
+  const [refund, setRefund] = useState(false);
 
   async function handleConfirm() {
     setError('');
@@ -56,13 +59,18 @@ function VoidItemForm({ item, isSettled, restaurantId, onSuccess, onCancel }) {
           reason,
           reasonNote: note.trim() || undefined,
           password:   needsPassword ? password : undefined,
+          refund:     needsPassword && refund ? true : undefined,
         });
       }
       onSuccess(result);
     } catch (err) {
       const status  = err?.response?.status;
-      const message = err?.response?.data?.error || '';
-      if (status === 403) {
+      const data     = err?.response?.data || {};
+      const message = data.error || '';
+      if (data.code === 'REFUND_ROLE_REQUIRED') {
+        setRefund(false);
+        setError(message || 'Only a manager or higher can approve a refund.');
+      } else if (status === 403) {
         // Server says password required (order is session-settled).
         setNeedsPassword(true);
         setError('This order is settled — enter your password to cancel the item.');
@@ -135,6 +143,18 @@ function VoidItemForm({ item, isSettled, restaurantId, onSuccess, onCancel }) {
             autoComplete="current-password"
           />
         </div>
+      )}
+
+      {needsPassword && (
+        <label className="flex items-center gap-2 text-xs text-gray-600">
+          <input
+            type="checkbox"
+            checked={refund}
+            onChange={(e) => setRefund(e.target.checked)}
+            className="h-3.5 w-3.5 rounded border-gray-300 text-red-600 focus:ring-red-300"
+          />
+          Refund this item to the customer (needs manager approval)
+        </label>
       )}
 
       {error && (

@@ -78,4 +78,36 @@ describe('analytics.controller internal-punch exclusion (design spec §4)', () =
     assert.equal(paneer.quantity, 2, 'internal punch quantity must not inflate dish quantity');
     assert.equal(paneer.revenue, 500, 'internal punch (real prices, ₹0 total) must not inflate dish revenue');
   });
+
+  it('BUG-004: getDishes excludes a voided line from dish revenue, even though the order itself still counts', async () => {
+    // voidOrderItem excludes a cancelled line from order.total, but
+    // buildDishMapFromOrders summed every item with no voided check — so a
+    // dish cancelled post-settlement kept inflating its own performance
+    // numbers here after the order it belonged to had already shrunk.
+    const rid = new mongoose.Types.ObjectId(); const ridStr = String(rid);
+    const now = new Date();
+    const dosaId = new mongoose.Types.ObjectId();
+    await Order.create({
+      restaurantId: rid,
+      orderType: 'counter',
+      total: 100, // as voidOrderItem would have recomputed it — live item only
+      status: 'served',
+      payment: { status: 'paid', paidAt: now },
+      items: [
+        { menuItemId: dosaId, name: 'Dosa', quantity: 2, price: 50 },
+        {
+          menuItemId: new mongoose.Types.ObjectId(), name: 'Voided Item', quantity: 3, price: 40,
+          billAdjustment: { voided: true, reason: 'cancelled', originalQty: 3, originalPrice: 40, adjustedAt: now },
+        },
+      ],
+    });
+    const req = { params: { restaurantId: ridStr }, user: { role: 'owner', restaurantId: ridStr }, query: {} };
+    const res = mockRes();
+    await getDishes(req, res, (e) => { if (e) throw e; });
+    const voided = res.body.dishes.find((d) => d.name === 'Voided Item');
+    assert.equal(voided, undefined, 'a voided line must not appear in dish revenue at all: ' + JSON.stringify(res.body.dishes));
+    const dosa = res.body.dishes.find((d) => d.name === 'Dosa');
+    assert.equal(dosa.quantity, 2);
+    assert.equal(dosa.revenue, 100);
+  });
 });

@@ -49,6 +49,29 @@ describe('MenuItemDrawer', () => {
     expect(axios.patch.mock.calls[0][0]).toContain('/menu/items/m1');
   });
 
+  it('removing the last add-on group sends modifierGroups: [] (not omitted) on save', async () => {
+    // Regression: the payload builder used to collapse an empty modifierGroups
+    // array to `undefined`, which JSON.stringify drops from the request body
+    // entirely — so removing the last group and saving looked successful (200)
+    // but silently left the old group in place server-side, because the server
+    // never received a modifierGroups key to act on.
+    const onSaved = vi.fn();
+    const item = {
+      _id: 'm2', name: 'Omelette', category: 'Starters', price: 100, priceVariants: [],
+      modifierGroups: [{
+        id: 'g_existing', name: 'Extra', required: false, min: 0, max: 2,
+        options: [{ id: 'opt_mayo', label: 'mayo', priceAdjust: 20 }],
+      }],
+    };
+    render(<MenuItemDrawer {...baseProps} mode="edit" item={item} onClose={() => {}} onSaved={onSaved} />);
+    await userEvent.click(screen.getByRole('button', { name: /remove group extra/i }));
+    fireEvent.submit(screen.getByRole('button', { name: /^save$/i }).closest('form'));
+    await waitFor(() => expect(axios.patch).toHaveBeenCalled());
+    const payload = axios.patch.mock.calls[0][1];
+    expect(payload).toHaveProperty('modifierGroups');
+    expect(payload.modifierGroups).toEqual([]);
+  });
+
   it('confirms discard on dirty close', async () => {
     const onClose = vi.fn();
     const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);

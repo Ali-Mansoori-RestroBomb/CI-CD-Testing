@@ -389,7 +389,13 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
       isManualBestseller: !!form.isManualBestseller,
       isLimitedTime: !!form.isLimitedTime,
       limitedUntil: form.isLimitedTime && form.limitedUntil ? new Date(form.limitedUntil).toISOString() : undefined,
-      modifierGroups: Array.isArray(form.modifierGroups) && form.modifierGroups.length > 0
+      // Always send the real array, including an EMPTY one — collapsing an empty
+      // array to `undefined` here used to mean "remove the last add-on group and
+      // Save" silently omitted modifierGroups from the request body entirely
+      // (JSON.stringify drops undefined keys), so the server's allow-list update
+      // (`if (updates[k] !== undefined) filtered[k] = updates[k]`) never touched
+      // the field and the old groups stayed in place despite a 200 response.
+      modifierGroups: Array.isArray(form.modifierGroups)
         ? form.modifierGroups.map((g) => ({
             id: (g.id || '').trim() || `g_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
             name: (g.name || '').trim() || 'Option',
