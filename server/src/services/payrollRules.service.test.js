@@ -5,8 +5,8 @@ import {
   resolvePayrollRules,
   minutesOfDay,
   spanHours,
+  classifyDays,
 } from './payrollRules.service.js';
-import { classifyDays } from './payrollRules.service.js';
 
 /** A day of the period. `d` is the day of month; the rest overrides. */
 const day = (d, over = {}) => ({
@@ -129,6 +129,19 @@ describe('classifyDays — statuses', () => {
     });
     assert.equal(dayCounts.absent, 1, 'still counted -- the payslip says it happened');
     assert.equal(dayCounts.unpaidDays, 0, 'but it costs nothing');
+  });
+
+  // absenceDeduction protects a fixed MONTHLY salary from losing money for
+  // the day. It does not reach daily/per_shift/hourly bases: there is no
+  // salary there to protect, so the flag cannot make the day land in
+  // neither paidDays nor unpaidDays -- it must still count as unpaid.
+  test("absenceDeduction 'none' does not reach non-monthly bases", () => {
+    const { dayCounts } = classify([day(1, { status: 'absent' })], {
+      employment: employment({ wageBasis: 'daily' }),
+      rules: { absenceDeduction: 'none' },
+    });
+    assert.equal(dayCounts.paidDays, 0);
+    assert.equal(dayCounts.unpaidDays, 1, 'earned nothing that day either way');
   });
 
   test('a marked half day is half paid', () => {

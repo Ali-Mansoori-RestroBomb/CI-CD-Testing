@@ -171,8 +171,16 @@ export function classifyDays({ employment, days, rules, paidLeaveAlreadyTaken = 
       // Never a shortfall: nobody was expected to work it.
     } else if (status === 'absent') {
       dayCounts.absent += 1;
-      if (rules.absenceDeduction === 'none') paidFraction = earnsOnNonWorked ? 1 : 0;
-      else dayCounts.unpaidDays += 1;
+      // absenceDeduction protects a fixed MONTHLY salary from losing money
+      // for the day -- it is a monthly-only rule. On daily/per_shift/hourly
+      // bases there is no salary to protect: the person earned nothing that
+      // day regardless of the flag, so it is always an unpaid day there.
+      // "Deducts nothing" is not the same as "was paid".
+      if (earnsOnNonWorked && rules.absenceDeduction === 'none') {
+        paidFraction = 1;
+      } else {
+        dayCounts.unpaidDays += 1;
+      }
     } else if (status === 'leave') {
       // `null` means the rules decide. A boolean is a manager override, which
       // is honoured rather than recomputed -- but a PAID override still
