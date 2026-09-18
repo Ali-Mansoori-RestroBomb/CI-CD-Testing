@@ -63,13 +63,20 @@ describe('decideFence — boundaries', () => {
   });
 
   test('a fix with no accuracy reported is treated as accuracy 0', () => {
-    const r = call({ lat: 13.0076, lng: 77.5946, accuracy: null });
+    // 15m from the anchor against a 10m fence. Margin 0 refuses; any positive
+    // default margin of 5m or more would accept. The far-away point this test
+    // used before could not tell those apart.
+    const r = call({ lat: 12.971735, lng: 77.5946, accuracy: null });
     assert.equal(r.verdict, 'outside_fence');
   });
 
   test('a negative or nonsense accuracy is clamped to 0, never widening the fence', () => {
-    const r = call({ lat: 13.0076, lng: 77.5946, accuracy: -999999 });
-    assert.equal(r.verdict, 'outside_fence');
+    // 5m from the anchor. Clamped to 0: 5 - 0 = 5, inside the 10m fence, so ok.
+    // NOT clamped: 5 - (-50) = 55, which would refuse someone standing at the
+    // counter. The two outcomes differ, which is the point.
+    const r = call({ lat: 12.971645, lng: 77.5946, accuracy: -50 });
+    assert.equal(r.verdict, 'ok');
+    assert.equal(r.accepted, true);
   });
 
   test('no anchor configured means the fence cannot judge — flagged, not refused', () => {
