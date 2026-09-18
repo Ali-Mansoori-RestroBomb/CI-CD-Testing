@@ -87,6 +87,27 @@ const PRESET_LABELS = {
 const PRESETS = new Set(Object.keys(PRESET_LABELS));
 const MAX_RANGE_DAYS = 92; // ~1 quarter; caps aggregation cost on this un-gated endpoint
 
+// Every device on a store's dashboard polls this every 30 s, and a cold run is a
+// ~850 ms aggregation (measured on prod 2026-09-19). 15 s of staleness is invisible
+// at a 30 s poll. Per-process by design — correct in fork mode and harmless later.
+const SUMMARY_TTL_MS = 15_000;
+const SUMMARY_CACHE_MAX = 500;
+const summaryCache = new Map(); // key -> { expires, body }
+
+export function _clearSummaryCache() { summaryCache.clear(); }
+
+function summaryCacheGet(key) {
+  const hit = summaryCache.get(key);
+  if (!hit) return null;
+  if (hit.expires <= Date.now()) { summaryCache.delete(key); return null; }
+  return hit.body;
+}
+
+function summaryCacheSet(key, body) {
+  if (summaryCache.size >= SUMMARY_CACHE_MAX) summaryCache.delete(summaryCache.keys().next().value);
+  summaryCache.set(key, { expires: Date.now() + SUMMARY_TTL_MS, body });
+}
+
 /** Compute UTC [start,end), validate span, derive days/isLive. Returns { error } on bad input. */
 function finalizeWindow({ fromYmd, toYmd, mode, preset, label }, timezone, today, offset = 0) {
   const { start } = dateRangeInTZ(fromYmd, timezone, undefined, offset);
@@ -184,6 +205,10 @@ export async function getTodaySummary(req, res, next) {
       return res.status(400).json({ error: win.error });
     }
     const { start, end, fromYmd, toYmd, mode, preset, label, days, isLive, today } = win;
+
+    const cacheKey = [restaurantId, timezone, offset, win.fromYmd, win.toYmd, req.user?.role || ''].join('|');
+    const cached = summaryCacheGet(cacheKey);
+    if (cached) return res.json(cached);
 
     const restaurantObjectId = new mongoose.Types.ObjectId(restaurantId);
 
@@ -398,7 +423,7 @@ export async function getTodaySummary(req, res, next) {
       console.error('[today-summary] zone split failed', e.message);
     }
 
-    res.json({
+    const body = {
       date: fromYmd,
       timezone,
       segment: restaurant.segment || null,
@@ -414,7 +439,9 @@ export async function getTodaySummary(req, res, next) {
       deliveryAvgMinutes,
       serviceSpeed,
       meta: { mode, preset, from: fromYmd, to: toYmd, days, label, isLive, today },
-    });
+    };
+    summaryCacheSet(cacheKey, body);
+    res.json(body);
   } catch (err) {
     next(err);
   }
