@@ -89,3 +89,122 @@ export function spanHours(from, to) {
   const minutes = end > start ? end - start : end - start + 24 * 60;
   return minutes / 60;
 }
+
+/**
+ * Wage bases that pay for a calendar day the employee did not work.
+ *
+ * A weekly off (and an absence the rules choose not to deduct) is paid on
+ * `monthly` only -- `daily`/`per_shift`/`hourly` bases pay for attendance,
+ * and a day nobody attended earns nothing on them, deduction rule or not.
+ * Paid LEAVE is different: it is a statutory entitlement that `daily` wage
+ * earners keep too, so it gets its own, wider set below.
+ */
+const EARNS_ON_NON_WORKED_DAYS = new Set(['monthly']);
+
+/** Wage bases on which a paid leave day earns money. */
+const EARNS_ON_PAID_LEAVE = new Set(['monthly', 'daily']);
+
+const dayStart = (d) => (d instanceof Date ? Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) : null);
+
+/**
+ * What each day of the period is worth, and why.
+ *
+ * Returns per-day reasoning as well as totals: a payslip has to be able to say
+ * WHICH leave was the thirteenth, not merely that one was.
+ */
+export function classifyDays({ employment, days, rules, paidLeaveAlreadyTaken = 0 }) {
+  const basis = employment?.wageBasis;
+  const earnsOnNonWorked = EARNS_ON_NON_WORKED_DAYS.has(basis);
+  const earnsOnPaidLeave = EARNS_ON_PAID_LEAVE.has(basis);
+  const joined = dayStart(employment?.joinedOn);
+  const exited = dayStart(employment?.exitedOn);
+
+  // Date order, so the yearly leave allowance is consumed by the earliest
+  // leave taken rather than by whichever row the database returned first.
+  const ordered = [...(days || [])].sort((a, b) => dayStart(a.date) - dayStart(b.date));
+
+  const dayCounts = {
+    present: 0, halfDay: 0, weekOff: 0, paidLeave: 0, unpaidLeave: 0,
+    absent: 0, lateDays: 0, outsideEmployment: 0, paidDays: 0, unpaidDays: 0,
+  };
+  const classified = [];
+  const blockers = [];
+  let leaveUsed = paidLeaveAlreadyTaken;
+
+  for (const entry of ordered) {
+    const at = dayStart(entry.date);
+    const inEmployment = (joined === null || at >= joined) && (exited === null || at <= exited);
+
+    if (!inEmployment) {
+      dayCounts.outsideEmployment += 1;
+      classified.push({
+        date: entry.date, status: entry.status, paidFraction: 0,
+        countsLate: false, inEmployment: false, leaveDecision: null,
+      });
+      continue;
+    }
+
+    if (entry.incomplete) blockers.push({ date: entry.date, reason: 'incomplete_attendance' });
+
+    let status = entry.status;
+    let paidFraction = 0;
+    let leaveDecision = null;
+
+    // A short day becomes a half day only when BOTH times exist. Project A
+    // collects an out-time for hourly and per-shift staff only; without this
+    // guard every monthly employee's every day falls under the threshold.
+    if (status === 'present' && entry.inTime && entry.outTime
+        && spanHours(entry.inTime, entry.outTime) < rules.halfDayThresholdHours) {
+      status = 'half_day';
+    }
+
+    if (status === 'present') {
+      dayCounts.present += 1;
+      paidFraction = 1;
+    } else if (status === 'half_day') {
+      dayCounts.halfDay += 1;
+      paidFraction = 0.5;
+      dayCounts.unpaidDays += 0.5;
+    } else if (status === 'week_off') {
+      dayCounts.weekOff += 1;
+      paidFraction = earnsOnNonWorked ? 1 : 0;
+      // Never a shortfall: nobody was expected to work it.
+    } else if (status === 'absent') {
+      dayCounts.absent += 1;
+      if (rules.absenceDeduction === 'none') paidFraction = earnsOnNonWorked ? 1 : 0;
+      else dayCounts.unpaidDays += 1;
+    } else if (status === 'leave') {
+      // `null` means the rules decide. A boolean is a manager override, which
+      // is honoured rather than recomputed -- but a PAID override still
+      // consumes the allowance, or the allowance is bypassed by ticking it.
+      let paid;
+      if (entry.leavePaid === true) { paid = true; leaveDecision = 'override_paid'; }
+      else if (entry.leavePaid === false) { paid = false; leaveDecision = 'override_unpaid'; }
+      else {
+        paid = leaveUsed < rules.paidLeavePerYear;
+        leaveDecision = paid ? 'entitled' : 'exhausted';
+      }
+      if (paid) {
+        leaveUsed += 1;
+        dayCounts.paidLeave += 1;
+        paidFraction = earnsOnPaidLeave ? 1 : 0;
+      } else {
+        dayCounts.unpaidLeave += 1;
+        dayCounts.unpaidDays += 1;
+      }
+    }
+
+    // Only a day somebody actually turned up for can be late.
+    const countsLate = (status === 'present' || status === 'half_day')
+      && Number.isFinite(entry.lateMinutes)
+      && entry.lateMinutes > rules.lateGraceMinutes;
+    if (countsLate) dayCounts.lateDays += 1;
+
+    dayCounts.paidDays += paidFraction;
+    classified.push({ date: entry.date, status, paidFraction, countsLate, inEmployment: true, leaveDecision });
+  }
+
+  dayCounts.paidDays = toPaise(dayCounts.paidDays);
+  dayCounts.unpaidDays = toPaise(dayCounts.unpaidDays);
+  return { classified, dayCounts, blockers };
+}

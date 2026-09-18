@@ -6,6 +6,7 @@ import {
   minutesOfDay,
   spanHours,
 } from './payrollRules.service.js';
+import { classifyDays } from './payrollRules.service.js';
 
 /** A day of the period. `d` is the day of month; the rest overrides. */
 const day = (d, over = {}) => ({
@@ -97,5 +98,214 @@ describe('spanHours', () => {
 
   test('identical times are a full 24 hours, not zero', () => {
     assert.equal(spanHours('09:00', '09:00'), 24);
+  });
+});
+
+const classify = (days, over = {}) => classifyDays({
+  employment: over.employment ?? employment(),
+  days,
+  rules: resolvePayrollRules(over.rules ?? {}),
+  paidLeaveAlreadyTaken: over.paidLeaveAlreadyTaken ?? 0,
+});
+
+describe('classifyDays — statuses', () => {
+  test('a present day is a whole paid day', () => {
+    const { dayCounts } = classify([day(1), day(2)]);
+    assert.equal(dayCounts.present, 2);
+    assert.equal(dayCounts.paidDays, 2);
+    assert.equal(dayCounts.unpaidDays, 0);
+  });
+
+  test('an absent day is unpaid, and counted', () => {
+    const { dayCounts } = classify([day(1, { status: 'absent' })]);
+    assert.equal(dayCounts.absent, 1);
+    assert.equal(dayCounts.unpaidDays, 1);
+    assert.equal(dayCounts.paidDays, 0);
+  });
+
+  test("absenceDeduction 'none' pays the absence instead", () => {
+    const { dayCounts } = classify([day(1, { status: 'absent' })], {
+      rules: { absenceDeduction: 'none' },
+    });
+    assert.equal(dayCounts.absent, 1, 'still counted -- the payslip says it happened');
+    assert.equal(dayCounts.unpaidDays, 0, 'but it costs nothing');
+  });
+
+  test('a marked half day is half paid', () => {
+    const { dayCounts } = classify([day(1, { status: 'half_day' })]);
+    assert.equal(dayCounts.halfDay, 1);
+    assert.equal(dayCounts.paidDays, 0.5);
+    assert.equal(dayCounts.unpaidDays, 0.5);
+  });
+
+  // The asymmetry is what the wage bases MEAN, not a special case.
+  test('a weekly off is paid on monthly and unpaid on the rest', () => {
+    const off = [day(1, { status: 'week_off' })];
+    assert.equal(classify(off).dayCounts.paidDays, 1);
+    for (const basis of ['daily', 'per_shift', 'hourly']) {
+      const { dayCounts } = classify(off, { employment: employment({ wageBasis: basis }) });
+      assert.equal(dayCounts.paidDays, 0, `${basis} is paid for work, not for a day off`);
+      assert.equal(dayCounts.unpaidDays, 0, 'and it is not a shortfall either');
+    }
+  });
+});
+
+describe('classifyDays — half day by hours', () => {
+  test('a short day with both times recorded becomes a half day', () => {
+    const { dayCounts } = classify([day(1, { inTime: '09:00', outTime: '12:00' })], {
+      employment: employment({ wageBasis: 'hourly', wageAmount: 100 }),
+    });
+    assert.equal(dayCounts.halfDay, 1, '3 hours is under the 4 hour threshold');
+    assert.equal(dayCounts.present, 0);
+  });
+
+  // Without this guard every monthly employee's every day falls under the
+  // threshold and their salary halves. Project A collects an out-time only for
+  // hourly and per-shift staff.
+  test('a present day with no out-time is a FULL day, whatever the threshold', () => {
+    const { dayCounts } = classify([day(1, { inTime: '09:00', outTime: null })]);
+    assert.equal(dayCounts.present, 1);
+    assert.equal(dayCounts.halfDay, 0);
+    assert.equal(dayCounts.paidDays, 1);
+  });
+
+  test('a long day stays a full day', () => {
+    const { dayCounts } = classify([day(1, { inTime: '09:00', outTime: '18:00' })]);
+    assert.equal(dayCounts.present, 1);
+    assert.equal(dayCounts.halfDay, 0);
+  });
+});
+
+describe('classifyDays — leave', () => {
+  test('leave within entitlement is paid', () => {
+    const { dayCounts, classified } = classify([day(1, { status: 'leave', leaveType: 'casual' })]);
+    assert.equal(dayCounts.paidLeave, 1);
+    assert.equal(dayCounts.unpaidLeave, 0);
+    assert.equal(classified[0].leaveDecision, 'entitled');
+  });
+
+  test('leave beyond the yearly allowance is unpaid', () => {
+    const { dayCounts, classified } = classify([day(1, { status: 'leave' })], {
+      paidLeaveAlreadyTaken: 12,
+    });
+    assert.equal(dayCounts.unpaidLeave, 1);
+    assert.equal(dayCounts.unpaidDays, 1);
+    assert.equal(classified[0].leaveDecision, 'exhausted');
+  });
+
+  test('the allowance is consumed in date order within the period', () => {
+    const { classified } = classify(
+      [day(3, { status: 'leave' }), day(1, { status: 'leave' }), day(2, { status: 'leave' })],
+      { paidLeaveAlreadyTaken: 10 }
+    );
+    const byDay = new Map(classified.map((c) => [c.date.getUTCDate(), c.leaveDecision]));
+    assert.equal(byDay.get(1), 'entitled', 'the 1st gets the 11th leave');
+    assert.equal(byDay.get(2), 'entitled', 'the 2nd gets the 12th');
+    assert.equal(byDay.get(3), 'exhausted', 'the 3rd is the 13th and is unpaid');
+  });
+
+  // Project A: `leavePaid: null` means "C's rules decide"; a set value is a
+  // manager saying "this one's on me". It is honoured, never recomputed.
+  test('a manager marking leave paid is honoured past the allowance', () => {
+    const { dayCounts, classified } = classify([day(1, { status: 'leave', leavePaid: true })], {
+      paidLeaveAlreadyTaken: 99,
+    });
+    assert.equal(dayCounts.paidLeave, 1);
+    assert.equal(classified[0].leaveDecision, 'override_paid');
+  });
+
+  test('a manager marking leave unpaid is honoured inside the allowance', () => {
+    const { dayCounts, classified } = classify([day(1, { status: 'leave', leavePaid: false })]);
+    assert.equal(dayCounts.unpaidLeave, 1);
+    assert.equal(classified[0].leaveDecision, 'override_unpaid');
+  });
+
+  // Otherwise the allowance is bypassed by ticking every leave paid.
+  test('a paid override still consumes the allowance', () => {
+    const { classified } = classify(
+      [day(1, { status: 'leave', leavePaid: true }), day(2, { status: 'leave' })],
+      { paidLeaveAlreadyTaken: 11 }
+    );
+    const byDay = new Map(classified.map((c) => [c.date.getUTCDate(), c.leaveDecision]));
+    assert.equal(byDay.get(1), 'override_paid');
+    assert.equal(byDay.get(2), 'exhausted', 'the override took the 12th');
+  });
+
+  test('paid leave earns nothing on per_shift and hourly', () => {
+    for (const basis of ['per_shift', 'hourly']) {
+      const { dayCounts } = classify([day(1, { status: 'leave' })], {
+        employment: employment({ wageBasis: basis }),
+      });
+      assert.equal(dayCounts.paidDays, 0, `${basis} pays for work done`);
+    }
+    assert.equal(classify([day(1, { status: 'leave' })], {
+      employment: employment({ wageBasis: 'daily' }),
+    }).dayCounts.paidDays, 1, 'daily does earn for a paid leave day');
+  });
+});
+
+describe('classifyDays — lateness', () => {
+  test('lateness past the grace period counts', () => {
+    const { dayCounts } = classify([
+      day(1, { lateMinutes: 5 }),
+      day(2, { lateMinutes: 10 }),
+      day(3, { lateMinutes: 11 }),
+    ]);
+    assert.equal(dayCounts.lateDays, 1, 'only strictly past the 10 minute grace');
+  });
+
+  test('a null lateMinutes is not lateness', () => {
+    assert.equal(classify([day(1, { lateMinutes: null })]).dayCounts.lateDays, 0);
+  });
+
+  test('a day not worked cannot be late', () => {
+    const { dayCounts } = classify([
+      day(1, { status: 'absent', lateMinutes: 90 }),
+      day(2, { status: 'week_off', lateMinutes: 90 }),
+      day(3, { status: 'leave', lateMinutes: 90 }),
+    ]);
+    assert.equal(dayCounts.lateDays, 0);
+  });
+});
+
+describe('classifyDays — the employment window', () => {
+  // Not absence. Outside employment entirely.
+  test('days before joining are excluded from every count', () => {
+    const { dayCounts } = classify(
+      [day(1, { status: 'absent' }), day(20)],
+      { employment: employment({ joinedOn: new Date(Date.UTC(2026, 8, 15)) }) }
+    );
+    assert.equal(dayCounts.outsideEmployment, 1);
+    assert.equal(dayCounts.absent, 0, 'the 1st is not an absence, it is before the job');
+    assert.equal(dayCounts.present, 1);
+  });
+
+  test('the joining day itself is inside employment', () => {
+    const { dayCounts } = classify([day(15)], {
+      employment: employment({ joinedOn: new Date(Date.UTC(2026, 8, 15)) }),
+    });
+    assert.equal(dayCounts.outsideEmployment, 0);
+    assert.equal(dayCounts.present, 1);
+  });
+
+  test('days after exit are excluded, and the exit day is included', () => {
+    const { dayCounts } = classify([day(10), day(11)], {
+      employment: employment({ exitedOn: new Date(Date.UTC(2026, 8, 10)) }),
+    });
+    assert.equal(dayCounts.present, 1);
+    assert.equal(dayCounts.outsideEmployment, 1);
+  });
+});
+
+describe('classifyDays — blockers', () => {
+  test('an incomplete row is a blocker naming its date', () => {
+    const { blockers } = classify([day(7, { incomplete: true })]);
+    assert.equal(blockers.length, 1);
+    assert.equal(blockers[0].reason, 'incomplete_attendance');
+    assert.equal(blockers[0].date.getUTCDate(), 7);
+  });
+
+  test('a clean month has no blockers', () => {
+    assert.deepEqual(classify([day(1), day(2)]).blockers, []);
   });
 });
