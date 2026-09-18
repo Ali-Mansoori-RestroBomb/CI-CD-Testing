@@ -17,7 +17,7 @@ export function countsTowardBalance(row) {
  * `> 0`. Unrounded, a fully repaid person stays in the balances table for ever
  * reading "₹0", and their next repayment is refused for exceeding it.
  */
-const toPaise = (n) => Math.round(n * 100) / 100;
+export const toPaise = (n) => Math.round(n * 100) / 100;
 
 /**
  * @param {Array<object>} rows plain StaffAdjustment objects for ONE person
