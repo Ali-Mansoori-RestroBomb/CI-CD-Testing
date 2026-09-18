@@ -21,11 +21,13 @@ import useAggregatorRing from '../../hooks/useAggregatorRing.js';
 import AggregatorRingModal from '../../components/aggregator/AggregatorRingModal.jsx';
 import AudioUnlockBanner from '../../components/aggregator/AudioUnlockBanner.jsx';
 
-// Was the ONLY signal this page had (no socket listener existed at all) — now a
-// fallback in case a socket silently dies on a tab left open for days, same
-// reasoning as SpotMapPage's 15s fallback (SpotMapPage.jsx:315-318). Longer here
-// because it's genuinely a fallback now, not the primary refresh mechanism.
-const POLL_INTERVAL_MS = 60000;
+// Was the ONLY signal this page had (no socket listener existed at all) — now
+// mostly a safety net in case a socket silently dies on a tab left open for days,
+// same reasoning as SpotMapPage's 15s fallback (SpotMapPage.jsx:315-318). But it's
+// NOT purely a safety net: none of the socket events this page listens for fire
+// when the waitlist changes, so this poll is still the only refresh mechanism for
+// the waitlist panel (waitingCount/waitlist state, also populated by fetchTables).
+const POLL_INTERVAL_MS = 30000;
 
 const BADGE_VARIANT = {
   free: 'success',
@@ -306,14 +308,30 @@ export default function TableMapPage() {
 
   // Same 2s throttle shape as SpotMapPage's refreshGridThrottled — a burst of
   // order events (e.g. three items punched in the same second) must not
-  // stampede this into three back-to-back GETs.
+  // stampede this into three back-to-back GETs. Trailing-edge: a call that
+  // arrives inside the 2s window is deferred to fire once the window ends,
+  // instead of being dropped — so the last event of a burst is never lost.
   const lastSocketRefreshRef = useRef(0);
+  const pendingRefreshTimeoutRef = useRef(null);
   const refreshTablesThrottled = useCallback(() => {
     const now = Date.now();
-    if (now - lastSocketRefreshRef.current < 2000) return;
-    lastSocketRefreshRef.current = now;
-    fetchTables();
+    const elapsed = now - lastSocketRefreshRef.current;
+    if (elapsed >= 2000) {
+      lastSocketRefreshRef.current = now;
+      fetchTables();
+      return;
+    }
+    if (pendingRefreshTimeoutRef.current) return; // already scheduled
+    pendingRefreshTimeoutRef.current = setTimeout(() => {
+      pendingRefreshTimeoutRef.current = null;
+      lastSocketRefreshRef.current = Date.now();
+      fetchTables();
+    }, 2000 - elapsed);
   }, [fetchTables]);
+
+  useEffect(() => () => {
+    if (pendingRefreshTimeoutRef.current) clearTimeout(pendingRefreshTimeoutRef.current);
+  }, []);
 
   useEffect(() => {
     if (!socket) return;

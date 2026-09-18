@@ -4,8 +4,8 @@
 // This gives it the same socket wiring SpotMapPage already has (see
 // spotMapPageTableUpdatedSocket.test.jsx), so the 20s poll becomes a fallback
 // instead of the only signal.
-import { render, waitFor } from '@testing-library/react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, waitFor, act } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 vi.mock('react-router-dom', async (orig) => {
   const actual = await orig();
@@ -61,6 +61,41 @@ describe('TableMapPage — socket wiring (was pure polling)', () => {
     await waitFor(() => {
       const callsAfter = getMock.mock.calls.filter((c) => String(c[0]).includes('/orders/active-by-table')).length;
       expect(callsAfter).toBeGreaterThan(callsBefore);
+    });
+  });
+
+  // Trailing-edge throttle: two events fired back-to-back within the 2s window
+  // must not be dropped — the second one is deferred and still fires a fetch
+  // once the window elapses, instead of the old leading-edge behavior where a
+  // dropped event inside the window meant no further refresh until the next
+  // 30s fallback poll.
+  describe('trailing-edge throttle', () => {
+    beforeEach(() => { vi.useFakeTimers(); });
+    afterEach(() => { vi.useRealTimers(); });
+
+    it('defers and still fires a refresh for the second of two rapid table:updated events', async () => {
+      render(<TableMapPage />);
+      // Flush the initial mount fetch + effects under fake timers (render()
+      // already wraps mount in act, so the socket effect has run by now).
+      await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+      expect(handlers['table:updated']).toBeTypeOf('function');
+
+      const activeByTableCalls = () =>
+        getMock.mock.calls.filter((c) => String(c[0]).includes('/orders/active-by-table')).length;
+
+      const callsAfterMount = activeByTableCalls();
+
+      // First event: leading edge, fires immediately.
+      act(() => { handlers['table:updated'](); });
+      expect(activeByTableCalls()).toBe(callsAfterMount + 1);
+
+      // Second event arrives well inside the 2s window — must be deferred, not dropped.
+      act(() => { handlers['table:updated'](); });
+      expect(activeByTableCalls()).toBe(callsAfterMount + 1); // not yet — still throttled
+
+      // Advance past the throttle window: the deferred call must now fire.
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+      expect(activeByTableCalls()).toBe(callsAfterMount + 2);
     });
   });
 });
