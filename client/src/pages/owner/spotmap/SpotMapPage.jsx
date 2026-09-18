@@ -261,11 +261,11 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange, onHeader
 
   // Active riders — for assigning a delivery directly from the spot map.
   const fetchRiders = useCallback(() => {
-    if (!restaurantId) return;
+    if (!restaurantId || !restaurant?.settings?.deliveryEnabled) return;
     axios.get(`/restaurants/${restaurantId}/riders`, { params: { active: true } })
       .then(({ data }) => setRiders(Array.isArray(data) ? data : []))
       .catch(() => {});
-  }, [restaurantId]);
+  }, [restaurantId, restaurant?.settings?.deliveryEnabled]);
 
   const assignRiderToOrder = (orderId, riderId) => {
     if (!riderId) return;
