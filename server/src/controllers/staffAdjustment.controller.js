@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import Staff from '../models/Staff.js';
 import StaffAdjustment, { ADJUSTMENT_KINDS, RECORDABLE_PAYMENT_MODES } from '../models/StaffAdjustment.js';
 import { computeBalances } from '../services/adjustmentBalance.service.js';
+import { withLedgerLock } from '../services/ledgerLock.service.js';
 
 function assertRestaurantMatch(req) {
   const { restaurantId } = req.params;
@@ -23,7 +24,17 @@ function assertRestaurantMatch(req) {
  */
 function respondToError(err, res, next) {
   if (err.status === 403) return res.status(403).json({ error: 'Forbidden' });
-  if (err.name === 'ValidationError') return res.status(400).json({ error: err.message });
+  // `CastError` joins it now that the writes below are `findOneAndUpdate`
+  // rather than `doc.save()`: an unusable value in the payload (`note` sent as
+  // an object, say) fails while the update is being CAST, before validators
+  // run, and reaches here as a CastError. Same fault, same 400 — a 500 would
+  // read as a server bug on an endpoint that moves money.
+  if (err.name === 'ValidationError' || err.name === 'CastError') {
+    return res.status(400).json({ error: err.message });
+  }
+  // `LedgerBusyError` from ledgerLock.service.js. A conflict, not a fault: the
+  // caller asked for a write that is momentarily unsafe and may simply retry.
+  if (err.status === 409) return res.status(409).json({ error: err.message });
   return next(err);
 }
 
@@ -63,39 +74,54 @@ export async function recordAdjustment(req, res, next) {
     const person = await Staff.findOne({ _id: b.staffId, restaurantId }).select('_id').lean();
     if (!person) return res.status(404).json({ error: 'No such team member' });
 
-    // A repayment bigger than the debt is a data-entry error. Refusing it
-    // surfaces the mistake; clamping it silently would hide one.
-    if (b.kind === 'repayment') {
-      const { advanceOutstanding } = computeBalances(await rowsFor(restaurantId, b.staffId));
-      if (b.amount > advanceOutstanding) {
-        return res.status(400).json({
-          error: `Repayment exceeds the outstanding advance of ${advanceOutstanding}`,
-        });
+    const write = async () => {
+      // A repayment bigger than the debt is a data-entry error. Refusing it
+      // surfaces the mistake; clamping it silently would hide one.
+      if (b.kind === 'repayment') {
+        const { advanceOutstanding } = computeBalances(await rowsFor(restaurantId, b.staffId));
+        if (b.amount > advanceOutstanding) {
+          return res.status(400).json({
+            error: `Repayment exceeds the outstanding advance of ${advanceOutstanding}`,
+          });
+        }
       }
-    }
 
-    const now = new Date();
-    const doc = await StaffAdjustment.create({
-      restaurantId,
-      staffId: b.staffId,
-      kind: b.kind,
-      amount: b.amount,
-      occurredAt: b.occurredAt ? new Date(b.occurredAt) : now,
-      paymentMode: b.paymentMode,
-      note: b.note ?? '',
-      // No sense queueing a request to the only person who can grant it.
-      approval: isOwner
-        ? { status: 'approved', by: req.user?.id ?? null, byName: req.user?.name || '', at: now, note: '' }
-        : { status: 'pending' },
-      // Attribution comes from the request, so it is only ever a PERSON. When
-      // C3's pay run writes repayment rows server-side there is no `req.user`
-      // and every one of them lands unattributed — the pay run has to pass a
-      // synthetic actor of its own (and stamp `payRunId`) rather than reuse
-      // this path as it stands.
-      recordedBy: { userId: req.user?.id ?? null, name: req.user?.name || '', role: req.user?.role || '' },
-    });
+      const now = new Date();
+      const doc = await StaffAdjustment.create({
+        restaurantId,
+        staffId: b.staffId,
+        kind: b.kind,
+        amount: b.amount,
+        occurredAt: b.occurredAt ? new Date(b.occurredAt) : now,
+        paymentMode: b.paymentMode,
+        note: b.note ?? '',
+        // No sense queueing a request to the only person who can grant it.
+        approval: isOwner
+          ? { status: 'approved', by: req.user?.id ?? null, byName: req.user?.name || '', at: now, note: '' }
+          : { status: 'pending' },
+        // Attribution comes from the request, so it is only ever a PERSON. When
+        // C3's pay run writes repayment rows server-side there is no `req.user`
+        // and every one of them lands unattributed — the pay run has to pass a
+        // synthetic actor of its own (and stamp `payRunId`) rather than reuse
+        // this path as it stands.
+        recordedBy: { userId: req.user?.id ?? null, name: req.user?.name || '', role: req.user?.role || '' },
+      });
 
-    return res.json(doc.toObject());
+      return res.json(doc.toObject());
+    };
+
+    /**
+     * Only a repayment needs the lease.
+     *
+     * An OWNER's row is written `approved` on arrival, so the guard above and
+     * the create below are the same read-verify-write the approval path
+     * performs — two of them interleaved both pass and the person ends up
+     * over-recovered, with no approval endpoint involved. An advance or an
+     * incentive is valid on its own terms and is left to run unqueued.
+     */
+    return b.kind === 'repayment'
+      ? await withLedgerLock(restaurantId, b.staffId, write)
+      : await write();
   } catch (err) {
     return respondToError(err, res, next);
   }
@@ -151,34 +177,82 @@ async function findOwnRow(req) {
   return { restaurantId, doc };
 }
 
+/**
+ * Whose ledger a row belongs to, read WITHOUT the lease.
+ *
+ * Only ever used to build the lock key. Nothing a decision rests on may come
+ * from here: by the time the lease is granted the row may have been approved,
+ * voided or paid by whoever held it first, so the handler reads it again
+ * inside its own turn.
+ */
+async function ownerOfRow(req) {
+  const restaurantId = assertRestaurantMatch(req);
+  const head = await StaffAdjustment.findOne({ _id: req.params.id, restaurantId })
+    .select('staffId kind')
+    .lean();
+  return { restaurantId, head };
+}
+
 export async function approveAdjustment(req, res, next) {
   try {
-    const { restaurantId, doc } = await findOwnRow(req);
-    if (!doc) return res.status(404).json({ error: 'No such adjustment' });
-    if (doc.approval.status !== 'pending') {
-      return res.status(400).json({ error: `This adjustment is already ${doc.approval.status}` });
-    }
+    const { restaurantId, head } = await ownerOfRow(req);
+    if (!head) return res.status(404).json({ error: 'No such adjustment' });
 
-    // Re-read rather than trust what the client last saw: two approvals racing
-    // must not both land and drive a balance negative.
-    if (doc.kind === 'repayment') {
-      const { advanceOutstanding } = computeBalances(await rowsFor(restaurantId, doc.staffId));
-      if (doc.amount > advanceOutstanding) {
-        return res.status(400).json({
-          error: `Approving this would exceed the outstanding advance of ${advanceOutstanding}`,
-        });
+    /**
+     * Serialised per person — see services/ledgerLock.service.js.
+     *
+     * Read-verify-write over a balance derived from the whole ledger. Without
+     * the lease two approvals of the same person's repayments both pass the
+     * check below before either writes, and both land; the C1 spec records
+     * this as a precondition C3 must close before a pay run disburses against
+     * these balances.
+     *
+     * Every kind takes the lease, not only `repayment`: approving an advance
+     * RAISES the outstanding figure a concurrent repayment approval is
+     * checking itself against, and an incentive shares the row's own
+     * lifecycle. Contention is per person and vanishingly rare in practice —
+     * one owner, one screen, one team member at a time.
+     */
+    return await withLedgerLock(restaurantId, head.staffId, async () => {
+      const doc = await StaffAdjustment.findOne({ _id: req.params.id, restaurantId });
+      if (!doc) return res.status(404).json({ error: 'No such adjustment' });
+      if (doc.approval.status !== 'pending') {
+        return res.status(400).json({ error: `This adjustment is already ${doc.approval.status}` });
       }
-    }
 
-    doc.approval = {
-      status: 'approved',
-      by: req.user?.id ?? null,
-      byName: req.user?.name || '',
-      at: new Date(),
-      note: req.body?.note ?? '',
-    };
-    await doc.save();
-    return res.json(doc.toObject());
+      // Re-read rather than trust what the client last saw: a balance the
+      // browser rendered a minute ago is not the one this decision is made on.
+      if (doc.kind === 'repayment') {
+        const { advanceOutstanding } = computeBalances(await rowsFor(restaurantId, doc.staffId));
+        if (doc.amount > advanceOutstanding) {
+          return res.status(400).json({
+            error: `Approving this would exceed the outstanding advance of ${advanceOutstanding}`,
+          });
+        }
+      }
+
+      // Compare-and-set, not `doc.save()`. The lease is a lease, not a fenced
+      // lock: if it ever lapsed mid-flight this still refuses to approve a row
+      // somebody else has already moved, rather than overwriting their write.
+      const updated = await StaffAdjustment.findOneAndUpdate(
+        { _id: doc._id, restaurantId, 'approval.status': 'pending' },
+        {
+          $set: {
+            approval: {
+              status: 'approved',
+              by: req.user?.id ?? null,
+              byName: req.user?.name || '',
+              at: new Date(),
+              note: req.body?.note ?? '',
+            },
+          },
+        },
+        { new: true, runValidators: true }
+      );
+      if (!updated) return res.status(409).json({ error: 'This adjustment is no longer pending' });
+
+      return res.json(updated.toObject());
+    });
   } catch (err) {
     return respondToError(err, res, next);
   }
@@ -208,22 +282,50 @@ export async function rejectAdjustment(req, res, next) {
 
 export async function voidAdjustment(req, res, next) {
   try {
-    const { doc } = await findOwnRow(req);
-    if (!doc) return res.status(404).json({ error: 'No such adjustment' });
-    if (doc.approval.status !== 'approved') {
-      return res.status(400).json({ error: 'Only an approved adjustment can be voided' });
-    }
-    if (doc.voided.isVoided) return res.status(400).json({ error: 'Already voided' });
+    const { restaurantId, head } = await ownerOfRow(req);
+    if (!head) return res.status(404).json({ error: 'No such adjustment' });
 
-    doc.voided = {
-      isVoided: true,
-      by: req.user?.id ?? null,
-      byName: req.user?.name || '',
-      at: new Date(),
-      reason: req.body?.reason ?? '',
+    const write = async () => {
+      const doc = await StaffAdjustment.findOne({ _id: req.params.id, restaurantId });
+      if (!doc) return res.status(404).json({ error: 'No such adjustment' });
+      if (doc.approval.status !== 'approved') {
+        return res.status(400).json({ error: 'Only an approved adjustment can be voided' });
+      }
+      if (doc.voided.isVoided) return res.status(400).json({ error: 'Already voided' });
+
+      const updated = await StaffAdjustment.findOneAndUpdate(
+        { _id: doc._id, restaurantId, 'approval.status': 'approved', 'voided.isVoided': false },
+        {
+          $set: {
+            voided: {
+              isVoided: true,
+              by: req.user?.id ?? null,
+              byName: req.user?.name || '',
+              at: new Date(),
+              reason: req.body?.reason ?? '',
+            },
+          },
+        },
+        { new: true, runValidators: true }
+      );
+      if (!updated) return res.status(409).json({ error: 'Already voided' });
+
+      return res.json(updated.toObject());
     };
-    await doc.save();
-    return res.json(doc.toObject());
+
+    /**
+     * Voiding moves the same figure the approval path guards against.
+     *
+     * Voiding an advance LOWERS the outstanding balance, and it is the one
+     * operation that can strand an approved repayment above it — the ledger's
+     * documented route to an `overRecovered`. Voiding a repayment raises the
+     * balance back. Either one racing a repayment approval decides money, so
+     * both take the lease. An incentive moves neither figure and is left to
+     * run unqueued rather than made to wait behind them.
+     */
+    return head.kind === 'incentive'
+      ? await write()
+      : await withLedgerLock(restaurantId, head.staffId, write);
   } catch (err) {
     return respondToError(err, res, next);
   }

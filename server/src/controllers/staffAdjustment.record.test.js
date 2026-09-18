@@ -19,6 +19,9 @@ before(async () => {
   StaffAdjustment = (await import('../models/StaffAdjustment.js')).default;
   Restaurant = (await import('../models/Restaurant.js')).default;
   ctrl = await import('./staffAdjustment.controller.js');
+  // The lease is only exclusive once its unique index exists; without this
+  // the concurrency tests below would pass for the wrong reason.
+  await (await import('../models/LedgerLock.js')).default.init();
 });
 after(async () => { await mongoose.disconnect(); await mongoServer.stop(); });
 
@@ -141,5 +144,34 @@ describe('listAdjustments', () => {
     assert.equal(res.body.rows.length, 1);
     const bal = res.body.balances.find((b) => String(b.staffId) === staffId);
     assert.equal(bal ? bal.advanceOutstanding : 0, 0);
+  });
+});
+
+/**
+ * The other door into the same race, and the one the C1 spec's preconditions
+ * do not mention: an OWNER's row is written `approved` on arrival, so
+ * recordAdjustment performs the very same read-verify-write that the approval
+ * path does -- balance check, then create. No approval endpoint is involved.
+ */
+describe('concurrent owner-recorded repayments', () => {
+  test('two repayments recorded concurrently cannot both land', async () => {
+    await StaffAdjustment.create({
+      restaurantId: rid, staffId, kind: 'advance', amount: 1000, paymentMode: 'cash',
+      approval: { status: 'approved' },
+    });
+
+    const a = mockRes();
+    const b = mockRes();
+    await Promise.all([
+      ctrl.recordAdjustment(as('owner', validBody({ kind: 'repayment', amount: 800 })), a, next),
+      ctrl.recordAdjustment(as('owner', validBody({ kind: 'repayment', amount: 800 })), b, next),
+    ]);
+
+    const landed = await StaffAdjustment.find({ staffId, kind: 'repayment' }).lean();
+    assert.equal(landed.length, 1, 'both repayments were recorded -- the person is over-recovered');
+    assert.deepEqual(
+      [a.statusCode, b.statusCode].sort(), [200, 400],
+      'exactly one is recorded; the other is refused, not 500'
+    );
   });
 });

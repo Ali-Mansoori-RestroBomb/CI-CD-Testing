@@ -19,6 +19,9 @@ before(async () => {
   StaffAdjustment = (await import('../models/StaffAdjustment.js')).default;
   Restaurant = (await import('../models/Restaurant.js')).default;
   ctrl = await import('./staffAdjustment.controller.js');
+  // The lease is only exclusive once its unique index exists; without this
+  // the concurrency tests below would pass for the wrong reason.
+  await (await import('../models/LedgerLock.js')).default.init();
 });
 after(async () => { await mongoose.disconnect(); await mongoServer.stop(); });
 
@@ -123,38 +126,39 @@ describe('over-recovery', () => {
     assert.equal(b.overRecovered, 2000);
   });
 
-  // The re-read in approveAdjustment narrows the race window; it does not
-  // close it. So this asserts on the RESULTING STATE rather than on which
-  // call won: whatever lands, every rupee repaid must show up either as debt
-  // cleared or as money owed back.
-  test('two repayments approved concurrently cannot lose money', async () => {
+  // The read-verify-write in approveAdjustment is now taken under a per-person
+  // lease (services/ledgerLock.service.js), so the two calls cannot interleave:
+  // the loser re-reads the ledger inside its own turn, sees the winner's
+  // repayment, and is refused. Before the lease, both landed -- every time,
+  // within a single process -- and the person was left over-recovered.
+  test('two repayments approved concurrently cannot both land', async () => {
     await StaffAdjustment.create({
       restaurantId: rid, staffId, kind: 'advance', amount: 1000, paymentMode: 'cash',
       approval: { status: 'approved' },
     });
     const first = await pendingRow({ kind: 'repayment', amount: 800 });
     const second = await pendingRow({ kind: 'repayment', amount: 800 });
-    const before = (await balanceFor()).advanceOutstanding;
 
+    const a = mockRes();
+    const b = mockRes();
     await Promise.all([
-      ctrl.approveAdjustment(owner(first._id.toString()), mockRes(), next),
-      ctrl.approveAdjustment(owner(second._id.toString()), mockRes(), next),
+      ctrl.approveAdjustment(owner(first._id.toString()), a, next),
+      ctrl.approveAdjustment(owner(second._id.toString()), b, next),
     ]);
 
     const landed = await StaffAdjustment.find({
       staffId, kind: 'repayment', 'approval.status': 'approved', 'voided.isVoided': false,
     }).lean();
-    const repaid = landed.reduce((sum, r) => sum + r.amount, 0);
+    assert.equal(landed.length, 1, 'both repayments landed -- the approvals were not serialised');
+
+    assert.deepEqual(
+      [a.statusCode, b.statusCode].sort(), [200, 400],
+      'exactly one approval succeeds; the other is refused, not 500'
+    );
 
     const entry = await balanceFor();
-    if (repaid > before) {
-      assert.ok(entry, 'an over-recovery must keep the person listed, not file them as settled');
-    }
-    const after = entry || { advanceOutstanding: 0, overRecovered: 0 };
-    assert.equal(
-      repaid, before - after.advanceOutstanding + after.overRecovered,
-      'every rupee repaid must be either debt cleared or money owed back'
-    );
+    assert.equal(entry.overRecovered, 0, 'nothing may be over-recovered');
+    assert.equal(entry.advanceOutstanding, 200, '1000 advanced, 800 repaid');
   });
 });
 
