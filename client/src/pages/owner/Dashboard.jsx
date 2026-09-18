@@ -263,7 +263,14 @@ export default function Dashboard() {
       {restaurantId && (
         <>
           <NetTodayCard restaurantId={restaurantId} />
-          <TodayReportCard restaurantId={restaurantId} segment={restaurant?.segment} timezone={restaurant?.settings?.timezone} />
+          {/* Hold TodayReportCard's restaurantId back until the restaurant itself has
+              loaded, so its first fetch already carries settings.timezone instead of
+              firing once without it and again once the restaurant arrives (fix round 1). */}
+          <TodayReportCard
+            restaurantId={restaurant ? restaurantId : undefined}
+            segment={restaurant?.segment}
+            timezone={restaurant?.settings?.timezone}
+          />
         </>
       )}
       {canDigest && (
