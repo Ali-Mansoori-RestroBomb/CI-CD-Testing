@@ -679,6 +679,14 @@ OrderSchema.index({ restaurantId: 1, tokenMintedAt: -1 });
 // Performance Advisor: ~51,700 docs scanned per run). orderType leads because
 // 'counter' narrows the collection hardest before restaurantId even matters.
 OrderSchema.index({ orderType: 1, restaurantId: 1, sessionId: 1, createdAt: 1, 'payment.status': 1, status: 1 });
+// PERF-013: the WhatsApp review-nudge cron (every 15 min, no restaurantId scope —
+// it runs across every tenant in one query) filters by status/reviewPromptSentAt/
+// updatedAt with no supporting index at all, so it fell back to a full collection
+// scan (Atlas: 6.4M docs examined per doc returned, 471ms avg). Regular compound
+// index, not partial — reviewPromptSentAt: null must also match documents where
+// the field was never set, and partialFilterExpression's null-equality semantics
+// don't reliably line up with that for every Mongo version.
+OrderSchema.index({ status: 1, reviewPromptSentAt: 1, updatedAt: 1 });
 OrderSchema.index({ sessionId: 1 });
 OrderSchema.index({ customerId: 1 });
 OrderSchema.index({ 'payment.gatewayOrderId': 1 }, { sparse: true });
