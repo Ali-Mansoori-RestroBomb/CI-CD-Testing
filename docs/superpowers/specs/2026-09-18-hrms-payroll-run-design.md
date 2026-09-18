@@ -1,0 +1,380 @@
+# HRMS C2/C3 — Deduction Rules Engine and the Pay Run — Design
+
+**Date:** 2026-09-18
+**Status:** Designed. Precondition 1 (atomic approval) is BUILT; the rest is not started.
+**Branch:** `hrms+payroll`
+**Issue:** #66
+**Project:** C2 + C3 of project C — C1: recorded adjustments (built) → **C2: rules engine → C3: the pay run**
+
+**Companions:** `2026-08-18-hrms-payroll-overview.md` (programme), `2026-08-18-hrms-attendance-design.md`
+(project A, built), `2026-09-02-hrms-pay-adjustments-design.md` (C1, built)
+
+---
+
+## Why
+
+Project A knows who worked. C1 knows who owes what. Neither pays anybody.
+
+This is the half that produces a number: read a month of locked attendance, apply each
+person's wage basis and the restaurant's deduction rules, consume the advances C1 has been
+accumulating, and hand the owner a net figure per person, a payslip that explains it, and
+an `Expense` that makes Labour % true without anybody typing it.
+
+## Why C2 and C3 share one spec
+
+The overview splits them — C2 the rules engine, C3 the run. They are spec'd together
+because **a rules engine with no run is untestable against anything that matters**. The
+engine's whole contract is the shape of the line it produces on a payslip; writing that
+contract without the document it feeds is writing it twice. The implementation plan still
+sequences them: the engine is a pure module with its own tests and lands first.
+
+---
+
+## Preconditions, revisited
+
+C1's design named three things a pay run must not assume. All three are now answered.
+
+### 1. Approving a pay adjustment is not atomic — **CLOSED**
+
+Built ahead of this spec, in `services/ledgerLock.service.js` + `models/LedgerLock.js`.
+
+A short-lived lease, keyed `${restaurantId}:${staffId}`, taken around every read-verify-write
+over one person's ledger. Acquisition is a single `findOneAndUpdate` whose filter matches
+only a lapsed lease; when one is live the upsert falls through to an insert that the unique
+index on `key` refuses, and that duplicate-key error is the contention signal. Release is
+scoped to a random per-acquisition holder token, so a body that overran its TTL cannot free
+the lease its successor holds. Contention exhausts a retry budget and surfaces as **409**,
+not 500 — the caller is being asked to retry a write that is momentarily unsafe.
+
+Two things found while closing it, both recorded because they are easy to reintroduce:
+
+- **The spec named only the approval path. There were two doors.** `recordAdjustment`
+  writes an OWNER's row `approved` on arrival, so it performs the identical
+  read-verify-write with no approval endpoint involved. Both paths now take the lease.
+- **The write is additionally a compare-and-set.** `findOneAndUpdate` guarded on
+  `'approval.status': 'pending'` (and, for a void, on `approved` + not-yet-voided) rather
+  than `doc.save()`. A lease is a lease, not a fenced lock: if one ever lapsed mid-flight,
+  the CAS still refuses to overwrite a row somebody else has already moved.
+
+Why not a transaction: nothing in this codebase uses one, `.env.example` points at a
+standalone `mongodb://localhost:27017`, and the suite runs on a standalone
+`MongoMemoryServer`. It would also be insufficient alone — two approvals touching two
+different rows are a write skew under snapshot isolation, not a write conflict, so both
+commit unless forced through a shared document anyway. Why not a stored balance guarded by
+a conditional update: that is a number that can drift from the history it claims to
+summarise, and C1's whole design rests on the balance being derived. **[DECIDED]**
+
+The honest limit, stated so nobody assumes more than is there: if a body outlives its TTL a
+second one can begin, and the two are back to the bounded, money-conserving `overRecovered`
+outcome that existed before. It is never worse than the status quo.
+
+### 2. There is no way to settle an over-recovery — **answered: net it into the run**
+
+No `refund` kind. The run adds `overRecovered` to net pay as a named payslip line
+("excess recovery returned") and writes the reversing row stamped with `payRunId`.
+**[DECIDED]** The money comes back through the same channel the wages do, and the payslip
+is the document that explains it — which is the point of a ledger whose justification is
+being explainable in a dispute.
+
+### 3. `recordedBy` comes from `req.user` — **answered: no synthetic actor**
+
+The rows a run writes are attributed to **the owner who approved the run**, plus `payRunId`
+naming the run that produced them. **[DECIDED]** A synthetic `system` actor would file a
+wage deduction against nobody; approving a pay run is a decision a person made, and that
+person is the row's author.
+
+---
+
+## C2 — the rules
+
+### Storage
+
+`Restaurant.settings.payroll`. A closed set of named knobs, not a rule list and not a
+condition builder. **[DECIDED]** — the overview's `[PROPOSED]`, taken.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `lateGraceMinutes` | `10` | A day counts as late only past this. `lateMinutes` is frozen at attendance lock. |
+| `latesPerDayCut` | `3` | N lates = one day's wage cut. `0` disables it. |
+| `absenceDeduction` | `'full_day'` | `full_day` \| `none`. |
+| `halfDayThresholdHours` | `4` | Hours below which a present day counts as half. |
+| `overtimeMultiplier` | `1.5` | Hourly basis only — see below. |
+| `paidLeavePerYear` | `12` | The 13th paid leave is unpaid. |
+| `leaveResetOn` | `'financial_year'` | `financial_year` \| `calendar_year` \| `joining_anniversary`. |
+| `monthlyDaysBasis` | `'calendar'` | `calendar` \| `fixed_30` — the divisor for a monthly day rate. |
+| `advanceRecoveryMode` | `'full'` | `full` \| `capped_percent`. |
+| `advanceRecoveryMaxPercent` | `50` | Used only by `capped_percent`. |
+
+Adding a rule means shipping code. That is the trade: a general DSL is where this feature
+reliably balloons, and no restaurant has asked for one.
+
+### The engine is a pure module
+
+`server/src/services/payrollRules.service.js`. No database, no clock — the same discipline
+as `adjustmentBalance.service.js`, and for the same reason: this decides money.
+
+```js
+computePayLine({ employment, days, rules, period, paidLeaveAlreadyTaken })
+  → { dayCounts, earnings, deductions[], gross }
+```
+
+Everything impure is the caller's job: loading `StaffEmployment`, loading the month's
+`DailyAttendance` entries, and counting how much paid leave the person has already used in
+the current entitlement year. The engine sees plain data.
+
+Each deduction is a row, never a lump sum:
+
+```js
+{ ruleKey: 'late_to_absence', label: '6 lates → 2 days', basis: { lates: 6, per: 3 },
+  days: 2, amount: 1200 }
+```
+
+That shape is the whole justification for the engine existing. A payslip that says
+"deductions ₹1,200" is a document that starts arguments; one that says which rule, on what
+count, for how many days, ends them.
+
+### Order of application — fixed, and part of the contract
+
+1. **Classify each day** from its `DailyAttendance` entry into a paid fraction.
+2. **Late → absence conversion.** `floor(lateDays / latesPerDayCut)` whole days cut.
+3. **Base earning** by wage basis.
+4. **Overtime.**
+5. **Deductions** subtract from base.
+6. **Incentives** (approved, unpaid) add.
+7. **Advance recovery** (C3, under the lease).
+8. **Over-recovery returned** (C3).
+
+Steps 1–6 are the engine. Steps 7–8 touch the C1 ledger and belong to the run.
+
+**Lates do not carry across a period boundary.** Two lates in March do not become the first
+two of April's three. The remainder is discarded, deliberately: a carried remainder is
+invisible state that makes a payslip unexplainable from its own period. **[DECIDED]**
+
+### Day classification
+
+| Attendance status | Monthly | Daily / per-shift / hourly |
+|---|---|---|
+| `present` | paid 1.0 | paid |
+| `half_day`, or present with hours < `halfDayThresholdHours` | 0.5 | 0.5 |
+| `week_off` | paid 1.0 | **0** — not worked, not paid |
+| `leave`, `leavePaid` true, within entitlement | 1.0 | 1.0 |
+| `leave`, beyond `paidLeavePerYear`, or `leavePaid` false | 0 | 0 |
+| `absent` | 0 (or 1.0 when `absenceDeduction: 'none'`) | 0 |
+
+A weekly off is paid for a monthly salary and unpaid for everyone else. That asymmetry is
+not a special case — it is what those wage bases mean.
+
+### Base earning by wage basis
+
+- **monthly** — `wageAmount − (unpaidDays × dayRate)`, where
+  `dayRate = wageAmount / daysInBasis` and `daysInBasis` is the calendar length of the
+  month or a flat 30, per `monthlyDaysBasis`.
+- **daily** — `paidDays × wageAmount`.
+- **per_shift** — `totalShiftCount × wageAmount`, from the `shiftCount` project A records.
+- **hourly** — `hoursWorked × wageAmount`, from in/out times.
+
+### Overtime — hourly only, and why
+
+The decision was "hourly and per-shift, automatic". Read literally that is one rule for
+hourly and **nothing to do** for per-shift: a person paid per shift who works an extra
+shift is already paid for it, because project A records `shiftCount` and the base earning
+multiplies by it. A multiplier on top would pay the extra shift twice.
+
+So `overtimeMultiplier` applies to the **hourly** basis only — hours beyond
+`dutyEnd − dutyStart` on a given day earn `hours × wageAmount × overtimeMultiplier`.
+Per-shift overtime is expressed by the shift count and needs no rule. Monthly and daily
+earn none. **[DECIDED]** — recorded explicitly rather than quietly narrowed.
+
+### `incomplete` blocks approval, not computation
+
+Project A flags a row `incomplete` when it locks with something unusable — an hourly worker
+with no out-time. A draft run computes anyway and lists them. **Approval refuses** while any
+covered day carries one, naming the dates. **[DECIDED]** Guessing an hourly worker's hours
+is inventing the number the whole system exists to stop people inventing.
+
+---
+
+## C3 — the run
+
+### `PayRun`
+
+One document per restaurant per calendar month. Unique on `(restaurantId, period.year,
+period.month)`.
+
+```
+restaurantId, period: { year, month }
+status: 'draft' | 'approved' | 'paid'
+rulesSnapshot            // settings.payroll AS IT WAS when computed
+lines: [{
+  staffId, name, designation, wageBasis, wageAmount,
+  dayCounts: { present, halfDay, weekOff, paidLeave, unpaidLeave, absent, lateDays },
+  hoursWorked, shiftCount,
+  earnings:   { base, overtime, incentives },
+  deductions: [{ ruleKey, label, basis, days, amount }],
+  advanceRecovered, overRecoveryReturned,
+  netPay,
+  adjustmentIds: []      // every C1 row this line consumed
+}]
+totals: { gross, deductions, incentives, advanceRecovered, netPay, headcount }
+blockers: [{ date, staffId, reason }]
+approval: { status, by, byName, at }
+paidAt, paymentMode, expenseId
+computedAt, computedBy
+```
+
+**`rulesSnapshot` is load-bearing.** Rules live on the restaurant and get edited. Without a
+frozen copy, opening March's approved run in June restates it under June's rules and the
+payslip stops matching the money that left the bank. **[DECIDED]**
+
+`adjustmentIds` per line is the audit trail in the other direction: from a payslip figure
+back to the exact ledger rows it consumed.
+
+### Lifecycle: draft → approved → paid
+
+**draft** — computed from locked attendance, freely recomputable, freely deletable. Reads
+C1 balances **without** the lease: a draft moves no money, and queueing a read behind a
+lease would make previewing a month contend with an owner approving an advance.
+
+**approved** — owner only. Freezes the numbers, and is the only step that writes to the C1
+ledger. For each line, inside `withLedgerLock(restaurantId, staffId, …)`:
+
+1. Re-read the person's ledger and derive `advanceOutstanding` and `overRecovered` fresh.
+   The draft's figures are a preview, never an input.
+2. Recover `min(advanceOutstanding, recoverable)`, where `recoverable` is net-before-recovery
+   under `full`, or `advanceRecoveryMaxPercent` of it under `capped_percent`. Net never
+   goes below zero.
+3. Write one `repayment` row: `paymentMode: 'payroll'`, `payRunId`, `recordedBy` = the
+   approving owner, `approval.status: 'approved'`.
+4. Return `overRecovered` as its own row and payslip line, stamped the same way.
+5. Stamp each approved-but-unpaid `incentive` consumed with `paidAt` and `payRunId`.
+
+The run's own `draft → approved` transition is a compare-and-set on `status`. Double
+recovery is therefore closed twice over: the per-person lease stops a concurrent human
+approval from interleaving, and the CAS stops the run itself being approved twice.
+`payRunId` makes a replay visible after the fact — a row already claimed by a run is a row
+no later run may claim.
+
+`paymentMode: 'payroll'` already exists in the C1 enum and is already excluded from
+`RECORDABLE_PAYMENT_MODES`. The seam was cut for this; nothing about it changes.
+
+**paid** — owner only. Posts the expense, stamps `paidAt` and `paymentMode`. Terminal.
+
+### The attendance collision
+
+A locked day inside an approved or paid run cannot be re-opened. `reopenDay` returns **409**
+naming the run. **[DECIDED]** Corrections ride the next period as an explicit adjustment,
+which is the same argument C1 makes for never deleting a ledger row: the wrong number was
+paid, and the record should say so rather than quietly stop being wrong.
+
+A draft run imposes nothing — that window is exactly when corrections are cheap.
+
+### Posting to Salary / Wages
+
+On **paid**: one `Expense` under the `Salary / Wages` category for the run's net total, not
+one per person. **[DECIDED]** Per-person detail lives on the run and its payslips; twenty
+expense rows a month would bury the rest of the P&L to duplicate data that is already
+better held elsewhere. `payRun.expenseId` links them. `pnlGroup: 'labour'` picks it up and
+Labour % stops being a typed guess.
+
+### Payslip
+
+PDFKit, following `invoice.service.js`. One per person, available on approved and paid runs
+only — a draft payslip is a document that can change after someone has been handed it.
+Earnings, each deduction as its own labelled line, incentives, advance recovered with the
+outstanding balance carried forward, over-recovery returned, net.
+
+Delivery is out of scope. Sending salary data over the Baileys WhatsApp transport needs an
+opt-out and a failure path, and the surface staff would read it on is project B.
+
+### Bank sheet — the seam only
+
+Parked pending which banks customers actually use. What this spec fixes is the shape the
+exporter consumes — `{ name, accountNumber, ifsc, amount, reference }` per line, derived
+from the run — so that adding HDFC, ICICI or a generic CSV later is an exporter, not a
+refactor. `StaffEmployment` gains optional `bankAccountNumber` / `bankIfsc`, owner-only on
+the same per-field guard the wage fields already use. **[OPEN]** which formats.
+
+---
+
+## Permissions
+
+**Owner-only, every endpoint, including the reads.** **[DECIDED]**
+
+Not the usual `requireOwnerOrManager`. Every payroll line carries a wage, and the `hr`
+permission module declares exactly one segment: `hr:view` grants every GET in the module,
+so there is no tick a restaurant could clear that hides the wage column from a manager. A
+route gate is the only place the distinction can be made. Same reasoning that put
+compensation in `StaffEmployment` instead of `Staff`.
+
+Gate chain unchanged otherwise: `requireOwner` → `requireOutletMatch` → `requireHrFlag` →
+`requireActivePlan` → `requirePlanFeature('hr')`. Same `hr` plan feature, same
+`Restaurant.flags.hrms` per-outlet switch. No new flag.
+
+## Endpoints
+
+All under `/:restaurantId/hr/payroll`, in `hr.routes.js`, controller
+`payroll.controller.js`.
+
+| Method | Path | Does |
+|---|---|---|
+| `GET` | `/rules` | Current `settings.payroll`. |
+| `PUT` | `/rules` | Edit the knobs. Does not touch any existing run. |
+| `GET` | `/` | Runs, newest first. |
+| `POST` | `/:year/:month/compute` | Create or replace the draft. |
+| `GET` | `/:runId` | The run with its lines. |
+| `DELETE` | `/:runId` | Draft only. |
+| `POST` | `/:runId/approve` | Freeze + consume C1 rows under the lease. |
+| `POST` | `/:runId/pay` | Post the `Expense`, mark paid. |
+| `GET` | `/:runId/payslip/:staffId` | PDF. Approved or paid only. |
+
+## Screen
+
+One page, `/owner/payroll`, three states matching the lifecycle. A month picker, a table of
+people with gross / deductions / advance recovered / net, a row expanding to the deduction
+lines, a blockers panel that must be empty before Approve enables, and a rules panel behind
+a settings affordance. Approve and Pay are both confirmations that name the total.
+
+## Testing
+
+- **`payrollRules.service.test.js`** — the bulk of it, and all pure. Each wage basis; each
+  rule in isolation; the fixed order of application; lates not carrying; entitlement
+  exhaustion mid-month; `monthlyDaysBasis` both ways; a month of every status mixed.
+- **Run lifecycle** — draft recompute is free; approve freezes; a rules edit after approval
+  does not restate the run; a second approve is refused by the CAS.
+- **Ledger consumption** — recovery never exceeds outstanding; recovery never drives net
+  below zero; `payRunId` stamped on every written row; a replayed approval claims nothing
+  twice; over-recovery returns and nets to zero.
+- **Concurrency** — a run approving while an owner approves a repayment for the same person:
+  exactly one lands first, and the totals reconcile. The same assertion shape as
+  `staffAdjustment.lifecycle.test.js`.
+- **Blockers** — a covered day with an `incomplete` entry refuses approval and names it.
+- **Reopen collision** — `reopenDay` inside an approved run is 409; inside a draft is fine.
+- **Permissions** — a manager gets 403 on every payroll endpoint including the GETs; the
+  existing `staffListNoWages.test.js` guard stays green.
+
+## Migration
+
+None. New collection, and `settings.payroll` defaults on the schema. Rollout is the
+existing `hrms` flag per outlet.
+
+## Known and deliberate
+
+**A draft's preview can disagree with what approval actually recovers.** The draft reads
+balances unlocked; approval re-derives them under the lease. An advance approved in between
+changes the figure. This is correct — approval's number is the one that moves money — but
+the screen must say the preview is a preview, and the approve confirmation must show the
+figure it is about to commit, not the one the table was rendered with.
+
+**One run per month, and a draft is deletable.** There is no cancelled state and no run
+history per period. Deleting a draft is free because a draft has written nothing; once
+approved, a run is permanent and a correction is next month's business.
+
+## Deferred
+
+- Bank sheet formats (**[OPEN]**).
+- Payslip delivery — needs project B's surface.
+- Weekly runs for daily/per-shift staff. One cadence first.
+- Target-based incentive schemes ("0 lates = ₹200"). The overview notes they are the same
+  computation with the opposite sign, so they belong to this engine — but they need a
+  target vocabulary this spec does not define, and no deduction rule depends on them.
+- Statutory anything. Still out, permanently. See the overview §1.
