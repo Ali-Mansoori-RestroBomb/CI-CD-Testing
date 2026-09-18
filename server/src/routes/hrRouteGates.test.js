@@ -49,6 +49,36 @@ describe('HR route gates', () => {
     assert.ok(chain.includes('enforceModulePermissions'), 'patch should be owner-or-manager');
   });
 
+  // Minting a kiosk is at least as sensitive as revoking one: a manager could
+  // pair a personal phone and produce marks that outlive their intent (see the
+  // route comment in hr.routes.js). Both ends of the pairing lifecycle are
+  // owner-only; only listing the paired devices is owner-or-manager.
+  test('pairing a kiosk is owner-only', () => {
+    const chain = names(`${R}/hr/kiosks/pair/start`, 'POST');
+    assert.ok(chain, 'kiosk pair/start route is not mounted');
+    assert.ok(chain.includes('authenticate'), 'pair/start is unauthenticated');
+    assert.equal(
+      chain.includes('enforceModulePermissions'), false,
+      'pairing a kiosk is gated for owner-or-manager; it must be owner-only'
+    );
+  });
+
+  test('listing paired kiosks is open to owner or manager', () => {
+    const chain = names(`${R}/hr/kiosks`, 'GET');
+    assert.ok(chain, 'kiosk list route is not mounted');
+    assert.ok(chain.includes('enforceModulePermissions'), 'listing kiosks should be owner-or-manager');
+  });
+
+  test('revoking a kiosk is owner-only', () => {
+    const chain = names(`${R}/hr/kiosks/:deviceId`, 'DELETE');
+    assert.ok(chain, 'kiosk revoke route is not mounted');
+    assert.ok(chain.includes('authenticate'), 'revoke is unauthenticated');
+    assert.equal(
+      chain.includes('enforceModulePermissions'), false,
+      'revoking a kiosk is gated for owner-or-manager; it must be owner-only'
+    );
+  });
+
   test('every HR route is plan-gated', () => {
     const routes = [
       [`${R}/hr/attendance`, 'GET'],
@@ -57,6 +87,9 @@ describe('HR route gates', () => {
       [`${R}/hr/attendance/:date/reopen`, 'POST'],
       [`${R}/hr/people`, 'GET'],
       [`${R}/hr/people/:staffId`, 'PUT'],
+      [`${R}/hr/kiosks/pair/start`, 'POST'],
+      [`${R}/hr/kiosks`, 'GET'],
+      [`${R}/hr/kiosks/:deviceId`, 'DELETE'],
     ];
     for (const [path, method] of routes) {
       const chain = names(path, method);

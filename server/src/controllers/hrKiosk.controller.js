@@ -7,12 +7,25 @@ const PAIRING_TTL_MS = 10 * 60 * 1000;
 
 /** Trim + cap + charset for a claiming device's self-reported id.
  *
- * `deviceId` has no natural limit — it comes straight from the tablet. It ends
- * up as `req.user.id = 'kiosk:' + deviceId` on every authenticated kiosk
- * request, and that id is written as an audit `actorId` typed `ObjectId`
- * elsewhere. A non-ObjectId string thrown there is swallowed by a try/catch
- * and the audit row is silently dropped — losing audit rows quietly is worse
- * than refusing an odd deviceId loudly at the one place it is minted. */
+ * `deviceId` has no natural limit — it comes straight from the tablet. What
+ * this cap buys: it keeps an attacker-controlled string bounded and free of
+ * control characters on `Restaurant.hrKiosks`, the hottest document per
+ * tenant, and on `req.user.id = 'kiosk:' + deviceId`, which every
+ * authenticated kiosk request carries.
+ *
+ * It does NOT fix audit attribution, and must not be read as if it did.
+ * `services/audit.service.js`'s `auditWrite` types `actorId` as an
+ * `ObjectId` (`models/ConnectAuditLog.js`), and `actorType`'s enum is
+ * `['user', 'system', 'brain', 'cron']` with no device value — `'kiosk:' +`
+ * any `deviceId`, capped or not, can never cast to an `ObjectId`, so a
+ * kiosk-attributed `auditWrite` call still throws inside its own swallowed
+ * try/catch and the row is still silently dropped. That gap is OPEN: closing
+ * it needs `actorId` to admit a non-ObjectId form, or `actorType` to gain a
+ * device value — a change to a shared model with other consumers, and a
+ * design decision for whichever task first wires a kiosk-attributed
+ * `auditWrite` call (Task 6 owns the kiosk write path). Until then,
+ * `AttendanceMark.deviceId` carries per-mark attribution as a secondary
+ * trail. */
 const DEVICE_ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
 
 function assertRestaurantMatch(req) {
@@ -190,10 +203,14 @@ export async function revokeKiosk(req, res, next) {
     const restaurantId = assertRestaurantMatch(req);
     const { deviceId } = req.params;
     // The filter requires the row to already be present, not just the pull to
-    // run: `$pull` against a document whose `hrKiosks` field doesn't exist at
-    // all reports `modifiedCount: 1` in this driver/server combination even
-    // though nothing changed, so `modifiedCount` alone can't tell "pulled a
-    // row" from "there was never a row" — a ghost deviceId would silently 200.
+    // run: `{ timestamps: true }` on RestaurantSchema (models/Restaurant.js)
+    // appends `$set: { updatedAt }` to every `updateOne` that matches, so
+    // `modifiedCount` is >= 1 whenever the restaurant document matches —
+    // regardless of whether `$pull` actually removed anything. That holds
+    // whether or not `hrKiosks` has any rows at all, so `modifiedCount` alone
+    // can't tell "pulled a row" from "there was never a matching row" — a
+    // ghost deviceId, even on a restaurant that already has OTHER paired
+    // kiosks, would silently 200.
     const r = await Restaurant.updateOne(
       { _id: restaurantId, 'hrKiosks.deviceId': String(deviceId) },
       { $pull: { hrKiosks: { deviceId: String(deviceId) } } },

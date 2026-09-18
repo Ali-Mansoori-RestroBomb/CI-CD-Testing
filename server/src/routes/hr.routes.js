@@ -75,11 +75,15 @@ router.post('/:restaurantId/hr/adjustments/:id/mark-paid', ...gate(...requireOwn
 // else in this module — NOT /restaurants/me/, which print-agent pairing uses:
 // a /me/ path carries no :restaurantId, so moduleForPath would resolve nothing
 // and the hr permission tick would enforce nothing. See config/modules.js.
-router.post('/:restaurantId/hr/kiosks/pair/start', ...gate(...requireOwnerOrManager), kiosks.startKioskPairing);
+// Owner-only, both ends: a kiosk token is what lets marks be written at all,
+// so minting one is at least as sensitive as removing one — a manager could
+// pair a personal phone and produce marks carrying selfie and geofence
+// evidence (evidence STRONGER than that manager's own DailyAttendance edits),
+// and could not un-pair it afterwards, so the rogue device would outlive
+// their intent. Same reasoning C1 used for advance approval and voiding.
+// Reading the paired list is not minting, so GET stays owner-or-manager.
+router.post('/:restaurantId/hr/kiosks/pair/start', ...gate(...requireOwner), kiosks.startKioskPairing);
 router.get('/:restaurantId/hr/kiosks', ...gate(...requireOwnerOrManager), kiosks.listKiosks);
-// Owner-only: a kiosk token is what lets marks be written at all, and the
-// manager whose register would be affected is the wrong person to hold that
-// switch — same reasoning C1 used for advance approval and voiding.
 router.delete('/:restaurantId/hr/kiosks/:deviceId', ...gate(...requireOwner), kiosks.revokeKiosk);
 
 export default router;

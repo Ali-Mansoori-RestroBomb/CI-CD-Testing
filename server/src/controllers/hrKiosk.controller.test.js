@@ -98,9 +98,20 @@ describe('claimKioskPairing', () => {
   });
 
   test('requires code and deviceId', async () => {
+    // A real, live code — not an arbitrary string against an empty
+    // collection. A previous version of this test posted { code: 'ABC123' }
+    // with beforeEach having just cleared PairingSession, so it passed even
+    // with the presence check deleted: String(undefined).trim() is the
+    // string 'undefined', which PASSES DEVICE_ID_RE, so the claim would
+    // proceed, miss on the fake code, and return 400 from the wrong branch.
+    // Claiming a REAL code with deviceId omitted is the only way this test
+    // fails for exactly the presence check being gone.
+    const start = await startPair();
     const res = mockRes();
-    await ctrl.claimKioskPairing(claimReq({ code: 'ABC123' }), res, next);
+    await ctrl.claimKioskPairing(claimReq({ code: start.body.shortCode }), res, next);
     assert.equal(res.statusCode, 400);
+    const doc = await Restaurant.findById(rid).lean();
+    assert.equal((doc.hrKiosks ?? []).length, 0, 'a missing deviceId must not pair a kiosk');
   });
 
   test('an expired code is refused', async () => {
@@ -192,5 +203,20 @@ describe('listKiosks and revokeKiosk', () => {
     const res = mockRes();
     await ctrl.revokeKiosk(ownerReq({ params: { restaurantId: rid, deviceId: 'ghost' } }), res, next);
     assert.equal(res.statusCode, 404);
+  });
+
+  // The realistic case for the bug this filter fixes: `{ timestamps: true }`
+  // bumps `updatedAt` (and so `modifiedCount`) on ANY matching updateOne, paired
+  // kiosks or not — so a restaurant with an existing, unrelated kiosk row is the
+  // case that actually exercises whether $pull matching nothing is distinguished
+  // from the document merely matching the query.
+  test('revoking an unknown device is still a 404 when the restaurant has OTHER paired kiosks', async () => {
+    const start = await startPair();
+    await ctrl.claimKioskPairing({ body: { code: start.body.shortCode, deviceId: 'tab-1' } }, mockRes(), next);
+    const res = mockRes();
+    await ctrl.revokeKiosk(ownerReq({ params: { restaurantId: rid, deviceId: 'ghost' } }), res, next);
+    assert.equal(res.statusCode, 404);
+    const doc = await Restaurant.findById(rid).lean();
+    assert.equal(doc.hrKiosks.length, 1, 'the real kiosk must remain untouched by a ghost revoke');
   });
 });
