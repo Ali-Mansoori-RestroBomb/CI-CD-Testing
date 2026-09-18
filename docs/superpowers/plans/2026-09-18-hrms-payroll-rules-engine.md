@@ -538,9 +538,12 @@ Expected: FAIL — `classifyDays is not a function` / `does not provide an expor
 Append to `payrollRules.service.js`:
 
 ```js
-/** Wage bases that pay for a calendar day rather than for work performed.
- *  A weekly off and a paid leave earn on these two and on no others. */
-const EARNS_ON_NON_WORKED_DAYS = new Set(['monthly', 'daily']);
+/** A weekly off is paid on a monthly salary and on nothing else -- the other
+ *  three bases pay for work done, and a day off is not work. */
+const EARNS_ON_NON_WORKED_DAYS = new Set(['monthly']);
+/** Paid leave is wider: a daily-wage worker on approved leave DOES draw the
+ *  day, which is what makes it paid leave rather than an absence. */
+const EARNS_ON_PAID_LEAVE = new Set(['monthly', 'daily']);
 
 const dayStart = (d) => (d instanceof Date ? Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) : null);
 
@@ -553,6 +556,7 @@ const dayStart = (d) => (d instanceof Date ? Date.UTC(d.getUTCFullYear(), d.getU
 export function classifyDays({ employment, days, rules, paidLeaveAlreadyTaken = 0 }) {
   const basis = employment?.wageBasis;
   const earnsOnNonWorked = EARNS_ON_NON_WORKED_DAYS.has(basis);
+  const earnsOnPaidLeave = EARNS_ON_PAID_LEAVE.has(basis);
   const joined = dayStart(employment?.joinedOn);
   const exited = dayStart(employment?.exitedOn);
 
@@ -624,7 +628,7 @@ export function classifyDays({ employment, days, rules, paidLeaveAlreadyTaken = 
       if (paid) {
         leaveUsed += 1;
         dayCounts.paidLeave += 1;
-        paidFraction = earnsOnNonWorked ? 1 : 0;
+        paidFraction = earnsOnPaidLeave ? 1 : 0;
       } else {
         dayCounts.unpaidLeave += 1;
         dayCounts.unpaidDays += 1;
