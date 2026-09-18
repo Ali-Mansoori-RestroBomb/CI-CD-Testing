@@ -334,6 +334,7 @@ const ME_SELF_SERVICE_ANY_METHOD = new Set([
 const ME_SELF_SERVICE_READ_ONLY = new Set([
   'guided-flow', 'fast-pos-flow', 'ordering-flow',
   'frequent-items',
+  'logo-print',           // browser-print draws it on every bill, whatever the role
 ]);
 
 /** Where the rest of /me belongs. Anything unlisted is configuration. */
