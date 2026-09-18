@@ -75,6 +75,7 @@ Requires `.env.e2e` in `e2e/` with `E2E_BASE_URL_DASHBOARD`, `E2E_BASE_URL_PWA`,
 - `PAYMENT_ENCRYPTION_KEY` — **64-char hex (32 bytes)** AES-256-GCM key for secrets-at-rest. Used by Dyno token-in-path auth, payment-gateway credentials, superadmin token rotation. Generate: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`
 - `PRINT_AGENT_{WINDOWS|ANDROID}_{VERSION|URL}` — drives `GET /print-agent/version`
 - `PUBLIC_API_BASE_URL` / `API_BASE_URL` — embedded in pairing QR payload (falls back to `https://api.restrobomb.com`)
+- `DASHBOARD_BUNDLE_DIR` — where the built dashboard lives on this server (default `../client/dist`); the offline hub (print-agent-desktop) downloads it from `GET /print-agent/dashboard-bundle/*` while online and serves it from the counter PC's LAN during an outage
 
 **`sling-agentic-module/.env`**: `MONGODB_URI` (same as server), `DATABASE_URL` (Supabase PG), `ANTHROPIC_API_KEY`, `PRIMARY_MODEL` (e.g. `claude-haiku-4-5-20251001`).
 
@@ -261,6 +262,39 @@ Spec: `docs/superpowers/specs/2026-05-06-print-agent-unification.md` + `2026-05-
 - `cd server && node src/scripts/migrate-printer-types.js` — legacy enums (`lan/usb/local/network/browser`) → new (`agent/browser_print/bluetooth`)
 - `cd server && node src/scripts/migrate-print-agents.js` — populate `printAgents[]` from legacy `printAgentToken`
 - `cd server && node src/scripts/migrate-order-external-index.js` — rebuilds the orders `externalOrderId` compound index from `sparse:true` → `partialFilterExpression`; required for the duplicate-order-number fix to take effect on prod
+
+### Website CMS — pages + SEO
+
+Specs: `docs/superpowers/specs/2026-09-10-website-blog-cms-design.md` (blog) and `2026-09-11-website-pages-seo-cms-design.md` (pages + SEO). Plans in `docs/superpowers/plans/`.
+
+- **One page = one `SitePage`** (`live` / `draft` / `draftStatus` / `draftRevision`). Only `sitePage.service.js` writes it; every change is a conditional update on `draftRevision` (stale → 409). Approve runs the SEO rules, copies draft → live, queues a `SiteBuild`.
+- **`server/src/cms/pure/`** is the single source of the page registry (`siteRoutes.js`), price constants, tokens and SEO rules. It imports nothing outside itself (a test enforces it), so `website/scripts/*` and website tests import it by relative path. The Next bundle cannot — pages get the registry through the snapshot.
+- **Website build**: `prebuild`/`predev` run `website/scripts/fetch-cms-snapshot.mjs` → `website/.cms/pages.json` (deleted on any failure). Pages call `pageMetadata('<route>')`, posts `postMetadata(post)` (`website/lib/seo/meta.js`); code defaults live in `website/lib/seo/defaults.js`. Tokens `{priceFrom}` `{pricePeriod}` `{priceLine}` `{outletsLive}` (`{competitorName}` on `/vs/*`).
+- **Adding a page** = page file + registry entry + defaults entry (tests fail otherwise).
+- Local build without Mongo: `node website/scripts/stub-cms.mjs` then `CMS_BUILD_URL=http://127.0.0.1:4545 CMS_BUILD_TOKEN=stub npm run build`.
+- Seed once per environment: `node website/scripts/seed-site-pages.mjs --seo`. Once it has run, `live.seo` holds full copies of the defaults, so edits to `website/lib/seo/defaults.js` (or PLATFORM/SEGMENTS meta) only change the editor's placeholders — live SEO changes go through the CMS.
+- **Page content (Plan 2):** schemas in `server/src/cms/pure/schemas/` (plain data from `pure/fields.js`; only `migrate` may be a function), checked by `pure/validate.js` (shape on save, complete on submit) and `pure/pageCheck.js` (+ SEO rules + `pure/policy/` on approve and every build). Editors change copy and safe lists: locked values must equal live, fixed lists keep length and order, and a free list whose items carry a locked field can be trimmed or reordered but never grown; a fixed list cannot sit inside a free list (`list()` throws). A draft whose content is null means "no content change": approve and restore keep live's content. `SCHEMAS`, `POLICIES`, `website/lib/codeContent.js` and `website/lib/integrity.js` hold wave 1's eight pages; a later wave adds its own to each.
+- **Pages read copy through `getPage(route)`** (`website/lib/content.js`): the snapshot's content when the registry says `cms`, the `CODE_CONTENT` entry when `code`, tokens resolved either way.
+- **Preview builds:** submit (pages and blog posts) queues a `SiteBuild` of kind `preview`; the runner claims live builds first and publishes previews to `website/preview` (never `current`) with `CMS_MODE=preview SITE_PREVIEW=1` — drafts in the feed, banner, no analytics, `noindex`, disallow-all `robots.txt`. Served at `preview.restrobomb.com` behind basic auth. The prebuild refuses `CMS_MODE=preview` without `SITE_PREVIEW=1`. A preview never fails over one item: a page whose draft cannot be built (unfinished, wrong schema version, broken against the code) shows its live values (the feed's `fallback`) with a warning, and an in-review post with unsafe markup or an unresolvable token is dropped from the preview with a warning.
+- **Schema version bump ⇒ run `node server/src/scripts/migrate-site-content.js` on deploy**, before the next build; the prebuild refuses content at the wrong version. Runbook: `docs/RUNBOOK-website-content-cms-deploy.md`.
+- **Wave 1 is on the CMS** (`/`, `/pricing`, `/faq`, `/glossary`, `/privacy`, `/terms`, `/book-demo`, `/blog` index). Each page's code content lives in `website/data/pages/<key>.js` (an adapter over today's `data/` exports), registered in `lib/codeContent.js`; its schema is `server/src/cms/pure/schemas/<key>.js`. Pricing and legal pages have their own policy in `pure/policy/`. The comparison table uses the `cell()` field (included / not included / an amount).
+- Once wave 1 is seeded, `website/data/journeys.js` alone no longer reaches the CMS homepage — its `journeys` are locked lists (`char`/`enter`/`cut`) in the seeded content. Changing a homepage journey's steps, `char`, `enter` or `cut` after that needs a `home` schema version bump with a `migrate` that rewrites `journeys` from code.
+- **Cutting a page over:** write its schema and its `data/pages` module, make the page read `getPage(route)`, check `node scripts/cutover-diff.mjs compare <before> <after> --routes <route> --markup` shows nothing changed, then seed with `seed-site-pages.mjs --wave <n>`, flip `contentSource`, and prove `node scripts/cutover-diff.mjs wave <n>` is byte-identical. `CMS_ROUTE_SOURCE` (local stub only) is how the harness builds a wave both ways.
+- **Deploy order for a wave:** seed (`--wave n`) before the runner builds — a page on the CMS with no content fails the build.
+
+### Offline hub
+
+Spec: `docs/superpowers/specs/2026-09-02-offline-hub-design.md`. Deploy steps: `docs/RUNBOOK-offline-hub-deploy.md`. All of it is on `offline-agent` (unmerged), gated by `Restaurant.flags.offlineHub` (default `false`) AND the `offlineMode` plan feature — both locks must be open. **No DB migration required**, the field defaults on the schema.
+
+Built across three plans: agent LAN discovery + designation, bundle publish/download, hub server, client origin override and the automatic switch; then the snapshot the hub learns the shop from and staff login against its roster; then the op-log, `/hub/ops`, printing through the hub, and drain-to-replay.
+
+The load-bearing invariant is `OfflineOpAudit`'s unique index on `(restaurantId, clientOpId)`: every op carries a `clientOpId`, so replaying one twice is a no-op. That is what makes the drain safe to retry, and it is why the op envelope shape (`clientOpId, opType, ref, targetOrderId, tableId, targetTableId, deviceId, clientTs, payload`; opTypes `create_order | settle | cancel | bill_done | transfer_session`) must not be reshaped. Order labels are per-device (`A-3`, `B-7`) so the hub never has to arbitrate order numbers.
+
+Two constraints that shaped the design and are easy to undo by accident: an HTTPS page cannot `fetch` `http://192.168.x.x` (mixed content) and such a fetch **hangs rather than rejecting**, so the hub must SERVE THE PAGE and the device NAVIGATES to it — there is no health probe from the cloud origin. And a LAN origin is not a secure context, so `crypto.randomUUID` and `navigator.serviceWorker` are `undefined` there, not merely failing.
+
+Known gaps while running offline: the KDS accepts no status changes (no status op exists in the vocabulary, so tickets accumulate), the drain rides the hourly refresh cycle so orders can reach the cloud up to an hour after reconnect, and the customer scan-to-order PWA is not served by the hub.
+
+Deploying this needs a **re-released Windows agent EXE** plus a bumped `PRINT_AGENT_WINDOWS_VERSION` / `PRINT_AGENT_WINDOWS_URL` — the LAN-address reporting and hub role live in the agent binary, not the server. Without an updated agent in the field, no agent ever reports `lanAddresses` on `agent:hello`, `printAgents[].lanAddresses` stays empty, and every store gets `hubUrl: null` from `GET /restaurants/me/hub` regardless of the flag or designation.
 
 ## Key Patterns / Gotchas
 

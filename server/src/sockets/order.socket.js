@@ -5,7 +5,9 @@ import { RIDER_COOKIE } from '../services/cookieAuth.js';
 import WaitlistEntry from '../models/WaitlistEntry.js';
 import Restaurant from '../models/Restaurant.js';
 import PrintJob from '../models/PrintJob.js';
+import { hasPlanFeature } from '../config/plans.js';
 import { staffRoom, agentRoom, agentKeyRoom, kdsRoom, emitToBoards } from './rooms.js';
+import { isStrictIpv4 } from '../utils/ipv4.js';
 
 let _io = null;
 
@@ -317,9 +319,25 @@ export function attachOrderSocket(io) {
 
       socket.on('agent:hello', async (payload) => {
         if (socket.data.role !== 'print_agent') return;
-        const { agentId, version, printerKeys } = payload || {};
+        const { agentId, version, printerKeys, lanAddresses, snapshotVersion, snapshotAt,
+          bundleVersion, undrainedOps, deadLetteredOps } = payload || {};
         if (!agentId) return;
         const agentToken = socket.data.agentToken;
+        // A timestamp must actually parse — an agent-reported value gets no more
+        // trust than any other field an agent reports (lanAddresses above is the
+        // same story: validate, don't just cap length).
+        let parsedSnapshotAt = null;
+        if (snapshotAt) {
+          const d = new Date(snapshotAt);
+          if (!Number.isNaN(d.getTime())) parsedSnapshotAt = d;
+        }
+        // Op-log holdings (Important #6). Same rule as every other agent-reported
+        // field: validate, don't just accept. Anything that is not a sane whole
+        // count becomes 0 rather than being stored — a negative or a string here
+        // would render as nonsense in Settings, and a stale value left behind
+        // because a bad one was refused would send an owner chasing takings that
+        // are not there.
+        const asCount = (v) => (Number.isInteger(v) && v >= 0 ? Math.min(v, 1_000_000) : 0);
         try {
           // Try to update the matching printAgents[] entry via positional operator.
           // Agent-reported keys seed the entry, but never overwrite an owner
@@ -338,6 +356,26 @@ export function attachOrderSocket(io) {
                 'printAgents.$.agentId': String(agentId).slice(0, 200),
                 'printAgents.$.version': version ? String(version).slice(0, 64) : undefined,
                 'printAgents.$.lastSeenAt': new Date(),
+                // Capped: an agent reporting dozens of interfaces (VPNs, virtual
+                // adapters) must not grow the document without bound.
+                'printAgents.$.lanAddresses': Array.isArray(lanAddresses)
+                  ? lanAddresses.map(String).filter(isStrictIpv4).slice(0, 8)
+                  : undefined,
+                // Explicit null (not undefined) when the agent reports none — unlike
+                // version/lanAddresses, a device that legitimately loses its snapshot
+                // (or was never the hub) must have that reflected, not leave a stale
+                // version/timestamp from whenever it last held one.
+                'printAgents.$.snapshotVersion': snapshotVersion ? String(snapshotVersion).slice(0, 64) : null,
+                'printAgents.$.snapshotAt': parsedSnapshotAt,
+                // The dashboard build this machine can SERVE during an outage. Null on
+                // the same terms as snapshotVersion: a hub that loses its bundle must
+                // stop claiming one. Without this a hub with no dashboard looked
+                // identical to a healthy one from the cloud, which is how Jalaram's
+                // stayed broken for weeks — connected agent, fresh snapshot, and no
+                // page to serve.
+                'printAgents.$.bundleVersion': bundleVersion ? String(bundleVersion).slice(0, 64) : null,
+                'printAgents.$.undrainedOps': asCount(undrainedOps),
+                'printAgents.$.deadLetteredOps': asCount(deadLetteredOps),
               },
             }
           );
@@ -366,6 +404,47 @@ export function attachOrderSocket(io) {
             { 'printAgents.$': 1 }
           ).lean();
           syncAgentKeyRooms(socket, restaurantId, fresh?.printAgents?.[0]?.printerKeys);
+
+          /**
+           * Tell this agent whether IT is the shop's offline hub, and on what port.
+           *
+           * Nothing else ever tells the agent — setHub only writes Restaurant.hub in
+           * the cloud, and the only prior reader of that field served the CLIENT
+           * (getHub/pickHubUrl), never the agent. Without this, an owner could
+           * designate a hub and nothing would ever listen on it.
+           *
+           * Queried fresh (not reused from `fresh` above, which is scoped to a
+           * printAgents[] match and comes back null for a legacy printAgentToken-only
+           * pairing) and emitted on EVERY hello — including the 30s heartbeat re-send
+           * in agent.js — so a revoked role, a changed port, or the flag going off
+           * all reach the agent within one heartbeat, not just on reconnect. The
+           * agent side (print-agent-desktop/src/agent.js) applies this through
+           * hub/lifecycle.js's startHub()/stopHub(), which are already idempotent and
+           * generation-guarded, so re-asserting the same role on every heartbeat is
+           * safe by construction — see hubLifecycle.test.js.
+           *
+           * The `offlineMode` plan feature (Growth+) is the outer gate on GET/PUT
+           * /me/hub (see restaurant.routes.js) — but this socket push is what
+           * actually starts a hub process on the counter PC, so it must be gated the
+           * same way, not just at the HTTP routes. A restaurant that loses the
+           * offlineMode feature (plan downgrade, expiry) while `flags.offlineHub`
+           * stays set on the doc must not keep getting `enabled: true` here. Mirrors
+           * requirePlanFeature's own check (planFeatures.js) rather than re-deriving
+           * the plan table inline.
+           */
+          const roleDoc = await Restaurant.findOne(
+            { _id: restaurant._id },
+            { 'flags.offlineHub': 1, hub: 1, plan: 1 }
+          ).lean();
+          const isDesignatedHub = roleDoc?.hub?.agentId != null
+            && String(roleDoc.hub.agentId) === String(agentId);
+          const hubEnabled = !!roleDoc?.flags?.offlineHub
+            && isDesignatedHub
+            && hasPlanFeature(roleDoc, 'offlineMode');
+          socket.emit('hub:role', {
+            enabled: hubEnabled,
+            port: roleDoc?.hub?.port || 7180,
+          });
 
           console.log(`[print] Agent ${agentId} hello (v${version}, keys=${(printerKeys || []).join(',')}) for restaurant ${restaurantId}`);
         } catch (e) {

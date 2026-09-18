@@ -148,6 +148,11 @@ export async function computeTodaySummary(restaurantId, { start, end }) {
           // Top 5 items by qty across settled orders.
           topItems: [
             { $unwind: '$items' },
+            // A voided line (BUG-004) is excluded from the bill total (see
+            // computeSessionBill / voidOrderItem) but was still counted here —
+            // cancelling an item post-settlement never reduced its qty/revenue
+            // in the Top Items card, even though the bill itself shrank.
+            { $match: { 'items.billAdjustment.voided': { $ne: true } } },
             {
               $group: {
                 _id: {

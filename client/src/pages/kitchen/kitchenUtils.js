@@ -100,7 +100,17 @@ export function kdsCounterDisplay(order) {
   const tok = order.tokenNumber;
   const ord = order.orderNumber;
   const hasTok = tok != null && String(tok).trim() !== '';
-  if (!hasTok && (ord == null || String(ord).trim() === '')) return { primary: '—', secondary: null };
+  if (!hasTok && (ord == null || String(ord).trim() === '')) {
+    // A hub-origin order that has not yet drained to the cloud has no server-assigned
+    // number at all (see hubOrders.js's mergeOps/applySynced) — its device reference
+    // ("A-3") is the only thing to show until the drain lands and applySynced fills in
+    // the real orderNumber, at which point this falls back to the branch below instead.
+    // A cloud-fetched order always has at least one of tok/ord by the time the KDS ever
+    // sees it, so this branch is unreachable off a hub origin.
+    const ref = order.offline?.ref;
+    if (ref) return { primary: ref, secondary: null };
+    return { primary: '—', secondary: null };
+  }
   return {
     primary: hasTok ? String(tok) : String(ord),
     secondary: hasTok && ord != null && String(ord).trim() !== '' ? String(ord) : null,

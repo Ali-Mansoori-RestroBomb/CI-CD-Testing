@@ -75,7 +75,9 @@ connectDB().then(() => {
   // Accept both DISABLE_CRONS=true and =1 — the npm dev script sets 1, and the old
   // 'true'-only check silently ran every cron in dev for months.
   const cronsDisabled = ['true', '1'].includes(String(process.env.DISABLE_CRONS || '').toLowerCase());
-  const runCrons = (!cluster.isWorker || cluster.worker.id === 1) && !cronsDisabled;
+  // IS_CRON_WORKER, not cluster.worker.id === 1 — see cluster.js for why the
+  // id itself is unsafe to gate on across a crash-respawn.
+  const runCrons = (!cluster.isWorker || process.env.IS_CRON_WORKER === '1') && !cronsDisabled;
   if (runCrons) {
     startComplaintEscalationCron();
     startWhatsAppReviewNudgeCron();

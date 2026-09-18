@@ -90,3 +90,32 @@ describe('the plain board gets a station picker', () => {
     expect(screen.queryByRole('button', { name: 'All' })).toBeNull();
   });
 });
+
+describe('BUG-003: per-item kitchen notes on the plain board', () => {
+  it('shows an item\'s instructions under it, same as it prints on the KOT', async () => {
+    axios.get.mockResolvedValue({
+      data: [{
+        _id: 'o1', orderNumber: 'ORD-0001', status: 'received', orderType: 'counter',
+        createdAt: new Date().toISOString(),
+        items: [{ name: 'Burger', quantity: 1, instructions: 'no onion' }],
+      }],
+    });
+    renderBoard();
+    await waitFor(() => expect(screen.getByText(/burger/i)).toBeInTheDocument());
+    expect(screen.getByText('no onion')).toBeInTheDocument();
+  });
+
+  it('renders nothing extra for an item with no instructions', async () => {
+    axios.get.mockResolvedValue({
+      data: [{
+        _id: 'o2', orderNumber: 'ORD-0002', status: 'received', orderType: 'counter',
+        createdAt: new Date().toISOString(),
+        items: [{ name: 'Fries', quantity: 1 }],
+      }],
+    });
+    renderBoard();
+    await waitFor(() => expect(screen.getByText(/fries/i)).toBeInTheDocument());
+    // No stray note text, and no crash rendering an item with the field absent.
+    expect(screen.queryByText('no onion')).not.toBeInTheDocument();
+  });
+});

@@ -1,5 +1,6 @@
 import express from 'express';
-import { requireOwner, requireOwnerOrManager, requireRestaurant, requireTableMapOrBilling } from '../middleware/auth.middleware.js';
+import multer from 'multer';
+import { requireOwner, requireOwnerOrManager, requireRestaurant, requireTableMapOrBilling, requireOrderCancel } from '../middleware/auth.middleware.js';
 import { requireActivePlan, requirePlanFeature } from '../middleware/planFeatures.js';
 import * as restaurantController from '../controllers/restaurant.controller.js';
 import * as selfOrderQrController from '../controllers/selfOrderQr.controller.js';
@@ -9,8 +10,14 @@ import sessionsRouter from './sessions.routes.js';
 import { cancelOrder, voidOrderItem, decrementOrderItem, addOrderRound, updateOrderCustomer } from '../controllers/order.controller.js';
 import kioskRoutes from './kiosk.routes.js';
 import { listPosDevices, setPosDeviceArea } from '../controllers/posDevices.controller.js';
+import { getHub, setHub } from '../controllers/hubDesignation.controller.js';
+import { recoverFromLog } from '../controllers/hubRecovery.controller.js';
 
 const router = express.Router();
+
+// Memory storage, 5 MB. A shift's op-log is tens of KB; a file larger than this is not
+// one of ours and is better refused than read into the API process.
+const oplogUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
 
 router.get('/me', requireRestaurant, restaurantController.getMe);
 router.patch('/me/onboarding', requireOwnerOrManager, restaurantController.updateOnboarding);
@@ -70,6 +77,19 @@ router.patch('/me/dismissed-flags', requireOwner, restaurantController.updateDis
 router.get('/me/print-agent/status', requireRestaurant, restaurantController.getPrintAgentStatus);
 router.post('/me/print-agent-token', requireOwnerOrManager, restaurantController.generatePrintAgentToken);
 router.delete('/me/print-agent/:agentId', requireOwnerOrManager, restaurantController.revokePrintAgent);
+// Spec §14: the offlineMode plan feature (Growth+) "remains the outer gate" — the hub
+// is an upgrade within it, not a separate entitlement. Matches every comparable route
+// (offline.routes.js, push, onlinePayments, decisionTree, fastPos above): stack
+// requireActivePlan + requirePlanFeature('offlineMode') alongside flags.offlineHub,
+// which setHub/getHub check themselves. Without this a restaurant on a plan with no
+// offlineMode feature — but with the flag somehow set — could still read/write hub
+// state through the API, even though nothing else about offline mode would work for it.
+router.get('/me/hub', requireRestaurant, requireActivePlan, requirePlanFeature('offlineMode'), getHub);
+router.put('/me/hub', requireOwnerOrManager, requireActivePlan, requirePlanFeature('offlineMode'), setHub);
+// Recovery from a dead hub's op-log file (Task 8). Owner-only — this is a last-resort
+// restore of a shift's takings, not a routine operational action.
+router.post('/me/hub/recover', requireOwner, requireActivePlan, requirePlanFeature('offlineMode'),
+  oplogUpload.single('oplog'), recoverFromLog);
 
 // ── Kitchen screens (Android TV KDS pairing — Task 5) ──
 router.get('/me/kds-devices', requireOwnerOrManager, restaurantController.getKdsDevices);
@@ -90,10 +110,11 @@ router.get('/me/data/export', requireOwner, auditMiddleware('export.full'), expo
 router.delete('/me/data', requireOwner, (_req, res) => res.status(501).json({ error: 'Not implemented yet', code: 'NOT_IMPLEMENTED' }));
 
 // ── Order cancellation ──
-// Spot-map cancel/void: floor + billing staff (owner/manager/supervisor/cashier). Settled
-// orders still require the acting user's password inside the controller.
-router.post('/:restaurantId/orders/:orderId/cancel', requireTableMapOrBilling, requireActivePlan, cancelOrder);
-router.post('/:restaurantId/orders/:orderId/items/:itemId/cancel', requireTableMapOrBilling, requireActivePlan, voidOrderItem);
+// Spot-map cancel/void: floor + billing staff (owner/manager/supervisor/cashier) — NOT
+// captain, who can touch a running order every other way below but does not write off a
+// bill. Settled orders still require the acting user's password inside the controller.
+router.post('/:restaurantId/orders/:orderId/cancel', requireOrderCancel, requireActivePlan, cancelOrder);
+router.post('/:restaurantId/orders/:orderId/items/:itemId/cancel', requireOrderCancel, requireActivePlan, voidOrderItem);
 // "−" on the spot sheet — remove one unit (undo an accidental extra).
 router.post('/:restaurantId/orders/:orderId/items/:itemId/decrement', requireTableMapOrBilling, requireActivePlan, decrementOrderItem);
 

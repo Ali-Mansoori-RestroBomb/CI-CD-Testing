@@ -12,6 +12,8 @@ import usePullToRefresh from '../../hooks/usePullToRefresh.js';
 import PullIndicator from '../../components/ui/PullIndicator.jsx';
 import useKitchenOrders from './hooks/useKitchenOrders.js';
 import useKitchenActions from './hooks/useKitchenActions.js';
+import { isHubOrigin } from '../../services/hubOrigin.js';
+import { useHubOrders } from '../../services/hubOrders.js';
 import RailView from './RailView.jsx';
 import CafeView from './CafeView.jsx';
 import KdsOrderHeadline from './components/KdsOrderHeadline.jsx';
@@ -53,15 +55,67 @@ export default function KitchenDisplay() {
     return s?.chefCount || 2;
   }, [activeStation, stations]);
 
-  const { orders, cafeMakeNext, loading, error, setError, tick, stockMap, fetchOrders } =
-    useKitchenOrders({ restaurantId, railMode, activeStation, socket });
+  // A hub origin has no cloud `/orders` endpoint at all — the hub's whole design is
+  // "compute nothing, store and forward". `useKitchenOrders` is still called
+  // unconditionally (rules of hooks), but handed `restaurantId: null` on a hub, which
+  // makes its own fetch/socket-listener guards (`if (!restaurantId) return`) turn it
+  // into a no-op rather than pinging a route the hub answers with a 503 on every
+  // reconnect event. `useHubOrders` is the mirror image: it no-ops off a hub origin.
+  // Off a hub origin this whole block reduces to exactly what it was before — one
+  // hook doing nothing, the other doing everything, same as always.
+  const hubMode = isHubOrigin();
+  const cloudKitchen = useKitchenOrders({
+    restaurantId: hubMode ? null : restaurantId, railMode, activeStation, socket,
+  });
+  const hubKitchen = useHubOrders(socket);
+
+  const orders = hubMode ? hubKitchen.orders : cloudKitchen.orders;
+  // The cafe "make next" batching queue is computed cloud-side (todayReport-style
+  // aggregation) — the hub has no equivalent, so a hub-origin cafe/qsr board falls
+  // through to the generic per-order grid below rather than crashing on a shape it
+  // was never given.
+  const cafeMakeNext = hubMode ? null : cloudKitchen.cafeMakeNext;
+  const loading = hubMode ? hubKitchen.loading : cloudKitchen.loading;
+  const fetchOrders = hubMode ? hubKitchen.fetchOrders : cloudKitchen.fetchOrders;
+
+  /**
+   * Fix-round IMPORTANT 2: hub mode is read-only for status changes — there is no
+   * hub route for "mark ready"/"wave done"/etc., and wiring one needs a new op type
+   * the cloud's dispatch does not accept, which is a design decision beyond this
+   * batch. Silently swallowing the failure (the previous `setError: () => {}` no-op)
+   * made every action button look broken rather than intentionally limited — a chef
+   * tapping "Mark ready" for two hours with no ticket ever clearing and no
+   * explanation reads as a frozen screen, which is worse than not having the button.
+   *
+   * So in hub mode, none of these seven actions is even attempted (there is no route
+   * to fail against) — each is replaced with one function that says plainly, in the
+   * same banner every other error uses, why nothing happened.
+   */
+  const [hubActionNotice, setHubActionNotice] = useState('');
+  const HUB_ACTIONS_LOCKED_MSG =
+    "Ticket status can't be changed while the internet is down — this board is showing live orders, read-only.";
+  const hubActionBlocked = useCallback(() => setHubActionNotice(HUB_ACTIONS_LOCKED_MSG), []);
+
+  const error = hubMode ? (hubActionNotice || hubKitchen.error) : cloudKitchen.error;
+  const setError = cloudKitchen.setError;
+  // Urgency re-render tick and menu stock map are both driven independently of which
+  // order source is active (the tick is a bare interval; the stock map only ever
+  // updates off a `menu:stock_update` socket event the hub does not emit), so both
+  // stay sourced from `cloudKitchen` in every mode rather than being duplicated.
+  const { tick, stockMap } = cloudKitchen;
 
   // Installed tills have no browser refresh; the board is also the screen most hurt
   // by a dropped socket event on mobile data.
   const pull = usePullToRefresh(fetchOrders);
 
-  const { updateStatus, markWaveDone, markBatchDone, markCafeItemsDone, assignRider, kitchenReject, bulkStart } =
-    useKitchenActions({ restaurantId, fetchOrders, setError });
+  const cloudActions = useKitchenActions({ restaurantId, fetchOrders, setError });
+  const { updateStatus, markWaveDone, markBatchDone, markCafeItemsDone, assignRider, kitchenReject, bulkStart } = hubMode
+    ? {
+        updateStatus: hubActionBlocked, markWaveDone: hubActionBlocked, markBatchDone: hubActionBlocked,
+        markCafeItemsDone: hubActionBlocked, assignRider: hubActionBlocked, kitchenReject: hubActionBlocked,
+        bulkStart: hubActionBlocked,
+      }
+    : cloudActions;
 
   const { pendingOrder, secondsRemaining, dismiss } = useAggregatorRing({ screen: 'kds' });
   const ringOverlay = (
@@ -223,7 +277,16 @@ export default function KitchenDisplay() {
               <OrderAge createdAt={order.createdAt} className="mb-1" warnAfterMin={order.status === 'ready' ? 15 : 30} />
               <ul className="mb-3 text-sm text-gray-700">
                 {(order.items || []).slice(0, 5).map((item, i) => (
-                  <li key={i}>{'\u00d7'}{item.quantity} {item.name}</li>
+                  <li key={i}>
+                    {'\u00d7'}{item.quantity} {item.name}
+                    {/* BUG-003: this fallback board (non-rail, non-cafe \u2014 or cafe
+                        segments while cafeMakeNext is unavailable, e.g. offline/hub
+                        mode) never rendered the per-item kitchen note at all, even
+                        though it prints correctly on the KOT (kot.service.js reads
+                        the same item.instructions). CafeView/RailView already show
+                        it \u2014 same pattern here. */}
+                    {item.instructions && <span className="block text-xs font-normal text-gray-500">{item.instructions}</span>}
+                  </li>
                 ))}
                 {(order.items || []).length > 5 && <li className="text-xs text-gray-400">+{order.items.length - 5} more</li>}
               </ul>

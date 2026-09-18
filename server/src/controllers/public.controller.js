@@ -728,23 +728,45 @@ export async function getPublicMenu(req, res, next) {
       return res.status(403).json({ error: 'Restaurant unavailable' });
     }
     const planFeatures = getPlanFeatures(restaurant);
-    const items = await MenuItem.find({ restaurantId })
-      .sort({ category: 1, sortOrder: 1 })
-      // zonePrices + zonePricingMode: the PWA's computeEffectivePrice branches on
-      // item.zonePricingMode !== undefined to pick zone-aware resolution over the
-      // legacy priceVariants ac/non_ac lookup. Omitted here, every item silently
-      // fell back to legacy — and for an item with no priceVariants (Jalaram's
-      // explicit-zone items have none) that resolves to the flat base price on
-      // every table, AC or not. See publicMenuZonePricing.test.js.
-      .select('name description price priceVariants zonePrices zonePricingMode modifierGroups variantType category isVeg isJain isVegan spiceLevel prepTime imageUrl isAvailable unavailableReason isTodaysSpecial isChefSpecial isLimitedTime limitedUntil availableInSlots courseOrder stationName')
-      .lean();
+    // This is the first request a customer's phone waits on after scanning the
+    // table QR, so every avoided round-trip matters on a data connection. Items
+    // and offers depend only on restaurantId (already known from req.params),
+    // not on anything just read off `restaurant` — so they run in parallel
+    // instead of one after the other.
+    const now = new Date();
+    const [items, liveOffers] = await Promise.all([
+      MenuItem.find({ restaurantId })
+        .sort({ category: 1, sortOrder: 1 })
+        // zonePrices + zonePricingMode: the PWA's computeEffectivePrice branches on
+        // item.zonePricingMode !== undefined to pick zone-aware resolution over the
+        // legacy priceVariants ac/non_ac lookup. Omitted here, every item silently
+        // fell back to legacy — and for an item with no priceVariants (Jalaram's
+        // explicit-zone items have none) that resolves to the flat base price on
+        // every table, AC or not. See publicMenuZonePricing.test.js.
+        .select('name description price priceVariants zonePrices zonePricingMode modifierGroups variantType category isVeg isJain isVegan spiceLevel prepTime imageUrl isAvailable unavailableReason isTodaysSpecial isChefSpecial isLimitedTime limitedUntil availableInSlots courseOrder stationName')
+        .lean(),
+      // Date range is all Mongo can express; dailyWindow (happy hour) and days-of-week
+      // are IST computations, so they are filtered in JS — exactly as offer.controller,
+      // offerPrice.service, comboCache.service and resolveAppliedOffer already do. Until
+      // this filter existed, a happy-hour offer was listed to the customer all day and
+      // then refused at checkout. Applied for every store, flag or no flag.
+      Offer.find({
+        restaurantId,
+        isActive: true,
+        startAt: { $lte: now },
+        endAt: { $gte: now },
+      })
+        // startAt/endAt are projected because isOfferLiveNow re-checks the date range
+        // in JS; without them every offer reads as expired and the list comes back empty.
+        .select('_id label type value minOrderAmount code comboItems comboPrice priceOverrides dailyWindow days startAt endAt')
+        .lean()
+        .then((offers) => offers.filter((o) => isOfferLiveNow(o, now))),
+    ]);
 
     const currentSlotIds = getCurrentSlotIds(restaurant);
     const slots = restaurant?.settings?.serviceSlots || [];
     const tz = restaurant?.settings?.timezone || 'Asia/Kolkata';
     const currentMinutes = getCurrentMinutesInTz(tz);
-
-    const now = new Date();
     const itemsWithSlotInfo = items.map((item) => {
       const ltoExpired = item.isLimitedTime && item.limitedUntil && new Date(item.limitedUntil) < now;
       const slotOk = currentSlotIds.length === 0 || currentSlotIds.some((sid) => isItemAvailableInSlot(item, sid));
@@ -767,21 +789,6 @@ export async function getPublicMenu(req, res, next) {
       .map((b) => ({ title: b.title || '', imageUrl: b.imageUrl, link: b.link || '' }));
 
     const offersOnMenu = restaurant.flags?.offersOnMenu === true;
-    // Date range is all Mongo can express; dailyWindow (happy hour) and days-of-week
-    // are IST computations, so they are filtered in JS — exactly as offer.controller,
-    // offerPrice.service, comboCache.service and resolveAppliedOffer already do. Until
-    // this filter existed, a happy-hour offer was listed to the customer all day and
-    // then refused at checkout. Applied for every store, flag or no flag.
-    const liveOffers = (await Offer.find({
-      restaurantId,
-      isActive: true,
-      startAt: { $lte: now },
-      endAt: { $gte: now },
-    })
-      // startAt/endAt are projected because isOfferLiveNow re-checks the date range
-      // in JS; without them every offer reads as expired and the list comes back empty.
-      .select('_id label type value minOrderAmount code comboItems comboPrice priceOverrides dailyWindow days startAt endAt')
-      .lean()).filter((o) => isOfferLiveNow(o, now));
 
     // The cart's promo box can only honour percentage/fixed. A combo applied there
     // rejects the order when the cart is incomplete, and a price_override applies ₹0

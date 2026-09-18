@@ -1,9 +1,25 @@
 export const dynamic = 'force-static';
 
-import { BLOG_POSTS } from '@/data/blog/posts';
+import { fetchPublishedPosts } from '../lib/cms.js';
+import { siteRoutes, pageRecord } from '../lib/content.js';
 
 const SITE = 'https://restrobomb.com';
 const LAUNCH = new Date('2026-05-24');
+
+const OWN_DOMAIN = /^https:\/\/restrobomb\.com(\/\S*)?$/;
+
+/**
+ * True when the page's CMS canonical sends search engines to another URL.
+ * Same reading as lib/seo/meta.js: blank or off-domain renders the page's own
+ * URL, so only an on-domain value that differs counts. The home page is
+ * itself with or without the trailing slash.
+ */
+function canonicalisedElsewhere(route, seo) {
+  const custom = typeof seo?.canonical === 'string' ? seo.canonical.trim() : '';
+  if (!custom || !OWN_DOMAIN.test(custom)) return false;
+  const self = route === '/' ? [SITE, `${SITE}/`] : [`${SITE}${route}`];
+  return !self.includes(custom);
+}
 
 const withAlternates = (path) => ({
   alternates: {
@@ -14,49 +30,43 @@ const withAlternates = (path) => ({
   },
 });
 
-export default function sitemap() {
-  const staticRoutes = [
-    { path: '/', priority: 1.0, changeFrequency: 'weekly' },
-    { path: '/pricing', priority: 0.9, changeFrequency: 'weekly' },
-    { path: '/faq', priority: 0.7, changeFrequency: 'monthly' },
-    { path: '/roi-calculator', priority: 0.6, changeFrequency: 'monthly' },
-    { path: '/glossary', priority: 0.6, changeFrequency: 'monthly' },
-    { path: '/features/qr-ordering', priority: 0.8, changeFrequency: 'monthly' },
-    { path: '/features/kitchen-display', priority: 0.8, changeFrequency: 'monthly' },
-    { path: '/features/ai-engine', priority: 0.8, changeFrequency: 'monthly' },
-    { path: '/features/inventory', priority: 0.8, changeFrequency: 'monthly' },
-    { path: '/features/analytics', priority: 0.8, changeFrequency: 'monthly' },
-    { path: '/for/cafes', priority: 0.8, changeFrequency: 'monthly' },
-    { path: '/for/restaurants', priority: 0.8, changeFrequency: 'monthly' },
-    { path: '/vs/petpooja', priority: 0.8, changeFrequency: 'monthly' },
-    { path: '/vs/dotpe', priority: 0.8, changeFrequency: 'monthly' },
-    { path: '/vs/posist', priority: 0.8, changeFrequency: 'monthly' },
-    { path: '/blog', priority: 0.7, changeFrequency: 'weekly' },
-    { path: '/privacy', priority: 0.3, changeFrequency: 'yearly' },
-    { path: '/terms', priority: 0.3, changeFrequency: 'yearly' },
-  ];
+export default async function sitemap() {
+  // The CMS page registry, carried in the build snapshot. Entries without
+  // sitemap hints (@shared) are not URLs. A page an editor marked noindex is
+  // left out: listing a URL while telling crawlers not to index it is a
+  // contradiction Search Console reports as an error. So is listing a page
+  // whose canonical names a different URL.
+  const pages = siteRoutes()
+    .filter((r) => {
+      const seo = pageRecord(r.route)?.seo;
+      return r.sitemap && !seo?.noindex && !canonicalisedElsewhere(r.route, seo);
+    })
+    .map((r) => {
+      const applied = pageRecord(r.route)?.lastAppliedAt;
+      return {
+        url: `${SITE}${r.route}`,
+        lastModified: applied ? new Date(applied) : LAUNCH,
+        changeFrequency: r.sitemap.changeFrequency,
+        priority: r.sitemap.priority,
+        ...withAlternates(r.route),
+      };
+    });
 
-  // Drafts have no route — [slug]/page.js does not generate them — so listing
-  // one here is submitting a 404 to Google.
-  const blogEntries = Object.values(BLOG_POSTS).filter((p) => !p.draft).map((post) => {
-    const path = `/blog/${post.slug}`;
-    return {
-      url: `${SITE}${path}`,
-      lastModified: post.date ? new Date(post.date) : LAUNCH,
-      changeFrequency: 'monthly',
-      priority: 0.6,
-      ...withAlternates(path),
-    };
-  });
+  // Same fail-loud rule as the blog pages: an unset CMS_BUILD_URL/TOKEN or a
+  // failed fetch fails the build instead of shipping a sitemap with no posts.
+  const posts = await fetchPublishedPosts();
+  const blogEntries = posts
+    .filter((post) => !post.noindex)
+    .map((post) => {
+      const path = `/blog/${post.slug}`;
+      return {
+        url: `${SITE}${path}`,
+        lastModified: post.date ? new Date(post.date) : LAUNCH,
+        changeFrequency: 'monthly',
+        priority: 0.6,
+        ...withAlternates(path),
+      };
+    });
 
-  return [
-    ...staticRoutes.map((r) => ({
-      url: `${SITE}${r.path}`,
-      lastModified: LAUNCH,
-      changeFrequency: r.changeFrequency,
-      priority: r.priority,
-      ...withAlternates(r.path),
-    })),
-    ...blogEntries,
-  ];
+  return [...pages, ...blogEntries];
 }

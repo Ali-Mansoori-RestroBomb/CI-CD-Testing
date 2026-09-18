@@ -34,6 +34,30 @@ describe('whatsappSettings.controller', () => {
     assert.equal(fresh.settings.whatsapp.ebillEnabled, true);
   });
 
+  test('updateSettings patches the ebill message templates', async () => {
+    const r = await mkRestaurant();
+    const rs = res();
+    await ctrl.updateSettings(
+      req(r._id, {
+        ebillMessageTemplate: 'Thanks {name}! Bill {invoiceNumber} — {link}',
+        ebillSafeModeTemplate: '{name} says hi, bill {invoiceNumber}',
+      }),
+      rs,
+      (e) => { if (e) throw e; },
+    );
+    assert.equal(rs.body.whatsapp.ebillMessageTemplate, 'Thanks {name}! Bill {invoiceNumber} — {link}');
+    assert.equal(rs.body.whatsapp.ebillSafeModeTemplate, '{name} says hi, bill {invoiceNumber}');
+    const fresh = await Restaurant.findById(r._id).lean();
+    assert.equal(fresh.settings.whatsapp.ebillMessageTemplate, 'Thanks {name}! Bill {invoiceNumber} — {link}');
+  });
+
+  test('updateSettings ignores non-string template values', async () => {
+    const r = await mkRestaurant();
+    const rs = res();
+    await ctrl.updateSettings(req(r._id, { ebillMessageTemplate: 123 }), rs, (e) => { if (e) throw e; });
+    assert.equal(rs.body.whatsapp.ebillMessageTemplate, '');
+  });
+
   test('setConsentHandler records opt-in; rejects bad status', async () => {
     const r = await mkRestaurant();
     const ok = res();

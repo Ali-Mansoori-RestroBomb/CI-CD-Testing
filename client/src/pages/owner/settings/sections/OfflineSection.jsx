@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useConnectionStore } from '../../../../store/connectionStore.js';
 import { deviceLabel, ensureDeviceLabel } from '../../../../services/offlineDeviceLabel.js';
 import { syncNow } from '../../../../services/offlineSync.js';
+import HubSection from '../../../../components/owner/settings/HubSection.jsx';
 
 function Stat({ label, value, tone = 'default' }) {
   const tones = { green: 'text-green-600', amber: 'text-amber-600', default: 'text-surface-900' };
@@ -67,6 +68,8 @@ export default function OfflineSection() {
         Reserved numbers are provisioned while you&rsquo;re online so offline orders never collide with
         the cloud. If you run out mid-outage, orders are still saved and get their numbers on sync.
       </p>
+
+      <HubSection />
     </div>
   );
 }

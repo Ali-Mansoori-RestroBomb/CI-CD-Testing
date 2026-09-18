@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { TIERS } from '../../data/pricing';
 
 /**
  * What separates the tiers, with no price against any of them.
@@ -38,15 +37,15 @@ function Tick({ on, label }) {
   );
 }
 
-export default function PlanMatrix() {
+export default function PlanMatrix({ segments, footer }) {
   const [active, setActive] = useState('restaurant');
 
   useEffect(() => {
     const wanted = new URLSearchParams(window.location.search).get('plan');
-    if (TIERS.some((t) => t.key === wanted)) setActive(wanted);
+    if (segments.some((t) => t.key === wanted)) setActive(wanted);
   }, []);
 
-  const segment = TIERS.find((t) => t.key === active) ?? TIERS[0];
+  const segment = segments.find((t) => t.key === active) ?? segments[0];
   const { tiers, groups } = segment;
 
   /** What a tier adds over the one before it — used by the phone layout. */
@@ -66,7 +65,7 @@ export default function PlanMatrix() {
   return (
     <div>
       <div role="tablist" aria-label="Kind of place" className="flex flex-wrap gap-2">
-        {TIERS.map((t) => (
+        {segments.map((t) => (
           <button
             key={t.key}
             role="tab"
@@ -167,7 +166,7 @@ export default function PlanMatrix() {
       )}
 
       <p className="mt-6 text-[13.5px] text-mid">
-        Which tier fits is the thing the call settles — along with the number.
+        {footer}
       </p>
     </div>
   );

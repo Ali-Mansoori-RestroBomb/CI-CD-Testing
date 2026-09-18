@@ -4,7 +4,6 @@ import { useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import manifest from '../../public/frames/manifest.json';
 import { nextStep, sequenceFrames } from '../../lib/frameSequence';
-import { JOURNEYS } from '../../data/journeys';
 import JourneyRail from './JourneyRail';
 import JourneySteps from './JourneySteps';
 
@@ -20,6 +19,8 @@ import JourneySteps from './JourneySteps';
  * Frames are shown as captured — never recoloured or tinted to match the dark
  * page. The border and shadow do the reconciling; a darkened screenshot is no
  * longer a screenshot of the product.
+ *
+ * `journeys` (sequence id → steps) comes from the page's content; plain step dots appear for any sequence it has no journey for.
  */
 /* Half-width of the rect the container transform opens from, as a fraction of
    the frame. ASPECT converts it to the vertical axis so the opening rect stays
@@ -95,6 +96,7 @@ export default function FrameSequence({
   intro = null,
   mobileSequence = null,
   mirror = false,
+  journeys,
 }) {
   /**
    * A 1600px capture scaled into a 360px column renders its text at about five
@@ -120,7 +122,7 @@ export default function FrameSequence({
   const frames = sequenceFrames(manifest, activeSequence);
   // A sequence without a declared journey falls back to plain step dots, so
   // adding a new sequence never renders a half-built rail.
-  const declared = JOURNEYS[activeSequence];
+  const declared = journeys?.[activeSequence];
   const journey = declared?.length === frames.length ? declared : null;
   const [rawStep, setStep] = useState(0);
   // A mobile twin can have fewer frames than the sequence it replaces, so a
@@ -244,7 +246,7 @@ export default function FrameSequence({
         <TapIndicator
           key={step}
           hotspot={frames[step].hotspot}
-          cta={journey?.[step]?.cta}
+          cta={journey?.[step]?.cta || undefined}
           dwell={interval}
         />
       )}

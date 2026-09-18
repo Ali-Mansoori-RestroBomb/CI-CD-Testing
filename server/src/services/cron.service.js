@@ -570,11 +570,24 @@ export async function runTokenRolloverSweep(io) {
 }
 
 export function startTokenRolloverCron(io) {
+  // node-cron does not skip a tick just because the previous one is still
+  // running — on a platform with enough open tables/counters for one sweep to
+  // occasionally run past a minute, the every-minute schedule would otherwise
+  // stack concurrent sweeps on top of each other (PERF-002: "prevent
+  // overlapping runs"), each doing its own restaurant-discovery scan.
+  let sweepInFlight = false;
   cron.schedule('*/1 * * * *', async () => {
+    if (sweepInFlight) {
+      console.warn('[cron] Token rollover tick skipped — previous sweep still running');
+      return;
+    }
+    sweepInFlight = true;
     try {
       await runTokenRolloverSweep(io);
     } catch (err) {
       console.error('[cron] Token rollover error:', err);
+    } finally {
+      sweepInFlight = false;
     }
   });
   console.log('[cron] Token rollover started (every 1 min)');
