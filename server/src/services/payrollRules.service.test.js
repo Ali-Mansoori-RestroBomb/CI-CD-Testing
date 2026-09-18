@@ -1,5 +1,6 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   PAYROLL_RULE_DEFAULTS,
   resolvePayrollRules,
@@ -10,6 +11,8 @@ import {
   computeBase,
   computeOvertime,
   computeDeductions,
+  computePayLine,
+  toPaise,
 } from './payrollRules.service.js';
 
 /** A day of the period. `d` is the day of month; the rest overrides. */
@@ -665,5 +668,134 @@ describe('computeDeductions — the other wage bases', () => {
       employment: employment({ wageBasis: 'hourly', wageAmount: 120 }), dayRate: 0,
     });
     assert.equal(find(lines, 'late_to_absence').amount, 1080);
+  });
+});
+
+const line = (over = {}) => computePayLine({
+  employment: over.employment ?? employment(),
+  days: over.days ?? [],
+  rules: over.rules ?? {},
+  period: over.period ?? PERIOD,
+  paidLeaveAlreadyTaken: over.paidLeaveAlreadyTaken ?? 0,
+  incentiveTotal: over.incentiveTotal ?? 0,
+});
+
+const monthOf = (make) => Array.from({ length: 30 }, (_, i) => make(i + 1));
+
+describe('computePayLine — a worked example', () => {
+  // ₹30,000 monthly, September. 24 present, 4 weekly offs, 1 absence,
+  // 1 unpaid leave (allowance already spent), 6 of the present days late.
+  const days = [
+    ...Array.from({ length: 24 }, (_, i) => day(i + 1, { lateMinutes: i < 6 ? 30 : 0 })),
+    day(25, { status: 'week_off' }), day(26, { status: 'week_off' }),
+    day(27, { status: 'week_off' }), day(28, { status: 'week_off' }),
+    day(29, { status: 'absent' }),
+    day(30, { status: 'leave' }),
+  ];
+
+  test('every figure, and they add up', () => {
+    const out = line({ days, paidLeaveAlreadyTaken: 12 });
+    assert.equal(out.payable, true);
+    assert.equal(out.earnings.base, 30000);
+    assert.equal(out.dayCounts.lateDays, 6);
+
+    const amounts = Object.fromEntries(out.deductions.map((d) => [d.ruleKey, d.amount]));
+    assert.deepEqual(amounts, {
+      absent_days: 1000,
+      unpaid_leave: 1000,
+      late_to_absence: 2000, // 6 lates / 3 = 2 days
+    });
+    assert.equal(out.gross, 26000, '30000 - 1000 - 1000 - 2000');
+  });
+
+  test('an incentive is added after deductions', () => {
+    assert.equal(line({ days, paidLeaveAlreadyTaken: 12, incentiveTotal: 1500 }).gross, 27500);
+  });
+});
+
+describe('computePayLine — payability', () => {
+  test('no wage is not payable, and says why', () => {
+    const out = line({
+      employment: employment({ wageBasis: undefined, wageAmount: undefined }),
+      days: monthOf((d) => day(d)),
+    });
+    assert.equal(out.payable, false);
+    assert.equal(out.blockers[0].reason, 'no_wage');
+    assert.equal(out.gross, 0, 'never a zero-rupee payslip for a month of work');
+  });
+
+  test('an incomplete attendance row blocks, but the figures still compute', () => {
+    const out = line({ days: [day(1), day(2, { incomplete: true })] });
+    assert.equal(out.payable, false);
+    assert.equal(out.blockers[0].reason, 'incomplete_attendance');
+    assert.ok(out.earnings.base > 0, 'a draft still shows a preview');
+  });
+
+  test('blockers from the work summary reach the caller too', () => {
+    const out = line({
+      employment: employment({ wageBasis: 'hourly', wageAmount: 100 }),
+      days: [day(1, { inTime: '09:00', outTime: null })],
+    });
+    assert.equal(out.payable, false);
+    assert.ok(out.blockers.some((b) => b.reason === 'missing_hours'));
+  });
+
+  test('a clean month is payable', () => {
+    assert.equal(line({ days: monthOf((d) => day(d)) }).payable, true);
+  });
+});
+
+describe('computePayLine — gross', () => {
+  // A debt belongs in the C1 ledger as a row a person decided on, never as a
+  // negative payslip.
+  test('gross never goes below zero', () => {
+    // fixed_30 in a 31-day month is where deductions genuinely overshoot:
+    // 31 absences at wage/30 each is more than the whole wage.
+    const out = computePayLine({
+      employment: employment({ wageAmount: 3000 }),
+      days: Array.from({ length: 31 }, (_, i) => ({
+        ...day(1, { status: 'absent' }),
+        date: new Date(Date.UTC(2026, 9, i + 1)),
+      })),
+      rules: { monthlyDaysBasis: 'fixed_30' },
+      period: { year: 2026, month: 10, daysInMonth: 31 },
+      paidLeaveAlreadyTaken: 0,
+      incentiveTotal: 0,
+    });
+    assert.equal(out.deductions[0].amount, 3100, 'the deduction really does exceed the wage');
+    assert.equal(out.gross, 0, 'and the result is zero, not a debt');
+  });
+
+  test('gross is rounded to paise', () => {
+    const out = line({
+      employment: employment({ wageBasis: 'hourly', wageAmount: 33.333 }),
+      days: [day(1, { inTime: '09:00', outTime: '12:00' })],
+    });
+    assert.equal(out.gross, toPaise(out.gross));
+  });
+
+  // Not zero -- the FULL salary, because nothing was deducted from it. Which
+  // is exactly why it must not be payable: a month whose attendance never got
+  // locked would otherwise pay everybody in full, silently.
+  test('a month with no attendance at all is blocked, not quietly paid', () => {
+    const out = line({ days: [] });
+    assert.equal(out.gross, 30000, 'the preview is the undeducted salary');
+    assert.equal(out.payable, false);
+    assert.deepEqual(out.blockers, [{ date: null, reason: 'no_attendance' }]);
+  });
+});
+
+// The module's whole contract. A single `new Date()` here makes a payslip
+// unreproducible, and a model import drags mongoose into a pure unit.
+describe('purity', () => {
+  const source = readFileSync(new URL('./payrollRules.service.js', import.meta.url), 'utf8');
+
+  test('imports nothing from models', () => {
+    assert.equal(/from\s+['"].*\/models\//.test(source), false);
+  });
+
+  test('never reads the clock', () => {
+    assert.equal(/Date\.now\(\)/.test(source), false);
+    assert.equal(/new Date\(\s*\)/.test(source), false);
   });
 });

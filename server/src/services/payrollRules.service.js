@@ -1,7 +1,7 @@
 /**
  * The deduction rules engine: one person, one period, one gross figure.
  *
- * PURE — no database, no clock, no `new Date()` without arguments. Same
+ * PURE — no database, no clock, no argument-less `new Date`. Same
  * discipline as `adjustmentBalance.service.js`, and for the same reason: this
  * decides money, and money that depends on ambient state cannot be reproduced
  * when somebody disputes it. Everything impure (loading employment, loading
@@ -392,4 +392,60 @@ export function computeDeductions({ employment, dayCounts, dayRate, rules }) {
   }
 
   return lines;
+}
+
+/**
+ * One person, one period, one gross figure — the module's only public entry
+ * point. Everything above is exported for its own tests; the pay run calls
+ * this.
+ *
+ * `payable: false` is not an error. A draft run computes and displays anyway,
+ * because the owner needs to see the month to know what to fix; it is
+ * APPROVAL that refuses. The exception is a missing wage, where there is no
+ * figure to preview — a zero-rupee payslip for somebody who worked all month
+ * is the precise failure project A's design warns about.
+ */
+export function computePayLine({
+  employment,
+  days,
+  rules: rawRules,
+  period,
+  paidLeaveAlreadyTaken = 0,
+  incentiveTotal = 0,
+}) {
+  const rules = resolvePayrollRules(rawRules);
+  const { classified, dayCounts, blockers: dayBlockers } = classifyDays({
+    employment, days, rules, paidLeaveAlreadyTaken,
+  });
+  const work = summariseWork({ employment, days, classified });
+  const blockers = [...dayBlockers, ...work.blockers];
+
+  // No attendance at all is not "a month with no deductions" -- it is a month
+  // nobody locked. Left unblocked, every monthly employee draws a full salary
+  // off an empty register.
+  if (!(days || []).length) blockers.push({ date: null, reason: 'no_attendance' });
+
+  const hasWage = Boolean(employment?.wageBasis) && Number.isFinite(employment?.wageAmount);
+  if (!hasWage) blockers.unshift({ date: null, reason: 'no_wage' });
+
+  const { base, dayRate } = computeBase({ employment, dayCounts, work, rules, period });
+  const overtime = computeOvertime({ employment, work, rules });
+  const deductions = hasWage ? computeDeductions({ employment, dayCounts, dayRate, rules }) : [];
+  const incentives = Number.isFinite(incentiveTotal) ? incentiveTotal : 0;
+
+  const deducted = deductions.reduce((sum, d) => sum + d.amount, 0);
+  // Clamped at zero: a month whose deductions exceed the wage produces no pay,
+  // not a debt. A debt is a decision a person makes, and it belongs in the C1
+  // ledger as a row somebody signed for.
+  const gross = hasWage ? toPaise(Math.max(0, base + overtime - deducted + incentives)) : 0;
+
+  return {
+    payable: blockers.length === 0,
+    blockers,
+    dayCounts,
+    work,
+    earnings: { base, overtime, incentives },
+    deductions,
+    gross,
+  };
 }
