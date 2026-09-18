@@ -3,6 +3,7 @@ import { Link, Navigate } from 'react-router-dom';
 import { useAuthStore } from '../../store/authStore.js';
 import axios from '../../api/axiosInstance.js';
 import { useSocket } from '../../hooks/useSocket.js';
+import { useRestaurant } from '../../context/RestaurantContext.jsx';
 import Card from '../../components/ui/Card.jsx';
 import Button from '../../components/ui/Button.jsx';
 import { hasPlanFeature, getSegmentPlanName, FEATURE_DESCRIPTIONS } from '../../config/plans.js';
@@ -32,8 +33,7 @@ export default function Dashboard() {
   const user = useAuthStore((s) => s.user);
   const restaurantId = user?.restaurantId;
   const socket = useSocket();
-  const [restaurant, setRestaurant] = useState(null);
-  const [restaurantError, setRestaurantError] = useState('');
+  const restaurant = useRestaurant();
   const [readyAlerts, setReadyAlerts] = useState([]);
   const [pipeline, setPipeline] = useState(null);
   const [lowStockItems, setLowStockItems] = useState([]);
@@ -49,14 +49,6 @@ export default function Dashboard() {
     const interval = setInterval(fetchPipeline, 30000);
     return () => clearInterval(interval);
   }, [fetchPipeline]);
-
-  useEffect(() => {
-    if (!restaurantId) return;
-    axios
-      .get('/restaurants/me')
-      .then((meRes) => setRestaurant(meRes.data))
-      .catch(() => setRestaurantError('Failed to load restaurant'));
-  }, [restaurantId]);
 
   useEffect(() => {
     if (!socket || !restaurantId) return;
@@ -274,12 +266,6 @@ export default function Dashboard() {
           <TodayReportCard restaurantId={restaurantId} segment={restaurant?.segment} timezone={restaurant?.settings?.timezone} />
         </>
       )}
-      {restaurantError && !restaurant && (
-        <Card className="mb-8">
-          <p className="text-danger-600">{restaurantError}</p>
-        </Card>
-      )}
-
       {canDigest && (
         <DailyPulseCard
           pulse={pulse}
