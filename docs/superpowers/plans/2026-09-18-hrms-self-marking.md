@@ -162,8 +162,22 @@ describe('AttendanceMark', () => {
     await assert.rejects(() => AttendanceMark.create(base({ kind: 'lunch' })));
   });
 
-  test('requires restaurantId, staffId, date and kind', async () => {
-    await assert.rejects(() => AttendanceMark.create({ verdict: 'ok', accepted: true }));
+  // One test per field. Omitting all four at once would pass as long as ANY
+  // one were enforced, so it could not catch a later edit that dropped
+  // `required` from `date` alone.
+  for (const field of ['restaurantId', 'staffId', 'date', 'kind']) {
+    test(`requires ${field}`, async () => {
+      const doc = base();
+      delete doc[field];
+      await assert.rejects(() => AttendanceMark.create(doc));
+    });
+  }
+
+  test('the selfie index is a partial filter, not sparse — a null key must not be indexed', () => {
+    const idx = AttendanceMark.schema.indexes().find(([keys]) => keys.selfieKey === 1 && keys.at === 1);
+    assert.ok(idx, 'the selfieKey+at index should exist');
+    assert.equal(idx[1].sparse, undefined);
+    assert.deepEqual(idx[1].partialFilterExpression, { selfieKey: { $type: 'string' } });
   });
 
   test('MARK_VERDICTS is exactly the three the fence can produce', () => {
@@ -241,8 +255,17 @@ const AttendanceMarkSchema = new Schema(
 /** The review screen's query, and the write-through's "is this the first
  *  accepted in-mark today" test. */
 AttendanceMarkSchema.index({ restaurantId: 1, date: 1, staffId: 1 });
-/** The purge scans by age over rows that still hold an object. */
-AttendanceMarkSchema.index({ selfieKey: 1, at: 1 }, { sparse: true });
+/** The purge scans by age over rows that STILL hold an object.
+ *  partialFilterExpression, NOT sparse: `selfieKey` defaults to null, so the
+ *  field is always present and `sparse` would exclude nothing — and a row would
+ *  stay indexed for ever after the purge nulled its key. `$type: 'string'` is
+ *  the form GroupMember and LoyaltyTransaction already use, and the form
+ *  migrate-order-external-index.js exists to convert Order's index TO, after
+ *  exactly this bug. */
+AttendanceMarkSchema.index(
+  { selfieKey: 1, at: 1 },
+  { partialFilterExpression: { selfieKey: { $type: 'string' } } }
+);
 
 export default mongoose.model('AttendanceMark', AttendanceMarkSchema);
 ```
@@ -250,7 +273,7 @@ export default mongoose.model('AttendanceMark', AttendanceMarkSchema);
 - [ ] **Step 4: Run test to verify it passes**
 
 Run: `cd server && node --test src/models/attendanceMark.test.js`
-Expected: PASS, 7 tests
+Expected: PASS, 11 tests
 
 - [ ] **Step 5: Commit**
 
