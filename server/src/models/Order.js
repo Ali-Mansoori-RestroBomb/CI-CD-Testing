@@ -601,7 +601,9 @@ OrderSchema.pre('save', async function (next) {
  * case is N-1 retries for the last one to land.
  */
 const _baseSave = mongoose.Model.prototype.save;
-OrderSchema.methods.save = async function (...args) {
+// Deliberately overrides save() (the retry above); suppressWarning silences
+// Mongoose's boot-time "method name save is used internally" warning.
+OrderSchema.method('save', async function saveWithOrderNumberRetry(...args) {
   const MAX_RETRIES = 5;
   for (let attempt = 0; ; attempt++) {
     try {
@@ -620,7 +622,7 @@ OrderSchema.methods.save = async function (...args) {
       throw err;
     }
   }
-};
+}, { suppressWarning: true });
 
 /**
  * Belt-and-suspenders override for the static `create()`.  Mongoose's
