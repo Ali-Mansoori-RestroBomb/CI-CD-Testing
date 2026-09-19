@@ -377,10 +377,11 @@ const publicLimiter = rateLimit({
   message: { error: 'Too many requests' },
   standardHeaders: true,
 });
-app.use('/api/v1/public', publicLimiter, paymentRoutes);
-app.use('/api/v1/public', publicLimiter, upsellRoutes);
-app.use('/api/v1/public', publicLimiter, publicRoutes);
-app.use('/api/v1/public', publicLimiter, marketingPublicRoutes);
+// PERF-010: ONE mount, so the limiter runs once per request. It used to sit in
+// front of each of the four routers, and a request that fell through to a later
+// router was counted once per mount — diners sharing a restaurant's Wi-Fi hit
+// 429 at a quarter of the intended rate. Router order is unchanged.
+app.use('/api/v1/public', publicLimiter, paymentRoutes, upsellRoutes, publicRoutes, marketingPublicRoutes);
 
 app.use((req, res) => {
   res.status(404).json({ error: 'Not found' });

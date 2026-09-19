@@ -1,6 +1,6 @@
 import { createHash } from 'crypto';
 import { verifyToken } from '../services/auth.service.js';
-import Session from '../models/Session.js';
+import { getActiveSession, touchLastActive } from '../services/authCache.js';
 import { enforceModulePermissions, CUSTOM_ROLE } from './modulePermissions.middleware.js';
 import { clearAuthCookie, AUTH_COOKIE, RIDER_COOKIE } from '../services/cookieAuth.js';
 
@@ -29,12 +29,13 @@ export async function authenticate(req, res, next) {
     const isAdmin = ['superadmin', 'root', 'support', 'sales'].includes(decoded.role);
     if (!isAdmin) {
       const tokenHash = createHash('sha256').update(token).digest('hex');
-      const session = await Session.findOne({ tokenHash }).lean();
-      if (!session || session.isRevoked) {
+      // PERF-005: cached for 30 s and flushed by every revoke path (see
+      // services/authCache.js); lastActive is written at most once a minute.
+      const session = await getActiveSession(tokenHash);
+      if (!session) {
         return res.status(401).json({ error: 'Session revoked' });
       }
-      // Fire-and-forget lastActive update
-      Session.updateOne({ tokenHash }, { lastActive: new Date() }).catch(() => {});
+      touchLastActive(tokenHash);
       req.tokenHash = tokenHash;
     }
 
