@@ -7,6 +7,9 @@ const READ_PATTERNS = [
   /\/menu\/order-items/,
   /\/frequent-items/,
   /\/offers(\?|$)/,
+  // Browser-print stores draw the receipt logo from here every bill; without a
+  // cached copy an outage silently drops the logo off every receipt.
+  /\/restaurants\/me\/logo-print(\?|$)/,
   /\/tables\/[^/]+\/bill(\?|$)/, // running-order sheet items (last-known when offline)
   // Fast POS in cafe spot mode has to put the order somewhere. Without this a cold
   // start with no signal loaded the menu but no spots, so nothing could be punched.

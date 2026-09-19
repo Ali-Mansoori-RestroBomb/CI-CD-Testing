@@ -3939,6 +3939,13 @@ export async function settleCounterOrder(req, res, next) {
     // side-effects (the print-agent queue is async anyway) and must not block the response.
     res.status(200).json(order);
 
+    // Tell OTHER staff boards (SpotMap/TableMap lanes on other tills) this order
+    // is now paid — without this they only learn via the 30s fallback poll.
+    // Best-effort and outside settleSideEffects so it fires whether or not
+    // print/e-bill are requested.
+    emitOrderUpdatedWithQueuePosition(req.app.get('io'), restaurantId, order)
+      .catch((e) => console.error('[settleCounterOrder] order:updated emit failed:', e.message));
+
     const ebillPhone = order.customerPhone || (req.body?.customerPhone ? String(req.body.customerPhone).trim() : '');
     const wantPrint = req.body?.print !== false;
     const wantEbill = !!(req.body?.sendEbill && ebillPhone && restaurant?.settings?.whatsapp?.ebillEnabled);

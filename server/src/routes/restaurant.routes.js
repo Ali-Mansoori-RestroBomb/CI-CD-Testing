@@ -20,6 +20,7 @@ const router = express.Router();
 const oplogUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
 
 router.get('/me', requireRestaurant, restaurantController.getMe);
+router.get('/me/logo-print', requireRestaurant, restaurantController.getLogoPrint);
 router.patch('/me/onboarding', requireOwnerOrManager, restaurantController.updateOnboarding);
 router.get('/me/delivery-qr', requireRestaurant, restaurantController.getDeliveryQR);
 router.get('/me/self-order-qr', requireOwnerOrManager, selfOrderQrController.getSelfOrderQr);

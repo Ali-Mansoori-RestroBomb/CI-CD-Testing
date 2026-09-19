@@ -7,6 +7,7 @@ import { buildKotBytes } from './escpos/kot.js';
 import { buildBillBytes, buildSessionBillBytes } from './escpos/bill.js';
 import { printViaLocalAgent, toBase64 } from './localAgent.js';
 import { isHubOrigin } from './hubOrigin.js';
+import { withLogoPrint } from './logoPrint.js';
 
 /**
  * Manual print dispatch.
@@ -62,7 +63,7 @@ export async function dispatchPrint({ restaurant, order, bill, type, source }) {
       };
     }
     // Last resort: system print dialog.
-    runBrowserPrintPath({ restaurant, order, bill, type });
+    await runBrowserPrintPath({ restaurant, order, bill, type });
     return { dispatchedVia: 'browser-print', message: 'Agent offline — opened system print dialog' };
   }
 
@@ -75,7 +76,7 @@ export async function dispatchPrint({ restaurant, order, bill, type, source }) {
   }
 
   if (printerType === 'browser_print') {
-    runBrowserPrintPath({ restaurant, order, bill, type });
+    await runBrowserPrintPath({ restaurant, order, bill, type });
     return { dispatchedVia: 'browser-print', message: 'Opened system print dialog' };
   }
 
@@ -214,14 +215,15 @@ async function runWebBluetoothPath({ restaurantId, order, bill, type, restaurant
   await printEscPosViaBluetooth(res.data);
 }
 
-function runBrowserPrintPath({ restaurant, order, bill, type }) {
+async function runBrowserPrintPath({ restaurant, order, bill, type }) {
+  const r = await withLogoPrint(restaurant);
   if (type === 'invoice') {
     if (!bill) throw new Error('Bill required for invoice browser-print');
-    printInvoiceViaBrowser(bill, restaurant);
+    printInvoiceViaBrowser(bill, r);
     return;
   }
   if (!order) throw new Error('Order required for browser-print');
   // KOT via browser-print is not supported (no HTML KOT renderer). Fall back to 'order'.
   const effectiveType = type === 'kot' ? 'order' : type;
-  printOrderReceiptViaBrowser(order, restaurant, effectiveType);
+  printOrderReceiptViaBrowser(order, r, effectiveType);
 }

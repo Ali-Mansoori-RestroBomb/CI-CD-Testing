@@ -25,7 +25,10 @@ function apply(data) {
   } catch { /* private mode — the switch simply will not fire */ }
 }
 
+let forbidden = false;
+
 async function discoverOnce() {
+  if (forbidden) return;
   // No session: the login page (and any other unauthenticated screen) has no
   // restaurant to ask about — GET /restaurants/me/hub would just 401 — and nothing
   // useful to cache yet anyway.
@@ -39,7 +42,10 @@ async function discoverOnce() {
   if (!useConnectionStore.getState().online) return;
   try {
     apply(await fetchHub());
-  } catch {
+  } catch (err) {
+    // 403 = this store's plan has no offline mode. It won't change mid-session, so
+    // stop asking every 10 minutes. Everything else stays silent, as before.
+    if (err?.response?.status === 403) forbidden = true;
     // Silent by design: a store with the flag off, a store with no agent paired yet,
     // or a plain network blip must never spam the console on every dashboard load —
     // this runs on every one of them, including the ~25 stores with no hub at all.
