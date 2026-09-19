@@ -2,6 +2,7 @@ import express from 'express';
 import { requireOwnerOrManager, requireOrdersTableMap, requireTableMapOrBilling, requirePosPunch } from '../middleware/auth.middleware.js';
 import { requireActivePlan, requirePlanFeature } from '../middleware/planFeatures.js';
 import { validateObjectId } from '../middleware/validateObjectId.js';
+import { coalesceRead } from '../services/readCoalescer.js';
 import * as tableController from '../controllers/table.controller.js';
 
 const router = express.Router();
@@ -184,6 +185,7 @@ router.get(
   '/:restaurantId/bill-requests',
   requireTableMapOrBilling,
   requireActivePlan,
+  coalesceRead('bill-requests'),
   tableController.getBillRequests
 );
 router.patch(

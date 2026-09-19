@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import readCacheInvalidation from './plugins/readCacheInvalidation.js';
 
 const { Schema } = mongoose;
 
@@ -110,5 +111,8 @@ TableSessionSchema.index(
   { restaurantId: 1, tableId: 1 },
   { unique: true, partialFilterExpression: { endedAt: null }, name: 'uniq_open_session_per_table' }
 );
+
+// Shared board reads (services/readCoalescer.js) are invalidated on every write.
+TableSessionSchema.plugin(readCacheInvalidation);
 
 export default mongoose.model('TableSession', TableSessionSchema);
