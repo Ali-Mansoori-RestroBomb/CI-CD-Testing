@@ -55,12 +55,16 @@ async function job(fields) {
   return doc;
 }
 
-function fakeIo() {
+function fakeIo({ keyRooms = [], serverSideEmit } = {}) {
   const emitted = [];
+  const serverSide = [];
   return {
     emitted,
+    serverSide,
     to: (room) => ({ emit: (event, payload) => emitted.push({ room, event, payload }) }),
-    in: () => ({ fetchSockets: async () => [] }),
+    // A socket is "in" the key rooms listed (e.g. `agents:<rid>:bill`).
+    in: (room) => ({ fetchSockets: async () => (keyRooms.some((k) => room.endsWith(`:${k}`)) ? [{ id: 's1' }] : []) }),
+    serverSideEmit: serverSideEmit || ((event, ...args) => serverSide.push({ event, args })),
   };
 }
 
@@ -135,23 +139,46 @@ describe('flag gate', () => {
 });
 
 describe('GET /print-jobs/targets', () => {
-  test('only printers held by a connected agent whose latest job in 30 min printed; never the source', async () => {
+  test('connected + latest settled job not failed; never the source', async () => {
     const { jwt } = await issueToken('kitchen');
     const res = await request(app).get(url('/print-jobs/targets?from=kot-kitchen')).set(auth(jwt));
     assert.equal(res.status, 200, JSON.stringify(res.body));
-    assert.deepEqual(res.body.targets.map((t) => t.printerKey), ['bill']);
+    assert.deepEqual(res.body.targets.map((t) => t.printerKey), ['bill'], 'kot failed last; kot-bar has no live agent');
     assert.ok(res.body.targets[0].lastPrintedAt);
+    assert.equal(res.body.targets[0].untested, false);
 
+    // From bill: kot-kitchen has no recent job at all → offered, labelled untested.
     const fromBill = await request(app).get(url('/print-jobs/targets?from=bill')).set(auth(jwt));
-    assert.deepEqual(fromBill.body.targets, [], 'kot failed last, kot-bar has no live agent, bill is the source');
+    assert.deepEqual(fromBill.body.targets.map((t) => [t.printerKey, t.untested]), [['kot-kitchen', true]]);
   });
 
-  test('a printer with nothing printed in the last 30 min is not offered', async () => {
+  test('a connected printer with nothing in the last 30 min is offered as untested', async () => {
     const { jwt } = await issueToken('owner');
     await PrintJob.deleteMany({ printerKey: 'bill' });
     await job({ printerKey: 'bill', status: 'printed', printedAt: new Date(Date.now() - 45 * MIN), createdAt: new Date(Date.now() - 45 * MIN) });
     const res = await request(app).get(url('/print-jobs/targets?from=kot-kitchen')).set(auth(jwt));
-    assert.deepEqual(res.body.targets, []);
+    assert.deepEqual(res.body.targets.map((t) => [t.printerKey, t.untested, t.lastPrintedAt]), [['bill', true, null]]);
+  });
+
+  test('a job still in flight (10 s) does not block a printer; one stuck 3 min does', async () => {
+    const { jwt } = await issueToken('owner');
+    await job({ printerKey: 'bill', status: 'pending', createdAt: new Date(Date.now() - 10 * 1000) });
+    let res = await request(app).get(url('/print-jobs/targets?from=kot-kitchen')).set(auth(jwt));
+    assert.deepEqual(res.body.targets.map((t) => t.printerKey), ['bill'], 'judged by its latest SETTLED job (printed)');
+
+    // Now the latest settled job is one stuck pending for 3 min (after an older print).
+    await PrintJob.deleteMany({ printerKey: 'bill' });
+    await job({ printerKey: 'bill', status: 'printed', printedAt: new Date(Date.now() - 10 * MIN), createdAt: new Date(Date.now() - 10 * MIN) });
+    await job({ printerKey: 'bill', status: 'pending', createdAt: new Date(Date.now() - 3 * MIN) });
+    res = await request(app).get(url('/print-jobs/targets?from=kot-kitchen')).set(auth(jwt));
+    assert.deepEqual(res.body.targets, [], 'a job pending for 3 min counts against it');
+  });
+
+  test('connected is also judged by the agent key room, not only lastSeenAt', async () => {
+    const { jwt } = await issueToken('owner');
+    // kot-bar's agent has a stale lastSeenAt but a live socket in the kot-bar room.
+    const res = await withIo(fakeIo({ keyRooms: ['kot-bar'] }), () => request(app).get(url('/print-jobs/targets?from=kot-kitchen')).set(auth(jwt)));
+    assert.deepEqual(res.body.targets.map((t) => t.printerKey).sort(), ['bill', 'kot-bar']);
   });
 
   test('a printer that is itself being rerouted is not offered', async () => {
@@ -181,7 +208,11 @@ describe('POST /print-jobs/reroute', () => {
       assert.equal(o.status, orig.status, 'status untouched');
       const copy = await PrintJob.findById(o.retryJobId).lean();
       assert.equal(copy.printerKey, 'bill');
-      assert.equal(copy.payload, orig.payload);
+      // The same ticket, with "REROUTED FROM <printer>" on top.
+      assert.deepEqual(
+        Buffer.from(copy.payload, 'base64'),
+        redirectSvc.withRerouteHeader(Buffer.from(orig.payload, 'base64'), orig.printerKey),
+      );
       assert.equal(copy.label, orig.label);
       assert.equal(copy.type, orig.type);
     }
@@ -370,5 +401,138 @@ describe('auth', () => {
     assert.equal((await request(app).post(url('/print-redirects', other._id)).set(auth(jwt)).send({ fromKey: 'kot-kitchen', toKey: 'bill' })).status, 403);
     assert.equal((await request(app).delete(url('/print-redirects/kot-kitchen', other._id)).set(auth(jwt))).status, 403);
     assert.deepEqual((await Restaurant.findById(other._id).lean()).printRedirects, []);
+  });
+});
+
+describe('round 4', () => {
+  test('reroute, then set the redirect, BEFORE any ack: both succeed (C1)', async () => {
+    const { jwt } = await issueToken('owner');
+    const ids = [];
+    for (let i = 0; i < 3; i += 1) ids.push(String((await job({ label: `KOT ${i}` }))._id));
+    const r1 = await request(app).post(url('/print-jobs/reroute')).set(auth(jwt)).send({ jobIds: ids, toKey: 'bill' });
+    assert.deepEqual(r1.body, { rerouted: 3, skipped: 0 });
+    // The copies are pending on bill, unacked.
+    const r2 = await request(app).post(url('/print-redirects')).set(auth(jwt)).send({ fromKey: 'kot-kitchen', toKey: 'bill' });
+    assert.equal(r2.status, 200, JSON.stringify(r2.body));
+  });
+
+  test('chunk 2 of a big reroute is not refused (C1)', async () => {
+    const { jwt } = await issueToken('owner');
+    const docs = [];
+    for (let i = 0; i < 205; i += 1) {
+      docs.push({
+        _id: new mongoose.Types.ObjectId(), restaurantId: restaurant._id, type: 'kot', printerKey: 'kot-kitchen',
+        payload: 'eA==', label: `K${i}`, status: 'failed', attempts: 1, createdAt: new Date(), updatedAt: new Date(),
+      });
+    }
+    await PrintJob.collection.insertMany(docs);
+    const ids = docs.map((d) => String(d._id));
+    const c1 = await request(app).post(url('/print-jobs/reroute')).set(auth(jwt)).send({ jobIds: ids.slice(0, 200), toKey: 'bill' });
+    assert.equal(c1.body.rerouted, 200);
+    const c2 = await request(app).post(url('/print-jobs/reroute')).set(auth(jwt)).send({ jobIds: ids.slice(200), toKey: 'bill' });
+    assert.equal(c2.status, 200, JSON.stringify(c2.body));
+    assert.equal(c2.body.rerouted, 5);
+  });
+
+  test('a rerouted copy prints REROUTED FROM on top; an already-redirected job is not stamped twice', async () => {
+    const { jwt } = await issueToken('owner');
+    const { withRerouteHeader } = redirectSvc;
+    const body = Buffer.from('\x1b@KOT BODY\n', 'binary');
+    const a = await job({ payload: body.toString('base64') });
+    const stamped = withRerouteHeader(body, 'kot-kitchen');
+    const b = await job({ payload: stamped.toString('base64'), printerKey: 'kot', redirectedFrom: 'kot-kitchen', label: 'already' });
+    await PrintJob.updateMany({ printerKey: 'kot' }, { $set: { status: 'printed' } });
+    await PrintJob.updateOne({ _id: b._id }, { $set: { status: 'failed' } });
+    const res = await request(app).post(url('/print-jobs/reroute')).set(auth(jwt)).send({ jobIds: [String(a._id), String(b._id)], toKey: 'bill' });
+    assert.equal(res.body.rerouted, 2, JSON.stringify(res.body));
+    const copyA = await PrintJob.findById((await PrintJob.findById(a._id).lean()).retryJobId).lean();
+    assert.deepEqual(Buffer.from(copyA.payload, 'base64'), stamped);
+    const copyB = await PrintJob.findById((await PrintJob.findById(b._id).lean()).retryJobId).lean();
+    assert.equal(copyB.payload, stamped.toString('base64'), 'no second header');
+  });
+
+  test('printer keys as stored: "Main Kitchen" works end to end (I2)', async () => {
+    const { jwt } = await issueToken('owner');
+    await Restaurant.updateOne({ _id: restaurant._id }, { $set: { 'printAgents.0.printerKeys': ['bill', 'kot', 'kot-kitchen', 'Main Kitchen'] } });
+    const a = await job({ printerKey: 'Main Kitchen', label: 'MK' });
+    const t = await request(app).get(url('/print-jobs/targets')).query({ from: 'Main Kitchen' }).set(auth(jwt));
+    assert.ok(!t.body.targets.some((x) => x.printerKey === 'Main Kitchen'), 'the source is excluded');
+    const r = await request(app).post(url('/print-jobs/reroute')).set(auth(jwt)).send({ jobIds: [String(a._id)], toKey: 'bill' });
+    assert.equal(r.body.rerouted, 1, JSON.stringify(r.body));
+    const set = await request(app).post(url('/print-redirects')).set(auth(jwt)).send({ fromKey: 'Main Kitchen', toKey: 'bill' });
+    assert.equal(set.status, 200, JSON.stringify(set.body));
+    const del = await request(app).delete(url(`/print-redirects/${encodeURIComponent('Main Kitchen')}`)).set(auth(jwt));
+    assert.equal(del.status, 200, JSON.stringify(del.body));
+    assert.equal(del.body.testTicket, true);
+    for (const bad of ['', 'a/b', 'x'.repeat(41), 'bad\u0007key']) {
+      const res = await request(app).post(url('/print-redirects')).set(auth(jwt)).send({ fromKey: bad, toKey: 'bill' });
+      assert.equal(res.status, 400, `${JSON.stringify(bad)}: ${res.status}`);
+    }
+  });
+
+  test('two tills setting reroutes for different printers at once: both land (I5)', async () => {
+    const { jwt } = await issueToken('owner');
+    await Restaurant.updateOne({ _id: restaurant._id }, { $set: { 'printAgents.0.printerKeys': ['bill', 'kot-kitchen', 'kot-x', 'kot-y'] } });
+    const [a, b] = await Promise.all([
+      request(app).post(url('/print-redirects')).set(auth(jwt)).send({ fromKey: 'kot-kitchen', toKey: 'bill' }),
+      request(app).post(url('/print-redirects')).set(auth(jwt)).send({ fromKey: 'kot-x', toKey: 'kot-y' }),
+    ]);
+    assert.equal(a.status, 200, JSON.stringify(a.body));
+    assert.equal(b.status, 200, JSON.stringify(b.body));
+    const doc = await Restaurant.findById(restaurant._id).lean();
+    assert.deepEqual(doc.printRedirects.map((r) => r.fromKey).sort(), ['kot-kitchen', 'kot-x']);
+    assert.equal(doc.printRedirectsRev, 2);
+  });
+
+  test('every set/clear tells the other server processes to drop their cache (I1), even if the adapter cannot', async () => {
+    const { jwt } = await issueToken('owner');
+    const io = fakeIo();
+    await withIo(io, async () => {
+      await request(app).post(url('/print-redirects')).set(auth(jwt)).send({ fromKey: 'kot-kitchen', toKey: 'bill' });
+      await request(app).delete(url('/print-redirects/kot-kitchen')).set(auth(jwt));
+    });
+    assert.deepEqual(io.serverSide.map((e) => [e.event, e.args[0]]), [
+      ['print:redirect_invalidate', String(restaurant._id)],
+      ['print:redirect_invalidate', String(restaurant._id)],
+    ]);
+    const throwing = fakeIo({ serverSideEmit: () => { throw new Error('does not support serverSideEmit()'); } });
+    const res = await withIo(throwing, () => request(app).post(url('/print-redirects')).set(auth(jwt)).send({ fromKey: 'kot-kitchen', toKey: 'bill' }));
+    assert.equal(res.status, 200);
+  });
+
+  test('stopping a reroute that is not there writes and emits nothing (M2)', async () => {
+    const { jwt } = await issueToken('owner');
+    const io = fakeIo();
+    const res = await withIo(io, () => request(app).delete(url('/print-redirects/kot-kitchen')).set(auth(jwt)));
+    assert.equal(res.status, 200);
+    assert.deepEqual(io.emitted, []);
+    assert.deepEqual(io.serverSide, []);
+    assert.equal((await Restaurant.findById(restaurant._id).lean()).printRedirectsRev ?? 0, 0);
+  });
+
+  test('the Stop slip says REROUTING STOPPED and names the printer (M4)', async () => {
+    const { jwt } = await issueToken('owner');
+    await request(app).post(url('/print-redirects')).set(auth(jwt)).send({ fromKey: 'kot-kitchen', toKey: 'bill' });
+    await request(app).delete(url('/print-redirects/kot-kitchen')).set(auth(jwt));
+    const slip = await PrintJob.findOne({ restaurantId: restaurant._id, label: /rerouting stopped/i }).lean();
+    const text = Buffer.from(slip.payload, 'base64').toString('binary');
+    assert.match(text, /REROUTING STOPPED/);
+    assert.match(text, /Kitchen printer \(kot-kitchen\) is back in use/);
+    assert.doesNotMatch(text, /PAPER WIDTH CHECK/);
+  });
+
+  test('Settings test print always goes to the printer asked for, even while rerouted (I3)', async () => {
+    const { jwt } = await issueToken('owner');
+    const set = await request(app).post(url('/print-redirects')).set(auth(jwt)).send({ fromKey: 'kot', toKey: 'bill' });
+    assert.equal(set.status, 200, JSON.stringify(set.body));
+    // A normal KOT for kot IS rerouted...
+    const normal = await queuePrintJob(restaurant._id, Buffer.from('x'), { type: 'kot', printerKey: 'kot' });
+    assert.equal(normal.printerKey, 'bill');
+    // ...the owner's test print is not.
+    const res = await request(app).post('/api/v1/restaurants/me/settings/test-print?type=kot').set(auth(jwt));
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const slip = await PrintJob.findOne({ restaurantId: restaurant._id, label: 'Test KOT' }).lean();
+    assert.equal(slip.printerKey, 'kot');
+    assert.equal(slip.redirectedFrom, undefined);
   });
 });

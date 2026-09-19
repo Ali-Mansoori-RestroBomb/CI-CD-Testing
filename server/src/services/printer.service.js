@@ -5,7 +5,7 @@ import { billPaymentState } from '../utils/billPaymentState.js';
 import { agentRoom, agentKeyRoom } from '../sockets/rooms.js';
 import { areaPrintersFor } from '../utils/areaPrinters.js';
 import { notifyPrintFailed } from './printAlerts.service.js';
-import { resolvePrinterRedirect } from './printRedirect.service.js';
+import { resolvePrinterRedirect, withRerouteHeader, printerName } from './printRedirect.service.js';
 
 let _io = null;
 /** Injected from server.js — used to push print jobs to WebSocket print agents (PRINT_MODE=relay). */
@@ -642,6 +642,30 @@ export function buildEscPosCalibration(restaurant) {
   ]);
 }
 
+/**
+ * The slip sent to a printer when staff stop rerouting its tickets elsewhere
+ * (failed-print alerts): proof it prints again, with no order content a busy
+ * kitchen could mistake for a ticket.
+ */
+export function buildEscPosRerouteStopped(restaurant, printerKey, at = new Date()) {
+  const cols = receiptCols(restaurant);
+  let when = '';
+  try {
+    when = at.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', timeZone: restaurant?.settings?.timezone || 'Asia/Kolkata' });
+  } catch {
+    when = at.toISOString().slice(11, 16);
+  }
+  return Buffer.concat([
+    bufInit(),
+    bufAlign(1), bufBold(true), bufLine('REROUTING STOPPED'), bufBold(false), bufAlign(0),
+    bufLine(''),
+    bufLine(`${printerName(printerKey)} (${printerKey}) is back in use`),
+    bufLine(`New tickets print here again from ${when}.`),
+    sepLine(cols),
+    bufCut(),
+  ]);
+}
+
 export function buildEscPosOrderReceipt(order, restaurant) {
   return Buffer.concat([bufInit(), escPosOrderBody(order, restaurant), bufCut()]);
 }
@@ -920,7 +944,9 @@ export async function queuePrintJob(restaurantId, buffer, opts = {}) {
     restaurantId,
     type: opts.type || 'receipt',
     printerKey: route.printerKey,
-    payload: buffer.toString('base64'),
+    // A redirected ticket says so on paper (bold "REROUTED FROM ..." on top).
+    // Every other job's payload is the caller's bytes, untouched.
+    payload: (route.redirectedFrom ? withRerouteHeader(buffer, route.redirectedFrom) : buffer).toString('base64'),
     label: opts.label || 'Print job',
     ...(route.redirectedFrom ? { redirectedFrom: route.redirectedFrom } : {}),
   });

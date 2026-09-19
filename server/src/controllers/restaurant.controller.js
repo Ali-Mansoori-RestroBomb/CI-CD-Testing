@@ -567,6 +567,9 @@ export async function testPrint(req, res, next) {
       type: variant === 'kot' ? 'kot' : 'receipt',
       printerKey: variant === 'kot' ? 'kot' : 'bill',
       label,
+      // A test print is a diagnostic of THIS printer: never follow a reroute
+      // (owner-approved 2026-09-19), or fixing the printer cannot be checked.
+      skipRedirect: true,
     });
     console.log(`[test-print] Restaurant ${restaurantId} test ${variant} queued`);
     res.json({ success: true, message: `${label} sent` });

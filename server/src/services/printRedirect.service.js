@@ -18,12 +18,15 @@ import Restaurant from '../models/Restaurant.js';
 import PrintJob from '../models/PrintJob.js';
 import { businessWindow } from '../utils/businessWindow.js';
 import { businessDayKey } from '../utils/analyticsPeriod.js';
+import { agentKeyRoom } from '../sockets/rooms.js';
 
 const CACHE_TTL_MS = 30 * 1000;
 /** Same "connected" rule as GET /restaurants/me/print-agent/status. */
 export const AGENT_STALE_MS = 90 * 1000;
-/** A target must have printed its most recent job within this window. */
+/** A target is judged by its jobs in this window. */
 export const TARGET_RECENT_MS = 30 * 60 * 1000;
+/** A pending job younger than this is in flight and says nothing yet; older, it counts against. */
+export const TARGET_IN_FLIGHT_MS = 2 * 60 * 1000;
 
 /** rid → { flag: boolean, redirects: [], at: number } */
 const cache = new Map();
@@ -32,6 +35,83 @@ const cache = new Map();
 export function invalidateRedirectCache(restaurantId) {
   if (restaurantId === undefined) cache.clear();
   else cache.delete(String(restaurantId));
+}
+
+/**
+ * Cluster mode: the cache above is per process. The redirect endpoints call
+ * `broadcastRedirectInvalidate` so EVERY process drops its entry at once —
+ * most importantly on Stop, where a stale worker would keep sending KOTs to the
+ * target printer after staff were told the original is back.
+ */
+export const REDIRECT_INVALIDATE_EVENT = 'print:redirect_invalidate';
+
+/** Called once per process (server.js): clear the cache when any process says so. */
+export function attachRedirectInvalidation(io) {
+  if (!io?.on) return;
+  io.on(REDIRECT_INVALIDATE_EVENT, (restaurantId) => {
+    if (restaurantId) invalidateRedirectCache(restaurantId);
+  });
+}
+
+/**
+ * Tell the other server processes to drop their cached redirects for this
+ * restaurant. The in-memory adapter (no cluster) throws "does not support
+ * serverSideEmit()" — there is no other process then, so that is fine.
+ */
+export function broadcastRedirectInvalidate(io, restaurantId) {
+  try {
+    io?.serverSideEmit?.(REDIRECT_INVALIDATE_EVENT, String(restaurantId));
+  } catch {
+    /* single process: nothing else to tell */
+  }
+}
+
+/**
+ * What staff call a printer: `bill` → "Bill printer", `kot` → "Kitchen printer",
+ * `kot-bar` → "Bar printer", `area-ac-1` → "ac-1 printer", else "<key> printer".
+ * Mirrors printerLabel in client/src/components/PrintFailureBanner.jsx.
+ */
+export function printerName(key) {
+  const k = String(key || 'bill');
+  if (k === 'bill') return 'Bill printer';
+  if (k === 'kot') return 'Kitchen printer';
+  if (k.startsWith('kot-') && k.length > 4) {
+    const x = k.slice(4);
+    return `${x.charAt(0).toUpperCase()}${x.slice(1)} printer`;
+  }
+  if (k.startsWith('area-') && k.length > 5) return `${k.slice(5)} printer`;
+  return `${k} printer`;
+}
+
+const ESC_INIT = Buffer.from([0x1b, 0x40]);
+const BOLD_ON = Buffer.from([0x1b, 0x45, 0x01]);
+const BOLD_OFF = Buffer.from([0x1b, 0x45, 0x00]);
+/** Same sanitising as printer.service's bufLine: ASCII only on the wire. */
+const asciiLine = (text) => Buffer.from(`${String(text ?? '').replace(/[^\x20-\x7E]/g, '?')}\n`, 'utf8');
+
+/**
+ * Put a bold "REROUTED FROM <printer> (<key>)" line and a blank line on top of a
+ * ticket that is printing somewhere other than where it was meant to, so the
+ * cook at the target printer knows whose ticket it is (owner-approved
+ * 2026-09-19).
+ *
+ * ESC @ resets the printer, so there must be exactly one and it must come
+ * first: if the payload starts with it, the header goes right after it;
+ * otherwise init + header go in front. A PDF payload is left alone.
+ */
+export function withRerouteHeader(buffer, fromKey) {
+  const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer || '');
+  if (buf.subarray(0, 4).toString('latin1') === '%PDF') return buf;
+  const header = Buffer.concat([
+    BOLD_ON,
+    asciiLine(`REROUTED FROM ${printerName(fromKey)} (${fromKey})`),
+    BOLD_OFF,
+    asciiLine(''),
+  ]);
+  const startsWithInit = buf.length >= 2 && buf[0] === 0x1b && buf[1] === 0x40;
+  return startsWithInit
+    ? Buffer.concat([ESC_INIT, header, buf.subarray(2)])
+    : Buffer.concat([ESC_INIT, header, buf]);
 }
 
 /** The redirects that are in force at `now`. */
@@ -97,35 +177,66 @@ export function endOfBusinessDay(restaurant, now = new Date()) {
 
 /**
  * Printers staff may send `fromKey`'s tickets to right now:
- *   - held by a paired agent that is connected (lastSeenAt within 90 s), and
- *   - whose most recent job in the last 30 minutes PRINTED, and
- *   - that is not `fromKey`, and is not itself being rerouted.
+ *   - some paired agent holding the key is connected — a live socket in the
+ *     key's agent room (the room queuePrintJob addresses), else its
+ *     `lastSeenAt` within 90 s;
+ *   - the key's latest SETTLED job in the last 30 minutes is not a failure.
+ *     Settled = printed or failed, or pending for more than 2 minutes (a stuck
+ *     job counts against). A job still in flight says nothing yet, so a busy
+ *     printer — or one that just received a reroute — stays eligible;
+ *   - not `fromKey`, and not itself being rerouted.
+ * A connected printer with no settled job in 30 minutes is offered as
+ * `untested: true` (nothing says it is broken; a wrong pick shows up red under
+ * that printer, never silently).
  *
- * @param {object} restaurant lean doc with printAgents and printRedirects
- * @returns {Promise<Array<{ printerKey: string, lastPrintedAt: Date }>>}
+ * @param {object} restaurant lean doc with _id, printAgents and printRedirects
+ * @param {import('socket.io').Server} [io] for the key-room check
+ * @returns {Promise<Array<{ printerKey: string, lastPrintedAt: Date|null, untested: boolean }>>}
  */
-export async function eligibleTargets(restaurant, fromKey, now = Date.now()) {
-  const live = (restaurant?.printAgents || []).filter(
-    (a) => a?.lastSeenAt && now - new Date(a.lastSeenAt).getTime() < AGENT_STALE_MS
-  );
+export async function eligibleTargets(restaurant, fromKey, now = Date.now(), io = null) {
+  const agents = restaurant?.printAgents || [];
   const redirectedAway = new Set(activeRedirects(restaurant?.printRedirects, now).map((r) => r.fromKey));
-  const keys = [...new Set(live.flatMap((a) => (a.printerKeys || []).map(String)))]
+  const keys = [...new Set(agents.flatMap((a) => (a?.printerKeys || []).map(String)))]
     .filter((k) => k && k !== fromKey && !redirectedAway.has(k));
   if (!keys.length) return [];
+
+  const fresh = (a) => a?.lastSeenAt && now - new Date(a.lastSeenAt).getTime() < AGENT_STALE_MS;
+  const connected = [];
+  for (const key of keys) {
+    let live = agents.some((a) => fresh(a) && (a.printerKeys || []).map(String).includes(key));
+    if (!live && io?.in) {
+      try {
+        // eslint-disable-next-line no-await-in-loop -- a handful of keys per outlet
+        live = (await io.in(agentKeyRoom(restaurant._id, key)).fetchSockets()).length > 0;
+      } catch {
+        live = false;
+      }
+    }
+    if (live) connected.push(key);
+  }
+  if (!connected.length) return [];
 
   const latest = await PrintJob.aggregate([
     {
       $match: {
         restaurantId: restaurant._id,
-        printerKey: { $in: keys },
+        printerKey: { $in: connected },
         createdAt: { $gte: new Date(now - TARGET_RECENT_MS) },
+        $or: [
+          { status: { $in: ['printed', 'failed'] } },
+          { status: 'pending', createdAt: { $lt: new Date(now - TARGET_IN_FLIGHT_MS) } },
+        ],
       },
     },
     { $sort: { createdAt: -1 } },
     { $group: { _id: '$printerKey', status: { $first: '$status' }, printedAt: { $first: '$printedAt' } } },
   ]);
-  return latest
-    .filter((l) => l.status === 'printed')
-    .map((l) => ({ printerKey: l._id, lastPrintedAt: l.printedAt || null }))
-    .sort((a, b) => keys.indexOf(a.printerKey) - keys.indexOf(b.printerKey));
+  const byKey = new Map(latest.map((l) => [l._id, l]));
+  const out = [];
+  for (const key of connected) {
+    const l = byKey.get(key);
+    if (!l) out.push({ printerKey: key, lastPrintedAt: null, untested: true });
+    else if (l.status === 'printed') out.push({ printerKey: key, lastPrintedAt: l.printedAt || null, untested: false });
+  }
+  return out;
 }

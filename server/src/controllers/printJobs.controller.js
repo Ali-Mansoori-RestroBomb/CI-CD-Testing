@@ -13,7 +13,7 @@
 import mongoose from 'mongoose';
 import PrintJob from '../models/PrintJob.js';
 import Restaurant from '../models/Restaurant.js';
-import { queuePrintJob, buildEscPosCalibration } from '../services/printer.service.js';
+import { queuePrintJob, buildEscPosRerouteStopped } from '../services/printer.service.js';
 import { emitPrintResolved, emitRedirectChanged } from '../services/printAlerts.service.js';
 import {
   activeRedirects,
@@ -21,6 +21,8 @@ import {
   eligibleTargets,
   endOfBusinessDay,
   invalidateRedirectCache,
+  broadcastRedirectInvalidate,
+  withRerouteHeader,
 } from '../services/printRedirect.service.js';
 import { agentRoom } from '../sockets/rooms.js';
 
@@ -75,9 +77,20 @@ const PRINTING_OFF = {
   code: 'PRINTING_OFF',
 };
 
-/** A printer key as staff can send it: short, no spaces or path characters. */
-const PRINTER_KEY_RX = /^[A-Za-z0-9_-]{1,64}$/;
-const validKey = (k) => typeof k === 'string' && PRINTER_KEY_RX.test(k);
+/**
+ * A printer key as the system stores it: agent keys and station keys are only
+ * `trim().slice(0, 40)` on write (restaurant.controller.js), and area / Windows
+ * printer names are free text — so "Main Kitchen" or "hall.2" are real keys.
+ * Accept 1–40 characters after trim, no control characters, no '/'.
+ * Returns the trimmed key, or null.
+ */
+function normKey(k) {
+  if (typeof k !== 'string') return null;
+  const t = k.trim();
+  if (!t || t.length > 40) return null;
+  if (/[\u0000-\u001f\u007f/]/.test(t)) return null;
+  return t;
+}
 
 const notEnabled = (res) => res.status(404).json({ error: 'Print failure alerts are not enabled for this restaurant' });
 
@@ -243,12 +256,17 @@ async function reprintJobs(req, restaurantId, ids, { toKey } = {}) {
     let copy;
     try {
       // eslint-disable-next-line no-await-in-loop
-      copy = await queuePrintJob(restaurantId, Buffer.from(claimed.payload, 'base64'), {
-        type: claimed.type,
-        printerKey: toKey || claimed.printerKey,
-        label: claimed.label,
-        ...(toKey ? { skipRedirect: true } : {}),
-      });
+      const bytes = Buffer.from(claimed.payload, 'base64');
+      copy = await queuePrintJob(restaurantId,
+        // A rerouted copy says whose ticket it is. A job that was already
+        // redirected carries that header in its payload — never stamp twice.
+        toKey && !claimed.redirectedFrom ? withRerouteHeader(bytes, claimed.printerKey) : bytes,
+        {
+          type: claimed.type,
+          printerKey: toKey || claimed.printerKey,
+          label: claimed.label,
+          ...(toKey ? { skipRedirect: true } : {}),
+        });
     } catch (err) {
       // No copy was queued: release the claim so the job can be retried.
       console.error(`[printJobs] reprint of ${claimed._id} failed:`, err.message);
@@ -372,8 +390,8 @@ export async function listTargets(req, res, next) {
     const restaurantId = assertRestaurantMatch(req);
     const doc = await loadIfEnabled(restaurantId, TARGET_FIELDS);
     if (!doc) return notEnabled(res);
-    const from = validKey(req.query.from) ? req.query.from : null;
-    const targets = await eligibleTargets(doc, from);
+    const from = normKey(req.query.from);
+    const targets = await eligibleTargets(doc, from, Date.now(), req.app?.get?.('io'));
     res.json({ targets });
   } catch (err) {
     next(err);
@@ -393,11 +411,11 @@ export async function rerouteJobs(req, res, next) {
     if (!doc) return notEnabled(res);
     const parsed = parseJobIds(req.body);
     if (parsed.error) return res.status(400).json({ error: parsed.error });
-    const { toKey } = req.body || {};
-    if (!validKey(toKey)) return res.status(400).json({ error: 'toKey must be a printer key' });
+    const toKey = normKey(req.body?.toKey);
+    if (!toKey) return res.status(400).json({ error: 'toKey must be a printer key' });
     if ((doc.settings?.printerType || 'none') === 'none') return res.status(409).json(PRINTING_OFF);
 
-    const targets = await eligibleTargets(doc, null);
+    const targets = await eligibleTargets(doc, null, Date.now(), req.app?.get?.('io'));
     if (!targets.some((t) => t.printerKey === toKey)) return res.status(409).json(notATarget(toKey));
 
     const out = await reprintJobs(req, restaurantId, parsed.ids, { toKey });
@@ -410,6 +428,9 @@ export async function rerouteJobs(req, res, next) {
 /** Tell every till, and drop this process's cached copy at once. */
 function redirectsChanged(req, restaurantId, list) {
   invalidateRedirectCache(restaurantId);
+  // …and every other server process (cluster): a stale worker after Stop would
+  // keep sending KOTs to the target printer nobody is watching any more.
+  broadcastRedirectInvalidate(req.app?.get?.('io'), restaurantId);
   const redirects = activeRedirects(list).map(publicRedirect);
   emitRedirectChanged(req.app?.get?.('io'), restaurantId, redirects);
   return redirects;
@@ -426,39 +447,70 @@ function redirectsChanged(req, restaurantId, list) {
 export async function setRedirect(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
-    const doc = await loadIfEnabled(
-      restaurantId,
-      `settings.printerType settings.timezone settings.businessDayStart ${TARGET_FIELDS}`
-    );
-    if (!doc) return notEnabled(res);
-    const { fromKey, toKey } = req.body || {};
-    if (!validKey(fromKey) || !validKey(toKey)) return res.status(400).json({ error: 'fromKey and toKey must be printer keys' });
-    if (fromKey === toKey) return res.status(400).json({ error: 'A printer cannot be rerouted to itself' });
-    if ((doc.settings?.printerType || 'none') === 'none') return res.status(409).json(PRINTING_OFF);
-
-    const now = Date.now();
-    const current = activeRedirects(doc.printRedirects, now);
-    const others = current.filter((r) => r.fromKey !== fromKey);
-    if (others.some((r) => r.fromKey === toKey)) {
-      return res.status(409).json({ error: `${toKey} is itself being rerouted — pick a printer that is working.`, code: 'REDIRECT_CHAIN' });
-    }
-    if (others.some((r) => r.toKey === fromKey)) {
-      return res.status(409).json({ error: `${fromKey} is already receiving another printer's tickets — stop that reroute first.`, code: 'REDIRECT_CHAIN' });
-    }
-    const targets = await eligibleTargets(doc, fromKey, now);
-    if (!targets.some((t) => t.printerKey === toKey)) return res.status(409).json(notATarget(toKey));
-
-    const entry = { fromKey, toKey, setAt: new Date(now), expiresAt: endOfBusinessDay(doc, new Date(now)) };
+    const fromKey = normKey(req.body?.fromKey);
+    const toKey = normKey(req.body?.toKey);
     const actor = actorId(req);
-    if (actor) entry.setBy = actor;
-    // Rewrite the whole (small) list: drops expired entries and any earlier
-    // redirect for this printer in the same write.
-    const next = [...others, entry];
-    await Restaurant.updateOne({ _id: restaurantId }, { $set: { printRedirects: next } });
-    res.json({ redirects: redirectsChanged(req, restaurantId, next) });
+    const io = req.app?.get?.('io');
+    const outcome = await casRedirects(restaurantId, SET_FIELDS, async (doc) => {
+      if (!fromKey || !toKey) return { status: 400, body: { error: 'fromKey and toKey must be printer keys' } };
+      if (fromKey === toKey) return { status: 400, body: { error: 'A printer cannot be rerouted to itself' } };
+      if ((doc.settings?.printerType || 'none') === 'none') return { status: 409, body: PRINTING_OFF };
+      const now = Date.now();
+      const others = activeRedirects(doc.printRedirects, now).filter((r) => r.fromKey !== fromKey);
+      if (others.some((r) => r.fromKey === toKey)) {
+        return { status: 409, body: { error: `${toKey} is itself being rerouted — pick a printer that is working.`, code: 'REDIRECT_CHAIN' } };
+      }
+      if (others.some((r) => r.toKey === fromKey)) {
+        return { status: 409, body: { error: `${fromKey} is already receiving another printer's tickets — stop that reroute first.`, code: 'REDIRECT_CHAIN' } };
+      }
+      const targets = await eligibleTargets(doc, fromKey, now, io);
+      if (!targets.some((t) => t.printerKey === toKey)) return { status: 409, body: notATarget(toKey) };
+      const entry = { fromKey, toKey, setAt: new Date(now), expiresAt: endOfBusinessDay(doc, new Date(now)) };
+      if (actor) entry.setBy = actor;
+      return { list: [...others, entry] };
+    });
+    if (outcome.notEnabled) return notEnabled(res);
+    if (outcome.status) return res.status(outcome.status).json(outcome.body);
+    res.json({ redirects: redirectsChanged(req, restaurantId, outcome.list) });
   } catch (err) {
     next(err);
   }
+}
+
+const SET_FIELDS = `printRedirectsRev settings.printerType settings.timezone settings.businessDayStart ${TARGET_FIELDS}`;
+const MAX_CAS_ATTEMPTS = 3;
+
+/**
+ * Read → decide → write the reroute list, as a compare-and-set on
+ * `printRedirectsRev`, so two tills changing reroutes at the same moment cannot
+ * lose one. On a lost race the decision (including the chain checks) is re-run
+ * on a fresh read, up to three times, then 409 REDIRECT_CONFLICT.
+ *
+ * `decide(doc)` returns `{ list }` to write, `{ unchanged: true }` to write
+ * nothing, or `{ status, body }` to refuse.
+ */
+async function casRedirects(restaurantId, fields, decide) {
+  for (let attempt = 0; attempt < MAX_CAS_ATTEMPTS; attempt += 1) {
+    // eslint-disable-next-line no-await-in-loop
+    const doc = await loadIfEnabled(restaurantId, fields);
+    if (!doc) return { notEnabled: true };
+    // eslint-disable-next-line no-await-in-loop
+    const decision = await decide(doc);
+    if (decision.status || decision.unchanged) return { ...decision, doc };
+    const rev = Number(doc.printRedirectsRev) || 0;
+    // A doc from before this field existed has no rev: match that as 0.
+    const revFilter = rev ? { printRedirectsRev: rev } : { printRedirectsRev: { $in: [0, null] } };
+    // eslint-disable-next-line no-await-in-loop
+    const r = await Restaurant.updateOne(
+      { _id: restaurantId, ...revFilter },
+      { $set: { printRedirects: decision.list }, $inc: { printRedirectsRev: 1 } }
+    );
+    if (r.matchedCount) return { list: decision.list, doc };
+  }
+  return {
+    status: 409,
+    body: { error: 'Another till just changed the reroutes. Try again.', code: 'REDIRECT_CONFLICT' },
+  };
 }
 
 /**
@@ -466,27 +518,31 @@ export async function setRedirect(req, res, next) {
  *
  * Stop rerouting: new tickets go back to `fromKey` at once. If a redirect was
  * actually removed, one test slip is sent to `fromKey` so staff can see it is
- * printing again. The slip is the paper-width check from Settings' test print
- * (the `calibration` variant) — no order items on it, so a busy kitchen cannot
- * mistake it for an order the way the sample KOT (fake dishes) could be.
+ * printing again: "REROUTING STOPPED — <printer> is back in use", built with
+ * the receipt ESC/POS helpers, with no order content a kitchen could cook from.
  */
 export async function clearRedirect(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
-    const doc = await loadIfEnabled(restaurantId, 'settings printRedirects');
-    if (!doc) return notEnabled(res);
-    const { fromKey } = req.params;
-    if (!validKey(fromKey)) return res.status(400).json({ error: 'Invalid printer key' });
-
-    const had = activeRedirects(doc.printRedirects).some((r) => r.fromKey === fromKey);
-    const next = activeRedirects(doc.printRedirects).filter((r) => r.fromKey !== fromKey);
-    await Restaurant.updateOne({ _id: restaurantId }, { $set: { printRedirects: next } });
-    const redirects = redirectsChanged(req, restaurantId, next);
+    const fromKey = normKey(req.params.fromKey);
+    const outcome = await casRedirects(restaurantId, 'printRedirectsRev settings printRedirects', async (doc) => {
+      if (!fromKey) return { status: 400, body: { error: 'Invalid printer key' } };
+      const current = activeRedirects(doc.printRedirects);
+      // Nothing to stop: no write, no event, no slip.
+      if (!current.some((r) => r.fromKey === fromKey)) return { unchanged: true, list: current };
+      return { list: current.filter((r) => r.fromKey !== fromKey) };
+    });
+    if (outcome.notEnabled) return notEnabled(res);
+    if (outcome.status) return res.status(outcome.status).json(outcome.body);
+    if (outcome.unchanged) {
+      return res.json({ redirects: outcome.list.map(publicRedirect), testTicket: false });
+    }
+    const redirects = redirectsChanged(req, restaurantId, outcome.list);
 
     let testTicket = false;
-    if (had && (doc.settings?.printerType || 'none') !== 'none') {
+    if ((outcome.doc.settings?.printerType || 'none') !== 'none') {
       try {
-        await queuePrintJob(restaurantId, buildEscPosCalibration(doc), {
+        await queuePrintJob(restaurantId, buildEscPosRerouteStopped(outcome.doc, fromKey), {
           type: fromKey === 'kot' || fromKey.startsWith('kot-') ? 'kot' : 'receipt',
           printerKey: fromKey,
           label: 'Printer check — rerouting stopped',

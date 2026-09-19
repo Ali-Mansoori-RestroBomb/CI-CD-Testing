@@ -18,6 +18,7 @@ import { attachOrderSocket } from './src/sockets/order.socket.js';
 import { attachFinderSocket } from './src/sockets/finder.socket.js';
 import { setIO } from './src/sockets/io.js';
 import { setPrinterIo } from './src/services/printer.service.js';
+import { attachRedirectInvalidation } from './src/services/printRedirect.service.js';
 import { startComplaintEscalationCron, startWhatsAppReviewNudgeCron, startDigestCron, startMarketingWeeklyReportCron, startMarketingWinbackCron, startMoodPresetsCron, startPaymentTimeoutCron, startTableSessionIdleCron, startTokenRolloverCron, startWaveFireInterval, startDelayNotificationCron, startCooccurrenceCron, startStockResetCron, startFrequentItemsCron, startPeakHourPrepWhatsAppCron, startDailyPulseCron, startAwarenessProfileCron, startDeadHourOfferCron, startChurnScanCron, startPrepPredictorCron, startHealthScoreCron, startAlertCron, startOverdueCron, startMrrSnapshotCron, startDailyStockReminderCron, startCashRegisterReminderCron, startInventoryAlertScanCron, startSessionCleanupCron, startAggregatorPollingCron, startAggregatorReconcileCron, startDynoStalePendingCron, startManualAvailabilityExpiryCron, startOrphanRecipeCleanupCron } from './src/services/cron.service.js';
 import { startNotificationCron } from './src/services/notificationCron.service.js';
 
@@ -68,6 +69,9 @@ setIO(io);
 attachOrderSocket(io);
 attachFinderSocket(io, { groupColl: () => mongoose.connection.db.collection('finder_groups') });
 setPrinterIo(io);
+// Failed-print reroutes: every process drops its cached redirects when any
+// process changes them (cluster mode; a no-op on the in-memory adapter).
+attachRedirectInvalidation(io);
 
 connectDB().then(() => {
   // Dev opt-out: a local server sharing prod Mongo must NOT run crons (they would

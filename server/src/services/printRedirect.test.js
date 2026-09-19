@@ -130,3 +130,75 @@ describe('the lookup is cached per restaurant', () => {
     }
   });
 });
+
+// ── Round 4 ────────────────────────────────────────────────────────────────
+
+const ESC_AT = Buffer.from([0x1b, 0x40]);
+const BOLD_ON = Buffer.from([0x1b, 0x45, 0x01]);
+const BOLD_OFF = Buffer.from([0x1b, 0x45, 0x00]);
+const header = (text) => Buffer.concat([BOLD_ON, Buffer.from(`${text}\n`, 'utf8'), BOLD_OFF, Buffer.from('\n', 'utf8')]);
+
+describe('rerouted tickets say so on paper (owner-approved 2026-09-19)', () => {
+  test('payload starting with ESC @: the header goes right after it, no second init', () => {
+    const body = Buffer.from('\x1b@KOT BODY\n', 'binary');
+    const out = redirect.withRerouteHeader(body, 'kot-kitchen');
+    assert.deepEqual(out, Buffer.concat([ESC_AT, header('REROUTED FROM Kitchen printer (kot-kitchen)'), Buffer.from('KOT BODY\n', 'binary')]));
+  });
+
+  test('payload without an init: init + header go in front', () => {
+    const body = Buffer.from('BILL BODY\n', 'binary');
+    const out = redirect.withRerouteHeader(body, 'kot-bar');
+    assert.deepEqual(out, Buffer.concat([ESC_AT, header('REROUTED FROM Bar printer (kot-bar)'), body]));
+  });
+
+  test('a PDF is never touched; non-ASCII in a key is made printable', () => {
+    const pdf = Buffer.from('%PDF-1.4 ...', 'binary');
+    assert.deepEqual(redirect.withRerouteHeader(pdf, 'bill'), pdf);
+    const out = redirect.withRerouteHeader(Buffer.from('x'), 'Käse');
+    assert.ok(!/[^\x00-\x7f]/.test(out.toString('binary')), 'ASCII only on the wire');
+  });
+
+  test('queuePrintJob: a redirected job carries the header; a normal job is byte-identical', async () => {
+    await seed({ redirects: [active('kot-kitchen', 'bill')] });
+    const body = Buffer.from('\x1b@KOT BODY\n', 'binary');
+    const redirected = await queuePrintJob(restaurant._id, body, { type: 'kot', printerKey: 'kot-kitchen' });
+    assert.deepEqual(Buffer.from(redirected.payload, 'base64'), redirect.withRerouteHeader(body, 'kot-kitchen'));
+    const normal = await queuePrintJob(restaurant._id, body, { type: 'kot', printerKey: 'kot-bar' });
+    assert.equal(normal.payload, body.toString('base64'));
+    const skipped = await queuePrintJob(restaurant._id, body, { type: 'kot', printerKey: 'kot-kitchen', skipRedirect: true });
+    assert.equal(skipped.payload, body.toString('base64'));
+  });
+
+  test('friendly names: kot → Kitchen printer, kot-<x> → <X> printer', () => {
+    assert.equal(redirect.printerName('bill'), 'Bill printer');
+    assert.equal(redirect.printerName('kot'), 'Kitchen printer');
+    assert.equal(redirect.printerName('kot-kitchen'), 'Kitchen printer');
+    assert.equal(redirect.printerName('kot-bar'), 'Bar printer');
+    assert.equal(redirect.printerName('area-ac-1'), 'ac-1 printer');
+    assert.equal(redirect.printerName('Main Kitchen'), 'Main Kitchen printer');
+  });
+});
+
+describe('cross-process cache invalidation', () => {
+  test('every process clears its cache on print:redirect_invalidate', async () => {
+    const handlers = {};
+    redirect.attachRedirectInvalidation({ on: (ev, fn) => { handlers[ev] = fn; } });
+    assert.equal(typeof handlers['print:redirect_invalidate'], 'function');
+
+    const first = await queuePrintJob(restaurant._id, Buffer.from('x'), { type: 'kot', printerKey: 'kot-kitchen' });
+    assert.equal(first.printerKey, 'kot-kitchen');
+    await Restaurant.updateOne({ _id: restaurant._id }, { $set: { printRedirects: [active('kot-kitchen', 'bill')] } });
+    // Another worker set it: this one hears the invalidation.
+    handlers['print:redirect_invalidate'](String(restaurant._id));
+    const after = await queuePrintJob(restaurant._id, Buffer.from('x'), { type: 'kot', printerKey: 'kot-kitchen' });
+    assert.equal(after.printerKey, 'bill');
+  });
+
+  test('broadcastRedirectInvalidate survives the in-memory adapter throwing', () => {
+    const calls = [];
+    redirect.broadcastRedirectInvalidate({ serverSideEmit: (ev, rid) => calls.push([ev, rid]) }, 'r1');
+    assert.deepEqual(calls, [['print:redirect_invalidate', 'r1']]);
+    assert.doesNotThrow(() => redirect.broadcastRedirectInvalidate({ serverSideEmit: () => { throw new Error('does not support serverSideEmit()'); } }, 'r1'));
+    assert.doesNotThrow(() => redirect.broadcastRedirectInvalidate(null, 'r1'));
+  });
+});

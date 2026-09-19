@@ -1103,6 +1103,8 @@ const RestaurantSchema = new Schema(
       }],
       default: [],
     },
+    /** Compare-and-set counter for printRedirects: two tills changing reroutes at once cannot lose one. */
+    printRedirectsRev: { type: Number, default: 0 },
     // Mutable de-dup state for cash-register open/close reminders — the business-day
     // key (YYYY-MM-DD) each reminder was last sent, so we push at most once per day.
     cashRegisterReminderState: {
