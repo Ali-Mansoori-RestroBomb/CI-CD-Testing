@@ -4,6 +4,7 @@ import { isItemVoided, computeSessionBill, mergeBillLines } from './sessionBill.
 import { billPaymentState } from '../utils/billPaymentState.js';
 import { agentRoom, agentKeyRoom } from '../sockets/rooms.js';
 import { areaPrintersFor } from '../utils/areaPrinters.js';
+import { notifyPrintFailed } from './printAlerts.service.js';
 
 let _io = null;
 /** Injected from server.js — used to push print jobs to WebSocket print agents (PRINT_MODE=relay). */
@@ -958,6 +959,10 @@ export async function queuePrintJob(restaurantId, buffer, opts = {}) {
         // No agent connected at all. The job stays pending and is replayed by the
         // print-agent connect handler in the socket layer when one next appears.
         console.warn(`[printer] no print agent connected for ${job.printerKey}; job ${job._id} left pending`);
+        // Failed-print alerts: tell staff the ticket is WAITING (it still prints
+        // if an agent reconnects within the pending window). Not awaited, never
+        // throws, and a no-op unless flags.printFailureAlerts is on.
+        notifyPrintFailed(_io, restaurantId, job, { reason: 'no_agent', error: 'No print agent connected' });
       }
     } catch (err) {
       // Adapter hiccup (Redis in cluster mode) — a print must not depend on it.

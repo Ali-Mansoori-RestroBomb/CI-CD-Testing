@@ -1076,6 +1076,14 @@ const RestaurantSchema = new Schema(
       /** The LAN hub (offline Phase 2). Off everywhere until switched on per outlet —
        *  see docs/superpowers/specs/2026-09-02-offline-hub-design.md §14. */
       offlineHub: { type: Boolean, default: false },
+      /**
+       * Failed-print alert banner + one-tap reprint. A failed agent ack (or a job
+       * queued with no agent connected) raises `print:failed` to staff screens,
+       * and /print-jobs/* lists, reprints and dismisses those jobs. OFF means no
+       * new socket events, the endpoints answer 404, and no banner — printing
+       * itself is identical either way. Plan: 2026-09-19-print-failure-alert.md.
+       */
+      printFailureAlerts: { type: Boolean, default: false },
     },
     // Mutable de-dup state for cash-register open/close reminders — the business-day
     // key (YYYY-MM-DD) each reminder was last sent, so we push at most once per day.
