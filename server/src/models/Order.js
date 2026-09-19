@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import readCacheInvalidation from './plugins/readCacheInvalidation.js';
 import { getNextToken } from '../services/token.service.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
 import OrderNumberCounter from './OrderNumberCounter.js';
@@ -706,5 +707,8 @@ OrderSchema.index(
   { restaurantId: 1, dynoStatusCode: 1, dynoStatusUpdatedAt: -1 },
   { sparse: true }
 );
+
+// Shared board reads (services/readCoalescer.js) are invalidated on every write.
+OrderSchema.plugin(readCacheInvalidation);
 
 export default mongoose.model('Order', OrderSchema);
