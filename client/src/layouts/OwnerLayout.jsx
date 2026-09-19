@@ -17,6 +17,7 @@ import AskSpotlight from '../components/owner/AskSpotlight.jsx';
 import AskPanel from '../components/owner/AskPanel.jsx';
 import AgentStatusPill from '../components/owner/AgentStatusPill.jsx';
 import PrinterModeMigrationBanner from '../components/owner/PrinterModeMigrationBanner.jsx';
+import PrintFailureBanner from '../components/PrintFailureBanner.jsx';
 import { RestaurantProvider } from '../context/RestaurantContext.jsx';
 import ShortcutsPanel from '../components/owner/ShortcutsPanel.jsx';
 import useGoToShortcuts from '../hooks/useGoToShortcuts.js';
@@ -589,6 +590,8 @@ export default function OwnerLayout() {
             agentStatusPill={<AgentStatusPill printerType={restaurant?.settings?.printerType} />}
             headerRight={askBarShown ? null : bellEl}
             groupBar={<GroupBanner />}
+            // Renders nothing unless flags.printFailureAlerts is on.
+            alertBar={<PrintFailureBanner />}
             topBar={askBarShown ? <div className="hidden md:block"><AskSpotlight onAsk={handleAskFromSpotlight} rightSlot={bellEl} /></div> : null}
             ticker={
               restaurant && ['owner', 'manager', 'cashier'].includes(role) && (

@@ -15,6 +15,7 @@ import { useAuthStore } from '../../../store/authStore.js';
 import BrandLoader from '../../../components/ui/BrandLoader.jsx';
 import SignedInAvatar from '../../../components/ui/SignedInAvatar.jsx';
 import { RestaurantProvider } from '../../../context/RestaurantContext.jsx';
+import PrintFailureBanner from '../../../components/PrintFailureBanner.jsx';
 import SpotMapPage from './SpotMapPage.jsx';
 import CashDrawerReminderModal from '../../../components/CashDrawerReminderModal.jsx';
 import { useWakeLock } from '../../../hooks/useWakeLock.js';
@@ -191,6 +192,14 @@ export default function FullScreenPos() {
         {!(activeView === 'pos' && hasOwnHeaderAvatar) && (
           <SignedInAvatar user={user} className="absolute top-2 left-2 z-[60] shadow-sm" />
         )}
+
+        {/* ── Failed-print alert — floats under the corner controls so it never
+            hides Exit/fullscreen, over every view. Renders nothing unless
+            flags.printFailureAlerts is on and a printer is actually failing. ── */}
+        <PrintFailureBanner
+          floating
+          className="absolute left-1/2 top-14 z-[70] w-[min(44rem,calc(100%-1rem))] -translate-x-1/2"
+        />
 
         {/* ── Corner control bar — top-right, unobtrusive ── */}
         <div className="absolute top-2 right-2 z-[60] flex items-center gap-1.5">

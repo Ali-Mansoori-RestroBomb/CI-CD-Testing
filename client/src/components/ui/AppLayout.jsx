@@ -229,7 +229,7 @@ function IconExpandRight() {
   );
 }
 
-export default function AppLayout({ sidebarGroups, sidebarLinks, brandName = 'RestroBomb', userEmail, planLabel, agentStatusPill, headerRight, ticker, topBar, groupBar, bottomTabs = [], mobileActions = null }) {
+export default function AppLayout({ sidebarGroups, sidebarLinks, brandName = 'RestroBomb', userEmail, planLabel, agentStatusPill, headerRight, ticker, topBar, groupBar, alertBar = null, bottomTabs = [], mobileActions = null }) {
   const logout = useAuthStore((s) => s.logout);
   const bottomNavHidden = useUiStore((s) => s.bottomNavHidden);
   const navigate = useNavigate();
@@ -533,6 +533,9 @@ export default function AppLayout({ sidebarGroups, sidebarLinks, brandName = 'Re
         {/* Spacer occupies the fixed MobileAppBar's height (h-14) so content still starts
             below it. Mobile-only — the bar is md:hidden and fixed, so it's out of flow. */}
         <div className="h-14 md:hidden" aria-hidden="true" />
+        {/* Operational alerts (e.g. a printer that stopped printing) — first thing
+            in the content area on every page, above the group bar and Ask bar. */}
+        {alertBar}
         {/* Group "acting as branch" bar — sits inside the offset main so it never slides under the sidebar */}
         {groupBar}
         {/* Top bar (Ask bar) — sticky inside the offset main so it never slides under the sidebar */}
