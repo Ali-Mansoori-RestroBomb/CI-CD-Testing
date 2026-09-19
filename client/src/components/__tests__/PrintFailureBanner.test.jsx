@@ -11,11 +11,17 @@ import { render, screen, waitFor, act, fireEvent, within } from '@testing-librar
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const getRef = { current: { jobs: [] } };
+const targetsRef = { current: { targets: [] } };
 const postImpl = { current: null };
+const deleteImpl = { current: null };
 vi.mock('../../api/axiosInstance.js', () => ({
   default: {
-    get: vi.fn(() => (getRef.current instanceof Error ? Promise.reject(getRef.current) : Promise.resolve({ data: getRef.current }))),
+    get: vi.fn((url) => {
+      if (url.includes('/print-jobs/targets')) return Promise.resolve({ data: targetsRef.current });
+      return getRef.current instanceof Error ? Promise.reject(getRef.current) : Promise.resolve({ data: getRef.current });
+    }),
     post: vi.fn((url, body) => postImpl.current(url, body)),
+    delete: vi.fn((url) => deleteImpl.current(url)),
   },
 }));
 
@@ -67,16 +73,23 @@ const failedJob = (id, printerKey = 'kot-kitchen', extra = {}) => ({
   ...extra,
 });
 
-/** Default POST: retry → everything retried, dismiss → everything dismissed. */
-const okPost = (url, body) => Promise.resolve({
-  data: url.endsWith('/retry') ? { retried: body.jobIds.length, skipped: 0 } : { dismissed: body.jobIds.length },
-});
+/** Default POST: every ticket handled; a redirect comes back as the active list. */
+const okPost = (url, body) => {
+  if (url.endsWith('/retry')) return Promise.resolve({ data: { retried: body.jobIds.length, skipped: 0 } });
+  if (url.endsWith('/reroute')) return Promise.resolve({ data: { rerouted: body.jobIds.length, skipped: 0 } });
+  if (url.endsWith('/print-redirects')) {
+    return Promise.resolve({ data: { redirects: [{ fromKey: body.fromKey, toKey: body.toKey, setAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 3600e3).toISOString() }] } });
+  }
+  return Promise.resolve({ data: { dismissed: body.jobIds.length } });
+};
 
 beforeEach(() => {
   vi.clearAllMocks();
   socket.reset();
   getRef.current = { jobs: [] };
+  targetsRef.current = { targets: [] };
   postImpl.current = okPost;
+  deleteImpl.current = () => Promise.resolve({ data: { redirects: [], testTicket: true } });
   userRef.current = { restaurantId: 'r1', role: 'owner' };
   try { sessionStorage.clear(); } catch { /* ignore */ }
 });
@@ -508,5 +521,136 @@ describe('PrintFailureBanner — floating pill does not block taps', () => {
     const wrap = pill.closest('[data-testid="print-failure-banner"]');
     expect(wrap.className).toMatch(/pointer-events-none/);
     expect(pill.className).toMatch(/pointer-events-auto/);
+  });
+});
+
+
+// ── Round 3: send a dead printer's tickets to a working one ────────────────
+
+const billTarget = { printerKey: 'bill', lastPrintedAt: new Date(Date.now() - 2 * 60 * 1000).toISOString() };
+const redirectOf = (fromKey, toKey, extra = {}) => ({
+  fromKey, toKey, setAt: new Date(Date.now() - 10 * 60 * 1000).toISOString(), expiresAt: new Date(Date.now() + 3600e3).toISOString(), ...extra,
+});
+
+describe('PrintFailureBanner — send to another printer', () => {
+  it('the picker lists only the printers the server says are working', async () => {
+    getRef.current = { jobs: [failedJob('j1'), failedJob('j2')] };
+    targetsRef.current = { targets: [billTarget] };
+    renderBanner();
+    fireEvent.click(await screen.findByRole('button', { name: 'Send to another printer' }));
+    await waitFor(() => expect(axios.get).toHaveBeenCalledWith('/restaurants/r1/print-jobs/targets', { params: { from: 'kot-kitchen' } }));
+    const picker = await screen.findByRole('dialog', { name: /Send to another printer/ });
+    expect(within(picker).getByRole('button', { name: /Bill printer \(bill\) — printed 2 min ago/ })).toBeInTheDocument();
+    expect(within(picker).getAllByRole('button').filter((b) => /printer \(/.test(b.textContent))).toHaveLength(1);
+    expect(within(picker).getByRole('checkbox', { name: /Also send new tickets for this printer there until it's fixed/ })).toBeChecked();
+  });
+
+  it('says so when no other printer is working', async () => {
+    getRef.current = { jobs: [failedJob('j1')] };
+    targetsRef.current = { targets: [] };
+    renderBanner();
+    fireEvent.click(await screen.findByRole('button', { name: 'Send to another printer' }));
+    expect(await screen.findByText('No other printer is working right now')).toBeInTheDocument();
+  });
+
+  it('a small fresh batch: reroutes the ids to the chosen printer and sets the redirect (checked)', async () => {
+    getRef.current = { jobs: [failedJob('j1'), failedJob('j2')] };
+    targetsRef.current = { targets: [billTarget] };
+    renderBanner();
+    fireEvent.click(await screen.findByRole('button', { name: 'Send to another printer' }));
+    // What the server will list once the reroute is done (the banner reconciles).
+    getRef.current = { jobs: [], redirects: [redirectOf('kot-kitchen', 'bill')] };
+    fireEvent.click(await screen.findByRole('button', { name: /Bill printer \(bill\)/ }));
+    await waitFor(() => expect(axios.post).toHaveBeenCalledWith('/restaurants/r1/print-jobs/reroute', { jobIds: ['j1', 'j2'], toKey: 'bill' }));
+    await waitFor(() => expect(axios.post).toHaveBeenCalledWith('/restaurants/r1/print-redirects', { fromKey: 'kot-kitchen', toKey: 'bill' }));
+    await waitFor(() => expect(screen.getByText(/Kitchen tickets \(kot-kitchen\) are going to the Bill printer \(bill\)/)).toBeInTheDocument());
+    expect(screen.getByText(/Sent 2 tickets to Bill printer \(bill\)/)).toBeInTheDocument();
+  });
+
+  it('unchecked: reroutes the failed tickets only, no redirect', async () => {
+    getRef.current = { jobs: [failedJob('j1')] };
+    targetsRef.current = { targets: [billTarget] };
+    renderBanner();
+    fireEvent.click(await screen.findByRole('button', { name: 'Send to another printer' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: /Also send new tickets/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Bill printer \(bill\)/ }));
+    await waitFor(() => expect(axios.post).toHaveBeenCalledWith('/restaurants/r1/print-jobs/reroute', { jobIds: ['j1'], toKey: 'bill' }));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(axios.post).not.toHaveBeenCalledWith('/restaurants/r1/print-redirects', expect.anything());
+  });
+
+  it('a big or old batch goes through the confirm step first, then reroutes in chunks', async () => {
+    getRef.current = { jobs: Array.from({ length: 205 }, (_, i) => failedJob(`j${i}`, 'kot-kitchen', { createdAt: ago(30 * MIN) })) };
+    targetsRef.current = { targets: [billTarget] };
+    renderBanner();
+    fireEvent.click(await screen.findByRole('button', { name: 'Send to another printer' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Bill printer \(bill\)/ }));
+    const dialog = await screen.findByRole('dialog', { name: /Reprint tickets for/ });
+    expect(axios.post).not.toHaveBeenCalled();
+    expect(within(dialog).getByRole('checkbox', { name: /Also send new tickets/ })).toBeChecked();
+    fireEvent.click(within(dialog).getByRole('button', { name: /Send all 205 to Bill printer \(bill\)/ }));
+    await waitFor(() => expect(axios.post).toHaveBeenCalledWith('/restaurants/r1/print-redirects', { fromKey: 'kot-kitchen', toKey: 'bill' }));
+    const reroutes = axios.post.mock.calls.filter(([u]) => u.endsWith('/reroute'));
+    expect(reroutes.map(([, b]) => b.jobIds.length)).toEqual([200, 5]);
+    expect(reroutes.every(([, b]) => b.toKey === 'bill')).toBe(true);
+  });
+
+  it('list-only staff (kitchen) get no Send button', async () => {
+    userRef.current = { restaurantId: 'r1', role: 'kitchen' };
+    getRef.current = { jobs: [failedJob('j1')] };
+    renderBanner();
+    await screen.findByText('Kitchen printer (kot-kitchen)');
+    expect(screen.queryByRole('button', { name: 'Send to another printer' })).not.toBeInTheDocument();
+  });
+});
+
+describe('PrintFailureBanner — active reroutes', () => {
+  it('an amber bar per active reroute, from /unresolved; expired ones are not shown', async () => {
+    getRef.current = { jobs: [], redirects: [redirectOf('kot-kitchen', 'bill'), redirectOf('kot-bar', 'bill', { expiresAt: new Date(Date.now() - 1000).toISOString() })] };
+    renderBanner();
+    expect(await screen.findByText(/Kitchen tickets \(kot-kitchen\) are going to the Bill printer \(bill\) — since .+, until end of day\./)).toBeInTheDocument();
+    expect(screen.queryByText(/kot-bar/)).not.toBeInTheDocument();
+  });
+
+  it('follows print:redirect_changed live', async () => {
+    renderBanner();
+    await waitFor(() => expect(axios.get).toHaveBeenCalled());
+    act(() => { socket.emit('print:redirect_changed', { redirects: [redirectOf('kot', 'bill')] }); });
+    expect(await screen.findByText(/Kitchen tickets \(kot\) are going to the Bill printer/)).toBeInTheDocument();
+    act(() => { socket.emit('print:redirect_changed', { redirects: [] }); });
+    await waitFor(() => expect(screen.queryByText(/are going to the/)).not.toBeInTheDocument());
+  });
+
+  it('Stop rerouting clears it and says a test ticket was sent', async () => {
+    getRef.current = { jobs: [], redirects: [redirectOf('kot-kitchen', 'bill')] };
+    renderBanner();
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop rerouting' }));
+    await waitFor(() => expect(axios.delete).toHaveBeenCalledWith('/restaurants/r1/print-redirects/kot-kitchen'));
+    await waitFor(() => expect(screen.queryByText(/are going to the/)).not.toBeInTheDocument());
+    expect(screen.getByText(/A test ticket was sent to the Kitchen printer \(kot-kitchen\)/)).toBeInTheDocument();
+  });
+
+  it('list-only staff see the reroute but get no Stop', async () => {
+    userRef.current = { restaurantId: 'r1', role: 'kitchen' };
+    getRef.current = { jobs: [], redirects: [redirectOf('kot-kitchen', 'bill')] };
+    renderBanner();
+    await screen.findByText(/are going to the Bill printer/);
+    expect(screen.queryByRole('button', { name: 'Stop rerouting' })).not.toBeInTheDocument();
+  });
+
+  it('on /pos a reroute alone shows as an amber pill', async () => {
+    getRef.current = { jobs: [], redirects: [redirectOf('kot-kitchen', 'bill')] };
+    renderBanner(true, { floating: true });
+    const pill = await screen.findByRole('button', { name: /Rerouting 1 printer/ });
+    fireEvent.click(pill);
+    expect(await screen.findByText(/are going to the Bill printer/)).toBeInTheDocument();
+  });
+
+  it('flag off: nothing, even with reroutes on the restaurant', async () => {
+    getRef.current = { jobs: [], redirects: [redirectOf('kot-kitchen', 'bill')] };
+    const { container } = renderBanner(false);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(container).toBeEmptyDOMElement();
+    expect(axios.get).not.toHaveBeenCalled();
   });
 });

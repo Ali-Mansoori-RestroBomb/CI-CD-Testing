@@ -85,6 +85,21 @@ export function printerLabel(key) {
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
+/** "Kitchen tickets (kot-kitchen)" — whose tickets a reroute is moving. */
+function ticketsLabel(key) {
+  return printerLabel(key).replace(/ printer \(/, ' tickets (');
+}
+
+function minutesAgo(iso) {
+  const t = new Date(iso).getTime();
+  if (!Number.isFinite(t)) return '';
+  const m = Math.max(0, Math.round((Date.now() - t) / 60000));
+  return m === 0 ? 'printed just now' : `printed ${m} min ago`;
+}
+
+/** Reroutes still in force. */
+const liveRedirects = (list) => (list || []).filter((r) => r?.fromKey && r?.toKey && new Date(r.expiresAt).getTime() > Date.now());
+
 function clock(iso) {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
@@ -175,8 +190,14 @@ function PrintFailureBannerInner({ restaurantId, floating, className }) {
   const [busy, setBusy] = useState({});
   /** group key → error text from the last failed request */
   const [groupError, setGroupError] = useState({});
-  /** group key whose reprint confirm step is open */
+  /** The open confirm step: { key, toKey? } — toKey set when it confirms a reroute. */
   const [confirming, setConfirming] = useState(null);
+  /** Printer reroutes in force, from /unresolved and print:redirect_changed. */
+  const [redirects, setRedirects] = useState([]);
+  /** The open "Send to another printer" picker: { key, loading, targets, error }. */
+  const [picking, setPicking] = useState(null);
+  /** The picker's "also send new tickets there" box — on by default. */
+  const [alsoRedirect, setAlsoRedirect] = useState(true);
   const [notice, setNotice] = useState(null);
   const [hidden, setHidden] = useState(() => readHidden(restaurantId));
   const [expanded, setExpanded] = useState(false);
@@ -197,6 +218,7 @@ function PrintFailureBannerInner({ restaurantId, floating, className }) {
         const next = {};
         for (const j of data?.jobs || []) if (j?.jobId) next[j.jobId] = j;
         setJobs(next);
+        setRedirects(Array.isArray(data?.redirects) ? data.redirects : []);
       })
       .catch((err) => {
         // 403 = this member may not list: show nothing, ever. 404 = the flag
@@ -205,7 +227,7 @@ function PrintFailureBannerInner({ restaurantId, floating, className }) {
         const status = err?.response?.status;
         if (!alive.current) return;
         if (status === 403) setForbidden(true);
-        if (status === 403 || status === 404) setJobs({});
+        if (status === 403 || status === 404) { setJobs({}); setRedirects([]); }
       });
   }, [restaurantId]);
 
@@ -259,21 +281,28 @@ function PrintFailureBannerInner({ restaurantId, floating, className }) {
       setPrintingAgain((prev) => ({ ...prev, [p.printerKey]: new Date(p.at || Date.now()).getTime() }));
     };
     const onResolved = (p) => dropIds(p?.jobIds);
+    const onRedirects = (p) => setRedirects(Array.isArray(p?.redirects) ? p.redirects : []);
     socket.on('print:failed', onFailed);
     socket.on('print:ok', onOk);
     socket.on('print:resolved', onResolved);
+    socket.on('print:redirect_changed', onRedirects);
     socket.on('connect', load);
     return () => {
       socket.off('print:failed', onFailed);
       socket.off('print:ok', onOk);
       socket.off('print:resolved', onResolved);
+      socket.off('print:redirect_changed', onRedirects);
       socket.off('connect', load);
     };
   }, [socket, load]);
 
   // "Hide for now" remembers WHAT it hid: the ticket AND its kind. A hidden
   // "waiting" ticket that turns stale or failed is news, and shows again.
-  const hideKeys = useMemo(() => Object.values(jobs).map((j) => `${j.jobId}|${kindOf(j)}`), [jobs]);
+  const activeRedirectList = liveRedirects(redirects);
+  const hideKeys = useMemo(() => [
+    ...Object.values(jobs).map((j) => `${j.jobId}|${kindOf(j)}`),
+    ...liveRedirects(redirects).map((r) => `redirect|${r.fromKey}|${r.toKey}|${r.setAt}`),
+  ], [jobs, redirects]);
   const isHidden = hideKeys.length > 0 && hideKeys.every((k) => hidden.has(k));
 
   // Keep the list honest while the page is visible: tickets stuck on a
@@ -316,12 +345,18 @@ function PrintFailureBannerInner({ restaurantId, floating, className }) {
     writeHidden(restaurantId, next);
     setExpanded(false);
     setConfirming(null);
+    setPicking(null);
   };
 
-  /** Post `ids` in sequential chunks; stop at the first refusal. */
-  const runAction = async (group, action, ids) => {
+  /**
+   * Post `ids` in sequential chunks; stop at the first refusal.
+   * action: 'retry' | 'dismiss' | 'reroute' (with opts.toKey; opts.alsoRedirect
+   * then also sends the printer's NEW tickets there until end of day).
+   */
+  const runAction = async (group, action, ids, opts = {}) => {
     if (!ids.length || busy[group.key]) return;
     setConfirming(null);
+    setPicking(null);
     setBusy((b) => ({ ...b, [group.key]: action }));
     setGroupError((e) => ({ ...e, [group.key]: null }));
     let retried = 0;
@@ -330,14 +365,25 @@ function PrintFailureBannerInner({ restaurantId, floating, className }) {
     let failure = null;
     for (const part of chunk(ids, RETRY_CHUNK)) {
       try {
+        const body = action === 'reroute' ? { jobIds: part, toKey: opts.toKey } : { jobIds: part };
         // eslint-disable-next-line no-await-in-loop -- sequential on purpose: one batch at a time
-        const { data } = await axios.post(`/restaurants/${restaurantId}/print-jobs/${action}`, { jobIds: part });
-        retried += Number(data?.retried) || 0;
+        const { data } = await axios.post(`/restaurants/${restaurantId}/print-jobs/${action}`, body);
+        retried += Number(action === 'reroute' ? data?.rerouted : data?.retried) || 0;
         skipped += Number(data?.skipped) || 0;
         done.push(...part);
       } catch (err) {
         failure = err?.response?.data?.error || 'Could not reach the server. Try again.';
         break;
+      }
+    }
+    let redirected = false;
+    if (action === 'reroute' && done.length && !failure && opts.alsoRedirect) {
+      try {
+        const { data } = await axios.post(`/restaurants/${restaurantId}/print-redirects`, { fromKey: group.printerKey, toKey: opts.toKey });
+        if (alive.current && Array.isArray(data?.redirects)) setRedirects(data.redirects);
+        redirected = true;
+      } catch (err) {
+        failure = `Tickets sent, but new tickets could not be rerouted: ${err?.response?.data?.error || 'could not reach the server.'}`;
       }
     }
     if (!alive.current) return;
@@ -354,27 +400,134 @@ function PrintFailureBannerInner({ restaurantId, floating, className }) {
         + (skipped ? ` ${plural(skipped, 'ticket')} had already been handled.` : '')
       );
     }
+    if (action === 'reroute' && done.length) {
+      showNotice(
+        `Sent ${plural(retried, 'ticket')} to ${printerLabel(opts.toKey)}.`
+        + (skipped ? ` ${plural(skipped, 'ticket')} had already been handled.` : '')
+        + (redirected ? ` New ${ticketsLabel(group.printerKey)} will go there until end of day.` : '')
+      );
+    }
     if (failure) setGroupError((e) => ({ ...e, [group.key]: failure }));
     setBusy((b) => ({ ...b, [group.key]: null }));
     // Reconcile with the server — another till may have acted meanwhile.
     if (done.length) load();
   };
 
+  const needsConfirm = (group) => group.jobs.length > CONFIRM_OVER_COUNT
+    || Date.now() - queuedAt(group.jobs[0]) > CONFIRM_OLDER_THAN_MS;
+
   const onReprint = (group) => {
-    const n = group.jobs.length;
-    const oldest = queuedAt(group.jobs[0]);
-    if (n > CONFIRM_OVER_COUNT || Date.now() - oldest > CONFIRM_OLDER_THAN_MS) {
-      setConfirming(group.key);
+    if (needsConfirm(group)) {
+      setPicking(null);
+      setConfirming({ key: group.key });
       return;
     }
     runAction(group, 'retry', group.jobs.map((j) => j.jobId));
   };
 
-  if (forbidden || ((!groups.length || isHidden) && !notice)) return null;
+  const onSendElsewhere = (group) => {
+    setConfirming(null);
+    setAlsoRedirect(true);
+    setPicking({ key: group.key, loading: true, targets: [], error: null });
+    axios
+      .get(`/restaurants/${restaurantId}/print-jobs/targets`, { params: { from: group.printerKey } })
+      .then(({ data }) => {
+        if (!alive.current) return;
+        setPicking((p) => (p?.key === group.key ? { ...p, loading: false, targets: data?.targets || [] } : p));
+      })
+      .catch((err) => {
+        if (!alive.current) return;
+        setPicking((p) => (p?.key === group.key
+          ? { ...p, loading: false, error: err?.response?.data?.error || 'Could not load the printers. Try again.' }
+          : p));
+      });
+  };
+
+  const onChooseTarget = (group, toKey) => {
+    setPicking(null);
+    if (needsConfirm(group)) {
+      setConfirming({ key: group.key, toKey });
+      return;
+    }
+    runAction(group, 'reroute', group.jobs.map((j) => j.jobId), { toKey, alsoRedirect });
+  };
+
+  const onStopRedirect = async (r) => {
+    const key = `redirect|${r.fromKey}`;
+    if (busy[key]) return;
+    setBusy((b) => ({ ...b, [key]: 'stop' }));
+    setGroupError((e) => ({ ...e, [key]: null }));
+    try {
+      const { data } = await axios.delete(`/restaurants/${restaurantId}/print-redirects/${encodeURIComponent(r.fromKey)}`);
+      if (!alive.current) return;
+      setRedirects(Array.isArray(data?.redirects) ? data.redirects : []);
+      showNotice(data?.testTicket
+        ? `Rerouting stopped. A test ticket was sent to the ${printerLabel(r.fromKey)}.`
+        : 'Rerouting stopped.');
+    } catch (err) {
+      if (!alive.current) return;
+      setGroupError((e) => ({ ...e, [key]: err?.response?.data?.error || 'Could not reach the server. Try again.' }));
+    } finally {
+      if (alive.current) setBusy((b) => ({ ...b, [key]: null }));
+    }
+  };
+
+  const hasAnything = groups.length > 0 || activeRedirectList.length > 0;
+  if (forbidden || ((!hasAnything || isHidden) && !notice)) return null;
 
   const visibleGroups = isHidden ? [] : groups;
+  const visibleRedirects = isHidden ? [] : activeRedirectList;
 
-  function renderConfirm(g) {
+  function alsoRedirectBox(g) {
+    return (
+      <label className="mt-2 flex items-center gap-2 text-xs text-gray-700">
+        <input
+          type="checkbox"
+          checked={alsoRedirect}
+          onChange={(e) => setAlsoRedirect(e.target.checked)}
+          className="h-4 w-4"
+        />
+        Also send new tickets for this printer there until it&apos;s fixed
+        <span className="sr-only">{` (${printerLabel(g.printerKey)})`}</span>
+      </label>
+    );
+  }
+
+  function renderPicker(g) {
+    const p = picking;
+    return (
+      <div role="dialog" aria-label={`Send to another printer: ${printerLabel(g.printerKey)}`} className="mt-2 w-full rounded-lg border border-red-200 bg-white p-3 text-gray-900">
+        <p className="text-sm font-medium">Send these tickets to a printer that is working:</p>
+        {p.loading && <p className="mt-2 text-xs text-gray-500">Checking which printers are working…</p>}
+        {p.error && <p className="mt-2 text-xs font-medium text-red-700">{p.error}</p>}
+        {!p.loading && !p.error && !p.targets.length && (
+          <p className="mt-2 text-sm text-gray-700">No other printer is working right now</p>
+        )}
+        {!p.loading && p.targets.length > 0 && (
+          <div className="mt-2 flex flex-col gap-1.5">
+            {p.targets.map((t) => (
+              <button
+                key={t.printerKey}
+                type="button"
+                onClick={() => onChooseTarget(g, t.printerKey)}
+                className="rounded-lg border border-gray-200 px-3 py-2 text-left text-sm hover:bg-gray-50"
+              >
+                {`${printerLabel(t.printerKey)} — ${minutesAgo(t.lastPrintedAt)}`}
+              </button>
+            ))}
+          </div>
+        )}
+        {!p.loading && p.targets.length > 0 && alsoRedirectBox(g)}
+        <div className="mt-3">
+          <button type="button" onClick={() => setPicking(null)} className="rounded-lg px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-100">
+            Cancel
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  function renderConfirm(g, toKey) {
     const n = g.jobs.length;
     const first = g.jobs[0];
     const last = g.jobs[n - 1];
@@ -399,18 +552,22 @@ function PrintFailureBannerInner({ restaurantId, floating, className }) {
         <div className="mt-3 flex flex-wrap gap-2">
           <button
             type="button"
-            onClick={() => runAction(g, 'retry', g.jobs.map((j) => j.jobId))}
+            onClick={() => (toKey
+              ? runAction(g, 'reroute', g.jobs.map((j) => j.jobId), { toKey, alsoRedirect })
+              : runAction(g, 'retry', g.jobs.map((j) => j.jobId)))}
             className="rounded-lg bg-red-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-red-700"
           >
-            {`Reprint all ${n}`}
+            {toKey ? `Send all ${n} to ${printerLabel(toKey)}` : `Reprint all ${n}`}
           </button>
           <button
             type="button"
             disabled={!recent.length}
-            onClick={() => runAction(g, 'retry', recent.map((j) => j.jobId))}
+            onClick={() => (toKey
+              ? runAction(g, 'reroute', recent.map((j) => j.jobId), { toKey, alsoRedirect })
+              : runAction(g, 'retry', recent.map((j) => j.jobId)))}
             className="rounded-lg border border-red-300 px-3 py-1.5 text-sm font-medium text-red-800 hover:bg-red-50 disabled:opacity-50"
           >
-            {`Reprint last 15 min (${recent.length})`}
+            {toKey ? `Send last 15 min (${recent.length})` : `Reprint last 15 min (${recent.length})`}
           </button>
           <button
             type="button"
@@ -420,6 +577,7 @@ function PrintFailureBannerInner({ restaurantId, floating, className }) {
             Cancel
           </button>
         </div>
+        {toKey && alsoRedirectBox(g)}
       </div>
     );
   }
@@ -493,6 +651,16 @@ function PrintFailureBannerInner({ restaurantId, floating, className }) {
                 {inFlight === 'retry' ? 'Reprinting…' : `Reprint ${n}`}
               </button>
             )}
+            {canReprint(g.kind) && (
+              <button
+                type="button"
+                onClick={() => onSendElsewhere(g)}
+                disabled={!!inFlight}
+                className="rounded-lg border border-red-300 bg-white px-3 py-1.5 text-sm font-medium text-red-800 hover:bg-red-50 disabled:opacity-50"
+              >
+                {inFlight === 'reroute' ? 'Sending…' : 'Send to another printer'}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => runAction(g, 'dismiss', g.jobs.map((j) => j.jobId))}
@@ -503,8 +671,46 @@ function PrintFailureBannerInner({ restaurantId, floating, className }) {
             </button>
           </div>
         )}
-        {confirming === g.key && renderConfirm(g)}
+        {picking?.key === g.key && renderPicker(g)}
+        {confirming?.key === g.key && renderConfirm(g, confirming.toKey)}
       </div>
+    );
+  }
+
+  function renderRedirect(r) {
+    const key = `redirect|${r.fromKey}`;
+    const err = groupError[key];
+    return (
+      <div key={key} role="status" className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900">
+        <PrinterIcon className="h-4 w-4 shrink-0 text-amber-600" />
+        <p className="min-w-0 flex-1">
+          <span>
+            {`${ticketsLabel(r.fromKey)} are going to the ${printerLabel(r.toKey)} — since ${clock(r.setAt)}, until end of day.`}
+          </span>
+          {err && <span className="ml-2 font-medium text-red-700">{err}</span>}
+        </p>
+        {canAct && (
+          <button
+            type="button"
+            onClick={() => onStopRedirect(r)}
+            disabled={!!busy[key]}
+            className="shrink-0 rounded-lg px-3 py-1.5 text-sm font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-50"
+          >
+            Stop rerouting
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  /** Failures first, then where tickets are being rerouted, then the waiting ones. */
+  function renderAll() {
+    return (
+      <>
+        {visibleGroups.filter((g) => isRed(g.kind)).map(renderBar)}
+        {visibleRedirects.map(renderRedirect)}
+        {visibleGroups.filter((g) => !isRed(g.kind)).map(renderBar)}
+      </>
     );
   }
 
@@ -515,7 +721,8 @@ function PrintFailureBannerInner({ restaurantId, floating, className }) {
     </div>
   );
 
-  const hideRow = visibleGroups.length > 0 && (
+  const anyVisible = visibleGroups.length > 0 || visibleRedirects.length > 0;
+  const hideRow = anyVisible && (
     <div className="flex justify-end border-b border-gray-200 bg-white px-4 py-1">
       <button type="button" onClick={hideForNow} className="rounded px-2 py-1 text-xs font-medium text-gray-600 hover:bg-gray-100">
         Hide for now
@@ -526,14 +733,15 @@ function PrintFailureBannerInner({ restaurantId, floating, className }) {
   if (floating) {
     const total = visibleGroups.reduce((s, g) => s + g.jobs.length, 0);
     const anyRed = visibleGroups.some((g) => isRed(g.kind));
-    const pillLabel = anyRed
-      ? `Printer problem — ${plural(total, 'ticket')}`
-      : `${plural(total, 'ticket')} waiting to print`;
+    let pillLabel;
+    if (anyRed) pillLabel = `Printer problem — ${plural(total, 'ticket')}`;
+    else if (total) pillLabel = `${plural(total, 'ticket')} waiting to print`;
+    else pillLabel = `Rerouting ${plural(visibleRedirects.length, 'printer')}`;
     return (
       // The wrapper is as wide as the expanded card; only what is drawn takes
       // taps, so the empty sides of a collapsed pill never block the spots below.
       <div className={`pointer-events-none ${className}`.trim()} data-testid="print-failure-banner">
-        {visibleGroups.length > 0 && (
+        {anyVisible && (
           <div className="flex justify-center">
             <button
               type="button"
@@ -549,9 +757,9 @@ function PrintFailureBannerInner({ restaurantId, floating, className }) {
             </button>
           </div>
         )}
-        {expanded && visibleGroups.length > 0 && (
+        {expanded && anyVisible && (
           <div className="pointer-events-auto mt-2 max-h-[60vh] overflow-y-auto overflow-x-hidden rounded-xl border border-gray-200 bg-white shadow-lg">
-            {visibleGroups.map(renderBar)}
+            {renderAll()}
             {hideRow}
           </div>
         )}
@@ -562,7 +770,7 @@ function PrintFailureBannerInner({ restaurantId, floating, className }) {
 
   return (
     <div className={className || undefined} data-testid="print-failure-banner">
-      {visibleGroups.map(renderBar)}
+      {renderAll()}
       {hideRow}
       {noticeRow}
     </div>
