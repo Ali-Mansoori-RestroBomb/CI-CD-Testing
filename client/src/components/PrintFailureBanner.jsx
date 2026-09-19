@@ -69,15 +69,18 @@ export function humanPrintError(raw) {
 
 /**
  * What staff call a printer, with its routing key in brackets so whoever opens
- * Settings can find it: `bill` → "Bill printer (bill)", `kot-kitchen` →
- * "Kitchen printer (kot-kitchen)", `area-ac-1` → "ac-1 printer (area-ac-1)".
+ * Settings can find it: `bill` → "Bill printer (bill)", `kot` → "Kitchen
+ * printer (kot)", `kot-bar` → "Bar printer (kot-bar)", `area-ac-1` → "ac-1
+ * printer (area-ac-1)". Mirrors printerName in server printRedirect.service.js
+ * (the REROUTED FROM header prints the same name).
  * @param {string} key
  */
 export function printerLabel(key) {
   const k = String(key || 'bill');
   let name;
   if (k === 'bill') name = 'Bill printer';
-  else if (k === 'kot' || k.startsWith('kot-')) name = 'Kitchen printer';
+  else if (k === 'kot') name = 'Kitchen printer';
+  else if (k.startsWith('kot-') && k.length > 4) name = `${k.charAt(4).toUpperCase()}${k.slice(5)} printer`;
   else if (k.startsWith('area-') && k.length > 5) name = `${k.slice(5)} printer`;
   else name = `${k} printer`;
   return `${name} (${k})`;
@@ -498,6 +501,11 @@ function PrintFailureBannerInner({ restaurantId, floating, className }) {
     return (
       <div role="dialog" aria-label={`Send to another printer: ${printerLabel(g.printerKey)}`} className="mt-2 w-full rounded-lg border border-red-200 bg-white p-3 text-gray-900">
         <p className="text-sm font-medium">Send these tickets to a printer that is working:</p>
+        {g.printerKey === 'bill' && (
+          <p className="mt-1 text-xs font-medium text-amber-800">
+            Bills and receipts will print there too, while the bill printer is rerouted.
+          </p>
+        )}
         {p.loading && <p className="mt-2 text-xs text-gray-500">Checking which printers are working…</p>}
         {p.error && <p className="mt-2 text-xs font-medium text-red-700">{p.error}</p>}
         {!p.loading && !p.error && !p.targets.length && (
@@ -512,7 +520,9 @@ function PrintFailureBannerInner({ restaurantId, floating, className }) {
                 onClick={() => onChooseTarget(g, t.printerKey)}
                 className="rounded-lg border border-gray-200 px-3 py-2 text-left text-sm hover:bg-gray-50"
               >
-                {`${printerLabel(t.printerKey)} — ${minutesAgo(t.lastPrintedAt)}`}
+                {`${printerLabel(t.printerKey)} — ${t.untested || !t.lastPrintedAt
+                  ? 'no ticket in the last 30 min (untested)'
+                  : minutesAgo(t.lastPrintedAt)}`}
               </button>
             ))}
           </div>

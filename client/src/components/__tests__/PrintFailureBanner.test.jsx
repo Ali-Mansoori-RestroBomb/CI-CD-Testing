@@ -507,7 +507,9 @@ describe('printerLabel', () => {
     expect(printerLabel('bill')).toBe('Bill printer (bill)');
     expect(printerLabel('kot')).toBe('Kitchen printer (kot)');
     expect(printerLabel('kot-kitchen')).toBe('Kitchen printer (kot-kitchen)');
-    expect(printerLabel('kot-tandoor')).toBe('Kitchen printer (kot-tandoor)');
+    expect(printerLabel('kot-tandoor')).toBe('Tandoor printer (kot-tandoor)');
+    expect(printerLabel('kot-bar')).toBe('Bar printer (kot-bar)');
+    expect(printerLabel('Main Kitchen')).toBe('Main Kitchen printer (Main Kitchen)');
     expect(printerLabel('area-ac-1')).toBe('ac-1 printer (area-ac-1)');
     expect(printerLabel('bar')).toBe('bar printer (bar)');
   });
@@ -652,5 +654,32 @@ describe('PrintFailureBanner — active reroutes', () => {
     await new Promise((r) => setTimeout(r, 30));
     expect(container).toBeEmptyDOMElement();
     expect(axios.get).not.toHaveBeenCalled();
+  });
+});
+
+describe('PrintFailureBanner — round 4 picker', () => {
+  it('a connected printer with no recent ticket is offered, labelled untested', async () => {
+    getRef.current = { jobs: [failedJob('j1')] };
+    targetsRef.current = { targets: [{ printerKey: 'kot-bar', lastPrintedAt: null, untested: true }] };
+    renderBanner();
+    fireEvent.click(await screen.findByRole('button', { name: 'Send to another printer' }));
+    expect(await screen.findByRole('button', { name: /Bar printer \(kot-bar\) — no ticket in the last 30 min \(untested\)/ })).toBeInTheDocument();
+  });
+
+  it('rerouting the bill printer warns that bills and receipts will print there too', async () => {
+    getRef.current = { jobs: [failedJob('b1', 'bill', { type: 'receipt' })] };
+    targetsRef.current = { targets: [{ printerKey: 'kot', lastPrintedAt: new Date().toISOString(), untested: false }] };
+    renderBanner();
+    fireEvent.click(await screen.findByRole('button', { name: 'Send to another printer' }));
+    expect(await screen.findByText(/Bills and receipts will print there too/)).toBeInTheDocument();
+  });
+
+  it('no bill warning for a kitchen printer', async () => {
+    getRef.current = { jobs: [failedJob('j1')] };
+    targetsRef.current = { targets: [billTarget] };
+    renderBanner();
+    fireEvent.click(await screen.findByRole('button', { name: 'Send to another printer' }));
+    await screen.findByRole('button', { name: /Bill printer \(bill\)/ });
+    expect(screen.queryByText(/Bills and receipts will print there too/)).not.toBeInTheDocument();
   });
 });
