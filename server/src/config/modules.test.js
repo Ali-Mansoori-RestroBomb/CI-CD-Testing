@@ -233,3 +233,45 @@ describe('view-only and specific write powers', () => {
     assert.equal(new Set(ALL_PERMISSION_KEYS).size, ALL_PERMISSION_KEYS.length);
   });
 });
+
+// Failed-print alerts. /print-jobs/* is governed by Orders without growing a
+// new tick-box: reading the list is an Orders read, reprinting/dismissing is
+// the existing "Print bills and KOTs" power.
+describe('print-jobs', () => {
+  const LIST = `/${RID}/print-jobs/unresolved`;
+  const RETRY = `/${RID}/print-jobs/retry`;
+  const DISMISS = `/${RID}/print-jobs/dismiss`;
+
+  test('resolves to the orders module', () => {
+    assert.equal(moduleForPath(LIST, 'GET'), 'orders');
+    assert.equal(moduleForPath(RETRY, 'POST'), 'orders');
+    assert.equal(moduleForPath(DISMISS, 'POST'), 'orders');
+  });
+
+  test('orders:view reads the list but cannot reprint or dismiss', () => {
+    assert.equal(canAccessPath(['orders:view'], LIST, 'GET'), true);
+    assert.equal(canAccessPath(['orders:view'], RETRY, 'POST'), false);
+    assert.equal(canAccessPath(['orders:view'], DISMISS, 'POST'), false);
+  });
+
+  test('the print power reprints and dismisses', () => {
+    assert.equal(canAccessPath(['orders:view', 'orders:print'], RETRY, 'POST'), true);
+    assert.equal(canAccessPath(['orders:view', 'orders:print'], DISMISS, 'POST'), true);
+  });
+
+  test('the Orders feature tick covers it, like the order screens it sits on', () => {
+    assert.equal(canAccessPath(['orders:orders'], LIST, 'GET'), true);
+    assert.equal(canAccessPath(['orders:orders'], RETRY, 'POST'), true);
+  });
+
+  test('another area\'s ticks do not reach it; a strict role needs Orders', () => {
+    assert.equal(canAccessPath(['menu'], LIST, 'GET'), false);
+    assert.equal(canAccessPath(['menu'], RETRY, 'POST'), false);
+    assert.equal(canAccessPath(['menu'], LIST, 'GET', { strict: true }), false);
+    assert.equal(canAccessPath(['orders:view'], LIST, 'GET', { strict: true }), true);
+  });
+
+  test('adds no new permission key', () => {
+    assert.ok(!ALL_PERMISSION_KEYS.some((k) => k.includes('print-jobs')));
+  });
+});
