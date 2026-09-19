@@ -356,6 +356,51 @@ describe('PrintFailureBanner — hide for now', () => {
   });
 });
 
+describe('PrintFailureBanner — hide remembers what it hid (id + kind)', () => {
+  it('a hidden waiting ticket that turns stale or failed shows again', async () => {
+    getRef.current = { jobs: [{ jobId: 'p1', printerKey: 'bill', type: 'receipt', label: 'Bill 1', error: 'x', status: 'pending', reason: 'no_agent', createdAt: ago(5 * MIN) }] };
+    const { container } = renderBanner();
+    fireEvent.click(await screen.findByRole('button', { name: 'Hide for now' }));
+    await waitFor(() => expect(container.textContent).not.toMatch(/waiting to print/));
+
+    // Same ticket, same kind again (a reconnect refetch): stays hidden.
+    act(() => { socket.emit('connect'); });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(container.textContent).not.toMatch(/Bill printer/);
+
+    // Same ticket, now stale: shows again.
+    getRef.current = { jobs: [{ jobId: 'p1', printerKey: 'bill', type: 'receipt', label: 'Bill 1', error: 'x', status: 'pending', reason: 'stale', createdAt: ago(45 * MIN) }] };
+    act(() => { socket.emit('connect'); });
+    await waitFor(() => expect(screen.getByText(/will NOT print automatically/)).toBeInTheDocument());
+  });
+
+  it('a hidden waiting ticket that the agent then fails shows again', async () => {
+    getRef.current = { jobs: [{ jobId: 'p1', printerKey: 'bill', type: 'receipt', label: 'Bill 1', error: 'x', status: 'pending', reason: 'no_agent', createdAt: ago(5 * MIN) }] };
+    const { container } = renderBanner();
+    fireEvent.click(await screen.findByRole('button', { name: 'Hide for now' }));
+    await waitFor(() => expect(container.textContent).not.toMatch(/waiting to print/));
+    act(() => { socket.emit('print:failed', { jobId: 'p1', printerKey: 'bill', type: 'receipt', error: 'LAN printer connection timeout', reason: 'failed', createdAt: ago(5 * MIN), at: new Date().toISOString() }); });
+    await waitFor(() => expect(screen.getByText(/is not printing/)).toBeInTheDocument());
+  });
+});
+
+describe('PrintFailureBanner — live events use the queue time', () => {
+  it('a ticket queued 25 min ago that fails now is old: confirm step, and not "last 15 min"', async () => {
+    renderBanner();
+    await waitFor(() => expect(axios.get).toHaveBeenCalled());
+    act(() => {
+      socket.emit('print:failed', {
+        jobId: 'r1', printerKey: 'kot', type: 'kot', label: 'KOT old', error: 'boom', reason: 'failed',
+        createdAt: ago(25 * MIN), at: new Date().toISOString(),
+      });
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Reprint 1' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByRole('button', { name: /Reprint last 15 min \(0\)/ })).toBeDisabled();
+    expect(axios.post).not.toHaveBeenCalled();
+  });
+});
+
 describe('PrintFailureBanner — floating pill (/pos)', () => {
   it('starts as a compact pill and expands on tap', async () => {
     getRef.current = { jobs: [failedJob('j1'), failedJob('j2')] };
@@ -407,12 +452,26 @@ describe('PrintFailureBanner — periodic refetch', () => {
     vis.mockRestore();
   });
 
-  it('does not poll while nothing is showing', async () => {
+  // A connected-but-hung agent raises no event, so its stuck tickets only
+  // appear through the list — poll even when nothing is showing yet.
+  it('polls every 3 minutes while the page is visible even when nothing is showing, never while hidden', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     renderBanner();
     await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(1));
-    await act(async () => { vi.advanceTimersByTime(10 * MIN); });
+    const vis = vi.spyOn(document, 'visibilityState', 'get');
+    vis.mockReturnValue('hidden');
+    await act(async () => { vi.advanceTimersByTime(3 * MIN); });
     expect(axios.get).toHaveBeenCalledTimes(1);
+
+    vis.mockReturnValue('visible');
+    getRef.current = {
+      agentConnected: true,
+      jobs: [{ jobId: 'u1', printerKey: 'kot', type: 'kot', label: 'KOT 1', error: 'x', status: 'pending', reason: 'unconfirmed', createdAt: ago(5 * MIN) }],
+    };
+    await act(async () => { vi.advanceTimersByTime(3 * MIN); });
+    expect(axios.get).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(screen.getByText(/not confirmed yet/)).toBeInTheDocument());
+    vis.mockRestore();
   });
 });
 

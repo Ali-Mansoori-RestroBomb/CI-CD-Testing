@@ -353,26 +353,29 @@ describe('fix round 1', () => {
     const { jwt } = await issueToken('owner');
     const now = Date.now();
     await job({ label: 'p5', status: 'pending', createdAt: new Date(now - 5 * MIN) });
-    await job({ label: 'p40', status: 'pending', createdAt: new Date(now - 40 * MIN) });
+    await job({ label: 'p45', status: 'pending', createdAt: new Date(now - 45 * MIN) });
+    await job({ label: 'p35', status: 'pending', createdAt: new Date(now - 35 * MIN) });
     const get = () => request(app).get(`${base()}/unresolved`).set('Authorization', `Bearer ${jwt}`);
 
     const noAgent = await withIo(fakeIo({ agents: 0 }), get);
     const byLabel = (res) => Object.fromEntries(res.body.jobs.map((j) => [j.label, j.reason]));
-    assert.deepEqual(byLabel(noAgent), { p5: 'no_agent', p40: 'stale' });
+    assert.deepEqual(byLabel(noAgent), { p5: 'no_agent', p35: 'no_agent', p45: 'stale' });
     assert.equal(noAgent.body.agentConnected, false);
 
     const withAgent = await withIo(fakeIo({ agents: 1 }), get);
-    assert.deepEqual(byLabel(withAgent), { p5: 'unconfirmed', p40: 'stale' });
+    assert.deepEqual(byLabel(withAgent), { p5: 'unconfirmed', p35: 'unconfirmed', p45: 'stale' });
     assert.equal(withAgent.body.agentConnected, true);
     const p5 = withAgent.body.jobs.find((j) => j.label === 'p5');
     assert.notEqual(p5.error, 'No print agent connected', 'never claims the agent is offline when it is not');
   });
 
-  test('a stale pending job (past the 30-min replay window) can be reprinted; a younger one cannot', async () => {
+  test('a stale pending job (older than STALE_PENDING_MS, 40 min) can be reprinted; a younger one cannot', async () => {
     const { jwt } = await issueToken('owner');
     const now = Date.now();
-    const stale = await job({ label: 'stale', status: 'pending', createdAt: new Date(now - 40 * MIN) });
-    const young = await job({ label: 'young', status: 'pending', createdAt: new Date(now - 20 * MIN) });
+    const stale = await job({ label: 'stale', status: 'pending', createdAt: new Date(now - 45 * MIN) });
+    // Past the 30-min replay window but inside the 40-min margin: an agent may
+    // still be working through it, so it is not reprintable yet.
+    const young = await job({ label: 'young', status: 'pending', createdAt: new Date(now - 35 * MIN) });
     const res = await request(app).post(`${base()}/retry`).set('Authorization', `Bearer ${jwt}`)
       .send({ jobIds: [String(stale._id), String(young._id)] });
     assert.deepEqual(res.body, { retried: 1, skipped: 1 });
@@ -385,17 +388,27 @@ describe('fix round 1', () => {
     assert.equal((await PrintJob.findById(young._id).lean()).retriedAt, undefined);
   });
 
-  test('retry refuses with 409 unless the restaurant prints through the agent', async () => {
+  // Same guard as the manual reprint (order.controller.js printOrderEscpos):
+  // only 'none' refuses. A bluetooth/browser_print store with a paired agent
+  // still sends every KOT and bill through that agent, so it must be able to
+  // reprint through it too.
+  test('retry refuses with 409 only when printing is off (none); every other mode reprints', async () => {
     const { jwt } = await issueToken('owner');
     const j = await job({});
-    for (const mode of ['none', 'bluetooth', 'browser_print']) {
-      await Restaurant.updateOne({ _id: restaurant._id }, { $set: { 'settings.printerType': mode } });
-      const res = await request(app).post(`${base()}/retry`).set('Authorization', `Bearer ${jwt}`).send({ jobIds: [String(j._id)] });
-      assert.equal(res.status, 409, `${mode}: ${JSON.stringify(res.body)}`);
-      assert.ok(res.body.error && res.body.error.length > 10);
-    }
+    await Restaurant.updateOne({ _id: restaurant._id }, { $set: { 'settings.printerType': 'none' } });
+    const off = await request(app).post(`${base()}/retry`).set('Authorization', `Bearer ${jwt}`).send({ jobIds: [String(j._id)] });
+    assert.equal(off.status, 409, JSON.stringify(off.body));
+    assert.ok(off.body.error && off.body.error.length > 10);
     assert.equal((await PrintJob.findById(j._id).lean()).retriedAt, undefined, 'nothing claimed');
     assert.equal(await PrintJob.countDocuments({}), 1, 'nothing queued');
+
+    for (const mode of ['bluetooth', 'browser_print', 'agent']) {
+      await Restaurant.updateOne({ _id: restaurant._id }, { $set: { 'settings.printerType': mode } });
+      const one = await job({ label: mode });
+      const res = await request(app).post(`${base()}/retry`).set('Authorization', `Bearer ${jwt}`).send({ jobIds: [String(one._id)] });
+      assert.equal(res.status, 200, `${mode}: ${JSON.stringify(res.body)}`);
+      assert.deepEqual(res.body, { retried: 1, skipped: 0 }, mode);
+    }
   });
 
   test('if the copy was queued but linking it fails, the claim is KEPT (a retap must not print twice)', async () => {

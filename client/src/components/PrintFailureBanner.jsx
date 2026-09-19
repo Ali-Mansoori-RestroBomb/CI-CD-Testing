@@ -11,8 +11,9 @@
 // mounted).
 //
 // Data: GET /restaurants/:rid/print-jobs/unresolved on mount, on every socket
-// (re)connect and every 3 minutes while something is showing and the page is
-// visible; live `print:failed` / `print:ok` / `print:resolved` from the staff
+// (re)connect and every 3 minutes while the page is visible (even with nothing
+// showing — a connected-but-hung agent raises no event, so its stuck tickets
+// only surface through the list); live `print:failed` / `print:ok` / `print:resolved` from the staff
 // room. Reprint and Dismiss post that printer's job ids in sequential chunks
 // of RETRY_CHUNK; the server reprints each at most once however many tills tap.
 //
@@ -235,7 +236,9 @@ function PrintFailureBannerInner({ restaurantId, floating, className }) {
           error: p.error,
           reason: p.reason || 'failed',
           status: p.reason === 'no_agent' ? 'pending' : 'failed',
-          createdAt: prev[p.jobId]?.createdAt || p.at,
+          // The queue time (the order), not the failure time: "last 15 min"
+          // and the confirm threshold are about how old the ticket is.
+          createdAt: p.createdAt || prev[p.jobId]?.createdAt || p.at,
           at: p.at,
         },
       }));
@@ -268,19 +271,23 @@ function PrintFailureBannerInner({ restaurantId, floating, className }) {
     };
   }, [socket, load]);
 
-  const allIds = useMemo(() => Object.keys(jobs), [jobs]);
-  const isHidden = allIds.length > 0 && allIds.every((id) => hidden.has(id));
-  const showing = !forbidden && allIds.length > 0;
+  // "Hide for now" remembers WHAT it hid: the ticket AND its kind. A hidden
+  // "waiting" ticket that turns stale or failed is news, and shows again.
+  const hideKeys = useMemo(() => Object.values(jobs).map((j) => `${j.jobId}|${kindOf(j)}`), [jobs]);
+  const isHidden = hideKeys.length > 0 && hideKeys.every((k) => hidden.has(k));
 
-  // While a bar is up, keep it honest: tickets that aged into "stale", were
-  // TTL-deleted, or were resolved on a till whose event we missed.
+  // Keep the list honest while the page is visible: tickets stuck on a
+  // connected-but-hung agent (no event is ever raised for them), tickets that
+  // aged into "stale", were TTL-deleted, or were resolved on a till whose event
+  // we missed. Bounded by the flag and role gates above; no poll once a 403
+  // has said this member may not list.
   useEffect(() => {
-    if (!showing) return undefined;
+    if (forbidden) return undefined;
     const id = setInterval(() => {
       if (typeof document === 'undefined' || document.visibilityState === 'visible') load();
     }, REFETCH_MS);
     return () => clearInterval(id);
-  }, [showing, load]);
+  }, [forbidden, load]);
 
   const groups = useMemo(() => {
     const byKey = new Map();
@@ -304,7 +311,7 @@ function PrintFailureBannerInner({ restaurantId, floating, className }) {
   };
 
   const hideForNow = () => {
-    const next = new Set([...hidden, ...allIds]);
+    const next = new Set([...hidden, ...hideKeys]);
     setHidden(next);
     writeHidden(restaurantId, next);
     setExpanded(false);

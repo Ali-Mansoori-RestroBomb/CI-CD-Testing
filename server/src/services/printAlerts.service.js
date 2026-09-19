@@ -51,7 +51,7 @@ export async function isPrintAlertsEnabled(restaurantId) {
  *
  * @param {import('socket.io').Server|null|undefined} io
  * @param {string|import('mongoose').Types.ObjectId} restaurantId
- * @param {{ _id: any, printerKey?: string, type?: string, label?: string }} job
+ * @param {{ _id: any, printerKey?: string, type?: string, label?: string, createdAt?: Date }} job
  * @param {{ error?: string, reason?: 'failed'|'no_agent' }} [info]
  *   `no_agent`: the job is still pending and prints if an agent reconnects —
  *   the banner shows it as waiting, not failed.
@@ -67,6 +67,9 @@ export async function notifyPrintFailed(io, restaurantId, job, info = {}) {
       label: job.label || null,
       error: info.error || 'print error',
       reason: info.reason || 'failed',
+      // When the ticket was queued (the order), as opposed to `at` (when it
+      // failed): the banner's "last 15 min" and confirm threshold use it.
+      createdAt: job.createdAt ? new Date(job.createdAt).toISOString() : null,
       at: new Date().toISOString(),
     });
   } catch (err) {

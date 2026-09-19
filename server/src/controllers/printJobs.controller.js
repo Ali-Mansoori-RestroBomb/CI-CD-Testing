@@ -26,12 +26,15 @@ const STUCK_PENDING_MS = 2 * 60 * 1000;
 /**
  * A pending job older than this will never print on its own: the agent
  * connect handler (sockets/order.socket.js) replays only pending jobs created
- * in the last 30 minutes, and nothing else ever re-sends one. One minute of
- * margin past that window, so a job we call stale can never also be replayed
- * — which is what makes reprinting it safe. Pinned by
+ * in the last 30 minutes, and nothing else ever re-sends one. Ten minutes of
+ * margin past that window: a job we call stale can never be replayed again,
+ * AND an agent that was handed it by a replay just before the window closed has
+ * had time to finish its batch (the Android agent prints one job at a time,
+ * and a failing Bluetooth attempt can take 5-30 s). That is what makes
+ * reprinting it safe. Still well inside the 60-min pending TTL. Pinned by
  * sockets/printFailureAlerts.test.js ("replay window").
  */
-export const STALE_PENDING_MS = 31 * 60 * 1000;
+export const STALE_PENDING_MS = 40 * 60 * 1000;
 const MAX_IDS = 200;
 const LIST_LIMIT = 500;
 
@@ -188,8 +191,10 @@ export async function listUnresolved(req, res, next) {
  * Younger pending jobs are skipped on purpose: one still waiting for an agent
  * prints on its own when the agent reconnects, and a copy would print it twice.
  *
- * 409 unless the restaurant prints through the agent: in any other mode nobody
- * takes a queued job, so a "reprint" would just sit pending.
+ * 409 only when printing is switched off (`printerType: 'none'`) — the same
+ * guard as the manual reprint (order.controller.js printOrderEscpos) and every
+ * automatic print path. A bluetooth/browser_print store with a paired agent
+ * still sends every ticket through that agent, so it reprints through it too.
  */
 export async function retryJobs(req, res, next) {
   try {
@@ -200,12 +205,10 @@ export async function retryJobs(req, res, next) {
 
     const r = await Restaurant.findById(restaurantId).select('settings.printerType').lean();
     const mode = r?.settings?.printerType || 'none';
-    if (mode !== 'agent') {
+    if (mode === 'none') {
       return res.status(409).json({
-        error: mode === 'none'
-          ? 'Printing is switched off in Settings → Printer, so nothing can be reprinted.'
-          : 'Reprint goes through the print agent, but this restaurant prints from the browser. Switch Settings → Printer to the print agent, or print the order from its page.',
-        code: 'PRINT_MODE_NOT_AGENT',
+        error: 'Printing is switched off in Settings → Printer, so nothing can be reprinted.',
+        code: 'PRINTING_OFF',
       });
     }
 
