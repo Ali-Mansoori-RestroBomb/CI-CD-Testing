@@ -89,6 +89,11 @@ const TableSessionSchema = new Schema(
 
 TableSessionSchema.index({ restaurantId: 1, tableId: 1, endedAt: 1 });
 TableSessionSchema.index({ endedAt: 1, lastActivityAt: 1 });
+// PERF-011: the today report, the sales report and the waitlist's dining-time
+// learner all ask "this restaurant's sessions started in [from, to)". The only
+// restaurantId-led index continues with tableId, so each of those read every
+// session the restaurant ever had.
+TableSessionSchema.index({ restaurantId: 1, startedAt: -1 });
 // getCurrentShift (Cash Register) filters by exactly this shape on every
 // load and every order-event refresh — see
 // docs/superpowers/plans/2026-09-06-cash-register-perf.md. Not unique, so
