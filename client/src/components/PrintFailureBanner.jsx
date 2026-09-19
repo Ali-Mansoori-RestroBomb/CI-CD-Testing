@@ -1,26 +1,49 @@
-// PrintFailureBanner — a red bar per printer that has stopped printing, with
-// one-tap Reprint once it is back.
+// PrintFailureBanner — a bar per printer that has stopped printing, with
+// Reprint once it is back.
 //
 // Why: on 2026-09-19 Jalaram's main kitchen printer failed every KOT for ~9
 // hours (159 tickets) and nobody noticed — the failures were recorded on the
 // server and shown to no one.
 //
-// Behind `restaurant.flags.printFailureAlerts`. While it is off this renders
-// nothing, opens no socket and makes no request (the inner component, which
-// owns all of that, is never mounted).
+// Behind `restaurant.flags.printFailureAlerts`, and only for roles the server
+// lets list print jobs. Otherwise this renders nothing, opens no socket and
+// makes no request (the inner component, which owns all of that, is never
+// mounted).
 //
-// Data: GET /restaurants/:rid/print-jobs/unresolved on mount and on every
-// socket (re)connect, then live `print:failed` / `print:ok` from the staff room.
-// Reprint and Dismiss post that printer's job ids; the server reprints each at
-// most once however many staff tap it.
+// Data: GET /restaurants/:rid/print-jobs/unresolved on mount, on every socket
+// (re)connect and every 3 minutes while something is showing and the page is
+// visible; live `print:failed` / `print:ok` / `print:resolved` from the staff
+// room. Reprint and Dismiss post that printer's job ids in sequential chunks
+// of RETRY_CHUNK; the server reprints each at most once however many tills tap.
+//
+// Kinds of bar (from the server's `reason`):
+//   failed       red    the agent reported an error — Reprint
+//   stale        red    pending past the automatic resend window — will NOT
+//                       print on its own — Reprint
+//   no_agent     amber  no agent connected; prints when one reconnects
+//   unconfirmed  amber  sent to a connected agent, no answer yet
+//
+// Mounted in OwnerLayout's alert bar — which includes /kitchen for kitchen
+// staff, deliberately: the kitchen is who misses the tickets — and floating as
+// a pill on the chrome-free /pos screen.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import axios from '../api/axiosInstance.js';
 import { useAuthStore } from '../store/authStore.js';
 import { useSocket } from '../hooks/useSocket.js';
 import { useRestaurant } from '../context/RestaurantContext.jsx';
 
-/** Roles the server lets list but not reprint/dismiss (requirePosPunch excludes them). */
-const LIST_ONLY_ROLES = new Set(['kitchen']);
+/** Server cap on jobIds per request (printJobs.controller.js MAX_IDS). */
+export const RETRY_CHUNK = 200;
+/** A reprint of more tickets than this, or of older ones, asks first. */
+const CONFIRM_OVER_COUNT = 5;
+const CONFIRM_OLDER_THAN_MS = 15 * 60 * 1000;
+const RECENT_MS = 15 * 60 * 1000;
+const REFETCH_MS = 3 * 60 * 1000;
+
+/** Who may GET the list (requireOrdersOps). `custom` is decided by its ticks — a 403 hides the banner. */
+const LIST_ROLES = new Set(['owner', 'manager', 'supervisor', 'kitchen', 'cashier', 'captain', 'custom']);
+/** Who may reprint/dismiss (requirePosPunch). */
+const ACT_ROLES = new Set(['owner', 'manager', 'supervisor', 'cashier', 'captain', 'custom']);
 
 /**
  * Plain-words version of an agent's error. The raw text stays available as a
@@ -67,8 +90,39 @@ function clock(iso) {
   return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
 
-const timeOf = (job) => new Date(job.at || job.createdAt || 0).getTime() || 0;
-const isWaiting = (job) => job.reason === 'no_agent' || job.status === 'pending';
+/** When the ticket was queued (the order time), falling back to the event time. */
+const queuedAt = (job) => new Date(job.createdAt || job.at || 0).getTime() || 0;
+/** Most recent thing we heard about the ticket. */
+const lastHeard = (job) => new Date(job.at || job.createdAt || 0).getTime() || 0;
+
+function kindOf(job) {
+  if (job.reason === 'stale' || job.reason === 'no_agent' || job.reason === 'unconfirmed') return job.reason;
+  if (job.status === 'pending') return 'no_agent';
+  return 'failed';
+}
+const KIND_ORDER = { failed: 0, stale: 1, unconfirmed: 2, no_agent: 3 };
+const canReprint = (kind) => kind === 'failed' || kind === 'stale';
+const isRed = (kind) => kind === 'failed' || kind === 'stale';
+
+const hiddenKey = (rid) => `rb_print_alert_hidden:${rid}`;
+function readHidden(rid) {
+  try {
+    const raw = sessionStorage.getItem(hiddenKey(rid));
+    const arr = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(arr) ? arr.map(String) : []);
+  } catch {
+    return new Set();
+  }
+}
+function writeHidden(rid, ids) {
+  try { sessionStorage.setItem(hiddenKey(rid), JSON.stringify([...ids].slice(-1000))); } catch { /* private mode */ }
+}
+
+function chunk(list, size) {
+  const out = [];
+  for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size));
+  return out;
+}
 
 function PrinterIcon({ className = 'h-4 w-4' }) {
   return (
@@ -97,20 +151,34 @@ function CheckIcon({ className = 'h-4 w-4' }) {
   );
 }
 
+function ChevronIcon({ open, className = 'h-4 w-4' }) {
+  return (
+    <svg className={`${className} transition-transform ${open ? 'rotate-180' : ''}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="m6 9 6 6 6-6" />
+    </svg>
+  );
+}
+
 function PrintFailureBannerInner({ restaurantId, floating, className }) {
   const role = useAuthStore((s) => s.user?.role);
-  const canAct = !LIST_ONLY_ROLES.has(role);
+  const canAct = ACT_ROLES.has(role);
   const socket = useSocket();
 
   /** jobId → { jobId, printerKey, type, label, error, status, reason, createdAt?, at? } */
   const [jobs, setJobs] = useState({});
+  /** The server refused the list (403): this member sees nothing, events included. */
+  const [forbidden, setForbidden] = useState(false);
   /** printerKey → ms of the last print:ok seen for it */
   const [printingAgain, setPrintingAgain] = useState({});
   /** group key → 'retry' | 'dismiss' while a request is in flight */
   const [busy, setBusy] = useState({});
   /** group key → error text from the last failed request */
   const [groupError, setGroupError] = useState({});
+  /** group key whose reprint confirm step is open */
+  const [confirming, setConfirming] = useState(null);
   const [notice, setNotice] = useState(null);
+  const [hidden, setHidden] = useState(() => readHidden(restaurantId));
+  const [expanded, setExpanded] = useState(false);
   const noticeTimer = useRef(null);
   const alive = useRef(true);
 
@@ -129,15 +197,31 @@ function PrintFailureBannerInner({ restaurantId, floating, className }) {
         for (const j of data?.jobs || []) if (j?.jobId) next[j.jobId] = j;
         setJobs(next);
       })
-      // 404 = the flag went off server-side; 403 = this member may not list.
-      // Either way there is nothing to show, and a banner must never break a page.
-      .catch(() => {});
+      .catch((err) => {
+        // 403 = this member may not list: show nothing, ever. 404 = the flag
+        // went off server-side. Anything else: keep what we have — a banner
+        // must never break a page.
+        const status = err?.response?.status;
+        if (!alive.current) return;
+        if (status === 403) setForbidden(true);
+        if (status === 403 || status === 404) setJobs({});
+      });
   }, [restaurantId]);
 
   useEffect(() => { load(); }, [load]);
 
   useEffect(() => {
     if (!socket) return undefined;
+    const dropIds = (ids) => {
+      const set = new Set((ids || []).map(String));
+      if (!set.size) return;
+      setJobs((prev) => {
+        let changed = false;
+        const next = { ...prev };
+        for (const id of set) if (next[id]) { delete next[id]; changed = true; }
+        return changed ? next : prev;
+      });
+    };
     const onFailed = (p) => {
       if (!p?.jobId) return;
       setJobs((prev) => ({
@@ -147,7 +231,7 @@ function PrintFailureBannerInner({ restaurantId, floating, className }) {
           jobId: p.jobId,
           printerKey: p.printerKey || 'bill',
           type: p.type,
-          label: p.label,
+          label: p.label ?? prev[p.jobId]?.label,
           error: p.error,
           reason: p.reason || 'failed',
           status: p.reason === 'no_agent' ? 'pending' : 'failed',
@@ -167,39 +251,49 @@ function PrintFailureBannerInner({ restaurantId, floating, className }) {
     };
     const onOk = (p) => {
       if (!p?.printerKey) return;
-      // A job that was only waiting for an agent has now printed — it is done.
-      if (p.jobId) {
-        setJobs((prev) => {
-          if (!prev[p.jobId]) return prev;
-          const next = { ...prev };
-          delete next[p.jobId];
-          return next;
-        });
-      }
+      // A job that was only waiting has now printed — it is done.
+      if (p.jobId) dropIds([p.jobId]);
       setPrintingAgain((prev) => ({ ...prev, [p.printerKey]: new Date(p.at || Date.now()).getTime() }));
     };
+    const onResolved = (p) => dropIds(p?.jobIds);
     socket.on('print:failed', onFailed);
     socket.on('print:ok', onOk);
+    socket.on('print:resolved', onResolved);
     socket.on('connect', load);
     return () => {
       socket.off('print:failed', onFailed);
       socket.off('print:ok', onOk);
+      socket.off('print:resolved', onResolved);
       socket.off('connect', load);
     };
   }, [socket, load]);
 
+  const allIds = useMemo(() => Object.keys(jobs), [jobs]);
+  const isHidden = allIds.length > 0 && allIds.every((id) => hidden.has(id));
+  const showing = !forbidden && allIds.length > 0;
+
+  // While a bar is up, keep it honest: tickets that aged into "stale", were
+  // TTL-deleted, or were resolved on a till whose event we missed.
+  useEffect(() => {
+    if (!showing) return undefined;
+    const id = setInterval(() => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') load();
+    }, REFETCH_MS);
+    return () => clearInterval(id);
+  }, [showing, load]);
+
   const groups = useMemo(() => {
     const byKey = new Map();
     for (const j of Object.values(jobs)) {
-      const waiting = isWaiting(j);
-      const key = `${j.printerKey || 'bill'}|${waiting ? 'waiting' : 'failed'}`;
-      if (!byKey.has(key)) byKey.set(key, { key, printerKey: j.printerKey || 'bill', waiting, jobs: [] });
+      const kind = kindOf(j);
+      const printerKey = j.printerKey || 'bill';
+      const key = `${printerKey}|${kind}`;
+      if (!byKey.has(key)) byKey.set(key, { key, printerKey, kind, jobs: [] });
       byKey.get(key).jobs.push(j);
     }
     const list = [...byKey.values()];
-    for (const g of list) g.jobs.sort((a, b) => timeOf(a) - timeOf(b));
-    // Failures before waiting tickets, then by printer.
-    list.sort((a, b) => (a.waiting - b.waiting) || a.printerKey.localeCompare(b.printerKey));
+    for (const g of list) g.jobs.sort((a, b) => queuedAt(a) - queuedAt(b));
+    list.sort((a, b) => (KIND_ORDER[a.kind] - KIND_ORDER[b.kind]) || a.printerKey.localeCompare(b.printerKey));
     return list;
   }, [jobs]);
 
@@ -209,139 +303,275 @@ function PrintFailureBannerInner({ restaurantId, floating, className }) {
     noticeTimer.current = setTimeout(() => { if (alive.current) setNotice(null); }, 8000);
   };
 
-  const runAction = async (group, action) => {
-    const ids = group.jobs.map((j) => j.jobId);
-    if (!ids.length || busy[group.key]) return;
-    setBusy((b) => ({ ...b, [group.key]: action }));
-    setGroupError((e) => ({ ...e, [group.key]: null }));
-    try {
-      const { data } = await axios.post(`/restaurants/${restaurantId}/print-jobs/${action}`, { jobIds: ids });
-      if (!alive.current) return;
-      setJobs((prev) => {
-        const next = { ...prev };
-        for (const id of ids) delete next[id];
-        return next;
-      });
-      if (action === 'retry') {
-        const sent = Number(data?.retried) || 0;
-        const skipped = Number(data?.skipped) || 0;
-        showNotice(
-          `Sent ${plural(sent, 'ticket')} to print on ${printerLabel(group.printerKey)}.`
-          + (skipped ? ` ${plural(skipped, 'ticket')} had already been handled.` : '')
-        );
-      }
-      // Reconcile with the server — another till may have acted meanwhile.
-      load();
-    } catch (err) {
-      if (!alive.current) return;
-      const msg = err?.response?.data?.error || 'Could not reach the server. Try again.';
-      setGroupError((e) => ({ ...e, [group.key]: msg }));
-    } finally {
-      if (alive.current) setBusy((b) => ({ ...b, [group.key]: null }));
-    }
+  const hideForNow = () => {
+    const next = new Set([...hidden, ...allIds]);
+    setHidden(next);
+    writeHidden(restaurantId, next);
+    setExpanded(false);
+    setConfirming(null);
   };
 
-  if (!groups.length && !notice) return null;
+  /** Post `ids` in sequential chunks; stop at the first refusal. */
+  const runAction = async (group, action, ids) => {
+    if (!ids.length || busy[group.key]) return;
+    setConfirming(null);
+    setBusy((b) => ({ ...b, [group.key]: action }));
+    setGroupError((e) => ({ ...e, [group.key]: null }));
+    let retried = 0;
+    let skipped = 0;
+    const done = [];
+    let failure = null;
+    for (const part of chunk(ids, RETRY_CHUNK)) {
+      try {
+        // eslint-disable-next-line no-await-in-loop -- sequential on purpose: one batch at a time
+        const { data } = await axios.post(`/restaurants/${restaurantId}/print-jobs/${action}`, { jobIds: part });
+        retried += Number(data?.retried) || 0;
+        skipped += Number(data?.skipped) || 0;
+        done.push(...part);
+      } catch (err) {
+        failure = err?.response?.data?.error || 'Could not reach the server. Try again.';
+        break;
+      }
+    }
+    if (!alive.current) return;
+    if (done.length) {
+      setJobs((prev) => {
+        const next = { ...prev };
+        for (const id of done) delete next[id];
+        return next;
+      });
+    }
+    if (action === 'retry' && done.length) {
+      showNotice(
+        `Sent ${plural(retried, 'ticket')} to print on ${printerLabel(group.printerKey)}.`
+        + (skipped ? ` ${plural(skipped, 'ticket')} had already been handled.` : '')
+      );
+    }
+    if (failure) setGroupError((e) => ({ ...e, [group.key]: failure }));
+    setBusy((b) => ({ ...b, [group.key]: null }));
+    // Reconcile with the server — another till may have acted meanwhile.
+    if (done.length) load();
+  };
 
-  const wrap = [
-    floating ? 'overflow-hidden rounded-xl border border-gray-200 shadow-lg' : '',
-    className,
-  ].filter(Boolean).join(' ');
+  const onReprint = (group) => {
+    const n = group.jobs.length;
+    const oldest = queuedAt(group.jobs[0]);
+    if (n > CONFIRM_OVER_COUNT || Date.now() - oldest > CONFIRM_OLDER_THAN_MS) {
+      setConfirming(group.key);
+      return;
+    }
+    runAction(group, 'retry', group.jobs.map((j) => j.jobId));
+  };
+
+  if (forbidden || ((!groups.length || isHidden) && !notice)) return null;
+
+  const visibleGroups = isHidden ? [] : groups;
+
+  function renderConfirm(g) {
+    const n = g.jobs.length;
+    const first = g.jobs[0];
+    const last = g.jobs[n - 1];
+    const cutoff = Date.now() - RECENT_MS;
+    const recent = g.jobs.filter((j) => queuedAt(j) >= cutoff);
+    return (
+      <div role="dialog" aria-label={`Reprint tickets for ${printerLabel(g.printerKey)}`} className="mt-2 w-full rounded-lg border border-red-200 bg-white p-3 text-gray-900">
+        <p className="text-sm font-medium">
+          {plural(n, 'ticket')} from {clock(first.createdAt || first.at)} to {clock(last.createdAt || last.at)}
+        </p>
+        <p className="mt-1 text-xs text-gray-600">
+          Check with the kitchen first — a ticket can print even when the printer reported an error, and old orders may already be served.
+        </p>
+        <ul className="mt-2 max-h-40 overflow-y-auto rounded border border-gray-100 text-xs">
+          {g.jobs.map((j) => (
+            <li key={j.jobId} className="flex gap-2 border-b border-gray-50 px-2 py-1 last:border-b-0">
+              <span className="shrink-0 tabular-nums text-gray-500">{clock(j.createdAt || j.at)}</span>
+              <span className="truncate">{j.label || j.jobId}</span>
+            </li>
+          ))}
+        </ul>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => runAction(g, 'retry', g.jobs.map((j) => j.jobId))}
+            className="rounded-lg bg-red-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-red-700"
+          >
+            {`Reprint all ${n}`}
+          </button>
+          <button
+            type="button"
+            disabled={!recent.length}
+            onClick={() => runAction(g, 'retry', recent.map((j) => j.jobId))}
+            className="rounded-lg border border-red-300 px-3 py-1.5 text-sm font-medium text-red-800 hover:bg-red-50 disabled:opacity-50"
+          >
+            {`Reprint last 15 min (${recent.length})`}
+          </button>
+          <button
+            type="button"
+            onClick={() => setConfirming(null)}
+            className="rounded-lg px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-100"
+          >
+            Cancel
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  function renderBar(g) {
+    const n = g.jobs.length;
+    const newest = g.jobs.reduce((a, b) => (lastHeard(b) > lastHeard(a) ? b : a), g.jobs[0]);
+    const oldest = g.jobs[0];
+    const raw = newest?.error || '';
+    const inFlight = busy[g.key];
+    const err = groupError[g.key];
+    const red = isRed(g.kind);
+    const recoveredAt = printingAgain[g.printerKey];
+    const recovered = red && recoveredAt && recoveredAt >= lastHeard(newest);
+
+    let message;
+    if (g.kind === 'failed') {
+      message = (
+        <>
+          <span>is not printing — {plural(n, 'ticket')} failed since {clock(oldest?.createdAt || oldest?.at)}.</span>
+          {' '}
+          Last error: <span title={raw}>{humanPrintError(raw)}</span>.
+        </>
+      );
+    } else if (g.kind === 'stale') {
+      message = (
+        <span>
+          — {plural(n, 'ticket')} from {clock(oldest?.createdAt || oldest?.at)} will NOT print automatically — reprint once the agent is back.
+        </span>
+      );
+    } else if (g.kind === 'unconfirmed') {
+      message = (
+        <span>
+          — {plural(n, 'ticket')} sent to the print agent but not confirmed yet — they may still print. Check the printer.
+        </span>
+      );
+    } else {
+      message = <span>Print agent offline — {plural(n, 'ticket')} waiting to print.</span>;
+    }
+
+    const tone = red
+      ? 'border-red-200 bg-red-50 text-red-900'
+      : 'border-amber-200 bg-amber-50 text-amber-900';
+
+    return (
+      <div key={g.key} role={red ? 'alert' : 'status'} className={`flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-4 py-2 text-sm ${tone}`}>
+        {red
+          ? <PrinterIcon className="h-4 w-4 shrink-0 text-red-600" />
+          : <ClockIcon className="h-4 w-4 shrink-0 text-amber-600" />}
+        <p className="min-w-0 flex-1">
+          <span className="font-semibold">{printerLabel(g.printerKey)}</span>
+          {' '}
+          {message}
+          {recovered && (
+            <span className="ml-2 inline-flex items-center gap-1 font-medium text-emerald-700">
+              <CheckIcon className="h-3.5 w-3.5" />
+              Printing again now — safe to reprint.
+            </span>
+          )}
+          {err && <span className="ml-2 font-medium text-red-700">{err}</span>}
+        </p>
+        {canAct && (
+          <div className="flex shrink-0 items-center gap-2">
+            {canReprint(g.kind) && (
+              <button
+                type="button"
+                onClick={() => onReprint(g)}
+                disabled={!!inFlight}
+                className="rounded-lg bg-red-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+              >
+                {inFlight === 'retry' ? 'Reprinting…' : `Reprint ${n}`}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => runAction(g, 'dismiss', g.jobs.map((j) => j.jobId))}
+              disabled={!!inFlight}
+              className={`rounded-lg px-3 py-1.5 text-sm font-medium disabled:opacity-50 ${red ? 'text-red-800 hover:bg-red-100' : 'text-amber-800 hover:bg-amber-100'}`}
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+        {confirming === g.key && renderConfirm(g)}
+      </div>
+    );
+  }
+
+  const noticeRow = notice && (
+    <div role="status" className="flex items-center gap-2 border-b border-emerald-200 bg-emerald-50 px-4 py-2 text-sm text-emerald-900">
+      <CheckIcon className="h-4 w-4 shrink-0 text-emerald-600" />
+      <span>{notice}</span>
+    </div>
+  );
+
+  const hideRow = visibleGroups.length > 0 && (
+    <div className="flex justify-end border-b border-gray-200 bg-white px-4 py-1">
+      <button type="button" onClick={hideForNow} className="rounded px-2 py-1 text-xs font-medium text-gray-600 hover:bg-gray-100">
+        Hide for now
+      </button>
+    </div>
+  );
+
+  if (floating) {
+    const total = visibleGroups.reduce((s, g) => s + g.jobs.length, 0);
+    const anyRed = visibleGroups.some((g) => isRed(g.kind));
+    const pillLabel = anyRed
+      ? `Printer problem — ${plural(total, 'ticket')}`
+      : `${plural(total, 'ticket')} waiting to print`;
+    return (
+      // The wrapper is as wide as the expanded card; only what is drawn takes
+      // taps, so the empty sides of a collapsed pill never block the spots below.
+      <div className={`pointer-events-none ${className}`.trim()} data-testid="print-failure-banner">
+        {visibleGroups.length > 0 && (
+          <div className="flex justify-center">
+            <button
+              type="button"
+              aria-expanded={expanded}
+              onClick={() => setExpanded((v) => !v)}
+              className={`pointer-events-auto inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-sm font-semibold shadow-md ${
+                anyRed ? 'border-red-300 bg-red-600 text-white' : 'border-amber-300 bg-amber-100 text-amber-900'
+              }`}
+            >
+              {anyRed ? <PrinterIcon className="h-4 w-4" /> : <ClockIcon className="h-4 w-4" />}
+              {pillLabel}
+              <ChevronIcon open={expanded} className="h-4 w-4" />
+            </button>
+          </div>
+        )}
+        {expanded && visibleGroups.length > 0 && (
+          <div className="pointer-events-auto mt-2 max-h-[60vh] overflow-y-auto overflow-x-hidden rounded-xl border border-gray-200 bg-white shadow-lg">
+            {visibleGroups.map(renderBar)}
+            {hideRow}
+          </div>
+        )}
+        {noticeRow && <div className="pointer-events-auto mt-2 overflow-hidden rounded-xl shadow-md">{noticeRow}</div>}
+      </div>
+    );
+  }
 
   return (
-    <div className={wrap || undefined} data-testid="print-failure-banner">
-      {groups.map((g) => {
-        const n = g.jobs.length;
-        const newest = g.jobs[g.jobs.length - 1];
-        const oldest = g.jobs[0];
-        const raw = newest?.error || '';
-        const inFlight = busy[g.key];
-        const err = groupError[g.key];
-        const recoveredAt = printingAgain[g.printerKey];
-        const recovered = !g.waiting && recoveredAt && recoveredAt >= timeOf(newest);
-
-        if (g.waiting) {
-          return (
-            <div key={g.key} role="status" className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900">
-              <ClockIcon className="h-4 w-4 shrink-0 text-amber-600" />
-              <p className="min-w-0 flex-1">
-                <span className="font-semibold">{printerLabel(g.printerKey)}</span>
-                {' '}
-                <span>Print agent offline — {plural(n, 'ticket')} waiting to print.</span>
-                {err && <span className="ml-2 font-medium text-red-700">{err}</span>}
-              </p>
-              {canAct && (
-                <button
-                  type="button"
-                  onClick={() => runAction(g, 'dismiss')}
-                  disabled={!!inFlight}
-                  className="shrink-0 rounded-lg px-3 py-1.5 text-sm font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-50"
-                >
-                  Dismiss
-                </button>
-              )}
-            </div>
-          );
-        }
-
-        return (
-          <div key={g.key} role="alert" className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-red-200 bg-red-50 px-4 py-2 text-sm text-red-900">
-            <PrinterIcon className="h-4 w-4 shrink-0 text-red-600" />
-            <p className="min-w-0 flex-1">
-              <span className="font-semibold">{printerLabel(g.printerKey)}</span>
-              {' '}
-              <span>is not printing — {plural(n, 'ticket')} failed since {clock(oldest?.createdAt || oldest?.at)}.</span>
-              {' '}
-              Last error: <span title={raw}>{humanPrintError(raw)}</span>.
-              {recovered && (
-                <span className="ml-2 inline-flex items-center gap-1 font-medium text-emerald-700">
-                  <CheckIcon className="h-3.5 w-3.5" />
-                  Printing again now — safe to reprint.
-                </span>
-              )}
-              {err && <span className="ml-2 font-medium text-red-700">{err}</span>}
-            </p>
-            {canAct && (
-              <div className="flex shrink-0 items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => runAction(g, 'retry')}
-                  disabled={!!inFlight}
-                  className="rounded-lg bg-red-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50"
-                >
-                  {inFlight === 'retry' ? 'Reprinting…' : `Reprint ${n}`}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => runAction(g, 'dismiss')}
-                  disabled={!!inFlight}
-                  className="rounded-lg px-3 py-1.5 text-sm font-medium text-red-800 hover:bg-red-100 disabled:opacity-50"
-                >
-                  Dismiss
-                </button>
-              </div>
-            )}
-          </div>
-        );
-      })}
-      {notice && (
-        <div role="status" className="flex items-center gap-2 border-b border-emerald-200 bg-emerald-50 px-4 py-2 text-sm text-emerald-900">
-          <CheckIcon className="h-4 w-4 shrink-0 text-emerald-600" />
-          <span>{notice}</span>
-        </div>
-      )}
+    <div className={className || undefined} data-testid="print-failure-banner">
+      {visibleGroups.map(renderBar)}
+      {hideRow}
+      {noticeRow}
     </div>
   );
 }
 
 /**
- * @param {{ floating?: boolean, className?: string }} props `floating` draws it
- *   as a card (rounded, shadowed) for the chrome-free /pos screen, where it
+ * @param {{ floating?: boolean, className?: string }} props `floating` renders a
+ *   compact pill that expands on tap, for the chrome-free /pos screen, where it
  *   overlays the page; `className` positions it there. Nothing — not even the
  *   wrapper — is rendered while there is nothing to say.
  */
 export default function PrintFailureBanner({ floating = false, className = '' }) {
   const restaurant = useRestaurant();
+  const role = useAuthStore((s) => s.user?.role);
   if (!restaurant?.flags?.printFailureAlerts || !restaurant?._id) return null;
+  if (!LIST_ROLES.has(role)) return null;
   return <PrintFailureBannerInner restaurantId={restaurant._id} floating={floating} className={className} />;
 }

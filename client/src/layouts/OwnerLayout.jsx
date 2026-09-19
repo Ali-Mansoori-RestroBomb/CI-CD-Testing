@@ -590,8 +590,11 @@ export default function OwnerLayout() {
             agentStatusPill={<AgentStatusPill printerType={restaurant?.settings?.printerType} />}
             headerRight={askBarShown ? null : bellEl}
             groupBar={<GroupBanner />}
-            // Renders nothing unless flags.printFailureAlerts is on.
-            alertBar={<PrintFailureBanner />}
+            // Failed-print banner, only for stores with flags.printFailureAlerts.
+            // Deliberately on every OwnerLayout page INCLUDING /kitchen: the
+            // kitchen is who misses the tickets when the KOT printer stops
+            // (list-only for the kitchen role; paired TVs use KdsDeviceLayout).
+            alertBar={restaurant?.flags?.printFailureAlerts ? <PrintFailureBanner /> : null}
             topBar={askBarShown ? <div className="hidden md:block"><AskSpotlight onAsk={handleAskFromSpotlight} rightSlot={bellEl} /></div> : null}
             ticker={
               restaurant && ['owner', 'manager', 'cashier'].includes(role) && (

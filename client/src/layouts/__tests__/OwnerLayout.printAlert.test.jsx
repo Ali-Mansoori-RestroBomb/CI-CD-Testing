@@ -3,15 +3,21 @@
  * on every dashboard page. (The banner itself decides whether to show — see
  * components/__tests__/PrintFailureBanner.test.jsx.)
  */
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
+
+// vi.hoisted: the mock factories below run before ordinary module code.
+const { locationRef, roleRef } = vi.hoisted(() => ({
+  locationRef: { current: '/dashboard' },
+  roleRef: { current: 'owner' },
+}));
 
 vi.mock('react-router-dom', async (importOriginal) => {
   const actual = await importOriginal();
   return {
     ...actual,
-    useLocation: () => ({ pathname: '/dashboard' }),
+    useLocation: () => ({ pathname: locationRef.current }),
     Navigate: ({ to }) => <div data-testid="navigate" data-to={to} />,
   };
 });
@@ -21,7 +27,7 @@ vi.mock('../../api/axiosInstance.js', () => ({
 }));
 
 vi.mock('../../store/authStore.js', () => ({
-  useAuthStore: (sel) => sel({ user: { role: 'owner', email: 'o@test.com' }, setAuth: vi.fn() }),
+  useAuthStore: (sel) => sel({ user: { role: roleRef.current, email: 'o@test.com' }, setAuth: vi.fn() }),
 }));
 
 vi.mock('../../components/ProtectedOwner.jsx', () => ({
@@ -78,22 +84,47 @@ vi.mock('../../components/notifications/NotificationTicker.jsx', () => ({
 
 import OwnerLayout from '../OwnerLayout.jsx';
 
+async function renderLayout(flags) {
+  const axiosMod = await import('../../api/axiosInstance.js');
+  axiosMod.default.get.mockResolvedValue({
+    data: {
+      _id: 'r1', name: 'Test Cafe', segment: 'restro',
+      plan: { tier: 'Growth', isActive: true, currentPeriodEndsAt: null },
+      settings: { printerType: 'agent' },
+      flags,
+    },
+  });
+  return render(
+    <MemoryRouter initialEntries={[locationRef.current]}>
+      <OwnerLayout />
+    </MemoryRouter>
+  );
+}
+
 describe('OwnerLayout — failed-print banner', () => {
-  it('passes the banner to the layout\'s alert bar', async () => {
-    const axiosMod = await import('../../api/axiosInstance.js');
-    axiosMod.default.get.mockResolvedValue({
-      data: {
-        _id: 'r1', name: 'Test Cafe', segment: 'cafe',
-        plan: { tier: 'Growth', isActive: true, currentPeriodEndsAt: null },
-        settings: { printerType: 'agent' },
-        flags: { printFailureAlerts: true },
-      },
-    });
-    render(
-      <MemoryRouter initialEntries={['/dashboard']}>
-        <OwnerLayout />
-      </MemoryRouter>
-    );
+  beforeEach(() => { locationRef.current = '/dashboard'; roleRef.current = 'owner'; });
+
+  it('passes the banner to the layout\'s alert bar when the flag is on', async () => {
+    await renderLayout({ printFailureAlerts: true });
+    await waitFor(() => expect(screen.getByTestId('print-failure-banner')).toBeInTheDocument());
+  });
+
+  it('passes no alert bar at all while the flag is off', async () => {
+    await renderLayout({});
+    await waitFor(() => expect(screen.getByTestId('app-layout')).toBeInTheDocument());
+    await new Promise((r) => setTimeout(r, 30));
+    expect(screen.queryByTestId('print-failure-banner')).not.toBeInTheDocument();
+  });
+
+  // Deliberate: /kitchen renders inside OwnerLayout for kitchen staff, and the
+  // kitchen is exactly who misses the tickets when the KOT printer stops. The
+  // banner there is list-only for the kitchen role (no Reprint/Dismiss — see
+  // PrintFailureBanner.test.jsx). Paired TV screens are NOT covered: they use
+  // KdsDeviceLayout and are not in the staff socket room.
+  it('also shows on /kitchen for kitchen staff', async () => {
+    locationRef.current = '/kitchen';
+    roleRef.current = 'kitchen';
+    await renderLayout({ printFailureAlerts: true });
     await waitFor(() => expect(screen.getByTestId('print-failure-banner')).toBeInTheDocument());
   });
 });

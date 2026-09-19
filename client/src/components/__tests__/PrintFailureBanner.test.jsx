@@ -2,19 +2,20 @@
 //
 // 2026-09-19: Jalaram's kitchen printer failed 159 KOTs over ~9 hours and
 // nobody noticed. This pins: hidden (and no socket, no request) while the flag
-// is off; one bar per printer from the unresolved list; live print:failed
-// merges into the right bar; Reprint posts that printer's ids and clears them;
-// no_agent reads as "waiting", not "failed"; errors read as plain words.
+// is off or for roles that cannot list; one bar per printer and kind; live
+// print:failed / print:ok / print:resolved; Reprint in chunks of <=200 with a
+// confirm step for big or old batches; the waiting / unconfirmed / stale
+// wording; the /pos pill with "Hide for now"; and the 3-minute refetch.
 
-import { render, screen, waitFor, act, fireEvent } from '@testing-library/react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, waitFor, act, fireEvent, within } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const getRef = { current: { jobs: [] } };
-const postRef = { current: { retried: 0, skipped: 0 } };
+const postImpl = { current: null };
 vi.mock('../../api/axiosInstance.js', () => ({
   default: {
-    get: vi.fn(() => Promise.resolve({ data: getRef.current })),
-    post: vi.fn(() => Promise.resolve({ data: postRef.current })),
+    get: vi.fn(() => (getRef.current instanceof Error ? Promise.reject(getRef.current) : Promise.resolve({ data: getRef.current }))),
+    post: vi.fn((url, body) => postImpl.current(url, body)),
   },
 }));
 
@@ -24,11 +25,12 @@ vi.mock('../../store/authStore.js', () => ({
 }));
 
 function fakeSocket() {
-  const handlers = {};
+  let handlers = {};
   return {
     on: (ev, fn) => { (handlers[ev] = handlers[ev] || []).push(fn); },
     off: (ev, fn) => { handlers[ev] = (handlers[ev] || []).filter((f) => f !== fn); },
     emit: (ev, p) => { (handlers[ev] || []).forEach((f) => f(p)); },
+    reset: () => { handlers = {}; },
   };
 }
 const socket = fakeSocket();
@@ -37,17 +39,21 @@ vi.mock('../../hooks/useSocket.js', () => ({ useSocket: () => useSocketSpy() }))
 
 import axios from '../../api/axiosInstance.js';
 import { RestaurantProvider } from '../../context/RestaurantContext.jsx';
-import PrintFailureBanner, { humanPrintError, printerLabel } from '../PrintFailureBanner.jsx';
+import PrintFailureBanner, { humanPrintError, printerLabel, RETRY_CHUNK } from '../PrintFailureBanner.jsx';
 
 const restaurant = (on = true) => ({ _id: 'r1', flags: { printFailureAlerts: on }, settings: { printerType: 'agent' } });
 
-function renderBanner(on = true) {
+function renderBanner(on = true, props = {}) {
   return render(
     <RestaurantProvider restaurant={restaurant(on)}>
-      <PrintFailureBanner />
+      <PrintFailureBanner {...props} />
     </RestaurantProvider>
   );
 }
+
+const MIN = 60 * 1000;
+const ago = (ms) => new Date(Date.now() - ms).toISOString();
+const OLD = '2026-09-19T01:32:00.000Z';
 
 const failedJob = (id, printerKey = 'kot-kitchen', extra = {}) => ({
   jobId: id,
@@ -57,18 +63,27 @@ const failedJob = (id, printerKey = 'kot-kitchen', extra = {}) => ({
   error: 'LAN printer connection timeout',
   status: 'failed',
   reason: 'failed',
-  createdAt: '2026-09-19T01:32:00.000Z',
+  createdAt: ago(MIN),
   ...extra,
+});
+
+/** Default POST: retry → everything retried, dismiss → everything dismissed. */
+const okPost = (url, body) => Promise.resolve({
+  data: url.endsWith('/retry') ? { retried: body.jobIds.length, skipped: 0 } : { dismissed: body.jobIds.length },
 });
 
 beforeEach(() => {
   vi.clearAllMocks();
+  socket.reset();
   getRef.current = { jobs: [] };
-  postRef.current = { retried: 0, skipped: 0 };
+  postImpl.current = okPost;
   userRef.current = { restaurantId: 'r1', role: 'owner' };
+  try { sessionStorage.clear(); } catch { /* ignore */ }
 });
 
-describe('PrintFailureBanner', () => {
+afterEach(() => { vi.useRealTimers(); });
+
+describe('PrintFailureBanner — visibility', () => {
   it('renders nothing, opens no socket and fetches nothing while the flag is off', async () => {
     getRef.current = { jobs: [failedJob('j1')] };
     const { container } = renderBanner(false);
@@ -78,6 +93,37 @@ describe('PrintFailureBanner', () => {
     expect(useSocketSpy).not.toHaveBeenCalled();
   });
 
+  it('renders nothing for a role that cannot list print jobs (accountant)', async () => {
+    userRef.current = { restaurantId: 'r1', role: 'accountant' };
+    getRef.current = { jobs: [failedJob('j1')] };
+    const { container } = renderBanner();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(container).toBeEmptyDOMElement();
+    expect(axios.get).not.toHaveBeenCalled();
+    expect(useSocketSpy).not.toHaveBeenCalled();
+  });
+
+  it('a member the server refuses (403) sees nothing, even when live events arrive', async () => {
+    userRef.current = { restaurantId: 'r1', role: 'custom' };
+    getRef.current = Object.assign(new Error('403'), { response: { status: 403, data: { error: 'Forbidden' } } });
+    const { container } = renderBanner();
+    await waitFor(() => expect(axios.get).toHaveBeenCalled());
+    act(() => { socket.emit('print:failed', { jobId: 'x1', printerKey: 'bill', error: 'boom', reason: 'failed', at: new Date().toISOString() }); });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it('kitchen staff see the alert but get no Reprint/Dismiss (the server would refuse)', async () => {
+    userRef.current = { restaurantId: 'r1', role: 'kitchen' };
+    getRef.current = { jobs: [failedJob('j1')] };
+    renderBanner();
+    await waitFor(() => expect(screen.getByText('Kitchen printer (kot-kitchen)')).toBeInTheDocument());
+    expect(screen.queryByRole('button', { name: /Reprint/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Dismiss' })).not.toBeInTheDocument();
+  });
+});
+
+describe('PrintFailureBanner — bars and live events', () => {
   it('renders one bar per printer from the unresolved list', async () => {
     getRef.current = { jobs: [failedJob('j1'), failedJob('j2'), failedJob('j3', 'bill', { type: 'receipt' })] };
     renderBanner();
@@ -98,30 +144,111 @@ describe('PrintFailureBanner', () => {
     act(() => {
       socket.emit('print:failed', {
         jobId: 'j9', printerKey: 'kot-kitchen', type: 'kot', label: 'KOT 9',
-        error: 'connect ECONNREFUSED 192.168.1.51:9100', reason: 'failed', at: '2026-09-19T02:00:00.000Z',
+        error: 'connect ECONNREFUSED 192.168.1.51:9100', reason: 'failed', at: new Date().toISOString(),
       });
     });
     await waitFor(() => expect(screen.getByRole('button', { name: 'Reprint 3' })).toBeInTheDocument());
-    // Last error is the newest one.
     expect(screen.getByText(/another device is using the printer's network address \(192\.168\.1\.51\)/)).toBeInTheDocument();
 
-    // Same job twice (e.g. reconnect replay) does not double count.
     act(() => {
-      socket.emit('print:failed', { jobId: 'j9', printerKey: 'kot-kitchen', type: 'kot', error: 'x', reason: 'failed', at: '2026-09-19T02:00:01.000Z' });
+      socket.emit('print:failed', { jobId: 'j9', printerKey: 'kot-kitchen', type: 'kot', error: 'x', reason: 'failed', at: new Date().toISOString() });
     });
     expect(screen.getByRole('button', { name: 'Reprint 3' })).toBeInTheDocument();
 
-    // A new printer gets its own bar.
     act(() => {
-      socket.emit('print:failed', { jobId: 'k1', printerKey: 'area-ac-1', type: 'receipt', error: 'Bluetooth write failed', reason: 'failed', at: '2026-09-19T02:01:00.000Z' });
+      socket.emit('print:failed', { jobId: 'k1', printerKey: 'area-ac-1', type: 'receipt', error: 'Bluetooth write failed', reason: 'failed', at: new Date().toISOString() });
     });
     await waitFor(() => expect(screen.getByText('ac-1 printer (area-ac-1)')).toBeInTheDocument());
     expect(screen.getByText(/printer connection dropped/)).toBeInTheDocument();
   });
 
-  it('Reprint posts that printer\'s ids, shows the count and clears the bar', async () => {
+  it('print:resolved from another till drops those tickets', async () => {
+    getRef.current = { jobs: [failedJob('j1'), failedJob('j2'), failedJob('j3')] };
+    renderBanner();
+    await screen.findByRole('button', { name: 'Reprint 3' });
+    act(() => { socket.emit('print:resolved', { jobIds: ['j1', 'j3'] }); });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Reprint 1' })).toBeInTheDocument());
+    act(() => { socket.emit('print:resolved', { jobIds: ['j2'] }); });
+    await waitFor(() => expect(screen.queryByText('Kitchen printer (kot-kitchen)')).not.toBeInTheDocument());
+  });
+
+  it('print:ok on a failing printer says it is printing again but keeps the failed tickets', async () => {
+    getRef.current = { jobs: [failedJob('j1'), failedJob('j2')] };
+    renderBanner();
+    await screen.findByRole('button', { name: 'Reprint 2' });
+    act(() => { socket.emit('print:ok', { jobId: 'new1', printerKey: 'kot-kitchen', at: new Date(Date.now() + 1000).toISOString() }); });
+    await waitFor(() => expect(screen.getByText(/printing again/i)).toBeInTheDocument());
+    expect(screen.getByRole('button', { name: 'Reprint 2' })).toBeInTheDocument();
+  });
+
+  it('refetches the list when the socket reconnects', async () => {
+    renderBanner();
+    await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(1));
+    getRef.current = { jobs: [failedJob('j1')] };
+    act(() => { socket.emit('connect'); });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Reprint 1' })).toBeInTheDocument());
+  });
+
+  it('keeps the raw error on hover', async () => {
+    getRef.current = { jobs: [failedJob('j1')] };
+    renderBanner();
+    const el = await screen.findByText(/printer not reachable/);
+    expect(el.getAttribute('title')).toBe('LAN printer connection timeout');
+  });
+});
+
+describe('PrintFailureBanner — waiting kinds', () => {
+  it('no_agent reads as waiting on an offline agent, with no Reprint', async () => {
+    getRef.current = {
+      jobs: [
+        { jobId: 'p1', printerKey: 'bill', type: 'receipt', label: 'Bill 1', error: 'No print agent connected', status: 'pending', reason: 'no_agent', createdAt: ago(5 * MIN) },
+      ],
+    };
+    renderBanner();
+    await waitFor(() => expect(screen.getByText(/Print agent offline/)).toBeInTheDocument());
+    expect(screen.getByText(/1 ticket waiting to print/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Reprint/ })).not.toBeInTheDocument();
+
+    act(() => {
+      socket.emit('print:failed', { jobId: 'p2', printerKey: 'bill', type: 'receipt', error: 'No print agent connected', reason: 'no_agent', at: new Date().toISOString() });
+    });
+    await waitFor(() => expect(screen.getByText(/2 tickets waiting to print/)).toBeInTheDocument());
+
+    act(() => { socket.emit('print:ok', { jobId: 'p1', printerKey: 'bill', at: new Date().toISOString() }); });
+    await waitFor(() => expect(screen.getByText(/1 ticket waiting to print/)).toBeInTheDocument());
+  });
+
+  it('unconfirmed (agent connected, no ack) never claims the agent is offline', async () => {
+    getRef.current = {
+      agentConnected: true,
+      jobs: [{ jobId: 'u1', printerKey: 'kot', type: 'kot', label: 'KOT 1', error: 'Sent to the print agent, not confirmed', status: 'pending', reason: 'unconfirmed', createdAt: ago(5 * MIN) }],
+    };
+    renderBanner();
+    await waitFor(() => expect(screen.getByText(/not confirmed yet/)).toBeInTheDocument());
+    expect(screen.queryByText(/Print agent offline/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Reprint/ })).not.toBeInTheDocument();
+  });
+
+  it('stale (past the resend window) says it will NOT print automatically, and can be reprinted', async () => {
+    getRef.current = {
+      jobs: [
+        { jobId: 's1', printerKey: 'kot', type: 'kot', label: 'KOT 1', error: 'x', status: 'pending', reason: 'stale', createdAt: ago(40 * MIN) },
+        { jobId: 's2', printerKey: 'kot', type: 'kot', label: 'KOT 2', error: 'x', status: 'pending', reason: 'stale', createdAt: ago(35 * MIN) },
+      ],
+    };
+    renderBanner();
+    await waitFor(() => expect(screen.getByText(/will NOT print automatically — reprint once the agent is back/)).toBeInTheDocument());
+    expect(screen.queryByText(/waiting to print/)).not.toBeInTheDocument();
+    // Old tickets → confirm step first.
+    fireEvent.click(screen.getByRole('button', { name: 'Reprint 2' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Reprint all 2' }));
+    await waitFor(() => expect(axios.post).toHaveBeenCalledWith('/restaurants/r1/print-jobs/retry', { jobIds: ['s1', 's2'] }));
+  });
+});
+
+describe('PrintFailureBanner — reprint and dismiss', () => {
+  it('a small fresh batch reprints in one tap, shows the count and clears the bar', async () => {
     getRef.current = { jobs: [failedJob('j1'), failedJob('j2'), failedJob('b1', 'bill')] };
-    postRef.current = { retried: 2, skipped: 0 };
     renderBanner();
     const btn = await screen.findByRole('button', { name: 'Reprint 2' });
 
@@ -135,69 +262,157 @@ describe('PrintFailureBanner', () => {
     expect(screen.getByText('Bill printer (bill)')).toBeInTheDocument();
   });
 
-  it('Dismiss posts that printer\'s ids and clears the bar', async () => {
-    getRef.current = { jobs: [failedJob('j1')] };
-    postRef.current = { dismissed: 1 };
+  it('more than 5 tickets asks first, listing the time range and the ticket labels', async () => {
+    getRef.current = { jobs: Array.from({ length: 6 }, (_, i) => failedJob(`j${i}`, 'kot-kitchen', { createdAt: ago((6 - i) * MIN) })) };
     renderBanner();
-    const btn = await screen.findByRole('button', { name: 'Dismiss' });
-    getRef.current = { jobs: [] };
-    fireEvent.click(btn);
-    await waitFor(() => expect(axios.post).toHaveBeenCalledWith('/restaurants/r1/print-jobs/dismiss', { jobIds: ['j1'] }));
-    await waitFor(() => expect(screen.queryByText('Kitchen printer (kot-kitchen)')).not.toBeInTheDocument());
+    fireEvent.click(await screen.findByRole('button', { name: 'Reprint 6' }));
+    expect(axios.post).not.toHaveBeenCalled();
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText(/6 tickets from .+ to .+/)).toBeInTheDocument();
+    for (let i = 0; i < 6; i += 1) expect(within(dialog).getByText(new RegExp(`KOT j${i}`))).toBeInTheDocument();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(axios.post).not.toHaveBeenCalled();
   });
 
-  it('no_agent reads as waiting, with no Reprint', async () => {
+  it('an old batch asks first; "Reprint last 15 min" sends only the recent tickets', async () => {
     getRef.current = {
       jobs: [
-        { jobId: 'p1', printerKey: 'bill', type: 'receipt', label: 'Bill 1', error: 'No print agent connected', status: 'pending', reason: 'no_agent', createdAt: '2026-09-19T01:00:00.000Z' },
+        failedJob('old1', 'kot-kitchen', { createdAt: OLD }),
+        failedJob('old2', 'kot-kitchen', { createdAt: ago(60 * MIN) }),
+        failedJob('new1', 'kot-kitchen', { createdAt: ago(5 * MIN) }),
       ],
     };
     renderBanner();
-    await waitFor(() => expect(screen.getByText(/Print agent offline/)).toBeInTheDocument());
-    expect(screen.getByText(/1 ticket waiting to print/)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Reprint/ })).not.toBeInTheDocument();
-
-    act(() => {
-      socket.emit('print:failed', { jobId: 'p2', printerKey: 'bill', type: 'receipt', error: 'No print agent connected', reason: 'no_agent', at: '2026-09-19T01:05:00.000Z' });
-    });
-    await waitFor(() => expect(screen.getByText(/2 tickets waiting to print/)).toBeInTheDocument());
-
-    // The agent came back and printed one of them.
-    act(() => { socket.emit('print:ok', { jobId: 'p1', printerKey: 'bill', at: '2026-09-19T01:06:00.000Z' }); });
-    await waitFor(() => expect(screen.getByText(/1 ticket waiting to print/)).toBeInTheDocument());
+    fireEvent.click(await screen.findByRole('button', { name: 'Reprint 3' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: /Reprint last 15 min \(1\)/ }));
+    await waitFor(() => expect(axios.post).toHaveBeenCalledWith('/restaurants/r1/print-jobs/retry', { jobIds: ['new1'] }));
+    expect(axios.post).toHaveBeenCalledTimes(1);
   });
 
-  it('print:ok on a failing printer says it is printing again but keeps the failed tickets', async () => {
-    getRef.current = { jobs: [failedJob('j1'), failedJob('j2')] };
+  it(`sends a big batch in sequential chunks of ${200} and adds up the results`, async () => {
+    expect(RETRY_CHUNK).toBe(200);
+    getRef.current = { jobs: Array.from({ length: 450 }, (_, i) => failedJob(`j${i}`, 'kot-kitchen', { createdAt: ago(20 * MIN) })) };
+    let inFlight = 0;
+    let maxInFlight = 0;
+    postImpl.current = async (url, body) => {
+      inFlight += 1; maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((r) => setTimeout(r, 5));
+      inFlight -= 1;
+      return { data: { retried: body.jobIds.length - 1, skipped: 1 } };
+    };
     renderBanner();
-    await screen.findByRole('button', { name: 'Reprint 2' });
-    act(() => { socket.emit('print:ok', { jobId: 'new1', printerKey: 'kot-kitchen', at: new Date().toISOString() }); });
-    await waitFor(() => expect(screen.getByText(/printing again/i)).toBeInTheDocument());
-    expect(screen.getByRole('button', { name: 'Reprint 2' })).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: 'Reprint 450' }));
+    getRef.current = { jobs: [] };
+    fireEvent.click(await screen.findByRole('button', { name: 'Reprint all 450' }));
+    await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(3));
+    const sizes = axios.post.mock.calls.map(([, body]) => body.jobIds.length);
+    expect(sizes).toEqual([200, 200, 50]);
+    expect(new Set(axios.post.mock.calls.flatMap(([, b]) => b.jobIds)).size).toBe(450);
+    expect(maxInFlight).toBe(1);
+    await waitFor(() => expect(screen.getByText(/Sent 447 tickets to print/)).toBeInTheDocument());
+    expect(screen.getByText(/3 tickets had already been handled/)).toBeInTheDocument();
   });
 
-  it('refetches the list when the socket reconnects', async () => {
+  it('dismiss of a big batch is chunked too', async () => {
+    getRef.current = { jobs: Array.from({ length: 250 }, (_, i) => failedJob(`j${i}`)) };
+    renderBanner();
+    getRef.current = { jobs: [] };
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
+    await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(2));
+    expect(axios.post.mock.calls.map(([u, b]) => [u, b.jobIds.length]))
+      .toEqual([['/restaurants/r1/print-jobs/dismiss', 200], ['/restaurants/r1/print-jobs/dismiss', 50]]);
+    await waitFor(() => expect(screen.queryByText('Kitchen printer (kot-kitchen)')).not.toBeInTheDocument());
+  });
+
+  it('shows the server\'s refusal (409, not in agent mode) on the bar', async () => {
+    getRef.current = { jobs: [failedJob('j1')] };
+    postImpl.current = () => Promise.reject(Object.assign(new Error('409'), {
+      response: { status: 409, data: { error: 'Reprint goes through the print agent, but this restaurant prints from the browser.' } },
+    }));
+    renderBanner();
+    fireEvent.click(await screen.findByRole('button', { name: 'Reprint 1' }));
+    await waitFor(() => expect(screen.getByText(/this restaurant prints from the browser/)).toBeInTheDocument());
+    expect(screen.getByRole('button', { name: 'Reprint 1' })).toBeInTheDocument();
+  });
+});
+
+describe('PrintFailureBanner — hide for now', () => {
+  it('hides until a NEW failure arrives; a repeat of a known one stays hidden', async () => {
+    getRef.current = { jobs: [failedJob('j1')] };
+    const { container } = renderBanner();
+    fireEvent.click(await screen.findByRole('button', { name: 'Hide for now' }));
+    expect(axios.post).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByText('Kitchen printer (kot-kitchen)')).not.toBeInTheDocument());
+
+    act(() => { socket.emit('print:failed', { jobId: 'j1', printerKey: 'kot-kitchen', error: 'again', reason: 'failed', at: new Date().toISOString() }); });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(container.textContent).not.toMatch(/Kitchen printer/);
+
+    act(() => { socket.emit('print:failed', { jobId: 'j2', printerKey: 'kot-kitchen', error: 'new', reason: 'failed', at: new Date().toISOString() }); });
+    await waitFor(() => expect(screen.getByText('Kitchen printer (kot-kitchen)')).toBeInTheDocument());
+  });
+});
+
+describe('PrintFailureBanner — floating pill (/pos)', () => {
+  it('starts as a compact pill and expands on tap', async () => {
+    getRef.current = { jobs: [failedJob('j1'), failedJob('j2')] };
+    renderBanner(true, { floating: true });
+    const pill = await screen.findByRole('button', { name: /Printer problem/ });
+    expect(pill).toHaveAttribute('aria-expanded', 'false');
+    expect(pill.textContent).toMatch(/2 tickets/);
+    expect(screen.queryByRole('button', { name: 'Reprint 2' })).not.toBeInTheDocument();
+    fireEvent.click(pill);
+    expect(await screen.findByRole('button', { name: 'Reprint 2' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Printer problem/ })).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('an amber pill when tickets are only waiting', async () => {
+    getRef.current = { jobs: [{ jobId: 'p1', printerKey: 'bill', type: 'receipt', label: 'Bill 1', error: 'x', status: 'pending', reason: 'no_agent', createdAt: ago(3 * MIN) }] };
+    renderBanner(true, { floating: true });
+    expect(await screen.findByRole('button', { name: /1 ticket waiting to print/ })).toBeInTheDocument();
+  });
+
+  it('Hide for now collapses it away until a new failure', async () => {
+    getRef.current = { jobs: [failedJob('j1')] };
+    renderBanner(true, { floating: true });
+    fireEvent.click(await screen.findByRole('button', { name: /Printer problem/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Hide for now' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: /Printer problem/ })).not.toBeInTheDocument());
+    act(() => { socket.emit('print:failed', { jobId: 'j2', printerKey: 'bill', error: 'new', reason: 'failed', at: new Date().toISOString() }); });
+    expect(await screen.findByRole('button', { name: /Printer problem/ })).toBeInTheDocument();
+  });
+});
+
+describe('PrintFailureBanner — periodic refetch', () => {
+  it('refetches every 3 minutes while a bar is showing and the page is visible', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    getRef.current = { jobs: [failedJob('j1')] };
+    renderBanner();
+    await screen.findByRole('button', { name: 'Reprint 1' });
+    const calls = axios.get.mock.calls.length;
+
+    const vis = vi.spyOn(document, 'visibilityState', 'get');
+    vis.mockReturnValue('hidden');
+    await act(async () => { vi.advanceTimersByTime(3 * MIN); });
+    expect(axios.get.mock.calls.length).toBe(calls);
+
+    vis.mockReturnValue('visible');
+    getRef.current = { jobs: [] };
+    await act(async () => { vi.advanceTimersByTime(3 * MIN); });
+    expect(axios.get.mock.calls.length).toBe(calls + 1);
+    await waitFor(() => expect(screen.queryByText('Kitchen printer (kot-kitchen)')).not.toBeInTheDocument());
+    vis.mockRestore();
+  });
+
+  it('does not poll while nothing is showing', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     renderBanner();
     await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(1));
-    getRef.current = { jobs: [failedJob('j1')] };
-    act(() => { socket.emit('connect'); });
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Reprint 1' })).toBeInTheDocument());
-  });
-
-  it('kitchen staff see the alert but get no Reprint/Dismiss (the server would refuse)', async () => {
-    userRef.current = { restaurantId: 'r1', role: 'kitchen' };
-    getRef.current = { jobs: [failedJob('j1')] };
-    renderBanner();
-    await waitFor(() => expect(screen.getByText('Kitchen printer (kot-kitchen)')).toBeInTheDocument());
-    expect(screen.queryByRole('button', { name: /Reprint/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Dismiss' })).not.toBeInTheDocument();
-  });
-
-  it('keeps the raw error on hover', async () => {
-    getRef.current = { jobs: [failedJob('j1')] };
-    renderBanner();
-    const el = await screen.findByText(/printer not reachable/);
-    expect(el.getAttribute('title')).toBe('LAN printer connection timeout');
+    await act(async () => { vi.advanceTimersByTime(10 * MIN); });
+    expect(axios.get).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -223,5 +438,16 @@ describe('printerLabel', () => {
     expect(printerLabel('kot-tandoor')).toBe('Kitchen printer (kot-tandoor)');
     expect(printerLabel('area-ac-1')).toBe('ac-1 printer (area-ac-1)');
     expect(printerLabel('bar')).toBe('bar printer (bar)');
+  });
+});
+
+describe('PrintFailureBanner — floating pill does not block taps', () => {
+  it('the wide wrapper ignores taps; only the pill and card take them', async () => {
+    getRef.current = { jobs: [failedJob('j1')] };
+    renderBanner(true, { floating: true, className: 'absolute z-[35]' });
+    const pill = await screen.findByRole('button', { name: /Printer problem/ });
+    const wrap = pill.closest('[data-testid="print-failure-banner"]');
+    expect(wrap.className).toMatch(/pointer-events-none/);
+    expect(pill.className).toMatch(/pointer-events-auto/);
   });
 });

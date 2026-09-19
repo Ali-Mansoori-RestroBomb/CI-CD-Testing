@@ -193,12 +193,15 @@ export default function FullScreenPos() {
           <SignedInAvatar user={user} className="absolute top-2 left-2 z-[60] shadow-sm" />
         )}
 
-        {/* ── Failed-print alert — floats under the corner controls so it never
-            hides Exit/fullscreen, over every view. Renders nothing unless
-            flags.printFailureAlerts is on and a printer is actually failing. ── */}
+        {/* ── Failed-print alert — a compact pill under the corner controls that
+            expands on tap. z-[35]: above the page (SuperFlashScreen's header is
+            z-30) but BELOW every sheet and modal (z-40 and up) — the POS root is
+            one stacking context and the sheets do not portal, so anything higher
+            would cover a settle sheet's title and close button. Renders nothing
+            unless flags.printFailureAlerts is on and a printer is failing. ── */}
         <PrintFailureBanner
           floating
-          className="absolute left-1/2 top-14 z-[70] w-[min(44rem,calc(100%-1rem))] -translate-x-1/2"
+          className="absolute left-1/2 top-14 z-[35] w-[min(44rem,calc(100%-1rem))] -translate-x-1/2"
         />
 
         {/* ── Corner control bar — top-right, unobtrusive ── */}

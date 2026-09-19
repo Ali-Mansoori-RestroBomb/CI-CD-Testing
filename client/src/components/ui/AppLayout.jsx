@@ -497,6 +497,21 @@ export default function AppLayout({ sidebarGroups, sidebarLinks, brandName = 'Re
   return (
     <>
       <OfflineBanner />
+      {/* Operational alerts (a printer that stopped printing). Rendered OUTSIDE
+          <main> on purpose: the page scrolls the document, and main has
+          overflow-auto without a fixed height, so a sticky child of main would
+          stick to main — which never scrolls — and leave with the page. Here it
+          sticks to the document: under the fixed mobile app bar (top-14) on
+          phones, at the top on desktop, offset past the fixed sidebar (which
+          stacks above it, z-30). */}
+      {alertBar && (
+        <div
+          className="sticky top-14 z-20 md:top-0 md:pl-[var(--rb-content-left)] transition-[padding] duration-200 ease-in-out motion-reduce:transition-none"
+          style={{ '--rb-content-left': sidebarCollapsed ? '4rem' : '16rem' }}
+        >
+          {alertBar}
+        </div>
+      )}
       <div
       className="flex min-h-screen bg-surface-50"
       style={{ '--rb-content-left': sidebarCollapsed ? '4rem' : '16rem' }}
@@ -533,9 +548,6 @@ export default function AppLayout({ sidebarGroups, sidebarLinks, brandName = 'Re
         {/* Spacer occupies the fixed MobileAppBar's height (h-14) so content still starts
             below it. Mobile-only — the bar is md:hidden and fixed, so it's out of flow. */}
         <div className="h-14 md:hidden" aria-hidden="true" />
-        {/* Operational alerts (e.g. a printer that stopped printing) — first thing
-            in the content area on every page, above the group bar and Ask bar. */}
-        {alertBar}
         {/* Group "acting as branch" bar — sits inside the offset main so it never slides under the sidebar */}
         {groupBar}
         {/* Top bar (Ask bar) — sticky inside the offset main so it never slides under the sidebar */}
