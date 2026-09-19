@@ -82,8 +82,19 @@ const mkRestaurant = (name, flagOn) => Restaurant.create({
   slug: `${name.toLowerCase().replace(/\W+/g, '-')}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
   owner: { name: 'O', email: `o${Math.random().toString(36).slice(2)}@test.com`, phone: '0', passwordHash: 'h' },
   plan: { tier: 'growth', isActive: true },
+  settings: { printerType: 'agent' },
   flags: { printFailureAlerts: flagOn },
 });
+
+/** A stand-in Socket.IO server: records emits, reports `agents` sockets in any room. */
+function fakeIo({ agents = 0 } = {}) {
+  const emitted = [];
+  return {
+    emitted,
+    to: (room) => ({ emit: (event, payload) => emitted.push({ room, event, payload }) }),
+    in: () => ({ fetchSockets: async () => Array.from({ length: agents }, (_, i) => ({ id: `s${i}` })) }),
+  };
+}
 
 beforeEach(async () => {
   await Promise.all([Restaurant, Staff, Session, PrintJob].map((M) => M.deleteMany({})));
@@ -328,5 +339,124 @@ describe('auth', () => {
   test('accountant may not see the list', async () => {
     const { jwt } = await issueToken('accountant');
     assert.equal((await request(app).get(`${base()}/unresolved`).set('Authorization', `Bearer ${jwt}`)).status, 403);
+  });
+});
+
+describe('fix round 1', () => {
+  const withIo = async (io, fn) => {
+    const prev = app.get('io');
+    app.set('io', io);
+    try { return await fn(); } finally { app.set('io', prev); }
+  };
+
+  test('pending jobs are classed: stale past the replay window, unconfirmed when an agent is connected', async () => {
+    const { jwt } = await issueToken('owner');
+    const now = Date.now();
+    await job({ label: 'p5', status: 'pending', createdAt: new Date(now - 5 * MIN) });
+    await job({ label: 'p40', status: 'pending', createdAt: new Date(now - 40 * MIN) });
+    const get = () => request(app).get(`${base()}/unresolved`).set('Authorization', `Bearer ${jwt}`);
+
+    const noAgent = await withIo(fakeIo({ agents: 0 }), get);
+    const byLabel = (res) => Object.fromEntries(res.body.jobs.map((j) => [j.label, j.reason]));
+    assert.deepEqual(byLabel(noAgent), { p5: 'no_agent', p40: 'stale' });
+    assert.equal(noAgent.body.agentConnected, false);
+
+    const withAgent = await withIo(fakeIo({ agents: 1 }), get);
+    assert.deepEqual(byLabel(withAgent), { p5: 'unconfirmed', p40: 'stale' });
+    assert.equal(withAgent.body.agentConnected, true);
+    const p5 = withAgent.body.jobs.find((j) => j.label === 'p5');
+    assert.notEqual(p5.error, 'No print agent connected', 'never claims the agent is offline when it is not');
+  });
+
+  test('a stale pending job (past the 30-min replay window) can be reprinted; a younger one cannot', async () => {
+    const { jwt } = await issueToken('owner');
+    const now = Date.now();
+    const stale = await job({ label: 'stale', status: 'pending', createdAt: new Date(now - 40 * MIN) });
+    const young = await job({ label: 'young', status: 'pending', createdAt: new Date(now - 20 * MIN) });
+    const res = await request(app).post(`${base()}/retry`).set('Authorization', `Bearer ${jwt}`)
+      .send({ jobIds: [String(stale._id), String(young._id)] });
+    assert.deepEqual(res.body, { retried: 1, skipped: 1 });
+    const orig = await PrintJob.findById(stale._id).lean();
+    assert.equal(orig.status, 'pending', 'the original keeps its status');
+    assert.ok(orig.retriedAt && orig.retryJobId);
+    const copy = await PrintJob.findById(orig.retryJobId).lean();
+    assert.equal(copy.payload, stale.payload);
+    assert.equal(copy.status, 'pending');
+    assert.equal((await PrintJob.findById(young._id).lean()).retriedAt, undefined);
+  });
+
+  test('retry refuses with 409 unless the restaurant prints through the agent', async () => {
+    const { jwt } = await issueToken('owner');
+    const j = await job({});
+    for (const mode of ['none', 'bluetooth', 'browser_print']) {
+      await Restaurant.updateOne({ _id: restaurant._id }, { $set: { 'settings.printerType': mode } });
+      const res = await request(app).post(`${base()}/retry`).set('Authorization', `Bearer ${jwt}`).send({ jobIds: [String(j._id)] });
+      assert.equal(res.status, 409, `${mode}: ${JSON.stringify(res.body)}`);
+      assert.ok(res.body.error && res.body.error.length > 10);
+    }
+    assert.equal((await PrintJob.findById(j._id).lean()).retriedAt, undefined, 'nothing claimed');
+    assert.equal(await PrintJob.countDocuments({}), 1, 'nothing queued');
+  });
+
+  test('if the copy was queued but linking it fails, the claim is KEPT (a retap must not print twice)', async () => {
+    const { jwt } = await issueToken('owner');
+    const j = await job({});
+    const orig = PrintJob.updateOne;
+    PrintJob.updateOne = function patched(filter, update, ...rest) {
+      if (update?.$set?.retryJobId) return Promise.reject(new Error('link write failed'));
+      return orig.call(this, filter, update, ...rest);
+    };
+    try {
+      const res = await request(app).post(`${base()}/retry`).set('Authorization', `Bearer ${jwt}`).send({ jobIds: [String(j._id)] });
+      assert.deepEqual(res.body, { retried: 1, skipped: 0 });
+    } finally {
+      PrintJob.updateOne = orig;
+    }
+    assert.ok((await PrintJob.findById(j._id).lean()).retriedAt, 'claim kept');
+    const again = await request(app).post(`${base()}/retry`).set('Authorization', `Bearer ${jwt}`).send({ jobIds: [String(j._id)] });
+    assert.deepEqual(again.body, { retried: 0, skipped: 1 });
+    assert.equal(await PrintJob.countDocuments({}), 2, 'exactly one copy');
+  });
+
+  test('if no copy could be queued, the claim is released so it can be retried', async () => {
+    const { jwt } = await issueToken('owner');
+    const j = await job({});
+    const orig = PrintJob.create;
+    PrintJob.create = () => Promise.reject(new Error('db down'));
+    try {
+      const res = await request(app).post(`${base()}/retry`).set('Authorization', `Bearer ${jwt}`).send({ jobIds: [String(j._id)] });
+      assert.deepEqual(res.body, { retried: 0, skipped: 1 });
+    } finally {
+      PrintJob.create = orig;
+    }
+    assert.equal((await PrintJob.findById(j._id).lean()).retriedAt, undefined, 'claim released');
+  });
+
+  test('retry and dismiss tell every till via print:resolved in the staff room', async () => {
+    const { jwt } = await issueToken('owner');
+    const a = await job({ label: 'a' });
+    const b = await job({ label: 'b' });
+    const theirs = await job({ restaurantId: other._id });
+    const io = fakeIo();
+    await withIo(io, async () => {
+      await request(app).post(`${base()}/retry`).set('Authorization', `Bearer ${jwt}`).send({ jobIds: [String(a._id)] });
+      await request(app).post(`${base()}/dismiss`).set('Authorization', `Bearer ${jwt}`).send({ jobIds: [String(b._id), String(theirs._id)] });
+      // Nothing resolved → nothing emitted.
+      await request(app).post(`${base()}/dismiss`).set('Authorization', `Bearer ${jwt}`).send({ jobIds: [String(b._id)] });
+    });
+    const resolved = io.emitted.filter((e) => e.event === 'print:resolved');
+    assert.equal(resolved.length, 2);
+    for (const e of resolved) assert.equal(e.room, `staff:${restaurant._id}`);
+    assert.deepEqual(resolved[0].payload.jobIds, [String(a._id)]);
+    assert.deepEqual(resolved[1].payload.jobIds, [String(b._id)]);
+  });
+
+  test('flag off: no print:resolved (nothing is written either)', async () => {
+    await Restaurant.updateOne({ _id: restaurant._id }, { $set: { 'flags.printFailureAlerts': false } });
+    const { jwt } = await issueToken('owner');
+    const a = await job({});
+    const io = fakeIo();
+    await withIo(io, () => request(app).post(`${base()}/dismiss`).set('Authorization', `Bearer ${jwt}`).send({ jobIds: [String(a._id)] }));
+    assert.deepEqual(io.emitted, []);
   });
 });

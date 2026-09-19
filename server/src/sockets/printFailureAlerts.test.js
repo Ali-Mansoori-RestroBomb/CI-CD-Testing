@@ -227,3 +227,30 @@ describe('print:failed when no agent is connected', () => {
     assert.deepEqual(failed, []);
   });
 });
+
+// The /print-jobs retry endpoint reprints a PENDING job only once it is older
+// than STALE_PENDING_MS, on the promise that the agent connect handler will
+// never replay it. This pins that promise against the real replay code: if the
+// replay window ever grows, this fails before a ticket can print twice.
+describe('replay window vs STALE_PENDING_MS', () => {
+  test('a job older than STALE_PENDING_MS is not replayed on connect; a younger one is', async () => {
+    await seed(true);
+    const { STALE_PENDING_MS } = await import('../controllers/printJobs.controller.js');
+    const now = Date.now();
+    const base = { restaurantId: restaurant._id, type: 'kot', printerKey: 'kot-kitchen', payload: 'eA==', status: 'pending', attempts: 0 };
+    const stale = new mongoose.Types.ObjectId();
+    const young = new mongoose.Types.ObjectId();
+    await PrintJob.collection.insertMany([
+      { ...base, _id: stale, label: 'stale', createdAt: new Date(now - STALE_PENDING_MS - 1000) },
+      { ...base, _id: young, label: 'young', createdAt: new Date(now - STALE_PENDING_MS + 3 * 60 * 1000) },
+    ]);
+    const client = Client(`http://localhost:${port}`, { auth: { agentToken: 'tok-a' }, reconnection: false, transports: ['websocket'] });
+    clients.push(client);
+    const got = [];
+    client.on('print:job', (j) => got.push(j.jobId));
+    await new Promise((resolve, reject) => { client.on('connect', resolve); client.on('connect_error', reject); });
+    await settle(500);
+    assert.ok(got.includes(String(young)), 'a job inside the window is replayed');
+    assert.ok(!got.includes(String(stale)), 'a job past STALE_PENDING_MS is never replayed');
+  });
+});

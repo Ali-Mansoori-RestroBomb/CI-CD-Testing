@@ -14,6 +14,8 @@ import mongoose from 'mongoose';
 import PrintJob from '../models/PrintJob.js';
 import Restaurant from '../models/Restaurant.js';
 import { queuePrintJob } from '../services/printer.service.js';
+import { emitPrintResolved } from '../services/printAlerts.service.js';
+import { agentRoom } from '../sockets/rooms.js';
 
 const HOUR = 60 * 60 * 1000;
 const DEFAULT_HOURS = 12;
@@ -21,6 +23,15 @@ const DEFAULT_HOURS = 12;
 const MAX_HOURS = 24;
 /** A pending job younger than this is just in flight, not stuck. */
 const STUCK_PENDING_MS = 2 * 60 * 1000;
+/**
+ * A pending job older than this will never print on its own: the agent
+ * connect handler (sockets/order.socket.js) replays only pending jobs created
+ * in the last 30 minutes, and nothing else ever re-sends one. One minute of
+ * margin past that window, so a job we call stale can never also be replayed
+ * — which is what makes reprinting it safe. Pinned by
+ * sockets/printFailureAlerts.test.js ("replay window").
+ */
+export const STALE_PENDING_MS = 31 * 60 * 1000;
 const MAX_IDS = 200;
 const LIST_LIMIT = 500;
 
@@ -76,6 +87,22 @@ function actorId(req) {
 const UNRESOLVED = { retriedAt: null, dismissedAt: null };
 
 /**
+ * Is any print agent of this restaurant connected right now? A read of the
+ * socket layer only (works across cluster nodes through the adapter). `null`
+ * when it cannot be told — no io in this process, or the adapter failed.
+ */
+async function anyAgentConnected(req, restaurantId) {
+  const io = req.app?.get?.('io');
+  if (!io?.in) return null;
+  try {
+    const sockets = await io.in(agentRoom(restaurantId)).fetchSockets();
+    return sockets.length > 0;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * GET /restaurants/:restaurantId/print-jobs/unresolved?hours=12
  *
  * Failed jobs, plus pending jobs older than two minutes (queued with no agent to
@@ -107,20 +134,43 @@ export async function listUnresolved(req, res, next) {
       .limit(LIST_LIMIT)
       .lean();
 
+    const agentConnected = docs.some((d) => d.status === 'pending')
+      ? await anyAgentConnected(req, restaurantId)
+      : null;
+    const staleBefore = now - STALE_PENDING_MS;
+
+    // reason:
+    //   failed      — the agent reported an error
+    //   stale       — pending past the replay window: will NOT print on its own
+    //   unconfirmed — pending, an agent IS connected, no ack yet
+    //   no_agent    — pending, no agent connected (it prints when one reconnects)
     const jobs = docs.map((d) => {
-      const waiting = d.status === 'pending';
+      let reason = 'failed';
+      let error = d.agentAcked?.errorMessage || d.failReason || 'print error';
+      if (d.status === 'pending') {
+        if (new Date(d.createdAt).getTime() < staleBefore) {
+          reason = 'stale';
+          error = 'Not printed, and past the automatic resend window';
+        } else if (agentConnected) {
+          reason = 'unconfirmed';
+          error = 'Sent to the print agent, not confirmed';
+        } else {
+          reason = 'no_agent';
+          error = 'No print agent connected';
+        }
+      }
       return {
         jobId: String(d._id),
         printerKey: d.printerKey || 'bill',
         type: d.type || 'receipt',
         label: d.label || null,
-        error: waiting ? 'No print agent connected' : (d.agentAcked?.errorMessage || d.failReason || 'print error'),
+        error,
         status: d.status,
-        reason: waiting ? 'no_agent' : 'failed',
+        reason,
         createdAt: d.createdAt,
       };
     });
-    res.json({ jobs });
+    res.json({ jobs, agentConnected });
   } catch (err) {
     next(err);
   }
@@ -129,12 +179,17 @@ export async function listUnresolved(req, res, next) {
 /**
  * POST /restaurants/:restaurantId/print-jobs/retry  { jobIds: [...] }
  *
- * For each FAILED, unresolved job of this restaurant: claim it with a
- * conditional update on `retriedAt: null` first — so two staff tapping Reprint
- * at once print it once — then queue a copy through `queuePrintJob` and link it.
+ * For each unresolved job of this restaurant that FAILED, or that is pending
+ * past the replay window (STALE_PENDING_MS — it will never print on its own):
+ * claim it with a conditional update on `retriedAt: null` first — so two staff
+ * tapping Reprint at once print it once — then queue a copy through
+ * `queuePrintJob` and link it.
  *
- * Pending jobs are skipped on purpose: one still waiting for an agent prints on
- * its own when the agent reconnects, and a copy would print it twice.
+ * Younger pending jobs are skipped on purpose: one still waiting for an agent
+ * prints on its own when the agent reconnects, and a copy would print it twice.
+ *
+ * 409 unless the restaurant prints through the agent: in any other mode nobody
+ * takes a queued job, so a "reprint" would just sit pending.
  */
 export async function retryJobs(req, res, next) {
   try {
@@ -143,36 +198,65 @@ export async function retryJobs(req, res, next) {
     const parsed = parseJobIds(req.body);
     if (parsed.error) return res.status(400).json({ error: parsed.error });
 
+    const r = await Restaurant.findById(restaurantId).select('settings.printerType').lean();
+    const mode = r?.settings?.printerType || 'none';
+    if (mode !== 'agent') {
+      return res.status(409).json({
+        error: mode === 'none'
+          ? 'Printing is switched off in Settings → Printer, so nothing can be reprinted.'
+          : 'Reprint goes through the print agent, but this restaurant prints from the browser. Switch Settings → Printer to the print agent, or print the order from its page.',
+        code: 'PRINT_MODE_NOT_AGENT',
+      });
+    }
+
     const actor = actorId(req);
     let retried = 0;
     let skipped = parsed.invalid;
+    const resolvedIds = [];
     for (const _id of parsed.ids) {
       const $set = { retriedAt: new Date() };
       if (actor) $set.retriedBy = actor;
+      const staleBefore = new Date(Date.now() - STALE_PENDING_MS);
       const claimed = await PrintJob.findOneAndUpdate(
-        { _id, restaurantId, status: 'failed', ...UNRESOLVED },
+        {
+          _id,
+          restaurantId,
+          $or: [{ status: 'failed' }, { status: 'pending', createdAt: { $lt: staleBefore } }],
+          ...UNRESOLVED,
+        },
         { $set },
         { new: true }
       ).lean();
       if (!claimed) { skipped += 1; continue; }
+      let copy;
       try {
-        const copy = await queuePrintJob(restaurantId, Buffer.from(claimed.payload, 'base64'), {
+        copy = await queuePrintJob(restaurantId, Buffer.from(claimed.payload, 'base64'), {
           type: claimed.type,
           printerKey: claimed.printerKey,
           label: claimed.label,
         });
-        await PrintJob.updateOne({ _id: claimed._id }, { $set: { retryJobId: copy._id } });
-        retried += 1;
       } catch (err) {
-        // The copy was never queued: release the claim so the job can be retried.
+        // No copy was queued: release the claim so the job can be retried.
         console.error(`[printJobs] reprint of ${claimed._id} failed:`, err.message);
         await PrintJob.updateOne(
           { _id: claimed._id, retryJobId: null },
           { $unset: { retriedAt: 1, retriedBy: 1 } }
         ).catch(() => {});
         skipped += 1;
+        continue;
+      }
+      // The copy IS queued from here on, so the claim stays whatever happens to
+      // the link write — releasing it would let a retap print the ticket twice.
+      retried += 1;
+      resolvedIds.push(String(claimed._id));
+      try {
+        await PrintJob.updateOne({ _id: claimed._id }, { $set: { retryJobId: copy._id } });
+      } catch (err) {
+        console.error(`[printJobs] reprinted ${claimed._id} as ${copy._id} but could not link them:`, err.message);
       }
     }
+    // The flag was just checked (fresh read above), so tell every till.
+    emitPrintResolved(req.app?.get?.('io'), restaurantId, resolvedIds);
     res.json({ retried, skipped });
   } catch (err) {
     next(err);
@@ -192,14 +276,22 @@ export async function dismissJobs(req, res, next) {
     if (parsed.error) return res.status(400).json({ error: parsed.error });
     if (!parsed.ids.length) return res.json({ dismissed: 0 });
 
-    const $set = { dismissedAt: new Date() };
+    const at = new Date();
+    const $set = { dismissedAt: at };
     const actor = actorId(req);
     if (actor) $set.dismissedBy = actor;
     const result = await PrintJob.updateMany(
       { _id: { $in: parsed.ids }, restaurantId, status: { $in: ['failed', 'pending'] }, ...UNRESOLVED },
       { $set }
     );
-    res.json({ dismissed: result.modifiedCount || 0 });
+    const dismissed = result.modifiedCount || 0;
+    if (dismissed) {
+      // Exactly the ids this call stamped (same timestamp), for the other tills.
+      const mine = await PrintJob.find({ _id: { $in: parsed.ids }, restaurantId, dismissedAt: at })
+        .select('_id').lean();
+      emitPrintResolved(req.app?.get?.('io'), restaurantId, mine.map((d) => String(d._id)));
+    }
+    res.json({ dismissed });
   } catch (err) {
     next(err);
   }

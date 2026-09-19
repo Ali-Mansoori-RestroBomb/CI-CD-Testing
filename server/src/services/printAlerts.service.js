@@ -95,3 +95,23 @@ export async function notifyPrintOk(io, restaurantId, job) {
     console.error('[printAlerts] print:ok emit skipped:', err.message);
   }
 }
+
+/**
+ * Tell every till that these jobs were reprinted or dismissed, so their
+ * banners drop them instead of offering a Reprint that would only be skipped.
+ *
+ * No flag read here: the only callers are the /print-jobs endpoints, which
+ * have just checked the flag fresh (they 404 while it is off).
+ *
+ * @param {import('socket.io').Server|null|undefined} io
+ * @param {string|import('mongoose').Types.ObjectId} restaurantId
+ * @param {string[]} jobIds
+ */
+export function emitPrintResolved(io, restaurantId, jobIds) {
+  try {
+    if (!io?.to || !restaurantId || !jobIds?.length) return;
+    io.to(staffRoom(restaurantId)).emit('print:resolved', { jobIds: jobIds.map(String) });
+  } catch (err) {
+    console.error('[printAlerts] print:resolved emit skipped:', err.message);
+  }
+}
