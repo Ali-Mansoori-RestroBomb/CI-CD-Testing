@@ -5,6 +5,7 @@ import { billPaymentState } from '../utils/billPaymentState.js';
 import { agentRoom, agentKeyRoom } from '../sockets/rooms.js';
 import { areaPrintersFor } from '../utils/areaPrinters.js';
 import { notifyPrintFailed } from './printAlerts.service.js';
+import { resolvePrinterRedirect } from './printRedirect.service.js';
 
 let _io = null;
 /** Injected from server.js — used to push print jobs to WebSocket print agents (PRINT_MODE=relay). */
@@ -901,15 +902,27 @@ export function sendEscPosToLan(host, port, buffer) {
  * print-agent (browser or Electron) can pick it up immediately without polling.
  * @param {string} restaurantId
  * @param {Buffer} buffer ESC/POS or PDF bytes
- * @param {object} opts { type: 'receipt'|'kot'|'invoice', printerKey: string, label: string }
+ * @param {object} opts { type: 'receipt'|'kot'|'invoice', printerKey: string, label: string, skipRedirect?: boolean }
  */
 export async function queuePrintJob(restaurantId, buffer, opts = {}) {
+  // Printer reroute (failed-print alerts, owner-approved 2026-09-19): while
+  // flags.printFailureAlerts is on and staff have redirected this key to a
+  // working printer, the job is created for that printer and remembers the key
+  // it was for. Otherwise — flag off, no redirect, expired, or the lookup
+  // failed — the job is exactly what it was before. Cached per restaurant
+  // (30 s), so this is not a DB read per job. `skipRedirect` is for an explicit
+  // choice of printer that must not be redirected (reroute, the stop-test slip).
+  const requestedKey = opts.printerKey || 'bill';
+  const route = opts.skipRedirect
+    ? { printerKey: requestedKey }
+    : await resolvePrinterRedirect(restaurantId, requestedKey);
   const job = await PrintJob.create({
     restaurantId,
     type: opts.type || 'receipt',
-    printerKey: opts.printerKey || 'bill',
+    printerKey: route.printerKey,
     payload: buffer.toString('base64'),
     label: opts.label || 'Print job',
+    ...(route.redirectedFrom ? { redirectedFrom: route.redirectedFrom } : {}),
   });
   if (_io && restaurantId) {
     // Agents only. `payload` is the whole bill as ESC/POS base64 — line items,

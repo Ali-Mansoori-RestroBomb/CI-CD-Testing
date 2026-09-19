@@ -287,3 +287,26 @@ describe('print:failed carries the ticket\'s queue time', () => {
     assert.equal(new Date(failed[0].createdAt).getTime(), new Date(job.createdAt).getTime());
   });
 });
+
+describe('printer redirect reaches the right agent', () => {
+  test('a redirected job is routed to the agent that holds the TARGET key', async () => {
+    await seed(true);
+    const { invalidateRedirectCache } = await import('../services/printRedirect.service.js');
+    await Restaurant.updateOne({ _id: restaurant._id }, {
+      $set: {
+        'printAgents.0.printerKeys': ['bill'],
+        printRedirects: [{ fromKey: 'kot-kitchen', toKey: 'bill', setAt: new Date(), expiresAt: new Date(Date.now() + 60 * 60 * 1000) }],
+      },
+    });
+    invalidateRedirectCache(restaurant._id);
+    const agent = await connectAgent();
+    const jobs = collect(agent, 'print:job');
+    const job = await queuePrintJob(restaurant._id, Buffer.from('kot'), { type: 'kot', printerKey: 'kot-kitchen', label: 'KOT #9' });
+    await settle(300);
+    assert.equal(job.printerKey, 'bill');
+    assert.equal(job.redirectedFrom, 'kot-kitchen');
+    assert.equal(jobs.length, 1);
+    assert.equal(jobs[0].printerKey, 'bill');
+    assert.equal(jobs[0].jobId, String(job._id));
+  });
+});

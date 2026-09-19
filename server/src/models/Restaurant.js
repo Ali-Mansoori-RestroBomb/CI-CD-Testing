@@ -1085,6 +1085,24 @@ const RestaurantSchema = new Schema(
        */
       printFailureAlerts: { type: Boolean, default: false },
     },
+    /**
+     * Printer reroutes set from the failed-print banner (flags.printFailureAlerts):
+     * while one is active (expiresAt > now), NEW jobs for `fromKey` are queued to
+     * `toKey` instead (services/printRedirect.service.js, resolved in
+     * queuePrintJob). One per fromKey, no chains, expires at the end of the
+     * business day it was set in. Inert while the flag is off.
+     */
+    printRedirects: {
+      type: [{
+        _id: false,
+        fromKey: { type: String, required: true },
+        toKey: { type: String, required: true },
+        setBy: { type: Schema.Types.ObjectId },
+        setAt: { type: Date },
+        expiresAt: { type: Date, required: true },
+      }],
+      default: [],
+    },
     // Mutable de-dup state for cash-register open/close reminders — the business-day
     // key (YYYY-MM-DD) each reminder was last sent, so we push at most once per day.
     cashRegisterReminderState: {

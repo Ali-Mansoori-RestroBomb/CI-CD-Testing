@@ -43,4 +43,35 @@ router.post(
   printJobsController.dismissJobs
 );
 
+// Reroute a dead printer's tickets to a working one. Reading the choice of
+// targets: the list guard. Acting: the reprint guard.
+router.get(
+  '/:restaurantId/print-jobs/targets',
+  requireOrdersOps,
+  validateObjectId('restaurantId'),
+  requireActivePlan,
+  printJobsController.listTargets
+);
+router.post(
+  '/:restaurantId/print-jobs/reroute',
+  requirePosPunch,
+  validateObjectId('restaurantId'),
+  requireActivePlan,
+  printJobsController.rerouteJobs
+);
+router.post(
+  '/:restaurantId/print-redirects',
+  requirePosPunch,
+  validateObjectId('restaurantId'),
+  requireActivePlan,
+  printJobsController.setRedirect
+);
+router.delete(
+  '/:restaurantId/print-redirects/:fromKey',
+  requirePosPunch,
+  validateObjectId('restaurantId'),
+  requireActivePlan,
+  printJobsController.clearRedirect
+);
+
 export default router;

@@ -37,6 +37,10 @@ const PrintJobSchema = new Schema(
     retryJobId: { type: Schema.Types.ObjectId },
     dismissedAt: { type: Date },
     dismissedBy: { type: Schema.Types.ObjectId },
+    /** Set when an active printer redirect sent this job to another key: the key it was for. */
+    redirectedFrom: { type: String },
+    /** Set on an original when staff sent its copy to another printer from the banner. */
+    reroutedTo: { type: String },
   },
   { timestamps: true }
 );

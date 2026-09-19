@@ -57,7 +57,10 @@ export const MODULES = [
         ['GET', /^\/[^/]+\/orders\/[^/]+\/receipt-escpos$/],
         // Reprinting / dismissing a ticket that failed to print (see
         // SEGMENT_ALIASES: /print-jobs/* is part of the Orders feature).
-        ['POST', /^\/[^/]+\/print-jobs\/(retry|dismiss)$/],
+        ['POST', /^\/[^/]+\/print-jobs\/(retry|dismiss|reroute)$/],
+        // Rerouting a dead printer's new tickets to a working one, and stopping it.
+        ['POST', /^\/[^/]+\/print-redirects$/],
+        ['DELETE', /^\/[^/]+\/print-redirects\/[^/]+$/],
       ] },
     ],
   },
@@ -271,13 +274,13 @@ function marketingFeature(parts) {
 /**
  * Route segments that belong to an existing feature rather than being one.
  *
- * `/print-jobs/*` (failed-print alerts) lists, reprints and dismisses tickets
- * shown on the order screens. It is Orders work, and giving it its own
+ * `/print-jobs/*` and `/print-redirects/*` (failed-print alerts) list, reprint,
+ * dismiss and reroute tickets shown on the order screens. It is Orders work, and giving it its own
  * segment would grow a new tick-box in every Access panel for a flag-gated
  * banner. So it resolves as the Orders feature: `orders:view` reads the list,
  * `orders:print` (the action above) reprints and dismisses.
  */
-const SEGMENT_ALIASES = { 'print-jobs': 'orders' };
+const SEGMENT_ALIASES = { 'print-jobs': 'orders', 'print-redirects': 'orders' };
 
 /** Which feature inside its module a path belongs to, e.g. "reviews". */
 export function featureForPath(pathname) {

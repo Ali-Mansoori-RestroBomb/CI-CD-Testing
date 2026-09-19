@@ -118,3 +118,23 @@ export function emitPrintResolved(io, restaurantId, jobIds) {
     console.error('[printAlerts] print:resolved emit skipped:', err.message);
   }
 }
+
+/**
+ * Tell every till the printer reroutes changed (set or stopped), with the full
+ * active list so a banner can simply replace what it shows.
+ *
+ * No flag read: the only callers are the /print-redirects endpoints, which have
+ * just checked the flag fresh (they 404 while it is off).
+ *
+ * @param {import('socket.io').Server|null|undefined} io
+ * @param {string|import('mongoose').Types.ObjectId} restaurantId
+ * @param {Array<object>} redirects
+ */
+export function emitRedirectChanged(io, restaurantId, redirects) {
+  try {
+    if (!io?.to || !restaurantId) return;
+    io.to(staffRoom(restaurantId)).emit('print:redirect_changed', { redirects: redirects || [] });
+  } catch (err) {
+    console.error('[printAlerts] print:redirect_changed emit skipped:', err.message);
+  }
+}
