@@ -341,17 +341,27 @@ export function attachOrderSocket(io) {
         try {
           // PERF-018: this handler is also the agent's 30 s heartbeat. It used to
           // make up to five Restaurant round trips (seed keys, main update, legacy
-          // fallback, re-read keys, re-read hub role); now the common case is ONE
-          // findOneAndUpdate that writes the entry and returns everything the rest
-          // of the handler needs.
+          // fallback, re-read keys, re-read hub role); now it is at most two: the
+          // key seed below, and ONE findOneAndUpdate that writes the entry and
+          // returns everything the rest of the handler needs.
           //
-          // Agent-reported keys seed the entry but never overwrite an owner
+          // Agent-reported keys seed the entry, but never overwrite an owner
           // assignment — every agent build reports ['bill','kot'], so clobbering
-          // would collapse KOT routing back to a single printer on reconnect. The
-          // guard is a per-element array filter: the old query form
-          // `'printAgents.printerKeysManual': { $ne: true }` matched the WHOLE
-          // array, so one manually-assigned printer anywhere in the shop stopped
-          // every other agent's keys from ever being seeded.
+          // would collapse KOT routing back to a single printer on reconnect.
+          //
+          // KNOWN QUIRK, deliberately preserved: this filter tests the WHOLE array,
+          // so while ANY printer in the shop is manually assigned, no other agent's
+          // reported keys are seeded (they stay as they are, often []). Seeding
+          // them per-element would change which device prints bills/KOTs in live
+          // shops (an Android agent always reports ['bill','kot'] and the newest
+          // socket in a key room wins), so that fix ships separately, after a
+          // prod data check — not inside a performance change.
+          if (Array.isArray(printerKeys)) {
+            await Restaurant.updateOne(
+              { _id: restaurant._id, 'printAgents.token': agentToken, 'printAgents.printerKeysManual': { $ne: true } },
+              { $set: { 'printAgents.$.printerKeys': printerKeys.map(String).slice(0, 32) } }
+            ).catch(() => {});
+          }
           const $set = {
             'printAgents.$[me].agentId': String(agentId).slice(0, 200),
             'printAgents.$[me].version': version ? String(version).slice(0, 64) : undefined,
@@ -378,10 +388,6 @@ export function attachOrderSocket(io) {
             'printAgents.$[me].deadLetteredOps': asCount(deadLetteredOps),
           };
           const arrayFilters = [{ 'me.token': agentToken }];
-          if (Array.isArray(printerKeys)) {
-            $set['printAgents.$[seed].printerKeys'] = printerKeys.map(String).slice(0, 32);
-            arrayFilters.push({ 'seed.token': agentToken, 'seed.printerKeysManual': { $ne: true } });
-          }
           // The hub-role fields ride along so the reply below needs no second read.
           // (Queried with the update, not reused from connect time, so a revoked
           // role / changed port / flag or plan change reaches the agent within one

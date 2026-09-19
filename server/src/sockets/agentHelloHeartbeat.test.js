@@ -96,9 +96,18 @@ describe('agent:hello heartbeat', () => {
   });
 
   test('agent-reported keys seed an entry the owner has not assigned', async () => {
+    // No manual printer in this shop (see the next test for why that matters).
+    await Restaurant.updateOne({ _id: restaurant._id }, { $pull: { printAgents: { token: 'tok-manual' } } });
     const c = await connect('tok-auto');
     await hello(c, { agentId: 'a-auto', version: '1', printerKeys: ['bill', 'kot'] });
     assert.deepEqual((await agentByToken('tok-auto')).printerKeys, ['bill', 'kot']);
+  });
+
+  test('pre-existing behaviour kept: while any printer is manual, others are not seeded', async () => {
+    // Deliberately unchanged by PERF-018 — changing it re-routes live printing.
+    const c = await connect('tok-auto');
+    await hello(c, { agentId: 'a-auto', version: '1', printerKeys: ['bill', 'kot'] });
+    assert.deepEqual((await agentByToken('tok-auto')).printerKeys, []);
   });
 
   test('an owner\'s manual assignment is never overwritten, and routing follows it', async () => {
@@ -138,11 +147,14 @@ describe('agent:hello heartbeat', () => {
     assert.deepEqual(doc.printAgentStatus.printerKeys, ['bill']);
   });
 
-  test('a heartbeat costs ONE Restaurant round trip', async () => {
+  test('a heartbeat costs at most TWO Restaurant round trips (was four)', async () => {
     const c = await connect('tok-auto');
     await hello(c, { agentId: 'a-auto', version: '1', printerKeys: ['bill'] }); // first hello
     restaurantOps = [];
-    await hello(c, { agentId: 'a-auto', version: '1', printerKeys: ['bill'] }); // heartbeat
+    await hello(c, { agentId: 'a-auto', version: '1', printerKeys: ['bill'] }); // heartbeat with keys
+    assert.equal(restaurantOps.length, 2, `ops: ${restaurantOps.join(', ')}`);
+    restaurantOps = [];
+    await hello(c, { agentId: 'a-auto', version: '1' }); // heartbeat without keys
     assert.equal(restaurantOps.length, 1, `ops: ${restaurantOps.join(', ')}`);
   });
 });
