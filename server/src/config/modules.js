@@ -311,6 +311,17 @@ const ALWAYS_ALLOWED_PATHS = [
 const ME_BOOTSTRAP = '/me';
 
 /**
+ * GET /me/logo-print is the same shape of exemption as GET /me above, just
+ * split out of the bootstrap payload later: browser-print stores fetch it to
+ * draw the receipt logo, whatever the caller's role or ticks. moduleForPath
+ * already treats it as ungoverned (ME_SELF_SERVICE_READ_ONLY), which is enough
+ * in narrowing mode — but strict mode denies anything moduleForPath maps to
+ * null, so a from-scratch role loses the logo unless this path is named here
+ * too, same as ME_BOOTSTRAP.
+ */
+const ME_LOGO_PRINT = '/me/logo-print';
+
+/**
  * /restaurants/me/* is 46 routes — the restaurant's own configuration, plus a
  * handful of per-user odds and ends. Treating the whole prefix as ungoverned
  * meant ticks could never restrict payment details, the logo, printer pairing
@@ -433,6 +444,7 @@ export function canAccessPath(permissions, pathname, method = 'GET', options = {
   // the tick list IS the whole grant, and anything unlisted is refused.
   if (strict) {
     if (path === ME_BOOTSTRAP && String(method || 'GET').toUpperCase() === 'GET') return true;
+    if (path === ME_LOGO_PRINT && String(method || 'GET').toUpperCase() === 'GET') return true;
     if (ALWAYS_ALLOWED_PATHS.some((rx) => rx.test(path))) return true;
     if (!Array.isArray(permissions) || permissions.length === 0) return false;
     const modKey = moduleForPath(path, method);
