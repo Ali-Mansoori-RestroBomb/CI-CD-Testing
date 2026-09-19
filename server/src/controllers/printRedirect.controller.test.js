@@ -536,3 +536,60 @@ describe('round 4', () => {
     assert.equal(slip.redirectedFrom, undefined);
   });
 });
+
+describe('round 5', () => {
+  test('rerouting a rerouted copy again: exactly one header (N2)', async () => {
+    const { jwt } = await issueToken('owner');
+    await Restaurant.updateOne({ _id: restaurant._id }, { $set: { 'printAgents.0.printerKeys': ['bill', 'kot', 'kot-kitchen', 'kot-2'] } });
+    const body = Buffer.from('\x1b@KOT BODY\n', 'binary');
+    const a = await job({ payload: body.toString('base64') });
+    const r1 = await request(app).post(url('/print-jobs/reroute')).set(auth(jwt)).send({ jobIds: [String(a._id)], toKey: 'bill' });
+    assert.equal(r1.body.rerouted, 1, JSON.stringify(r1.body));
+    const copy1 = await PrintJob.findById((await PrintJob.findById(a._id).lean()).retryJobId).lean();
+    // The copy failed on bill too; reroute it again.
+    await PrintJob.updateOne({ _id: copy1._id }, { $set: { status: 'failed' } });
+    const r2 = await request(app).post(url('/print-jobs/reroute')).set(auth(jwt)).send({ jobIds: [String(copy1._id)], toKey: 'kot-2' });
+    assert.equal(r2.body.rerouted, 1, JSON.stringify(r2.body));
+    const copy2 = await PrintJob.findById((await PrintJob.findById(copy1._id).lean()).retryJobId).lean();
+    const bytes = Buffer.from(copy2.payload, 'base64').toString('binary');
+    assert.equal(bytes.split('REROUTED FROM').length - 1, 1, 'exactly one header');
+    assert.match(bytes, /REROUTED FROM Kitchen printer \(kot-kitchen\)/, 'still names the ticket\'s own printer');
+  });
+
+  test('targets never offers a key the endpoints would refuse (N4)', async () => {
+    const { jwt } = await issueToken('owner');
+    const long = 'k'.repeat(41);
+    await Restaurant.updateOne({ _id: restaurant._id }, { $set: { 'printAgents.0.printerKeys': ['bill', long, 'a/b', ' padded '] } });
+    const res = await request(app).get(url('/print-jobs/targets?from=kot-kitchen')).set(auth(jwt));
+    const keys = res.body.targets.map((t) => t.printerKey);
+    assert.ok(!keys.includes(long));
+    assert.ok(!keys.includes('a/b'));
+    assert.ok(keys.includes('bill'));
+    // An agent-reported ' padded ' is its own key room; the endpoints would
+    // trim it to a DIFFERENT key, so it is not offered at all.
+    assert.ok(!keys.includes('padded') && !keys.includes(' padded '));
+  });
+
+  test('liveness checks for several stale keys run together (N6)', async () => {
+    const { jwt } = await issueToken('owner');
+    await Restaurant.updateOne({ _id: restaurant._id }, {
+      $set: { 'printAgents.0.lastSeenAt': new Date(Date.now() - 10 * MIN), 'printAgents.0.printerKeys': ['k1', 'k2', 'k3', 'k4'] },
+    });
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const io = {
+      to: () => ({ emit: () => {} }),
+      in: () => ({
+        fetchSockets: async () => {
+          inFlight += 1; maxInFlight = Math.max(maxInFlight, inFlight);
+          await new Promise((r) => setTimeout(r, 20));
+          inFlight -= 1;
+          return [{ id: 's' }];
+        },
+      }),
+    };
+    const res = await withIo(io, () => request(app).get(url('/print-jobs/targets?from=kot-kitchen')).set(auth(jwt)));
+    assert.equal(res.status, 200);
+    assert.ok(maxInFlight > 1, `checked one at a time (max in flight ${maxInFlight})`);
+  });
+});

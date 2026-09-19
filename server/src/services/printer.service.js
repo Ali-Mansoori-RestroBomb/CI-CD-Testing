@@ -649,11 +649,17 @@ export function buildEscPosCalibration(restaurant) {
  */
 export function buildEscPosRerouteStopped(restaurant, printerKey, at = new Date()) {
   const cols = receiptCols(restaurant);
-  let when = '';
+  // Built from parts, not a locale string: some ICU builds put U+202F before
+  // am/pm, and no non-ASCII byte may reach the printer.
+  let when;
   try {
-    when = at.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', timeZone: restaurant?.settings?.timezone || 'Asia/Kolkata' });
+    const parts = new Intl.DateTimeFormat('en-US', {
+      hour: 'numeric', minute: '2-digit', hour12: true, timeZone: restaurant?.settings?.timezone || 'Asia/Kolkata',
+    }).formatToParts(at);
+    const get = (t) => parts.find((p) => p.type === t)?.value || '';
+    when = `${get('hour')}:${get('minute')} ${get('dayPeriod').toUpperCase()}`.replace(/[^\x20-\x7E]/g, '');
   } catch {
-    when = at.toISOString().slice(11, 16);
+    when = `${at.toISOString().slice(11, 16)} UTC`;
   }
   return Buffer.concat([
     bufInit(),

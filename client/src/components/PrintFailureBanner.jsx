@@ -506,6 +506,12 @@ function PrintFailureBannerInner({ restaurantId, floating, className }) {
             Bills and receipts will print there too, while the bill printer is rerouted.
           </p>
         )}
+        {/* Service-area printers print that area's bills and token slips too. */}
+        {g.printerKey.startsWith('area-') && (
+          <p className="mt-1 text-xs font-medium text-amber-800">
+            Bills and receipts for this area will print there too.
+          </p>
+        )}
         {p.loading && <p className="mt-2 text-xs text-gray-500">Checking which printers are working…</p>}
         {p.error && <p className="mt-2 text-xs font-medium text-red-700">{p.error}</p>}
         {!p.loading && !p.error && !p.targets.length && (

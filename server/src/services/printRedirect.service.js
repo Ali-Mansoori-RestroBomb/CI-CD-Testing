@@ -89,6 +89,20 @@ const BOLD_OFF = Buffer.from([0x1b, 0x45, 0x00]);
 /** Same sanitising as printer.service's bufLine: ASCII only on the wire. */
 const asciiLine = (text) => Buffer.from(`${String(text ?? '').replace(/[^\x20-\x7E]/g, '?')}\n`, 'utf8');
 
+const HEADER_TEXT = Buffer.from('REROUTED FROM ', 'latin1');
+
+/**
+ * Does this ticket already carry the REROUTED FROM header? (After an optional
+ * leading ESC @: the bytes ESC E 1 followed by "REROUTED FROM ".)
+ */
+export function hasRerouteHeader(buffer) {
+  const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer || '');
+  const at = buf.length >= 2 && buf[0] === 0x1b && buf[1] === 0x40 ? 2 : 0;
+  if (!buf.subarray(at, at + BOLD_ON.length).equals(BOLD_ON)) return false;
+  const textAt = at + BOLD_ON.length;
+  return buf.subarray(textAt, textAt + HEADER_TEXT.length).equals(HEADER_TEXT);
+}
+
 /**
  * Put a bold "REROUTED FROM <printer> (<key>)" line and a blank line on top of a
  * ticket that is printing somewhere other than where it was meant to, so the
@@ -97,11 +111,15 @@ const asciiLine = (text) => Buffer.from(`${String(text ?? '').replace(/[^\x20-\x
  *
  * ESC @ resets the printer, so there must be exactly one and it must come
  * first: if the payload starts with it, the header goes right after it;
- * otherwise init + header go in front. A PDF payload is left alone.
+ * otherwise init + header go in front. A PDF payload is left alone, and a
+ * ticket that already carries the header is returned as it is.
  */
 export function withRerouteHeader(buffer, fromKey) {
   const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer || '');
   if (buf.subarray(0, 4).toString('latin1') === '%PDF') return buf;
+  // Already stamped (a rerouted copy rerouted again, or a stamped job whose
+  // printer is later redirected): one header, naming the ticket's own printer.
+  if (hasRerouteHeader(buf)) return buf;
   const header = Buffer.concat([
     BOLD_ON,
     asciiLine(`REROUTED FROM ${printerName(fromKey)} (${fromKey})`),
@@ -112,6 +130,20 @@ export function withRerouteHeader(buffer, fromKey) {
   return startsWithInit
     ? Buffer.concat([ESC_INIT, header, buf.subarray(2)])
     : Buffer.concat([ESC_INIT, header, buf]);
+}
+
+/**
+ * A printer key as the system stores it: dashboard-assigned agent keys and
+ * station keys are `trim().slice(0, 40)` on write, and area / Windows printer
+ * names are free text — so "Main Kitchen" is a real key. 1–40 characters after
+ * trim, no control characters, no '/'. Returns the trimmed key, or null.
+ */
+export function normPrinterKey(k) {
+  if (typeof k !== 'string') return null;
+  const t = k.trim();
+  if (!t || t.length > 40) return null;
+  if (/[\u0000-\u001f\u007f/]/.test(t)) return null;
+  return t;
 }
 
 /** The redirects that are in force at `now`. */
@@ -196,24 +228,25 @@ export function endOfBusinessDay(restaurant, now = new Date()) {
 export async function eligibleTargets(restaurant, fromKey, now = Date.now(), io = null) {
   const agents = restaurant?.printAgents || [];
   const redirectedAway = new Set(activeRedirects(restaurant?.printRedirects, now).map((r) => r.fromKey));
+  // Only keys the endpoints accept AS THEY ARE: an agent-reported ' x ' is its
+  // own key room, and the endpoints would trim it to a different key.
   const keys = [...new Set(agents.flatMap((a) => (a?.printerKeys || []).map(String)))]
-    .filter((k) => k && k !== fromKey && !redirectedAway.has(k));
+    .filter((k) => normPrinterKey(k) === k && k !== fromKey && !redirectedAway.has(k));
   if (!keys.length) return [];
 
   const fresh = (a) => a?.lastSeenAt && now - new Date(a.lastSeenAt).getTime() < AGENT_STALE_MS;
-  const connected = [];
-  for (const key of keys) {
-    let live = agents.some((a) => fresh(a) && (a.printerKeys || []).map(String).includes(key));
-    if (!live && io?.in) {
-      try {
-        // eslint-disable-next-line no-await-in-loop -- a handful of keys per outlet
-        live = (await io.in(agentKeyRoom(restaurant._id, key)).fetchSockets()).length > 0;
-      } catch {
-        live = false;
-      }
+  // Key-room checks together, so K stale keys cost one adapter round trip
+  // (or one timeout), not K in a row.
+  const liveness = await Promise.all(keys.map(async (key) => {
+    if (agents.some((a) => fresh(a) && (a.printerKeys || []).map(String).includes(key))) return true;
+    if (!io?.in) return false;
+    try {
+      return (await io.in(agentKeyRoom(restaurant._id, key)).fetchSockets()).length > 0;
+    } catch {
+      return false;
     }
-    if (live) connected.push(key);
-  }
+  }));
+  const connected = keys.filter((_, i) => liveness[i]);
   if (!connected.length) return [];
 
   const latest = await PrintJob.aggregate([

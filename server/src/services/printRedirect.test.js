@@ -202,3 +202,43 @@ describe('cross-process cache invalidation', () => {
     assert.doesNotThrow(() => redirect.broadcastRedirectInvalidate(null, 'r1'));
   });
 });
+
+// ── Round 5 ────────────────────────────────────────────────────────────────
+
+describe('the REROUTED FROM header never stacks', () => {
+  test('hasRerouteHeader sees it with or without a leading ESC @', () => {
+    const body = Buffer.from('\x1b@KOT BODY\n', 'binary');
+    const once = redirect.withRerouteHeader(body, 'kot-kitchen');
+    assert.equal(redirect.hasRerouteHeader(once), true);
+    assert.equal(redirect.hasRerouteHeader(once.subarray(2)), true, 'without the init');
+    assert.equal(redirect.hasRerouteHeader(body), false);
+    assert.equal(redirect.hasRerouteHeader(Buffer.from('REROUTED FROM x', 'binary')), false, 'plain text is not the header');
+  });
+
+  test('stamping a stamped ticket again is a no-op', () => {
+    const body = Buffer.from('\x1b@KOT BODY\n', 'binary');
+    const once = redirect.withRerouteHeader(body, 'kot-kitchen');
+    assert.deepEqual(redirect.withRerouteHeader(once, 'kot-bar'), once);
+  });
+
+  test('a stamped job whose printer is later redirected is not stamped again', async () => {
+    await seed({ redirects: [active('bill', 'kot-bar')] });
+    const stamped = redirect.withRerouteHeader(Buffer.from('\x1b@X\n', 'binary'), 'kot-kitchen');
+    const job = await queuePrintJob(restaurant._id, stamped, { type: 'kot', printerKey: 'bill' });
+    assert.equal(job.printerKey, 'kot-bar');
+    assert.equal(job.payload, stamped.toString('base64'));
+  });
+});
+
+describe('the stop slip is ASCII only', () => {
+  test('no byte above 0x7E, whatever the ICU build does with am/pm', async () => {
+    const { buildEscPosRerouteStopped } = await import('./printer.service.js');
+    for (const tz of ['Asia/Kolkata', 'America/New_York', 'Europe/London']) {
+      const buf = buildEscPosRerouteStopped({ settings: { timezone: tz } }, 'kot-kitchen', new Date('2026-09-19T14:05:00Z'));
+      assert.ok(![...buf].some((b) => b > 0x7e), `${tz}: non-ASCII byte in the slip`);
+      assert.match(buf.toString('binary'), /from \d{1,2}:\d{2} (AM|PM)\./);
+    }
+    const ist = buildEscPosRerouteStopped({ settings: { timezone: 'Asia/Kolkata' } }, 'kot', new Date('2026-09-19T14:05:00Z')).toString('binary');
+    assert.match(ist, /from 7:35 PM\./);
+  });
+});

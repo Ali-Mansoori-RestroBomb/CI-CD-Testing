@@ -683,3 +683,13 @@ describe('PrintFailureBanner — round 4 picker', () => {
     expect(screen.queryByText(/Bills and receipts will print there too/)).not.toBeInTheDocument();
   });
 });
+
+describe('PrintFailureBanner — round 5', () => {
+  it('rerouting a service-area printer warns that that area\'s bills will print there too (N5)', async () => {
+    getRef.current = { jobs: [failedJob('a1', 'area-hall-2', { type: 'receipt' })] };
+    targetsRef.current = { targets: [billTarget] };
+    renderBanner();
+    fireEvent.click(await screen.findByRole('button', { name: 'Send to another printer' }));
+    expect(await screen.findByText(/Bills and receipts for this area will print there too/)).toBeInTheDocument();
+  });
+});

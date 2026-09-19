@@ -23,6 +23,7 @@ import {
   invalidateRedirectCache,
   broadcastRedirectInvalidate,
   withRerouteHeader,
+  normPrinterKey,
 } from '../services/printRedirect.service.js';
 import { agentRoom } from '../sockets/rooms.js';
 
@@ -77,20 +78,8 @@ const PRINTING_OFF = {
   code: 'PRINTING_OFF',
 };
 
-/**
- * A printer key as the system stores it: agent keys and station keys are only
- * `trim().slice(0, 40)` on write (restaurant.controller.js), and area / Windows
- * printer names are free text — so "Main Kitchen" or "hall.2" are real keys.
- * Accept 1–40 characters after trim, no control characters, no '/'.
- * Returns the trimmed key, or null.
- */
-function normKey(k) {
-  if (typeof k !== 'string') return null;
-  const t = k.trim();
-  if (!t || t.length > 40) return null;
-  if (/[\u0000-\u001f\u007f/]/.test(t)) return null;
-  return t;
-}
+/** Printer-key validation, shared with the target list (printRedirect.service). */
+const normKey = normPrinterKey;
 
 const notEnabled = (res) => res.status(404).json({ error: 'Print failure alerts are not enabled for this restaurant' });
 
@@ -258,9 +247,10 @@ async function reprintJobs(req, restaurantId, ids, { toKey } = {}) {
       // eslint-disable-next-line no-await-in-loop
       const bytes = Buffer.from(claimed.payload, 'base64');
       copy = await queuePrintJob(restaurantId,
-        // A rerouted copy says whose ticket it is. A job that was already
-        // redirected carries that header in its payload — never stamp twice.
-        toKey && !claimed.redirectedFrom ? withRerouteHeader(bytes, claimed.printerKey) : bytes,
+        // A rerouted copy says whose ticket it is. A job that already carries
+        // the header (redirected, or a rerouted copy rerouted again) keeps its
+        // one header naming its own printer — withRerouteHeader is a no-op then.
+        toKey ? withRerouteHeader(bytes, claimed.printerKey) : bytes,
         {
           type: claimed.type,
           printerKey: toKey || claimed.printerKey,
