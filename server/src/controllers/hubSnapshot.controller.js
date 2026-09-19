@@ -133,7 +133,7 @@ export async function buildSnapshot(restaurantId) {
       .lean(),
     // The running bills. `endedAt: null` is the same open-session predicate every
     // by-table lookup on the cloud uses (and the partial unique index is built on).
-    // `ownerTokenHash` — a real bcrypt credential on this document — is deliberately
+    // `ownerTokenHash` — a real credential hash on this document — is deliberately
     // not selected.
     TableSession.find({ restaurantId, endedAt: null })
       // The WHOLE manualDiscount, not just its amount: computeSessionBill reads

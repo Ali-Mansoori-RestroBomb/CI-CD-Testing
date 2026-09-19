@@ -62,7 +62,8 @@ const TableSessionSchema = new Schema(
     endedAt: { type: Date },
     closedBy: { type: String },
     billRequestedAt: { type: Date },
-    /** bcrypt hash of ownerToken issued at creation; used to prove session ownership on resume */
+    /** Hash of the ownerToken issued at creation (`sha256:<hex>`, or bcrypt `$2…` for sessions
+     *  opened before PERF-032); used to prove session ownership on resume. utils/ownerToken.js. */
     ownerTokenHash: { type: String },
     partySize: { type: Number },
     /** Bill / invoice: walk-in guest for this session (owner-entered). */
