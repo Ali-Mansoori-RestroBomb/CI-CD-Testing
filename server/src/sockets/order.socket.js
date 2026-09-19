@@ -339,49 +339,71 @@ export function attachOrderSocket(io) {
         // are not there.
         const asCount = (v) => (Number.isInteger(v) && v >= 0 ? Math.min(v, 1_000_000) : 0);
         try {
-          // Try to update the matching printAgents[] entry via positional operator.
-          // Agent-reported keys seed the entry, but never overwrite an owner
+          // PERF-018: this handler is also the agent's 30 s heartbeat. It used to
+          // make up to five Restaurant round trips (seed keys, main update, legacy
+          // fallback, re-read keys, re-read hub role); now the common case is ONE
+          // findOneAndUpdate that writes the entry and returns everything the rest
+          // of the handler needs.
+          //
+          // Agent-reported keys seed the entry but never overwrite an owner
           // assignment — every agent build reports ['bill','kot'], so clobbering
-          // would collapse KOT routing back to a single printer on reconnect.
+          // would collapse KOT routing back to a single printer on reconnect. The
+          // guard is a per-element array filter: the old query form
+          // `'printAgents.printerKeysManual': { $ne: true }` matched the WHOLE
+          // array, so one manually-assigned printer anywhere in the shop stopped
+          // every other agent's keys from ever being seeded.
+          const $set = {
+            'printAgents.$[me].agentId': String(agentId).slice(0, 200),
+            'printAgents.$[me].version': version ? String(version).slice(0, 64) : undefined,
+            'printAgents.$[me].lastSeenAt': new Date(),
+            // Capped: an agent reporting dozens of interfaces (VPNs, virtual
+            // adapters) must not grow the document without bound.
+            'printAgents.$[me].lanAddresses': Array.isArray(lanAddresses)
+              ? lanAddresses.map(String).filter(isStrictIpv4).slice(0, 8)
+              : undefined,
+            // Explicit null (not undefined) when the agent reports none — unlike
+            // version/lanAddresses, a device that legitimately loses its snapshot
+            // (or was never the hub) must have that reflected, not leave a stale
+            // version/timestamp from whenever it last held one.
+            'printAgents.$[me].snapshotVersion': snapshotVersion ? String(snapshotVersion).slice(0, 64) : null,
+            'printAgents.$[me].snapshotAt': parsedSnapshotAt,
+            // The dashboard build this machine can SERVE during an outage. Null on
+            // the same terms as snapshotVersion: a hub that loses its bundle must
+            // stop claiming one. Without this a hub with no dashboard looked
+            // identical to a healthy one from the cloud, which is how Jalaram's
+            // stayed broken for weeks — connected agent, fresh snapshot, and no
+            // page to serve.
+            'printAgents.$[me].bundleVersion': bundleVersion ? String(bundleVersion).slice(0, 64) : null,
+            'printAgents.$[me].undrainedOps': asCount(undrainedOps),
+            'printAgents.$[me].deadLetteredOps': asCount(deadLetteredOps),
+          };
+          const arrayFilters = [{ 'me.token': agentToken }];
           if (Array.isArray(printerKeys)) {
-            await Restaurant.updateOne(
-              { _id: restaurant._id, 'printAgents.token': agentToken, 'printAgents.printerKeysManual': { $ne: true } },
-              { $set: { 'printAgents.$.printerKeys': printerKeys.map(String).slice(0, 32) } }
-            ).catch(() => {});
+            $set['printAgents.$[seed].printerKeys'] = printerKeys.map(String).slice(0, 32);
+            arrayFilters.push({ 'seed.token': agentToken, 'seed.printerKeysManual': { $ne: true } });
           }
-          const result = await Restaurant.updateOne(
+          // The hub-role fields ride along so the reply below needs no second read.
+          // (Queried with the update, not reused from connect time, so a revoked
+          // role / changed port / flag or plan change reaches the agent within one
+          // heartbeat.)
+          let roleDoc = await Restaurant.findOneAndUpdate(
             { _id: restaurant._id, 'printAgents.token': agentToken },
+            { $set },
             {
-              $set: {
-                'printAgents.$.agentId': String(agentId).slice(0, 200),
-                'printAgents.$.version': version ? String(version).slice(0, 64) : undefined,
-                'printAgents.$.lastSeenAt': new Date(),
-                // Capped: an agent reporting dozens of interfaces (VPNs, virtual
-                // adapters) must not grow the document without bound.
-                'printAgents.$.lanAddresses': Array.isArray(lanAddresses)
-                  ? lanAddresses.map(String).filter(isStrictIpv4).slice(0, 8)
-                  : undefined,
-                // Explicit null (not undefined) when the agent reports none — unlike
-                // version/lanAddresses, a device that legitimately loses its snapshot
-                // (or was never the hub) must have that reflected, not leave a stale
-                // version/timestamp from whenever it last held one.
-                'printAgents.$.snapshotVersion': snapshotVersion ? String(snapshotVersion).slice(0, 64) : null,
-                'printAgents.$.snapshotAt': parsedSnapshotAt,
-                // The dashboard build this machine can SERVE during an outage. Null on
-                // the same terms as snapshotVersion: a hub that loses its bundle must
-                // stop claiming one. Without this a hub with no dashboard looked
-                // identical to a healthy one from the cloud, which is how Jalaram's
-                // stayed broken for weeks — connected agent, fresh snapshot, and no
-                // page to serve.
-                'printAgents.$.bundleVersion': bundleVersion ? String(bundleVersion).slice(0, 64) : null,
-                'printAgents.$.undrainedOps': asCount(undrainedOps),
-                'printAgents.$.deadLetteredOps': asCount(deadLetteredOps),
-              },
+              arrayFilters,
+              new: true,
+              projection: { 'printAgents.token': 1, 'printAgents.printerKeys': 1, 'flags.offlineHub': 1, hub: 1, plan: 1 },
+              lean: true,
             }
           );
-          // Fall back to legacy printAgentStatus subdoc if no array entry matched
-          // (i.e. agent paired via the deprecated single printAgentToken field).
-          if (result.modifiedCount === 0) {
+          if (roleDoc) {
+            // Re-sync the key rooms from what was actually persisted — an owner
+            // assignment (printerKeysManual) outranks what the agent just reported.
+            const persisted = (roleDoc.printAgents || []).find((a) => a.token === agentToken);
+            syncAgentKeyRooms(socket, restaurantId, persisted?.printerKeys);
+          } else {
+            // No printAgents[] entry: an agent paired via the deprecated single
+            // printAgentToken field. Rare; keep its original shape.
             await Restaurant.updateOne(
               { _id: restaurant._id },
               {
@@ -395,15 +417,12 @@ export function attachOrderSocket(io) {
                 },
               }
             );
+            syncAgentKeyRooms(socket, restaurantId, undefined);
+            roleDoc = await Restaurant.findOne(
+              { _id: restaurant._id },
+              { 'flags.offlineHub': 1, hub: 1, plan: 1 }
+            ).lean();
           }
-          // Re-sync the key rooms from what was actually persisted — an owner
-          // assignment (printerKeysManual) outranks what the agent just reported,
-          // so reading the doc back is the only way to land on the real answer.
-          const fresh = await Restaurant.findOne(
-            { _id: restaurant._id, 'printAgents.token': agentToken },
-            { 'printAgents.$': 1 }
-          ).lean();
-          syncAgentKeyRooms(socket, restaurantId, fresh?.printAgents?.[0]?.printerKeys);
 
           /**
            * Tell this agent whether IT is the shop's offline hub, and on what port.
@@ -413,10 +432,8 @@ export function attachOrderSocket(io) {
            * (getHub/pickHubUrl), never the agent. Without this, an owner could
            * designate a hub and nothing would ever listen on it.
            *
-           * Queried fresh (not reused from `fresh` above, which is scoped to a
-           * printAgents[] match and comes back null for a legacy printAgentToken-only
-           * pairing) and emitted on EVERY hello — including the 30s heartbeat re-send
-           * in agent.js — so a revoked role, a changed port, or the flag going off
+           * Emitted on EVERY hello — including the 30s heartbeat re-send in
+           * agent.js — so a revoked role, a changed port, or the flag going off
            * all reach the agent within one heartbeat, not just on reconnect. The
            * agent side (print-agent-desktop/src/agent.js) applies this through
            * hub/lifecycle.js's startHub()/stopHub(), which are already idempotent and
@@ -432,10 +449,6 @@ export function attachOrderSocket(io) {
            * requirePlanFeature's own check (planFeatures.js) rather than re-deriving
            * the plan table inline.
            */
-          const roleDoc = await Restaurant.findOne(
-            { _id: restaurant._id },
-            { 'flags.offlineHub': 1, hub: 1, plan: 1 }
-          ).lean();
           const isDesignatedHub = roleDoc?.hub?.agentId != null
             && String(roleDoc.hub.agentId) === String(agentId);
           const hubEnabled = !!roleDoc?.flags?.offlineHub
