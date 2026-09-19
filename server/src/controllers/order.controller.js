@@ -1102,14 +1102,14 @@ export async function createManualOrder(req, res, next) {
           ...(custPhoneForSession ? { customerPhone: custPhoneForSession } : {}),
         });
       } else {
-        await touchSessionActivityById(session._id);
+        await touchSessionActivityById(session._id, session.restaurantId);
         // Fill the session customer from this punch only if it doesn't have one yet
         // (first-punch-with-a-customer wins; never overwrite an existing session customer).
         const custSet = {};
         if (custNameForSession && !session.customerName) custSet.customerName = custNameForSession;
         if (custPhoneForSession && !session.customerPhone) custSet.customerPhone = custPhoneForSession;
         if (Object.keys(custSet).length) {
-          await TableSession.updateOne({ _id: session._id }, { $set: custSet });
+          await TableSession.updateOne({ _id: session._id, restaurantId: session.restaurantId }, { $set: custSet });
           Object.assign(session, custSet);
         }
       }
@@ -1360,7 +1360,7 @@ export async function createManualOrder(req, res, next) {
         );
         if (cust?._id) {
           order.customerId = cust._id; // so the emit below + any later order.save() persist it
-          await Order.updateOne({ _id: order._id }, { $set: { customerId: cust._id } });
+          await Order.updateOne({ _id: order._id, restaurantId: order.restaurantId }, { $set: { customerId: cust._id } });
         }
       } catch (custErr) {
         console.error('[punch] customer attribution failed for order', order?._id?.toString(), '—', custErr?.message);
@@ -1644,7 +1644,7 @@ export async function createManualOrder(req, res, next) {
         try {
           const realETA = await calculateETA(restaurantId, prepTimes);
           if (realETA != null && realETA !== estimatedTime) {
-            await Order.updateOne({ _id: order._id }, { $set: { estimatedTime: realETA } });
+            await Order.updateOne({ _id: order._id, restaurantId: order.restaurantId }, { $set: { estimatedTime: realETA } });
             emitToBoards(io, restaurantId, 'order:updated', { ...order.toObject(), estimatedTime: realETA });
           }
         } catch { /* ETA refine is best-effort */ }

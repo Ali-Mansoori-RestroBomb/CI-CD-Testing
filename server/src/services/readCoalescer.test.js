@@ -9,6 +9,8 @@ import {
   bumpRestaurant,
   bumpAll,
   readVersion,
+  readCoalescerStats,
+  _sweep,
   _resetReadCoalescer,
 } from './readCoalescer.js';
 
@@ -241,6 +243,28 @@ describe('readCoalescer', () => {
     await call(mw, h, mkReq('r1'));
     await call(mw, h, mkReq('r1'));
     assert.equal(h.calls, 2);
+  });
+
+  test('a query whose key/value contains = or & cannot collide with another query', async () => {
+    const mw = coalesceRead('orders', { ttlMs: 60000 });
+    const h = mkHandler();
+    await call(mw, h, mkReq('r1', { status: 'ready', view: 'kitchen' }));
+    await call(mw, h, mkReq('r1', { 'status="ready"&view': 'kitchen' }));
+    assert.equal(h.calls, 2);
+  });
+
+  test('the sweep drops expired and superseded entries', async () => {
+    const mw = coalesceRead('orders', { ttlMs: 30 });
+    const long = coalesceRead('bill-requests', { ttlMs: 60000 });
+    const h = mkHandler();
+    await call(mw, h, mkReq('r1', { q: '1' }));
+    await call(long, h, mkReq('r2'));
+    await call(long, h, mkReq('r3'));
+    assert.equal(readCoalescerStats().entries, 3);
+    bumpRestaurant('r3'); // superseded
+    await new Promise((r) => setTimeout(r, 45)); // r1 entry expired
+    _sweep();
+    assert.equal(readCoalescerStats().entries, 1, 'only the live, current r2 entry remains');
   });
 
   test('readVersion reflects restaurant and global bumps', () => {

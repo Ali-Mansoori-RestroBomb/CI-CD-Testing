@@ -623,7 +623,7 @@ export async function recoverSession(req, res, next) {
       endedAt: null,
     });
     if (!session) return res.status(404).json({ error: 'No active session' });
-    await touchSessionActivityById(session._id);
+    await touchSessionActivityById(session._id, session.restaurantId);
     const orders = await Order.find({
       restaurantId,
       sessionId: session._id,
@@ -673,7 +673,8 @@ export async function pingTableSession(req, res, next) {
     if (!session) {
       return res.status(404).json({ error: 'No active session' });
     }
-    await touchSessionActivityById(session._id);
+    // The session was found BY table.restaurantId (it's projected to _id only).
+    await touchSessionActivityById(session._id, table.restaurantId);
     return res.json({ ok: true });
   } catch (err) {
     next(err);

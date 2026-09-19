@@ -121,6 +121,29 @@ describe('readCacheInvalidation plugin', () => {
     assert.equal(c.r1, true, 'WaitlistEntry');
   });
 
+  // The review's I1: these run on nearly every punch. With only `{ _id }` in the
+  // filter each one cleared EVERY restaurant's shared reads (~1/s at peak).
+  test('hot-path helpers scope their bump to the session\'s restaurant', async () => {
+    const { touchSessionActivityById } = await import('../../services/tableSessionActivity.service.js');
+    const { finalizeFirstCheck } = await import('../../services/checkNumber.service.js');
+    const s = await TableSession.create({ restaurantId: R1, tableId: new mongoose.Types.ObjectId() });
+    let c = await changes(() => touchSessionActivityById(s._id, s.restaurantId));
+    assert.deepEqual(c, { r1: true, r2: false }, 'touchSessionActivityById');
+    c = await changes(() => finalizeFirstCheck(s, { orderNumber: 'ORD-1', tokenNumber: 1, tokenMintedAt: new Date() }));
+    assert.deepEqual(c, { r1: true, r2: false }, 'finalizeFirstCheck');
+    const reloaded = await TableSession.findById(s._id).lean();
+    assert.equal(reloaded.checkNumber, 'ORD-1', 'the scoped filter still matched and wrote');
+    assert.ok(reloaded.lastActivityAt, 'the scoped touch still matched and wrote');
+  });
+
+  test('touchSessionActivityById without a restaurant still works (bumps all)', async () => {
+    const { touchSessionActivityById } = await import('../../services/tableSessionActivity.service.js');
+    const s = await TableSession.create({ restaurantId: R2, tableId: new mongoose.Types.ObjectId() });
+    const c = await changes(() => touchSessionActivityById(s._id));
+    assert.deepEqual(c, { r1: true, r2: true });
+    assert.ok((await TableSession.findById(s._id).lean()).lastActivityAt);
+  });
+
   test('reads do not bump', async () => {
     await Order.create(orderDoc(R1));
     const c = await changes(async () => {

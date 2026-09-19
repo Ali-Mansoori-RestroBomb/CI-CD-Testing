@@ -2,10 +2,12 @@
  * Share one computation between identical board reads (Perf Batch A2).
  *
  * The Spot Map, table map and KDS poll the same few endpoints — `/orders`,
- * `/orders/active-by-table`, `/bill-requests` — from every open till, and an
- * older Spot Map build fetches two `/orders` scopes in the same millisecond.
- * Each 304 still costs the full query and serialization (Express can only
- * compute the ETag from the finished body). On 2026-09-19 at 11:15 IST that
+ * `/orders/active-by-table`, `/bill-requests` — from every open till of a
+ * restaurant, all asking the same question. Each 304 still costs the full
+ * query and serialization (Express can only compute the ETag from the finished
+ * body). (The older Spot Map's same-millisecond `/orders` pair is two DIFFERENT
+ * scopes — counter and delivery — so it never shares a key; the client-side
+ * fix in SpotMapPage removes that one.) On 2026-09-19 at 11:15 IST that
  * put the single API process at 108% CPU with event-loop p95 at 305 ms.
  *
  * This middleware sits in front of those handlers, AFTER their auth/plan
@@ -28,16 +30,24 @@
  * Versions live in this process's memory. Under PM2/Node cluster mode another
  * worker's write would not bump them, so the whole thing turns itself off in a
  * cluster worker. `READ_COALESCE_DISABLED=1` is the kill switch;
- * `READ_COALESCE_TTL_MS` overrides the TTL.
+ * `READ_COALESCE_TTL_MS` overrides the TTL (0 disables sharing too).
  */
 import cluster from 'node:cluster';
 
-const DEFAULT_TTL_MS = Number(process.env.READ_COALESCE_TTL_MS) || 2000;
+function ttlFromEnv() {
+  const raw = process.env.READ_COALESCE_TTL_MS;
+  if (raw == null || raw === '') return 2000;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? n : 2000;
+}
+
+const DEFAULT_TTL_MS = ttlFromEnv();
 const MAX_ENTRIES = 2000;
+const SWEEP_MS = 5000;
 const STATS_LOG_MS = 5 * 60 * 1000;
 
 function initiallyDisabled() {
-  return process.env.READ_COALESCE_DISABLED === '1' || cluster.isWorker;
+  return process.env.READ_COALESCE_DISABLED === '1' || cluster.isWorker || DEFAULT_TTL_MS === 0;
 }
 
 const state = {
@@ -65,12 +75,19 @@ export function bumpAll() {
   state.globalVersion += 1;
 }
 
+// JSON of the sorted entries, not a hand-joined `k=v&…` string: a key or value
+// containing `=`/`&`/quotes can't make two different queries collide.
 function canonicalQuery(query) {
-  if (!query) return '';
-  return Object.keys(query)
-    .sort()
-    .map((k) => `${k}=${JSON.stringify(query[k])}`)
-    .join('&');
+  if (!query) return '[]';
+  return JSON.stringify(Object.keys(query).sort().map((k) => [k, query[k]]));
+}
+
+/** Drop entries that can never be served again: expired, or from an older version. */
+export function _sweep(now = Date.now()) {
+  for (const [k, e] of state.cache) {
+    const rid = k.split('|')[1];
+    if (now - e.at >= e.ttlMs || e.version !== readVersion(rid)) state.cache.delete(k);
+  }
 }
 
 function prune(now) {
@@ -121,14 +138,16 @@ export function coalesceRead(name, { ttlMs = DEFAULT_TTL_MS } = {}) {
     // arrives after a write must not be answered with pre-write data.
     const pending = state.inflight.get(key);
     if (pending && pending.version === version) {
-      pending.promise.then((result) => {
-        if (result) {
-          state.stats.joined += 1;
-          sendShared(res, result.body, 'joined');
-        } else {
-          next(); // the shared computation failed — compute our own
-        }
-      });
+      pending.promise
+        .then((result) => {
+          if (result) {
+            state.stats.joined += 1;
+            sendShared(res, result.body, 'joined');
+          } else {
+            next(); // the shared computation failed — compute our own
+          }
+        })
+        .catch(next);
       return undefined;
     }
 
@@ -195,6 +214,13 @@ export function _resetReadCoalescer({ disabled } = {}) {
 
 export function readCoalescerStats() {
   return { ...state.stats, entries: state.cache.size, disabled: state.disabled };
+}
+
+// Expired answers would otherwise sit in memory until MAX_ENTRIES forces a
+// prune — every Orders-page search keystroke and page leaves one behind.
+if (!state.disabled) {
+  const sweep = setInterval(() => _sweep(), SWEEP_MS);
+  sweep.unref?.();
 }
 
 // One line every 5 minutes so prod can confirm the hit rate from `pm2 logs`.
