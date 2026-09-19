@@ -290,7 +290,10 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange, onHeader
 
   // Both lanes on every order event used to fire two /orders GETs per event on
   // every open Spot Map (pairs every ~2s at a busy store, 2026-09-19 logs).
-  const refreshLanesThrottled = useTrailingThrottle(() => { fetchTakeaway(); fetchDelivery(); }, 2000);
+  // One throttle per lane, so a burst of counter events can't hold back a
+  // delivery refresh (and vice versa).
+  const refreshTakeawayThrottled = useTrailingThrottle(fetchTakeaway, 2000);
+  const refreshDeliveryThrottled = useTrailingThrottle(fetchDelivery, 2000);
 
   useEffect(() => {
     fetchTakeaway();
@@ -309,7 +312,17 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange, onHeader
   // burst doesn't stampede the 4 refresh endpoints.
   useEffect(() => {
     if (!socket) return;
-    const onOrder = () => { refreshLanesThrottled(); refreshGridThrottled(); };
+    // The lanes are scope=counter and scope=delivery, which the server maps 1:1 to
+    // orderType — so a dine-in event can't change either. At a dine-in store it
+    // still made every open Spot Map fetch both (Jalaram, 2026-09-19: /orders
+    // pairs ~1s apart, API at 108% CPU). Partial payloads with no orderType
+    // (some status emits) keep refreshing both.
+    const onOrder = (payload) => {
+      const type = payload?.orderType;
+      if (type !== 'dine_in' && type !== 'delivery') refreshTakeawayThrottled();
+      if (type !== 'dine_in' && type !== 'counter') refreshDeliveryThrottled();
+      refreshGridThrottled();
+    };
     // table:updated (table assignment, settle, transfer/merge) and bill:requested
     // (customer PWA "request bill") already exist on the server — nothing here
     // ever listened for them, so a settle or a bill request only reached this
@@ -326,7 +339,7 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange, onHeader
       socket.off('table:updated', onGridEvent);
       socket.off('bill:requested', onGridEvent);
     };
-  }, [socket, refreshLanesThrottled, refreshGridThrottled]);
+  }, [socket, refreshTakeawayThrottled, refreshDeliveryThrottled, refreshGridThrottled]);
 
   // Polling fallback for the dine-in grid: if the socket silently dies (laptop
   // tab open for days), the map must not freeze looking "all free". Visible
