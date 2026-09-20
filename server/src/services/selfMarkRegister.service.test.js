@@ -4,14 +4,12 @@ import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 
-let mongoServer, Staff, StaffEmployment, DailyAttendance, AttendanceMark, Restaurant, rid;
-
-const mockRes = () => ({
-  statusCode: 200, body: null,
-  status(c) { this.statusCode = c; return this; },
-  json(b) { this.body = b; return this; },
-});
-const next = (err) => { if (err) throw err; };
+// Trimmed from the plan's shared fixture: mockRes/next and AttendanceMark are
+// dropped here on purpose. This is a pure service test — no controller is
+// ever called, and applyMarkToRegister does not touch AttendanceMark at all
+// (see the module doc for why). Importing and clearing it here would
+// misstate what this file actually exercises.
+let mongoServer, Staff, StaffEmployment, DailyAttendance, Restaurant, rid;
 
 before(async () => {
   mongoServer = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
@@ -19,7 +17,6 @@ before(async () => {
   Staff = (await import('../models/Staff.js')).default;
   StaffEmployment = (await import('../models/StaffEmployment.js')).default;
   DailyAttendance = (await import('../models/DailyAttendance.js')).default;
-  AttendanceMark = (await import('../models/AttendanceMark.js')).default;
   Restaurant = (await import('../models/Restaurant.js')).default;
 });
 after(async () => { await mongoose.disconnect(); await mongoServer.stop(); });
@@ -27,7 +24,7 @@ after(async () => { await mongoose.disconnect(); await mongoServer.stop(); });
 beforeEach(async () => {
   await Promise.all([
     Staff.deleteMany({}), StaffEmployment.deleteMany({}), DailyAttendance.deleteMany({}),
-    AttendanceMark.deleteMany({}), Restaurant.deleteMany({}),
+    Restaurant.deleteMany({}),
   ]);
   const r = await Restaurant.create({
     name: 'Test Cafe',
@@ -151,5 +148,43 @@ describe('applyMarkToRegister', () => {
     const r = await apply(late._id, 'in', '04:00');
     assert.equal(r.applied, true);
     assert.ok(await entryFor(late._id));
+  });
+
+  test('a week-off prefill is flipped to present by an in-mark', async () => {
+    // Distinct from the plain "first in-mark" test above: addPerson never sets
+    // weeklyOff, so that test's person prefills to status: 'present' already —
+    // entry.status = 'present' in the service has nothing to prove there.
+    // Here the prefill starts at 'week_off' with inTime: null, so only the
+    // production line actually flipping status can turn this green.
+    const dow = new Date(DATE).getUTCDay();
+    const s = await addPerson('Asha', { weeklyOff: [dow] });
+    const before = await entryFor(s._id);
+    assert.equal(before, undefined, 'register not open yet');
+    const r = await apply(s._id, 'in', '03:35');       // 09:05 IST
+    assert.equal(r.applied, true);
+    const e = await entryFor(s._id);
+    assert.equal(e.status, 'present');
+    assert.equal(e.inTime, '09:05');
+  });
+
+  test('a leave classification already on the entry is cleared by an in-mark', async () => {
+    // Seeded directly rather than via apply(), because nothing apply() can do
+    // produces a 'leave' row — this pins the clearing lines against a state
+    // an earlier manager edit (or a leave-marking flow) could actually leave
+    // behind before someone self-marks in.
+    const s = await addPerson('Asha');
+    await DailyAttendance.create({
+      restaurantId: rid, date: DATE,
+      entries: [{
+        staffId: s._id, status: 'leave', leaveType: 'casual', leavePaid: true,
+        inTime: null, outTime: null, shiftCount: null, lateMinutes: null, incomplete: false, note: '',
+      }],
+    });
+    const r = await apply(s._id, 'in', '03:35');
+    assert.equal(r.applied, true);
+    const e = await entryFor(s._id);
+    assert.equal(e.status, 'present');
+    assert.equal(e.leaveType, null);
+    assert.equal(e.leavePaid, null);
   });
 });

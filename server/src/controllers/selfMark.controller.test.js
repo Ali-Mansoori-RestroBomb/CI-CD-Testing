@@ -233,6 +233,33 @@ describe('selfMark — reaching the register', () => {
     assert.ok(e.inTime);
   });
 
+  test('an accepted in-mark from a previous business date does not block today\'s first tap', async () => {
+    // Pins the `date` filter in priorAcceptedIns (selfMark.controller.js). Both
+    // taps in the sibling "second in-mark" test below are the SAME day, so
+    // restaurantId/staffId/kind/accepted alone would already make that test
+    // green — dropping `date` from the countDocuments filter would not be
+    // caught there. Here, yesterday's row must be invisible to today's count:
+    // if `date` is dropped, this mark is refused as already_marked_in and the
+    // arrival never reaches today's register.
+    const s = await addPerson('Asha');
+    const ymd = businessDateIST(new Date());
+    const today = new Date(`${ymd}T00:00:00.000Z`);
+    const yesterday = new Date(today.getTime() - 86400000);
+    await AttendanceMark.create({
+      restaurantId: rid, staffId: s._id, date: yesterday, kind: 'in', at: yesterday,
+      verdict: 'ok', accepted: true, deviceId: 'tab-1',
+    });
+
+    const res = mockRes();
+    await ctrl.selfMark(kioskReq({ staffId: s._id }), res, next);
+    assert.equal(res.body.register.applied, true,
+      'yesterday\'s accepted in-mark must not count against today\'s arrival');
+
+    const doc = await DailyAttendance.findOne({ restaurantId: rid, date: today }).lean();
+    const e = doc.entries.find((x) => String(x.staffId) === String(s._id));
+    assert.ok(e.inTime, 'today\'s arrival must actually land, not just report applied: true');
+  });
+
   test('a second in-mark of the day does not rewrite the arrival', async () => {
     // Proves the isFirstIn seam end to end: the controller counts BEFORE writing,
     // so the second call must pass isFirstIn: false.

@@ -1,7 +1,6 @@
-import Staff from '../models/Staff.js';
 import StaffEmployment from '../models/StaffEmployment.js';
 import DailyAttendance from '../models/DailyAttendance.js';
-import { buildPrefillEntries } from './attendancePrefill.service.js';
+import { buildPrefillEntries, liveEmployments, createRegister } from './attendancePrefill.service.js';
 import { istHhmm } from './selfMarkFence.service.js';
 
 /**
@@ -20,27 +19,35 @@ export async function applyMarkToRegister({ restaurantId, staffId, date, kind, a
   let doc = await DailyAttendance.findOne({ restaurantId, date });
 
   if (doc?.status === 'locked') {
-    // The mark is already recorded and will surface on the review screen for
-    // the manager. Only an owner can reopen a day — exactly as in project A.
+    // The mark is already recorded (in AttendanceMark) and will surface on the
+    // review screen for the manager. Only an owner can reopen a day — exactly
+    // as in project A.
+    //
+    // A mark refused here for a locked day still counted toward `isFirstIn`
+    // upstream, because that count is over AttendanceMark rows, not register
+    // state (see the module doc for why). So if an owner later reopens this
+    // day, the person's next tap sees a nonzero prior-accepted-ins count and
+    // is refused again as `already_marked_in`, and their arrival can never
+    // land in the register. This is a known gap in the reopen path, not a bug
+    // in this function — isFirstIn counting marks rather than register state
+    // is the brief's design, and this function must not second-guess it.
     return { applied: false, reason: 'locked' };
   }
 
   if (!doc) {
-    // Open it the same way the manager's first PATCH does, so the register a
-    // self-mark creates is indistinguishable from one a manager created.
-    const employments = await StaffEmployment.find({ restaurantId }).lean();
-    const activeStaff = await Staff.find({ restaurantId, isActive: true }).select('_id').lean();
-    const activeIds = new Set(activeStaff.map((s) => String(s._id)));
-    const live = employments.filter((e) => activeIds.has(String(e.staffId)));
-    try {
-      doc = await DailyAttendance.create({
-        restaurantId, date, entries: buildPrefillEntries(live, date),
-      });
-    } catch (err) {
-      if (err.code !== 11000) throw err;           // raced with another opener
-      doc = await DailyAttendance.findOne({ restaurantId, date });
-      if (doc?.status === 'locked') return { applied: false, reason: 'locked' };
+    // Open it via the same helpers the manager's first PATCH uses
+    // (attendancePrefill.service.js), so the register a self-mark creates is
+    // indistinguishable from one a manager created.
+    const { live } = await liveEmployments(restaurantId);
+    doc = await createRegister(restaurantId, date, live);
+    if (!doc) {
+      // createRegister re-finds after a duplicate-key race with another
+      // opener; a null result here means that re-find found nothing (e.g. a
+      // concurrent delete) — refuse cleanly rather than let entries.find
+      // below throw on a null doc.
+      return { applied: false, reason: 'register_unavailable' };
     }
+    if (doc.status === 'locked') return { applied: false, reason: 'locked' };
   }
 
   let entry = doc.entries.find((e) => String(e.staffId) === String(staffId));

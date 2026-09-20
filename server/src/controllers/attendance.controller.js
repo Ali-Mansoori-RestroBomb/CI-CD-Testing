@@ -1,7 +1,5 @@
-import Staff from '../models/Staff.js';
-import StaffEmployment from '../models/StaffEmployment.js';
 import DailyAttendance, { ATTENDANCE_STATUSES, LEAVE_TYPES } from '../models/DailyAttendance.js';
-import { buildPrefillEntries } from '../services/attendancePrefill.service.js';
+import { buildPrefillEntries, liveEmployments, createRegister } from '../services/attendancePrefill.service.js';
 import { businessDateIST } from '../services/drawerClose.service.js';
 
 const YMD = /^\d{4}-\d{2}-\d{2}$/;
@@ -23,30 +21,6 @@ function assertRestaurantMatch(req) {
     throw err;
   }
   return restaurantId;
-}
-
-/** Employments for staff currently active, plus the raw sets a caller needs
- *  to compute `needsSetup` alongside them. */
-async function liveEmployments(restaurantId) {
-  const employments = await StaffEmployment.find({ restaurantId }).lean();
-  const activeStaff = await Staff.find({ restaurantId, isActive: true }).select('name').lean();
-  const activeIds = new Set(activeStaff.map((s) => String(s._id)));
-  const live = employments.filter((e) => activeIds.has(String(e.staffId)));
-  return { employments, activeStaff, live };
-}
-
-/**
- * Create the register for `date`, prefilled. Two requests racing to open the
- * same day is settled by the unique index, not by this function.
- */
-async function createRegister(restaurantId, date, live) {
-  const entries = buildPrefillEntries(live, date);
-  try {
-    return await DailyAttendance.create({ restaurantId, date, entries });
-  } catch (err) {
-    if (err.code !== 11000) throw err;
-    return DailyAttendance.findOne({ restaurantId, date });
-  }
 }
 
 /** The same register, built but NOT saved — the caller decides whether it
