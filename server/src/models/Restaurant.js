@@ -623,7 +623,11 @@ const RestaurantSchema = new Schema(
        */
       hrSelfMarking: {
         enabled: { type: Boolean, default: false },
-        fenceMeters: { type: Number, default: 10, min: 1 },
+        // max mirrors HR_FENCE_MAX_METERS in restaurant.controller.js. Without
+        // a maximum a fence of 50,000 m saves happily, and since the rule is
+        // `distance - accuracy > fenceMeters`, that is a fence which accepts a
+        // mark from the next town while still reading as switched on.
+        fenceMeters: { type: Number, default: 10, min: 1, max: 200 },
       },
     },
     onboarding: {

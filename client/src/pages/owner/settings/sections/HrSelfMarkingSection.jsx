@@ -19,6 +19,10 @@ import PairedKiosksList from '../../../../components/hr/PairedKiosksList.jsx';
 import { useAuthStore } from '../../../../store/authStore.js';
 
 const DEFAULT_FENCE = 10;
+/** Mirrors HR_FENCE_MAX_METERS (server/src/controllers/restaurant.controller.js)
+ *  and the schema's own `max`. Clamped here so the field cannot post a value
+ *  the server will refuse; the server is still the one that enforces it. */
+const MAX_FENCE = 200;
 
 export default function HrSelfMarkingSection({ restaurant, save, notify }) {
   const role = useAuthStore((s) => s.user?.role);
@@ -27,6 +31,10 @@ export default function HrSelfMarkingSection({ restaurant, save, notify }) {
   // toggle and fence radius go through the general PATCH /restaurants/me,
   // which is owner-or-manager, so only PairedKiosksList's own actions are
   // gated on this.
+  // The geofence radius is owner-only on the SERVER too (patchMe refuses a
+  // change from anyone else), so the input is disabled rather than left to
+  // fail on save. A UI-only gate would be theatre; a server-only one would
+  // offer a manager a control that always errors.
   const isOwner = role === 'owner';
   const restaurantId = restaurant?._id;
 
@@ -49,24 +57,34 @@ export default function HrSelfMarkingSection({ restaurant, save, notify }) {
   // the other. Every save from here sends both together.
   const persist = (next) => save({ settings: { hrSelfMarking: next } });
 
+  // `save` resolves false on failure and never rejects (SettingsContent).
+  // `=== false` rather than falsiness, so a caller that hands us a stub
+  // returning undefined is not read as a failed save.
   const toggleEnabled = async () => {
     const next = !enabled;
-    setEnabled(next);
+    setEnabled(next);            // optimistic
     setSavingEnabled(true);
     try {
-      await persist({ enabled: next, fenceMeters: Number(fenceMeters) || DEFAULT_FENCE });
+      const ok = await persist({ enabled: next, fenceMeters: Number(fenceMeters) || DEFAULT_FENCE });
+      // REVERT. Without this the master switch deciding whether staff can
+      // self-mark at all reads ON while the store is OFF until a remount —
+      // and `refetch()` cannot fix it, because it only runs on success and a
+      // document whose value never changed does not move the local draft.
+      if (ok === false) setEnabled(!next);
     } finally {
       setSavingEnabled(false);
     }
   };
 
   const commitFence = async () => {
-    const n = Math.max(1, Math.round(Number(fenceMeters) || stored.fenceMeters || DEFAULT_FENCE));
+    const storedFence = stored.fenceMeters ?? DEFAULT_FENCE;
+    const n = Math.min(MAX_FENCE, Math.max(1, Math.round(Number(fenceMeters) || storedFence)));
     setFenceMeters(n);
-    if (n === (stored.fenceMeters ?? DEFAULT_FENCE) && enabled === !!stored.enabled) return;
+    if (n === storedFence && enabled === !!stored.enabled) return;
     setSavingFence(true);
     try {
-      await persist({ enabled, fenceMeters: n });
+      const ok = await persist({ enabled, fenceMeters: n });
+      if (ok === false) setFenceMeters(storedFence);
     } finally {
       setSavingFence(false);
     }
@@ -109,16 +127,25 @@ export default function HrSelfMarkingSection({ restaurant, save, notify }) {
           id="hr-fence-meters"
           type="number"
           min="1"
+          max={MAX_FENCE}
           step="1"
           value={fenceMeters}
-          disabled={savingFence}
+          disabled={savingFence || !isOwner}
           onChange={(e) => setFenceMeters(e.target.value)}
           onBlur={commitFence}
           className="mt-1 w-32 rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500 disabled:bg-gray-50"
         />
         <p className="mt-1 text-xs text-gray-500">
           How far from the restaurant&apos;s registered location a mark is still accepted.
+          A mark is only refused when it is <em>provably</em> outside this radius — the
+          device&apos;s own reported accuracy is subtracted first, so an indoor tablet with a
+          poor fix is given the benefit of the doubt. Maximum {MAX_FENCE} m.
         </p>
+        {!isOwner && (
+          <p className="mt-1 text-xs text-gray-500">
+            Only the owner can change the radius.
+          </p>
+        )}
       </div>
 
       <div className="border-t border-gray-100 pt-6">

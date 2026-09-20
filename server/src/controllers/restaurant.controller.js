@@ -16,6 +16,19 @@ import { disconnectKdsDevice, disconnectPrintAgent } from '../sockets/order.sock
 
 const CATEGORY_COLOR_PALETTE = ['#ef4444','#3b82f6','#22c55e','#f59e0b','#8b5cf6','#ec4899','#14b8a6','#94a3b8'];
 
+/** HR self-marking geofence bounds (models/Restaurant.js has the same max).
+ *
+ * The schema had `min: 1` and NO maximum, so a fence of 50,000 m would save —
+ * and the rule is `distance - accuracy > fenceMeters`, so that is a fence
+ * which accepts a mark from the next town while still reading as "on". A cap
+ * is what keeps the control meaningful.
+ *
+ * 200 m: large enough for a basement counter, a mall unit or a hotel
+ * compound, and comfortably below the spec §6 worked example that MUST stay
+ * refused — 400 m away with ±20 m accuracy nets 380 m. */
+const HR_FENCE_MAX_METERS = 200;
+const HR_FENCE_DEFAULT_METERS = 10;
+
 export async function getMe(req, res, next) {
   try {
     const restaurantId = req.user.restaurantId;
@@ -334,6 +347,46 @@ export async function patchMe(req, res, next) {
           validInv.autoDisableOnZeroStock = incoming.inventory.autoDisableOnZeroStock;
         }
         incoming.inventory = { ...(current?.settings?.inventory || {}), ...validInv };
+      }
+      if (incoming.hrSelfMarking !== undefined) {
+        // OWNER-ONLY, per field, and enforced here rather than on the route.
+        //
+        // PATCH /restaurants/me is owner-or-manager and carries every other
+        // setting a manager legitimately edits, so a route-level
+        // `requireOwner` would take those away too. The same shape
+        // `upsertEmployment` uses for wages (staffEmployment.controller.js),
+        // and for the same reason: the distinction is per-field, which a
+        // route gate cannot make. A UI-only gate would be theatre — the
+        // request is one curl away.
+        //
+        // The fence is the only thing standing between a mark and someone
+        // marking from home; widening it is not an operational tweak.
+        const hs = incoming.hrSelfMarking;
+        const storedHr = current?.settings?.hrSelfMarking || {};
+        const out = {};
+        if (hs && typeof hs === 'object' && !Array.isArray(hs)) {
+          if (typeof hs.enabled === 'boolean') out.enabled = hs.enabled;
+          if (hs.fenceMeters !== undefined) {
+            const n = Math.round(Number(hs.fenceMeters));
+            if (!Number.isFinite(n) || n < 1 || n > HR_FENCE_MAX_METERS) {
+              return res.status(400).json({
+                error: `Geofence radius must be between 1 and ${HR_FENCE_MAX_METERS} metres`,
+              });
+            }
+            // Only a CHANGE is owner-gated: the settings section sends both
+            // fields together (patchMe merges `settings` shallowly), so a
+            // manager flipping the enabled switch resends the stored radius
+            // unchanged and must not be refused for it.
+            const storedFence = storedHr.fenceMeters ?? HR_FENCE_DEFAULT_METERS;
+            if (n !== storedFence && req.user?.role !== 'owner') {
+              return res.status(403).json({ error: 'Only the owner can change the geofence radius' });
+            }
+            out.fenceMeters = n;
+          }
+        }
+        // Merged onto what is stored: `settings` itself is merged shallowly
+        // below, so a save carrying one field would otherwise drop the other.
+        incoming.hrSelfMarking = { ...storedHr, ...out };
       }
       if (incoming.cashRegister && typeof incoming.cashRegister === 'object') {
         const validCr = {};
