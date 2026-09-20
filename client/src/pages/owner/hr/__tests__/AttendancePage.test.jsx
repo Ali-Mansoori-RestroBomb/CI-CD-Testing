@@ -365,13 +365,16 @@ describe('AttendancePage — Self-marking tab (task-13)', () => {
       }],
     }));
 
-    renderPage();
+    const { container } = renderPage();
     await screen.findByText('Ramesh');
     await userEvent.click(screen.getByRole('button', { name: /self-marking/i }));
 
     await screen.findByText('Ramesh', { selector: 'button' });
     expect(screen.getByText(/expired/i)).toBeInTheDocument();
-    expect(screen.queryByRole('img')).not.toBeInTheDocument();
+    // NOT queryByRole('img'): the production <img> carries alt="", which maps
+    // to role `presentation`, so the role query never matched it and this
+    // assertion passed whether or not an <img> was rendered. Query the DOM.
+    expect(container.querySelector('img')).toBeNull();
   });
 
   test('opening a person drills into their trailing history with staffId + a date range', async () => {
@@ -399,4 +402,76 @@ describe('AttendancePage — Self-marking tab (task-13)', () => {
       expect.objectContaining({ staffId: 'S1', from: expect.any(String), to: expect.any(String) }),
     );
   });
+
+  // The fence refuses only when `distance - accuracy > fenceMeters`, so a
+  // mark 4,000 m away reads "In range" when the device claimed ±5,000 m.
+  // Without the accuracy on the row, the screen shows that contradiction with
+  // no explanation anywhere on the page — and an owner cannot tell a poor
+  // indoor fix from someone sending a generous accuracy from home. This
+  // screen is the design's only detection mechanism.
+  test('a mark shows the accuracy that let it through, beside the distance', async () => {
+    hrApi.getDay.mockResolvedValue(day());
+    hrApi.listMarks.mockResolvedValue(marksDay({
+      marks: [{
+        id: 'm9', staffId: 'S1', name: 'Ramesh',
+        date: '2026-09-20T00:00:00.000Z', at: '2026-09-20T09:00:00.000Z',
+        kind: 'in', verdict: 'ok', accepted: true,
+        distanceMeters: 4000, accuracy: 5000,
+        selfieUrl: 'https://cdn.example/ramesh.jpg', deviceId: 'tab-1',
+      }],
+    }));
+
+    renderPage();
+    await screen.findByText('Ramesh');
+    await userEvent.click(screen.getByRole('button', { name: /self-marking/i }));
+
+    expect(await screen.findByText(/4000 m away/i)).toBeInTheDocument();
+    expect(screen.getByText(/5000 m accuracy/i)).toBeInTheDocument();
+  });
+
+  // The 30-day drill-down inherited the endpoint's refused-first ordering,
+  // which is right for the day list and wrong here: this view exists to make
+  // thirty near-identical selfies visible, and out of date order a sequence
+  // is not a sequence.
+  test('the per-person history is ordered by date, newest first, not by verdict', async () => {
+    hrApi.getDay.mockResolvedValue(day());
+    hrApi.listMarks.mockResolvedValueOnce(marksDay());
+    // As the endpoint returns them: the REFUSED older mark sorts first.
+    hrApi.listMarks.mockResolvedValueOnce({
+      marks: [
+        {
+          id: 'h1', staffId: 'S1', name: 'Ramesh',
+          date: '2026-09-02T00:00:00.000Z', at: '2026-09-02T09:00:00.000Z',
+          kind: 'in', verdict: 'outside_fence', accepted: false,
+          distanceMeters: 900, accuracy: 10,
+          selfieUrl: 'https://cdn.example/a.jpg', deviceId: 'tab-1',
+        },
+        {
+          id: 'h2', staffId: 'S1', name: 'Ramesh',
+          date: '2026-09-18T00:00:00.000Z', at: '2026-09-18T09:00:00.000Z',
+          kind: 'in', verdict: 'ok', accepted: true,
+          distanceMeters: 4, accuracy: 8,
+          selfieUrl: 'https://cdn.example/b.jpg', deviceId: 'tab-1',
+        },
+      ],
+    });
+
+    const { container } = renderPage();
+    await screen.findByText('Ramesh');
+    await userEvent.click(screen.getByRole('button', { name: /self-marking/i }));
+    await userEvent.click(await screen.findByText('Ramesh', { selector: 'button' }));
+
+    await screen.findByText(/ramesh.*last 30 days/i);
+    await waitFor(() => expect(container.querySelectorAll('figcaption').length).toBe(2));
+    const captions = [...container.querySelectorAll('figcaption')].map((n) => n.textContent);
+    assertOrder(captions);
+  });
 });
+
+/** 09-18 must come before 09-02 — newest first. Asserted on the rendered
+ *  order, not on the array, because the array is what the endpoint handed us
+ *  and the sort is the thing under test. */
+function assertOrder(captions) {
+  expect(captions[0]).toMatch(/09-18/);
+  expect(captions[1]).toMatch(/09-02/);
+}

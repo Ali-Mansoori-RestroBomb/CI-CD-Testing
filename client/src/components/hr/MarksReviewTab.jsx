@@ -22,9 +22,10 @@ const HISTORY_DAYS = 30;
  * angle day after day; this screen exists to make that noticing possible.
  *
  * The server already returns refused-first, then flagged, then clean
- * (attendanceMarks.controller.js's VERDICT_RANK) — this component renders
- * that order as-is rather than re-sorting, so a refused mark never has to be
- * scrolled to.
+ * (attendanceMarks.controller.js's VERDICT_RANK) — the DAY LIST renders that
+ * order as-is rather than re-sorting, so a refused mark never has to be
+ * scrolled to. The per-person drill-down re-sorts by time (see PersonHistory):
+ * a month of thumbnails in verdict order is not a sequence.
  *
  * Props: { restaurantId, date }  — 'YYYY-MM-DD', the attendance page's own date.
  */
@@ -97,6 +98,22 @@ function MarkRow({ mark: m, onSelectPerson }) {
               <span>{Math.round(m.distanceMeters)} m away</span>
             </>
           )}
+          {/* The accuracy is not decoration — it is the whole reason a mark
+              4,000 m away can read "In range". The fence refuses only when
+              `distance - accuracy > fenceMeters`, so a device reporting a
+              large error margin buys itself that much slack. Without this
+              number on the row, an owner cannot tell a poor indoor fix from
+              somebody sending a generous accuracy from home, and the review
+              screen — the design's ONLY detection mechanism — shows an
+              unexplained contradiction instead of evidence. */}
+          {m.accuracy != null && (
+            <>
+              <span>&middot;</span>
+              <span title="The device's own reported margin of error. It is subtracted before the fence is applied.">
+                &plusmn;{Math.round(m.accuracy)} m accuracy
+              </span>
+            </>
+          )}
         </div>
       </div>
       <Badge variant={label.variant} className="shrink-0">{label.text}</Badge>
@@ -119,7 +136,14 @@ function PersonHistory({ restaurantId, date, person, onBack }) {
     const from = new Date(new Date(`${date}T00:00:00Z`).getTime() - (HISTORY_DAYS - 1) * 86_400_000)
       .toISOString().slice(0, 10);
     listMarks(restaurantId, { staffId: person.staffId, from, to })
-      .then((d) => setHistory(d.marks ?? []))
+      // Re-sorted by TIME, newest first. The endpoint sorts refused-first
+      // (attendanceMarks.controller.js's VERDICT_RANK), which is right for
+      // the day list — a refused mark must never need scrolling to — but
+      // wrong for a month of thumbnails, which exist to make "the same face
+      // at the same angle for thirty days" visible. Out of date order, a
+      // sequence is not a sequence. A copy, so the array the endpoint
+      // returned is not mutated under the day list.
+      .then((d) => setHistory([...(d.marks ?? [])].sort((a, b) => new Date(b.at) - new Date(a.at))))
       .catch((e) => setError(e?.response?.data?.error || 'Could not load this person’s history.'));
   }, [restaurantId, person, date]);
 
