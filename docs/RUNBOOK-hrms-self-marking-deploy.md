@@ -113,13 +113,18 @@ same flag, not a new one. Self-marking additionally needs its own switch inside 
 - [ ] Sign in as the pilot store's owner. Settings → **HR self-marking** category (only
       visible once both gates above are open) → **Self-marking** section.
 - [ ] Flip "Tablet self-marking" on. This PATCHes `settings.hrSelfMarking.enabled = true` and
-      `fenceMeters` together — the two fields are a shallow-merged pair with no per-field
-      whitelist entry, so a change to one always resends both
-      (see `HrSelfMarkingSection.jsx`'s `persist`).
-- [ ] Confirm the geofence radius. Default is **10 metres**
-      (`settings.hrSelfMarking.fenceMeters`, schema default). The effective rule is
+      `fenceMeters` together (see `HrSelfMarkingSection.jsx`'s `persist`); `patchMe` now
+      merges the pair per-field, so neither can be dropped by the other.
+- [ ] Confirm the geofence radius. Default is **10 metres**, maximum **200**
+      (`settings.hrSelfMarking.fenceMeters`). **Owner-only** — a manager sees the field
+      disabled and a direct PATCH from one is refused with 403. The effective rule is
       `distanceMeters - accuracy > fenceMeters` — see the "fence subtracts accuracy" note
       below before changing this number.
+- [ ] Brief the store that **the first tap by each person shows a consent notice** (what is
+      captured, why, 90 days, who sees it) and that declining means no mark — the manager
+      marks that person in the register instead. Nobody can be marked on the tablet until
+      they have accepted it: `selfMark` returns 400 without a matching
+      `StaffEmployment.selfConsent.acceptedVersion`.
 - [ ] Leaving self-marking off (or the flag off) does not remove project-A's manager-marked
       flow — attendance keeps working exactly as before either way.
 

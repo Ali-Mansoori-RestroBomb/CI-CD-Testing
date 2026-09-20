@@ -256,9 +256,38 @@ anywhere in that component). `getUserMedia` needs a secure context, so
 **self-marking does not work on the offline hub's LAN origin** — same root cause as
 `crypto.randomUUID` there.
 
+**Consent is a PRECONDITION of marking, and has its own endpoint.** The kiosk shows the
+notice before the camera opens — what is captured, why, 90 days for the photo, who sees it
+— and `POST /:rid/hr/self-mark/consent` records the acceptance on
+`StaffEmployment.selfConsent` (`acceptedAt` + `acceptedVersion`). `selfMark` then REFUSES
+(400) any mark whose stored `acceptedVersion` is not the current `CONSENT_VERSION`
+(`selfMark.controller.js`), and refuses one whose tablet reports a stale version. A mark
+never writes `selfConsent` — recording consent as a side effect of a mark, which is what
+this used to do, puts a row in the database asserting that someone accepted a notice they
+were never shown. Bumping `CONSENT_VERSION` re-prompts everyone: the roster returns each
+person's `consentAcceptedVersion` beside the current `consentVersion`, and the kiosk
+compares them. Do NOT weaken that comparison to a truthiness test on `acceptedAt`, and do
+not "simplify" acceptance into a field on the mark request — a consent gate the mark
+request itself satisfies can never refuse anything.
+
 Selfies are purged at 90 days (`selfiePurge.service.js`, cron at 03:40 IST — see
 `startSelfiePurgeCron` in `cron.service.js`); the mark row survives, only `selfieKey` and
-`selfieUrl` are nulled. Consent is recorded once on `StaffEmployment.selfConsent`.
+`selfieUrl` are nulled. The purge LOOPS over batches until a short one comes back, bounded
+by a per-run ceiling that is logged loudly when hit — one batch per run capped the whole
+platform at 500 deletions a night, which daily arrivals overtake at roughly 13 active
+stores.
+
+**`settings.hrSelfMarking.fenceMeters` is owner-only and capped at 200 m**, enforced
+per-field inside `patchMe` (`restaurant.controller.js`) because `PATCH /restaurants/me` is
+owner-or-manager and carries every other setting a manager legitimately edits. Only a
+CHANGE is refused — the settings section posts both fields together, so a manager flipping
+the enabled switch resends the stored radius.
+
+A kiosk `deviceId` may not be `.` or `..`: the id is a path segment in
+`DELETE /:rid/hr/kiosks/:deviceId`, URL normalisation strips dot segments before the
+request leaves, and `$pull` matches on `deviceId` alone — such a kiosk would be permanently
+unrevokable. Note `encodeURIComponent` does NOT fix this (`.` is unreserved); the client
+escapes the dots explicitly (`client/src/api/hr.js`).
 
 **`businessDateIST` is called with NO offset argument** in `selfMark.controller.js`, even
 though the attendance-lock cron passes a per-store one. Do not "fix" this to match — doing
