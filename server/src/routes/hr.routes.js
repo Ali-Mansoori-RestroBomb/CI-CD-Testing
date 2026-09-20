@@ -119,6 +119,11 @@ router.post(
   selfMark.selfMark,
 );
 
+// The roster the kiosk screen opens with, before any tap. Same gate as the
+// mark itself — a device with no JWT, so requireHrKiosk +
+// requireKioskOwnsRestaurant stand in for requireOutletMatch.
+router.get('/:restaurantId/hr/self-mark/roster', ...kioskGate, selfMark.kioskRoster);
+
 export default router;
 
 /**

@@ -91,6 +91,7 @@ describe('HR route gates', () => {
       [`${R}/hr/kiosks`, 'GET'],
       [`${R}/hr/kiosks/:deviceId`, 'DELETE'],
       [`${R}/hr/self-mark`, 'POST'],
+      [`${R}/hr/self-mark/roster`, 'GET'],
     ];
     for (const [path, method] of routes) {
       const chain = names(path, method);

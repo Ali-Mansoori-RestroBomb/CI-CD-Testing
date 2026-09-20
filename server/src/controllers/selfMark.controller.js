@@ -8,6 +8,7 @@ import { decideFence } from '../services/selfMarkFence.service.js';
 import { businessDateIST } from '../services/drawerClose.service.js';
 import { putPublicObject } from '../services/storage.service.js';
 import { applyMarkToRegister } from '../services/selfMarkRegister.service.js';
+import { liveEmployments } from '../services/attendancePrefill.service.js';
 
 /** The consent notice's version. Bumping it re-prompts everyone — do that when
  *  the WORDING changes materially, not for a typo. */
@@ -182,5 +183,54 @@ export async function selfMark(req, res, next) {
       accepted, verdict, distanceMeters, kind,
       name: staff.name || '', at, register,
     });
+  } catch (err) { return next(err); }
+}
+
+/**
+ * The names the kiosk shows, and what each person has already done today.
+ *
+ * Carries NO wage field. The tablet sits unattended on a counter where any
+ * customer can see it; compensation belongs to the owner's screen. The
+ * projection here is explicit rather than a blacklist, for the reason
+ * staff.controller.js:list records the hard way.
+ *
+ * "Who's live" reuses `liveEmployments` (attendancePrefill.service.js) rather
+ * than a third copy of the active-staff-with-an-employment-row join — the
+ * same rule the register's own open path and the self-mark write-through
+ * already share.
+ */
+export async function kioskRoster(req, res, next) {
+  try {
+    const { restaurantId } = req.params;
+    // Same defense-in-depth as selfMark above: the mount-level
+    // requireKioskOwnsRestaurant already enforces this, but a handler reused
+    // elsewhere someday must not be able to forget it.
+    if (String(req.kiosk?.restaurantId) !== String(restaurantId)) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+
+    const ymd = businessDateIST(new Date());
+    const date = new Date(`${ymd}T00:00:00.000Z`);
+
+    const [{ activeStaff, live }, marks] = await Promise.all([
+      liveEmployments(restaurantId),
+      AttendanceMark.find({ restaurantId, date, accepted: true }).select('staffId kind').lean(),
+    ]);
+
+    const liveIds = new Set(live.map((e) => String(e.staffId)));
+    const inBy = new Set(marks.filter((m) => m.kind === 'in').map((m) => String(m.staffId)));
+    const outBy = new Set(marks.filter((m) => m.kind === 'out').map((m) => String(m.staffId)));
+
+    const people = activeStaff
+      .filter((s) => liveIds.has(String(s._id)))
+      .map((s) => ({
+        staffId: String(s._id),
+        name: s.name || '',
+        markedIn: inBy.has(String(s._id)),
+        markedOut: outBy.has(String(s._id)),
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+
+    return res.json({ date: ymd, people, consentVersion: CONSENT_VERSION });
   } catch (err) { return next(err); }
 }
