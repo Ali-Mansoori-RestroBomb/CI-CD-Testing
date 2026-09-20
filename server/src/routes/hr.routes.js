@@ -12,6 +12,7 @@ import * as people from '../controllers/staffEmployment.controller.js';
 import * as adjustments from '../controllers/staffAdjustment.controller.js';
 import * as kiosks from '../controllers/hrKiosk.controller.js';
 import * as selfMark from '../controllers/selfMark.controller.js';
+import * as attendanceMarks from '../controllers/attendanceMarks.controller.js';
 
 const router = express.Router();
 const requireHr = requirePlanFeature('hr');
@@ -88,6 +89,13 @@ router.post('/:restaurantId/hr/adjustments/:id/mark-paid', ...gate(...requireOwn
 router.post('/:restaurantId/hr/kiosks/pair/start', ...gate(...requireOwner), kiosks.startKioskPairing);
 router.get('/:restaurantId/hr/kiosks', ...gate(...requireOwnerOrManager), kiosks.listKiosks);
 router.delete('/:restaurantId/hr/kiosks/:deviceId', ...gate(...requireOwner), kiosks.revokeKiosk);
+
+// The owner's review screen for what the kiosk recorded (project B, Task 9).
+// Owner-or-manager, same as reading the paired kiosks list above — this is a
+// read, not a mint. Human route, so it takes the same `gate(...)` chain
+// (requireOutletMatch -> requireHrFlag -> requireActivePlan -> requireHr)
+// every other owner-facing HR route uses; it is NOT on kioskGate.
+router.get('/:restaurantId/hr/marks', ...gate(...requireOwnerOrManager), attendanceMarks.listMarks);
 
 // 2MB is generous for a 640x480 JPEG at quality 0.7 (~40KB). Memory storage,
 // like expenses.routes.js — the buffer goes straight to object storage and

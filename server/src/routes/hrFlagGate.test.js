@@ -75,6 +75,7 @@ describe('every HR route carries the flag gate', () => {
     [`${R}/hr/attendance/:date/reopen`, 'POST'],
     [`${R}/hr/people`, 'GET'],
     [`${R}/hr/people/:staffId`, 'PUT'],
+    [`${R}/hr/marks`, 'GET'],
   ];
 
   test('no HR route is reachable without the outlet check and the flag gate', () => {

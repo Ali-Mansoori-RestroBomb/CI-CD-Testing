@@ -1,0 +1,90 @@
+import mongoose from 'mongoose';
+import Staff from '../models/Staff.js';
+import AttendanceMark from '../models/AttendanceMark.js';
+
+const YMD = /^\d{4}-\d{2}-\d{2}$/;
+/** Same cap as attendance.controller.js:monthGrid — one screenful of history,
+ *  not an unbounded scan a manager can trigger by editing a query string. */
+const MAX_RANGE_DAYS = 92;
+
+const parseYmd = (raw) => (YMD.test(String(raw || '')) ? new Date(`${raw}T00:00:00.000Z`) : null);
+
+function assertRestaurantMatch(req) {
+  const { restaurantId } = req.params;
+  if (req.user?.restaurantId && String(req.user.restaurantId) !== String(restaurantId)) {
+    const err = new Error('Forbidden');
+    err.status = 403;
+    throw err;
+  }
+  return restaurantId;
+}
+
+/** Refused first, then flagged, then clean. The owner opens this screen to find
+ *  the exceptions; making them scroll for them would defeat it. */
+const VERDICT_RANK = { outside_fence: 0, no_location: 1, ok: 2 };
+
+/**
+ * The marks behind a day's register, or one person's marks over a window.
+ *
+ * This screen is the ENTIRE detection mechanism the design has — neither the
+ * GPS fix nor the selfie is tamper-proof, so what catches cheating is a human
+ * noticing the same face at the same angle thirty days running. It ships with
+ * the feature, not after it.
+ */
+export async function listMarks(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { date, staffId, from, to } = req.query || {};
+
+    let filter;
+    if (date) {
+      const d = parseYmd(date);
+      if (!d) return res.status(400).json({ error: 'date must be YYYY-MM-DD' });
+      filter = { restaurantId, date: d };
+    } else if (staffId && from && to) {
+      if (!mongoose.isValidObjectId(String(staffId))) {
+        return res.status(400).json({ error: 'staffId must be an id' });
+      }
+      const f = parseYmd(from);
+      const t = parseYmd(to);
+      if (!f || !t) return res.status(400).json({ error: 'from and to must be YYYY-MM-DD' });
+      if (t < f) return res.status(400).json({ error: 'to must not precede from' });
+      if ((t - f) / 86_400_000 > MAX_RANGE_DAYS) {
+        return res.status(400).json({ error: `Range must be ${MAX_RANGE_DAYS} days or fewer` });
+      }
+      filter = { restaurantId, staffId: new mongoose.Types.ObjectId(String(staffId)), date: { $gte: f, $lte: t } };
+    } else {
+      return res.status(400).json({ error: 'Pass either date, or staffId with from and to' });
+    }
+
+    const marks = await AttendanceMark.find(filter).sort({ date: -1, at: -1 }).lean();
+
+    const names = new Map(
+      (await Staff.find({ restaurantId }).select('_id name').lean())
+        .map((s) => [String(s._id), s.name || '']),
+    );
+
+    const rows = marks
+      .map((m) => ({
+        id: String(m._id),
+        staffId: String(m.staffId),
+        name: names.get(String(m.staffId)) || '',
+        date: m.date.toISOString(),
+        at: m.at,
+        kind: m.kind,
+        verdict: m.verdict,
+        accepted: m.accepted,
+        distanceMeters: m.distanceMeters,
+        accuracy: m.accuracy,
+        // null once the 90-day purge has run. The row survives; the face does not.
+        selfieUrl: m.selfieUrl,
+        deviceId: m.deviceId,
+      }))
+      .sort((a, b) => (VERDICT_RANK[a.verdict] - VERDICT_RANK[b.verdict]) || (new Date(b.at) - new Date(a.at)));
+
+    return res.json({ marks: rows });
+  } catch (err) {
+    if (err.status === 403) return res.status(403).json({ error: 'Forbidden' });
+    return next(err);
+  }
+}
