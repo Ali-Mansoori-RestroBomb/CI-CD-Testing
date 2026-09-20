@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 
-let mongoServer, AttendanceMark, purgeExpiredSelfies;
+let mongoServer, AttendanceMark, purgeExpiredSelfies, BATCH;
 const rid = new mongoose.Types.ObjectId();
 const sid = new mongoose.Types.ObjectId();
 const NOW = new Date('2026-09-18T00:00:00.000Z');
@@ -13,7 +13,7 @@ before(async () => {
   mongoServer = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
   await mongoose.connect(mongoServer.getUri());
   AttendanceMark = (await import('../models/AttendanceMark.js')).default;
-  ({ purgeExpiredSelfies } = await import('./selfiePurge.service.js'));
+  ({ purgeExpiredSelfies, BATCH } = await import('./selfiePurge.service.js'));
 });
 after(async () => { await mongoose.disconnect(); await mongoServer.stop(); });
 beforeEach(async () => { await AttendanceMark.deleteMany({}); });
@@ -128,5 +128,65 @@ describe('purgeExpiredSelfies', () => {
     }
     const after = await AttendanceMark.findById(m._id).lean();
     assert.ok(after.selfieKey, 'a write failure must not leave the key nulled with the object already deleted');
+  });
+
+  // THE RETENTION PROMISE, not a nicety. The run used to do exactly ONE batch
+  // and stop, so anything past `BATCH` stale rows survived the night — and at
+  // ~40 marks per store per day, daily arrivals overtake 500 at roughly 13
+  // active stores, after which the backlog grows for ever while the log reads
+  // `scanned=500 purged=500`. One row over the batch size is the boundary
+  // that tells a looping purge from a single-shot one.
+  test('purges a backlog LARGER than one batch — all of it, in one run', async () => {
+    const rows = Array.from({ length: BATCH + 1 }, (_, i) => ({
+      restaurantId: rid, staffId: sid, date: daysAgo(91), kind: 'in', at: daysAgo(91),
+      verdict: 'ok', accepted: true, selfieKey: `bulk-${i}.jpg`, selfieUrl: 'https://cdn/x.jpg',
+    }));
+    await AttendanceMark.insertMany(rows);
+
+    const r = await purgeExpiredSelfies({ now: NOW, retentionDays: 90, deleteObject: async () => {} });
+
+    assert.equal(r.purged, BATCH + 1, 'every expired selfie must be gone when the run ends');
+    assert.equal(r.ceilingHit, false);
+    assert.equal(
+      await AttendanceMark.countDocuments({ selfieKey: { $type: 'string' } }), 0,
+      'a row still carrying a key is a selfie kept past ninety days',
+    );
+  });
+
+  // The loop must be BOUNDED, or a pathological state spins all night. The
+  // ceiling is reported rather than swallowed: silently stopping short is the
+  // exact failure this whole fix is about.
+  test('stops at the per-run ceiling and SAYS it left a backlog', async () => {
+    await AttendanceMark.insertMany(Array.from({ length: 6 }, (_, i) => ({
+      restaurantId: rid, staffId: sid, date: daysAgo(91), kind: 'in', at: daysAgo(91),
+      verdict: 'ok', accepted: true, selfieKey: `ceil-${i}.jpg`, selfieUrl: 'https://cdn/x.jpg',
+    })));
+
+    const r = await purgeExpiredSelfies({
+      now: NOW, retentionDays: 90, deleteObject: async () => {}, batch: 2, maxBatches: 2,
+    });
+
+    assert.equal(r.ceilingHit, true, 'hitting the ceiling must be visible, not silent');
+    assert.equal(r.purged, 4, 'two batches of two, then stop');
+    assert.equal(await AttendanceMark.countDocuments({ selfieKey: { $type: 'string' } }), 2);
+  });
+
+  // Failed rows keep their keys, so the NEXT query returns the same rows: a
+  // loop with no progress check would re-scan them until the ceiling, turning
+  // a storage outage into thousands of pointless deletes.
+  test('a batch that purges nothing stops the run instead of re-scanning the same rows', async () => {
+    await AttendanceMark.insertMany(Array.from({ length: 6 }, (_, i) => ({
+      restaurantId: rid, staffId: sid, date: daysAgo(91), kind: 'in', at: daysAgo(91),
+      verdict: 'ok', accepted: true, selfieKey: `down-${i}.jpg`, selfieUrl: 'https://cdn/x.jpg',
+    })));
+
+    const r = await purgeExpiredSelfies({
+      now: NOW, retentionDays: 90, batch: 2, maxBatches: 50,
+      deleteObject: async () => { throw new Error('S3 down'); },
+    });
+
+    assert.equal(r.batches, 1, 'one batch of no progress is enough to know the next is identical');
+    assert.equal(r.failed, 2);
+    assert.equal(r.purged, 0);
   });
 });
