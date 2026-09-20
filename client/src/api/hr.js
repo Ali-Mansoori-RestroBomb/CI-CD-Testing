@@ -15,3 +15,14 @@ export const approveAdjustment = (rid, id) => axiosInstance.post(`${base(rid)}/a
 export const rejectAdjustment = (rid, id, note) => axiosInstance.post(`${base(rid)}/adjustments/${id}/reject`, { note }).then((r) => r.data);
 export const voidAdjustment = (rid, id, reason) => axiosInstance.post(`${base(rid)}/adjustments/${id}/void`, { reason }).then((r) => r.data);
 export const markIncentivePaid = (rid, id) => axiosInstance.post(`${base(rid)}/adjustments/${id}/mark-paid`).then((r) => r.data);
+
+// HR self-marking kiosks (project B). Owner-only to mint/revoke on the server
+// (hr.routes.js); GET is owner-or-manager.
+export const startKioskPair = (rid, deviceLabel) =>
+  axiosInstance.post(`${base(rid)}/kiosks/pair/start`, { deviceLabel }).then((r) => r.data);
+export const listKiosks = (rid) => axiosInstance.get(`${base(rid)}/kiosks`).then((r) => r.data);
+export const revokeKiosk = (rid, deviceId) => axiosInstance.delete(`${base(rid)}/kiosks/${deviceId}`).then((r) => r.data);
+
+// The owner's review screen for what the kiosk recorded. `params` is either
+// `{ date }` or `{ staffId, from, to }` — see attendanceMarks.controller.js.
+export const listMarks = (rid, params) => axiosInstance.get(`${base(rid)}/marks`, { params }).then((r) => r.data);

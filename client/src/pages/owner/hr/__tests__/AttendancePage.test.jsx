@@ -10,6 +10,11 @@ vi.mock('../../../../api/hr.js', () => ({
   getRange: vi.fn(),
   listPeople: vi.fn(),
   saveEmployment: vi.fn(),
+  // ADDITION (task-13): MarksReviewTab (rendered by the new "Self-marking"
+  // tab) imports listMarks from this same module. Without a mock here it
+  // resolves to `undefined` — harmless for every OTHER test in this file,
+  // which never switches to that tab, but the task-13 block below calls it.
+  listMarks: vi.fn(),
 }));
 
 // DEVIATION from the brief's Step 1 listing, added while implementing this
@@ -271,5 +276,127 @@ describe('AttendancePage — month view', () => {
     await userEvent.click(screen.getByRole('button', { name: /month/i }));
 
     expect(await screen.findByText(/month blew up/i)).toBeInTheDocument();
+  });
+});
+
+// ADDITION (task-13): the Self-marking tab (MarksReviewTab) — the plan never
+// mentioned extending this file, but the tab is added to AttendancePage.jsx
+// here, so a test that never touched it would leave the whole surface
+// unverified. Two marks, deliberately in REFUSED-then-OK order — the exact
+// order attendanceMarks.controller.js's server-side VERDICT_RANK sort
+// produces — because the entire point of this screen is that the exception
+// sorts first; a test that only checked "both names render" would pass even
+// if a future edit re-sorted the list alphabetically (Ramesh before Sunita)
+// or by recency, silently burying the refused mark below the fold.
+describe('AttendancePage — Self-marking tab (task-13)', () => {
+  const marksDay = (over = {}) => ({
+    marks: [
+      {
+        id: 'm1', staffId: 'S2', name: 'Sunita',
+        date: '2026-09-20T00:00:00.000Z', at: '2026-09-20T10:05:00.000Z',
+        kind: 'in', verdict: 'outside_fence', accepted: false,
+        distanceMeters: 340, accuracy: 15,
+        selfieUrl: 'https://cdn.example/sunita.jpg', deviceId: 'tab-1',
+      },
+      {
+        id: 'm2', staffId: 'S1', name: 'Ramesh',
+        date: '2026-09-20T00:00:00.000Z', at: '2026-09-20T09:00:00.000Z',
+        kind: 'in', verdict: 'ok', accepted: true,
+        distanceMeters: 4, accuracy: 8,
+        selfieUrl: 'https://cdn.example/ramesh.jpg', deviceId: 'tab-1',
+      },
+    ],
+    ...over,
+  });
+
+  test('renders marks in the order the server returned them — refused first', async () => {
+    hrApi.getDay.mockResolvedValue(day());
+    hrApi.listMarks.mockResolvedValue(marksDay());
+
+    renderPage();
+    await screen.findByText('Ramesh');
+    await userEvent.click(screen.getByRole('button', { name: /self-marking/i }));
+
+    const rows = await screen.findAllByRole('listitem');
+    // Sunita (outside_fence, refused) must lead — Ramesh (ok) follows. If the
+    // component ever re-sorted this list itself (e.g. alphabetically or by
+    // time), Ramesh would land first and this would fail.
+    expect(rows[0]).toHaveTextContent('Sunita');
+    expect(rows[0]).toHaveTextContent(/refused/i);
+    expect(rows[1]).toHaveTextContent('Ramesh');
+  });
+
+  test('an empty result reads as "no marks", not silently as nothing', async () => {
+    hrApi.getDay.mockResolvedValue(day());
+    hrApi.listMarks.mockResolvedValue({ marks: [] });
+
+    renderPage();
+    await screen.findByText('Ramesh');
+    await userEvent.click(screen.getByRole('button', { name: /self-marking/i }));
+
+    expect(await screen.findByText(/no self-marks on this day/i)).toBeInTheDocument();
+  });
+
+  test('a failed fetch shows an error, not the same empty state as a real zero-mark day', async () => {
+    hrApi.getDay.mockResolvedValue(day());
+    hrApi.listMarks.mockRejectedValue({ response: { data: { error: 'marks endpoint blew up' } } });
+
+    renderPage();
+    await screen.findByText('Ramesh');
+    await userEvent.click(screen.getByRole('button', { name: /self-marking/i }));
+
+    // The failure message must show...
+    expect(await screen.findByText(/marks endpoint blew up/i)).toBeInTheDocument();
+    // ...and the empty-state copy must NOT also be on screen — a silently
+    // swallowed rejection that fell through to marks === [] would show both,
+    // or would show the empty text instead of the error.
+    expect(screen.queryByText(/no self-marks on this day/i)).not.toBeInTheDocument();
+  });
+
+  test('a purged selfie renders an honest placeholder, never a broken image', async () => {
+    hrApi.getDay.mockResolvedValue(day());
+    hrApi.listMarks.mockResolvedValue(marksDay({
+      marks: [{
+        id: 'm3', staffId: 'S1', name: 'Ramesh',
+        date: '2026-09-20T00:00:00.000Z', at: '2026-09-20T09:00:00.000Z',
+        kind: 'in', verdict: 'ok', accepted: true,
+        distanceMeters: 4, accuracy: 8,
+        selfieUrl: null, deviceId: 'tab-1',
+      }],
+    }));
+
+    renderPage();
+    await screen.findByText('Ramesh');
+    await userEvent.click(screen.getByRole('button', { name: /self-marking/i }));
+
+    await screen.findByText('Ramesh', { selector: 'button' });
+    expect(screen.getByText(/expired/i)).toBeInTheDocument();
+    expect(screen.queryByRole('img')).not.toBeInTheDocument();
+  });
+
+  test('opening a person drills into their trailing history with staffId + a date range', async () => {
+    hrApi.getDay.mockResolvedValue(day());
+    hrApi.listMarks.mockResolvedValueOnce(marksDay());
+    hrApi.listMarks.mockResolvedValueOnce({
+      marks: [{
+        id: 'm2', staffId: 'S1', name: 'Ramesh',
+        date: '2026-09-20T00:00:00.000Z', at: '2026-09-20T09:00:00.000Z',
+        kind: 'in', verdict: 'ok', accepted: true,
+        distanceMeters: 4, accuracy: 8,
+        selfieUrl: 'https://cdn.example/ramesh.jpg', deviceId: 'tab-1',
+      }],
+    });
+
+    renderPage();
+    await screen.findByText('Ramesh');
+    await userEvent.click(screen.getByRole('button', { name: /self-marking/i }));
+    await userEvent.click(await screen.findByText('Ramesh', { selector: 'button' }));
+
+    expect(await screen.findByText(/ramesh.*last 30 days/i)).toBeInTheDocument();
+    await waitFor(() => expect(hrApi.listMarks).toHaveBeenCalledTimes(2));
+    expect(hrApi.listMarks).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({ staffId: 'S1', from: expect.any(String), to: expect.any(String) }),
+    );
   });
 });

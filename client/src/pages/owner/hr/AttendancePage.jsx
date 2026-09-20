@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { getDay, patchDay, reopenDay, getRange, listPeople } from '../../../api/hr.js';
 import { useAuthStore } from '../../../store/authStore.js';
+import MarksReviewTab from '../../../components/hr/MarksReviewTab.jsx';
 import Card from '../../../components/ui/Card.jsx';
 import Button from '../../../components/ui/Button.jsx';
 import Alert from '../../../components/ui/Alert.jsx';
@@ -375,7 +376,7 @@ export default function AttendancePage() {
   const isOwner = user?.role === 'owner';
 
   const [date, setDate] = useState(todayYmd);
-  const [view, setView] = useState('day'); // 'day' | 'month'
+  const [view, setView] = useState('day'); // 'day' | 'month' | 'marks'
 
   const [people, setPeople] = useState([]);
   const [dayData, setDayData] = useState(null); // { date, status, lockedAt, entries, needsSetup }
@@ -509,9 +510,18 @@ export default function AttendancePage() {
           >
             Month
           </button>
+          <button
+            type="button"
+            onClick={() => setView('marks')}
+            className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${
+              view === 'marks' ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+            }`}
+          >
+            Self-marking
+          </button>
         </div>
 
-        {view === 'day' && (
+        {(view === 'day' || view === 'marks') && (
           <div className="flex items-center gap-2">
             <label htmlFor="attendance-date-picker" className="shrink-0 text-sm font-medium text-gray-700">Date</label>
             <input
@@ -603,9 +613,13 @@ export default function AttendancePage() {
             </div>
           </Card>
         )
-      ) : (
+      ) : view === 'month' ? (
         <Card padding="none" className="overflow-hidden">
           <MonthGrid people={people} monthData={monthData} loading={monthLoading} error={monthError} />
+        </Card>
+      ) : (
+        <Card>
+          <MarksReviewTab restaurantId={restaurantId} date={date} />
         </Card>
       )}
     </div>
