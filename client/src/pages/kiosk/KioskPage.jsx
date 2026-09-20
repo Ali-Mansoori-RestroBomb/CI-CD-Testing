@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import { kioskApi, loadKiosk, saveKiosk, clearKiosk, deviceId } from '../../api/hrKiosk';
 import SelfieCapture from './SelfieCapture';
 
@@ -72,6 +72,28 @@ export default function KioskPage() {
   const [busy, setBusy] = useState(false);
   const [captureError, setCaptureError] = useState('');
   const [captureRetryable, setCaptureRetryable] = useState(true);
+  // Monotonic re-arm signal for the timeout effect below. `captureError` is a
+  // plain string, and React bails a `setState` that is Object.is-equal to the
+  // current value — a second network drop or a second identical server
+  // rejection produces the exact same fallback/mapped sentence, so setting
+  // captureError to that SAME string would not, on its own, re-trigger the
+  // effect. This is bumped on every failure regardless of the message text,
+  // so an identical repeat failure still restarts the countdown.
+  const [captureFailureToken, setCaptureFailureToken] = useState(0);
+  // Guards a resolved submit() against painting over a screen that has since
+  // moved on. Bumped on every path that resets `active` out from under a
+  // possibly-in-flight request (the timeout below, and Cancel); submit()
+  // captures the current value on entry and checks it again after every
+  // await before touching any state. Cancel and the timeout are both
+  // unreachable while a request is in flight today (Cancel is disabled by
+  // `busy`, and the timeout is paused while `busy` — see below), so this is
+  // deliberately belt-and-braces rather than a currently-live path: a
+  // generation id was chosen over an AbortController because there is no
+  // live "stop the network call" requirement yet — only a "don't let a
+  // resolved stale response write state" one — and wiring abort through
+  // kioskApi.selfMark's FormData/axios call for a path nothing can currently
+  // reach would be scope beyond what this needs.
+  const genRef = useRef(0);
 
   const refresh = useCallback(async () => {
     if (!loadKiosk()) return;
@@ -110,18 +132,25 @@ export default function KioskPage() {
   }, [refresh]);
 
   // Bounds how long a failed capture keeps the tablet: see
-  // CAPTURE_ERROR_TIMEOUT_MS above. Re-arms on every new failure (a person
-  // actively retrying keeps getting the full window), and is cleared by the
-  // cleanup below the moment the failure resolves (success or Cancel already
-  // clear captureError themselves).
+  // CAPTURE_ERROR_TIMEOUT_MS above. Paused while `busy` — a person actively
+  // retrying must not have the window run out from under them mid-upload,
+  // and the countdown resuming only once `busy` goes back to false is what
+  // gives every retry attempt the FULL window rather than whatever was left
+  // over from the previous one. Re-arms on every new failure via
+  // captureFailureToken (see its declaration above for why captureError
+  // alone cannot be trusted to change). Disarmed the moment the failure
+  // resolves — success and Cancel both clear captureError, which is still a
+  // real dependency change (string -> '') even though a repeat failure's
+  // string is not.
   useEffect(() => {
-    if (!captureError) return undefined;
+    if (!captureError || busy) return undefined;
     const t = setTimeout(() => {
+      genRef.current += 1;
       setActive(null);
       setCaptureError('');
     }, CAPTURE_ERROR_TIMEOUT_MS);
     return () => clearTimeout(t);
-  }, [captureError]);
+  }, [captureError, busy, captureFailureToken]);
 
   async function pair(e) {
     e.preventDefault();
@@ -138,15 +167,24 @@ export default function KioskPage() {
   }
 
   async function submit(blob) {
+    // Snapshot the generation this attempt belongs to. If the screen resets
+    // (timeout or Cancel — see genRef's declaration above) before this
+    // resolves, the mismatch below turns every remaining state write into a
+    // no-op instead of a stale Result banner painting over whatever the next
+    // person at the counter has already started.
+    const gen = genRef.current;
     setBusy(true);
     try {
       const coords = await getCoords();
-      setResult(await kioskApi.selfMark({ staffId: active.staffId, kind: active.kind, blob, coords }));
+      const data = await kioskApi.selfMark({ staffId: active.staffId, kind: active.kind, blob, coords });
+      if (genRef.current !== gen) return;
+      setResult(data);
       setActive(null);
       setCaptureError('');
       setCaptureRetryable(true);
       refresh();
     } catch (err) {
+      if (genRef.current !== gen) return;
       // Keep `active` set instead of bouncing back to the roster: a network
       // drop mid-upload is a shop-wifi reality, and SelfieCapture still holds
       // the captured blob, so it offers "Send again" on the SAME photo rather
@@ -155,7 +193,13 @@ export default function KioskPage() {
       // only for CAPTURE_ERROR_TIMEOUT_MS (see the effect above).
       setCaptureRetryable(isRetryable(err));
       setCaptureError(serverError(err, 'Could not save that — try again'));
-    } finally { setBusy(false); }
+      setCaptureFailureToken((n) => n + 1);
+    } finally {
+      // Also gen-guarded: an abandoned attempt's finally must not flip `busy`
+      // back to false for whatever NEW attempt (a different person, a fresh
+      // gen) may already be in flight by the time this one lands.
+      if (genRef.current === gen) setBusy(false);
+    }
   }
 
   if (!secureEnough()) {
@@ -195,7 +239,12 @@ export default function KioskPage() {
           busy={busy}
           error={captureError}
           retryable={captureRetryable}
-          onCancel={() => { setActive(null); setCaptureError(''); setCaptureRetryable(true); }}
+          onCancel={() => {
+            genRef.current += 1;
+            setActive(null);
+            setCaptureError('');
+            setCaptureRetryable(true);
+          }}
           onCapture={submit}
         />
       </Shell>
