@@ -96,6 +96,36 @@ describe('selfMark — refusals that write nothing', () => {
     assert.match(res.body.error, /not set up/i);
   });
 
+  // Task 8 review, Important 1: the roster's own employment-window filter
+  // (isEmployedOn) is worthless as a defence if a tablet can still POST
+  // /self-mark directly with the same staffId. Both endpoints must refuse.
+  // `isActive: true` with `exitedOn` in the past is exactly the state
+  // staffEmployment.controller.js:listPeople documents as reachable —
+  // disabling a login and leaving the job are separate facts.
+  test('400 for an ex-employee whose exitedOn has passed, even though isActive is still true', async () => {
+    const ymd = businessDateIST(new Date());
+    const yesterday = new Date(new Date(`${ymd}T00:00:00.000Z`).getTime() - 86400000);
+    const s = await addPerson('Gone', { exitedOn: yesterday });
+    const res = mockRes();
+    await ctrl.selfMark(kioskReq({ staffId: s._id }), res, next);
+    assert.equal(res.statusCode, 400);
+    assert.match(res.body.error, /not employed/i);
+    assert.equal(await AttendanceMark.countDocuments({}), 0);
+    assert.equal(await DailyAttendance.countDocuments({}), 0, 'a refused mark must not fabricate a register row');
+  });
+
+  test('400 for a future joiner whose joinedOn has not arrived yet', async () => {
+    const ymd = businessDateIST(new Date());
+    const tomorrow = new Date(new Date(`${ymd}T00:00:00.000Z`).getTime() + 86400000);
+    const s = await addPerson('NotYet', { joinedOn: tomorrow });
+    const res = mockRes();
+    await ctrl.selfMark(kioskReq({ staffId: s._id }), res, next);
+    assert.equal(res.statusCode, 400);
+    assert.match(res.body.error, /not employed/i);
+    assert.equal(await AttendanceMark.countDocuments({}), 0);
+    assert.equal(await DailyAttendance.countDocuments({}), 0, 'a refused mark must not fabricate a register row');
+  });
+
   test('403 when self-marking is switched off for the store', async () => {
     await Restaurant.updateOne({ _id: rid }, { $set: { 'settings.hrSelfMarking.enabled': false } });
     const s = await addPerson('Asha');

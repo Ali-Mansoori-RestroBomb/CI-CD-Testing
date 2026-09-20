@@ -8,7 +8,7 @@ import { decideFence } from '../services/selfMarkFence.service.js';
 import { businessDateIST } from '../services/drawerClose.service.js';
 import { putPublicObject } from '../services/storage.service.js';
 import { applyMarkToRegister } from '../services/selfMarkRegister.service.js';
-import { liveEmployments } from '../services/attendancePrefill.service.js';
+import { liveEmployments, isEmployedOn } from '../services/attendancePrefill.service.js';
 
 /** The consent notice's version. Bumping it re-prompts everyone — do that when
  *  the WORDING changes materially, not for a typo. */
@@ -91,17 +91,30 @@ export async function selfMark(req, res, next) {
     const staff = await Staff.findOne({ _id: staffId, restaurantId, isActive: true }).select('_id name').lean();
     if (!staff) return res.status(400).json({ error: 'Unknown staff member' });
 
+    // Same call attendance.controller.js makes, with NO offset argument. The
+    // register a self-mark writes into must be the one getDay shows the
+    // manager; a different business-day offset would silently split them.
+    // Computed here, ahead of the employment check below, because that check
+    // now needs it.
+    const ymd = businessDateIST(new Date());
+    const date = new Date(`${ymd}T00:00:00.000Z`);
+    const at = new Date();
+
     const employment = await StaffEmployment.findOne({ restaurantId, staffId }).lean();
     if (!employment) {
       return res.status(400).json({ error: 'This person is not set up in HR yet' });
     }
-
-    // Same call attendance.controller.js makes, with NO offset argument. The
-    // register a self-mark writes into must be the one getDay shows the
-    // manager; a different business-day offset would silently split them.
-    const ymd = businessDateIST(new Date());
-    const date = new Date(`${ymd}T00:00:00.000Z`);
-    const at = new Date();
+    // Same window the register's own prefill applies (isEmployedOn,
+    // attendancePrefill.service.js) — both boundaries inclusive. A departed
+    // person can be `isActive: true` with `exitedOn` in the past
+    // (staffEmployment.controller.js:listPeople decouples the two
+    // deliberately, so a disabled login doesn't erase the exit date), and
+    // someone set up ahead of their start date is active today too. Either
+    // way, a mark here would fabricate a register row for a day project A
+    // deliberately excludes them from — and project C would bill from it.
+    if (!isEmployedOn(employment, date)) {
+      return res.status(400).json({ error: 'This person is not employed on this date' });
+    }
 
     const key = `hr/selfies/${restaurantId}/${ymd}/${staffId}-${randomUUID()}.${selfieExt}`;
     let selfieUrl = null;
@@ -191,13 +204,24 @@ export async function selfMark(req, res, next) {
  *
  * Carries NO wage field. The tablet sits unattended on a counter where any
  * customer can see it; compensation belongs to the owner's screen. The
- * projection here is explicit rather than a blacklist, for the reason
- * staff.controller.js:list records the hard way.
+ * RESPONSE SHAPE below is what makes that true: every person is an object
+ * literal of four scalars, nothing spread or passed through, for the reason
+ * staff.controller.js:list records the hard way. `liveEmployments` itself
+ * carries no projection — its other caller, `buildPrefillEntries`, reads
+ * dutyStart/weeklyOff/joinedOn/exitedOn off the same StaffEmployment
+ * documents — so the safety here comes from what this handler BUILDS, not
+ * from what it queries. Do not "simplify" the four-field literal into a
+ * spread of an employment or staff document; that would remove the only
+ * thing standing between a wage field and this response.
  *
  * "Who's live" reuses `liveEmployments` (attendancePrefill.service.js) rather
  * than a third copy of the active-staff-with-an-employment-row join — the
  * same rule the register's own open path and the self-mark write-through
- * already share.
+ * already share. The employment-window filter (`isEmployedOn`, both
+ * boundaries inclusive) is applied here too, same as `buildPrefillEntries`
+ * applies it for the register: a roster that lists a departed or
+ * not-yet-joined person invites a tap that `selfMark` must then refuse for
+ * the identical reason, and the two endpoints must agree on who is listable.
  */
 export async function kioskRoster(req, res, next) {
   try {
@@ -209,6 +233,16 @@ export async function kioskRoster(req, res, next) {
       return res.status(403).json({ error: 'Forbidden' });
     }
 
+    const restaurant = await Restaurant.findById(restaurantId).select('settings.hrSelfMarking').lean();
+    if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
+    // Same switch selfMark obeys (:80 above). A tablet at an outlet that
+    // switched self-marking off must not keep rendering the team's names on
+    // an unattended counter — names, not wages, but the two endpoints of one
+    // feature read the same switch.
+    if (restaurant.settings?.hrSelfMarking?.enabled !== true) {
+      return res.status(403).json({ error: 'Self-marking is not switched on for this restaurant' });
+    }
+
     const ymd = businessDateIST(new Date());
     const date = new Date(`${ymd}T00:00:00.000Z`);
 
@@ -217,7 +251,9 @@ export async function kioskRoster(req, res, next) {
       AttendanceMark.find({ restaurantId, date, accepted: true }).select('staffId kind').lean(),
     ]);
 
-    const liveIds = new Set(live.map((e) => String(e.staffId)));
+    const liveIds = new Set(
+      live.filter((e) => isEmployedOn(e, date)).map((e) => String(e.staffId))
+    );
     const inBy = new Set(marks.filter((m) => m.kind === 'in').map((m) => String(m.staffId)));
     const outBy = new Set(marks.filter((m) => m.kind === 'out').map((m) => String(m.staffId)));
 
@@ -229,7 +265,11 @@ export async function kioskRoster(req, res, next) {
         markedIn: inBy.has(String(s._id)),
         markedOut: outBy.has(String(s._id)),
       }))
-      .sort((a, b) => a.name.localeCompare(b.name));
+      // Explicit locale: `localeCompare` with none depends on the Node
+      // build's default ICU locale, so the grid's order for non-ASCII names
+      // (diacritics, other scripts) would not be stable across cluster nodes
+      // serving the same tablet.
+      .sort((a, b) => a.name.localeCompare(b.name, 'en'));
 
     return res.json({ date: ymd, people, consentVersion: CONSENT_VERSION });
   } catch (err) { return next(err); }
