@@ -227,6 +227,55 @@ Employee records and a daily attendance register. Spec: `docs/superpowers/specs/
 
 **Permission module `hr`** declares exactly ONE segment, `hr` — `moduleForPath` keys off the first path segment, so a sub-path name as a segment enforces nothing (see the `ops` module's comment). Wage visibility is a role gate plus a projection, not a tick-box: `hr:view` grants every GET in the module, so no tick can hide one column.
 
+**Self-marking (project B).** Staff mark themselves on a paired counter tablet at
+`/hr/kiosk`. A kiosk is a DEVICE principal, not a user: `Restaurant.hrKiosks[]` holds the
+token, `hrKioskAuth.middleware.js` resolves it to `role: 'hr_kiosk'`, and
+`requireRestaurantAuth` explicitly denies that role — the same shape `kdsDevices` /
+`deviceAuth.middleware.js` already uses for kitchen screens.
+
+Every tap writes an append-only `AttendanceMark` (selfie key, coords, server-computed
+distance, verdict); accepted marks write through into the day's `DailyAttendance` entry —
+first `in` sets `present` + `inTime`, last `out` sets `outTime`. **`DailyAttendance` gains
+no field**: that entry is payroll input C scans, and evidence on a mutable record can be
+overwritten by a later edit. A mark also requires the staff member to be `isEmployedOn`
+the mark's business date (`StaffEmployment`'s joined/exited window, both boundaries
+inclusive) — same window the register's own prefill uses, so an ex-employee or a future
+joiner cannot self-mark and cannot even appear on the kiosk roster
+(`selfMark.controller.js`: `selfMark`, `kioskRoster`).
+
+**The fence refuses only when provably outside**: `distanceMeters - accuracy > fenceMeters`
+(default 10 m, `selfMarkFence.service.js`, schema default `settings.hrSelfMarking.fenceMeters`).
+A naive `distance > 10` would refuse people standing at the counter,
+because indoor GPS accuracy routinely exceeds the fence itself. **Refused marks are still
+written** (`accepted: false`) — a blocked attempt is the evidence. No selfie → no mark; no
+location fix → mark, flagged (`verdict: 'no_location'`).
+
+**Camera-only, deliberately.** `<input capture="user">` is a hint browsers ignore, so
+capture is `getUserMedia` → canvas (`SelfieCapture.jsx` — there is no `<input type="file">`
+anywhere in that component). `getUserMedia` needs a secure context, so
+**self-marking does not work on the offline hub's LAN origin** — same root cause as
+`crypto.randomUUID` there.
+
+Selfies are purged at 90 days (`selfiePurge.service.js`, cron at 03:40 IST — see
+`startSelfiePurgeCron` in `cron.service.js`); the mark row survives, only `selfieKey` and
+`selfieUrl` are nulled. Consent is recorded once on `StaffEmployment.selfConsent`.
+
+**`businessDateIST` is called with NO offset argument** in `selfMark.controller.js`, even
+though the attendance-lock cron passes a per-store one. Do not "fix" this to match — doing
+so would split the self-mark's register from the manager's, so the day a tablet writes into
+would stop being the day `getDay`/`patchDay` show for that store.
+
+If object storage (`R2_*` or `DO_SPACES_*`) is not configured, `selfMark` returns **503**
+`{ error: 'Photo storage is not configured' }` (not 502) — the same discrimination
+`expenses.controller.js`'s `uploadReceipt` and `opsRun.controller.js`'s `uploadOpsPhoto`
+already make between a known storage misconfiguration and a genuine bug.
+
+Gated the same way as the rest of HR: the `hr` plan feature (Growth+) AND
+`Restaurant.flags.hrms`, both required. Pairing a kiosk additionally refuses with 400
+(`'Set the restaurant location before pairing a kiosk — the geofence has nothing to measure
+against'`) if `Restaurant.location.coordinates` isn't set — a kiosk paired without one would
+have every mark silently return `no_location`, enforcing nothing while looking like it works.
+
 ### Print Agent System
 
 Spec: `docs/superpowers/specs/2026-05-06-print-agent-unification.md` + `2026-05-21-multi-device-pairing.md`.
