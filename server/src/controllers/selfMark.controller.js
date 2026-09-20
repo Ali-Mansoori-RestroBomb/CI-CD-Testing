@@ -7,6 +7,7 @@ import Restaurant from '../models/Restaurant.js';
 import { decideFence } from '../services/selfMarkFence.service.js';
 import { businessDateIST } from '../services/drawerClose.service.js';
 import { putPublicObject } from '../services/storage.service.js';
+import { applyMarkToRegister } from '../services/selfMarkRegister.service.js';
 
 /** The consent notice's version. Bumping it re-prompts everyone — do that when
  *  the WORDING changes materially, not for a typo. */
@@ -35,8 +36,9 @@ const ALLOWED_SELFIE_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/w
  * commit to storing a selfie, the mark is written whatever the fence decides —
  * a refused attempt is evidence.
  *
- * The register is untouched here — the write-through into DailyAttendance is
- * Task 7. `register` in the response is always null.
+ * An ACCEPTED mark also writes through into the day's DailyAttendance
+ * register (see applyMarkToRegister); a refused mark stops at AttendanceMark
+ * and `register` in the response is null.
  */
 export async function selfMark(req, res, next) {
   try {
@@ -132,6 +134,13 @@ export async function selfMark(req, res, next) {
       fenceMeters: restaurant.settings?.hrSelfMarking?.fenceMeters ?? 10,
     });
 
+    // BEFORE the AttendanceMark.create below. Zero prior accepted in-marks means
+    // this is the arrival; anything else is a repeat and must not rewrite the
+    // morning.
+    const priorAcceptedIns = kind === 'in'
+      ? await AttendanceMark.countDocuments({ restaurantId, staffId, date, kind: 'in', accepted: true })
+      : 0;
+
     // No auditWrite here — deliberately, not by omission. AttendanceMark is
     // itself the append-only record and already carries deviceId, so a
     // self-mark needs no separate audit row. Adding one today would silently
@@ -157,13 +166,21 @@ export async function selfMark(req, res, next) {
       );
     }
 
+    // Only an ACCEPTED mark reaches the register. A refused attempt stops at the
+    // AttendanceMark above — letting it through would fabricate payroll input
+    // from an attempt we rejected.
+    let register = null;
+    if (accepted) {
+      register = await applyMarkToRegister({
+        restaurantId, staffId, date, kind, at,
+        staffName: staff.name,
+        isFirstIn: priorAcceptedIns === 0,
+      });
+    }
+
     return res.json({
-      accepted, verdict, distanceMeters,
-      kind,
-      name: staff.name || '',
-      at,
-      // Filled in by the write-through in Task 7.
-      register: null,
+      accepted, verdict, distanceMeters, kind,
+      name: staff.name || '', at, register,
     });
   } catch (err) { return next(err); }
 }

@@ -140,10 +140,10 @@ describe('selfMark — the mark is recorded', () => {
     assert.equal(m.deviceId, 'tab-1');
     assert.equal(m.date.toISOString().slice(0, 10), businessDateIST(new Date()));
 
-    // Task 6's own boundary: the mark is recorded, the register is untouched.
-    // The write-through into DailyAttendance is Task 7 — this pins the line so
-    // that task has to consciously invert it rather than silently satisfy it.
-    assert.equal(await DailyAttendance.countDocuments({}), 0);
+    // Task 7's boundary: an ACCEPTED mark also writes through into the day's
+    // register — the line Task 6 deliberately left at zero is now one.
+    assert.equal(await DailyAttendance.countDocuments({}), 1);
+    assert.equal(res.body.register.applied, true);
   });
 
   test('a mark from 4km away is REFUSED and still written', async () => {
@@ -216,5 +216,53 @@ describe('selfMark — the mark is recorded', () => {
     // ever deleted.
     assert.match(res.body.error, /Unknown staff member/i);
     assert.equal(await AttendanceMark.countDocuments({}), 0);
+  });
+});
+
+describe('selfMark — reaching the register', () => {
+  test('an accepted mark lands in the day\'s register', async () => {
+    const s = await addPerson('Asha');
+    const res = mockRes();
+    await ctrl.selfMark(kioskReq({ staffId: s._id }), res, next);
+    assert.equal(res.body.register.applied, true);
+
+    const ymd = businessDateIST(new Date());
+    const doc = await DailyAttendance.findOne({ restaurantId: rid, date: new Date(`${ymd}T00:00:00.000Z`) }).lean();
+    const e = doc.entries.find((x) => String(x.staffId) === String(s._id));
+    assert.equal(e.status, 'present');
+    assert.ok(e.inTime);
+  });
+
+  test('a second in-mark of the day does not rewrite the arrival', async () => {
+    // Proves the isFirstIn seam end to end: the controller counts BEFORE writing,
+    // so the second call must pass isFirstIn: false.
+    const s = await addPerson('Asha');
+    await ctrl.selfMark(kioskReq({ staffId: s._id }), mockRes(), next);
+
+    const ymd = businessDateIST(new Date());
+    const date = new Date(`${ymd}T00:00:00.000Z`);
+    const before = (await DailyAttendance.findOne({ restaurantId: rid, date }).lean())
+      .entries.find((x) => String(x.staffId) === String(s._id)).inTime;
+
+    const res = mockRes();
+    await ctrl.selfMark(kioskReq({ staffId: s._id }), res, next);
+    assert.equal(res.body.register.applied, false);
+    assert.equal(res.body.register.reason, 'already_marked_in');
+
+    const after = (await DailyAttendance.findOne({ restaurantId: rid, date }).lean())
+      .entries.find((x) => String(x.staffId) === String(s._id)).inTime;
+    assert.equal(after, before);
+    assert.equal(await AttendanceMark.countDocuments({ staffId: s._id }), 2,
+      'both taps are still recorded as marks');
+  });
+
+  test('a REFUSED mark never opens a register', async () => {
+    const s = await addPerson('Asha');
+    const res = mockRes();
+    await ctrl.selfMark(kioskReq({ staffId: s._id, body: { lat: '13.0076', lng: '77.5946', accuracy: '30' } }), res, next);
+    assert.equal(res.body.accepted, false);
+    assert.equal(res.body.register, null);
+    assert.equal(await DailyAttendance.countDocuments({ restaurantId: rid }), 0,
+      'a write that we rejected must not fabricate payroll input');
   });
 });
