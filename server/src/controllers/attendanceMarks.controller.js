@@ -3,8 +3,11 @@ import Staff from '../models/Staff.js';
 import AttendanceMark from '../models/AttendanceMark.js';
 
 const YMD = /^\d{4}-\d{2}-\d{2}$/;
-/** Same cap as attendance.controller.js:monthGrid — one screenful of history,
- *  not an unbounded scan a manager can trigger by editing a query string. */
+/** Same cap, AND the same inclusive-span arithmetic, as
+ *  attendance.controller.js:monthGrid — one screenful of history, not an
+ *  unbounded scan a manager can trigger by editing a query string. The two
+ *  screens must agree on what a "92-day range" is; see the span calculation
+ *  below. */
 const MAX_RANGE_DAYS = 92;
 
 const parseYmd = (raw) => (YMD.test(String(raw || '')) ? new Date(`${raw}T00:00:00.000Z`) : null);
@@ -49,7 +52,10 @@ export async function listMarks(req, res, next) {
       const t = parseYmd(to);
       if (!f || !t) return res.status(400).json({ error: 'from and to must be YYYY-MM-DD' });
       if (t < f) return res.status(400).json({ error: 'to must not precede from' });
-      if ((t - f) / 86_400_000 > MAX_RANGE_DAYS) {
+      // Inclusive span, same formula as monthGrid (attendance.controller.js):
+      // from === to is a 1-day span, not a 0-day one.
+      const span = Math.round((t - f) / 86_400_000) + 1;
+      if (span > MAX_RANGE_DAYS) {
         return res.status(400).json({ error: `Range must be ${MAX_RANGE_DAYS} days or fewer` });
       }
       filter = { restaurantId, staffId: new mongoose.Types.ObjectId(String(staffId)), date: { $gte: f, $lte: t } };
@@ -59,8 +65,12 @@ export async function listMarks(req, res, next) {
 
     const marks = await AttendanceMark.find(filter).sort({ date: -1, at: -1 }).lean();
 
+    // Bounded by the result set, not by headcount: a restaurant's whole
+    // roster is not the point of this query, the names behind the marks
+    // that actually came back are.
+    const staffIds = [...new Set(marks.map((m) => String(m.staffId)))];
     const names = new Map(
-      (await Staff.find({ restaurantId }).select('_id name').lean())
+      (await Staff.find({ restaurantId, _id: { $in: staffIds } }).select('_id name').lean())
         .map((s) => [String(s._id), s.name || '']),
     );
 
@@ -69,8 +79,10 @@ export async function listMarks(req, res, next) {
         id: String(m._id),
         staffId: String(m.staffId),
         name: names.get(String(m.staffId)) || '',
+        // Both timestamp fields stringified the same way — a mixed
+        // Date/string row shape is what Task 13 would have to guess at.
         date: m.date.toISOString(),
-        at: m.at,
+        at: m.at.toISOString(),
         kind: m.kind,
         verdict: m.verdict,
         accepted: m.accepted,

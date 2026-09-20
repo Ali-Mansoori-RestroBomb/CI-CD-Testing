@@ -79,6 +79,17 @@ describe('HR route gates', () => {
     );
   });
 
+  // Review round 1, Elevated 5: pinned individually, same as every other
+  // route in this describe block — otherwise a future change from
+  // requireOwnerOrManager to something looser on hr.routes.js would be
+  // caught by nothing but the aggregate plan-gate list below, which does not
+  // check role at all.
+  test('reading the marks review screen is open to owner or manager', () => {
+    const chain = names(`${R}/hr/marks`, 'GET');
+    assert.ok(chain, 'marks route is not mounted');
+    assert.ok(chain.includes('enforceModulePermissions'), 'reading marks should be owner-or-manager');
+  });
+
   test('every HR route is plan-gated', () => {
     const routes = [
       [`${R}/hr/attendance`, 'GET'],
