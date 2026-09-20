@@ -51,6 +51,7 @@ export default function KioskPage() {
   const [active, setActive] = useState(null);      // { staffId, name, kind }
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [captureError, setCaptureError] = useState('');
 
   const refresh = useCallback(async () => {
     if (!loadKiosk()) return;
@@ -108,10 +109,14 @@ export default function KioskPage() {
       const coords = await getCoords();
       setResult(await kioskApi.selfMark({ staffId: active.staffId, kind: active.kind, blob, coords }));
       setActive(null);
+      setCaptureError('');
       refresh();
     } catch (err) {
-      setResult({ accepted: false, error: serverError(err, 'Could not save that — try again') });
-      setActive(null);
+      // Keep `active` set instead of bouncing back to the roster: a network
+      // drop mid-upload is a shop-wifi reality, and SelfieCapture still holds
+      // the captured blob, so it offers "Send again" on the SAME photo rather
+      // than making the person re-tap their name and re-shoot.
+      setCaptureError(serverError(err, 'Could not save that — try again'));
     } finally { setBusy(false); }
   }
 
@@ -150,7 +155,8 @@ export default function KioskPage() {
         <SelfieCapture
           title={`${active.name} — marking ${active.kind === 'in' ? 'in' : 'out'}`}
           busy={busy}
-          onCancel={() => setActive(null)}
+          error={captureError}
+          onCancel={() => { setActive(null); setCaptureError(''); }}
           onCapture={submit}
         />
       </Shell>
