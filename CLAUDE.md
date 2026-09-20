@@ -291,11 +291,20 @@ owner-or-manager and carries every other setting a manager legitimately edits. O
 CHANGE is refused — the settings section posts both fields together, so a manager flipping
 the enabled switch resends the stored radius.
 
-A kiosk `deviceId` may not be `.` or `..`: the id is a path segment in
-`DELETE /:rid/hr/kiosks/:deviceId`, URL normalisation strips dot segments before the
-request leaves, and `$pull` matches on `deviceId` alone — such a kiosk would be permanently
-unrevokable. Note `encodeURIComponent` does NOT fix this (`.` is unreserved); the client
-escapes the dots explicitly (`client/src/api/hr.js`).
+A kiosk `deviceId` may not be `.` or `..` (`DOT_SEGMENT_RE`, `hrKiosk.controller.js`): the
+id is a path segment in `DELETE /:rid/hr/kiosks/:deviceId`, URL normalisation strips dot
+segments before the request leaves, and `$pull` matches on `deviceId` alone — such a kiosk
+would be permanently unrevokable. **Escaping does not fix this and never did.**
+`encodeURIComponent` leaves `.` alone (unreserved), and an explicit `%2E` is normalised
+away identically — the WHATWG URL Standard counts `..`, `.%2e`, `%2e.` and `%2e%2e` all as
+double-dot segments (`new URL('/a/b/%2E%2E', 'https://x').pathname === '/a/'`). An earlier
+version of this paragraph claimed the `%2E` escape worked; it did not. The client sends
+the id as a **query parameter** instead — `DELETE /:rid/hr/kiosks?deviceId=<id>`, mounted
+beside the path form in `hr.routes.js`, both `requireOwner` — which is not a path segment
+and is not normalised. Residual, stated plainly: `DOT_SEGMENT_RE` means nothing paired from
+now on can be unrevokable, and the query form reaches a row paired before that guard from
+the dashboard; only a caller stuck on the path form would need `curl --path-as-is` or a DB
+update. The feature is unreleased, so that set should be empty outside dev data.
 
 **`businessDateIST` is called with NO offset argument** in `selfMark.controller.js`, even
 though the attendance-lock cron passes a per-store one. Do not "fix" this to match — doing

@@ -28,21 +28,35 @@ const PAIRING_TTL_MS = 10 * 60 * 1000;
  * trail. */
 const DEVICE_ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
 
-/** `.` and `..` pass DEVICE_ID_RE and are UNREVOKABLE once paired.
+/** `.` and `..` pass DEVICE_ID_RE and are unrevokable through a path segment.
  *
- * Revoking is `DELETE /:restaurantId/hr/kiosks/:deviceId` and the id is a path
- * SEGMENT. A browser (and any conforming URL parser) removes dot segments
- * before the request leaves, so `DELETE .../hr/kiosks/..` arrives as
- * `DELETE .../hr/` — a different route, 404. `revokeKiosk`'s `$pull` matches
- * on `deviceId` and nothing else, so no other request can remove that row
- * either: the token would be permanent short of DB surgery. Revocation is the
- * only control the spec has over a stolen or rogue tablet, which is why it is
- * owner-only in the first place.
+ * `DELETE /:restaurantId/hr/kiosks/:deviceId` puts the id in a path SEGMENT.
+ * A browser (and any conforming URL parser) removes dot segments before the
+ * request leaves, so `DELETE .../hr/kiosks/..` arrives as `DELETE .../hr/` —
+ * a different route, 404. `revokeKiosk`'s `$pull` matches on `deviceId` and
+ * nothing else, so no other request removes that row either: the token would
+ * be permanent short of DB surgery. Revocation is the only control the spec
+ * has over a stolen or rogue tablet, which is why it is owner-only.
  *
- * Only `.` and `..` are dot segments per RFC 3986 — `...` is an ordinary
- * name and is left alone by normalisation, so it needs no special case. The
- * caller ALSO percent-encodes the id (client/src/api/hr.js); both halves are
- * needed, because this one cannot protect an id that is already paired. */
+ * Only `.` and `..` are dot segments per RFC 3986 — `...` is an ordinary name
+ * that normalisation leaves alone, so it needs no special case.
+ *
+ * NO AMOUNT OF ESCAPING FIXES THE CALLER'S HALF, and an earlier version of
+ * this comment claimed it did. `encodeURIComponent` leaves `.` unescaped (it
+ * is unreserved), and an explicit `%2E` is normalised away identically: the
+ * WHATWG URL Standard defines a double-dot path segment as `..` OR an ASCII
+ * case-insensitive match for `.%2e`, `%2e.` or `%2e%2e`. Verified —
+ * `new URL('/a/b/%2E%2E', 'https://x').pathname === '/a/'`. The caller
+ * therefore sends the id as a QUERY PARAMETER instead
+ * (`DELETE .../hr/kiosks?deviceId=..`, mounted beside the path form in
+ * hr.routes.js), which is not a path segment and is not normalised.
+ *
+ * This guard is still the primary fix and must stay: it means nothing paired
+ * from now on can be unrevokable at all, whatever URL shape a future caller
+ * picks. The residual is a row paired BEFORE this guard existed — the query
+ * form now revokes it from the dashboard; a caller stuck on the path form
+ * would need `curl --path-as-is` or a DB update. The feature is unreleased, so
+ * that set should be empty outside dev data. */
 const DOT_SEGMENT_RE = /^\.{1,2}$/;
 
 function assertRestaurantMatch(req) {
@@ -218,7 +232,18 @@ export async function listKiosks(req, res, next) {
 export async function revokeKiosk(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
-    const { deviceId } = req.params;
+    // Path segment OR `?deviceId=` — hr.routes.js mounts both, because a
+    // `.`/`..` id cannot survive a path segment at all (see DOT_SEGMENT_RE).
+    // Not `String(raw)`: Express's default query parser turns
+    // `?deviceId=a&deviceId=b` into an ARRAY, which `String()` would flatten
+    // to 'a,b' and then 404 on, and a missing one into `undefined`, which it
+    // would flatten to the literal 'undefined'. Both are rejected outright so
+    // that no $pull ever runs against a value the caller did not send.
+    const raw = req.params?.deviceId ?? req.query?.deviceId;
+    if (typeof raw !== 'string' || raw === '') {
+      return res.status(400).json({ error: 'deviceId is required' });
+    }
+    const deviceId = raw;
     // The filter requires the row to already be present, not just the pull to
     // run: `{ timestamps: true }` on RestaurantSchema (models/Restaurant.js)
     // appends `$set: { updatedAt }` to every `updateOne` that matches, so

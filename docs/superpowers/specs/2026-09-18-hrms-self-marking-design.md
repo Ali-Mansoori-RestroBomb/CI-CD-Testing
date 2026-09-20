@@ -441,7 +441,8 @@ the budget the tills run on, the lesson `hubReplayRateLimit` already records.
 |---|---|---|---|
 | `POST` | `/:restaurantId/hr/kiosks/pair/start` | owner or manager | `gate(...requireOwnerOrManager)` |
 | `GET` | `/:restaurantId/hr/kiosks` | owner or manager | `gate(...requireOwnerOrManager)` |
-| `DELETE` | `/:restaurantId/hr/kiosks/:deviceId` | owner | `gate(...requireOwner)` |
+| `DELETE` | `/:restaurantId/hr/kiosks?deviceId=<id>` | owner | `gate(...requireOwner)` — the shape the dashboard uses; a `.`/`..` id cannot survive a path segment |
+| `DELETE` | `/:restaurantId/hr/kiosks/:deviceId` | owner | `gate(...requireOwner)` — same handler, readable form for an ordinary id |
 | `GET` | `/:restaurantId/hr/marks?date=YYYY-MM-DD` | owner or manager | `gate(...requireOwnerOrManager)` |
 | `GET` | `/:restaurantId/hr/marks?staffId=&from=&to=` | owner or manager | `gate(...requireOwnerOrManager)`, range capped at 92 days like `monthGrid` |
 | `POST` | `/:restaurantId/hr/self-mark` | **kiosk** | `kioskGate` (§10), multipart |

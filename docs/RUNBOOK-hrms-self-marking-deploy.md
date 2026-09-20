@@ -182,8 +182,12 @@ same flag, not a new one. Self-marking additionally needs its own switch inside 
 
 - [ ] Settings → HR self-marking → paired tablets list → **Unpair** next to the device (owner
       only; confirms with a browser dialog: "Unpair this tablet? It will stop marking
-      attendance straight away."). This is `DELETE /:restaurantId/hr/kiosks/:deviceId`, which
-      `$pull`s the row from `Restaurant.hrKiosks[]` immediately.
+      attendance straight away."). This is `DELETE /:restaurantId/hr/kiosks?deviceId=<id>`,
+      which `$pull`s the row from `Restaurant.hrKiosks[]` immediately. The id rides in the
+      QUERY, not the path: `.`/`..` are dot segments that URL normalisation removes before
+      the request leaves, and percent-encoding does not rescue them. The path form
+      (`DELETE .../hr/kiosks/:deviceId`) is still mounted for an ordinary id, e.g. from
+      `curl`.
 - [ ] The tablet's own bearer token stops authenticating on its very next request — there is
       no cache or TTL to wait out. Any mark already in flight when the token was pulled fails
       with 401 and is not written.

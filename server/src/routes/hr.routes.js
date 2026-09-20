@@ -88,6 +88,18 @@ router.post('/:restaurantId/hr/adjustments/:id/mark-paid', ...gate(...requireOwn
 // Reading the paired list is not minting, so GET stays owner-or-manager.
 router.post('/:restaurantId/hr/kiosks/pair/start', ...gate(...requireOwner), kiosks.startKioskPairing);
 router.get('/:restaurantId/hr/kiosks', ...gate(...requireOwnerOrManager), kiosks.listKiosks);
+// Two shapes, one handler. The query form is the one the dashboard uses
+// (client/src/api/hr.js), because a path segment cannot carry every id this
+// route has to be able to revoke: `.` and `..` are dot segments, and a browser
+// — or any conforming URL parser — removes them before the request leaves, so
+// `DELETE .../hr/kiosks/..` arrives as `DELETE .../hr/`. Percent-encoding does
+// NOT rescue it; the WHATWG URL Standard treats `%2e%2e` as a double-dot
+// segment too. `claimKioskPairing` refuses to pair such an id now, so nothing
+// new can reach this state, but revocation is the only control the spec has
+// over a stolen tablet and it should not depend on what the tablet named
+// itself. The path form stays because it is the readable one for an ordinary
+// id and is what a human reaches for.
+router.delete('/:restaurantId/hr/kiosks', ...gate(...requireOwner), kiosks.revokeKiosk);
 router.delete('/:restaurantId/hr/kiosks/:deviceId', ...gate(...requireOwner), kiosks.revokeKiosk);
 
 // The owner's review screen for what the kiosk recorded (project B, Task 9).

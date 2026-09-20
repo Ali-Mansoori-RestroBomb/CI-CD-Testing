@@ -21,23 +21,32 @@ export const markIncentivePaid = (rid, id) => axiosInstance.post(`${base(rid)}/a
 export const startKioskPair = (rid, deviceLabel) =>
   axiosInstance.post(`${base(rid)}/kiosks/pair/start`, { deviceLabel }).then((r) => r.data);
 export const listKiosks = (rid) => axiosInstance.get(`${base(rid)}/kiosks`).then((r) => r.data);
-/** A path SEGMENT built from a value the tablet chose for itself.
+/** `deviceId` travels as a QUERY PARAMETER, not as a path segment.
  *
- * `encodeURIComponent` ALONE is not enough here, which is easy to miss: `.`
- * is an unreserved character and comes back unescaped, so
- * `encodeURIComponent('..') === '..'` and the dot segment survives. A browser
- * removes dot segments from the path before the request leaves, so
- * `DELETE .../hr/kiosks/..` arrives as `DELETE .../hr/` — 404 — and since
- * `revokeKiosk`'s `$pull` matches on `deviceId` and nothing else, that kiosk
- * could never be revoked again. Escaping the dots keeps the segment
- * syntactically non-dot; Express decodes `%2E` back to `.` in `req.params`.
+ * It is whatever the tablet called itself at pairing, and `.`/`..` cannot be
+ * delivered in a path at all. A browser — and any conforming URL parser —
+ * removes dot segments before the request leaves, so `DELETE .../hr/kiosks/..`
+ * arrives as `DELETE .../hr/`: a different route, 404. `revokeKiosk`'s `$pull`
+ * matches on `deviceId` and nothing else, so no other request could remove
+ * that row either, and revocation is the only control we have over a stolen
+ * tablet.
  *
- * The primary fix is server-side: `claimKioskPairing` refuses to pair a `.`
- * or `..` id at all. This half exists for a row paired before that guard. */
-const segment = (v) => encodeURIComponent(String(v)).replace(/\./g, '%2E');
-
+ * ESCAPING DOES NOT FIX THIS, by either route that looks like it should.
+ * `encodeURIComponent` leaves `.` alone (it is unreserved), and an explicit
+ * `%2E` is no better: the WHATWG URL Standard defines a double-dot path
+ * segment as `..` OR an ASCII case-insensitive match for `.%2e`, `%2e.` or
+ * `%2e%2e`, so it is normalised away identically —
+ * `new URL('/a/b/%2E%2E', 'https://x').pathname === '/a/'`. This file used to
+ * claim otherwise; it was wrong.
+ *
+ * A query parameter is not a path segment and is not normalised, so it
+ * carries any id at all. The server accepts both shapes (hr.routes.js mounts
+ * `DELETE .../kiosks` beside `DELETE .../kiosks/:deviceId`), and
+ * `__tests__/hrRevokeKiosk.test.js` asserts through a real URL parse rather
+ * than against the string handed to axios — which is upstream of the parser
+ * that defeats it. */
 export const revokeKiosk = (rid, deviceId) =>
-  axiosInstance.delete(`${base(rid)}/kiosks/${segment(deviceId)}`).then((r) => r.data);
+  axiosInstance.delete(`${base(rid)}/kiosks`, { params: { deviceId } }).then((r) => r.data);
 
 // The owner's review screen for what the kiosk recorded. `params` is either
 // `{ date }` or `{ staffId, from, to }` — see attendanceMarks.controller.js.

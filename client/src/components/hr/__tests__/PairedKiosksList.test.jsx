@@ -39,7 +39,7 @@ describe('PairedKiosksList', () => {
   });
 
   // ADDITION (task-13 self-review): revoke is owner-only server-side
-  // (hr.routes.js: DELETE .../kiosks/:deviceId gates on requireOwner, unlike
+  // (hr.routes.js: the DELETE on .../kiosks gates on requireOwner, unlike
   // the GET which is owner-or-manager). A manager reaching this screen must
   // not see a control the server will 403 — the UI hides it rather than
   // showing it disabled.

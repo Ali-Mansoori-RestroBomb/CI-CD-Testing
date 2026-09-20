@@ -177,11 +177,13 @@ describe('claimKioskPairing', () => {
     assert.equal((doc.hrKiosks ?? []).length, 0, 'an invalid deviceId must not be paired');
   });
 
-  // A dot segment PASSES the charset regex, and a kiosk paired under one is
-  // permanently unrevokable: revoke is `DELETE .../hr/kiosks/:deviceId`, URL
-  // normalisation strips `.`/`..` before the request leaves, the DELETE lands
-  // on `/hr/` (404), and `$pull` matches deviceId and nothing else. Revocation
-  // is the only control the spec has over a stolen tablet.
+  // A dot segment PASSES the charset regex, and a kiosk paired under one
+  // cannot be revoked through a path segment: `DELETE .../hr/kiosks/..` has
+  // its dot segment stripped by URL normalisation before the request leaves,
+  // lands on `/hr/` (404), and `$pull` matches deviceId and nothing else.
+  // Revocation is the only control the spec has over a stolen tablet.
+  // (The query form below reaches such a row; this guard is what stops one
+  // ever being created again, whatever URL shape a future caller picks.)
   //
   // Table-driven so `.` and `..` are BOTH covered: normalisation removes
   // `.` segments and resolves `..` upward, so a fix for one is not a fix for
@@ -240,6 +242,49 @@ describe('listKiosks and revokeKiosk', () => {
     await ctrl.revokeKiosk(ownerReq({ params: { restaurantId: rid, deviceId: 'ghost' } }), res, next);
     assert.equal(res.statusCode, 404);
   });
+
+  // The caller sends `deviceId` as a QUERY parameter, not a path segment, so
+  // that an id a path cannot carry is still revokable from the dashboard (see
+  // DOT_SEGMENT_RE's docblock and client/src/api/hr.js). Both dot segments,
+  // because normalisation drops `.` and resolves `..` — the two shapes fail
+  // differently in a path, and this route has to carry both.
+  for (const bad of ['.', '..']) {
+    test(`revokes the dot-segment deviceId "${bad}" via the query form`, async () => {
+      // Seeded directly: claimKioskPairing refuses this id now, so the only
+      // way such a row exists is from before that guard — which is precisely
+      // the row this form is here to reach.
+      await Restaurant.updateOne(
+        { _id: rid },
+        { $push: { hrKiosks: { token: `t-${bad.length}`, deviceId: bad, createdAt: new Date() } } },
+      );
+      const res = mockRes();
+      await ctrl.revokeKiosk(
+        ownerReq({ params: { restaurantId: rid }, query: { deviceId: bad } }), res, next,
+      );
+      assert.equal(res.body.ok, true);
+      const doc = await Restaurant.findById(rid).lean();
+      assert.equal((doc.hrKiosks ?? []).length, 0, 'the query form must actually pull the row');
+    });
+  }
+
+  // `?deviceId=a&deviceId=b` parses to an ARRAY, and a missing one to
+  // `undefined`. `String()`-ing either would send 'a,b' or the literal
+  // 'undefined' into the $pull filter — a value the caller never sent.
+  for (const [label, query] of [
+    ['missing', {}],
+    ['repeated (an array)', { deviceId: ['tab-1', 'tab-2'] }],
+    ['empty', { deviceId: '' }],
+  ]) {
+    test(`a ${label} query deviceId is a 400, and pulls nothing`, async () => {
+      const start = await startPair();
+      await ctrl.claimKioskPairing({ body: { code: start.body.shortCode, deviceId: 'tab-1' } }, mockRes(), next);
+      const res = mockRes();
+      await ctrl.revokeKiosk(ownerReq({ params: { restaurantId: rid }, query }), res, next);
+      assert.equal(res.statusCode, 400);
+      const doc = await Restaurant.findById(rid).lean();
+      assert.equal(doc.hrKiosks.length, 1, 'a request with no usable deviceId must remove nothing');
+    });
+  }
 
   // The realistic case for the bug this filter fixes: `{ timestamps: true }`
   // bumps `updatedAt` (and so `modifiedCount`) on ANY matching updateOne, paired

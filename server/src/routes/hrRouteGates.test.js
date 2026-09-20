@@ -69,15 +69,20 @@ describe('HR route gates', () => {
     assert.ok(chain.includes('enforceModulePermissions'), 'listing kiosks should be owner-or-manager');
   });
 
-  test('revoking a kiosk is owner-only', () => {
-    const chain = names(`${R}/hr/kiosks/:deviceId`, 'DELETE');
-    assert.ok(chain, 'kiosk revoke route is not mounted');
-    assert.ok(chain.includes('authenticate'), 'revoke is unauthenticated');
-    assert.equal(
-      chain.includes('enforceModulePermissions'), false,
-      'revoking a kiosk is gated for owner-or-manager; it must be owner-only'
-    );
-  });
+  // BOTH shapes. `DELETE .../kiosks` (deviceId in the query) is the one the
+  // dashboard uses, because a `.`/`..` id cannot survive a path segment —
+  // gating one and not the other would leave the live path ungated.
+  for (const path of [`${R}/hr/kiosks`, `${R}/hr/kiosks/:deviceId`]) {
+    test(`revoking a kiosk is owner-only (DELETE ${path})`, () => {
+      const chain = names(path, 'DELETE');
+      assert.ok(chain, 'kiosk revoke route is not mounted');
+      assert.ok(chain.includes('authenticate'), 'revoke is unauthenticated');
+      assert.equal(
+        chain.includes('enforceModulePermissions'), false,
+        'revoking a kiosk is gated for owner-or-manager; it must be owner-only'
+      );
+    });
+  }
 
   // Review round 1, Elevated 5: pinned individually, same as every other
   // route in this describe block — otherwise a future change from
@@ -100,6 +105,7 @@ describe('HR route gates', () => {
       [`${R}/hr/people/:staffId`, 'PUT'],
       [`${R}/hr/kiosks/pair/start`, 'POST'],
       [`${R}/hr/kiosks`, 'GET'],
+      [`${R}/hr/kiosks`, 'DELETE'],
       [`${R}/hr/kiosks/:deviceId`, 'DELETE'],
       [`${R}/hr/self-mark`, 'POST'],
       [`${R}/hr/self-mark/roster`, 'GET'],

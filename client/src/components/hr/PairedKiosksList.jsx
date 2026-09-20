@@ -7,7 +7,7 @@ import PairKioskModal from './PairKioskModal.jsx';
  * PairedScreensList (kitchen screens) — one device kind, an owner learns one
  * interaction for all of them.
  *
- * Revoke is owner-only server-side (hr.routes.js: DELETE .../kiosks/:deviceId
+ * Revoke is owner-only server-side (hr.routes.js: the DELETE on .../kiosks
  * gates on requireOwner, unlike the GET which is owner-or-manager) — `isOwner`
  * hides the control rather than showing it disabled, so a manager never sees
  * an action they cannot take.
