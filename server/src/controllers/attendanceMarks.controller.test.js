@@ -246,11 +246,23 @@ describe('listMarks — one person over a range', () => {
     assert.equal(res.statusCode, 400);
   });
 
-  test('refuses a malformed from/to on the range path', async () => {
+  // Review round 2, Open 1: the malformed value must not land somewhere a
+  // DIFFERENT guard masks. A malformed `from` (f=null) with a real `to`
+  // makes `t - f` explode to a multi-decade span, which the CAP check (:58)
+  // catches first — 400 either way, so deleting the YMD guard (:53) left
+  // this test green for the wrong reason. A malformed `to` alone doesn't fix
+  // it either: `t` becomes null/0, and `if (t < f)` (:54) compares 0 against
+  // any real 2026-ish `from`, which is always positive, so THAT guard masks
+  // it instead. `from: '1970-01-01'` (timestamp exactly 0, a legitimately
+  // formatted date) sidesteps both: `t(=0) < f(=0)` is false, and the
+  // resulting span is small, so with the YMD guard gone the request falls
+  // through to a real (empty) 200 rather than any other 400.
+  test('refuses a malformed to, on an otherwise-innocuous range', async () => {
     const s = await addPerson('Asha');
     const res = mockRes();
-    await ctrl.listMarks(ownerReq({ staffId: String(s._id), from: '01-09-2026', to: '2026-09-30' }), res, next);
+    await ctrl.listMarks(ownerReq({ staffId: String(s._id), from: '1970-01-01', to: '01-09-2026' }), res, next);
     assert.equal(res.statusCode, 400);
+    assert.equal(res.body.error, 'from and to must be YYYY-MM-DD');
   });
 
   test('refuses a range where to precedes from', async () => {

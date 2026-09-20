@@ -92,7 +92,16 @@ export async function listMarks(req, res, next) {
         selfieUrl: m.selfieUrl,
         deviceId: m.deviceId,
       }))
-      .sort((a, b) => (VERDICT_RANK[a.verdict] - VERDICT_RANK[b.verdict]) || (new Date(b.at) - new Date(a.at)));
+      // Verdict rank only. Newest-first WITHIN a rank is not decided here —
+      // it comes from the DB query's own `{ date: -1, at: -1 }` sort above,
+      // preserved because Array.prototype.sort has been a STABLE sort since
+      // Node 11: a comparator that returns 0 for two same-rank rows leaves
+      // them in the order they arrived in. Do not add an `at` tiebreak back
+      // in here "for clarity" — that would just be a second line computing
+      // the same ordering the DB sort already guarantees. If the DB sort
+      // above is ever removed or its `at` clause dropped, the ordering MUST
+      // move into this comparator, or newest-first breaks silently.
+      .sort((a, b) => VERDICT_RANK[a.verdict] - VERDICT_RANK[b.verdict]);
 
     return res.json({ marks: rows });
   } catch (err) {
