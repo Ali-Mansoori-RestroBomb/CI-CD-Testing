@@ -21,16 +21,29 @@ const QUALITY = 0.7;
  * mid-flight on shop wifi) — distinct from `camError` below, which is this
  * component's own getUserMedia failure. When `error` is set the last captured
  * blob is still held in `lastBlobRef` (the stream was never torn down, because
- * the page deliberately keeps this component mounted on a submit failure), so
- * "Send again" resends the exact bytes already taken rather than forcing a
- * fresh photo.
+ * the page deliberately keeps this component mounted on a submit failure).
+ *
+ * `retryable` (default true) says whether resending THOSE SAME BYTES could
+ * plausibly succeed. A network drop or a 5xx might; an outlet mismatch, an
+ * unemployed staffId, or a switched-off feature will refuse the identical
+ * resend identically, so "Send again" is withheld for those — the only
+ * forward move is Cancel. The page (KioskPage.jsx) also bounds how long it
+ * leaves this screen up on any failure: an unattended tablet with a live
+ * camera and a one-tap resend wired to someone else's id is exactly the
+ * mistake this component exists to prevent.
  */
-export default function SelfieCapture({ title, busy, error, onCapture, onCancel }) {
+export default function SelfieCapture({ title, busy, error, retryable = true, onCapture, onCancel }) {
   const videoRef = useRef(null);
   const streamRef = useRef(null);
   const lastBlobRef = useRef(null);
   const [camError, setCamError] = useState('');
   const [ready, setReady] = useState(false);
+  // Guards the gap between a tap and toBlob's async callback — canvas
+  // encoding is not instant on a modest tablet, and `busy` only flips once
+  // onCapture -> the page's submit() -> setBusy(true) has actually rendered.
+  // Without this, a second tap in that gap fires a second capture, a second
+  // upload, and a second AttendanceMark for the same person.
+  const [shooting, setShooting] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -69,13 +82,34 @@ export default function SelfieCapture({ title, busy, error, onCapture, onCancel 
   }, []);
 
   function capture() {
+    if (shooting) return;
     const video = videoRef.current;
     if (!video) return;
+    setShooting(true);
+
     const canvas = document.createElement('canvas');
     canvas.width = WIDTH;
     canvas.height = HEIGHT;
-    canvas.getContext('2d').drawImage(video, 0, 0, WIDTH, HEIGHT);
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+    // Letterbox, don't stretch: `width`/`height` in the getUserMedia
+    // constraints above are hints, not guarantees, and a tablet's front
+    // camera commonly delivers 16:9. Squashing that into this 4:3 canvas
+    // visibly distorts the one thing this photo exists to show — the face of
+    // the person who stood here.
+    const vw = video.videoWidth || WIDTH;
+    const vh = video.videoHeight || HEIGHT;
+    const scale = Math.min(WIDTH / vw, HEIGHT / vh);
+    const dw = vw * scale;
+    const dh = vh * scale;
+    const dx = (WIDTH - dw) / 2;
+    const dy = (HEIGHT - dh) / 2;
+    ctx.drawImage(video, 0, 0, vw, vh, dx, dy, dw, dh);
+
     canvas.toBlob((blob) => {
+      setShooting(false);
       if (!blob) return;
       lastBlobRef.current = blob;
       onCapture(blob);
@@ -95,38 +129,55 @@ export default function SelfieCapture({ title, busy, error, onCapture, onCancel 
     );
   }
 
-  const canResend = !!error && !!lastBlobRef.current;
+  const canResend = !!error && retryable && !!lastBlobRef.current;
+  // A submit failed and resending the SAME bytes cannot help (an outlet
+  // mismatch, an unemployed staffId, a switched-off feature) — no capture
+  // control at all, just an exit.
+  const terminal = !!error && !retryable;
 
   return (
     <div>
       <h1 className="mb-4 text-2xl font-semibold">{title}</h1>
+      {!ready && !error && (
+        <p className="mb-2 text-slate-600">Starting the camera — allow it if you are asked.</p>
+      )}
       <video
         ref={videoRef} playsInline muted
         // Mirrored so the preview behaves like a mirror; the captured frame is
         // drawn from the unmirrored video, which is what we want to store.
-        className="w-full max-w-md rounded-xl bg-black [transform:scaleX(-1)]"
+        // Dimmed once there is an error: the feed is still live, but nothing
+        // below the video is acting on what it currently shows any more —
+        // "Send again" resends the frame already taken, not this one.
+        className={`w-full max-w-md rounded-xl bg-black [transform:scaleX(-1)] ${error ? 'opacity-40' : ''}`}
       />
       {error && (
-        <p className="mt-4 rounded-lg border border-amber-300 bg-amber-50 p-4 text-slate-800">{error}</p>
+        <p className="mt-4 rounded-lg border border-red-300 bg-red-50 p-4 text-slate-800">
+          {error}{canResend ? ' This will resend the photo already taken above.' : ''}
+        </p>
       )}
       <div className="mt-6 flex gap-4">
-        {canResend ? (
-          <button
-            onClick={sendAgain} disabled={busy}
-            className="flex-1 rounded-lg bg-slate-900 p-4 text-lg text-white disabled:opacity-40"
-          >
-            {busy ? 'Sending…' : 'Send again'}
-          </button>
-        ) : (
-          <button
-            onClick={capture} disabled={!ready || busy}
-            className="flex-1 rounded-lg bg-slate-900 p-4 text-lg text-white disabled:opacity-40"
-          >
-            {busy ? 'Saving…' : 'Take photo'}
-          </button>
+        {!terminal && (
+          canResend ? (
+            <button
+              onClick={sendAgain} disabled={busy}
+              className="flex-1 rounded-lg bg-slate-900 p-4 text-lg text-white disabled:opacity-40"
+            >
+              {busy ? 'Sending…' : 'Send again'}
+            </button>
+          ) : (
+            <button
+              onClick={capture} disabled={!ready || busy || shooting}
+              className="flex-1 rounded-lg bg-slate-900 p-4 text-lg text-white disabled:opacity-40"
+            >
+              {busy ? 'Saving…' : 'Take photo'}
+            </button>
+          )
         )}
-        <button onClick={onCancel} disabled={busy} className="rounded-lg border px-6 py-4 text-lg">
-          Cancel
+        <button
+          onClick={onCancel} disabled={busy}
+          className={`rounded-lg border px-6 py-4 text-lg ${terminal ? 'flex-1' : ''}`}
+        >
+          {terminal ? 'Back' : 'Cancel'}
         </button>
       </div>
     </div>

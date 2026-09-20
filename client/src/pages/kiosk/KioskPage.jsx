@@ -21,6 +21,25 @@ function serverError(err, fallback) {
   return ERROR_COPY[raw] || raw;
 }
 
+/** Whether resending the SAME captured bytes could plausibly succeed. A
+ *  network drop (no response at all) or a 5xx is a property of the UPLOAD and
+ *  might not recur; an outlet mismatch, an unemployed staffId, a switched-off
+ *  feature, or storage misconfiguration (selfMark.controller.js's 400/403/503
+ *  paths) is a property of the ATTEMPT and would refuse the identical resend
+ *  identically. 408 and 429 are the same "try later, not different bytes"
+ *  shape as a timeout. */
+function isRetryable(err) {
+  const status = err?.response?.status;
+  return !status || status >= 500 || status === 408 || status === 429;
+}
+
+/** An unattended counter tablet must not sit forever on a failed capture: the
+ *  screen reads "<name> — marking in" with a live camera and (when retryable)
+ *  a one-tap "Send again" wired to that person's id and an already-taken
+ *  photo. Long enough to actually retry, short enough that a walked-away
+ *  tablet drops the camera and returns to the roster on its own. */
+const CAPTURE_ERROR_TIMEOUT_MS = 75_000;
+
 /** getUserMedia is undefined on a non-secure origin — not merely failing, absent.
  *  The offline hub serves the dashboard from http://192.168.x.x, so a tablet
  *  failed over to the hub cannot self-mark at all. Say so plainly rather than
@@ -52,6 +71,7 @@ export default function KioskPage() {
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState(false);
   const [captureError, setCaptureError] = useState('');
+  const [captureRetryable, setCaptureRetryable] = useState(true);
 
   const refresh = useCallback(async () => {
     if (!loadKiosk()) return;
@@ -89,6 +109,20 @@ export default function KioskPage() {
     return () => clearInterval(t);
   }, [refresh]);
 
+  // Bounds how long a failed capture keeps the tablet: see
+  // CAPTURE_ERROR_TIMEOUT_MS above. Re-arms on every new failure (a person
+  // actively retrying keeps getting the full window), and is cleared by the
+  // cleanup below the moment the failure resolves (success or Cancel already
+  // clear captureError themselves).
+  useEffect(() => {
+    if (!captureError) return undefined;
+    const t = setTimeout(() => {
+      setActive(null);
+      setCaptureError('');
+    }, CAPTURE_ERROR_TIMEOUT_MS);
+    return () => clearTimeout(t);
+  }, [captureError]);
+
   async function pair(e) {
     e.preventDefault();
     setPairError('');
@@ -110,12 +144,16 @@ export default function KioskPage() {
       setResult(await kioskApi.selfMark({ staffId: active.staffId, kind: active.kind, blob, coords }));
       setActive(null);
       setCaptureError('');
+      setCaptureRetryable(true);
       refresh();
     } catch (err) {
       // Keep `active` set instead of bouncing back to the roster: a network
       // drop mid-upload is a shop-wifi reality, and SelfieCapture still holds
       // the captured blob, so it offers "Send again" on the SAME photo rather
-      // than making the person re-tap their name and re-shoot.
+      // than making the person re-tap their name and re-shoot — but only when
+      // isRetryable says the same bytes could plausibly land next time, and
+      // only for CAPTURE_ERROR_TIMEOUT_MS (see the effect above).
+      setCaptureRetryable(isRetryable(err));
       setCaptureError(serverError(err, 'Could not save that — try again'));
     } finally { setBusy(false); }
   }
@@ -156,7 +194,8 @@ export default function KioskPage() {
           title={`${active.name} — marking ${active.kind === 'in' ? 'in' : 'out'}`}
           busy={busy}
           error={captureError}
-          onCancel={() => { setActive(null); setCaptureError(''); }}
+          retryable={captureRetryable}
+          onCancel={() => { setActive(null); setCaptureError(''); setCaptureRetryable(true); }}
           onCapture={submit}
         />
       </Shell>
@@ -226,15 +265,13 @@ function Result({ result, onDone }) {
     return () => clearTimeout(t);
   }, [onDone]);
 
-  if (result.error) {
-    return <Banner tone="red" title="Not marked" body={result.error} onDone={onDone} />;
-  }
   if (!result.accepted) {
-    // A distinct outcome from the hard-failure banner above: the server DID
-    // write an AttendanceMark for this attempt (accepted: false) — it is on
-    // the record for the owner's review screen (Task 9), just not counted as
-    // attendance. Saying only "too far" would read the same as a request that
-    // never reached the server at all.
+    // The server DID write an AttendanceMark for this attempt (accepted:
+    // false) — it is on the record for the owner's review screen (Task 9),
+    // just not counted as attendance. Saying only "too far" would read the
+    // same as a request that never reached the server at all — hence its own
+    // wording and its own (amber, not red) tone, distinct from a hard submit
+    // failure (SelfieCapture's own red banner) where nothing was saved.
     const away = result.distanceMeters != null ? `about ${Math.round(result.distanceMeters)} m` : 'too far';
     return (
       <Banner
