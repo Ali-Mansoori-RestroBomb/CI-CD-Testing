@@ -132,6 +132,12 @@ router.post(
 // requireKioskOwnsRestaurant stand in for requireOutletMatch.
 router.get('/:restaurantId/hr/self-mark/roster', ...kioskGate, selfMark.kioskRoster);
 
+// "I agree" on the consent notice, which the tablet shows BEFORE the camera
+// opens (spec §8). Its own endpoint rather than a field on the mark: see the
+// docblock on acceptConsent for why a consent gate that the mark request also
+// satisfies could never refuse anything.
+router.post('/:restaurantId/hr/self-mark/consent', ...kioskGate, selfMark.acceptConsent);
+
 export default router;
 
 /**

@@ -165,12 +165,44 @@ describe('kioskRoster', () => {
   // three names it was told to look for — it would miss `ctc`, `dailyRate`,
   // `perShiftRate`, `hourlyRate`, or a rename. A key allowlist fails on ANY
   // new field, wage-named or not, and pins the exact shape Task 11 consumes.
-  test('the response carries exactly the four fields the kiosk needs — nothing more', async () => {
+  //
+  // EXTENDED (final wave): `consentAcceptedVersion` was added DELIBERATELY —
+  // the tablet cannot know who to show the consent notice to without it. It
+  // is one scalar read explicitly off `selfConsent`, and this allowlist still
+  // fails on anything else appearing beside it.
+  test('the response carries exactly the five fields the kiosk needs — nothing more', async () => {
     await addPerson('Asha');
     const res = mockRes();
     await ctrl.kioskRoster(kioskReq(), res, next);
     assert.equal(res.body.people.length, 1);
-    assert.deepEqual(Object.keys(res.body.people[0]).sort(), ['markedIn', 'markedOut', 'name', 'staffId']);
+    assert.deepEqual(
+      Object.keys(res.body.people[0]).sort(),
+      ['consentAcceptedVersion', 'markedIn', 'markedOut', 'name', 'staffId'],
+    );
+  });
+
+  // Spec §8: the notice is shown before the camera opens, so the tablet has
+  // to know, per person, which notice they have accepted. Without this the
+  // client cannot implement consent even in principle.
+  test('reports each person\'s accepted consent version, and the current one', async () => {
+    await addPerson('NeverAsked', { selfConsent: { acceptedAt: null, acceptedVersion: null } });
+    await addPerson('Agreed', {
+      selfConsent: { acceptedAt: new Date(), acceptedVersion: ctrl.CONSENT_VERSION },
+    });
+    await addPerson('AgreedToOld', {
+      selfConsent: { acceptedAt: new Date('2026-01-01'), acceptedVersion: 'v0' },
+    });
+    const res = mockRes();
+    await ctrl.kioskRoster(kioskReq(), res, next);
+
+    const by = Object.fromEntries(res.body.people.map((p) => [p.name, p.consentAcceptedVersion]));
+    assert.equal(by.NeverAsked, null, 'never asked must read as unconsented');
+    assert.equal(by.Agreed, ctrl.CONSENT_VERSION);
+    // A stale version is reported as-is, NOT normalised to the current one or
+    // to null: the tablet compares it against `consentVersion` below, and
+    // that comparison is what makes a version bump re-prompt.
+    assert.equal(by.AgreedToOld, 'v0');
+    assert.equal(res.body.consentVersion, ctrl.CONSENT_VERSION);
   });
 
   // Task 8 review, Elevated 6: 'Asha'/'Zara' sit nowhere near the boundary

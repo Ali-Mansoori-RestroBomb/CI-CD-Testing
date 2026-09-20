@@ -103,6 +103,7 @@ describe('HR route gates', () => {
       [`${R}/hr/kiosks/:deviceId`, 'DELETE'],
       [`${R}/hr/self-mark`, 'POST'],
       [`${R}/hr/self-mark/roster`, 'GET'],
+      [`${R}/hr/self-mark/consent`, 'POST'],
       [`${R}/hr/marks`, 'GET'],
     ];
     for (const [path, method] of routes) {

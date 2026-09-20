@@ -72,12 +72,25 @@ export const kioskApi = {
     return http.get(`/restaurants/${k.restaurantId}/hr/self-mark/roster`, auth()).then((r) => r.data);
   },
 
-  selfMark: ({ staffId, kind, blob, coords }) => {
+  /** "I agree" on the consent notice, recorded BEFORE the camera opens. Its
+   *  own request, not a field on the mark — see acceptConsent's docblock
+   *  (selfMark.controller.js) for why. */
+  acceptConsent: ({ staffId, version }) => {
+    const k = loadKiosk();
+    return http.post(`/restaurants/${k.restaurantId}/hr/self-mark/consent`, { staffId, version }, auth())
+      .then((r) => r.data);
+  },
+
+  selfMark: ({ staffId, kind, blob, coords, consentVersion }) => {
     const k = loadKiosk();
     const form = new FormData();
     form.append('staffId', staffId);
     form.append('kind', kind);
     form.append('selfie', blob, 'selfie.jpg');
+    // Which notice this tablet actually displayed. The server refuses a mark
+    // whose version is not the one it is on, so an out-of-date bundle cannot
+    // mark someone under wording it never showed.
+    form.append('consentVersion', consentVersion ?? '');
     // Empty strings when there is no fix — the server reads these as null and
     // returns verdict 'no_location', which is accepted and flagged.
     form.append('lat', coords?.latitude ?? '');

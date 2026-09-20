@@ -47,7 +47,14 @@ const addPerson = async (name, empOver = {}) => {
   if (empOver !== null) {
     await StaffEmployment.create({
       restaurantId: rid, staffId: s._id, wageBasis: 'monthly', wageAmount: 15000,
-      dutyStart: '09:00', dutyEnd: '17:00', ...empOver,
+      dutyStart: '09:00', dutyEnd: '17:00',
+      // Consent is a PRECONDITION of marking now (spec §8): the notice is
+      // accepted through its own endpoint before the camera opens, and
+      // `selfMark` refuses a mark without a matching acceptance. Every test
+      // in this file that is about something else gets a consented person by
+      // default; the consent tests below override this explicitly.
+      selfConsent: { acceptedAt: new Date(), acceptedVersion: ctrl.CONSENT_VERSION },
+      ...empOver,
     });
   }
   return s;
@@ -66,7 +73,13 @@ beforeEach(() => { putCalls = []; });
 
 const kioskReq = (over = {}) => ({
   params: { restaurantId: rid },
-  body: { staffId: String(over.staffId), kind: 'in', lat: '12.9716', lng: '77.5946', accuracy: '8', ...over.body },
+  body: {
+    staffId: String(over.staffId), kind: 'in', lat: '12.9716', lng: '77.5946', accuracy: '8',
+    // What the tablet displayed. The server refuses a mark whose version is
+    // not the one it is on.
+    consentVersion: ctrl.CONSENT_VERSION,
+    ...over.body,
+  },
   file: over.file === null ? undefined : (over.file ?? { buffer: Buffer.from('jpegbytes'), mimetype: 'image/jpeg', size: 9 }),
   kiosk: { restaurantId: rid, deviceId: 'tab-1' },
   user: { restaurantId: rid, role: 'hr_kiosk', id: 'kiosk:tab-1' },
@@ -212,18 +225,69 @@ describe('selfMark — the mark is recorded', () => {
     assert.ok(m.distanceMeters > 3000, 'the client\'s number must be ignored entirely');
   });
 
-  test('consent is recorded on the first mark and not rewritten on the second', async () => {
-    const s = await addPerson('Asha');
-    await ctrl.selfMark(kioskReq({ staffId: s._id }), mockRes(), next);
-    const first = await StaffEmployment.findOne({ staffId: s._id }).lean();
-    assert.ok(first.selfConsent.acceptedAt);
+  // Spec §11: "Consent: no mark without it". Before this, the controller
+  // WROTE selfConsent as a side effect of a mark, after the mark — so the
+  // database asserted an acceptance for a notice that was never shown, and no
+  // mark could ever be refused for want of consent.
+  test('400, and NOTHING is written, when this person has never accepted the notice', async () => {
+    const s = await addPerson('Asha', { selfConsent: { acceptedAt: null, acceptedVersion: null } });
+    const res = mockRes();
+    await ctrl.selfMark(kioskReq({ staffId: s._id }), res, next);
+    assert.equal(res.statusCode, 400);
+    assert.match(res.body.error, /notice/i);
+    assert.equal(await AttendanceMark.countDocuments({}), 0, 'a mark without consent must not be recorded');
+    assert.equal(await DailyAttendance.countDocuments({}), 0, 'nor may it fabricate payroll input');
+    assert.equal(putCalls.length, 0, 'nor may it cost an object-store write');
+    // And the refusal must not manufacture the consent it just refused for.
+    const emp = await StaffEmployment.findOne({ staffId: s._id }).lean();
+    assert.equal(emp.selfConsent.acceptedAt, null);
+  });
 
-    await new Promise((r) => setTimeout(r, 10));
-    await ctrl.selfMark(kioskReq({ staffId: s._id, body: { kind: 'out' } }), mockRes(), next);
-    const second = await StaffEmployment.findOne({ staffId: s._id }).lean();
+  // Spec §11: "a version bump re-prompts". A stored acceptance of an OLDER
+  // notice is not an acceptance of the current one. This is what fails if the
+  // gate is ever weakened back to a truthiness test on acceptedAt — which is
+  // exactly the shape the old side-effect write used.
+  test('400 when the stored acceptance is for an older notice version', async () => {
+    const s = await addPerson('Asha', {
+      selfConsent: { acceptedAt: new Date('2026-01-01'), acceptedVersion: 'v0' },
+    });
+    const res = mockRes();
+    await ctrl.selfMark(kioskReq({ staffId: s._id }), res, next);
+    assert.equal(res.statusCode, 400);
+    assert.match(res.body.error, /notice/i);
+    assert.equal(await AttendanceMark.countDocuments({}), 0);
+  });
+
+  // The other half of the same rule: a tablet running an older bundle showed
+  // older wording, so it may not mark even for someone whose stored
+  // acceptance is current (a second, updated tablet could have collected it).
+  test('400 when the TABLET sends a stale consent version', async () => {
+    const s = await addPerson('Asha');
+    const res = mockRes();
+    await ctrl.selfMark(kioskReq({ staffId: s._id, body: { consentVersion: 'v0' } }), res, next);
+    assert.equal(res.statusCode, 400);
+    assert.match(res.body.error, /out-of-date/i);
+    assert.equal(await AttendanceMark.countDocuments({}), 0);
+  });
+
+  test('a consented person marks normally — the gate refuses nobody it should not', async () => {
+    const s = await addPerson('Asha');
+    const res = mockRes();
+    await ctrl.selfMark(kioskReq({ staffId: s._id }), res, next);
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.accepted, true);
+  });
+
+  test('marking does not touch selfConsent — only acceptConsent writes it', async () => {
+    const stamped = new Date('2026-02-03T04:05:06.000Z');
+    const s = await addPerson('Asha', {
+      selfConsent: { acceptedAt: stamped, acceptedVersion: ctrl.CONSENT_VERSION },
+    });
+    await ctrl.selfMark(kioskReq({ staffId: s._id }), mockRes(), next);
+    const emp = await StaffEmployment.findOne({ staffId: s._id }).lean();
     assert.equal(
-      second.selfConsent.acceptedAt.getTime(), first.selfConsent.acceptedAt.getTime(),
-      'consent is recorded once, not restamped on every mark',
+      emp.selfConsent.acceptedAt.getTime(), stamped.getTime(),
+      'a mark must never restamp consent — the record would then say they consented today',
     );
   });
 
@@ -321,5 +385,90 @@ describe('selfMark — reaching the register', () => {
     assert.equal(res.body.register, null);
     assert.equal(await DailyAttendance.countDocuments({ restaurantId: rid }), 0,
       'a write that we rejected must not fabricate payroll input');
+  });
+});
+
+// acceptConsent is the ONLY writer of StaffEmployment.selfConsent. Its own
+// endpoint deliberately: a consent gate that the mark request also satisfies
+// could never refuse anything (see the controller's docblock).
+describe('acceptConsent', () => {
+  const consentReq = (over = {}) => ({
+    params: { restaurantId: rid },
+    body: { staffId: String(over.staffId), version: ctrl.CONSENT_VERSION, ...over.body },
+    kiosk: { restaurantId: rid, deviceId: 'tab-1' },
+    user: { restaurantId: rid, role: 'hr_kiosk', id: 'kiosk:tab-1' },
+  });
+
+  test('records the acceptance, and the mark that follows is allowed', async () => {
+    const s = await addPerson('Asha', { selfConsent: { acceptedAt: null, acceptedVersion: null } });
+    const res = mockRes();
+    await ctrl.acceptConsent(consentReq({ staffId: s._id }), res, next);
+    assert.equal(res.statusCode, 200);
+
+    const emp = await StaffEmployment.findOne({ staffId: s._id }).lean();
+    assert.ok(emp.selfConsent.acceptedAt, 'the acceptance must be recorded');
+    assert.equal(emp.selfConsent.acceptedVersion, ctrl.CONSENT_VERSION);
+
+    const markRes = mockRes();
+    await ctrl.selfMark(kioskReq({ staffId: s._id }), markRes, next);
+    assert.equal(markRes.statusCode, 200);
+    assert.equal(markRes.body.accepted, true);
+  });
+
+  // The old side-effect write filtered on `'selfConsent.acceptedAt': null`,
+  // so a stored v1 could NEVER be overwritten by a v2 acceptance: the person
+  // would be re-prompted for ever and their answer never recorded. The filter
+  // is on the version for exactly this case.
+  test('a NEWER version overwrites an older stored acceptance', async () => {
+    const old = new Date('2026-01-01T00:00:00.000Z');
+    const s = await addPerson('Asha', { selfConsent: { acceptedAt: old, acceptedVersion: 'v0' } });
+    await ctrl.acceptConsent(consentReq({ staffId: s._id }), mockRes(), next);
+    const emp = await StaffEmployment.findOne({ staffId: s._id }).lean();
+    assert.equal(emp.selfConsent.acceptedVersion, ctrl.CONSENT_VERSION);
+    assert.ok(emp.selfConsent.acceptedAt.getTime() > old.getTime(),
+      'accepting a new notice restamps the date they agreed to THAT notice');
+  });
+
+  test('re-accepting the SAME version does not restamp the date', async () => {
+    const stamped = new Date('2026-02-03T04:05:06.000Z');
+    const s = await addPerson('Asha', {
+      selfConsent: { acceptedAt: stamped, acceptedVersion: ctrl.CONSENT_VERSION },
+    });
+    await ctrl.acceptConsent(consentReq({ staffId: s._id }), mockRes(), next);
+    const emp = await StaffEmployment.findOne({ staffId: s._id }).lean();
+    assert.equal(emp.selfConsent.acceptedAt.getTime(), stamped.getTime());
+  });
+
+  test('refuses an out-of-date notice version, recording nothing', async () => {
+    const s = await addPerson('Asha', { selfConsent: { acceptedAt: null, acceptedVersion: null } });
+    const res = mockRes();
+    await ctrl.acceptConsent(consentReq({ staffId: s._id, body: { version: 'v0' } }), res, next);
+    assert.equal(res.statusCode, 400);
+    const emp = await StaffEmployment.findOne({ staffId: s._id }).lean();
+    assert.equal(emp.selfConsent.acceptedAt, null,
+      'older wording must never be recorded as acceptance of the current notice');
+  });
+
+  test('403 when self-marking is switched off for the store', async () => {
+    await Restaurant.updateOne({ _id: rid }, { $set: { 'settings.hrSelfMarking.enabled': false } });
+    const s = await addPerson('Asha', { selfConsent: { acceptedAt: null, acceptedVersion: null } });
+    const res = mockRes();
+    await ctrl.acceptConsent(consentReq({ staffId: s._id }), res, next);
+    assert.equal(res.statusCode, 403);
+    const emp = await StaffEmployment.findOne({ staffId: s._id }).lean();
+    assert.equal(emp.selfConsent.acceptedAt, null);
+  });
+
+  test('a cross-tenant staffId cannot be consented for', async () => {
+    const other = await Restaurant.create({
+      name: 'Other', owner: { name: 'O', email: `c${Date.now()}@x.com`, phone: '9', passwordHash: 'x' },
+    });
+    const foreign = await Staff.create({
+      restaurantId: other._id, name: 'Foreign', phone: '9000000002', passwordHash: 'x', role: 'kitchen',
+    });
+    const res = mockRes();
+    await ctrl.acceptConsent(consentReq({ staffId: foreign._id }), res, next);
+    assert.equal(res.statusCode, 400);
+    assert.match(res.body.error, /Unknown staff member/i);
   });
 });

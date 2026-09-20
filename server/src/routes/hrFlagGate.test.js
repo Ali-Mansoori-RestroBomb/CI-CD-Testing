@@ -110,6 +110,8 @@ describe('the self-mark kiosk gate carries the same ordering guarantee', () => {
   const KIOSK_ROUTES = [
     [`${R}/hr/self-mark`, 'POST'],
     [`${R}/hr/self-mark/roster`, 'GET'],
+    // The consent acceptance (final wave) shares the same kioskGate array.
+    [`${R}/hr/self-mark/consent`, 'POST'],
   ];
 
   test('every kiosk-chain middleware is present', () => {

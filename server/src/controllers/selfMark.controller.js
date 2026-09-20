@@ -104,6 +104,7 @@ export async function selfMark(req, res, next) {
     if (!employment) {
       return res.status(400).json({ error: 'This person is not set up in HR yet' });
     }
+
     // Same window the register's own prefill applies (isEmployedOn,
     // attendancePrefill.service.js) — both boundaries inclusive. A departed
     // person can be `isActive: true` with `exitedOn` in the past
@@ -114,6 +115,35 @@ export async function selfMark(req, res, next) {
     // deliberately excludes them from — and project C would bill from it.
     if (!isEmployedOn(employment, date)) {
       return res.status(400).json({ error: 'This person is not employed on this date' });
+    }
+
+    // CONSENT, before anything is captured or stored (spec §8, decision 22).
+    //
+    // The notice is shown by the kiosk and accepted through `acceptConsent`
+    // below, which is the ONLY writer of `selfConsent`. This endpoint merely
+    // refuses a mark that has no acceptance behind it. That split is the
+    // whole point: recording consent as a side effect of a mark — which is
+    // what this controller used to do, AFTER writing the mark — puts a row in
+    // the database asserting that a person accepted a notice they were never
+    // shown. A fabricated consent record is worse than no record at all,
+    // because it is exactly the artefact a dispute or a regulator would rely
+    // on.
+    //
+    // The comparison is `!== CONSENT_VERSION`, not a truthiness test: a
+    // person who accepted v1 has not accepted v2, and a version bump must
+    // re-prompt rather than ride on the old acceptance.
+    if (employment.selfConsent?.acceptedVersion !== CONSENT_VERSION) {
+      return res.status(400).json({
+        error: 'This person has not accepted the attendance photo notice yet',
+      });
+    }
+    // And the notice the TABLET showed must be the notice the server is on. A
+    // stale bundle could otherwise mark someone under wording it never
+    // displayed, once a second tablet had accepted the new version for them.
+    if (String(req.body?.consentVersion || '') !== CONSENT_VERSION) {
+      return res.status(400).json({
+        error: 'This tablet is showing an out-of-date notice — reload it',
+      });
     }
 
     const key = `hr/selfies/${restaurantId}/${ymd}/${staffId}-${randomUUID()}.${selfieExt}`;
@@ -171,14 +201,9 @@ export async function selfMark(req, res, next) {
       deviceId: req.kiosk?.deviceId || '',
     });
 
-    // Recorded once, on the first mark — never restamped, or the record would
-    // say the person consented today rather than when they actually did.
-    if (!employment.selfConsent?.acceptedAt) {
-      await StaffEmployment.updateOne(
-        { _id: employment._id, 'selfConsent.acceptedAt': null },
-        { $set: { 'selfConsent.acceptedAt': at, 'selfConsent.acceptedVersion': CONSENT_VERSION } },
-      );
-    }
+    // NOTHING writes selfConsent here. Consent was checked above and was
+    // recorded by acceptConsent when the person accepted the notice — see the
+    // block above for why a mark must never be the thing that records it.
 
     // Only an ACCEPTED mark reaches the register. A refused attempt stops at the
     // AttendanceMark above — letting it through would fabricate payroll input
@@ -200,17 +225,84 @@ export async function selfMark(req, res, next) {
 }
 
 /**
+ * Record that a person accepted the consent notice (spec §8, decision 22).
+ *
+ * ITS OWN ENDPOINT, not a field on the mark. The spec requires the notice
+ * before the camera opens, and the acceptance is a separate act from marking:
+ * a person can accept and then walk away, and the mark endpoint must be able
+ * to REFUSE for want of consent. Folded into the mark request, the consent
+ * gate could never refuse anything — the same request would both assert and
+ * satisfy it — and "no mark without consent" would be unenforceable and
+ * untestable. Splitting them is what makes `selfMark`'s 400 real.
+ *
+ * Kiosk-gated like the mark itself. The tablet is still only asserting that a
+ * person tapped "I agree"; what this buys is that the assertion is made at the
+ * moment the notice was on screen, and is recorded once rather than
+ * manufactured afterwards from a mark.
+ */
+export async function acceptConsent(req, res, next) {
+  try {
+    const { restaurantId } = req.params;
+    // Same defense-in-depth as selfMark/kioskRoster.
+    if (String(req.kiosk?.restaurantId) !== String(restaurantId)) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+
+    const restaurant = await Restaurant.findById(restaurantId).select('settings.hrSelfMarking').lean();
+    if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
+    // The same switch the other two kiosk endpoints obey: an outlet that has
+    // switched self-marking off must not be collecting consent for it.
+    if (restaurant.settings?.hrSelfMarking?.enabled !== true) {
+      return res.status(403).json({ error: 'Self-marking is not switched on for this restaurant' });
+    }
+
+    // A tablet running an older bundle shows older wording. Recording that as
+    // acceptance of the CURRENT notice would be the same fabrication this
+    // endpoint exists to prevent, so it is refused rather than coerced.
+    if (String(req.body?.version || '') !== CONSENT_VERSION) {
+      return res.status(400).json({ error: 'This tablet is showing an out-of-date notice — reload it' });
+    }
+
+    if (!mongoose.isValidObjectId(String(req.body?.staffId))) {
+      return res.status(400).json({ error: 'Unknown staff member' });
+    }
+    const staffId = new mongoose.Types.ObjectId(String(req.body.staffId));
+    const staff = await Staff.findOne({ _id: staffId, restaurantId, isActive: true }).select('_id').lean();
+    if (!staff) return res.status(400).json({ error: 'Unknown staff member' });
+
+    // No isEmployedOn check: consent is not date-bound, and `selfMark` refuses
+    // an out-of-window person anyway. Consent is a record of a notice having
+    // been read, not a permission to work today.
+    const employment = await StaffEmployment.findOne({ restaurantId, staffId }).select('_id').lean();
+    if (!employment) return res.status(400).json({ error: 'This person is not set up in HR yet' });
+
+    // The filter is on the VERSION, not on `acceptedAt: null` as the old
+    // side-effect write was. That filter could never overwrite a stored v1
+    // with a v2 acceptance — a version bump would have re-prompted the person
+    // for ever and never recorded the answer. On the same version this is a
+    // no-op, so re-accepting does not restamp the date they actually agreed.
+    await StaffEmployment.updateOne(
+      { _id: employment._id, 'selfConsent.acceptedVersion': { $ne: CONSENT_VERSION } },
+      { $set: { 'selfConsent.acceptedAt': new Date(), 'selfConsent.acceptedVersion': CONSENT_VERSION } },
+    );
+
+    return res.json({ ok: true, consentVersion: CONSENT_VERSION });
+  } catch (err) { return next(err); }
+}
+
+/**
  * The names the kiosk shows, and what each person has already done today.
  *
  * Carries NO wage field. The tablet sits unattended on a counter where any
  * customer can see it; compensation belongs to the owner's screen. The
  * RESPONSE SHAPE below is what makes that true: every person is an object
- * literal of four scalars, nothing spread or passed through, for the reason
- * staff.controller.js:list records the hard way. `liveEmployments` itself
- * carries no projection — its other caller, `buildPrefillEntries`, reads
- * dutyStart/weeklyOff/joinedOn/exitedOn off the same StaffEmployment
+ * literal of five scalars — the four the grid draws, plus which consent
+ * notice they have accepted — nothing spread or passed through, for the
+ * reason staff.controller.js:list records the hard way. `liveEmployments`
+ * itself carries no projection — its other caller, `buildPrefillEntries`,
+ * reads dutyStart/weeklyOff/joinedOn/exitedOn off the same StaffEmployment
  * documents — so the safety here comes from what this handler BUILDS, not
- * from what it queries. Do not "simplify" the four-field literal into a
+ * from what it queries. Do not "simplify" the five-field literal into a
  * spread of an employment or staff document; that would remove the only
  * thing standing between a wage field and this response.
  *
@@ -251,8 +343,14 @@ export async function kioskRoster(req, res, next) {
       AttendanceMark.find({ restaurantId, date, accepted: true }).select('staffId kind').lean(),
     ]);
 
-    const liveIds = new Set(
-      live.filter((e) => isEmployedOn(e, date)).map((e) => String(e.staffId))
+    const listable = live.filter((e) => isEmployedOn(e, date));
+    const liveIds = new Set(listable.map((e) => String(e.staffId)));
+    // Which notice each person has accepted, so the tablet knows who to show
+    // the notice to BEFORE opening the camera. One scalar, read explicitly off
+    // `selfConsent` — see the wage note above: nothing is spread out of an
+    // employment document into this response, ever.
+    const consentBy = new Map(
+      listable.map((e) => [String(e.staffId), e.selfConsent?.acceptedVersion ?? null])
     );
     const inBy = new Set(marks.filter((m) => m.kind === 'in').map((m) => String(m.staffId)));
     const outBy = new Set(marks.filter((m) => m.kind === 'out').map((m) => String(m.staffId)));
@@ -264,6 +362,8 @@ export async function kioskRoster(req, res, next) {
         name: s.name || '',
         markedIn: inBy.has(String(s._id)),
         markedOut: outBy.has(String(s._id)),
+        // null (or an older string) means: show the notice before the camera.
+        consentAcceptedVersion: consentBy.get(String(s._id)) ?? null,
       }))
       // Explicit locale: `localeCompare` with none depends on the Node
       // build's default ICU locale, so the grid's order for non-ASCII names

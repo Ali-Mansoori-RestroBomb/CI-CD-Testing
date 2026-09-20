@@ -68,6 +68,14 @@ export default function KioskPage() {
   const [people, setPeople] = useState([]);
   const [rosterBlocked, setRosterBlocked] = useState(false);
   const [active, setActive] = useState(null);      // { staffId, name, kind }
+  // The person who tapped their name but has not yet been shown, or has not
+  // yet accepted, the consent notice. Holds the SAME shape as `active`: the
+  // notice screen is a gate in front of the camera, and accepting hands this
+  // straight over to `setActive`.
+  const [pending, setPending] = useState(null);    // { staffId, name, kind }
+  const [consentVersion, setConsentVersion] = useState('');
+  const [consentBusy, setConsentBusy] = useState(false);
+  const [consentError, setConsentError] = useState('');
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState(false);
   const [captureError, setCaptureError] = useState('');
@@ -101,6 +109,9 @@ export default function KioskPage() {
       const data = await kioskApi.roster();
       setRosterBlocked(false);
       setPeople(data.people);
+      // The notice version this server is on. Compared per person against
+      // their own `consentAcceptedVersion` below — a bump re-prompts.
+      setConsentVersion(data.consentVersion || '');
     } catch (err) {
       const status = err?.response?.status;
       // The roster is a route a paired kiosk always has a legitimate call to
@@ -166,6 +177,44 @@ export default function KioskPage() {
     }
   }
 
+  /**
+   * A name was tapped. The consent notice (spec §8) stands between that tap
+   * and the camera: nothing is captured until the person has been told what
+   * is captured, why, how long it is kept and who sees it.
+   *
+   * A stored version that is not the CURRENT one counts as unconsented — that
+   * is what makes a version bump re-prompt instead of riding on the old
+   * acceptance. The server enforces the same comparison on the mark itself;
+   * this is the screen that makes the enforcement reachable.
+   */
+  function startMark(person, kind) {
+    const target = { staffId: person.staffId, name: person.name, kind };
+    if (person.consentAcceptedVersion !== consentVersion || !consentVersion) {
+      setConsentError('');
+      setPending(target);
+      return;
+    }
+    setActive(target);
+  }
+
+  async function acceptConsent() {
+    setConsentBusy(true);
+    setConsentError('');
+    try {
+      await kioskApi.acceptConsent({ staffId: pending.staffId, version: consentVersion });
+      const target = pending;
+      setPending(null);
+      setActive(target);
+      // So a second tap later in the same shift does not re-prompt: the
+      // roster carries each person's accepted version.
+      refresh();
+    } catch (err) {
+      setConsentError(serverError(err, 'Could not record that — try again'));
+    } finally {
+      setConsentBusy(false);
+    }
+  }
+
   async function submit(blob) {
     // Snapshot the generation this attempt belongs to. If the screen resets
     // (timeout or Cancel — see genRef's declaration above) before this
@@ -176,7 +225,9 @@ export default function KioskPage() {
     setBusy(true);
     try {
       const coords = await getCoords();
-      const data = await kioskApi.selfMark({ staffId: active.staffId, kind: active.kind, blob, coords });
+      const data = await kioskApi.selfMark({
+        staffId: active.staffId, kind: active.kind, blob, coords, consentVersion,
+      });
       if (genRef.current !== gen) return;
       setResult(data);
       setActive(null);
@@ -227,6 +278,22 @@ export default function KioskPage() {
           {pairError && <p className="text-red-600">{pairError}</p>}
           <button className="w-full rounded-lg bg-slate-900 p-4 text-lg text-white">Pair</button>
         </form>
+      </Shell>
+    );
+  }
+
+  // BEFORE the camera, never after. Rendered ahead of `active` so there is no
+  // ordering in which SelfieCapture mounts for an unconsented person.
+  if (pending) {
+    return (
+      <Shell>
+        <ConsentNotice
+          name={pending.name}
+          busy={consentBusy}
+          error={consentError}
+          onAccept={acceptConsent}
+          onDecline={() => { setPending(null); setConsentError(''); }}
+        />
       </Shell>
     );
   }
@@ -285,7 +352,7 @@ export default function KioskPage() {
             <button
               key={p.staffId}
               disabled={done}
-              onClick={() => setActive({ staffId: p.staffId, name: p.name, kind })}
+              onClick={() => startMark(p, kind)}
               className={`rounded-xl border p-6 text-left text-lg ${done ? 'opacity-40' : 'hover:bg-slate-50'}`}
             >
               <span className="block font-medium">{p.name}</span>
@@ -297,6 +364,69 @@ export default function KioskPage() {
         })}
       </div>
     </Shell>
+  );
+}
+
+/**
+ * The consent notice (spec §8, decision 22). Shown the first time a person
+ * marks — and again whenever the wording is bumped — BEFORE the camera opens.
+ *
+ * It must say four things, and each sentence below is one of them: what is
+ * captured, why, how long it is kept, and who sees it. Declining marks
+ * nothing at all; the manager marks that person in project A's register
+ * instead, which is why the decline button says what to do next rather than
+ * just closing the screen.
+ */
+function ConsentNotice({ name, busy, error, onAccept, onDecline }) {
+  return (
+    <div>
+      <h1 className="text-2xl font-semibold">{name} — before you mark</h1>
+      <div className="mt-4 space-y-3 text-lg leading-relaxed text-slate-700">
+        <p>
+          <span className="font-medium">What is taken:</span> one photo of you from this
+          tablet&apos;s camera, and this tablet&apos;s location, each time you mark in or out.
+        </p>
+        <p>
+          <span className="font-medium">Why:</span> so your attendance can be trusted without
+          a manager standing here to watch it. It protects your record as much as the
+          restaurant&apos;s.
+        </p>
+        <p>
+          <span className="font-medium">How long it is kept:</span> photos are deleted after
+          90 days. The attendance record itself — the time and whether it counted — is kept
+          as part of your work history.
+        </p>
+        <p>
+          <span className="font-medium">Who sees it:</span> only this restaurant&apos;s owner
+          and managers, on their attendance screen. It is not shared with anyone else.
+        </p>
+        <p className="text-base text-slate-500">
+          If you would rather not, tap &ldquo;No thanks&rdquo; — nothing is taken and nothing is
+          recorded. Ask your manager to mark you in the register instead.
+        </p>
+      </div>
+
+      {error && <p className="mt-4 text-red-600">{error}</p>}
+
+      <div className="mt-6 flex flex-col gap-3 sm:flex-row">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onAccept}
+          className="rounded-lg bg-slate-900 px-6 py-4 text-lg text-white disabled:opacity-50"
+        >
+          {busy ? 'Saving…' : 'I agree — open the camera'}
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onDecline}
+          className="rounded-lg border border-slate-300 px-6 py-4 text-lg text-slate-700 disabled:opacity-50"
+        >
+          No thanks
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -330,6 +460,22 @@ function Result({ result, onDone }) {
       />
     );
   }
+  // Accepted by the fence, but the register REFUSED it. Saying "Saved." here
+  // would tell the person their attendance is recorded while the document
+  // payroll reads has no record of it — see applyMarkToRegister's return
+  // values. A locked-day tap also consumes this person's first-in slot
+  // (selfMarkRegister.service.js's module note), so the gap can outlive the
+  // day: being honest about it is what gets a manager asked in time.
+  if (result.register && result.register.applied === false) {
+    return (
+      <Banner
+        tone="amber"
+        title="Recorded — ask your manager"
+        body={REGISTER_UNAPPLIED_COPY[result.register.reason] || REGISTER_UNAPPLIED_COPY.default}
+        onDone={onDone}
+      />
+    );
+  }
   return (
     <Banner
       tone="green"
@@ -341,6 +487,17 @@ function Result({ result, onDone }) {
     />
   );
 }
+
+/** An accepted mark whose write-through into the register did not apply
+ *  (applyMarkToRegister's `{ applied: false, reason }`). The mark IS on the
+ *  record and the owner will see it in the review tab, but the attendance
+ *  register — the thing pay is calculated from — was not touched, so the
+ *  screen must not read "Saved." */
+const REGISTER_UNAPPLIED_COPY = {
+  locked: 'Your photo and time are on the record, but today\'s attendance is already closed, so this was not added to the register. Ask your manager to add it.',
+  already_marked_in: 'Your photo and time are on the record. You were already marked in today, so your first arrival time stands — the register was not changed.',
+  default: 'Your photo and time are on the record, but this could not be added to the attendance register. Tell your manager.',
+};
 
 function Banner({ tone, title, body, onDone }) {
   const bg = tone === 'green' ? 'bg-green-50 border-green-300'
