@@ -11,8 +11,20 @@ import { applyMarkToRegister } from '../services/selfMarkRegister.service.js';
 import { liveEmployments, isEmployedOn } from '../services/attendancePrefill.service.js';
 
 /** The consent notice's version. Bumping it re-prompts everyone — do that when
- *  the WORDING changes materially, not for a typo. */
-export const CONSENT_VERSION = 'v1';
+ *  the WORDING changes materially, not for a typo.
+ *
+ *  'v1' IS BURNED, and must never be set here again. The wording did not
+ *  change between v1 and v2; the meaning of the stored value did. Before the
+ *  consent gate existed, `selfMark` wrote `acceptedVersion: 'v1'` as a side
+ *  effect of a mark, so every person who marked under that code carries a row
+ *  asserting they accepted a notice that had not been written yet. Removing
+ *  the side-effect write stopped new fabrications but left the old ones in
+ *  place — and the gate below reads `acceptedVersion` as a PERMISSION, so
+ *  while the constant stayed 'v1' those fabricated rows were what let those
+ *  people mark. Bumping to 'v2' asks all of them honestly, for the first
+ *  time, and needs no migration: a stale stored version already means "show
+ *  the notice". Pinned by "'v1' is burned" in selfMark.controller.test.js. */
+export const CONSENT_VERSION = 'v2';
 
 /** Seam for tests. Production always uses the real object store; the node:test
  *  runner has no module mocking, so the uploader is injectable instead. */

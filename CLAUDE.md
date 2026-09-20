@@ -270,6 +270,14 @@ compares them. Do NOT weaken that comparison to a truthiness test on `acceptedAt
 not "simplify" acceptance into a field on the mark request — a consent gate the mark
 request itself satisfies can never refuse anything.
 
+**`CONSENT_VERSION` is `'v2'`, and `'v1'` is burned — never set it back.** The wording did
+not change; the meaning of the stored value did. Every row the old side-effect write left
+behind says `'v1'`, and the gate reads that field as a permission, so while the constant
+stayed `'v1'` those fabricated acceptances were what let those people be photographed.
+`'v2'` asks all of them honestly for the first time and needs no migration — a stale
+stored version already means "show the notice". Pinned by "'v1' is burned" in
+`selfMark.controller.test.js`.
+
 Selfies are purged at 90 days (`selfiePurge.service.js`, cron at 03:40 IST — see
 `startSelfiePurgeCron` in `cron.service.js`); the mark row survives, only `selfieKey` and
 `selfieUrl` are nulled. The purge LOOPS over batches until a short one comes back, bounded

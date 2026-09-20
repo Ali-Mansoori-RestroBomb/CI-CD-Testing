@@ -45,12 +45,16 @@ beforeEach(() => {
   Object.defineProperty(navigator, 'geolocation', {
     value: { getCurrentPosition: (_ok, fail) => fail(new Error('denied')) }, configurable: true,
   });
+  // An already-consented person, so the notice never stands between these
+  // tests and the banner they are about. The string is opaque — the kiosk only
+  // checks that the two match (see KioskPage.consent.test.jsx); it is not 'v1'
+  // because nothing in this repo should name 'v1' as a live consent version.
   kioskApi.roster.mockResolvedValue({
     date: '2026-09-20',
-    consentVersion: 'v1',
+    consentVersion: 'notice-current',
     people: [{
       staffId: 'S1', name: 'Ramesh', markedIn: false, markedOut: false,
-      consentAcceptedVersion: 'v1',
+      consentAcceptedVersion: 'notice-current',
     }],
   });
 });

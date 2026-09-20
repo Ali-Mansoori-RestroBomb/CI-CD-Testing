@@ -72,12 +72,16 @@ describe('StaffEmployment.selfConsent', () => {
     assert.equal(e.selfConsent?.acceptedAt ?? null, null);
   });
 
+  // The version here is deliberately an arbitrary string, NOT `CONSENT_VERSION`:
+  // the schema stores whatever the controller hands it and has no opinion about
+  // which notice is current. (It must not read 'v1' either — nothing in this
+  // repo should name 'v1' as a live consent version; see selfMark.controller.js.)
   test('records when and which version was accepted', async () => {
     const e = await StaffEmployment.create({
       restaurantId: new mongoose.Types.ObjectId(), staffId: new mongoose.Types.ObjectId(),
       wageBasis: 'monthly', wageAmount: 1000, dutyStart: '09:00', dutyEnd: '18:00',
-      selfConsent: { acceptedAt: new Date(), acceptedVersion: 'v1' },
+      selfConsent: { acceptedAt: new Date(), acceptedVersion: 'notice-xyz' },
     });
-    assert.equal(e.selfConsent.acceptedVersion, 'v1');
+    assert.equal(e.selfConsent.acceptedVersion, 'notice-xyz');
   });
 });

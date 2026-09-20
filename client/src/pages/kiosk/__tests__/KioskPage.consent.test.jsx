@@ -30,6 +30,15 @@ vi.mock('../../../api/hrKiosk', () => ({
 
 import KioskPage from '../KioskPage.jsx';
 
+// Opaque on purpose. The kiosk holds NO version constant of its own: it
+// compares the person's `consentAcceptedVersion` against the `consentVersion`
+// the roster returned, both supplied by the server. Naming them rather than
+// writing 'v1'/'v0' keeps that visible, and keeps this file from asserting any
+// particular string is the live notice — server-side, 'v1' specifically is
+// burned (see selfMark.controller.js's CONSENT_VERSION docblock).
+const CURRENT = 'notice-current';
+const SUPERSEDED = 'notice-superseded';
+
 const person = (over = {}) => ({
   staffId: 'S1', name: 'Ramesh', markedIn: false, markedOut: false,
   consentAcceptedVersion: null, ...over,
@@ -43,10 +52,10 @@ beforeEach(() => {
   Object.defineProperty(navigator, 'mediaDevices', {
     value: { getUserMedia: vi.fn() }, configurable: true,
   });
-  kioskApi.acceptConsent.mockResolvedValue({ ok: true, consentVersion: 'v1' });
+  kioskApi.acceptConsent.mockResolvedValue({ ok: true, consentVersion: CURRENT });
 });
 
-const openRoster = async (people, consentVersion = 'v1') => {
+const openRoster = async (people, consentVersion = CURRENT) => {
   kioskApi.roster.mockResolvedValue({ date: '2026-09-20', people, consentVersion });
   render(<KioskPage />);
   return screen.findByText('Ramesh');
@@ -86,23 +95,24 @@ describe('KioskPage — consent before the camera', () => {
     await userEvent.click(await screen.findByRole('button', { name: /I agree/i }));
 
     await waitFor(() =>
-      expect(kioskApi.acceptConsent).toHaveBeenCalledWith({ staffId: 'S1', version: 'v1' }));
+      expect(kioskApi.acceptConsent).toHaveBeenCalledWith({ staffId: 'S1', version: CURRENT }));
     expect(await screen.findByTestId('camera')).toHaveTextContent(/Ramesh — marking in/);
   });
 
   test('someone who already accepted the CURRENT notice is not asked again', async () => {
-    await openRoster([person({ consentAcceptedVersion: 'v1' })]);
+    await openRoster([person({ consentAcceptedVersion: CURRENT })]);
     await userEvent.click(screen.getByRole('button', { name: /Ramesh/ }));
 
     expect(await screen.findByTestId('camera')).toBeInTheDocument();
     expect(screen.queryByText(/What is taken/i)).not.toBeInTheDocument();
   });
 
-  // Spec §11: "a version bump re-prompts". An acceptance of v0 is not an
-  // acceptance of v1 — a truthiness check on "have they ever consented"
-  // passes every other test in this file and fails only this one.
+  // Spec §11: "a version bump re-prompts". An acceptance of the superseded
+  // notice is not an acceptance of the current one — a truthiness check on
+  // "have they ever consented" passes every other test in this file and fails
+  // only this one.
   test('a version bump re-prompts someone who accepted the older notice', async () => {
-    await openRoster([person({ consentAcceptedVersion: 'v0' })], 'v1');
+    await openRoster([person({ consentAcceptedVersion: SUPERSEDED })], CURRENT);
     await userEvent.click(screen.getByRole('button', { name: /Ramesh/ }));
 
     expect(await screen.findByText(/What is taken/i)).toBeInTheDocument();

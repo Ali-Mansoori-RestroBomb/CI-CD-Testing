@@ -125,6 +125,13 @@ same flag, not a new one. Self-marking additionally needs its own switch inside 
       marks that person in the register instead. Nobody can be marked on the tablet until
       they have accepted it: `selfMark` returns 400 without a matching
       `StaffEmployment.selfConsent.acceptedVersion`.
+- [ ] **No data step is needed for the old `'v1'` rows.** `CONSENT_VERSION` is now `'v2'`.
+      Any `selfConsent` row left over from a pre-release build says `'v1'` and was written
+      as a side effect of a mark, for a notice nobody was shown; those rows no longer
+      satisfy the gate, so everyone is asked once, properly, on their next tap. Deleting
+      them is optional tidying, not a prerequisite. Do not "fix" a store that suddenly
+      re-prompts after this deploy by setting `CONSENT_VERSION` back to `'v1'` — that
+      re-arms every fabricated acceptance.
 - [ ] Leaving self-marking off (or the flag off) does not remove project-A's manager-marked
       flow — attendance keeps working exactly as before either way.
 

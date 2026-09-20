@@ -189,8 +189,14 @@ describe('kioskRoster', () => {
     await addPerson('Agreed', {
       selfConsent: { acceptedAt: new Date(), acceptedVersion: ctrl.CONSENT_VERSION },
     });
+    // Derived from the constant, not a second literal: the point is that a
+    // version DIFFERENT from the current one is reported as-is. A hardcoded
+    // 'v0' only differs from `CONSENT_VERSION` by coincidence, and stops
+    // testing anything the day the constant is set to it.
+    const stale = `${ctrl.CONSENT_VERSION}-superseded`;
+    assert.notEqual(stale, ctrl.CONSENT_VERSION);
     await addPerson('AgreedToOld', {
-      selfConsent: { acceptedAt: new Date('2026-01-01'), acceptedVersion: 'v0' },
+      selfConsent: { acceptedAt: new Date('2026-01-01'), acceptedVersion: stale },
     });
     const res = mockRes();
     await ctrl.kioskRoster(kioskReq(), res, next);
@@ -201,7 +207,7 @@ describe('kioskRoster', () => {
     // A stale version is reported as-is, NOT normalised to the current one or
     // to null: the tablet compares it against `consentVersion` below, and
     // that comparison is what makes a version bump re-prompt.
-    assert.equal(by.AgreedToOld, 'v0');
+    assert.equal(by.AgreedToOld, stale);
     assert.equal(res.body.consentVersion, ctrl.CONSENT_VERSION);
   });
 

@@ -71,6 +71,21 @@ before(async () => {
 });
 beforeEach(() => { putCalls = []; });
 
+/** A version string that is NOT the current one, derived from the current one.
+ *
+ * The consent tests below are about a RELATIONSHIP — stored version differs
+ * from `CONSENT_VERSION`, therefore re-prompt — not about any particular pair
+ * of strings. Hardcoding a second literal such as 'v0' tests that relationship
+ * only by coincidence: the day someone sets `CONSENT_VERSION = 'v0'` the
+ * assertions all still pass while testing nothing, and until then they sit a
+ * whole made-up version away from the boundary. Deriving it keeps the two
+ * values one guaranteed step apart whatever the constant becomes. */
+const staleVersion = () => {
+  const v = `${ctrl.CONSENT_VERSION}-superseded`;
+  assert.notEqual(v, ctrl.CONSENT_VERSION, 'the stale fixture must differ from the current version');
+  return v;
+};
+
 const kioskReq = (over = {}) => ({
   params: { restaurantId: rid },
   body: {
@@ -249,7 +264,7 @@ describe('selfMark — the mark is recorded', () => {
   // exactly the shape the old side-effect write used.
   test('400 when the stored acceptance is for an older notice version', async () => {
     const s = await addPerson('Asha', {
-      selfConsent: { acceptedAt: new Date('2026-01-01'), acceptedVersion: 'v0' },
+      selfConsent: { acceptedAt: new Date('2026-01-01'), acceptedVersion: staleVersion() },
     });
     const res = mockRes();
     await ctrl.selfMark(kioskReq({ staffId: s._id }), res, next);
@@ -264,7 +279,7 @@ describe('selfMark — the mark is recorded', () => {
   test('400 when the TABLET sends a stale consent version', async () => {
     const s = await addPerson('Asha');
     const res = mockRes();
-    await ctrl.selfMark(kioskReq({ staffId: s._id, body: { consentVersion: 'v0' } }), res, next);
+    await ctrl.selfMark(kioskReq({ staffId: s._id, body: { consentVersion: staleVersion() } }), res, next);
     assert.equal(res.statusCode, 400);
     assert.match(res.body.error, /out-of-date/i);
     assert.equal(await AttendanceMark.countDocuments({}), 0);
@@ -388,6 +403,37 @@ describe('selfMark — reaching the register', () => {
   });
 });
 
+describe('CONSENT_VERSION', () => {
+  // Not a style rule — a permission. The rows the old side-effect write left
+  // behind all read `acceptedVersion: 'v1'`, and they were written AFTER a
+  // mark, for a notice that did not exist yet. The gate reads that field as
+  // consent, so setting the constant back to 'v1' would silently re-arm every
+  // one of those fabrications as a live permission to be photographed. No
+  // other string is forbidden here; this one is, for ever, whatever the
+  // wording does next.
+  test("'v1' is burned — the old side-effect wrote it without showing anyone a notice", () => {
+    assert.notEqual(
+      ctrl.CONSENT_VERSION, 'v1',
+      'CONSENT_VERSION must never return to v1: it would re-validate the fabricated acceptances',
+    );
+  });
+
+  // The relationship the bump relies on, asserted through the real gate
+  // rather than by comparing two strings: whatever is stored, if it is not
+  // the current version the mark is refused and nothing is written. This is
+  // what makes "bump the constant" a complete fix with no migration.
+  test('a stored v1 reads as unconsented under the current constant', async () => {
+    const s = await addPerson('Asha', {
+      selfConsent: { acceptedAt: new Date('2026-01-01'), acceptedVersion: 'v1' },
+    });
+    const res = mockRes();
+    await ctrl.selfMark(kioskReq({ staffId: s._id }), res, next);
+    assert.equal(res.statusCode, 400);
+    assert.match(res.body.error, /notice/i);
+    assert.equal(await AttendanceMark.countDocuments({}), 0);
+  });
+});
+
 // acceptConsent is the ONLY writer of StaffEmployment.selfConsent. Its own
 // endpoint deliberately: a consent gate that the mark request also satisfies
 // could never refuse anything (see the controller's docblock).
@@ -421,7 +467,7 @@ describe('acceptConsent', () => {
   // is on the version for exactly this case.
   test('a NEWER version overwrites an older stored acceptance', async () => {
     const old = new Date('2026-01-01T00:00:00.000Z');
-    const s = await addPerson('Asha', { selfConsent: { acceptedAt: old, acceptedVersion: 'v0' } });
+    const s = await addPerson('Asha', { selfConsent: { acceptedAt: old, acceptedVersion: staleVersion() } });
     await ctrl.acceptConsent(consentReq({ staffId: s._id }), mockRes(), next);
     const emp = await StaffEmployment.findOne({ staffId: s._id }).lean();
     assert.equal(emp.selfConsent.acceptedVersion, ctrl.CONSENT_VERSION);
@@ -442,7 +488,7 @@ describe('acceptConsent', () => {
   test('refuses an out-of-date notice version, recording nothing', async () => {
     const s = await addPerson('Asha', { selfConsent: { acceptedAt: null, acceptedVersion: null } });
     const res = mockRes();
-    await ctrl.acceptConsent(consentReq({ staffId: s._id, body: { version: 'v0' } }), res, next);
+    await ctrl.acceptConsent(consentReq({ staffId: s._id, body: { version: staleVersion() } }), res, next);
     assert.equal(res.statusCode, 400);
     const emp = await StaffEmployment.findOne({ staffId: s._id }).lean();
     assert.equal(emp.selfConsent.acceptedAt, null,
