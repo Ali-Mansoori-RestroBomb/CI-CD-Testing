@@ -44,14 +44,18 @@ export async function purgeExpiredSelfies({
   for (const row of stale) {
     try {
       await deleteObject(row.selfieKey);
+      await AttendanceMark.updateOne({ _id: row._id }, { $set: { selfieKey: null, selfieUrl: null } });
     } catch {
-      // Leave the keys in place. Nulling them while the object survives would
-      // orphan it in the bucket for ever, with nothing left pointing at it —
-      // the opposite of what this job is for. The next run retries.
+      // Leave the keys in place on ANY failure in this row — the storage
+      // delete or the write that nulls the keys. Nulling them while the
+      // object survives (or before we know the write landed) would orphan it
+      // in the bucket for ever, with nothing left pointing at it — the
+      // opposite of what this job is for. The next run retries; deleting an
+      // already-deleted object is a safe no-op on S3-compatible storage, so a
+      // retry after a write failure costs nothing.
       failed += 1;
       continue;
     }
-    await AttendanceMark.updateOne({ _id: row._id }, { $set: { selfieKey: null, selfieUrl: null } });
     purged += 1;
   }
 
