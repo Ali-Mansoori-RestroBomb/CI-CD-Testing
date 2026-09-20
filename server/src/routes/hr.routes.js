@@ -102,11 +102,43 @@ router.get('/:restaurantId/hr/marks', ...gate(...requireOwnerOrManager), attenda
 // never touches this disk.
 const selfieUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 2 * 1024 * 1024, files: 1 } });
 
-const kioskMarkRateLimit = rateLimit({
-  windowMs: 60 * 1000, max: 20, standardHeaders: true, legacyHeaders: false,
-  keyGenerator: (req) => `${req.headers?.authorization || req.ip}`,
+/**
+ * TWO limiters, and which side of auth each sits on is the whole point.
+ *
+ * There used to be one, mounted before the gate and keyed on the raw
+ * `Authorization` header — so an UNAUTHENTICATED caller varying that header
+ * got a fresh bucket every request and the limiter bounded nothing at all
+ * before auth, which is exactly where a limiter earns its keep. A paired
+ * kiosk sends a constant token, so the only caller it ever constrained was
+ * the legitimate one.
+ *
+ * Per-IP runs FIRST, ahead of auth, and keys on the address (the library's
+ * own default key generator, which handles IPv6 correctly). Generous, because
+ * a shop's tablets all sit behind one NAT address.
+ *
+ * Per-device runs AFTER `requireHrKiosk`, keyed on the resolved
+ * `req.kiosk.deviceId` — a value a caller cannot forge or vary, because it
+ * comes from the token lookup. That is the budget a wedged tablet retrying in
+ * a loop spends, and the reason it must not be able to spend the till's:
+ * `hubReplayRateLimit` records the same lesson.
+ *
+ * Both are wrapped in NAMED functions so the route chain is inspectable —
+ * express-rate-limit's own middleware is anonymous, which would make two
+ * limiters indistinguishable to `routeHandlerNames` and their ORDER
+ * unassertable (see hrFlagGate.test.js).
+ */
+const kioskIpLimiter = rateLimit({
+  windowMs: 60 * 1000, max: 60, standardHeaders: true, legacyHeaders: false,
   message: { error: 'too_many_requests' },
 });
+export function kioskIpRateLimit(req, res, next) { return kioskIpLimiter(req, res, next); }
+
+const kioskDeviceLimiter = rateLimit({
+  windowMs: 60 * 1000, max: 20, standardHeaders: true, legacyHeaders: false,
+  keyGenerator: (req) => String(req.kiosk?.deviceId || ''),
+  message: { error: 'too_many_requests' },
+});
+export function kioskDeviceRateLimit(req, res, next) { return kioskDeviceLimiter(req, res, next); }
 
 /**
  * The kiosk's own gate. It cannot use `gate(...)` above: its caller is a
@@ -121,8 +153,9 @@ const kioskGate = [requireHrKiosk, requireKioskOwnsRestaurant, requireHrFlag, re
 
 router.post(
   '/:restaurantId/hr/self-mark',
-  kioskMarkRateLimit,
+  kioskIpRateLimit,
   ...kioskGate,
+  kioskDeviceRateLimit,
   selfieUpload.single('selfie'),
   selfMark.selfMark,
 );
@@ -136,7 +169,13 @@ router.get('/:restaurantId/hr/self-mark/roster', ...kioskGate, selfMark.kioskRos
 // opens (spec §8). Its own endpoint rather than a field on the mark: see the
 // docblock on acceptConsent for why a consent gate that the mark request also
 // satisfies could never refuse anything.
-router.post('/:restaurantId/hr/self-mark/consent', ...kioskGate, selfMark.acceptConsent);
+router.post(
+  '/:restaurantId/hr/self-mark/consent',
+  kioskIpRateLimit,
+  ...kioskGate,
+  kioskDeviceRateLimit,
+  selfMark.acceptConsent,
+);
 
 export default router;
 
