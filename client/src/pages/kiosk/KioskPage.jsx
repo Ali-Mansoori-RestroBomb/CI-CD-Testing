@@ -1,0 +1,198 @@
+import { useEffect, useState, useCallback } from 'react';
+import { kioskApi, loadKiosk, saveKiosk, deviceId } from '../../api/hrKiosk';
+import SelfieCapture from './SelfieCapture';
+
+/** getUserMedia is undefined on a non-secure origin — not merely failing, absent.
+ *  The offline hub serves the dashboard from http://192.168.x.x, so a tablet
+ *  failed over to the hub cannot self-mark at all. Say so plainly rather than
+ *  letting the camera button do nothing. */
+const secureEnough = () =>
+  window.isSecureContext && !!navigator.mediaDevices?.getUserMedia;
+
+function getCoords() {
+  // Never rejects. A location failure must not stop a mark — the person did
+  // turn up, and the server flags a fixless mark rather than refusing it.
+  return new Promise((resolve) => {
+    if (!navigator.geolocation) return resolve(null);
+    const done = (v) => resolve(v);
+    navigator.geolocation.getCurrentPosition(
+      (p) => done(p.coords),
+      () => done(null),
+      { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 },
+    );
+  });
+}
+
+export default function KioskPage() {
+  const [kiosk, setKiosk] = useState(loadKiosk);
+  const [code, setCode] = useState('');
+  const [pairError, setPairError] = useState('');
+  const [people, setPeople] = useState([]);
+  const [active, setActive] = useState(null);      // { staffId, name, kind }
+  const [result, setResult] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  const refresh = useCallback(async () => {
+    if (!loadKiosk()) return;
+    try { setPeople((await kioskApi.roster()).people); } catch { /* shown by the empty state */ }
+  }, []);
+
+  useEffect(() => { refresh(); }, [refresh, kiosk]);
+  useEffect(() => {
+    const t = setInterval(refresh, 60_000);
+    return () => clearInterval(t);
+  }, [refresh]);
+
+  async function pair(e) {
+    e.preventDefault();
+    setPairError('');
+    try {
+      const id = deviceId();
+      const data = await kioskApi.claim(code.trim(), id, 'Counter tablet');
+      const next = { ...data, deviceId: id };
+      saveKiosk(next);
+      setKiosk(next);
+    } catch (err) {
+      setPairError(err?.response?.data?.error || 'That code did not work');
+    }
+  }
+
+  async function submit(blob) {
+    setBusy(true);
+    try {
+      const coords = await getCoords();
+      setResult(await kioskApi.selfMark({ staffId: active.staffId, kind: active.kind, blob, coords }));
+      setActive(null);
+      refresh();
+    } catch (err) {
+      setResult({ accepted: false, error: err?.response?.data?.error || 'Could not save that — try again' });
+      setActive(null);
+    } finally { setBusy(false); }
+  }
+
+  if (!secureEnough()) {
+    return (
+      <Shell>
+        <p className="text-lg text-slate-700">
+          The camera is not available on this connection, so attendance cannot be
+          marked here. Ask your manager to mark you in the Attendance register.
+        </p>
+      </Shell>
+    );
+  }
+
+  if (!kiosk) {
+    return (
+      <Shell>
+        <form onSubmit={pair} className="space-y-4">
+          <h1 className="text-2xl font-semibold">Pair this tablet</h1>
+          <p className="text-slate-600">Enter the 6-character code from the dashboard.</p>
+          <input
+            value={code} onChange={(e) => setCode(e.target.value.toUpperCase())}
+            className="w-full rounded-lg border p-4 text-center text-3xl tracking-[0.3em] uppercase"
+            maxLength={7} autoFocus
+          />
+          {pairError && <p className="text-red-600">{pairError}</p>}
+          <button className="w-full rounded-lg bg-slate-900 p-4 text-lg text-white">Pair</button>
+        </form>
+      </Shell>
+    );
+  }
+
+  if (active) {
+    return (
+      <Shell>
+        <SelfieCapture
+          title={`${active.name} — marking ${active.kind === 'in' ? 'in' : 'out'}`}
+          busy={busy}
+          onCancel={() => setActive(null)}
+          onCapture={submit}
+        />
+      </Shell>
+    );
+  }
+
+  if (result) {
+    return (
+      <Shell>
+        <Result result={result} onDone={() => setResult(null)} />
+      </Shell>
+    );
+  }
+
+  return (
+    <Shell>
+      <h1 className="mb-6 text-2xl font-semibold">Tap your name</h1>
+      {people.length === 0 && <p className="text-slate-600">Nobody is set up for attendance yet.</p>}
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+        {people.map((p) => {
+          const kind = p.markedIn && !p.markedOut ? 'out' : 'in';
+          const done = p.markedIn && p.markedOut;
+          return (
+            <button
+              key={p.staffId}
+              disabled={done}
+              onClick={() => setActive({ staffId: p.staffId, name: p.name, kind })}
+              className={`rounded-xl border p-6 text-left text-lg ${done ? 'opacity-40' : 'hover:bg-slate-50'}`}
+            >
+              <span className="block font-medium">{p.name}</span>
+              <span className="text-sm text-slate-500">
+                {done ? 'Done for today' : kind === 'out' ? 'Mark out' : 'Mark in'}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </Shell>
+  );
+}
+
+function Shell({ children }) {
+  return (
+    <div className="min-h-screen bg-white p-6">
+      <div className="mx-auto max-w-3xl">{children}</div>
+    </div>
+  );
+}
+
+function Result({ result, onDone }) {
+  useEffect(() => {
+    const t = setTimeout(onDone, 5000);
+    return () => clearTimeout(t);
+  }, [onDone]);
+
+  if (result.error) {
+    return <Banner tone="red" title="Not marked" body={result.error} onDone={onDone} />;
+  }
+  if (!result.accepted) {
+    const away = result.distanceMeters != null ? `about ${Math.round(result.distanceMeters)} m` : 'too far';
+    return (
+      <Banner
+        tone="red" title="Not marked"
+        body={`You are ${away} from the restaurant. Mark in when you get here, or ask your manager.`}
+        onDone={onDone}
+      />
+    );
+  }
+  return (
+    <Banner
+      tone="green"
+      title={`Marked ${result.kind === 'in' ? 'in' : 'out'}`}
+      body={result.verdict === 'no_location'
+        ? 'Saved. Location was unavailable, so your manager will see a note.'
+        : 'Saved.'}
+      onDone={onDone}
+    />
+  );
+}
+
+function Banner({ tone, title, body, onDone }) {
+  const bg = tone === 'green' ? 'bg-green-50 border-green-300' : 'bg-red-50 border-red-300';
+  return (
+    <div className={`rounded-xl border p-8 ${bg}`}>
+      <h2 className="text-2xl font-semibold">{title}</h2>
+      <p className="mt-2 text-lg text-slate-700">{body}</p>
+      <button onClick={onDone} className="mt-6 rounded-lg bg-slate-900 px-6 py-3 text-white">Done</button>
+    </div>
+  );
+}

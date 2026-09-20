@@ -126,6 +126,7 @@ const GroupOffers = lazy(() => import('./pages/group/GroupOffers.jsx'));
 const GroupBranches = lazy(() => import('./pages/group/GroupBranches.jsx'));
 const GroupTeamPage = lazy(() => import('./pages/group/GroupTeamPage.jsx'));
 const GroupHistoryPage = lazy(() => import('./pages/group/GroupHistoryPage.jsx'));
+const KioskPage = lazy(() => import('./pages/kiosk/KioskPage.jsx'));
 
 /**
  * An outlet on printed tickets has no board. /kitchen still resolves — it is
@@ -190,6 +191,9 @@ function App() {
         <Route path="/superadmin/change-password" element={<ChangePasswordPage />} />
         {/* Chrome-free full-screen POS — outside OwnerLayout, provides its own auth + RestaurantProvider */}
         <Route path="/pos" element={<FullScreenPos />} />
+        {/* HR self-marking kiosk — a paired counter tablet, no staff session, no
+            dashboard chrome. Carries a device token (see api/hrKiosk.js), not a JWT. */}
+        <Route path="/hr/kiosk" element={<KioskPage />} />
         {/* Group owner consolidated dashboard — cookie-based session, outside OwnerLayout */}
         <Route path="/group" element={<GroupLayout />}>
           <Route index element={<Suspense fallback={<PageLoader />}><GroupHome /></Suspense>} />
