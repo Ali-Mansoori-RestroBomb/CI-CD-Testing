@@ -28,6 +28,23 @@ const PAIRING_TTL_MS = 10 * 60 * 1000;
  * trail. */
 const DEVICE_ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
 
+/** `.` and `..` pass DEVICE_ID_RE and are UNREVOKABLE once paired.
+ *
+ * Revoking is `DELETE /:restaurantId/hr/kiosks/:deviceId` and the id is a path
+ * SEGMENT. A browser (and any conforming URL parser) removes dot segments
+ * before the request leaves, so `DELETE .../hr/kiosks/..` arrives as
+ * `DELETE .../hr/` — a different route, 404. `revokeKiosk`'s `$pull` matches
+ * on `deviceId` and nothing else, so no other request can remove that row
+ * either: the token would be permanent short of DB surgery. Revocation is the
+ * only control the spec has over a stolen or rogue tablet, which is why it is
+ * owner-only in the first place.
+ *
+ * Only `.` and `..` are dot segments per RFC 3986 — `...` is an ordinary
+ * name and is left alone by normalisation, so it needs no special case. The
+ * caller ALSO percent-encodes the id (client/src/api/hr.js); both halves are
+ * needed, because this one cannot protect an id that is already paired. */
+const DOT_SEGMENT_RE = /^\.{1,2}$/;
+
 function assertRestaurantMatch(req) {
   const { restaurantId } = req.params;
   if (req.user?.restaurantId && String(req.user.restaurantId) !== String(restaurantId)) {
@@ -104,7 +121,7 @@ export async function claimKioskPairing(req, res, next) {
     }
 
     const deviceId = String(rawDeviceId).trim();
-    if (!DEVICE_ID_RE.test(deviceId)) {
+    if (!DEVICE_ID_RE.test(deviceId) || DOT_SEGMENT_RE.test(deviceId)) {
       return res.status(400).json({
         error: 'deviceId must be 1-64 characters of letters, digits, ".", "_", or "-"',
       });

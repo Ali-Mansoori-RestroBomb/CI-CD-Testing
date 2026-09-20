@@ -176,6 +176,42 @@ describe('claimKioskPairing', () => {
     const doc = await Restaurant.findById(rid).lean();
     assert.equal((doc.hrKiosks ?? []).length, 0, 'an invalid deviceId must not be paired');
   });
+
+  // A dot segment PASSES the charset regex, and a kiosk paired under one is
+  // permanently unrevokable: revoke is `DELETE .../hr/kiosks/:deviceId`, URL
+  // normalisation strips `.`/`..` before the request leaves, the DELETE lands
+  // on `/hr/` (404), and `$pull` matches deviceId and nothing else. Revocation
+  // is the only control the spec has over a stolen tablet.
+  //
+  // Table-driven so `.` and `..` are BOTH covered: normalisation removes
+  // `.` segments and resolves `..` upward, so a fix for one is not a fix for
+  // the other.
+  for (const bad of ['.', '..']) {
+    test(`rejects the dot-segment deviceId "${bad}" — it would be unrevokable`, async () => {
+      const start = await startPair();
+      const res = mockRes();
+      await ctrl.claimKioskPairing(
+        claimReq({ code: start.body.shortCode, deviceId: bad }),
+        res, next,
+      );
+      assert.equal(res.statusCode, 400);
+      const doc = await Restaurant.findById(rid).lean();
+      assert.equal((doc.hrKiosks ?? []).length, 0, 'a dot-segment deviceId must never be paired');
+    });
+  }
+
+  // The guard must be NARROW: `...` and a leading dot are ordinary names that
+  // URL normalisation leaves alone, and refusing them would be a charset
+  // change dressed up as a security fix.
+  test('still accepts ordinary ids that merely contain dots', async () => {
+    const start = await startPair();
+    const res = mockRes();
+    await ctrl.claimKioskPairing(
+      claimReq({ code: start.body.shortCode, deviceId: 'tab.1...x' }),
+      res, next,
+    );
+    assert.ok(res.body.token, 'a dotted-but-not-dot-segment id is a valid device id');
+  });
 });
 
 describe('listKiosks and revokeKiosk', () => {
