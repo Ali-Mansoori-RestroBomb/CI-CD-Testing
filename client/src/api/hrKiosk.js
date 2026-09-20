@@ -1,6 +1,12 @@
 import axios from 'axios';
+import { apiBaseUrl } from '../services/hubOrigin.js';
 
-const BASE = import.meta.env.VITE_API_BASE_URL;
+// Same fallback + hub-origin override as api/axiosInstance.js. A build with no
+// VITE_API_BASE_URL must not silently issue origin-relative requests, and a
+// tablet failed over to the offline hub's LAN address must talk to the hub,
+// not to whatever cloud URL was baked in at build time.
+const BUILT_IN_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1';
+const BASE = apiBaseUrl(BUILT_IN_BASE);
 
 /**
  * The kiosk's own axios instance, NOT the shared one.
@@ -8,11 +14,19 @@ const BASE = import.meta.env.VITE_API_BASE_URL;
  * The shared client attaches the staff JWT from authStore. A kiosk has no user
  * — it carries a device token — and the two must never be confused: sending a
  * kiosk token where a JWT is expected 401s, and sending a JWT to the kiosk
- * routes 401s too, by design (see hrKioskAuth.middleware.js).
+ * routes 401s too, by design (see hrKioskAuth.middleware.js). Deliberately no
+ * interceptors and no `withCredentials` — the shared instance's JWT logic and
+ * the owner's `rb_auth` cookie must never ride along on a kiosk request.
  */
 const http = axios.create({ baseURL: BASE });
 
 const KEY = 'rb_hr_kiosk';
+// A device id generated before pairing succeeds, kept separate from KEY. The
+// paired record (KEY) is what `!kiosk` gates the pairing form on in
+// KioskPage.jsx — if a pending id lived there too, a tablet whose first claim
+// never got a response would read as "already paired" on reload and never see
+// the form again.
+const DEVICE_KEY = 'rb_hr_kiosk_device';
 
 export function loadKiosk() {
   try { return JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { return null; }
@@ -25,13 +39,26 @@ export function clearKiosk() {
 }
 
 /** A stable per-device id, so a retried claim is idempotent rather than pairing
- *  the same tablet twice. */
+ *  the same tablet twice.
+ *
+ * Persisted the moment it is minted, BEFORE the claim POST — not only after a
+ * claim succeeds. `claimKioskPairing`'s retry branch only recognises a retry
+ * when `claimedByAgentId` matches the SAME id the first attempt sent
+ * (hrKiosk.controller.js); a tablet whose first response was lost to flaky
+ * shop wifi and that minted a fresh id on the next tap would miss that branch
+ * entirely and 400 with "That code is not valid any more". */
 export function deviceId() {
-  const existing = loadKiosk()?.deviceId;
-  if (existing) return existing;
+  const paired = loadKiosk()?.deviceId;
+  if (paired) return paired;
+  try {
+    const pending = localStorage.getItem(DEVICE_KEY);
+    if (pending) return pending;
+  } catch { /* private mode */ }
   // crypto.randomUUID is undefined on a non-secure origin (the offline hub's
   // LAN address), so this must not depend on it.
-  return `tab-${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
+  const id = `tab-${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
+  try { localStorage.setItem(DEVICE_KEY, id); } catch { /* private mode */ }
+  return id;
 }
 
 const auth = () => ({ headers: { Authorization: `Bearer ${loadKiosk()?.token}` } });

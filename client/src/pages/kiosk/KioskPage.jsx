@@ -1,6 +1,25 @@
 import { useEffect, useState, useCallback } from 'react';
-import { kioskApi, loadKiosk, saveKiosk, deviceId } from '../../api/hrKiosk';
+import { kioskApi, loadKiosk, saveKiosk, clearKiosk, deviceId } from '../../api/hrKiosk';
 import SelfieCapture from './SelfieCapture';
+
+/** Known short/technical strings a server middleware can hand back verbatim —
+ *  a rate limiter's own `message` config, or a bare 'Unauthorized'/'Forbidden'
+ *  from an auth guard — none of which a kitchen worker at shift start can act
+ *  on. Every other error string these two endpoints return is already a full
+ *  sentence (see selfMark.controller.js, hrKiosk.controller.js) and passes
+ *  through unchanged below. */
+const ERROR_COPY = {
+  too_many_requests: 'Too many attempts on this tablet — wait a minute and try again.',
+  token_conflict: 'That code was already used by another tablet — ask your manager for a new one.',
+  Unauthorized: 'This tablet is not paired — ask your manager to pair it again.',
+  Forbidden: 'This tablet cannot do that here — ask your manager.',
+};
+
+function serverError(err, fallback) {
+  const raw = err?.response?.data?.error;
+  if (!raw) return fallback;
+  return ERROR_COPY[raw] || raw;
+}
 
 /** getUserMedia is undefined on a non-secure origin — not merely failing, absent.
  *  The offline hub serves the dashboard from http://192.168.x.x, so a tablet
@@ -28,13 +47,39 @@ export default function KioskPage() {
   const [code, setCode] = useState('');
   const [pairError, setPairError] = useState('');
   const [people, setPeople] = useState([]);
+  const [rosterBlocked, setRosterBlocked] = useState(false);
   const [active, setActive] = useState(null);      // { staffId, name, kind }
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState(false);
 
   const refresh = useCallback(async () => {
     if (!loadKiosk()) return;
-    try { setPeople((await kioskApi.roster()).people); } catch { /* shown by the empty state */ }
+    try {
+      const data = await kioskApi.roster();
+      setRosterBlocked(false);
+      setPeople(data.people);
+    } catch (err) {
+      const status = err?.response?.status;
+      // The roster is a route a paired kiosk always has a legitimate call to
+      // make, so its 401 is unambiguous: this token is no longer paired (owner
+      // revoked the tablet). Drop it and let the pairing form return, instead
+      // of leaving the screen stuck behind a false "nobody is set up" message
+      // forever — `clearKiosk` was written for exactly this and had nothing
+      // calling it.
+      if (status === 401) {
+        clearKiosk();
+        setKiosk(null);
+        return;
+      }
+      // Self-marking switched off for this outlet (selfMark.controller.js) —
+      // a distinct, sayable state, not an empty roster.
+      if (status === 403) {
+        setRosterBlocked(true);
+        return;
+      }
+      // Anything else (network hiccup) — leave the last-known roster on
+      // screen; the interval or the next open retries.
+    }
   }, []);
 
   useEffect(() => { refresh(); }, [refresh, kiosk]);
@@ -53,7 +98,7 @@ export default function KioskPage() {
       saveKiosk(next);
       setKiosk(next);
     } catch (err) {
-      setPairError(err?.response?.data?.error || 'That code did not work');
+      setPairError(serverError(err, 'That code did not work'));
     }
   }
 
@@ -65,7 +110,7 @@ export default function KioskPage() {
       setActive(null);
       refresh();
     } catch (err) {
-      setResult({ accepted: false, error: err?.response?.data?.error || 'Could not save that — try again' });
+      setResult({ accepted: false, error: serverError(err, 'Could not save that — try again') });
       setActive(null);
     } finally { setBusy(false); }
   }
@@ -120,6 +165,20 @@ export default function KioskPage() {
     );
   }
 
+  // Checked last, not first: this must not interrupt someone already mid
+  // capture or reading a result banner if self-marking gets switched off in
+  // the background between polls.
+  if (rosterBlocked) {
+    return (
+      <Shell>
+        <p className="text-lg text-slate-700">
+          Self-marking is switched off for this restaurant. Ask your manager to
+          mark attendance in the Attendance register.
+        </p>
+      </Shell>
+    );
+  }
+
   return (
     <Shell>
       <h1 className="mb-6 text-2xl font-semibold">Tap your name</h1>
@@ -165,11 +224,16 @@ function Result({ result, onDone }) {
     return <Banner tone="red" title="Not marked" body={result.error} onDone={onDone} />;
   }
   if (!result.accepted) {
+    // A distinct outcome from the hard-failure banner above: the server DID
+    // write an AttendanceMark for this attempt (accepted: false) — it is on
+    // the record for the owner's review screen (Task 9), just not counted as
+    // attendance. Saying only "too far" would read the same as a request that
+    // never reached the server at all.
     const away = result.distanceMeters != null ? `about ${Math.round(result.distanceMeters)} m` : 'too far';
     return (
       <Banner
-        tone="red" title="Not marked"
-        body={`You are ${away} from the restaurant. Mark in when you get here, or ask your manager.`}
+        tone="amber" title="Recorded — not marked"
+        body={`You are ${away} from the restaurant, so this was not counted as attendance. Your manager will see the attempt. Mark in when you get here, or ask your manager.`}
         onDone={onDone}
       />
     );
@@ -187,7 +251,9 @@ function Result({ result, onDone }) {
 }
 
 function Banner({ tone, title, body, onDone }) {
-  const bg = tone === 'green' ? 'bg-green-50 border-green-300' : 'bg-red-50 border-red-300';
+  const bg = tone === 'green' ? 'bg-green-50 border-green-300'
+    : tone === 'amber' ? 'bg-amber-50 border-amber-300'
+    : 'bg-red-50 border-red-300';
   return (
     <div className={`rounded-xl border p-8 ${bg}`}>
       <h2 className="text-2xl font-semibold">{title}</h2>
