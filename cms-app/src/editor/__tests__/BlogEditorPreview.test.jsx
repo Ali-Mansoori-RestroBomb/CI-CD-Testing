@@ -3,9 +3,9 @@ import { render, screen } from '@testing-library/react';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 
 import BlogEditorPage from '../BlogEditorPage.jsx';
-import * as cmsApi from '../../../api/cms.js';
+import * as cmsApi from '../../api/cms.js';
 
-vi.mock('../../../api/cms.js');
+vi.mock('../../api/cms.js');
 
 const PREVIEW_URL = 'https://preview.restrobomb.com/blog/wrong-orders';
 const post = (status) => ({
@@ -16,9 +16,9 @@ const post = (status) => ({
 function renderEditor(status) {
   cmsApi.getPost.mockResolvedValue({ post: post(status), viewer: { canPublish: false }, previewUrl: PREVIEW_URL });
   return render(
-    <MemoryRouter initialEntries={['/superadmin/blog/p1']}>
+    <MemoryRouter initialEntries={['/blog/p1']}>
       <Routes>
-        <Route path="/superadmin/blog/:id" element={<BlogEditorPage />} />
+        <Route path="/blog/:id" element={<BlogEditorPage />} />
       </Routes>
     </MemoryRouter>,
   );

@@ -1,6 +1,6 @@
-import api from './axiosInstance.js';
+import api from './client.js';
 
-const base = '/superadmin/cms/pages';
+const base = '/cms/pages';
 
 export const listPages = () => api.get(base).then((r) => r.data);
 export const getPage = (id) => api.get(`${base}/${id}`).then((r) => r.data);

@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from 'react';
-import * as cmsApi from '../../api/cms.js';
+import * as cmsApi from '../api/cms.js';
 
 const POLL_MS = 5000;
 const IN_FLIGHT = new Set(['pending', 'running']);

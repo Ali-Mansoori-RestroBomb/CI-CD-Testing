@@ -4,10 +4,10 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 
 import StaticPageEditorPage from '../StaticPageEditorPage.jsx';
-import * as pagesApi from '../../../api/sitePages.js';
+import * as pagesApi from '../../api/sitePages.js';
 
-vi.mock('../../../api/sitePages.js');
-vi.mock('../../../api/cms.js', () => ({ uploadImage: vi.fn() }));
+vi.mock('../../api/sitePages.js');
+vi.mock('../../api/cms.js', () => ({ uploadImage: vi.fn() }));
 
 const LIVE = { metaTitle: 'Live FAQ title', metaDescription: 'Live description', canonical: '', ogTitle: '', ogDescription: '', ogImage: '', noindex: false };
 
@@ -23,9 +23,9 @@ function pageWith(overrides = {}) {
 function renderEditor({ page = pageWith(), canPublish = false } = {}) {
   pagesApi.getPage.mockResolvedValue({ page, entry: { route: page.route, wave: 1, contentSource: 'code' }, viewer: { canPublish } });
   return render(
-    <MemoryRouter initialEntries={['/superadmin/pages/pg1']}>
+    <MemoryRouter initialEntries={['/pages/pg1']}>
       <Routes>
-        <Route path="/superadmin/pages/:id" element={<StaticPageEditorPage />} />
+        <Route path="/pages/:id" element={<StaticPageEditorPage />} />
       </Routes>
     </MemoryRouter>,
   );

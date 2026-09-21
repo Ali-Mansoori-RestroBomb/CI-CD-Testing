@@ -4,9 +4,9 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 
 import BlogEditorPage from '../BlogEditorPage.jsx';
-import * as cmsApi from '../../../api/cms.js';
+import * as cmsApi from '../../api/cms.js';
 
-vi.mock('../../../api/cms.js');
+vi.mock('../../api/cms.js');
 
 const POST = {
   _id: 'p1',
@@ -25,9 +25,9 @@ const POST = {
 
 function renderEditor() {
   return render(
-    <MemoryRouter initialEntries={['/superadmin/blog/p1']}>
+    <MemoryRouter initialEntries={['/blog/p1']}>
       <Routes>
-        <Route path="/superadmin/blog/:id" element={<BlogEditorPage />} />
+        <Route path="/blog/:id" element={<BlogEditorPage />} />
       </Routes>
     </MemoryRouter>
   );

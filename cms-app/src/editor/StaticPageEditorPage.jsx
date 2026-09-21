@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import * as pagesApi from '../../api/sitePages.js';
-import { uploadImage } from '../../api/cms.js';
+import * as pagesApi from '../api/sitePages.js';
+import { uploadImage } from '../api/cms.js';
 import SeoForm, { EMPTY_SEO } from './SeoForm.jsx';
 import SchemaForm from './SchemaForm.jsx';
 import { previewState, contentChanges } from './pageEditorState.js';
@@ -144,7 +144,7 @@ export default function StaticPageEditorPage() {
 
   return (
     <div className="space-y-4 p-6">
-      <Link to="/superadmin/pages" className="text-sm text-gray-400 hover:text-gray-600">← Back to pages</Link>
+      <Link to="/pages" className="text-sm text-gray-400 hover:text-gray-600">← Back to pages</Link>
 
       <div>
         <h1 className="text-xl font-semibold text-gray-900">{page.label}</h1>

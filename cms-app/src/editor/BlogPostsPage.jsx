@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import * as cmsApi from '../../api/cms.js';
+import * as cmsApi from '../api/cms.js';
 import SiteBuildCard from './SiteBuildCard.jsx';
 
 const STATUS_STYLES = {
@@ -57,7 +57,7 @@ export default function BlogPostsPage() {
     setError('');
     try {
       const { post } = await cmsApi.createPost({ title });
-      navigate(`/superadmin/blog/${post._id}`);
+      navigate(`/blog/${post._id}`);
     } catch (err) {
       setError(err?.response?.data?.error || 'Could not create post');
       setCreating(false);
@@ -156,9 +156,9 @@ export default function BlogPostsPage() {
                   role="row"
                   tabIndex={0}
                   className="cursor-pointer hover:bg-gray-50"
-                  onClick={() => navigate(`/superadmin/blog/${p._id}`)}
+                  onClick={() => navigate(`/blog/${p._id}`)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter') navigate(`/superadmin/blog/${p._id}`);
+                    if (e.key === 'Enter') navigate(`/blog/${p._id}`);
                   }}
                 >
                   <td className="px-4 py-3 font-medium text-gray-900">

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import * as cmsApi from '../../api/cms.js';
+import * as cmsApi from '../api/cms.js';
 import SeoForm from './SeoForm.jsx';
 
 const CATEGORIES = ['Operations', 'Technology', 'Growth', 'Industry'];
@@ -140,7 +140,7 @@ export default function BlogEditorPage() {
 
   return (
     <div className="p-6 space-y-4">
-      <Link to="/superadmin/blog" className="text-sm text-gray-400 hover:text-gray-600">
+      <Link to="/blog" className="text-sm text-gray-400 hover:text-gray-600">
         ← Back to posts
       </Link>
 
