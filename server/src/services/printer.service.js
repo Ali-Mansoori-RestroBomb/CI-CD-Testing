@@ -319,6 +319,23 @@ function currencyLabel(restaurant) {
  * without bufInit/bufCut. Computes CGST/SGST from the order subtotal + gst rate.
  */
 /**
+ * The moment printed as a bill's date and time.
+ *
+ * A PAID bill is dated by when it was paid — stamped identically on the session and on
+ * every order it settled (`payment.paidAt`) — so the slip handed over at settle and any
+ * later reprint carry the same time. Before this the two builders disagreed: the settle
+ * path printed the instant it happened to print (`new Date()`) and the reprint path
+ * printed when the first round was punched (`createdAt`), so a duplicate never matched
+ * its original (Jalaram, bill 157: 21:21 vs 20:55). An unpaid bill has no payment to
+ * date it by, so it keeps its previous behaviour: punch time for a single order, the
+ * current time for a session bill being requested now.
+ */
+function billMoment(payment, fallback) {
+  const paidAt = payment?.status === 'paid' && payment?.paidAt ? new Date(payment.paidAt) : null;
+  return paidAt && !Number.isNaN(paidAt.getTime()) ? paidAt : fallback;
+}
+
+/**
  * @param {object} order      the order whose header the slip carries
  * @param {object} restaurant
  * @param {{ sessionOrders?: object[], session?: object }} [opts]
@@ -363,7 +380,7 @@ export function escPosOrderBody(order, restaurant, opts = {}) {
   // Labelled BILL NO / TABLE NO / DATE block, matching the reference receipt the
   // clients asked us to reproduce. Bare values were ambiguous on a printed slip.
   parts.push(bufAlign(0), sepLine(cols));
-  const when = new Date(o.createdAt || Date.now());
+  const when = billMoment(o.payment, new Date(o.createdAt || Date.now()));
   const checkNo = o.checkNumber || o.orderNumber || o._id;
   const dateOnly = when.toLocaleDateString('en-IN', { timeZone: tz, day: '2-digit', month: '2-digit', year: '2-digit' });
 
@@ -701,7 +718,7 @@ export function buildEscPosSessionInvoice({
 
   // ── Bill meta (left) ──
   parts.push(bufAlign(0), sepLine(cols));
-  const now = new Date();
+  const now = billMoment(paymentInfo, new Date());
   const checkNo = first.checkNumber || first.orderNumber || invoiceNumber;
   const dateOnly = now.toLocaleDateString('en-IN', { timeZone: tz, day: '2-digit', month: '2-digit', year: '2-digit' });
 
