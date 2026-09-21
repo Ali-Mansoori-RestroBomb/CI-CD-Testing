@@ -76,6 +76,16 @@ describe('every HR route carries the flag gate', () => {
     [`${R}/hr/people`, 'GET'],
     [`${R}/hr/people/:staffId`, 'PUT'],
     [`${R}/hr/marks`, 'GET'],
+    [`${R}/hr/payroll/rules`, 'GET'],
+    [`${R}/hr/payroll/rules`, 'PUT'],
+    [`${R}/hr/payroll`, 'GET'],
+    [`${R}/hr/payroll/:year/:month/compute`, 'POST'],
+    [`${R}/hr/payroll/:runId`, 'GET'],
+    [`${R}/hr/payroll/:runId`, 'DELETE'],
+    [`${R}/hr/payroll/:runId/approve`, 'POST'],
+    [`${R}/hr/payroll/:runId/pay`, 'POST'],
+    [`${R}/hr/payroll/:runId/payslip/:staffId`, 'GET'],
+    [`${R}/hr/payroll/:runId/payout-sheet`, 'GET'],
   ];
 
   test('no HR route is reachable without the outlet check and the flag gate', () => {

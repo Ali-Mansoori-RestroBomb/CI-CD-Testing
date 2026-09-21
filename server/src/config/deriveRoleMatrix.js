@@ -46,6 +46,9 @@ export const GUARD_ROLES = {
   // Doing today's checklist, and handing in an assigned job, are not
   // owner/manager work — every role a task can be assigned to needs them.
   requireOpsAccess: ['owner', 'manager', 'supervisor', 'kitchen', 'cashier', 'captain', 'accountant'],
+  // Device-authenticated kiosk routes; no role-based access control.
+  requireHrKiosk: [],
+  requireKioskOwnsRestaurant: [],
 };
 
 export const BUILT_IN_ROLES = ['manager', 'supervisor', 'kitchen', 'cashier', 'captain', 'accountant'];
