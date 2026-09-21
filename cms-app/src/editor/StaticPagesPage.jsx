@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import * as pagesApi from '../../api/sitePages.js';
+import * as pagesApi from '../api/sitePages.js';
 import SiteBuildCard from './SiteBuildCard.jsx';
 
 const STATE = {
@@ -65,7 +65,7 @@ export default function StaticPagesPage() {
             {group.rows.map((p) => {
               return (
                 <li key={p._id}>
-                  <Link to={`/superadmin/pages/${p._id}`} className="flex flex-wrap items-center gap-3 px-4 py-3 hover:bg-gray-50">
+                  <Link to={`/pages/${p._id}`} className="flex flex-wrap items-center gap-3 px-4 py-3 hover:bg-gray-50">
                     <span className="font-medium text-gray-900">{p.label}</span>
                     <span className="font-mono text-xs text-gray-400">{p.route}</span>
                     {p.route !== '@shared' && <Chip name="SEO" state={p.seoState} />}

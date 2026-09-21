@@ -112,6 +112,47 @@ describe('blogPost.service', () => {
     assert.equal(republished.publishedAt.getTime(), firstStamp, 'publishedAt records first publication');
   });
 
+  // Once a post has been public, its URL is too: links, shares and search
+  // rankings point at it, and nothing redirects the old address. Until the
+  // CMS can manage redirects, the slug is frozen from first publication on.
+  describe('the URL of a post that has been published', () => {
+    async function publishedPost() {
+      const post = await svc.createPost({ data: goodData(), actor: writer });
+      await svc.transition({ postId: post._id, to: 'in_review', actor: writer });
+      return svc.transition({ postId: post._id, to: 'published', actor: editor });
+    }
+
+    test('cannot change while the post is live', async () => {
+      const post = await publishedPost();
+      await assert.rejects(
+        svc.savePost({ postId: post._id, data: { slug: 'a-new-address' }, actor: editor }),
+        (err) => err.status === 400 && /has been published/.test(err.message),
+      );
+      assert.equal((await BlogPost.findById(post._id)).slug, 'how-to-reduce-wrong-orders');
+    });
+
+    test('cannot change after it is unpublished either — the old address was public', async () => {
+      const post = await publishedPost();
+      await svc.transition({ postId: post._id, to: 'draft', actor: editor });
+      await assert.rejects(
+        svc.savePost({ postId: post._id, data: { slug: 'a-new-address' }, actor: editor }),
+        (err) => err.status === 400,
+      );
+    });
+
+    test('saving with the same slug still works', async () => {
+      const post = await publishedPost();
+      const saved = await svc.savePost({ postId: post._id, data: { slug: post.slug, title: 'New title' }, actor: editor });
+      assert.equal(saved.title, 'New title');
+    });
+
+    test('a post that was never published can still change its slug', async () => {
+      const post = await svc.createPost({ data: goodData(), actor: writer });
+      const saved = await svc.savePost({ postId: post._id, data: { slug: 'a-better-address' }, actor: writer });
+      assert.equal(saved.slug, 'a-better-address');
+    });
+  });
+
   test('root publishes without holding the permission explicitly', async () => {
     const post = await svc.createPost({ data: goodData(), actor: rootAdmin });
     await svc.transition({ postId: post._id, to: 'in_review', actor: rootAdmin });

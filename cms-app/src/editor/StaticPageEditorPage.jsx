@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import * as pagesApi from '../../api/sitePages.js';
-import { uploadImage } from '../../api/cms.js';
+import * as pagesApi from '../api/sitePages.js';
+import { uploadImage } from '../api/cms.js';
 import SeoForm, { EMPTY_SEO } from './SeoForm.jsx';
 import SchemaForm from './SchemaForm.jsx';
 import { previewState, contentChanges } from './pageEditorState.js';
+import { useUnsavedChangesWarning, stableStringify } from '../useUnsavedChanges.js';
 
 const STATUS = { none: 'Live — no pending changes', draft: 'Draft', in_review: 'In review' };
 const SEO_LABELS = {
@@ -36,6 +37,12 @@ export default function StaticPageEditorPage() {
   const [revisions, setRevisions] = useState([]);
 
   const adopt = (p) => { setPage(p); setSeo(seoOf(p)); setContent(contentOf(p)); };
+  // Every save, submit, restore and approval adopts the page the server sent
+  // back, so "unsaved" is simply: the form no longer matches that page.
+  const dirty = page
+    ? stableStringify({ seo, content }) !== stableStringify({ seo: seoOf(page), content: contentOf(page) })
+    : false;
+  useUnsavedChangesWarning(dirty);
   const refreshRevisions = () =>
     pagesApi.listRevisions(id).then(({ revisions: r }) => setRevisions(r || [])).catch(() => {});
 
@@ -144,7 +151,7 @@ export default function StaticPageEditorPage() {
 
   return (
     <div className="space-y-4 p-6">
-      <Link to="/superadmin/pages" className="text-sm text-gray-400 hover:text-gray-600">← Back to pages</Link>
+      <Link to="/pages" className="text-sm text-gray-400 hover:text-gray-600">← Back to pages</Link>
 
       <div>
         <h1 className="text-xl font-semibold text-gray-900">{page.label}</h1>

@@ -4,10 +4,10 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 
 import StaticPageEditorPage from '../StaticPageEditorPage.jsx';
-import * as pagesApi from '../../../api/sitePages.js';
+import * as pagesApi from '../../api/sitePages.js';
 
-vi.mock('../../../api/sitePages.js');
-vi.mock('../../../api/cms.js', () => ({ uploadImage: vi.fn() }));
+vi.mock('../../api/sitePages.js');
+vi.mock('../../api/cms.js', () => ({ uploadImage: vi.fn() }));
 
 const SEO = { metaTitle: 'FAQ', metaDescription: 'Answers', canonical: '', ogTitle: '', ogDescription: '', ogImage: '', noindex: false };
 const SCHEMA = { key: 'faq', version: 1, tokens: [], fields: { hero: { type: 'group', fields: { title: { type: 'text', max: 60, optional: false } } } } };
@@ -27,9 +27,9 @@ const inReview = (over = {}) => pageWith({ draftStatus: 'in_review', draft: { se
 function renderEditor({ page = pageWith(), contentSource = 'cms', schema = SCHEMA, canPublish = false, previewBuild = null } = {}) {
   pagesApi.getPage.mockResolvedValue({ page, entry: { route: page.route, wave: 1, contentSource }, schema, previewBuild, previewUrl: PREVIEW_URL, viewer: { canPublish } });
   return render(
-    <MemoryRouter initialEntries={['/superadmin/pages/pg1']}>
+    <MemoryRouter initialEntries={['/pages/pg1']}>
       <Routes>
-        <Route path="/superadmin/pages/:id" element={<StaticPageEditorPage />} />
+        <Route path="/pages/:id" element={<StaticPageEditorPage />} />
       </Routes>
     </MemoryRouter>,
   );

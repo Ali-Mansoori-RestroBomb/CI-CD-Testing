@@ -3,9 +3,9 @@ import { render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 
 import StaticPagesPage from '../StaticPagesPage.jsx';
-import * as pagesApi from '../../../api/sitePages.js';
+import * as pagesApi from '../../api/sitePages.js';
 
-vi.mock('../../../api/sitePages.js');
+vi.mock('../../api/sitePages.js');
 vi.mock('../SiteBuildCard.jsx', () => ({ default: () => <div>build card</div> }));
 
 const ROWS = [
@@ -29,7 +29,7 @@ describe('StaticPagesPage', () => {
   test('each row links to its editor and shows its state and source', async () => {
     render(<MemoryRouter><StaticPagesPage /></MemoryRouter>);
     const faq = (await screen.findByText('FAQ')).closest('a');
-    expect(faq).toHaveAttribute('href', '/superadmin/pages/f');
+    expect(faq).toHaveAttribute('href', '/pages/f');
     expect(within(faq).getByText('In review')).toBeInTheDocument();
     expect(within(faq).getByText('/faq')).toBeInTheDocument();
     expect(within(faq).getByText(/from code/i)).toBeInTheDocument();

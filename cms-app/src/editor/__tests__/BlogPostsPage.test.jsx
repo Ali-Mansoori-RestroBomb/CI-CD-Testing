@@ -4,9 +4,9 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 
 import BlogPostsPage from '../BlogPostsPage.jsx';
-import * as cmsApi from '../../../api/cms.js';
+import * as cmsApi from '../../api/cms.js';
 
-vi.mock('../../../api/cms.js');
+vi.mock('../../api/cms.js');
 
 const POSTS = [
   { _id: 'p1', title: 'How to Reduce Wrong Orders', status: 'draft', category: 'Operations', date: '2026-03-10' },
@@ -15,10 +15,10 @@ const POSTS = [
 
 function renderList() {
   return render(
-    <MemoryRouter initialEntries={['/superadmin/blog']}>
+    <MemoryRouter initialEntries={['/blog']}>
       <Routes>
-        <Route path="/superadmin/blog" element={<BlogPostsPage />} />
-        <Route path="/superadmin/blog/:id" element={<div>editor for the created/selected post</div>} />
+        <Route path="/blog" element={<BlogPostsPage />} />
+        <Route path="/blog/:id" element={<div>editor for the created/selected post</div>} />
       </Routes>
     </MemoryRouter>
   );

@@ -3,9 +3,9 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import SiteBuildCard from '../SiteBuildCard.jsx';
-import * as cmsApi from '../../../api/cms.js';
+import * as cmsApi from '../../api/cms.js';
 
-vi.mock('../../../api/cms.js');
+vi.mock('../../api/cms.js');
 
 describe('SiteBuildCard', () => {
   beforeEach(() => {
