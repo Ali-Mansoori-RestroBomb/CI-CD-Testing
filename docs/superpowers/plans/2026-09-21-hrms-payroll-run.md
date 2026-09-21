@@ -4488,7 +4488,7 @@ describe('PayrollPage', () => {
     renderPage();
     await screen.findByText('Ramesh');
     expect(screen.queryByRole('button', { name: /approve/i })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /mark paid|pay/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^mark paid$/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /payout sheet/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /payslip/i })).toBeInTheDocument();
   });
@@ -4501,7 +4501,7 @@ describe('PayrollPage', () => {
     api.payRun.mockResolvedValue({ run: run({ status: 'paid' }), label: 'September 2026' });
     renderPage();
     await screen.findByText('Ramesh');
-    await userEvent.click(screen.getByRole('button', { name: /mark paid|pay/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^mark paid$/i }));
     expect(await screen.findByText(/27,500/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: /^confirm/i }));
     await waitFor(() => expect(api.payRun).toHaveBeenCalledWith('rest1', 'R1', expect.any(String)));
@@ -4583,7 +4583,7 @@ Expected: FAIL — the placeholder renders none of this.
 Replace `client/src/pages/owner/hr/PayrollPage.jsx` wholesale. Requirements — everything above is exercised by a test unless marked otherwise:
 
 - Read `restaurantId` from `authStore` the way `PeoplePage.jsx` does. On mount call `listRuns(rid)` and `getRules(rid)`; then `getRun(rid, runId)` for the selected month when a run exists for it.
-- **Month picker** — default to the previous calendar month (payroll is run after a month ends), with the months that have runs marked by status. Changing month re-reads. Never request a future month; the server refuses it.
+- **Month picker** — default to the latest month that already HAS a run, falling back to the previous calendar month when there is none (payroll is run after a month ends). An owner opening Payroll wants the month they were working on, and an always-previous-month default lands them on an empty screen whenever the current month's run is the live one. Months that have runs are marked by status. Changing month re-reads. Never request a future month; the server refuses it.
 - **Three states, matching the lifecycle:**
   - `draft` — **Recompute**, **Delete draft**, **Approve**. A visible note that the figures are a **preview** (`/preview/i`): the draft reads C1 balances unlocked and approval re-derives them, so an advance approved in between changes what is recovered.
   - `approved` — **Mark paid**, **Payout sheet**, **Payslip** per row, who approved it and when. No Approve, no Recompute, no Delete.
