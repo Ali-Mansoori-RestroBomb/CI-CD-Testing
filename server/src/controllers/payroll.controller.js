@@ -11,6 +11,7 @@ import { toPaise } from '../services/payrollRules.service.js';
 import Expense from '../models/Expense.js';
 import ExpenseCategory from '../models/ExpenseCategory.js';
 import { PAY_RUN_PAYMENT_MODES } from '../models/PayRun.js';
+import { generatePayslipPdf } from '../services/payslip.service.js';
 
 const RULE_KEYS = Object.keys(PAYROLL_RULE_DEFAULTS);
 
@@ -560,6 +561,39 @@ export async function payRun(req, res, next) {
     }
 
     return res.json({ run: final, label: periodLabel(final.period) });
+  } catch (err) {
+    return respondToError(err, res, next);
+  }
+}
+
+/**
+ * One person's payslip. Approved or paid runs only — a draft payslip is a
+ * document that can change after somebody has been handed it.
+ *
+ * Delivery is out of scope: sending salary data over the Baileys WhatsApp
+ * transport needs an opt-out and a failure path, and the surface staff would
+ * read it on is project B.
+ */
+export async function payslip(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const run = await scopedRun(req).lean();
+    if (!run) return res.status(404).json({ error: 'No such pay run' });
+    if (run.status === 'draft') {
+      return res.status(400).json({ error: 'A payslip is only available once the run is approved' });
+    }
+
+    const line = (run.lines || []).find((l) => String(l.staffId) === String(req.params.staffId));
+    if (!line) return res.status(404).json({ error: 'This person has no line on this pay run' });
+
+    const restaurant = await Restaurant.findById(restaurantId).select('name address gstin').lean();
+    const buffer = await generatePayslipPdf({ restaurant, period: run.period, line });
+
+    const slug = String(line.name || 'staff').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'staff';
+    const stamp = `${run.period.year}-${String(run.period.month).padStart(2, '0')}`;
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="payslip-${slug}-${stamp}.pdf"`);
+    return res.send(buffer);
   } catch (err) {
     return respondToError(err, res, next);
   }
