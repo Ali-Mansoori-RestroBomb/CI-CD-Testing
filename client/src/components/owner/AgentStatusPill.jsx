@@ -1,12 +1,16 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { getAgentStatus } from '../../api/printAgent.js';
+import { isHubOrigin } from '../../services/hubOrigin.js';
 
 const LEGACY_VALUES = new Set(['lan', 'usb', 'local', 'network', 'browser']);
 
 export default function AgentStatusPill({ printerType }) {
   const [status, setStatus] = useState(null);
-  const isAgentMode = printerType === 'agent';
+  // The hub cannot answer print-agent status, so without this the empty fallback below
+  // paints a false red "No paired devices" while printing is in fact working.
+  const onHub = isHubOrigin();
+  const isAgentMode = printerType === 'agent' && !onHub;
   const isLegacy = LEGACY_VALUES.has(printerType);
 
   useEffect(() => {

@@ -23,6 +23,18 @@ if (!isHubOrigin() && (import.meta.env.PROD || vapidSet)) {
   registerPWA();
 }
 
+// On the hub, walk the device back to the cloud once the cloud is stable again and the
+// hub has finished uploading what was punched on it. Without this a device stays on the
+// hub's reduced dashboard forever after any cloud blip.
+if (isHubOrigin()) {
+  Promise.all([import('./services/hubReturn.js'), import('./store/connectionStore.js')])
+    .then(([ret, conn]) => ret.startReturnToCloud({
+      builtInApiBase: import.meta.env.VITE_API_BASE_URL,
+      getCart: () => conn.useConnectionStore.getState().pendingCart,
+    }))
+    .catch(() => { /* never let the return leg break the page */ });
+}
+
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     <SentryErrorBoundary fallback={<div style={{ padding: 24 }}>Something went wrong. Please refresh.</div>}>

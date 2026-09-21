@@ -22,7 +22,7 @@
   "scripts": {
     "start": "node src/main.js",
     "build:bundle": "node installer/bundle.js",
-    "build:exe": "npm run build:bundle && pkg . --compress GZip",
+    "build:exe": "npm run build:bundle && pkg . --compress GZip && node installer/requireAdministrator.js",
     "build:setup": "node installer/build.js",
     "test": "node --test test/"
   },
@@ -37,6 +37,7 @@
   },
   "devDependencies": {
     "@yao-pkg/pkg": "^5.16.1",
-    "esbuild": "^0.28.0"
+    "esbuild": "^0.28.0",
+    "resedit": "^3.1.0"
   }
 }
