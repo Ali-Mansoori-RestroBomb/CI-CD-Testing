@@ -264,4 +264,18 @@ describe('BlogEditorPage', () => {
     expect(payload.noindex).toBe(false);
     expect(payload.metaTitle).toBe('How to Reduce Wrong Orders: 7 Proven Methods');
   });
+  // The server refuses a new slug once a post has been published (its old URL
+  // was public and nothing redirects it). The editor must not offer the button.
+  test('a post that has been published offers no way to change its slug', async () => {
+    cmsApi.getPost.mockResolvedValue({ post: { ...POST, status: 'draft', publishedAt: '2026-09-01T10:00:00.000Z' } });
+    renderEditor();
+    expect(await screen.findByLabelText('Slug')).toHaveAttribute('readonly');
+    expect(screen.queryByRole('button', { name: 'Change slug' })).toBeNull();
+    expect(screen.getByText(/has been published, so its URL is permanent/)).toBeInTheDocument();
+  });
+
+  test('a post that was never published can still change its slug', async () => {
+    renderEditor();
+    expect(await screen.findByRole('button', { name: 'Change slug' })).toBeInTheDocument();
+  });
 });

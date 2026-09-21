@@ -131,6 +131,9 @@ export default function BlogEditorPage() {
   };
 
   const held = post.policyHold?.held;
+  // Stamped on first publication and never cleared; the server refuses a new
+  // slug from then on (blogPost.service savePost), so don't offer one.
+  const urlIsPermanent = Boolean(post.publishedAt);
   const canPublishNow = !!viewer?.canPublish;
   const isLive = post.status === 'published';
   // The server refuses a writer's save/restore of a live post outright (403).
@@ -237,15 +240,20 @@ export default function BlogEditorPage() {
               value={post.slug}
               onChange={(e) => setPost((p) => ({ ...p, slug: e.target.value }))}
             />
-            {!slugUnlocked && !readOnly && (
+            {!slugUnlocked && !readOnly && !urlIsPermanent && (
               <button type="button" className="whitespace-nowrap rounded border px-3" onClick={() => setSlugUnlocked(true)}>
                 Change slug
               </button>
             )}
           </div>
-          {slugUnlocked && !readOnly && (
+          {urlIsPermanent && (
+            <p className="mt-1 text-xs text-gray-500">
+              This post has been published, so its URL is permanent — links and search rankings point at it.
+            </p>
+          )}
+          {slugUnlocked && !readOnly && !urlIsPermanent && (
             <p className="mt-1 text-xs text-amber-700">
-              Changing a published slug breaks its live URL and any links pointing at it.
+              Choose carefully: the URL becomes permanent once the post is published.
             </p>
           )}
         </div>

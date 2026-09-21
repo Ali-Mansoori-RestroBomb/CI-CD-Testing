@@ -126,6 +126,12 @@ export async function savePost({ postId, data, actor, note = '', aiGenerated = f
   if (next.slug !== undefined) {
     const slug = blogSlug(next.slug);
     if (!slug) throw fail('That slug reduces to nothing usable', 400);
+    // publishedAt is stamped on first publication and never cleared, so this
+    // holds after an unpublish too: the old address was public, and nothing
+    // redirects it. Until redirects exist, a published URL is permanent.
+    if (slug !== post.slug && post.publishedAt) {
+      throw fail(`This post has been published at /blog/${post.slug}, so its URL cannot change — links and search rankings point at it.`, 400);
+    }
     if (slug !== post.slug && (await BlogPost.exists({ slug, _id: { $ne: post._id } }))) {
       throw fail(`The slug "${slug}" is already taken by another post`, 400);
     }
