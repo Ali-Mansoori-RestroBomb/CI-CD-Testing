@@ -1,6 +1,8 @@
 import DailyAttendance, { ATTENDANCE_STATUSES, LEAVE_TYPES } from '../models/DailyAttendance.js';
 import { buildPrefillEntries, liveEmployments, createRegister } from '../services/attendancePrefill.service.js';
 import { businessDateIST } from '../services/drawerClose.service.js';
+import PayRun from '../models/PayRun.js';
+import { periodLabel } from '../services/payrollPeriod.service.js';
 
 const YMD = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -240,6 +242,32 @@ export async function reopenDay(req, res, next) {
     const doc = await DailyAttendance.findOne({ restaurantId, date });
     if (!doc) return res.status(404).json({ error: 'No register for this date' });
     if (doc.status !== 'locked') return res.status(400).json({ error: 'This day is not locked' });
+
+    /**
+     * A locked day inside an approved or paid pay run cannot be re-opened.
+     *
+     * The run has frozen this day's figures — and if it is paid, the money has
+     * left. Re-marking the register afterwards leaves it disagreeing with a
+     * payslip somebody has been handed, silently. Corrections ride the NEXT
+     * period as an explicit pay adjustment, which is the same argument C1
+     * makes for never deleting a ledger row: the wrong number was paid, and
+     * the record should say so rather than quietly stop being wrong.
+     *
+     * A DRAFT run imposes nothing. That window is exactly when corrections are
+     * cheap — the draft is recomputed from whatever the register says next.
+     */
+    const run = await PayRun.findOne({
+      restaurantId,
+      'period.year': date.getUTCFullYear(),
+      'period.month': date.getUTCMonth() + 1,
+      status: { $in: ['approved', 'paid'] },
+    }).select('status period').lean();
+    if (run) {
+      return res.status(409).json({
+        error: `${periodLabel(run.period)} payroll is already ${run.status}, so this day cannot be re-opened. Record the correction as a pay adjustment in the next period.`,
+        payRun: { status: run.status, period: run.period },
+      });
+    }
 
     doc.status = 'draft';
     doc.editHistory.push({
