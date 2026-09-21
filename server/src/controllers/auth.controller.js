@@ -15,7 +15,7 @@ import { normalizePhoneForLookup } from '../models/Customer.js';
 import { UAParser } from 'ua-parser-js';
 import Session from '../models/Session.js';
 import { setAuthCookie, AUTH_COOKIE } from '../services/cookieAuth.js';
-import { isCmsOnlyAdmin } from '../services/cmsAccess.js';
+import { isCmsOnlyAdmin, canUseCms } from '../services/cmsAccess.js';
 
 function hashOtp(otp) {
   return crypto.createHash('sha256').update(otp + (process.env.JWT_SECRET || '')).digest('hex');
@@ -538,6 +538,16 @@ export function superadminLogin(req, res, next) {
       ? 'This account is for the website CMS. Sign in at cms.restrobomb.com.'
       : null),
     backfillPermissions: true,
+  });
+}
+
+/** The website CMS app. Admits root and any admin holding a website permission. */
+export function cmsLogin(req, res, next) {
+  return adminLogin(req, res, next, {
+    gate: (admin) => (canUseCms(admin)
+      ? null
+      : 'This account does not have access to the website CMS.'),
+    backfillPermissions: false,
   });
 }
 

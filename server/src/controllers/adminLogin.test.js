@@ -106,4 +106,48 @@ describe('admin logins', () => {
       assert.equal(after.lastLoginAt, null);
     });
   });
+
+  describe('cmsLogin', () => {
+    test('admits a writer holding content', async () => {
+      await makeAdmin('writer', 'support', ['content']);
+      const res = await signIn(ctrl.cmsLogin, 'writer');
+      assert.equal(res._status, 200);
+      assert.ok(res._cookies.rb_auth);
+    });
+
+    test('admits an editor holding only content_publish', async () => {
+      await makeAdmin('editor', 'sales', ['content_publish']);
+      const res = await signIn(ctrl.cmsLogin, 'editor');
+      assert.equal(res._status, 200);
+    });
+
+    test('admits root', async () => {
+      await makeAdmin('boss', 'root', []);
+      const res = await signIn(ctrl.cmsLogin, 'boss');
+      assert.equal(res._status, 200);
+    });
+
+    test('refuses an admin holding neither website permission', async () => {
+      await makeAdmin('support', 'support', ['dashboard', 'restaurants']);
+      const res = await signIn(ctrl.cmsLogin, 'support');
+      assert.equal(res._status, 403);
+      assert.equal(res._body.error, 'This account does not have access to the website CMS.');
+      assert.equal(res._cookies.rb_auth, undefined);
+    });
+
+    test('never backfills: an admin with no permissions is refused and stays without any', async () => {
+      await makeAdmin('empty', 'support', []);
+      const res = await signIn(ctrl.cmsLogin, 'empty');
+      assert.equal(res._status, 403);
+      const after = await Admin.findOne({ username: 'empty' }).lean();
+      assert.deepEqual(after.permissions, []);
+    });
+
+    test('reports mustChangePassword so the app can send a new account to change it', async () => {
+      const a = await makeAdmin('fresh', 'support', ['content']);
+      await Admin.updateOne({ _id: a._id }, { $set: { mustChangePassword: true } });
+      const res = await signIn(ctrl.cmsLogin, 'fresh');
+      assert.equal(res._body.mustChangePassword, true);
+    });
+  });
 });
