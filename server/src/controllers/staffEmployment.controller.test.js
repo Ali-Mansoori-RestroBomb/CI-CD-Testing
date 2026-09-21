@@ -76,6 +76,32 @@ describe('listPeople', () => {
     const unset = res.body.find((p) => p.name === 'Unset');
     assert.equal(unset.employment, null);
   });
+
+  // Bank credentials are not wages. Wage visibility to a manager was a
+  // deliberate call; nobody made that call for payment credentials, and the
+  // underlying document must stay untouched by the read.
+  test('a manager sees a masked account and a blank IFSC; the owner sees both in full', async () => {
+    await StaffEmployment.updateOne(
+      { staffId },
+      { $set: { bankAccountNumber: '123456789012', bankIfsc: 'HDFC0001234' } }
+    );
+
+    const ownerRes = mockRes();
+    await ctrl.listPeople(asRole('owner'), ownerRes, next);
+    const ownerRow = ownerRes.body.find((p) => p.name === 'Ramesh');
+    assert.equal(ownerRow.employment.bankAccountNumber, '123456789012');
+    assert.equal(ownerRow.employment.bankIfsc, 'HDFC0001234');
+
+    const managerRes = mockRes();
+    await ctrl.listPeople(asRole('manager'), managerRes, next);
+    const managerRow = managerRes.body.find((p) => p.name === 'Ramesh');
+    assert.equal(managerRow.employment.bankAccountNumber, '••••9012');
+    assert.equal(managerRow.employment.bankIfsc, '');
+
+    const doc = await StaffEmployment.findOne({ staffId }).lean();
+    assert.equal(doc.bankAccountNumber, '123456789012', 'the underlying document must be unchanged');
+    assert.equal(doc.bankIfsc, 'HDFC0001234', 'the underlying document must be unchanged');
+  });
 });
 
 // Managers may SEE what people earn and may set someone up — designation,
@@ -376,5 +402,32 @@ describe('bank details', () => {
       await ctrl.upsertEmployment(asRole('owner', { dutyStart: '09:00', dutyEnd: '18:00', ...body }), res, next);
       assert.equal(res.statusCode, 400, `${JSON.stringify(body)} must be refused`);
     }
+  });
+
+  // Masking must not lock managers out of the parts of the form they DO own.
+  test('a manager saving duty timings without sending any bank field still succeeds', async () => {
+    await StaffEmployment.updateOne({ staffId }, { $set: { bankAccountNumber: '123456789012', bankIfsc: 'HDFC0001234' } });
+    const res = mockRes();
+    await ctrl.upsertEmployment(asRole('manager', {
+      dutyStart: '11:00', dutyEnd: '19:00', designation: 'Head cook',
+    }), res, next);
+    assert.equal(res.statusCode, 200);
+    const doc = await StaffEmployment.findOne({ staffId }).lean();
+    assert.equal(doc.dutyStart, '11:00');
+    assert.equal(doc.bankAccountNumber, '123456789012', 'untouched — the manager never sent it');
+  });
+
+  // The masked display value ("••••2345") must never be treated as an
+  // acceptable resend — it is not the real number, and a manager who submits
+  // it (whether by a client bug or by hand) must be refused exactly like any
+  // other attempted change to a payment credential.
+  test('a manager sending back the masked display value is refused 403, not written', async () => {
+    await StaffEmployment.updateOne({ staffId }, { $set: { bankAccountNumber: '123456789012' } });
+    const res = mockRes();
+    await ctrl.upsertEmployment(asRole('manager', {
+      dutyStart: '09:00', dutyEnd: '18:00', bankAccountNumber: '••••9012',
+    }), res, next);
+    assert.equal(res.statusCode, 403);
+    assert.equal((await StaffEmployment.findOne({ staffId }).lean()).bankAccountNumber, '123456789012');
   });
 });

@@ -11,11 +11,20 @@ const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
  * hiding the wage column. It has to be a role gate here.
  */
 const WAGE_FIELDS = ['wageBasis', 'wageAmount'];
-/** Bank details ride the same per-field owner gate as pay: the route is
- *  owner-or-manager because a manager legitimately edits duty timings, and an
- *  account number is not one. */
+/** Bank details ride the same per-field owner gate as pay ON WRITE — the
+ *  route is owner-or-manager because a manager legitimately edits duty
+ *  timings, and an account number is not one. Unlike pay, that gate is now
+ *  READ *and* write: `visibleEmployment` masks these for anyone who is not
+ *  the owner. Nobody ever made the wage-visibility call (relaxed to managers
+ *  on purpose) for payment credentials. */
 const BANK_FIELDS = ['bankAccountNumber', 'bankIfsc'];
 const OWNER_ONLY_FIELDS = [...WAGE_FIELDS, ...BANK_FIELDS];
+
+function maskAccountNumber(v) {
+  if (!v) return v ?? '';
+  const digits = String(v);
+  return `••••${digits.slice(-4)}`;
+}
 
 /**
  * Everyone who can reach this module may SEE pay; only the owner may change
@@ -23,12 +32,19 @@ const OWNER_ONLY_FIELDS = [...WAGE_FIELDS, ...BANK_FIELDS];
  * deliberately — a manager running attendance and payroll prep needs to see
  * the figures they are working against. The protection that matters, and
  * stays, is that nobody but the owner can CHANGE what someone is paid.
+ *
+ * Bank credentials did NOT get that relaxation. For a non-owner caller, mask
+ * `bankAccountNumber` to its last 4 digits and blank `bankIfsc` outright.
  */
-function visibleEmployment(emp) {
+function visibleEmployment(emp, isOwner) {
   if (!emp) return null;
   const out = { ...emp };
   delete out._id;
   delete out.__v;
+  if (!isOwner) {
+    out.bankAccountNumber = maskAccountNumber(out.bankAccountNumber);
+    out.bankIfsc = '';
+  }
   return out;
 }
 
@@ -45,6 +61,7 @@ function assertRestaurantMatch(req) {
 export async function listPeople(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
+    const isOwner = req.user?.role === 'owner'; // fails CLOSED on a missing/unexpected role
     const [staff, employments] = await Promise.all([
       Staff.find({ restaurantId })
         .select('name role phone email isActive deactivatedAt')
@@ -73,7 +90,7 @@ export async function listPeople(req, res, next) {
           role: s.role,
           isActive: s.isActive !== false,
           deactivatedAt: s.deactivatedAt ?? null,
-          employment: visibleEmployment(byStaffId.get(String(s._id))),
+          employment: visibleEmployment(byStaffId.get(String(s._id)), isOwner),
         }))
     );
   } catch (err) {
@@ -115,6 +132,16 @@ export async function upsertEmployment(req, res, next) {
      * them. It refuses — rather than silently dropping the field — because a
      * silent drop is exactly what let an earlier version return 200 while a
      * forged wage landed in the database.
+     *
+     * COUPLING: `visibleEmployment` now MASKS `bankAccountNumber` (last 4
+     * digits) and blanks `bankIfsc` for a non-owner. If a non-owner client
+     * ever echoes that masked/blank value back on save, it reads here as a
+     * "change" (it does not equal `existing[k]`) and this guard correctly
+     * refuses it 403 — including on an otherwise-legitimate duty-timing
+     * save. The client must omit bank fields entirely for a non-owner caller
+     * rather than resend what it was shown. Do not "fix" this guard to
+     * tolerate the masked/blank shape — that would let a manager overwrite a
+     * real account number with a masked stand-in.
      */
     if (!isOwner) {
       const changesOwnerOnly = OWNER_ONLY_FIELDS.some(
@@ -189,7 +216,7 @@ export async function upsertEmployment(req, res, next) {
       { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true }
     ).lean();
 
-    return res.json({ staffId, employment: visibleEmployment(doc) });
+    return res.json({ staffId, employment: visibleEmployment(doc, isOwner) });
   } catch (err) {
     if (err.status === 403) return res.status(403).json({ error: 'Forbidden' });
     if (err.name === 'ValidationError') return res.status(400).json({ error: err.message });

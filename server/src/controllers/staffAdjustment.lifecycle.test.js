@@ -290,6 +290,48 @@ describe('voidAdjustment', () => {
     await ctrl.voidAdjustment(owner(doc._id.toString(), { reason: 'b' }), res, next);
     assert.equal(res.statusCode, 400);
   });
+
+  // An approved hand-recorded row (payRunId still null, the schema default)
+  // is exactly the case void was built for — this must keep working.
+  test('an approved hand-recorded repayment still voids', async () => {
+    const doc = await pendingRow({
+      kind: 'repayment', paymentMode: 'cash', approval: { status: 'approved' },
+    });
+    const res = mockRes();
+    await ctrl.voidAdjustment(owner(doc._id.toString(), { reason: 'entered twice' }), res, next);
+    assert.equal(res.statusCode, 200);
+    assert.equal((await StaffAdjustment.findById(doc._id).lean()).voided.isVoided, true);
+  });
+
+  // A repayment stamped with a payRunId describes money already withheld
+  // from a wage that was paid — voiding it would re-arm a recovery that
+  // physically happened. Refuse with 400, and the row must stay unvoided.
+  test('an approved repayment written by a pay run cannot be voided', async () => {
+    const doc = await pendingRow({
+      kind: 'repayment', paymentMode: 'payroll', approval: { status: 'approved' },
+      payRunId: new mongoose.Types.ObjectId(),
+    });
+    const res = mockRes();
+    await ctrl.voidAdjustment(owner(doc._id.toString(), { reason: 'mistake' }), res, next);
+    assert.equal(res.statusCode, 400);
+    assert.match(res.body.error, /pay run/i);
+    const after = await StaffAdjustment.findById(doc._id).lean();
+    assert.equal(after.voided.isVoided, false, 'the row must still be unvoided in the database');
+  });
+
+  // Same rule for the over-recovery reversal a pay run writes as `advance`
+  // (`kind` alone does not identify a pay-run row — `payRunId` does).
+  test('an approved over-recovery advance written by a pay run cannot be voided', async () => {
+    const doc = await pendingRow({
+      kind: 'advance', paymentMode: 'payroll', approval: { status: 'approved' },
+      payRunId: new mongoose.Types.ObjectId(),
+    });
+    const res = mockRes();
+    await ctrl.voidAdjustment(owner(doc._id.toString(), { reason: 'mistake' }), res, next);
+    assert.equal(res.statusCode, 400);
+    const after = await StaffAdjustment.findById(doc._id).lean();
+    assert.equal(after.voided.isVoided, false);
+  });
 });
 
 describe('markIncentivePaid', () => {

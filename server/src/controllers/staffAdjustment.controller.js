@@ -310,10 +310,20 @@ export async function voidAdjustment(req, res, next) {
       if (doc.approval.status !== 'approved') {
         return res.status(400).json({ error: 'Only an approved adjustment can be voided' });
       }
+      // A row stamped with a payRunId was written by a pay run, describing
+      // money already withheld from a wage that was paid. Void was designed
+      // for hand-recorded rows, where "this was a mistake" is coherent — it
+      // is not coherent about a withholding that physically happened, and
+      // voiding it would re-arm the same recovery for next month's run.
+      if (doc.payRunId) {
+        return res.status(400).json({
+          error: 'This row was written by a pay run and cannot be voided — correct it with an adjustment instead',
+        });
+      }
       if (doc.voided.isVoided) return res.status(400).json({ error: 'Already voided' });
 
       const updated = await StaffAdjustment.findOneAndUpdate(
-        { _id: doc._id, restaurantId, 'approval.status': 'approved', 'voided.isVoided': false },
+        { _id: doc._id, restaurantId, 'approval.status': 'approved', 'voided.isVoided': false, payRunId: null },
         {
           $set: {
             voided: {
