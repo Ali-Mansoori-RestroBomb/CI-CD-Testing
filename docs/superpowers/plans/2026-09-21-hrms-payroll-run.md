@@ -1919,23 +1919,60 @@ export async function computeRun(req, res, next) {
 
     const draft = await buildDraft({ restaurantId, period });
 
-    const run = await PayRun.findOneAndUpdate(
-      { restaurantId, 'period.year': period.year, 'period.month': period.month },
-      {
-        $set: {
-          status: 'draft',
-          rulesSnapshot: draft.rulesSnapshot,
-          lines: draft.lines,
-          totals: draft.totals,
-          blockers: draft.blockers,
-          approval: { status: 'pending', by: null, byName: '', at: null, ledgerApplied: false },
-          paidAt: null, paymentMode: null, expenseId: null,
-          computedAt: new Date(),
-          computedBy: req.user?.id ?? null,
-        },
-      },
-      { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true }
-    ).lean();
+    const fields = {
+      status: 'draft',
+      rulesSnapshot: draft.rulesSnapshot,
+      lines: draft.lines,
+      totals: draft.totals,
+      blockers: draft.blockers,
+      approval: { status: 'pending', by: null, byName: '', at: null, ledgerApplied: false },
+      paidAt: null, paymentMode: null, expenseId: null,
+      computedAt: new Date(),
+      computedBy: req.user?.id ?? null,
+    };
+
+    /**
+     * The write is CONDITIONAL, and an upsert here was a real bug.
+     *
+     * The status check above happens before `buildDraft`, which is a
+     * multi-collection read and takes real time. An upsert filtered on
+     * `(restaurantId, period)` alone would therefore overwrite an approval
+     * that landed in that window — status back to draft, approval back to
+     * pending, `paidAt`/`paymentMode`/`expenseId` cleared — while the C1
+     * ledger rows written against that approval stayed behind. Same hazard
+     * `deleteRun` below closes, same way.
+     */
+    let run;
+    if (existing) {
+      run = await PayRun.findOneAndUpdate(
+        { _id: existing._id, restaurantId, status: 'draft' },
+        { $set: fields },
+        { new: true, runValidators: true }
+      ).lean();
+      if (!run) {
+        return res.status(409).json({
+          error: `${periodLabel(period)} stopped being a draft while this was computing. A correction rides the next period.`,
+        });
+      }
+    } else {
+      try {
+        const created = await PayRun.create({
+          restaurantId, period: { year: period.year, month: period.month }, ...fields,
+        });
+        run = created.toObject();
+      } catch (err) {
+        // The unique (restaurantId, period.year, period.month) index IS the
+        // contention signal, the same way ledgerLock.service.js treats a
+        // duplicate key as its own lock: another request created this month's
+        // run while this one was computing. A 409, never a 500.
+        if (err.code === 11000) {
+          return res.status(409).json({
+            error: `${periodLabel(period)} was just computed by another request. Refresh and try again.`,
+          });
+        }
+        throw err;
+      }
+    }
 
     return res.json({ run, label: periodLabel(period) });
   } catch (err) {
