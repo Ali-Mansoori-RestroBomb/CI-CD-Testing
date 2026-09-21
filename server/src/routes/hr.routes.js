@@ -10,6 +10,7 @@ import Restaurant from '../models/Restaurant.js';
 import * as attendance from '../controllers/attendance.controller.js';
 import * as people from '../controllers/staffEmployment.controller.js';
 import * as adjustments from '../controllers/staffAdjustment.controller.js';
+import * as payroll from '../controllers/payroll.controller.js';
 import * as kiosks from '../controllers/hrKiosk.controller.js';
 import * as selfMark from '../controllers/selfMark.controller.js';
 import * as attendanceMarks from '../controllers/attendanceMarks.controller.js';
@@ -74,6 +75,23 @@ router.post('/:restaurantId/hr/adjustments/:id/approve', ...gate(...requireOwner
 router.post('/:restaurantId/hr/adjustments/:id/reject', ...gate(...requireOwner), validateObjectId('id'), adjustments.rejectAdjustment);
 router.post('/:restaurantId/hr/adjustments/:id/void', ...gate(...requireOwner), validateObjectId('id'), adjustments.voidAdjustment);
 router.post('/:restaurantId/hr/adjustments/:id/mark-paid', ...gate(...requireOwner), validateObjectId('id'), adjustments.markIncentivePaid);
+
+/**
+ * Payroll (C3). OWNER-ONLY, every route, INCLUDING THE READS.
+ *
+ * Not the usual `requireOwnerOrManager`: every payroll line carries a wage,
+ * and the `hr` permission module declares exactly one segment, so `hr:view`
+ * grants every GET in the module — there is no tick a restaurant could clear
+ * that hides the wage column from a manager. A route gate is the only place
+ * that distinction can be made. Same reasoning that put compensation in
+ * `StaffEmployment` instead of `Staff`.
+ *
+ * `moduleForPath` still resolves these to the `hr` module: it keys off the
+ * first path segment after the restaurant id, which is literally `hr`. No
+ * config change, and routeCoverage passes unaltered.
+ */
+router.get('/:restaurantId/hr/payroll/rules', ...gate(...requireOwner), payroll.getRules);
+router.put('/:restaurantId/hr/payroll/rules', ...gate(...requireOwner), payroll.putRules);
 
 // HR self-marking kiosks (project B). Under /:restaurantId/hr/ like everything
 // else in this module — NOT /restaurants/me/, which print-agent pairing uses:

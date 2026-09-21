@@ -629,6 +629,61 @@ const RestaurantSchema = new Schema(
         // mark from the next town while still reading as switched on.
         fenceMeters: { type: Number, default: 10, min: 1, max: 200 },
       },
+
+      /**
+       * C2's deduction rules (spec: 2026-09-18-hrms-payroll-run-design.md).
+       *
+       * A closed set of named knobs, not a rule list and not a condition
+       * builder: adding a rule means shipping code, which is the trade taken
+       * deliberately — a general DSL is where this feature reliably balloons
+       * and no restaurant has asked for one.
+       *
+       * The defaults MIRROR `PAYROLL_RULE_DEFAULTS` in
+       * services/payrollRules.service.js and must stay identical. They are
+       * restated rather than imported because that module is pure and must
+       * never be reachable from a mongoose file; the guard against drift is
+       * payrollRules.endpoint.test.js, which asserts an unsaved restaurant
+       * reads exactly the engine's defaults.
+       *
+       * Owner-only, through GET/PUT /:restaurantId/hr/payroll/rules. NOT
+       * through PATCH /restaurants/me, which is owner-or-manager and whose
+       * settings block has no whitelist — see the `delete incoming.payroll`
+       * in restaurant.controller.js and payrollSettingsGuard.test.js.
+       *
+       * Wrapped in `type: { ... }, default: undefined` rather than left as a
+       * bare nested object (contrast `hrSelfMarking` above): a bare nested
+       * object's per-field defaults are materialised into the document the
+       * moment ANY restaurant is created, before any owner ever visits the
+       * rules screen — verified against this exact schema with mongodb-memory-
+       * server. That would make `absenceDeduction` read back as `'full_day'`
+       * on a restaurant that has never saved rules, which is indistinguishable
+       * from a save the owner never made and breaks
+       * payrollRules.endpoint.test.js's "a value outside the enum is refused
+       * ... and nothing is written" case. `default: undefined` keeps the whole
+       * object absent until `putRules` explicitly writes it — the same reason
+       * `kitchen.stations` and `serviceAreas` above use `type: [...], default:
+       * undefined` instead of a bare array. The per-field defaults below are
+       * unchanged and still mirror `PAYROLL_RULE_DEFAULTS` exactly.
+       */
+      payroll: {
+        type: {
+          lateGraceMinutes: { type: Number, default: 10, min: 0, max: 720 },
+          latesPerDayCut: { type: Number, default: 3, min: 0, max: 31 },
+          absenceDeduction: { type: String, enum: ['full_day', 'none'], default: 'full_day' },
+          halfDayThresholdHours: { type: Number, default: 4, min: 0, max: 24 },
+          overtimeMultiplier: { type: Number, default: 1.5, min: 0, max: 5 },
+          paidLeavePerYear: { type: Number, default: 12, min: 0, max: 365 },
+          leaveResetOn: {
+            type: String,
+            enum: ['financial_year', 'calendar_year', 'joining_anniversary'],
+            default: 'financial_year',
+          },
+          monthlyDaysBasis: { type: String, enum: ['calendar', 'fixed_30'], default: 'calendar' },
+          advanceRecoveryMode: { type: String, enum: ['full', 'capped_percent'], default: 'full' },
+          advanceRecoveryMaxPercent: { type: Number, default: 50, min: 0, max: 100 },
+        },
+        default: undefined,
+      },
     },
     onboarding: {
       phase: {

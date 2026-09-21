@@ -161,6 +161,19 @@ export async function patchMe(req, res, next) {
     }
     if (req.body.settings && typeof req.body.settings === 'object') {
       const incoming = { ...req.body.settings };
+      /**
+       * Payroll rules are NOT editable here.
+       *
+       * This route is owner-or-manager and its settings block has no
+       * whitelist — `updates.settings = { ...current.settings, ...incoming }`
+       * below writes whatever arrives. `settings.payroll` decides what every
+       * member of staff is paid and has its own owner-only endpoint
+       * (`PUT /:restaurantId/hr/payroll/rules`), so accepting it here would
+       * make that gate decorative. Dropped rather than refused: the settings
+       * screen may legitimately echo a whole `settings` object back, and a
+       * 403 on an unrelated save would be a bug of its own.
+       */
+      delete incoming.payroll;
       if (Array.isArray(incoming.charges)) {
         incoming.charges = incoming.charges
           .filter((c) => c && typeof c.name === 'string' && c.name.trim()
