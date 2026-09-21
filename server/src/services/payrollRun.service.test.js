@@ -168,10 +168,16 @@ describe('buildDraft — the C1 ledger', () => {
       approval: { status: 'approved' },
     });
 
-    const line = lineFor(await buildDraft({ restaurantId: rid, period: PERIOD }), staffId);
+    const draft = await buildDraft({ restaurantId: rid, period: PERIOD });
+    const line = lineFor(draft, staffId);
     assert.equal(line.earnings.incentives, 500);
     assert.equal(line.grossBeforeRecovery, 30500);
     assert.ok(line.adjustmentIds.map(String).includes(String(inc._id)));
+    // An incentive is earnings, so it belongs in the run-level gross the same
+    // way it belongs in the line's — a totals figure that only ever summed
+    // grossBeforeRecovery would still read 30500 here and hide nothing.
+    assert.equal(draft.totals.incentives, 500);
+    assert.equal(draft.totals.gross, 30500);
   });
 
   test('a PENDING incentive is a request and is not paid', async () => {
@@ -282,9 +288,19 @@ describe('buildDraft — leave entitlement across the year', () => {
       { $set: { 'entries.0.status': 'leave', 'entries.0.leaveType': 'casual', 'entries.0.leavePaid': null } },
     );
 
-    const line = lineFor(await buildDraft({ restaurantId: rid, period: PERIOD }), staffId);
+    const draft = await buildDraft({ restaurantId: rid, period: PERIOD });
+    const line = lineFor(draft, staffId);
     assert.equal(line.dayCounts.unpaidLeave, 1, 'the allowance was spent in August');
     assert.ok(line.deductions.some((d) => d.ruleKey === 'unpaid_leave'));
+    // The trap the spec names by name: totals.gross is earnings BEFORE
+    // deductions (the whole 30000 wage), never a sum of grossBeforeRecovery
+    // (which is already net of the day this deduction took back). Asserting
+    // all three together is what makes the two meanings visibly different
+    // numbers in one block, so a loader that summed the wrong figure fails
+    // here instead of passing silently.
+    assert.equal(draft.totals.gross, 30000);
+    assert.equal(draft.totals.deductions, 1000);
+    assert.equal(line.grossBeforeRecovery, 29000);
   });
 
   test('leave from BEFORE the entitlement window does not count against it', async () => {
@@ -321,6 +337,28 @@ describe('buildDraft — leave entitlement across the year', () => {
 
     const line = lineFor(await buildDraft({ restaurantId: rid, period: PERIOD }), staffId);
     assert.equal(line.dayCounts.paidLeave, 1, 'August was on the person, not on the allowance');
+  });
+
+  // A draft day is a register somebody is still editing, not payroll input —
+  // the same rule the current month's own lock status enforces, extended to
+  // whatever an EARLIER month's leave count is read from. A row still open in
+  // August must not spend an allowance the manager could still edit away.
+  test('a DRAFT register from an earlier month never consumes the allowance', async () => {
+    await Restaurant.updateOne({ _id: rid }, { $set: { 'settings.payroll.paidLeavePerYear': 1 } });
+    const { staffId } = await seedPerson(rid, 'Ramesh');
+    await DailyAttendance.create({
+      restaurantId: rid, date: utc(4, 2026, 8), status: 'draft',
+      entries: [{ staffId, status: 'leave', leaveType: 'casual', leavePaid: null }],
+    });
+    await seedWholeMonth(rid, [staffId]);
+    await DailyAttendance.updateOne(
+      { restaurantId: rid, date: utc(9) },
+      { $set: { 'entries.0.status': 'leave', 'entries.0.leaveType': 'casual', 'entries.0.leavePaid': null } },
+    );
+
+    const line = lineFor(await buildDraft({ restaurantId: rid, period: PERIOD }), staffId);
+    assert.equal(line.dayCounts.paidLeave, 1, 'the still-open August register spent nothing');
+    assert.equal(line.dayCounts.unpaidLeave, 0);
   });
 });
 
