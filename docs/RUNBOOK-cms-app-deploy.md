@@ -89,11 +89,15 @@ its feed at `/api/v1/cms/build/*` is unchanged.
    Static Pages loads.
 4. Same account at `https://app.restrobomb.com/superadmin/login` → refused with
    "This account is for the website CMS. Sign in at cms.restrobomb.com."
-5. Root signs in at both.
-6. Round-trip one change: edit a page's meta description → Save → Submit for
+5. Root signs in at both, separately — signing in to one does not sign in to
+   the other.
+6. With the SEO account signed in at the CMS, open
+   `https://app.restrobomb.com/superadmin` in the same browser → the login
+   page, not the admin shell.
+7. Round-trip one change: edit a page's meta description → Save → Submit for
    review → preview builds → Approve (as an editor) → the build card shows the
    live build finish.
-7. The dashboard's superadmin sidebar has no Blog Posts / Static Pages links.
+8. The dashboard's superadmin sidebar has no Blog Posts / Static Pages links.
 
 ## Creating SEO accounts
 
@@ -103,10 +107,25 @@ Superadmin → Admins → new admin, role **Support**, tick only **Website — w
 
 ## Known behaviour
 
-The session cookie is shared with the dashboard (it lives on
-`api.restrobomb.com`). Signing in to the CMS in a browser that is signed in to
-the dashboard as someone else replaces that session, and signing out of either
-signs out of both.
+The CMS and the dashboard keep separate sessions: the CMS signs in with its
+own `rb_cms_auth` cookie, the dashboard with `rb_auth`. Signing in or out of
+one never affects the other, a CMS session never opens the dashboard, and a
+dashboard session never opens the CMS editor API.
+
+**Existing dashboard sessions of website-only admins survive the deploy.** A
+content-only admin who signed in to `app.restrobomb.com` before this release
+keeps that `rb_auth` session until it expires (up to 8 hours) and can still
+see the dashboard shell (every call 403s). Admin tokens are not checked
+against the database, so neither this release nor deleting or deactivating
+an admin revokes one early. If that matters on the day, deploy outside
+working hours or rotate `JWT_SECRET` (signs every admin out).
+
+Unsaved edits: both editors ask before a reload, tab close or in-app link
+throws away changes. The browser's own Back button is not covered.
+
+A published blog post's URL (slug) is permanent — the editor no longer offers
+"Change slug" once a post has been published, even after unpublishing. There
+are no redirects yet.
 
 A wave-1 page (Home, Pricing, FAQ, Glossary, Privacy, Terms, Book a demo, Blog
 index) refuses a save with "This page has no live content yet — run the seed
