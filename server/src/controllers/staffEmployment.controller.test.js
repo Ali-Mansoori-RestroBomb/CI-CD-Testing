@@ -317,3 +317,48 @@ describe('upsertEmployment', () => {
     assert.equal(doc.exitedOn, null, 'the inverted pair must not be written');
   });
 });
+
+describe('bank details', () => {
+  // Same reasoning as the wage fields: a manager may set someone up, but
+  // account numbers are what the payout sheet pays into, so only the owner
+  // changes them. Per-field, because the route is owner-or-manager.
+  test('the owner can set them and they round-trip', async () => {
+    const res = mockRes();
+    await ctrl.upsertEmployment(asRole('owner', {
+      dutyStart: '09:00', dutyEnd: '18:00', bankAccountNumber: '123456789012', bankIfsc: 'HDFC0001234',
+    }), res, next);
+    assert.equal(res.statusCode, 200);
+    const doc = await StaffEmployment.findOne({ staffId }).lean();
+    assert.equal(doc.bankAccountNumber, '123456789012');
+    assert.equal(doc.bankIfsc, 'HDFC0001234');
+  });
+
+  test('a manager cannot change an account number', async () => {
+    await StaffEmployment.updateOne({ staffId }, { $set: { bankAccountNumber: '123456789012' } }, { upsert: false });
+    const res = mockRes();
+    await ctrl.upsertEmployment(asRole('manager', {
+      dutyStart: '09:00', dutyEnd: '18:00', bankAccountNumber: '999999999999',
+    }), res, next);
+    assert.equal(res.statusCode, 403);
+    assert.equal((await StaffEmployment.findOne({ staffId }).lean()).bankAccountNumber, '123456789012');
+  });
+
+  test('a manager resending the STORED account number is not refused', async () => {
+    await StaffEmployment.updateOne({ staffId }, { $set: { bankAccountNumber: '123456789012' } });
+    const res = mockRes();
+    await ctrl.upsertEmployment(asRole('manager', {
+      dutyStart: '09:00', dutyEnd: '18:00', bankAccountNumber: '123456789012', designation: 'Head cook',
+    }), res, next);
+    assert.equal(res.statusCode, 200);
+  });
+
+  test('an unusable IFSC or account number is refused with 400', async () => {
+    for (const body of [
+      { bankIfsc: 'NOTANIFSC' }, { bankAccountNumber: '12ab' }, { bankAccountNumber: '1234567890123456789012' },
+    ]) {
+      const res = mockRes();
+      await ctrl.upsertEmployment(asRole('owner', { dutyStart: '09:00', dutyEnd: '18:00', ...body }), res, next);
+      assert.equal(res.statusCode, 400, `${JSON.stringify(body)} must be refused`);
+    }
+  });
+});

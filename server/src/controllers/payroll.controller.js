@@ -12,6 +12,10 @@ import Expense from '../models/Expense.js';
 import ExpenseCategory from '../models/ExpenseCategory.js';
 import { PAY_RUN_PAYMENT_MODES } from '../models/PayRun.js';
 import { generatePayslipPdf } from '../services/payslip.service.js';
+import { stringify } from 'csv-stringify/sync';
+import StaffEmployment from '../models/StaffEmployment.js';
+import { buildPayoutRows, PAYOUT_COLUMNS } from '../services/payoutSheet.service.js';
+import { csvSafe } from './dataExport.controller.js';
 
 const RULE_KEYS = Object.keys(PAYROLL_RULE_DEFAULTS);
 
@@ -594,6 +598,41 @@ export async function payslip(req, res, next) {
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="payslip-${slug}-${stamp}.pdf"`);
     return res.send(buffer);
+  } catch (err) {
+    return respondToError(err, res, next);
+  }
+}
+
+/**
+ * The payout sheet. Approved or paid runs only — a draft is not something to
+ * pay from.
+ *
+ * `csvSafe` is imported rather than re-implemented: a staff name is free text
+ * and a spreadsheet executes a cell beginning `=`, `+`, `-` or `@`. One
+ * definition of that guard, in `dataExport.controller.js`, is the point —
+ * a second copy is how one of them stops being fixed.
+ */
+export async function payoutSheet(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const run = await scopedRun(req).lean();
+    if (!run) return res.status(404).json({ error: 'No such pay run' });
+    if (run.status === 'draft') {
+      return res.status(400).json({ error: 'A payout sheet is only available once the run is approved' });
+    }
+
+    const employments = await StaffEmployment.find({ restaurantId })
+      .select('staffId bankAccountNumber bankIfsc').lean();
+    const rows = buildPayoutRows({ run, employments }).map((row) => {
+      const safe = {};
+      for (const key of PAYOUT_COLUMNS) safe[key] = csvSafe(row[key]);
+      return safe;
+    });
+
+    const stamp = `${run.period.year}-${String(run.period.month).padStart(2, '0')}`;
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="payout-${stamp}.csv"`);
+    return res.send(stringify(rows, { header: true, columns: PAYOUT_COLUMNS }));
   } catch (err) {
     return respondToError(err, res, next);
   }

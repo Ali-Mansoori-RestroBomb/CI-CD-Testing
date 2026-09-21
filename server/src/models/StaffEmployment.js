@@ -46,6 +46,17 @@ const StaffEmploymentSchema = new Schema(
      */
     wageBasis: { type: String, enum: WAGE_BASES },
     wageAmount: { type: Number, min: 0 },
+    /**
+     * Where the payout sheet pays. OPTIONAL and owner-only to change, on the
+     * same per-field guard the wage fields already use — an account number is
+     * not a duty timing.
+     *
+     * Payouts end at a sheet: there is no bank connection and no automated
+     * transfer, so nothing here is ever sent anywhere. The owner reads these
+     * numbers off the CSV and pays however they already pay.
+     */
+    bankAccountNumber: { type: String, trim: true, default: '' },
+    bankIfsc: { type: String, trim: true, uppercase: true, default: '' },
     dutyStart: { ...hhmm, required: true },
     dutyEnd: { ...hhmm, required: true },
     /** 0 = Sunday … 6 = Saturday. An array because some staff get two offs;

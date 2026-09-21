@@ -11,6 +11,11 @@ const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
  * hiding the wage column. It has to be a role gate here.
  */
 const WAGE_FIELDS = ['wageBasis', 'wageAmount'];
+/** Bank details ride the same per-field owner gate as pay: the route is
+ *  owner-or-manager because a manager legitimately edits duty timings, and an
+ *  account number is not one. */
+const BANK_FIELDS = ['bankAccountNumber', 'bankIfsc'];
+const OWNER_ONLY_FIELDS = [...WAGE_FIELDS, ...BANK_FIELDS];
 
 /**
  * Everyone who can reach this module may SEE pay; only the owner may change
@@ -103,11 +108,11 @@ export async function upsertEmployment(req, res, next) {
      * forged wage landed in the database.
      */
     if (!isOwner) {
-      const changesWage = WAGE_FIELDS.some(
+      const changesOwnerOnly = OWNER_ONLY_FIELDS.some(
         (k) => Object.hasOwn(b, k) && b[k] != null && b[k] !== existing?.[k]
       );
-      if (changesWage) {
-        return res.status(403).json({ error: 'Only the owner can change wages' });
+      if (changesOwnerOnly) {
+        return res.status(403).json({ error: 'Only the owner can change wages or bank details' });
       }
     }
 
@@ -118,6 +123,16 @@ export async function upsertEmployment(req, res, next) {
     }
     if (b.wageAmount != null && (!Number.isFinite(b.wageAmount) || b.wageAmount < 0)) {
       return res.status(400).json({ error: 'wageAmount must be a number 0 or more' });
+    }
+    // Refused rather than stored malformed: a wrong IFSC is a payment that
+    // bounces days later, by which time the payslip says it was paid.
+    const IFSC = /^[A-Z]{4}0[A-Z0-9]{6}$/;
+    if (b.bankIfsc != null && String(b.bankIfsc).trim() !== '' && !IFSC.test(String(b.bankIfsc).trim().toUpperCase())) {
+      return res.status(400).json({ error: 'bankIfsc must look like HDFC0001234' });
+    }
+    if (b.bankAccountNumber != null && String(b.bankAccountNumber).trim() !== ''
+        && !/^\d{9,18}$/.test(String(b.bankAccountNumber).trim())) {
+      return res.status(400).json({ error: 'bankAccountNumber must be 9 to 18 digits' });
     }
     for (const key of ['dutyStart', 'dutyEnd']) {
       if (!HHMM.test(String(b[key] || ''))) return res.status(400).json({ error: `${key} must be HH:mm` });
@@ -154,7 +169,7 @@ export async function upsertEmployment(req, res, next) {
     // `undefined` unconditionally would erase an existing wage the moment
     // anyone saved the form without it — silent data loss on a field only the
     // owner can restore.
-    for (const key of WAGE_FIELDS) {
+    for (const key of OWNER_ONLY_FIELDS) {
       if (Object.hasOwn(b, key)) update[key] = b[key];
     }
 
