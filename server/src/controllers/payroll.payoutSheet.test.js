@@ -49,7 +49,30 @@ describe('GET /:runId/payout-sheet', () => {
     const lines = String(res.body).trim().split('\n');
     assert.equal(lines[0].trim(), 'name,accountNumber,ifsc,amount,reference');
     assert.equal(lines.length, 2);
-    assert.match(lines[1], /Ramesh,123456789012,HDFC0001234,30000/);
+    // A6: the account number is prefixed with a leading tab so a spreadsheet
+    // reads it as text, not a number coerced to scientific notation.
+    assert.match(lines[1], /Ramesh,\t123456789012,HDFC0001234,30000/);
+  });
+
+  // A6: an 18-digit account number with leading zeros — the exact shape
+  // Excel/Sheets render as `1.23457E+17`, keeping 15 significant digits and
+  // dropping leading zeros, if it is not forced to text — comes out of the
+  // endpoint with the tab and every digit intact, and a staff NAME beginning
+  // `=` is still prefixed `'` (csvSafe still guards every other column).
+  test('a long account number with leading zeros survives the endpoint intact, tab and all', async () => {
+    await StaffEmployment.updateOne({ staffId }, { $set: { bankAccountNumber: '000123456789012345' } });
+    const { staffId: eqStaff } = await seedPerson(rid, '=cmd');
+    await DailyAttendance.updateMany(
+      { restaurantId: rid },
+      { $push: { entries: { staffId: eqStaff, status: 'present', inTime: '09:00', lateMinutes: 0, incomplete: false } } }
+    );
+    await StaffEmployment.updateOne({ staffId: eqStaff }, { $set: { bankAccountNumber: '000123456789012345' } });
+
+    const run = await approvedRun();
+    const res = await sheet(run._id);
+    const raw = String(res.body);
+    assert.match(raw, /Ramesh,\t000123456789012345,HDFC0001234,30000/, 'the tab and all 18 digits are intact');
+    assert.match(raw, /'=cmd,\t000123456789012345/, 'the NAME column is still guarded by csvSafe');
   });
 
   test('a draft run has no sheet — a draft is not a thing to pay from', async () => {
@@ -75,6 +98,18 @@ describe('GET /:runId/payout-sheet', () => {
     const run = await approvedRun();
     const res = await sheet(run._id);
     assert.match(String(res.body), /"'=HYPERLINK/, 'the cell must be prefixed so a spreadsheet treats it as text');
+  });
+
+  // A4: same guard as the payslip — a half-approved run (approved status,
+  // `approval.ledgerApplied: false`) must refuse the payout sheet too, since
+  // `line.netPay` on it is still the unlocked preview figure.
+  test('a half-approved run (approved but ledger not applied) refuses a payout sheet', async () => {
+    const run = await approvedRun();
+    await PayRun.updateOne({ _id: run._id }, { $set: { 'approval.ledgerApplied': false } });
+
+    const res = await sheet(run._id);
+    assert.equal(res.statusCode, 409);
+    assert.equal(res.body.error, 'This pay run is not fully approved yet — approve it again to finish');
   });
 
   test("another restaurant's run does not resolve", async () => {

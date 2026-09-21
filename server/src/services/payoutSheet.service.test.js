@@ -15,13 +15,25 @@ const line = (over = {}) => ({ staffId: 'S1', name: 'Ramesh', netPay: 27500, ...
 const emp = (over = {}) => ({ staffId: 'S1', bankAccountNumber: '123456789012', bankIfsc: 'HDFC0001234', ...over });
 
 describe('buildPayoutRows', () => {
-  test('one row per person, with the net figure and a reference', () => {
+  // A6: a bare 16-18 digit account number is exactly what Excel/Sheets coerce
+  // to scientific notation, keeping 15 significant digits and dropping
+  // leading zeros. A leading tab forces spreadsheet software to read the
+  // cell as text instead — the fix ruled on for N5.
+  test('one row per person, with the net figure, a reference, and a tab-prefixed account number', () => {
     const rows = buildPayoutRows({ run: run([line()]), employments: [emp()] });
     assert.equal(rows.length, 1);
     assert.deepEqual(rows[0], {
-      name: 'Ramesh', accountNumber: '123456789012', ifsc: 'HDFC0001234',
+      name: 'Ramesh', accountNumber: '\t123456789012', ifsc: 'HDFC0001234',
       amount: 27500, reference: 'PAYROLL-2026-09-Ramesh',
     });
+  });
+
+  test('an 18-digit account number with leading zeros survives intact behind the tab', () => {
+    const rows = buildPayoutRows({
+      run: run([line()]),
+      employments: [emp({ bankAccountNumber: '000123456789012345' })],
+    });
+    assert.equal(rows[0].accountNumber, '\t000123456789012345');
   });
 
   test('the columns are fixed and in a stated order', () => {

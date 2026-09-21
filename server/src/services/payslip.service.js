@@ -111,7 +111,12 @@ export function generatePayslipPdf({ restaurant, period, line }) {
   }
   divider();
 
-  row('Gross for the month', money(line.grossBeforeRecovery), { bold: true });
+  // A5 (finding M5): this row sits AFTER the deductions block and is
+  // earnings minus deductions (`grossBeforeRecovery` — everything owed
+  // before advance recovery). "Gross for the month" reads as the
+  // pre-deduction figure printed two rows above it — relabelled to say what
+  // it actually is.
+  row('Earnings less deductions', money(line.grossBeforeRecovery), { bold: true });
   if (line.advanceRecovered) row('Advance recovered', `- ${money(line.advanceRecovered)}`);
   if (line.overRecoveryReturned) row('Excess recovery returned', money(line.overRecoveryReturned));
   divider();

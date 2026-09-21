@@ -64,6 +64,22 @@ describe('GET /:runId/payslip/:staffId', () => {
     assert.equal(res.statusCode, 404);
   });
 
+  // A4: `approveRun` flips draft -> approved BEFORE the ledger write, so a
+  // `LedgerBusyError` mid-loop can leave an `approved` run with
+  // `approval.ledgerApplied: false` and pre-ledger preview figures on its
+  // lines. `payslip` must refuse that state the same way `payRun` already
+  // does, not hand out a document built from unlocked numbers.
+  test('a half-approved run (approved but ledger not applied) refuses a payslip', async () => {
+    const run = await draftRun();
+    const a = mockRes();
+    await ctrl.approveRun(ownerReq(rid, { params: { runId: String(run._id) } }), a, next);
+    await PayRun.updateOne({ _id: run._id }, { $set: { 'approval.ledgerApplied': false } });
+
+    const res = await slip(run._id, staffId);
+    assert.equal(res.statusCode, 409);
+    assert.equal(res.body.error, 'This pay run is not fully approved yet — approve it again to finish');
+  });
+
   test("another restaurant's run does not resolve", async () => {
     const run = await draftRun();
     const other = await seedRestaurant();

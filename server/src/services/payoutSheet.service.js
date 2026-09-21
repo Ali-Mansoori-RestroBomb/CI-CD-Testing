@@ -31,10 +31,19 @@ export function buildPayoutRows({ run, employments }) {
       // since two people can share both a name AND a bank account number,
       // e.g. neither has bank details on file yet).
       const slug = String(line.name || '').trim() || `staff-${String(line.staffId).slice(-6)}`;
+      // A6 (finding N5): a bare 16-18 digit account number is exactly what
+      // Excel/Sheets coerce to `1.23457E+17`, keeping 15 significant digits
+      // and dropping leading zeros — the one column this sheet exists to
+      // carry, silently corrupted. A leading TAB forces a spreadsheet to
+      // read the cell as text (the `="<digits>"` form does not survive
+      // `csv-stringify`, which escapes the embedded quotes to
+      // `"=""123"""` and Excel shows the literal). An empty value stays
+      // empty — nothing to protect and no reason to print a bare tab.
+      const accountNumber = emp.bankAccountNumber ? `\t${emp.bankAccountNumber}` : '';
       return {
         staffId: line.staffId,
         name: line.name || '',
-        accountNumber: emp.bankAccountNumber || '',
+        accountNumber,
         ifsc: emp.bankIfsc || '',
         amount: line.netPay,
         reference: `PAYROLL-${stamp}-${slug}`,

@@ -7,6 +7,8 @@ import PayRun from '../models/PayRun.js';
 import LedgerLock from '../models/LedgerLock.js';
 import Expense from '../models/Expense.js';
 import ExpenseCategory from '../models/ExpenseCategory.js';
+import StaffAdjustment from '../models/StaffAdjustment.js';
+import { monthBounds } from '../services/payrollPeriod.service.js';
 import * as ctrl from './payroll.controller.js';
 import {
   wipe, seedRestaurant, seedPerson, seedWholeMonth, salaryCategory, mockRes, next, ownerReq,
@@ -98,6 +100,73 @@ describe('POST /:runId/pay', () => {
     assert.equal(String(res.body.run.expenseId), String(expenses[0]._id));
   });
 
+  // A1: the expense is the wage EARNED (Σ grossBeforeRecovery), not net pay.
+  // An advance recovery makes net pay diverge from gross — this run pays
+  // Ramesh 30000 in wages and recovers 4000 of an earlier advance, so net is
+  // 26000 but the labour cost is still the full 30000 earned.
+  test('the expense posts the wage EARNED (Σ grossBeforeRecovery), not net pay — an advance recovery must not shrink Labour %', async () => {
+    await StaffAdjustment.create({
+      restaurantId: rid, staffId, kind: 'advance', amount: 4000, paymentMode: 'cash',
+      approval: { status: 'approved' },
+    });
+    const run = await approvedRun();
+    assert.equal(run.totals.netPay, 26000, 'sanity: net pay is depressed by the recovery');
+    assert.equal(run.lines[0].grossBeforeRecovery, 30000, 'sanity: gross is the full wage earned');
+
+    const res = await pay(run._id);
+    assert.equal(res.statusCode, 200);
+    const expenses = await Expense.find({ restaurantId: rid }).lean();
+    assert.equal(expenses.length, 1);
+    assert.equal(expenses[0].amount, 30000, 'the wage earned, not the 26000 net pay');
+  });
+
+  // A1: `needsExpense` must switch to the same figure — a run whose net is 0
+  // because an advance recovered the entire wage still has a labour cost.
+  test('a run recovered down to zero net pay still posts an expense for the wage earned', async () => {
+    await StaffAdjustment.create({
+      restaurantId: rid, staffId, kind: 'advance', amount: 30000, paymentMode: 'cash',
+      approval: { status: 'approved' },
+    });
+    const run = await approvedRun();
+    assert.equal(run.totals.netPay, 0, 'sanity: the whole wage was recovered');
+    assert.equal(run.lines[0].grossBeforeRecovery, 30000, 'sanity: the labour cost is still the full wage');
+
+    const res = await pay(run._id);
+    assert.equal(res.statusCode, 200);
+    assert.ok(res.body.run.expenseId, 'a run with zero net pay but real gross still needs an expense');
+    const expenses = await Expense.find({ restaurantId: rid }).lean();
+    assert.equal(expenses.length, 1);
+    assert.equal(expenses[0].amount, 30000);
+  });
+
+  // A2: a cash pay run must not be charged against that day's till — the
+  // expense is a month of wages, not a same-day cash event.
+  test('the payroll expense is always posted against the reserve, never the drawer', async () => {
+    const run = await approvedRun();
+    const res = await pay(run._id, { paymentMode: 'cash' });
+    assert.equal(res.statusCode, 200);
+    const expenses = await Expense.find({ restaurantId: rid }).lean();
+    assert.equal(expenses.length, 1);
+    assert.equal(expenses[0].cashSource, 'reserve', 'never counted against the drawer, cash or otherwise');
+  });
+
+  // A3: the expense is dated to the month it PAYS FOR (accrual), not the day
+  // it was paid — otherwise Labour % lands in the month after the one it
+  // describes.
+  test('the payroll expense is dated to the last day of the period it pays for, not the day it was paid', async () => {
+    const run = await approvedRun();
+    const res = await pay(run._id);
+    assert.equal(res.statusCode, 200);
+    const expenses = await Expense.find({ restaurantId: rid }).lean();
+    assert.equal(expenses.length, 1);
+    const expected = monthBounds(2026, 9).to;
+    assert.equal(new Date(expenses[0].occurredAt).toISOString(), expected.toISOString());
+    assert.notEqual(
+      new Date(expenses[0].occurredAt).toISOString(), new Date(res.body.run.paidAt).toISOString(),
+      'occurredAt must not equal paidAt — the run keeps paidAt separately for cash flow',
+    );
+  });
+
   test('paying twice is refused and posts no second expense', async () => {
     const run = await approvedRun();
     await pay(run._id);
@@ -140,9 +209,16 @@ describe('POST /:runId/pay', () => {
     assert.equal((await PayRun.findById(run._id).lean()).status, 'approved');
   });
 
+  // A1 changed what "nothing to pay" means: `needsExpense` now reads
+  // `grossBeforeRecovery`, not `netPay` (a net-only zero, e.g. from a full
+  // advance recovery, still has a labour cost — see the dedicated test
+  // above). A truly empty run is one with no gross either.
   test('a run with nothing to pay is marked paid and posts no expense', async () => {
     const run = await approvedRun();
-    await PayRun.updateOne({ _id: run._id }, { $set: { 'totals.netPay': 0, 'lines.0.netPay': 0 } });
+    await PayRun.updateOne(
+      { _id: run._id },
+      { $set: { 'totals.netPay': 0, 'lines.0.netPay': 0, 'lines.0.grossBeforeRecovery': 0 } },
+    );
     const res = await pay(run._id);
     assert.equal(res.statusCode, 200);
     assert.equal(res.body.run.status, 'paid');

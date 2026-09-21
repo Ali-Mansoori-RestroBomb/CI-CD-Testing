@@ -7,7 +7,32 @@
 // was complicated is worse than no payslip.
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
+import zlib from 'node:zlib';
 import { generatePayslipPdf } from './payslip.service.js';
+
+/**
+ * A5: PDFKit flate-compresses content streams and renders text as hex
+ * strings inside `Tj`/`TJ` operators, so the label text is not findable by a
+ * raw substring search on the buffer. Inflate every content stream and
+ * concatenate the decoded hex runs (kerning numbers between them do not
+ * remove characters, so words reassemble across a `TJ` array) to recover
+ * something greppable.
+ */
+function extractPdfText(buf) {
+  const s = buf.toString('latin1');
+  const re = /stream\r?\n([\s\S]*?)\r?\nendstream/g;
+  let m;
+  let all = '';
+  while ((m = re.exec(s))) {
+    let inflated;
+    try { inflated = zlib.inflateSync(Buffer.from(m[1], 'latin1')).toString('latin1'); } catch { continue; }
+    const hexRe = /<([0-9A-Fa-f]+)>/g;
+    let hm;
+    while ((hm = hexRe.exec(inflated))) all += Buffer.from(hm[1], 'hex').toString('latin1');
+    all += '\n';
+  }
+  return all;
+}
 
 const restaurant = { name: 'Sip & Kush', address: '12 MG Road, Bengaluru', gstin: '29ABCDE1234F1Z5' };
 const period = { year: 2026, month: 9 };
@@ -50,5 +75,15 @@ describe('generatePayslipPdf', () => {
   test('a restaurant with no address or GSTIN still gets a payslip', async () => {
     const buf = await generatePayslipPdf({ restaurant: { name: 'Cafe' }, period, line: line() });
     assert.equal(buf.subarray(0, 4).toString(), '%PDF');
+  });
+
+  // A5: the row for `grossBeforeRecovery` sits AFTER the deductions block and
+  // is earnings minus deductions, but was labelled "Gross for the month" —
+  // which reads as the pre-deduction figure printed two rows above it.
+  test('the earnings-less-deductions row is not mislabelled "Gross for the month"', async () => {
+    const buf = await generatePayslipPdf({ restaurant, period, line: line() });
+    const text = extractPdfText(buf);
+    assert.ok(text.includes('Earnings less deductions'), 'the row must carry its corrected label');
+    assert.ok(!text.includes('Gross for the month'), 'the old, misleading label must be gone');
   });
 });

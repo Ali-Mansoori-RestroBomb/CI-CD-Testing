@@ -16,6 +16,7 @@ import { stringify } from 'csv-stringify/sync';
 import StaffEmployment from '../models/StaffEmployment.js';
 import { buildPayoutRows, PAYOUT_COLUMNS } from '../services/payoutSheet.service.js';
 import { csvSafe } from './dataExport.controller.js';
+import { monthBounds } from '../services/payrollPeriod.service.js';
 
 const RULE_KEYS = Object.keys(PAYROLL_RULE_DEFAULTS);
 
@@ -482,7 +483,17 @@ export async function payRun(req, res, next) {
       if (settled) return res.status(409).json({ error: 'This pay run is already paid' });
     }
 
-    const needsExpense = (run.totals?.netPay || 0) > 0;
+    // A1 (finding I1): the labour cost is the wage EARNED, not net pay. Net
+    // is wage minus an advance repayment, and an advance is a receivable,
+    // not a cost — posting net understates Labour % by every rupee
+    // recovered, permanently, in the flattering direction. `totals.gross` is
+    // NOT the right figure either: it can include a blocked line's
+    // incentives while that line's `grossBeforeRecovery` is 0, so the two
+    // are never reconcilable — Σ `grossBeforeRecovery` is. A run recovered
+    // down to zero net pay still has a real labour cost, so the guard reads
+    // the same figure.
+    const grossEarned = toPaise(run.lines.reduce((s, l) => s + (l.grossBeforeRecovery || 0), 0));
+    const needsExpense = grossEarned > 0;
     let category = null;
     if (needsExpense) {
       category = await ExpenseCategory.findOne({
@@ -545,8 +556,27 @@ export async function payRun(req, res, next) {
           _id: claimedId,
           restaurantId,
           type: 'expense',
-          amount: run.totals.netPay,
-          occurredAt: paidAt,
+          // A1: the wage EARNED (Σ grossBeforeRecovery), not net pay — see
+          // the comment on `needsExpense` above for why net understates
+          // Labour %.
+          amount: grossEarned,
+          // A3 (finding N4): dated to the LAST DAY of the period this run
+          // pays for, not the day it was paid. Payroll runs once a month has
+          // closed, so `occurredAt: paidAt` buckets every run into the month
+          // AFTER the one it pays for, while `pnl.service.js` buckets
+          // revenue by service date — Labour % would be a month out, every
+          // store, every month. `paidAt` stays on the run itself for cash
+          // flow; this is the accrual date.
+          occurredAt: monthBounds(run.period.year, run.period.month).to,
+          // A2 (finding N1): a month of wages is never a same-day till
+          // event. Without this, `Expense`'s schema default `'drawer'`
+          // applies and `drawerClose.service.js` / `shift.controller.js`
+          // subtract cash expenses with `cashSource: { $ne: 'reserve' }`
+          // from expected cash — a cash pay run would report a whole
+          // month's wages as one evening's shortfall. Unconditional: for a
+          // non-cash `paymentMode` this field is not read at all, so there
+          // is no mode where 'reserve' is the wrong answer.
+          cashSource: 'reserve',
           category: category._id,
           subCategory: `Payroll ${periodLabel(run.period)}`,
           paymentMode,
@@ -586,6 +616,15 @@ export async function payslip(req, res, next) {
     if (run.status === 'draft') {
       return res.status(400).json({ error: 'A payslip is only available once the run is approved' });
     }
+    // A4 (finding N2): `approveRun` flips `draft -> approved` BEFORE the
+    // ledger write and leaves `approval.ledgerApplied: false` on a mid-loop
+    // `LedgerBusyError` — `payRun` already refuses that state (see its own
+    // guard above); this document handed out `line.netPay` /
+    // `advanceRecovered` as final while they were still the unlocked
+    // preview. Same guard, same wording, the door that was missing it.
+    if (!(run.status === 'paid' || run.approval?.ledgerApplied)) {
+      return res.status(409).json({ error: 'This pay run is not fully approved yet — approve it again to finish' });
+    }
 
     const line = (run.lines || []).find((l) => String(l.staffId) === String(req.params.staffId));
     if (!line) return res.status(404).json({ error: 'This person has no line on this pay run' });
@@ -620,12 +659,31 @@ export async function payoutSheet(req, res, next) {
     if (run.status === 'draft') {
       return res.status(400).json({ error: 'A payout sheet is only available once the run is approved' });
     }
+    // A4 (finding N2): same guard as `payslip` — a half-approved run
+    // (`approved` with `approval.ledgerApplied: false`) still has
+    // `line.netPay` at the unlocked preview figure. Refuse it here too.
+    if (!(run.status === 'paid' || run.approval?.ledgerApplied)) {
+      return res.status(409).json({ error: 'This pay run is not fully approved yet — approve it again to finish' });
+    }
 
     const employments = await StaffEmployment.find({ restaurantId })
       .select('staffId bankAccountNumber bankIfsc').lean();
     const rows = buildPayoutRows({ run, employments }).map((row) => {
       const safe = {};
-      for (const key of PAYOUT_COLUMNS) safe[key] = csvSafe(row[key]);
+      for (const key of PAYOUT_COLUMNS) {
+        // A6 (finding N5): `accountNumber` is exempt from `csvSafe` here,
+        // and ONLY here — this is not a relaxation of the formula-injection
+        // guard generally, just this one column. `buildPayoutRows` (see its
+        // own comment) prefixes a non-empty account number with a leading
+        // tab so a spreadsheet reads a 16-18 digit account as text instead
+        // of coercing it to `1.23457E+17` and dropping leading zeros.
+        // `csvSafe`'s regex matches a leading `\t` too, so leaving the guard
+        // on would prefix `'` and destroy that escape — `'	123...` no
+        // longer starts with a tab. Exempting is safe because the field is
+        // validated `/^\d{9,18}$/` at `staffEmployment.controller.js`, the
+        // only door that writes it, and can never begin with `= + - @`.
+        safe[key] = key === 'accountNumber' ? row[key] : csvSafe(row[key]);
+      }
       return safe;
     });
 
