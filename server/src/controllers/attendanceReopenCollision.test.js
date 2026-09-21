@@ -52,6 +52,7 @@ describe('reopenDay inside a pay run', () => {
     const res = mockRes();
     await reopenDay(req('2026-09-12'), res, next);
     assert.equal(res.statusCode, 200);
+    assert.equal((await DailyAttendance.findOne({ restaurantId: rid }).lean()).status, 'draft');
   });
 
   test('an APPROVED run refuses with 409 and the day stays locked', async () => {
@@ -70,6 +71,7 @@ describe('reopenDay inside a pay run', () => {
     await reopenDay(req('2026-09-12'), res, next);
     assert.equal(res.statusCode, 409);
     assert.match(res.body.error, /paid/);
+    assert.equal((await DailyAttendance.findOne({ restaurantId: rid }).lean()).status, 'locked');
   });
 
   test("a run for a DIFFERENT month does not lock this day", async () => {
@@ -79,6 +81,7 @@ describe('reopenDay inside a pay run', () => {
     const res = mockRes();
     await reopenDay(req('2026-09-12'), res, next);
     assert.equal(res.statusCode, 200);
+    assert.equal((await DailyAttendance.findOne({ restaurantId: rid }).lean()).status, 'draft');
   });
 
   test("another restaurant's paid run does not lock this day", async () => {
@@ -89,5 +92,6 @@ describe('reopenDay inside a pay run', () => {
     const res = mockRes();
     await reopenDay(req('2026-09-12'), res, next);
     assert.equal(res.statusCode, 200);
+    assert.equal((await DailyAttendance.findOne({ restaurantId: rid }).lean()).status, 'draft');
   });
 });
