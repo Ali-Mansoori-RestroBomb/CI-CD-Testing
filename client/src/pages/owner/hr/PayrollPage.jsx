@@ -162,6 +162,10 @@ function grossOf(line) {
   return (e.base || 0) + (e.overtime || 0) + (e.incentives || 0);
 }
 
+function deductionsTotalOf(line) {
+  return (line.deductions || []).reduce((sum, d) => sum + (d.amount || 0), 0);
+}
+
 function NumberField({ id, label, value, onChange, min, max, step = 1 }) {
   return (
     <div>
@@ -237,12 +241,12 @@ function ConfirmView({ kind, run, paymentMode, onPaymentModeChange, busy, error,
 
 /**
  * One payroll line. The toggle button carries name/designation, wage basis,
- * gross and advance recovered — but deliberately NOT a "total deductions"
- * figure: when there's a single deduction rule (the common case), that total
- * equals the itemized amount shown on expand, and rendering both would put
- * the same money on screen twice. The itemized list is the one place a
- * deduction amount appears; a footer total (below, and only once there's
- * more than one line) is the other.
+ * gross, deductions, advance recovered and net — the summary an owner scans
+ * a twenty-person run for. The itemized rules underneath (on expand) are the
+ * EXPLANATION of that deductions figure, not a replacement for it: hiding
+ * the summary because it happens to equal a single itemized line on a
+ * one-person fixture would invert the rules engine's whole point, which is
+ * that a deduction is explainable, not that it's invisible until expanded.
  *
  * Payslip is a SIBLING of the toggle button, not nested inside it — both so
  * it stays visible without expanding the row, and because a `<button>`
@@ -258,7 +262,7 @@ function PayrollLineRow({ line, expanded, onToggle, showDownloads, onPayslip }) 
           type="button"
           aria-expanded={expanded}
           onClick={() => onToggle(line.staffId)}
-          className="grid flex-1 grid-cols-[2fr_1fr_1fr_1fr_1fr] items-center gap-2 text-left text-sm focus:outline-none focus:ring-2 focus:ring-inset focus:ring-primary-500"
+          className="grid flex-1 grid-cols-[2fr_1fr_1fr_1fr_1fr_1fr] items-center gap-2 text-left text-sm focus:outline-none focus:ring-2 focus:ring-inset focus:ring-primary-500"
         >
           <span className="min-w-0">
             <span className="block truncate font-medium text-gray-900">{line.name}</span>
@@ -267,6 +271,7 @@ function PayrollLineRow({ line, expanded, onToggle, showDownloads, onPayslip }) 
           </span>
           <span className="capitalize text-gray-600">{line.wageBasis}</span>
           <span className="text-gray-700">{formatMoney(grossOf(line))}</span>
+          <span className="text-gray-700">{formatMoney(deductionsTotalOf(line))}</span>
           <span className="text-gray-700">{formatMoney(line.advanceRecovered)}</span>
           <span className="font-semibold text-gray-900">{formatMoney(line.netPay)}</span>
         </button>
@@ -334,8 +339,8 @@ function PayrollLinesTable({ run, expandedStaffId, onToggle, showDownloads, onPa
     <Card padding="none" className="overflow-hidden">
       <div className="overflow-x-auto">
         <div className="min-w-[640px]">
-          <div className="grid grid-cols-[2fr_1fr_1fr_1fr_1fr] gap-2 border-b border-gray-100 bg-surface-50 px-4 py-2 text-xs font-semibold text-gray-500">
-            <span>Name</span><span>Wage basis</span><span>Gross</span><span>Advance recovered</span><span>Net</span>
+          <div className="grid grid-cols-[2fr_1fr_1fr_1fr_1fr_1fr] gap-2 border-b border-gray-100 bg-surface-50 px-4 py-2 text-xs font-semibold text-gray-500">
+            <span>Name</span><span>Wage basis</span><span>Gross</span><span>Deductions</span><span>Advance recovered</span><span>Net</span>
           </div>
 
           {lines.map((line) => (
@@ -350,10 +355,11 @@ function PayrollLinesTable({ run, expandedStaffId, onToggle, showDownloads, onPa
           ))}
 
           {lines.length > 1 && (
-            <div className="grid grid-cols-[2fr_1fr_1fr_1fr_1fr] gap-2 border-t border-gray-200 bg-surface-50 px-4 py-3 text-sm font-semibold text-gray-900">
+            <div className="grid grid-cols-[2fr_1fr_1fr_1fr_1fr_1fr] gap-2 border-t border-gray-200 bg-surface-50 px-4 py-3 text-sm font-semibold text-gray-900">
               <span>Total ({run.totals?.headcount ?? lines.length})</span>
               <span />
               <span>{formatMoney(run.totals?.gross)}</span>
+              <span>{formatMoney(run.totals?.deductions)}</span>
               <span>{formatMoney(run.totals?.advanceRecovered)}</span>
               <span>{formatMoney(run.totals?.netPay)}</span>
             </div>

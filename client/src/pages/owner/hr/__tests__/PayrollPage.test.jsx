@@ -40,7 +40,16 @@ const line = (over = {}) => ({
   dayCounts: { present: 26, halfDay: 0, weekOff: 4, paidLeave: 0, unpaidLeave: 0, absent: 0, lateDays: 6 },
   hoursWorked: 0, shiftCount: 0,
   earnings: { base: 30000, overtime: 0, incentives: 500 },
-  deductions: [{ ruleKey: 'late_to_absence', label: '6 lates → 2 days', basis: { lates: 6, per: 3 }, days: 2, amount: 2000 }],
+  // Two deductions, not one, and with DIFFERENT amounts on purpose: a
+  // single ₹2,000 deduction makes the itemised amount, this line's own
+  // deductions total and (on a 1-person run) the run's grand total all the
+  // same string, which is indistinguishable to a substring text query. Two
+  // amounts that don't collide let the row total, the footer total and an
+  // itemised line each be asserted on without `within(...)` scoping.
+  deductions: [
+    { ruleKey: 'late_to_absence', label: '6 lates → 2 days', basis: { lates: 6, per: 3 }, days: 2, amount: 2000 },
+    { ruleKey: 'absence_deduction', label: 'Absence — 1 day', basis: { days: 1 }, days: 1, amount: 500 },
+  ],
   grossBeforeRecovery: 28500, advanceRecovered: 1000, overRecoveryReturned: 0, netPay: 27500,
   adjustmentIds: [], payable: true, blockers: [],
   ...over,
@@ -49,7 +58,7 @@ const line = (over = {}) => ({
 const run = (over = {}) => ({
   _id: 'R1', period: { year: 2026, month: 9 }, status: 'draft', rulesSnapshot: RULES,
   lines: [line()],
-  totals: { gross: 30500, deductions: 2000, incentives: 500, advanceRecovered: 1000, netPay: 27500, headcount: 1 },
+  totals: { gross: 30500, deductions: 2500, incentives: 500, advanceRecovered: 1000, netPay: 27500, headcount: 1 },
   blockers: [],
   approval: { status: 'pending', byName: '', at: null, ledgerApplied: false },
   paidAt: null, paymentMode: null, expenseId: null,
