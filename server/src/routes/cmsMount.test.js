@@ -7,6 +7,7 @@ import { test, before, after, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
 import request from 'supertest';
+import cookieParser from 'cookie-parser';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 
@@ -23,8 +24,11 @@ describe('the /api/v1/cms mounts', () => {
     const cmsBuildRouter = (await import('./cmsBuild.routes.js')).default;
     const cmsAuthRoutes = (await import('./cms.auth.routes.js')).default;
     const cmsRoutes = (await import('./cms.routes.js')).default;
+    const authRoutes = (await import('./auth.routes.js')).default;
     app = express();
+    app.use(cookieParser());
     app.use(express.json());
+    app.use('/api/v1/auth', authRoutes);
     app.use('/api/v1/cms/build', cmsBuildRouter);
     app.use('/api/v1/cms/auth', cmsAuthRoutes);
     app.use('/api/v1/cms', cmsRoutes);
@@ -65,6 +69,21 @@ describe('the /api/v1/cms mounts', () => {
     const res = await request(app).get('/api/v1/cms/pages')
       .set('Authorization', `Bearer ${writer()}`).expect(200);
     assert.ok(Array.isArray(res.body.pages));
+  });
+
+  // The two apps must not share a session: an SEO writer signed into the CMS
+  // must not be signed into the platform dashboard, and the dashboard's
+  // cookie must not open the editor API.
+  test('a CMS session is not a dashboard session', async () => {
+    await request(app).get('/api/v1/auth/me').set('Cookie', `rb_cms_auth=${writer()}`).expect(401);
+  });
+
+  test('a dashboard session does not open the editor API', async () => {
+    await request(app).get('/api/v1/cms/pages').set('Cookie', `rb_auth=${writer()}`).expect(401);
+  });
+
+  test('the CMS session opens the editor API', async () => {
+    await request(app).get('/api/v1/cms/pages').set('Cookie', `rb_cms_auth=${writer()}`).expect(200);
   });
 
   test('an admin without a website permission is refused', async () => {

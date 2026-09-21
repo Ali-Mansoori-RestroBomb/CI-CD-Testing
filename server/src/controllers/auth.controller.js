@@ -14,7 +14,7 @@ import { applySegmentTemplate } from '../config/plans.js';
 import { normalizePhoneForLookup } from '../models/Customer.js';
 import { UAParser } from 'ua-parser-js';
 import Session from '../models/Session.js';
-import { setAuthCookie, AUTH_COOKIE } from '../services/cookieAuth.js';
+import { setAuthCookie, AUTH_COOKIE, CMS_AUTH_COOKIE } from '../services/cookieAuth.js';
 import { isCmsOnlyAdmin, canUseCms } from '../services/cmsAccess.js';
 
 function hashOtp(otp) {
@@ -427,7 +427,7 @@ export async function login(req, res, next) {
  * after the password and active checks and before anything is written, so a
  * refused sign-in records nothing.
  */
-async function adminLogin(req, res, next, { gate, backfillPermissions }) {
+async function adminLogin(req, res, next, { gate, backfillPermissions, cookieName = AUTH_COOKIE }) {
   try {
     const { username, password } = req.body;
     if (!username || !password) {
@@ -515,7 +515,7 @@ async function adminLogin(req, res, next, { gate, backfillPermissions }) {
       '8h'
     );
 
-    setAuthCookie(res, AUTH_COOKIE, token, 8 * 60 * 60 * 1000);
+    setAuthCookie(res, cookieName, token, 8 * 60 * 60 * 1000);
     return res.json({
       user: {
         id: admin._id,
@@ -548,6 +548,7 @@ export function cmsLogin(req, res, next) {
       ? null
       : 'This account does not have access to the website CMS.'),
     backfillPermissions: false,
+    cookieName: CMS_AUTH_COOKIE,
   });
 }
 

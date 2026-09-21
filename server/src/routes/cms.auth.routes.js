@@ -1,8 +1,8 @@
 import express from 'express';
 import rateLimit from 'express-rate-limit';
-import { authenticate, requirePermission } from '../middleware/auth.middleware.js';
+import { authenticate, requirePermission, useCmsSession } from '../middleware/auth.middleware.js';
 import { cmsLogin, changeAdminPassword, getMe } from '../controllers/auth.controller.js';
-import { logoutSession } from '../controllers/sessions.controller.js';
+import { clearAuthCookie, CMS_AUTH_COOKIE } from '../services/cookieAuth.js';
 
 /**
  * Sign-in for the website CMS app (cms-app/, cms.restrobomb.com), so the app
@@ -10,6 +10,7 @@ import { logoutSession } from '../controllers/sessions.controller.js';
  * is cmsAccess.js's call. Spec: docs/superpowers/specs/2026-09-20-cms-app-design.md.
  */
 const router = express.Router();
+router.use(useCmsSession);
 
 // Same budget as the restaurant login in auth.routes.js, and off against the
 // dev database for the same reason: hand-testing burns through it.
@@ -22,8 +23,12 @@ const loginLimiter = rateLimit({
 });
 
 router.post('/login', loginLimiter, cmsLogin);
-// Admin tokens carry no Session row, so logoutSession just clears the cookie.
-router.post('/logout', authenticate, logoutSession);
+// Clears only the CMS session, so a dashboard session in the same browser
+// survives. No authenticate: signing out must work with an expired token too.
+router.post('/logout', (req, res) => {
+  clearAuthCookie(res, CMS_AUTH_COOKIE);
+  res.json({ success: true });
+});
 router.get('/me', authenticate, getMe);
 // The dashboard's own change-password route is gated on `dashboard`, which a
 // website-only admin never holds — without this one a new SEO account could

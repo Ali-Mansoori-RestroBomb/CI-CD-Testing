@@ -1,9 +1,11 @@
 import express from 'express';
-import { requirePermission } from '../middleware/auth.middleware.js';
+import { requirePermission, useCmsSession } from '../middleware/auth.middleware.js';
 import * as cms from '../controllers/cms.controller.js';
 import * as sitePages from '../controllers/sitePages.controller.js';
 
 const router = express.Router();
+// Signed in through the CMS app's own cookie, never the dashboard's.
+router.use(useCmsSession);
 
 // `content` covers reading and writing. The service refuses a publish from
 // someone without `content_publish`, so the route gate stays coarse and the

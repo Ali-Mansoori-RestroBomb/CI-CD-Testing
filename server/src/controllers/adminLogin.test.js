@@ -112,7 +112,8 @@ describe('admin logins', () => {
       await makeAdmin('writer', 'support', ['content']);
       const res = await signIn(ctrl.cmsLogin, 'writer');
       assert.equal(res._status, 200);
-      assert.ok(res._cookies.rb_auth);
+      assert.ok(res._cookies.rb_cms_auth);
+      assert.equal(res._cookies.rb_auth, undefined, 'a CMS sign-in must never create a dashboard session');
     });
 
     test('admits an editor holding only content_publish', async () => {
@@ -132,7 +133,7 @@ describe('admin logins', () => {
       const res = await signIn(ctrl.cmsLogin, 'support');
       assert.equal(res._status, 403);
       assert.equal(res._body.error, 'This account does not have access to the website CMS.');
-      assert.equal(res._cookies.rb_auth, undefined);
+      assert.deepEqual(res._cookies, {});
     });
 
     test('never backfills: an admin with no permissions is refused and stays without any', async () => {
