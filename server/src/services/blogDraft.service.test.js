@@ -158,3 +158,57 @@ describe('draftPost', () => {
     assert.equal(merged.body, draft.body, 'body is always supplied by a draft, so it still updates');
   });
 });
+
+// A provider failure used to reach the editor verbatim — e.g. the literal
+// `400 {"type":"error","error":{…"Your credit balance is too low…"}}` seen in
+// the end-to-end run. The writer gets a sentence they can act on instead.
+describe('when the AI provider fails', () => {
+  /** Throws the way @anthropic-ai/sdk does: status, JSON in the message, parsed body on .error. */
+  function failingClient(status, type, message) {
+    return {
+      messages: {
+        create: async () => {
+          const body = { type: 'error', error: { type, message } };
+          const err = new Error(`${status} ${JSON.stringify(body)}`);
+          err.status = status;
+          err.error = body;
+          throw err;
+        },
+      },
+    };
+  }
+  const allow = () => true;
+  const draftWith = (client) => draftPost({ title: 'x', keywords: [], category: 'Operations', client, checkBudget: allow });
+  const readable = (pattern) => (err) => {
+    assert.equal(err.status, 503);
+    assert.match(err.message, pattern);
+    assert.doesNotMatch(err.message, /[{}]/, 'no raw provider JSON reaches the writer');
+    return true;
+  };
+
+  test('an out-of-credit account says so, in words', async () => {
+    await assert.rejects(
+      () => draftWith(failingClient(400, 'invalid_request_error', 'Your credit balance is too low to access the Anthropic API.')),
+      readable(/out of credit/i),
+    );
+  });
+
+  test('a missing or rejected API key says AI drafting is not set up', async () => {
+    await assert.rejects(
+      () => draftWith(failingClient(401, 'authentication_error', 'invalid x-api-key')),
+      readable(/not set up/i),
+    );
+  });
+
+  test('a busy or rate-limited provider says try again shortly', async () => {
+    await assert.rejects(() => draftWith(failingClient(529, 'overloaded_error', 'Overloaded')), readable(/busy/i));
+    await assert.rejects(() => draftWith(failingClient(429, 'rate_limit_error', 'Too many requests')), readable(/busy/i));
+  });
+
+  test('any other provider failure is a plain "could not be generated"', async () => {
+    await assert.rejects(
+      () => draftWith(failingClient(500, 'api_error', 'Internal server error')),
+      readable(/could not be generated/i),
+    );
+  });
+});
