@@ -3897,7 +3897,7 @@ export function buildPayoutRows({ run, employments }) {
   const byStaff = new Map((employments || []).map((e) => [String(e.staffId), e]));
   const stamp = `${run.period.year}-${String(run.period.month).padStart(2, '0')}`;
 
-  return (run.lines || [])
+  const rows = (run.lines || [])
     // A zero is not a payment. It happens legitimately — a month whose
     // recovery took the whole wage — and a bank file of zero-rupee transfers
     // is a support call waiting to happen.
@@ -3905,24 +3905,38 @@ export function buildPayoutRows({ run, employments }) {
     .map((line) => {
       const emp = byStaff.get(String(line.staffId)) || {};
       // The reference has to survive two people sharing a first name, so the
-      // staff id's tail is appended when the name alone is not unique enough.
+      // staff id disambiguates when the name alone is not unique enough (see
+      // the dedup pass below — it is what actually guarantees uniqueness,
+      // since two people can share both a name AND a bank account number,
+      // e.g. neither has bank details on file yet).
       const slug = String(line.name || '').trim() || `staff-${String(line.staffId).slice(-6)}`;
       return {
+        staffId: line.staffId,
         name: line.name || '',
         accountNumber: emp.bankAccountNumber || '',
         ifsc: emp.bankIfsc || '',
         amount: line.netPay,
         reference: `PAYROLL-${stamp}-${slug}`,
       };
-    })
-    .map((row, _i, rows) => {
-      const clashes = rows.filter((r) => r.reference === row.reference).length > 1;
-      return clashes ? { ...row, reference: `${row.reference}-${String(row.accountNumber || '').slice(-4) || _i + 1}` } : row;
     });
+
+  // De-duplicate on the STAFF ID, not the account number: a bank reference
+  // that collides is two payments a reconciliation cannot tell apart, and an
+  // account-number-based tiebreaker fails exactly when it is needed most —
+  // two people who share a name typically also share "no bank details yet".
+  // The staff id is always unique, so it is what actually disambiguates.
+  return rows.map((row) => {
+    const clashes = rows.filter((r) => r.reference === row.reference).length > 1;
+    const { staffId, ...rest } = row;
+    if (!clashes) return rest;
+    // Untruncated: the constraint is uniqueness, not brevity, and a sliced
+    // ObjectId is a truncation, not a guarantee.
+    return { ...rest, reference: `${row.reference}-${String(staffId)}` };
+  });
 }
 ```
 
-> The de-duplicating second `.map` is why the "two people with the same name" test exists: a bank reference that collides is two payments a reconciliation cannot tell apart. If the names differ, the first pass already produced distinct references and this pass changes nothing.
+> The de-duplicating second `.map` is why the "two people with the same name" test exists: a bank reference that collides is two payments a reconciliation cannot tell apart. It disambiguates on the STAFF ID, not on the account number — an earlier version of this plan used the account's last four digits, which cannot separate two same-named people who share an account number or, more commonly, both lack one, and so failed this plan's own test. If the names differ, the first pass already produced distinct references and this pass changes nothing.
 
 - [ ] **Step 6: Add the endpoint**
 
