@@ -49,6 +49,16 @@ export async function getMe(req, res, next) {
     const out = restaurant.toObject();
     out.hasPrintAgentToken = !!out.printAgentToken;
     delete out.printAgentToken;
+    // `settings.payroll` decides every wage and has its own owner-only route
+    // (`GET/PUT /:restaurantId/hr/payroll/rules`, see hr.routes.js). This
+    // route (`/restaurants/me`) carries no `:restaurantId`, so `moduleForPath`
+    // cannot resolve it to the `hr` module and no plan-feature tick reaches
+    // it either — `requireRestaurantAuth` accepts any staff role. Stripping
+    // it here is the only place that owner-only intent can be enforced for
+    // this response. Fails CLOSED on a missing/unexpected role, same as
+    // `staffEmployment.controller.js`'s `isOwner` check.
+    const isOwner = req.user?.role === 'owner';
+    if (!isOwner && out.settings) delete out.settings.payroll;
     res.json(out);
   } catch (err) {
     next(err);

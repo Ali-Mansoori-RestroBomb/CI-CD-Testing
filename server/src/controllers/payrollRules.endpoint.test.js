@@ -114,3 +114,23 @@ describe('PUT /hr/payroll/rules', () => {
     assert.equal(res.statusCode, 403);
   });
 });
+
+// `type: { ... }` on the schema field makes `settings.payroll` an embedded
+// SUBDOCUMENT under the hood, which by default carries its own `_id`.
+// `putRules` never triggers this (it writes dotted `$set` keys), but a whole
+// object-literal assignment — a seed script, an import utility, any `.save()`
+// after `restaurant.settings.payroll = {...}` — would bake a spurious ObjectId
+// into `settings.payroll._id` without `_id: false` on the field.
+describe('settings.payroll has no implicit _id', () => {
+  test('a whole-object-literal create does not persist settings.payroll._id', async () => {
+    const r = await Restaurant.create({
+      name: 'Cafe2', segment: 'cafe',
+      owner: { name: 'O2', email: `o2${Date.now()}@x.com`, phone: '9', passwordHash: 'x' },
+      plan: { tier: 'growth', isActive: true }, flags: { hrms: true },
+      settings: { payroll: { latesPerDayCut: 5 } },
+    });
+    const doc = await Restaurant.findById(r._id).lean();
+    assert.equal(doc.settings.payroll.latesPerDayCut, 5);
+    assert.equal(doc.settings.payroll._id, undefined);
+  });
+});

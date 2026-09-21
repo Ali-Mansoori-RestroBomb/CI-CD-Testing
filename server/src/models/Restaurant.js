@@ -664,6 +664,14 @@ const RestaurantSchema = new Schema(
        * `kitchen.stations` and `serviceAreas` above use `type: [...], default:
        * undefined` instead of a bare array. The per-field defaults below are
        * unchanged and still mirror `PAYROLL_RULE_DEFAULTS` exactly.
+       *
+       * `type: { ... }` also makes this an embedded SUBDOCUMENT under the
+       * hood (`Restaurant.schema.path('settings.payroll').schema` exists),
+       * which by default carries its own `_id`. `_id: false` turns that off:
+       * without it, assigning a whole `settings.payroll` object literal (as
+       * opposed to `putRules`'s dotted `$set`, which never touches `_id`)
+       * bakes a spurious ObjectId into `settings.payroll._id` on save. No
+       * code path does that today, but a seed script or import utility could.
        */
       payroll: {
         type: {
@@ -683,6 +691,7 @@ const RestaurantSchema = new Schema(
           advanceRecoveryMaxPercent: { type: Number, default: 50, min: 0, max: 100 },
         },
         default: undefined,
+        _id: false,
       },
     },
     onboarding: {
