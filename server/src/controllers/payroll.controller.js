@@ -6,6 +6,8 @@ import { PAYROLL_RULE_DEFAULTS, resolvePayrollRules } from '../services/payrollR
 import { buildDraft } from '../services/payrollRun.service.js';
 import { periodLabel } from '../services/payrollPeriod.service.js';
 import { businessDateIST } from '../services/drawerClose.service.js';
+import { applyLedgerForLine } from '../services/payrollLedger.service.js';
+import { toPaise } from '../services/payrollRules.service.js';
 
 const RULE_KEYS = Object.keys(PAYROLL_RULE_DEFAULTS);
 
@@ -278,6 +280,137 @@ export async function deleteRun(req, res, next) {
     const gone = await PayRun.findOneAndDelete({ _id: head._id, restaurantId, status: 'draft' }).lean();
     if (!gone) return res.status(409).json({ error: 'This pay run is no longer a draft' });
     return res.json({ deleted: true });
+  } catch (err) {
+    return respondToError(err, res, next);
+  }
+}
+
+const ymd = (d) => (d ? new Date(d).toISOString().slice(0, 10) : null);
+
+/** Human wording for a refusal, naming what has to be fixed and where. */
+function describeBlockers(blockers) {
+  const byReason = new Map();
+  for (const b of blockers) {
+    if (!byReason.has(b.reason)) byReason.set(b.reason, []);
+    if (b.date) byReason.get(b.reason).push(ymd(b.date));
+  }
+  const phrase = {
+    no_wage: 'somebody has no wage set',
+    no_attendance: 'no attendance is locked for this month',
+    partial_attendance: 'some days of this month are not locked yet',
+    incomplete_attendance: 'attendance is incomplete',
+    missing_hours: 'an hourly worker has no out-time',
+  };
+  return [...byReason.entries()]
+    .map(([reason, dates]) => {
+      const where = dates.length ? ` (${[...new Set(dates)].sort().join(', ')})` : '';
+      return `${phrase[reason] || reason}${where}`;
+    })
+    .join('; ');
+}
+
+/**
+ * Freeze the month and consume the C1 ledger. Owner only.
+ *
+ * Order is load-bearing:
+ *
+ *  1. RECOMPUTE from locked attendance. The stored draft is a preview — it may
+ *     have been computed before an advance was approved, or before a day was
+ *     locked — and a preview must never be what gets paid.
+ *  2. Refuse while any line carries a blocker, naming the dates. Guessing an
+ *     hourly worker's hours is inventing the number this whole system exists
+ *     to stop people inventing.
+ *  3. Compare-and-set `draft -> approved`, BEFORE any ledger write. Two
+ *     approvals racing must not both reach the ledger; the loser gets a 409.
+ *  4. Per person, under the per-person lease, write the recovery rows.
+ *  5. Persist the committed figures and set `approval.ledgerApplied`.
+ *
+ * A crash between 3 and 5 leaves an approved run whose ledger is unconsumed.
+ * Calling this again resumes from step 4, and `applyLedgerForLine` is
+ * idempotent on `payRunId`, so nothing is claimed twice.
+ */
+export async function approveRun(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    let run = await scopedRun(req).lean();
+    if (!run) return res.status(404).json({ error: 'No such pay run' });
+    if (run.status === 'paid') {
+      return res.status(409).json({ error: 'This pay run is already paid' });
+    }
+    if (run.status === 'approved' && run.approval?.ledgerApplied) {
+      return res.status(409).json({ error: 'This pay run is already approved' });
+    }
+
+    const actor = { userId: req.user?.id ?? null, name: req.user?.name || '' };
+
+    if (run.status === 'draft') {
+      const fresh = await buildDraft({ restaurantId, period: run.period });
+      if (fresh.blockers.length) {
+        return res.status(400).json({
+          error: `This month cannot be approved yet — ${describeBlockers(fresh.blockers)}.`,
+          // Dates named as plain 'YYYY-MM-DD', not raw Date objects: the
+          // dashboard (and this file's own tests) read `blocker.date` as a
+          // string, the same shape `describeBlockers` already renders into
+          // the error message above.
+          blockers: fresh.blockers.map((b) => ({ ...b, date: ymd(b.date) })),
+        });
+      }
+
+      const at = new Date();
+      const cas = await PayRun.findOneAndUpdate(
+        { _id: run._id, restaurantId, status: 'draft' },
+        {
+          $set: {
+            status: 'approved',
+            rulesSnapshot: fresh.rulesSnapshot,
+            lines: fresh.lines,
+            totals: fresh.totals,
+            blockers: [],
+            computedAt: at,
+            computedBy: actor.userId,
+            approval: {
+              status: 'approved', by: actor.userId, byName: actor.name, at, ledgerApplied: false,
+            },
+          },
+        },
+        { new: true, runValidators: true }
+      ).lean();
+      if (!cas) return res.status(409).json({ error: 'This pay run is no longer a draft' });
+      run = cas;
+    }
+
+    const lines = [];
+    for (const line of run.lines) {
+      // Sequential, not Promise.all: each call takes a lease and does two or
+      // three round trips, and a store's whole team is twenty people. Parallel
+      // leases would buy milliseconds and lose the readable failure.
+      // eslint-disable-next-line no-await-in-loop
+      const applied = await applyLedgerForLine({
+        restaurantId, payRunId: run._id, line, rules: run.rulesSnapshot, actor,
+      });
+      lines.push({
+        ...line,
+        advanceRecovered: applied.advanceRecovered,
+        overRecoveryReturned: applied.overRecoveryReturned,
+        netPay: applied.netPay,
+        adjustmentIds: applied.adjustmentIds,
+      });
+    }
+
+    const totals = {
+      ...run.totals,
+      advanceRecovered: toPaise(lines.reduce((s, l) => s + l.advanceRecovered, 0)),
+      netPay: toPaise(lines.reduce((s, l) => s + l.netPay, 0)),
+    };
+
+    const final = await PayRun.findOneAndUpdate(
+      { _id: run._id, restaurantId, status: 'approved' },
+      { $set: { lines, totals, 'approval.ledgerApplied': true } },
+      { new: true, runValidators: true }
+    ).lean();
+    if (!final) return res.status(409).json({ error: 'This pay run changed while it was being approved' });
+
+    return res.json({ run: final, label: periodLabel(final.period) });
   } catch (err) {
     return respondToError(err, res, next);
   }
