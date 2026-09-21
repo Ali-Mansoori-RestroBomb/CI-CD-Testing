@@ -148,6 +148,18 @@ const scopedRun = (req) => PayRun.findOne({
  * window before approval is exactly when corrections are cheap. Once approved,
  * the figures ARE the money that moved, so recomputing is refused rather than
  * silently restating a payslip somebody has been handed.
+ *
+ * The pre-check above gives the readable "September 2026 is already
+ * approved…" refusal on the common path, but it is only advisory:
+ * `buildDraft` is a multi-collection read that takes real time, and an
+ * approval can land in the gap between that read and this write. The final
+ * write is therefore CONDITIONAL — `status: 'draft'` on the update, a plain
+ * `create` (never `upsert`) when there was nothing to update — the same
+ * guard `deleteRun` below uses for the same reason: an approved run's
+ * figures are the money that moved, and this handler must not be able to
+ * silently revert that run to draft (wiping `approval`, `paidAt`,
+ * `paymentMode`, `expenseId`) out from under the C1 ledger rows the approval
+ * already wrote.
  */
 export async function computeRun(req, res, next) {
   try {
@@ -169,23 +181,52 @@ export async function computeRun(req, res, next) {
 
     const draft = await buildDraft({ restaurantId, period });
 
-    const run = await PayRun.findOneAndUpdate(
-      { restaurantId, 'period.year': period.year, 'period.month': period.month },
-      {
-        $set: {
-          status: 'draft',
-          rulesSnapshot: draft.rulesSnapshot,
-          lines: draft.lines,
-          totals: draft.totals,
-          blockers: draft.blockers,
-          approval: { status: 'pending', by: null, byName: '', at: null, ledgerApplied: false },
-          paidAt: null, paymentMode: null, expenseId: null,
-          computedAt: new Date(),
-          computedBy: req.user?.id ?? null,
-        },
-      },
-      { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true }
-    ).lean();
+    const fields = {
+      status: 'draft',
+      rulesSnapshot: draft.rulesSnapshot,
+      lines: draft.lines,
+      totals: draft.totals,
+      blockers: draft.blockers,
+      approval: { status: 'pending', by: null, byName: '', at: null, ledgerApplied: false },
+      paidAt: null, paymentMode: null, expenseId: null,
+      computedAt: new Date(),
+      computedBy: req.user?.id ?? null,
+    };
+
+    let run;
+    if (existing) {
+      // Conditional on `status: 'draft'`, no `upsert`: a null result means
+      // this run stopped being a draft while `buildDraft` was reading, and
+      // that must be refused, not silently reverted.
+      run = await PayRun.findOneAndUpdate(
+        { _id: existing._id, restaurantId, status: 'draft' },
+        { $set: fields },
+        { new: true, runValidators: true }
+      ).lean();
+      if (!run) {
+        return res.status(409).json({
+          error: `${periodLabel(period)} stopped being a draft while this was computing. A correction rides the next period.`,
+        });
+      }
+    } else {
+      try {
+        const created = await PayRun.create({
+          restaurantId, period: { year: period.year, month: period.month }, ...fields,
+        });
+        run = created.toObject();
+      } catch (err) {
+        // The unique (restaurantId, period.year, period.month) index is the
+        // contention signal here, the same way ledgerLock.service.js treats a
+        // duplicate key as its own lock: another request created this
+        // month's run while this one was still computing.
+        if (err.code === 11000) {
+          return res.status(409).json({
+            error: `${periodLabel(period)} was just computed by another request. Refresh and try again.`,
+          });
+        }
+        throw err;
+      }
+    }
 
     return res.json({ run, label: periodLabel(period) });
   } catch (err) {
@@ -230,7 +271,7 @@ export async function deleteRun(req, res, next) {
     const head = await scopedRun(req).select('status period').lean();
     if (!head) return res.status(404).json({ error: 'No such pay run' });
     if (head.status !== 'draft') {
-      return res.status(409).json({ error: `A ${head.status} pay run cannot be deleted` });
+      return res.status(409).json({ error: `A pay run that is already ${head.status} cannot be deleted` });
     }
     // Conditional, not `deleteOne({_id})`: an approval landing between the read
     // and the delete must not lose to it.

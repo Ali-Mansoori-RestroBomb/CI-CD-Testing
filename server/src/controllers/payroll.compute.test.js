@@ -28,6 +28,37 @@ beforeEach(async () => {
   await seedWholeMonth(rid, [staffId]);
 });
 
+/**
+ * Runs `mutate()` in the window between `computeRun`'s pre-check read and its
+ * final write — the same pattern `staffAdjustment.lifecycle.test.js`'s own
+ * `interleave(mutate, run)` uses, adapted for a chained query: `computeRun`'s
+ * pre-check is `PayRun.findOne(...).select('status').lean()`, so replacing
+ * `findOne` outright with a bare Promise (as the original helper does) would
+ * break the `.select()`/`.lean()` chain. Instead the returned Query's own
+ * `exec` is wrapped: the real DB read happens first (so the handler still
+ * sees the PRE-mutation state, exactly as a genuine race would leave it),
+ * then `mutate()` runs, then the original result is handed back — landing
+ * the mutation after the read but before the handler's write, without ever
+ * needing two real concurrent requests.
+ */
+function interleaveFindOneOnce(mutate) {
+  const real = PayRun.findOne;
+  let fired = false;
+  PayRun.findOne = function (...args) {
+    if (fired) return real.apply(this, args);
+    fired = true;
+    const query = real.apply(this, args);
+    const originalExec = query.exec.bind(query);
+    query.exec = async (...execArgs) => {
+      const result = await originalExec(...execArgs);
+      await mutate();
+      return result;
+    };
+    return query;
+  };
+  return () => { PayRun.findOne = real; };
+}
+
 describe('POST /compute', () => {
   test('creates a draft with lines, totals and the rules it used', async () => {
     const res = await compute();
@@ -69,6 +100,46 @@ describe('POST /compute', () => {
     const res = await compute();
     assert.equal(res.statusCode, 409);
     assert.match(res.body.error, /approved/i);
+  });
+
+  /**
+   * The pre-check only gives a FRIENDLY refusal on the common path — it is
+   * not what makes recompute safe. `buildDraft` reads several collections
+   * and takes real time, and an approval can land in that gap. Without a
+   * conditional final write, `computeRun`'s `$set` (which includes
+   * `status: 'draft'`, a reset `approval`, and cleared `paidAt`/
+   * `paymentMode`/`expenseId`) would silently revert the approved run to
+   * draft — while the C1 ledger rows written against that approval remain,
+   * orphaned. The single-threaded tests above cannot see this: they never
+   * interleave the read and the write. This one forces the interleaving.
+   */
+  test('an approval landing between the read and the write is not overwritten', async () => {
+    await compute();
+    const restore = interleaveFindOneOnce(() => PayRun.updateOne(
+      { restaurantId: rid, 'period.year': 2026, 'period.month': 9 },
+      {
+        $set: {
+          status: 'approved',
+          approval: {
+            status: 'approved', by: rid, byName: 'Owner', at: new Date(), ledgerApplied: true,
+          },
+          paidAt: null,
+        },
+      }
+    ));
+    let res;
+    try {
+      res = await compute();
+    } finally {
+      restore();
+    }
+    assert.equal(res.statusCode, 409);
+
+    const after = await PayRun.findOne({ restaurantId: rid }).lean();
+    assert.equal(after.status, 'approved', 'the run must stay approved, not revert to draft');
+    assert.equal(after.approval.status, 'approved');
+    assert.equal(after.approval.ledgerApplied, true, 'the ledger-applied flag must survive the recompute attempt');
+    assert.equal(await PayRun.countDocuments({ restaurantId: rid }), 1, 'no second run for the month');
   });
 });
 
