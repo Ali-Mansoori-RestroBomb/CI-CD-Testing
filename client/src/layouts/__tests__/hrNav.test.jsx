@@ -30,8 +30,17 @@ describe('HR nav links — flag gate', () => {
     expect(hrLinks(growth({ hrms: false }))).toEqual([]);
   });
 
-  it('shows all three links when flags.hrms is on', () => {
-    expect(hrLinks(growth({ hrms: true }))).toEqual(['/hr/attendance', '/hr/people', '/hr/adjustments']);
+  // CHANGED: payroll joins the module. Owner-only, so the list depends on role.
+  it('shows the owner every HR link once the flag is on', () => {
+    expect(hrLinks(growth({ hrms: true }))).toEqual([
+      '/hr/attendance', '/hr/people', '/hr/adjustments', '/hr/payroll',
+    ]);
+  });
+
+  it('shows a manager everything except payroll', () => {
+    expect(hrLinks(growth({ hrms: true }), 'manager')).toEqual([
+      '/hr/attendance', '/hr/people', '/hr/adjustments',
+    ]);
   });
 
   it('stays hidden on a tier without the hr plan feature, flag or not', () => {
@@ -79,6 +88,46 @@ describe('Adjustments nav link', () => {
     for (const role of ['kitchen', 'cashier', 'captain', 'accountant', 'supervisor']) {
       expect(link(growth({ hrms: true }), role), `role "${role}" must not see it`).toBeUndefined();
     }
+  });
+
+  it('does not move the landing page when the flag flips on', () => {
+    for (const role of ['owner', 'manager']) {
+      expect(landingPathFor(growth({ hrms: true }), role)).toBe(landingPathFor(growth(), role));
+    }
+  });
+});
+
+describe('Payroll nav link', () => {
+  const growth = (flags) => ({ segment: 'restro', plan: { tier: 'growth', isActive: true }, ...(flags ? { flags } : {}) });
+  const link = (restaurant, role = 'owner') =>
+    buildSidebarGroups(restaurant, role)
+      .flatMap((g) => g.links)
+      .find((l) => l.to === '/hr/payroll');
+
+  it('is absent when flags.hrms is unset', () => {
+    expect(link(growth())).toBeUndefined();
+  });
+
+  it('appears for an owner once the outlet is flagged on', () => {
+    expect(link(growth({ hrms: true }))).toBeTruthy();
+  });
+
+  // Every payroll line carries a wage and the server refuses a manager on all
+  // ten endpoints, reads included. A visible link they cannot use is a support
+  // call; worse, it implies the data is theirs to see.
+  it('is NOT offered to a manager, matching the server', () => {
+    expect(link(growth({ hrms: true }), 'manager')).toBeUndefined();
+  });
+
+  it('is not offered to any other role either', () => {
+    for (const role of ['kitchen', 'cashier', 'captain', 'accountant', 'supervisor']) {
+      expect(link(growth({ hrms: true }), role), `role "${role}" must not see it`).toBeUndefined();
+    }
+  });
+
+  it('stays hidden on a tier without the hr plan feature', () => {
+    const starter = { segment: 'restro', plan: { tier: 'starter', isActive: true }, flags: { hrms: true } };
+    expect(link(starter)).toBeUndefined();
   });
 
   it('does not move the landing page when the flag flips on', () => {
