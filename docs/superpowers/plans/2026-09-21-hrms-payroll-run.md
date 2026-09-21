@@ -3004,8 +3004,16 @@ export async function payRun(req, res, next) {
           _id: claimedId,
           restaurantId,
           type: 'expense',
-          amount: run.totals.netPay,
-          occurredAt: paidAt,
+          // CORRECTED after the whole-branch review (findings I1, N4, N1) —
+          // the code below is what SHIPPED; this plan originally said
+          // `amount: run.totals.netPay` and `occurredAt: paidAt` and set no
+          // `cashSource`. All three were wrong: net books the cost net of a
+          // loan repayment, `paidAt` buckets every run into the month AFTER
+          // the one it pays for, and the schema default `'drawer'` made a
+          // cash run a same-day till shortfall. See the ledger's Fix wave.
+          amount: grossEarned, // toPaise(sum of lines' grossBeforeRecovery)
+          occurredAt: monthBounds(run.period.year, run.period.month).to,
+          cashSource: 'reserve',
           category: category._id,
           subCategory: `Payroll ${periodLabel(run.period)}`,
           paymentMode,

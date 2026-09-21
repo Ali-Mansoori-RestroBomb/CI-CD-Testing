@@ -456,6 +456,30 @@ changes the figure. This is correct — approval's number is the one that moves 
 the screen must say the preview is a preview, and the approve confirmation must show the
 figure it is about to commit, not the one the table was rendered with.
 
+**The payroll expense is an accrual, and it is not the cash that left the building.**
+The spec originally said the `Expense` posts the run's net pay on the day it was paid. All
+three parts of that were changed after the whole-branch review, and the reasons are worth
+keeping:
+
+- **Amount is the wage EARNED** — Σ `grossBeforeRecovery`, not net. An advance is a
+  receivable, not a cost; this spec's own C1 half says an advance posts no `Expense` and
+  would be an excluded withdrawal if it ever did. Posting net books labour net of a loan
+  repayment, understating Labour % by every rupee recovered, permanently, in the
+  flattering direction. The programme's headline claim is that Labour % stops being a
+  guess — shipping it wrong by design would be worse than the typed figure it replaces.
+- **Date is the last day of the period it pays for**, not the day it was paid. Payroll runs
+  once a month has closed, so dating by payment puts every month's wages in the following
+  month while `pnl.service.js` buckets revenue by service date — the two sides of Labour %
+  would not even be on the same basis.
+- **`cashSource: 'reserve'`, unconditionally.** Without it the schema default `'drawer'`
+  applies and drawer close subtracts the expense from that evening's expected cash, so a
+  cash pay run reports a whole month's wages as one shift's shortfall.
+
+The deliberate consequence: this expense does not equal cash that moved on the day it is
+dated. That was already true of this system — an advance payout is unbooked, which C1
+records as a known gap — and the P&L, not the cash book, is the stated reason the expense
+exists at all. `PayRun.paidAt` and `paymentMode` remain the record of the payment itself.
+
 **One run per month, and a draft is deletable.** There is no cancelled state and no run
 history per period. Deleting a draft is free because a draft has written nothing; once
 approved, a run is permanent and a correction is next month's business.
