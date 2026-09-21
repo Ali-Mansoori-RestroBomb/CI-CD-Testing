@@ -24,12 +24,7 @@ export async function applyLedgerForLine({ restaurantId, payRunId, line, rules, 
   const staffId = line.staffId;
 
   return withLedgerLock(restaurantId, staffId, async () => {
-    // NOT `.lean()`: the read must be the first thing awaited once the lease
-    // is held (see the "holds the per-person lease" test, which checks the
-    // lease document exists the moment this query resolves), and a plain
-    // Mongoose document answers every field access below identically to a
-    // lean object.
-    const rows = await StaffAdjustment.find({ restaurantId, staffId });
+    const rows = await StaffAdjustment.find({ restaurantId, staffId }).lean();
     const mine = rows.filter((r) => String(r.payRunId || '') === String(payRunId));
     const existingRepayment = mine.find((r) => r.kind === 'repayment');
     const existingReturn = mine.find((r) => r.kind === 'advance');
@@ -42,8 +37,8 @@ export async function applyLedgerForLine({ restaurantId, payRunId, line, rules, 
       grossBeforeRecovery: line.grossBeforeRecovery, advanceOutstanding, overRecovered, rules,
     });
 
-    const advanceRecovered = existingRepayment ? existingRepayment.amount : fresh.advanceRecovered;
-    const overRecoveryReturned = existingReturn ? existingReturn.amount : fresh.overRecoveryReturned;
+    let advanceRecovered = existingRepayment ? existingRepayment.amount : fresh.advanceRecovered;
+    let overRecoveryReturned = existingReturn ? existingReturn.amount : fresh.overRecoveryReturned;
 
     const now = new Date();
     const stamp = {
@@ -61,11 +56,39 @@ export async function applyLedgerForLine({ restaurantId, payRunId, line, rules, 
 
     const writtenIds = mine.map((r) => r._id);
 
+    /**
+     * Create a row for this run+person+kind, or reuse one that already exists.
+     *
+     * The lease is a lease, not a fence (see `ledgerLock.service.js`'s own
+     * docblock): a body that outlives its TTL can overlap another one holding
+     * the "same" lease. The unique partial index on
+     * `{ payRunId, staffId, kind }` (`paymentMode: 'payroll'`) is the second
+     * line of defence that promise depends on — a duplicate insert fails at
+     * the database, and `err.code === 11000` means exactly one thing here:
+     * another attempt for this run already wrote this row. Re-read it and
+     * reuse ITS amount rather than trusting the figure this attempt computed,
+     * the same reuse-on-replay rule the rest of this function follows for a
+     * row found on the way in. Any other error is a real failure and is
+     * rethrown.
+     */
+    async function createOrReuse(kind, amount, note) {
+      try {
+        return await StaffAdjustment.create({
+          restaurantId, staffId, kind, amount, note, ...stamp,
+        });
+      } catch (err) {
+        if (err?.code !== 11000) throw err;
+        const already = await StaffAdjustment.findOne(
+          { restaurantId, staffId, payRunId, kind, paymentMode: 'payroll' }
+        ).lean();
+        if (!already) throw err;
+        return already;
+      }
+    }
+
     if (!existingRepayment && advanceRecovered > 0) {
-      const row = await StaffAdjustment.create({
-        restaurantId, staffId, kind: 'repayment', amount: advanceRecovered,
-        note: 'Recovered from wages by payroll', ...stamp,
-      });
+      const row = await createOrReuse('repayment', advanceRecovered, 'Recovered from wages by payroll');
+      advanceRecovered = row.amount;
       writtenIds.push(row._id);
     }
 
@@ -83,10 +106,8 @@ export async function applyLedgerForLine({ restaurantId, payRunId, line, rules, 
      * justification is being explainable in a dispute.
      */
     if (!existingReturn && overRecoveryReturned > 0) {
-      const row = await StaffAdjustment.create({
-        restaurantId, staffId, kind: 'advance', amount: overRecoveryReturned,
-        note: 'Excess recovery returned in payroll', ...stamp,
-      });
+      const row = await createOrReuse('advance', overRecoveryReturned, 'Excess recovery returned in payroll');
+      overRecoveryReturned = row.amount;
       writtenIds.push(row._id);
     }
 
@@ -96,7 +117,12 @@ export async function applyLedgerForLine({ restaurantId, payRunId, line, rules, 
      * Only the ids the line actually counted, and only those STILL eligible —
      * a row voided between the compute and the approval must not be stamped
      * paid. `paidAt: null` in the filter makes this idempotent on a replay;
-     * `payRunId` records which run paid it.
+     * `payRunId` records which run paid it. `voided.isVoided: false` and
+     * `approval.status: 'approved'` are repeated in the UPDATE's own filter,
+     * not just the earlier read: voiding an incentive deliberately takes no
+     * lease, so a void landing between the read above and this write must not
+     * be raced past — the update has to re-check the same conditions it was
+     * selected on, not just trust them.
      */
     const countedIncentives = (line.adjustmentIds || []).map(String);
     const eligible = rows.filter(
@@ -105,7 +131,14 @@ export async function applyLedgerForLine({ restaurantId, payRunId, line, rules, 
     );
     if (eligible.length) {
       await StaffAdjustment.updateMany(
-        { _id: { $in: eligible.map((r) => r._id) }, restaurantId, staffId, paidAt: null },
+        {
+          _id: { $in: eligible.map((r) => r._id) },
+          restaurantId,
+          staffId,
+          paidAt: null,
+          'approval.status': 'approved',
+          'voided.isVoided': false,
+        },
         { $set: { paidAt: now, payRunId } }
       );
     }

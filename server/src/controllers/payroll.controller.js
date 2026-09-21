@@ -348,11 +348,11 @@ export async function approveRun(req, res, next) {
       if (fresh.blockers.length) {
         return res.status(400).json({
           error: `This month cannot be approved yet — ${describeBlockers(fresh.blockers)}.`,
-          // Dates named as plain 'YYYY-MM-DD', not raw Date objects: the
-          // dashboard (and this file's own tests) read `blocker.date` as a
-          // string, the same shape `describeBlockers` already renders into
-          // the error message above.
-          blockers: fresh.blockers.map((b) => ({ ...b, date: ymd(b.date) })),
+          // Passed through as-is: `computeRun` and `getRun` both return
+          // `PayRun.blockers` with full `Date` values, and giving this one
+          // refusal a different shape (date-only strings) would mean the same
+          // field means two things depending which endpoint answered.
+          blockers: fresh.blockers,
         });
       }
 

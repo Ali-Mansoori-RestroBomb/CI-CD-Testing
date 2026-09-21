@@ -27,10 +27,49 @@ const approve = async (runId) => {
   return res;
 };
 
+/**
+ * Deterministic interleaving of the `draft -> approved` compare-and-set,
+ * matching Task 5's `interleaveFindOneOnce` pattern (payroll.compute.test.js):
+ * wrap the returned Query's own `exec` rather than replace the finder, so
+ * `.lean()` chaining on the real call survives.
+ *
+ * Pauses the FIRST caller to reach `PayRun.findOneAndUpdate` right before it
+ * executes, and gives the test a signal (`paused`) for when that has
+ * happened, plus a `release()` to let it continue. Any later invocation
+ * within the same test passes straight through untouched.
+ */
+function pauseFirstApprovalCas() {
+  const real = PayRun.findOneAndUpdate;
+  let fired = false;
+  let notifyPaused;
+  const paused = new Promise((resolve) => { notifyPaused = resolve; });
+  let notifyRelease;
+  const gate = new Promise((resolve) => { notifyRelease = resolve; });
+  PayRun.findOneAndUpdate = function (...args) {
+    if (fired) return real.apply(this, args);
+    fired = true;
+    const query = real.apply(this, args);
+    const originalExec = query.exec.bind(query);
+    query.exec = async (...execArgs) => {
+      notifyPaused();
+      await gate;
+      return originalExec(...execArgs);
+    };
+    return query;
+  };
+  return {
+    paused,
+    release: () => notifyRelease(),
+    restore: () => { PayRun.findOneAndUpdate = real; },
+  };
+}
+
 before(async () => {
   mongo = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
   await mongoose.connect(mongo.getUri());
-  await Promise.all([PayRun.init(), LedgerLock.init()]);
+  // StaffAdjustment.init(): the unique partial index (payRunId, staffId, kind)
+  // is only real once it exists — same reason the lease's own tests init it.
+  await Promise.all([PayRun.init(), LedgerLock.init(), StaffAdjustment.init()]);
 });
 after(async () => { await mongoose.disconnect(); await mongo.stop(); });
 beforeEach(async () => {
@@ -64,11 +103,55 @@ describe('POST /:runId/approve', () => {
   });
 
   test('the second approval is refused by the compare-and-set', async () => {
+    // An advance to recover, so the repayment-count assertion below has teeth:
+    // with nothing to recover, it would hold even if the run were approved
+    // (and the ledger consumed) twice.
+    await StaffAdjustment.create({
+      restaurantId: rid, staffId, kind: 'advance', amount: 5000, paymentMode: 'cash',
+      approval: { status: 'approved' },
+    });
     const draft = await compute();
     await approve(draft._id);
     const again = await approve(draft._id);
     assert.equal(again.statusCode, 409);
-    assert.equal(await StaffAdjustment.countDocuments({ restaurantId: rid, kind: 'repayment' }), 0);
+    assert.equal(
+      await StaffAdjustment.countDocuments({ restaurantId: rid, kind: 'repayment' }), 1,
+      'the one repayment the first approval wrote, and no more from the second',
+    );
+  });
+
+  // THE load-bearing line: two approvals racing must not both reach the
+  // ledger. Sequential calls (above) are refused by the up-front
+  // `approved && ledgerApplied` guard and never reach the CAS at all — this
+  // test forces the actual compare-and-set to decide the loser, by pausing
+  // the first caller to reach `PayRun.findOneAndUpdate` until the second has
+  // already won it.
+  test('two approvals racing the same draft: exactly one wins the compare-and-set', async () => {
+    await StaffAdjustment.create({
+      restaurantId: rid, staffId, kind: 'advance', amount: 5000, paymentMode: 'cash',
+      approval: { status: 'approved' },
+    });
+    const draft = await compute();
+
+    const { paused, release, restore } = pauseFirstApprovalCas();
+    let firstRes;
+    const firstDone = approve(draft._id).then((r) => { firstRes = r; });
+    let secondRes;
+    try {
+      await paused; // the first caller's CAS has fired and is now held open
+      secondRes = await approve(draft._id); // unblocked — reaches the CAS first and wins it
+      release();
+      await firstDone;
+    } finally {
+      restore();
+    }
+
+    assert.equal(secondRes.statusCode, 200, 'the call that actually wrote the CAS first succeeds');
+    assert.equal(firstRes.statusCode, 409, "the one that arrived first but wrote last loses the compare-and-set — it is not a draft any more");
+    assert.equal(
+      await StaffAdjustment.countDocuments({ restaurantId: rid, kind: 'repayment' }), 1,
+      'only the winner ever reached the ledger',
+    );
   });
 
   test('recovery happens once, from balances re-derived at approval — not from the draft', async () => {
@@ -93,7 +176,13 @@ describe('POST /:runId/approve', () => {
     const res = await approve(draft._id);
     assert.equal(res.statusCode, 400);
     assert.match(res.body.error, /incomplete/i);
-    assert.ok(res.body.blockers.some((b) => String(b.date).startsWith('2026-09-12')));
+    // Normalised, not `String(b.date)` directly: through real Express a `Date`
+    // serialises to an ISO string on the wire, but this suite calls the
+    // handler with a mock `res` that never JSON-round-trips, so `b.date` here
+    // is still a native `Date` — and `Date.prototype.toString()` renders in
+    // the local timezone, not UTC. `new Date(...).toISOString()` holds for
+    // both a `Date` and an ISO string, i.e. for the mock and for the wire.
+    assert.ok(res.body.blockers.some((b) => new Date(b.date).toISOString().startsWith('2026-09-12')));
     assert.equal((await PayRun.findById(draft._id).lean()).status, 'draft', 'nothing is frozen');
   });
 

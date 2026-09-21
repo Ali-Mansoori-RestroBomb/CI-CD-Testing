@@ -106,4 +106,34 @@ StaffAdjustmentSchema.index(
   { partialFilterExpression: { payRunId: { $type: 'objectId' } } }
 );
 
+/**
+ * The second line of defence `ledgerLock.service.js`'s own docblock promises:
+ * "the write itself is additionally a compare-and-set, so the common case is
+ * closed twice over." The lease guarding `payrollLedger.service.js` is a
+ * LEASE, not a fence — if a guarded body outlives its 10s TTL between its own
+ * read and its `create` (a stall, a slow primary), a second body can acquire
+ * the same lease and reach the same insert. Without a database-level
+ * constraint, that is the same advance recovered twice, permanently, in a
+ * ledger that is append-only by design.
+ *
+ * One pay run writes AT MOST one repayment and AT MOST one reversal (the
+ * over-recovery `advance`) per person, so `(payRunId, staffId, kind)` is
+ * exactly the uniqueness that closes it: a second insert for the same
+ * run+person+kind fails at the database instead of silently duplicating.
+ * Incentive stamping is an `updateMany`, not an insert, so it needs no
+ * uniqueness here — its own idempotency comes from the `paidAt: null` filter.
+ *
+ * `partialFilterExpression`, not `sparse`, for the same reason the `payRunId`
+ * index above gives: `paymentMode` is required and present on every row, so a
+ * sparse index would index the whole collection. Filtering to
+ * `paymentMode: 'payroll'` confines this constraint to rows only
+ * `payrollLedger.service.js` ever creates — `RECORDABLE_PAYMENT_MODES`
+ * excludes `payroll` precisely so no hand-recorded row can ever match this
+ * filter and collide with a run's own repayment or reversal.
+ */
+StaffAdjustmentSchema.index(
+  { payRunId: 1, staffId: 1, kind: 1 },
+  { unique: true, partialFilterExpression: { paymentMode: 'payroll' } }
+);
+
 export default mongoose.model('StaffAdjustment', StaffAdjustmentSchema);

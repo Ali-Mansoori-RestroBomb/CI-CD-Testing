@@ -22,8 +22,10 @@ const line = (over = {}) => ({ staffId, grossBeforeRecovery: 20000, adjustmentId
 before(async () => {
   mongo = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
   await mongoose.connect(mongo.getUri());
-  // The lease is only exclusive once its unique index exists.
-  await LedgerLock.init();
+  // The lease is only exclusive once its unique index exists, and the
+  // duplicate-write guard this suite exercises is only real once
+  // StaffAdjustment's own unique partial index (payRunId, staffId, kind) does.
+  await Promise.all([LedgerLock.init(), StaffAdjustment.init()]);
 });
 after(async () => { await mongoose.disconnect(); await mongo.stop(); });
 beforeEach(async () => {
@@ -161,17 +163,68 @@ describe('applyLedgerForLine', () => {
     assert.equal(out.advanceRecovered, 0, 'the advance is already repaid');
   });
 
+  // The lease's own docblock says it is a LEASE, not a fence, and is safe only
+  // because every guarded write is ALSO a compare-and-set. This is that
+  // compare-and-set: it forces the real unique index (payRunId, staffId, kind)
+  // on StaffAdjustment to reject a second insert, by writing the "other
+  // attempt's" row into the gap between this call's own read and its create —
+  // exactly what a lease overrun (a stall or a slow primary past the 10s TTL)
+  // would allow two bodies to do concurrently.
+  test('a duplicate insert at the unique index reuses what the other attempt already wrote', async () => {
+    await advance(5000);
+    const real = StaffAdjustment.find;
+    let injected = false;
+    StaffAdjustment.find = function (...args) {
+      const query = real.apply(this, args);
+      const originalExec = query.exec.bind(query);
+      query.exec = async (...execArgs) => {
+        const rows = await originalExec(...execArgs);
+        if (!injected) {
+          injected = true;
+          // Written AFTER this call's own read resolved, so `rows` here does
+          // NOT include it — this call will still try to `create` its own
+          // repayment row and collide with the unique index for real.
+          await StaffAdjustment.create({
+            restaurantId: rid, staffId, kind: 'repayment', amount: 5000, paymentMode: 'payroll',
+            payRunId, approval: { status: 'approved' }, recordedBy: { name: 'A concurrent attempt', role: 'owner' },
+          });
+        }
+        return rows;
+      };
+      return query;
+    };
+    let out;
+    try {
+      out = await applyLedgerForLine({ restaurantId: rid, payRunId, line: line(), rules: RULES, actor: actor() });
+    } finally {
+      StaffAdjustment.find = real;
+    }
+    assert.equal(out.advanceRecovered, 5000, "reuses the concurrent attempt's amount rather than erroring");
+    assert.equal(
+      await StaffAdjustment.countDocuments({ restaurantId: rid, kind: 'repayment' }), 1,
+      "the unique index refused this call's own duplicate insert",
+    );
+  });
+
   test('it holds the per-person lease while it works', async () => {
     await advance(5000);
     let sawLock = false;
+    // Wrap the returned Query's own `exec`, the way Task 5's
+    // `interleaveFindOneOnce` (payroll.compute.test.js) does — replacing
+    // `.find` itself with a bare Promise would break `.lean()`/`.select()`
+    // chaining for any caller, which is exactly the footgun that shape left
+    // behind for the service code.
     const real = StaffAdjustment.find;
     StaffAdjustment.find = function (...args) {
-      // Inside the body, the lease document must exist.
-      return (async () => {
-        const rows = await real.apply(this, args);
+      const query = real.apply(this, args);
+      const originalExec = query.exec.bind(query);
+      query.exec = async (...execArgs) => {
+        const rows = await originalExec(...execArgs);
+        // Inside the body, the lease document must exist.
         sawLock = sawLock || (await LedgerLock.countDocuments({ key: `${rid}:${staffId}` })) === 1;
         return rows;
-      })();
+      };
+      return query;
     };
     try {
       await applyLedgerForLine({ restaurantId: rid, payRunId, line: line(), rules: RULES, actor: actor() });
