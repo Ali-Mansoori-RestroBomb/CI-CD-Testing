@@ -659,7 +659,7 @@ export default function PayrollPage() {
             </Alert>
           )}
 
-          {run.status === 'approved' && run.approval?.ledgerApplied === false && (
+          {run.status === 'approved' && !run.approval?.ledgerApplied && (
             <Alert variant="warning" className="mb-4">
               This run is only <strong>part-applied</strong> — approval was interrupted
               partway through. Nobody should be paid until it finishes; click Finish
@@ -730,7 +730,7 @@ export default function PayrollPage() {
                   </>
                 )}
                 {run.status === 'approved' && (
-                  run.approval?.ledgerApplied === false ? (
+                  !run.approval?.ledgerApplied ? (
                     // approveRun is deliberately re-callable to resume: a
                     // mid-loop LedgerBusyError leaves status 'approved' with
                     // the ledger only partly written. Mark paid/Payout
@@ -759,7 +759,7 @@ export default function PayrollPage() {
             run={run}
             expandedStaffId={expandedStaffId}
             onToggle={(id) => setExpandedStaffId((cur) => (cur === id ? null : id))}
-            showDownloads={run.status !== 'draft' && run.approval?.ledgerApplied !== false}
+            showDownloads={run.status === 'paid' || !!run.approval?.ledgerApplied}
             onPayslip={handlePayslip}
           />
         </>
