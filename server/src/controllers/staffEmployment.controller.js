@@ -93,6 +93,15 @@ export async function upsertEmployment(req, res, next) {
     if (!person) return res.status(404).json({ error: 'No such team member' });
 
     const b = req.body || {};
+    // Normalised ONCE, here, before the guard below ever compares it: the
+    // schema stores bankIfsc upper case, so comparing a manager's raw
+    // (possibly lower-case) resend against the stored value would trip the
+    // owner-only guard on a no-op change. Normalising only inside the
+    // validation further down — which is where this used to live — never
+    // reaches that comparison, so the guard and the validation could see two
+    // different ideas of "the same value". One normalisation point means the
+    // guard, the validation, and the write all agree.
+    if (b.bankIfsc != null) b.bankIfsc = String(b.bankIfsc).trim().toUpperCase();
     const existing = await StaffEmployment.findOne({ staffId }).lean();
 
     /**
@@ -126,8 +135,9 @@ export async function upsertEmployment(req, res, next) {
     }
     // Refused rather than stored malformed: a wrong IFSC is a payment that
     // bounces days later, by which time the payslip says it was paid.
+    // `b.bankIfsc` is already normalised (trimmed, upper case) above.
     const IFSC = /^[A-Z]{4}0[A-Z0-9]{6}$/;
-    if (b.bankIfsc != null && String(b.bankIfsc).trim() !== '' && !IFSC.test(String(b.bankIfsc).trim().toUpperCase())) {
+    if (b.bankIfsc != null && b.bankIfsc !== '' && !IFSC.test(b.bankIfsc)) {
       return res.status(400).json({ error: 'bankIfsc must look like HDFC0001234' });
     }
     if (b.bankAccountNumber != null && String(b.bankAccountNumber).trim() !== ''

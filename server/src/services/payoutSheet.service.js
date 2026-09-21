@@ -50,6 +50,8 @@ export function buildPayoutRows({ run, employments }) {
     const clashes = rows.filter((r) => r.reference === row.reference).length > 1;
     const { staffId, ...rest } = row;
     if (!clashes) return rest;
-    return { ...rest, reference: `${row.reference}-${String(staffId).slice(-6)}` };
+    // Untruncated: the constraint is uniqueness, not brevity, and a sliced
+    // ObjectId is a truncation, not a guarantee.
+    return { ...rest, reference: `${row.reference}-${String(staffId)}` };
   });
 }

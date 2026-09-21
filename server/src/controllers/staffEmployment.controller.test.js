@@ -352,6 +352,22 @@ describe('bank details', () => {
     assert.equal(res.statusCode, 200);
   });
 
+  // The schema stores bankIfsc upper case, so a manager's form — or a script,
+  // or any future bulk-resend — that sends the same IFSC in lower case is
+  // still a no-op change, not a real one. The guard must compare the
+  // normalised value, not the raw one, or this trips the same "drawer
+  // unusable for a manager" failure the wage-field guard exists to prevent.
+  test('a manager resending the stored IFSC in lower case is not refused', async () => {
+    await StaffEmployment.updateOne({ staffId }, { $set: { bankIfsc: 'HDFC0001234' } });
+    const res = mockRes();
+    await ctrl.upsertEmployment(asRole('manager', {
+      dutyStart: '09:00', dutyEnd: '18:00', bankIfsc: 'hdfc0001234', designation: 'Head cook',
+    }), res, next);
+    assert.equal(res.statusCode, 200);
+    const doc = await StaffEmployment.findOne({ staffId }).lean();
+    assert.equal(doc.bankIfsc, 'HDFC0001234', 'stored value stays upper case and unchanged');
+  });
+
   test('an unusable IFSC or account number is refused with 400', async () => {
     for (const body of [
       { bankIfsc: 'NOTANIFSC' }, { bankAccountNumber: '12ab' }, { bankAccountNumber: '1234567890123456789012' },
