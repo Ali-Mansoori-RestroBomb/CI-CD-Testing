@@ -8,6 +8,7 @@
 
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { getTodaySummary } from '../../api/todayReport.js';
+import { isHubOrigin } from '../../services/hubOrigin.js';
 import { getLabels } from '../../utils/labels.js';
 import { DEFAULT_SELECTION } from '../../utils/reportDates.js';
 import usePullToRefresh from '../../hooks/usePullToRefresh.js';
@@ -60,6 +61,9 @@ export default function TodayReportCard({ restaurantId, segment, timezone }) {
 
   const fetchSummary = useCallback(async () => {
     if (!restaurantId) return;
+    // The shop's offline hub has no report to serve (it holds a snapshot and an op-log,
+    // not the order history), so asking would only put a raw 503 on the dashboard.
+    if (isHubOrigin()) { if (mounted.current) setLoading(false); return; }
     try {
       const params = selectionToParams(selection);
       if (timezone) params.tz = timezone;
@@ -119,6 +123,19 @@ export default function TodayReportCard({ restaurantId, segment, timezone }) {
           {Array.from({ length: 5 }).map((_, i) => (
             <div key={i} className="h-20 animate-pulse rounded-2xl bg-gray-100" />
           ))}
+        </div>
+      </section>
+    );
+  }
+
+  if (isHubOrigin()) {
+    return (
+      <section className="mb-8">
+        <header className="mb-3">
+          <h2 className="text-lg font-semibold text-gray-900">Today&apos;s report</h2>
+        </header>
+        <div className="rounded-2xl border border-amber-100 bg-amber-50 p-4 text-sm text-amber-800">
+          Reports are not available on the shop hub. They come back on their own once this device returns to the cloud.
         </div>
       </section>
     );
