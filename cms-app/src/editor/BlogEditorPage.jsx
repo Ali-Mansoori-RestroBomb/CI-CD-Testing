@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useUnsavedChangesWarning, stableStringify } from '../useUnsavedChanges.js';
 import { Link, useParams } from 'react-router-dom';
 import * as cmsApi from '../api/cms.js';
 import SeoForm from './SeoForm.jsx';
@@ -37,6 +38,9 @@ export default function BlogEditorPage() {
   const [post, setPost] = useState(null);
   const [viewer, setViewer] = useState({ canPublish: false });
   const [form, setForm] = useState(null);
+  // The form as the server last stored it (plus the slug), to tell whether
+  // what is on screen would be lost by leaving.
+  const [lastSaved, setLastSaved] = useState(null);
   const [slugUnlocked, setSlugUnlocked] = useState(false);
   const [violations, setViolations] = useState([]);
   const [error, setError] = useState('');
@@ -52,7 +56,7 @@ export default function BlogEditorPage() {
       // one) means the restrictive default: treat the viewer as unable to
       // publish rather than silently unlocking live-post editing.
       setViewer(v || { canPublish: false });
-      setForm({
+      const loaded = {
         title: p.title, metaTitle: p.metaTitle, metaDescription: p.metaDescription,
         body: p.body, category: p.category, date: p.date || '',
         keywords: (p.keywords || []).join(', '),
@@ -60,9 +64,15 @@ export default function BlogEditorPage() {
         heroImage: p.heroImage || '',
         canonical: p.canonical || '', ogTitle: p.ogTitle || '', ogDescription: p.ogDescription || '',
         ogImage: p.ogImage || '', noindex: !!p.noindex,
-      });
+      };
+      setForm(loaded);
+      setLastSaved({ ...loaded, slug: p.slug });
     });
   }, [id]);
+
+  const dirty = Boolean(form && post && lastSaved)
+    && stableStringify({ ...form, slug: post.slug }) !== stableStringify(lastSaved);
+  useUnsavedChangesWarning(dirty);
 
   if (!form) return <div className="p-8 text-gray-500">Loading…</div>;
 
@@ -94,6 +104,7 @@ export default function BlogEditorPage() {
   const save = () => run(async () => {
     const { post: saved, viewer: v } = await cmsApi.updatePost(id, payload());
     setPost(saved);
+    setLastSaved({ ...form, slug: saved.slug });
     if (v) setViewer(v);
   });
 
@@ -102,7 +113,9 @@ export default function BlogEditorPage() {
     const { post: moved, viewer: v } = await cmsApi.transitionPost(id, to);
     setPost(moved);
     // Publishing fills in a blank date server-side; show what it chose.
-    if (moved?.date) setForm((f) => ({ ...f, date: moved.date }));
+    const next = moved?.date ? { ...form, date: moved.date } : form;
+    setForm(next);
+    setLastSaved({ ...next, slug: moved.slug });
     if (v) setViewer(v);
   });
 
@@ -115,6 +128,13 @@ export default function BlogEditorPage() {
       ...f, body: drafted.body,
       metaTitle: drafted.metaTitle || f.metaTitle,
       metaDescription: drafted.metaDescription || f.metaDescription,
+    }));
+    // The server saved exactly these fields; anything else on screen is
+    // still as unsaved as it was.
+    setLastSaved((s) => ({
+      ...s, body: drafted.body,
+      metaTitle: drafted.metaTitle || s.metaTitle,
+      metaDescription: drafted.metaDescription || s.metaDescription,
     }));
     // The server stored the flag on the post; mirror it so the banner shows
     // now, not only on the next load.
