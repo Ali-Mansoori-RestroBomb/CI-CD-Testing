@@ -1,5 +1,6 @@
 import { describe, test, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 
 vi.mock('../../../../api/hr.js', () => ({
   listPeople: vi.fn(),
@@ -175,5 +176,74 @@ describe('PeoplePage — a manager sets people up, an owner sets pay', () => {
     render(<PeoplePage />);
     await screen.findByText('Ramesh');
     expect(screen.queryByText(/wage not set/i)).not.toBeInTheDocument();
+  });
+});
+
+// Fix wave C5 (finding I4): `StaffEmployment.bankAccountNumber`/`bankIfsc`
+// exist, the payout CSV has columns for them, and no screen could set them —
+// so those columns were blank for every store forever. Gated on the same
+// `canSetWage` (owner-only) condition the wage fields use, because a
+// manager's masked/blank read (staffEmployment.controller.js's
+// `visibleEmployment`) echoed back would be refused 403 on an otherwise
+// legitimate save.
+describe('PeoplePage — bank account and IFSC', () => {
+  const withBank = {
+    staffId: 'S1', name: 'Ramesh', role: 'kitchen', isActive: true, deactivatedAt: null,
+    employment: {
+      wageBasis: 'monthly', wageAmount: 18000, dutyStart: '09:00', dutyEnd: '17:00', weeklyOff: [],
+      bankAccountNumber: '123456789012', bankIfsc: 'HDFC0001234',
+    },
+  };
+
+  test('the owner sees both inputs, and a save carries them', async () => {
+    hrApi.listPeople.mockResolvedValue([withBank]);
+    hrApi.saveEmployment.mockResolvedValue({ staffId: 'S1', employment: withBank.employment });
+    render(<PeoplePage />);
+    await screen.findByText('Ramesh');
+    await userEvent.click(screen.getByRole('button', { name: /edit/i }));
+
+    const accountField = await screen.findByLabelText(/bank account number/i);
+    const ifscField = screen.getByLabelText(/ifsc/i);
+    expect(accountField).toHaveValue('123456789012');
+    expect(ifscField).toHaveValue('HDFC0001234');
+
+    await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
+    await vi.waitFor(() => expect(hrApi.saveEmployment).toHaveBeenCalledWith(
+      'rest1', 'S1', expect.objectContaining({ bankAccountNumber: '123456789012', bankIfsc: 'HDFC0001234' }),
+    ));
+  });
+
+  test('a manager sees neither input, and the saved body contains neither', async () => {
+    setMockUser({ restaurantId: 'rest1', role: 'manager' });
+    hrApi.listPeople.mockResolvedValue([withBank]);
+    hrApi.saveEmployment.mockResolvedValue({ staffId: 'S1', employment: withBank.employment });
+    render(<PeoplePage />);
+    await screen.findByText('Ramesh');
+    await userEvent.click(screen.getByRole('button', { name: /edit/i }));
+
+    await screen.findByLabelText(/duty start/i);
+    expect(screen.queryByLabelText(/bank account number/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/ifsc/i)).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
+    await vi.waitFor(() => expect(hrApi.saveEmployment).toHaveBeenCalled());
+    const body = hrApi.saveEmployment.mock.calls[0][2];
+    expect(body).not.toHaveProperty('bankAccountNumber');
+    expect(body).not.toHaveProperty('bankIfsc');
+  });
+
+  test('a malformed IFSC is refused client-side, before any request', async () => {
+    hrApi.listPeople.mockResolvedValue([withBank]);
+    render(<PeoplePage />);
+    await screen.findByText('Ramesh');
+    await userEvent.click(screen.getByRole('button', { name: /edit/i }));
+
+    const ifscField = await screen.findByLabelText(/ifsc/i);
+    await userEvent.clear(ifscField);
+    await userEvent.type(ifscField, 'NOTANIFSC');
+    await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
+
+    expect(await screen.findByText(/must look like/i)).toBeInTheDocument();
+    expect(hrApi.saveEmployment).not.toHaveBeenCalled();
   });
 });

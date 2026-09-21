@@ -84,6 +84,15 @@ describe('PayrollPage', () => {
     expect(screen.getByText(/27,500/)).toBeInTheDocument();
   });
 
+  // Fix wave C4 (finding M4): payslip.service.js pins two decimals on every
+  // figure; the screen must agree, or the same run reads differently on
+  // screen and on the document handed to the person.
+  test('money always shows two decimal places, matching the payslip', async () => {
+    renderPage();
+    await screen.findByText('Ramesh');
+    expect(screen.getByText('₹27,500.00')).toBeInTheDocument();
+  });
+
   test('a row expands to the deduction lines, by rule and count', async () => {
     renderPage();
     await userEvent.click(await screen.findByRole('button', { name: /Ramesh/ }));
@@ -182,6 +191,18 @@ describe('PayrollPage', () => {
     ));
   });
 
+  // Fix wave C3 (finding M3): the rule's own documented meaning is that 0
+  // disables the lates-per-day cut (payrollRules.service.js's
+  // computeDeductions: `rules.latesPerDayCut > 0 && ...`), but the field
+  // refused 0 at the input level.
+  test('lates per day cut can be set to 0 — the rule is documented to disable it', async () => {
+    renderPage();
+    await screen.findByText('Ramesh');
+    await userEvent.click(screen.getByRole('button', { name: /rules/i }));
+    const field = await screen.findByLabelText(/lates per day cut/i);
+    expect(field).toHaveAttribute('min', '0');
+  });
+
   test('the rules panel saves the knobs', async () => {
     api.saveRules.mockResolvedValue({ rules: { ...RULES, latesPerDayCut: 4 } });
     renderPage();
@@ -208,6 +229,53 @@ describe('PayrollPage', () => {
     api.listRuns.mockRejectedValue({ response: { data: { error: 'payroll blew up' } } });
     renderPage();
     expect(await screen.findByText(/payroll blew up/i)).toBeInTheDocument();
+  });
+
+  // Fix wave C2 (finding N3): `approveRun` is deliberately re-callable to
+  // resume a mid-loop `LedgerBusyError` — status flips to 'approved' BEFORE
+  // the ledger writes, so a crash there leaves `approval.ledgerApplied:
+  // false`. Without a control that calls `approveRun` again, that state is
+  // stuck after a reload: `payRun`/`payslip`/`payoutSheet` all refuse it, so
+  // none of those three should be offered either.
+  test('a half-applied approval offers Finish approval, not Mark paid', async () => {
+    api.getRun.mockResolvedValue({
+      run: run({ status: 'approved', approval: { status: 'approved', byName: 'Owner', at: '2026-10-01T00:00:00.000Z', ledgerApplied: false } }),
+      label: 'September 2026',
+    });
+    renderPage();
+    await screen.findByText('Ramesh');
+    expect(screen.getByRole('button', { name: /finish approval/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^mark paid$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /payout sheet/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /payslip/i })).not.toBeInTheDocument();
+    expect(screen.getByText(/part.?applied/i)).toBeInTheDocument();
+  });
+
+  test('a fully-applied approval offers Mark paid, not Finish approval', async () => {
+    api.getRun.mockResolvedValue({
+      run: run({ status: 'approved', approval: { status: 'approved', byName: 'Owner', at: '2026-10-01T00:00:00.000Z', ledgerApplied: true } }),
+      label: 'September 2026',
+    });
+    renderPage();
+    await screen.findByText('Ramesh');
+    expect(screen.getByRole('button', { name: /^mark paid$/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /finish approval/i })).not.toBeInTheDocument();
+  });
+
+  test('Finish approval calls the same approveRun path as the draft Approve button', async () => {
+    api.getRun.mockResolvedValue({
+      run: run({ status: 'approved', approval: { status: 'approved', byName: 'Owner', at: '2026-10-01T00:00:00.000Z', ledgerApplied: false } }),
+      label: 'September 2026',
+    });
+    api.approveRun.mockResolvedValue({ run: run({ status: 'approved', approval: { status: 'approved', byName: 'Owner', at: '2026-10-01T00:00:00.000Z', ledgerApplied: true } }), label: 'September 2026' });
+    renderPage();
+    await screen.findByText('Ramesh');
+    await userEvent.click(screen.getByRole('button', { name: /finish approval/i }));
+    // Two-step confirm, same as the draft path — the total is named before commit.
+    expect(await screen.findByText(/27,500/)).toBeInTheDocument();
+    expect(api.approveRun).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: /^confirm/i }));
+    await waitFor(() => expect(api.approveRun).toHaveBeenCalledWith('rest1', 'R1'));
   });
 
   test("surfaces the server's refusal when approval is blocked", async () => {

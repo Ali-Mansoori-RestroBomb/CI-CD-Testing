@@ -18,17 +18,42 @@ export const payRun = (rid, runId, paymentMode) =>
  * Both downloads go through axios and an object URL rather than a bare
  * `<a href>`: the link would carry no Authorization header, and these endpoints
  * are owner-only. Same shape as `api/reports.js`'s CSV and PDF downloads.
+ *
+ * `responseType: 'blob'` means a non-2xx response also arrives as a Blob —
+ * axios does not know to parse it as JSON just because the request failed —
+ * so `err.response.data` is a Blob and every caller's
+ * `err?.response?.data?.error` read is always `undefined`, hiding the
+ * server's real refusal behind the generic fallback message. Read the Blob
+ * back to text and parse it here, once, so both callers keep their existing
+ * read unchanged.
  */
 async function download(url, filename) {
-  const response = await axiosInstance.get(url, { responseType: 'blob' });
-  const href = URL.createObjectURL(response.data);
-  const a = document.createElement('a');
-  a.href = href;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(href);
+  try {
+    const response = await axiosInstance.get(url, { responseType: 'blob' });
+    const href = URL.createObjectURL(response.data);
+    const a = document.createElement('a');
+    a.href = href;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(href);
+  } catch (err) {
+    const blob = err?.response?.data;
+    // Only a Blob needs this treatment — an error that never reached the
+    // server (network failure, request setup) has no such body.
+    if (blob instanceof Blob) {
+      try {
+        const text = await blob.text();
+        err.response.data = JSON.parse(text);
+      } catch {
+        // Not JSON (an HTML error page, an empty body, ...) — leave
+        // `err.response.data` as the Blob it was. A SyntaxError here must
+        // never escape and replace the real error being rethrown below.
+      }
+    }
+    throw err;
+  }
 }
 
 export const downloadPayslip = (rid, runId, staffId, filename = 'payslip.pdf') =>

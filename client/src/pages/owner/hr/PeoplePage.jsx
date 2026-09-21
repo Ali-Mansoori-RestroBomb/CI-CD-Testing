@@ -32,6 +32,12 @@ const WAGE_BASIS_OPTIONS = [
 const WAGE_BASIS_UNIT = { monthly: 'month', daily: 'day', per_shift: 'shift', hourly: 'hour' };
 const DAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
+// Mirrors staffEmployment.controller.js's own validation exactly, so a bad
+// value is refused here BEFORE a round trip, not just after. Both fields are
+// optional — an empty string is allowed and clears whatever is stored.
+const BANK_ACCOUNT_RE = /^\d{9,18}$/;
+const BANK_IFSC_RE = /^[A-Z]{4}0[A-Z0-9]{6}$/;
+
 const inputClass =
   'mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500';
 const labelClass = 'block text-xs font-medium text-gray-600';
@@ -125,6 +131,8 @@ function EmploymentDrawer({ restaurantId, person, onClose, onSaved, canSetWage }
   const [exitReason, setExitReason] = useState(emp.exitReason || '');
   const [wageBasis, setWageBasis] = useState(emp.wageBasis || 'monthly');
   const [wageAmount, setWageAmount] = useState(emp.wageAmount != null ? String(emp.wageAmount) : '');
+  const [bankAccountNumber, setBankAccountNumber] = useState(emp.bankAccountNumber || '');
+  const [bankIfsc, setBankIfsc] = useState(emp.bankIfsc || '');
   const [dutyStart, setDutyStart] = useState(emp.dutyStart || '');
   const [dutyEnd, setDutyEnd] = useState(emp.dutyEnd || '');
   const [weeklyOff, setWeeklyOff] = useState(Array.isArray(emp.weeklyOff) ? emp.weeklyOff : []);
@@ -150,6 +158,19 @@ function EmploymentDrawer({ restaurantId, person, onClose, onSaved, canSetWage }
       setError('Wage amount must be a number 0 or more.');
       return;
     }
+    // Trim+uppercase before validating, same normalisation the server applies
+    // before its own regex check — so a value this accepts is a value the
+    // server accepts too.
+    const trimmedAccount = bankAccountNumber.trim();
+    const normalisedIfsc = bankIfsc.trim().toUpperCase();
+    if (canSetWage && trimmedAccount !== '' && !BANK_ACCOUNT_RE.test(trimmedAccount)) {
+      setError('Bank account number must be 9 to 18 digits.');
+      return;
+    }
+    if (canSetWage && normalisedIfsc !== '' && !BANK_IFSC_RE.test(normalisedIfsc)) {
+      setError('IFSC must look like HDFC0001234.');
+      return;
+    }
     setSaving(true);
     try {
       const body = {
@@ -169,6 +190,18 @@ function EmploymentDrawer({ restaurantId, person, onClose, onSaved, canSetWage }
       if (canSetWage && hasAmount) {
         body.wageBasis = wageBasis;
         body.wageAmount = amountNum;
+      }
+      // Bank fields ONLY for the owner. This is not merely a UI nicety: the
+      // server masks bankAccountNumber to its last 4 digits and blanks
+      // bankIfsc for a non-owner GET (staffEmployment.controller.js's
+      // `visibleEmployment`), and its write guard treats any resent value
+      // that differs from what's stored as an owner-only change — so a
+      // manager echoing the masked/blank value back would be refused 403 on
+      // an otherwise legitimate duty-timing save. Sending neither key at all
+      // for a manager is what keeps that save unaffected.
+      if (canSetWage) {
+        body.bankAccountNumber = trimmedAccount;
+        body.bankIfsc = normalisedIfsc;
       }
       const res = await saveEmployment(restaurantId, person.staffId, body);
       onSaved(res);
@@ -330,6 +363,36 @@ function EmploymentDrawer({ restaurantId, person, onClose, onSaved, canSetWage }
               />
             </div>
           </div>
+
+          {/* Owner-only, same gate as the wage row above — never a role
+              check of its own (see the coupling note in handleSubmit). Not
+              merely disabled like the wage inputs: a manager must not even
+              see these, since the server's read for them is a masked
+              last-4-digits stand-in, not a real value worth showing. */}
+          {canSetWage && (
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="emp-bank-account" className={labelClass}>Bank account number</label>
+                <input
+                  id="emp-bank-account"
+                  value={bankAccountNumber}
+                  onChange={(e) => setBankAccountNumber(e.target.value)}
+                  placeholder="Optional"
+                  className={inputClass}
+                />
+              </div>
+              <div>
+                <label htmlFor="emp-bank-ifsc" className={labelClass}>IFSC</label>
+                <input
+                  id="emp-bank-ifsc"
+                  value={bankIfsc}
+                  onChange={(e) => setBankIfsc(e.target.value)}
+                  placeholder="Optional"
+                  className={inputClass}
+                />
+              </div>
+            </div>
+          )}
 
           <div className="mt-auto flex gap-2 pt-2">
             <Button type="submit" variant="primary" loading={saving} className="flex-1">Save</Button>

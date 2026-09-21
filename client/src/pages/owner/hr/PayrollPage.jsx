@@ -75,7 +75,7 @@ const inputClass =
 const labelClass = 'block text-xs font-medium text-gray-600';
 
 function formatMoney(n) {
-  return `₹${Number(n || 0).toLocaleString('en-IN')}`;
+  return `₹${Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
 function formatDateTime(value) {
@@ -609,7 +609,7 @@ export default function PayrollPage() {
           {ruleForm && (
             <form onSubmit={handleSaveRules} noValidate className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <NumberField id="rule-lateGraceMinutes" label="Late grace minutes" value={ruleForm.lateGraceMinutes} onChange={setRuleField('lateGraceMinutes')} min={0} />
-              <NumberField id="rule-latesPerDayCut" label="Lates per day cut" value={ruleForm.latesPerDayCut} onChange={setRuleField('latesPerDayCut')} min={1} />
+              <NumberField id="rule-latesPerDayCut" label="Lates per day cut" value={ruleForm.latesPerDayCut} onChange={setRuleField('latesPerDayCut')} min={0} />
               <SelectField id="rule-absenceDeduction" label="Absence deduction" value={ruleForm.absenceDeduction} onChange={setRuleField('absenceDeduction')} options={ABSENCE_DEDUCTION_OPTIONS} />
               <NumberField id="rule-halfDayThresholdHours" label="Half day threshold hours" value={ruleForm.halfDayThresholdHours} onChange={setRuleField('halfDayThresholdHours')} min={0} step={0.5} />
               <NumberField id="rule-overtimeMultiplier" label="Overtime multiplier" value={ruleForm.overtimeMultiplier} onChange={setRuleField('overtimeMultiplier')} min={0} step={0.1} />
@@ -656,6 +656,14 @@ export default function PayrollPage() {
               These figures are a <strong>preview</strong>. Approving re-derives each
               person&apos;s advance recovery against the current balances — an advance
               approved between now and then changes what gets recovered.
+            </Alert>
+          )}
+
+          {run.status === 'approved' && run.approval?.ledgerApplied === false && (
+            <Alert variant="warning" className="mb-4">
+              This run is only <strong>part-applied</strong> — approval was interrupted
+              partway through. Nobody should be paid until it finishes; click Finish
+              approval below to complete it.
             </Alert>
           )}
 
@@ -722,10 +730,23 @@ export default function PayrollPage() {
                   </>
                 )}
                 {run.status === 'approved' && (
-                  <>
-                    <Button variant="primary" size="sm" onClick={() => setPendingConfirm('pay')}>Mark paid</Button>
-                    <Button variant="secondary" size="sm" onClick={handlePayoutSheet}>Payout sheet</Button>
-                  </>
+                  run.approval?.ledgerApplied === false ? (
+                    // approveRun is deliberately re-callable to resume: a
+                    // mid-loop LedgerBusyError leaves status 'approved' with
+                    // the ledger only partly written. Mark paid/Payout
+                    // sheet/Payslip all 409 in this state (the server refuses
+                    // them the same way payRun does), so none of them are
+                    // offered — a button that always fails is worse than no
+                    // button.
+                    <Button variant="primary" size="sm" onClick={() => setPendingConfirm('approve')}>
+                      Finish approval
+                    </Button>
+                  ) : (
+                    <>
+                      <Button variant="primary" size="sm" onClick={() => setPendingConfirm('pay')}>Mark paid</Button>
+                      <Button variant="secondary" size="sm" onClick={handlePayoutSheet}>Payout sheet</Button>
+                    </>
+                  )
                 )}
                 {run.status === 'paid' && (
                   <Button variant="secondary" size="sm" onClick={handlePayoutSheet}>Payout sheet</Button>
@@ -738,7 +759,7 @@ export default function PayrollPage() {
             run={run}
             expandedStaffId={expandedStaffId}
             onToggle={(id) => setExpandedStaffId((cur) => (cur === id ? null : id))}
-            showDownloads={run.status !== 'draft'}
+            showDownloads={run.status !== 'draft' && run.approval?.ledgerApplied !== false}
             onPayslip={handlePayslip}
           />
         </>

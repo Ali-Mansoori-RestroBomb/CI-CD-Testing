@@ -220,7 +220,11 @@ function LedgerRow({ row, isOwner, onVoid, onMarkPaid }) {
   const isVoided = !!row.voided?.isVoided;
   const isRejected = row.approval?.status === 'rejected';
   const muted = isVoided || isRejected;
-  const canVoid = isOwner && row.approval?.status === 'approved' && !isVoided;
+  // A row written by payroll (`payRunId` set) describes money already
+  // withheld from a paid wage — the server refuses a void on it outright
+  // (`POST .../void`), so the button must not be offered in the first
+  // place. A hand-recorded row (no `payRunId`) keeps the Void action.
+  const canVoid = isOwner && row.approval?.status === 'approved' && !isVoided && !row.payRunId;
   const canMarkPaid =
     isOwner && row.kind === 'incentive' && row.approval?.status === 'approved' && !isVoided && !row.paidAt;
   const reason_ = rowReason(row);

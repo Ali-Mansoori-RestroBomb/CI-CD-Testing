@@ -193,4 +193,28 @@ describe('AdjustmentsPage', () => {
     expect(await screen.findByText(/the business owes nobody/i)).toBeInTheDocument();
     expect(screen.queryByText('Nothing counted yet.')).not.toBeInTheDocument();
   });
+
+  // Fix wave C1: money already withheld from a paid wage cannot be
+  // un-withheld. A sibling server task refuses `POST .../void` for any row
+  // carrying a `payRunId`; the button must stop being offered so the owner
+  // never reaches that refusal by clicking a control that promised something
+  // the server won't do. A hand-recorded row (no `payRunId`) is unaffected —
+  // it keeps its Void action.
+  test("a pay run's own ledger row offers no Void control, a hand-recorded row still does", async () => {
+    hrApi.listAdjustments.mockResolvedValue({
+      rows: [
+        { _id: 'PR1', staffId: 'S1', kind: 'repayment', amount: 1000, paymentMode: 'cash', occurredAt: '2026-09-05T00:00:00.000Z', approval: { status: 'approved' }, voided: { isVoided: false }, paidAt: null, payRunId: 'RUN1', note: 'Payroll deduction' },
+        { _id: 'HR1', staffId: 'S1', kind: 'advance', amount: 5000, paymentMode: 'cash', occurredAt: '2026-09-01T00:00:00.000Z', approval: { status: 'approved' }, voided: { isVoided: false }, paidAt: null, note: 'Hand recorded' },
+      ],
+      balances: [{ staffId: 'S1', name: 'Ramesh', advanceOutstanding: 5000, incentiveOwed: 0 }],
+    });
+    renderPage();
+
+    await userEvent.click(await screen.findByText('Ramesh'));
+    await screen.findByText(/Payroll deduction/);
+    await screen.findByText(/Hand recorded/);
+
+    // Exactly one Void control — on the hand-recorded row, not the payroll one.
+    expect(screen.getAllByRole('button', { name: /^void$/i })).toHaveLength(1);
+  });
 });
