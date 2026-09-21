@@ -98,6 +98,7 @@ router.post('/:restaurantId/hr/payroll/:year/:month/compute', ...gate(...require
 router.get('/:restaurantId/hr/payroll/:runId', ...gate(...requireOwner), validateObjectId('runId'), payroll.getRun);
 router.delete('/:restaurantId/hr/payroll/:runId', ...gate(...requireOwner), validateObjectId('runId'), payroll.deleteRun);
 router.post('/:restaurantId/hr/payroll/:runId/approve', ...gate(...requireOwner), validateObjectId('runId'), payroll.approveRun);
+router.post('/:restaurantId/hr/payroll/:runId/pay', ...gate(...requireOwner), validateObjectId('runId'), payroll.payRun);
 
 // HR self-marking kiosks (project B). Under /:restaurantId/hr/ like everything
 // else in this module — NOT /restaurants/me/, which print-agent pairing uses:

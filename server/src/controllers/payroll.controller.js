@@ -8,6 +8,9 @@ import { periodLabel } from '../services/payrollPeriod.service.js';
 import { businessDateIST } from '../services/drawerClose.service.js';
 import { applyLedgerForLine } from '../services/payrollLedger.service.js';
 import { toPaise } from '../services/payrollRules.service.js';
+import Expense from '../models/Expense.js';
+import ExpenseCategory from '../models/ExpenseCategory.js';
+import { PAY_RUN_PAYMENT_MODES } from '../models/PayRun.js';
 
 const RULE_KEYS = Object.keys(PAYROLL_RULE_DEFAULTS);
 
@@ -409,6 +412,105 @@ export async function approveRun(req, res, next) {
       { new: true, runValidators: true }
     ).lean();
     if (!final) return res.status(409).json({ error: 'This pay run changed while it was being approved' });
+
+    return res.json({ run: final, label: periodLabel(final.period) });
+  } catch (err) {
+    return respondToError(err, res, next);
+  }
+}
+
+const SALARY_CATEGORY_NAME = 'Salary / Wages';
+
+/**
+ * Mark the run paid and post it to the books. Owner only. Terminal.
+ *
+ * ONE expense for the run's net total, not one per person: per-person detail
+ * lives on the run and its payslips, and twenty expense rows a month would
+ * bury the rest of the P&L to duplicate data that is already better held
+ * elsewhere. `pnlGroup: 'labour'` picks it up, and Labour % stops being a
+ * figure the owner types in by hand — which is the reason this whole programme
+ * exists.
+ *
+ * Ordering matches `approveRun`: the status compare-and-set first (so two
+ * clicks cannot post two expenses), then the expense, then the link. A crash
+ * in between leaves a paid run with `expenseId: null`, which this endpoint
+ * repairs when called again.
+ */
+export async function payRun(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const paymentMode = String(req.body?.paymentMode || '');
+    // `payroll` is excluded by the enum on purpose: that mode describes a
+    // recovery moving INSIDE the C1 ledger, never how the business paid wages
+    // out. `Expense.paymentMode` would refuse it anyway.
+    if (!PAY_RUN_PAYMENT_MODES.includes(paymentMode)) {
+      return res.status(400).json({ error: `paymentMode must be one of ${PAY_RUN_PAYMENT_MODES.join(', ')}` });
+    }
+
+    const run = await scopedRun(req).lean();
+    if (!run) return res.status(404).json({ error: 'No such pay run' });
+    if (run.status === 'draft') {
+      return res.status(409).json({ error: 'Approve this pay run before paying it' });
+    }
+    if (run.status === 'approved' && !run.approval?.ledgerApplied) {
+      return res.status(409).json({ error: 'This pay run is not fully approved yet — approve it again to finish' });
+    }
+    if (run.status === 'paid' && run.expenseId) {
+      return res.status(409).json({ error: 'This pay run is already paid' });
+    }
+
+    const needsExpense = (run.totals?.netPay || 0) > 0;
+    let category = null;
+    if (needsExpense) {
+      category = await ExpenseCategory.findOne({
+        name: SALARY_CATEGORY_NAME, archived: { $ne: true },
+        $or: [{ restaurantId: null }, { restaurantId }],
+      }).select('_id').lean();
+      if (!category) {
+        // Checked BEFORE the status flips: a run marked paid with no expense
+        // behind it is a month missing from the P&L, and nothing on the screen
+        // would say so.
+        return res.status(400).json({
+          error: `The "${SALARY_CATEGORY_NAME}" expense category is missing. Run \`npm run seed:expense-categories\` and pay this run again.`,
+        });
+      }
+    }
+
+    const paidAt = new Date();
+    if (run.status !== 'paid') {
+      const cas = await PayRun.findOneAndUpdate(
+        { _id: run._id, restaurantId, status: 'approved' },
+        { $set: { status: 'paid', paidAt, paymentMode } },
+        { new: true, runValidators: true }
+      ).lean();
+      if (!cas) return res.status(409).json({ error: 'This pay run changed while it was being paid' });
+    }
+
+    let expenseId = run.expenseId ?? null;
+    if (needsExpense && !expenseId) {
+      const expense = await Expense.create({
+        restaurantId,
+        type: 'expense',
+        amount: run.totals.netPay,
+        occurredAt: paidAt,
+        category: category._id,
+        subCategory: `Payroll ${periodLabel(run.period)}`,
+        paymentMode,
+        paidTo: `Team payroll — ${periodLabel(run.period)}`,
+        recordedBy: { userId: req.user?.id ?? null, name: req.user?.name || '', role: req.user?.role || '' },
+        approval: {
+          status: 'approved', by: req.user?.id ?? null, byName: req.user?.name || '', at: paidAt, note: '',
+        },
+        notes: `Pay run for ${periodLabel(run.period)} — ${run.totals.headcount} people`,
+      });
+      expenseId = expense._id;
+    }
+
+    const final = await PayRun.findOneAndUpdate(
+      { _id: run._id, restaurantId },
+      { $set: { expenseId } },
+      { new: true }
+    ).lean();
 
     return res.json({ run: final, label: periodLabel(final.period) });
   } catch (err) {

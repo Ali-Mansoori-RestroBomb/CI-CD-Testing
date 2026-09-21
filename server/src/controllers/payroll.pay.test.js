@@ -1,0 +1,132 @@
+// server/src/controllers/payroll.pay.test.js
+import { test, describe, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import mongoose from 'mongoose';
+import { MongoMemoryServer } from 'mongodb-memory-server';
+import PayRun from '../models/PayRun.js';
+import LedgerLock from '../models/LedgerLock.js';
+import Expense from '../models/Expense.js';
+import ExpenseCategory from '../models/ExpenseCategory.js';
+import * as ctrl from './payroll.controller.js';
+import {
+  wipe, seedRestaurant, seedPerson, seedWholeMonth, salaryCategory, mockRes, next, ownerReq,
+} from '../services/__tests__/payrollFixtures.js';
+
+let mongo, rid, staffId;
+
+const approvedRun = async () => {
+  const c = mockRes();
+  await ctrl.computeRun(ownerReq(rid, { params: { year: '2026', month: '9' } }), c, next);
+  const a = mockRes();
+  await ctrl.approveRun(ownerReq(rid, { params: { runId: String(c.body.run._id) } }), a, next);
+  return a.body.run;
+};
+const pay = async (runId, body = { paymentMode: 'bank' }) => {
+  const res = mockRes();
+  await ctrl.payRun(ownerReq(rid, { params: { runId: String(runId) }, body }), res, next);
+  return res;
+};
+
+before(async () => {
+  mongo = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
+  await mongoose.connect(mongo.getUri());
+  await Promise.all([PayRun.init(), LedgerLock.init()]);
+});
+after(async () => { await mongoose.disconnect(); await mongo.stop(); });
+beforeEach(async () => {
+  await wipe();
+  await LedgerLock.deleteMany({});
+  rid = await seedRestaurant();
+  ({ staffId } = await seedPerson(rid, 'Ramesh'));
+  await seedWholeMonth(rid, [staffId]);
+  await salaryCategory(rid);
+});
+
+describe('POST /:runId/pay', () => {
+  test('posts ONE expense for the net total, under the labour category', async () => {
+    const run = await approvedRun();
+    const res = await pay(run._id);
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.run.status, 'paid');
+    assert.ok(res.body.run.paidAt);
+    assert.equal(res.body.run.paymentMode, 'bank');
+
+    const expenses = await Expense.find({ restaurantId: rid }).lean();
+    assert.equal(expenses.length, 1, 'one expense for the run, not one per person');
+    assert.equal(expenses[0].amount, 30000);
+    assert.equal(expenses[0].type, 'expense');
+    assert.equal(expenses[0].paymentMode, 'bank');
+    assert.equal(expenses[0].approval.status, 'approved');
+    const cat = await ExpenseCategory.findById(expenses[0].category).lean();
+    assert.equal(cat.pnlGroup, 'labour', 'this is the whole point — Labour % stops being typed in');
+    assert.equal(String(res.body.run.expenseId), String(expenses[0]._id));
+  });
+
+  test('paying twice is refused and posts no second expense', async () => {
+    const run = await approvedRun();
+    await pay(run._id);
+    const again = await pay(run._id);
+    assert.equal(again.statusCode, 409);
+    assert.equal(await Expense.countDocuments({ restaurantId: rid }), 1);
+  });
+
+  test('a DRAFT run cannot be paid', async () => {
+    const c = mockRes();
+    await ctrl.computeRun(ownerReq(rid, { params: { year: '2026', month: '9' } }), c, next);
+    const res = await pay(c.body.run._id);
+    assert.equal(res.statusCode, 409);
+    assert.equal(await Expense.countDocuments({ restaurantId: rid }), 0);
+  });
+
+  test('an approved run whose ledger was never consumed cannot be paid', async () => {
+    const run = await approvedRun();
+    await PayRun.updateOne({ _id: run._id }, { $set: { 'approval.ledgerApplied': false } });
+    const res = await pay(run._id);
+    assert.equal(res.statusCode, 409);
+    assert.match(res.body.error, /approv/i);
+  });
+
+  test('an invalid payment mode is refused — including the ledger-only one', async () => {
+    const run = await approvedRun();
+    for (const mode of ['payroll', 'crypto', '', undefined]) {
+      const res = await pay(run._id, { paymentMode: mode });
+      assert.equal(res.statusCode, 400, `${mode} must be refused`);
+    }
+    assert.equal(await Expense.countDocuments({ restaurantId: rid }), 0);
+  });
+
+  test('a missing Salary / Wages category is a 400 that says what to do, and the run stays approved', async () => {
+    await ExpenseCategory.deleteMany({});
+    const run = await approvedRun();
+    const res = await pay(run._id);
+    assert.equal(res.statusCode, 400);
+    assert.match(res.body.error, /Salary \/ Wages/);
+    assert.equal((await PayRun.findById(run._id).lean()).status, 'approved');
+  });
+
+  test('a run with nothing to pay is marked paid and posts no expense', async () => {
+    const run = await approvedRun();
+    await PayRun.updateOne({ _id: run._id }, { $set: { 'totals.netPay': 0, 'lines.0.netPay': 0 } });
+    const res = await pay(run._id);
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.run.status, 'paid');
+    assert.equal(res.body.run.expenseId, null);
+    assert.equal(await Expense.countDocuments({ restaurantId: rid }), 0);
+  });
+
+  // Same window as approve's: the status CAS lands, the expense does not.
+  test('re-paying a paid run with no expense posts the missing one', async () => {
+    const run = await approvedRun();
+    await pay(run._id);
+    const expense = await Expense.findOne({ restaurantId: rid }).lean();
+    await Expense.deleteMany({});
+    await PayRun.updateOne({ _id: run._id }, { $set: { expenseId: null } });
+
+    const res = await pay(run._id);
+    assert.equal(res.statusCode, 200);
+    const posted = await Expense.find({ restaurantId: rid }).lean();
+    assert.equal(posted.length, 1);
+    assert.equal(posted[0].amount, expense.amount);
+    assert.ok(res.body.run.expenseId);
+  });
+});
