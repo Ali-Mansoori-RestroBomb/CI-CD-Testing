@@ -33,6 +33,16 @@ describe('validateSlug', () => {
     assert.ok(RESERVED_SLUGS.has('app'));
   });
 
+  // cms.restrobomb.com (website CMS) and preview.restrobomb.com (draft site)
+  // have their own nginx server blocks; an exact server_name beats the
+  // tenant wildcard, so a restaurant holding either slug would lose its
+  // ordering subdomain to them.
+  test('rejects the website CMS and preview hostnames', () => {
+    for (const r of ['cms', 'preview']) {
+      assert.equal(validateSlug(r).ok, false, `"${r}" must be reserved`);
+    }
+  });
+
   test('accepts a normal slug', () => {
     assert.deepEqual(validateSlug('sip-and-kush'), { ok: true, slug: 'sip-and-kush' });
   });
