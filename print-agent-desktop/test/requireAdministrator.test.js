@@ -38,6 +38,20 @@ function stripManifest(srcPath, destPath) {
   fs.writeFileSync(destPath, Buffer.from(exe.generate()));
 }
 
+/**
+ * A copy of the exe whose manifest reads asInvoker — i.e. what `pkg` itself emits — so a
+ * test can prove the patch flips the level without discarding the rest of the manifest.
+ */
+function asInvokerCopy(srcPath, destPath) {
+  const exe = NtExecutable.from(fs.readFileSync(srcPath));
+  const res = NtExecutableResource.from(exe);
+  const entry = res.entries.find((e) => e.type === RT_MANIFEST);
+  const xml = Buffer.from(entry.bin).toString('utf8').replace(/^\uFEFF/, '').replace(/level="[^"]*"/, 'level="asInvoker"');
+  res.replaceResourceEntryFromString(RT_MANIFEST, entry.id, entry.lang, xml);
+  res.outputResource(exe);
+  fs.writeFileSync(destPath, Buffer.from(exe.generate()));
+}
+
 describe('requireAdministrator manifest patch', () => {
   let workDir, input, output;
 
@@ -65,6 +79,26 @@ describe('requireAdministrator manifest patch', () => {
     const bytes = fs.readFileSync(output).toString('latin1');
     assert.match(bytes, /requestedExecutionLevel/);
     assert.match(bytes, /requireAdministrator/);
+  });
+
+  test('keeps the exe\'s own compatibility manifest and only changes the elevation level', () => {
+    // pkg's Node base binary ships a manifest declaring supportedOS (Windows 10/11).
+    // Replacing it wholesale with a bare one made the exe run in Windows 7 compat mode —
+    // the likeliest reason a patched 1.4.0 would not start on a real PC. Only the
+    // requestedExecutionLevel may change.
+    const withManifest = path.join(workDir, 'with-manifest.exe');
+    asInvokerCopy(BUILT_EXE, withManifest);
+    const before = NtExecutableResource.from(NtExecutable.from(fs.readFileSync(withManifest)));
+    const original = Buffer.from(before.entries.find((e) => e.type === RT_MANIFEST).bin).toString('utf8');
+    assert.match(original, /supportedOS/, 'fixture must carry the original compat manifest');
+    const kept = path.join(workDir, 'kept.exe');
+    patchToRequireAdministrator(withManifest, kept);
+    const after = NtExecutableResource.from(NtExecutable.from(fs.readFileSync(kept)));
+    const patched = Buffer.from(after.entries.find((e) => e.type === RT_MANIFEST).bin).toString('utf8');
+    assert.match(patched, /level="requireAdministrator"/);
+    assert.doesNotMatch(patched, /asInvoker/);
+    assert.equal((patched.match(/supportedOS/g) || []).length, (original.match(/supportedOS/g) || []).length);
+    assert.equal(after.entries.filter((e) => e.type === RT_MANIFEST).length, 1, 'exactly one manifest');
   });
 
   test('defaults to overwriting the input file in place when no output path is given', () => {
