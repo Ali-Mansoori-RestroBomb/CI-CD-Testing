@@ -86,10 +86,12 @@ const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 
 /** Sales Summary / Day-End (Z). */
 export async function salesSummary(rid, start, end, timezone) {
-  // An outlet with no GST rate charges no tax, so none of what it took is tax.
-  const gstRatePercent = (await Restaurant.findById(rid).select('settings.gstRatePercent').lean())?.settings?.gstRatePercent;
   const rMatch = revenueMatch(rid, start, end);
-  const [[revAgg], [opAgg]] = await Promise.all([
+  // An outlet with no GST rate charges no tax, so none of what it took is tax.
+  // Independent of the two aggregations below — fetch it in the same round trip
+  // rather than blocking on it first.
+  const [restaurantDoc, [revAgg], [opAgg]] = await Promise.all([
+    Restaurant.findById(rid).select('settings.gstRatePercent').lean(),
     Order.aggregate([
       { $match: rMatch },
       billKeyAddFields,
@@ -147,6 +149,7 @@ export async function salesSummary(rid, start, end, timezone) {
       },
     ]),
   ]);
+  const gstRatePercent = restaurantDoc?.settings?.gstRatePercent;
   const t = revAgg?.totals?.[0] || {};
   const orders = revAgg?.billCount?.[0]?.n || 0;
   const c = opAgg?.cancelled?.[0] || {};

@@ -1,13 +1,16 @@
 import { createHash } from 'crypto';
 import { verifyToken } from '../services/auth.service.js';
-import Session from '../models/Session.js';
+import { getActiveSession, touchLastActive } from '../services/authCache.js';
 import { enforceModulePermissions, CUSTOM_ROLE } from './modulePermissions.middleware.js';
-import { clearAuthCookie, AUTH_COOKIE, RIDER_COOKIE } from '../services/cookieAuth.js';
+import { clearAuthCookie, AUTH_COOKIE, CMS_AUTH_COOKIE, RIDER_COOKIE } from '../services/cookieAuth.js';
 
 export async function authenticate(req, res, next) {
   try {
     // Try cookie first, then fall back to Authorization header (backward compat for Socket.IO etc.)
-    let token = req.cookies?.[AUTH_COOKIE];
+    // A router may name a different session cookie (useCmsSession); this
+    // request then reads and clears only that one.
+    const sessionCookie = req.sessionCookie || AUTH_COOKIE;
+    let token = req.cookies?.[sessionCookie];
     if (!token) {
       const authHeader = req.headers.authorization;
       if (authHeader && authHeader.startsWith('Bearer ')) {
@@ -21,7 +24,7 @@ export async function authenticate(req, res, next) {
     try {
       decoded = verifyToken(token);
     } catch {
-      clearAuthCookie(res, AUTH_COOKIE);
+      clearAuthCookie(res, sessionCookie);
       return res.status(401).json({ error: 'Invalid or expired token' });
     }
 
@@ -29,12 +32,13 @@ export async function authenticate(req, res, next) {
     const isAdmin = ['superadmin', 'root', 'support', 'sales'].includes(decoded.role);
     if (!isAdmin) {
       const tokenHash = createHash('sha256').update(token).digest('hex');
-      const session = await Session.findOne({ tokenHash }).lean();
-      if (!session || session.isRevoked) {
+      // PERF-005: cached for 30 s and flushed by every revoke path (see
+      // services/authCache.js); lastActive is written at most once a minute.
+      const session = await getActiveSession(tokenHash);
+      if (!session) {
         return res.status(401).json({ error: 'Session revoked' });
       }
-      // Fire-and-forget lastActive update
-      Session.updateOne({ tokenHash }, { lastActive: new Date() }).catch(() => {});
+      touchLastActive(tokenHash);
       req.tokenHash = tokenHash;
     }
 
@@ -74,6 +78,16 @@ export async function authenticate(req, res, next) {
   } catch (err) {
     next(err);
   }
+}
+
+/**
+ * Router-level: authenticate this request from the CMS app's own session
+ * cookie instead of the dashboard's. Mounted by the CMS routers so that
+ * requirePermission and friends work unchanged beneath them.
+ */
+export function useCmsSession(req, res, next) {
+  req.sessionCookie = CMS_AUTH_COOKIE;
+  next();
 }
 
 export function authorize(...roles) {
@@ -147,6 +161,15 @@ export const requireCaptain = [authenticate, requireRestaurantRole('owner', 'man
 export const requireBilling = [authenticate, requireRestaurantRole('owner', 'manager', 'cashier'), enforceModulePermissions];
 /** Table map data (active-by-table). Cashier can see table status / asked for bill. */
 export const requireTableMapOrBilling = [authenticate, requireRestaurantRole('owner', 'manager', 'supervisor', 'cashier', 'captain'), enforceModulePermissions];
+/**
+ * Cancelling a whole order or voiding a line.
+ *
+ * Deliberately narrower than requireTableMapOrBilling, which fronts the same
+ * route file for punching/moving/rounds: a captain runs the floor and can
+ * touch a running order every other way that guard allows, but writing off a
+ * bill is a manager-level call, not a floor one.
+ */
+export const requireOrderCancel = [authenticate, requireRestaurantRole('owner', 'manager', 'supervisor', 'cashier'), enforceModulePermissions];
 /** Financial reports the accountant reviews (GST, shift summaries). P&L uses requireOwnerOrAccountant. Shift *close* stays owner/manager (operational). */
 export const requireReports = [authenticate, requireRestaurantRole('owner', 'manager', 'accountant'), enforceModulePermissions];
 /** Expense ledger read + record. Cashier and supervisor record petty cash; accountant reviews/records. Approve / void / settings stay owner(-or-manager). */

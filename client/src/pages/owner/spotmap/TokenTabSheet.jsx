@@ -12,6 +12,7 @@
 // Desktop: the same panel, centred.
 import { useState } from 'react';
 import axios from '../../../api/axiosInstance.js';
+import { useAuthStore } from '../../../store/authStore.js';
 
 const money = (n) => `₹${Number(n || 0).toFixed(0)}`;
 
@@ -30,6 +31,9 @@ export default function TokenTabSheet({ restaurantId, order, onAddItems, onSettl
   const [label, setLabel] = useState(order?.customerName || '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  // Server gate: requireOrderCancel (auth.middleware.js) — a captain runs the
+  // floor, not the books, so voiding a line is not theirs to do.
+  const canCancel = useAuthStore((s) => s.user?.role) !== 'captain';
 
   const rounds = groupByRound(order?.items);
 
@@ -120,7 +124,7 @@ export default function TokenTabSheet({ restaurantId, order, onAddItems, onSettl
                       <span className={`w-14 text-right tabular-nums text-sm ${voided ? 'text-slate-400 line-through' : 'font-semibold text-slate-800'}`}>
                         {money((Number(it.price) || 0) * (Number(it.quantity) || 0))}
                       </span>
-                      {!voided && (
+                      {!voided && canCancel && (
                         <button
                           type="button"
                           onClick={() => voidLine(it)}

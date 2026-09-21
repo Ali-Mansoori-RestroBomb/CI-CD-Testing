@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { getTodaySummary } from '../../api/todayReport.js';
 import { expensesSummary } from '../../api/expenses.js';
+import { useRestaurant } from '../../context/RestaurantContext.jsx';
 
 const formatINR = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
 function todayStr() {
@@ -8,15 +9,22 @@ function todayStr() {
 }
 
 export default function NetTodayCard({ restaurantId }) {
+  const restaurant = useRestaurant();
   const [data, setData] = useState(null);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    if (!restaurantId) return undefined;
+    // Wait for the restaurant to load: firing before it does would fire a
+    // { preset: 'today' } request without tz, then re-fire with tz once the
+    // restaurant arrives — two calls instead of one that shares TodayReportCard's.
+    if (!restaurantId || !restaurant) return undefined;
     let alive = true;
     const t = todayStr();
     Promise.all([
-      getTodaySummary(restaurantId),
+      getTodaySummary(restaurantId, {
+        preset: 'today',
+        ...(restaurant?.settings?.timezone ? { tz: restaurant.settings.timezone } : {}),
+      }),
       expensesSummary(restaurantId, { from: t, to: t }),
     ])
       .then(([report, exp]) => {
@@ -28,7 +36,7 @@ export default function NetTodayCard({ restaurantId }) {
       })
       .catch(() => { if (alive) setFailed(true); });
     return () => { alive = false; };
-  }, [restaurantId]);
+  }, [restaurantId, restaurant, restaurant?.settings?.timezone]);
 
   if (failed) return null; // operational card — fail quietly
   if (!data) {

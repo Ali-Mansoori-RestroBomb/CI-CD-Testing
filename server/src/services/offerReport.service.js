@@ -21,7 +21,12 @@ const round2 = (n) => Math.round(n * 100) / 100;
  * @param {Date} end
  */
 export async function buildOfferReport(restaurantId, start, end) {
-  const base = await computeDiscountBreakdown(restaurantId, { start, end });
+  // The offer catalogue lookup below doesn't depend on the discount breakdown —
+  // only the later "used vs configured" filter does. Fetch both concurrently.
+  const [base, active] = await Promise.all([
+    computeDiscountBreakdown(restaurantId, { start, end }),
+    Offer.find({ restaurantId, isActive: true }).select('label code').lean(),
+  ]);
 
   const rows = base
     .map((r) => ({
@@ -49,7 +54,6 @@ export async function buildOfferReport(restaurantId, start, end) {
   // "Configured but unused" is about the offer catalogue, so only offer/combo rows count
   // as usage — a manual discount must never mark a configured offer as used.
   const usedIds = new Set(rows.filter((r) => r.kind !== 'manual' && r.offerId).map((r) => String(r.offerId)));
-  const active = await Offer.find({ restaurantId, isActive: true }).select('label code').lean();
   const unused = active
     .filter((o) => !usedIds.has(String(o._id)))
     .map((o) => ({ offerId: String(o._id), label: o.label, code: o.code || null }));

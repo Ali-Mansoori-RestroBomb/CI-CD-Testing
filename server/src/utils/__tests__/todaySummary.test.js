@@ -130,3 +130,33 @@ test('pipeline (kitchen chip counts) still reflects what is punched, unaffected 
   assert.equal(s.pipeline.preparing, 1, 'an unpaid but actively-cooking order still shows in the pipeline');
   assert.equal(s.totals.orders, 0, 'but it still contributes zero to revenue until settled');
 });
+
+test('BUG-004: a voided line is excluded from Top Items, not just the bill total', async () => {
+  // voidOrderItem removes a cancelled line from order.total (computeSessionBill
+  // skips it), but Top Items unwound every item with no voided check — so a
+  // dish cancelled post-settlement kept showing its old qty/revenue here even
+  // after the bill itself shrank.
+  const rid = new mongoose.Types.ObjectId();
+  const now = new Date();
+  await Order.create({
+    restaurantId: rid, status: 'served', orderType: 'counter', tokenMintedAt: now,
+    payment: { status: 'paid', paidAt: now },
+    items: [
+      { name: 'Live Item', quantity: 2, price: 50 },
+      {
+        name: 'Voided Item', quantity: 3, price: 40,
+        billAdjustment: { voided: true, reason: 'cancelled', originalQty: 3, originalPrice: 40, adjustedAt: now },
+      },
+    ],
+    total: 100, // as voidOrderItem would have recomputed it — live item only
+  });
+  const start = new Date(now.getTime() - 3600e3);
+  const end = new Date(now.getTime() + 3600e3);
+  const s = await computeTodaySummary(rid, { start, end });
+  const names = s.topItems.map((it) => it.name);
+  assert.ok(!names.includes('Voided Item'), 'a voided line must not appear in Top Items: ' + JSON.stringify(s.topItems));
+  assert.ok(names.includes('Live Item'));
+  const live = s.topItems.find((it) => it.name === 'Live Item');
+  assert.equal(live.qty, 2);
+  assert.equal(live.revenue, 100);
+});

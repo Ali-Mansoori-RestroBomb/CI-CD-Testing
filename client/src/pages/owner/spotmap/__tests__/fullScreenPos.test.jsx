@@ -90,6 +90,15 @@ const dineInRestaurant = {
   flags: {},
 };
 
+const superFlashRestaurant = {
+  ...dineInRestaurant,
+  settings: {
+    ...dineInRestaurant.settings,
+    fastOrderMode: 'takeaway',
+    fastPos: { punchScreen: 'super' },
+  },
+};
+
 // ── FullScreenPos tests ────────────────────────────────────────────────────
 describe('FullScreenPos', () => {
   beforeEach(() => {
@@ -150,7 +159,24 @@ describe('FullScreenPos', () => {
     expect(screen.queryByRole('navigation')).toBeNull();
   });
 
-  it('shows the signed-in captain\'s name in the corner, not just their role', async () => {
+  // Super Flash POS IS its own landing screen — no separate grid step to reach
+  // it from, unlike OrderScreen — so treating it as "a flow is open" the same
+  // way OrderScreen is meant the /pos tab switcher could never show there at
+  // all while merely browsing/building a cart (before Pay is even tapped).
+  it('shows the /pos tab switcher while browsing Super Flash POS (before Pay)', async () => {
+    axios.get.mockImplementation(() => Promise.resolve({ data: superFlashRestaurant }));
+    render(
+      <MemoryRouter>
+        <FullScreenPos />
+      </MemoryRouter>
+    );
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /back to fast pos/i })).toBeInTheDocument()
+    );
+    expect(screen.getByRole('navigation', { name: /pos views/i })).toBeInTheDocument();
+  });
+
+  it('shows the signed-in captain\'s initials in the corner, full name in the accessible label and tooltip', async () => {
     mockUser = { restaurantId: 'r1', role: 'captain', name: 'Ravi Captain', email: 'ravi@x.com' };
     render(
       <MemoryRouter>
@@ -158,7 +184,10 @@ describe('FullScreenPos', () => {
       </MemoryRouter>
     );
     await waitFor(() => expect(screen.getByLabelText(/signed in as/i)).toBeInTheDocument());
-    expect(screen.getByLabelText(/signed in as/i)).toHaveTextContent('Ravi Captain');
+    const badge = screen.getByLabelText(/signed in as/i);
+    expect(badge).toHaveTextContent('RC');
+    expect(badge).toHaveAttribute('aria-label', 'Signed in as Ravi Captain');
+    expect(badge).toHaveAttribute('title', 'Ravi Captain');
   });
 
   it('falls back to email, then role, when the account has no name set', async () => {
@@ -168,7 +197,7 @@ describe('FullScreenPos', () => {
         <FullScreenPos />
       </MemoryRouter>
     );
-    await waitFor(() => expect(screen.getByLabelText(/signed in as/i)).toHaveTextContent('noname@x.com'));
+    await waitFor(() => expect(screen.getByLabelText(/signed in as/i)).toHaveAttribute('title', 'noname@x.com'));
 
     mockUser = { restaurantId: 'r1', role: 'cashier' };
     render(
@@ -176,7 +205,7 @@ describe('FullScreenPos', () => {
         <FullScreenPos />
       </MemoryRouter>
     );
-    await waitFor(() => expect(screen.getAllByLabelText(/signed in as/i).at(-1)).toHaveTextContent('cashier'));
+    await waitFor(() => expect(screen.getAllByLabelText(/signed in as/i).at(-1)).toHaveAttribute('title', 'cashier'));
   });
 
   it('restaurant from /restaurants/me flows through RestaurantProvider to SpotMapPage via context', async () => {

@@ -4,6 +4,8 @@ import { nextOfflineRef } from './offlineDeviceLabel.js';
 import { businessToday } from '../utils/businessDay.js';
 import { readCache } from './offlineCache.js';
 import { useConnectionStore } from '../store/connectionStore.js';
+import { isHubOrigin } from './hubOrigin.js';
+import { postOpToHub, HubRefused } from './hubOps.js';
 
 // POST endpoints we queue while offline (url → opType). Settle/cancel capture the
 // target order id from the URL (may be a tmp- id of a still-unsynced offline order).
@@ -98,6 +100,54 @@ async function currentBusinessDay() {
 }
 
 /**
+ * Store one op + return the optimistic value the UI renders.
+ *
+ * On a hub origin the op is handed to the hub first — that's what makes the punch
+ * visible to every other screen on the shop LAN instead of sitting invisibly in this
+ * one device's IndexedDB. A successful hub post is NOT also written to IndexedDB: the
+ * hub is now the durable copy, and double-recording it here would just be another
+ * thing that could disagree with the hub's op-log. A hub post that FAILS (network
+ * blip, hub down, hub 5xx) falls through to the local outbox — the same path this
+ * device would take if it were never on a hub at all.
+ *
+ * A hub post that is REFUSED (`HubRefused` — 401/403: this session or this role may
+ * not write here) is different and does NOT fall back to IndexedDB. Queuing it would
+ * mean `syncNow()` later replays it against the CLOUD's replay route — a different
+ * server from the one that just refused it — retried up to the attempt cap before
+ * dead-lettering, with the staff member never told why. A refusal is re-thrown
+ * instead, so it reaches the caller (and, through the normal axios error path, the
+ * screen the staff member is looking at) immediately.
+ *
+ * Off a hub origin, `isHubOrigin()` is false and this is exactly the old idbSet +
+ * refreshUnsynced pair.
+ */
+async function persistOp(op, optimistic) {
+  if (isHubOrigin()) {
+    let result;
+    try {
+      result = await postOpToHub(op);
+    } catch (err) {
+      if (err instanceof HubRefused) throw err;
+      result = null; // an unexpected throw is treated no differently than "unreachable"
+    }
+    if (result) {
+      // The hub, not this device, assigns the offline reference (spec §6): storage is
+      // origin-scoped, so on the hub origin `nextOfflineRef()` reads an empty store and
+      // `op.ref` is null. Stamping what the hub answered onto the optimistic order is
+      // what puts "A-3" on the KOT and the bill this very device prints — every OTHER
+      // screen already gets it from the op-log, but the punching device renders the
+      // object returned here, not the op-log entry. Without this the till that took the
+      // order was the one place that still printed no identifier at all.
+      if (result.ref) optimistic.offlineRef = result.ref;
+      return optimistic;
+    }
+  }
+  await idbSet('outbox', op.clientOpId, op);
+  await refreshUnsynced();
+  return optimistic;
+}
+
+/**
  * Persist an offline write op + return an optimistic order the UI renders now.
  * Idempotent per-config.
  *
@@ -117,9 +167,8 @@ export async function queueWrite(config) {
       clientOpId, opType: match.opType, targetOrderId: match.targetOrderId,
       deviceId: getDeviceId(), clientTs: new Date().toISOString(), payload: body,
     };
-    await idbSet('outbox', clientOpId, op);
-    await refreshUnsynced();
     const optimistic = { ok: true, _id: match.targetOrderId, opType: match.opType, offlineQueued: true };
+    await persistOp(op, optimistic);
     config._queuedOpId = clientOpId;
     config._optimistic = optimistic;
     return optimistic;
@@ -133,9 +182,8 @@ export async function queueWrite(config) {
       clientOpId, opType: 'bill_done', tableId: match.tableId,
       deviceId: getDeviceId(), clientTs: new Date().toISOString(), payload: body,
     };
-    await idbSet('outbox', clientOpId, op);
-    await refreshUnsynced();
     const optimistic = { success: true, offlineQueued: true, session: { payment: { status: 'paid' } } };
+    await persistOp(op, optimistic);
     config._queuedOpId = clientOpId;
     config._optimistic = optimistic;
     return optimistic;
@@ -147,9 +195,8 @@ export async function queueWrite(config) {
       clientOpId, opType: 'transfer_session', tableId: match.tableId, targetTableId: body?.targetTableId,
       deviceId: getDeviceId(), clientTs: new Date().toISOString(), payload: body,
     };
-    await idbSet('outbox', clientOpId, op);
-    await refreshUnsynced();
     const optimistic = { ok: true, offlineQueued: true };
+    await persistOp(op, optimistic);
     config._queuedOpId = clientOpId;
     config._optimistic = optimistic;
     return optimistic;
@@ -168,8 +215,6 @@ export async function queueWrite(config) {
     clientTs: new Date().toISOString(),
     payload: body,
   };
-  await idbSet('outbox', clientOpId, op);
-  await refreshUnsynced();
 
   const subtotal = (body.items || []).reduce((s, i) => s + (Number(i.price) || 0) * (Number(i.quantity) || 1), 0);
   const optimistic = {
@@ -191,10 +236,33 @@ export async function queueWrite(config) {
     createdAt: op.clientTs,
     offlineQueued: true,
   };
+  await persistOp(op, optimistic);
   config._queuedOpId = clientOpId;
   config._optimistic = optimistic;
-  // NOTE: no auto-print here. Web Bluetooth requestDevice() would pop a pairing dialog on
-  // every offline punch. Offline KOT/bill printing stays MANUAL (a user gesture provides the
-  // pairing consent) and, in Phase 2, silent via the counter relay.
+
+  // Phase 1's note here read: "no auto-print. Web Bluetooth requestDevice() would pop a
+  // pairing dialog on every offline punch. Offline KOT/bill printing stays MANUAL ...
+  // and, in Phase 2, silent via the counter relay." Phase 2 is the hub, and this is that
+  // relay: `POST /hub/print` hands the bytes to the counter PC's own agent, which holds
+  // the printers and needs no gesture from anybody.
+  //
+  // Off the hub the original reasoning is untouched — `printQueuedOrderKot` returns
+  // immediately when `isHubOrigin()` is false, so device-only offline stays manual and
+  // every Phase 1 store behaves exactly as it does today.
+  //
+  // Only `create_order`: a KOT is the ticket for a NEW order. A settle or a cancel has
+  // nothing for the kitchen to cook.
+  //
+  // Fired as an EVENT, not a call: this module is imported by `axiosInstance`, which
+  // `printDispatcher` imports in turn, so importing the printer here would close a module
+  // cycle. Deliberately not awaited — the punch must return to the till at once, and a
+  // slow or jammed printer must never hold up the screen.
+  if (op.opType === 'create_order' && typeof window !== 'undefined') {
+    try {
+      window.dispatchEvent(new CustomEvent('rb-offline-order-queued', {
+        detail: { order: { ...optimistic, offlineRef: optimistic.offlineRef } },
+      }));
+    } catch { /* CustomEvent unavailable (jsdom edge) — printing is best-effort */ }
+  }
   return optimistic;
 }

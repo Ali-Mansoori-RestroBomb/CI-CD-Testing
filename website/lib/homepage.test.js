@@ -3,11 +3,13 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
+import { HOME_PAGE } from '../data/pages/home.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const page = readFileSync(join(root, 'app', 'page.js'), 'utf8');
 const journeys = readFileSync(join(root, 'data', 'journeys.js'), 'utf8');
 const site = readFileSync(join(root, 'data', 'site.js'), 'utf8');
+const home = readFileSync(join(root, 'data', 'pages', 'home.js'), 'utf8');
 const manifest = JSON.parse(readFileSync(join(root, 'public', 'frames', 'manifest.json'), 'utf8'));
 
 /** Every sequence the homepage renders, desktop and phone-twin alike. */
@@ -18,8 +20,8 @@ const rendered = [
 
 test('every section the rail lists is a section the page renders', () => {
   const ids = new Set([...page.matchAll(/\bid="([a-z-]+)"/g)].map(([, id]) => id));
-  const listed = [...page.matchAll(/\{\s*id:\s*'([a-z-]+)',\s*label:/g)].map(([, id]) => id);
-  assert.ok(listed.length > 0, 'the SECTIONS list is gone');
+  const listed = HOME_PAGE.sections.map((s) => s.id);
+  assert.ok(listed.length > 0, 'the section list is gone');
   for (const id of listed) {
     assert.ok(ids.has(id), `the rail links to #${id}, which no section renders`);
   }
@@ -60,17 +62,18 @@ test('every sequence the homepage renders has frames and a journey', () => {
 test('no plan price undercuts the real floor', () => {
   // Comments stripped first: the file explains the old ₹649 in a comment, and
   // this test is about the copy that ships, not the prose about it.
-  const copy = site.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
-  assert.doesNotMatch(copy, /₹649/, 'data/site.js still quotes ₹649');
-  assert.doesNotMatch(copy, /₹1,999/, 'data/site.js still quotes the old Growth price');
+  for (const [file, src] of [['data/site.js', site], ['data/pages/home.js', home]]) {
+    const copy = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+    assert.doesNotMatch(copy, /₹649/, `${file} still quotes ₹649`);
+    assert.doesNotMatch(copy, /₹1,999/, `${file} still quotes the old Growth price`);
+  }
 });
 
 test('the brain section names twelve skills, each with a line', () => {
-  const block = site.match(/skills:\s*\[([\s\S]*?)\n\s{4}\]/);
-  assert.ok(block, 'SITE.brain.skills is gone');
-  const entries = [...block[1].matchAll(/\{\s*name:\s*'([^']+)',\s*line:\s*'([^']+)'/g)];
-  assert.equal(entries.length, 12, `expected twelve skills, found ${entries.length}`);
-  const names = entries.map(([, n]) => n);
+  const skills = HOME_PAGE.brain.skills;
+  assert.equal(skills.length, 12, `expected twelve skills, found ${skills.length}`);
+  for (const s of skills) assert.ok(s.name && s.line, `skill "${s.name}" has no line`);
+  const names = skills.map((s) => s.name);
   assert.equal(new Set(names).size, names.length, 'a skill is listed twice');
 });
 
@@ -95,7 +98,7 @@ test('every in-page anchor resolves to a section the homepage renders', () => {
 // owner email and a customer's full name in them. They are deleted; this stops
 // a future <img> from resurrecting the path.
 test('nothing references the deleted PII screenshot directories', () => {
-  for (const src of [page, site]) {
+  for (const src of [page, site, home]) {
     assert.doesNotMatch(src, /\/screens\//, 'a deleted PII screenshot path is referenced again');
     assert.doesNotMatch(src, /\/screenshots\//, 'a deleted PII screenshot path is referenced again');
   }

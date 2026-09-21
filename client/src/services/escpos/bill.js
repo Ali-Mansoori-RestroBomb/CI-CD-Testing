@@ -1,4 +1,5 @@
 import { EscPos, rule, money, pad } from './builder.js';
+import { mergeBillLines } from '../billLines.js';
 
 const fmtTime = (ts, tz) => {
   try { return new Date(ts || Date.now()).toLocaleString('en-IN', { timeZone: tz || 'Asia/Kolkata' }); }
@@ -15,7 +16,8 @@ function header(p, restaurant) {
 function items(p, list) {
   p.align('left').line(rule());
   let subtotal = 0;
-  for (const it of (list || [])) {
+  // One line per dish, not one per punch — see billLines.js.
+  for (const it of mergeBillLines(list)) {
     const qty = Number(it.quantity) || 1;
     const price = Number(it.price) || 0;
     const amt = qty * price;

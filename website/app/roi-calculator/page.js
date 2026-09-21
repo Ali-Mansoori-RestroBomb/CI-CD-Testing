@@ -9,6 +9,7 @@ import DemoForm from '../../components/site/DemoForm';
 import CostCompare from '../../components/site/CostCompare';
 import StructuredData from '../../components/StructuredData';
 import { breadcrumbSchema } from '../../lib/seo/schema';
+import { pageMetadata } from '../../lib/seo/meta.js';
 
 /**
  * The route keeps its /roi-calculator URL — it is indexed and linked — but the
@@ -16,26 +17,7 @@ import { breadcrumbSchema } from '../../lib/seo/schema';
  * calculate one. See components/site/CostCompare.jsx for what was there and
  * why it went.
  */
-export const metadata = {
-  title: 'What Your Current Software Costs You in a Year',
-  description:
-    'Add up the licence, anything paid up front and any commission, and see the annual figure and the cost per order. Software cost only — nothing about it is estimated.',
-  alternates: { canonical: 'https://restrobomb.com/roi-calculator' },
-  openGraph: {
-    title: 'What your current software costs you in a year',
-    description:
-      'The licence, the up-front and the commission, added up on your own numbers. No estimated revenue uplift, because we have not measured one.',
-    url: 'https://restrobomb.com/roi-calculator',
-    type: 'website',
-    siteName: 'RestroBomb',
-    locale: 'en_IN',
-  },
-  twitter: {
-    card: 'summary_large_image',
-    title: 'What your current software costs you in a year',
-    description: 'The licence, the up-front and the commission, added up on your own numbers.',
-  },
-};
+export const generateMetadata = () => pageMetadata('/roi-calculator');
 
 export default function CostComparePage() {
   const crumbs = breadcrumbSchema([

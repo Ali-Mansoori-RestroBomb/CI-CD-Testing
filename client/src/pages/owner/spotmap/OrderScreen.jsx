@@ -21,6 +21,8 @@
 import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import axios from '../../../api/axiosInstance.js';
 import { getDeviceId } from '../../../services/offlineDevice.js';
+import useCartHandoff from '../../../hooks/useCartHandoff.js';
+import { CART_SURFACES } from '../../../services/cartHandoff.js';
 import { getPendingWaitlistGuest } from '../../../api/spotmap.js';
 import {
   PlusIcon,
@@ -30,6 +32,7 @@ import {
   StarIcon,
 } from './spotIcons.jsx';
 import SettleSheet from './SettleSheet.jsx';
+import SignedInAvatar from '../../../components/ui/SignedInAvatar.jsx';
 import ItemPickerSheet from './ItemPickerSheet.jsx';
 import BogusPunchSheet from './BogusPunchSheet.jsx';
 import { evaluateOffers } from './offerEligibility.js';
@@ -37,6 +40,7 @@ import { resolveAutoCombos } from './autoCombos.js';
 import { isValidPhone, isValidCustomerName } from '../../../utils/phone.js';
 import CustomerAutocomplete from './CustomerAutocomplete.jsx';
 import { isChannelItem, channelVariant, channelPrice } from '../../../utils/channelPrice.js';
+import { isZoneMenuItem as isZoneMenuItemBase, needsPicker as needsPickerBase, hasOptions as hasOptionsBase } from '../../../utils/menuItemPicker.js';
 import { resolveZonePrice } from '../../../utils/zonePrice.js';
 import { orderCategories } from '../../../utils/categoryOrder.js';
 import { gstOnBase } from '../../../utils/orderBill.js';
@@ -171,6 +175,7 @@ export default function OrderScreen({
   voiceAutoStart = false,
   voiceInitialAction = null, // "table 4 pe do cappuccino" — the order half, dispatched on mount
   onVoiceInitialDone = null,
+  user = null,
 }) {
   /* ── state ─────────────────────────────────────────────── */
   const [q, setQ] = useState('');
@@ -203,6 +208,36 @@ export default function OrderScreen({
   // path and no dine-in/takeaway toggle — the tab already decided both.
   const isAddRound = Boolean(target.continueOrderId);
   const addRoundLabel = `Add to token #${target.tokenNumber ?? ''}`.trim();
+
+  /**
+   * The half-typed order travels to the hub when the network drops, and comes back
+   * out of the URL fragment on arrival.
+   *
+   * This is the DINE-IN punch screen — the surface a 70-table floor spends its
+   * whole service on. The switch to the hub is automatic and has no countdown
+   * (spec §3, "safe only because the in-flight cart travels with the navigation"),
+   * so without this a captain standing at a table loses every line they have taken
+   * the instant the line drops. The counter grid (ItemGridCart) publishes under its
+   * own surface tag; the two must not be poured into each other, which is why this
+   * screen has its own.
+   *
+   * Charges and the customer row ride along because they are typed here and punched
+   * with the order, not after it. The spot itself does not: `switchToHub` reuses the
+   * pathname, so the hub mounts the spot grid and the captain re-taps the table —
+   * whatever they re-open is a visible draft with the destination in its header, and
+   * it has to be reviewed before PUNCH either way.
+   */
+  useCartHandoff(
+    CART_SURFACES.spotMapOrder,
+    { items: cart, charges, customerName, customerPhone, isTakeaway },
+    useCallback((handed) => {
+      setCart(Array.isArray(handed.items) ? handed.items : []);
+      setCharges(Array.isArray(handed.charges) ? handed.charges : []);
+      setCustomerName(handed.customerName || '');
+      setCustomerPhone(handed.customerPhone || '');
+      setIsTakeaway(!!handed.isTakeaway);
+    }, []),
+  );
 
   const [isDelivery, setIsDelivery] = useState(false);
   /**
@@ -1314,39 +1349,24 @@ export default function OrderScreen({
    * Handles both items with an explicit `variantType: 'zone'` and legacy items
    * whose priceVariants use ac/non_ac keys without the field set.
    * Mirrors the effectivePrice() zone-detection convention.
+   * (Pure logic lives in utils/menuItemPicker.js — shared with SuperFlashHome.)
    */
-  const isZoneMenuItem = (item) => {
-    const m = fullItem(item);
-    const pv = Array.isArray(m?.priceVariants) ? m.priceVariants : [];
-    return (
-      m?.variantType === 'zone' ||
-      (pv.length > 0 && pv.some((v) => v?.key === 'ac' || v?.key === 'non_ac'))
-    );
-  };
+  const isZoneMenuItem = (item) => isZoneMenuItemBase(fullItem(item));
 
   /**
    * needsPicker — true when the item requires variant or modifier selection:
    *   • non-zone priceVariants.length > 1  (portion/serving/custom picker)
    *   • any modifierGroups present          (add-on picker)
    * Zone variants (AC/non-AC) are auto-picked from spot.isAc — no picker shown.
+   * (Pure logic lives in utils/menuItemPicker.js — shared with SuperFlashHome.)
    */
-  const needsPicker = (item) => {
-    const m = fullItem(item);
-    const pv = Array.isArray(m?.priceVariants) ? m.priceVariants : [];
-    const mg = Array.isArray(m?.modifierGroups) ? m.modifierGroups : [];
-    const up = Array.isArray(m?.upsellItemIds) ? m.upsellItemIds : [];
-    return mg.length > 0 || up.length > 0 || (pv.length > 1 && !isZoneMenuItem(m) && !isChannelItem(m));
-  };
+  const needsPicker = (item) => needsPickerBase(fullItem(item), isChannelItem);
 
   /** True only when the item has a real size or add-on group (needsPicker minus the
       upsell-only case). Drives the on-card control: options → qty badge (tap re-opens
-      the picker); no options → inline − n + stepper. */
-  const hasOptions = (item) => {
-    const m = fullItem(item);
-    const pv = Array.isArray(m?.priceVariants) ? m.priceVariants : [];
-    const mg = Array.isArray(m?.modifierGroups) ? m.modifierGroups : [];
-    return mg.length > 0 || (pv.length > 1 && !isZoneMenuItem(m));
-  };
+      the picker); no options → inline − n + stepper.
+      (Pure logic lives in utils/menuItemPicker.js — shared with SuperFlashHome.) */
+  const hasOptions = (item) => hasOptionsBase(fullItem(item));
 
   /** Voice add-on: append a modifier to an existing cart line (mirrors ItemPickerSheet). */
   const addModifierToLine = (lineId, mod) =>
@@ -1582,6 +1602,8 @@ export default function OrderScreen({
         );
         setCart([]);
         setCharges([]);
+        // Per-order, like every other punch — see the note in the main reset below.
+        setSkipKot(false);
         onPunched?.(data);
         return;
       }
@@ -1654,10 +1676,25 @@ export default function OrderScreen({
       // Was missing, so one stray toggle silently diverted EVERY later punch on
       // this screen to counter — including punches onto a spot.
       setIsTakeaway(fastOrderMode === 'takeaway');
+      // Same bug, same block, found the same way — this time at a live shop. "Skip
+      // KOT" is a PER-ORDER choice (order.controller.js says so where it reads the
+      // flag), but nothing put it back, so one tap sent every later punch from this
+      // screen to the kitchen with no ticket. Nothing on screen said so and nothing
+      // in the data did either: the order saves normally, and `kotPrints` is simply
+      // empty, so the counter only finds out when the food never comes.
+      setSkipKot(false);
       setDelivery({ address: '', landmark: '', pinCode: '', phone: '' });
       setDeliveryFee(''); setDeliveryEta(null); setDeliveryNote('');
       setShowDeliveryModal(false);
       onPunched?.(data);
+      // Server-confirmed: every routed printer genuinely failed to queue the
+      // kitchen ticket (not a deliberate skip). The order still saved — the
+      // captain needs to know RIGHT NOW so the kitchen hears about it some
+      // other way, not whenever someone notices the food never came. Live
+      // incident: Jalaram, 2026-09-10, 4 tables during a network blip.
+      if (data?.kotPrintFailed) {
+        alert('Order saved, but the kitchen ticket did NOT print. Please tell the kitchen directly.');
+      }
     } catch (e) {
       alert(e?.response?.data?.error || 'Failed to punch order');
     } finally {
@@ -1968,6 +2005,10 @@ export default function OrderScreen({
     <div className="flex flex-col h-full bg-slate-50 overflow-hidden">
       {/* ── Top bar: back + spot label + search + compact customer inputs (md+) ── */}
       <div className={`flex items-center gap-2 pl-3.5 py-2 bg-white max-md:bg-[#f6f6f4] border-b border-slate-200 max-md:border-b-transparent shrink-0 ${fullscreen ? 'pr-[132px]' : 'pr-3.5'}`}>
+        {/* In fullscreen, this replaces FullScreenPos's floating top-left
+            "Signed in as" badge — shown inline, beside the spot label,
+            instead of an absolute overlay with no reserved space. */}
+        {fullscreen && <SignedInAvatar user={user} />}
         <button
           onClick={onBack}
           aria-label="Back"

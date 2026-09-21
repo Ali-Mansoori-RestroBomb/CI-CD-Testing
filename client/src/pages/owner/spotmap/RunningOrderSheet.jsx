@@ -7,6 +7,7 @@ import { removeOp } from '../../../services/offlineOutbox.js';
 import { useRestaurant } from '../../../context/RestaurantContext.jsx';
 import { gstOnBase } from '../../../utils/orderBill.js';
 import { rupees2 } from '../../../utils/money.js';
+import { useAuthStore } from '../../../store/authStore.js';
 
 const rupee = (n) => `₹${Math.round(Number(n) || 0)}`;
 
@@ -38,6 +39,9 @@ function VoidItemForm({ item, isSettled, restaurantId, onSuccess, onCancel }) {
   // needsPassword starts true for proactively-known settled orders;
   // flips true reactively when server responds 403 (session-settled case).
   const [needsPassword, setNeedsPassword] = useState(isSettled);
+  // Separate from a plain void (e.g. a goodwill comp needs no refund) — only
+  // meaningful once settled, gated server-side to manager-or-higher.
+  const [refund, setRefund] = useState(false);
 
   async function handleConfirm() {
     setError('');
@@ -55,13 +59,18 @@ function VoidItemForm({ item, isSettled, restaurantId, onSuccess, onCancel }) {
           reason,
           reasonNote: note.trim() || undefined,
           password:   needsPassword ? password : undefined,
+          refund:     needsPassword && refund ? true : undefined,
         });
       }
       onSuccess(result);
     } catch (err) {
       const status  = err?.response?.status;
-      const message = err?.response?.data?.error || '';
-      if (status === 403) {
+      const data     = err?.response?.data || {};
+      const message = data.error || '';
+      if (data.code === 'REFUND_ROLE_REQUIRED') {
+        setRefund(false);
+        setError(message || 'Only a manager or higher can approve a refund.');
+      } else if (status === 403) {
         // Server says password required (order is session-settled).
         setNeedsPassword(true);
         setError('This order is settled — enter your password to cancel the item.');
@@ -134,6 +143,18 @@ function VoidItemForm({ item, isSettled, restaurantId, onSuccess, onCancel }) {
             autoComplete="current-password"
           />
         </div>
+      )}
+
+      {needsPassword && (
+        <label className="flex items-center gap-2 text-xs text-gray-600">
+          <input
+            type="checkbox"
+            checked={refund}
+            onChange={(e) => setRefund(e.target.checked)}
+            className="h-3.5 w-3.5 rounded border-gray-300 text-red-600 focus:ring-red-300"
+          />
+          Refund this item to the customer (needs manager approval)
+        </label>
       )}
 
       {error && (
@@ -307,6 +328,9 @@ function CancelModal({ settled, onConfirm, onDismiss, busy }) {
 export default function RunningOrderSheet({ table, restaurantId, onAddItems, onBill, onClose, onItemsChanged, freeTables = [], occupiedTables = [], onTransferred }) {
   const c = statusColor(table.status);
   const restaurant = useRestaurant();
+  // Server gate: requireOrderCancel (auth.middleware.js) — a captain runs the
+  // floor, not the books, so cancelling a whole order or voiding a line is not theirs to do.
+  const canCancel = useAuthStore((s) => s.user?.role) !== 'captain';
   const [showCancel,  setShowCancel]  = useState(false);
   const [cancelBusy,  setCancelBusy]  = useState(false);
   const [cancelError, setCancelError] = useState('');
@@ -576,7 +600,7 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
                             </button>
                           )}
                           {/* Cancel button — only for non-voided items that have ids */}
-                          {!voided && hasIds(item) && (
+                          {!voided && canCancel && hasIds(item) && (
                             <button
                               aria-label="Cancel item"
                               onClick={() =>
@@ -814,21 +838,23 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
           )}
 
           {/* Cancel order link */}
-          <div className="px-4 pb-4 pt-1 text-center">
-            {cancelError && (
-              <div className="mb-1 text-xs text-red-600 font-bold">{cancelError}</div>
-            )}
-            <button
-              onClick={() => { setCancelError(''); setShowCancel(true); }}
-              className="bg-transparent border-0 text-red-600 text-sm font-extrabold py-1.5 px-2 rounded hover:bg-red-50 transition-colors"
-              style={{ minHeight: 36 }}
-            >
-              Cancel order
-            </button>
-            <div className="text-xs text-slate-400 mt-0.5">
-              restores inventory · password only if settled
+          {canCancel && (
+            <div className="px-4 pb-4 pt-1 text-center">
+              {cancelError && (
+                <div className="mb-1 text-xs text-red-600 font-bold">{cancelError}</div>
+              )}
+              <button
+                onClick={() => { setCancelError(''); setShowCancel(true); }}
+                className="bg-transparent border-0 text-red-600 text-sm font-extrabold py-1.5 px-2 rounded hover:bg-red-50 transition-colors"
+                style={{ minHeight: 36 }}
+              >
+                Cancel order
+              </button>
+              <div className="text-xs text-slate-400 mt-0.5">
+                restores inventory · password only if settled
+              </div>
             </div>
-          </div>
+          )}
         </div>
       </div>
 

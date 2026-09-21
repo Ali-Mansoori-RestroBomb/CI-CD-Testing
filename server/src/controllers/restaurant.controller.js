@@ -36,7 +36,24 @@ export async function getMe(req, res, next) {
     const out = restaurant.toObject();
     out.hasPrintAgentToken = !!out.printAgentToken;
     delete out.printAgentToken;
+    // logoPrint is ~55 KB at stores with a receipt logo (base64 dataUrl + ESC/POS
+    // bitmap), and every dashboard/POS load fetched it only to ignore it. Browser
+    // print and the receipt designer fetch it from GET /me/logo-print instead.
+    out.hasLogoPrint = !!out.logoPrint?.dataUrl;
+    delete out.logoPrint;
     res.json(out);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getLogoPrint(req, res, next) {
+  try {
+    const restaurantId = req.user.restaurantId;
+    if (!restaurantId) return res.status(404).json({ error: 'Restaurant not found' });
+    const r = await Restaurant.findById(restaurantId).select('logoPrint').lean();
+    if (!r) return res.status(404).json({ error: 'Restaurant not found' });
+    res.json({ logoPrint: r.logoPrint?.dataUrl ? r.logoPrint : null });
   } catch (err) {
     next(err);
   }
@@ -272,6 +289,43 @@ export async function patchMe(req, res, next) {
         if (Array.isArray(k.stations)) validKitchen.stations = k.stations;
         if (typeof k.batchItems === 'boolean') validKitchen.batchItems = k.batchItems;
         incoming.kitchen = { ...(current?.settings?.kitchen || {}), ...validKitchen };
+      }
+      if (incoming.upsell !== undefined) {
+        // BUG-002: same shape of bug as kitchen above, same fix. Two screens save
+        // this object — UpsellSection.jsx (enabled/aggressiveness/maxSuggestionsPerOrder/
+        // excludedItemIds/customPairings) and UpsellConfig.jsx, the Waiter Upsell
+        // priority-items picker, whose save sent ONLY `{ priorityItemIds }`. Before
+        // this fix that request landed here as `incoming.upsell`, and the generic
+        // shallow `updates.settings = {...current.settings, ...incoming}` below
+        // replaced the ENTIRE upsell object with it — every save of priority items
+        // silently reset enabled/aggressiveness/maxSuggestionsPerOrder/excludedItemIds/
+        // customPairings to nothing, which is why "old" behaviour (upselling default
+        // off) kept "applying" no matter what the owner had configured earlier.
+        const u = incoming.upsell;
+        if (u && typeof u === 'object' && !Array.isArray(u)) {
+          const validUpsell = {};
+          const asObjectIdList = (arr) => Array.isArray(arr)
+            ? [...new Set(arr.map(String))].filter((id) => mongoose.Types.ObjectId.isValid(id))
+            : undefined;
+          if (typeof u.enabled === 'boolean') validUpsell.enabled = u.enabled;
+          if (['subtle', 'moderate', 'active'].includes(u.aggressiveness)) validUpsell.aggressiveness = u.aggressiveness;
+          if (u.maxSuggestionsPerOrder !== undefined) {
+            const n = Number(u.maxSuggestionsPerOrder);
+            if (Number.isFinite(n)) validUpsell.maxSuggestionsPerOrder = Math.max(1, Math.min(5, Math.round(n)));
+          }
+          if (u.priorityItemIds !== undefined) validUpsell.priorityItemIds = asObjectIdList(u.priorityItemIds);
+          if (u.excludedItemIds !== undefined) validUpsell.excludedItemIds = asObjectIdList(u.excludedItemIds);
+          if (u.customPairings !== undefined) {
+            validUpsell.customPairings = Array.isArray(u.customPairings)
+              ? u.customPairings
+                  .filter((p) => p && mongoose.Types.ObjectId.isValid(p.triggerItemId) && mongoose.Types.ObjectId.isValid(p.suggestItemId))
+                  .map((p) => ({ triggerItemId: String(p.triggerItemId), suggestItemId: String(p.suggestItemId) }))
+              : undefined;
+          }
+          incoming.upsell = { ...(current?.settings?.upsell || {}), ...validUpsell };
+        } else {
+          delete incoming.upsell;
+        }
       }
       if (incoming.smartFeatures !== undefined) {
         // Owner opt-outs, merged onto what is stored so switching one feature off
@@ -948,20 +1002,43 @@ export async function getPrintAgentStatus(req, res, next) {
     const restaurantId = req.user.restaurantId;
     if (!restaurantId) return res.status(404).json({ error: 'Restaurant not found' });
     const r = await Restaurant.findById(restaurantId)
-      .select('printAgents printAgentStatus')
+      .select('printAgents printAgentStatus hub flags.offlineHub')
       .lean();
     if (!r) return res.status(404).json({ error: 'Restaurant not found' });
 
     const now = Date.now();
-    const arrayAgents = (r.printAgents || []).map((a) => ({
-      agentId: a.agentId || null,
-      deviceLabel: a.deviceLabel || null,
-      platform: a.platform || null,
-      version: a.version || null,
-      printerKeys: a.printerKeys || [],
-      lastSeenAt: a.lastSeenAt || null,
-      connected: !!(a.lastSeenAt && now - new Date(a.lastSeenAt).getTime() < AGENT_STALE_MS),
-    }));
+    const hubAgentId = r.hub?.agentId || null;
+    const hubEnabled = r.flags?.offlineHub === true;
+    const arrayAgents = (r.printAgents || []).map((a) => {
+      const connected = !!(a.lastSeenAt && now - new Date(a.lastSeenAt).getTime() < AGENT_STALE_MS);
+      const isHub = !!(hubAgentId && a.agentId === hubAgentId);
+      return {
+        agentId: a.agentId || null,
+        deviceLabel: a.deviceLabel || null,
+        platform: a.platform || null,
+        version: a.version || null,
+        printerKeys: a.printerKeys || [],
+        lanAddresses: a.lanAddresses || [],
+        lastSeenAt: a.lastSeenAt || null,
+        connected,
+        // --- offline-hub readiness -------------------------------------------
+        // A hub needs BOTH halves to be of any use in a power cut: the dashboard
+        // build to serve (bundleVersion) and the shop's data to serve it with
+        // (snapshotVersion). Reporting them separately, rather than one boolean,
+        // is deliberate — "which half is missing" is the question worth answering,
+        // and a single flag would have hidden it just as thoroughly as having
+        // nothing did.
+        isHub,
+        bundleVersion: a.bundleVersion || null,
+        snapshotVersion: a.snapshotVersion || null,
+        snapshotAt: a.snapshotAt || null,
+        undrainedOps: a.undrainedOps || 0,
+        // Only meaningful for the designated hub; null elsewhere so the UI never
+        // shows a readiness verdict about a plain print agent, which has no bundle
+        // and is not supposed to have one.
+        hubReady: isHub ? !!(hubEnabled && connected && a.bundleVersion && a.snapshotVersion) : null,
+      };
+    });
 
     // Legacy single-field fallback: if no printAgents[] entries but the legacy
     // printAgentStatus subdoc has data, surface it as a single "legacy" agent.
@@ -982,6 +1059,12 @@ export async function getPrintAgentStatus(req, res, next) {
       agents: arrayAgents,
       anyConnected: arrayAgents.some((a) => a.connected),
       totalAgents: arrayAgents.length,
+      hub: {
+        enabled: hubEnabled,
+        agentId: hubAgentId,
+        // The one line worth reading: is this shop actually covered for a power cut?
+        ready: arrayAgents.some((a) => a.hubReady === true),
+      },
     });
   } catch (err) {
     next(err);

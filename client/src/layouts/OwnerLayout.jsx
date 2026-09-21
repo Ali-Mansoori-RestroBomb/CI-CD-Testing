@@ -194,6 +194,17 @@ export function buildSidebarGroups(restaurant, role, permissions) {
   const serviceMode = restaurant?.settings?.serviceModel?.mode;
   const spotMapOrdering = !!restaurant?.flags?.spotMapOrdering;
   const hasFastPos = !!restaurant && hasPlanFeature(restaurant, 'fastPos');
+  // Super Flash POS (single-screen punch mode) only actually renders when
+  // BOTH settings agree: `/qsr-pos` has to be on the new SpotMapPage route
+  // (spotMapOrdering flag — SpotMapRouteGate.jsx) AND the store picked the
+  // Super Flash punch screen for its takeaway/token counter
+  // (settings.fastPos.punchScreen, only read by SpotMapPage when
+  // fastOrderMode === 'takeaway'). The nav label should say so — otherwise
+  // an owner who switched it on sees the exact same "Fast POS" label as
+  // every other store and has no on-screen confirmation anything changed.
+  const isSuperFlash = spotMapOrdering
+    && restaurant?.settings?.fastOrderMode === 'takeaway'
+    && restaurant?.settings?.fastPos?.punchScreen === 'super';
 
   return NAV_GROUPS.map((group) => {
     if (group.segment === 'qsr' && !isQsr) return null;
@@ -216,8 +227,7 @@ export function buildSidebarGroups(restaurant, role, permissions) {
       // An outlet on printed tickets has no board to link to. The mobile tab bar is
       // built from this same filtered list, so the supervisor's /kitchen tab goes too.
       .filter((l) => l.to !== '/kitchen' || kitchenDisplayEnabled(restaurant))
-      .map((l) => ({
-        ...l,
+      .map((l) => {
         // Fast POS stands in for Take order on ANY segment that has the
         // feature, not just cafe. Otherwise `fastPos` is inert outside
         // cafe/qsr: this swap was cafe-only and the feature-gated link in the
@@ -225,12 +235,17 @@ export function buildSidebarGroups(restaurant, role, permissions) {
         // Fast POS with no way to reach it. It REPLACES rather than joins Take
         // order — an outlet running the new POS should not be offered the old
         // screen beside it.
-        to: (isCafe || hasFastPos) && l.cafeTo ? l.cafeTo : l.to,
-        label: isQsr && l.qsrLabel ? l.qsrLabel
+        const to = (isCafe || hasFastPos) && l.cafeTo ? l.cafeTo : l.to;
+        const baseLabel = isQsr && l.qsrLabel ? l.qsrLabel
           : isCloudKitchen && l.cloudLabel && !hasFastPos ? l.cloudLabel
           : (isCafe || hasFastPos) && l.cafeLabel ? l.cafeLabel
-          : l.label,
-      }));
+          : l.label;
+        // Override, regardless of segment: whichever nav entry actually lands
+        // on /qsr-pos should say what it's about to show, once it's Super
+        // Flash POS rather than the plain "Fast POS" every other store gets.
+        const label = isSuperFlash && to === '/qsr-pos' ? 'Super Flash POS' : baseLabel;
+        return { ...l, to, label };
+      });
 
     if (filteredLinks.length === 0) return null;
 

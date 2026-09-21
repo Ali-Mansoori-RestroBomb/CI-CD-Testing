@@ -13,6 +13,7 @@ import { ART } from '../../components/site/illustrations';
 import StructuredData from '../../components/StructuredData';
 import { RULES, HINGLISH, STATUS, CHOTU_FAQS } from '../../data/chotu';
 import { breadcrumbSchema, faqPageSchema } from '../../lib/seo/schema';
+import { pageMetadata } from '../../lib/seo/meta.js';
 
 /**
  * Chotu.
@@ -30,27 +31,7 @@ import { breadcrumbSchema, faqPageSchema } from '../../lib/seo/schema';
  * Every claim about behaviour carries a state — see the note at the top of
  * data/chotu.js — because most of this is built and not yet switched on.
  */
-export const metadata = {
-  // No "| RestroBomb" — the root layout's title template appends it.
-  title: 'Chotu — The Restaurant Software You Talk To',
-  description:
-    'Say “Suno Chotu” and he takes the order. Then he speaks first — into your chef’s ear, by name, and keeps asking until somebody answers. Hear the real voice.',
-  alternates: { canonical: 'https://restrobomb.com/chotu' },
-  openGraph: {
-    title: 'Chotu — the restaurant software you talk to',
-    description:
-      'He takes the order, asks the kitchen himself, and never goes quiet. One ticket from the floor to the tandoor and back, in his real voice.',
-    url: 'https://restrobomb.com/chotu',
-    type: 'website',
-    siteName: 'RestroBomb',
-    locale: 'en_IN',
-  },
-  twitter: {
-    card: 'summary_large_image',
-    title: 'Chotu — the restaurant software you talk to',
-    description: 'He takes the order, asks the kitchen himself, and never goes quiet.',
-  },
-};
+export const generateMetadata = () => pageMetadata('/chotu');
 
 const STATE_RING = {
   live: 'border-[rgba(94,214,143,.35)]',

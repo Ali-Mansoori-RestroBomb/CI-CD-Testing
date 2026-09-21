@@ -14,6 +14,8 @@ import { hasPlanFeature } from '../../config/plans.js';
 import { getLabels } from '../../utils/labels.js';
 import { isValidPhone, isValidCustomerName } from '../../utils/phone.js';
 import { getDeviceId } from '../../services/offlineDevice.js';
+import useCartHandoff from '../../hooks/useCartHandoff.js';
+import { CART_SURFACES } from '../../services/cartHandoff.js';
 import TreeFlowBuilder from './TreeFlowBuilder.jsx';
 import ItemPickerSheet from './spotmap/ItemPickerSheet.jsx';
 import B2BInvoiceFields from '../../components/billing/B2BInvoiceFields.jsx';
@@ -111,6 +113,24 @@ export default function QsrPosPage() {
   const [deliveryEta, setDeliveryEta] = useState(null);
   const [deliveryNote, setDeliveryNote] = useState('');
   const [checkingDelivery, setCheckingDelivery] = useState(false);
+
+  /**
+   * The cart travels to the hub when the network drops mid-order, and comes back
+   * out of the URL fragment on arrival. The switch is automatic and has no
+   * countdown (spec §3), so without this a till with a queue in front of it loses
+   * the order it was halfway through typing. The customer row rides along because
+   * it was typed on the same screen and is just as lost otherwise.
+   */
+  useCartHandoff(
+    CART_SURFACES.qsrPos,
+    { items: cart, isTakeaway, customerName, customerPhone },
+    useCallback((handed) => {
+      setCart(handed.items || []);
+      setIsTakeaway(!!handed.isTakeaway);
+      setCustomerName(handed.customerName || '');
+      setCustomerPhone(handed.customerPhone || '');
+    }, []),
+  );
 
   useEffect(() => {
     if (!restaurantId) return;

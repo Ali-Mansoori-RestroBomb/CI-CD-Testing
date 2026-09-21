@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { planCacheInvalidation } from './plugins/authCacheInvalidation.js';
 
 const { Schema } = mongoose;
 
@@ -186,6 +187,16 @@ const RestaurantSchema = new Schema(
       whatsapp: {
         ebillEnabled: { type: Boolean, default: false },
         pulseEnabled: { type: Boolean, default: false },
+        /**
+         * Owner-customizable e-bill message wording. Empty string = use the
+         * hardcoded default in ebillDelivery.js, so an owner who never touches
+         * this sees no change. Placeholders substituted at send time: {name},
+         * {invoiceNumber}, {total}, {link} (the uploaded invoice PDF's public URL).
+         */
+        ebillMessageTemplate: { type: String, default: '' },
+        /** Same placeholders, used only during a new WhatsApp number's warm-up
+         *  (safe-mode) window — see ebillDelivery.js's isSafeMode branch. */
+        ebillSafeModeTemplate: { type: String, default: '' },
       },
       kitchen: {
         railModeEnabled: { type: Boolean, default: false },
@@ -342,6 +353,15 @@ const RestaurantSchema = new Schema(
       },
       fastPos: {
         captureCustomer: { type: Boolean, default: true },
+        /**
+         * Which punch screen Flash POS renders for this store (#super-flash-pos).
+         * 'standard' = today's OrderScreen (category tabs, "View cart" sheet on
+         * mobile). 'super' = the single-scroll grid with an always-visible cart.
+         * Independent of `fastOrderMode` below — this is a UI-paradigm choice,
+         * not an order-type choice, and only means anything when fastOrderMode
+         * is 'takeaway' (Flash POS already selected).
+         */
+        punchScreen: { type: String, enum: ['standard', 'super'], default: 'standard' },
         showImages: { type: Boolean, default: false },
         // Offers + promo-code block on the settle sheet — some counters don't
         // want cashiers seeing/choosing offers at settle time.
@@ -367,6 +387,19 @@ const RestaurantSchema = new Schema(
          * ever drifts from the controller's.
          */
         openItemRoles: { type: [String], default: undefined },
+      },
+      /**
+       * Who may approve a REFUND when voiding an item on an already-settled
+       * (paid) order — as opposed to a plain void (e.g. a goodwill comp), which
+       * any role that can reach the cancel endpoint may still do with just a
+       * password. Same reasoning and same shape as fastPos.openItemRoles above:
+       * `default: undefined` so unset stays unset and the fallback
+       * (['owner','manager']) lives in exactly one place — voidOrderItem in
+       * order.controller.js — never duplicated into a second source of truth
+       * here.
+       */
+      refundApproval: {
+        allowedRoles: { type: [String], default: undefined },
       },
       fastOrderMode: { type: String, enum: ['both', 'dine_in', 'takeaway'], default: 'both' },
       kiosk: {
@@ -738,10 +771,106 @@ const RestaurantSchema = new Schema(
          * would wipe the assignment and collapse KOT routing back to one printer.
          */
         printerKeysManual: { type: Boolean, default: false },
+        /**
+         * This device's LAN IPv4 addresses, as it last reported them. Read by the
+         * dashboard so a tablet can cache the hub's address while the network is
+         * still up — see docs/superpowers/specs/2026-09-02-offline-hub-design.md §5.
+         * Advisory only: an address here is where the agent WAS, not proof it is
+         * reachable now, and DHCP can move it (see the printer-DHCP history).
+         */
+        lanAddresses: { type: [String], default: undefined },
+        /**
+         * The shop snapshot (menu, tables, staff roster) this device is currently
+         * holding, and when it fetched it — reported on `agent:hello` (order.socket.js)
+         * the same way `lanAddresses` is.
+         *
+         * The WRITE is not scoped to the designated hub: it lands on whichever
+         * paired agent's own `printAgents.token` sent the hello, same as any other
+         * agent:hello field. A print agent in the kitchen never actually gets handed
+         * a snapshot to report (hubSnapshot.controller.js's `isDesignatedHub` sees to
+         * that), but if the owner moves the hub role elsewhere, the demoted agent's
+         * next hello reports `snapshotVersion: null` here — see
+         * print-agent-desktop/src/hub/snapshotStore.js's `deleteSnapshot` and
+         * lifecycle.js's role-lost handling — clearing the stale value rather than
+         * leaving it to look current.
+         *
+         * Only the READ is scoped to the current hub: this is the ONLY channel that
+         * reaches an owner reading Settings while still online (the hub's own
+         * `/__hub` marker is same-origin only when the SPA is being SERVED by the
+         * hub, which an HTTPS cloud session never is — mixed content), and
+         * GET /restaurants/me/hub (hubDesignation.controller.js) reads it ONLY off
+         * the entry matching `hub.agentId`, ignoring whatever any other paired
+         * agent last reported.
+         */
+        snapshotVersion: { type: String, maxlength: 64 },
+        snapshotAt: { type: Date },
+        /**
+         * The dashboard build this device holds on disk and can serve during an
+         * outage — null when it holds none.
+         *
+         * Declared here deliberately: an undeclared subdocument field is dropped by
+         * Mongoose on save WITHOUT an error, which is how a session `maxAmount` was
+         * silently discarded and billed customers the wrong amount (fixed 2026-09-04,
+         * same week). A field the agent reports but the schema does not know is a
+         * field that never arrives.
+         *
+         * It exists because `snapshotVersion` alone made a broken hub look healthy: a
+         * connected agent with a fresh snapshot and NO bundle cannot serve the
+         * dashboard at all, which is the one thing a hub is for.
+         */
+        bundleVersion: { type: String, maxlength: 64 },
+        /**
+         * What this device is still holding in its own `oplog.jsonl`, as it last
+         * reported on `agent:hello` — `undrainedOps` is orders not yet delivered to
+         * the cloud, `deadLetteredOps` orders the cloud refused outright and that
+         * will never drain on their own (print-agent-desktop/src/hub/opLog.js).
+         *
+         * Reported by EVERY paired agent and read back for EVERY agent, unlike
+         * `snapshotVersion` whose read is scoped to the designated hub. That is
+         * deliberate: the case this exists for is a machine that USED to be the hub.
+         * If the owner moves the role while a shift's takings sit undrained, the old
+         * counter PC is the one thing nobody is looking at, and scoping the read to
+         * the current designation would hide exactly that.
+         */
+        undrainedOps: { type: Number, default: 0, min: 0 },
+        deadLetteredOps: { type: Number, default: 0, min: 0 },
         lastSeenAt: { type: Date },
         createdAt: { type: Date, default: Date.now },
       }],
       default: [],
+    },
+    /**
+     * Which paired agent acts as the shop's offline hub, and on what port.
+     *
+     * Exactly ONE, designated here rather than elected on the LAN. Two hubs would
+     * mean two op-logs and a shop split in half at the end of the shift; the same
+     * shape as the bug where five copies of the agent printed every ticket five
+     * times. Designating from the cloud is authoritative, needs no LAN election
+     * protocol, and matches how comparable products are configured at install.
+     */
+    hub: {
+      agentId: { type: String, default: null },
+      port: { type: Number, default: 7180, min: 1024, max: 65535 },
+      designatedAt: { type: Date, default: null },
+      /**
+       * The machine that held the role immediately before this one, and when it
+       * lost it.
+       *
+       * A demoted hub is usually still holding a shift. Its op-log is the only
+       * copy of those punches — IndexedDB is per-origin, so the tablets that made
+       * them cannot see them from the cloud — and hub-replay used to 403 the
+       * moment the role moved, stranding real takings on a machine that had no
+       * way to deliver them. These two fields let it keep draining for 24 hours
+       * (HUB_DEMOTION_GRACE_MS, hubReplay.controller.js).
+       *
+       * This widens only WHICH AGENT MAY DELIVER. Every per-op check still runs —
+       * the roster resolution in particular (hubActor.service.js), so a demoted
+       * machine can deliver what it holds and nothing more. Deliberately NOT read
+       * by `isDesignatedHub`: the snapshot carries password hashes and belongs to
+       * the current hub alone.
+       */
+      previousAgentId: { type: String, default: null },
+      demotedAt: { type: Date, default: null },
     },
     /**
      * Paired kitchen screens (Android TV). Deliberately NOT reused from printAgents[]:
@@ -980,6 +1109,9 @@ const RestaurantSchema = new Schema(
       tvKds: { type: Boolean, default: false },
       /** Operations processes: the Ops tab, its builder and daily runs. Per-store opt-in. */
       ops: { type: Boolean, default: false },
+      /** The LAN hub (offline Phase 2). Off everywhere until switched on per outlet —
+       *  see docs/superpowers/specs/2026-09-02-offline-hub-design.md §14. */
+      offlineHub: { type: Boolean, default: false },
     },
     // Per-staff/owner voice biometric enrollments (Sling voice L2 gate). `vector` is a
     // non-reversible speaker embedding (never raw audio); delivered to the client for
@@ -1131,5 +1263,8 @@ RestaurantSchema.pre('validate', function clearInvalidLocation(next) {
 });
 
 RestaurantSchema.index({ location: '2dsphere' }, { sparse: true });
+
+// PERF-005: cached session / plan lookups (services/authCache.js) are invalidated on write.
+RestaurantSchema.plugin(planCacheInvalidation);
 
 export default mongoose.model('Restaurant', RestaurantSchema);

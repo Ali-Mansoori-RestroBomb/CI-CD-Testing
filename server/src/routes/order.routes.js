@@ -12,6 +12,7 @@ import {
 import { kdsScreenOr } from '../middleware/deviceAuth.middleware.js';
 import { requireActivePlan, requirePlanFeature } from '../middleware/planFeatures.js';
 import { validateObjectId } from '../middleware/validateObjectId.js';
+import { coalesceRead } from '../services/readCoalescer.js';
 import * as orderController from '../controllers/order.controller.js';
 import { approveOrder, rejectOrder } from '../controllers/orderApproval.controller.js';
 import * as kdsController from '../controllers/kds.controller.js';
@@ -41,12 +42,15 @@ router.get(
   '/:restaurantId/orders',
   kdsScreenOr(requireOrdersOps),
   requireActivePlan,
+  // After the gates: identical polls from several tills share one computation.
+  coalesceRead('orders'),
   orderController.listOrders
 );
 router.get(
   '/:restaurantId/orders/active-by-table',
   requireTableMapOrBilling,
   requireActivePlan,
+  coalesceRead('active-by-table'),
   orderController.getActiveOrdersByTable
 );
 router.get(

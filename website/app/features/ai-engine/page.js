@@ -1,5 +1,4 @@
 import { BRAIN } from '../../../data/brainPage';
-import { SITE } from '../../../data/site';
 import SiteNav from '../../../components/site/Nav';
 import SiteFooter from '../../../components/site/Footer';
 import StickyDemoBar from '../../../components/site/StickyDemoBar';
@@ -14,23 +13,9 @@ import BrainDay from '../../../components/site/BrainDay';
 import RiskLadder from '../../../components/site/RiskLadder';
 import StructuredData from '../../../components/StructuredData';
 import { breadcrumbSchema } from '../../../lib/seo/schema';
+import { pageMetadata } from '../../../lib/seo/meta.js';
 
-const url = 'https://restrobomb.com/features/ai-engine';
-
-export const metadata = {
-  title: 'The Brain — AI that acts on your restaurant’s own numbers',
-  description:
-    'Not a reports tab. RestroBomb’s brain reads the database that just billed your table, ranks what it finds by the rupees at stake, and attaches the button. See the twelve skills and exactly what it is allowed to do without asking.',
-  alternates: { canonical: url },
-  openGraph: {
-    title: 'The Brain — AI that acts on your restaurant’s own numbers',
-    description: 'Twelve skills, a day in the life, and the permission model in full.',
-    url,
-    type: 'website',
-    siteName: 'RestroBomb',
-    locale: 'en_IN',
-  },
-};
+export const generateMetadata = () => pageMetadata('/features/ai-engine');
 
 const crumbs = breadcrumbSchema([
   { name: 'Home', url: '/' },

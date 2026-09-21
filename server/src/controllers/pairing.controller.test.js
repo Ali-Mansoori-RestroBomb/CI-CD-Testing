@@ -283,4 +283,33 @@ describe('pairing.controller — getAgentVersion', () => {
     assert.equal(res._json.kds.latest, '0.0.0');
     assert.equal(res._json.kds.url, null);
   });
+
+  /**
+   * The Android POS shell (print-agent-android/pos-shell) is a fourth device kind on
+   * this one route. Its UpdateChecker reads `posShell` and nothing else: reading
+   * `android` would offer a till the print agent's APK, a different applicationId that
+   * Android installs ALONGSIDE — leaving the till permanently out of date behind an
+   * update button that appears to work.
+   */
+  test('returns posShell version info for the Android POS shell', async () => {
+    process.env.PRINT_AGENT_POS_SHELL_VERSION = '1.2.0';
+    process.env.PRINT_AGENT_POS_SHELL_URL = 'https://cdn.example.com/pos-shell.apk';
+
+    const res = mockRes();
+    await getAgentVersion({}, res, () => {});
+
+    assert.equal(res._json.posShell.latest, '1.2.0');
+    assert.equal(res._json.posShell.url, 'https://cdn.example.com/pos-shell.apk');
+  });
+
+  test('posShell defaults to 0.0.0/null when the env vars are unset', async () => {
+    delete process.env.PRINT_AGENT_POS_SHELL_VERSION;
+    delete process.env.PRINT_AGENT_POS_SHELL_URL;
+
+    const res = mockRes();
+    await getAgentVersion({}, res, () => {});
+
+    assert.equal(res._json.posShell.latest, '0.0.0');
+    assert.equal(res._json.posShell.url, null);
+  });
 });

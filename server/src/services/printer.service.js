@@ -1,6 +1,6 @@
 import net from 'net';
 import PrintJob from '../models/PrintJob.js';
-import { isItemVoided, computeSessionBill } from './sessionBill.service.js';
+import { isItemVoided, computeSessionBill, mergeBillLines } from './sessionBill.service.js';
 import { billPaymentState } from '../utils/billPaymentState.js';
 import { agentRoom, agentKeyRoom } from '../sockets/rooms.js';
 import { areaPrintersFor } from '../utils/areaPrinters.js';
@@ -425,7 +425,8 @@ export function escPosOrderBody(order, restaurant, opts = {}) {
   // The single-order path keeps [o] untouched: reprinting one cancelled order is
   // a deliberate act, and blanking it would be its own surprise.
   const billedOrders = rounds ? rounds.filter((r) => r?.status !== 'cancelled') : [o];
-  const billedItems = billedOrders.flatMap((r) => r.items || []);
+  // One line per dish, not one per punch — see mergeBillLines.
+  const billedItems = mergeBillLines(billedOrders.flatMap((r) => r.items || []));
   for (const item of billedItems) {
     if (isItemVoided(item)) continue;
     const qty = Number(item.quantity) || 0;
@@ -754,27 +755,27 @@ export function buildEscPosSessionInvoice({
   parts.push(bufBold(false), sepLine(cols));
   let itemsRunningTotal = 0;
   let totalQty = 0;
-  for (const order of orders || []) {
-    for (const item of order.items || []) {
-      if (isItemVoided(item)) continue;
-      const qty = item.quantity || 0;
-      const rate = Number(item.price) || 0;
-      const amount = qty * rate;
-      itemsRunningTotal += amount;
-      totalQty += qty;
-      const itemDisplayName = item.variantLabel
-        ? `${item.name || 'Item'} (${item.variantLabel})`
-        : item.name || 'Item';
-      parts.push(...itemRows(itemDisplayName, qty, rate, amount, cols, money));
-      const mods = (item.selectedModifiers || []).map((m) => m.label).filter(Boolean);
-      if (mods.length) for (const l of wrapText(mods.join(', '), cols - 2)) parts.push(bufLine(`  ${l}`));
-      if (item.instructions) for (const l of wrapText(`Note: ${item.instructions}`, cols - 2)) parts.push(bufLine(`  ${l}`));
-    }
+  // One line per dish across every round, not one per punch — see mergeBillLines.
+  const invoiceItems = mergeBillLines((orders || []).flatMap((o) => o?.items || []));
+  for (const item of invoiceItems) {
+    if (isItemVoided(item)) continue;
+    const qty = item.quantity || 0;
+    const rate = Number(item.price) || 0;
+    const amount = qty * rate;
+    itemsRunningTotal += amount;
+    totalQty += qty;
+    const itemDisplayName = item.variantLabel
+      ? `${item.name || 'Item'} (${item.variantLabel})`
+      : item.name || 'Item';
+    parts.push(...itemRows(itemDisplayName, qty, rate, amount, cols, money));
+    const mods = (item.selectedModifiers || []).map((m) => m.label).filter(Boolean);
+    if (mods.length) for (const l of wrapText(mods.join(', '), cols - 2)) parts.push(bufLine(`  ${l}`));
+    if (item.instructions) for (const l of wrapText(`Note: ${item.instructions}`, cols - 2)) parts.push(bufLine(`  ${l}`));
   }
 
   parts.push(sepLine(cols));
   // Recap line — same as the punch slip, so staff reconcile both the same way.
-  const lineCount = (orders || []).reduce((n, ord) => n + (ord.items || []).filter((it) => !isItemVoided(it)).length, 0);
+  const lineCount = invoiceItems.filter((it) => !isItemVoided(it)).length;
   parts.push(bufLine(`ITEMS: ${lineCount}  QTY: ${totalQty}  AMT: ${itemsRunningTotal.toFixed(2)}`));
   parts.push(sepLine(cols));
   const subtotalShown = billSummary

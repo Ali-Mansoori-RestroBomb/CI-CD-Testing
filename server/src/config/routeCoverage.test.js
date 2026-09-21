@@ -19,7 +19,7 @@ const MOUNT = '/api/v1/restaurants';
  */
 const UNGOVERNED_BY_DESIGN = [
   /^\/me$/,                       // shell bootstrap — gating it blanks the dashboard
-  /^\/me\/(push-subscription|dismissed-flags|frequent-items|ordering-flow|guided-flow|fast-pos-flow)(?:$|\/)/, // per-user state
+  /^\/me\/(push-subscription|dismissed-flags|frequent-items|ordering-flow|guided-flow|fast-pos-flow|logo-print)(?:$|\/)/, // per-user state
   /^\/sessions(\/|$)/,            // owner-gated already; logout must always work
   /^\/[^/]+\/staff\/(names|push-subscribe|push-unsubscribe)$/, // lookups + own-device alerts
   /^\/[^/]+\/notifications(\/|$)/, // dashboard bell — every staff member needs this regardless of ticks
