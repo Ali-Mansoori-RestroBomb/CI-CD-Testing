@@ -93,6 +93,11 @@ router.post('/:restaurantId/hr/adjustments/:id/mark-paid', ...gate(...requireOwn
 router.get('/:restaurantId/hr/payroll/rules', ...gate(...requireOwner), payroll.getRules);
 router.put('/:restaurantId/hr/payroll/rules', ...gate(...requireOwner), payroll.putRules);
 
+router.get('/:restaurantId/hr/payroll', ...gate(...requireOwner), payroll.listRuns);
+router.post('/:restaurantId/hr/payroll/:year/:month/compute', ...gate(...requireOwner), payroll.computeRun);
+router.get('/:restaurantId/hr/payroll/:runId', ...gate(...requireOwner), validateObjectId('runId'), payroll.getRun);
+router.delete('/:restaurantId/hr/payroll/:runId', ...gate(...requireOwner), validateObjectId('runId'), payroll.deleteRun);
+
 // HR self-marking kiosks (project B). Under /:restaurantId/hr/ like everything
 // else in this module — NOT /restaurants/me/, which print-agent pairing uses:
 // a /me/ path carries no :restaurantId, so moduleForPath would resolve nothing

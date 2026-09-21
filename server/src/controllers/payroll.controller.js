@@ -1,6 +1,11 @@
 // server/src/controllers/payroll.controller.js
+import mongoose from 'mongoose';
 import Restaurant from '../models/Restaurant.js';
+import PayRun from '../models/PayRun.js';
 import { PAYROLL_RULE_DEFAULTS, resolvePayrollRules } from '../services/payrollRules.service.js';
+import { buildDraft } from '../services/payrollRun.service.js';
+import { periodLabel } from '../services/payrollPeriod.service.js';
+import { businessDateIST } from '../services/drawerClose.service.js';
 
 const RULE_KEYS = Object.keys(PAYROLL_RULE_DEFAULTS);
 
@@ -103,6 +108,135 @@ export async function putRules(req, res, next) {
     await Restaurant.updateOne({ _id: restaurantId }, { $set }, { runValidators: true });
 
     return res.json({ rules });
+  } catch (err) {
+    return respondToError(err, res, next);
+  }
+}
+
+/** `:year/:month` off the path, or null when they are not a real period. */
+function parsePeriod(params) {
+  const year = Number(params?.year);
+  const month = Number(params?.month);
+  if (!Number.isInteger(year) || year < 2000 || year > 2200) return null;
+  if (!Number.isInteger(month) || month < 1 || month > 12) return null;
+  return { year, month };
+}
+
+/**
+ * A month that has not started yet has no attendance and never will have any
+ * for this period. Project A refuses a future DATE for the same reason: what
+ * is planned belongs to the roster project, which is not built.
+ *
+ * The CURRENT month is allowed — a mid-month draft is a legitimate preview,
+ * and its blockers will say the register is incomplete.
+ */
+function isFuturePeriod({ year, month }) {
+  const today = new Date(businessDateIST(new Date()));
+  const thisMonth = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1);
+  return Date.UTC(year, month - 1, 1) > thisMonth;
+}
+
+const scopedRun = (req) => PayRun.findOne({
+  _id: mongoose.Types.ObjectId.isValid(String(req.params.runId)) ? req.params.runId : new mongoose.Types.ObjectId(),
+  restaurantId: req.params.restaurantId,
+});
+
+/**
+ * Create or replace the month's draft.
+ *
+ * Replacement is deliberate and free: a draft has written nothing, and the
+ * window before approval is exactly when corrections are cheap. Once approved,
+ * the figures ARE the money that moved, so recomputing is refused rather than
+ * silently restating a payslip somebody has been handed.
+ */
+export async function computeRun(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const period = parsePeriod(req.params);
+    if (!period) return res.status(400).json({ error: 'Period must be /:year/:month, year 2000-2200 and month 1-12' });
+    if (isFuturePeriod(period)) {
+      return res.status(400).json({ error: 'Cannot run payroll for a future month' });
+    }
+
+    const existing = await PayRun.findOne({
+      restaurantId, 'period.year': period.year, 'period.month': period.month,
+    }).select('status').lean();
+    if (existing && existing.status !== 'draft') {
+      return res.status(409).json({
+        error: `${periodLabel(period)} is already ${existing.status} and cannot be recomputed. A correction rides the next period.`,
+      });
+    }
+
+    const draft = await buildDraft({ restaurantId, period });
+
+    const run = await PayRun.findOneAndUpdate(
+      { restaurantId, 'period.year': period.year, 'period.month': period.month },
+      {
+        $set: {
+          status: 'draft',
+          rulesSnapshot: draft.rulesSnapshot,
+          lines: draft.lines,
+          totals: draft.totals,
+          blockers: draft.blockers,
+          approval: { status: 'pending', by: null, byName: '', at: null, ledgerApplied: false },
+          paidAt: null, paymentMode: null, expenseId: null,
+          computedAt: new Date(),
+          computedBy: req.user?.id ?? null,
+        },
+      },
+      { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true }
+    ).lean();
+
+    return res.json({ run, label: periodLabel(period) });
+  } catch (err) {
+    return respondToError(err, res, next);
+  }
+}
+
+/**
+ * The month picker's history. `lines` are projected OUT: the list is the one
+ * payroll response that does not need them, and shipping every wage in the
+ * store to render a row of totals is a habit worth not forming.
+ */
+export async function listRuns(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const runs = await PayRun.find({ restaurantId })
+      .select('-lines')
+      .sort({ 'period.year': -1, 'period.month': -1 })
+      .limit(36)
+      .lean();
+    return res.json({ runs: runs.map((r) => ({ ...r, label: periodLabel(r.period) })) });
+  } catch (err) {
+    return respondToError(err, res, next);
+  }
+}
+
+export async function getRun(req, res, next) {
+  try {
+    assertRestaurantMatch(req);
+    const run = await scopedRun(req).lean();
+    if (!run) return res.status(404).json({ error: 'No such pay run' });
+    return res.json({ run, label: periodLabel(run.period) });
+  } catch (err) {
+    return respondToError(err, res, next);
+  }
+}
+
+/** Draft only. Anything further along has moved money in the C1 ledger. */
+export async function deleteRun(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const head = await scopedRun(req).select('status period').lean();
+    if (!head) return res.status(404).json({ error: 'No such pay run' });
+    if (head.status !== 'draft') {
+      return res.status(409).json({ error: `A ${head.status} pay run cannot be deleted` });
+    }
+    // Conditional, not `deleteOne({_id})`: an approval landing between the read
+    // and the delete must not lose to it.
+    const gone = await PayRun.findOneAndDelete({ _id: head._id, restaurantId, status: 'draft' }).lean();
+    if (!gone) return res.status(409).json({ error: 'This pay run is no longer a draft' });
+    return res.json({ deleted: true });
   } catch (err) {
     return respondToError(err, res, next);
   }
