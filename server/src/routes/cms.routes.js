@@ -27,7 +27,9 @@ router.post('/pages/:id/preview', ...write(), sitePages.requestPreview);
 router.get('/pages/:id/revisions', ...write(), sitePages.listRevisions);
 router.post('/pages/:id/revisions/:revisionId/restore', ...write(), sitePages.restoreRevision);
 
-router.get('/build/latest', ...write(), cms.getLatestBuild);
+// `builds`, not `build`: the site build runner's token-authed feed owns
+// /api/v1/cms/build/* (cmsBuild.routes.js), mounted just ahead of this router.
+router.get('/builds/latest', ...write(), cms.getLatestBuild);
 router.get('/releases', ...write(), cms.listReleases);
 router.post('/releases/:name/rollback', ...write(), cms.rollback);
 
