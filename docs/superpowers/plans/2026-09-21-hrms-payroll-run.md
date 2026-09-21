@@ -2933,8 +2933,12 @@ export async function payRun(req, res, next) {
     if (run.status === 'approved' && !run.approval?.ledgerApplied) {
       return res.status(409).json({ error: 'This pay run is not fully approved yet — approve it again to finish' });
     }
+    // "Already paid" only really means done once the expense it claimed
+    // actually exists — a claimed-but-uncreated id (see doc comment above)
+    // must stay recoverable, never be read as finished.
     if (run.status === 'paid' && run.expenseId) {
-      return res.status(409).json({ error: 'This pay run is already paid' });
+      const settled = await Expense.exists({ _id: run.expenseId, restaurantId });
+      if (settled) return res.status(409).json({ error: 'This pay run is already paid' });
     }
 
     const needsExpense = (run.totals?.netPay || 0) > 0;
@@ -2945,9 +2949,9 @@ export async function payRun(req, res, next) {
         $or: [{ restaurantId: null }, { restaurantId }],
       }).select('_id').lean();
       if (!category) {
-        // Checked BEFORE the status flips: a run marked paid with no expense
-        // behind it is a month missing from the P&L, and nothing on the screen
-        // would say so.
+        // Checked BEFORE any claim or write: a run marked paid (or left
+        // claiming an id) with no expense behind it is a month missing from
+        // the P&L, and nothing on the screen would say so.
         return res.status(400).json({
           error: `The "${SALARY_CATEGORY_NAME}" expense category is missing. Run \`npm run seed:expense-categories\` and pay this run again.`,
         });
@@ -2955,40 +2959,69 @@ export async function payRun(req, res, next) {
     }
 
     const paidAt = new Date();
+    let final = run;
+    let claimedId = null;
+
     if (run.status !== 'paid') {
-      const cas = await PayRun.findOneAndUpdate(
+      // Fresh pay: mint the id now and fold the claim into the SAME
+      // compare-and-set that flips the status, so "flip to paid" and "win the
+      // right to create the expense" are one atomic write, not two.
+      claimedId = needsExpense ? new mongoose.Types.ObjectId() : null;
+      final = await PayRun.findOneAndUpdate(
         { _id: run._id, restaurantId, status: 'approved' },
-        { $set: { status: 'paid', paidAt, paymentMode } },
+        { $set: { status: 'paid', paidAt, paymentMode, expenseId: claimedId } },
         { new: true, runValidators: true }
       ).lean();
-      if (!cas) return res.status(409).json({ error: 'This pay run changed while it was being paid' });
+      if (!final) return res.status(409).json({ error: 'This pay run changed while it was being paid' });
+    } else if (run.expenseId) {
+      // Orphaned claim: `run.expenseId` is set but `Expense.exists` above
+      // found nothing under it. Reuse the SAME id — never mint a new one —
+      // so the create below is a repair, not a second expense.
+      claimedId = needsExpense ? run.expenseId : null;
+    } else if (needsExpense) {
+      // Paid, but never claimed at all (an earlier attempt crashed before
+      // any claim landed). Claim with its own conditional update so two
+      // concurrent repairs cannot both win the right to create.
+      const mintedId = new mongoose.Types.ObjectId();
+      const claim = await PayRun.findOneAndUpdate(
+        { _id: run._id, restaurantId, expenseId: null },
+        { $set: { expenseId: mintedId } },
+        { new: true }
+      ).lean();
+      if (claim) {
+        final = claim;
+        claimedId = mintedId;
+      } else {
+        // Someone else claimed it first — the expense is theirs to create.
+        final = await scopedRun(req).lean();
+      }
     }
+    // else: paid, expenseId null, nothing owed — nothing to claim or create.
 
-    let expenseId = run.expenseId ?? null;
-    if (needsExpense && !expenseId) {
-      const expense = await Expense.create({
-        restaurantId,
-        type: 'expense',
-        amount: run.totals.netPay,
-        occurredAt: paidAt,
-        category: category._id,
-        subCategory: `Payroll ${periodLabel(run.period)}`,
-        paymentMode,
-        paidTo: `Team payroll — ${periodLabel(run.period)}`,
-        recordedBy: { userId: req.user?.id ?? null, name: req.user?.name || '', role: req.user?.role || '' },
-        approval: {
-          status: 'approved', by: req.user?.id ?? null, byName: req.user?.name || '', at: paidAt, note: '',
-        },
-        notes: `Pay run for ${periodLabel(run.period)} — ${run.totals.headcount} people`,
-      });
-      expenseId = expense._id;
+    if (claimedId) {
+      try {
+        await Expense.create({
+          _id: claimedId,
+          restaurantId,
+          type: 'expense',
+          amount: run.totals.netPay,
+          occurredAt: paidAt,
+          category: category._id,
+          subCategory: `Payroll ${periodLabel(run.period)}`,
+          paymentMode,
+          paidTo: `Team payroll — ${periodLabel(run.period)}`,
+          recordedBy: { userId: req.user?.id ?? null, name: req.user?.name || '', role: req.user?.role || '' },
+          approval: {
+            status: 'approved', by: req.user?.id ?? null, byName: req.user?.name || '', at: paidAt, note: '',
+          },
+          notes: `Pay run for ${periodLabel(run.period)} — ${run.totals.headcount} people`,
+        });
+      } catch (err) {
+        if (err.code !== 11000) throw err;
+        // Already created under this id — a concurrent claimant (or an
+        // earlier attempt) beat us to the insert. Nothing further to do.
+      }
     }
-
-    const final = await PayRun.findOneAndUpdate(
-      { _id: run._id, restaurantId },
-      { $set: { expenseId } },
-      { new: true }
-    ).lean();
 
     return res.json({ run: final, label: periodLabel(final.period) });
   } catch (err) {
