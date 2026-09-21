@@ -29,6 +29,7 @@ const MANIFEST_RESOURCE_ID = 1;
  *  to be a language id the OS resource loader will find. */
 const LANG_EN_US = 1033;
 
+/** Fallback only — used when the exe carries no manifest of its own. */
 const MANIFEST_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
@@ -48,7 +49,21 @@ const MANIFEST_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 export function patchToRequireAdministrator(inputPath, outputPath = inputPath) {
   const exe = NtExecutable.from(fs.readFileSync(inputPath));
   const res = NtExecutableResource.from(exe);
-  res.replaceResourceEntryFromString(RT_MANIFEST, MANIFEST_RESOURCE_ID, LANG_EN_US, MANIFEST_XML);
+  const existing = res.entries.find((e) => e.type === RT_MANIFEST && e.id === MANIFEST_RESOURCE_ID);
+  // Keep the manifest the exe already ships (pkg's Node base binary declares supportedOS
+  // for Windows 10/11 and more) and change ONLY the elevation level. Replacing it with a
+  // bare manifest dropped that compatibility block, so Windows ran the exe in an older
+  // compat mode — the likeliest reason a patched exe would not start on a real PC.
+  let manifest = MANIFEST_XML;
+  let lang = LANG_EN_US;
+  if (existing) {
+    const original = Buffer.from(existing.bin).toString('utf8').replace(/^\uFEFF/, '');
+    if (/requestedExecutionLevel/.test(original)) {
+      manifest = original.replace(/(<requestedExecutionLevel\b[^>]*\blevel=")[^"]*(")/, '$1requireAdministrator$2');
+      lang = existing.lang;
+    }
+  }
+  res.replaceResourceEntryFromString(RT_MANIFEST, MANIFEST_RESOURCE_ID, lang, manifest);
   res.outputResource(exe);
   fs.writeFileSync(outputPath, Buffer.from(exe.generate()));
 }
