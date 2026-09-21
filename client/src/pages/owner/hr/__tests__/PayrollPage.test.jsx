@@ -129,7 +129,7 @@ describe('PayrollPage', () => {
     renderPage();
     await screen.findByText('Ramesh');
     expect(screen.queryByRole('button', { name: /approve/i })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /mark paid|pay/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^mark paid$/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /payout sheet/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /payslip/i })).toBeInTheDocument();
   });
@@ -142,7 +142,7 @@ describe('PayrollPage', () => {
     api.payRun.mockResolvedValue({ run: run({ status: 'paid' }), label: 'September 2026' });
     renderPage();
     await screen.findByText('Ramesh');
-    await userEvent.click(screen.getByRole('button', { name: /mark paid|pay/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^mark paid$/i }));
     expect(await screen.findByText(/27,500/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: /^confirm/i }));
     await waitFor(() => expect(api.payRun).toHaveBeenCalledWith('rest1', 'R1', expect.any(String)));
