@@ -27,6 +27,42 @@ const pay = async (runId, body = { paymentMode: 'bank' }) => {
   return res;
 };
 
+/**
+ * Deterministic interleaving of `payRun`'s claim, matching Task 6's
+ * `pauseFirstApprovalCas` (payroll.approve.test.js): wrap the returned
+ * Query's own `exec` rather than replace the finder, so `.lean()` chaining
+ * on the real call survives. Pauses the FIRST caller to reach
+ * `PayRun.findOneAndUpdate` right before it executes, and gives the test a
+ * signal (`paused`) for when that has happened, plus a `release()` to let it
+ * continue. Any later invocation within the same test passes straight
+ * through untouched.
+ */
+function pauseFirstPayCas() {
+  const real = PayRun.findOneAndUpdate;
+  let fired = false;
+  let notifyPaused;
+  const paused = new Promise((resolve) => { notifyPaused = resolve; });
+  let notifyRelease;
+  const gate = new Promise((resolve) => { notifyRelease = resolve; });
+  PayRun.findOneAndUpdate = function (...args) {
+    if (fired) return real.apply(this, args);
+    fired = true;
+    const query = real.apply(this, args);
+    const originalExec = query.exec.bind(query);
+    query.exec = async (...execArgs) => {
+      notifyPaused();
+      await gate;
+      return originalExec(...execArgs);
+    };
+    return query;
+  };
+  return {
+    paused,
+    release: () => notifyRelease(),
+    restore: () => { PayRun.findOneAndUpdate = real; },
+  };
+}
+
 before(async () => {
   mongo = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
   await mongoose.connect(mongo.getUri());
@@ -128,5 +164,60 @@ describe('POST /:runId/pay', () => {
     assert.equal(posted.length, 1);
     assert.equal(posted[0].amount, expense.amount);
     assert.ok(res.body.run.expenseId);
+    // The whole point of pre-allocating the id: the run must name the ONE
+    // expense that exists, not merely some truthy id.
+    assert.equal(String(res.body.run.expenseId), String(posted[0]._id));
+  });
+
+  // The orphan the pre-allocated-id design exists to repair: `expenseId` is
+  // still set (unlike the test above, which nulls it out), but the Expense
+  // document behind it is gone — a crash between the claim landing and the
+  // create committing, simulated here by deleting only the Expense.
+  test('a claimed id with no Expense behind it is repaired under the SAME id, not a new one', async () => {
+    const run = await approvedRun();
+    await pay(run._id);
+    const original = await Expense.findOne({ restaurantId: rid }).lean();
+    await Expense.deleteOne({ _id: original._id }); // orphan: run.expenseId still points at it
+
+    const res = await pay(run._id);
+    assert.equal(res.statusCode, 200);
+    const posted = await Expense.find({ restaurantId: rid }).lean();
+    assert.equal(posted.length, 1, 'exactly one expense exists — a repair, not a second row');
+    assert.equal(String(posted[0]._id), String(original._id), 'recreated under the SAME id the run already named');
+    assert.equal(posted[0].amount, original.amount);
+    assert.equal(String(res.body.run.expenseId), String(original._id));
+  });
+
+  // THE load-bearing case: two repair calls racing a run that is `paid` with
+  // `expenseId: null` must not both win the right to create. Pauses the
+  // first caller's claim (`PayRun.findOneAndUpdate`) until the second has
+  // already won it — the same technique `payroll.approve.test.js` uses to
+  // force its own compare-and-set to decide a winner.
+  test('two concurrent repairs of the same unclaimed paid run post exactly one expense', async () => {
+    const run = await approvedRun();
+    await pay(run._id);
+    await Expense.deleteMany({});
+    await PayRun.updateOne({ _id: run._id }, { $set: { expenseId: null } });
+
+    const { paused, release, restore } = pauseFirstPayCas();
+    let firstRes;
+    const firstDone = pay(run._id).then((r) => { firstRes = r; });
+    let secondRes;
+    try {
+      await paused; // the first caller's claim has fired and is now held open
+      secondRes = await pay(run._id); // unblocked — reaches the claim first and wins it
+      release();
+      await firstDone;
+    } finally {
+      restore();
+    }
+
+    assert.equal(secondRes.statusCode, 200, 'the call that actually wrote the claim first succeeds');
+    assert.equal(firstRes.statusCode, 200, 'the loser also reports success — the expense is the winner\'s to have created');
+
+    const posted = await Expense.find({ restaurantId: rid }).lean();
+    assert.equal(posted.length, 1, 'exactly one expense, never two, from the race');
+    assert.equal(String(firstRes.body.run.expenseId), String(posted[0]._id));
+    assert.equal(String(secondRes.body.run.expenseId), String(posted[0]._id));
   });
 });
