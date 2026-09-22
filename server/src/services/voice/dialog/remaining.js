@@ -22,14 +22,17 @@ export function remainingSecFor({ prepTimeMin, queueAhead = 0 }) {
 }
 
 /** The impure lookup: what is this dish, and how busy is the kitchen right now. */
-export async function predictRemainingSecForItem({ restaurantId, orderId, itemId }) {
+export async function predictRemainingSecForItem({ restaurantId, orderId, itemId, itemIds }) {
   // Phone-testing knob, honoured ONLY against the dev database — a test replica
   // full of stale open orders would otherwise push the first ask out ~20 min.
   const override = Number(process.env.VOICE_FIRST_ASK_SEC);
   if (process.env.USE_DEV_DB === '1' && override > 0) return override;
-  const [item, queueAhead] = await Promise.all([
-    itemId ? MenuItem.findById(itemId).select('prepTime').lean() : null,
+  const ids = (itemIds && itemIds.length ? itemIds : [itemId]).filter(Boolean);
+  const [items, queueAhead] = await Promise.all([
+    ids.length ? MenuItem.find({ _id: { $in: ids } }).select('prepTime').lean() : [],
     Order.countDocuments({ restaurantId, status: { $in: ['received', 'preparing'] }, _id: { $ne: orderId } }),
   ]);
-  return remainingSecFor({ prepTimeMin: item?.prepTime ?? null, queueAhead });
+  // The slowest dish on the ticket: asking when the quick one is done would be early.
+  const times = items.map((i) => i.prepTime).filter((t) => t > 0);
+  return remainingSecFor({ prepTimeMin: times.length ? Math.max(...times) : null, queueAhead });
 }

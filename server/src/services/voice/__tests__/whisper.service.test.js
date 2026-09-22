@@ -33,6 +33,22 @@ describe('whisper service', () => {
     assert.equal(io.sent[0].payload.replyWindowSec, undefined);
   });
 
+  it('a named ask falls back to the bundled clip when live TTS fails — never silence', async () => {
+    const io = fakeIo();
+    const w = createWhisperService({ io, synthesize: async () => { throw new Error('sarvam down'); }, now: () => 0 });
+    await w.whisper({ staffId: 's1', lineId: 'ask_item_ready', params: { label: 'Table 4', items: [{ name: 'Naan', qty: 1 }] } });
+    assert.equal(io.sent[0].payload.mode, 'device');
+    assert.equal(io.sent[0].payload.lineId, 'ask_item_ready');
+  });
+
+  it('a named ask is spoken live with the dish names', async () => {
+    const io = fakeIo();
+    const w = createWhisperService({ io, synthesize, now: () => 0 });
+    await w.whisper({ staffId: 's1', lineId: 'ask_item_ready', params: { label: 'Token 3', items: [{ name: 'Naan', qty: 2 }] } });
+    assert.equal(io.sent[0].payload.mode, 'tts');
+    assert.equal(io.sent[0].payload.text, 'Token 3, 2 Naan ready hai?');
+  });
+
   it('attaches synthesized audio for content-carrying lines', async () => {
     const io = fakeIo();
     const w = createWhisperService({ io, synthesize, now: () => 0 });

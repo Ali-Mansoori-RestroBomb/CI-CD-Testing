@@ -79,6 +79,12 @@ export function getSpine() {
  */
 async function applyStatusWrite({ intent, about }) {
   if (intent !== 'done' || !about?.orderId) return;
+  // One question per station. The order is ready when EVERY station has said so —
+  // the tandoor answering does not make the dessert counter's kulfi ready.
+  const stillOpen = await OpenQuestion.countDocuments({
+    'about.orderId': about.orderId, phase: { $in: ['pending', 'asked'] },
+  });
+  if (stillOpen > 0) return;
   const res = await Order.updateOne(
     { _id: about.orderId, status: { $in: ['received', 'preparing'] } },
     { $set: { status: 'ready', readyAt: new Date() } },

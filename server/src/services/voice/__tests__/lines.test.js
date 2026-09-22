@@ -34,3 +34,22 @@ describe('renderLine', () => {
     }
   });
 });
+
+import { spokenItems, hasDeviceFallback } from '../lines.js';
+
+describe('ask_item_ready names the dishes', () => {
+  it('with dishes it is a live line: label, dishes, question', () => {
+    const r = renderLine('ask_item_ready', { label: 'Table 4', items: [{ name: 'Americano', qty: 1 }, { name: 'Cappuccino', qty: 2 }] });
+    assert.equal(r.mode, 'tts');
+    assert.equal(r.text, 'Table 4, Americano aur 2 Cappuccino ready hai?');
+  });
+  it('without dishes it is still the bundled clip', () => {
+    assert.equal(renderLine('ask_item_ready', {}).mode, 'device');
+    assert.equal(hasDeviceFallback('ask_item_ready'), true);
+  });
+  it('lists up to four dishes, then counts the rest', () => {
+    assert.equal(spokenItems([{ name: 'Naan', qty: 1 }]), 'Naan');
+    const five = ['A', 'B', 'C', 'D', 'E'].map((name) => ({ name, qty: 1 }));
+    assert.equal(spokenItems(five), 'A, B, C aur 2 aur items');
+  });
+});

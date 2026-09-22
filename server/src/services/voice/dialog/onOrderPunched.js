@@ -31,12 +31,15 @@ export async function onOrderPunched(restaurantId, order) {
     if (!spine) return;
 
     const headChefId = String(staffed[0].staffIds[0]);
+    const label = spokenOrderLabel(order);
     for (const t of kitchenTicketsFor(order, stations)) {
       await spine.kitchen.onTicket({
         restaurantId: String(restaurantId),
         orderId: String(order._id),
-        itemId: t.itemId,
         stationName: t.stationName,
+        itemIds: t.itemIds,
+        items: t.items,
+        label,
         headChefId,
       });
     }
@@ -59,7 +62,10 @@ export function isCookableTicket(order) {
 }
 
 /**
- * Which order lines Chotu should ask about, and of which station. Pure.
+ * Which stations Chotu should ask about for this order, and about which dishes.
+ * Pure. ONE ticket per station, not per dish: an Americano + Cappuccino order
+ * used to open two identical "ready hai kya?" questions, and answering either
+ * marked the whole order ready.
  *
  * Resolves the way the printed KOT and the KDS do (named dish → category →
  * stationName → course), against ALL stations: a dish that belongs to an
@@ -68,11 +74,29 @@ export function isCookableTicket(order) {
  * silently skipped every real punch.
  */
 export function kitchenTicketsFor(order, stations) {
-  const out = [];
+  const byStation = new Map();
   for (const line of order?.items || []) {
     const station = stationForItem(line, stations);
     if (!station || !(station.staffIds || []).length) continue;
-    out.push({ itemId: String(line.menuItemId || line._id), stationName: station.name });
+    const t = byStation.get(station.name) || { stationName: station.name, itemIds: [], items: [] };
+    t.itemIds.push(String(line.menuItemId || line._id));
+    const name = line.name || 'item';
+    const qty = Number(line.quantity) > 0 ? Number(line.quantity) : 1;
+    const same = t.items.find((x) => x.name === name);
+    if (same) same.qty += qty; else t.items.push({ name, qty });
+    byStation.set(station.name, t);
   }
-  return out;
+  return [...byStation.values()];
+}
+
+/**
+ * How the kitchen names this order out loud. Pure. The label printed on the
+ * ticket wins (a spot like "P-1"), then the table, then the counter token.
+ */
+export function spokenOrderLabel(order) {
+  if (order?.tableLabel) return `Table ${order.tableLabel}`;
+  if (order?.tableNumber != null && order.orderType === 'dine_in') return `Table ${order.tableNumber}`;
+  if (order?.tokenNumber != null) return `Token ${order.tokenNumber}`;
+  const digits = String(order?.orderNumber || '').replace(/\D/g, '');
+  return digits ? `Order ${digits}` : 'Order';
 }

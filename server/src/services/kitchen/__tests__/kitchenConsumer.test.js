@@ -49,12 +49,17 @@ describe('kitchen consumer', () => {
     assert.equal(await h.consumer.pickChef('r1', 'Tandoor'), 'c2');
   });
 
-  it('the question id is stable per order+item so a re-punch cannot duplicate it', async () => {
+  it('one question per order+station, carrying the dishes and the spoken label', async () => {
     const h = harness();
     await h.consumer.onTicket({
-      restaurantId: 'r1', orderId: 'o1', itemId: 'i1', stationName: 'Tandoor', headChefId: 'h1',
+      restaurantId: 'r1', orderId: 'o1', stationName: 'Tandoor', headChefId: 'h1',
+      itemIds: ['i1', 'i2'], items: [{ name: 'Naan', qty: 2 }, { name: 'Tikka', qty: 1 }], label: 'Table 4',
     });
-    assert.equal(h.asked[0].id, 'o1:i1');
+    assert.equal(h.asked[0].id, 'o1:Tandoor');
+    assert.deepEqual(h.asked[0].about, {
+      orderId: 'o1', stationName: 'Tandoor', itemIds: ['i1', 'i2'],
+      items: [{ name: 'Naan', qty: 2 }, { name: 'Tikka', qty: 1 }], label: 'Table 4',
+    });
   });
 });
 

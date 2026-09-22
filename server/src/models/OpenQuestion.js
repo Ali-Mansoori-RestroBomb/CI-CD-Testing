@@ -17,6 +17,12 @@ const OpenQuestionSchema = new Schema({
   about: {
     orderId: { type: Schema.Types.ObjectId, ref: 'Order' },
     itemId: { type: Schema.Types.ObjectId },
+    // One question per order+station (not per dish), naming what it is about so
+    // the ask can say "Table 4, Americano aur 2 Cappuccino ready hai?".
+    stationName: { type: String },
+    itemIds: { type: [Schema.Types.ObjectId], default: undefined },
+    items: { type: [{ _id: false, name: String, qty: Number }], default: undefined },
+    label: { type: String },
   },
   expecting: { type: String, required: true },
   phase: {

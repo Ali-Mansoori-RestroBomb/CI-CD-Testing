@@ -13,7 +13,13 @@
  * split is the difference between affordable and not.
  */
 export const LINES = {
-  ask_item_ready:       { device: true, text: () => 'Ready hai kya?' },
+  // Names the dishes when it can ("Table 4, Americano aur 2 Cappuccino ready hai?")
+  // — a kitchen with six tickets cannot answer a bare "ready hai kya?". The bundled
+  // clip stays as the fallback: no names known, or live TTS unavailable.
+  ask_item_ready: {
+    device: (p) => !(p?.items?.length),
+    text: (p) => (p?.items?.length ? `${p.label || 'Order'}, ${spokenItems(p.items)} ready hai?` : 'Ready hai kya?'),
+  },
   ask_ack_start:        { device: true, text: () => 'Shuru karo.' },
   ack_ok:               { device: true, text: () => 'Theek hai.' },
   ack_not_understood:   { device: true, text: () => 'Samajh nahi aaya.' },
@@ -29,6 +35,27 @@ export const LINES = {
 export function renderLine(lineId, params = {}) {
   const def = LINES[lineId];
   if (!def) throw new Error(`unknown line: ${lineId}`);
-  if (def.device) return { mode: 'device', lineId, params };
+  if (isDeviceLine(def, params)) return { mode: 'device', lineId, params };
   return { mode: 'tts', text: def.text(params) };
+}
+
+function isDeviceLine(def, params) {
+  return typeof def.device === 'function' ? def.device(params) : def.device;
+}
+
+/** True when a line has a bundled clip to fall back on if live TTS fails. */
+export function hasDeviceFallback(lineId) {
+  const def = LINES[lineId];
+  return !!def && isDeviceLine(def, {});
+}
+
+/**
+ * "Americano", "Americano aur 2 Cappuccino", "Naan, Dal aur 2 Paneer Tikka".
+ * Past four dishes the rest are counted, not read — a ticket is a glance, not a list.
+ */
+export function spokenItems(items) {
+  const parts = items.map((i) => (i.qty > 1 ? `${i.qty} ${i.name}` : i.name));
+  const shown = parts.length > 4 ? [...parts.slice(0, 3), `${parts.length - 3} aur items`] : parts;
+  if (shown.length === 1) return shown[0];
+  return `${shown.slice(0, -1).join(', ')} aur ${shown[shown.length - 1]}`;
 }

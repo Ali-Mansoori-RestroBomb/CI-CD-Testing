@@ -21,19 +21,20 @@ export function createKitchenConsumer({
     return null;
   }
 
-  async function onTicket({ restaurantId, orderId, itemId, stationName, headChefId }) {
+  async function onTicket({ restaurantId, orderId, stationName, itemIds = [], items = [], label = null, headChefId }) {
     const chef = await pickChef(restaurantId, stationName);
     const assignee = chef || headChefId;
-    const remainingSec = await predictRemainingSec({ restaurantId, orderId, itemId });
+    // The slowest dish on the ticket decides when asking makes sense.
+    const remainingSec = await predictRemainingSec({ restaurantId, orderId, itemIds });
     return runner.ask({
-      // Stable per order+item so re-punching the same ticket cannot open a
-      // second question about the same dish.
-      id: `${orderId}:${itemId}`,
+      // Stable per order+station so a re-announced ticket cannot open a second
+      // question about the same dishes.
+      id: `${orderId}:${stationName}`,
       restaurantId,
       // Nobody free → the head chef is asked directly rather than a ticket
       // going to someone on break and rotting there.
       askedOf: assignee,
-      about: { orderId, itemId },
+      about: { orderId, stationName, itemIds, items, label },
       expecting: 'item_ready',
       // Never escalate a question back to the person who did not answer it —
       // that is noise, not escalation. With no second human to tell, this is

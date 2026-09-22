@@ -15,6 +15,10 @@ export function createDialogStore(Model = OpenQuestion) {
     about: {
       orderId: doc.about?.orderId ? String(doc.about.orderId) : null,
       itemId: doc.about?.itemId ? String(doc.about.itemId) : null,
+      stationName: doc.about?.stationName || null,
+      itemIds: (doc.about?.itemIds || []).map(String),
+      items: (doc.about?.items || []).map((i) => ({ name: i.name, qty: i.qty })),
+      label: doc.about?.label || null,
     },
     expecting: doc.expecting,
     phase: doc.phase,
@@ -62,10 +66,10 @@ export function createDialogStore(Model = OpenQuestion) {
     },
 
     async create(state) {
-      // Upsert on the stable id the consumer builds (`orderId:itemId`), so
-      // re-punching the same dish cannot open a second question about it.
+      // Upsert on order + station (the consumer's stable `orderId:stationName`),
+      // so a re-announced ticket cannot open a second question about it.
       await Model.updateOne(
-        { restaurantId: state.restaurantId, 'about.orderId': state.about.orderId, 'about.itemId': state.about.itemId },
+        { restaurantId: state.restaurantId, 'about.orderId': state.about.orderId, 'about.stationName': state.about.stationName },
         {
           $setOnInsert: {
             restaurantId: state.restaurantId,
