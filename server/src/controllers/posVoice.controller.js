@@ -13,7 +13,7 @@ import { intentToAction } from '../services/voice/intentToAction.js';
  * Misses/ambiguities are logged for the per-restaurant learning loop. TTS-out is NOT
  * here — it reuses the Sling floor bubble's speakLine (POST /floor/voice/speak).
  */
-export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMiss, llm = null, promoter = null }) {
+export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMiss, llm = null, promoter = null, dialogReply = null }) {
   function assertTenant(req, res) {
     if (String(req.user?.restaurantId) !== String(req.params.restaurantId)) {
       res.status(403).json({ error: 'Forbidden' });
@@ -31,6 +31,21 @@ export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMi
       if (!audio || !audio.length) return res.status(400).json({ error: 'audio required' });
 
       const { transcript } = await stt.transcribe(audio, { filename: 'utt.wav', contentType: 'audio/wav' });
+
+      // An answer to a question Chotu asked THIS person ("ready hai?" → "ho gaya")
+      // goes to the dialog spine first. Without this the spine could ask but never
+      // hear back: "ho gaya" reached the POS parser, found no command, and came
+      // back as `clarify` while the question kept re-asking. The spine itself
+      // checks it is the person asked and that the reply window is open.
+      if (dialogReply) {
+        const answered = await dialogReply({
+          restaurantId: req.params.restaurantId, staffId: req.user?.id, transcript,
+        }).catch(() => null);
+        if (answered) {
+          return res.json({ transcript, kind: 'dialog_reply', answered, action: { action: 'none', reason: 'answered' } });
+        }
+      }
+
       const route = routeUtterance(transcript, { surface: 'floor' });
 
       // "Table 4 ka order kahan hai" — answered here rather than dispatched as an

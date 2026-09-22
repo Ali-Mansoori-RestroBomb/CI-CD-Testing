@@ -159,3 +159,38 @@ test('a repeated correction promotes a store alias', async () => {
   assert.deepEqual(promotions, [['m3', 'barbeque wala']]);
   assert.equal(payload.promoted, 'barbeque wala');
 });
+
+function mkWithDialog(transcript, dialogReply) {
+  return makePosVoiceController({
+    stt: { transcribe: async () => ({ transcript }) },
+    loadMenu: async () => MENU,
+    loadVoiceSettings: async () => ({ enabled: true }),
+    logMiss: async () => {},
+    dialogReply,
+  });
+}
+
+test('"ho gaya" to a question Chotu asked goes to the dialog spine, not the POS parser', async () => {
+  const seen = [];
+  const ctrl = mkWithDialog('Ho gaya.', async (a) => { seen.push(a); return { questionId: 'q1', about: { orderId: 'o1' } }; });
+  const { req, res, get } = reqres();
+  req.user.id = 'chef1';
+  await ctrl.postUtterance(req, res, () => {});
+  assert.equal(get().payload.kind, 'dialog_reply');
+  assert.equal(get().payload.answered.questionId, 'q1');
+  assert.deepEqual(seen[0], { restaurantId: 'r1', staffId: 'chef1', transcript: 'Ho gaya.' });
+});
+
+test('no open question for this person → the utterance is an ordinary POS command', async () => {
+  const ctrl = mkWithDialog('do cutting', async () => null);
+  const { req, res, get } = reqres();
+  await ctrl.postUtterance(req, res, () => {});
+  assert.equal(get().payload.action.action, 'add_line');
+});
+
+test('a failing spine never breaks POS voice', async () => {
+  const ctrl = mkWithDialog('do cutting', async () => { throw new Error('mongo down'); });
+  const { req, res, get } = reqres();
+  await ctrl.postUtterance(req, res, () => {});
+  assert.equal(get().payload.action.action, 'add_line');
+});

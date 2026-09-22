@@ -28,6 +28,13 @@ class UtteranceFlow(
         armedUntil = nowMs + armedMs
     }
 
+    /**
+     * The person started answering a question Chotu just asked. Arms exactly like
+     * a wake — one answer, one utterance — because in that window the addressee is
+     * already unambiguous (S0 spec: no wake word needed right after an ask).
+     */
+    fun onReplyStart(nowMs: Long) = onWake(nowMs)
+
     fun onSpeechEnd(pcm: FloatArray, nowMs: Long) {
         if (pcm.isEmpty()) return
 

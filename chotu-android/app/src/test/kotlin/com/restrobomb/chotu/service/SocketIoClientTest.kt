@@ -108,6 +108,24 @@ class SocketIoClientTest {
     }
 
     @Test
+    fun aQuestionWhisperCarriesItsReplyWindow() {
+        var got: Whisper? = null
+        val fake = FakeSocket()
+        client(fake) { got = it }.connect()
+        fake.fire("voice:whisper", JSONObject("""{"mode":"device","lineId":"ask_item_ready","replyWindowSec":90}"""))
+        assertEquals(90, got?.replyWindowSec)
+    }
+
+    @Test
+    fun aNoticeHasNoReplyWindow() {
+        var got: Whisper? = null
+        val fake = FakeSocket()
+        client(fake) { got = it }.connect()
+        fake.fire("voice:whisper", JSONObject("""{"mode":"device","lineId":"order_ready"}"""))
+        assertNull(got?.replyWindowSec)
+    }
+
+    @Test
     fun aTtsWhisperCarriesItsAudio() {
         var got: Whisper? = null
         val fake = FakeSocket()

@@ -24,6 +24,7 @@ describe('asking', () => {
     assert.equal(state.nextAskAt, T0 + 60_000);
     assert.deepEqual(actions.find((a) => a.type === 'WHISPER'), {
       type: 'WHISPER', to: 'chef1', lineId: 'ask_item_ready', params: { orderId: 'o1', itemId: 'i1' },
+      replyWindowSec: 90,
     });
   });
 

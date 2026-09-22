@@ -34,8 +34,10 @@ export function createWhisperService({ io, synthesize, now = () => Date.now() })
     io.to(`staff:${staffId}`).emit('voice:whisper', payload);
   }
 
-  async function whisper({ staffId, lineId, params = {}, priority = 'routine' }) {
+  async function whisper({ staffId, lineId, params = {}, priority = 'routine', replyWindowSec = null }) {
     const payload = await build(lineId, params);
+    // A question: the device listens for the answer without a wake word, for this long.
+    if (replyWindowSec > 0) payload.replyWindowSec = replyWindowSec;
     if (priority !== 'urgent' && isSpeaking(staffId)) {
       const key = String(staffId);
       const q = deferred.get(key) || [];

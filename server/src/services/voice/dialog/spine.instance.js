@@ -1,3 +1,4 @@
+import { emitToBoards } from '../../../sockets/rooms.js';
 import Order from '../../../models/Order.js';
 import Restaurant from '../../../models/Restaurant.js';
 import StaffVoiceSession from '../../../models/StaffVoiceSession.js';
@@ -80,12 +81,16 @@ async function applyStatusWrite({ intent, about }) {
   if (intent !== 'done' || !about?.orderId) return;
   const res = await Order.updateOne(
     { _id: about.orderId, status: { $in: ['received', 'preparing'] } },
-    { $set: { status: 'ready' } },
+    { $set: { status: 'ready', readyAt: new Date() } },
   );
   if (!res.matchedCount) return;
-  const order = await Order.findById(about.orderId).select('restaurantId').lean();
+  const order = await Order.findById(about.orderId).lean();
   const io = getIO();
-  if (order && io) io.to(`restaurant:${order.restaurantId}`).emit('order:ready', { orderId: String(about.orderId) });
+  if (!order || !io) return;
+  io.to(`restaurant:${order.restaurantId}`).emit('order:ready', { orderId: String(about.orderId) });
+  // The KDS and the dashboard redraw off order:updated, not order:ready — without
+  // it the ticket Chotu just cleared stays on the board.
+  emitToBoards(io, order.restaurantId, 'order:updated', order);
 }
 
 /** Reset between tests. */

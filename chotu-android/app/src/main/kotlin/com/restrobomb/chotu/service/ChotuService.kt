@@ -52,6 +52,7 @@ class ChotuService : LifecycleService() {
     private var capturing = false
     private var quietFrames = 0
     private var lastWhisperAudio: String? = null
+    private val reply = ReplyListener()
     private var sessionProvider: com.restrobomb.chotu.data.SessionProvider? = null
 
     /** True from the moment a start is under way, so a second START cannot double the pipeline. */
@@ -112,6 +113,9 @@ class ChotuService : LifecycleService() {
                 // Player's playClip contract is a tag, not a payload; stash the audio
                 // for the tts branch to pick up. Safe because Player serialises lines.
                 lastWhisperAudio = whisper.audio
+                // A question: listen for the answer with no wake word. Opened before
+                // playback; ReplyListener ignores everything until Chotu has finished.
+                whisper.replyWindowSec?.let { reply.open(System.currentTimeMillis(), it * 1000L) }
                 player?.play(whisper)
             },
             onConn = { conn ->
@@ -185,8 +189,20 @@ class ChotuService : LifecycleService() {
     }
 
     private fun onFrame(frame: FloatArray) {
-        wake?.feed(frame, System.currentTimeMillis())
-        if (!capturing) return
+        val now = System.currentTimeMillis()
+        wake?.feed(frame, now)
+        if (!capturing) {
+            // The answer to a question Chotu just asked starts recording by itself,
+            // lead-in included, so "ho gaya" keeps its "ho".
+            val preRoll = reply.feed(frame, now, chotuSpeaking = player?.isSpeaking == true) ?: return
+            flow?.onReplyStart(now)
+            capturing = true
+            captured.clear()
+            quietFrames = 0
+            preRoll.forEach { f -> f.forEach { captured.add(it) } }
+            android.util.Log.i(TAG, "answer started — recording the reply (no wake word needed)")
+            return
+        }
 
         frame.forEach { captured.add(it) }
         val rms = kotlin.math.sqrt(frame.sumOf { (it * it).toDouble() } / frame.size)

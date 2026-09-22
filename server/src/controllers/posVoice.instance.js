@@ -5,6 +5,7 @@ import { createSarvamProvider } from '../services/voice/providers/sarvam.js';
 import { createLlmFallback } from '../services/voice/llmFallback.js';
 import { createAliasPromoter } from '../services/voice/aliasPromoter.js';
 import { makePosVoiceController } from './posVoice.controller.js';
+import { replyIntent } from '../services/voice/dialog/replyIntent.js';
 
 const loadMenu = (rid) =>
   MenuItem.find({ restaurantId: rid }).select('_id name category priceVariants aliases').lean();
@@ -15,6 +16,18 @@ const loadVoiceSettings = (rid) =>
 
 const logMiss = (rid, m) => VoiceMiss.create({ restaurantId: rid, surface: 'floor', ...m });
 
+/** "ho gaya" to a question Chotu asked this person → the spine. Null when not an answer. */
+async function dialogReply({ staffId, transcript }) {
+  if (!staffId) return null;
+  const intent = replyIntent(transcript);
+  if (!intent) return null;
+  const { getSpine } = await import('../services/voice/dialog/spine.instance.js');
+  const spine = getSpine();
+  if (!spine) return null;
+  const state = await spine.runner.onReply({ from: String(staffId), intent, woken: false });
+  return state?.phase === 'answered' ? { questionId: state.id, about: state.about } : null;
+}
+
 let controller;
 try {
   // translit (NOT codemix) — Phase A: codemix returns native script the grammar can't match.
@@ -22,7 +35,7 @@ try {
   const llm = createLlmFallback(); // null without an OPENAI/ANTHROPIC/CLAUDE key → tier off
   if (llm) console.log(`[pos-voice] LLM fallback active (${llm.provider})`);
   const promoter = createAliasPromoter({ VoiceMiss, MenuItem });
-  controller = makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMiss, llm, promoter });
+  controller = makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMiss, llm, promoter, dialogReply });
 } catch (err) {
   console.warn('[pos-voice] disabled:', err.message);
   const unavailable = (req, res) => res.status(503).json({ error: 'Voice not configured (SARVAM_API_KEY missing)' });

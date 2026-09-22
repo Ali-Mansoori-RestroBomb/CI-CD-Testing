@@ -82,7 +82,12 @@ export function step(state, event, now) {
       return {
         state: { ...state, phase: 'asked', asksUsed, nextAskAt, replyOpenUntil },
         actions: [
-          { type: 'WHISPER', to: state.askedOf, lineId: `ask_${state.expecting}`, params: { ...state.about } },
+          // replyWindowSec tells the phone to listen for the answer WITHOUT a wake
+          // word — the window only exists if the device knows it is open.
+          {
+            type: 'WHISPER', to: state.askedOf, lineId: `ask_${state.expecting}`,
+            params: { ...state.about }, replyWindowSec: state.replyWindowSec,
+          },
           { type: 'SCHEDULE', at: nextAskAt },
         ],
       };

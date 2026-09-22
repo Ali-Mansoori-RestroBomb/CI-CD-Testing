@@ -11,6 +11,8 @@ data class Whisper(
     val lineId: String,
     val text: String? = null,
     val audio: String? = null, // base64 WAV, only for mode == "tts"
+    /** A question: listen for the answer, without a wake word, for this long. */
+    val replyWindowSec: Int? = null,
 )
 
 /** Statuses the server accepts. Anything else is dropped client-side. */
@@ -113,6 +115,7 @@ class SocketIoClient(
                 lineId = lineId,
                 text = json.optString("text").takeIf { it.isNotEmpty() },
                 audio = json.optString("audio").takeIf { it.isNotEmpty() },
+                replyWindowSec = json.optInt("replyWindowSec", 0).takeIf { it in 1..600 },
             ),
         )
     }

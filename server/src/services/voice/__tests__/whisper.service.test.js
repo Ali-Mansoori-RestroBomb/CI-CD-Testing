@@ -19,6 +19,20 @@ describe('whisper service', () => {
     assert.equal(io.sent[0].payload.mode, 'device');
   });
 
+  it('a question carries its reply window so the phone listens without a wake word', async () => {
+    const io = fakeIo();
+    const w = createWhisperService({ io, synthesize, now: () => 0 });
+    await w.whisper({ staffId: 's1', lineId: 'ask_item_ready', params: {}, replyWindowSec: 90 });
+    assert.equal(io.sent[0].payload.replyWindowSec, 90);
+  });
+
+  it('a plain notice opens no reply window', async () => {
+    const io = fakeIo();
+    const w = createWhisperService({ io, synthesize, now: () => 0 });
+    await w.whisper({ staffId: 's1', lineId: 'delay_notice', params: { itemName: 'Naan', minutes: 5 } });
+    assert.equal(io.sent[0].payload.replyWindowSec, undefined);
+  });
+
   it('attaches synthesized audio for content-carrying lines', async () => {
     const io = fakeIo();
     const w = createWhisperService({ io, synthesize, now: () => 0 });

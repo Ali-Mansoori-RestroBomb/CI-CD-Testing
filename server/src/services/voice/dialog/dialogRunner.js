@@ -20,6 +20,7 @@ export function createDialogRunner({
       } else if (a.type === 'WHISPER') {
         await whisperer.whisper({
           staffId: a.to, lineId: a.lineId, params: a.params, priority: 'routine',
+          replyWindowSec: a.replyWindowSec,
         });
       } else if (a.type === 'ESCALATE') {
         // Urgent: a question nobody answered is exactly the thing a head chef
