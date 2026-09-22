@@ -2,13 +2,17 @@ package com.restrobomb.chotu.ui
 
 import android.annotation.SuppressLint
 import android.os.Bundle
+import android.content.Intent
 import android.webkit.CookieManager
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.appcompat.app.AppCompatActivity
 import com.restrobomb.chotu.data.Config
 import com.restrobomb.chotu.service.ChotuService
+import com.restrobomb.chotu.setup.SetupActivity
 
 /**
  * The app IS the dashboard.
@@ -22,18 +26,35 @@ import com.restrobomb.chotu.service.ChotuService
 class WebAppActivity : AppCompatActivity() {
 
     private lateinit var web: WebView
+    private lateinit var config: Config
+    /** The address the page was loaded from, so returning from Setup reloads only on a change. */
+    private var loadedUrl: String? = null
+    /** One automatic trip to Setup per failed address — never a loop. */
+    private var setupShownFor: String? = null
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val config = Config(this)
+        config = Config(this)
 
         web = WebView(this).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true       // the dashboard keeps auth state here
             settings.databaseEnabled = true
             settings.mediaPlaybackRequiresUserGesture = false
-            webViewClient = WebViewClient()
+            webViewClient = object : WebViewClient() {
+                // The server address lives in Setup, and Setup was otherwise
+                // unreachable — a wrong address left a dead error page with no way
+                // out. When the dashboard itself cannot load, go there instead.
+                override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                    if (!request.isForMainFrame) return
+                    val url = config.serverUrl
+                    if (setupShownFor == url) return
+                    setupShownFor = url
+                    android.util.Log.w("ChotuWeb", "dashboard failed to load from $url: ${error.description}")
+                    openSetup()
+                }
+            }
             webChromeClient = WebChromeClient()
             addJavascriptInterface(
                 ChotuBridge(
@@ -44,6 +65,7 @@ class WebAppActivity : AppCompatActivity() {
                         // exists and the service can lift a token from it.
                         ChotuService.start(this@WebAppActivity)
                     },
+                    onOpenSetup = { runOnUiThread { openSetup() } },
                 ),
                 "Chotu",
             )
@@ -55,7 +77,23 @@ class WebAppActivity : AppCompatActivity() {
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
 
         setContentView(web)
+        load()
+    }
+
+    private fun load() {
+        loadedUrl = config.serverUrl
         web.loadUrl(config.serverUrl)
+    }
+
+    private fun openSetup() = startActivity(Intent(this, SetupActivity::class.java))
+
+    override fun onRestart() {
+        super.onRestart()
+        // Back from Setup with a new address: open the dashboard there.
+        if (config.serverUrl != loadedUrl) {
+            setupShownFor = null
+            load()
+        }
     }
 
     override fun onResume() {

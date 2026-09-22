@@ -1,6 +1,7 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { lazy, Suspense, useState, useEffect } from 'react';
 import { useAuthStore } from './store/authStore.js';
+import { notifyNativeSession } from './services/chotuNative.js';
 import { useRestaurant } from './context/RestaurantContext.jsx';
 import { kitchenDisplayEnabled } from './utils/kitchenDisplay.js';
 import { captureKdsDeviceToken } from './utils/kdsDeviceToken.js';
@@ -160,6 +161,13 @@ function App() {
     // device token off a URL, however that URL reached it.
     captureKdsDeviceToken({ user: useAuthStore.getState().user });
     useAuthStore.getState().restoreSession().finally(() => setReady(true));
+  }, []);
+
+  // Inside the Chotu Android app, voice starts only once the app knows who signed
+  // in. A no-op in a normal browser.
+  useEffect(() => {
+    notifyNativeSession(useAuthStore.getState().user);
+    return useAuthStore.subscribe((s) => notifyNativeSession(s.user));
   }, []);
 
   if (!ready) {

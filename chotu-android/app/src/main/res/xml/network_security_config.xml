@@ -4,7 +4,7 @@
   blocks http:// outright and a dev server is simply unreachable — with a failure
   that looks like "the socket won't connect" rather than "cleartext is blocked".
 
-  127.0.0.1 covers `adb reverse tcp:5000 tcp:5000`, which is the recommended way
+  127.0.0.1 covers `adb reverse tcp:5173 tcp:5173`, which is the recommended way
   to reach a laptop from a physical phone: it works over USB with no shared wifi.
   Production is HTTPS and stays under the secure default.
 -->

@@ -65,4 +65,22 @@ class ChotuBridgeTest {
         b.sessionReady("staff", "rid")
         assertTrue(started)
     }
+
+    @Test
+    fun openSetupReachesTheNativeSettings() {
+        var opened = 0
+        val bridge = ChotuBridge(onSpeaking = {}, onSessionReady = { _, _ -> }, onOpenSetup = { opened++ })
+        bridge.openSetup()
+        assertEquals(1, opened)
+    }
+
+    @Test
+    fun sessionReadyNeedsBothIds() {
+        val seen = mutableListOf<Pair<String, String>>()
+        val bridge = ChotuBridge(onSpeaking = {}, onSessionReady = { s, r -> seen += s to r })
+        bridge.sessionReady("", "r1")
+        bridge.sessionReady("s1", "")
+        bridge.sessionReady("s1", "r1")
+        assertEquals(listOf("s1" to "r1"), seen)
+    }
 }

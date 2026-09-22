@@ -12,6 +12,7 @@ import org.json.JSONObject
 class ChotuBridge(
     private val onSpeaking: (Int) -> Unit,
     private val onSessionReady: (staffId: String, restaurantId: String) -> Unit,
+    private val onOpenSetup: () -> Unit = {},
 ) {
     /** The user is talking (to a guest, or typing): defer routine whispers. */
     @JavascriptInterface
@@ -26,6 +27,10 @@ class ChotuBridge(
             onSessionReady(staffId, restaurantId)
         }
     }
+
+    /** Server address, battery exemptions, start/stop — the native settings. */
+    @JavascriptInterface
+    fun openSetup() = onOpenSetup()
 }
 
 /**

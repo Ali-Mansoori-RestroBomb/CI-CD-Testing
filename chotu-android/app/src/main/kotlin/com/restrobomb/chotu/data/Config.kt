@@ -51,8 +51,10 @@ class Config(context: Context) {
         const val KEY_STATION = "stationName"
         const val KEY_DEVICE = "deviceId"
 
-        // adb reverse tcp:5000 tcp:5000 makes the phone's localhost the laptop's,
-        // which works over USB with no shared wifi and no LAN IP to chase.
-        const val DEFAULT_SERVER = "http://127.0.0.1:5000"
+        // `adb reverse tcp:5173 tcp:5173` makes the phone's localhost the laptop's,
+        // which works over USB with no shared wifi and no LAN IP to chase. 5173 is
+        // the dashboard dev server, which proxies /api and /socket.io to the API —
+        // the WebView needs the PAGE, so pointing at the bare API port shows nothing.
+        const val DEFAULT_SERVER = "http://127.0.0.1:5173"
     }
 }
