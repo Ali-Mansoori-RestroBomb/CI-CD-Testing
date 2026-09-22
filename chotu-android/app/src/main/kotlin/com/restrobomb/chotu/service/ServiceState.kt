@@ -19,6 +19,8 @@ sealed class ServiceState {
      */
     data class ListeningOnPhone(val loud: Boolean = true, val chosen: Boolean = false) : ServiceState()
     object Muted : ServiceState()
+    /** Recording a person's voiceprint on this phone. */
+    data class Enrolling(val name: String, val clipsDone: Int, val clips: Int = 3) : ServiceState()
     data class Failed(val reason: String) : ServiceState()
 
     /** True only when the mic is genuinely open and the wake model is being fed. */
@@ -38,5 +40,7 @@ fun notificationTextFor(state: ServiceState): String = when (state) {
         else -> "No earpiece — whispers on the call speaker. Hold the phone to your ear."
     }
     ServiceState.Muted -> "Muted — not listening"
+    is ServiceState.Enrolling ->
+        "Recording ${state.name}'s voice — keep talking (${state.clipsDone}/${state.clips})"
     is ServiceState.Failed -> "Not listening — ${state.reason}"
 }

@@ -41,6 +41,7 @@ chotu-android/app/build/
 chotu-android/build/
 chotu-android/local.properties
 chotu-android/app/src/main/assets/suno_chotu.onnx
+chotu-android/app/src/main/assets/speaker_encoder.onnx
 
 # Subagent-driven-development scratch (ledger, briefs, review packages)
 .superpowers/

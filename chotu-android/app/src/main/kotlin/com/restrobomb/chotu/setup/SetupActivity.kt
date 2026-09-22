@@ -90,6 +90,18 @@ class SetupActivity : AppCompatActivity() {
             )
             finish()
         }
+        val enrolled = com.restrobomb.chotu.speaker.PrintStore(this).all()
+        if (roster.size > 1) {
+            addBody("On a shared phone Chotu needs each person's voice. Tap, then talk normally for about ten seconds.")
+        }
+        roster.forEach { p ->
+            val who = p.name.ifBlank { "Staff ${p.staffId.takeLast(4)}" }
+            val has = enrolled[p.staffId].orEmpty().isNotEmpty()
+            addButton(if (has) "Re-record $who's voice" else "Record $who's voice") {
+                com.restrobomb.chotu.service.ChotuService.enrol(this, p.staffId)
+                android.widget.Toast.makeText(this, "$who: talk normally for about ten seconds", android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
         roster.forEach { p ->
             addButton("Check out ${p.name.ifBlank { "Staff ${p.staffId.takeLast(4)}" }}") {
                 store.checkOut(p.staffId)

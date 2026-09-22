@@ -53,6 +53,14 @@ class ChotuService : LifecycleService() {
     private val presences = LinkedHashMap<String, Presence>()
     private val people by lazy { com.restrobomb.chotu.data.PeopleStore(this) }
 
+    private var encoder: com.restrobomb.chotu.speaker.SpeakerEncoder? = null
+    private val prints by lazy { com.restrobomb.chotu.speaker.PrintStore(this) }
+    /** Whose voiceprint is being recorded right now, and its collector. */
+    private var enrolling: Pair<com.restrobomb.chotu.data.Person, com.restrobomb.chotu.speaker.EnrolCollector>? = null
+    private var enrolDeadline = 0L
+    /** The state to go back to after enrolment. */
+    private var beforeEnrol: ServiceState? = null
+
     /** Whose question the open reply window is for (null: none open). */
     @Volatile private var replyFor: String? = null
 
@@ -128,8 +136,89 @@ class ChotuService : LifecycleService() {
             isSpeaking = { player?.isSpeaking == true },
         )
 
+        // 3 MB model: load off the main thread. Until it is ready a shared phone
+        // cannot tell voices apart and asks "Kaun bol raha hai?" — never guesses.
+        lifecycleScope.launch(Dispatchers.IO) { encoder = com.restrobomb.chotu.speaker.SpeakerEncoder.fromAsset(this@ChotuService) }
+        identifySpeaker = { pcm, here -> identifyAmong(pcm, here) }
+
         startAudio()
     }
+
+    /** Which audio path voice arrives on right now — prints are compared like for like. */
+    private fun channelNow() =
+        if (lastSco is com.restrobomb.chotu.audio.ScoState.On) "sco16k" else "mic16k"
+
+    private fun identifyAmong(
+        pcm: FloatArray,
+        here: List<com.restrobomb.chotu.data.Person>,
+    ): com.restrobomb.chotu.data.Person? {
+        val vec = encoder?.embed(pcm) ?: return null
+        val candidates = prints.all().filterKeys { id -> here.any { it.staffId == id } }
+        val id = com.restrobomb.chotu.speaker.identify(vec, candidates, channelNow())
+        android.util.Log.i(
+            TAG,
+            "who spoke: ${id.staffId ?: "not sure"} (best %.2f, next %.2f, %d enrolled here)"
+                .format(id.best, id.runnerUp, candidates.size),
+        )
+        return here.firstOrNull { it.staffId == id.staffId }
+    }
+
+    /** Start recording [staffId]'s voiceprint through whatever route is live now. */
+    private fun startEnrol(staffId: String) {
+        val p = presences[staffId]?.person ?: people.all().firstOrNull { it.staffId == staffId } ?: return
+        capturing = false
+        captured.clear()
+        beforeEnrol = state.takeUnless { it is ServiceState.Enrolling }
+        enrolling = p to com.restrobomb.chotu.speaker.EnrolCollector()
+        enrolDeadline = System.currentTimeMillis() + ENROL_TIMEOUT_MS
+        updateState(ServiceState.Enrolling(p.name.ifBlank { "your" }, 0))
+    }
+
+    private fun endEnrol(message: String?) {
+        enrolling = null
+        (beforeEnrol ?: ServiceState.Listening).let(::updateState)
+        beforeEnrol = null
+        message?.let { android.util.Log.i(TAG, it) }
+    }
+
+    /** Embed the clips, keep the print here, upload it with that person's own login. */
+    private fun finishEnrol(p: com.restrobomb.chotu.data.Person, clips: List<FloatArray>) {
+        val channel = channelNow()
+        lifecycleScope.launch(Dispatchers.IO) {
+            val enc = encoder ?: com.restrobomb.chotu.speaker.SpeakerEncoder.fromAsset(this@ChotuService)?.also { encoder = it }
+            val vecs = clips.mapNotNull { enc?.embed(it) }
+            if (vecs.size < clips.size) {
+                launch(Dispatchers.Main) { endEnrol("enrol failed for ${p.name}: encoder unavailable") }
+                return@launch
+            }
+            val print = com.restrobomb.chotu.speaker.averagePrint(vecs)
+            prints.put(p.staffId, com.restrobomb.chotu.speaker.Print(channel, print))
+            val uploaded = uploadPrint(p, print, channel)
+            launch(Dispatchers.Main) {
+                player?.play(Whisper(mode = "device", lineId = "ack_ok"))
+                endEnrol("voiceprint saved for ${p.name} on $channel (uploaded=$uploaded)")
+            }
+        }
+    }
+
+    private fun uploadPrint(p: com.restrobomb.chotu.data.Person, v: FloatArray, channel: String): Boolean = runCatching {
+        val body = org.json.JSONObject()
+            .put("label", p.name.ifBlank { "Staff" })
+            .put("channel", channel)
+            .put("dim", v.size)
+            .put("vector", org.json.JSONArray().apply { v.forEach { put(it.toDouble()) } })
+        val conn = (java.net.URL("${config.serverUrl}/api/v1/restaurants/me/voice/enrollments")
+            .openConnection() as java.net.HttpURLConnection).apply {
+            requestMethod = "POST"; doOutput = true; connectTimeout = 8000; readTimeout = 15000
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("Cookie", "${com.restrobomb.chotu.data.AUTH_COOKIE}=${cookieFor(p)}")
+        }
+        conn.outputStream.use { it.write(body.toString().toByteArray()) }
+        val ok = conn.responseCode in 200..299
+        if (!ok) android.util.Log.w(TAG, "print upload for ${p.name}: HTTP ${conn.responseCode}")
+        conn.disconnect()
+        ok
+    }.getOrDefault(false)
 
     /** The cookie to act as [p] with: the WebView's live one if it is them (fresher), else theirs from check-in. */
     private fun cookieFor(p: com.restrobomb.chotu.data.Person): String {
@@ -336,6 +425,21 @@ class ChotuService : LifecycleService() {
 
     private fun onFrame(frame: FloatArray) {
         val now = System.currentTimeMillis()
+        enrolling?.let { (p, collector) ->
+            // While a voiceprint is being recorded, nothing else listens: the
+            // person is talking to enrol, not addressing Chotu.
+            if (player?.isSpeaking == true) return
+            if (now > enrolDeadline) { android.os.Handler(mainLooper).post { endEnrol("enrol timed out for ${p.name}") }; return }
+            val before = collector.clipsDone
+            val clips = collector.feed(frame)
+            if (clips != null) {
+                enrolling = null
+                android.os.Handler(mainLooper).post { finishEnrol(p, clips) }
+            } else if (collector.clipsDone != before) {
+                android.os.Handler(mainLooper).post { updateState(ServiceState.Enrolling(p.name.ifBlank { "your" }, collector.clipsDone)) }
+            }
+            return
+        }
         wake?.feed(frame, now)
         if (lastSco is com.restrobomb.chotu.audio.ScoState.On && player?.isSpeaking != true) {
             bandProbe.feed(frame)?.let { v ->
@@ -429,6 +533,9 @@ class ChotuService : LifecycleService() {
                     },
                 )
             }
+            ACTION_ENROL -> {
+                intent.getStringExtra(EXTRA_STAFF_ID)?.let(::startEnrol)
+            }
             ACTION_ROSTER -> {
                 // Someone checked in or out: connect / disconnect just them.
                 if (player == null) startPipeline() else syncRoster()
@@ -493,6 +600,8 @@ class ChotuService : LifecycleService() {
         const val ACTION_UNMUTE = "com.restrobomb.chotu.UNMUTE"
         const val ACTION_SPEAKING = "com.restrobomb.chotu.SPEAKING"
         const val ACTION_ROSTER = "com.restrobomb.chotu.ROSTER"
+        const val ACTION_ENROL = "com.restrobomb.chotu.ENROL"
+        const val EXTRA_STAFF_ID = "staffId"
         const val EXTRA_SPEAKING_MS = "speakingMs"
 
         /** The dashboard saw the user talking or typing — defer routine whispers. */
@@ -514,6 +623,14 @@ class ChotuService : LifecycleService() {
         private const val MAX_UTTERANCE_SEC = 8
         /** After "Kaun bol raha hai?", how long the same question stays answerable. */
         private const val ASK_WHO_WINDOW_MS = 10_000L
+
+        /** Give a voiceprint up to a minute of speech before giving up. */
+        private const val ENROL_TIMEOUT_MS = 60_000L
+
+        /** Record [staffId]'s voiceprint on this phone. */
+        fun enrol(context: Context, staffId: String) {
+            context.startService(Intent(context, ChotuService::class.java).setAction(ACTION_ENROL).putExtra(EXTRA_STAFF_ID, staffId))
+        }
 
         /** Someone checked in or out on this phone. */
         fun rosterChanged(context: Context) {

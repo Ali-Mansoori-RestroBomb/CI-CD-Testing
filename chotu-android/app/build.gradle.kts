@@ -73,6 +73,9 @@ android {
  */
 val copyWakeModel by tasks.registering(Copy::class) {
     from(rootProject.file("../client/public/wake/suno_chotu.onnx"))
+    // Same one-home rule for the speaker encoder: a voiceprint enrolled on the web
+    // and one enrolled on the phone must come from the SAME model to be comparable.
+    from(rootProject.file("../client/public/wake/speaker_encoder.onnx"))
     into(layout.projectDirectory.dir("src/main/assets"))
 }
 tasks.named("preBuild") { dependsOn(copyWakeModel) }
