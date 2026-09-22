@@ -89,8 +89,10 @@ class WebAppActivity : AppCompatActivity() {
 
     override fun onRestart() {
         super.onRestart()
-        // Back from Setup with a new address: open the dashboard there.
-        if (config.serverUrl != loadedUrl) {
+        // Back from Setup: open the dashboard again if the address changed OR the
+        // last load failed — a dropped USB link fails the page with the address
+        // still correct, and leaving the error page up is a dead end.
+        if (config.serverUrl != loadedUrl || setupShownFor != null) {
             setupShownFor = null
             load()
         }
