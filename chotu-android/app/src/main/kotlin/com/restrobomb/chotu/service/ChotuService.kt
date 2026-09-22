@@ -53,6 +53,7 @@ class ChotuService : LifecycleService() {
     private var quietFrames = 0
     private var lastWhisperAudio: String? = null
     private val reply = ReplyListener()
+    private val bandProbe = com.restrobomb.chotu.audio.BandProbe()
     private var sessionProvider: com.restrobomb.chotu.data.SessionProvider? = null
 
     /** True from the moment a start is under way, so a second START cannot double the pipeline. */
@@ -160,6 +161,7 @@ class ChotuService : LifecycleService() {
             lastSco = scoState
             when (scoState) {
                 is com.restrobomb.chotu.audio.ScoState.On -> {
+                    bandProbe.reset()
                     updateState(ServiceState.Listening)
                     // A recorder opened on the phone mic keeps that route; reopen it
                     // so the input really moves to the earpiece.
@@ -193,6 +195,16 @@ class ChotuService : LifecycleService() {
     private fun onFrame(frame: FloatArray) {
         val now = System.currentTimeMillis()
         wake?.feed(frame, now)
+        if (lastSco is com.restrobomb.chotu.audio.ScoState.On && player?.isSpeaking != true) {
+            bandProbe.feed(frame)?.let { v ->
+                android.util.Log.i(
+                    "ChotuBand",
+                    "earpiece band MEASURED: ${v.band.label} — " +
+                        "${"%.2f".format(v.highBandShare * 100)}% of speech energy above 4 kHz " +
+                        "over ${v.speechFrames} speech frames",
+                )
+            }
+        }
         if (!capturing) {
             // The answer to a question Chotu just asked starts recording by itself,
             // lead-in included, so "ho gaya" keeps its "ho".

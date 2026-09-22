@@ -135,7 +135,8 @@ class ScoLink(
         val band = classifyRate(rate)
         // Logged on every connect so a pilot can tell, per headset, what it really
         // negotiated rather than trusting the listing.
-        Log.i(TAG, "SCO connected at ${band.label} (${rate} Hz)")
+        // A GUESS from the output rate — BandProbe measures the real band from speech.
+        Log.i(TAG, "SCO connected (guessed ${band.label}; measuring from speech)")
         connected = true
         main.removeCallbacks(timeout)
         onState(ScoState.On(rate, band))
