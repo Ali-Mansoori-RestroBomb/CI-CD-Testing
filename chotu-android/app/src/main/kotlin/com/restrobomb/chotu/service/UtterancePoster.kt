@@ -3,6 +3,7 @@ package com.restrobomb.chotu.service
 import android.util.Log
 import com.restrobomb.chotu.audio.MODEL_SAMPLE_RATE
 import com.restrobomb.chotu.audio.encodeWav
+import com.restrobomb.chotu.data.AUTH_COOKIE
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -25,11 +26,21 @@ data class VoiceAction(
  */
 class UtterancePoster(
     private val baseUrl: String,
-    private val token: String,
+    /**
+     * The dashboard's own login cookie, read fresh on every post. NOT the socket
+     * token: HTTP auth only accepts a token that is a live login Session, so the
+     * 15-minute socket token was rejected ("Session revoked") on every command.
+     * Reading the cookie each time also means a logout stops voice immediately.
+     */
+    private val sessionCookie: () -> String?,
     private val restaurantId: String,
     private val timeoutMs: Int = 10_000,
 ) {
     fun post(pcm: FloatArray): VoiceAction? {
+        val cookie = sessionCookie() ?: run {
+            Log.w(TAG, "not signed in on the dashboard — utterance dropped")
+            return null
+        }
         val wav = encodeWav(pcm, MODEL_SAMPLE_RATE)
         val url = URL("$baseUrl/api/v1/restaurants/$restaurantId/pos/voice/utterance")
         val conn = (url.openConnection() as HttpURLConnection).apply {
@@ -38,7 +49,7 @@ class UtterancePoster(
             connectTimeout = timeoutMs
             readTimeout = timeoutMs
             setRequestProperty("Content-Type", "audio/wav")
-            setRequestProperty("Authorization", "Bearer $token")
+            setRequestProperty("Cookie", sessionCookieHeader(cookie))
         }
         return try {
             conn.outputStream.use { it.write(wav) }
@@ -72,3 +83,6 @@ class UtterancePoster(
 
     private companion object { const val TAG = "ChotuPost" }
 }
+
+/** The Cookie header for one utterance post. Pure, so the auth contract is testable. */
+fun sessionCookieHeader(cookieValue: String): String = "$AUTH_COOKIE=$cookieValue"

@@ -121,7 +121,15 @@ class ChotuService : LifecycleService() {
             },
         ).also { it.connect() }
 
-        poster = UtterancePoster(config.serverUrl, token, config.restaurantId)
+        poster = UtterancePoster(
+            baseUrl = config.serverUrl,
+            sessionCookie = {
+                com.restrobomb.chotu.data.authCookieValue(
+                    android.webkit.CookieManager.getInstance().getCookie(config.serverUrl),
+                )
+            },
+            restaurantId = config.restaurantId,
+        )
 
         val wakeSession = com.restrobomb.chotu.wake.OnnxWakeSession.fromAsset(this)
         wake = com.restrobomb.chotu.wake.WakeEngine(

@@ -89,3 +89,16 @@ class UtteranceFlowTest {
         assertTrue(posts.isEmpty())
     }
 }
+
+class UtterancePosterAuthTest {
+    @org.junit.Test
+    fun postsTheDashboardLoginCookieNotABearerToken() {
+        org.junit.Assert.assertEquals("rb_auth=abc.def", sessionCookieHeader("abc.def"))
+    }
+
+    @org.junit.Test
+    fun signedOutDropsTheUtteranceWithoutANetworkCall() {
+        val poster = UtterancePoster(baseUrl = "http://127.0.0.1:1", sessionCookie = { null }, restaurantId = "r1")
+        org.junit.Assert.assertNull(poster.post(FloatArray(160)))
+    }
+}
