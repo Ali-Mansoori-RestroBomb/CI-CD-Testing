@@ -1,7 +1,7 @@
 import { vi, test, expect, beforeEach } from 'vitest';
 
 vi.mock('../axiosInstance.js', () => ({
-  default: { get: vi.fn(), post: vi.fn(), delete: vi.fn() },
+  default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() },
 }));
 
 import axios from '../axiosInstance.js';
@@ -25,7 +25,10 @@ test('saveEnrollment POSTs label + plain-array vector + dim', async () => {
   expect(body.dim).toBe(2);
   expect(Array.isArray(body.vector)).toBe(true);
   expect(body.vector).toHaveLength(2);
-  expect(body.staffId).toBe(null);
+  // Never sent: the server takes the person from the login, so nobody can enrol
+  // a voiceprint against someone else.
+  expect('staffId' in body).toBe(false);
+  expect(body.channel).toBe('sco16k');
   expect(r.id).toBe('x');
 });
 
@@ -33,4 +36,12 @@ test('deleteEnrollment DELETEs the id path', async () => {
   axios.delete.mockResolvedValue({ data: { ok: true } });
   await api.deleteEnrollment('abc');
   expect(axios.delete).toHaveBeenCalledWith('/restaurants/me/voice/enrollments/abc');
+});
+
+test('voice output is read and saved for the signed-in person', async () => {
+  axios.get.mockResolvedValue({ data: { output: 'speaker' } });
+  expect(await api.getVoiceOutput()).toBe('speaker');
+  axios.put = vi.fn().mockResolvedValue({ data: { output: 'earpiece' } });
+  expect(await api.setVoiceOutput('earpiece')).toBe('earpiece');
+  expect(axios.put).toHaveBeenCalledWith('/restaurants/me/voice/prefs', { output: 'earpiece' });
 });

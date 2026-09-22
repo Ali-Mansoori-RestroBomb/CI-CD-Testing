@@ -43,6 +43,8 @@ class SocketIoClient(
     private val socketFactory: (String, IO.Options) -> Socket = { url, opts -> IO.socket(url, opts) },
     private val onWhisper: (Whisper) -> Unit = {},
     private val onConn: (ConnState) -> Unit = {},
+    /** The logged-in person's output choice ("auto" | "earpiece" | "speaker"). */
+    private val onPrefs: (String) -> Unit = {},
     /**
      * A fresh staff JWT, or null if none can be had right now. Blocking (it may
      * hit /auth/socket-token), so it is only ever called on [runAsync]'s thread.
@@ -141,6 +143,9 @@ class SocketIoClient(
                 reconnectLater()
             }
             on("voice:whisper") { args -> handleWhisper(args.firstOrNull()) }
+            on("voice:prefs") { args ->
+                (args.firstOrNull() as? JSONObject)?.optString("output")?.takeIf { it.isNotEmpty() }?.let(onPrefs)
+            }
             connect()
         }
     }

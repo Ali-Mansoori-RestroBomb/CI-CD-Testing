@@ -12,8 +12,12 @@ sealed class ServiceState {
     object Idle : ServiceState()
     object Connecting : ServiceState()
     object Listening : ServiceState()
-    /** Hearing, but through the phone's own mic — no earpiece connected. */
-    object ListeningOnPhone : ServiceState()
+    /**
+     * Hearing through the phone's own mic. [loud]: speaking on the loudspeaker
+     * (else the quiet call speaker). [chosen]: the person picked loudspeaker mode,
+     * as opposed to having no earpiece linked.
+     */
+    data class ListeningOnPhone(val loud: Boolean = true, val chosen: Boolean = false) : ServiceState()
     object Muted : ServiceState()
     data class Failed(val reason: String) : ServiceState()
 
@@ -28,7 +32,11 @@ fun notificationTextFor(state: ServiceState): String = when (state) {
     ServiceState.Listening -> "Listening for \"Suno Chotu\""
     // Says what is missing AND that Chotu still works — a solo counter with no
     // earpiece is a real setup, not an error.
-    ServiceState.ListeningOnPhone -> "No earpiece — listening on the phone mic. Connect one for private whispers."
+    is ServiceState.ListeningOnPhone -> when {
+        state.chosen -> "Loudspeaker mode — Chotu speaks out loud, listening on the phone mic."
+        state.loud -> "No earpiece — speaking on the loudspeaker. Connect one for private whispers."
+        else -> "No earpiece — whispers on the call speaker. Hold the phone to your ear."
+    }
     ServiceState.Muted -> "Muted — not listening"
     is ServiceState.Failed -> "Not listening — ${state.reason}"
 }

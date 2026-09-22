@@ -10,7 +10,7 @@ import { SESSION_STATUSES } from '../models/StaffVoiceSession.js';
  *
  * The store is injected so this stays testable without Mongo.
  */
-export function attachVoiceSession(socket, { staffId, restaurantId, sessions }) {
+export function attachVoiceSession(socket, { staffId, restaurantId, sessions, prefs = null }) {
   /** The device THIS socket registered, if any — a dashboard tab registers none. */
   let registeredDeviceId = null;
 
@@ -21,6 +21,12 @@ export function attachVoiceSession(socket, { staffId, restaurantId, sessions }) 
     registeredDeviceId = deviceId;
     socket.join(`staff:${staffId}`);
     await sessions.upsert({ restaurantId, staffId, deviceId, stationName });
+    // The person's own output choice, so a shared phone speaks the way whoever is
+    // logged in wants it.
+    if (prefs) {
+      const output = await prefs.get({ restaurantId, staffId }).catch(() => 'auto');
+      socket.emit('voice:prefs', { output });
+    }
   });
 
   socket.on('voice:status', async ({ status } = {}) => {

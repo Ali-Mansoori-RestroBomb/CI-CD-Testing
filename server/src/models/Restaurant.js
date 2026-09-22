@@ -1133,6 +1133,18 @@ const RestaurantSchema = new Schema(
       channel: { type: String, default: 'unknown' },
       enrolledAt: { type: Date, default: Date.now },
     }],
+    /**
+     * Where Chotu speaks, per PERSON (the owner too — their id is the restaurant's,
+     * which is why this lives here and not on Staff). Follows whoever logs in,
+     * not the phone. auto = earpiece when one is linked, else the loudspeaker;
+     * earpiece = private, the quiet call speaker when none is linked;
+     * speaker = phone mic + loudspeaker even with a headset paired (solo counter).
+     */
+    voicePrefs: [{
+      _id: false,
+      staffId: { type: Schema.Types.ObjectId, required: true },
+      output: { type: String, enum: ['auto', 'earpiece', 'speaker'], default: 'auto' },
+    }],
     // Mutable de-dup state for cash-register open/close reminders — the business-day
     // key (YYYY-MM-DD) each reminder was last sent, so we push at most once per day.
     cashRegisterReminderState: {

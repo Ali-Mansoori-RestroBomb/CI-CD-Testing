@@ -27,6 +27,11 @@ class Config(context: Context) {
         get() = prefs.getString(KEY_RID, "") ?: ""
         set(v) = prefs.edit().putString(KEY_RID, v).apply()
 
+    /** Where Chotu speaks for whoever is logged in; pushed from the server on register. */
+    var voiceOutput: String
+        get() = prefs.getString(KEY_OUTPUT, "auto") ?: "auto"
+        set(v) = prefs.edit().putString(KEY_OUTPUT, v).apply()
+
     var stationName: String?
         get() = prefs.getString(KEY_STATION, null)
         set(v) = prefs.edit().putString(KEY_STATION, v).apply()
@@ -50,6 +55,7 @@ class Config(context: Context) {
         const val KEY_RID = "restaurantId"
         const val KEY_STATION = "stationName"
         const val KEY_DEVICE = "deviceId"
+        const val KEY_OUTPUT = "voiceOutput"
 
         // `adb reverse tcp:5173 tcp:5173` makes the phone's localhost the laptop's,
         // which works over USB with no shared wifi and no LAN IP to chase. 5173 is

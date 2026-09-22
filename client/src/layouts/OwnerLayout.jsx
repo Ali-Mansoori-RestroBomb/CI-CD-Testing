@@ -85,7 +85,7 @@ const NAV_GROUPS = [
     // Every role, because every person who talks to Chotu needs a voiceprint —
     // a chef most of all, and a chef cannot open Settings. notLanding for the
     // same reason Ops carries it: this must never become somebody's home screen.
-    { to: '/voice-enroll', label: 'Voice unlock', flag: 'posVoiceBiometric', notLanding: true, roles: ['owner', 'manager', 'supervisor', 'kitchen', 'cashier', 'captain'] },
+    { to: '/voice-enroll', label: 'Chotu voice', flag: ['posVoiceBiometric', 'posVoiceSpine'], notLanding: true, roles: ['owner', 'manager', 'supervisor', 'kitchen', 'cashier', 'captain'] },
   ]},
   { section: 'Menu & Spots', cafeSection: 'Menu & Spots', cloudSection: 'Menu', qsrSection: 'Menu & Counter', links: [
     { to: '/menu', label: 'Menu', roles: ['owner', 'manager'] },
@@ -218,7 +218,7 @@ export function buildSidebarGroups(restaurant, role, permissions) {
       // Unlike the plan-feature filter above, this does NOT waive itself while
       // `restaurant` is still loading — a flagged-off feature flashing visible
       // for one frame before narrowing is exactly what "ships dark" rules out.
-      .filter((l) => !l.flag || !!restaurant?.flags?.[l.flag])
+      .filter((l) => !l.flag || [].concat(l.flag).some((f) => !!restaurant?.flags?.[f]))
       .filter((l) => !(isCafe && l.hideForCafe))
       .filter((l) => !(isCloudKitchen && l.hideForCloudKitchen))
       .filter((l) => !(isQsr && l.hideForQsr))

@@ -6,7 +6,9 @@ function fakeSocket() {
   const handlers = new Map();
   return {
     joined: [],
+    sent: [],
     join(room) { this.joined.push(room); },
+    emit(ev, payload) { this.sent.push([ev, payload]); },
     on(ev, fn) { handlers.set(ev, fn); },
     fire(ev, payload) { return handlers.get(ev)?.(payload); },
     has(ev) { return handlers.has(ev); },
@@ -98,5 +100,26 @@ describe('statusOnRegister', () => {
   });
   it('a brand-new session takes the schema default', () => {
     assert.equal(statusOnRegister(null), null);
+  });
+});
+
+describe('voice prefs on register', () => {
+  it("a phone gets its person's output choice the moment it registers", async () => {
+    const socket = fakeSocket();
+    attachVoiceSession(socket, {
+      staffId: 's1', restaurantId: 'r1', sessions: fakeStore(),
+      prefs: { get: async ({ staffId }) => (staffId === 's1' ? 'speaker' : 'auto') },
+    });
+    await socket.fire('voice:register', { deviceId: 'phone1' });
+    assert.deepEqual(socket.sent.at(-1), ['voice:prefs', { output: 'speaker' }]);
+  });
+  it('a failing prefs lookup still tells the phone something — auto', async () => {
+    const socket = fakeSocket();
+    attachVoiceSession(socket, {
+      staffId: 's1', restaurantId: 'r1', sessions: fakeStore(),
+      prefs: { get: async () => { throw new Error('db'); } },
+    });
+    await socket.fire('voice:register', { deviceId: 'phone1' });
+    assert.deepEqual(socket.sent.at(-1), ['voice:prefs', { output: 'auto' }]);
   });
 });

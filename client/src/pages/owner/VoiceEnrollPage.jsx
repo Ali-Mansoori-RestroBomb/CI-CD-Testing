@@ -1,5 +1,6 @@
 import PageHeader from '../../components/ui/PageHeader.jsx';
 import VoiceEnrollPanel from '../../components/sling/VoiceEnrollPanel.jsx';
+import VoiceOutputChoice from '../../components/sling/VoiceOutputChoice.jsx';
 import { useRestaurant } from '../../context/RestaurantContext.jsx';
 
 /**
@@ -13,13 +14,15 @@ import { useRestaurant } from '../../context/RestaurantContext.jsx';
 export default function VoiceEnrollPage() {
   const restaurant = useRestaurant();
   const on = !!restaurant?.flags?.posVoiceBiometric;
+  const spine = !!restaurant?.flags?.posVoiceSpine;
 
   return (
     <div className="mx-auto max-w-2xl">
       <PageHeader
-        title="Voice unlock"
-        description="Record your own voice so Chotu obeys you and not the people around you."
+        title="Chotu voice"
+        description="Where Chotu speaks to you, and your own voiceprint so Chotu obeys you and not the people around you."
       />
+      {spine && <VoiceOutputChoice />}
       {on ? (
         <VoiceEnrollPanel />
       ) : (

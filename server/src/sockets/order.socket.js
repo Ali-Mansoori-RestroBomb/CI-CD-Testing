@@ -7,6 +7,7 @@ import Restaurant from '../models/Restaurant.js';
 import PrintJob from '../models/PrintJob.js';
 import StaffVoiceSession from '../models/StaffVoiceSession.js';
 import { attachVoiceSession, createVoiceSessionStore } from './voiceSession.socket.js';
+import { getVoiceOutput } from '../services/voice/voicePrefs.js';
 import { hasPlanFeature } from '../config/plans.js';
 import { staffRoom, agentRoom, agentKeyRoom, kdsRoom, emitToBoards } from './rooms.js';
 import { isStrictIpv4 } from '../utils/ipv4.js';
@@ -251,6 +252,7 @@ export function attachOrderSocket(io) {
           staffId: String(payload.id),
           restaurantId: rid,
           sessions: voiceSessionStore,
+          prefs: { get: ({ restaurantId: r, staffId: st }) => getVoiceOutput(r, st) },
         });
       }
       return;

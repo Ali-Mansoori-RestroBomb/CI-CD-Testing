@@ -1,6 +1,7 @@
 import express from 'express';
 import { authenticate } from '../middleware/auth.middleware.js';
 import { listEnrollments, addEnrollment, deleteEnrollment } from '../controllers/voiceEnroll.controller.js';
+import { getPrefs, putPrefs } from '../controllers/voicePrefs.controller.js';
 
 const router = express.Router();
 
@@ -19,5 +20,9 @@ const router = express.Router();
 router.get('/me/voice/enrollments', authenticate, listEnrollments);
 router.post('/me/voice/enrollments', authenticate, addEnrollment);
 router.delete('/me/voice/enrollments/:id', authenticate, deleteEnrollment);
+// Where Chotu speaks for a person (earpiece / loudspeaker). Any staff, own only
+// unless owner/manager — same rule as enrolment.
+router.get('/me/voice/prefs', authenticate, getPrefs);
+router.put('/me/voice/prefs', authenticate, putPrefs);
 
 export default router;

@@ -88,7 +88,6 @@ class ChotuService : LifecycleService() {
     }
 
     private fun buildPipeline(token: String) {
-        val audioManager = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
 
         player = com.restrobomb.chotu.audio.Player(
             playClip = { tag ->
@@ -121,6 +120,8 @@ class ChotuService : LifecycleService() {
                 whisper.replyWindowSec?.let { reply.open(System.currentTimeMillis(), it * 1000L) }
                 player?.play(whisper)
             },
+            // Pushed on every register, so it arrives on the socket's thread.
+            onPrefs = { output -> android.os.Handler(mainLooper).post { onPrefs(output) } },
             onConn = { conn ->
                 if (conn is SocketIoClient.ConnState.Failed) {
                     updateState(ServiceState.Failed(conn.reason))
@@ -157,18 +158,41 @@ class ChotuService : LifecycleService() {
             isSpeaking = { player?.isSpeaking == true },
         )
 
+        startAudio()
+    }
+
+    private val audioManager get() = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+    private fun outputPref() = com.restrobomb.chotu.audio.VoiceOutput.parse(config.voiceOutput)
+
+    /**
+     * Opens the audio path the logged-in person chose. Loudspeaker mode never
+     * touches Bluetooth; otherwise the earpiece link is tried and, without one,
+     * [com.restrobomb.chotu.audio.planRoute] decides loudspeaker vs call speaker.
+     */
+    private fun startAudio() {
+        val pref = outputPref()
+        if (pref == com.restrobomb.chotu.audio.VoiceOutput.SPEAKER) {
+            lastSco = com.restrobomb.chotu.audio.ScoState.Off
+            com.restrobomb.chotu.audio.Loudspeaker.set(audioManager, true)
+            updateState(ServiceState.ListeningOnPhone(loud = true, chosen = true))
+            restartMic()
+            return
+        }
         sco = com.restrobomb.chotu.audio.ScoLink(this, audioManager) { scoState ->
             lastSco = scoState
             when (scoState) {
                 is com.restrobomb.chotu.audio.ScoState.On -> {
                     bandProbe.reset()
+                    com.restrobomb.chotu.audio.Loudspeaker.set(audioManager, false)
                     updateState(ServiceState.Listening)
                     // A recorder opened on the phone mic keeps that route; reopen it
                     // so the input really moves to the earpiece.
                     restartMic()
                 }
                 com.restrobomb.chotu.audio.ScoState.NoHeadset -> {
-                    updateState(ServiceState.ListeningOnPhone)
+                    val route = com.restrobomb.chotu.audio.planRoute(outputPref(), headsetLinked = false)
+                    com.restrobomb.chotu.audio.Loudspeaker.set(audioManager, route.loudspeaker)
+                    updateState(ServiceState.ListeningOnPhone(loud = route.loudspeaker))
                     restartMic()
                 }
                 is com.restrobomb.chotu.audio.ScoState.Failed ->
@@ -176,6 +200,22 @@ class ChotuService : LifecycleService() {
                 else -> Unit
             }
         }.also { it.acquire() }
+    }
+
+    private fun stopAudio() {
+        mic?.stop(); mic = null
+        sco?.release(); sco = null
+        com.restrobomb.chotu.audio.Loudspeaker.set(audioManager, false)
+    }
+
+    /** The person changed where Chotu speaks — reroute now, not at the next restart. */
+    private fun onPrefs(output: String) {
+        val changed = output != config.voiceOutput
+        config.voiceOutput = output
+        if (!changed || socket == null) return
+        android.util.Log.i(TAG, "voice output → $output; rerouting")
+        stopAudio()
+        startAudio()
     }
 
     private fun restartMic() {
@@ -242,8 +282,7 @@ class ChotuService : LifecycleService() {
     }
 
     private fun stopPipeline() {
-        mic?.stop(); mic = null
-        sco?.release(); sco = null
+        stopAudio()
         wake?.close(); wake = null
         socket?.disconnect(); socket = null
         capturing = false
@@ -274,7 +313,17 @@ class ChotuService : LifecycleService() {
                 // Back to whichever input is live, not always "earpiece".
                 val onPhone = lastSco !is com.restrobomb.chotu.audio.ScoState.On
                 startMic()
-                updateState(if (onPhone) ServiceState.ListeningOnPhone else ServiceState.Listening)
+                updateState(
+                    if (!onPhone) ServiceState.Listening
+                    else {
+                        val pref = outputPref()
+                        val route = com.restrobomb.chotu.audio.planRoute(pref, headsetLinked = false)
+                        ServiceState.ListeningOnPhone(
+                            loud = route.loudspeaker,
+                            chosen = pref == com.restrobomb.chotu.audio.VoiceOutput.SPEAKER,
+                        )
+                    },
+                )
             }
             ACTION_SPEAKING -> {
                 val ms = intent.getIntExtra(EXTRA_SPEAKING_MS, 0)

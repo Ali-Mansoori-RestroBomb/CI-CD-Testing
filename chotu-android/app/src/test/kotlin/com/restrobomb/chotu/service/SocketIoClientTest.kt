@@ -244,4 +244,16 @@ class SocketIoClientTest {
         assertEquals(1, h.fake.connectCount)
         assertEquals(0, h.tokenCalls)
     }
+
+    @Test
+    fun thePersonsOutputChoiceReachesTheService() {
+        var got: String? = null
+        val fake = FakeSocket()
+        SocketIoClient(
+            serverUrl = "http://example.test", token = "jwt", deviceId = "dev1",
+            socketFactory = { _, _ -> fake }, onPrefs = { got = it },
+        ).connect()
+        fake.fire("voice:prefs", JSONObject("""{"output":"speaker"}"""))
+        assertEquals("speaker", got)
+    }
 }
