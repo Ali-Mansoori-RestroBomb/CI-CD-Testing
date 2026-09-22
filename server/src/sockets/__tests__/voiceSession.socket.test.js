@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { attachVoiceSession } from '../voiceSession.socket.js';
+import { attachVoiceSession, statusOnRegister } from '../voiceSession.socket.js';
 
 function fakeSocket() {
   const handlers = new Map();
@@ -58,12 +58,23 @@ describe('attachVoiceSession', () => {
     assert.equal(sessions.calls.length, 0);
   });
 
-  it('disconnect marks the session gone', async () => {
+  it('disconnect marks only the device this socket registered as gone', async () => {
     const socket = fakeSocket();
     const sessions = fakeStore();
     attachVoiceSession(socket, { staffId: 's1', restaurantId: 'r1', sessions });
+    await socket.fire('voice:register', { deviceId: 'phone1' });
     await socket.fire('disconnect');
-    assert.equal(sessions.calls.at(-1)[0], 'markDisconnected');
+    assert.deepEqual(sessions.calls.at(-1), ['markDisconnected', { restaurantId: 'r1', staffId: 's1', deviceId: 'phone1' }]);
+  });
+
+  it("a dashboard tab closing never marks the person's phone away", async () => {
+    // Every staff socket gets these listeners. A tab that never registered a
+    // voice session must not end anyone's.
+    const tab = fakeSocket();
+    const sessions = fakeStore();
+    attachVoiceSession(tab, { staffId: 's1', restaurantId: 'r1', sessions });
+    await tab.fire('disconnect');
+    assert.equal(sessions.calls.length, 0);
   });
 
   it('registers all three listeners', () => {
@@ -72,5 +83,20 @@ describe('attachVoiceSession', () => {
     for (const ev of ['voice:register', 'voice:status', 'disconnect']) {
       assert.equal(socket.has(ev), true, `${ev} not wired`);
     }
+  });
+});
+
+describe('statusOnRegister', () => {
+  it('a device coming back after a disconnect is free again', () => {
+    assert.equal(statusOnRegister({ status: 'away', disconnectedAt: new Date() }), 'free');
+  });
+  it('a declared break survives a reconnect', () => {
+    assert.equal(statusOnRegister({ status: 'break', disconnectedAt: new Date() }), null);
+  });
+  it("'away' declared while still connected is the person's own, and stays", () => {
+    assert.equal(statusOnRegister({ status: 'away', disconnectedAt: null }), null);
+  });
+  it('a brand-new session takes the schema default', () => {
+    assert.equal(statusOnRegister(null), null);
   });
 });
