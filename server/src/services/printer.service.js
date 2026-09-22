@@ -372,9 +372,6 @@ export function escPosOrderBody(order, restaurant, opts = {}) {
   if (layout.showGSTIN !== false && restaurant?.gstin) {
     parts.push(bufLine(classic ? `GST NO : ${restaurant.gstin}` : `GST No. ${restaurant.gstin}`));
   }
-  // Legally required on an Indian food bill, and there was nowhere to put it
-  // until now. Printed only when the outlet has actually supplied one.
-  if (restaurant?.fssai) parts.push(bufLine(`FSSAI NO : ${restaurant.fssai}`));
 
   // ── Meta (left) ──
   // Labelled BILL NO / TABLE NO / DATE block, matching the reference receipt the
@@ -516,6 +513,12 @@ export function escPosOrderBody(order, restaurant, opts = {}) {
   if (pay.methodLabel) parts.push(bufLine(`Paid via ${pay.methodLabel}`));
   if (pay.payAtCounter) parts.push(bufBold(true), bufLine('PAY AT COUNTER'), bufBold(false));
   parts.push(bufAlign(0));
+
+  // Legally required on an Indian food bill. Printed only when the outlet has
+  // actually supplied one, at the BOTTOM above the footer — matching the
+  // reference printed slip (Jalaram, bill 82), not under the GSTIN in the
+  // header where it used to sit.
+  if (restaurant?.fssai) parts.push(bufAlign(1), bufLine(`FSSAI Lic No. ${restaurant.fssai}`), bufAlign(0));
 
   // ── Footer ──
   parts.push(sepLine(cols), bufAlign(1), bufLine(
@@ -712,9 +715,6 @@ export function buildEscPosSessionInvoice({
   if (layout.showGSTIN !== false && restaurant?.gstin) {
     parts.push(bufLine(classic ? `GST NO : ${restaurant.gstin}` : `GST No. ${restaurant.gstin}`));
   }
-  // Legally required on an Indian food bill; printed only when the outlet has
-  // actually supplied one. Same rule on both templates — see escPosOrderBody.
-  if (restaurant?.fssai) parts.push(bufLine(`FSSAI NO : ${restaurant.fssai}`));
 
   // ── Bill meta (left) ──
   parts.push(bufAlign(0), sepLine(cols));
@@ -855,6 +855,11 @@ export function buildEscPosSessionInvoice({
       parts.push(bufLine(`Paid via ${methodLabel[paymentInfo.method] || paymentInfo.method || '-'}`));
     }
   }
+
+  // Legally required on an Indian food bill; printed only when the outlet has
+  // actually supplied one, at the BOTTOM above the footer — see escPosOrderBody's
+  // identical comment for the reference this matches.
+  if (restaurant?.fssai) parts.push(bufAlign(1), bufLine(`FSSAI Lic No. ${restaurant.fssai}`), bufAlign(0));
 
   // ── Footer ──
   parts.push(sepLine(cols), bufAlign(1));
