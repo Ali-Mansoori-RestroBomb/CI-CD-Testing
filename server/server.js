@@ -114,7 +114,6 @@ connectDB().then(() => {
     startManualAvailabilityExpiryCron();
     startOrphanRecipeCleanupCron();
     startNotificationCron(io);
-    startVoiceDialogTick();
     // Reconnect previously-linked WhatsApp numbers (staggered, non-blocking). Only the
     // primary worker owns the in-process Baileys sessions — same gating as the crons.
     // Dev opt-out: a local server sharing prod Mongo must NOT reconnect WhatsApp
@@ -125,6 +124,11 @@ connectDB().then(() => {
       bootWhatsapp().catch((e) => console.error('[whatsapp] boot reconnect failed:', e.message));
     }
   }
+  // Chotu's ask/re-ask tick. It follows the cron gate EXCEPT against the dev
+  // database: DISABLE_CRONS exists to stop a laptop double-firing against prod,
+  // and without the tick a local phone test creates questions nobody ever hears.
+  const isPrimary = !cluster.isWorker || cluster.worker.id === 1;
+  if (runCrons || (isPrimary && process.env.USE_DEV_DB === '1')) startVoiceDialogTick();
   server.listen(PORT, () => {
     console.log(`Server running on port ${PORT}`);
   });

@@ -23,6 +23,10 @@ export function remainingSecFor({ prepTimeMin, queueAhead = 0 }) {
 
 /** The impure lookup: what is this dish, and how busy is the kitchen right now. */
 export async function predictRemainingSecForItem({ restaurantId, orderId, itemId }) {
+  // Phone-testing knob, honoured ONLY against the dev database — a test replica
+  // full of stale open orders would otherwise push the first ask out ~20 min.
+  const override = Number(process.env.VOICE_FIRST_ASK_SEC);
+  if (process.env.USE_DEV_DB === '1' && override > 0) return override;
   const [item, queueAhead] = await Promise.all([
     itemId ? MenuItem.findById(itemId).select('prepTime').lean() : null,
     Order.countDocuments({ restaurantId, status: { $in: ['received', 'preparing'] }, _id: { $ne: orderId } }),

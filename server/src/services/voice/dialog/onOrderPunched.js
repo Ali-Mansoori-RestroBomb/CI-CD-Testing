@@ -1,4 +1,5 @@
 import Restaurant from '../../../models/Restaurant.js';
+import { stationForItem } from '../../../utils/kotRouting.js';
 
 /**
  * An order reached the kitchen — open a question per dish that a station owns.
@@ -29,18 +30,35 @@ export async function onOrderPunched(restaurantId, order) {
     if (!spine) return;
 
     const headChefId = String(staffed[0].staffIds[0]);
-    for (const line of order.items || []) {
-      const station = staffed.find((s) => s.name === line.stationName);
-      if (!station) continue; // a dish no staffed station claimed
+    for (const t of kitchenTicketsFor(order, stations)) {
       await spine.kitchen.onTicket({
         restaurantId: String(restaurantId),
         orderId: String(order._id),
-        itemId: String(line.menuItemId || line._id),
-        stationName: station.name,
+        itemId: t.itemId,
+        stationName: t.stationName,
         headChefId,
       });
     }
   } catch (err) {
     console.error('[voice-dialog] could not open kitchen questions:', err.message);
   }
+}
+
+/**
+ * Which order lines Chotu should ask about, and of which station. Pure.
+ *
+ * Resolves the way the printed KOT and the KDS do (named dish → category →
+ * stationName → course), against ALL stations: a dish that belongs to an
+ * unstaffed station must not be asked of some other station's chef. Order lines
+ * carry no stationName of their own, so matching on it alone — as this once did —
+ * silently skipped every real punch.
+ */
+export function kitchenTicketsFor(order, stations) {
+  const out = [];
+  for (const line of order?.items || []) {
+    const station = stationForItem(line, stations);
+    if (!station || !(station.staffIds || []).length) continue;
+    out.push({ itemId: String(line.menuItemId || line._id), stationName: station.name });
+  }
+  return out;
 }
