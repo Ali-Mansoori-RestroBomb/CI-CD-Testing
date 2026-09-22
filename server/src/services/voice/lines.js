@@ -28,7 +28,9 @@ export const LINES = {
 
   new_ticket:   { device: false, text: (p) => `${p.itemName} banao, table ${p.tableNumber}.` },
   delay_notice: { device: false, text: (p) => `${p.itemName} ${p.minutes} minute late hai.` },
-  order_ready:  { device: false, text: (p) => `Table ${p.tableNumber} ka ${p.itemName} ready hai.` },
+  order_ready:  { device: false, text: (p) => (p?.items?.length
+    ? `${p.label || 'Order'} ka ${spokenItems(p.items)} ready hai.`
+    : `Table ${p.tableNumber} ka ${p.itemName} ready hai.`) },
   eta_answer:   { device: false, text: (p) => `${p.itemName} ${p.minutes} minute mein.` },
 };
 

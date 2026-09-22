@@ -1240,6 +1240,8 @@ export async function createManualOrder(req, res, next) {
       // renames themselves (or leaves) tomorrow must not rewrite who rang a
       // bill that already printed.
       billedByName: req.user?.name || undefined,
+      // Only a real id: an order must never fail to punch over who-told-whom.
+      punchedBy: mongoose.isValidObjectId(req.user?.id) ? req.user.id : undefined,
       customerName: customerName ? String(customerName).trim().slice(0, 100) : undefined,
       customerPhone: customerPhone ? String(customerPhone).trim().slice(0, 20) : undefined,
       items: orderItems,
@@ -1794,6 +1796,9 @@ export async function markCafeItemsDone(req, res, next) {
         const pushCtx = await getOrderPushContext(order);
         sendPushForOrder(order._id, 'Order ready!', 'Your order is ready for pickup.', pushCtx)
           .catch((err) => console.error('[push]', err.message));
+        import('../services/voice/dialog/readyNotice.js')
+          .then(({ announceReady }) => announceReady(order, { readyBy: req.user?.id }))
+          .catch(() => {});
       }
     }
 
@@ -2870,6 +2875,10 @@ export async function updateOrderStatus(req, res, next) {
       const payload = await emitOrderUpdatedWithQueuePosition(io, restaurantId, order);
       if (order.status === 'ready') {
         io.to(`restaurant:${restaurantId}`).emit('order:ready', payload);
+        // Chotu tells the captain who punched it (flag-gated inside).
+        import('../services/voice/dialog/readyNotice.js')
+          .then(({ announceReady }) => announceReady(order, { readyBy: req.user?.id }))
+          .catch(() => {});
         if (order.sessionId) {
           io.of('/customer').to(`session:${order.sessionId}`).emit('order:ready_at_table', {
             orderNumber: order.orderNumber,

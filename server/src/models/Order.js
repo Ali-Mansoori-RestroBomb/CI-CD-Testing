@@ -177,6 +177,13 @@ const OrderSchema = new Schema(
      * any order created before this field existed.
      */
     billedByName: { type: String },
+    /**
+     * Staff id (the owner's is the restaurant's) that punched this order. Chotu
+     * tells THIS person when it is ready — they carry it to the table. Absent on
+     * the customer PWA and on orders punched before this existed; the ready
+     * notice then goes to whoever is on the floor.
+     */
+    punchedBy: { type: Schema.Types.ObjectId },
     /** Order source for cloud kitchens: direct (PWA), swiggy, zomato, other. */
     source: { type: String, enum: ['direct', 'swiggy', 'zomato', 'other'], default: 'direct' },
     /** Offline-mode provenance — set when an order was created on a disconnected

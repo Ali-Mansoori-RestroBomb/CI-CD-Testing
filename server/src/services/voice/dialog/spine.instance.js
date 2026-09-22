@@ -77,7 +77,7 @@ export function getSpine() {
  * asked, about a question we actually asked — this only performs the write, and
  * only forward: an order that a human already advanced is left alone.
  */
-async function applyStatusWrite({ intent, about }) {
+async function applyStatusWrite({ intent, about, by = null }) {
   if (intent !== 'done' || !about?.orderId) return;
   // One question per station. The order is ready when EVERY station has said so —
   // the tandoor answering does not make the dessert counter's kulfi ready.
@@ -97,6 +97,9 @@ async function applyStatusWrite({ intent, about }) {
   // The KDS and the dashboard redraw off order:updated, not order:ready — without
   // it the ticket Chotu just cleared stays on the board.
   emitToBoards(io, order.restaurantId, 'order:updated', order);
+  // …and the captain who punched it hears it — not the cook who just said it.
+  const { announceReady } = await import('./readyNotice.js');
+  announceReady(order, { readyBy: by }).catch(() => {});
 }
 
 /** Reset between tests. */

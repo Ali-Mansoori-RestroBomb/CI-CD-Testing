@@ -283,6 +283,9 @@ export function startWaveFireInterval(io) {
             io.of('/customer').to(`order:${order._id}`).emit('order:updated', payload);
             if (order.status === 'ready') {
               io.to(`restaurant:${order.restaurantId}`).emit('order:ready', payload);
+              import('./voice/dialog/readyNotice.js')
+                .then(({ announceReady }) => announceReady(order))
+                .catch(() => {});
               if (order.sessionId) {
                 io.of('/customer').to(`session:${order.sessionId}`).emit('order:ready_at_table', {
                   orderNumber: order.orderNumber,

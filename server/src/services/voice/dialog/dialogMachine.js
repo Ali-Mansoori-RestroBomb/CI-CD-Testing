@@ -104,7 +104,7 @@ export function step(state, event, now) {
       if (!event.woken && now > state.replyOpenUntil) return { state, actions: [] };
       return {
         state: { ...state, phase: 'answered' },
-        actions: [{ type: 'WRITE', intent: event.intent, about: { ...state.about } }],
+        actions: [{ type: 'WRITE', intent: event.intent, about: { ...state.about }, by: String(event.from) }],
       };
     }
 

@@ -72,7 +72,7 @@ describe('replies', () => {
     const { state, actions } = step(asked, { type: 'REPLY', from: 'chef1', intent: 'done', woken: true }, T0 + 5_000);
     assert.equal(state.phase, 'answered');
     assert.deepEqual(actions.find((a) => a.type === 'WRITE'), {
-      type: 'WRITE', intent: 'done', about: { orderId: 'o1', itemId: 'i1' },
+      type: 'WRITE', intent: 'done', about: { orderId: 'o1', itemId: 'i1' }, by: 'chef1',
     });
   });
 
