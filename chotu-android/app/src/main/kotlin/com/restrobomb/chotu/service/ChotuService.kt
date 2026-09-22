@@ -54,17 +54,38 @@ class ChotuService : LifecycleService() {
     private var lastWhisperAudio: String? = null
     private var sessionProvider: com.restrobomb.chotu.data.SessionProvider? = null
 
-    private fun startPipeline() {
-        val audioManager = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+    /** True from the moment a start is under way, so a second START cannot double the pipeline. */
+    private var pipelineStarting = false
 
-        // No native login: the WebView signed in on the real dashboard and left an
-        // auth cookie, which /auth/socket-token exchanges for a bearer token.
-        val session = com.restrobomb.chotu.data.SessionProvider(config.serverUrl)
-        val token = session.ensureToken()?.value ?: run {
-            updateState(ServiceState.Failed("sign in on the dashboard first"))
+    private fun startPipeline() {
+        if (pipelineStarting || socket != null) return
+        if (androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO)
+            != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            updateState(ServiceState.Failed("allow the microphone"))
             return
         }
-        sessionProvider = session
+        pipelineStarting = true
+        // No native login: the WebView signed in on the real dashboard and left an
+        // auth cookie, which /auth/socket-token exchanges for a bearer token. That is
+        // a network call, so it runs off the main thread — on it, Android throws
+        // NetworkOnMainThreadException (message: null) and voice never starts.
+        val session = com.restrobomb.chotu.data.SessionProvider(config.serverUrl)
+        lifecycleScope.launch {
+            val token = kotlinx.coroutines.withContext(Dispatchers.IO) { session.ensureToken()?.value }
+            if (token == null) {
+                pipelineStarting = false
+                updateState(ServiceState.Failed("sign in on the dashboard first"))
+                return@launch
+            }
+            sessionProvider = session
+            buildPipeline(token)
+            pipelineStarting = false
+        }
+    }
+
+    private fun buildPipeline(token: String) {
+        val audioManager = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
 
         player = com.restrobomb.chotu.audio.Player(
             playClip = { tag ->
@@ -175,6 +196,7 @@ class ChotuService : LifecycleService() {
         socket?.disconnect(); socket = null
         capturing = false
         captured.clear()
+        pipelineStarting = false
     }
 
     override fun onCreate() {

@@ -3,6 +3,11 @@ package com.restrobomb.chotu.ui
 import android.annotation.SuppressLint
 import android.os.Bundle
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import android.webkit.CookieManager
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -31,6 +36,29 @@ class WebAppActivity : AppCompatActivity() {
     private var loadedUrl: String? = null
     /** One automatic trip to Setup per failed address — never a loop. */
     private var setupShownFor: String? = null
+
+    /** Registered up front: an ActivityResult launcher cannot be created after onStart. */
+    private val permissionRequest =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { _ ->
+            startVoiceIfAllowed()
+        }
+
+    private fun isGranted(permission: String) =
+        ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+
+    /** Ask for whatever is still missing, then start voice. */
+    private fun requestPermissionsThenStart() {
+        val missing = VoicePermissions.required(Build.VERSION.SDK_INT).filterNot(::isGranted)
+        if (missing.isEmpty()) startVoiceIfAllowed() else permissionRequest.launch(missing.toTypedArray())
+    }
+
+    private fun startVoiceIfAllowed() {
+        if (VoicePermissions.canStart(::isGranted)) {
+            ChotuService.start(this)
+        } else {
+            Toast.makeText(this, "Chotu needs the microphone to listen. Allow it in app settings.", Toast.LENGTH_LONG).show()
+        }
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -62,8 +90,9 @@ class WebAppActivity : AppCompatActivity() {
                     onSessionReady = { staffId, restaurantId ->
                         config.restaurantId = restaurantId
                         // The web app has finished signing in, so the cookie now
-                        // exists and the service can lift a token from it.
-                        ChotuService.start(this@WebAppActivity)
+                        // exists and the service can lift a token from it. Called
+                        // on the WebView's JS thread; prompts need the UI thread.
+                        runOnUiThread { requestPermissionsThenStart() }
                     },
                     onOpenSetup = { runOnUiThread { openSetup() } },
                 ),
