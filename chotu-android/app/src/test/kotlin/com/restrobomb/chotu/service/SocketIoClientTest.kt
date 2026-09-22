@@ -16,6 +16,8 @@ private class FakeSocket : Socket(null, "/", null) {
     val listeners = mutableMapOf<String, MutableList<Emitter.Listener>>()
     val emitted = mutableListOf<Pair<String, Array<out Any?>>>()
     var connectCalled = false
+    var connectCount = 0
+    var disconnectCalled = false
 
     override fun on(event: String, fn: Emitter.Listener): Emitter {
         listeners.getOrPut(event) { mutableListOf() }.add(fn)
@@ -29,6 +31,12 @@ private class FakeSocket : Socket(null, "/", null) {
 
     override fun connect(): Socket {
         connectCalled = true
+        connectCount++
+        return this
+    }
+
+    override fun disconnect(): Socket {
+        disconnectCalled = true
         return this
     }
 
@@ -157,5 +165,83 @@ class SocketIoClientTest {
         val (event, args) = fake.emitted.last()
         assertEquals("voice:speaking", event)
         assertEquals(2500, (args[0] as JSONObject).getInt("forMs"))
+    }
+
+    // --- token refresh / reconnect (the 15-minute deafness bug) ---
+
+    private class Harness {
+        val fake = FakeSocket()
+        var nextToken: String? = "fresh-jwt"
+        var tokenCalls = 0
+        val delays = mutableListOf<Long>()
+        val client = SocketIoClient(
+            serverUrl = "http://example.test",
+            token = "old-jwt",
+            deviceId = "dev1",
+            socketFactory = { _, _ -> fake },
+            tokenProvider = { tokenCalls++; nextToken },
+            runAsync = { it.run() },
+            schedule = { ms, r -> delays += ms; r.run() },
+        )
+    }
+
+    @Test
+    fun aTransportDropRefreshesTheTokenForTheLibrarysOwnReconnect() {
+        val h = Harness()
+        h.client.connect()
+        assertEquals("old-jwt", h.client.handshakeToken)
+        h.fake.fire(Socket.EVENT_DISCONNECT, "transport close")
+        assertEquals("fresh-jwt", h.client.handshakeToken)
+        assertEquals("the library reconnects a transport drop itself", 1, h.fake.connectCount)
+    }
+
+    @Test
+    fun aServerKickIsRetriedWithAFreshToken() {
+        // Expired JWT: the server accepts, then disconnect(true)s. The library never
+        // retries that on its own — this is exactly how Chotu went deaf mid-shift.
+        val h = Harness()
+        h.client.connect()
+        h.fake.fire(Socket.EVENT_DISCONNECT, "io server disconnect")
+        assertEquals("fresh-jwt", h.client.handshakeToken)
+        assertEquals(2, h.fake.connectCount)
+    }
+
+    @Test
+    fun aRefusedHandshakeIsRetriedToo() {
+        val h = Harness()
+        h.client.connect()
+        h.fake.fire(Socket.EVENT_CONNECT_ERROR, "unauthorized")
+        assertEquals(2, h.fake.connectCount)
+    }
+
+    @Test
+    fun retriesBackOffAndResetOnceConnected() {
+        val h = Harness()
+        h.client.connect()
+        repeat(3) { h.fake.fire(Socket.EVENT_DISCONNECT, "io server disconnect") }
+        assertEquals(listOf(2_000L, 4_000L, 8_000L), h.delays)
+        h.fake.fire(Socket.EVENT_CONNECT)
+        h.fake.fire(Socket.EVENT_DISCONNECT, "io server disconnect")
+        assertEquals(2_000L, h.delays.last())
+    }
+
+    @Test
+    fun noTokenAvailableKeepsTheOldOneRatherThanBlankingIt() {
+        val h = Harness()
+        h.nextToken = null
+        h.client.connect()
+        h.fake.fire(Socket.EVENT_DISCONNECT, "transport close")
+        assertEquals("old-jwt", h.client.handshakeToken)
+    }
+
+    @Test
+    fun nothingRetriesAfterWeDisconnectOnPurpose() {
+        val h = Harness()
+        h.client.connect()
+        h.client.disconnect()
+        h.fake.fire(Socket.EVENT_DISCONNECT, "io client disconnect")
+        h.fake.fire(Socket.EVENT_CONNECT_ERROR, "x")
+        assertEquals(1, h.fake.connectCount)
+        assertEquals(0, h.tokenCalls)
     }
 }

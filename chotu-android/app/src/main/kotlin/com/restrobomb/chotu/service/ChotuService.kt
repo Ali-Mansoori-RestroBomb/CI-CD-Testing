@@ -107,6 +107,8 @@ class ChotuService : LifecycleService() {
         socket = SocketIoClient(
             serverUrl = config.serverUrl,
             token = token,
+            // Refreshed from the dashboard's login cookie before every reconnect.
+            tokenProvider = { sessionProvider?.ensureToken()?.value },
             deviceId = config.deviceId,
             stationName = config.stationName,
             onWhisper = { whisper ->
