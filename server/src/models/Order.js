@@ -272,6 +272,16 @@ const OrderSchema = new Schema(
       ],
       default: 'received',
     },
+    /**
+     * Fast POS "Send Bill": the cashier stamped this when the diner asked for the
+     * bill, on a counter/takeaway/delivery order — same idiom as TableSession's
+     * own billRequestedAt for the dine-in flow, but staff-initiated rather than
+     * diner-initiated (there is no customer-facing session here to request from).
+     * Gated behind settings.fastPos.billOnRequest at the controller. Unset means
+     * the bill has not been sent yet; it does not itself mean the order is paid —
+     * see payment.status for that.
+     */
+    billRequestedAt: { type: Date },
     tableType: { type: String, enum: ['dine_in', 'room', 'counter'], default: 'dine_in' },
     /**
      * The hall or counter this order was taken in, snapshotted at punch. It picks

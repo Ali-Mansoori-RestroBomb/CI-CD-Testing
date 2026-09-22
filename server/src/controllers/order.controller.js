@@ -3966,6 +3966,57 @@ export async function settleCounterOrder(req, res, next) {
 }
 
 /**
+ * POST /restaurants/:restaurantId/orders/:orderId/request-bill
+ *
+ * Fast POS "Send Bill": the cashier taps this once the diner asks for the bill —
+ * splits punch from paid. Prints the bill (same template + printer routing as
+ * settleCounterOrder's receipt) and stamps billRequestedAt so the order surfaces
+ * on the Fast POS "awaiting payment" list; Settle still does the actual payment
+ * recording, unchanged. Gated behind settings.fastPos.billOnRequest — a 404 (not
+ * a 403) when it's off, so a store that never asked for this sees no trace of it,
+ * the same way an unregistered route would 404.
+ *
+ * Idempotent on the timestamp (a re-tap does not move it — the sequence of who
+ * asked for the bill first must not reshuffle), but NOT idempotent on the print:
+ * every tap reprints, deliberately, so a cashier whose first copy got lost or
+ * whose paper ran out can just tap it again.
+ */
+export async function requestOrderBill(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { orderId } = req.params;
+
+    const restaurant = await Restaurant.findById(restaurantId);
+    if (!restaurant || restaurant.settings?.fastPos?.billOnRequest !== true) {
+      return res.status(404).json({ error: 'Not found' });
+    }
+
+    const order = await Order.findOne({ _id: orderId, restaurantId });
+    if (!order) {
+      return res.status(404).json({ error: 'Order not found' });
+    }
+    if (order.orderType !== 'counter' && order.orderType !== 'delivery') {
+      return res.status(409).json({ error: 'Only counter/takeaway/delivery orders use Send Bill' });
+    }
+    if (order.payment?.status === 'paid') {
+      return res.status(409).json({ error: 'Order already settled' });
+    }
+
+    order.billRequestedAt = order.billRequestedAt || new Date();
+    await order.save();
+
+    await printOrderReceipt(order, restaurant);
+
+    const io = req.app.get('io');
+    if (io) emitToBoards(io, restaurantId, 'order:updated', order.toObject());
+
+    res.json({ ok: true, billRequestedAt: order.billRequestedAt });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
  * POST /restaurants/:restaurantId/orders/:orderId/items/:itemId/cancel
  * Body: { reason?, reasonNote?, password? }
  *

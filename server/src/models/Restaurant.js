@@ -334,6 +334,16 @@ const RestaurantSchema = new Schema(
       fastPos: {
         captureCustomer: { type: Boolean, default: true },
         /**
+         * Split "punch" from "paid": a counter/takeaway order punches unpaid as
+         * always; when the diner asks for the bill the cashier taps Send Bill
+         * (prints it, stamps Order.billRequestedAt) and it moves to an
+         * "awaiting payment" list on the Fast POS screen; Settle (existing
+         * endpoint) then records how they paid. Off by default everywhere —
+         * requested by, and first turned on for, Jalaram Kathiyawadi; any store
+         * onboarded later can opt in the same way.
+         */
+        billOnRequest: { type: Boolean, default: false },
+        /**
          * Which punch screen Flash POS renders for this store (#super-flash-pos).
          * 'standard' = today's OrderScreen (category tabs, "View cart" sheet on
          * mobile). 'super' = the single-scroll grid with an always-visible cart.
