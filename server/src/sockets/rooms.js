@@ -98,4 +98,26 @@ export function emitToBoards(io, rid, event, payload) {
   if (!io || !rid) return;
   io.to(restaurantRoom(rid)).emit(event, payload);
   if (BOARD_EVENTS.has(event)) io.to(kdsRoom(rid)).emit(event, payload);
+  // Every punch path announces a new ticket through here — manual/Fast POS, the
+  // customer PWA, payments, approvals, room service — so this is the one place
+  // Chotu can hear about ALL of them. It used to hang off emitOrderNew, which
+  // nothing calls any more, so no real order ever opened a question.
+  if (event === 'order:new') orderPunchedHook(rid, payload);
+}
+
+/**
+ * Loaded lazily: this module is imported everywhere, and the voice spine pulls in
+ * models. Fire-and-forget — announcing a ticket must never fail over voice.
+ */
+let orderPunchedHook = (rid, order) => {
+  import('../services/voice/dialog/onOrderPunched.js')
+    .then(({ onOrderPunched }) => onOrderPunched(rid, order))
+    .catch(() => {});
+};
+
+/** Test seam: swap the new-ticket hook. Returns the previous one. */
+export function setOrderPunchedHookForTest(fn) {
+  const prev = orderPunchedHook;
+  orderPunchedHook = fn;
+  return prev;
 }

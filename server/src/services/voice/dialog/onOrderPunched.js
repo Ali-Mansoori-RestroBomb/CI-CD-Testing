@@ -12,6 +12,7 @@ import { stationForItem } from '../../../utils/kotRouting.js';
  * never fail to reach the kitchen because a voice question could not be created.
  */
 export async function onOrderPunched(restaurantId, order) {
+  if (!isCookableTicket(order)) return;
   try {
     const r = await Restaurant.findById(restaurantId)
       .select('flags.posVoiceSpine settings.kitchen.stations')
@@ -42,6 +43,19 @@ export async function onOrderPunched(restaurantId, order) {
   } catch (err) {
     console.error('[voice-dialog] could not open kitchen questions:', err.message);
   }
+}
+
+/** Statuses the kitchen is not cooking yet (or ever) — no "ready hai kya?" for these. */
+const NOT_COOKING = new Set(['pending_approval', 'payment_pending', 'cancelled', 'rejected']);
+
+/**
+ * Pure: is this a ticket the kitchen is actually cooking? Imported history
+ * (dataOrigin.kind !== 'native') never is — the same guard emitOrderNew had.
+ */
+export function isCookableTicket(order) {
+  if (!order?._id) return false;
+  if (order.dataOrigin?.kind && order.dataOrigin.kind !== 'native') return false;
+  return !NOT_COOKING.has(order.status);
 }
 
 /**

@@ -10,7 +10,6 @@ import { attachVoiceSession, createVoiceSessionStore } from './voiceSession.sock
 import { hasPlanFeature } from '../config/plans.js';
 import { staffRoom, agentRoom, agentKeyRoom, kdsRoom, emitToBoards } from './rooms.js';
 import { isStrictIpv4 } from '../utils/ipv4.js';
-import { onOrderPunched } from '../services/voice/dialog/onOrderPunched.js';
 
 const voiceSessionStore = createVoiceSessionStore(StaffVoiceSession);
 
@@ -656,11 +655,8 @@ export function attachOrderSocket(io) {
 export function emitOrderNew(io, restaurantId, order) {
   if (order?.dataOrigin?.kind && order.dataOrigin.kind !== 'native') return;
   if (!io || !restaurantId) return;
+  // Chotu's kitchen question is opened inside emitToBoards, for every punch path.
   emitToBoards(io, restaurantId, 'order:new', order);
-  // Chotu opens a question per station-owned dish. Deliberately here and not on
-  // the KOT path: a store with no printer still has a kitchen. Fire-and-forget —
-  // a punch must never fail because a voice question could not be created.
-  onOrderPunched(restaurantId, order).catch(() => {});
 }
 
 /** Emit waitlist update to restaurant room and optionally to a specific entry room. */

@@ -42,3 +42,23 @@ describe('kitchenTicketsFor', () => {
     assert.deepEqual(kitchenTicketsFor({ items: [{ menuItemId: oid }] }, s), [{ itemId: 'abc', stationName: 'Grill' }]);
   });
 });
+
+import { isCookableTicket } from './onOrderPunched.js';
+
+describe('isCookableTicket', () => {
+  it('a received order is cooked', () => {
+    assert.equal(isCookableTicket({ _id: 'o1', status: 'received' }), true);
+  });
+  it('orders the kitchen is not cooking yet are skipped', () => {
+    for (const status of ['pending_approval', 'payment_pending', 'cancelled', 'rejected']) {
+      assert.equal(isCookableTicket({ _id: 'o1', status }), false, status);
+    }
+  });
+  it('imported history never asks the kitchen anything', () => {
+    assert.equal(isCookableTicket({ _id: 'o1', status: 'received', dataOrigin: { kind: 'petpooja_import' } }), false);
+    assert.equal(isCookableTicket({ _id: 'o1', status: 'received', dataOrigin: { kind: 'native' } }), true);
+  });
+  it('a payload with no id is ignored', () => {
+    assert.equal(isCookableTicket({ status: 'received' }), false);
+  });
+});
