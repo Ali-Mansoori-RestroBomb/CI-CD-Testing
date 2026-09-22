@@ -47,9 +47,17 @@ class ServiceStateTest {
     @Test
     fun onlyListeningCountsAsActuallyHearing() {
         assertEquals(true, ServiceState.Listening.isHearing)
+        assertEquals(true, ServiceState.ListeningOnPhone.isHearing)
         assertEquals(false, ServiceState.Muted.isHearing)
         assertEquals(false, ServiceState.Connecting.isHearing)
         assertEquals(false, ServiceState.Failed("x").isHearing)
         assertEquals(false, ServiceState.Idle.isHearing)
+    }
+
+    @Test
+    fun noEarpieceSaysWhatIsMissingAndThatChotuStillWorks() {
+        val text = notificationTextFor(ServiceState.ListeningOnPhone)
+        assertTrue(text.contains("No earpiece"))
+        assertTrue(text.contains("phone mic"))
     }
 }

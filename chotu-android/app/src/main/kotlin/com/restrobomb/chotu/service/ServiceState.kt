@@ -12,11 +12,13 @@ sealed class ServiceState {
     object Idle : ServiceState()
     object Connecting : ServiceState()
     object Listening : ServiceState()
+    /** Hearing, but through the phone's own mic — no earpiece connected. */
+    object ListeningOnPhone : ServiceState()
     object Muted : ServiceState()
     data class Failed(val reason: String) : ServiceState()
 
     /** True only when the mic is genuinely open and the wake model is being fed. */
-    val isHearing: Boolean get() = this is Listening
+    val isHearing: Boolean get() = this is Listening || this is ListeningOnPhone
 }
 
 fun notificationTextFor(state: ServiceState): String = when (state) {
@@ -24,6 +26,9 @@ fun notificationTextFor(state: ServiceState): String = when (state) {
     ServiceState.Connecting -> "Connecting…"
     // Names the phrase: staff forget it, and there is nowhere else to look.
     ServiceState.Listening -> "Listening for \"Suno Chotu\""
+    // Says what is missing AND that Chotu still works — a solo counter with no
+    // earpiece is a real setup, not an error.
+    ServiceState.ListeningOnPhone -> "No earpiece — listening on the phone mic. Connect one for private whispers."
     ServiceState.Muted -> "Muted — not listening"
     is ServiceState.Failed -> "Not listening — ${state.reason}"
 }

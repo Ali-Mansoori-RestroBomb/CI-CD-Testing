@@ -43,4 +43,15 @@ class ScoLinkTest {
         assertTrue(needsUpsample(Band.NARROW_8K))
         assertTrue(!needsUpsample(Band.WIDE_16K))
     }
+
+    @Test
+    fun theEarpieceGetsItsChanceBeforeFallingBack() {
+        assertTrue(!scoTimedOut(startedAtMs = 0, nowMs = SCO_CONNECT_TIMEOUT_MS - 1, connected = false))
+        assertTrue(scoTimedOut(startedAtMs = 0, nowMs = SCO_CONNECT_TIMEOUT_MS, connected = false))
+    }
+
+    @Test
+    fun aConnectedLinkNeverTimesOut() {
+        assertTrue(!scoTimedOut(startedAtMs = 0, nowMs = 60_000, connected = true))
+    }
 }

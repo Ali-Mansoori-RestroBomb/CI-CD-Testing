@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.media.AudioManager
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 
 /** The rate the wake model was trained at, and therefore the rate it is always fed. */
@@ -39,8 +41,21 @@ sealed class ScoState {
     object Off : ScoState()
     object Connecting : ScoState()
     data class On(val sampleRateHz: Int, val band: Band) : ScoState()
+    /** No earpiece link: none connected, or it dropped. Not fatal — the phone mic still works. */
+    object NoHeadset : ScoState()
     data class Failed(val reason: String) : ScoState()
 }
+
+/**
+ * How long to wait for the earpiece link before falling back to the phone mic.
+ * A connected headset opens SCO in 1-3 s; without one Android never answers at
+ * all, and waiting forever left Chotu idle with no word why.
+ */
+const val SCO_CONNECT_TIMEOUT_MS = 8_000L
+
+/** Pure: has the link had its chance? */
+fun scoTimedOut(startedAtMs: Long, nowMs: Long, connected: Boolean, timeoutMs: Long = SCO_CONNECT_TIMEOUT_MS): Boolean =
+    !connected && nowMs - startedAtMs >= timeoutMs
 
 /**
  * Owns the Bluetooth SCO link — the headset MIC path.
@@ -56,28 +71,63 @@ class ScoLink(
     private val onState: (ScoState) -> Unit = {},
 ) {
     private var receiver: BroadcastReceiver? = null
+    private val main = Handler(Looper.getMainLooper())
+    private var connected = false
+    private var startedAtMs = 0L
+    private val timeout = Runnable {
+        if (scoTimedOut(startedAtMs, System.currentTimeMillis(), connected)) {
+            Log.i(TAG, "no earpiece link after ${SCO_CONNECT_TIMEOUT_MS} ms — falling back to the phone mic")
+            onState(ScoState.NoHeadset)
+        }
+    }
 
     fun acquire() {
         onState(ScoState.Connecting)
         receiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context?, intent: Intent?) {
-                val state = intent?.getIntExtra(AudioManager.EXTRA_SCO_AUDIO_STATE, -1)
-                when (state) {
-                    AudioManager.SCO_AUDIO_STATE_CONNECTED -> reportConnected()
-                    AudioManager.SCO_AUDIO_STATE_DISCONNECTED -> onState(ScoState.Off)
-                    AudioManager.SCO_AUDIO_STATE_ERROR ->
-                        onState(ScoState.Failed("SCO error — is the headset paired?"))
+                when (intent?.action) {
+                    AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED ->
+                        when (intent.getIntExtra(AudioManager.EXTRA_SCO_AUDIO_STATE, -1)) {
+                            AudioManager.SCO_AUDIO_STATE_CONNECTED -> reportConnected()
+                            // Android also sends DISCONNECTED as the sticky state the
+                            // moment we register; only a drop AFTER a connect means the
+                            // earpiece went away.
+                            AudioManager.SCO_AUDIO_STATE_DISCONNECTED -> if (connected) {
+                                connected = false
+                                Log.i(TAG, "earpiece link dropped — back to the phone mic")
+                                onState(ScoState.NoHeadset)
+                            }
+                            AudioManager.SCO_AUDIO_STATE_ERROR -> onState(ScoState.NoHeadset)
+                        }
+                    // An earpiece turned on or paired after we started: SCO does not
+                    // come up by itself, so ask again.
+                    BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED ->
+                        if (intent.getIntExtra(BluetoothHeadset.EXTRA_STATE, -1) == BluetoothHeadset.STATE_CONNECTED) {
+                            Log.i(TAG, "earpiece connected — opening the link")
+                            startSco()
+                        }
                 }
             }
         }
         context.registerReceiver(
             receiver,
-            IntentFilter(AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED),
+            IntentFilter(AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED).apply {
+                addAction(BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED)
+            },
         )
-        @Suppress("DEPRECATION")
-        audioManager.startBluetoothSco()
-        @Suppress("DEPRECATION")
-        audioManager.isBluetoothScoOn = true
+        startSco()
+    }
+
+    private fun startSco() {
+        startedAtMs = System.currentTimeMillis()
+        main.removeCallbacks(timeout)
+        main.postDelayed(timeout, SCO_CONNECT_TIMEOUT_MS)
+        runCatching {
+            @Suppress("DEPRECATION")
+            audioManager.startBluetoothSco()
+            @Suppress("DEPRECATION")
+            audioManager.isBluetoothScoOn = true
+        }.onFailure { Log.w(TAG, "startBluetoothSco failed: ${it.message}") }
     }
 
     private fun reportConnected() {
@@ -86,6 +136,8 @@ class ScoLink(
         // Logged on every connect so a pilot can tell, per headset, what it really
         // negotiated rather than trusting the listing.
         Log.i(TAG, "SCO connected at ${band.label} (${rate} Hz)")
+        connected = true
+        main.removeCallbacks(timeout)
         onState(ScoState.On(rate, band))
     }
 
@@ -106,6 +158,8 @@ class ScoLink(
     }
 
     fun release() {
+        main.removeCallbacks(timeout)
+        connected = false
         receiver?.let { runCatching { context.unregisterReceiver(it) } }
         receiver = null
         @Suppress("DEPRECATION")
@@ -117,8 +171,5 @@ class ScoLink(
 
     private companion object {
         const val TAG = "ChotuSco"
-
-        @Suppress("unused")
-        val HEADSET_PROFILE = BluetoothHeadset.STATE_CONNECTED
     }
 }

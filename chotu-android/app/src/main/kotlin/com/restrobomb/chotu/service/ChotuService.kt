@@ -56,6 +56,7 @@ class ChotuService : LifecycleService() {
 
     /** True from the moment a start is under way, so a second START cannot double the pipeline. */
     private var pipelineStarting = false
+    private var lastSco: com.restrobomb.chotu.audio.ScoState = com.restrobomb.chotu.audio.ScoState.Off
 
     private fun startPipeline() {
         if (pipelineStarting || socket != null) return
@@ -142,16 +143,29 @@ class ChotuService : LifecycleService() {
         )
 
         sco = com.restrobomb.chotu.audio.ScoLink(this, audioManager) { scoState ->
+            lastSco = scoState
             when (scoState) {
                 is com.restrobomb.chotu.audio.ScoState.On -> {
                     updateState(ServiceState.Listening)
-                    startMic()
+                    // A recorder opened on the phone mic keeps that route; reopen it
+                    // so the input really moves to the earpiece.
+                    restartMic()
+                }
+                com.restrobomb.chotu.audio.ScoState.NoHeadset -> {
+                    updateState(ServiceState.ListeningOnPhone)
+                    restartMic()
                 }
                 is com.restrobomb.chotu.audio.ScoState.Failed ->
                     updateState(ServiceState.Failed(scoState.reason))
                 else -> Unit
             }
         }.also { it.acquire() }
+    }
+
+    private fun restartMic() {
+        if (state == ServiceState.Muted) return
+        mic?.stop(); mic = null
+        startMic()
     }
 
     private fun startMic() {
@@ -219,8 +233,10 @@ class ChotuService : LifecycleService() {
                 updateState(ServiceState.Muted)
             }
             ACTION_UNMUTE -> {
+                // Back to whichever input is live, not always "earpiece".
+                val onPhone = lastSco !is com.restrobomb.chotu.audio.ScoState.On
                 startMic()
-                updateState(ServiceState.Listening)
+                updateState(if (onPhone) ServiceState.ListeningOnPhone else ServiceState.Listening)
             }
             ACTION_SPEAKING -> {
                 val ms = intent.getIntExtra(EXTRA_SPEAKING_MS, 0)
