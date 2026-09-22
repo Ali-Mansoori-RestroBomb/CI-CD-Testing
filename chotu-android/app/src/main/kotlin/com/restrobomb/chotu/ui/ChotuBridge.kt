@@ -13,6 +13,9 @@ class ChotuBridge(
     private val onSpeaking: (Int) -> Unit,
     private val onSessionReady: (staffId: String, restaurantId: String) -> Unit,
     private val onOpenSetup: () -> Unit = {},
+    private val onPersonReady: (staffId: String, restaurantId: String, name: String) -> Unit =
+        { staffId, restaurantId, _ -> onSessionReady(staffId, restaurantId) },
+    private val onCheckInAnother: () -> Unit = {},
 ) {
     /** The user is talking (to a guest, or typing): defer routine whispers. */
     @JavascriptInterface
@@ -31,6 +34,16 @@ class ChotuBridge(
     /** Server address, battery exemptions, start/stop — the native settings. */
     @JavascriptInterface
     fun openSetup() = onOpenSetup()
+
+    /** Login finished, with a name — the person checks in on this phone. */
+    @JavascriptInterface
+    fun personReady(staffId: String, restaurantId: String, name: String) {
+        if (staffId.isNotBlank() && restaurantId.isNotBlank()) onPersonReady(staffId, restaurantId, name)
+    }
+
+    /** Another person wants to join this phone: show the login, keep everyone already here. */
+    @JavascriptInterface
+    fun checkInAnother() = onCheckInAnother()
 }
 
 /**

@@ -26,12 +26,33 @@ export function notifyNativeSession(user, win = typeof window !== 'undefined' ? 
   // The store notifies on every change; starting the service once per person is enough.
   if (identity === lastIdentity) return false;
   try {
-    bridge.sessionReady(String(staffId), String(restaurantId));
+    // personReady carries the name, so a shared phone can say whom a line is for.
+    // Older app builds only have sessionReady.
+    if (typeof bridge.personReady === 'function') {
+      bridge.personReady(String(staffId), String(restaurantId), String(user?.name || ''));
+    } else {
+      bridge.sessionReady(String(staffId), String(restaurantId));
+    }
     lastIdentity = identity;
     return true;
   } catch {
     return false;
   }
+}
+
+/** True inside the Chotu Android app. */
+export function inChotuApp(win = typeof window !== 'undefined' ? window : undefined) {
+  return !!win?.Chotu;
+}
+
+/** Another person joins this phone: the app shows the login without logging anyone out. */
+export function checkInAnotherPerson(win = typeof window !== 'undefined' ? window : undefined) {
+  try { win?.Chotu?.checkInAnother?.(); } catch { /* old app build */ }
+}
+
+/** The app's own settings: people on this phone, server, battery. */
+export function openPhoneSettings(win = typeof window !== 'undefined' ? window : undefined) {
+  try { win?.Chotu?.openSetup?.(); } catch { /* old app build */ }
 }
 
 /** Test seam. */

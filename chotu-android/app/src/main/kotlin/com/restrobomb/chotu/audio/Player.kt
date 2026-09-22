@@ -51,6 +51,8 @@ class Player(
         val tag = when (whisper.mode) {
             "device" -> if (hasAsset(whisper.lineId)) "asset:${whisper.lineId}" else null
             "tts" -> if (whisper.audio != null) "audio:${whisper.lineId}" else null
+            // A clip cached on the phone — the person's name on a shared phone.
+            "file" -> "file:${whisper.lineId}"
             else -> null
         } ?: return false // never pretend to have spoken — the caller may need to retry
 

@@ -66,7 +66,37 @@ class SetupActivity : AppCompatActivity() {
                 addButton(step.title) { open(step) }
             }
         }
+        renderPeople()
         renderConnection()
+    }
+
+    /**
+     * Who is on this phone. Each person checked in by logging in themselves; Chotu
+     * speaks to all of them and tells their voices apart.
+     */
+    private fun renderPeople() {
+        val store = com.restrobomb.chotu.data.PeopleStore(this)
+        val roster = store.all()
+        addHeading("People on this phone")
+        addBody(
+            if (roster.isEmpty()) "Nobody yet. Log in on the dashboard to start Chotu."
+            else roster.joinToString("\n") { "• ${it.name.ifBlank { "Staff ${it.staffId.takeLast(4)}" }}" },
+        )
+        addButton("Check in another person") {
+            startActivity(
+                Intent(this, com.restrobomb.chotu.ui.WebAppActivity::class.java)
+                    .setAction(com.restrobomb.chotu.ui.WebAppActivity.ACTION_CHECK_IN)
+                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            )
+            finish()
+        }
+        roster.forEach { p ->
+            addButton("Check out ${p.name.ifBlank { "Staff ${p.staffId.takeLast(4)}" }}") {
+                store.checkOut(p.staffId)
+                com.restrobomb.chotu.service.ChotuService.rosterChanged(this)
+                render()
+            }
+        }
     }
 
     /**

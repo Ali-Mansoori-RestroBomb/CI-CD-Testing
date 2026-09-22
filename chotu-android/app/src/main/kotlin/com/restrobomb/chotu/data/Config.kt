@@ -32,6 +32,11 @@ class Config(context: Context) {
         get() = prefs.getString(KEY_OUTPUT, "auto") ?: "auto"
         set(v) = prefs.edit().putString(KEY_OUTPUT, v).apply()
 
+    /** Who is signed into the dashboard WebView right now — their live cookie is the freshest. */
+    var webPersonId: String
+        get() = prefs.getString(KEY_WEB_PERSON, "") ?: ""
+        set(v) = prefs.edit().putString(KEY_WEB_PERSON, v).apply()
+
     var stationName: String?
         get() = prefs.getString(KEY_STATION, null)
         set(v) = prefs.edit().putString(KEY_STATION, v).apply()
@@ -56,6 +61,7 @@ class Config(context: Context) {
         const val KEY_STATION = "stationName"
         const val KEY_DEVICE = "deviceId"
         const val KEY_OUTPUT = "voiceOutput"
+        const val KEY_WEB_PERSON = "webPersonId"
 
         // `adb reverse tcp:5173 tcp:5173` makes the phone's localhost the laptop's,
         // which works over USB with no shared wifi and no LAN IP to chase. 5173 is

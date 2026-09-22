@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { notifyNativeSession, resetNativeSessionForTest } from '../chotuNative.js';
+import { notifyNativeSession, resetNativeSessionForTest, inChotuApp, checkInAnotherPerson } from '../chotuNative.js';
 
 const user = { id: 's1', restaurantId: 'r1' };
 
@@ -43,5 +43,25 @@ describe('notifyNativeSession', () => {
   it('a throwing bridge never breaks the dashboard', () => {
     const win = { Chotu: { sessionReady: () => { throw new Error('boom'); } } };
     expect(notifyNativeSession(user, win)).toBe(false);
+  });
+});
+
+describe('shared phone', () => {
+  beforeEach(() => resetNativeSessionForTest());
+
+  it('checks the person in WITH their name when the app supports it', () => {
+    const personReady = vi.fn();
+    const sessionReady = vi.fn();
+    notifyNativeSession({ id: 's1', restaurantId: 'r1', name: 'Rajesh' }, { Chotu: { personReady, sessionReady } });
+    expect(personReady).toHaveBeenCalledWith('s1', 'r1', 'Rajesh');
+    expect(sessionReady).not.toHaveBeenCalled();
+  });
+
+  it('knows when it runs inside the app, and asks it to check in another person', () => {
+    const checkInAnother = vi.fn();
+    expect(inChotuApp({})).toBe(false);
+    expect(inChotuApp({ Chotu: {} })).toBe(true);
+    checkInAnotherPerson({ Chotu: { checkInAnother } });
+    expect(checkInAnother).toHaveBeenCalled();
   });
 });

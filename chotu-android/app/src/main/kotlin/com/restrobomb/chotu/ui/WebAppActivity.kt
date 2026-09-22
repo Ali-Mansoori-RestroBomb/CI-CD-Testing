@@ -88,13 +88,13 @@ class WebAppActivity : AppCompatActivity() {
                 ChotuBridge(
                     onSpeaking = { ms -> ChotuService.reportSpeaking(this@WebAppActivity, ms) },
                     onSessionReady = { staffId, restaurantId ->
-                        config.restaurantId = restaurantId
-                        // The web app has finished signing in, so the cookie now
-                        // exists and the service can lift a token from it. Called
-                        // on the WebView's JS thread; prompts need the UI thread.
-                        runOnUiThread { requestPermissionsThenStart() }
+                        runOnUiThread { checkIn(staffId, restaurantId, "") }
                     },
                     onOpenSetup = { runOnUiThread { openSetup() } },
+                    onPersonReady = { staffId, restaurantId, name ->
+                        runOnUiThread { checkIn(staffId, restaurantId, name) }
+                    },
+                    onCheckInAnother = { runOnUiThread { checkInAnother() } },
                 ),
                 "Chotu",
             )
@@ -115,6 +115,42 @@ class WebAppActivity : AppCompatActivity() {
     }
 
     private fun openSetup() = startActivity(Intent(this, SetupActivity::class.java))
+
+    /**
+     * The dashboard finished signing someone in. They check in on this phone with
+     * the login they just made — the cookie now in the WebView — and voice starts
+     * (or, if it is running, just adds them). Called on the UI thread: permission
+     * prompts need it.
+     */
+    private fun checkIn(staffId: String, restaurantId: String, name: String) {
+        config.restaurantId = restaurantId
+        config.webPersonId = staffId
+        val cookie = com.restrobomb.chotu.data.authCookieValue(CookieManager.getInstance().getCookie(config.serverUrl))
+        if (cookie != null) {
+            com.restrobomb.chotu.data.PeopleStore(this)
+                .checkIn(com.restrobomb.chotu.data.Person(staffId, restaurantId, name, cookie))
+        }
+        requestPermissionsThenStart()
+        ChotuService.rosterChanged(this)
+    }
+
+    /**
+     * Show the login page for the next person WITHOUT logging the current one out:
+     * only the WebView's copy of the cookie is dropped, so their server session —
+     * and the copy Chotu keeps for them — stays valid.
+     */
+    private fun checkInAnother() {
+        val cm = CookieManager.getInstance()
+        cm.setCookie(config.serverUrl, "${com.restrobomb.chotu.data.AUTH_COOKIE}=; Max-Age=0; Path=/")
+        cm.flush()
+        config.webPersonId = ""
+        web.loadUrl("${config.serverUrl}/login")
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == ACTION_CHECK_IN) checkInAnother()
+    }
 
     override fun onRestart() {
         super.onRestart()
@@ -142,6 +178,9 @@ class WebAppActivity : AppCompatActivity() {
     private fun evaluate(script: String) = web.post { web.evaluateJavascript(script, null) }
 
     companion object {
+        /** Setup's "Check in another person" lands here. */
+        const val ACTION_CHECK_IN = "com.restrobomb.chotu.CHECK_IN"
+
         /**
          * The one live instance, so the service can drive the screen it is already
          * looking at. Null when the app is backgrounded — and that is correct, not a

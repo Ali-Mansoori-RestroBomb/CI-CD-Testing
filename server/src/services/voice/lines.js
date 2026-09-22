@@ -23,6 +23,8 @@ export const LINES = {
   ask_ack_start:        { device: true, text: () => 'Shuru karo.' },
   ack_ok:               { device: true, text: () => 'Theek hai.' },
   ack_not_understood:   { device: true, text: () => 'Samajh nahi aaya.' },
+  // Shared phone, voice not recognised: nothing is written until a known voice answers.
+  ask_who:              { device: true, text: () => 'Kaun bol raha hai?' },
   escalate_no_answer:   { device: true, text: () => 'Jawab nahi mila.' },
   escalate_session_lost:{ device: true, text: () => 'Connection chala gaya.' },
 

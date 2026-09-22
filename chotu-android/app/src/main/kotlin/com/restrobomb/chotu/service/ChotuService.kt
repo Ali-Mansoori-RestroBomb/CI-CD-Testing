@@ -37,10 +37,24 @@ class ChotuService : LifecycleService() {
     private var sco: com.restrobomb.chotu.audio.ScoLink? = null
     private var mic: com.restrobomb.chotu.audio.MicSource? = null
     private var wake: com.restrobomb.chotu.wake.WakeEngine? = null
-    private var socket: SocketIoClient? = null
     private var player: com.restrobomb.chotu.audio.Player? = null
     private var flow: UtteranceFlow? = null
-    private var poster: UtterancePoster? = null
+
+    /**
+     * One per person checked in on this phone: their own session (token from their
+     * own login), their own socket, their own voice session. A single-user phone
+     * is simply a roster of one.
+     */
+    private class Presence(
+        val person: com.restrobomb.chotu.data.Person,
+        val session: com.restrobomb.chotu.data.SessionProvider,
+        val socket: SocketIoClient,
+    )
+    private val presences = LinkedHashMap<String, Presence>()
+    private val people by lazy { com.restrobomb.chotu.data.PeopleStore(this) }
+
+    /** Whose question the open reply window is for (null: none open). */
+    @Volatile private var replyFor: String? = null
 
     /**
      * Speech-end detection, deliberately crude for v1: once woken, capture until a
@@ -54,41 +68,30 @@ class ChotuService : LifecycleService() {
     private var lastWhisperAudio: String? = null
     private val reply = ReplyListener()
     private val bandProbe = com.restrobomb.chotu.audio.BandProbe()
-    private var sessionProvider: com.restrobomb.chotu.data.SessionProvider? = null
 
     /** True from the moment a start is under way, so a second START cannot double the pipeline. */
     private var pipelineStarting = false
     private var lastSco: com.restrobomb.chotu.audio.ScoState = com.restrobomb.chotu.audio.ScoState.Off
 
     private fun startPipeline() {
-        if (pipelineStarting || socket != null) return
+        if (pipelineStarting || player != null) { syncRoster(); return }
         if (androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO)
             != android.content.pm.PackageManager.PERMISSION_GRANTED
         ) {
             updateState(ServiceState.Failed("allow the microphone"))
             return
         }
-        pipelineStarting = true
-        // No native login: the WebView signed in on the real dashboard and left an
-        // auth cookie, which /auth/socket-token exchanges for a bearer token. That is
-        // a network call, so it runs off the main thread — on it, Android throws
-        // NetworkOnMainThreadException (message: null) and voice never starts.
-        val session = com.restrobomb.chotu.data.SessionProvider(config.serverUrl)
-        lifecycleScope.launch {
-            val token = kotlinx.coroutines.withContext(Dispatchers.IO) { session.ensureToken()?.value }
-            if (token == null) {
-                pipelineStarting = false
-                updateState(ServiceState.Failed("sign in on the dashboard first"))
-                return@launch
-            }
-            sessionProvider = session
-            buildPipeline(token)
-            pipelineStarting = false
+        if (people.all().isEmpty()) {
+            updateState(ServiceState.Failed("sign in on the dashboard first"))
+            return
         }
+        pipelineStarting = true
+        buildPipeline()
+        pipelineStarting = false
+        syncRoster()
     }
 
-    private fun buildPipeline(token: String) {
-
+    private fun buildPipeline() {
         player = com.restrobomb.chotu.audio.Player(
             playClip = { tag ->
                 when {
@@ -99,44 +102,11 @@ class ChotuService : LifecycleService() {
                         }
                     tag.startsWith("audio:") ->
                         lastWhisperAudio?.let { com.restrobomb.chotu.audio.AudioOut.playBase64Wav(it) }
+                    tag.startsWith("file:") ->
+                        runCatching { com.restrobomb.chotu.audio.AudioOut.playWav(java.io.File(tag.removePrefix("file:")).readBytes()) }
                 }
             },
             hasAsset = { runCatching { assets.open("lines/$it.wav").close() }.isSuccess },
-        )
-
-        socket = SocketIoClient(
-            serverUrl = config.serverUrl,
-            token = token,
-            // Refreshed from the dashboard's login cookie before every reconnect.
-            tokenProvider = { sessionProvider?.ensureToken()?.value },
-            deviceId = config.deviceId,
-            stationName = config.stationName,
-            onWhisper = { whisper ->
-                // Player's playClip contract is a tag, not a payload; stash the audio
-                // for the tts branch to pick up. Safe because Player serialises lines.
-                lastWhisperAudio = whisper.audio
-                // A question: listen for the answer with no wake word. Opened before
-                // playback; ReplyListener ignores everything until Chotu has finished.
-                whisper.replyWindowSec?.let { reply.open(System.currentTimeMillis(), it * 1000L) }
-                player?.play(whisper)
-            },
-            // Pushed on every register, so it arrives on the socket's thread.
-            onPrefs = { output -> android.os.Handler(mainLooper).post { onPrefs(output) } },
-            onConn = { conn ->
-                if (conn is SocketIoClient.ConnState.Failed) {
-                    updateState(ServiceState.Failed(conn.reason))
-                }
-            },
-        ).also { it.connect() }
-
-        poster = UtterancePoster(
-            baseUrl = config.serverUrl,
-            sessionCookie = {
-                com.restrobomb.chotu.data.authCookieValue(
-                    android.webkit.CookieManager.getInstance().getCookie(config.serverUrl),
-                )
-            },
-            restaurantId = config.restaurantId,
         )
 
         val wakeSession = com.restrobomb.chotu.wake.OnnxWakeSession.fromAsset(this)
@@ -153,12 +123,144 @@ class ChotuService : LifecycleService() {
         )
 
         flow = UtteranceFlow(
-            post = { pcm -> lifecycleScope.launch(Dispatchers.IO) { applyAction(poster?.post(pcm)) } },
+            post = { pcm -> lifecycleScope.launch(Dispatchers.IO) { postUtterance(pcm) } },
             isWakeReady = { wake?.ready == true },
             isSpeaking = { player?.isSpeaking == true },
         )
 
         startAudio()
+    }
+
+    /** The cookie to act as [p] with: the WebView's live one if it is them (fresher), else theirs from check-in. */
+    private fun cookieFor(p: com.restrobomb.chotu.data.Person): String {
+        if (p.staffId == config.webPersonId) {
+            com.restrobomb.chotu.data.authCookieValue(
+                android.webkit.CookieManager.getInstance().getCookie(config.serverUrl),
+            )?.let { return it }
+        }
+        return p.cookie
+    }
+
+    /**
+     * Bring the live presences in line with who is checked in: connect newcomers,
+     * disconnect whoever checked out. Token fetches are network calls, so off the
+     * main thread.
+     */
+    private fun syncRoster() {
+        val roster = people.all()
+        val wanted = roster.map { it.staffId }.toSet()
+        presences.keys.filter { it !in wanted }.forEach { id ->
+            presences.remove(id)?.socket?.disconnect()
+            android.util.Log.i(TAG, "checked out: $id")
+        }
+        for (p in roster.filter { it.staffId !in presences }) {
+            val session = com.restrobomb.chotu.data.SessionProvider(
+                config.serverUrl,
+                cookieFor = { _ -> "${com.restrobomb.chotu.data.AUTH_COOKIE}=${cookieFor(p)}" },
+            )
+            lifecycleScope.launch {
+                val token = kotlinx.coroutines.withContext(Dispatchers.IO) { session.ensureToken()?.value }
+                if (token == null) {
+                    android.util.Log.w(TAG, "no session for ${p.name} — their login has expired; check in again")
+                    if (presences.isEmpty()) updateState(ServiceState.Failed("sign in on the dashboard first"))
+                    return@launch
+                }
+                if (presences.containsKey(p.staffId)) return@launch
+                val socket = SocketIoClient(
+                    serverUrl = config.serverUrl,
+                    token = token,
+                    // Refreshed from THIS person's login before every reconnect.
+                    tokenProvider = { session.ensureToken()?.value },
+                    deviceId = config.deviceId,
+                    stationName = config.stationName,
+                    onWhisper = { whisper -> onWhisperFor(p, whisper) },
+                    // Pushed on every register, so it arrives on the socket's thread.
+                    onPrefs = { output -> android.os.Handler(mainLooper).post { onPrefs(output) } },
+                    onConn = { conn ->
+                        if (conn is SocketIoClient.ConnState.Failed) updateState(ServiceState.Failed(conn.reason))
+                    },
+                ).also { it.connect() }
+                presences[p.staffId] = Presence(p, session, socket)
+                android.util.Log.i(TAG, "checked in: ${p.name} (${presences.size} on this phone)")
+                launch(Dispatchers.IO) { ensureNameClip(p) }
+            }
+        }
+    }
+
+    private fun nameClip(staffId: String) = java.io.File(java.io.File(filesDir, "names").apply { mkdirs() }, "$staffId.wav")
+
+    /** "Rajesh," rendered once per person, so a shared phone can say whom a line is for. */
+    private fun ensureNameClip(p: com.restrobomb.chotu.data.Person) {
+        val file = nameClip(p.staffId)
+        if (file.exists() || p.name.isBlank()) return
+        runCatching {
+            val conn = (java.net.URL("${config.serverUrl}/api/v1/restaurants/${p.restaurantId}/floor/voice/speak")
+                .openConnection() as java.net.HttpURLConnection).apply {
+                requestMethod = "POST"; doOutput = true; connectTimeout = 8000; readTimeout = 15000
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Cookie", "${com.restrobomb.chotu.data.AUTH_COOKIE}=${cookieFor(p)}")
+            }
+            conn.outputStream.use { it.write(org.json.JSONObject().put("text", "${p.name.split(' ').first()},").toString().toByteArray()) }
+            if (conn.responseCode in 200..299) {
+                val b64 = org.json.JSONObject(conn.inputStream.bufferedReader().readText()).optString("audioBase64")
+                if (b64.isNotEmpty()) file.writeBytes(android.util.Base64.decode(b64, android.util.Base64.DEFAULT))
+            } else {
+                android.util.Log.w(TAG, "name clip for ${p.name}: HTTP ${conn.responseCode}")
+            }
+            conn.disconnect()
+        }.onFailure { android.util.Log.w(TAG, "name clip for ${p.name} failed: ${it.message}") }
+    }
+
+    private fun onWhisperFor(p: com.restrobomb.chotu.data.Person, whisper: Whisper) {
+        // Player's playClip contract is a tag, not a payload; stash the audio
+        // for the tts branch to pick up. Safe because Player serialises lines.
+        lastWhisperAudio = whisper.audio
+        // A question: listen for the answer with no wake word — and remember whose.
+        whisper.replyWindowSec?.let {
+            replyFor = p.staffId
+            reply.open(System.currentTimeMillis(), it * 1000L)
+        }
+        // On a shared phone every line says whom it is for.
+        if (presences.size > 1) {
+            val clip = nameClip(p.staffId)
+            if (clip.exists()) player?.play(Whisper(mode = "file", lineId = clip.absolutePath))
+        }
+        player?.play(whisper)
+    }
+
+    /**
+     * Who spoke this utterance. One person on the phone: them. Several: the
+     * voiceprint decides (slice C); until it can, nobody — and the caller asks
+     * "Kaun bol raha hai?" rather than crediting the wrong person.
+     */
+    private fun speakerOf(pcm: FloatArray): com.restrobomb.chotu.data.Person? {
+        val here = presences.values.map { it.person }
+        if (here.size == 1) return here.first()
+        return identifySpeaker?.invoke(pcm, here)
+    }
+
+    /** Slice C plugs voiceprint identification in here. */
+    private var identifySpeaker: ((FloatArray, List<com.restrobomb.chotu.data.Person>) -> com.restrobomb.chotu.data.Person?)? = null
+
+    private fun postUtterance(pcm: FloatArray) {
+        val speaker = speakerOf(pcm)
+        if (speaker == null) {
+            android.util.Log.i(TAG, "shared phone: could not tell who spoke — asking")
+            askWho()
+            return
+        }
+        val poster = UtterancePoster(
+            baseUrl = config.serverUrl,
+            sessionCookie = { cookieFor(speaker) },
+            restaurantId = speaker.restaurantId,
+        )
+        applyAction(poster.post(pcm))
+    }
+
+    /** "Kaun bol raha hai?" — and listen again briefly for the same question's answer. */
+    private fun askWho() {
+        player?.play(Whisper(mode = "device", lineId = "ask_who"))
+        if (replyFor != null) reply.open(System.currentTimeMillis(), ASK_WHO_WINDOW_MS)
     }
 
     private val audioManager get() = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
@@ -212,7 +314,7 @@ class ChotuService : LifecycleService() {
     private fun onPrefs(output: String) {
         val changed = output != config.voiceOutput
         config.voiceOutput = output
-        if (!changed || socket == null) return
+        if (!changed || presences.isEmpty()) return
         android.util.Log.i(TAG, "voice output → $output; rerouting")
         stopAudio()
         startAudio()
@@ -284,7 +386,9 @@ class ChotuService : LifecycleService() {
     private fun stopPipeline() {
         stopAudio()
         wake?.close(); wake = null
-        socket?.disconnect(); socket = null
+        presences.values.forEach { it.socket.disconnect() }
+        presences.clear()
+        player = null
         capturing = false
         captured.clear()
         pipelineStarting = false
@@ -325,9 +429,13 @@ class ChotuService : LifecycleService() {
                     },
                 )
             }
+            ACTION_ROSTER -> {
+                // Someone checked in or out: connect / disconnect just them.
+                if (player == null) startPipeline() else syncRoster()
+            }
             ACTION_SPEAKING -> {
                 val ms = intent.getIntExtra(EXTRA_SPEAKING_MS, 0)
-                if (ms > 0) socket?.notifySpeaking(ms)
+                if (ms > 0) presences[config.webPersonId]?.socket?.notifySpeaking(ms)
             }
             else -> {
                 updateState(ServiceState.Connecting)
@@ -384,6 +492,7 @@ class ChotuService : LifecycleService() {
         const val ACTION_MUTE = "com.restrobomb.chotu.MUTE"
         const val ACTION_UNMUTE = "com.restrobomb.chotu.UNMUTE"
         const val ACTION_SPEAKING = "com.restrobomb.chotu.SPEAKING"
+        const val ACTION_ROSTER = "com.restrobomb.chotu.ROSTER"
         const val EXTRA_SPEAKING_MS = "speakingMs"
 
         /** The dashboard saw the user talking or typing — defer routine whispers. */
@@ -403,6 +512,14 @@ class ChotuService : LifecycleService() {
         /** ~5 quiet frames at 1024 samples ≈ 320 ms — long enough to survive a pause mid-sentence. */
         private const val QUIET_FRAMES_TO_END = 5
         private const val MAX_UTTERANCE_SEC = 8
+        /** After "Kaun bol raha hai?", how long the same question stays answerable. */
+        private const val ASK_WHO_WINDOW_MS = 10_000L
+
+        /** Someone checked in or out on this phone. */
+        fun rosterChanged(context: Context) {
+            val i = Intent(context, ChotuService::class.java).setAction(ACTION_ROSTER)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(i) else context.startService(i)
+        }
 
         fun start(context: Context) {
             val i = Intent(context, ChotuService::class.java).setAction(ACTION_START)
