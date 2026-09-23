@@ -1,4 +1,4 @@
-import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
+import { S3Client, PutObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
 
 const R2_ACCESS_KEY_ID = process.env.R2_ACCESS_KEY_ID;
 const R2_SECRET_ACCESS_KEY = process.env.R2_SECRET_ACCESS_KEY;
@@ -100,6 +100,12 @@ export async function putPublicObject({ key, body, contentType }) {
   }
   await storage.client.send(new PutObjectCommand(input));
   return buildPublicUrlForKey(key, storage);
+}
+
+export async function deletePublicObject(key) {
+  const storage = getObjectStorage();
+  if (storage.mode === 'none') throw new Error('No object storage configured');
+  await storage.client.send(new DeleteObjectCommand({ Bucket: storage.bucket, Key: key }));
 }
 
 export function isR2Active() {

@@ -17,6 +17,7 @@ import AskSpotlight from '../components/owner/AskSpotlight.jsx';
 import AskPanel from '../components/owner/AskPanel.jsx';
 import AgentStatusPill from '../components/owner/AgentStatusPill.jsx';
 import PrinterModeMigrationBanner from '../components/owner/PrinterModeMigrationBanner.jsx';
+import PrintFailureBanner from '../components/PrintFailureBanner.jsx';
 import { RestaurantProvider } from '../context/RestaurantContext.jsx';
 import ShortcutsPanel from '../components/owner/ShortcutsPanel.jsx';
 import useGoToShortcuts from '../hooks/useGoToShortcuts.js';
@@ -101,6 +102,17 @@ const NAV_GROUPS = [
   { section: 'Team', links: [
     { to: '/staff', label: 'Team', roles: ['owner', 'manager'] },
     { to: '/riders', label: 'Riders', feature: 'delivery', roles: ['owner', 'manager'] },
+    // `feature` is the plan gate (Growth+), `flag` the per-outlet switch — both
+    // must be on, matching the server, where requirePlanFeature('hr') and
+    // requireHrFlag both sit in front of every /hr/* route. New feature, ships
+    // dark, Sip & Kush first.
+    { to: '/hr/attendance', label: 'Attendance', feature: 'hr', flag: 'hrms', roles: ['owner', 'manager'] },
+    { to: '/hr/people', label: 'People', feature: 'hr', flag: 'hrms', roles: ['owner', 'manager'] },
+    { to: '/hr/adjustments', label: 'Adjustments', feature: 'hr', flag: 'hrms', roles: ['owner', 'manager'] },
+    // Owner-only, unlike its three neighbours: the server refuses a manager on
+    // every payroll endpoint including the GETs, because each line carries a
+    // wage and `hr:view` cannot hide a column.
+    { to: '/hr/payroll', label: 'Payroll', feature: 'hr', flag: 'hrms', roles: ['owner'] },
   ]},
   { section: 'Guests', links: [
     { to: '/customers', label: 'Customers', roles: ['owner', 'manager'] },
@@ -589,6 +601,11 @@ export default function OwnerLayout() {
             agentStatusPill={<AgentStatusPill printerType={restaurant?.settings?.printerType} />}
             headerRight={askBarShown ? null : bellEl}
             groupBar={<GroupBanner />}
+            // Failed-print banner, only for stores with flags.printFailureAlerts.
+            // Deliberately on every OwnerLayout page INCLUDING /kitchen: the
+            // kitchen is who misses the tickets when the KOT printer stops
+            // (list-only for the kitchen role; paired TVs use KdsDeviceLayout).
+            alertBar={restaurant?.flags?.printFailureAlerts ? <PrintFailureBanner /> : null}
             topBar={askBarShown ? <div className="hidden md:block"><AskSpotlight onAsk={handleAskFromSpotlight} rightSlot={bellEl} /></div> : null}
             ticker={
               restaurant && ['owner', 'manager', 'cashier'].includes(role) && (
