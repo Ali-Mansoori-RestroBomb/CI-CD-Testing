@@ -20,6 +20,7 @@ function fmt12(h) {
 export async function runPeakPrepWhatsAppTick() {
   const restaurants = await Restaurant.find({
     isSuspended: { $ne: true },
+    isTestStore: { $ne: true },
     segment: 'qsr',
     'owner.phone': { $exists: true, $ne: '' },
   })
