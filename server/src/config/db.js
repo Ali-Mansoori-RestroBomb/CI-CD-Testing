@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import LedgerLock from '../models/LedgerLock.js';
 
 const connectDB = async () => {
   // Dev safety: opt in with USE_DEV_DB=1 to connect to MONGODB_URI_DEV (e.g. the
@@ -28,6 +29,26 @@ const connectDB = async () => {
     });
     const { host, port, name } = conn.connection;
     console.log(`MongoDB connected: host=${host} port=${port} name=${name}${useDev ? '  [DEV DB — USE_DEV_DB=1]' : ''}`);
+
+    // Assert the pay-ledger lease's unique index on `key` — the entire basis of
+    // the concurrency guarantee in ledgerLock.service.js. If it is absent,
+    // `acquireOnce` upsert never sees a duplicate-key error; every caller
+    // believes it holds the lease; concurrent approvals of one person's
+    // repayments interleave silently; pay is over-recovered. No error surfaces
+    // anywhere, just wrong money.
+    //
+    // Use `createIndexes()` not `init()`: the latter honours the `autoIndex`
+    // connection option and skips the build silently if `autoIndex: false`
+    // (production hardening this repo already applies). The lease guard must
+    // survive that hardening or else not start.
+    //
+    // Idempotent, and deliberately fatal.
+    try {
+      await LedgerLock.createIndexes();
+    } catch (err) {
+      console.error('Pay-ledger lock index could not be built — refusing to start:', err.message);
+      process.exit(1);
+    }
   } catch (err) {
     console.error('MongoDB connection error:', err.message);
     process.exit(1);

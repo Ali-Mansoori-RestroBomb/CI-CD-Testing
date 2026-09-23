@@ -30,6 +30,8 @@ import Session from '../models/Session.js';
 import { getNextToken } from './token.service.js';
 import { businessDayKey } from '../utils/analyticsPeriod.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
+import { lockYesterdayForAllRestaurants } from './attendanceDayLock.service.js';
+import { purgeExpiredSelfies } from './selfiePurge.service.js';
 
 const FORTY_EIGHT_HOURS_MS = 48 * 60 * 60 * 1000;
 const THIRTY_MIN_MS = 30 * 60 * 1000;
@@ -169,6 +171,47 @@ export function startDigestCron() {
     { timezone: 'Asia/Kolkata' }
   );
   console.log('[cron] Daily pulse cron started (6 AM Asia/Kolkata)');
+}
+
+/** 00:20 IST — safely past the business-day boundary and any late drawer close.
+ *  Deliberately NOT gated on any plan feature — see the doc comment on
+ *  `lockYesterdayForAllRestaurants` in attendanceDayLock.service.js. */
+export function startAttendanceLockCron() {
+  cron.schedule(
+    '20 0 * * *',
+    async () => {
+      try {
+        const { locked } = await lockYesterdayForAllRestaurants(new Date());
+        if (locked) console.log(`[attendance-lock] locked ${locked} day(s)`);
+      } catch (err) {
+        console.error('[attendance-lock] sweep failed:', err.message);
+      }
+    },
+    { timezone: 'Asia/Kolkata' }
+  );
+  console.log('[cron] Attendance lock cron started (00:20 Asia/Kolkata)');
+}
+
+/** 03:40 IST — off the 00:20 attendance lock and the other nightly jobs.
+ *  Deliberately NOT plan-gated, same reasoning as the attendance lock: this is
+ *  a data-retention obligation (DPDP Act 2023), not a paid feature, so it must
+ *  run for every store regardless of plan tier. */
+export function startSelfiePurgeCron() {
+  cron.schedule(
+    '40 3 * * *',
+    async () => {
+      try {
+        const r = await purgeExpiredSelfies();
+        if (r.purged || r.failed) {
+          console.log(`[selfie-purge] scanned=${r.scanned} purged=${r.purged} failed=${r.failed}`);
+        }
+      } catch (err) {
+        console.error('[selfie-purge] run failed:', err.message);
+      }
+    },
+    { timezone: 'Asia/Kolkata' }
+  );
+  console.log('[cron] Selfie purge cron started (03:40 Asia/Kolkata)');
 }
 
 export function startMoodPresetsCron() {

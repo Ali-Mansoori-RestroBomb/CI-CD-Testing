@@ -624,6 +624,86 @@ const RestaurantSchema = new Schema(
       zonePricing: { type: Schema.Types.Mixed, default: undefined },
       /** Per-type notification prefs (enabled/sound/volume/tone/reAlertMinutes). Defaults applied on read via mergeNotificationSettings(). */
       notifications: { type: Schema.Types.Mixed, default: {} },
+      /**
+       * The per-store A-vs-B switch. `enabled: false` means attendance is
+       * manager-marked (project A) and the kiosk refuses to mark.
+       *
+       * fenceMeters is stored rather than hard-coded — not as a feature, but
+       * because a store whose counter sits in a basement will need it changed
+       * and a code deploy is the wrong tool for that.
+       */
+      hrSelfMarking: {
+        enabled: { type: Boolean, default: false },
+        // max mirrors HR_FENCE_MAX_METERS in restaurant.controller.js. Without
+        // a maximum a fence of 50,000 m saves happily, and since the rule is
+        // `distance - accuracy > fenceMeters`, that is a fence which accepts a
+        // mark from the next town while still reading as switched on.
+        fenceMeters: { type: Number, default: 10, min: 1, max: 200 },
+      },
+
+      /**
+       * C2's deduction rules (spec: 2026-09-18-hrms-payroll-run-design.md).
+       *
+       * A closed set of named knobs, not a rule list and not a condition
+       * builder: adding a rule means shipping code, which is the trade taken
+       * deliberately — a general DSL is where this feature reliably balloons
+       * and no restaurant has asked for one.
+       *
+       * The defaults MIRROR `PAYROLL_RULE_DEFAULTS` in
+       * services/payrollRules.service.js and must stay identical. They are
+       * restated rather than imported because that module is pure and must
+       * never be reachable from a mongoose file; the guard against drift is
+       * payrollRules.endpoint.test.js, which asserts an unsaved restaurant
+       * reads exactly the engine's defaults.
+       *
+       * Owner-only, through GET/PUT /:restaurantId/hr/payroll/rules. NOT
+       * through PATCH /restaurants/me, which is owner-or-manager and whose
+       * settings block has no whitelist — see the `delete incoming.payroll`
+       * in restaurant.controller.js and payrollSettingsGuard.test.js.
+       *
+       * Wrapped in `type: { ... }, default: undefined` rather than left as a
+       * bare nested object (contrast `hrSelfMarking` above): a bare nested
+       * object's per-field defaults are materialised into the document the
+       * moment ANY restaurant is created, before any owner ever visits the
+       * rules screen — verified against this exact schema with mongodb-memory-
+       * server. That would make `absenceDeduction` read back as `'full_day'`
+       * on a restaurant that has never saved rules, which is indistinguishable
+       * from a save the owner never made and breaks
+       * payrollRules.endpoint.test.js's "a value outside the enum is refused
+       * ... and nothing is written" case. `default: undefined` keeps the whole
+       * object absent until `putRules` explicitly writes it — the same reason
+       * `kitchen.stations` and `serviceAreas` above use `type: [...], default:
+       * undefined` instead of a bare array. The per-field defaults below are
+       * unchanged and still mirror `PAYROLL_RULE_DEFAULTS` exactly.
+       *
+       * `type: { ... }` also makes this an embedded SUBDOCUMENT under the
+       * hood (`Restaurant.schema.path('settings.payroll').schema` exists),
+       * which by default carries its own `_id`. `_id: false` turns that off:
+       * without it, assigning a whole `settings.payroll` object literal (as
+       * opposed to `putRules`'s dotted `$set`, which never touches `_id`)
+       * bakes a spurious ObjectId into `settings.payroll._id` on save. No
+       * code path does that today, but a seed script or import utility could.
+       */
+      payroll: {
+        type: {
+          lateGraceMinutes: { type: Number, default: 10, min: 0, max: 720 },
+          latesPerDayCut: { type: Number, default: 3, min: 0, max: 31 },
+          absenceDeduction: { type: String, enum: ['full_day', 'none'], default: 'full_day' },
+          halfDayThresholdHours: { type: Number, default: 4, min: 0, max: 24 },
+          overtimeMultiplier: { type: Number, default: 1.5, min: 0, max: 5 },
+          paidLeavePerYear: { type: Number, default: 12, min: 0, max: 365 },
+          leaveResetOn: {
+            type: String,
+            enum: ['financial_year', 'calendar_year', 'joining_anniversary'],
+            default: 'financial_year',
+          },
+          monthlyDaysBasis: { type: String, enum: ['calendar', 'fixed_30'], default: 'calendar' },
+          advanceRecoveryMode: { type: String, enum: ['full', 'capped_percent'], default: 'full' },
+          advanceRecoveryMaxPercent: { type: Number, default: 50, min: 0, max: 100 },
+        },
+        default: undefined,
+        _id: false,
+      },
     },
     onboarding: {
       phase: {
@@ -895,6 +975,29 @@ const RestaurantSchema = new Schema(
       }],
       default: undefined,
     },
+    /**
+     * Paired HR self-marking kiosks — the shared counter tablets staff mark
+     * themselves on. Mirrors kdsDevices field for field, and for the same
+     * reason: the device is unattended between marks, so a 24h user JWT would
+     * drop it out mid-service and someone would retype a password on a shared
+     * screen.
+     *
+     * Security note: token is plaintext, parity with kdsDevices[].token.
+     * TODO(print-agent-v2): hash at rest alongside that migration.
+     */
+    hrKiosks: {
+      type: [{
+        _id: false,
+        token: { type: String, required: true },
+        // Required for the same reason as kdsDevices.deviceId: revocation
+        // $pulls by deviceId, and without it the row cannot be targeted.
+        deviceId: { type: String, required: true },
+        deviceLabel: { type: String, maxlength: 80 },
+        lastSeenAt: { type: Date },
+        createdAt: { type: Date, default: Date.now },
+      }],
+      default: undefined,
+    },
     isTestStore: { type: Boolean, default: false },
     healthScore: { type: Number, default: null },
     healthScoreHistory: [{
@@ -955,6 +1058,11 @@ const RestaurantSchema = new Schema(
     /** Owner-dismissable banner flags (key → bool). false = show banner; true = dismissed; absent = never shown. */
     dismissedFlags: { type: Schema.Types.Mixed, default: undefined },
     flags: {
+      /** Employee records + the daily attendance register (HRMS project A).
+       *  Stacks ON TOP of the `hr` plan feature — a Growth+ store still sees
+       *  nothing until this is switched on for it. New feature, ships dark,
+       *  Sip & Kush first; see src/scripts/set-store-flag.js. */
+      hrms: { type: Boolean, default: false },
       unifiedInventory: { type: Boolean, default: false },
       unifiedInventoryPage: { type: Boolean, default: false },
       spotMapOrdering: { type: Boolean, default: false },
@@ -1208,6 +1316,13 @@ RestaurantSchema.index({ 'printAgents.token': 1 }, { sparse: true });
  *  which stayed non-unique for historical reasons.
  *  Sparse — only restaurants with paired screens are indexed. */
 RestaurantSchema.index({ 'kdsDevices.token': 1 }, { unique: true, sparse: true });
+
+/** Unique multikey index on hrKiosks[].token — requireHrKiosk resolves this token
+ *  to a tenant on every mark, so a collision (e.g. a restaurant doc cloned for a
+ *  chain-branch seed, carrying its hrKiosks along) would silently let a tablet in
+ *  outlet A write attendance into outlet B. Same reasoning, same shape, as the
+ *  kdsDevices.token index directly above. */
+RestaurantSchema.index({ 'hrKiosks.token': 1 }, { unique: true, sparse: true });
 
 /** Connect: unique multikey index on connectAgents[].token — collisions across tenants must fail loudly at write time. */
 RestaurantSchema.index({ 'connectAgents.token': 1 }, { unique: true, sparse: true });

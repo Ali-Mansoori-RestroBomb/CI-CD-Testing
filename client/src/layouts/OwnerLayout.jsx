@@ -102,6 +102,17 @@ const NAV_GROUPS = [
   { section: 'Team', links: [
     { to: '/staff', label: 'Team', roles: ['owner', 'manager'] },
     { to: '/riders', label: 'Riders', feature: 'delivery', roles: ['owner', 'manager'] },
+    // `feature` is the plan gate (Growth+), `flag` the per-outlet switch — both
+    // must be on, matching the server, where requirePlanFeature('hr') and
+    // requireHrFlag both sit in front of every /hr/* route. New feature, ships
+    // dark, Sip & Kush first.
+    { to: '/hr/attendance', label: 'Attendance', feature: 'hr', flag: 'hrms', roles: ['owner', 'manager'] },
+    { to: '/hr/people', label: 'People', feature: 'hr', flag: 'hrms', roles: ['owner', 'manager'] },
+    { to: '/hr/adjustments', label: 'Adjustments', feature: 'hr', flag: 'hrms', roles: ['owner', 'manager'] },
+    // Owner-only, unlike its three neighbours: the server refuses a manager on
+    // every payroll endpoint including the GETs, because each line carries a
+    // wage and `hr:view` cannot hide a column.
+    { to: '/hr/payroll', label: 'Payroll', feature: 'hr', flag: 'hrms', roles: ['owner'] },
   ]},
   { section: 'Guests', links: [
     { to: '/customers', label: 'Customers', roles: ['owner', 'manager'] },
