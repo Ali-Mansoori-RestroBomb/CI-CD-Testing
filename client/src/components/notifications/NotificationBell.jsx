@@ -33,6 +33,7 @@ export default function NotificationBell({
   markAllRead: pMarkAllRead,
   muted: pMuted,
   setMuted: pSetMuted,
+  error: pError,
   // Optional controlled open state (lets ticker/parent open the panel)
   open: pOpen,
   onOpenChange: pOnOpenChange,
@@ -52,6 +53,7 @@ export default function NotificationBell({
   const markAllRead = controlled ? pMarkAllRead : hook.markAllRead;
   const muted       = controlled ? pMuted       : hook.muted;
   const setMuted    = controlled ? pSetMuted    : hook.setMuted;
+  const error       = controlled ? pError       : hook.error;
 
   const [openLocal, setOpenLocal] = useState(false);
   const open    = pOpen !== undefined ? pOpen    : openLocal;
@@ -109,6 +111,7 @@ export default function NotificationBell({
           markAllRead={markAllRead}
           muted={muted}
           setMuted={setMuted}
+          error={error}
           onClose={() => setOpen(false)}
           spotMapOrdering={spotMapOrdering}
         />

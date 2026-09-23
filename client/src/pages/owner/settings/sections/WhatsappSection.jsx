@@ -39,6 +39,8 @@ export default function WhatsappSection({ restaurant, refetch, notify }) {
   const wa = restaurant?.settings?.whatsapp || {};
 
   const [status, setStatus] = useState('loading');
+  const [safeMode, setSafeMode] = useState(false);
+  const [safeModeDaysLeft, setSafeModeDaysLeft] = useState(0);
   const [qr, setQr] = useState(null);
   const [linking, setLinking] = useState(false);
   const [ebill, setEbill] = useState(wa.ebillEnabled ?? false);
@@ -55,7 +57,9 @@ export default function WhatsappSection({ restaurant, refetch, notify }) {
 
   useEffect(() => {
     if (!rid) return;
-    getWhatsappStatus(rid).then((d) => setStatus(d.status)).catch(() => setStatus('logged_out'));
+    getWhatsappStatus(rid)
+      .then((d) => { setStatus(d.status); setSafeMode(!!d.safeMode); setSafeModeDaysLeft(Number(d.safeModeDaysLeft) || 0); })
+      .catch(() => setStatus('logged_out'));
     return stopPolling;
   }, [rid]);
 
@@ -190,6 +194,19 @@ export default function WhatsappSection({ restaurant, refetch, notify }) {
           <p className="text-xs text-amber-600">E-bills will start sending once your number is connected above.</p>
         )}
       </div>
+
+      {/* BUG-013: while the number is warming up, EVERY e-bill goes out with the
+          safe-mode wording and no link or PDF, regardless of the templates below
+          — an anti-ban measure (see server's ebillDelivery.js), not a setting.
+          Without this notice an owner who edits "Bill message" below has no way
+          to know why nothing changes. */}
+      {safeMode && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+          Your number is still warming up — {safeModeDaysLeft} day{safeModeDaysLeft === 1 ? '' : 's'} left. To protect it
+          from a WhatsApp ban, e-bills send as the safe-mode text below only — no link or invoice attached.
+          The Bill message below will start being used once warm-up ends.
+        </div>
+      )}
 
       {/* Customizable e-bill message wording — replaces the native PDF attachment;
           the link points to the hosted invoice PDF for this bill. */}

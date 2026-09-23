@@ -935,7 +935,17 @@ function PurchaseOrdersSection({ restaurantId, restaurantName, prefillItems }) {
           ingredients={ingredients}
           suppliers={suppliers}
           onGroupDone={(createdPo, supplierId) => {
-            fetchAll();
+            // BUG-017: this used to call fetchAll() here too. fetchAll sets
+            // loading:true, which makes THIS component early-return a
+            // skeleton — unmounting BatchDraftPanel mid-batch. Its progress
+            // lives in useState(() => groups...) seeded from a prop, so the
+            // remount reset every group (including ones already ordered)
+            // back to "pending", while the orphaned old instance's createAll
+            // loop kept posting invisibly in the background. Net effect: POs
+            // did get created, but the owner watched the panel flicker and
+            // show already-ordered items as still pending — indistinguishable
+            // from "nothing happened", and an invitation to order it twice.
+            // One refresh, once, after the WHOLE batch (onAllDone) is enough.
             if (createdPo && (createdPo._id || createdPo.poNumber)) {
               setJustCreatedPo({ ...createdPo, supplierId: createdPo.supplierId ?? supplierId });
             }

@@ -273,6 +273,81 @@ describe('OrderSupplies — prefillItems from route state', () => {
   });
 });
 
+// BUG-017 (bug tracker): "Creating multiple Orders simultaneously from Restock" —
+// "Click on Start Order, Will Automatically select the items and supplier and
+// Create All Order. Actual: These functionality is not working and UI is
+// flickered." Root cause: onGroupDone (fired after EACH group's PO posts, not
+// just the last) called the section's fetchAll(), which sets loading:true and
+// unmounts BatchDraftPanel entirely (its parent early-returns a skeleton while
+// loading) — the panel's per-group progress lives in useState(() => ...), so
+// remounting resets every group back to "not done", and the still-running
+// createAll loop (in the now-orphaned old component instance) keeps going
+// invisibly while the visible, freshly-mounted panel looks like nothing
+// happened. On a >1-supplier batch, this can plausibly read as "did nothing"
+// or duplicate a PO if the confused owner clicks Create all again.
+describe('OrderSupplies — batch panel: Create all across multiple suppliers', () => {
+  it('creates a PO for every group, not just the first', async () => {
+    mockLocationState = {
+      prefillItems: [
+        { ingredientId: 'ing-1', name: 'Flour', qty: 10 }, // groups under ABC Supplies
+        { ingredientId: 'ing-2', name: 'Sugar', qty: 5 },  // no supplierId — its own group
+      ],
+    };
+
+    render(<OrderSupplies />);
+    await waitFor(() => expect(screen.getByText('Create all')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByText('Create all'));
+
+    await waitFor(() => {
+      const poPosts = mockAxiosPost.mock.calls.filter(([url]) => url.includes('purchase-orders'));
+      expect(poPosts).toHaveLength(2);
+    });
+  });
+
+  it('does not re-fetch (and so does not flicker/unmount the panel) between groups mid-batch', async () => {
+    mockLocationState = {
+      prefillItems: [
+        { ingredientId: 'ing-1', name: 'Flour', qty: 10 },
+        { ingredientId: 'ing-2', name: 'Sugar', qty: 5 },
+      ],
+    };
+
+    // Control the first PO's POST so we can inspect state strictly BETWEEN
+    // group 0 finishing and group 1 starting — the exact window in which the
+    // old code's onGroupDone => fetchAll() unmounted and reset the panel.
+    let resolveFirstPost;
+    const firstPostGate = new Promise((r) => { resolveFirstPost = r; });
+    let postCount = 0;
+    mockAxiosPost.mockImplementation((url) => {
+      if (url.includes('purchase-orders')) {
+        postCount += 1;
+        if (postCount === 1) return firstPostGate.then(() => ({ data: { order: { _id: 'po-new-1', poNumber: 'PO-0004' } } }));
+        return Promise.resolve({ data: { order: { _id: 'po-new-2', poNumber: 'PO-0005' } } });
+      }
+      return Promise.resolve({ data: {} });
+    });
+
+    render(<OrderSupplies />);
+    await waitFor(() => expect(screen.getByText('Create all')).toBeInTheDocument());
+
+    const getCallsBefore = mockAxiosGet.mock.calls.length;
+    fireEvent.click(screen.getByText('Create all'));
+
+    resolveFirstPost();
+    // Let the first group's promise chain (setGroupStates + onGroupDone) settle.
+    await waitFor(() => expect(postCount).toBeGreaterThanOrEqual(1));
+    await new Promise((r) => setTimeout(r, 0));
+
+    // The bug: onGroupDone called fetchAll() (3 more GETs) after EVERY group,
+    // not just the last — which is what unmounted/reset the panel mid-batch.
+    // In this test both groups finish inside the same wait window, so ONE
+    // legitimate refresh (onAllDone, once, at the true end) is expected and
+    // fine; the bug multiplied that by the group count instead.
+    expect(mockAxiosGet.mock.calls.length).toBe(getCallsBefore + 3);
+  });
+});
+
 describe('OrderSupplies — no emoji', () => {
   it('contains no emoji characters in rendered output', async () => {
     render(<OrderSupplies />);
