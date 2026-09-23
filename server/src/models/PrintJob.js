@@ -26,6 +26,21 @@ const PrintJobSchema = new Schema(
       ackedAt: { type: Date },
       errorMessage: { type: String },
     },
+    /**
+     * Failed-print alerts (flags.printFailureAlerts). Staff resolve a failed or
+     * stuck job from the banner either by reprinting it — a NEW PrintJob with
+     * this one's payload, linked by `retryJobId` — or by dismissing it. `status`
+     * is never rewritten by either: it stays the record of what the printer did.
+     */
+    retriedAt: { type: Date },
+    retriedBy: { type: Schema.Types.ObjectId },
+    retryJobId: { type: Schema.Types.ObjectId },
+    dismissedAt: { type: Date },
+    dismissedBy: { type: Schema.Types.ObjectId },
+    /** Set when an active printer redirect sent this job to another key: the key it was for. */
+    redirectedFrom: { type: String },
+    /** Set on an original when staff sent its copy to another printer from the banner. */
+    reroutedTo: { type: String },
   },
   { timestamps: true }
 );

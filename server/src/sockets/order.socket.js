@@ -8,6 +8,7 @@ import PrintJob from '../models/PrintJob.js';
 import { hasPlanFeature } from '../config/plans.js';
 import { staffRoom, agentRoom, agentKeyRoom, kdsRoom, emitToBoards } from './rooms.js';
 import { isStrictIpv4 } from '../utils/ipv4.js';
+import { notifyPrintFailed, notifyPrintOk } from '../services/printAlerts.service.js';
 
 let _io = null;
 
@@ -478,7 +479,7 @@ export function attachOrderSocket(io) {
         if (!jobId || !rid) return;
         try {
           if (status === 'ok') {
-            await PrintJob.findOneAndUpdate(
+            const acked = await PrintJob.findOneAndUpdate(
               { _id: jobId, restaurantId: restaurant._id, status: 'pending' },
               {
                 $set: {
@@ -492,9 +493,12 @@ export function attachOrderSocket(io) {
               }
             );
             console.log(`[print] WebSocket agent acknowledged job ${jobId}`);
+            // Failed-print alerts: only when THIS ack moved the job pending→printed
+            // (a null here is a duplicate/late ack). Not awaited, never throws.
+            if (acked) notifyPrintOk(io, rid, acked);
           } else {
             const fr = errMsg ? String(errMsg).slice(0, 200) : 'print error';
-            await PrintJob.findOneAndUpdate(
+            const acked = await PrintJob.findOneAndUpdate(
               { _id: jobId, restaurantId: restaurant._id, status: 'pending' },
               {
                 $set: {
@@ -510,6 +514,9 @@ export function attachOrderSocket(io) {
               }
             );
             console.error(`[print] WebSocket agent failed job ${jobId}: ${fr}`);
+            // Failed-print alerts: only when THIS ack moved the job pending→failed.
+            // Not awaited, never throws — see services/printAlerts.service.js.
+            if (acked) notifyPrintFailed(io, rid, acked, { error: fr, reason: 'failed' });
           }
         } catch (e) {
           console.error('[print] print:ack handler error:', e.message);
