@@ -350,3 +350,26 @@ export function IconIdBadge() {
     </svg>
   );
 }
+
+// Sliders — pay adjustments (advances, bonuses, deductions).
+export function IconAdjustments() {
+  return (
+    <svg className={iconClass} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+      <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h9m4 0h3M4 12h3m4 0h9M4 18h11m4 0h1" />
+      <circle cx="15" cy="6" r="2" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="9" cy="12" r="2" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="17" cy="18" r="2" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+// Banknote — monthly payroll run.
+export function IconPayroll() {
+  return (
+    <svg className={iconClass} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+      <rect x="3" y="6" width="18" height="12" rx="2" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="12" cy="12" r="2.5" strokeLinecap="round" strokeLinejoin="round" />
+      <path strokeLinecap="round" strokeLinejoin="round" d="M6.5 9.5v.01M17.5 14.5v.01" />
+    </svg>
+  );
+}
