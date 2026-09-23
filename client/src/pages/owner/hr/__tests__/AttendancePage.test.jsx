@@ -475,3 +475,76 @@ function assertOrder(captions) {
   expect(captions[0]).toMatch(/09-18/);
   expect(captions[1]).toMatch(/09-02/);
 }
+
+describe('AttendancePage — day register UX', () => {
+  const ymd = (d) => d.toLocaleDateString('en-CA');
+
+  test('summary chips count each status and filter the list to one', async () => {
+    hrApi.getDay.mockResolvedValue(day());
+    renderPage();
+    await screen.findByText('Ramesh');
+
+    const weekOffChip = screen.getByRole('button', { name: /show week off only/i });
+    expect(weekOffChip).toHaveTextContent('1');
+    await userEvent.click(weekOffChip);
+    expect(screen.queryByText('Ramesh')).not.toBeInTheDocument();
+    expect(screen.getByText('Sunita')).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: /show week off only/i }));
+    expect(screen.getByText('Ramesh')).toBeInTheDocument();
+  });
+
+  test('a filtered row does not vanish when its status is corrected', async () => {
+    hrApi.getDay.mockResolvedValue(day());
+    hrApi.patchDay.mockResolvedValue(day({
+      entries: [
+        { staffId: 'S1', status: 'present', inTime: '09:00', outTime: null, shiftCount: null, incomplete: false },
+        { staffId: 'S2', status: 'present', inTime: '09:00', outTime: null, shiftCount: null, incomplete: false },
+      ],
+    }));
+    renderPage();
+    await screen.findByText('Sunita');
+    await userEvent.click(screen.getByRole('button', { name: /show week off only/i }));
+    await userEvent.click(screen.getByRole('button', { name: /mark sunita present/i }));
+    await waitFor(() => expect(hrApi.patchDay).toHaveBeenCalled());
+    expect(screen.getByText('Sunita')).toBeInTheDocument();
+  });
+
+  test('previous-day arrow loads yesterday; next-day is disabled on today', async () => {
+    hrApi.getDay.mockResolvedValue(day());
+    renderPage();
+    await screen.findByText('Ramesh');
+    expect(screen.getByRole('button', { name: /next day/i })).toBeDisabled();
+
+    await userEvent.click(screen.getByRole('button', { name: /previous day/i }));
+    const y = new Date();
+    y.setDate(y.getDate() - 1);
+    await waitFor(() => expect(hrApi.getDay).toHaveBeenLastCalledWith('rest1', ymd(y)));
+    expect(screen.getByRole('button', { name: /^today$/i })).toBeInTheDocument();
+  });
+
+  test('a week-off row offers no time inputs', async () => {
+    hrApi.getDay.mockResolvedValue(day());
+    renderPage();
+    await screen.findByText('Sunita');
+    expect(screen.getByLabelText(/in time for ramesh/i)).toBeInTheDocument();
+    expect(screen.queryByLabelText(/in time for sunita/i)).not.toBeInTheDocument();
+  });
+
+  test('flags a late arrival against the usual start time', async () => {
+    hrApi.getDay.mockResolvedValue(day({
+      entries: [{ staffId: 'S1', status: 'present', inTime: '09:20', outTime: null, shiftCount: null, incomplete: false }],
+    }));
+    renderPage();
+    expect(await screen.findByText(/20 min late/i)).toBeInTheDocument();
+  });
+
+  test('confirms a successful save on the row', async () => {
+    hrApi.getDay.mockResolvedValue(day());
+    hrApi.patchDay.mockResolvedValue(day());
+    renderPage();
+    await screen.findByText('Ramesh');
+    await userEvent.click(screen.getByRole('button', { name: /mark ramesh absent/i }));
+    expect(await screen.findByText(/saved/i)).toBeInTheDocument();
+  });
+});

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { getDay, patchDay, reopenDay, getRange, listPeople } from '../../../api/hr.js';
 import { useAuthStore } from '../../../store/authStore.js';
@@ -41,7 +41,7 @@ const STATUS_DOT_CLASS = {
   absent: 'bg-danger-100 text-danger-700',
   half_day: 'bg-warning-100 text-warning-700',
   week_off: 'bg-gray-100 text-gray-600',
-  leave: 'bg-primary-100 text-primary-700',
+  leave: 'bg-sky-100 text-sky-700',
 };
 const STATUS_ABBR = { present: 'P', absent: 'A', half_day: 'H', week_off: 'W', leave: 'L' };
 
@@ -68,6 +68,21 @@ function shiftMonth(ymd, delta) {
   const iso = clamped.toISOString().slice(0, 10);
   const today = todayYmd();
   return iso > today ? today : iso;
+}
+
+/** 'YYYY-MM-DD' moved by `delta` days, clamped to today like the picker. */
+function shiftDay(ymd, delta) {
+  const [y, m, d] = ymd.split('-').map(Number);
+  const iso = new Date(Date.UTC(y, m - 1, d + delta)).toISOString().slice(0, 10);
+  const today = todayYmd();
+  return iso > today ? today : iso;
+}
+
+/** 'YYYY-MM-DD' -> 'Wednesday, 23 September 2026' (the date itself, no TZ drift). */
+function formatDayLabel(ymd) {
+  return new Date(`${ymd}T00:00:00Z`).toLocaleDateString('en-IN', {
+    weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC',
+  });
 }
 
 /** The calendar month containing `ymd`, capped at today (never a future date). */
@@ -115,15 +130,105 @@ function IconChevron({ dir = 'left' }) {
   );
 }
 
+/** Active colour per status. Present is the default nearly everyone lands on,
+ *  so the exceptions — the rows a manager is here to find — carry the louder
+ *  colours, and only they get the left accent bar on their row. */
+const STATUS_ACTIVE_CLASS = {
+  present: 'bg-success-600 text-white shadow-sm',
+  absent: 'bg-danger-600 text-white shadow-sm',
+  half_day: 'bg-warning-500 text-white shadow-sm',
+  week_off: 'bg-gray-600 text-white shadow-sm',
+  leave: 'bg-sky-600 text-white shadow-sm',
+};
+const STATUS_ACCENT_CLASS = {
+  present: 'border-l-transparent',
+  absent: 'border-l-danger-500',
+  half_day: 'border-l-warning-500',
+  week_off: 'border-l-gray-300',
+  leave: 'border-l-sky-500',
+};
+const STATUS_CHIP_DOT = {
+  present: 'bg-success-500',
+  absent: 'bg-danger-500',
+  half_day: 'bg-warning-500',
+  week_off: 'bg-gray-400',
+  leave: 'bg-sky-500',
+};
+/** Statuses with no working hours — their row shows no time inputs at all. */
+const NON_WORKING = new Set(['absent', 'week_off', 'leave']);
+
+const INPUT_CLASS =
+  'h-9 w-full rounded-lg border border-gray-300 bg-white px-2 text-sm text-gray-900 focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500 disabled:bg-gray-50';
+
+const toMinutes = (hhmm) => {
+  const [h, m] = String(hhmm).split(':').map(Number);
+  return Number.isFinite(h) && Number.isFinite(m) ? h * 60 + m : null;
+};
+
+/**
+ * Minutes late to show on a row. A locked day shows the server's own frozen
+ * `lateMinutes` (computed once at lock — attendanceLock.service.js). A draft
+ * shows a live hint from in-time vs the person's usual start, which is only a
+ * hint: the frozen figure is what payroll reads.
+ */
+function lateMinutesFor(entry, person, locked) {
+  if (locked) return entry.lateMinutes || 0;
+  if (NON_WORKING.has(entry.status) || !entry.inTime) return 0;
+  const start = toMinutes(person?.employment?.dutyStart);
+  const inAt = toMinutes(entry.inTime);
+  if (start == null || inAt == null) return 0;
+  return Math.max(0, inAt - start);
+}
+
+function initials(name) {
+  return name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('');
+}
+
+/** Name, designation and usual hours, plus the row's save state. */
+function PersonCell({ entry, person, name, locked, saveState }) {
+  const emp = person?.employment;
+  const hours = emp?.dutyStart ? `${emp.dutyStart}${emp.dutyEnd ? `–${emp.dutyEnd}` : ''}` : '';
+  const meta = [emp?.designation, hours && `usual ${hours}`].filter(Boolean).join(' · ');
+  const late = lateMinutesFor(entry, person, locked);
+
+  return (
+    <div className="flex min-w-0 items-center gap-3">
+      <span
+        aria-hidden="true"
+        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gray-100 text-xs font-semibold text-gray-600"
+      >
+        {initials(name)}
+      </span>
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <p className="truncate font-medium text-gray-900">{name}</p>
+          {entry.incomplete && (
+            <Badge variant="danger" className="inline-flex items-center gap-1">
+              <IconFlag /> Needs review
+            </Badge>
+          )}
+          {late > 0 && <Badge variant="warning">{late} min late</Badge>}
+          <span aria-live="polite" className="text-xs font-medium">
+            {saveState === 'saving' && <span className="text-gray-400">Saving…</span>}
+            {saveState === 'saved' && <span className="text-success-700">✓ Saved</span>}
+          </span>
+        </div>
+        {meta && <p className="truncate text-xs text-gray-500">{meta}</p>}
+      </div>
+    </div>
+  );
+}
+
 /**
  * One person's row in the day register.
  *
- * The in-time input is always shown (a row's shape never changes as its
- * status changes — that would make the screen jump under a manager's thumb
- * mid-correction). Out-time and shift-count are gated purely on wage basis,
- * not on status, for the same reason.
+ * Every row is the same height whatever its status — the time slot swaps
+ * between inputs, a leave-type picker and a "not working" note, all the same
+ * size — so the screen never jumps under a manager's thumb mid-correction.
+ * Out-time and shift-count are gated on wage basis, not status, for the same
+ * reason.
  */
-function AttendanceRow({ entry, person, locked, onFieldSave, saving, rowError }) {
+function AttendanceRow({ entry, person, locked, onFieldSave, saving, saveState, rowError }) {
   const name = person?.name || 'Team member';
   const wageBasis = person?.employment?.wageBasis;
   const showOutTime = wageBasis === 'hourly';
@@ -165,133 +270,146 @@ function AttendanceRow({ entry, person, locked, onFieldSave, saving, rowError })
     if (!ok) setShiftCount(entry.shiftCount ?? '');
   };
 
-  return (
-    <div
-      className={`flex flex-col gap-2 border-b border-gray-100 py-4 last:border-b-0 sm:flex-row sm:items-start sm:justify-between sm:gap-4 ${
-        entry.incomplete ? 'bg-danger-50/40' : ''
-      }`}
-    >
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <p className="font-medium text-gray-900">{name}</p>
-          {entry.incomplete && (
-            <Badge variant="danger" className="inline-flex items-center gap-1">
-              <IconFlag /> Needs review
-            </Badge>
-          )}
-          {locked && <Badge variant={STATUS_BADGE_VARIANT[entry.status]}>{STATUS_LABEL[entry.status]}</Badge>}
-        </div>
+  const rowClass = `border-b border-l-4 border-b-gray-100 px-4 py-3 last:border-b-0 ${STATUS_ACCENT_CLASS[entry.status] || 'border-l-transparent'} ${
+    entry.incomplete ? 'bg-danger-50/40' : ''
+  }`;
 
-        {locked ? (
-          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm text-gray-500">
+  if (locked) {
+    return (
+      <div className={rowClass}>
+        <div className="grid gap-2 md:grid-cols-[minmax(0,1fr)_auto] md:items-center md:gap-4">
+          <PersonCell entry={entry} person={person} name={name} locked />
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-gray-500 md:justify-end">
+            <Badge variant={STATUS_BADGE_VARIANT[entry.status]}>{STATUS_LABEL[entry.status]}</Badge>
+            {entry.status === 'leave' && entry.leaveType && <span>{LEAVE_TYPE_LABEL[entry.leaveType]} leave</span>}
             {entry.inTime && <span>In {entry.inTime}</span>}
             {showOutTime && entry.outTime && <span>Out {entry.outTime}</span>}
             {showShiftCount && entry.shiftCount != null && (
               <span>{entry.shiftCount} shift{entry.shiftCount === 1 ? '' : 's'}</span>
             )}
-            {entry.lateMinutes ? <span>{entry.lateMinutes} min late</span> : null}
             {entry.note && <span className="italic text-gray-400">&quot;{entry.note}&quot;</span>}
           </div>
-        ) : (
-          <>
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {STATUS_ORDER.map((s) => {
-                const active = entry.status === s;
-                return (
-                  <button
-                    key={s}
-                    type="button"
-                    aria-label={`Mark ${name} ${STATUS_LABEL[s].toLowerCase()}`}
-                    aria-pressed={active}
-                    disabled={saving}
-                    onClick={() => {
-                      if (active) return;
-                      // Never land a leave day with no type for C to classify.
-                      onFieldSave(entry.staffId, s === 'leave'
-                        ? { status: s, leaveType: entry.leaveType || DEFAULT_LEAVE_TYPE }
-                        : { status: s });
-                    }}
-                    className={`rounded-full px-3 py-1 text-xs font-semibold transition disabled:opacity-60 ${
-                      active ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-                    }`}
-                  >
-                    {STATUS_LABEL[s]}
-                  </button>
-                );
-              })}
-            </div>
-
-            {entry.status === 'leave' && (
-              <div className="mt-2">
-                <label
-                  htmlFor={`leave-type-${entry.staffId}`}
-                  className="block text-xs font-medium text-gray-500"
-                >
-                  Leave type for {name}
-                </label>
-                <select
-                  id={`leave-type-${entry.staffId}`}
-                  value={entry.leaveType || DEFAULT_LEAVE_TYPE}
-                  disabled={saving}
-                  onChange={(e) => onFieldSave(entry.staffId, { leaveType: e.target.value })}
-                  className="mt-1 rounded-lg border border-gray-300 px-2 py-1.5 text-sm focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500"
-                >
-                  {LEAVE_TYPES.map((t) => (
-                    <option key={t} value={t}>{LEAVE_TYPE_LABEL[t]}</option>
-                  ))}
-                </select>
-              </div>
-            )}
-
-            <div className="mt-2 flex flex-wrap items-end gap-3">
-              <div>
-                <label htmlFor={`in-${entry.staffId}`} className="block text-xs font-medium text-gray-500">In time</label>
-                <input
-                  id={`in-${entry.staffId}`}
-                  type="time"
-                  value={inTime}
-                  disabled={saving}
-                  onChange={(e) => setInTime(e.target.value)}
-                  onBlur={() => commitTime('inTime', inTime, entry.inTime)}
-                  className="mt-1 rounded-lg border border-gray-300 px-2 py-1.5 text-sm focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500"
-                />
-              </div>
-              {showOutTime && (
-                <div>
-                  <label htmlFor={`out-${entry.staffId}`} className="block text-xs font-medium text-gray-500">Out time</label>
-                  <input
-                    id={`out-${entry.staffId}`}
-                    type="time"
-                    value={outTime}
-                    disabled={saving}
-                    onChange={(e) => setOutTime(e.target.value)}
-                    onBlur={() => commitTime('outTime', outTime, entry.outTime)}
-                    className="mt-1 rounded-lg border border-gray-300 px-2 py-1.5 text-sm focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500"
-                  />
-                </div>
-              )}
-              {showShiftCount && (
-                <div>
-                  <label htmlFor={`shifts-${entry.staffId}`} className="block text-xs font-medium text-gray-500">Shifts</label>
-                  <input
-                    id={`shifts-${entry.staffId}`}
-                    type="number"
-                    min="0"
-                    step="1"
-                    value={shiftCount}
-                    disabled={saving}
-                    onChange={(e) => setShiftCount(e.target.value)}
-                    onBlur={commitShiftCount}
-                    className="mt-1 w-20 rounded-lg border border-gray-300 px-2 py-1.5 text-sm focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500"
-                  />
-                </div>
-              )}
-            </div>
-          </>
-        )}
-
+        </div>
         {rowError && <p className="mt-1 text-xs font-medium text-danger-700">{rowError}</p>}
       </div>
+    );
+  }
+
+  const extraField = showOutTime ? 'out' : showShiftCount ? 'shifts' : null;
+
+  return (
+    <div className={rowClass}>
+      <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_auto_15rem] md:items-center md:gap-4">
+        <PersonCell entry={entry} person={person} name={name} saveState={saveState} />
+
+        <div role="group" aria-label={`Status for ${name}`} className="inline-flex w-fit flex-wrap gap-0.5 rounded-lg bg-gray-100 p-0.5">
+          {STATUS_ORDER.map((s) => {
+            const active = entry.status === s;
+            return (
+              <button
+                key={s}
+                type="button"
+                aria-label={`Mark ${name} ${STATUS_LABEL[s].toLowerCase()}`}
+                aria-pressed={active}
+                disabled={saving}
+                onClick={() => {
+                  if (active) return;
+                  // Never land a leave day with no type for C to classify.
+                  onFieldSave(entry.staffId, s === 'leave'
+                    ? { status: s, leaveType: entry.leaveType || DEFAULT_LEAVE_TYPE }
+                    : { status: s });
+                }}
+                className={`whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-semibold transition disabled:opacity-60 ${
+                  active ? STATUS_ACTIVE_CLASS[s] : 'text-gray-600 hover:bg-white hover:text-gray-900'
+                }`}
+              >
+                {STATUS_LABEL[s]}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          {entry.status === 'leave' ? (
+            <div className="col-span-2">
+              <label htmlFor={`leave-type-${entry.staffId}`} className="sr-only">Leave type for {name}</label>
+              <select
+                id={`leave-type-${entry.staffId}`}
+                value={entry.leaveType || DEFAULT_LEAVE_TYPE}
+                disabled={saving}
+                onChange={(e) => onFieldSave(entry.staffId, { leaveType: e.target.value })}
+                className={INPUT_CLASS}
+              >
+                {LEAVE_TYPES.map((t) => (
+                  <option key={t} value={t}>{LEAVE_TYPE_LABEL[t]} leave</option>
+                ))}
+              </select>
+            </div>
+          ) : NON_WORKING.has(entry.status) ? (
+            <p className="col-span-2 flex h-9 items-center rounded-lg border border-dashed border-gray-200 px-3 text-xs text-gray-400">
+              Not working — no times needed
+            </p>
+          ) : (
+            <>
+              <div>
+                <label htmlFor={`in-${entry.staffId}`} className="sr-only">In time for {name}</label>
+                <div className="relative">
+                  <span aria-hidden="true" className="pointer-events-none absolute -top-2 left-2 bg-white px-1 text-[10px] font-medium text-gray-400">In</span>
+                  <input
+                    id={`in-${entry.staffId}`}
+                    type="time"
+                    value={inTime}
+                    disabled={saving}
+                    onChange={(e) => setInTime(e.target.value)}
+                    onBlur={() => commitTime('inTime', inTime, entry.inTime)}
+                    className={INPUT_CLASS}
+                  />
+                </div>
+              </div>
+              {extraField === 'out' && (
+                <div>
+                  <label htmlFor={`out-${entry.staffId}`} className="sr-only">Out time for {name}</label>
+                  <div className="relative">
+                    <span aria-hidden="true" className="pointer-events-none absolute -top-2 left-2 bg-white px-1 text-[10px] font-medium text-gray-400">Out</span>
+                    <input
+                      id={`out-${entry.staffId}`}
+                      type="time"
+                      value={outTime}
+                      disabled={saving}
+                      onChange={(e) => setOutTime(e.target.value)}
+                      onBlur={() => commitTime('outTime', outTime, entry.outTime)}
+                      className={INPUT_CLASS}
+                    />
+                  </div>
+                </div>
+              )}
+              {extraField === 'shifts' && (
+                <div>
+                  <label htmlFor={`shifts-${entry.staffId}`} className="sr-only">Shifts for {name}</label>
+                  <div className="relative">
+                    <span aria-hidden="true" className="pointer-events-none absolute -top-2 left-2 bg-white px-1 text-[10px] font-medium text-gray-400">Shifts</span>
+                    <input
+                      id={`shifts-${entry.staffId}`}
+                      type="number"
+                      inputMode="numeric"
+                      min="0"
+                      step="1"
+                      placeholder="0"
+                      value={shiftCount}
+                      disabled={saving}
+                      onChange={(e) => setShiftCount(e.target.value)}
+                      onBlur={commitShiftCount}
+                      className={INPUT_CLASS}
+                    />
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+
+      {rowError && <p className="mt-1 text-xs font-medium text-danger-700">{rowError}</p>}
     </div>
   );
 }
@@ -385,6 +503,15 @@ export default function AttendancePage() {
   const [rowErrors, setRowErrors] = useState({});
   const [savingId, setSavingId] = useState(null);
   const [reopening, setReopening] = useState(false);
+  const [savedId, setSavedId] = useState(null); // the row showing "✓ Saved"
+  const savedTimer = useRef(null);
+  // { status, ids } — `ids` is snapshotted when the chip is clicked, so a row
+  // the manager corrects while filtered stays on screen instead of vanishing
+  // out from under them the moment its status stops matching.
+  const [filter, setFilter] = useState(null);
+
+  useEffect(() => () => clearTimeout(savedTimer.current), []);
+  useEffect(() => { setFilter(null); }, [date]);
 
   const [monthData, setMonthData] = useState(null);
   const [monthLoading, setMonthLoading] = useState(false);
@@ -449,6 +576,9 @@ export default function AttendancePage() {
     try {
       const res = await patchDay(restaurantId, registerDate, [{ staffId, ...fields }]);
       setDayData((prev) => (prev ? { ...prev, status: res.status ?? prev.status, entries: res.entries ?? prev.entries } : prev));
+      setSavedId(staffId);
+      clearTimeout(savedTimer.current);
+      savedTimer.current = setTimeout(() => setSavedId(null), 2000);
       return true;
     } catch (err) {
       setRowErrors((prev) => ({ ...prev, [staffId]: err?.response?.data?.error || 'Could not save this change.' }));
@@ -478,63 +608,95 @@ export default function AttendancePage() {
   };
 
   const needsSetup = dayData?.needsSetup || [];
-  const isCurrentMonth = date.slice(0, 7) === todayYmd().slice(0, 7);
+  const today = todayYmd();
+  const isToday = date === today;
+  const isCurrentMonth = date.slice(0, 7) === today.slice(0, 7);
   const monthLabel = new Date(`${date.slice(0, 7)}-01T00:00:00Z`).toLocaleDateString('en-IN', {
     month: 'long', year: 'numeric', timeZone: 'UTC',
   });
 
+  const counts = useMemo(() => {
+    const c = Object.fromEntries(STATUS_ORDER.map((s) => [s, 0]));
+    for (const e of entries) if (c[e.status] != null) c[e.status] += 1;
+    return c;
+  }, [entries]);
+  const visibleEntries = filter ? entries.filter((e) => filter.ids.has(String(e.staffId))) : entries;
+
+  const toggleFilter = (status) => {
+    setFilter((prev) => (prev?.status === status
+      ? null
+      : { status, ids: new Set(entries.filter((e) => e.status === status).map((e) => String(e.staffId))) }));
+  };
+
+  const tabClass = (v) => `rounded-md px-4 py-1.5 text-sm font-semibold transition ${
+    view === v ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-800'
+  }`;
+
   return (
-    <div className="mx-auto max-w-3xl">
+    <div className="mx-auto max-w-5xl">
       <PageHeader
         title="Attendance"
-        description="Today's register, already marked. Fix the two or three who were different."
+        description={
+          view === 'month'
+            ? 'Everyone across the month at a glance.'
+            : view === 'marks'
+              ? 'Selfie marks from the counter tablet — refused ones first.'
+              : isToday
+                ? "Today's register, already marked. Fix the two or three who were different."
+                : `Register for ${formatDayLabel(date)}.`
+        }
       />
 
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex gap-2">
-          <button
-            type="button"
-            onClick={() => setView('day')}
-            className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${
-              view === 'day' ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-            }`}
-          >
+        <div className="inline-flex rounded-lg bg-gray-100 p-1">
+          <button type="button" aria-pressed={view === 'day'} onClick={() => setView('day')} className={tabClass('day')}>
             Day
           </button>
-          <button
-            type="button"
-            onClick={() => setView('month')}
-            className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${
-              view === 'month' ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-            }`}
-          >
+          <button type="button" aria-pressed={view === 'month'} onClick={() => setView('month')} className={tabClass('month')}>
             Month
           </button>
-          <button
-            type="button"
-            onClick={() => setView('marks')}
-            className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${
-              view === 'marks' ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-            }`}
-          >
+          <button type="button" aria-pressed={view === 'marks'} onClick={() => setView('marks')} className={tabClass('marks')}>
             Self-marking
           </button>
         </div>
 
         {(view === 'day' || view === 'marks') && (
-          <div className="flex items-center gap-2">
-            <label htmlFor="attendance-date-picker" className="shrink-0 text-sm font-medium text-gray-700">Date</label>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              aria-label="Previous day"
+              onClick={() => setDate((d) => shiftDay(d, -1))}
+              className="rounded-lg p-2 text-gray-500 hover:bg-gray-100"
+            >
+              <IconChevron dir="left" />
+            </button>
+            <label htmlFor="attendance-date-picker" className="sr-only">Date</label>
             <input
               id="attendance-date-picker"
               type="date"
               value={date}
-              max={todayYmd()}
+              max={today}
               onChange={(e) => {
                 const v = e.target.value;
+                if (!v) return;
                 setDate(v > todayYmd() ? todayYmd() : v); // future dates are for the roster, not attendance
               }}
-              className="rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500"
+              className="h-9 rounded-lg border border-gray-300 bg-white px-3 text-sm focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500"
             />
+            <button
+              type="button"
+              aria-label="Next day"
+              disabled={isToday}
+              onClick={() => setDate((d) => shiftDay(d, 1))}
+              className="rounded-lg p-2 text-gray-500 hover:bg-gray-100 disabled:opacity-30"
+            >
+              <IconChevron dir="right" />
+            </button>
+            {!isToday && (
+              <Button variant="secondary" size="sm" onClick={() => setDate(todayYmd())} className="ml-1">
+                Today
+              </Button>
+            )}
           </div>
         )}
         {view === 'month' && (
@@ -571,19 +733,6 @@ export default function AttendancePage() {
         <Alert variant="error" className="mb-5">{pageError}</Alert>
       )}
 
-      {view === 'day' && locked && !pageError && (
-        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-gray-200 bg-surface-50 px-4 py-3">
-          <p className="inline-flex items-center gap-2 text-sm font-medium text-gray-700">
-            <IconLock /> This day is locked. Rows are read-only.
-          </p>
-          {isOwner && (
-            <Button variant="secondary" size="sm" onClick={handleReopen} loading={reopening}>
-              Re-open day
-            </Button>
-          )}
-        </div>
-      )}
-
       {view === 'day' ? (
         loading ? (
           <div className="space-y-4">
@@ -598,8 +747,58 @@ export default function AttendancePage() {
           />
         ) : (
           <Card padding="none" className="overflow-hidden">
-            <div className="px-4">
-              {entries.map((entry) => (
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 px-4 py-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="font-semibold text-gray-900">{formatDayLabel(registerDate)}</p>
+                {locked ? (
+                  <Badge variant="neutral" className="inline-flex items-center gap-1"><IconLock /> Locked</Badge>
+                ) : (
+                  <Badge variant="info">Draft · changes save as you go</Badge>
+                )}
+              </div>
+              {locked && (
+                <div className="flex items-center gap-3">
+                  <p className="text-sm text-gray-500">This day is locked. Rows are read-only.</p>
+                  {isOwner && (
+                    <Button variant="secondary" size="sm" onClick={handleReopen} loading={reopening}>
+                      Re-open day
+                    </Button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 border-b border-gray-100 bg-surface-50 px-4 py-2.5">
+              <span className="mr-1 text-xs font-medium text-gray-500">{entries.length} on register</span>
+              {STATUS_ORDER.map((s) => {
+                const active = filter?.status === s;
+                return (
+                  <button
+                    key={s}
+                    type="button"
+                    aria-label={`Show ${STATUS_LABEL[s].toLowerCase()} only`}
+                    aria-pressed={active}
+                    disabled={!active && counts[s] === 0}
+                    onClick={() => toggleFilter(s)}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition disabled:opacity-40 ${
+                      active ? 'border-gray-900 bg-gray-900 text-white' : 'border-gray-200 bg-white text-gray-700 hover:border-gray-300'
+                    }`}
+                  >
+                    <span aria-hidden="true" className={`h-2 w-2 rounded-full ${STATUS_CHIP_DOT[s]}`} />
+                    {STATUS_LABEL[s]}
+                    <span className="font-semibold">{counts[s]}</span>
+                  </button>
+                );
+              })}
+              {filter && (
+                <button type="button" onClick={() => setFilter(null)} className="text-xs font-semibold text-primary-700 hover:underline">
+                  Show everyone
+                </button>
+              )}
+            </div>
+
+            <div>
+              {visibleEntries.map((entry) => (
                 <AttendanceRow
                   key={entry._id || entry.staffId}
                   entry={entry}
@@ -607,6 +806,7 @@ export default function AttendancePage() {
                   locked={locked}
                   onFieldSave={handleFieldSave}
                   saving={savingId === entry.staffId}
+                  saveState={savingId === entry.staffId ? 'saving' : savedId === entry.staffId ? 'saved' : null}
                   rowError={rowErrors[entry.staffId]}
                 />
               ))}
