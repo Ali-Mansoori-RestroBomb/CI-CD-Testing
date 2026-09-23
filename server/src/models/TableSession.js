@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import readCacheInvalidation from './plugins/readCacheInvalidation.js';
 
 const { Schema } = mongoose;
 
@@ -62,7 +63,8 @@ const TableSessionSchema = new Schema(
     endedAt: { type: Date },
     closedBy: { type: String },
     billRequestedAt: { type: Date },
-    /** bcrypt hash of ownerToken issued at creation; used to prove session ownership on resume */
+    /** Hash of the ownerToken issued at creation (`sha256:<hex>`, or bcrypt `$2…` for sessions
+     *  opened before PERF-032); used to prove session ownership on resume. utils/ownerToken.js. */
     ownerTokenHash: { type: String },
     partySize: { type: Number },
     /** Bill / invoice: walk-in guest for this session (owner-entered). */
@@ -88,6 +90,11 @@ const TableSessionSchema = new Schema(
 
 TableSessionSchema.index({ restaurantId: 1, tableId: 1, endedAt: 1 });
 TableSessionSchema.index({ endedAt: 1, lastActivityAt: 1 });
+// PERF-011: the today report, the sales report and the waitlist's dining-time
+// learner all ask "this restaurant's sessions started in [from, to)". The only
+// restaurantId-led index continues with tableId, so each of those read every
+// session the restaurant ever had.
+TableSessionSchema.index({ restaurantId: 1, startedAt: -1 });
 // getCurrentShift (Cash Register) filters by exactly this shape on every
 // load and every order-event refresh — see
 // docs/superpowers/plans/2026-09-06-cash-register-perf.md. Not unique, so
@@ -104,5 +111,8 @@ TableSessionSchema.index(
   { restaurantId: 1, tableId: 1 },
   { unique: true, partialFilterExpression: { endedAt: null }, name: 'uniq_open_session_per_table' }
 );
+
+// Shared board reads (services/readCoalescer.js) are invalidated on every write.
+TableSessionSchema.plugin(readCacheInvalidation);
 
 export default mongoose.model('TableSession', TableSessionSchema);

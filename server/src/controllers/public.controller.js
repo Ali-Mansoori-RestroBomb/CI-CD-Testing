@@ -1,4 +1,5 @@
 import bcrypt from 'bcryptjs';
+import { hashOwnerToken, verifyOwnerToken } from '../utils/ownerToken.js';
 import crypto from 'crypto';
 import client, { AI_MODELS } from '../services/claudeClient.js';
 import Table from '../models/Table.js';
@@ -565,7 +566,8 @@ export async function startTableSession(req, res, next) {
     // Generate ownerToken+hash before the upsert so we can include it in
     // $setOnInsert and detect whether we created vs found an existing session.
     const ownerToken = crypto.randomBytes(32).toString('hex');
-    const ownerTokenHash = await bcrypt.hash(ownerToken, 8);
+    // PERF-032: sha256, not bcrypt — the token is 32 random bytes (see utils/ownerToken.js).
+    const ownerTokenHash = hashOwnerToken(ownerToken);
     const now = new Date();
     // new:false returns the document BEFORE the update/insert.
     // null → we just created it (upsert fired); non-null → session already existed.
@@ -593,7 +595,7 @@ export async function startTableSession(req, res, next) {
     let isOwner = false;
     const providedToken = req.body?.ownerToken;
     if (providedToken && session.ownerTokenHash) {
-      isOwner = await bcrypt.compare(providedToken, session.ownerTokenHash);
+      isOwner = await verifyOwnerToken(providedToken, session.ownerTokenHash);
     }
     return res.status(200).json({
       sessionId: session._id,
@@ -623,7 +625,7 @@ export async function recoverSession(req, res, next) {
       endedAt: null,
     });
     if (!session) return res.status(404).json({ error: 'No active session' });
-    await touchSessionActivityById(session._id);
+    await touchSessionActivityById(session._id, session.restaurantId);
     const orders = await Order.find({
       restaurantId,
       sessionId: session._id,
@@ -640,7 +642,7 @@ export async function recoverSession(req, res, next) {
       });
     }
     const newOwnerToken = crypto.randomBytes(32).toString('hex');
-    const newOwnerTokenHash = await bcrypt.hash(newOwnerToken, 8);
+    const newOwnerTokenHash = hashOwnerToken(newOwnerToken);
     await TableSession.findByIdAndUpdate(session._id, { ownerTokenHash: newOwnerTokenHash });
     return res.json({
       sessionId: session._id,
@@ -673,7 +675,8 @@ export async function pingTableSession(req, res, next) {
     if (!session) {
       return res.status(404).json({ error: 'No active session' });
     }
-    await touchSessionActivityById(session._id);
+    // The session was found BY table.restaurantId (it's projected to _id only).
+    await touchSessionActivityById(session._id, table.restaurantId);
     return res.json({ ok: true });
   } catch (err) {
     next(err);
@@ -3083,7 +3086,8 @@ export async function verifyKioskExitPin(req, res, next) {
       .select('settings.kiosk.exitPinHash')
       .lean();
     const hash = restaurant?.settings?.kiosk?.exitPinHash;
-    const ok = !!hash && typeof pin === 'string' && bcrypt.compareSync(pin, hash);
+    // Async: compareSync held the one event loop for the whole hash.
+    const ok = !!hash && typeof pin === 'string' && await bcrypt.compare(pin, hash);
     res.json({ ok });
   } catch (err) {
     next(err);

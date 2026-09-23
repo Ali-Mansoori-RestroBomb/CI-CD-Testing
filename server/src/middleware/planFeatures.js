@@ -1,4 +1,5 @@
 import Restaurant from '../models/Restaurant.js';
+import { getRestaurantPlan } from '../services/authCache.js';
 import Order from '../models/Order.js';
 import { getPlanFeatures, hasPlanFeature, isSubscriptionActive } from '../config/plans.js';
 
@@ -14,7 +15,9 @@ export async function requireActivePlan(req, res, next) {
   try {
     const restaurantId = req.user?.restaurantId || req.params?.restaurantId;
     if (!restaurantId) return res.status(403).json({ error: 'Forbidden' });
-    const restaurant = await Restaurant.findById(restaurantId).select('plan').lean();
+    // PERF-005: the plan doc is cached 30 s (invalidated on plan writes); the
+    // expiry comparison below still uses the current time.
+    const restaurant = await getRestaurantPlan(restaurantId);
     if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
     const periodEnd = restaurant?.plan?.currentPeriodEndsAt;
     if (periodEnd && new Date(periodEnd) <= new Date() && !isSubscriptionActive(restaurant)) {
@@ -37,7 +40,7 @@ export function requirePlanFeature(feature) {
       if (!restaurantId) {
         return res.status(403).json({ error: 'Forbidden' });
       }
-      const restaurant = await Restaurant.findById(restaurantId).select('plan').lean();
+      const restaurant = await getRestaurantPlan(restaurantId);
       if (!restaurant) {
         return res.status(404).json({ error: 'Restaurant not found' });
       }

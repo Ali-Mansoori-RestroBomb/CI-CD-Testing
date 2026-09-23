@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { planCacheInvalidation } from './plugins/authCacheInvalidation.js';
 
 const { Schema } = mongoose;
 
@@ -1216,5 +1217,8 @@ RestaurantSchema.pre('validate', function clearInvalidLocation(next) {
 });
 
 RestaurantSchema.index({ location: '2dsphere' }, { sparse: true });
+
+// PERF-005: cached session / plan lookups (services/authCache.js) are invalidated on write.
+RestaurantSchema.plugin(planCacheInvalidation);
 
 export default mongoose.model('Restaurant', RestaurantSchema);

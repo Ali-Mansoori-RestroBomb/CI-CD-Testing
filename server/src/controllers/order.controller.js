@@ -1102,14 +1102,14 @@ export async function createManualOrder(req, res, next) {
           ...(custPhoneForSession ? { customerPhone: custPhoneForSession } : {}),
         });
       } else {
-        await touchSessionActivityById(session._id);
+        await touchSessionActivityById(session._id, session.restaurantId);
         // Fill the session customer from this punch only if it doesn't have one yet
         // (first-punch-with-a-customer wins; never overwrite an existing session customer).
         const custSet = {};
         if (custNameForSession && !session.customerName) custSet.customerName = custNameForSession;
         if (custPhoneForSession && !session.customerPhone) custSet.customerPhone = custPhoneForSession;
         if (Object.keys(custSet).length) {
-          await TableSession.updateOne({ _id: session._id }, { $set: custSet });
+          await TableSession.updateOne({ _id: session._id, restaurantId: session.restaurantId }, { $set: custSet });
           Object.assign(session, custSet);
         }
       }
@@ -1360,7 +1360,7 @@ export async function createManualOrder(req, res, next) {
         );
         if (cust?._id) {
           order.customerId = cust._id; // so the emit below + any later order.save() persist it
-          await Order.updateOne({ _id: order._id }, { $set: { customerId: cust._id } });
+          await Order.updateOne({ _id: order._id, restaurantId: order.restaurantId }, { $set: { customerId: cust._id } });
         }
       } catch (custErr) {
         console.error('[punch] customer attribution failed for order', order?._id?.toString(), '—', custErr?.message);
@@ -1644,7 +1644,7 @@ export async function createManualOrder(req, res, next) {
         try {
           const realETA = await calculateETA(restaurantId, prepTimes);
           if (realETA != null && realETA !== estimatedTime) {
-            await Order.updateOne({ _id: order._id }, { $set: { estimatedTime: realETA } });
+            await Order.updateOne({ _id: order._id, restaurantId: order.restaurantId }, { $set: { estimatedTime: realETA } });
             emitToBoards(io, restaurantId, 'order:updated', { ...order.toObject(), estimatedTime: realETA });
           }
         } catch { /* ETA refine is best-effort */ }
@@ -3938,6 +3938,13 @@ export async function settleCounterOrder(req, res, next) {
     // Respond as soon as the order is settled — the receipt print + e-bill are best-effort
     // side-effects (the print-agent queue is async anyway) and must not block the response.
     res.status(200).json(order);
+
+    // Tell OTHER staff boards (SpotMap/TableMap lanes on other tills) this order
+    // is now paid — without this they only learn via the 30s fallback poll.
+    // Best-effort and outside settleSideEffects so it fires whether or not
+    // print/e-bill are requested.
+    emitOrderUpdatedWithQueuePosition(req.app.get('io'), restaurantId, order)
+      .catch((e) => console.error('[settleCounterOrder] order:updated emit failed:', e.message));
 
     const ebillPhone = order.customerPhone || (req.body?.customerPhone ? String(req.body.customerPhone).trim() : '');
     const wantPrint = req.body?.print !== false;

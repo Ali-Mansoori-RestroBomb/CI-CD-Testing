@@ -21,8 +21,12 @@ export default function AgentStatusPill({ printerType }) {
       try {
         const data = await getAgentStatus();
         if (!cancelled) setStatus(data);
-      } catch {
-        if (!cancelled) setStatus({ agents: [], anyConnected: false, totalAgents: 0 });
+      } catch (err) {
+        if (cancelled) return;
+        // 403 = this role can't see printers. It won't change mid-session, so stop
+        // asking every 30s (prod logs showed it doing exactly that).
+        if (err?.response?.status === 403) { setStatus(null); return; }
+        setStatus({ agents: [], anyConnected: false, totalAgents: 0 });
       }
       if (!cancelled) timer = setTimeout(poll, 30_000);
     };
