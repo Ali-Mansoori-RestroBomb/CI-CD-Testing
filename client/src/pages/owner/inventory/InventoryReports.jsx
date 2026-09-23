@@ -132,7 +132,12 @@ function TableSkeleton() {
 
 export default function InventoryReports() {
   const navigate = useNavigate();
-  const { _id: restaurantId } = useRestaurant();
+  // useRestaurant() reads `null` on the render BEFORE the restaurant has
+  // loaded (context/RestaurantContext.jsx). A hard reload lands on exactly
+  // that render, so destructuring it directly crashed the whole page
+  // ("Cannot destructure property '_id' of 'null'") — BUG-018.
+  const restaurant = useRestaurant();
+  const restaurantId = restaurant?._id;
 
   const [period, setPeriod] = useState('daily');
   const [date, setDate] = useState(() => stockReportDefault('daily'));
