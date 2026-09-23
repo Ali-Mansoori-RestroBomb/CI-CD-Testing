@@ -162,6 +162,14 @@ router.post(
   requireActivePlan,
   orderController.settleCounterOrder
 );
+// Fast POS "Send Bill" — same permission boundary as settle itself, since this is
+// the step immediately before it in the same cashier workflow.
+router.post(
+  '/:restaurantId/orders/:orderId/request-bill',
+  requireOrdersTableMap,
+  requireActivePlan,
+  orderController.requestOrderBill
+);
 router.post(
   '/:restaurantId/orders/:orderId/move-to-table',
   // Same permission as taking an order — whoever can seat a guest can move one.
