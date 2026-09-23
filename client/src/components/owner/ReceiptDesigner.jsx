@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import LogoUpload from './LogoUpload.jsx';
 import { PRINTER_DOTS_58MM, PRINTER_DOTS_80MM } from '../../services/logoRaster.js';
+import { loadLogoPrint, invalidateLogoPrint } from '../../services/logoPrint.js';
 
 /**
  * MUST mirror the Mongoose defaults on Restaurant.settings.billLayout.
@@ -125,6 +126,15 @@ function ThermalPreview({ layout, restaurantName, logoPrint }) {
 
 export default function ReceiptDesigner({ settings = {}, restaurant = {}, logoPrint: initialLogoPrint = null, onSave }) {
   const [logoPrint, setLogoPrint] = useState(initialLogoPrint);
+
+  // /restaurants/me no longer carries the logo; load it for the preview.
+  useEffect(() => {
+    if (initialLogoPrint || !restaurant?.hasLogoPrint) return undefined;
+    let alive = true;
+    loadLogoPrint(restaurant).then((lp) => { if (alive && lp) setLogoPrint((prev) => prev ?? lp); });
+    return () => { alive = false; };
+  }, [restaurant?._id, restaurant?.hasLogoPrint]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const [layout, setLayout] = useState(() => ({
     ...DEFAULT_BILL_LAYOUT,
     ...(settings.billLayout ?? {}),
@@ -202,7 +212,7 @@ export default function ReceiptDesigner({ settings = {}, restaurant = {}, logoPr
           <LogoUpload
             logoPrint={logoPrint}
             paperDots={settings?.paperWidth === 80 ? PRINTER_DOTS_80MM : PRINTER_DOTS_58MM}
-            onSaved={(d) => setLogoPrint(d?.logoPrint ?? null)}
+            onSaved={(d) => { invalidateLogoPrint(); setLogoPrint(d?.logoPrint ?? null); }}
           />
         </fieldset>
 

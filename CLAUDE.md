@@ -14,6 +14,7 @@ Monorepo with multiple apps + AI brain microservice + E2E tests, all sharing one
 | `client/` | Owner/staff/superadmin dashboard (React + Vite + Tailwind + Zustand) | 5173 |
 | `customer-pwa/` | Customer scan-to-order PWA (React + Vite + Tailwind, installable) | 5174 |
 | `fleet-pwa/` | Rider delivery app (React + Vite + Tailwind) | 5175 |
+| `cms-app/` | Website CMS for the SEO team (React + Vite + Tailwind), served at cms.restrobomb.com | 5176 |
 | `sling-agentic-module/` | AI Brain (Python + FastAPI + LangGraph) | 8080 |
 | `e2e/` | Playwright full-flow tests | — |
 | `print-agent-desktop/` | Local thermal-printer bridge (Electron + noble for BT) — Windows EXE | — |
@@ -36,7 +37,7 @@ npm start            # production
 
 ### Client / Customer PWA / Fleet PWA
 ```bash
-cd client          # or customer-pwa, fleet-pwa
+cd client          # or customer-pwa, fleet-pwa, cms-app
 npm run dev        # vite dev server
 npm run build      # production build
 npm run preview    # client only — preview production build
@@ -362,6 +363,7 @@ Spec: `docs/superpowers/specs/2026-05-06-print-agent-unification.md` + `2026-05-
 
 Specs: `docs/superpowers/specs/2026-09-10-website-blog-cms-design.md` (blog) and `2026-09-11-website-pages-seo-cms-design.md` (pages + SEO). Plans in `docs/superpowers/plans/`.
 
+- **Editors live in `cms-app/`** (cms.restrobomb.com), not the superadmin dashboard. API: `/api/v1/cms/*` (build status is `/api/v1/cms/builds/latest`; the runner's token feed keeps `/api/v1/cms/build/*`), sign-in `/api/v1/cms/auth/*`. Who may use it: `server/src/services/cmsAccess.js` — root, or any admin holding `content`/`content_publish`; an admin holding *only* those is refused by the superadmin login. Its own session cookie `rb_cms_auth` (routers call `useCmsSession`), never the dashboard's `rb_auth`. A blog post's slug is frozen once `publishedAt` is set (no redirects yet). Spec: `docs/superpowers/specs/2026-09-20-cms-app-design.md`, go-live: `docs/MANUAL-cms-app-go-live.md` (served same-origin: its nginx block proxies `/api/`; `cms` and `preview` are reserved restaurant slugs).
 - **One page = one `SitePage`** (`live` / `draft` / `draftStatus` / `draftRevision`). Only `sitePage.service.js` writes it; every change is a conditional update on `draftRevision` (stale → 409). Approve runs the SEO rules, copies draft → live, queues a `SiteBuild`.
 - **`server/src/cms/pure/`** is the single source of the page registry (`siteRoutes.js`), price constants, tokens and SEO rules. It imports nothing outside itself (a test enforces it), so `website/scripts/*` and website tests import it by relative path. The Next bundle cannot — pages get the registry through the snapshot.
 - **Website build**: `prebuild`/`predev` run `website/scripts/fetch-cms-snapshot.mjs` → `website/.cms/pages.json` (deleted on any failure). Pages call `pageMetadata('<route>')`, posts `postMetadata(post)` (`website/lib/seo/meta.js`); code defaults live in `website/lib/seo/defaults.js`. Tokens `{priceFrom}` `{pricePeriod}` `{priceLine}` `{outletsLive}` (`{competitorName}` on `/vs/*`).

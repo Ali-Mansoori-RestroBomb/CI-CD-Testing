@@ -1,8 +1,9 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import axios from '../../api/axiosInstance.js';
 import { useAuthStore } from '../../store/authStore.js';
 import { useRestaurant } from '../../context/RestaurantContext.jsx';
+import { useSocket } from '../../hooks/useSocket.js';
 import { hasPlanFeature } from '../../config/plans.js';
 import Alert from '../../components/ui/Alert.jsx';
 import PageHeader from '../../components/ui/PageHeader.jsx';
@@ -20,7 +21,13 @@ import useAggregatorRing from '../../hooks/useAggregatorRing.js';
 import AggregatorRingModal from '../../components/aggregator/AggregatorRingModal.jsx';
 import AudioUnlockBanner from '../../components/aggregator/AudioUnlockBanner.jsx';
 
-const POLL_INTERVAL_MS = 20000;
+// Was the ONLY signal this page had (no socket listener existed at all) — now
+// mostly a safety net in case a socket silently dies on a tab left open for days,
+// same reasoning as SpotMapPage's 15s fallback (SpotMapPage.jsx:315-318). But it's
+// NOT purely a safety net: none of the socket events this page listens for fire
+// when the waitlist changes, so this poll is still the only refresh mechanism for
+// the waitlist panel (waitingCount/waitlist state, also populated by fetchTables).
+const POLL_INTERVAL_MS = 30000;
 
 const BADGE_VARIANT = {
   free: 'success',
@@ -224,6 +231,7 @@ export default function TableMapPage() {
   const user = useAuthStore((s) => s.user);
   const restaurant = useRestaurant();
   const restaurantId = user?.restaurantId;
+  const socket = useSocket();
   const isCashier = user?.role === 'cashier';
   const canManageBill = user?.role === 'owner' || user?.role === 'manager';
   const showWaitlist = !isCashier && restaurant && hasPlanFeature(restaurant, 'waitlist');
@@ -297,6 +305,48 @@ export default function TableMapPage() {
     const id = setInterval(fetchTables, POLL_INTERVAL_MS);
     return () => clearInterval(id);
   }, [fetchTables]);
+
+  // Same 2s throttle shape as SpotMapPage's refreshGridThrottled — a burst of
+  // order events (e.g. three items punched in the same second) must not
+  // stampede this into three back-to-back GETs. Trailing-edge: a call that
+  // arrives inside the 2s window is deferred to fire once the window ends,
+  // instead of being dropped — so the last event of a burst is never lost.
+  const lastSocketRefreshRef = useRef(0);
+  const pendingRefreshTimeoutRef = useRef(null);
+  const refreshTablesThrottled = useCallback(() => {
+    const now = Date.now();
+    const elapsed = now - lastSocketRefreshRef.current;
+    if (elapsed >= 2000) {
+      lastSocketRefreshRef.current = now;
+      fetchTables();
+      return;
+    }
+    if (pendingRefreshTimeoutRef.current) return; // already scheduled
+    pendingRefreshTimeoutRef.current = setTimeout(() => {
+      pendingRefreshTimeoutRef.current = null;
+      lastSocketRefreshRef.current = Date.now();
+      fetchTables();
+    }, 2000 - elapsed);
+  }, [fetchTables]);
+
+  useEffect(() => () => {
+    if (pendingRefreshTimeoutRef.current) clearTimeout(pendingRefreshTimeoutRef.current);
+  }, []);
+
+  useEffect(() => {
+    if (!socket) return;
+    const onEvent = () => refreshTablesThrottled();
+    socket.on('order:new', onEvent);
+    socket.on('order:updated', onEvent);
+    socket.on('table:updated', onEvent);
+    socket.on('bill:requested', onEvent);
+    return () => {
+      socket.off('order:new', onEvent);
+      socket.off('order:updated', onEvent);
+      socket.off('table:updated', onEvent);
+      socket.off('bill:requested', onEvent);
+    };
+  }, [socket, refreshTablesThrottled]);
 
   const fetchMergedGroups = useCallback(() => {
     if (!restaurantId || !showWaitlist) return;

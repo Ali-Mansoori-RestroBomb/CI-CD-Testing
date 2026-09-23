@@ -1,9 +1,11 @@
 import Restaurant from '../models/Restaurant.js';
 import Customer from '../models/Customer.js';
 import WhatsappOptIn from '../models/WhatsappOptIn.js';
+import WhatsappInstance from '../models/WhatsappInstance.js';
 import { whatsappGateway } from '../services/whatsapp/gateway.js';
 import { sessionManager } from '../services/whatsapp/sessionManager.js';
 import { instanceKeyFor } from '../services/whatsapp/instanceKey.js';
+import { isInSafeMode, DEFAULT_POLICY } from '../services/whatsapp/antiBanPolicy.js';
 import { setConsent } from '../services/whatsapp/consent.service.js';
 import { normalizePhone } from '../services/whatsapp/phone.js';
 
@@ -28,16 +30,32 @@ export async function getQr(req, res, next) {
   try {
     const { instanceKey } = keyFor(req);
     const { status } = await whatsappGateway.getStatus(instanceKey);
-    res.json({ qr: sessionManager.getQr(instanceKey), status });
+    // getQr is async — it reads Mongo, not just this worker's own memory, so a
+    // poll answered by a different cluster worker than the one that generated
+    // the QR still sees it. See sessionManagerQrCluster.test.js.
+    res.json({ qr: await sessionManager.getQr(instanceKey), status });
   } catch (err) { next(err); }
 }
 
 // GET /whatsapp/status
+//
+// Also reports safe mode (BUG-013): for its first `safeModeDays` after linking, a
+// number sends e-bills as plain text ONLY — no link, no PDF, regardless of the
+// owner's custom wording (ebillDelivery.js) — that's a deliberate anti-ban
+// measure, not a bug, but the Settings screen had no way to tell the owner why
+// their custom template and invoice link weren't going out. `linkedAt` missing
+// (never successfully scanned yet) reads as safe mode too — conservative, same
+// as the gateway's own isInSafeMode.
 export async function getStatus(req, res, next) {
   try {
     const { instanceKey } = keyFor(req);
     const { status } = await whatsappGateway.getStatus(instanceKey);
-    res.json({ status, instanceKey });
+    const inst = await WhatsappInstance.findOne({ instanceKey }).select('linkedAt').lean();
+    const safeMode = !inst?.linkedAt || isInSafeMode({ linkedAt: +inst.linkedAt }, Date.now(), DEFAULT_POLICY);
+    const safeModeDaysLeft = inst?.linkedAt
+      ? Math.max(0, DEFAULT_POLICY.safeModeDays - Math.floor((Date.now() - inst.linkedAt) / 86400000))
+      : DEFAULT_POLICY.safeModeDays;
+    res.json({ status, instanceKey, safeMode, safeModeDaysLeft });
   } catch (err) { next(err); }
 }
 

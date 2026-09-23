@@ -69,6 +69,32 @@ export async function updateIngredientStock(restaurantId, updates, meta = {}) {
   if (bulkOps.length === 0) return { affectedMenuItemIds: [], changes: [] };
   await Ingredient.bulkWrite(bulkOps, { ordered: false });
 
+  // Physical stock cannot be negative (BUG-015: the dashboard accepted a negative
+  // manual quantity; the same $inc can also drive it below zero when consumption
+  // outruns what was on hand, e.g. two orders racing the last unit). A SEPARATE
+  // bulkWrite, awaited strictly after the one above — not folded into it — on
+  // purpose: that one runs `{ ordered: false }` so one bad op can't block another
+  // ingredient's write, but unordered also means Mongo may run two ops touching
+  // the SAME document in either order, and a clamp that ran BEFORE the $set/$inc
+  // above would check a stale, still-positive value and no-op right before the
+  // real write drove it negative anyway. Awaiting a second call removes any
+  // ambiguity: this one only ever sees what the first one just committed.
+  // `currentStock: { $lt: 0 }` in the filter makes it a no-op on every document
+  // that isn't negative, and being a filtered, atomic per-document check (not a
+  // value read earlier in JS) it can never race a concurrent write that
+  // legitimately restocked the same ingredient a moment later.
+  const clampOps = [];
+  for (const u of updates) {
+    if (!u.ingredientId) continue;
+    clampOps.push({
+      updateOne: {
+        filter: { _id: u.ingredientId, restaurantId: rid, currentStock: { $lt: 0 } },
+        update: { $set: { currentStock: 0 } },
+      },
+    });
+  }
+  if (clampOps.length) await Ingredient.bulkWrite(clampOps, { ordered: false });
+
   // 3. Build StockLog rows (signed quantity — negative for consumption/waste, positive for purchase/production).
   const logs = [];
   const type = sourceToLogType(meta.source);

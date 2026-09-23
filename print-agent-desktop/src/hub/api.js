@@ -127,7 +127,15 @@ export function createHubApi({
    * check passes without inventing a new, undocumented value.
    */
   router.get('/health', (_req, res) => {
-    res.json({ status: 'ok', ok: true, server: 'restrobomb', db: 'not configured' });
+    // `undrained`: ops punched on this hub that have not yet reached the cloud. The
+    // dashboard reads it before walking a device back to the cloud — going back while
+    // orders are still parked here would show the captain a floor with those orders
+    // missing. Unauthenticated on purpose (the connection ping has no session) and
+    // safe: it is a bare count.
+    res.json({
+      status: 'ok', ok: true, server: 'restrobomb', db: 'not configured',
+      undrained: opLog ? opLog.pendingDrain().length : 0,
+    });
   });
 
   const requireSession = (req, res, next) => {

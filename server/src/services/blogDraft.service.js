@@ -81,6 +81,32 @@ function blankToUndefined(value) {
 }
 
 /**
+ * Turn a provider error into something a writer can act on. The SDK's own
+ * message is the raw HTTP body (`400 {"type":"error",…}`), which used to reach
+ * the editor verbatim; it is logged here instead. Always 503: the draft could
+ * not be made for a reason outside the writer's request.
+ */
+function providerFailure(err) {
+  const kind = err?.error?.error?.type;
+  const detail = String(err?.error?.error?.message || err?.message || '');
+  console.error(`[blogDraft] provider failed (${err?.status ?? 'no status'} ${kind ?? ''}): ${detail}`);
+
+  let message;
+  if (/credit balance/i.test(detail)) {
+    message = 'AI drafting is unavailable: the AI account is out of credit. Write the post by hand, or ask an admin to top up the account.';
+  } else if (err?.status === 401 || err?.status === 403 || kind === 'authentication_error' || kind === 'permission_error') {
+    message = 'AI drafting is not set up on this server. Write the post by hand for now.';
+  } else if (err?.status === 429 || err?.status === 529 || kind === 'rate_limit_error' || kind === 'overloaded_error') {
+    message = 'The AI service is busy. Try again in a minute.';
+  } else {
+    message = 'The AI draft could not be generated right now. Try again in a minute, or write the post by hand.';
+  }
+  const out = new Error(message);
+  out.status = 503;
+  return out;
+}
+
+/**
  * Route through the platform's daily Claude-call cap before spending a
  * (smart-model, up-to-8000-output-token) call. `checkAndIncrement` is the
  * global, non-restaurant-scoped guard in claudeBudget.js gated by
@@ -99,11 +125,16 @@ export async function draftPost({
     throw err;
   }
 
-  const response = await client.messages.create({
-    model: AI_MODELS.smart,
-    max_tokens: MAX_TOKENS,
-    messages: [{ role: 'user', content: buildDraftPrompt({ title, keywords, category }) }],
-  });
+  let response;
+  try {
+    response = await client.messages.create({
+      model: AI_MODELS.smart,
+      max_tokens: MAX_TOKENS,
+      messages: [{ role: 'user', content: buildDraftPrompt({ title, keywords, category }) }],
+    });
+  } catch (err) {
+    throw providerFailure(err);
+  }
 
   const text = (response.content || [])
     .filter((block) => block.type === 'text')

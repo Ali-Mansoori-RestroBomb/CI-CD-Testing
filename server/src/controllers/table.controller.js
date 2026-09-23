@@ -1408,6 +1408,11 @@ export async function markBillDone(req, res, next) {
     const io = req.app.get('io');
     if (io) {
       io.of('/customer').to(`table:${restaurantId}:${table._id}`).emit('session:closed', { restaurantName });
+      // Staff-facing: settle had no staff socket event at all before this, so
+      // TableMapPage/SpotMapPage could only learn a table freed up by polling.
+      // Same event/payload shape already used on table assignment
+      // (order.controller.js) and on transfer/merge (transferSession below).
+      emitToBoards(io, restaurantId, 'table:updated', { tableId: String(table._id) });
     }
 
     // Respond as soon as the settle is committed. The invoice PDF build (allocates the

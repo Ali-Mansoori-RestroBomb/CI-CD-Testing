@@ -12,6 +12,7 @@ import {
 import { kdsScreenOr } from '../middleware/deviceAuth.middleware.js';
 import { requireActivePlan, requirePlanFeature } from '../middleware/planFeatures.js';
 import { validateObjectId } from '../middleware/validateObjectId.js';
+import { coalesceRead } from '../services/readCoalescer.js';
 import * as orderController from '../controllers/order.controller.js';
 import { approveOrder, rejectOrder } from '../controllers/orderApproval.controller.js';
 
@@ -38,12 +39,15 @@ router.get(
   '/:restaurantId/orders',
   kdsScreenOr(requireOrdersOps),
   requireActivePlan,
+  // After the gates: identical polls from several tills share one computation.
+  coalesceRead('orders'),
   orderController.listOrders
 );
 router.get(
   '/:restaurantId/orders/active-by-table',
   requireTableMapOrBilling,
   requireActivePlan,
+  coalesceRead('active-by-table'),
   orderController.getActiveOrdersByTable
 );
 router.get(
@@ -157,6 +161,14 @@ router.post(
   requireOrdersTableMap,
   requireActivePlan,
   orderController.settleCounterOrder
+);
+// Fast POS "Send Bill" — same permission boundary as settle itself, since this is
+// the step immediately before it in the same cashier workflow.
+router.post(
+  '/:restaurantId/orders/:orderId/request-bill',
+  requireOrdersTableMap,
+  requireActivePlan,
+  orderController.requestOrderBill
 );
 router.post(
   '/:restaurantId/orders/:orderId/move-to-table',

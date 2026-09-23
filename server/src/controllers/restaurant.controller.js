@@ -59,7 +59,24 @@ export async function getMe(req, res, next) {
     if (!isOwner && out.settings) delete out.settings.payroll;
     out.hasPrintAgentToken = !!out.printAgentToken;
     delete out.printAgentToken;
+    // logoPrint is ~55 KB at stores with a receipt logo (base64 dataUrl + ESC/POS
+    // bitmap), and every dashboard/POS load fetched it only to ignore it. Browser
+    // print and the receipt designer fetch it from GET /me/logo-print instead.
+    out.hasLogoPrint = !!out.logoPrint?.dataUrl;
+    delete out.logoPrint;
     res.json(out);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getLogoPrint(req, res, next) {
+  try {
+    const restaurantId = req.user.restaurantId;
+    if (!restaurantId) return res.status(404).json({ error: 'Restaurant not found' });
+    const r = await Restaurant.findById(restaurantId).select('logoPrint').lean();
+    if (!r) return res.status(404).json({ error: 'Restaurant not found' });
+    res.json({ logoPrint: r.logoPrint?.dataUrl ? r.logoPrint : null });
   } catch (err) {
     next(err);
   }
@@ -626,6 +643,9 @@ export async function testPrint(req, res, next) {
       type: variant === 'kot' ? 'kot' : 'receipt',
       printerKey: variant === 'kot' ? 'kot' : 'bill',
       label,
+      // A test print is a diagnostic of THIS printer: never follow a reroute
+      // (owner-approved 2026-09-19), or fixing the printer cannot be checked.
+      skipRedirect: true,
     });
     console.log(`[test-print] Restaurant ${restaurantId} test ${variant} queued`);
     res.json({ success: true, message: `${label} sent` });

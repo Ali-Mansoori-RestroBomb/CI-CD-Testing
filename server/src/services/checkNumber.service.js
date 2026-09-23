@@ -35,7 +35,9 @@ export async function finalizeFirstCheck(session, order) {
   if (!session || session.checkNumber || !order?.orderNumber) return;
   // Also record the base round's daily token as the bill's shared "Order #".
   await TableSession.updateOne(
-    { _id: session._id, checkNumber: null },
+    // restaurantId (when the session carries it) keeps the shared-read cache
+    // invalidation scoped to this restaurant — see services/readCoalescer.js.
+    { _id: session._id, checkNumber: null, ...(session.restaurantId ? { restaurantId: session.restaurantId } : {}) },
     { $set: {
       checkNumber: order.orderNumber,
       roundCount: 1,

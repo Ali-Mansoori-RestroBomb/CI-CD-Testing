@@ -1,9 +1,11 @@
 import express from 'express';
-import { requirePermission } from '../middleware/auth.middleware.js';
+import { requirePermission, useCmsSession } from '../middleware/auth.middleware.js';
 import * as cms from '../controllers/cms.controller.js';
 import * as sitePages from '../controllers/sitePages.controller.js';
 
 const router = express.Router();
+// Signed in through the CMS app's own cookie, never the dashboard's.
+router.use(useCmsSession);
 
 // `content` covers reading and writing. The service refuses a publish from
 // someone without `content_publish`, so the route gate stays coarse and the
@@ -27,7 +29,9 @@ router.post('/pages/:id/preview', ...write(), sitePages.requestPreview);
 router.get('/pages/:id/revisions', ...write(), sitePages.listRevisions);
 router.post('/pages/:id/revisions/:revisionId/restore', ...write(), sitePages.restoreRevision);
 
-router.get('/build/latest', ...write(), cms.getLatestBuild);
+// `builds`, not `build`: the site build runner's token-authed feed owns
+// /api/v1/cms/build/* (cmsBuild.routes.js), mounted just ahead of this router.
+router.get('/builds/latest', ...write(), cms.getLatestBuild);
 router.get('/releases', ...write(), cms.listReleases);
 router.post('/releases/:name/rollback', ...write(), cms.rollback);
 

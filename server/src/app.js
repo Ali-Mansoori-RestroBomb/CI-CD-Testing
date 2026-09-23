@@ -20,6 +20,7 @@ import menuRoutes from './routes/menu.routes.js';
 import offlineRoutes from './routes/offline.routes.js';
 import whatsappRoutes from './routes/whatsapp.routes.js';
 import orderRoutes from './routes/order.routes.js';
+import printJobsRoutes from './routes/printJobs.routes.js';
 import reviewRoutes from './routes/review.routes.js';
 import complaintRoutes from './routes/complaint.routes.js';
 import supportTicketRoutes from './routes/supportTicket.routes.js';
@@ -69,6 +70,8 @@ import notificationRoutes from './routes/notification.routes.js';
 import connectRoutes from './routes/connect.routes.js';
 import connectFunnelRoutes from './routes/connectFunnel.routes.js';
 import cmsBuildRouter from './routes/cmsBuild.routes.js';
+import cmsAuthRoutes from './routes/cms.auth.routes.js';
+import cmsRoutes from './routes/cms.routes.js';
 import connectPairingRoutes, { claimRouter as connectPairClaimRouter } from './routes/connectPairing.routes.js';
 import brainExtensionRoutes from './routes/brainExtension.routes.js';
 import * as paymentWebhook from './controllers/payment.controller.js';
@@ -324,6 +327,7 @@ app.use('/api/v1/restaurants', offlineRoutes);
 app.use('/api/v1/restaurants', whatsappRoutes);
 app.use('/api/v1/restaurants', menuTemplateRoutes);
 app.use('/api/v1/restaurants', orderRoutes);
+app.use('/api/v1/restaurants', printJobsRoutes);
 app.use('/api/v1/restaurants', reviewRoutes);
 app.use('/api/v1/restaurants', complaintRoutes);
 app.use('/api/v1/restaurants', supportTicketRoutes);
@@ -372,6 +376,8 @@ app.use('/api/v1/superadmin', superadminAggregatorRoutes);
 app.use('/api/v1/superadmin', superadminWhatsappRoutes);
 app.use('/api/v1/superadmin/connect', connectFunnelRoutes);
 app.use('/api/v1/cms/build', cmsBuildRouter);
+app.use('/api/v1/cms/auth', cmsAuthRoutes);
+app.use('/api/v1/cms', cmsRoutes);
 app.post('/api/v1/orders', requireOrderQuota(), orderController.createOrder);
 const publicMax = Math.max(30, parseInt(process.env.RATE_LIMIT_PUBLIC_MAX, 10) || 200);
 const publicLimiter = rateLimit({
@@ -380,10 +386,11 @@ const publicLimiter = rateLimit({
   message: { error: 'Too many requests' },
   standardHeaders: true,
 });
-app.use('/api/v1/public', publicLimiter, paymentRoutes);
-app.use('/api/v1/public', publicLimiter, upsellRoutes);
-app.use('/api/v1/public', publicLimiter, publicRoutes);
-app.use('/api/v1/public', publicLimiter, marketingPublicRoutes);
+// PERF-010: ONE mount, so the limiter runs once per request. It used to sit in
+// front of each of the four routers, and a request that fell through to a later
+// router was counted once per mount — diners sharing a restaurant's Wi-Fi hit
+// 429 at a quarter of the intended rate. Router order is unchanged.
+app.use('/api/v1/public', publicLimiter, paymentRoutes, upsellRoutes, publicRoutes, marketingPublicRoutes);
 
 app.use((req, res) => {
   res.status(404).json({ error: 'Not found' });

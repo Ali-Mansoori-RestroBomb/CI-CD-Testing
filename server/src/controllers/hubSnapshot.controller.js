@@ -43,6 +43,9 @@ const SETTINGS_ALLOW_LIST = [
   'fastPos', 'deliveryEnabled', 'categoryOrder', 'gstRatePercent', 'categoryColors',
   'discounts', 'charges', 'fastOrderMode', 'fastKeys', 'timezone', 'businessDayStart',
   'operatingHours', 'whatsapp', 'kitchen', 'printerType', 'zonePricing',
+  // The owner's feature switches. getPlanFeatures applies them last, so a switch the
+  // owner turned off must travel or the hub would offer a feature the cloud hides.
+  'smartFeatures',
   // A plain boolean the cloud's own getActiveOrdersByTable echoes back on that
   // response. Named here so the hub's copy of that route can answer honestly rather
   // than reporting a hard-coded false at every store that has it switched on.
@@ -80,6 +83,11 @@ export async function buildSnapshot(restaurantId) {
   const doc = await Restaurant.findById(restaurantId)
     .select([
       'name', 'slug', 'segment', 'flags', 'owner', 'plan.tier', 'plan.isActive',
+      // The per-shop feature grants of a Custom plan (fastPos, waitlist, ...). Without
+      // them the hub resolves a Custom shop's features from tier alone and every grant
+      // reads false — Fast POS looked switched off and the nav fell back to the old
+      // "Take order" screen. Plain booleans/numbers; billing notes and prices stay out.
+      'plan.featureOverrides',
       // The tills the cloud has already labelled. The hub needs the labels — NOT to
       // match a device by id, which cannot work (a tablet's deviceId is origin-scoped,
       // so on the hub origin it is one the cloud has never seen) — but to know which
@@ -133,7 +141,7 @@ export async function buildSnapshot(restaurantId) {
       .lean(),
     // The running bills. `endedAt: null` is the same open-session predicate every
     // by-table lookup on the cloud uses (and the partial unique index is built on).
-    // `ownerTokenHash` — a real bcrypt credential on this document — is deliberately
+    // `ownerTokenHash` — a real credential hash on this document — is deliberately
     // not selected.
     TableSession.find({ restaurantId, endedAt: null })
       // The WHOLE manualDiscount, not just its amount: computeSessionBill reads

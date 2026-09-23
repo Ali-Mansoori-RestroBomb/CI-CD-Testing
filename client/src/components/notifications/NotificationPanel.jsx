@@ -96,6 +96,8 @@ export function routeForNotification(item, { spotMapOrdering = false } = {}) {
  *   markAllRead      {Function} — () => void
  *   muted            {boolean}  — current mute state
  *   setMuted         {Function} — (bool) => void
+ *   error            {string}   — set when markAllRead failed (BUG-009), e.g. a
+ *                                 restricted staff member without Settings access
  *   onClose          {Function} — called to close the panel
  *   spotMapOrdering  {boolean}  — when true, bill/waiter notifications route to
  *                                 /qsr-pos?highlight=N instead of /table-map
@@ -106,6 +108,7 @@ export default function NotificationPanel({
   markAllRead,
   muted,
   setMuted,
+  error,
   onClose,
   spotMapOrdering = false,
 }) {
@@ -200,6 +203,14 @@ export default function NotificationPanel({
           Mark all read
         </button>
       </div>
+
+      {/* BUG-009: markAllRead used to fail silently — this is the only place
+          that error reaches the person clicking the button. */}
+      {error && (
+        <p role="alert" className="border-b border-red-100 bg-red-50 px-4 py-2 text-xs text-red-700">
+          {error}
+        </p>
+      )}
 
       {/* Notification list */}
       <ul className="max-h-80 overflow-y-auto divide-y divide-gray-100" role="list">

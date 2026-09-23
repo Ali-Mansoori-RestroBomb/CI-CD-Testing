@@ -92,7 +92,7 @@ build: the build refuses content at the wrong schema version.
 
 ## 6. Verify
 
-1. In the dashboard, open Static Pages → FAQ → SEO Settings, change the meta
+1. In the CMS app (cms.restrobomb.com), open Static Pages → FAQ → SEO Settings, change the meta
    description, **Save**, **Submit for review**. The editor shows "Building the
    preview", then "Open preview".
 2. Open the preview link (it asks for the basic-auth password). The page shows
@@ -145,7 +145,7 @@ release — but a spurious failed build card). Stop it before deploying:
 7. Trigger a build (approve any trivial page edit) and watch the build card.
    The log shows `[cms] snapshot: 21 page(s)`.
 8. Spot-check that nothing changed: `/`, `/pricing`, `/faq` read exactly as
-   before. In the dashboard, Static Pages → FAQ → Content is now an editable
+   before. In the CMS app, Static Pages → FAQ → Content is now an editable
    form, and each row shows "SEO" and "Content" states.
 
 Once this seed has run, changing a homepage journey (its steps, `char`,

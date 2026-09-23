@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import readCacheInvalidation from './plugins/readCacheInvalidation.js';
 import { getNextToken } from '../services/token.service.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
 import OrderNumberCounter from './OrderNumberCounter.js';
@@ -272,6 +273,16 @@ const OrderSchema = new Schema(
       ],
       default: 'received',
     },
+    /**
+     * Fast POS "Send Bill": the cashier stamped this when the diner asked for the
+     * bill, on a counter/takeaway/delivery order — same idiom as TableSession's
+     * own billRequestedAt for the dine-in flow, but staff-initiated rather than
+     * diner-initiated (there is no customer-facing session here to request from).
+     * Gated behind settings.fastPos.billOnRequest at the controller. Unset means
+     * the bill has not been sent yet; it does not itself mean the order is paid —
+     * see payment.status for that.
+     */
+    billRequestedAt: { type: Date },
     tableType: { type: String, enum: ['dine_in', 'room', 'counter'], default: 'dine_in' },
     /**
      * The hall or counter this order was taken in, snapshotted at punch. It picks
@@ -600,7 +611,9 @@ OrderSchema.pre('save', async function (next) {
  * case is N-1 retries for the last one to land.
  */
 const _baseSave = mongoose.Model.prototype.save;
-OrderSchema.methods.save = async function (...args) {
+// Deliberately overrides save() (the retry above); suppressWarning silences
+// Mongoose's boot-time "method name save is used internally" warning.
+OrderSchema.method('save', async function saveWithOrderNumberRetry(...args) {
   const MAX_RETRIES = 5;
   for (let attempt = 0; ; attempt++) {
     try {
@@ -619,7 +632,7 @@ OrderSchema.methods.save = async function (...args) {
       throw err;
     }
   }
-};
+}, { suppressWarning: true });
 
 /**
  * Belt-and-suspenders override for the static `create()`.  Mongoose's
@@ -679,6 +692,14 @@ OrderSchema.index({ restaurantId: 1, tokenMintedAt: -1 });
 // Performance Advisor: ~51,700 docs scanned per run). orderType leads because
 // 'counter' narrows the collection hardest before restaurantId even matters.
 OrderSchema.index({ orderType: 1, restaurantId: 1, sessionId: 1, createdAt: 1, 'payment.status': 1, status: 1 });
+// PERF-013: the WhatsApp review-nudge cron (every 15 min, no restaurantId scope —
+// it runs across every tenant in one query) filters by status/reviewPromptSentAt/
+// updatedAt with no supporting index at all, so it fell back to a full collection
+// scan (Atlas: 6.4M docs examined per doc returned, 471ms avg). Regular compound
+// index, not partial — reviewPromptSentAt: null must also match documents where
+// the field was never set, and partialFilterExpression's null-equality semantics
+// don't reliably line up with that for every Mongo version.
+OrderSchema.index({ status: 1, reviewPromptSentAt: 1, updatedAt: 1 });
 OrderSchema.index({ sessionId: 1 });
 OrderSchema.index({ customerId: 1 });
 OrderSchema.index({ 'payment.gatewayOrderId': 1 }, { sparse: true });
@@ -698,5 +719,8 @@ OrderSchema.index(
   { restaurantId: 1, dynoStatusCode: 1, dynoStatusUpdatedAt: -1 },
   { sparse: true }
 );
+
+// Shared board reads (services/readCoalescer.js) are invalidated on every write.
+OrderSchema.plugin(readCacheInvalidation);
 
 export default mongoose.model('Order', OrderSchema);

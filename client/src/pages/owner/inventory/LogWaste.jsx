@@ -133,6 +133,17 @@ function reasonLabel(value) {
 
 /* ─── form overlay ───────────────────────────────────────────────────────── */
 
+/**
+ * BUG-019: an ingredient known to be at 0 (or, per BUG-015, briefly negative
+ * before that clamp lands) stock has none left to waste — picking it and
+ * submitting a quantity only drives an already-empty ingredient further
+ * wrong. Never hides on a GUESS, though: an ingredient whose currentStock
+ * isn't a tracked number at all stays in the list.
+ */
+export function wasteableIngredients(ingredients = []) {
+  return ingredients.filter((i) => !(Number.isFinite(i?.currentStock) && i.currentStock <= 0));
+}
+
 function WasteFormOverlay({ ingredients, onClose, onSaved, restaurantId }) {
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
@@ -227,7 +238,7 @@ function WasteFormOverlay({ ingredients, onClose, onSaved, restaurantId }) {
               className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 shadow-sm transition focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500/20"
             >
               <option value="">Select ingredient...</option>
-              {ingredients.map((i) => (
+              {wasteableIngredients(ingredients).map((i) => (
                 <option key={i._id} value={i._id}>
                   {i.name} ({i.unit})
                 </option>

@@ -93,7 +93,7 @@ beforeEach(() => {
 
 /* ─── test subject (imported after mocks) ────────────────────────────────── */
 
-import LogWaste from '../LogWaste.jsx';
+import LogWaste, { wasteableIngredients } from '../LogWaste.jsx';
 
 /* ─── tests ──────────────────────────────────────────────────────────────── */
 
@@ -196,6 +196,50 @@ describe('LogWaste — form', () => {
         })
       );
     });
+  });
+});
+
+// BUG-019 (bug tracker): "Bug on Log Waste and deduct from the Out of Stock
+// item" — "If item is out of stock, then ingredient should not be
+// displayed/picked by user. Actual: Out of stock items are also shown in
+// list." Can't waste what you don't have; picking one and submitting a
+// waste quantity would only make its (already negative-prone) stock worse.
+describe('wasteableIngredients — hides currentStock:0, keeps everything else', () => {
+  it('excludes exactly the ingredients known to be at 0 stock', () => {
+    const out = wasteableIngredients([
+      { _id: 'ing-1', name: 'Tomato Puree', currentStock: 5 },
+      { _id: 'ing-2', name: 'Chicken Breast', currentStock: 0 },
+      { _id: 'ing-3', name: 'Rice' }, // stock not tracked — never hide on a guess
+      { _id: 'ing-4', name: 'Onion', currentStock: -1 }, // shouldn't happen (BUG-015), but still "none left"
+    ]);
+    expect(out.map((i) => i._id)).toEqual(['ing-1', 'ing-3']);
+  });
+
+  it('returns empty for no ingredients', () => {
+    expect(wasteableIngredients()).toEqual([]);
+  });
+});
+
+describe('LogWaste — the ingredient picker uses wasteableIngredients', () => {
+  it('omits an out-of-stock ingredient\'s name from the rendered form', async () => {
+    mockGet.mockImplementation((url) => {
+      if (url.includes('/inventory/waste')) return Promise.resolve({ data: { logs: [] } });
+      if (url.includes('/inventory/ingredients')) {
+        return Promise.resolve({
+          data: [
+            { _id: 'ing-1', name: 'Tomato Puree', unit: 'kg', currentStock: 5 },
+            { _id: 'ing-2', name: 'Chicken Breast', unit: 'kg', currentStock: 0 },
+          ],
+        });
+      }
+      return Promise.reject(new Error(`Unexpected GET: ${url}`));
+    });
+    render(<LogWaste />);
+    await waitFor(() => screen.getByRole('button', { name: /log waste/i }));
+    fireEvent.click(screen.getByRole('button', { name: /log waste/i }));
+
+    await waitFor(() => expect(screen.getByLabelText(/ingredient/i)).toBeInTheDocument());
+    expect(screen.queryByText(/Chicken Breast/)).not.toBeInTheDocument();
   });
 });
 

@@ -5,7 +5,7 @@
  * runs without I/O. Verifies response shape, role gating, timezone default,
  * covers aggregation, and channel / payment / pipeline bucketing.
  */
-import { describe, it, before, mock } from 'node:test';
+import { describe, it, before, beforeEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 
 import Order from '../models/Order.js';
@@ -39,11 +39,16 @@ function findSelectLean(docs) {
 }
 
 describe('todayReport.controller getTodaySummary', () => {
-  let getTodaySummary;
+  let getTodaySummary, _clearSummaryCache;
 
   before(async () => {
-    ({ getTodaySummary } = await import('./todayReport.controller.js'));
+    ({ getTodaySummary, _clearSummaryCache } = await import('./todayReport.controller.js'));
   });
+
+  // These tests reuse the same restaurantId/query/role across `it` blocks with mocked
+  // aggregation results, so without clearing, the 15s micro-cache would hand a later
+  // test the earlier test's cached response instead of exercising its own mocks.
+  beforeEach(() => { _clearSummaryCache(); });
 
   it('returns fully-shaped payload with totals / channel / payment / topItems / hourly', async () => {
     const restaurant = { _id: RID, segment: 'restro', timezone: 'Asia/Kolkata' };
