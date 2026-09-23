@@ -873,39 +873,54 @@ export function startDailyPulseCron() {
   cron.schedule(
     '0 7 * * *',
     async () => {
-      const ymd = getYesterdayYmdIST();
-      try {
-        const restaurants = await Restaurant.find({
-          isSuspended: { $ne: true },
-          'plan.isActive': true,
-          'owner.phone': { $exists: true, $ne: '' },
-        })
-          .select('_id name owner.phone plan')
-          .lean();
-        for (const r of restaurants) {
-          if (!hasPlanFeature(r, 'digest')) continue;
-          try {
-            const pulse = await brain.pulse(r._id.toString(), ymd);
-            if (!pulse || !pulse.order_count) continue;
-            const msg = formatPulseWhatsApp(r.name, pulse);
-            await deliverPulse(r, msg);
-            try {
-              await sendAdvisorBrief(r);   // proactive advisor brief on the same rail; skips itself if no items
-            } catch (e) {
-              console.error('[cron] advisor brief failed for', r._id?.toString?.(), e?.message);
-            }
-          } catch (e) {
-            console.error(`[pulse] whatsapp failed for ${r._id}:`, e.message);
-          }
-        }
-      } catch (e) {
-        console.error('[pulse] whatsapp cron error:', e.message);
-      }
+      const messaged = await runDailyPulseWhatsAppSweep();
+      console.log(`[pulse] whatsapp cron complete (${messaged.length} messaged)`);
     },
     { timezone: 'Asia/Kolkata' }
   );
 
   console.log('[cron] Daily pulse cron started (6:00 + 7:00 Asia/Kolkata)');
+}
+
+/**
+ * The 07:00 leg of startDailyPulseCron, pulled out so it can be unit tested
+ * directly. Returns the restaurant ids it sent a pulse to.
+ *
+ * `isTestStore: { $ne: true }` — same gap as runDailyStockReminderSweep and
+ * runPeakHourPrepWhatsAppSweep above: Sip & Kush is a live pilot for the
+ * WhatsApp Daily Pulse specifically, kept on an active paid plan with a real
+ * phone on file to test crons exactly like this one, and was getting the
+ * real "Today's Prep Sheet"-rail pulse+advisor-brief every morning.
+ */
+export async function runDailyPulseWhatsAppSweep() {
+  const ymd = getYesterdayYmdIST();
+  const restaurants = await Restaurant.find({
+    isSuspended: { $ne: true },
+    isTestStore: { $ne: true },
+    'plan.isActive': true,
+    'owner.phone': { $exists: true, $ne: '' },
+  })
+    .select('_id name owner.phone plan')
+    .lean();
+  const messaged = [];
+  for (const r of restaurants) {
+    if (!hasPlanFeature(r, 'digest')) continue;
+    try {
+      const pulse = await brain.pulse(r._id.toString(), ymd);
+      if (!pulse || !pulse.order_count) continue;
+      const msg = formatPulseWhatsApp(r.name, pulse);
+      await deliverPulse(r, msg);
+      messaged.push(String(r._id));
+      try {
+        await sendAdvisorBrief(r);   // proactive advisor brief on the same rail; skips itself if no items
+      } catch (e) {
+        console.error('[cron] advisor brief failed for', r._id?.toString?.(), e?.message);
+      }
+    } catch (e) {
+      console.error(`[pulse] whatsapp failed for ${r._id}:`, e.message);
+    }
+  }
+  return messaged;
 }
 
 /** Hourly at :05 IST: Brain detects dead hour and may create a time-limited offer via internal API. */
@@ -993,6 +1008,46 @@ function formatPrepWhatsApp(restaurantName, prediction) {
   return lines.join('\n');
 }
 
+/**
+ * The 08:00 leg of startPrepPredictorCron, pulled out so it can be unit
+ * tested directly. Returns the restaurant ids it sent a prep sheet to.
+ *
+ * `isTestStore: { $ne: true }` — same gap as runDailyStockReminderSweep just
+ * above: a test store on an active paid plan with a phone on file (kept that
+ * way on purpose, to test crons like this one) got the real "Today's Prep
+ * Sheet" WhatsApp every morning like a paying customer.
+ */
+export async function runPeakHourPrepWhatsAppSweep() {
+  const restaurants = await Restaurant.find({
+    isSuspended: { $ne: true },
+    isTestStore: { $ne: true },
+    'plan.isActive': true,
+    'owner.phone': { $exists: true, $ne: '' },
+  })
+    .select('_id name owner.phone plan')
+    .lean();
+  const messaged = [];
+  for (const r of restaurants) {
+    if (!hasPlanFeature(r, 'inventory')) continue;
+    const tier = r.plan?.tier || 'starter';
+    if (!['growth', 'pro', 'enterprise', 'custom'].includes(tier)) continue;
+    try {
+      const prediction = await brain.getPrepPrediction(r._id.toString());
+      if (!prediction?.predictions) continue;
+      const hasAny = Object.values(prediction.predictions).some(
+        (arr) => Array.isArray(arr) && arr.length
+      );
+      if (!hasAny) continue;
+      const msg = formatPrepWhatsApp(r.name || 'Restaurant', prediction);
+      await sendWhatsApp(r.owner.phone, msg);
+      messaged.push(String(r._id));
+    } catch (e) {
+      /* non-fatal */
+    }
+  }
+  return messaged;
+}
+
 /** 05:00 Asia/Kolkata: generate today's prep predictions; 08:00: WhatsApp Growth+ owners with prep summary. */
 export function startPrepPredictorCron() {
   cron.schedule(
@@ -1024,30 +1079,8 @@ export function startPrepPredictorCron() {
     '0 8 * * *',
     async () => {
       try {
-        const restaurants = await Restaurant.find({
-          isSuspended: { $ne: true },
-          'plan.isActive': true,
-          'owner.phone': { $exists: true, $ne: '' },
-        })
-          .select('_id name owner.phone plan')
-          .lean();
-        for (const r of restaurants) {
-          if (!hasPlanFeature(r, 'inventory')) continue;
-          const tier = r.plan?.tier || 'starter';
-          if (!['growth', 'pro', 'enterprise', 'custom'].includes(tier)) continue;
-          try {
-            const prediction = await brain.getPrepPrediction(r._id.toString());
-            if (!prediction?.predictions) continue;
-            const hasAny = Object.values(prediction.predictions).some(
-              (arr) => Array.isArray(arr) && arr.length
-            );
-            if (!hasAny) continue;
-            const msg = formatPrepWhatsApp(r.name || 'Restaurant', prediction);
-            await sendWhatsApp(r.owner.phone, msg);
-          } catch (e) {
-            /* non-fatal */
-          }
-        }
+        const messaged = await runPeakHourPrepWhatsAppSweep();
+        console.log(`[prep] whatsapp cron complete (${messaged.length} messaged)`);
       } catch (e) {
         console.error('[prep] whatsapp cron error:', e.message);
       }
@@ -1128,38 +1161,59 @@ export function startMrrSnapshotCron() {
   console.log('[cron] MRR snapshot cron started (1st of month, 1 AM IST)');
 }
 
+/**
+ * The nightly nudge itself, pulled out of the cron.schedule callback so it can
+ * be unit tested directly (mirrors runTokenRolloverSweep / runCashRegister-
+ * ReminderSweep in this same file). Returns the restaurant ids it attempted
+ * to message.
+ *
+ * `isTestStore: { $ne: true }` — this cron had no such filter at all, unlike
+ * its sibling startWhatsAppReviewNudgeCron a few lines up, which explicitly
+ * excludes test stores. A restaurant like Sip & Kush or K-Town, kept on an
+ * active paid plan with a real phone on file specifically so it can be used
+ * for testing, was getting this real nightly nag exactly like a paying
+ * customer would.
+ */
+export async function runDailyStockReminderSweep() {
+  const today = new Date();
+  today.setUTCHours(0, 0, 0, 0);
+
+  const restaurants = await Restaurant.find({
+    'plan.isActive': true,
+    'plan.tier': { $in: ['growth', 'pro', 'enterprise', 'custom'] },
+    'owner.phone': { $exists: true, $ne: '' },
+    isTestStore: { $ne: true },
+  }).select('_id owner.phone owner.name').lean();
+
+  const messaged = [];
+  for (const rest of restaurants) {
+    const existing = await DailyStock.findOne({
+      restaurantId: rest._id,
+      date: today,
+      status: 'submitted',
+    }).lean();
+
+    if (!existing && rest.owner?.phone) {
+      try {
+        await sendWhatsApp(
+          rest.owner.phone,
+          `Hi ${rest.owner.name || 'there'}, your daily stock register for today is pending. Log your closing stock to keep inventory accurate.`
+        );
+        messaged.push(String(rest._id));
+      } catch {
+        // WhatsApp not configured or failed — skip silently
+      }
+    }
+  }
+  return messaged;
+}
+
 export function startDailyStockReminderCron() {
   // 10:30 PM IST = 17:00 UTC
   cron.schedule('0 17 * * *', async () => {
     try {
-      const today = new Date();
-      today.setUTCHours(0, 0, 0, 0);
-
-      const restaurants = await Restaurant.find({
-        'plan.isActive': true,
-        'plan.tier': { $in: ['growth', 'pro', 'enterprise', 'custom'] },
-        'owner.phone': { $exists: true, $ne: '' },
-      }).select('_id owner.phone owner.name').lean();
-
-      for (const rest of restaurants) {
-        const existing = await DailyStock.findOne({
-          restaurantId: rest._id,
-          date: today,
-          status: 'submitted',
-        }).lean();
-
-        if (!existing && rest.owner?.phone) {
-          try {
-            await sendWhatsApp(
-              rest.owner.phone,
-              `Hi ${rest.owner.name || 'there'}, your daily stock register for today is pending. Log your closing stock to keep inventory accurate.`
-            );
-          } catch {
-            // WhatsApp not configured or failed — skip silently
-          }
-        }
-      }
-      console.log('[cron] Daily stock reminder check complete');
+      const messaged = await runDailyStockReminderSweep();
+      console.log(`[cron] Daily stock reminder check complete (${messaged.length} messaged)`);
     } catch (err) {
       console.error('[cron] Daily stock reminder error:', err);
     }
