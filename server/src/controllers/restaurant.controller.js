@@ -47,8 +47,6 @@ export async function getMe(req, res, next) {
       restaurant = await Restaurant.findById(restaurantId).select('-owner.passwordHash');
     }
     const out = restaurant.toObject();
-    out.hasPrintAgentToken = !!out.printAgentToken;
-    delete out.printAgentToken;
     // `settings.payroll` decides every wage and has its own owner-only route
     // (`GET/PUT /:restaurantId/hr/payroll/rules`, see hr.routes.js). This
     // route (`/restaurants/me`) carries no `:restaurantId`, so `moduleForPath`
@@ -59,6 +57,8 @@ export async function getMe(req, res, next) {
     // `staffEmployment.controller.js`'s `isOwner` check.
     const isOwner = req.user?.role === 'owner';
     if (!isOwner && out.settings) delete out.settings.payroll;
+    out.hasPrintAgentToken = !!out.printAgentToken;
+    delete out.printAgentToken;
     res.json(out);
   } catch (err) {
     next(err);
