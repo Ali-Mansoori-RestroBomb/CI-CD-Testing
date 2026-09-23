@@ -24,7 +24,8 @@ const SessionSchema = new Schema(
   { timestamps: true }
 );
 
-SessionSchema.index({ tokenHash: 1 }, { unique: true });
+// tokenHash's unique index is declared on the field above; declaring it here too
+// only produced Mongoose's "Duplicate schema index" warning on every boot.
 SessionSchema.index({ userId: 1, isRevoked: 1 });
 SessionSchema.index({ restaurantId: 1, isRevoked: 1 });
 SessionSchema.index({ createdAt: 1 }, { expireAfterSeconds: 30 * 24 * 60 * 60 });
