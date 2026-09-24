@@ -1,8 +1,11 @@
 import mongoose from 'mongoose';
 import Ingredient from '../../models/v2/Ingredient.js';
 import Supplier from '../../models/Supplier.js';
+import Restaurant from '../../models/Restaurant.js';
 import PurchaseOrderV2, { createWithNumber, OPEN_STATUSES } from '../../models/v2/PurchaseOrder.js';
 import { buildSuggestions } from '../../services/v2/reorder.js';
+import { sendWhatsAppTemplate } from '../../services/whatsapp.service.js';
+import { poMessageText, waLink, mailtoLink } from '../../services/v2/poMessage.js';
 import { assertRestaurantMatch } from './stock.controller.js';
 
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
@@ -162,5 +165,105 @@ export async function cancelOrder(req, res, next) {
     const exists = await PurchaseOrderV2.exists({ _id: req.params.poId, restaurantId });
     if (!exists) return res.status(404).json({ error: 'Purchase order not found' });
     return res.status(409).json({ error: 'Part of this order has arrived. Receive the rest, or mark it received as it is.' });
+  } catch (err) { next(err); }
+}
+
+// Test seam: the real sender makes a network call to Meta.
+let whatsappSender = null;
+export function __setWhatsAppSender(fn) { whatsappSender = fn; }
+const sendTemplate = (...args) => (whatsappSender || sendWhatsAppTemplate)(...args);
+
+const SEND_VIA = new Set(['whatsapp', 'email', 'manual']);
+
+/**
+ * POST /purchasing/orders/:poId/send
+ *
+ * Free-form WhatsApp (sendWhatsApp) only reaches a number that messaged us in
+ * the last 24 hours. A vendor almost never has, so the server sends only via
+ * a pre-approved template, and only when META_WA_PO_TEMPLATE names one. In
+ * every other case it hands back the text and share links. The owner sends
+ * from their own phone, then confirms with mark-sent.
+ * A PO is never marked sent on an unconfirmed send (spec §10).
+ */
+export async function sendOrder(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const via = SEND_VIA.has(req.body?.via) ? req.body.via : 'manual';
+    const po = await loadOwnedPo(restaurantId, req.params.poId);
+    if (!po) return res.status(404).json({ error: 'Purchase order not found' });
+    if (po.status !== 'draft') return res.status(409).json({ error: 'This order has already been sent' });
+
+    const [restaurant, supplier] = await Promise.all([
+      Restaurant.findById(restaurantId).select('name').lean().catch(() => null),
+      po.supplierId ? Supplier.findOne({ _id: po.supplierId, restaurantId }).select('name phone email').lean() : null,
+    ]);
+    const restaurantName = restaurant?.name || 'our restaurant';
+    const text = poMessageText({ restaurantName, poNumber: po.poNumber, lines: po.lines, notes: po.notes });
+    const links = {
+      waLink: waLink(supplier?.phone, text),
+      mailto: mailtoLink(supplier?.email, `Order ${po.poNumber} from ${restaurantName}`, text),
+    };
+
+    const template = process.env.META_WA_PO_TEMPLATE;
+    if (via === 'whatsapp' && template && supplier?.phone) {
+      const itemsText = po.lines.map((l) => `${l.name} ${l.orderedQty} ${l.unit}`).join(', ');
+      const ok = await sendTemplate(supplier.phone, template, [
+        { type: 'body', parameters: [
+          { type: 'text', text: restaurantName },
+          { type: 'text', text: po.poNumber },
+          { type: 'text', text: itemsText.slice(0, 900) },
+        ] },
+      ]);
+      if (!ok) {
+        return res.status(502).json({ error: 'WhatsApp did not accept the message. The order is still a draft. Send it from your phone instead.', text, ...links });
+      }
+      const sent = await PurchaseOrderV2.findOneAndUpdate(
+        { _id: po._id, restaurantId, status: 'draft' },
+        { $set: { status: 'sent', sentVia: 'whatsapp', sentAt: new Date() } },
+        { new: true },
+      );
+      return res.json({ delivered: true, text, ...links, po: sent });
+    }
+
+    return res.json({ delivered: false, text, ...links, po });
+  } catch (err) { next(err); }
+}
+
+/** POST /purchasing/orders/:poId/mark-sent — the owner says it went, after a share. */
+export async function markSent(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const via = SEND_VIA.has(req.body?.via) ? req.body.via : 'manual';
+    if (!isId(req.params.poId)) return res.status(404).json({ error: 'Purchase order not found' });
+    const po = await PurchaseOrderV2.findOneAndUpdate(
+      { _id: req.params.poId, restaurantId, status: 'draft' },
+      { $set: { status: 'sent', sentVia: via, sentAt: new Date() } },
+      { new: true },
+    );
+    if (po) return res.json(po);
+    const exists = await PurchaseOrderV2.exists({ _id: req.params.poId, restaurantId });
+    return exists
+      ? res.status(409).json({ error: 'This order has already been sent' })
+      : res.status(404).json({ error: 'Purchase order not found' });
+  } catch (err) { next(err); }
+}
+
+/** POST /purchasing/orders/:poId/confirm — the vendor replied; record when it will arrive. */
+export async function confirmOrder(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const when = new Date(req.body?.expectedDeliveryAt);
+    if (Number.isNaN(when.getTime())) return bad(res, 'Pick the delivery date');
+    if (!isId(req.params.poId)) return res.status(404).json({ error: 'Purchase order not found' });
+    const po = await PurchaseOrderV2.findOneAndUpdate(
+      { _id: req.params.poId, restaurantId, status: { $in: ['sent', 'partial'] } },
+      { $set: { confirmedAt: new Date(), expectedDeliveryAt: when } },
+      { new: true },
+    );
+    if (po) return res.json(po);
+    const exists = await PurchaseOrderV2.exists({ _id: req.params.poId, restaurantId });
+    return exists
+      ? res.status(409).json({ error: 'Send the order before confirming it' })
+      : res.status(404).json({ error: 'Purchase order not found' });
   } catch (err) { next(err); }
 }

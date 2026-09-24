@@ -119,3 +119,75 @@ describe('listOrders / getSuggestions', () => {
     assert.equal(res.body.groups[0].lines[0].name, 'Onion');
   });
 });
+
+describe('send / mark-sent / confirm', () => {
+  const draftFor = async (supplier) => {
+    const a = await make({ name: 'Milk', unit: 'litre' });
+    const made = await run(ctrl.createOrder, req({}, { supplierId: supplier?._id, lines: [{ ingredientId: a._id, orderedQty: 10 }] }));
+    return made.body._id;
+  };
+
+  it('(a) with no template configured, send returns links and leaves the PO a draft', async () => {
+    delete process.env.META_WA_PO_TEMPLATE;
+    const sup = await Supplier.create({ restaurantId: RID, name: 'Anand', phone: '9876543210' });
+    const id = await draftFor(sup);
+    const res = await run(ctrl.sendOrder, req({ poId: id }, { via: 'whatsapp' }));
+    assert.equal(res.body.delivered, false);
+    assert.match(res.body.waLink, /^https:\/\/wa\.me\/919876543210\?text=/);
+    assert.equal((await PO.findById(id)).status, 'draft');
+  });
+
+  it('(b) a failed template send is 502 and the PO stays draft with sentVia null', async () => {
+    process.env.META_WA_PO_TEMPLATE = 'purchase_order';
+    ctrl.__setWhatsAppSender(async () => false);
+    const sup = await Supplier.create({ restaurantId: RID, name: 'Anand', phone: '9876543210' });
+    const id = await draftFor(sup);
+    const res = await run(ctrl.sendOrder, req({ poId: id }, { via: 'whatsapp' }));
+    assert.equal(res.statusCode, 502);
+    const po = await PO.findById(id);
+    assert.deepEqual([po.status, po.sentVia], ['draft', null]);
+    ctrl.__setWhatsAppSender(null);
+    delete process.env.META_WA_PO_TEMPLATE;
+  });
+
+  it('(c) a successful template send marks it sent via whatsapp', async () => {
+    process.env.META_WA_PO_TEMPLATE = 'purchase_order';
+    ctrl.__setWhatsAppSender(async () => true);
+    const sup = await Supplier.create({ restaurantId: RID, name: 'Anand', phone: '9876543210' });
+    const id = await draftFor(sup);
+    const res = await run(ctrl.sendOrder, req({ poId: id }, { via: 'whatsapp' }));
+    assert.equal(res.body.delivered, true);
+    const po = await PO.findById(id);
+    assert.deepEqual([po.status, po.sentVia], ['sent', 'whatsapp']);
+    ctrl.__setWhatsAppSender(null);
+    delete process.env.META_WA_PO_TEMPLATE;
+  });
+
+  it('(d) no supplier: send still returns the text for a share sheet, and no links', async () => {
+    const id = await draftFor(null);
+    const res = await run(ctrl.sendOrder, req({ poId: id }, { via: 'manual' }));
+    assert.equal(res.body.delivered, false);
+    assert.equal(res.body.waLink, null);
+    assert.match(res.body.text, /Milk — 10 litre/);
+  });
+
+  it('(e) mark-sent only from draft; confirm only once sent', async () => {
+    const id = await draftFor(null);
+    const early = await run(ctrl.confirmOrder, req({ poId: id }, { expectedDeliveryAt: '2026-09-26' }));
+    assert.equal(early.statusCode, 409);
+    const sent = await run(ctrl.markSent, req({ poId: id }, { via: 'manual' }));
+    assert.deepEqual([sent.body.status, sent.body.sentVia], ['sent', 'manual']);
+    const again = await run(ctrl.markSent, req({ poId: id }, { via: 'manual' }));
+    assert.equal(again.statusCode, 409);
+    const conf = await run(ctrl.confirmOrder, req({ poId: id }, { expectedDeliveryAt: '2026-09-26' }));
+    assert.ok(conf.body.confirmedAt);
+    assert.equal(new Date(conf.body.expectedDeliveryAt).toISOString().slice(0, 10), '2026-09-26');
+  });
+
+  it('(f) confirm refuses a date that does not parse', async () => {
+    const id = await draftFor(null);
+    await run(ctrl.markSent, req({ poId: id }, { via: 'manual' }));
+    const res = await run(ctrl.confirmOrder, req({ poId: id }, { expectedDeliveryAt: 'soon' }));
+    assert.equal(res.statusCode, 400);
+  });
+});

@@ -65,5 +65,8 @@ router.post('/purchasing/orders', ...purchasingGuards, purchasing.createOrder);
 router.get('/purchasing/orders/:poId', ...purchasingGuards, purchasing.getOrder);
 router.patch('/purchasing/orders/:poId', ...purchasingGuards, purchasing.updateOrder);
 router.post('/purchasing/orders/:poId/cancel', ...purchasingGuards, purchasing.cancelOrder);
+router.post('/purchasing/orders/:poId/send', ...purchasingGuards, purchasing.sendOrder);
+router.post('/purchasing/orders/:poId/mark-sent', ...purchasingGuards, purchasing.markSent);
+router.post('/purchasing/orders/:poId/confirm', ...purchasingGuards, purchasing.confirmOrder);
 
 export default router;
