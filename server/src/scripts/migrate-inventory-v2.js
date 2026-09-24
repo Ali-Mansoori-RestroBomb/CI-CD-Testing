@@ -649,14 +649,47 @@ export async function migratePurchaseOrders(restaurantId) {
       line.purchaseUnit = ing?.purchaseUnit;
     }
 
-    await PurchaseOrderV2.create({
+    const fields = {
       restaurantId: rid, supplierId: po.supplierId || null, poNumber: po.poNumber || `PO-L${String(po._id).slice(-6)}`,
       status: po.status, lines, totalAmount: Number(po.totalAmount) || 0,
       sentAt: po.sentAt || null, expectedDeliveryAt: po.expectedDeliveryAt || null, receivedAt: po.receivedAt || null,
-      paymentStatus: po.paymentStatus || 'unpaid', paidExpenseId: po.paidExpenseId || null, notes: po.notes,
+      paymentStatus: po.paymentStatus || 'unpaid', paidExpenseId: po.paidExpenseId || null,
+      // v2's `notes` is capped at maxlength 1000; an over-length legacy note
+      // would otherwise throw a ValidationError and abort this PO.
+      notes: typeof po.notes === 'string' ? po.notes.slice(0, 1000) : po.notes,
       legacyId: po._id,
-    });
-    copied += 1;
+    };
+
+    // Ingredients, recipes and the ledger have already committed and verified
+    // by the time this runs — one bad legacy PO must not blow up the whole
+    // migration. Two known triggers: legacy's countDocuments()+1 poNumber
+    // scheme collides under concurrency (v2 enforces uniqueness where legacy
+    // didn't), and a concurrent/previous run may have already copied this
+    // same legacyId.
+    try {
+      await PurchaseOrderV2.create(fields);
+      copied += 1;
+    } catch (err) {
+      if (err?.code === 11000) {
+        const dupFields = Object.keys(err.keyPattern || err.keyValue || {});
+        if (dupFields.includes('legacyId')) {
+          // Another run already copied this PO. Already done, not an error.
+          continue;
+        }
+        if (dupFields.includes('poNumber')) {
+          const newNumber = `${fields.poNumber}-${String(po._id).slice(-4)}`;
+          try {
+            await PurchaseOrderV2.create({ ...fields, poNumber: newNumber });
+            copied += 1;
+            skipped.push({ poNumber: po.poNumber, reason: `Number already used; copied as ${newNumber}` });
+          } catch (err2) {
+            skipped.push({ poNumber: po.poNumber, reason: err2.message });
+          }
+          continue;
+        }
+      }
+      skipped.push({ poNumber: po.poNumber, reason: err.message });
+    }
   }
   return { copied, skipped };
 }
