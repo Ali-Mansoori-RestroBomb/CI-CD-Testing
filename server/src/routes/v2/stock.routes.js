@@ -10,6 +10,7 @@ import * as ingredients from '../../controllers/v2/ingredient.controller.js';
 import * as register from '../../controllers/v2/register.controller.js';
 import * as recipes from '../../controllers/v2/recipe.controller.js';
 import * as purchasing from '../../controllers/v2/purchasing.controller.js';
+import * as purchaseReceive from '../../controllers/v2/purchaseReceive.controller.js';
 
 /**
  * The v2 inventory router.
@@ -68,5 +69,6 @@ router.post('/purchasing/orders/:poId/cancel', ...purchasingGuards, purchasing.c
 router.post('/purchasing/orders/:poId/send', ...purchasingGuards, purchasing.sendOrder);
 router.post('/purchasing/orders/:poId/mark-sent', ...purchasingGuards, purchasing.markSent);
 router.post('/purchasing/orders/:poId/confirm', ...purchasingGuards, purchasing.confirmOrder);
+router.post('/purchasing/orders/:poId/receive', ...purchasingGuards, purchaseReceive.receiveOrder);
 
 export default router;
