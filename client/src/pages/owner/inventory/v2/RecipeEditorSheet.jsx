@@ -48,7 +48,15 @@ const PACKAGING_ONLY_SCOPES = new Set(['bill', 'order_type']);
  */
 export default function RecipeEditorSheet({ target, restaurantId, ingredients, onClose, onSaved }) {
   const scope = SCOPE_FOR[target.kind];
-  const [tab, setTab] = useState('ingredients');
+  // A `bill`/`order_type` rule's Ingredients tab is unconditionally empty
+  // (see `PACKAGING_ONLY_SCOPES` / `shown` below) — landing there by default
+  // made the very first thing a brand-new "Every bill"/order-type rule shows
+  // a blank tab, with "Add ingredient" appearing to do nothing (the line it
+  // adds is routed out of `shown` and dropped by `toPayload` on save, since
+  // it never gets a fillable quantity field). Deriving the initial tab from
+  // the SAME `PACKAGING_ONLY_SCOPES` set `shown` uses keeps the two in sync
+  // by construction.
+  const [tab, setTab] = useState(() => (PACKAGING_ONLY_SCOPES.has(scope) ? 'packaging' : 'ingredients'));
   const [lines, setLines] = useState([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);

@@ -120,18 +120,20 @@ describe('RecipeEditorSheet', () => {
     expect(screen.getAllByLabelText(/^ingredient$/i).length).toBe(2);
   });
 
-  it('a bill-scope target files its lines under Packaging, never Ingredients', async () => {
+  it('a bill-scope target opens on Packaging directly and files its lines there, never Ingredients', async () => {
     // `bill` rules describe what rides on every order, not a dish's own
-    // ingredients — even an unconditioned line belongs on Packaging.
+    // ingredients — even an unconditioned line belongs on Packaging. Ingredients
+    // is unconditionally empty for this scope, so the sheet must not land there
+    // by default — it opens on Packaging directly instead.
     openAs(
       { kind: 'bill', id: '', name: 'Every order' },
       [{ ingredientId: 'i2', name: 'Delivery box', qty: 1, unit: 'piece', variants: null, when: { orderType: null, variantKey: null } }],
     );
-    // Starts on Ingredients — nothing renders there for a bill rule.
-    await waitFor(() => expect(screen.getByText(/consumes nothing yet/i)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByDisplayValue('1')).toBeInTheDocument());
+    expect(screen.getByRole('tab', { name: /packaging/i })).toHaveAttribute('aria-selected', 'true');
+    await userEvent.click(screen.getByRole('tab', { name: /ingredients/i }));
+    expect(screen.getByText(/consumes nothing yet/i)).toBeInTheDocument();
     expect(screen.queryByDisplayValue('1')).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('tab', { name: /packaging/i }));
-    expect(screen.getByDisplayValue('1')).toBeInTheDocument();
   });
 
   it('prefers the server\'s variantOptions over the target\'s initial guess', async () => {
@@ -162,18 +164,20 @@ describe('RecipeEditorSheet', () => {
     expect(screen.queryByTestId('variant-qty-stale')).not.toBeInTheDocument();
   });
 
-  it('an order_type-scope target files its lines under Packaging, never Ingredients', async () => {
+  it('an order_type-scope target opens on Packaging directly and files its lines there, never Ingredients', async () => {
     // An order_type line can never carry a `when` at all (its `match` already
     // names the order type) — isConditioned alone would make Packaging
-    // permanently empty for this scope.
+    // permanently empty for this scope, and so is Ingredients: the sheet must
+    // open on Packaging directly rather than land on that dead tab first.
     openAs(
       { kind: 'order_type', id: 'delivery', name: 'Delivery' },
       [{ ingredientId: 'i2', name: 'Delivery box', qty: 1, unit: 'piece', variants: null, when: { orderType: null, variantKey: null } }],
     );
-    await waitFor(() => expect(screen.getByText(/consumes nothing yet/i)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByDisplayValue('1')).toBeInTheDocument());
+    expect(screen.getByRole('tab', { name: /packaging/i })).toHaveAttribute('aria-selected', 'true');
+    await userEvent.click(screen.getByRole('tab', { name: /ingredients/i }));
+    expect(screen.getByText(/consumes nothing yet/i)).toBeInTheDocument();
     expect(screen.queryByDisplayValue('1')).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('tab', { name: /packaging/i }));
-    expect(screen.getByDisplayValue('1')).toBeInTheDocument();
   });
 
   it('a new line on an order_type-scope target carries no orderType condition, so it can be saved', async () => {
@@ -183,9 +187,10 @@ describe('RecipeEditorSheet', () => {
     // `when.orderType` on an order_type rule as redundant — the rule's own
     // `match` already names the channel — so the first save of any new line on
     // an order_type rule returned 400.
+    // Opens on Packaging directly (order_type is a PACKAGING_ONLY_SCOPES
+    // target), so no tab click is needed before adding the line.
     openAs({ kind: 'order_type', id: 'delivery', name: 'Delivery' }, []);
-    await waitFor(() => expect(screen.getByText(/consumes nothing yet/i)).toBeInTheDocument());
-    await userEvent.click(screen.getByRole('tab', { name: /packaging/i }));
+    await waitFor(() => expect(screen.getByText(/nothing is packed with this yet/i)).toBeInTheDocument());
     await userEvent.click(screen.getByRole('button', { name: /add ingredient/i }));
     await userEvent.type(screen.getByLabelText(/^quantity$/i), '1');
     await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
@@ -193,5 +198,24 @@ describe('RecipeEditorSheet', () => {
     const body = mockSave.mock.calls.at(-1)[3];
     expect(body.lines).toHaveLength(1);
     expect(body.lines[0].when.orderType).toBeNull();
+  });
+
+  it('opens a bill target on the Packaging tab, since Ingredients is always empty for it', async () => {
+    // Before this fix, EVERY brand-new "Every bill"/order-type rule (the
+    // capability RecipesV2's new create control just added) landed on a
+    // guaranteed-blank Ingredients tab, with "Add ingredient" appearing to do
+    // nothing there (the line it adds is routed out of `shown` and dropped by
+    // `toPayload` on save). Deriving the initial tab from scope fixes that.
+    openAs({ kind: 'bill', id: '-', name: 'Every bill' }, []);
+    await waitFor(() => expect(screen.getByRole('tab', { name: /packaging/i })).toBeInTheDocument());
+    expect(screen.getByRole('tab', { name: /packaging/i })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: /ingredients/i })).toHaveAttribute('aria-selected', 'false');
+  });
+
+  it('still opens a dish target on the Ingredients tab', async () => {
+    open();
+    await waitFor(() => expect(screen.getByRole('tab', { name: /ingredients/i })).toBeInTheDocument());
+    expect(screen.getByRole('tab', { name: /ingredients/i })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: /packaging/i })).toHaveAttribute('aria-selected', 'false');
   });
 });
