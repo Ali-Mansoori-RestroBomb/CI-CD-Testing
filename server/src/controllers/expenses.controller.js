@@ -4,7 +4,9 @@ import Expense from '../models/Expense.js';
 import ExpenseCategory from '../models/ExpenseCategory.js';
 import Restaurant from '../models/Restaurant.js';
 import Ingredient from '../models/Ingredient.js';
+import IngredientV2 from '../models/v2/Ingredient.js';
 import { updateIngredientStock } from '../services/stockMutator.service.js';
+import { applyStockChange } from '../services/v2/stockLedger.service.js';
 import { markAutoSatisfied } from '../services/opsAutoSatisfy.service.js';
 import { putPublicObject } from '../services/storage.service.js';
 import { dateRangeInTZ } from '../utils/dateRange.js';
@@ -25,31 +27,6 @@ function assertAccess(req) {
   return restaurantId;
 }
 
-/**
- * A stock-purchase expense line raises LEGACY ingredient stock the same way
- * quickPurchase and receivePurchaseOrder do (inventory.controller.js). On a
- * v2 outlet that number is invisible to every v2 screen and to the deduction
- * engine, so the write is worse than useless — it is a silent divergence.
- * Mirrors refuseIfInventoryV2 in inventory.controller.js; kept as its own
- * copy here rather than imported to avoid a controller-to-controller import.
- *
- * Only called on the branch that is actually about to touch stock (an
- * expense with inventoryItems on create, or voiding one that has them) — a
- * plain expense with no stock lines has nothing to do with the inventory
- * redesign and must keep working on every outlet.
- *
- * Takes the already-validated restaurantId (post assertAccess), never the
- * raw req.params value, so an unauthorized caller can't use this to probe
- * another outlet's flag.
- */
-async function refuseIfInventoryV2(restaurantId, res) {
-  if (!(await isInventoryV2(restaurantId))) return false;
-  res.status(409).json({
-    error: 'This outlet is on the new inventory. Use All stock — Add stock — to record a delivery.',
-  });
-  return true;
-}
-
 /** Safely coerce a value to ObjectId or null (avoids Mongoose cast errors for test-injected string ids). */
 function toObjectIdOrNull(val) {
   if (!val) return null;
@@ -66,8 +43,9 @@ export async function createExpense(req, res, next) {
 
     // Optional stock-purchase lines: each is also added to inventory. Amount = sum of lines.
     let inventoryItems = null;
+    let onV2 = false;
     if (Array.isArray(b.inventoryItems) && b.inventoryItems.length) {
-      if (await refuseIfInventoryV2(restaurantId, res)) return;
+      onV2 = await isInventoryV2(restaurantId);
       if (type !== 'expense') return res.status(400).json({ error: 'Stock purchases must be type "expense"' });
       const cleaned = [];
       for (const it of b.inventoryItems) {
@@ -79,7 +57,8 @@ export async function createExpense(req, res, next) {
         cleaned.push({ ingredientId: String(it.ingredientId), quantity: q, amount: amt });
       }
       const uniqIds = [...new Set(cleaned.map((c) => c.ingredientId))];
-      const ings = await Ingredient.find({ _id: { $in: uniqIds }, restaurantId }).select('name unit').lean();
+      const IngModel = onV2 ? IngredientV2 : Ingredient;
+      const ings = await IngModel.find({ _id: { $in: uniqIds }, restaurantId, ...(onV2 ? { isActive: true } : {}) }).select('name unit').lean();
       if (ings.length !== uniqIds.length) return res.status(400).json({ error: 'One or more ingredients not found' });
       const ingMap = new Map(ings.map((i) => [String(i._id), i]));
       inventoryItems = cleaned.map((c) => ({
@@ -169,11 +148,19 @@ export async function createExpense(req, res, next) {
     // refresh its cost. Best-effort: a stock failure must not undo the recorded cash.
     if (inventoryItems && inventoryItems.length) {
       try {
-        await updateIngredientStock(
-          restaurantId,
-          inventoryItems.map((i) => ({ ingredientId: i.ingredientId, delta: i.quantity })),
-          { source: 'purchase_order', referenceType: 'expense', referenceId: created._id, performedBy: req.user?.id, note: `Stock purchase (expense ${created._id})` },
-        );
+        if (onV2) {
+          await applyStockChange(
+            restaurantId,
+            inventoryItems.map((i) => ({ ingredientId: i.ingredientId, delta: i.quantity })),
+            { type: 'purchase', referenceType: 'expense', referenceId: created._id, performedBy: req.user?.id, note: `Stock purchase (expense ${created._id})` },
+          );
+        } else {
+          await updateIngredientStock(
+            restaurantId,
+            inventoryItems.map((i) => ({ ingredientId: i.ingredientId, delta: i.quantity })),
+            { source: 'purchase_order', referenceType: 'expense', referenceId: created._id, performedBy: req.user?.id, note: `Stock purchase (expense ${created._id})` },
+          );
+        }
         await Ingredient.bulkWrite(inventoryItems.filter((i) => i.quantity > 0).map((i) => ({
           updateOne: { filter: { _id: i.ingredientId, restaurantId }, update: { $set: { costPerUnit: Math.round((i.amount / i.quantity) * 100) / 100 } } },
         })));
@@ -247,17 +234,16 @@ export async function voidExpense(req, res, next) {
     const restaurantId = assertAccess(req);
     const reason = String(req.body?.reason || '').trim();
 
-    // A stock-purchase expense's void reverses the stock it added below. Must
-    // know that BEFORE the void write lands, not after, so a v2 outlet can be
-    // refused without half-voiding the expense (voided but never reversed).
+    // A stock-purchase expense's void reverses the stock it added below. Read
+    // the outlet's inventory version BEFORE the void write lands, so the same
+    // flag value drives both "did this expense carry stock" and "which ledger
+    // reverses it" — never re-checked mid-request.
     const target = await Expense.findOne(
       { _id: req.params.id, restaurantId, 'voided.isVoided': { $ne: true } },
       { inventoryItems: 1 },
     ).lean();
     if (!target) return res.status(404).json({ error: 'Expense not found or already voided' });
-    if (Array.isArray(target.inventoryItems) && target.inventoryItems.length) {
-      if (await refuseIfInventoryV2(restaurantId, res)) return;
-    }
+    const onV2 = await isInventoryV2(restaurantId);
 
     const updated = await Expense.findOneAndUpdate(
       { _id: req.params.id, restaurantId, 'voided.isVoided': { $ne: true } },
@@ -270,11 +256,20 @@ export async function voidExpense(req, res, next) {
     const invItems = Array.isArray(updated.inventoryItems) ? updated.inventoryItems : [];
     if (invItems.length) {
       try {
-        await updateIngredientStock(
-          restaurantId,
-          invItems.filter((i) => Number(i.quantity) > 0).map((i) => ({ ingredientId: i.ingredientId, delta: -Number(i.quantity) })),
-          { source: 'manual', referenceType: 'expense_void', referenceId: updated._id, performedBy: req.user?.id, note: `Reversed stock purchase (expense ${updated._id})` },
-        );
+        if (onV2) {
+          await applyStockChange(
+            restaurantId,
+            invItems.map((i) => ({ ingredientId: i.ingredientId, delta: -Math.abs(Number(i.quantity) || 0) })),
+            // D7: a negative PURCHASE, so the Purchased column nets to what was really bought.
+            { type: 'purchase', referenceType: 'expense_void', referenceId: updated._id, performedBy: req.user?.id, note: `Reversed stock purchase (expense ${updated._id})` },
+          );
+        } else {
+          await updateIngredientStock(
+            restaurantId,
+            invItems.filter((i) => Number(i.quantity) > 0).map((i) => ({ ingredientId: i.ingredientId, delta: -Number(i.quantity) })),
+            { source: 'manual', referenceType: 'expense_void', referenceId: updated._id, performedBy: req.user?.id, note: `Reversed stock purchase (expense ${updated._id})` },
+          );
+        }
       } catch (stockErr) {
         console.error('[voidExpense] stock reversal failed (expense voided):', stockErr.message);
       }

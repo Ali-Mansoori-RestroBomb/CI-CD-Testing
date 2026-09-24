@@ -30,7 +30,7 @@ import { staffRoom } from '../sockets/rooms.js';
  * as resetAllStock in menu.controller.js — never the raw req.params value,
  * so an unauthorized caller can't use this to probe another outlet's flag.
  */
-async function refuseIfInventoryV2(restaurantId, res, message = 'This outlet is on the new inventory. Use All stock — Add stock — to record a delivery.') {
+async function refuseIfInventoryV2(restaurantId, res, message = 'This outlet is on the new inventory. Record deliveries from Order supplies, or with Add stock on All stock.') {
   if (!(await isInventoryV2(restaurantId))) return false;
   res.status(409).json({ error: message });
   return true;

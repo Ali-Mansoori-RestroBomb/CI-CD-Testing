@@ -1,20 +1,23 @@
 /**
- * expenses.controller.js — the two stock-writing paths on a v2 outlet.
+ * expenses.controller.js — the two stock-writing paths, legacy-outlet
+ * regression coverage.
  *
- * createExpense (inventoryItems branch, ~:134) and voidExpense (stock reversal
- * branch, ~:222) both raise/lower LEGACY ingredient stock, same as
- * receivePurchaseOrder / quickPurchase / createWasteLog / stockTake / produce
- * in inventory.controller.js (server/src/controllers/v2/legacyRefusal.test.js).
- * A v2 outlet must refuse both rather than silently diverge.
+ * Slice 6 Task 8 moved createExpense (inventoryItems branch) and voidExpense
+ * (stock reversal branch) onto the v2 ledger when the outlet is on v2 —
+ * they no longer refuse with 409 (that behavior is now covered by
+ * expenses.v2stock.test.js, which exercises the full v2 lifecycle against
+ * real IngredientV2 rows). What this file still proves:
+ *   - a legacy outlet's stock-purchase create/void is byte-for-byte unchanged
+ *   - a plain expense (no inventoryItems) keeps working on every outlet,
+ *     v2 or not — createExpense/voidExpense are not single-purpose handlers,
+ *     most expenses never touch stock at all
+ *   - a restaurant-id mismatch is still rejected with 403 before anything
+ *     inventory-flag-related is even read
  *
- * Unlike those five, these two handlers are NOT single-purpose — createExpense
- * records every kind of expense, most of which never touch stock, and
- * voidExpense un-does any of them. The guard therefore only fires on the
- * branch that is actually about to write stock:
- *   - createExpense: only when the body carries inventoryItems
- *   - voidExpense: only when the target expense being voided has inventoryItems
- * A plain expense (no stock lines) must keep working on every outlet,
- * v2 or not — that is proven below alongside the refusal cases.
+ * A v2 outlet whose stock-purchase expense carries a *legacy* ingredient id
+ * (as opposed to no id at all) is covered below too — that id is not a v2
+ * ingredient no matter which outlet it's attached to, so it is refused the
+ * same way an unknown id is.
  */
 import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
@@ -85,16 +88,16 @@ async function stockPurchaseReq(rid, { uid = new mongoose.Types.ObjectId() } = {
 }
 
 describe('expenses.controller stock-writing paths on a v2 outlet', () => {
-  it('createExpense refuses with 409 and names the replacement, and creates no Expense at all', async () => {
+  it('createExpense on a v2 outlet with a legacy ingredient id is refused with 400, and creates no Expense at all', async () => {
     const r = await outlet(true);
-    const { req } = await stockPurchaseReq(r._id);
+    const { req } = await stockPurchaseReq(r._id); // stockPurchaseReq seeds a LEGACY Ingredient row
     const res = mockRes();
     await createExpense(req, res, (e) => { if (e) throw e; });
 
-    assert.equal(res.statusCode, 409);
-    assert.match(res.body.error, /new inventory/i);
+    assert.equal(res.statusCode, 400);
+    assert.match(res.body.error, /not found/i);
     assert.equal(await Expense.countDocuments({ restaurantId: r._id }), 0,
-      'the guard must run before Expense.create — no half-written expense');
+      'the v2 ingredient lookup must run before Expense.create — no half-written expense');
   });
 
   it('createExpense with a stock line is NOT blocked when the flag is off, and touches stock as before', async () => {
@@ -132,31 +135,6 @@ describe('expenses.controller stock-writing paths on a v2 outlet', () => {
     assert.ok(caughtErr, 'must reject the mismatched caller via next(err), not fall through');
     assert.equal(caughtErr.status, 403);
     assert.notEqual(res.statusCode, 409, 'must not reveal the outlet\'s v2 status to an unauthorized caller');
-  });
-
-  it('voidExpense refuses with 409 and names the replacement, and does not void the expense at all', async () => {
-    const legacyOwner = await outlet(false); // create while legacy so the stock-purchase expense can exist
-    const { req: createReq } = await stockPurchaseReq(legacyOwner._id);
-    const createRes = mockRes();
-    await createExpense(createReq, createRes, (e) => { if (e) throw e; });
-    const expId = createRes.body._id;
-
-    // Now the outlet cuts over to v2.
-    await Restaurant.updateOne({ _id: legacyOwner._id }, { $set: { 'flags.inventoryV2': true } });
-    flag.__clearFlagCache();
-
-    const vreq = {
-      params: { restaurantId: String(legacyOwner._id), id: String(expId) },
-      user: createReq.user,
-      body: { reason: 'test' },
-    };
-    const vres = mockRes();
-    await voidExpense(vreq, vres, (e) => { if (e) throw e; });
-
-    assert.equal(vres.statusCode, 409);
-    assert.match(vres.body.error, /new inventory/i);
-    const stillLive = await Expense.findById(expId).lean();
-    assert.notEqual(stillLive.voided?.isVoided, true, 'the guard must run before the void write — nothing half-voided');
   });
 
   it('voidExpense with a stock-carrying target is NOT blocked when the flag is off, and reverses stock as before', async () => {
