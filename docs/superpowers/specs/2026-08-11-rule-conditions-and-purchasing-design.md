@@ -269,13 +269,12 @@ sentVia: { type: String, enum: ['whatsapp', 'email', 'manual', null], default: n
 I wrote these rather than stall. Each is a product decision, and each is cheap to change now and expensive later.
 
 1. **Vendors get no login and no portal.** ✅ **CONFIRMED by the owner, 2026-08-18.** They receive a WhatsApp message and reply like a person. A portal is a much larger build and a much worse adoption bet — an Indian supplier will read a WhatsApp message and will not create an account.
-2. **Nothing is ever auto-sent.** The system prepares a draft; a human taps send. Auto-sending an order that commits money to a third party is the kind of thing that goes wrong once and permanently destroys trust in the feature.
-3. **No standing or scheduled orders** in this pass. If an owner orders the same thing every Tuesday, that is a repeat-last-order button, not a scheduler.
-4. **Conditions are order type and variant only.** Not time of day, not day of week, not season. Those are real cases and none of them has been asked for; adding them later is additive.
-5. **Receiving does not require an invoice photo.** Optional at most, and out of scope here.
+2. **Nothing is ever auto-sent.** ✅ **CONFIRMED 2026-09-24.** The system prepares a draft; a human taps send. Auto-sending an order that commits money to a third party is the kind of thing that goes wrong once and permanently destroys trust in the feature.
+3. **No standing or scheduled orders** ✅ **CONFIRMED 2026-09-24.** in this pass. If an owner orders the same thing every Tuesday, that is a repeat-last-order button, not a scheduler.
+4. **Conditions are order type and variant only.** ✅ **CONFIRMED 2026-09-24.** Not time of day, not day of week, not season. Those are real cases and none of them has been asked for; adding them later is additive.
+5. **Receiving does not require an invoice photo.** ✅ **CONFIRMED 2026-09-24.** Optional at most, and out of scope here.
 
-#1 is confirmed. #2-#5 remain assumptions — none has been put to the owner, and each is
-still cheap to change before Slice 6 is planned.
+#1 was confirmed by the owner on 2026-08-18. #2–#5 were confirmed on 2026-09-24, when Slice 6 was planned.
 
 ---
 

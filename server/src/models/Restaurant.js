@@ -1199,6 +1199,13 @@ const RestaurantSchema = new Schema(
        * reason, not enforced here.
        */
       dailyRegisterV2: { type: Boolean, default: false },
+      /**
+       * Purchase orders and suppliers on inventory v2 (Slice 6). They ship DARK,
+       * per spec §5.3: market-buying outlets never raise a PO and should not see
+       * the screen. Requires `inventoryV2`; requirePurchasingV2 is mounted after
+       * requireInventoryV2 for that reason, and it is not enforced here.
+       */
+      purchasingV2: { type: Boolean, default: false },
       /** Operations processes: the Ops tab, its builder and daily runs. Per-store opt-in. */
       ops: { type: Boolean, default: false },
       /** The LAN hub (offline Phase 2). Off everywhere until switched on per outlet —
