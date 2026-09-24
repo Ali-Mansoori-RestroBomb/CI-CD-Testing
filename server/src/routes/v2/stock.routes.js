@@ -3,11 +3,13 @@ import { requireInventoryAccess } from '../../middleware/auth.middleware.js';
 import { requireActivePlan, requirePlanFeature } from '../../middleware/planFeatures.js';
 import { requireInventoryV2 } from '../../middleware/requireInventoryV2.js';
 import { requireDailyRegisterV2 } from '../../middleware/requireDailyRegisterV2.js';
+import { requirePurchasingV2 } from '../../middleware/requirePurchasingV2.js';
 import * as stock from '../../controllers/v2/stock.controller.js';
 import * as actions from '../../controllers/v2/stockActions.controller.js';
 import * as ingredients from '../../controllers/v2/ingredient.controller.js';
 import * as register from '../../controllers/v2/register.controller.js';
 import * as recipes from '../../controllers/v2/recipe.controller.js';
+import * as purchasing from '../../controllers/v2/purchasing.controller.js';
 
 /**
  * The v2 inventory router.
@@ -53,5 +55,15 @@ router.get('/register/:date', ...registerGuards, register.getRegister);
 router.patch('/register/:date', ...registerGuards, register.patchRegister);
 router.post('/register/:date/submit', ...registerGuards, register.submitRegister);
 router.post('/register/:date/reopen', ...registerGuards, register.reopenRegister);
+
+// Purchasing ships DARK (spec §5.3). Same stacking as the register above.
+const purchasingGuards = [...guards, requirePurchasingV2];
+
+router.get('/purchasing/suggestions', ...purchasingGuards, purchasing.getSuggestions);
+router.get('/purchasing/orders', ...purchasingGuards, purchasing.listOrders);
+router.post('/purchasing/orders', ...purchasingGuards, purchasing.createOrder);
+router.get('/purchasing/orders/:poId', ...purchasingGuards, purchasing.getOrder);
+router.patch('/purchasing/orders/:poId', ...purchasingGuards, purchasing.updateOrder);
+router.post('/purchasing/orders/:poId/cancel', ...purchasingGuards, purchasing.cancelOrder);
 
 export default router;
