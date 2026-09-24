@@ -14,6 +14,35 @@ const STATUS_LABEL = {
 const SAVE_DEBOUNCE_MS = 600;
 
 /**
+ * Whether a line is edited in PACKS or in raw stock units.
+ *
+ * Almost every line divides evenly by its `packSize`, so packs is the normal
+ * mode. A migrated draft can carry an `orderedQty` that is NOT a whole number
+ * of packs (`toPacks` returns null for exactly that reason — see packMath.js).
+ * Forcing packs mode on such a line would either blank the field or silently
+ * multiply the wrong quantity by `packSize` on save (Minor a) — so a line
+ * like that is edited in its own stock unit instead, same as one with no
+ * `packSize` at all.
+ */
+function lineDisplayMode(l) {
+  if (l.packSize && toPacks(l.orderedQty, l.packSize) != null) return 'packs';
+  return 'stock';
+}
+
+/** A line's stable identity across a save. See the I1 fix note on `lineQty` below. */
+function lineKey(l) {
+  return l.ingredientId ?? l._id;
+}
+
+function seedLineQty(lines) {
+  return Object.fromEntries((lines || []).map((l) => {
+    const mode = lineDisplayMode(l);
+    const value = mode === 'packs' ? String(toPacks(l.orderedQty, l.packSize)) : String(l.orderedQty);
+    return [lineKey(l), value];
+  }));
+}
+
+/**
  * One purchase order, opened either fresh off a draft or from the Orders list.
  *
  * R2 (controller ruling): Receive / ReceiveSheet is Task 12's job — this sheet
@@ -22,9 +51,7 @@ const SAVE_DEBOUNCE_MS = 600;
  */
 export default function PoSheet({ po, rid, onClose, onChanged }) {
   const [localPo, setLocalPo] = useState(po);
-  const [lineQty, setLineQty] = useState(() => Object.fromEntries(
-    (po.lines || []).map((l) => [l._id, String(l.packSize ? (toPacks(l.orderedQty, l.packSize) ?? '') : l.orderedQty)]),
-  ));
+  const [lineQty, setLineQty] = useState(() => seedLineQty(po.lines));
   const [savingLines, setSavingLines] = useState(false);
   const [supplier, setSupplier] = useState(null);
   const [supplierLoaded, setSupplierLoaded] = useState(false);
@@ -36,14 +63,24 @@ export default function PoSheet({ po, rid, onClose, onChanged }) {
   const [confirming, setConfirming] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const debounceRef = useRef(null);
+
+  // I1/I2: `updateOrder` rebuilds `lines` server-side on every save, so Mongoose
+  // mints a fresh subdocument `_id` each time — these refs exist so a scheduled
+  // or flushed save always reads the LATEST `localPo.lines` / `lineQty`, never a
+  // stale closure from the render the debounce was armed on.
   const linesRef = useRef(localPo.lines || []);
   linesRef.current = localPo.lines || [];
+  const lineQtyRef = useRef(lineQty);
+  lineQtyRef.current = lineQty;
 
   useEffect(() => { setLocalPo(po); }, [po]);
 
   // R1: "the supplier is loaded" is the whole rule. A PO with no supplierId
   // never fetches, so `supplierLoaded` stays false forever and "Send on
   // WhatsApp" keeps showing — that is deliberate, not a missing loading state.
+  // SPEC 2: a fetch failure, or a supplierId the list simply doesn't contain,
+  // is NOT "loaded with no phone" — it is not loaded at all, so it must not
+  // hide the WhatsApp button either.
   useEffect(() => {
     let alive = true;
     if (!localPo.supplierId) {
@@ -55,43 +92,68 @@ export default function PoSheet({ po, rid, onClose, onChanged }) {
       .then(({ data }) => {
         if (!alive) return;
         const list = Array.isArray(data) ? data : (data?.suppliers || []);
-        setSupplier(list.find((s) => String(s._id) === String(localPo.supplierId)) || null);
-        setSupplierLoaded(true);
+        const found = list.find((s) => String(s._id) === String(localPo.supplierId)) || null;
+        setSupplier(found);
+        setSupplierLoaded(!!found);
       })
-      .catch(() => { if (alive) { setSupplier(null); setSupplierLoaded(true); } });
+      .catch(() => { if (alive) { setSupplier(null); setSupplierLoaded(false); } });
     return () => { alive = false; };
   }, [rid, localPo.supplierId]);
 
   useEffect(() => () => { if (debounceRef.current) clearTimeout(debounceRef.current); }, []);
 
-  function scheduleSave(nextQty) {
-    if (debounceRef.current) clearTimeout(debounceRef.current);
-    debounceRef.current = setTimeout(async () => {
-      setSavingLines(true);
-      setError('');
-      try {
-        const lines = linesRef.current.map((l) => ({
+  /** Builds the save payload from the latest known lines + edited quantities, and saves. */
+  async function runSave() {
+    setSavingLines(true);
+    setError('');
+    try {
+      const qtyMap = lineQtyRef.current;
+      const lines = linesRef.current.map((l) => {
+        const mode = lineDisplayMode(l);
+        const value = qtyMap[lineKey(l)];
+        return {
           ingredientId: l.ingredientId,
-          orderedQty: l.packSize ? toStockQty(nextQty[l._id], l.packSize) : (Number(nextQty[l._id]) || 0),
+          orderedQty: mode === 'packs' ? toStockQty(value, l.packSize) : (Number(value) || 0),
           unitCost: l.unitCost,
           suggestedQty: l.suggestedQty ?? null,
-        }));
-        const { data } = await updateOrder(rid, localPo._id, { lines });
-        setLocalPo(data);
-      } catch (err) {
-        setError(err?.response?.data?.error || 'Could not save that change');
-      } finally {
-        setSavingLines(false);
-      }
+        };
+      });
+      const { data } = await updateOrder(rid, localPo._id, { lines });
+      setLocalPo(data);
+      // I1: re-seed from the SAVED lines, keyed by ingredientId — the server just
+      // minted new `_id`s, but ingredientId (unique per PO) survives, so the
+      // inputs keep showing what was just saved instead of going blank.
+      setLineQty(seedLineQty(data.lines));
+      return true;
+    } catch (err) {
+      setError(err?.response?.data?.error || 'Could not save that change');
+      return false;
+    } finally {
+      setSavingLines(false);
+    }
+  }
+
+  function scheduleSave() {
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    debounceRef.current = setTimeout(() => {
+      debounceRef.current = null;
+      runSave();
     }, SAVE_DEBOUNCE_MS);
   }
 
-  function onQtyChange(lineId, value) {
-    setLineQty((prev) => {
-      const next = { ...prev, [lineId]: value };
-      scheduleSave(next);
-      return next;
-    });
+  /** I2: run (and await) whatever save is still pending, before sending or closing. */
+  async function flushPendingSave() {
+    if (!debounceRef.current) return true;
+    clearTimeout(debounceRef.current);
+    debounceRef.current = null;
+    return runSave();
+  }
+
+  // I2: the updater passed to setState must stay pure — scheduling a save is a
+  // side effect, so it happens here, once, after the state update is queued.
+  function onQtyChange(key, value) {
+    setLineQty((prev) => ({ ...prev, [key]: value }));
+    scheduleSave();
   }
 
   async function copyText(text) {
@@ -104,7 +166,21 @@ export default function PoSheet({ po, rid, onClose, onChanged }) {
     }
   }
 
+  /** SPEC 1: 'manual' never opens a link, even though the server may still hand back a waLink. */
+  async function offerFallback(via, text, waLinkUrl, mailtoUrl) {
+    const link = via === 'email' ? mailtoUrl : via === 'whatsapp' ? waLinkUrl : null;
+    if (link) {
+      window.open(link, '_blank', 'noopener');
+    } else {
+      await copyText(text);
+    }
+    setSendPrompt({ via, text });
+  }
+
   async function doSend(via) {
+    // I2: never send stale quantities — flush first, and never send at all if that fails.
+    const flushed = await flushPendingSave();
+    if (!flushed) return;
     setSending(true);
     setError('');
     try {
@@ -115,17 +191,15 @@ export default function PoSheet({ po, rid, onClose, onChanged }) {
         onChanged?.();
         return;
       }
-      // R1: a whatsapp send with no waLink (no phone on file) falls back to
-      // copy, same as "Copy order" itself.
-      const link = via === 'email' ? data.mailto : data.waLink;
-      if (link) {
-        window.open(link, '_blank', 'noopener');
-      } else {
-        await copyText(data.text);
-      }
-      setSendPrompt({ via, text: data.text });
+      await offerFallback(via, data.text, data.waLink, data.mailto);
     } catch (err) {
-      setError(err?.response?.data?.error || 'Could not send this order');
+      const resp = err?.response?.data;
+      setError(resp?.error || 'Could not send this order');
+      // Minor (b): a failed template send (502) still hands back text/links —
+      // the order stays a draft, but the owner can still share it by hand.
+      if (err?.response?.status === 502 && resp?.text) {
+        await offerFallback(via, resp.text, resp.waLink, resp.mailto);
+      }
     } finally {
       setSending(false);
     }
@@ -177,56 +251,69 @@ export default function PoSheet({ po, rid, onClose, onChanged }) {
     }
   }
 
+  // I2: closing (backdrop click / Esc, via SheetShell) must not silently drop
+  // an edit that hasn't reached the server yet.
+  async function handleClose() {
+    const flushed = await flushPendingSave();
+    if (!flushed) return;
+    onClose?.();
+  }
+
   // R1: shown UNLESS the supplier is loaded AND has no phone.
   const showWhatsApp = !(supplierLoaded && !supplier?.phone);
   const showEmail = !!supplier?.email;
   const isDraft = localPo.status === 'draft';
   const isSentLike = localPo.status === 'sent' || localPo.status === 'partial';
+  const sendDisabled = sending || savingLines;
 
   return (
-    <SheetShell title={localPo.poNumber} subtitle={STATUS_LABEL[localPo.status] || localPo.status} onClose={onClose}>
+    <SheetShell title={localPo.poNumber} subtitle={STATUS_LABEL[localPo.status] || localPo.status} onClose={handleClose}>
       {error && <p role="alert" className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
 
       <ul className="space-y-2">
-        {(localPo.lines || []).map((l) => (
-          <li key={l._id} className="rounded-lg border border-slate-200 p-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="min-w-0 truncate text-sm font-medium text-slate-900">{l.name}</span>
-              {isDraft ? (
-                <label className="flex items-center gap-1">
-                  <span className="sr-only">Quantity for {l.name}</span>
-                  <input
-                    type="number" inputMode="decimal" step="any"
-                    value={lineQty[l._id] ?? ''}
-                    onChange={(e) => onQtyChange(l._id, e.target.value)}
-                    className="min-h-[44px] w-20 rounded-lg border border-slate-200 px-2 text-right text-sm"
-                  />
-                  <span className="text-xs text-slate-500">{l.packSize ? (l.purchaseUnit || 'pack') : l.unit}</span>
-                </label>
-              ) : (
-                <span className="text-xs text-slate-600">{fmt(l.orderedQty)} {l.unit}</span>
-              )}
-            </div>
-          </li>
-        ))}
+        {(localPo.lines || []).map((l) => {
+          const key = lineKey(l);
+          const mode = lineDisplayMode(l);
+          return (
+            <li key={key} className="rounded-lg border border-slate-200 p-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="min-w-0 truncate text-sm font-medium text-slate-900">{l.name}</span>
+                {isDraft ? (
+                  <label className="flex items-center gap-1">
+                    <span className="sr-only">Quantity for {l.name}</span>
+                    <input
+                      type="number" inputMode="decimal" step="any"
+                      value={lineQty[key] ?? ''}
+                      onChange={(e) => onQtyChange(key, e.target.value)}
+                      className="min-h-[44px] w-20 rounded-lg border border-slate-200 px-2 text-right text-sm"
+                    />
+                    <span className="text-xs text-slate-500">{mode === 'packs' ? (l.purchaseUnit || 'pack') : l.unit}</span>
+                  </label>
+                ) : (
+                  <span className="text-xs text-slate-600">{fmt(l.orderedQty)} {l.unit}</span>
+                )}
+              </div>
+            </li>
+          );
+        })}
       </ul>
       {savingLines && <p className="mt-1 text-xs text-slate-400">Saving…</p>}
 
       {isDraft && (
         <div className="mt-4 flex flex-wrap gap-2">
           {showWhatsApp && (
-            <button type="button" disabled={sending} onClick={() => doSend('whatsapp')}
+            <button type="button" disabled={sendDisabled} onClick={() => doSend('whatsapp')}
                     className="min-h-[44px] flex-1 rounded-lg bg-emerald-600 px-3 text-sm font-medium text-white disabled:opacity-40">
               Send on WhatsApp
             </button>
           )}
           {showEmail && (
-            <button type="button" disabled={sending} onClick={() => doSend('email')}
+            <button type="button" disabled={sendDisabled} onClick={() => doSend('email')}
                     className="min-h-[44px] flex-1 rounded-lg border border-slate-200 px-3 text-sm font-medium text-slate-700 disabled:opacity-40">
               Send by email
             </button>
           )}
-          <button type="button" disabled={sending} onClick={() => doSend('manual')}
+          <button type="button" disabled={sendDisabled} onClick={() => doSend('manual')}
                   className="min-h-[44px] flex-1 rounded-lg border border-slate-200 px-3 text-sm font-medium text-slate-700 disabled:opacity-40">
             Copy order
           </button>

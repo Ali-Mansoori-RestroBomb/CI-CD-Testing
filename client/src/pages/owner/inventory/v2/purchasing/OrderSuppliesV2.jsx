@@ -79,16 +79,26 @@ function SuggestionGroupCard({ group, rid, onDrafted }) {
                 {fmt(l.stock)} {l.unit} · par {fmt(l.par)}
               </span>
             </span>
-            <label className="flex shrink-0 items-center gap-1">
-              <span className="sr-only">Quantity for {l.name}</span>
-              <input
-                type="number" inputMode="decimal" step="any"
-                value={qty[l.ingredientId] ?? ''}
-                onChange={(e) => setQty((q) => ({ ...q, [l.ingredientId]: e.target.value }))}
-                className="min-h-[44px] w-16 rounded-lg border border-slate-200 px-2 text-right text-sm"
-              />
-              <span className="text-xs text-slate-500">{l.packSize ? (l.purchaseUnit || 'pack') : l.unit}</span>
-            </label>
+            {group.supplierId ? (
+              <label className="flex shrink-0 items-center gap-1">
+                <span className="sr-only">Quantity for {l.name}</span>
+                <input
+                  type="number" inputMode="decimal" step="any"
+                  value={qty[l.ingredientId] ?? ''}
+                  onChange={(e) => setQty((q) => ({ ...q, [l.ingredientId]: e.target.value }))}
+                  className="min-h-[44px] w-16 rounded-lg border border-slate-200 px-2 text-right text-sm"
+                />
+                <span className="text-xs text-slate-500">{l.packSize ? (l.purchaseUnit || 'pack') : l.unit}</span>
+              </label>
+            ) : (
+              // Minor (c): nothing can be drafted for this group (no supplier to
+              // send to), so the quantity is shown, not offered as an editable field.
+              <span className="shrink-0 text-xs text-slate-600">
+                {l.packSize && l.packs != null
+                  ? `${fmt(l.packs)} ${l.purchaseUnit || 'pack'}`
+                  : `${fmt(l.qty)} ${l.unit}`}
+              </span>
+            )}
           </li>
         ))}
       </ul>
