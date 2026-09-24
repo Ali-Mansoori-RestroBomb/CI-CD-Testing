@@ -1,6 +1,6 @@
 import mongoose from 'mongoose';
 import Ingredient from '../models/v2/Ingredient.js';
-import StockLog from '../models/v2/StockLog.js';
+import { consumedOverWindow } from '../services/v2/usage.js';
 
 /**
  * Seed `countCadence` per ingredient — closes spec §11's own open item,
@@ -36,19 +36,13 @@ const WEEKLY_TOP = 0.50;  // next 30% (cumulative 50%) -> weekly; the rest -> mo
  */
 export async function scoreIngredients(restaurantId, { now = new Date() } = {}) {
   const rid = new mongoose.Types.ObjectId(String(restaurantId));
-  const since = new Date(now.getTime() - WINDOW_DAYS * 24 * 60 * 60 * 1000);
 
   const ingredients = await Ingredient.find({ restaurantId: rid, isActive: true })
     .select('name cost isPackaging countCadence')
     .lean();
   if (!ingredients.length) return [];
 
-  const consumed = await StockLog.aggregate([
-    { $match: { restaurantId: rid, type: 'consumption', createdAt: { $gte: since } } },
-    { $group: { _id: '$ingredientId', units: { $sum: '$quantity' } } },
-  ]);
-  // `quantity` is signed negative for consumption (StockLog.js) — the score wants magnitude.
-  const consumedById = new Map(consumed.map((c) => [String(c._id), Math.abs(c.units)]));
+  const consumedById = await consumedOverWindow(rid, { now, days: WINDOW_DAYS });
 
   const scored = ingredients.map((ing) => ({
     ingredientId: String(ing._id),
