@@ -27,6 +27,35 @@ function assertAccess(req) {
   return restaurantId;
 }
 
+/**
+ * Resolve every stock-purchase item's ingredientId to a v2 ingredient this
+ * restaurant owns, BEFORE any void write lands. Handles the pre-cutover
+ * expense: it was created while the outlet was legacy, so its inventoryItems
+ * carry a LEGACY Ingredient id that was never a v2 id. That id's migration
+ * twin — `IngredientV2` with `{ legacyId, legacySource: 'ingredient' }` —
+ * was seeded with an opening balance that already includes this purchase, so
+ * reversing on the twin is correct.
+ *
+ * Returns `{ ok: true, resolved }` (a Map of original id string -> v2 id
+ * string) when every item resolves, or `{ ok: false, item }` naming the
+ * first item that resolves to neither a v2 id nor a twin — the caller must
+ * refuse the whole void rather than reverse some lines and not others.
+ */
+async function resolveV2IngredientIds(restaurantId, items) {
+  const ids = [...new Set(items.map((i) => String(i.ingredientId)))];
+  const owned = await IngredientV2.find({ _id: { $in: ids }, restaurantId }).select('_id').lean();
+  const resolved = new Map(owned.map((o) => [String(o._id), String(o._id)]));
+  const remaining = ids.filter((id) => !resolved.has(id));
+  if (remaining.length) {
+    const twins = await IngredientV2.find({ restaurantId, legacyId: { $in: remaining }, legacySource: 'ingredient' })
+      .select('_id legacyId').lean();
+    for (const t of twins) resolved.set(String(t.legacyId), String(t._id));
+  }
+  const missing = items.find((i) => !resolved.has(String(i.ingredientId)));
+  if (missing) return { ok: false, item: missing };
+  return { ok: true, resolved };
+}
+
 /** Safely coerce a value to ObjectId or null (avoids Mongoose cast errors for test-injected string ids). */
 function toObjectIdOrNull(val) {
   if (!val) return null;
@@ -245,6 +274,24 @@ export async function voidExpense(req, res, next) {
     if (!target) return res.status(404).json({ error: 'Expense not found or already voided' });
     const onV2 = await isInventoryV2(restaurantId);
 
+    // Resolve every stock line to a v2 ingredient id BEFORE the void write
+    // lands — same place `onV2` itself is read, for the same reason: nothing
+    // about this decision may be made after the expense is already marked
+    // voided. An item that resolves to neither a v2 id nor its migration
+    // twin refuses the whole void (409), not a partial one.
+    const targetItems = Array.isArray(target.inventoryItems) ? target.inventoryItems : [];
+    let v2IdByOriginal = null;
+    if (onV2 && targetItems.length) {
+      const resolution = await resolveV2IngredientIds(restaurantId, targetItems);
+      if (!resolution.ok) {
+        const label = resolution.item.name || String(resolution.item.ingredientId);
+        return res.status(409).json({
+          error: `${label} is not in the new inventory, so its stock cannot be reversed. Fix the stock with Count it on All stock, then void.`,
+        });
+      }
+      v2IdByOriginal = resolution.resolved;
+    }
+
     const updated = await Expense.findOneAndUpdate(
       { _id: req.params.id, restaurantId, 'voided.isVoided': { $ne: true } },
       { $set: { voided: { isVoided: true, by: toObjectIdOrNull(req.user?.id), byName: req.user?.name || req.user?.email || '', at: new Date(), reason } } },
@@ -257,12 +304,24 @@ export async function voidExpense(req, res, next) {
     if (invItems.length) {
       try {
         if (onV2) {
-          await applyStockChange(
+          const resolvedRows = invItems.map((i) => ({
+            ingredientId: v2IdByOriginal.get(String(i.ingredientId)),
+            delta: -Math.abs(Number(i.quantity) || 0),
+          }));
+          const expectedCount = new Set(resolvedRows.map((r) => r.ingredientId)).size;
+          const result = await applyStockChange(
             restaurantId,
-            invItems.map((i) => ({ ingredientId: i.ingredientId, delta: -Math.abs(Number(i.quantity) || 0) })),
+            resolvedRows,
             // D7: a negative PURCHASE, so the Purchased column nets to what was really bought.
             { type: 'purchase', referenceType: 'expense_void', referenceId: updated._id, performedBy: req.user?.id, note: `Reversed stock purchase (expense ${updated._id})` },
           );
+          // Defence in depth: resolveV2IngredientIds already proved every id is
+          // owned, so this should always match. The void write has already
+          // committed by this point (same as the catch below), so a mismatch is
+          // logged, not thrown — there is no undoing the void from here.
+          if (result.applied !== expectedCount) {
+            console.error(`[voidExpense] stock reversal incomplete (expense voided): expected ${expectedCount} ingredient(s) applied for expense ${updated._id}, got ${result.applied}`);
+          }
         } else {
           await updateIngredientStock(
             restaurantId,

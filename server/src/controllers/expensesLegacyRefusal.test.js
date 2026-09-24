@@ -153,6 +153,35 @@ describe('expenses.controller stock-writing paths on a v2 outlet', () => {
     assert.equal(after.currentStock, 5, 'legacy path must still reverse stock — guard did not over-block');
   });
 
+  it('voidExpense on a pre-cutover expense with no v2 twin for its ingredient is refused (409), not silently voided', async () => {
+    // Created while legacy, so inventoryItems carries a LEGACY Ingredient id —
+    // then the outlet cuts over to v2 with no migration twin for that
+    // ingredient. Fix round 1 (I1): this used to reach applyStockChange, which
+    // silently skipped the unowned id — the expense went voided and nothing
+    // ever reversed. It must now refuse the void outright.
+    const legacyOwner = await outlet(false);
+    const { req: createReq } = await stockPurchaseReq(legacyOwner._id);
+    const createRes = mockRes();
+    await createExpense(createReq, createRes, (e) => { if (e) throw e; });
+    const expId = createRes.body._id;
+
+    await Restaurant.updateOne({ _id: legacyOwner._id }, { $set: { 'flags.inventoryV2': true } });
+    flag.__clearFlagCache();
+
+    const vreq = {
+      params: { restaurantId: String(legacyOwner._id), id: String(expId) },
+      user: createReq.user,
+      body: { reason: 'test' },
+    };
+    const vres = mockRes();
+    await voidExpense(vreq, vres, (e) => { if (e) throw e; });
+
+    assert.equal(vres.statusCode, 409);
+    assert.match(vres.body.error, /not in the new inventory/i);
+    const stillLive = await Expense.findById(expId).lean();
+    assert.notEqual(stillLive.voided?.isVoided, true, 'nothing may be voided when the reversal cannot be resolved');
+  });
+
   it('voidExpense on a v2 outlet is NOT blocked for a target with no inventoryItems', async () => {
     const r = await outlet(true);
     const cat = await ExpenseCategory.create({ restaurantId: r._id, name: 'Rent', kind: 'expense', pnlGroup: 'operating' });
