@@ -10,6 +10,8 @@ import PackagingRule from '../models/PackagingRule.js';
 import RecipeV2 from '../models/v2/Recipe.js';
 import LegacyStockLog from '../models/StockLog.js';
 import Restaurant from '../models/Restaurant.js';
+import LegacyPurchaseOrder from '../models/PurchaseOrder.js';
+import PurchaseOrderV2 from '../models/v2/PurchaseOrder.js';
 
 /**
  * Seed a count cadence from stock value: expensive stock is counted often,
@@ -600,6 +602,65 @@ export async function migrateLedger(restaurantId) {
   return { copied: toInsert.length, reconciled, negativeOpenings };
 }
 
+/**
+ * Slice 6, D10: an order still on its way at cutover must be receivable
+ * afterwards, so open POs move across. Received and cancelled POs are history.
+ * They stay in legacy, and Reports (Slice 7) reads them there.
+ *
+ * @param {string|ObjectId} restaurantId
+ * @returns {Promise<{ copied: number, skipped: Array<{ poNumber, reason }> }>}
+ */
+export async function migratePurchaseOrders(restaurantId) {
+  const rid = new mongoose.Types.ObjectId(String(restaurantId));
+  const idMap = await buildIdMap(rid);
+  const done = new Set((await PurchaseOrderV2.find({ restaurantId: rid, legacyId: { $exists: true } }).select('legacyId').lean())
+    .map((p) => String(p.legacyId)));
+  const open = await LegacyPurchaseOrder.find({ restaurantId: rid, status: { $in: ['draft', 'sent', 'partial'] } }).lean();
+
+  let copied = 0;
+  const skipped = [];
+  for (const po of open) {
+    if (done.has(String(po._id))) continue;
+    const lines = [];
+    const dropped = [];
+    for (const it of po.items || []) {
+      const v2Id = idMap.get(String(it.ingredientId));
+      if (!v2Id) { dropped.push(it.ingredientName || String(it.ingredientId)); continue; }
+      lines.push({
+        ingredientId: v2Id, name: it.ingredientName || '',
+        orderedQty: Number(it.orderedQty) || 0, receivedQty: Number(it.receivedQty) || 0, unitCost: Number(it.unitCost) || 0,
+      });
+    }
+    if (dropped.length) skipped.push({ poNumber: po.poNumber, reason: `No v2 ingredient for: ${dropped.join(', ')}` });
+    if (!lines.length) continue;
+
+    // Snapshot name/unit/packSize/purchaseUnit from the v2 ingredient (current
+    // truth), falling back to the legacy ingredientName only if it is somehow
+    // missing. Batched in one query per PO rather than per line.
+    const ingRows = await IngredientV2.find({ _id: { $in: lines.map((l) => l.ingredientId) } })
+      .select('name unit packSize purchaseUnit')
+      .lean();
+    const ingById = new Map(ingRows.map((r) => [String(r._id), r]));
+    for (const line of lines) {
+      const ing = ingById.get(String(line.ingredientId));
+      line.name = ing?.name || line.name;
+      line.unit = ing?.unit;
+      line.packSize = ing?.packSize ?? null;
+      line.purchaseUnit = ing?.purchaseUnit;
+    }
+
+    await PurchaseOrderV2.create({
+      restaurantId: rid, supplierId: po.supplierId || null, poNumber: po.poNumber || `PO-L${String(po._id).slice(-6)}`,
+      status: po.status, lines, totalAmount: Number(po.totalAmount) || 0,
+      sentAt: po.sentAt || null, expectedDeliveryAt: po.expectedDeliveryAt || null, receivedAt: po.receivedAt || null,
+      paymentStatus: po.paymentStatus || 'unpaid', paidExpenseId: po.paidExpenseId || null, notes: po.notes,
+      legacyId: po._id,
+    });
+    copied += 1;
+  }
+  return { copied, skipped };
+}
+
 /** Count the legacy link rows that SHOULD have produced a recipes_v2 document. */
 async function countLegacyLinks(rid) {
   const [recipes, menuItems, packaging, made, mixes] = await Promise.all([
@@ -693,16 +754,21 @@ export async function verifyMigration(restaurantId, recipesResult = { flagged: [
  */
 export async function rollback(restaurantId) {
   const rid = new mongoose.Types.ObjectId(String(restaurantId));
-  const [ledger, recipes, ingredients] = await Promise.all([
+  const [ledger, recipes, ingredients, purchaseOrders] = await Promise.all([
     StockLogV2.deleteMany({ restaurantId: rid }),
     RecipeV2.deleteMany({ restaurantId: rid }),
     IngredientV2.deleteMany({ restaurantId: rid }),
+    // Only rows this migration created (they carry legacyId). An organic PO an
+    // owner created directly through the v2 API has no legacyId and is never
+    // touched, for the same reason organic ingredients are never touched.
+    PurchaseOrderV2.deleteMany({ restaurantId: rid, legacyId: { $exists: true } }),
   ]);
   return {
     removed: {
       ingredients: ingredients.deletedCount || 0,
       recipes: recipes.deletedCount || 0,
       ledger: ledger.deletedCount || 0,
+      purchaseOrders: purchaseOrders.deletedCount || 0,
     },
   };
 }
@@ -755,7 +821,7 @@ export async function runMigration(restaurantId) {
       ok: false,
       refused: true,
       reason: 'This outlet is already live on inventory v2. Re-migrating would destroy data it is actively using. Disable flags.inventoryV2 first if you genuinely intend to re-migrate.',
-      ingredients: null, recipes: null, ledger: null, verification: null, rolledBack: false,
+      ingredients: null, recipes: null, ledger: null, purchaseOrders: null, verification: null, rolledBack: false,
     };
   }
 
@@ -782,13 +848,13 @@ export async function runMigration(restaurantId) {
   if (!verification.ok) {
     if (preExisting > 0) {
       return {
-        ok: false, ingredients, recipes, ledger: null, verification,
+        ok: false, ingredients, recipes, ledger: null, purchaseOrders: null, verification,
         rolledBack: false,
         rollbackSkipped: `Verification failed, but ${preExisting} v2 ingredient(s) with no legacy origin already existed before this run. Refusing to roll back automatically — that would delete rows this invocation did not create and cannot reproduce. Investigate, then use rollback() deliberately if appropriate.`,
       };
     }
     await rollback(restaurantId);
-    return { ok: false, ingredients, recipes, ledger: null, verification, rolledBack: true };
+    return { ok: false, ingredients, recipes, ledger: null, purchaseOrders: null, verification, rolledBack: true };
   }
 
   const ledger = await migrateLedger(restaurantId);
@@ -803,7 +869,7 @@ export async function runMigration(restaurantId) {
   if (!finalLedger.ok) {
     if (preExisting > 0) {
       return {
-        ok: false, ingredients, recipes, ledger,
+        ok: false, ingredients, recipes, ledger, purchaseOrders: null,
         verification: { ok: false, checks },
         rolledBack: false,
         rollbackSkipped: `Verification failed, but ${preExisting} v2 ingredient(s) with no legacy origin already existed before this run. Refusing to roll back automatically — that would delete rows this invocation did not create and cannot reproduce. Investigate, then use rollback() deliberately if appropriate.`,
@@ -811,14 +877,16 @@ export async function runMigration(restaurantId) {
     }
     await rollback(restaurantId);
     return {
-      ok: false, ingredients, recipes, ledger,
+      ok: false, ingredients, recipes, ledger, purchaseOrders: null,
       verification: { ok: false, checks },
       rolledBack: true,
     };
   }
 
+  const purchaseOrders = await migratePurchaseOrders(restaurantId);
+
   return {
-    ok: true, ingredients, recipes, ledger,
+    ok: true, ingredients, recipes, ledger, purchaseOrders,
     verification: { ok: true, checks },
     rolledBack: false,
   };
@@ -849,6 +917,10 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   if (result.recipes?.partial?.length) {
     console.log(`\n${result.recipes.partial.length} rule(s) converted with a missing line:`);
     for (const p of result.recipes.partial) console.log(`  - ${p.detail}`);
+  }
+  if (result.purchaseOrders?.skipped?.length) {
+    console.log(`\n${result.purchaseOrders.skipped.length} purchase order(s) skipped:`);
+    for (const s of result.purchaseOrders.skipped) console.log(`  - [${s.poNumber}] ${s.reason}`);
   }
   if (result.ok) {
     console.log('\nMigration verified. Flip flags.inventoryV2 manually when ready.');
