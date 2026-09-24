@@ -153,4 +153,65 @@ describe('receiveOrder', () => {
     assert.equal(String(exp.poId), String(po._id));
     assert.equal(exp.inventoryItems?.length || 0, 0, 'the PO already moved the stock; the expense must not move it again');
   });
+
+  it('(l) each cash receipt on the same PO books its own expense, valued at that receipt', async () => {
+    const { po, lineId } = await setup();
+    const catId = new mongoose.Types.ObjectId();
+    const first = await receive(po._id, { receiveSeq: 0, lines: [{ lineId, arrived: 6 }], paymentMode: 'cash', expenseCategoryId: String(catId) });
+    assert.equal(first.body.paymentStatus, 'paid');
+    const second = await receive(po._id, { receiveSeq: 1, lines: [{ lineId, arrived: 4 }], paymentMode: 'cash', expenseCategoryId: String(catId) });
+    assert.equal(second.body.paymentStatus, 'paid');
+    const expenses = await Expense.find({ poId: po._id }).sort({ createdAt: 1 }).lean();
+    assert.equal(expenses.length, 2);
+    assert.deepEqual(expenses.map((e) => e.amount), [300, 200]);
+    for (const e of expenses) assert.equal(e.inventoryItems?.length || 0, 0, 'the PO already moved the stock; the expense must not move it again');
+  });
+
+  it('(m) a ledger failure after the claim restores the PO and leaves no ledger rows behind', async () => {
+    const { ing, po, lineId } = await setup();
+    ctrl.__setStockApplier(async () => { throw new Error('simulated ledger failure'); });
+    try {
+      await assert.rejects(
+        () => receive(po._id, { receiveSeq: 0, lines: [{ lineId, arrived: 10 }] }),
+        /simulated ledger failure/,
+      );
+      const after = await PO.findById(po._id).lean();
+      assert.equal(after.receiveSeq, 1, 'the sequence stays bumped — no reuse, the client refetches and retries');
+      assert.equal(after.status, 'sent', 'status restored to what it was before this receipt');
+      assert.equal(after.lines[0].receivedQty, 0, 'receivedQty restored');
+      assert.equal(after.totalAmount, po.totalAmount, 'totalAmount restored');
+      assert.equal(await StockLog.countDocuments({ ingredientId: ing._id }), 0);
+      assert.equal((await Ingredient.findById(ing._id)).stock, 0);
+      await assertInvariant();
+    } finally {
+      ctrl.__setStockApplier(null);
+    }
+  });
+
+  it('(n) a receive against a PO whose lines were edited after the handler read them gets 409 and moves nothing', async () => {
+    const { po, lineId } = await setup();
+    ctrl.__setPreClaimHook(async () => {
+      // Simulate a concurrent draft edit landing between this handler's
+      // initial read and its claim — e.g. updateOrder changing the ordered
+      // quantity on the same line. This is exactly what the claim's `lines`
+      // guard exists to catch: status stays 'draft'/'sent'/'partial' and
+      // receiveSeq is untouched by a plain edit, so only an exact match on
+      // the lines this handler actually read can tell the two apart.
+      await PO.updateOne(
+        { _id: po._id, 'lines._id': new mongoose.Types.ObjectId(lineId) },
+        { $set: { 'lines.$.orderedQty': 99 } },
+      );
+    });
+    try {
+      const res = await receive(po._id, { receiveSeq: 0, lines: [{ lineId, arrived: 10 }] });
+      assert.equal(res.statusCode, 409);
+      assert.equal(await StockLog.countDocuments(), 0);
+      const after = await PO.findById(po._id).lean();
+      assert.equal(after.lines[0].orderedQty, 99, 'the concurrent edit is not clobbered by the refused receipt');
+      assert.equal(after.receiveSeq, 0, 'a refused receipt does not consume the sequence');
+      assert.equal(after.lines[0].receivedQty, 0);
+    } finally {
+      ctrl.__setPreClaimHook(null);
+    }
+  });
 });

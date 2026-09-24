@@ -2,31 +2,72 @@ import mongoose from 'mongoose';
 import Ingredient from '../../models/v2/Ingredient.js';
 import Expense from '../../models/Expense.js';
 import PurchaseOrderV2 from '../../models/v2/PurchaseOrder.js';
-import { applyStockChange } from '../../services/v2/stockLedger.service.js';
+import { applyStockChange as defaultApplyStockChange } from '../../services/v2/stockLedger.service.js';
 import { assertRestaurantMatch } from './stock.controller.js';
 import { totalOf } from './purchasing.controller.js';
 
 const COST_HISTORY_LIMIT = 50;
+const OPEN_STATUSES = ['draft', 'sent', 'partial'];
+const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const round3 = (n) => Math.round((Number(n) || 0) * 1000) / 1000;
 const bad = (res, error) => res.status(400).json({ error });
 const STALE = 'This order changed — reopen it';
+
+// Test seam: force a ledger failure without mocking the whole ledger module,
+// to prove the compensation path in step 4 below.
+let stockApplier = defaultApplyStockChange;
+export function __setStockApplier(fn) { stockApplier = fn || defaultApplyStockChange; }
+
+// Test seam: run code after the initial read/validate but before the claim,
+// to prove the claim's optimistic-concurrency guard actually catches a
+// concurrent edit.
+let preClaimHook = null;
+export function __setPreClaimHook(fn) { preClaimHook = fn || null; }
 
 /**
  * POST /purchasing/orders/:poId/receive — Part B spec §4.4.
  *
  * Order of operations, and why:
- *  1. Validate everything: numbers, lines, and that every ingredient is still
- *     live. Nothing has been written yet, so a refusal costs nothing.
- *  2. Claim the receipt by bumping receiveSeq, conditional on the value the
- *     client read and on an open status. Two taps, two tabs, or a stale sheet:
- *     exactly one wins, and the rest get 409 before touching stock (D6).
- *  3. Move stock: one applyStockChange call for all lines.
- *  4. Record the receipt on the PO (receivedQty += arrived).
- *  5. Record price changes in costHistory. Ledger before cost, as in addStock:
- *     a stale price is recoverable, and stock missing its row is not.
- *  6. Book a cash expense if asked.
- * If step 3 throws after step 2, the sequence has advanced and nothing moved.
- * The client refetches and retries with the new seq. Nothing is double-counted.
+ *  1. Validate everything: numbers, lines, and that every ingredient that is
+ *     actually receiving stock is still active. Nothing has been written
+ *     yet, so a refusal here costs nothing and never touches receiveSeq.
+ *  2. Compute the PO's next state (lines, status, totalAmount, receivedAt)
+ *     from the pre-read `po` — before any write happens. This is what lets
+ *     the claim be a single atomic write instead of read-claim-then-write-
+ *     back: a gap between those two steps is exactly what let one receipt's
+ *     write-back clobber a second receipt's receivedQty, or undo a cancel
+ *     that landed in between.
+ *  3. Claim AND record in one findOneAndUpdate, filtered on receiveSeq, an
+ *     open status, AND the exact `lines` array this handler read. The first
+ *     two catch a second receive; matching on `lines` is what catches
+ *     everything else — chiefly a draft edit landing between this handler's
+ *     read and its claim, which is the only other write that can change
+ *     what this claim is about to overwrite (a cancel is already caught by
+ *     the status filter alone). `updatedAt` was tried first and rejected: it
+ *     is a Date with millisecond resolution, and two writes issued back to
+ *     back — exactly the concurrency this guard exists for — land in the
+ *     same millisecond often enough (measured ~60% in a tight loop against
+ *     the in-memory server) that the guard would silently pass a stale
+ *     claim. `lines` has no such collision window: either it is byte-for-
+ *     byte what was just read, or it is not. A miss is 409 before anything
+ *     moves (D6).
+ *  4. Move stock: one applyStockChange call for all lines. The claim has
+ *     already committed by this point (receiveSeq bumped, lines/status
+ *     written), so if this throws we compensate: restore the pre-read
+ *     lines/status/totalAmount/receivedAt, filtered on the now-claimed
+ *     receiveSeq (seq + 1) so the compensation itself cannot land on a
+ *     receipt that has since moved on. receiveSeq is deliberately left
+ *     bumped — the client refetches and retries with the new seq, and
+ *     nothing is double-counted either way. If the compensation itself
+ *     fails, it is logged and the ORIGINAL error still reaches `next`: a
+ *     lost compensation is a data problem for an operator to chase, not a
+ *     reason to hide the real failure from the caller.
+ *  5. Record price changes in costHistory. Ledger before cost, as in
+ *     addStock: a stale price is recoverable, and stock missing its row is
+ *     not.
+ *  6. Book a cash expense for what THIS receipt brought in, if asked. Every
+ *     cash receipt on a PO books its own expense — a PO can arrive, and be
+ *     paid for, in more than one cash drop.
  */
 export async function receiveOrder(req, res, next) {
   try {
@@ -34,7 +75,7 @@ export async function receiveOrder(req, res, next) {
     if (!mongoose.Types.ObjectId.isValid(String(req.params.poId))) return res.status(404).json({ error: 'Purchase order not found' });
     const po = await PurchaseOrderV2.findOne({ _id: req.params.poId, restaurantId }).lean();
     if (!po) return res.status(404).json({ error: 'Purchase order not found' });
-    if (!['draft', 'sent', 'partial'].includes(po.status)) return res.status(409).json({ error: STALE });
+    if (!OPEN_STATUSES.includes(po.status)) return res.status(409).json({ error: STALE });
 
     const seq = Number(req.body?.receiveSeq);
     if (!Number.isInteger(seq)) return bad(res, 'Reopen the order and try again');
@@ -67,46 +108,58 @@ export async function receiveOrder(req, res, next) {
     const live = await Ingredient.find({ _id: { $in: ids }, restaurantId, isActive: true }).select('_id cost').lean();
     const liveById = new Map(live.map((i) => [String(i._id), i]));
     const gone = receipt.find((r) => r.arrived > 0 && !liveById.has(String(r.line.ingredientId)));
-    if (gone) return bad(res, `${gone.line.name} has been deleted. Remove it from the order, or restore it, then receive.`);
+    if (gone) return bad(res, `${gone.line.name} is no longer active. Remove it from the order, or restore it, then receive.`);
 
-    // 2. Claim.
-    const claimed = await PurchaseOrderV2.findOneAndUpdate(
-      { _id: po._id, restaurantId, receiveSeq: seq, status: { $in: ['draft', 'sent', 'partial'] } },
-      { $inc: { receiveSeq: 1 } },
-      { new: true },
-    );
-    if (!claimed) return res.status(409).json({ error: STALE });
-
-    // 3. Stock.
-    const changes = receipt.filter((r) => r.arrived > 0).map((r) => ({ ingredientId: r.line.ingredientId, delta: r.arrived }));
-    if (changes.length) {
-      await applyStockChange(restaurantId, changes, {
-        type: 'purchase',
-        referenceType: 'purchase_order',
-        referenceId: po._id,
-        performedBy: req.user?.id,
-        note: `Received on ${po.poNumber}`,
-      });
-    }
-
-    // 4. The PO. Built from the claimed doc, so it reflects the receipt that won.
+    // 2. Compute the PO's next state from the pre-read `po`, before any write.
     const byLine = new Map(receipt.map((r) => [String(r.line._id), r]));
-    const lines = claimed.lines.map((l) => {
+    const nextLines = po.lines.map((l) => {
       const r = byLine.get(String(l._id));
-      if (!r) return l.toObject();
+      if (!r) return l;
       return {
-        ...l.toObject(),
+        ...l,
         receivedQty: round3((l.receivedQty || 0) + r.arrived),
         damagedQty: round3((l.damagedQty || 0) + r.damaged),
         unitCost: r.unitCost ?? l.unitCost,
       };
     });
-    const done = lines.every((l) => (l.receivedQty || 0) >= (l.orderedQty || 0));
-    let updated = await PurchaseOrderV2.findOneAndUpdate(
-      { _id: po._id, restaurantId },
-      { $set: { lines, status: done ? 'received' : 'partial', receivedAt: new Date(), totalAmount: totalOf(lines) } },
+    const nextStatus = nextLines.every((l) => (l.receivedQty || 0) >= (l.orderedQty || 0)) ? 'received' : 'partial';
+    const nextTotalAmount = totalOf(nextLines);
+    const nextReceivedAt = new Date();
+
+    if (preClaimHook) await preClaimHook(po);
+
+    // 3. Claim AND record in one write.
+    const claimed = await PurchaseOrderV2.findOneAndUpdate(
+      { _id: po._id, restaurantId, receiveSeq: seq, status: { $in: OPEN_STATUSES }, lines: po.lines },
+      { $set: { lines: nextLines, status: nextStatus, totalAmount: nextTotalAmount, receivedAt: nextReceivedAt }, $inc: { receiveSeq: 1 } },
       { new: true },
     );
+    if (!claimed) return res.status(409).json({ error: STALE });
+    let updated = claimed;
+
+    // 4. Stock.
+    const changes = receipt.filter((r) => r.arrived > 0).map((r) => ({ ingredientId: r.line.ingredientId, delta: r.arrived }));
+    if (changes.length) {
+      try {
+        await stockApplier(restaurantId, changes, {
+          type: 'purchase',
+          referenceType: 'purchase_order',
+          referenceId: po._id,
+          performedBy: req.user?.id,
+          note: `Received on ${po.poNumber}`,
+        });
+      } catch (err) {
+        try {
+          await PurchaseOrderV2.findOneAndUpdate(
+            { _id: po._id, restaurantId, receiveSeq: seq + 1 },
+            { $set: { lines: po.lines, status: po.status, totalAmount: po.totalAmount, receivedAt: po.receivedAt } },
+          );
+        } catch (compErr) {
+          console.error(`[purchaseReceive] compensation failed for PO ${po._id}:`, compErr.message);
+        }
+        return next(err);
+      }
+    }
 
     // 5. Price. Only for lines where something arrived and the price moved.
     for (const r of receipt) {
@@ -122,14 +175,20 @@ export async function receiveOrder(req, res, next) {
       );
     }
 
-    // 6. Cash. Mirrors legacy receivePurchaseOrder (inventory.controller.js). No inventoryItems:
-    //    the PO already moved the stock, and an expense with inventoryItems would move it again.
-    if (req.body?.paymentMode === 'cash' && updated.paymentStatus !== 'paid' && Number(updated.totalAmount) > 0) {
+    // 6. Cash. Mirrors legacy receivePurchaseOrder (inventory.controller.js) in
+    //    shape, but valued at THIS receipt, not the PO's cumulative total — a
+    //    PO can be paid for in cash across more than one delivery. No
+    //    inventoryItems: the ledger already moved the stock, and an expense
+    //    with inventoryItems would move it again.
+    const receiptTotal = round2(receipt.reduce(
+      (s, r) => (r.arrived > 0 ? s + r.arrived * (r.unitCost ?? r.line.unitCost ?? 0) : s), 0,
+    ));
+    if (req.body?.paymentMode === 'cash' && receiptTotal > 0) {
       const now = new Date();
       const name = req.user?.name || req.user?.email || '';
       const catId = mongoose.Types.ObjectId.isValid(String(req.body.expenseCategoryId || '')) ? req.body.expenseCategoryId : null;
       const exp = await Expense.create({
-        restaurantId, type: 'expense', amount: Math.round(Number(updated.totalAmount) * 100) / 100,
+        restaurantId, type: 'expense', amount: receiptTotal,
         occurredAt: now, category: catId, paymentMode: 'cash', paidTo: '',
         supplierId: updated.supplierId || null, poId: updated._id,
         spentBy: { staffId: null, name },
