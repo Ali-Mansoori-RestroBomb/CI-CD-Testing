@@ -132,7 +132,9 @@ Finance (P&L, GST, cash, expense approvals, targets) · Marketing (reviews, lead
 status) · Chain-wide offers · Enter a branch. Team management, audit history and target
 *decisions* are owner-only and ungrantable by construction.
 
-**Operations is absent from the chain entirely.** No routes, no screens, no module.
+**Operations is now a chain module** (`operations`, segments `tasks` / `compliance` /
+`awards`) — assign a job into a branch, rank branches by completion, record a recognition.
+Built on `chain-product`, not yet merged.
 
 ---
 
@@ -176,12 +178,16 @@ different dish.
 | Compliance report + COO cross-branch view, with the `never_fired` third state | `2026-08-18-ops-compliance-and-coo-view` |
 | Templates: segment set + save-as-template (`OpsTemplate`) | `2026-08-15-…` |
 
-### Agreed, not yet specced
+### Designed, not built (continued)
 
-- **One-off assigned tasks** (`OpsTask`) — a COO or an outlet manager creates a task,
-  assigns it, staff are notified, staff attach a photo, and it can be **flagged** afterwards
-  to reopen it
-- **Chain template push-down** — one operating standard applied to selected branches
+| | Spec |
+|---|---|
+| Assigned tasks — **ALL THREE STAGES BUILT** on `chain-product`. Stage 1: one-off and recurring, assign, notify, photo, review, flag, per-task history, chain screen. Stage 2: compliance over both sources, outlet Report tab, chain ranking. Stage 3: the silent recorded award. Unmerged; `flags.ops` on for Sip & Kush only | `2026-08-18-ops-assigned-tasks` |
+
+That spec **supersedes the ordering below**: what were items 1, 2 and 4 collapse into its
+three stages, because an award cannot rank people on work that lives in three shapes. The
+daily checklist deliberately stays a checklist — see its "the daily checklist stays what it
+is" section.
 
 ### Not started, no design
 
@@ -194,9 +200,13 @@ board.
 ## Part 5 — The order to build in, and why
 
 1. **One-off assigned tasks.** Delivers the loop end to end — create, assign, notify, photo,
-   flag. **It also has to build the push send path**, which does not exist: the subscription
-   model, the endpoints, the client helper and the service worker are all built and *nothing
-   reads them to send*. Every later notification reuses that connector.
+   flag. It also adds **person-targeted** notification, which is the one piece the existing
+   push path lacks. (An earlier draft of this doc said the send path did not exist at all.
+   It does — `createNotification` → `sendPushToStaffByRole` is live behind eight notification
+   types, and staff already subscribe from the dashboard. What is missing is sending to *a
+   person* rather than *a role*, plus a nullable `userId` on `Notification` so one person's
+   job does not ping twelve. See `2026-08-18-ops-assigned-tasks-design.md`.) Every later
+   notification reuses both.
 2. **Compliance + the COO view.** One aggregation, two groupings — the per-outlet Report tab
    and the chain ranking come from the same code, so building them apart means building them
    twice.
@@ -217,7 +227,13 @@ Then the non-operations chain work: catalog control, roll-ups, multi-owner, purc
   the feature.
 - **A flag records who and when, but nothing distinguishes "approved" from "nobody looked."**
   Accepted deliberately; worth revisiting once a COO has used it.
-- **A COO cannot currently reach a branch's Ops at all** — their preset is
-  `branchRole: 'custom'` with `branchPermissions: ['orders','inventory','team','reports','aggregator']`,
-  and a custom role is a strict allow-list. Adding `ops` there is one line, and is required
-  before they can assign anything inside an outlet.
+- ~~A COO cannot currently reach a branch's Ops at all~~ — **FIXED** in `bb9ac61a`. `ops` is
+  now in the COO preset's `branchPermissions`. Note the rollout consequence: presets are
+  **seeds copied at member creation, not links**, so any COO created before that commit needs
+  the tick added by hand. 9 Teas' group has zero members, so nothing is stranded.
+- Two further pre-existing bugs surfaced while fixing it, both also fixed in `bb9ac61a`:
+  `deriveRoleMatrix` could not read `ops.routes.js`'s `function buildGate()` form of a guard
+  alias, so **Operations was absent from the role matrix entirely** and the Access panel
+  would have narrowed anyone saved through it; and `ops:tick` ("Complete tasks") matched only
+  checklist entries, so a narrowed staff member could tick the list but not hand in their own
+  assigned job.

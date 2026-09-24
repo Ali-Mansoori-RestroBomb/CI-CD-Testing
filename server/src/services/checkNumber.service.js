@@ -15,12 +15,15 @@ export async function reserveRoundNumbering(session) {
   ).lean();
   const roundSeq = updated.roundCount;
   // Later rounds share the bill's daily "Order #" (tokenNumber) — they must NOT draw
-  // a new daily token, so the Orders page numbers per bill, not per round.
+  // a new daily token, so the Orders page numbers per bill, not per round. They must
+  // also inherit tokenMintedAt (which day that token belongs to), or a rollover mid-bill
+  // would leave later rounds looking like they still belong to the old day.
   return {
     orderNumber: `${updated.checkNumber}-${roundSeq}`,
     checkNumber: updated.checkNumber,
     roundSeq,
     tokenNumber: updated.tokenNumber ?? null,
+    tokenMintedAt: updated.tokenMintedAt ?? null,
   };
 }
 
@@ -32,7 +35,14 @@ export async function finalizeFirstCheck(session, order) {
   if (!session || session.checkNumber || !order?.orderNumber) return;
   // Also record the base round's daily token as the bill's shared "Order #".
   await TableSession.updateOne(
-    { _id: session._id, checkNumber: null },
-    { $set: { checkNumber: order.orderNumber, roundCount: 1, tokenNumber: order.tokenNumber ?? null } },
+    // restaurantId (when the session carries it) keeps the shared-read cache
+    // invalidation scoped to this restaurant — see services/readCoalescer.js.
+    { _id: session._id, checkNumber: null, ...(session.restaurantId ? { restaurantId: session.restaurantId } : {}) },
+    { $set: {
+      checkNumber: order.orderNumber,
+      roundCount: 1,
+      tokenNumber: order.tokenNumber ?? null,
+      tokenMintedAt: order.tokenMintedAt ?? null,
+    } },
   );
 }

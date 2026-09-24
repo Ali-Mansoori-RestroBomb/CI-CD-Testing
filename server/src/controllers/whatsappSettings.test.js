@@ -34,6 +34,30 @@ describe('whatsappSettings.controller', () => {
     assert.equal(fresh.settings.whatsapp.ebillEnabled, true);
   });
 
+  test('updateSettings patches the ebill message templates', async () => {
+    const r = await mkRestaurant();
+    const rs = res();
+    await ctrl.updateSettings(
+      req(r._id, {
+        ebillMessageTemplate: 'Thanks {name}! Bill {invoiceNumber} — {link}',
+        ebillSafeModeTemplate: '{name} says hi, bill {invoiceNumber}',
+      }),
+      rs,
+      (e) => { if (e) throw e; },
+    );
+    assert.equal(rs.body.whatsapp.ebillMessageTemplate, 'Thanks {name}! Bill {invoiceNumber} — {link}');
+    assert.equal(rs.body.whatsapp.ebillSafeModeTemplate, '{name} says hi, bill {invoiceNumber}');
+    const fresh = await Restaurant.findById(r._id).lean();
+    assert.equal(fresh.settings.whatsapp.ebillMessageTemplate, 'Thanks {name}! Bill {invoiceNumber} — {link}');
+  });
+
+  test('updateSettings ignores non-string template values', async () => {
+    const r = await mkRestaurant();
+    const rs = res();
+    await ctrl.updateSettings(req(r._id, { ebillMessageTemplate: 123 }), rs, (e) => { if (e) throw e; });
+    assert.equal(rs.body.whatsapp.ebillMessageTemplate, '');
+  });
+
   test('setConsentHandler records opt-in; rejects bad status', async () => {
     const r = await mkRestaurant();
     const ok = res();
@@ -74,5 +98,39 @@ describe('whatsappSettings.controller', () => {
     const rs = res();
     await ctrl.getStatus(req(r._id), rs, (e) => { if (e) throw e; });
     assert.equal(rs.body.status, 'connected');
+  });
+
+  // BUG-013 (bug tracker): "Adding custom text to send E-Bills but still going
+  // Default message only, also e-bill should to send invoices or bills url".
+  // Not a bug in the template/save path (both were already correct) — a
+  // number still in its 14-day post-link safe mode ALWAYS sends the safe-mode
+  // text with no link, by anti-ban design (ebillDelivery.js), and the owner
+  // had no way to know that from the Settings screen. getStatus now says so.
+  test('getStatus reports safe-mode remaining days for a freshly linked number', async () => {
+    const r = await mkRestaurant();
+    const linkedAt = new Date(Date.now() - 3 * 86400000); // linked 3 days ago
+    await WhatsappInstance.create({ instanceKey: `restaurant_${r._id}`, purpose: 'restaurant', status: 'connected', linkedAt });
+    const rs = res();
+    await ctrl.getStatus(req(r._id), rs, (e) => { if (e) throw e; });
+    assert.equal(rs.body.safeMode, true);
+    assert.equal(rs.body.safeModeDaysLeft, 11);
+  });
+
+  test('getStatus reports safe mode off once past the warm-up window', async () => {
+    const r = await mkRestaurant();
+    const linkedAt = new Date(Date.now() - 30 * 86400000);
+    await WhatsappInstance.create({ instanceKey: `restaurant_${r._id}`, purpose: 'restaurant', status: 'connected', linkedAt });
+    const rs = res();
+    await ctrl.getStatus(req(r._id), rs, (e) => { if (e) throw e; });
+    assert.equal(rs.body.safeMode, false);
+    assert.equal(rs.body.safeModeDaysLeft, 0);
+  });
+
+  test('getStatus reports safe mode on with no linkedAt yet (never scanned)', async () => {
+    const r = await mkRestaurant();
+    await WhatsappInstance.create({ instanceKey: `restaurant_${r._id}`, purpose: 'restaurant', status: 'connecting' });
+    const rs = res();
+    await ctrl.getStatus(req(r._id), rs, (e) => { if (e) throw e; });
+    assert.equal(rs.body.safeMode, true);
   });
 });

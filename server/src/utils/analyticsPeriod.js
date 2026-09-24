@@ -30,11 +30,38 @@ export function comparisonYmdRange(fromYmd, toYmd) {
  */
 export function businessDayKey(date, timeZone, offsetMinutes = 0) {
   const shifted = new Date(new Date(date).getTime() - (Number(offsetMinutes) || 0) * 60000);
-  return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(shifted);
+  return dayFormatter(timeZone).format(shifted);
 }
 
 /** Wall-clock hour (0–23) of an instant in the given timezone. */
 export function localHour(date, timeZone) {
-  const parts = new Intl.DateTimeFormat('en-US', { timeZone, hour: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(date));
+  const parts = hourFormatter(timeZone).formatToParts(new Date(date));
   return Number(parts.find((p) => p.type === 'hour').value) % 24;
+}
+
+// Building an Intl.DateTimeFormat is the expensive part; formatting with one is
+// cheap. These run per session / per order in loops — getSmartAvgDining called
+// localHour ~2,600 times on every /orders/active-by-table poll, which was 35% of
+// the API's CPU in a lunch-time profile (2026-09-19). One formatter per timezone.
+const dayFormatters = new Map();
+const hourFormatters = new Map();
+
+function dayFormatter(timeZone) {
+  const key = timeZone || '';
+  let f = dayFormatters.get(key);
+  if (!f) {
+    f = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' });
+    dayFormatters.set(key, f);
+  }
+  return f;
+}
+
+function hourFormatter(timeZone) {
+  const key = timeZone || '';
+  let f = hourFormatters.get(key);
+  if (!f) {
+    f = new Intl.DateTimeFormat('en-US', { timeZone, hour: '2-digit', hourCycle: 'h23' });
+    hourFormatters.set(key, f);
+  }
+  return f;
 }

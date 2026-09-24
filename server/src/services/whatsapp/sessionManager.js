@@ -81,7 +81,18 @@ export class SessionManager extends EventEmitter {
     await Promise.all([...this.sockets.keys()].map((k) => releaseInstanceLease(k, this.ownerToken).catch(() => {})));
   }
 
-  getQr(instanceKey) { return this.lastQr.get(instanceKey) || null; }
+  /**
+   * The latest unscanned QR, read from Mongo (not the local `lastQr` Map) so a
+   * cluster worker that never handled the link request can still answer a
+   * poll correctly — see the class comment on `qr` in the schema and
+   * sessionManagerQrCluster.test.js. `lastQr` itself is kept only as a
+   * same-process fast path elsewhere in this file; nothing depends on it for
+   * correctness any more.
+   */
+  async getQr(instanceKey) {
+    const i = await WhatsappInstance.findOne({ instanceKey }).select('qr').lean();
+    return i?.qr || this.lastQr.get(instanceKey) || null;
+  }
 
   async _setStatus(instanceKey, status, extra = {}) {
     await WhatsappInstance.updateOne(
@@ -132,13 +143,13 @@ export class SessionManager extends EventEmitter {
       try {
         if (u.qr) {
           this.lastQr.set(instanceKey, u.qr);
-          await this._setStatus(instanceKey, 'qr');
+          await this._setStatus(instanceKey, 'qr', { qr: u.qr });
           this.emit('qr', { instanceKey, qr: u.qr });
         }
         if (u.connection === 'open') {
           this.lastQr.delete(instanceKey);
           this._clearReconnect(instanceKey); // healthy connection — reset the circuit breaker
-          await this._setStatus(instanceKey, 'connected');
+          await this._setStatus(instanceKey, 'connected', { qr: null });
           // Set linkedAt ONCE (the number's age drives warmup/safe-mode). A transient reconnect
           // must not reset it, or the age never grows. unlink() resets it for a fresh re-link.
           await WhatsappInstance.updateOne(
@@ -149,12 +160,12 @@ export class SessionManager extends EventEmitter {
         if (u.connection === 'close') {
           const code = u.lastDisconnect?.error?.output?.statusCode;
           if (code === DisconnectReason.loggedOut || code === 401) {
-            await this._setStatus(instanceKey, 'logged_out');
+            await this._setStatus(instanceKey, 'logged_out', { qr: null });
             this.sockets.delete(instanceKey);
             this._clearReconnect(instanceKey);
             await releaseInstanceLease(instanceKey, this.ownerToken);
           } else if (code === 403) {
-            await this._setStatus(instanceKey, 'banned');
+            await this._setStatus(instanceKey, 'banned', { qr: null });
             this.sockets.delete(instanceKey);
             this._clearReconnect(instanceKey);
             await releaseInstanceLease(instanceKey, this.ownerToken);
@@ -198,7 +209,7 @@ export class SessionManager extends EventEmitter {
     await clearMongoAuthState(instanceKey);
     await releaseInstanceLease(instanceKey, this.ownerToken);
     // Reset linkedAt so a fresh re-link restarts warmup/safe-mode from day 0 (conservative).
-    await WhatsappInstance.updateOne({ instanceKey }, { $set: { status: 'logged_out', linkedAt: null } });
+    await WhatsappInstance.updateOne({ instanceKey }, { $set: { status: 'logged_out', linkedAt: null, qr: null } });
   }
 }
 

@@ -432,6 +432,57 @@ describe('buildEscPosKOT', () => {
     assert.ok(bufContains(buf, 'ROOM SERVICE'));
   });
 
+  test('classic bill template: KOT leads with the daily token, not ORD-XXXX — same number the bill shows', () => {
+    const classicRestaurant = { ...sampleRestaurant, settings: { billLayout: { template: 'classic' } } };
+    const buf = buildEscPosKOT(baseOrder, classicRestaurant, { sequence: 1 });
+    assert.ok(bufContains(buf, 'Token #42'));
+    assert.ok(!bufContains(buf, 'ORD-0142'));
+  });
+
+  test('classic template with a round 2 continue-order line still shows the round suffix', () => {
+    const classicRestaurant = { ...sampleRestaurant, settings: { billLayout: { template: 'classic' } } };
+    const buf = buildEscPosKOT({ ...baseOrder, roundSeq: 2 }, classicRestaurant, { sequence: 1 });
+    assert.ok(bufContains(buf, 'Token #42 - Round 2'));
+  });
+
+  test('classic template but a legacy order with no tokenNumber falls back to ORD-XXXX', () => {
+    const classicRestaurant = { ...sampleRestaurant, settings: { billLayout: { template: 'classic' } } };
+    const buf = buildEscPosKOT({ ...baseOrder, tokenNumber: null }, classicRestaurant, { sequence: 1 });
+    assert.ok(bufContains(buf, 'ORD-0142'));
+  });
+
+  test('non-classic outlets keep showing ORD-XXXX on the header AND Token # in the meta line (unchanged)', () => {
+    const buf = buildEscPosKOT(baseOrder, sampleRestaurant, { sequence: 1 });
+    assert.ok(bufContains(buf, 'ORD-0142'));
+    assert.ok(bufContains(buf, 'Token #42'));
+  });
+
+  // Takeaway: the header calls it out and the channel line stops saying COUNTER,
+  // matching the bill, which has labelled these "TAKE AWAY" since printer.service.js.
+  test('takeaway order renders ** TAKEAWAY KOT ** header', () => {
+    const buf = buildEscPosKOT({ ...baseOrder, orderType: 'counter', isTakeaway: true }, sampleRestaurant, { sequence: 1 });
+    assert.ok(bufContains(buf, '** TAKEAWAY KOT **'));
+  });
+
+  test('takeaway order renders TAKEAWAY channel, not COUNTER', () => {
+    const buf = buildEscPosKOT({ ...baseOrder, orderType: 'counter', isTakeaway: true }, sampleRestaurant, { sequence: 1 });
+    assert.ok(bufContains(buf, '\nTAKEAWAY\n'));
+    assert.ok(!bufContains(buf, '\nCOUNTER\n'));
+  });
+
+  test('counter order that is not takeaway keeps ** KOT ** and COUNTER', () => {
+    const buf = buildEscPosKOT({ ...baseOrder, orderType: 'counter', isTakeaway: false }, sampleRestaurant, { sequence: 1 });
+    assert.ok(bufContains(buf, '** KOT **'));
+    assert.ok(!bufContains(buf, 'TAKEAWAY'));
+    assert.ok(bufContains(buf, '\nCOUNTER\n'));
+  });
+
+  test('swiggy order flagged takeaway still renders SWIGGY channel', () => {
+    const buf = buildEscPosKOT({ ...baseOrder, source: 'swiggy', isTakeaway: true }, sampleRestaurant, { sequence: 1 });
+    assert.ok(bufContains(buf, '\nSWIGGY\n'));
+    assert.ok(!bufContains(buf, '\nTAKEAWAY\n'));
+  });
+
   test('special instructions appear uppercased and wrapped', () => {
     const buf = buildEscPosKOT(baseOrder, sampleRestaurant, { sequence: 1 });
     assert.ok(bufContains(buf, '>> NO ONIONS <<'));

@@ -25,6 +25,8 @@ export const RESERVED_SLUGS = new Set([
   'login', 'signin', 'signup', 'register', 'auth', 'account', 'accounts',
   'my', 'go', 'link', 'links', 'qr', 'test', 'staging', 'stage', 'dev', 'prod', 'production',
   'restrobomb', 'tableos', 'ws', 'socket', 'sockets', 'root', 'noreply', 'no-reply', 'info',
+  // Website CMS app and the draft preview site (own nginx server blocks).
+  'cms', 'preview',
 ]);
 
 /**

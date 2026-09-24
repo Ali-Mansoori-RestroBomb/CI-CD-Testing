@@ -55,6 +55,12 @@ export const MODULES = [
       { key: 'print', label: 'Print bills and KOTs', match: [
         ['POST', /^\/[^/]+\/orders\/print$/],
         ['GET', /^\/[^/]+\/orders\/[^/]+\/receipt-escpos$/],
+        // Reprinting / dismissing a ticket that failed to print (see
+        // SEGMENT_ALIASES: /print-jobs/* is part of the Orders feature).
+        ['POST', /^\/[^/]+\/print-jobs\/(retry|dismiss|reroute)$/],
+        // Rerouting a dead printer's new tickets to a working one, and stopping it.
+        ['POST', /^\/[^/]+\/print-redirects$/],
+        ['DELETE', /^\/[^/]+\/print-redirects\/[^/]+$/],
       ] },
     ],
   },
@@ -169,6 +175,24 @@ export const MODULES = [
     actions: [],
   },
   {
+    key: 'hr',
+    label: 'HR & attendance',
+    hint: 'Employee records, duty timings, daily attendance register',
+    // ONE segment, named for the module — same as `ops` and `inventory`.
+    // `moduleForPath` keys off parts[1], the first path segment after the
+    // restaurant id, which for every /hr/* route is literally 'hr'. Declaring
+    // 'attendance' or 'people' here would repeat the bug documented on `ops`:
+    // they could never be looked up, so the tick-box would enforce nothing.
+    segments: [
+      { key: 'hr', label: 'HR & attendance' },
+    ],
+    actions: [
+      { key: 'mark', label: 'Mark attendance', match: [
+        ['PATCH', /^\/[^/]+\/hr\/attendance\/[^/]+$/],
+      ] },
+    ],
+  },
+  {
     key: 'settings',
     label: 'Settings',
     hint: 'Restaurant settings, printers, payments, data',
@@ -202,6 +226,23 @@ export const MODULES = [
     actions: [
       { key: 'tick', label: 'Complete tasks', match: [
         ['POST', /^\/[^/]+\/ops\/runs\/[^/]+\/entries\/[^/]+$/],
+        // Handing in an assigned job is the same power as ticking a checklist
+        // entry — both are "I did this". Without this line a staff member
+        // narrowed to `ops:view` + `ops:tick` could tick today's list and then
+        // be refused on their own assigned task, which reads as a bug to them
+        // and has no defensible reason behind it.
+        ['POST', /^\/[^/]+\/ops\/tasks\/[^/]+\/submit$/],
+      ] },
+      { key: 'assign', label: 'Create and review tasks', match: [
+        // Creating a job or a recurring standard, and reviewing what comes
+        // back. The first pattern deliberately ENDS at /tasks — the submit
+        // route below it must stay open to whoever the task is FOR, or a
+        // cashier could never hand in their own work.
+        ['POST', /^\/[^/]+\/ops\/tasks$/],
+        ['POST', /^\/[^/]+\/ops\/tasks\/[^/]+\/review$/],
+        ['POST', /^\/[^/]+\/ops\/task-templates$/],
+        ['PATCH', /^\/[^/]+\/ops\/task-templates\/[^/]+$/],
+        ['DELETE', /^\/[^/]+\/ops\/task-templates\/[^/]+$/],
       ] },
     ],
   },
@@ -248,6 +289,17 @@ function marketingFeature(parts) {
   return MARKETING_FEATURE[sub] || 'home';
 }
 
+/**
+ * Route segments that belong to an existing feature rather than being one.
+ *
+ * `/print-jobs/*` and `/print-redirects/*` (failed-print alerts) list, reprint,
+ * dismiss and reroute tickets shown on the order screens. It is Orders work, and giving it its own
+ * segment would grow a new tick-box in every Access panel for a flag-gated
+ * banner. So it resolves as the Orders feature: `orders:view` reads the list,
+ * `orders:print` (the action above) reprints and dismisses.
+ */
+const SEGMENT_ALIASES = { 'print-jobs': 'orders', 'print-redirects': 'orders' };
+
 /** Which feature inside its module a path belongs to, e.g. "reviews". */
 export function featureForPath(pathname) {
   const parts = String(pathname || '').split('?')[0].split('/').filter(Boolean);
@@ -257,7 +309,8 @@ export function featureForPath(pathname) {
     return sub ? (ME_FEATURE[sub] || 'settings') : null;
   }
   if (parts[1] === 'marketing') return marketingFeature(parts);
-  return parts[1] || null;
+  const seg = parts[1] || null;
+  return (seg && SEGMENT_ALIASES[seg]) || seg;
 }
 
 /**
@@ -294,6 +347,17 @@ const ALWAYS_ALLOWED_PATHS = [
 const ME_BOOTSTRAP = '/me';
 
 /**
+ * GET /me/logo-print is the same shape of exemption as GET /me above, just
+ * split out of the bootstrap payload later: browser-print stores fetch it to
+ * draw the receipt logo, whatever the caller's role or ticks. moduleForPath
+ * already treats it as ungoverned (ME_SELF_SERVICE_READ_ONLY), which is enough
+ * in narrowing mode — but strict mode denies anything moduleForPath maps to
+ * null, so a from-scratch role loses the logo unless this path is named here
+ * too, same as ME_BOOTSTRAP.
+ */
+const ME_LOGO_PRINT = '/me/logo-print';
+
+/**
  * /restaurants/me/* is 46 routes — the restaurant's own configuration, plus a
  * handful of per-user odds and ends. Treating the whole prefix as ungoverned
  * meant ticks could never restrict payment details, the logo, printer pairing
@@ -317,6 +381,7 @@ const ME_SELF_SERVICE_ANY_METHOD = new Set([
 const ME_SELF_SERVICE_READ_ONLY = new Set([
   'guided-flow', 'fast-pos-flow', 'ordering-flow',
   'frequent-items',
+  'logo-print',           // browser-print draws it on every bill, whatever the role
 ]);
 
 /** Where the rest of /me belongs. Anything unlisted is configuration. */
@@ -394,7 +459,7 @@ export function moduleForPath(pathname, method = 'GET') {
   if (!seg || ALWAYS_ALLOWED.has(seg)) return null;
   if (ALWAYS_ALLOWED_PATHS.some((rx) => rx.test(clean))) return null;
   if (seg === 'marketing') return 'marketing';
-  return SEGMENT_TO_MODULE.get(seg) || null;
+  return SEGMENT_TO_MODULE.get(SEGMENT_ALIASES[seg] || seg) || null;
 }
 
 /**
@@ -415,6 +480,7 @@ export function canAccessPath(permissions, pathname, method = 'GET', options = {
   // the tick list IS the whole grant, and anything unlisted is refused.
   if (strict) {
     if (path === ME_BOOTSTRAP && String(method || 'GET').toUpperCase() === 'GET') return true;
+    if (path === ME_LOGO_PRINT && String(method || 'GET').toUpperCase() === 'GET') return true;
     if (ALWAYS_ALLOWED_PATHS.some((rx) => rx.test(path))) return true;
     if (!Array.isArray(permissions) || permissions.length === 0) return false;
     const modKey = moduleForPath(path, method);

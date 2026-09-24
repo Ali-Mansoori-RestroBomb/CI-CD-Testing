@@ -7,7 +7,7 @@
 
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { stationPrinterKey, printerRoles, BILL_KEY, MAIN_KOT_KEY } from './printerRoles.js';
+import { stationPrinterKey, areaPrinterKey, printerRoles, BILL_KEY, MAIN_KOT_KEY } from './printerRoles.js';
 
 describe('stationPrinterKey — must match the dashboard character for character', () => {
   test('slugifies a plain name', () => {
@@ -102,5 +102,68 @@ describe('the client and server derivations agree', () => {
     const client = await import('../../../client/src/utils/printerKeys.js');
     assert.equal(BILL_KEY, client.BILL_KEY);
     assert.equal(MAIN_KOT_KEY, client.MAIN_KOT_KEY);
+  });
+});
+
+/**
+ * Service areas get their own printer key, derived from the area name exactly as a
+ * station's is derived from its station name.
+ *
+ * Without this there is no key an area can point at: printerRoles offered only
+ * `bill`, `kot`, and the station keys, so an owner could not tell a hall to print
+ * on its own printer, and the print agent had no such key to bind. A hall is not a
+ * station — it cooks nothing — so it cannot borrow `kot-<slug>`.
+ */
+describe('areaPrinterKey — mirrors stationPrinterKey, different prefix', () => {
+  test('slugifies an area name', () => {
+    assert.equal(areaPrinterKey('AC Hall 1'), 'area-ac-hall-1');
+    assert.equal(areaPrinterKey('Farsan counter'), 'area-farsan-counter');
+  });
+
+  test('applies the same slug rules as a station key', () => {
+    assert.equal(areaPrinterKey('  Toy   Shop  '), 'area-toy-shop');
+    assert.equal(areaPrinterKey('-Main-'), 'area-main');
+    assert.equal(areaPrinterKey('A'.repeat(50)), `area-${'a'.repeat(30)}`);
+  });
+
+  test('returns empty for a name that slugifies to nothing', () => {
+    assert.equal(areaPrinterKey('!!!'), '');
+    assert.equal(areaPrinterKey(''), '');
+    assert.equal(areaPrinterKey(null), '');
+  });
+
+  test('an area key can never collide with a station key', () => {
+    // Same name, different role: the prefix is what keeps them apart.
+    assert.notEqual(areaPrinterKey('Tandoor'), stationPrinterKey('Tandoor'));
+  });
+});
+
+describe('printerRoles — includes service areas', () => {
+  const STATIONS = [{ name: 'Kitchen', courseOrders: [2], chefCount: 2 }];
+  const AREAS = [{ name: 'AC Hall 1' }, { name: 'Main counter' }];
+
+  test('offers one role per service area, after the stations', () => {
+    const keys = printerRoles(STATIONS, AREAS).map((r) => r.key);
+    assert.deepEqual(keys, ['bill', 'kot', 'kot-kitchen', 'area-ac-hall-1', 'area-main-counter']);
+  });
+
+  test('labels an area role by its area name', () => {
+    const role = printerRoles(STATIONS, AREAS).find((r) => r.key === 'area-ac-hall-1');
+    assert.equal(role.label, 'AC Hall 1');
+  });
+
+  test('omitting areas leaves the roles exactly as they were', () => {
+    // Every existing caller passes stations only; none may change behaviour.
+    assert.deepEqual(printerRoles(STATIONS).map((r) => r.key), ['bill', 'kot', 'kot-kitchen']);
+    assert.deepEqual(printerRoles(STATIONS, []).map((r) => r.key), ['bill', 'kot', 'kot-kitchen']);
+  });
+
+  test('a junk area list is treated as no areas', () => {
+    assert.deepEqual(printerRoles(STATIONS, 'nope').map((r) => r.key), ['bill', 'kot', 'kot-kitchen']);
+  });
+
+  test('never emits a duplicate key', () => {
+    const keys = printerRoles(STATIONS, [{ name: 'AC Hall 1' }, { name: 'AC Hall 1' }]).map((r) => r.key);
+    assert.equal(new Set(keys).size, keys.length);
   });
 });

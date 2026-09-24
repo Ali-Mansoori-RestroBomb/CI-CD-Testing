@@ -15,8 +15,15 @@ before(async () => {
 after(async () => { await mongoose.disconnect(); await mem.stop(); });
 beforeEach(async () => { await Promise.all([Order.deleteMany({}), MenuItem.deleteMany({})]); });
 function mockRes() { return { statusCode: 200, body: null, status(c){this.statusCode=c;return this;}, json(b){this.body=b;return this;} }; }
+/**
+ * tokenNumber + tokenMintedAt explicit: a bill lands on the business day of its
+ * TOKEN, and left unset the pre-save hook stamps that with the real clock —
+ * filing a back-dated fixture under whatever day the suite runs.
+ */
+let __tok = 0;
 async function ord(rid, name, qty, iso) {
-  return Order.create({ restaurantId: rid, orderType: 'counter', total: qty * 100, status: 'served', createdAt: new Date(iso), items: [{ name, quantity: qty, price: 100 }] });
+  const at = new Date(iso);
+  return Order.create({ restaurantId: rid, orderType: 'counter', total: qty * 100, status: 'served', createdAt: at, tokenNumber: ++__tok, tokenMintedAt: at, payment: { status: 'paid', paidAt: at }, items: [{ name, quantity: qty, price: 100 }] });
 }
 
 describe('getDishes movers', () => {

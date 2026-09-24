@@ -1,7 +1,7 @@
 {
   "name": "restrobomb-print-agent-desktop",
-  "version": "1.1.0",
-  "description": "RestroBomb Print Agent \u2014 standalone Windows installer with setup wizard",
+  "version": "1.4.0",
+  "description": "RestroBomb Print Agent — standalone Windows installer with setup wizard",
   "type": "module",
   "main": "src/main.js",
   "bin": "dist/bundled.cjs",
@@ -22,19 +22,22 @@
   "scripts": {
     "start": "node src/main.js",
     "build:bundle": "node installer/bundle.js",
-    "build:exe": "npm run build:bundle && pkg . --compress GZip",
+    "build:exe": "npm run build:bundle && pkg . --compress GZip && node installer/requireAdministrator.js",
     "build:setup": "node installer/build.js",
     "test": "node --test test/"
   },
   "dependencies": {
     "@abandonware/noble": "^1.9.2-26",
+    "bcryptjs": "^2.4.3",
     "express": "^4.18.2",
     "open": "^10.1.0",
+    "socket.io": "^4.8.3",
     "socket.io-client": "^4.7.5",
     "systray2": "^2.1.4"
   },
   "devDependencies": {
     "@yao-pkg/pkg": "^5.16.1",
-    "esbuild": "^0.28.0"
+    "esbuild": "^0.28.0",
+    "resedit": "^3.1.0"
   }
 }

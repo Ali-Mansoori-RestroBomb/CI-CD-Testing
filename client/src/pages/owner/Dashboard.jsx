@@ -3,6 +3,7 @@ import { Link, Navigate } from 'react-router-dom';
 import { useAuthStore } from '../../store/authStore.js';
 import axios from '../../api/axiosInstance.js';
 import { useSocket } from '../../hooks/useSocket.js';
+import { useRestaurant } from '../../context/RestaurantContext.jsx';
 import Card from '../../components/ui/Card.jsx';
 import Button from '../../components/ui/Button.jsx';
 import { hasPlanFeature, getSegmentPlanName, FEATURE_DESCRIPTIONS } from '../../config/plans.js';
@@ -32,8 +33,7 @@ export default function Dashboard() {
   const user = useAuthStore((s) => s.user);
   const restaurantId = user?.restaurantId;
   const socket = useSocket();
-  const [restaurant, setRestaurant] = useState(null);
-  const [restaurantError, setRestaurantError] = useState('');
+  const restaurant = useRestaurant();
   const [readyAlerts, setReadyAlerts] = useState([]);
   const [pipeline, setPipeline] = useState(null);
   const [lowStockItems, setLowStockItems] = useState([]);
@@ -49,14 +49,6 @@ export default function Dashboard() {
     const interval = setInterval(fetchPipeline, 30000);
     return () => clearInterval(interval);
   }, [fetchPipeline]);
-
-  useEffect(() => {
-    if (!restaurantId) return;
-    axios
-      .get('/restaurants/me')
-      .then((meRes) => setRestaurant(meRes.data))
-      .catch(() => setRestaurantError('Failed to load restaurant'));
-  }, [restaurantId]);
 
   useEffect(() => {
     if (!socket || !restaurantId) return;
@@ -271,15 +263,16 @@ export default function Dashboard() {
       {restaurantId && (
         <>
           <NetTodayCard restaurantId={restaurantId} />
-          <TodayReportCard restaurantId={restaurantId} segment={restaurant?.segment} timezone={restaurant?.settings?.timezone} />
+          {/* Hold TodayReportCard's restaurantId back until the restaurant itself has
+              loaded, so its first fetch already carries settings.timezone instead of
+              firing once without it and again once the restaurant arrives (fix round 1). */}
+          <TodayReportCard
+            restaurantId={restaurant ? restaurantId : undefined}
+            segment={restaurant?.segment}
+            timezone={restaurant?.settings?.timezone}
+          />
         </>
       )}
-      {restaurantError && !restaurant && (
-        <Card className="mb-8">
-          <p className="text-danger-600">{restaurantError}</p>
-        </Card>
-      )}
-
       {canDigest && (
         <DailyPulseCard
           pulse={pulse}
@@ -342,7 +335,9 @@ export default function Dashboard() {
           <Link to="/orders">
             <Button size="lg">Orders</Button>
           </Link>
-          {(restaurant?.segment === 'qsr' || restaurant?.segment === 'cafe') && hasPlanFeature(restaurant, 'fastPos') && (
+          {/* Feature-gated only. Segment-gating this hid the button from any
+              restro/bar outlet that had been granted Fast POS. */}
+          {hasPlanFeature(restaurant, 'fastPos') && (
             <Link to="/qsr-pos">
               <Button size="lg">Fast POS</Button>
             </Link>

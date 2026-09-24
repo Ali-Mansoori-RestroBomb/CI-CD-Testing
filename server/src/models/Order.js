@@ -1,6 +1,8 @@
 import mongoose from 'mongoose';
+import readCacheInvalidation from './plugins/readCacheInvalidation.js';
 import { getNextToken } from '../services/token.service.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
+import OrderNumberCounter from './OrderNumberCounter.js';
 
 const { Schema } = mongoose;
 
@@ -39,11 +41,39 @@ const OrderItemSchema = new Schema({
   name: { type: String },
   price: { type: Number },
   quantity: { type: Number, required: true },
+  /**
+   * Rung on Fast POS as a typed name + typed price, with no menu item behind it.
+   *
+   * NOT inferred from a null menuItemId: an unmapped aggregator line is also null
+   * there, and sweeping those into the reconciliation queue would bury the real
+   * ones. This says a human typed it.
+   */
+  isOpenItem: { type: Boolean },
+  /** Staff id that typed the open line. A free-text price is only as safe as the
+   *  trail behind it, and orders do not otherwise record who punched them. */
+  openItemBy: { type: String },
   instructions: { type: String },
   variantKey: { type: String },
   variantLabel: { type: String },
   selectedModifiers: { type: [SelectedModifierSchema], default: undefined },
   courseOrder: { type: Number },
+  /**
+   * The menu category this line was ordered from, snapshotted at punch time.
+   * A kitchen station may claim whole categories, and the router only ever sees
+   * the line — without this it could not tell a latte from a sandwich, since
+   * both are course 5 on most cafe menus. Snapshotted, not looked up, so
+   * recategorising a dish tomorrow cannot re-route tickets already cooking.
+   */
+  category: { type: String },
+  /**
+   * Snapshotted from MenuItem.taxExempt at punch time (or forced true for an
+   * open item — a typed line has no fixed retail price to have baked GST into,
+   * so it defaults to exempt rather than inheriting the outlet's rate). Read by
+   * computeBill() to exclude this line from the taxable base. Snapshotted, not
+   * looked up, for the same reason category is: flipping a menu item's tax
+   * status tomorrow must not change tax on a bill already printed or settled.
+   */
+  taxExempt: { type: Boolean },
   /**
    * Which round this line arrived in. 1 (or absent) = the punch that opened the
    * order; 2,3… = Flash POS "continue order" rounds appended to the same token.
@@ -70,6 +100,18 @@ const OrderItemSchema = new Schema({
     },
     reasonNote: { type: String },
     voided: { type: Boolean, default: false },
+    /**
+     * Set only when the acting staff member explicitly chose "refund" while
+     * voiding this line on an already-settled (paid) order — a plain void
+     * (e.g. a goodwill comp) leaves this unset. Audit-trail note only: it
+     * does not itself move money in cash/UPI/gateway records (BUG-004).
+     * amount is the line's value at void time (lineTotal() before voiding).
+     */
+    refund: {
+      amount: { type: Number },
+      approvedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+      approvedAt: { type: Date },
+    },
   },
 });
 
@@ -96,6 +138,11 @@ const OrderSchema = new Schema(
     checkNumber: { type: String, index: true },
     roundSeq: { type: Number, default: 1 }, // 1 = first round / standalone; 2,3… = later rounds
     tokenNumber: { type: Number },
+    // Business day the CURRENT tokenNumber was minted on — not createdAt, which
+    // never changes. Lets the token-rollover sweep (cron.service.js) tell "was
+    // this number minted before today's business day rolled over" for a
+    // standalone counter/Flash-POS tab (no TableSession to track it on).
+    tokenMintedAt: { type: Date, default: null },
     orderType: { type: String, enum: ['dine_in', 'delivery', 'counter'], required: true },
     /**
      * Intake channel — which surface created this order. Distinguishes the three
@@ -109,10 +156,27 @@ const OrderSchema = new Schema(
     intake: { type: String, enum: ['pos', 'self_qr', 'kiosk', 'qr_dinein', 'online'], default: 'pos' },
     tableId: { type: Schema.Types.ObjectId, ref: 'Table' },
     tableNumber: { type: Number },
+    /**
+     * Table.label at punch time (e.g. "P-1" for a spot the owner numbers
+     * differently from its internal `tableNumber`). Snapshotted, same reason
+     * billedByName is: a table relabelled tomorrow must not rewrite what a
+     * ticket already printed. Falls back to tableNumber wherever this is
+     * absent (every order punched before this field existed, or a table with
+     * no custom label).
+     */
+    tableLabel: { type: String },
     sessionId: { type: Schema.Types.ObjectId, ref: 'TableSession' },
     customerId: { type: Schema.Types.ObjectId, ref: 'Customer' },
     customerName: { type: String },
     customerPhone: { type: String },
+    /**
+     * Staff display name at punch time — printed on the classic bill's
+     * "Cashier:" line. Snapshotted, not a ref: a captain who is renamed or
+     * deactivated tomorrow must not change who a printed bill says rang it.
+     * Absent on the unauthenticated diner endpoint (no staff involved) and on
+     * any order created before this field existed.
+     */
+    billedByName: { type: String },
     /** Order source for cloud kitchens: direct (PWA), swiggy, zomato, other. */
     source: { type: String, enum: ['direct', 'swiggy', 'zomato', 'other'], default: 'direct' },
     /** Offline-mode provenance — set when an order was created on a disconnected
@@ -209,7 +273,26 @@ const OrderSchema = new Schema(
       ],
       default: 'received',
     },
+    /**
+     * Fast POS "Send Bill": the cashier stamped this when the diner asked for the
+     * bill, on a counter/takeaway/delivery order — same idiom as TableSession's
+     * own billRequestedAt for the dine-in flow, but staff-initiated rather than
+     * diner-initiated (there is no customer-facing session here to request from).
+     * Gated behind settings.fastPos.billOnRequest at the controller. Unset means
+     * the bill has not been sent yet; it does not itself mean the order is paid —
+     * see payment.status for that.
+     */
+    billRequestedAt: { type: Date },
     tableType: { type: String, enum: ['dine_in', 'room', 'counter'], default: 'dine_in' },
+    /**
+     * The hall or counter this order was taken in, snapshotted at punch. It picks
+     * the bill printer and the fallback KOT printer (utils/areaPrinters.js).
+     *
+     * A snapshot, not a lookup: renaming an area must not re-route bills already
+     * printed, and printing must not need a Table read. Declared here or strict
+     * mode drops it silently — the way externalItemId was lost once already.
+     */
+    serviceArea: { type: String },
     captainNote: { type: String },
     captainActedBy: { type: Schema.Types.ObjectId, ref: 'Staff' },
     captainActedAt: { type: Date },
@@ -294,7 +377,13 @@ const OrderSchema = new Schema(
         _id: false,
         sequence: { type: Number, required: true },
         isReprint: { type: Boolean, default: false },
-        triggeredBy: { type: String, enum: ['auto-punch', 'manual-reprint'] },
+        // 'reconcile' is kot.service.js's third real value (order.controller.js's
+        // "add items to an existing round" path) — omitting it here did nothing at
+        // WRITE time (printOrderKOT writes via findByIdAndUpdate + $push, which
+        // skips validators), so it landed silently. The first plain .save() on that
+        // same order afterward — settle, cancel, decrement, any of them — validates
+        // the whole document and refused it. The Paratha Point, 2026-09-11.
+        triggeredBy: { type: String, enum: ['auto-punch', 'manual-reprint', 'reconcile'] },
         itemSnapshot: {
           type: [{
             _id: false,
@@ -304,6 +393,18 @@ const OrderSchema = new Schema(
             modifiers: [String],
             specialInstructions: { type: String },
             stationName: { type: String },
+            /**
+             * Station routing (#30) resolves by named dish -> category -> course.
+             * Without these, a reprint (which replays THIS snapshot, not
+             * order.items) can only ever match by stationName/courseOrder —
+             * named-dish and category claims would silently fall back to the
+             * default printer on every reprint. Frozen at print time, same as
+             * every other field here: a reprint must not drift onto whatever
+             * the dish's category/course happen to be today.
+             */
+            menuItemId: { type: Schema.Types.ObjectId },
+            category: { type: String },
+            courseOrder: { type: Number },
           }],
           default: undefined,
         },
@@ -387,21 +488,23 @@ const OrderSchema = new Schema(
 );
 
 /**
- * Compute the next order number for a restaurant by finding the maximum
- * existing numeric suffix and adding 1.  This is gap-immune: deleting
- * orders (e.g. cancelled / test) can never cause a collision because we
- * never use COUNT(*) — we use MAX(suffix) + 1.
+ * One-time-per-restaurant seed: the MAX-scan computeNextOrderNumber used to run
+ * on EVERY order (PERF-001 — cost grows with lifetime order count, and two
+ * concurrent punches could read the same MAX and collide). Now only runs once,
+ * the first time a restaurant's OrderNumberCounter doc doesn't exist yet, to
+ * pick numbering up exactly where the scan-based scheme left off.
+ *
+ * This used to also skip past any active offline NumberLease, so an online order could
+ * never land inside a range reserved to a disconnected device. That join is gone with
+ * the leases (2026-08-10): offline devices no longer reserve numbers at all, they label
+ * their orders in their own namespace and get a real number at replay.
+ *
+ * Removing the join is also what makes the 98 stale leases on prod stop mattering: they
+ * were never expired, and every one of them was still pushing this sequence up — Sip &
+ * Kush reached ORD-6253 on 1,692 real orders. Numbers never move backwards (MAX+1 over
+ * real orders), so nothing already issued is affected.
  */
-async function computeNextOrderNumber(restaurantId) {
-  // This used to also skip past any active offline NumberLease, so an online order could
-  // never land inside a range reserved to a disconnected device. That join is gone with
-  // the leases (2026-08-10): offline devices no longer reserve numbers at all, they label
-  // their orders in their own namespace and get a real number at replay.
-  //
-  // Removing the join is also what makes the 98 stale leases on prod stop mattering: they
-  // were never expired, and every one of them was still pushing this sequence up — Sip &
-  // Kush reached ORD-6253 on 1,692 real orders. Numbers never move backwards (MAX+1 over
-  // real orders), so nothing already issued is affected.
+async function computeMaxExistingOrderNumber(restaurantId) {
   const result = await mongoose.model('Order').aggregate([
     { $match: { restaurantId, orderNumber: { $regex: /^ORD-\d+$/ } } },
     {
@@ -413,8 +516,49 @@ async function computeNextOrderNumber(restaurantId) {
     },
     { $group: { _id: null, max: { $max: '$num' } } },
   ]);
-  const next = (result[0]?.max ?? 0) + 1;
-  return `ORD-${String(next).padStart(4, '0')}`;
+  return result[0]?.max ?? 0;
+}
+
+/**
+ * Compute the next order number for a restaurant via an atomic per-restaurant
+ * counter ($inc on OrderNumberCounter) instead of scanning every historical
+ * order and taking MAX+1 (PERF-001). This is both faster (O(1) instead of
+ * O(lifetime order count) on every single order) and race-safe: MAX+1 could
+ * have two concurrent punches both read the same MAX before either saved,
+ * producing a duplicate orderNumber — $inc on a single document is atomic, so
+ * that collision is now structurally impossible.
+ */
+async function computeNextOrderNumber(restaurantId) {
+  // Fast path — the overwhelming majority of calls: the counter already
+  // exists for this restaurant, one atomic increment, no scan.
+  let counterDoc = await OrderNumberCounter.findOneAndUpdate(
+    { restaurantId },
+    { $inc: { seq: 1 } },
+    { returnDocument: 'after' }
+  );
+
+  if (!counterDoc) {
+    // First order for this restaurant since this migration shipped — seed the
+    // counter from the historical MAX (once, ever, per restaurant), then claim
+    // the next number. If two concurrent "first ever" requests race here, only
+    // one of them actually inserts the seed doc (the unique index on
+    // restaurantId enforces that); the other gets a duplicate-key error, which
+    // just means the seed already landed — it falls through to the same $inc
+    // below as the fast path would.
+    const seed = await computeMaxExistingOrderNumber(restaurantId);
+    try {
+      await OrderNumberCounter.create({ restaurantId, seq: seed });
+    } catch (err) {
+      if (err?.code !== 11000) throw err;
+    }
+    counterDoc = await OrderNumberCounter.findOneAndUpdate(
+      { restaurantId },
+      { $inc: { seq: 1 } },
+      { returnDocument: 'after' }
+    );
+  }
+
+  return `ORD-${String(counterDoc.seq).padStart(4, '0')}`;
 }
 
 OrderSchema.pre('save', async function (next) {
@@ -437,6 +581,7 @@ OrderSchema.pre('save', async function (next) {
       offset = businessDayOffsetMinutes(r);
     }
     this.tokenNumber = await getNextToken(this.restaurantId, tz, offset);
+    this.tokenMintedAt = new Date();
   }
   next();
 });
@@ -466,7 +611,9 @@ OrderSchema.pre('save', async function (next) {
  * case is N-1 retries for the last one to land.
  */
 const _baseSave = mongoose.Model.prototype.save;
-OrderSchema.methods.save = async function (...args) {
+// Deliberately overrides save() (the retry above); suppressWarning silences
+// Mongoose's boot-time "method name save is used internally" warning.
+OrderSchema.method('save', async function saveWithOrderNumberRetry(...args) {
   const MAX_RETRIES = 5;
   for (let attempt = 0; ; attempt++) {
     try {
@@ -485,7 +632,7 @@ OrderSchema.methods.save = async function (...args) {
       throw err;
     }
   }
-};
+}, { suppressWarning: true });
 
 /**
  * Belt-and-suspenders override for the static `create()`.  Mongoose's
@@ -534,6 +681,25 @@ OrderSchema.index({ restaurantId: 1, status: 1, createdAt: -1 });
 // Backs the ETA historical queries (filter by restaurant+status+createdAt window,
 // sort by readyAt) so they use an index instead of an in-memory sort.
 OrderSchema.index({ restaurantId: 1, readyAt: -1 });
+// Backs both the rollover sweep's "still open, not yet on today's token" scan and
+// listOrders's tokenMintedAt-based day-membership candidate pass.
+OrderSchema.index({ restaurantId: 1, tokenMintedAt: -1 });
+// PERF-002: the rollover sweep's openCounterFilter ({orderType:'counter', sessionId
+// missing/null, status not cancelled/rejected, payment.status not paid}) had no
+// index touching orderType/payment.status at all, so `Order.distinct('restaurantId',
+// openCounterFilter)` — which runs every minute and, unlike the per-restaurant scan
+// above, has no restaurantId to seek on — fell back to a full collection scan (Atlas
+// Performance Advisor: ~51,700 docs scanned per run). orderType leads because
+// 'counter' narrows the collection hardest before restaurantId even matters.
+OrderSchema.index({ orderType: 1, restaurantId: 1, sessionId: 1, createdAt: 1, 'payment.status': 1, status: 1 });
+// PERF-013: the WhatsApp review-nudge cron (every 15 min, no restaurantId scope —
+// it runs across every tenant in one query) filters by status/reviewPromptSentAt/
+// updatedAt with no supporting index at all, so it fell back to a full collection
+// scan (Atlas: 6.4M docs examined per doc returned, 471ms avg). Regular compound
+// index, not partial — reviewPromptSentAt: null must also match documents where
+// the field was never set, and partialFilterExpression's null-equality semantics
+// don't reliably line up with that for every Mongo version.
+OrderSchema.index({ status: 1, reviewPromptSentAt: 1, updatedAt: 1 });
 OrderSchema.index({ sessionId: 1 });
 OrderSchema.index({ customerId: 1 });
 OrderSchema.index({ 'payment.gatewayOrderId': 1 }, { sparse: true });
@@ -553,5 +719,8 @@ OrderSchema.index(
   { restaurantId: 1, dynoStatusCode: 1, dynoStatusUpdatedAt: -1 },
   { sparse: true }
 );
+
+// Shared board reads (services/readCoalescer.js) are invalidated on every write.
+OrderSchema.plugin(readCacheInvalidation);
 
 export default mongoose.model('Order', OrderSchema);

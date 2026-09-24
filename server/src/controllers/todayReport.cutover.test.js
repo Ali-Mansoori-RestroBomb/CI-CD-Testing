@@ -106,13 +106,23 @@ async function makeRestaurant({ businessDayStart = undefined } = {}) {
   });
 }
 
-/** Capture the $match.createdAt window by intercepting Order.aggregate. */
+/**
+ * Capture the $match.createdAt window by intercepting Order.aggregate.
+ *
+ * getTodaySummary now issues several Order.aggregate calls (operational
+ * facets on createdAt, revenue facets on payment.paidAt, plus
+ * resolveBillKeysInWindow's own createdAt-matched candidates query) — no
+ * longer just one. Collect every captured $match rather than keeping only
+ * the last one seen, and read the window off whichever call(s) actually
+ * carry createdAt; every one of them derives from the same dateRange, so
+ * they must all agree.
+ */
 async function captureWindow(restaurant, date) {
-  let capturedMatch = null;
+  const capturedMatches = [];
 
   const aggSpy = mock.method(Order, 'aggregate', async (pipeline) => {
     const matchStage = pipeline.find((s) => s.$match);
-    if (matchStage) capturedMatch = matchStage.$match;
+    if (matchStage) capturedMatches.push(matchStage.$match);
     return emptyAggResult();
   });
   const sessSpy = mock.method(TableSession, 'find', () => ({
@@ -132,8 +142,13 @@ async function captureWindow(restaurant, date) {
   sessSpy.mock.restore();
 
   assert.equal(res.statusCode, 200, `Expected 200, got ${res.statusCode}: ${JSON.stringify(res.body)}`);
-  assert.ok(capturedMatch, 'Order.aggregate was called and $match was captured');
-  return capturedMatch.createdAt;
+  const withCreatedAt = capturedMatches.filter((m) => m.createdAt).map((m) => m.createdAt);
+  assert.ok(withCreatedAt.length > 0, 'at least one Order.aggregate call matched on createdAt');
+  for (const w of withCreatedAt) {
+    assert.equal(w.$gte.getTime(), withCreatedAt[0].$gte.getTime(), 'every createdAt-matched call must agree on the window start');
+    assert.equal(w.$lt.getTime(), withCreatedAt[0].$lt.getTime(), 'every createdAt-matched call must agree on the window end');
+  }
+  return withCreatedAt[0];
 }
 
 // ─── Tests ──────────────────────────────────────────────────────────────────

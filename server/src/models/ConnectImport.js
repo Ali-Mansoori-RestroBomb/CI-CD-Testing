@@ -35,7 +35,13 @@ const ConnectImportSchema = new mongoose.Schema({
   completedAt: Date,
   /** Persisted preview payload for manual-mapping imports so a reconnecting client can GET it. */
   preview: mongoose.Schema.Types.Mixed,
-}, { timestamps: true });
+}, {
+  timestamps: true,
+  // `errors` shadows a Mongoose document property name. It works for how this
+  // model is used (the import job's per-row failures, read as plain data), and
+  // renaming it would need a data migration — so silence the boot warning.
+  suppressReservedKeysWarning: true,
+});
 
 ConnectImportSchema.index({ restaurantId: 1, uploadedAt: -1 });
 

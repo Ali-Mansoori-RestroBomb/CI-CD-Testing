@@ -86,6 +86,14 @@ export const ROLE_MATRIX = {
     captain: "none",
     accountant: "none"
   },
+  hr: {
+    manager: "full",
+    supervisor: "none",
+    kitchen: "none",
+    cashier: "none",
+    captain: "none",
+    accountant: "none"
+  },
   settings: {
     manager: "full",
     supervisor: "none",
@@ -93,6 +101,14 @@ export const ROLE_MATRIX = {
     cashier: "none",
     captain: "none",
     accountant: "none"
+  },
+  ops: {
+    manager: "full",
+    supervisor: "full",
+    kitchen: "full",
+    cashier: "full",
+    captain: "full",
+    accountant: "full"
   }
 };
 
@@ -420,6 +436,16 @@ export const FEATURE_MATRIX = {
       accountant: "none"
     }
   },
+  hr: {
+    hr: {
+      manager: "full",
+      supervisor: "none",
+      kitchen: "none",
+      cashier: "none",
+      captain: "none",
+      accountant: "none"
+    }
+  },
   settings: {
     settings: {
       manager: "none",
@@ -468,6 +494,16 @@ export const FEATURE_MATRIX = {
       cashier: "none",
       captain: "none",
       accountant: "none"
+    }
+  },
+  ops: {
+    ops: {
+      manager: "full",
+      supervisor: "full",
+      kitchen: "full",
+      cashier: "full",
+      captain: "full",
+      accountant: "full"
     }
   }
 };

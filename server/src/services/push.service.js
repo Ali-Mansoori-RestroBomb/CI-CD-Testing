@@ -14,6 +14,60 @@ if (VAPID_PUBLIC && VAPID_PRIVATE) {
   webpush.setVapidDetails('mailto:support@tableos.app', VAPID_PUBLIC, VAPID_PRIVATE);
 }
 
+/**
+ * What to do when a push service rejects a send.
+ *
+ * 404/410: the browser unsubscribed — delete now (unchanged).
+ * 400/403: permanent-looking (malformed subscription; FCM 403
+ *   "VapidPkHashMismatch" for a subscription made under other VAPID keys) —
+ *   these never recover, and were retried on every notification forever. But a
+ *   403 is ALSO what OUR misconfiguration looks like, for every subscription at
+ *   once, so they are counted and a subscription is deleted only after
+ *   PRUNE_AFTER_FAILURES rejections spread over at least PRUNE_AFTER_MS. One bad
+ *   deploy can't wipe everyone's subscriptions; a truly dead one goes within a
+ *   day or two.
+ * Anything else (5xx, 429, network): transient — log only.
+ */
+const PERMANENT_REJECT = new Set([400, 403]);
+const PRUNE_AFTER_FAILURES = 3;
+const PRUNE_AFTER_MS = 24 * 60 * 60 * 1000;
+
+function endpointHost(endpoint) {
+  try { return new URL(endpoint).host; } catch { return 'unknown'; }
+}
+
+async function handleSendFailure(Model, doc, err, label, ctx) {
+  const status = err?.statusCode;
+  if (status === 404 || status === 410) {
+    await Model.deleteOne({ _id: doc._id }).catch(() => {});
+    return;
+  }
+  const host = endpointHost(doc.subscription?.endpoint);
+  if (PERMANENT_REJECT.has(status)) {
+    const now = new Date();
+    const firstAt = doc.pushFailure?.firstAt ? new Date(doc.pushFailure.firstAt) : now;
+    const count = (doc.pushFailure?.count || 0) + 1;
+    if (count >= PRUNE_AFTER_FAILURES && now - firstAt >= PRUNE_AFTER_MS) {
+      await Model.deleteOne({ _id: doc._id }).catch(() => {});
+      console.warn(`[push] ${label}: removed subscription ${doc._id} (${host}) after ${count} rejections, last status ${status}`, ctx);
+      return;
+    }
+    await Model.updateOne(
+      { _id: doc._id },
+      { $set: { 'pushFailure.count': count, 'pushFailure.firstAt': firstAt, 'pushFailure.lastAt': now, 'pushFailure.lastStatus': status } }
+    ).catch(() => {});
+  }
+  const detail = err?.body ? String(err.body).slice(0, 160) : err?.message;
+  console.error(`[push] ${label} failed`, ctx, `status=${status ?? 'n/a'} host=${host}`, detail);
+}
+
+/** A success after rejections clears the counter; healthy docs are never written. */
+async function clearSendFailure(Model, doc) {
+  if (doc.pushFailure?.count) {
+    await Model.updateOne({ _id: doc._id }, { $unset: { pushFailure: 1 } }).catch(() => {});
+  }
+}
+
 function isQuietHoursIST() {
   const hour = Number(
     new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata', hour: 'numeric', hour12: false })
@@ -82,12 +136,9 @@ export async function sendPushForOrder(orderId, title, body, data = {}) {
         URGENT_PUSH_OPTIONS
       );
       await PushSubscriptionModel.updateOne({ _id: doc._id }, { $inc: { sentCount: 1 } });
+      await clearSendFailure(PushSubscriptionModel, doc);
     } catch (err) {
-      if (err.statusCode === 410 || err.statusCode === 404) {
-        await PushSubscriptionModel.deleteOne({ _id: doc._id }).catch(() => {});
-      } else {
-        console.error('[push] Send failed for order', orderId, err.message);
-      }
+      await handleSendFailure(PushSubscriptionModel, doc, err, 'Order push', orderId);
     }
   }
 }
@@ -175,12 +226,9 @@ export async function sendPushForMarketing(restaurantId, title, body, options = 
         payload,
         { TTL: 86400, urgency: 'normal' }
       );
+      await clearSendFailure(MarketingPushSubscriptionModel, doc);
     } catch (err) {
-      if (err.statusCode === 410 || err.statusCode === 404) {
-        await MarketingPushSubscriptionModel.deleteOne({ _id: doc._id }).catch(() => {});
-      } else {
-        console.error('[push] Marketing send failed', restaurantId, err.message);
-      }
+      await handleSendFailure(MarketingPushSubscriptionModel, doc, err, 'Marketing send', restaurantId);
     }
   }
 }
@@ -229,12 +277,37 @@ export async function sendPushToStaffByRole(restaurantId, roles, { title, body, 
         payload,
         URGENT_PUSH_OPTIONS
       );
+      await clearSendFailure(OwnerPushSubscriptionModel, doc);
     } catch (err) {
-      if (err.statusCode === 410 || err.statusCode === 404) {
-        await OwnerPushSubscriptionModel.deleteOne({ _id: doc._id }).catch(() => {});
-      } else {
-        console.error('[push] Staff role send failed', rid, err.message);
-      }
+      await handleSendFailure(OwnerPushSubscriptionModel, doc, err, 'Staff role send', rid);
+    }
+  }
+}
+
+/**
+ * Web push to ONE person's dashboard subscriptions.
+ *
+ * The sibling of sendPushToStaffByRole. OwnerPushSubscription already carries
+ * `userId` alongside `role`, so this needs no new model and no new client —
+ * only a different filter. Same 404/410 dead-endpoint cleanup, because a
+ * stale subscription that is never pruned is retried on every future send.
+ */
+export async function sendPushToStaffUser(restaurantId, userId, { title, body, url = '', tag = 'staff-alert' }) {
+  if (!isPushConfigured() || !userId) return;
+  const rid = restaurantId?.toString?.() || restaurantId;
+  const subs = await OwnerPushSubscriptionModel.find({ restaurantId: rid, userId }).lean();
+  if (subs.length === 0) return;
+  const payload = JSON.stringify({ title, body, url, tag: `${tag}-${rid}` });
+  for (const doc of subs) {
+    try {
+      await webpush.sendNotification(
+        { endpoint: doc.subscription.endpoint, keys: doc.subscription.keys },
+        payload,
+        URGENT_PUSH_OPTIONS
+      );
+      await clearSendFailure(OwnerPushSubscriptionModel, doc);
+    } catch (err) {
+      await handleSendFailure(OwnerPushSubscriptionModel, doc, err, 'Staff user send', rid);
     }
   }
 }
@@ -266,12 +339,9 @@ export async function sendPushForNewOrder(restaurantId, order) {
         payload,
         URGENT_PUSH_OPTIONS
       );
+      await clearSendFailure(OwnerPushSubscriptionModel, doc);
     } catch (err) {
-      if (err.statusCode === 410 || err.statusCode === 404) {
-        await OwnerPushSubscriptionModel.deleteOne({ _id: doc._id }).catch(() => {});
-      } else {
-        console.error('[push] Owner new-order send failed', restaurantId, err.message);
-      }
+      await handleSendFailure(OwnerPushSubscriptionModel, doc, err, 'Owner new-order send', restaurantId);
     }
   }
 }
@@ -314,12 +384,9 @@ export async function sendPushToRider(riderId, { title, body, tag = 'delivery' }
         payload,
         URGENT_PUSH_OPTIONS
       );
+      await clearSendFailure(RiderPushSubscriptionModel, doc);
     } catch (err) {
-      if (err.statusCode === 410 || err.statusCode === 404) {
-        await RiderPushSubscriptionModel.deleteOne({ _id: doc._id }).catch(() => {});
-      } else {
-        console.error('[push] rider send failed', String(riderId), err.message);
-      }
+      await handleSendFailure(RiderPushSubscriptionModel, doc, err, 'Rider send', String(riderId));
     }
   }
 }

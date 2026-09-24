@@ -14,7 +14,8 @@ import { applySegmentTemplate } from '../config/plans.js';
 import { normalizePhoneForLookup } from '../models/Customer.js';
 import { UAParser } from 'ua-parser-js';
 import Session from '../models/Session.js';
-import { setAuthCookie, AUTH_COOKIE } from '../services/cookieAuth.js';
+import { setAuthCookie, AUTH_COOKIE, CMS_AUTH_COOKIE } from '../services/cookieAuth.js';
+import { isCmsOnlyAdmin, canUseCms } from '../services/cmsAccess.js';
 
 function hashOtp(otp) {
   return crypto.createHash('sha256').update(otp + (process.env.JWT_SECRET || '')).digest('hex');
@@ -390,6 +391,10 @@ export async function login(req, res, next) {
       restaurantId: staff.restaurantId.toString(),
       email: staff.email,
       role: staff.role,
+      // So a captain's bill line and the POS header can name them without an
+      // extra lookup on every request. Rides in the token like modulePerms —
+      // a renamed staff member gets it on next sign-in, not retroactively.
+      name: staff.name || null,
       // Module ticks ride in the token (#28). Editing them revokes this staff's
       // sessions, so a narrowed member is re-issued a token on next sign-in
       // rather than keeping stale access.
@@ -403,6 +408,7 @@ export async function login(req, res, next) {
         restaurantId: staff.restaurantId,
         email: staff.email,
         role: staff.role,
+        name: staff.name || null,
         permissions: modulePerms,
       },
     });
@@ -411,7 +417,17 @@ export async function login(req, res, next) {
   }
 }
 
-export async function superadminLogin(req, res, next) {
+/**
+ * The platform-admin sign-in body, shared by the superadmin dashboard and the
+ * website CMS app. The two differ only in who they admit (`gate`) and in the
+ * legacy permission backfill, which must never run for the CMS: it would grant
+ * platform modules to an account that was meant to have none.
+ *
+ * `gate(admin)` returns null to admit, or the 403 message to refuse. It runs
+ * after the password and active checks and before anything is written, so a
+ * refused sign-in records nothing.
+ */
+async function adminLogin(req, res, next, { gate, backfillPermissions, cookieName = AUTH_COOKIE }) {
   try {
     const { username, password } = req.body;
     if (!username || !password) {
@@ -449,6 +465,11 @@ export async function superadminLogin(req, res, next) {
       return res.status(403).json({ error: 'Account deactivated. Contact root admin.' });
     }
 
+    const refusal = gate(admin);
+    if (refusal) {
+      return res.status(403).json({ error: refusal });
+    }
+
     // Reset lockout on success
     await Admin.updateOne(
       { _id: admin._id },
@@ -456,7 +477,7 @@ export async function superadminLogin(req, res, next) {
     );
 
     // Backfill permissions for existing admins that were created before the permissions feature
-    if (admin.role !== 'root' && (!admin.permissions || admin.permissions.length === 0)) {
+    if (backfillPermissions && admin.role !== 'root' && (!admin.permissions || admin.permissions.length === 0)) {
       const defaults = {
         support: ['dashboard', 'restaurants', 'complaints', 'alerts', 'support_queue'],
         sales: ['dashboard', 'leads', 'restaurants'],
@@ -494,7 +515,7 @@ export async function superadminLogin(req, res, next) {
       '8h'
     );
 
-    setAuthCookie(res, AUTH_COOKIE, token, 8 * 60 * 60 * 1000);
+    setAuthCookie(res, cookieName, token, 8 * 60 * 60 * 1000);
     return res.json({
       user: {
         id: admin._id,
@@ -508,6 +529,27 @@ export async function superadminLogin(req, res, next) {
   } catch (err) {
     next(err);
   }
+}
+
+/** Platform admin dashboard. Website-only accounts sign in at the CMS app instead. */
+export function superadminLogin(req, res, next) {
+  return adminLogin(req, res, next, {
+    gate: (admin) => (isCmsOnlyAdmin(admin)
+      ? 'This account is for the website CMS. Sign in at cms.restrobomb.com.'
+      : null),
+    backfillPermissions: true,
+  });
+}
+
+/** The website CMS app. Admits root and any admin holding a website permission. */
+export function cmsLogin(req, res, next) {
+  return adminLogin(req, res, next, {
+    gate: (admin) => (canUseCms(admin)
+      ? null
+      : 'This account does not have access to the website CMS.'),
+    backfillPermissions: false,
+    cookieName: CMS_AUTH_COOKIE,
+  });
 }
 
 export async function changeAdminPassword(req, res, next) {

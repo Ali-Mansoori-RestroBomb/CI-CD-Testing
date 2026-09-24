@@ -379,4 +379,48 @@ describe('useNotifications', () => {
     // Re-alert must also be silent because muteAll:true.
     expect(sounds.playTone).not.toHaveBeenCalled();
   });
+
+  // ---------------------------------------------------------------------
+  // BUG-009 (bug tracker): "Mark All read is not working ... msg counts
+  // and all msgs shown as still unread". Root cause: POST /read-all is
+  // deliberately gated behind the Settings module for a restricted staff
+  // member (notificationsAccess.test.js explains why — it clears the
+  // whole team's shared feed, not just the caller's own view) and returns
+  // a 403 for someone without that tick. But the client applied the
+  // "read" state OPTIMISTICALLY and then swallowed the failure with
+  // `.catch(() => {})` — so the badge/list looked cleared for a moment,
+  // reverted on the next reload (since the server never actually wrote
+  // it), and the person saw no explanation either way. Now: roll back the
+  // optimistic update and surface the server's error on failure.
+  // ---------------------------------------------------------------------
+  it('markAllRead rolls back and surfaces the error when the server refuses (BUG-009)', async () => {
+    const items = [{ _id: 'n1', type: 'bill_asked', status: 'unread', refId: 'ord1' }];
+    notifApi.fetchNotifications.mockResolvedValue(items);
+    notifApi.markAllRead.mockRejectedValue({ response: { data: { error: 'Your account does not have access to this area.' } } });
+
+    const { result } = renderHook(() => useNotifications('r1'));
+    await waitFor(() => expect(result.current.unreadCount).toBe(1));
+
+    act(() => { result.current.markAllRead(); });
+
+    // Rolled back — the server refused, so it must not read "cleared".
+    await waitFor(() => expect(result.current.unreadCount).toBe(1));
+    expect(result.current.items[0].status).toBe('unread');
+    await waitFor(() => expect(result.current.error).toMatch(/does not have access/i));
+  });
+
+  it('markAllRead clears the error and stays cleared on success', async () => {
+    const items = [{ _id: 'n1', type: 'bill_asked', status: 'unread', refId: 'ord1' }];
+    notifApi.fetchNotifications.mockResolvedValue(items);
+    notifApi.markAllRead.mockResolvedValue({});
+
+    const { result } = renderHook(() => useNotifications('r1'));
+    await waitFor(() => expect(result.current.unreadCount).toBe(1));
+
+    act(() => { result.current.markAllRead(); });
+
+    expect(result.current.unreadCount).toBe(0);
+    await waitFor(() => expect(notifApi.markAllRead).toHaveBeenCalledWith('r1'));
+    expect(result.current.error).toBe('');
+  });
 });

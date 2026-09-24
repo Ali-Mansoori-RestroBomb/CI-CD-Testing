@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import readCacheInvalidation from './plugins/readCacheInvalidation.js';
 
 const { Schema } = mongoose;
 
@@ -31,5 +32,8 @@ TableSchema.pre('save', function (next) {
 });
 
 TableSchema.index({ restaurantId: 1 });
+
+// Shared board reads (services/readCoalescer.js) are invalidated on every write.
+TableSchema.plugin(readCacheInvalidation);
 
 export default mongoose.model('Table', TableSchema);

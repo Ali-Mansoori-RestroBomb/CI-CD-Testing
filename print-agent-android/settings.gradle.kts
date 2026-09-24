@@ -18,3 +18,7 @@ include(":app")
 // The Android TV KDS shell. A separate module (and a separate applicationId) so a
 // device could run both: the counter tablet prints, the kitchen TV displays.
 include(":tv-kds")
+// The counter/captain POS shell. A plain WebView, NOT a Trusted Web Activity like
+// :tv-kds — a TWA needs HTTPS plus Digital Asset Links and therefore cannot load
+// http://192.168.x.x, which is the whole point of the offline hub.
+include(":pos-shell")

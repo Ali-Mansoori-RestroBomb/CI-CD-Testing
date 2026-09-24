@@ -11,6 +11,8 @@ vi.mock('../../../../api/axiosInstance.js', () => ({
 
 import axios from '../../../../api/axiosInstance.js';
 import RunningOrderSheet from '../RunningOrderSheet.jsx';
+import { RestaurantProvider } from '../../../../context/RestaurantContext.jsx';
+import { useAuthStore } from '../../../../store/authStore.js';
 
 const unsettledTable = {
   tableId: 't2',
@@ -137,6 +139,44 @@ describe('RunningOrderSheet', () => {
         expect.objectContaining({ password: 'secret123', reason: expect.any(String) })
       )
     );
+  });
+
+  it('a captain sees no Cancel order or Cancel item controls', () => {
+    useAuthStore.setState({ user: { role: 'captain' } });
+    const table = {
+      ...unsettledTable,
+      items: [{ name: 'Lemonade', quantity: 2, price: 70, lineTotal: 140, menuItemId: 'm1', itemId: 'i1' }],
+    };
+    render(<RunningOrderSheet table={table} restaurantId="r1" onAddItems={() => {}} onBill={() => {}} onClose={() => {}} />);
+    expect(screen.queryByRole('button', { name: /cancel order/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /cancel item/i })).not.toBeInTheDocument();
+    useAuthStore.setState({ user: null });
+  });
+});
+
+describe('RunningOrderSheet — GST split excludes exempt lines', () => {
+  const withGst = { settings: { gstRatePercent: 5 } };
+
+  it('a mineral-water line stamped taxExempt is out of the taxable base and its price is not double-taxed', () => {
+    const table = {
+      ...unsettledTable,
+      runningTotal: 125, // server: 100 Thali + 5 GST + 20 exempt water
+      items: [
+        { name: 'Thali', quantity: 1, price: 100, lineTotal: 100 },
+        { name: 'Mineral Water', quantity: 1, price: 20, lineTotal: 20, taxExempt: true },
+      ],
+    };
+    render(
+      <RestaurantProvider restaurant={withGst}>
+        <RunningOrderSheet table={table} restaurantId="r1" onAddItems={() => {}} onBill={() => {}} onClose={() => {}} />
+      </RestaurantProvider>,
+    );
+    expect(screen.getByText('Subtotal')).toBeInTheDocument();
+    // Taxable base is 100 (water excluded), so CGST/SGST at 2.5% each is ₹2.50.
+    expect(screen.getAllByText('₹2.50').length).toBeGreaterThan(0);
+    // No "Round off" line — the breakdown reconciles exactly with the ₹125 total.
+    expect(screen.queryByText('Round off')).not.toBeInTheDocument();
+    expect(screen.getAllByText(/₹125/).length).toBeGreaterThan(0);
   });
 });
 

@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { sessionCacheInvalidation } from './plugins/authCacheInvalidation.js';
 
 const { Schema } = mongoose;
 
@@ -23,9 +24,13 @@ const SessionSchema = new Schema(
   { timestamps: true }
 );
 
-SessionSchema.index({ tokenHash: 1 }, { unique: true });
+// tokenHash's unique index is declared on the field above; declaring it here too
+// only produced Mongoose's "Duplicate schema index" warning on every boot.
 SessionSchema.index({ userId: 1, isRevoked: 1 });
 SessionSchema.index({ restaurantId: 1, isRevoked: 1 });
 SessionSchema.index({ createdAt: 1 }, { expireAfterSeconds: 30 * 24 * 60 * 60 });
+
+// PERF-005: cached session / plan lookups (services/authCache.js) are invalidated on write.
+SessionSchema.plugin(sessionCacheInvalidation);
 
 export default mongoose.model('Session', SessionSchema);

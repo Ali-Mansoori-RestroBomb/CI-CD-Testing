@@ -179,7 +179,9 @@ describe('updateIngredientStock', () => {
         [{ ingredientId: ING1, set: 7 }],
         { source: 'manual', performedBy: new mongoose.Types.ObjectId().toString() },
       );
-      assert.equal(capturedBulk.length, 1);
+      // 2: the write itself, plus the negative-stock clamp op (BUG-015) this call
+      // always appends — a no-op here since 7 isn't negative, see its own tests below.
+      assert.equal(capturedBulk.length, 2);
       assert.equal(capturedBulk[0].updateOne.update.$set.currentStock, 7);
       assert.equal(capturedLogs.length, 1);
       assert.equal(capturedLogs[0].quantity, -3, 'signed delta = set(7) − prior(10)');
@@ -386,6 +388,77 @@ describe('updateIngredientStock', () => {
       miBulkSpy.mock.restore();
       restSpy.mock.restore();
     }
+  });
+
+  // BUG-015 (bug tracker): "Inventory's Negative stock accepting" — a manual
+  // dashboard edit, or plain consumption outrunning what was on hand, could
+  // leave Ingredient.currentStock negative. "Expected: Stock quantity should
+  // be shown 0 if out of stock." Both writers go through this one shared path.
+  describe('negative-stock clamp (BUG-015)', () => {
+    it('appends a filtered clamp op after every write, targeting every touched ingredient', async () => {
+      const capturedBulk = [];
+      const ingBulkSpy = mock.method(Ingredient, 'bulkWrite', async (ops) => {
+        capturedBulk.push(...ops);
+        return { modifiedCount: ops.length };
+      });
+      const logSpy = mock.method(StockLog, 'insertMany', async () => []);
+      const recipeSpy = mock.method(Recipe, 'find', () => lean([]));
+      const miFindSpy = mock.method(MenuItem, 'find', () => selectLean([]));
+
+      try {
+        await updateIngredientStock(
+          RID,
+          [{ ingredientId: ING1, delta: -50 }], // e.g. an order that outran real stock
+          { source: 'order' },
+        );
+        assert.equal(capturedBulk.length, 2);
+        const clampOp = capturedBulk[1].updateOne;
+        assert.equal(clampOp.filter._id, ING1);
+        assert.equal(clampOp.filter.currentStock.$lt, 0);
+        assert.equal(clampOp.update.$set.currentStock, 0);
+      } finally {
+        ingBulkSpy.mock.restore();
+        logSpy.mock.restore();
+        recipeSpy.mock.restore();
+        miFindSpy.mock.restore();
+      }
+    });
+
+    it('end to end against a real DB: a delta that outruns stock lands at 0, not negative', async () => {
+      let mongoServer2;
+      try {
+        mongoServer2 = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
+        await mongoose.disconnect();
+        await mongoose.connect(mongoServer2.getUri());
+
+        const ing = await Ingredient.create({ restaurantId: RID, name: 'Tomato', unit: 'kg', currentStock: 3 });
+        await updateIngredientStock(RID, [{ ingredientId: ing._id, delta: -10 }], { source: 'order' });
+
+        const fresh = await Ingredient.findById(ing._id).lean();
+        assert.equal(fresh.currentStock, 0, 'must floor at 0, never go negative');
+      } finally {
+        await mongoose.disconnect();
+        if (mongoServer2) await mongoServer2.stop();
+      }
+    });
+
+    it('end to end: a manual dashboard edit typed as negative also lands at 0', async () => {
+      let mongoServer2;
+      try {
+        mongoServer2 = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
+        await mongoose.disconnect();
+        await mongoose.connect(mongoServer2.getUri());
+
+        const ing = await Ingredient.create({ restaurantId: RID, name: 'Onion', unit: 'kg', currentStock: 5 });
+        await updateIngredientStock(RID, [{ ingredientId: ing._id, set: -4 }], { source: 'manual' });
+
+        const fresh = await Ingredient.findById(ing._id).lean();
+        assert.equal(fresh.currentStock, 0);
+      } finally {
+        await mongoose.disconnect();
+        if (mongoServer2) await mongoServer2.stop();
+      }
+    });
   });
 });
 

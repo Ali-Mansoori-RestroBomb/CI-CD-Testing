@@ -1,4 +1,5 @@
 import bcrypt from 'bcryptjs';
+import { hashOwnerToken, verifyOwnerToken } from '../utils/ownerToken.js';
 import crypto from 'crypto';
 import client, { AI_MODELS } from '../services/claudeClient.js';
 import Table from '../models/Table.js';
@@ -17,6 +18,7 @@ import PushEvent from '../models/PushEvent.js';
 import Customer, { normalizePhoneForLookup } from '../models/Customer.js';
 import { getLearnedAvgDiningMinutes, upsertOpenSession } from './order.controller.js';
 import { computeWaitEstimatesSmart, getSmartAvgDining } from '../services/waitlistEngine.js';
+import { waitRange } from '../utils/waitRange.js';
 import { emitWaitlistUpdate, emitWaitlistEntryStatus } from '../sockets/order.socket.js';
 import {
   saveSubscription as savePushSubscriptionToDb,
@@ -62,6 +64,9 @@ import { getOrCreateCounterTable } from '../services/qr.service.js';
 import { isRestaurantOpen, nextOpenTime } from '../utils/operatingHours.js';
 import { resolveAppliedOffer } from '../services/offer.service.js';
 import { getActivePriceOverrides } from '../services/offerPrice.service.js';
+import { isOfferLiveNow } from '../services/offerTiming.js';
+import { getActiveComboOffers } from '../services/comboCache.service.js';
+import { buildMenuOffers, APPLYABLE_OFFER_TYPES } from '../services/menuOffers.service.js';
 
 const moodRateLimit = new Map();
 const MOOD_RATE_LIMIT_WINDOW_MS = 60 * 1000;
@@ -561,7 +566,8 @@ export async function startTableSession(req, res, next) {
     // Generate ownerToken+hash before the upsert so we can include it in
     // $setOnInsert and detect whether we created vs found an existing session.
     const ownerToken = crypto.randomBytes(32).toString('hex');
-    const ownerTokenHash = await bcrypt.hash(ownerToken, 8);
+    // PERF-032: sha256, not bcrypt — the token is 32 random bytes (see utils/ownerToken.js).
+    const ownerTokenHash = hashOwnerToken(ownerToken);
     const now = new Date();
     // new:false returns the document BEFORE the update/insert.
     // null → we just created it (upsert fired); non-null → session already existed.
@@ -589,7 +595,7 @@ export async function startTableSession(req, res, next) {
     let isOwner = false;
     const providedToken = req.body?.ownerToken;
     if (providedToken && session.ownerTokenHash) {
-      isOwner = await bcrypt.compare(providedToken, session.ownerTokenHash);
+      isOwner = await verifyOwnerToken(providedToken, session.ownerTokenHash);
     }
     return res.status(200).json({
       sessionId: session._id,
@@ -619,7 +625,7 @@ export async function recoverSession(req, res, next) {
       endedAt: null,
     });
     if (!session) return res.status(404).json({ error: 'No active session' });
-    await touchSessionActivityById(session._id);
+    await touchSessionActivityById(session._id, session.restaurantId);
     const orders = await Order.find({
       restaurantId,
       sessionId: session._id,
@@ -636,7 +642,7 @@ export async function recoverSession(req, res, next) {
       });
     }
     const newOwnerToken = crypto.randomBytes(32).toString('hex');
-    const newOwnerTokenHash = await bcrypt.hash(newOwnerToken, 8);
+    const newOwnerTokenHash = hashOwnerToken(newOwnerToken);
     await TableSession.findByIdAndUpdate(session._id, { ownerTokenHash: newOwnerTokenHash });
     return res.json({
       sessionId: session._id,
@@ -669,7 +675,8 @@ export async function pingTableSession(req, res, next) {
     if (!session) {
       return res.status(404).json({ error: 'No active session' });
     }
-    await touchSessionActivityById(session._id);
+    // The session was found BY table.restaurantId (it's projected to _id only).
+    await touchSessionActivityById(session._id, table.restaurantId);
     return res.json({ ok: true });
   } catch (err) {
     next(err);
@@ -715,7 +722,7 @@ export async function getPublicMenu(req, res, next) {
   try {
     const { restaurantId } = req.params;
     const restaurant = await Restaurant.findById(restaurantId)
-      .select('name isSuspended plan.tier segment settings.deliveryEnabled settings.deliveryCharge settings.minOrderValue settings.gstRatePercent settings.timezone settings.serviceSlots settings.takeawayEnabled settings.avgPrepMinutes settings.upsell.aggressiveness settings.upsell.maxSuggestionsPerOrder settings.upsell.enabled settings.customerAnnouncement settings.operatingHours settings.zonePricing settings.pwaCustomerCapture settings.selfOrderQr banners paymentConfig')
+      .select('name isSuspended plan.tier segment settings.deliveryEnabled settings.deliveryCharge settings.minOrderValue settings.gstRatePercent settings.timezone settings.serviceSlots settings.takeawayEnabled settings.avgPrepMinutes settings.upsell.aggressiveness settings.upsell.maxSuggestionsPerOrder settings.upsell.enabled settings.customerAnnouncement settings.operatingHours settings.zonePricing settings.pwaCustomerCapture settings.selfOrderQr banners paymentConfig flags.offersOnMenu flags.compactMenuRows flags.categoryJumpBar')
       .lean();
     if (!restaurant) {
       return res.status(404).json({ error: 'Restaurant not found' });
@@ -724,17 +731,45 @@ export async function getPublicMenu(req, res, next) {
       return res.status(403).json({ error: 'Restaurant unavailable' });
     }
     const planFeatures = getPlanFeatures(restaurant);
-    const items = await MenuItem.find({ restaurantId })
-      .sort({ category: 1, sortOrder: 1 })
-      .select('name description price priceVariants modifierGroups variantType category isVeg isJain isVegan spiceLevel prepTime imageUrl isAvailable unavailableReason isTodaysSpecial isChefSpecial isLimitedTime limitedUntil availableInSlots courseOrder stationName')
-      .lean();
+    // This is the first request a customer's phone waits on after scanning the
+    // table QR, so every avoided round-trip matters on a data connection. Items
+    // and offers depend only on restaurantId (already known from req.params),
+    // not on anything just read off `restaurant` — so they run in parallel
+    // instead of one after the other.
+    const now = new Date();
+    const [items, liveOffers] = await Promise.all([
+      MenuItem.find({ restaurantId })
+        .sort({ category: 1, sortOrder: 1 })
+        // zonePrices + zonePricingMode: the PWA's computeEffectivePrice branches on
+        // item.zonePricingMode !== undefined to pick zone-aware resolution over the
+        // legacy priceVariants ac/non_ac lookup. Omitted here, every item silently
+        // fell back to legacy — and for an item with no priceVariants (Jalaram's
+        // explicit-zone items have none) that resolves to the flat base price on
+        // every table, AC or not. See publicMenuZonePricing.test.js.
+        .select('name description price priceVariants zonePrices zonePricingMode modifierGroups variantType category isVeg isJain isVegan spiceLevel prepTime imageUrl isAvailable unavailableReason isTodaysSpecial isChefSpecial isLimitedTime limitedUntil availableInSlots courseOrder stationName')
+        .lean(),
+      // Date range is all Mongo can express; dailyWindow (happy hour) and days-of-week
+      // are IST computations, so they are filtered in JS — exactly as offer.controller,
+      // offerPrice.service, comboCache.service and resolveAppliedOffer already do. Until
+      // this filter existed, a happy-hour offer was listed to the customer all day and
+      // then refused at checkout. Applied for every store, flag or no flag.
+      Offer.find({
+        restaurantId,
+        isActive: true,
+        startAt: { $lte: now },
+        endAt: { $gte: now },
+      })
+        // startAt/endAt are projected because isOfferLiveNow re-checks the date range
+        // in JS; without them every offer reads as expired and the list comes back empty.
+        .select('_id label type value minOrderAmount code comboItems comboPrice priceOverrides dailyWindow days startAt endAt')
+        .lean()
+        .then((offers) => offers.filter((o) => isOfferLiveNow(o, now))),
+    ]);
 
     const currentSlotIds = getCurrentSlotIds(restaurant);
     const slots = restaurant?.settings?.serviceSlots || [];
     const tz = restaurant?.settings?.timezone || 'Asia/Kolkata';
     const currentMinutes = getCurrentMinutesInTz(tz);
-
-    const now = new Date();
     const itemsWithSlotInfo = items.map((item) => {
       const ltoExpired = item.isLimitedTime && item.limitedUntil && new Date(item.limitedUntil) < now;
       const slotOk = currentSlotIds.length === 0 || currentSlotIds.some((sid) => isItemAvailableInSlot(item, sid));
@@ -756,22 +791,22 @@ export async function getPublicMenu(req, res, next) {
       .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
       .map((b) => ({ title: b.title || '', imageUrl: b.imageUrl, link: b.link || '' }));
 
-    const activeOffers = await Offer.find({
-      restaurantId,
-      isActive: true,
-      startAt: { $lte: now },
-      endAt: { $gte: now },
-    })
-      .select('_id label type value minOrderAmount code')
-      .lean();
-    const activeOffersSafe = activeOffers.map((o) => ({
-      id: o._id.toString(),
-      label: o.label,
-      type: o.type,
-      value: o.value,
-      minOrderAmount: o.minOrderAmount ?? undefined,
-      code: o.code ?? undefined,
-    }));
+    const offersOnMenu = restaurant.flags?.offersOnMenu === true;
+
+    // The cart's promo box can only honour percentage/fixed. A combo applied there
+    // rejects the order when the cart is incomplete, and a price_override applies ₹0
+    // because the discount is already in the dish price — both are shown as cards on
+    // the menu instead (menuOffers below). Gated: an un-opted store keeps the old list.
+    const activeOffersSafe = liveOffers
+      .filter((o) => !offersOnMenu || APPLYABLE_OFFER_TYPES.includes(o.type))
+      .map((o) => ({
+        id: o._id.toString(),
+        label: o.label,
+        type: o.type,
+        value: o.value,
+        minOrderAmount: o.minOrderAmount ?? undefined,
+        code: o.code ?? undefined,
+      }));
 
     const [activeOrderCount, waitingCount] = await Promise.all([
       Order.countDocuments({ restaurantId, status: { $in: ['received', 'preparing', 'ready'] } }),
@@ -808,11 +843,18 @@ export async function getPublicMenu(req, res, next) {
           return override !== undefined ? { ...item, offerPrice: override } : item;
         });
 
+    // Display cards for the menu-page offers strip. Built from itemsOut so combo
+    // maths sees the same offerPrice overlay the customer is looking at.
+    const menuOffers = offersOnMenu
+      ? buildMenuOffers(liveOffers, new Map(itemsOut.map((i) => [String(i._id), i])))
+      : undefined;
+
     res.json({
       restaurantName: restaurant.name,
       items: itemsOut,
       banners: activeBanners,
       activeOffers: activeOffersSafe,
+      ...(menuOffers ? { menuOffers } : {}),
       isOpen: isRestaurantOpen(restaurant),
       opensAt: nextOpenTime(restaurant),
       moodEnabled: planFeatures.mood === true,
@@ -838,6 +880,8 @@ export async function getPublicMenu(req, res, next) {
         pwaCustomerCapture: restaurant.settings?.pwaCustomerCapture ?? 'optional',
         selfOrderPaymentMode: restaurant.settings?.selfOrderQr?.paymentMode ?? 'counter',
         selfOrderExperience: restaurant.settings?.selfOrderQr?.experience ?? 'standard',
+        compactMenuRows: restaurant.flags?.compactMenuRows === true,
+        categoryJumpBar: restaurant.flags?.categoryJumpBar === true,
       },
     });
   } catch (err) {
@@ -1612,6 +1656,8 @@ export async function getWaitlistView(req, res, next) {
       guestName: e.guestName || '',
       partySize: e.partySize ?? 1,
       estimatedWaitMinutes: e.estimatedWaitMinutes ?? 0,
+      // Guest-facing band. Staff read the exact figure on the dashboard instead.
+      waitRange: waitRange(e.estimatedWaitMinutes ?? 0),
     }));
 
     res.json({
@@ -1684,6 +1730,7 @@ export async function joinWaitlist(req, res, next) {
       viewToken: entry.viewToken,
       position: myEstimate ? myEstimate.position : withEstimates.length,
       estimatedWaitMinutes: quotedWaitMinutes,
+      waitRange: waitRange(quotedWaitMinutes),
     });
   } catch (err) {
     next(err);
@@ -1751,6 +1798,7 @@ export async function getMyWaitlistEntry(req, res, next) {
         status: 'waiting',
         position: myEstimate ? myEstimate.position : 0,
         estimatedWaitMinutes: myEstimate ? myEstimate.estimatedWaitMinutes ?? 0 : 0,
+        waitRange: waitRange(myEstimate ? myEstimate.estimatedWaitMinutes ?? 0 : 0),
         totalWaitingCount: waitlistEntries.length,
       });
     }
@@ -2585,14 +2633,10 @@ export async function getComboProgress(req, res, next) {
       acc[id] = (acc[id] || 0) + 1;
       return acc;
     }, {});
-    const now = new Date();
-    const comboOffers = await Offer.find({
-      restaurantId,
-      type: 'combo',
-      isActive: true,
-      startAt: { $lte: now },
-      endAt: { $gte: now },
-    }).lean();
+    // getActiveComboOffers rather than a raw date query: it already applies
+    // isOfferLiveNow, so a combo inside a happy-hour window stops appearing in the
+    // cart banner outside it — matching the menu strip, which reads the same filter.
+    const comboOffers = await getActiveComboOffers(restaurantId);
 
     if (comboOffers.length === 0) return res.json({ combos: [] });
 
@@ -2605,6 +2649,16 @@ export async function getComboProgress(req, res, next) {
     const menuItems = await MenuItem.find({ _id: { $in: [...allItemIds] } })
       .select('_id name price imageUrl').lean();
     const byId = new Map(menuItems.map((m) => [m._id.toString(), m]));
+    // Price combo items at their live price, not their list price. A dish under a
+    // happy-hour override is cheaper right now, so the combo saves less than the
+    // menu card suggests — quoting the list figure here advertised a saving the
+    // bill never delivered, and disagreed with the menu strip on the same combo.
+    const comboPriceOverrides = await getActivePriceOverrides(restaurantId);
+    const livePrice = (m, idStr) => {
+      const base = Number(m?.price) || 0;
+      const ov = comboPriceOverrides.get(idStr);
+      return ov != null && ov < base ? ov : base;
+    };
 
     const combos = [];
     for (const offer of comboOffers) {
@@ -2615,7 +2669,7 @@ export async function getComboProgress(req, res, next) {
       for (const ci of offer.comboItems || []) {
         const idStr = ci.itemId.toString();
         const m = byId.get(idStr);
-        const price = m?.price ?? 0;
+        const price = livePrice(m, idStr);
         const requiredQty = ci.qty || 1;
         sumIndividual += price * requiredQty;
         const haveQty = cartQtyById[idStr] || 0;
@@ -3032,7 +3086,8 @@ export async function verifyKioskExitPin(req, res, next) {
       .select('settings.kiosk.exitPinHash')
       .lean();
     const hash = restaurant?.settings?.kiosk?.exitPinHash;
-    const ok = !!hash && typeof pin === 'string' && bcrypt.compareSync(pin, hash);
+    // Async: compareSync held the one event loop for the whole hash.
+    const ok = !!hash && typeof pin === 'string' && await bcrypt.compare(pin, hash);
     res.json({ ok });
   } catch (err) {
     next(err);

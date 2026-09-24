@@ -1,6 +1,7 @@
 import { bufDoubleHeight, bufInverse, queuePrintJob, receiptCols } from './printer.service.js';
 import MenuItem from '../models/MenuItem.js';
-import { splitKotByPrinter } from '../utils/kotRouting.js';
+import { splitKotByPrinter, applyKotCopies } from '../utils/kotRouting.js';
+import { areaPrintersFor } from '../utils/areaPrinters.js';
 import Order from '../models/Order.js';
 
 const ESC = '\x1B';
@@ -21,6 +22,10 @@ function channelLabel(order) {
   if (order.source === 'swiggy') return 'SWIGGY';
   if (order.source === 'zomato') return 'ZOMATO';
   if (order.tableType === 'room') return 'ROOM SERVICE';
+  // Takeaway is a counter order the customer carries out. Sits below the aggregator and
+  // room checks — those tell the kitchen more — and above orderType, which only ever
+  // says COUNTER here. Mirrors orderTypeLabel() in printer.service.js, which the bill uses.
+  if (order.isTakeaway) return 'TAKEAWAY';
   if (order.orderType === 'delivery') return 'DELIVERY';
   if (order.orderType === 'counter') return 'COUNTER';
   return 'DINE-IN';
@@ -36,6 +41,14 @@ function snapshotFromOrderItems(orderItems) {
     // pre-built snapshots that already carry `specialInstructions` (reprint replays).
     specialInstructions: it.instructions || it.specialInstructions,
     stationName: it.stationName,
+    // Station routing (#30) resolves by named dish -> category -> stationName ->
+    // courseOrder (see kotRouting.js stationForItem). All three of these already
+    // live on the order line for every order punched since category was
+    // snapshotted onto OrderItem — carry them straight through so the printed
+    // ticket resolves exactly like the KDS does, with no re-query needed.
+    menuItemId: it.menuItemId,
+    category: it.category,
+    courseOrder: it.courseOrder,
   }));
 }
 
@@ -54,6 +67,8 @@ export function buildEscPosKOT(order, restaurant, opts = {}) {
   const o = order?.toObject?.() ?? order;
   const items = opts.items?.length ? opts.items : snapshotFromOrderItems(o.items);
   const restaurantName = restaurant?.name || 'Restaurant';
+  /** "2x Roti" by default; "2." for an outlet whose house style asks for it. */
+  const qtySep = restaurant?.settings?.kot?.qtyStyle === 'dot' ? '.' : 'x';
 
   const parts = [];
   parts.push(bufInit());
@@ -61,7 +76,7 @@ export function buildEscPosKOT(order, restaurant, opts = {}) {
   // Header — centred
   parts.push(bufAlign(1));
   parts.push(bufBold(true));
-  parts.push(bufLine('** KOT **'));
+  parts.push(bufLine(o.isTakeaway ? '** TAKEAWAY KOT **' : '** KOT **'));
   if (opts.isReprint) {
     parts.push(bufLine(`REPRINT #${opts.sequence}`));
   }
@@ -79,16 +94,32 @@ export function buildEscPosKOT(order, restaurant, opts = {}) {
   const hh = timeParts.find((p) => p.type === 'hour')?.value ?? '00';
   const mm = timeParts.find((p) => p.type === 'minute')?.value ?? '00';
   const checkNo = o.checkNumber || o.orderNumber || '';
-  const roundSuffix = o.roundSeq && o.roundSeq > 1 ? ` · Round ${o.roundSeq}` : '';
-  parts.push(bufLine(`${checkNo}${roundSuffix}          ${hh}:${mm}`));
+  // ASCII hyphen, not a middle dot — bufLine strips anything outside \x20-\x7E to
+  // "?" (thermal printers are single-byte codepages), so a "·" here has always
+  // printed as "Token #42 ? Round 2", never the separator it looks like in the code.
+  const roundSuffix = o.roundSeq && o.roundSeq > 1 ? ` - Round ${o.roundSeq}` : '';
+  // The classic bill template already leads with the daily token ("Bill No.: 48")
+  // instead of the internal ORD-XXXX id — see escPosOrderBody/buildEscPosSessionInvoice.
+  // The KOT used to be the one surface still leading with ORD-XXXX; same gate, same rule,
+  // so a captain reading the kitchen ticket and the bill sees the same number on both.
+  const tokenLed = restaurant?.settings?.billLayout?.template === 'classic' && o.tokenNumber != null;
+  const headerNo = tokenLed ? `Token #${o.tokenNumber}` : checkNo;
+  parts.push(bufLine(`${headerNo}${roundSuffix}          ${hh}:${mm}`));
   const meta = [];
-  if (o.tableNumber != null) meta.push(`Table ${o.tableNumber}`);
-  if (o.tokenNumber != null) meta.push(`Token #${o.tokenNumber}`);
+  // tableLabel (e.g. "P-1") wins over the raw spot number when the owner has
+  // given the spot its own name — a captain reading the ticket keys off the
+  // label printed on the table, not the internal tableNumber.
+  if (o.tableLabel || o.tableNumber != null) meta.push(`Table ${o.tableLabel || o.tableNumber}`);
+  // Not repeated when it already led the header above.
+  if (!tokenLed && o.tokenNumber != null) meta.push(`Token #${o.tokenNumber}`);
   if (meta.length) parts.push(bufLine(meta.join('    ')));
 
   parts.push(bufLine(channelLabel(o)));
 
-  if (o.staffName) parts.push(bufLine(`Server: ${o.staffName}`));
+  // Was `o.staffName`, a field that has never existed on Order — this line has
+  // silently never printed. billedByName is the captain who punched the order
+  // (snapshotted at creation), the same field the classic bill's "Cashier:" line reads.
+  if (o.billedByName) parts.push(bufLine(`Captain: ${o.billedByName}`));
 
   parts.push(bufLine('-'.repeat(cols)));
 
@@ -100,7 +131,9 @@ export function buildEscPosKOT(order, restaurant, opts = {}) {
     // the paper. Item names are double-HEIGHT only (ESC ! 0x10), not double-width,
     // so the full column count is available.
     const tag = it.stationName ? `  [${it.stationName.toUpperCase()}]` : '';
-    const prefix = `${it.quantity}x `;
+    // Still the quantity, whichever punctuation the outlet uses — see
+    // settings.kot.qtyStyle. A dot ticket repeats "1." down the page.
+    const prefix = `${it.quantity}${qtySep} `;
     const nameMax = Math.max(8, cols - prefix.length - tag.length);
     parts.push(bufDoubleHeight(true));
     const line = `${prefix}${String(it.name || '').slice(0, nameMax)}`;
@@ -194,28 +227,76 @@ export async function printOrderKOT(order, restaurant, opts = {}) {
   // ── Station-wise routing (#30) ────────────────────────────────────────────
   // Routes on the kitchen stations the owner already defines, so a station that
   // covers several courses (e.g. Main Course + Rice/Bread) clubs onto one ticket
-  // with no extra mapping. Items carry stationName; courseOrder comes from the
-  // menu, resolved in ONE query so this works on existing orders with no migration.
+  // with no extra mapping. A station may also claim whole categories or name
+  // individual dishes; the snapshot now carries menuItemId/category/courseOrder
+  // straight from the order line (snapshotFromOrderItems), so every order punched
+  // since `category` was added to OrderItem resolves with no lookup at all.
   //
   // Gated on flags.kotStationRouting, OFF by default. Without it we ignore any
   // printerKey sitting on the stations and fall straight through to the single
   // kitchen ticket — a store that never asked for routing must print exactly what
   // it printed before, even if a station was mapped to a printer at some point.
   const stations = restaurant?.flags?.kotStationRouting ? (settings.kitchen?.stations || []) : [];
-  let routedItems = opts.items?.length ? opts.items : snapshotFromOrderItems(order.items);
+  // opts.onlyItems (reconcile: "print just what I added") named the item ids to
+  // print, but nothing here ever read it — every reconcile ticket fell through
+  // to the whole-order fallback below, voided lines included. The Paratha
+  // Point, 2026-09-11: 2 of 3 items on a printed "Round 2" ticket had already
+  // been voided before it printed. Scoped to the onlyItems path only — the
+  // whole-order fallback (auto-punch, manual-reprint) is unchanged; a manual
+  // reprint showing full order history, voided lines included, is a separate,
+  // deliberate case this bug report never touched.
+  let routedItems = opts.items?.length
+    ? opts.items
+    : opts.onlyItems?.length
+    ? snapshotFromOrderItems(
+        (order.items || []).filter(
+          (it) => !it?.billAdjustment?.voided && opts.onlyItems.some((id) => String(id) === String(it._id))
+        )
+      )
+    : snapshotFromOrderItems(order.items);
   const anyRouted = stations.some((st) => st?.printerKey);
 
-  if (anyRouted) {
+  // Fallback ONLY for orders whose lines predate the `category` field — fills
+  // whatever the snapshot is missing from the menu, never overwrites a value
+  // the line already carries (a resnapshotted item is trusted as-is, even if
+  // the dish has since been recategorised — reprints must not drift).
+  const needsBackfill = anyRouted
+    && routedItems.some((snap) => snap.category == null || snap.courseOrder == null);
+
+  if (needsBackfill) {
     try {
-      const ids = (order.items || []).map((it) => it.menuItemId).filter(Boolean);
+      // Matched by the snapshot's OWN menuItemId, not by position against
+      // order.items — a Flash POS round ticket snapshots only the round's
+      // ADDED items (a subset of order.items), so index i on routedItems does
+      // not line up with index i on order.items. Every snapshot line already
+      // carries its own menuItemId (snapshotFromOrderItems), so there is a
+      // direct key to join on.
+      //
+      // A snapshot persisted BEFORE menuItemId existed on the itemSnapshot
+      // subschema carries none of it, so the id-based join above is a no-op
+      // for every line on a reprint — the whole ticket would silently fall
+      // back to the default printer. When the snapshot is the WHOLE order
+      // (lengths match — never true for a round's subset, so this can't
+      // misfire the way a blind positional join would), a line missing
+      // menuItemId falls back to the live order line at the same position.
+      const orderItems = Array.isArray(order.items) ? order.items : [];
+      const positionalOk = routedItems.length === orderItems.length;
+      const effectiveId = (snap, i) => snap.menuItemId ?? (positionalOk ? orderItems[i]?.menuItemId : undefined);
+
+      const ids = routedItems.map((snap, i) => effectiveId(snap, i)).filter(Boolean);
       if (ids.length) {
-        const menuItems = await MenuItem.find({ _id: { $in: ids } }).select('_id courseOrder').lean();
-        const courseById = new Map(menuItems.map((m) => [String(m._id), m.courseOrder]));
-        // Snapshots line up with order.items by index (both derive from it).
-        routedItems = routedItems.map((snap, i) => ({
-          ...snap,
-          courseOrder: snap.courseOrder ?? courseById.get(String(order.items?.[i]?.menuItemId)),
-        }));
+        const menuItems = await MenuItem.find({ _id: { $in: ids } }).select('_id courseOrder category').lean();
+        const byId = new Map(menuItems.map((m) => [String(m._id), m]));
+        routedItems = routedItems.map((snap, i) => {
+          const id = effectiveId(snap, i);
+          const menuItem = id ? byId.get(String(id)) : null;
+          if (!menuItem) return snap;
+          return {
+            ...snap,
+            category: snap.category ?? menuItem.category,
+            courseOrder: snap.courseOrder ?? menuItem.courseOrder,
+          };
+        });
       }
     } catch (err) {
       // A lookup failure must not stop the kitchen getting its ticket — fall
@@ -224,7 +305,16 @@ export async function printOrderKOT(order, restaurant, opts = {}) {
     }
   }
 
-  const groups = splitKotByPrinter(routedItems, stations);
+  // Lines no station claimed follow the ordering area, so a hall counter receives
+  // its own leftovers rather than everything landing on the main kitchen roll.
+  const { kotFallbackKey, kotCopyKeys } = areaPrintersFor(order, restaurant);
+  // The hall counter and the main kitchen each take the whole ticket; the station
+  // slips still print alongside, so a farshan line shows up on both.
+  const groups = applyKotCopies(
+    splitKotByPrinter(routedItems, stations, kotFallbackKey),
+    routedItems,
+    { copyKeys: kotCopyKeys, fallbackKey: kotFallbackKey },
+  );
   if (!groups.length) return { printed: false, reason: 'no_items' };
 
   let printedAny = false;
@@ -252,8 +342,12 @@ export async function printOrderKOT(order, restaurant, opts = {}) {
   if (!printedAny) return { printed: false, reason: 'print_failed' };
 
   // Stamp audit. For reprints we still append (audit trail), but the snapshot
-  // is whatever was sent — either the explicit replay or a fresh items dump.
-  const itemSnapshot = opts.items?.length ? opts.items : snapshotFromOrderItems(order.items);
+  // is whatever was sent — literally `routedItems`, not a second independent
+  // computation of it. The two used to be computed separately and agreed by
+  // coincidence in every existing case; the onlyItems fix above only touched
+  // one of them; reusing it here is what keeps the audit trail from ever
+  // drifting from the actual ticket again.
+  const itemSnapshot = routedItems;
   try {
     await Order.findByIdAndUpdate(order._id, {
       $push: {

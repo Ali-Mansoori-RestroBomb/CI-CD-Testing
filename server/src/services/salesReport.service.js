@@ -19,17 +19,52 @@ import MenuItem from '../models/MenuItem.js';
 import { tenderProjectStages } from '../utils/paymentTender.js';
 import Restaurant from '../models/Restaurant.js';
 import { sumGstCollected, GST_ORDER_FIELDS } from './gstCollected.service.js';
+import { billKeyAddFields, resolveBillKeysInWindow, settledMatch } from '../utils/orderRollup.js';
 
-const LIVE_STATUSES = ['received', 'preparing', 'ready', 'served', 'out_for_delivery', 'delivered'];
-
-const baseMatch = (rid, start, end) => ({
+const noDateMatch = (rid) => ({
   restaurantId: rid,
-  createdAt: { $gte: start, $lt: end },
   isPlaceholder: { $ne: true },
   isDummy: { $ne: true },
   'internal.isInternal': { $ne: true },
 });
-const liveMatch = (rid, start, end) => ({ ...baseMatch(rid, start, end), status: { $in: LIVE_STATUSES } });
+
+/**
+ * Day-boundary-safe PUNCH-time match — what was punched and, separately, what of
+ * that got cancelled. Used only by salesSummary's `cancelled` breakout below: a
+ * cancelled order is never "settled", so it can't be reached through revenueMatch
+ * — but it's still meaningful to know how much of what was PUNCHED on a given day
+ * was later voided, independent of whether the rest of that day's business has
+ * been paid yet.
+ *
+ * A dine-in bill's rounds can straddle [start, end) — a table seated at 23:51 that
+ * adds a round at 00:12 is still ONE bill, opened the day before. The naive
+ * `createdAt: {$gte,$lt}` this used to be tore that round off into its own bill on
+ * the new day while the rest of the bill (and its true day) stayed on the old one.
+ *
+ * See resolveBillKeysInWindow (orderRollup.js) for the candidate-then-verify
+ * approach — same one listOrders/ordersSummary/todaySummary use for their own
+ * punch-time-scoped facets (pipeline chip counts, cancelledTotals).
+ */
+const punchBaseMatch = async (rid, start, end) => {
+  const noDate = noDateMatch(rid);
+  const dateRange = { $gte: start, $lt: end };
+  const billKeys = await resolveBillKeysInWindow(Order, noDate, dateRange);
+  return billKeys.length
+    ? { ...noDate, $or: [{ sessionId: { $in: billKeys } }, { _id: { $in: billKeys } }] }
+    : { ...noDate, _id: { $in: [] } };
+};
+
+/**
+ * Every money figure in this file — the whole point of Reports → Sales — counts
+ * only what's been PAID, dated by WHEN it was paid (payment.paidAt), not punched.
+ * A running table contributes nothing until its bill is settled; a table punched
+ * before midnight and settled after it counts entirely on the new day. See
+ * settledMatch (orderRollup.js) for why this needs none of punchBaseMatch's
+ * candidate-then-verify complexity: paidAt is stamped identically across every
+ * round of a bill in one atomic update, so a plain match is correct by
+ * construction.
+ */
+const revenueMatch = (rid, start, end) => settledMatch(noDateMatch(rid), { $gte: start, $lt: end });
 
 const CHARGES_SUM = { $reduce: { input: { $ifNull: ['$charges', []] }, initialValue: 0, in: { $add: ['$$value', { $ifNull: ['$$this.amount', 0] }] } } };
 /**
@@ -51,57 +86,87 @@ const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 
 /** Sales Summary / Day-End (Z). */
 export async function salesSummary(rid, start, end, timezone) {
+  const rMatch = revenueMatch(rid, start, end);
   // An outlet with no GST rate charges no tax, so none of what it took is tax.
-  const gstRatePercent = (await Restaurant.findById(rid).select('settings.gstRatePercent').lean())?.settings?.gstRatePercent;
-  const [agg] = await Order.aggregate([
-    { $match: baseMatch(rid, start, end) },
-    {
-      $facet: {
-        totals: [
-          { $match: { status: { $in: LIVE_STATUSES } } },
-          { $group: {
-            _id: null,
-            orders: { $sum: 1 },
-            itemSales: { $sum: { $ifNull: ['$subtotal', 0] } },
-            discounts: { $sum: DISCOUNT_SUM },
-            charges: { $sum: CHARGES_SUM },
-            roundOff: { $sum: { $ifNull: ['$roundOff', 0] } },
-            netSales: { $sum: { $ifNull: ['$total', 0] } },
-          } },
-        ],
-        cancelled: [
-          { $match: { status: 'cancelled' } },
-          { $group: { _id: null, count: { $sum: 1 }, amount: { $sum: { $ifNull: ['$total', 0] } } } },
-        ],
-        byPayment: [
-          { $match: { status: { $in: LIVE_STATUSES } } },
-          ...tenderProjectStages(),
-          { $group: { _id: '$__tenders.method', orders: { $sum: 1 }, revenue: { $sum: '$__tenders.amount' } } },
-        ],
-        byChannel: [
-          { $match: { status: { $in: LIVE_STATUSES } } },
-          { $group: { _id: { $cond: [{ $eq: ['$tableType', 'room'] }, 'room', { $ifNull: ['$orderType', 'dine_in'] }] }, orders: { $sum: 1 }, revenue: { $sum: { $ifNull: ['$total', 0] } } } },
-        ],
+  // Independent of the two aggregations below — fetch it in the same round trip
+  // rather than blocking on it first.
+  const [restaurantDoc, [revAgg], [opAgg]] = await Promise.all([
+    Restaurant.findById(rid).select('settings.gstRatePercent').lean(),
+    Order.aggregate([
+      { $match: rMatch },
+      billKeyAddFields,
+      {
+        $facet: {
+          totals: [
+            { $group: {
+              _id: null,
+              itemSales: { $sum: { $ifNull: ['$subtotal', 0] } },
+              discounts: { $sum: DISCOUNT_SUM },
+              charges: { $sum: CHARGES_SUM },
+              roundOff: { $sum: { $ifNull: ['$roundOff', 0] } },
+              netSales: { $sum: { $ifNull: ['$total', 0] } },
+            } },
+          ],
+          // Bill count, separate from the money sums above: a multi-round dine-in bill
+          // must count as ONE order, matching the Dashboard and Orders page — summing
+          // money is grouping-invariant (every round counted exactly once either way),
+          // but counting "orders" is not.
+          billCount: [
+            { $group: { _id: '$_billKey' } },
+            { $count: 'n' },
+          ],
+          byPayment: [
+            ...tenderProjectStages(),
+            {
+              $group: {
+                _id: { method: '$__tenders.method', bill: '$_billKey' },
+                revenue: { $sum: '$__tenders.amount' },
+              },
+            },
+            { $group: { _id: '$_id.method', orders: { $sum: 1 }, revenue: { $sum: '$revenue' } } },
+          ],
+          byChannel: [
+            {
+              $group: {
+                _id: { ch: { $cond: [{ $eq: ['$tableType', 'room'] }, 'room', { $ifNull: ['$orderType', 'dine_in'] }] }, bill: '$_billKey' },
+                revenue: { $sum: { $ifNull: ['$total', 0] } },
+              },
+            },
+            { $group: { _id: '$_id.ch', orders: { $sum: 1 }, revenue: { $sum: '$revenue' } } },
+          ],
+        },
       },
-    },
+    ]),
+    Order.aggregate([
+      { $match: await punchBaseMatch(rid, start, end) },
+      {
+        $facet: {
+          cancelled: [
+            { $match: { status: 'cancelled' } },
+            { $group: { _id: null, count: { $sum: 1 }, amount: { $sum: { $ifNull: ['$total', 0] } } } },
+          ],
+        },
+      },
+    ]),
   ]);
-  const t = agg?.totals?.[0] || {};
-  const c = agg?.cancelled?.[0] || {};
+  const gstRatePercent = restaurantDoc?.settings?.gstRatePercent;
+  const t = revAgg?.totals?.[0] || {};
+  const orders = revAgg?.billCount?.[0]?.n || 0;
+  const c = opAgg?.cancelled?.[0] || {};
   const covers = (await TableSession.find({ restaurantId: rid, startedAt: { $gte: start, $lt: end } }).select('partySize').lean())
     .reduce((s, x) => s + (Number.isFinite(x.partySize) ? x.partySize : 0), 0);
   // Billed, not inferred: dine-in rounds share one session bill, so the tax has to
   // be computed over the whole bill. Same grouping /reports/gst uses.
   const gstCollected = Number(gstRatePercent) > 0
     ? await sumGstCollected(
-        await Order.find(liveMatch(rid, start, end)).select(GST_ORDER_FIELDS).lean(),
+        await Order.find(rMatch).select(GST_ORDER_FIELDS).lean(),
         gstRatePercent,
       )
     : 0;
   const payments = { cash: 0, upi: 0, card: 0, online: 0, unpaid: 0 };
-  for (const r of agg?.byPayment || []) { const k = r._id === 'manual' ? 'cash' : (r._id || 'unpaid'); payments[k] = (payments[k] || 0) + round2(r.revenue); }
+  for (const r of revAgg?.byPayment || []) { const k = r._id === 'manual' ? 'cash' : (r._id || 'unpaid'); payments[k] = (payments[k] || 0) + round2(r.revenue); }
   const channels = {};
-  for (const r of agg?.byChannel || []) channels[r._id || 'dine_in'] = { orders: r.orders, revenue: round2(r.revenue) };
-  const orders = t.orders || 0;
+  for (const r of revAgg?.byChannel || []) channels[r._id || 'dine_in'] = { orders: r.orders, revenue: round2(r.revenue) };
   const netSales = round2(t.netSales);
   return {
     orders,
@@ -121,13 +186,13 @@ export async function salesSummary(rid, start, end, timezone) {
   };
 }
 
-/** Trend series — bucket by day | week | month (restaurant timezone). */
+/** Trend series — bucket by day | week | month (restaurant timezone), by settlement date. */
 export async function salesTrend(rid, start, end, timezone, granularity = 'day') {
   const fmt = granularity === 'month' ? '%Y-%m' : granularity === 'week' ? '%G-W%V' : '%Y-%m-%d';
   const rows = await Order.aggregate([
-    { $match: liveMatch(rid, start, end) },
+    { $match: revenueMatch(rid, start, end) },
     { $group: {
-      _id: { $dateToString: { format: fmt, date: '$createdAt', timezone } },
+      _id: { $dateToString: { format: fmt, date: '$payment.paidAt', timezone } },
       orders: { $sum: 1 },
       netSales: { $sum: { $ifNull: ['$total', 0] } },
     } },
@@ -136,16 +201,16 @@ export async function salesTrend(rid, start, end, timezone, granularity = 'day')
   return { granularity, series: rows.map((r) => ({ bucket: r._id, orders: r.orders, netSales: round2(r.netSales) })) };
 }
 
-/** Hourly (hour-of-day) + day-part slots. */
+/** Hourly (hour-of-day) + day-part slots, by settlement hour. */
 export async function salesHourly(rid, start, end, timezone) {
   const [agg] = await Order.aggregate([
-    { $match: liveMatch(rid, start, end) },
+    { $match: revenueMatch(rid, start, end) },
     { $facet: {
       hourly: [
-        { $group: { _id: { $hour: { date: '$createdAt', timezone } }, orders: { $sum: 1 }, netSales: { $sum: { $ifNull: ['$total', 0] } } } },
+        { $group: { _id: { $hour: { date: '$payment.paidAt', timezone } }, orders: { $sum: 1 }, netSales: { $sum: { $ifNull: ['$total', 0] } } } },
       ],
       slots: [
-        { $project: { total: { $ifNull: ['$total', 0] }, hour: { $hour: { date: '$createdAt', timezone } } } },
+        { $project: { total: { $ifNull: ['$total', 0] }, hour: { $hour: { date: '$payment.paidAt', timezone } } } },
         { $project: { total: 1, slot: { $switch: { branches: [
           { case: { $and: [{ $gte: ['$hour', 6] }, { $lt: ['$hour', 11] }] }, then: 'breakfast' },
           { case: { $and: [{ $gte: ['$hour', 11] }, { $lt: ['$hour', 15] }] }, then: 'lunch' },
@@ -201,7 +266,7 @@ function assembleItems(variantRows, modRows) {
 /** Item-wise register / Product Mix — each item carries its variants + add-ons (expandable). */
 export async function salesItems(rid, start, end) {
   const [agg] = await Order.aggregate([
-    { $match: liveMatch(rid, start, end) },
+    { $match: revenueMatch(rid, start, end) },
     { $facet: {
       byVariant: [
         { $unwind: '$items' },
@@ -227,7 +292,7 @@ const CAT = { $ifNull: [{ $arrayElemAt: ['$mi.category', 0] }, 'Uncategorized'] 
  *  and each item expands to its variants + add-ons (same shape as the Items report). */
 export async function salesByCategory(rid, start, end) {
   const [agg] = await Order.aggregate([
-    { $match: liveMatch(rid, start, end) },
+    { $match: revenueMatch(rid, start, end) },
     { $facet: {
       byVariant: [
         { $unwind: '$items' },
@@ -265,7 +330,7 @@ export async function salesByCategory(rid, start, end) {
 /** Payment-type breakdown. */
 export async function salesPayments(rid, start, end) {
   const rows = await Order.aggregate([
-    { $match: liveMatch(rid, start, end) },
+    { $match: revenueMatch(rid, start, end) },
     ...tenderProjectStages(),
     { $group: { _id: '$__tenders.method', orders: { $sum: 1 }, revenue: { $sum: '$__tenders.amount' } } },
     { $sort: { revenue: -1 } },
@@ -278,7 +343,7 @@ export async function salesPayments(rid, start, end) {
 /** Channel / source breakdown + aggregator reconciliation. */
 export async function salesChannels(rid, start, end) {
   const rows = await Order.aggregate([
-    { $match: liveMatch(rid, start, end) },
+    { $match: revenueMatch(rid, start, end) },
     { $group: {
       _id: { channel: { $cond: [{ $eq: ['$tableType', 'room'] }, 'room', { $ifNull: ['$orderType', 'dine_in'] }] }, source: { $ifNull: ['$source', 'direct'] } },
       orders: { $sum: 1 },
@@ -315,7 +380,7 @@ export async function salesZones(rid, start, end) {
   const acIds = new Set(tables.filter((t) => t.isAc).map((t) => String(t._id)));
   const allIds = new Set(tables.map((t) => String(t._id)));
 
-  const orders = await Order.find(liveMatch(rid, start, end))
+  const orders = await Order.find(revenueMatch(rid, start, end))
     .select('tableId total sessionId checkNumber').lean();
 
   const sessionIds = [...new Set(orders.map((o) => o.sessionId).filter(Boolean).map(String))];

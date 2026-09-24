@@ -74,3 +74,22 @@ export function appliesOn(recurrence, ymd) {
   const diff = Math.round((d - start) / 86400000);
   return diff >= 0 && diff % n === 0;
 }
+
+/**
+ * Today's business date, 'YYYY-MM-DD', in the outlet's own timezone.
+ *
+ * NOT `new Date().toISOString().slice(0, 10)` — that is the UTC date, and IST
+ * runs 5h30 ahead of it. Between midnight and 05:30 IST the two disagree, so a
+ * UTC default shows staff YESTERDAY's work and materialises recurring
+ * instances against the wrong day. `OpsRun.date` has always been the IST
+ * business date; this keeps tasks on the same clock.
+ *
+ * @param {string} [timeZone] IANA zone; defaults to the product's IST business day.
+ * @param {Date} [now] injectable clock — the ONLY reason this parameter exists
+ *   is so the boundary case can be asserted deterministically. A test that
+ *   compares two live timezones passes or fails depending on the hour it runs
+ *   at, which is worse than no test.
+ */
+export function todayYmd(timeZone = 'Asia/Kolkata', now = new Date()) {
+  return now.toLocaleDateString('en-CA', { timeZone });
+}

@@ -100,7 +100,7 @@ describe('a supervisor reaches every page their sidebar offers', () => {
     expect(redirectedTo()).toBeNull();
   });
 
-  it.each(['/orders', '/kitchen', '/take-order'])('still opens %s', async (p) => {
+  it.each(['/orders', '/kitchen', '/qsr-pos'])('still opens %s', async (p) => {
     await renderAt('supervisor', p);
     expect(redirectedTo()).toBeNull();
   });
@@ -119,7 +119,9 @@ describe('the pin still holds', () => {
 
   it('keeps a supervisor off the owner dashboard', async () => {
     await renderAt('supervisor', '/dashboard');
-    expect(redirectedTo()).toBe('/take-order');
+    // hasPlanFeature is blanket-mocked true in this file, so the fixture has
+    // Fast POS and it stands in for Take order — landing follows the nav.
+    expect(redirectedTo()).toBe('/qsr-pos');
   });
 
   it('sends a supervisor at a cafe to Fast POS', async () => {
@@ -143,7 +145,7 @@ describe('what each role is offered', () => {
   };
 
   it('lets a cashier open Fast POS', async () => {
-    expect(await linksFor('cashier', '/take-order')).toBeNull();
+    expect(await linksFor('cashier', '/qsr-pos')).toBeNull();
   });
 
   it('lets a cashier open Inventory', async () => {
@@ -170,7 +172,7 @@ describe('what each role is offered', () => {
   it('offers the new surfaces in the sidebar too, not just the guard', () => {
     const restaurant = { _id: 'r1', segment: 'restro', plan: { tier: 'growth', isActive: true }, settings: {} };
     const paths = (role) => buildSidebarGroups(restaurant, role).flatMap((g) => g.links.map((l) => l.to));
-    expect(paths('cashier')).toEqual(expect.arrayContaining(['/take-order', '/inventory']));
+    expect(paths('cashier')).toEqual(expect.arrayContaining(['/qsr-pos', '/inventory']));
     expect(paths('supervisor')).toEqual(expect.arrayContaining(['/cash-register', '/expenses']));
   });
 });

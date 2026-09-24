@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { planCacheInvalidation } from './plugins/authCacheInvalidation.js';
 
 const { Schema } = mongoose;
 
@@ -53,6 +54,9 @@ const RestaurantSchema = new Schema(
       coordinates: [Number],
     },
     gstin: { type: String },
+    /** FSSAI licence number, printed under the GSTIN on the bill. Legally required
+     *  on a food bill in India, and we had nowhere to put it. */
+    fssai: { type: String },
     legalName: { type: String },
     plan: {
       tier: {
@@ -183,6 +187,16 @@ const RestaurantSchema = new Schema(
       whatsapp: {
         ebillEnabled: { type: Boolean, default: false },
         pulseEnabled: { type: Boolean, default: false },
+        /**
+         * Owner-customizable e-bill message wording. Empty string = use the
+         * hardcoded default in ebillDelivery.js, so an owner who never touches
+         * this sees no change. Placeholders substituted at send time: {name},
+         * {invoiceNumber}, {total}, {link} (the uploaded invoice PDF's public URL).
+         */
+        ebillMessageTemplate: { type: String, default: '' },
+        /** Same placeholders, used only during a new WhatsApp number's warm-up
+         *  (safe-mode) window — see ebillDelivery.js's isSafeMode branch. */
+        ebillSafeModeTemplate: { type: String, default: '' },
       },
       kitchen: {
         railModeEnabled: { type: Boolean, default: false },
@@ -207,13 +221,60 @@ const RestaurantSchema = new Schema(
              * no station covers.
              */
             printerKey: { type: String, default: undefined },
+            /**
+             * Whole menu categories this station cooks, by name. Courses are too
+             * blunt on a real menu — nearly every cafe dish is course 5 — so this
+             * is the layer that can tell a latte from a sandwich. Additive with
+             * courseOrders: a station handles the union of what it claims.
+             */
+            categories: { type: [String], default: undefined },
+            /** Individual dishes this station cooks, whatever their course or category. */
+            menuItemIds: { type: [Schema.Types.ObjectId], default: undefined },
           }],
           default: undefined,
         },
       },
+      /**
+       * Service areas — the halls and counters an order can come from. An area
+       * selects the BILL printer and the fallback KOT printer, so it sits at
+       * settings level rather than under `kitchen`: it drives the counter as
+       * much as the kitchen. Station routing is unaffected.
+       */
+      serviceAreas: {
+        type: [{
+          _id: false,
+          /** Matches Table.floorOrWing for dine-in, offlineDevices[].areaName for counters. */
+          name: { type: String, required: true },
+          /** Unset = the global `bill` printer. */
+          billPrinterKey: { type: String, default: undefined },
+          /** Unset = the global `kot` printer. Lines no station claimed land here. */
+          kotFallbackKey: { type: String, default: undefined },
+          /**
+           * Printers that take a FULL copy of every order from this area — the
+           * hall's own counter and the main kitchen both want the whole ticket,
+           * not the slice left after the stations took theirs. Station slips still
+           * print alongside, so a farshan line appears twice on purpose. When this
+           * is set the fallback ticket is suppressed: the copies already carry
+           * every line, so the leftover slip would duplicate a duplicate.
+           */
+          kotCopyKeys: { type: [String], default: undefined },
+        }],
+        default: undefined,
+      },
       kot: {
         enabled: { type: Boolean, default: true },
         printForTakeaway: { type: Boolean, default: true },
+        /**
+         * How the quantity prefix on a ticket line is punctuated.
+         *
+         *   x   — "2x Fulka Roti Ghee"   (default, every other outlet)
+         *   dot — "2. Fulka Roti Ghee"   (Jalaram Kathiyawadi's house style)
+         *
+         * It is still the QUANTITY either way, not a line number, so on a dot
+         * ticket the numbers repeat down the page — "1." appears against every
+         * single-portion line. The owner asked for it in that knowledge.
+         */
+        qtyStyle: { type: String, enum: ['x', 'dot'], default: 'x' },
       },
       inventory: {
         // When true, a dish auto-flips to "unavailable" the moment any ingredient in its
@@ -273,6 +334,25 @@ const RestaurantSchema = new Schema(
       },
       fastPos: {
         captureCustomer: { type: Boolean, default: true },
+        /**
+         * Split "punch" from "paid": a counter/takeaway order punches unpaid as
+         * always; when the diner asks for the bill the cashier taps Send Bill
+         * (prints it, stamps Order.billRequestedAt) and it moves to an
+         * "awaiting payment" list on the Fast POS screen; Settle (existing
+         * endpoint) then records how they paid. Off by default everywhere —
+         * requested by, and first turned on for, Jalaram Kathiyawadi; any store
+         * onboarded later can opt in the same way.
+         */
+        billOnRequest: { type: Boolean, default: false },
+        /**
+         * Which punch screen Flash POS renders for this store (#super-flash-pos).
+         * 'standard' = today's OrderScreen (category tabs, "View cart" sheet on
+         * mobile). 'super' = the single-scroll grid with an always-visible cart.
+         * Independent of `fastOrderMode` below — this is a UI-paradigm choice,
+         * not an order-type choice, and only means anything when fastOrderMode
+         * is 'takeaway' (Flash POS already selected).
+         */
+        punchScreen: { type: String, enum: ['standard', 'super'], default: 'standard' },
         showImages: { type: Boolean, default: false },
         // Offers + promo-code block on the settle sheet — some counters don't
         // want cashiers seeing/choosing offers at settle time.
@@ -282,6 +362,35 @@ const RestaurantSchema = new Schema(
         // otherwise allowed = tableTimeLimitMinutes.
         tableTimeLimitMinutes: { type: Number, default: 30, min: 1, max: 480 },
         prepBufferMinutes: { type: Number, default: 5, min: 0, max: 120 },
+        /**
+         * Who may ring an OPEN ITEM — a line with a typed name and typed price
+         * and no menu item behind it.
+         *
+         * Deliberately narrower than the punch itself: requirePosPunch admits
+         * supervisor, cashier and captain, and a type-your-own-price field is
+         * how a POS gets robbed — ring ₹500 of food as "Misc 50" and pocket the
+         * difference. Widening it is a decision an outlet makes knowingly.
+         *
+         * `default: undefined` rather than a role list: unset must stay unset so
+         * the fallback stays in one place (order.controller.js reads
+         * ['owner','manager'] when this is empty). A default here would be a
+         * second source of truth, and the kind that silently widens access if it
+         * ever drifts from the controller's.
+         */
+        openItemRoles: { type: [String], default: undefined },
+      },
+      /**
+       * Who may approve a REFUND when voiding an item on an already-settled
+       * (paid) order — as opposed to a plain void (e.g. a goodwill comp), which
+       * any role that can reach the cancel endpoint may still do with just a
+       * password. Same reasoning and same shape as fastPos.openItemRoles above:
+       * `default: undefined` so unset stays unset and the fallback
+       * (['owner','manager']) lives in exactly one place — voidOrderItem in
+       * order.controller.js — never duplicated into a second source of truth
+       * here.
+       */
+      refundApproval: {
+        allowedRoles: { type: [String], default: undefined },
       },
       fastOrderMode: { type: String, enum: ['both', 'dine_in', 'takeaway'], default: 'both' },
       kiosk: {
@@ -438,6 +547,21 @@ const RestaurantSchema = new Schema(
         businessName: { type: String, default: '' },
         addressLine: { type: String, default: '' },
         showUpiQr: { type: Boolean, default: true },
+        /**
+         * Which slip layout to print.
+         *
+         *   default — what every outlet has printed until now. Unchanged.
+         *   classic — the layout Jalaram's owner asked us to match: a two-column
+         *             Date/Cashier vs Dine-In/Bill-No meta block, bare amounts
+         *             with no "Rs." prefix, CGST@2.5-style tax labels, a signed
+         *             round-off and a rupee-symbol grand total.
+         *
+         * A template rather than a pile of booleans because the two differ in
+         * STRUCTURE, not just in what is shown — and per-store because a bill is
+         * customer-facing: no outlet should find its slip redesigned overnight
+         * because another outlet asked for something.
+         */
+        template: { type: String, enum: ['default', 'classic'], default: 'default' },
       },
       /**
        * Owner's menu-category display order (#12). A list of category NAMES, not
@@ -500,6 +624,86 @@ const RestaurantSchema = new Schema(
       zonePricing: { type: Schema.Types.Mixed, default: undefined },
       /** Per-type notification prefs (enabled/sound/volume/tone/reAlertMinutes). Defaults applied on read via mergeNotificationSettings(). */
       notifications: { type: Schema.Types.Mixed, default: {} },
+      /**
+       * The per-store A-vs-B switch. `enabled: false` means attendance is
+       * manager-marked (project A) and the kiosk refuses to mark.
+       *
+       * fenceMeters is stored rather than hard-coded — not as a feature, but
+       * because a store whose counter sits in a basement will need it changed
+       * and a code deploy is the wrong tool for that.
+       */
+      hrSelfMarking: {
+        enabled: { type: Boolean, default: false },
+        // max mirrors HR_FENCE_MAX_METERS in restaurant.controller.js. Without
+        // a maximum a fence of 50,000 m saves happily, and since the rule is
+        // `distance - accuracy > fenceMeters`, that is a fence which accepts a
+        // mark from the next town while still reading as switched on.
+        fenceMeters: { type: Number, default: 10, min: 1, max: 200 },
+      },
+
+      /**
+       * C2's deduction rules (spec: 2026-09-18-hrms-payroll-run-design.md).
+       *
+       * A closed set of named knobs, not a rule list and not a condition
+       * builder: adding a rule means shipping code, which is the trade taken
+       * deliberately — a general DSL is where this feature reliably balloons
+       * and no restaurant has asked for one.
+       *
+       * The defaults MIRROR `PAYROLL_RULE_DEFAULTS` in
+       * services/payrollRules.service.js and must stay identical. They are
+       * restated rather than imported because that module is pure and must
+       * never be reachable from a mongoose file; the guard against drift is
+       * payrollRules.endpoint.test.js, which asserts an unsaved restaurant
+       * reads exactly the engine's defaults.
+       *
+       * Owner-only, through GET/PUT /:restaurantId/hr/payroll/rules. NOT
+       * through PATCH /restaurants/me, which is owner-or-manager and whose
+       * settings block has no whitelist — see the `delete incoming.payroll`
+       * in restaurant.controller.js and payrollSettingsGuard.test.js.
+       *
+       * Wrapped in `type: { ... }, default: undefined` rather than left as a
+       * bare nested object (contrast `hrSelfMarking` above): a bare nested
+       * object's per-field defaults are materialised into the document the
+       * moment ANY restaurant is created, before any owner ever visits the
+       * rules screen — verified against this exact schema with mongodb-memory-
+       * server. That would make `absenceDeduction` read back as `'full_day'`
+       * on a restaurant that has never saved rules, which is indistinguishable
+       * from a save the owner never made and breaks
+       * payrollRules.endpoint.test.js's "a value outside the enum is refused
+       * ... and nothing is written" case. `default: undefined` keeps the whole
+       * object absent until `putRules` explicitly writes it — the same reason
+       * `kitchen.stations` and `serviceAreas` above use `type: [...], default:
+       * undefined` instead of a bare array. The per-field defaults below are
+       * unchanged and still mirror `PAYROLL_RULE_DEFAULTS` exactly.
+       *
+       * `type: { ... }` also makes this an embedded SUBDOCUMENT under the
+       * hood (`Restaurant.schema.path('settings.payroll').schema` exists),
+       * which by default carries its own `_id`. `_id: false` turns that off:
+       * without it, assigning a whole `settings.payroll` object literal (as
+       * opposed to `putRules`'s dotted `$set`, which never touches `_id`)
+       * bakes a spurious ObjectId into `settings.payroll._id` on save. No
+       * code path does that today, but a seed script or import utility could.
+       */
+      payroll: {
+        type: {
+          lateGraceMinutes: { type: Number, default: 10, min: 0, max: 720 },
+          latesPerDayCut: { type: Number, default: 3, min: 0, max: 31 },
+          absenceDeduction: { type: String, enum: ['full_day', 'none'], default: 'full_day' },
+          halfDayThresholdHours: { type: Number, default: 4, min: 0, max: 24 },
+          overtimeMultiplier: { type: Number, default: 1.5, min: 0, max: 5 },
+          paidLeavePerYear: { type: Number, default: 12, min: 0, max: 365 },
+          leaveResetOn: {
+            type: String,
+            enum: ['financial_year', 'calendar_year', 'joining_anniversary'],
+            default: 'financial_year',
+          },
+          monthlyDaysBasis: { type: String, enum: ['calendar', 'fixed_30'], default: 'calendar' },
+          advanceRecoveryMode: { type: String, enum: ['full', 'capped_percent'], default: 'full' },
+          advanceRecoveryMaxPercent: { type: Number, default: 50, min: 0, max: 100 },
+        },
+        default: undefined,
+        _id: false,
+      },
     },
     onboarding: {
       phase: {
@@ -612,6 +816,12 @@ const RestaurantSchema = new Schema(
         label: { type: String, required: true, maxlength: 4 },
         registeredAt: { type: Date, default: Date.now },
         lastSeenAt: { type: Date },
+        /**
+         * Which service area this POS device sells from. Counter orders carry no
+         * table, so the device is the only thing that can say whether a sale was
+         * rung at the Main counter or the Toy shop.
+         */
+        areaName: { type: String },
       }],
       default: [],
     },
@@ -632,10 +842,106 @@ const RestaurantSchema = new Schema(
          * would wipe the assignment and collapse KOT routing back to one printer.
          */
         printerKeysManual: { type: Boolean, default: false },
+        /**
+         * This device's LAN IPv4 addresses, as it last reported them. Read by the
+         * dashboard so a tablet can cache the hub's address while the network is
+         * still up — see docs/superpowers/specs/2026-09-02-offline-hub-design.md §5.
+         * Advisory only: an address here is where the agent WAS, not proof it is
+         * reachable now, and DHCP can move it (see the printer-DHCP history).
+         */
+        lanAddresses: { type: [String], default: undefined },
+        /**
+         * The shop snapshot (menu, tables, staff roster) this device is currently
+         * holding, and when it fetched it — reported on `agent:hello` (order.socket.js)
+         * the same way `lanAddresses` is.
+         *
+         * The WRITE is not scoped to the designated hub: it lands on whichever
+         * paired agent's own `printAgents.token` sent the hello, same as any other
+         * agent:hello field. A print agent in the kitchen never actually gets handed
+         * a snapshot to report (hubSnapshot.controller.js's `isDesignatedHub` sees to
+         * that), but if the owner moves the hub role elsewhere, the demoted agent's
+         * next hello reports `snapshotVersion: null` here — see
+         * print-agent-desktop/src/hub/snapshotStore.js's `deleteSnapshot` and
+         * lifecycle.js's role-lost handling — clearing the stale value rather than
+         * leaving it to look current.
+         *
+         * Only the READ is scoped to the current hub: this is the ONLY channel that
+         * reaches an owner reading Settings while still online (the hub's own
+         * `/__hub` marker is same-origin only when the SPA is being SERVED by the
+         * hub, which an HTTPS cloud session never is — mixed content), and
+         * GET /restaurants/me/hub (hubDesignation.controller.js) reads it ONLY off
+         * the entry matching `hub.agentId`, ignoring whatever any other paired
+         * agent last reported.
+         */
+        snapshotVersion: { type: String, maxlength: 64 },
+        snapshotAt: { type: Date },
+        /**
+         * The dashboard build this device holds on disk and can serve during an
+         * outage — null when it holds none.
+         *
+         * Declared here deliberately: an undeclared subdocument field is dropped by
+         * Mongoose on save WITHOUT an error, which is how a session `maxAmount` was
+         * silently discarded and billed customers the wrong amount (fixed 2026-09-04,
+         * same week). A field the agent reports but the schema does not know is a
+         * field that never arrives.
+         *
+         * It exists because `snapshotVersion` alone made a broken hub look healthy: a
+         * connected agent with a fresh snapshot and NO bundle cannot serve the
+         * dashboard at all, which is the one thing a hub is for.
+         */
+        bundleVersion: { type: String, maxlength: 64 },
+        /**
+         * What this device is still holding in its own `oplog.jsonl`, as it last
+         * reported on `agent:hello` — `undrainedOps` is orders not yet delivered to
+         * the cloud, `deadLetteredOps` orders the cloud refused outright and that
+         * will never drain on their own (print-agent-desktop/src/hub/opLog.js).
+         *
+         * Reported by EVERY paired agent and read back for EVERY agent, unlike
+         * `snapshotVersion` whose read is scoped to the designated hub. That is
+         * deliberate: the case this exists for is a machine that USED to be the hub.
+         * If the owner moves the role while a shift's takings sit undrained, the old
+         * counter PC is the one thing nobody is looking at, and scoping the read to
+         * the current designation would hide exactly that.
+         */
+        undrainedOps: { type: Number, default: 0, min: 0 },
+        deadLetteredOps: { type: Number, default: 0, min: 0 },
         lastSeenAt: { type: Date },
         createdAt: { type: Date, default: Date.now },
       }],
       default: [],
+    },
+    /**
+     * Which paired agent acts as the shop's offline hub, and on what port.
+     *
+     * Exactly ONE, designated here rather than elected on the LAN. Two hubs would
+     * mean two op-logs and a shop split in half at the end of the shift; the same
+     * shape as the bug where five copies of the agent printed every ticket five
+     * times. Designating from the cloud is authoritative, needs no LAN election
+     * protocol, and matches how comparable products are configured at install.
+     */
+    hub: {
+      agentId: { type: String, default: null },
+      port: { type: Number, default: 7180, min: 1024, max: 65535 },
+      designatedAt: { type: Date, default: null },
+      /**
+       * The machine that held the role immediately before this one, and when it
+       * lost it.
+       *
+       * A demoted hub is usually still holding a shift. Its op-log is the only
+       * copy of those punches — IndexedDB is per-origin, so the tablets that made
+       * them cannot see them from the cloud — and hub-replay used to 403 the
+       * moment the role moved, stranding real takings on a machine that had no
+       * way to deliver them. These two fields let it keep draining for 24 hours
+       * (HUB_DEMOTION_GRACE_MS, hubReplay.controller.js).
+       *
+       * This widens only WHICH AGENT MAY DELIVER. Every per-op check still runs —
+       * the roster resolution in particular (hubActor.service.js), so a demoted
+       * machine can deliver what it holds and nothing more. Deliberately NOT read
+       * by `isDesignatedHub`: the snapshot carries password hashes and belongs to
+       * the current hub alone.
+       */
+      previousAgentId: { type: String, default: null },
+      demotedAt: { type: Date, default: null },
     },
     /**
      * Paired kitchen screens (Android TV). Deliberately NOT reused from printAgents[]:
@@ -664,6 +970,29 @@ const RestaurantSchema = new Schema(
          * a kitchen board and must stay one.
          */
         screen: { type: String, enum: ['kitchen', 'pickup'], default: 'kitchen' },
+        lastSeenAt: { type: Date },
+        createdAt: { type: Date, default: Date.now },
+      }],
+      default: undefined,
+    },
+    /**
+     * Paired HR self-marking kiosks — the shared counter tablets staff mark
+     * themselves on. Mirrors kdsDevices field for field, and for the same
+     * reason: the device is unattended between marks, so a 24h user JWT would
+     * drop it out mid-service and someone would retype a password on a shared
+     * screen.
+     *
+     * Security note: token is plaintext, parity with kdsDevices[].token.
+     * TODO(print-agent-v2): hash at rest alongside that migration.
+     */
+    hrKiosks: {
+      type: [{
+        _id: false,
+        token: { type: String, required: true },
+        // Required for the same reason as kdsDevices.deviceId: revocation
+        // $pulls by deviceId, and without it the row cannot be targeted.
+        deviceId: { type: String, required: true },
+        deviceLabel: { type: String, maxlength: 80 },
         lastSeenAt: { type: Date },
         createdAt: { type: Date, default: Date.now },
       }],
@@ -729,9 +1058,45 @@ const RestaurantSchema = new Schema(
     /** Owner-dismissable banner flags (key → bool). false = show banner; true = dismissed; absent = never shown. */
     dismissedFlags: { type: Schema.Types.Mixed, default: undefined },
     flags: {
+      /** Employee records + the daily attendance register (HRMS project A).
+       *  Stacks ON TOP of the `hr` plan feature — a Growth+ store still sees
+       *  nothing until this is switched on for it. New feature, ships dark,
+       *  Sip & Kush first; see src/scripts/set-store-flag.js. */
+      hrms: { type: Boolean, default: false },
       unifiedInventory: { type: Boolean, default: false },
       unifiedInventoryPage: { type: Boolean, default: false },
       spotMapOrdering: { type: Boolean, default: false },
+      /** Standalone /waitlist page. The queue UI has only ever lived inside Table
+       *  map, which is hidden for cafe — so a cafe on Growth+ had the waitlist
+       *  feature and no door to it. Off everywhere until switched on per outlet. */
+      cafeWaitlist: { type: Boolean, default: false },
+      /** Fast POS can ring a dish that is not on the menu — a typed name and a
+       *  typed price. Off by default and owner/manager only: a free-text price
+       *  field is the classic POS theft vector, so it is granted per store, never
+       *  assumed. See docs/superpowers/specs/2026-08-22-open-items-design.md. */
+      openItems: { type: Boolean, default: false },
+      /** Live takeaway cards render BELOW the spot tiles instead of above them.
+       *  Per-store: a table-led outlet wants the floor first and takeaway as a
+       *  footnote, while a takeaway-led one wants the opposite, and there is no
+       *  right answer to hardcode. */
+      spotMapTakeawayBelow: { type: Boolean, default: false },
+      /** A spot with a SHORT label of its own shows that label on its tile instead
+       *  of its number — Jalaram's takeaway row reads P1..P10, not 61..70. Per
+       *  store: 119 spots across 30 outlets already carry a label and most were
+       *  never meant for the tile. SpotGrid also caps the length, so a long one
+       *  ("Counter Pickup") can never break the tile even where this is on. */
+      spotMapShortLabels: { type: Boolean, default: false },
+      /** Bigger spot tiles on the grid — fewer per row, larger type. Jalaram's
+       *  tablets fall under Tailwind's md breakpoint even in a 4-column layout,
+       *  making each tile cramped; this drops mobile 4->3 cols and desktop/
+       *  landscape 6->5, with type sized up to match. Per store: every other
+       *  outlet's floor plan is tuned for the tile size it already has. */
+      spotMapLargeTiles: { type: Boolean, default: false },
+      /** Spot map groups tiles by `Table.floorOrWing` (named halls) instead of the
+       *  AC/Non-AC pair. Per-store opt-in: four outlets already name their areas for
+       *  printer routing, and switching them all over at once would rearrange a live
+       *  floor plan nobody asked to have rearranged. */
+      spotMapAreaSections: { type: Boolean, default: false },
       inventoryHome: { type: Boolean, default: false },
       /** Shows the POS ⇄ Pickup-board switch on the full-screen POS (/pos). Per-store opt-in. */
       pickupBoard: { type: Boolean, default: false },
@@ -748,8 +1113,45 @@ const RestaurantSchema = new Schema(
        * a stray printerKey can never quietly split a live kitchen's slips in two.
        */
       kotStationRouting: { type: Boolean, default: false },
+      /**
+       * Bills and the fallback KOT follow the area an order came from, instead of
+       * the single global `bill` / `kot` pair. OFF everywhere: an outlet that has
+       * not defined areas must print exactly what it prints today.
+       */
+      areaPrinterRouting: { type: Boolean, default: false },
       /** Shows the Smart Features settings screen. Off everywhere until piloted. */
       smartFeatures: { type: Boolean, default: false },
+      /**
+       * Surfaces running offers on the customer PWA's menu page, and narrows the
+       * cart's "Available offers" list to the only two types it can honour
+       * (percentage | fixed).
+       *
+       * OFF means today's behaviour exactly: the cart lists every live offer with
+       * an Apply button — including combos, which are applied automatically at
+       * checkout and whose manual application REJECTS the order when the cart is
+       * incomplete, and price_overrides, which are already in the dish price and
+       * so apply ₹0. Both traps stay until a store is opted in.
+       */
+      offersOnMenu: { type: Boolean, default: false },
+      /**
+       * Swiggy/Zomato row geometry on the customer menu: text left, a 96px image
+       * right, and ADD riding on the image instead of costing its own row. Measured
+       * on a 59-dish menu, a row goes from 260px (240px card + 20px gap) to 129px
+       * with its own divider — 2.02x the dishes per screen, so a 375x667 phone
+       * shows four instead of two. Dishes with size variants stop showing inline chips and hand the choice
+       * to ItemDetailSheet, which is a real change to how those dishes are added —
+       * hence the opt-in. AC/non-AC zone pricing is unaffected either way.
+       */
+      compactMenuRows: { type: Boolean, default: false },
+      /**
+       * Moves category navigation from the sticky top chip rail into the bottom bar,
+       * beside Call waiter / Need assistance — a "Menu" button opening a sheet that
+       * lists every category with its dish count. The chip rail sits at the furthest
+       * point from the thumb on a tall phone and hides a dozen categories behind a
+       * horizontal scroll. Independent of compactMenuRows so either can be rolled
+       * back without the other.
+       */
+      categoryJumpBar: { type: Boolean, default: false },
       /**
        * The kitchen-board changes that are visible without anyone opting in: the
        * Queue Board splitting on chef capacity, station tabs on the plain board,
@@ -799,7 +1201,38 @@ const RestaurantSchema = new Schema(
       dailyRegisterV2: { type: Boolean, default: false },
       /** Operations processes: the Ops tab, its builder and daily runs. Per-store opt-in. */
       ops: { type: Boolean, default: false },
+      /** The LAN hub (offline Phase 2). Off everywhere until switched on per outlet —
+       *  see docs/superpowers/specs/2026-09-02-offline-hub-design.md §14. */
+      offlineHub: { type: Boolean, default: false },
+      /**
+       * Failed-print alert banner + one-tap reprint. A failed agent ack (or a job
+       * queued with no agent connected) raises `print:failed` to staff screens,
+       * and /print-jobs/* lists, reprints and dismisses those jobs. OFF means no
+       * new socket events, the endpoints answer 404, and no banner — printing
+       * itself is identical either way. Plan: 2026-09-19-print-failure-alert.md.
+       */
+      printFailureAlerts: { type: Boolean, default: false },
     },
+    /**
+     * Printer reroutes set from the failed-print banner (flags.printFailureAlerts):
+     * while one is active (expiresAt > now), NEW jobs for `fromKey` are queued to
+     * `toKey` instead (services/printRedirect.service.js, resolved in
+     * queuePrintJob). One per fromKey, no chains, expires at the end of the
+     * business day it was set in. Inert while the flag is off.
+     */
+    printRedirects: {
+      type: [{
+        _id: false,
+        fromKey: { type: String, required: true },
+        toKey: { type: String, required: true },
+        setBy: { type: Schema.Types.ObjectId },
+        setAt: { type: Date },
+        expiresAt: { type: Date, required: true },
+      }],
+      default: [],
+    },
+    /** Compare-and-set counter for printRedirects: two tills changing reroutes at once cannot lose one. */
+    printRedirectsRev: { type: Number, default: 0 },
     // Mutable de-dup state for cash-register open/close reminders — the business-day
     // key (YYYY-MM-DD) each reminder was last sent, so we push at most once per day.
     cashRegisterReminderState: {
@@ -894,6 +1327,13 @@ RestaurantSchema.index({ 'printAgents.token': 1 }, { sparse: true });
  *  Sparse — only restaurants with paired screens are indexed. */
 RestaurantSchema.index({ 'kdsDevices.token': 1 }, { unique: true, sparse: true });
 
+/** Unique multikey index on hrKiosks[].token — requireHrKiosk resolves this token
+ *  to a tenant on every mark, so a collision (e.g. a restaurant doc cloned for a
+ *  chain-branch seed, carrying its hrKiosks along) would silently let a tablet in
+ *  outlet A write attendance into outlet B. Same reasoning, same shape, as the
+ *  kdsDevices.token index directly above. */
+RestaurantSchema.index({ 'hrKiosks.token': 1 }, { unique: true, sparse: true });
+
 /** Connect: unique multikey index on connectAgents[].token — collisions across tenants must fail loudly at write time. */
 RestaurantSchema.index({ 'connectAgents.token': 1 }, { unique: true, sparse: true });
 
@@ -930,5 +1370,8 @@ RestaurantSchema.pre('validate', function clearInvalidLocation(next) {
 });
 
 RestaurantSchema.index({ location: '2dsphere' }, { sparse: true });
+
+// PERF-005: cached session / plan lookups (services/authCache.js) are invalidated on write.
+RestaurantSchema.plugin(planCacheInvalidation);
 
 export default mongoose.model('Restaurant', RestaurantSchema);

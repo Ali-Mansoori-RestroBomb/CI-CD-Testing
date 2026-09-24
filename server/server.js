@@ -18,7 +18,8 @@ import { attachOrderSocket } from './src/sockets/order.socket.js';
 import { attachFinderSocket } from './src/sockets/finder.socket.js';
 import { setIO } from './src/sockets/io.js';
 import { setPrinterIo } from './src/services/printer.service.js';
-import { startComplaintEscalationCron, startWhatsAppReviewNudgeCron, startDigestCron, startMarketingWeeklyReportCron, startMarketingWinbackCron, startMoodPresetsCron, startPaymentTimeoutCron, startTableSessionIdleCron, startWaveFireInterval, startDelayNotificationCron, startCooccurrenceCron, startStockResetCron, startFrequentItemsCron, startPeakHourPrepWhatsAppCron, startDailyPulseCron, startAwarenessProfileCron, startDeadHourOfferCron, startChurnScanCron, startPrepPredictorCron, startHealthScoreCron, startAlertCron, startOverdueCron, startMrrSnapshotCron, startDailyStockReminderCron, startMissedRegisterCron, startCashRegisterReminderCron, startInventoryAlertScanCron, startSessionCleanupCron, startAggregatorPollingCron, startAggregatorReconcileCron, startDynoStalePendingCron, startManualAvailabilityExpiryCron, startOrphanRecipeCleanupCron } from './src/services/cron.service.js';
+import { startComplaintEscalationCron, startWhatsAppReviewNudgeCron, startDigestCron, startMarketingWeeklyReportCron, startMarketingWinbackCron, startMoodPresetsCron, startPaymentTimeoutCron, startTableSessionIdleCron, startTokenRolloverCron, startAttendanceLockCron, startSelfiePurgeCron, startWaveFireInterval, startDelayNotificationCron, startCooccurrenceCron, startStockResetCron, startFrequentItemsCron, startPeakHourPrepWhatsAppCron, startDailyPulseCron, startAwarenessProfileCron, startDeadHourOfferCron, startChurnScanCron, startPrepPredictorCron, startHealthScoreCron, startAlertCron, startOverdueCron, startMrrSnapshotCron, startDailyStockReminderCron, startCashRegisterReminderCron, startInventoryAlertScanCron, startSessionCleanupCron, startAggregatorPollingCron, startAggregatorReconcileCron, startDynoStalePendingCron, startManualAvailabilityExpiryCron, startOrphanRecipeCleanupCron, startMissedRegisterCron } from './src/services/cron.service.js';
+import { attachRedirectInvalidation } from './src/services/printRedirect.service.js';
 import { startNotificationCron } from './src/services/notificationCron.service.js';
 
 const PORT = process.env.PORT || 5000;
@@ -68,6 +69,9 @@ setIO(io);
 attachOrderSocket(io);
 attachFinderSocket(io, { groupColl: () => mongoose.connection.db.collection('finder_groups') });
 setPrinterIo(io);
+// Failed-print reroutes: every process drops its cached redirects when any
+// process changes them (cluster mode; a no-op on the in-memory adapter).
+attachRedirectInvalidation(io);
 
 connectDB().then(() => {
   // Dev opt-out: a local server sharing prod Mongo must NOT run crons (they would
@@ -75,7 +79,9 @@ connectDB().then(() => {
   // Accept both DISABLE_CRONS=true and =1 — the npm dev script sets 1, and the old
   // 'true'-only check silently ran every cron in dev for months.
   const cronsDisabled = ['true', '1'].includes(String(process.env.DISABLE_CRONS || '').toLowerCase());
-  const runCrons = (!cluster.isWorker || cluster.worker.id === 1) && !cronsDisabled;
+  // IS_CRON_WORKER, not cluster.worker.id === 1 — see cluster.js for why the
+  // id itself is unsafe to gate on across a crash-respawn.
+  const runCrons = (!cluster.isWorker || process.env.IS_CRON_WORKER === '1') && !cronsDisabled;
   if (runCrons) {
     startComplaintEscalationCron();
     startWhatsAppReviewNudgeCron();
@@ -85,6 +91,7 @@ connectDB().then(() => {
     startMoodPresetsCron();
     startPaymentTimeoutCron();
     startTableSessionIdleCron(io);
+    startTokenRolloverCron(io);
     startWaveFireInterval(io);
     startDelayNotificationCron();
     startCooccurrenceCron();
@@ -110,6 +117,8 @@ connectDB().then(() => {
     startDynoStalePendingCron();
     startManualAvailabilityExpiryCron();
     startOrphanRecipeCleanupCron();
+    startAttendanceLockCron();
+    startSelfiePurgeCron();
     startNotificationCron(io);
     // Reconnect previously-linked WhatsApp numbers (staggered, non-blocking). Only the
     // primary worker owns the in-process Baileys sessions — same gating as the crons.

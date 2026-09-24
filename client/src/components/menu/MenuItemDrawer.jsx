@@ -28,7 +28,6 @@ const BLANK = {
   prepTime: 10,
   sortOrder: 0,
   courseOrder: 3,
-  stationName: '',
   priceVariants: [],
   variantType: '',
   ingredients: '',
@@ -37,6 +36,7 @@ const BLANK = {
   unavailableReason: '',
   isTodaysSpecial: false,
   isChefSpecial: false,
+  taxExempt: false,
   serviceTypes: [...SERVICE_TYPES],
   isManualBestseller: false,
   isLimitedTime: false,
@@ -68,7 +68,6 @@ function seedFromItem(item, mode) {
     prepTime: item.prepTime ?? 10,
     sortOrder: item.sortOrder ?? 0,
     courseOrder: item.courseOrder ?? 3,
-    stationName: item.stationName || '',
     priceVariants: Array.isArray(item.priceVariants) && item.priceVariants.length > 0
       ? item.priceVariants.map((v) => ({
           key: v.key,
@@ -86,6 +85,7 @@ function seedFromItem(item, mode) {
     unavailableReason: isEdit ? (item.unavailableReason || '') : '',
     isTodaysSpecial: item.isTodaysSpecial === true,
     isChefSpecial: item.isChefSpecial === true,
+    taxExempt: item.taxExempt === true,
     // Absent means all three, so an untouched item shows every box ticked.
     serviceTypes: Array.isArray(item.serviceTypes) && item.serviceTypes.length > 0
       ? item.serviceTypes
@@ -373,7 +373,6 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
       prepTime: Number(form.prepTime) || 10,
       sortOrder: Number(form.sortOrder) || 0,
       courseOrder: Number(form.courseOrder) || 3,
-      stationName: form.stationName?.trim() || undefined,
       imageUrl: form.imageUrl || undefined,
       priceVariants: priceVariants && priceVariants.length > 0 ? priceVariants : undefined,
       variantType: form.variantType && ['portion', 'zone', 'serving', 'piece', 'custom'].includes(form.variantType) ? form.variantType : undefined,
@@ -383,13 +382,20 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
       unavailableReason: form.unavailableReason?.trim()?.slice(0, 100) || undefined,
       isTodaysSpecial: !!form.isTodaysSpecial,
       isChefSpecial: !!form.isChefSpecial,
+      taxExempt: !!form.taxExempt,
       // null when everything is ticked, so an unrestricted item keeps NO field
       // rather than storing a full array — one meaning, one encoding.
       serviceTypes: form.serviceTypes.length === SERVICE_TYPES.length ? null : form.serviceTypes,
       isManualBestseller: !!form.isManualBestseller,
       isLimitedTime: !!form.isLimitedTime,
       limitedUntil: form.isLimitedTime && form.limitedUntil ? new Date(form.limitedUntil).toISOString() : undefined,
-      modifierGroups: Array.isArray(form.modifierGroups) && form.modifierGroups.length > 0
+      // Always send the real array, including an EMPTY one — collapsing an empty
+      // array to `undefined` here used to mean "remove the last add-on group and
+      // Save" silently omitted modifierGroups from the request body entirely
+      // (JSON.stringify drops undefined keys), so the server's allow-list update
+      // (`if (updates[k] !== undefined) filtered[k] = updates[k]`) never touched
+      // the field and the old groups stayed in place despite a 200 response.
+      modifierGroups: Array.isArray(form.modifierGroups)
         ? form.modifierGroups.map((g) => ({
             id: (g.id || '').trim() || `g_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
             name: (g.name || '').trim() || 'Option',
@@ -547,6 +553,32 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
               onChange={(e) => patchForm((p) => ({ ...p, price: e.target.value }))}
               required={!usePriceVariants && !isChannelForm}
             />
+
+            {/*
+              Next to the price, not buried under "Specials", because it changes what
+              the customer pays. A sealed bottle sold at its printed MRP already has tax
+              in that number; adding the outlet's GST on top charges it twice.
+
+              The flag is snapshotted onto the order line at punch time, so ticking this
+              never re-taxes a bill that has already been printed or settled.
+            */}
+            <label className="flex cursor-pointer items-start gap-2 rounded-xl border border-gray-200 bg-surface-50 p-3">
+              <input
+                type="checkbox"
+                checked={!!form.taxExempt}
+                onChange={(e) => patchForm((p) => ({ ...p, taxExempt: e.target.checked }))}
+                className="mt-0.5 rounded border-gray-300"
+              />
+              <span className="min-w-0">
+                <span className="block text-sm font-bold text-gray-800">No GST on this item</span>
+                <span className="mt-0.5 block text-xs text-gray-500">
+                  For packaged goods sold at a printed MRP — bottled soft drinks, mineral
+                  water, branded snacks. Their price already includes tax, so the outlet&apos;s
+                  GST must not be added again. Leave this off for anything you make in the
+                  kitchen, including fresh juice, lassi and milkshakes.
+                </span>
+              </span>
+            </label>
 
             {/* Channel pricing — a different price when the dish is packed to go.
                 Its own box rather than another size template, because staff never pick
@@ -1231,21 +1263,6 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
                     </select>
                   </div>
                 </div>
-                {restaurant?.settings?.kitchen?.stations?.length > 0 && (
-                  <div>
-                    <label className="mb-1 block text-sm font-medium text-gray-700">{labels.station} (optional)</label>
-                    <select
-                      className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary-500 focus:ring-2 focus:ring-primary-500"
-                      value={form.stationName}
-                      onChange={(e) => patchForm((p) => ({ ...p, stationName: e.target.value }))}
-                    >
-                      <option value="">Auto (based on {labels.course.toLowerCase()})</option>
-                      {restaurant.settings.kitchen.stations.map((s) => (
-                        <option key={s.name} value={s.name}>{s.name}</option>
-                      ))}
-                    </select>
-                  </div>
-                )}
                 <div className="rounded-lg border border-gray-200 bg-gray-50 p-3">
                   <label className="flex items-center gap-2 cursor-pointer">
                     <input

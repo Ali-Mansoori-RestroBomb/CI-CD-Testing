@@ -24,14 +24,24 @@ export default function SettingsContent({ category, restaurant, refetch }) {
    * Shared save helper injected into every section's render context.
    * PATCH /restaurants/me, then refetch + success toast.
    * On failure, shows an error toast with the server message.
+   *
+   * RETURNS true on success and false on failure, and never rejects. A
+   * section holding optimistic local state cannot otherwise know a save
+   * failed: `refetch()` only runs on success, and re-syncing from a document
+   * whose value never changed does not move a local draft that did. Sections
+   * that ignore the return value behave exactly as before — but one that
+   * reverts must check `=== false`, not falsiness, so a stub returning
+   * undefined does not read as a failure.
    */
   const save = async (patchBody) => {
     try {
       await axios.patch('/restaurants/me', patchBody);
       refetch();
       notify('success', 'Saved');
+      return true;
     } catch (e) {
       notify('error', e?.response?.data?.error || 'Save failed');
+      return false;
     }
   };
 

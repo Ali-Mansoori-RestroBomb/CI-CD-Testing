@@ -30,7 +30,6 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const NOT_OUR_PRICING = {
   'data/advisorCards.js': 'demo brain cards about the restaurant’s own money — "₹6,400 locked", "₹90/plate margin"',
   'components/site/panels.jsx': 'an illustrative bill — chai ₹60, vada pav ₹35',
-  'data/blog/posts.jsx': 'long-form copy about the industry; audited separately in lib/blog.test.js',
   'data/chotu.js': 'a guest’s table total inside a spoken example — "Total ₹840. Cash, UPI ya card?"',
 };
 

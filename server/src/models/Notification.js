@@ -1,14 +1,37 @@
 import mongoose from 'mongoose';
 
-const NOTIF_TYPES = ['pwa_order', 'order_punched', 'bill_asked', 'waiter_call', 'low_stock', 'expiring_stock', 'cash_register_open', 'cash_register_close', 'marketing_lead', 'voucher_expiring'];
+const NOTIF_TYPES = [
+  'pwa_order', 'order_punched', 'bill_asked', 'waiter_call', 'low_stock', 'expiring_stock',
+  'cash_register_open', 'cash_register_close', 'marketing_lead', 'voucher_expiring',
+  // Assigned tasks. This is a HARD enum: Notification.create with an unlisted
+  // type throws, and createNotification rethrows everything except a duplicate
+  // key — so a missing entry here 500s the request that assigned the task
+  // rather than quietly skipping the bell.
+  'ops_task_assigned', 'ops_task_submitted', 'ops_task_flagged',
+];
 
 const NotificationSchema = new mongoose.Schema({
   restaurantId: { type: mongoose.Schema.Types.ObjectId, ref: 'Restaurant', required: true, index: true },
+
+  /**
+   * The one person this notification is for, or null for the whole outlet.
+   *
+   * NULLABLE on purpose. Every notification that shipped before assigned tasks
+   * keeps null and stays restaurant-wide, so there is no migration and no
+   * behaviour change for orders, low stock or the register. A role-assigned
+   * task also writes null and correctly reaches the whole role.
+   *
+   * Without this the bell is restaurant-wide: one person's job pings twelve
+   * people, who then learn to ignore the bell — which degrades the EXISTING
+   * alerts that share it, not just the new ones.
+   */
+  userId: { type: mongoose.Schema.Types.ObjectId, default: null, index: true },
+
   type: { type: String, enum: NOTIF_TYPES, required: true },
   title: { type: String, required: true },
   body: { type: String, default: '' },
   severity: { type: String, enum: ['info', 'warning', 'high'], default: 'info' },
-  refType: { type: String, enum: ['order', 'session', 'ingredient', 'table', null], default: null },
+  refType: { type: String, enum: ['order', 'session', 'ingredient', 'table', 'ops_task', null], default: null },
   refId: { type: mongoose.Schema.Types.ObjectId, default: null },
   deepLink: { type: String, default: null },
   status: { type: String, enum: ['unread', 'read', 'resolved'], default: 'unread', index: true },

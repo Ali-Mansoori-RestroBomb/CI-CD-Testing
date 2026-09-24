@@ -17,6 +17,7 @@ import AskSpotlight from '../components/owner/AskSpotlight.jsx';
 import AskPanel from '../components/owner/AskPanel.jsx';
 import AgentStatusPill from '../components/owner/AgentStatusPill.jsx';
 import PrinterModeMigrationBanner from '../components/owner/PrinterModeMigrationBanner.jsx';
+import PrintFailureBanner from '../components/PrintFailureBanner.jsx';
 import { RestaurantProvider } from '../context/RestaurantContext.jsx';
 import ShortcutsPanel from '../components/owner/ShortcutsPanel.jsx';
 import useGoToShortcuts from '../hooks/useGoToShortcuts.js';
@@ -49,9 +50,19 @@ const NAV_GROUPS = [
     { to: '/dashboard', label: 'Dashboard', roles: ['owner', 'manager'] },
     { to: '/kitchen', label: 'Kitchen', cafeLabel: 'Pickup Board', cloudLabel: 'KDS', qsrLabel: 'Token Board', roles: ['owner', 'manager', 'supervisor', 'kitchen'] },
     { to: '/prep-today', label: "Today's prep", feature: 'inventory', roles: ['owner', 'manager'] },
-    { to: '/table-map', label: 'Table map', cafeLabel: 'Spot map', hideForCafe: true, hideForCloudKitchen: true, hideForQsr: true, hideForCounterToken: true, roles: ['owner', 'manager', 'supervisor', 'cashier', 'captain'] },
+    // `hideForSpotMapOrdering`: with that flag on, SpotMapRouteGate makes Fast POS
+    // BE the spot map, so this legacy screen is the same floor shown twice under
+    // two names. Cafe/QSR never hit this rule (their segment already hides the
+    // link) — it exists for a restro-segment outlet switched onto spot-map
+    // ordering, which was left with both "Spot map" and "Fast POS" in the nav.
+    { to: '/table-map', label: 'Table map', cafeLabel: 'Spot map', hideForCafe: true, hideForCloudKitchen: true, hideForQsr: true, hideForCounterToken: true, hideForSpotMapOrdering: true, roles: ['owner', 'manager', 'supervisor', 'cashier', 'captain'] },
     { to: '/take-order', cafeTo: '/qsr-pos', label: 'Take order', cafeLabel: 'Fast POS', cloudLabel: 'New order', hideForQsr: true, roles: ['owner', 'manager', 'supervisor', 'cashier', 'captain'] },
     { to: '/orders', label: 'Orders', roles: ['owner', 'manager', 'supervisor', 'captain'] },
+    // The queue used to live inside Table map, which is hidden for cafe — so a cafe
+    // on Growth+ held the `waitlist` feature with no way to reach it. Deliberately
+    // NOT segment-gated: an outlet on any segment can be given the standalone page
+    // by flipping the flag, without another code change.
+    { to: '/waitlist', label: 'Waitlist', feature: 'waitlist', flag: 'cafeWaitlist', roles: ['owner', 'manager', 'supervisor', 'cashier'] },
     { to: '/cash-register', label: 'Cash Register', feature: 'shiftReports', roles: ['owner', 'manager', 'cashier', 'supervisor'] },
     // Same role list as the server's requireOpsAccess (server/src/middleware/auth.middleware.js) —
     // building a checklist is owner/manager work, but DOING it is not. Flag-gated
@@ -94,6 +105,17 @@ const NAV_GROUPS = [
   { section: 'Team', links: [
     { to: '/staff', label: 'Team', roles: ['owner', 'manager'] },
     { to: '/riders', label: 'Riders', feature: 'delivery', roles: ['owner', 'manager'] },
+    // `feature` is the plan gate (Growth+), `flag` the per-outlet switch — both
+    // must be on, matching the server, where requirePlanFeature('hr') and
+    // requireHrFlag both sit in front of every /hr/* route. New feature, ships
+    // dark, Sip & Kush first.
+    { to: '/hr/attendance', label: 'Attendance', feature: 'hr', flag: 'hrms', roles: ['owner', 'manager'] },
+    { to: '/hr/people', label: 'People', feature: 'hr', flag: 'hrms', roles: ['owner', 'manager'] },
+    { to: '/hr/adjustments', label: 'Adjustments', feature: 'hr', flag: 'hrms', roles: ['owner', 'manager'] },
+    // Owner-only, unlike its three neighbours: the server refuses a manager on
+    // every payroll endpoint including the GETs, because each line carries a
+    // wage and `hr:view` cannot hide a column.
+    { to: '/hr/payroll', label: 'Payroll', feature: 'hr', flag: 'hrms', roles: ['owner'] },
   ]},
   { section: 'Guests', links: [
     { to: '/customers', label: 'Customers', roles: ['owner', 'manager'] },
@@ -179,6 +201,19 @@ export function buildSidebarGroups(restaurant, role, permissions) {
   const isCloudKitchen = restaurant?.segment === 'cloud_kitchen';
   const isQsr = restaurant?.segment === 'qsr';
   const serviceMode = restaurant?.settings?.serviceModel?.mode;
+  const spotMapOrdering = !!restaurant?.flags?.spotMapOrdering;
+  const hasFastPos = !!restaurant && hasPlanFeature(restaurant, 'fastPos');
+  // Super Flash POS (single-screen punch mode) only actually renders when
+  // BOTH settings agree: `/qsr-pos` has to be on the new SpotMapPage route
+  // (spotMapOrdering flag — SpotMapRouteGate.jsx) AND the store picked the
+  // Super Flash punch screen for its takeaway/token counter
+  // (settings.fastPos.punchScreen, only read by SpotMapPage when
+  // fastOrderMode === 'takeaway'). The nav label should say so — otherwise
+  // an owner who switched it on sees the exact same "Fast POS" label as
+  // every other store and has no on-screen confirmation anything changed.
+  const isSuperFlash = spotMapOrdering
+    && restaurant?.settings?.fastOrderMode === 'takeaway'
+    && restaurant?.settings?.fastPos?.punchScreen === 'super';
 
   return NAV_GROUPS.map((group) => {
     if (group.segment === 'qsr' && !isQsr) return null;
@@ -197,14 +232,29 @@ export function buildSidebarGroups(restaurant, role, permissions) {
       .filter((l) => !(isCloudKitchen && l.hideForCloudKitchen))
       .filter((l) => !(isQsr && l.hideForQsr))
       .filter((l) => !(serviceMode === 'counter_token' && l.hideForCounterToken))
+      .filter((l) => !(spotMapOrdering && l.hideForSpotMapOrdering))
       // An outlet on printed tickets has no board to link to. The mobile tab bar is
       // built from this same filtered list, so the supervisor's /kitchen tab goes too.
       .filter((l) => l.to !== '/kitchen' || kitchenDisplayEnabled(restaurant))
-      .map((l) => ({
-        ...l,
-        to: isCafe && l.cafeTo ? l.cafeTo : l.to,
-        label: isQsr && l.qsrLabel ? l.qsrLabel : isCloudKitchen && l.cloudLabel ? l.cloudLabel : isCafe && l.cafeLabel ? l.cafeLabel : l.label,
-      }));
+      .map((l) => {
+        // Fast POS stands in for Take order on ANY segment that has the
+        // feature, not just cafe. Otherwise `fastPos` is inert outside
+        // cafe/qsr: this swap was cafe-only and the feature-gated link in the
+        // QSR section is behind `segment: 'qsr'`, so a restro could be granted
+        // Fast POS with no way to reach it. It REPLACES rather than joins Take
+        // order — an outlet running the new POS should not be offered the old
+        // screen beside it.
+        const to = (isCafe || hasFastPos) && l.cafeTo ? l.cafeTo : l.to;
+        const baseLabel = isQsr && l.qsrLabel ? l.qsrLabel
+          : isCloudKitchen && l.cloudLabel && !hasFastPos ? l.cloudLabel
+          : (isCafe || hasFastPos) && l.cafeLabel ? l.cafeLabel
+          : l.label;
+        // Override, regardless of segment: whichever nav entry actually lands
+        // on /qsr-pos should say what it's about to show, once it's Super
+        // Flash POS rather than the plain "Fast POS" every other store gets.
+        const label = isSuperFlash && to === '/qsr-pos' ? 'Super Flash POS' : baseLabel;
+        return { ...l, to, label };
+      });
 
     if (filteredLinks.length === 0) return null;
 
@@ -401,9 +451,14 @@ export default function OwnerLayout() {
   // rendered straight over the top of the queue that is the entire point of the
   // role. The two guards were each asking a different question. Now they share
   // one answer.
-  const pinnedLanding = role === 'supervisor'
-    ? ((restaurant?.segment === 'cafe' || restaurant?.segment === 'qsr') ? '/qsr-pos' : '/take-order')
-    : PINNED_LANDING[role];
+  // A supervisor lands on whichever POS the sidebar actually offers. Reading it
+  // back off the nav rather than recomputing the segment rule is the same
+  // lesson as the comment above: the old `cafe||qsr ? /qsr-pos : /take-order`
+  // went stale the moment Fast POS became reachable on other segments, and
+  // pinned supervisors to a screen their own sidebar no longer had.
+  const navPaths = sidebarGroups.flatMap((g) => g.links.map((l) => l.to));
+  const posLanding = navPaths.find((to) => to === '/qsr-pos' || to === '/take-order');
+  const pinnedLanding = role === 'supervisor' ? (posLanding ?? '/take-order') : PINNED_LANDING[role];
   const reachablePaths = new Set([
     ...sidebarGroups.flatMap((g) => g.links.map((l) => l.to)),
     ...(EXTRA_ALLOWED_PATHS[role] || []),
@@ -416,9 +471,8 @@ export default function OwnerLayout() {
       ...(EXTRA_ALLOWED_PATHS[role] || []),
     ]);
     if (!allowed.has(location.pathname)) {
-      const cafeOrQsr = restaurant.segment === 'cafe' || restaurant.segment === 'qsr';
-      // Supervisor's landing is segment-dependent (cafe/qsr → Fast POS).
-      const pinned = role === 'supervisor' ? (cafeOrQsr ? '/qsr-pos' : '/take-order') : PINNED_LANDING[role];
+      // Same derivation as pinnedLanding above — off the nav, not the segment.
+      const pinned = role === 'supervisor' ? (posLanding ?? '/take-order') : PINNED_LANDING[role];
       // Sidebar first; then this role's own page even when the nav hides it —
       // a captain at a cafe outlet has room service hidden by segment, but that
       // queue is still the entire point of the role, so it beats a dead end.
@@ -550,6 +604,11 @@ export default function OwnerLayout() {
             agentStatusPill={<AgentStatusPill printerType={restaurant?.settings?.printerType} />}
             headerRight={askBarShown ? null : bellEl}
             groupBar={<GroupBanner />}
+            // Failed-print banner, only for stores with flags.printFailureAlerts.
+            // Deliberately on every OwnerLayout page INCLUDING /kitchen: the
+            // kitchen is who misses the tickets when the KOT printer stops
+            // (list-only for the kitchen role; paired TVs use KdsDeviceLayout).
+            alertBar={restaurant?.flags?.printFailureAlerts ? <PrintFailureBanner /> : null}
             topBar={askBarShown ? <div className="hidden md:block"><AskSpotlight onAsk={handleAskFromSpotlight} rightSlot={bellEl} /></div> : null}
             ticker={
               restaurant && ['owner', 'manager', 'cashier'].includes(role) && (

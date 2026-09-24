@@ -50,6 +50,10 @@ import {
   IconHome,
   IconGift,
   IconQr,
+  IconAttendance,
+  IconIdBadge,
+  IconAdjustments,
+  IconPayroll,
 } from '../icons/index.jsx';
 
 export const ICON_MAP = {
@@ -76,6 +80,10 @@ export const ICON_MAP = {
   '/rooms': IconRoom,
   '/room-orders': IconClipboardList,
   '/staff': IconTeam,
+  '/hr/attendance': IconAttendance,
+  '/hr/people': IconIdBadge,
+  '/hr/adjustments': IconAdjustments,
+  '/hr/payroll': IconPayroll,
   '/inventory': IconClipboardList,
   '/daily-stock': IconDailyRegister,
   '/shift-reports': IconChart,
@@ -231,7 +239,7 @@ function IconExpandRight() {
   );
 }
 
-export default function AppLayout({ sidebarGroups, sidebarLinks, brandName = 'RestroBomb', userEmail, planLabel, agentStatusPill, headerRight, ticker, topBar, groupBar, bottomTabs = [], mobileActions = null }) {
+export default function AppLayout({ sidebarGroups, sidebarLinks, brandName = 'RestroBomb', userEmail, planLabel, agentStatusPill, headerRight, ticker, topBar, groupBar, alertBar = null, bottomTabs = [], mobileActions = null }) {
   const logout = useAuthStore((s) => s.logout);
   const bottomNavHidden = useUiStore((s) => s.bottomNavHidden);
   const navigate = useNavigate();
@@ -499,6 +507,21 @@ export default function AppLayout({ sidebarGroups, sidebarLinks, brandName = 'Re
   return (
     <>
       <OfflineBanner />
+      {/* Operational alerts (a printer that stopped printing). Rendered OUTSIDE
+          <main> on purpose: the page scrolls the document, and main has
+          overflow-auto without a fixed height, so a sticky child of main would
+          stick to main — which never scrolls — and leave with the page. Here it
+          sticks to the document: under the fixed mobile app bar (top-14) on
+          phones, at the top on desktop, offset past the fixed sidebar (which
+          stacks above it, z-30). */}
+      {alertBar && (
+        <div
+          className="sticky top-14 z-20 md:top-0 md:pl-[var(--rb-content-left)] transition-[padding] duration-200 ease-in-out motion-reduce:transition-none"
+          style={{ '--rb-content-left': sidebarCollapsed ? '4rem' : '16rem' }}
+        >
+          {alertBar}
+        </div>
+      )}
       <div
       className="flex min-h-screen bg-surface-50"
       style={{ '--rb-content-left': sidebarCollapsed ? '4rem' : '16rem' }}
@@ -522,7 +545,16 @@ export default function AppLayout({ sidebarGroups, sidebarLinks, brandName = 'Re
       <main className={`flex-1 overflow-auto transition-[padding] duration-200 ease-in-out motion-reduce:transition-none ${sidebarCollapsed ? 'md:pl-16' : 'md:pl-64'}`}>
         {/* Mobile top app bar (md:hidden) — brand + page title + actions. Replaces the
             old in-content "Menu" button; navigation is the bottom bar + More sheet. */}
-        <MobileAppBar brandName={brandName} sidebarGroups={sidebarGroups} actions={mobileActions} />
+        {/* onMenu only for roles with no bottom bar (captain, kitchen). The More
+            sheet is otherwise reachable solely from that bar, and Log out lives
+            inside it — so those roles could not sign out at all. Roles that do
+            have the bar keep a single entry point, not two. */}
+        <MobileAppBar
+          brandName={brandName}
+          sidebarGroups={sidebarGroups}
+          actions={mobileActions}
+          onMenu={bottomTabs?.length ? undefined : () => setMoreOpen(true)}
+        />
         {/* Spacer occupies the fixed MobileAppBar's height (h-14) so content still starts
             below it. Mobile-only — the bar is md:hidden and fixed, so it's out of flow. */}
         <div className="h-14 md:hidden" aria-hidden="true" />

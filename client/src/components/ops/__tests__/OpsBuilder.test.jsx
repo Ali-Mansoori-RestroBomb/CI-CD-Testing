@@ -7,6 +7,20 @@ vi.mock('../../../api/ops.js', () => ({
   createOpsProcess: vi.fn(),
   updateOpsProcess: vi.fn(),
   deleteOpsProcess: vi.fn(),
+  // ADDED (assigned tasks): OpsPage now loads and renders the Tasks tab from
+  // this same module. vi.mock's factory REPLACES the module, so an export
+  // missing here is `undefined` at the call site, not a passthrough.
+  getOpsReport: vi.fn(),
+  listOpsAwards: vi.fn(),
+  createOpsAward: vi.fn(),
+  listOpsTasks: vi.fn(),
+  createOpsTask: vi.fn(),
+  updateOpsTask: vi.fn(),
+  submitOpsTask: vi.fn(),
+  reviewOpsTask: vi.fn(),
+  listOpsTaskTemplates: vi.fn(),
+  saveOpsTaskTemplate: vi.fn(),
+  deleteOpsTaskTemplate: vi.fn(),
 }));
 // ADDED (task-8 review round 2, Important 3): the brief's own test file never
 // mocked this, so `staff` was always `[]` and the "Team member" optgroup

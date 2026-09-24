@@ -1,12 +1,16 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { getAgentStatus } from '../../api/printAgent.js';
+import { isHubOrigin } from '../../services/hubOrigin.js';
 
 const LEGACY_VALUES = new Set(['lan', 'usb', 'local', 'network', 'browser']);
 
 export default function AgentStatusPill({ printerType }) {
   const [status, setStatus] = useState(null);
-  const isAgentMode = printerType === 'agent';
+  // The hub cannot answer print-agent status, so without this the empty fallback below
+  // paints a false red "No paired devices" while printing is in fact working.
+  const onHub = isHubOrigin();
+  const isAgentMode = printerType === 'agent' && !onHub;
   const isLegacy = LEGACY_VALUES.has(printerType);
 
   useEffect(() => {
@@ -17,8 +21,12 @@ export default function AgentStatusPill({ printerType }) {
       try {
         const data = await getAgentStatus();
         if (!cancelled) setStatus(data);
-      } catch {
-        if (!cancelled) setStatus({ agents: [], anyConnected: false, totalAgents: 0 });
+      } catch (err) {
+        if (cancelled) return;
+        // 403 = this role can't see printers. It won't change mid-session, so stop
+        // asking every 30s (prod logs showed it doing exactly that).
+        if (err?.response?.status === 403) { setStatus(null); return; }
+        setStatus({ agents: [], anyConnected: false, totalAgents: 0 });
       }
       if (!cancelled) timer = setTimeout(poll, 30_000);
     };

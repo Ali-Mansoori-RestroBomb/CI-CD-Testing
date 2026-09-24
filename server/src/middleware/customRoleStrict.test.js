@@ -152,4 +152,19 @@ describe('canAccessPath strict flag directly', () => {
     assert.equal(canAccessPath(['orders'], `/${RID}/unmapped`, 'GET'), true);
     assert.equal(canAccessPath(['orders'], `/${RID}/unmapped`, 'GET', { strict: true }), false);
   });
+
+  // F1 (I-1): the logo moved out of GET /me into GET /me/logo-print. A
+  // strict (from-scratch, #28) role that never ticked Settings still needs
+  // the receipt logo, same as it still gets GET /me itself.
+  test('strict GET /me/logo-print is allowed, same exemption as GET /me', () => {
+    assert.equal(canAccessPath(['orders'], '/me/logo-print', 'GET', { strict: true }), true);
+  });
+
+  test('the logo-print exemption does not widen to a write on the logo', () => {
+    assert.equal(canAccessPath(['orders'], '/me/logo', 'PUT', { strict: true }), false);
+  });
+
+  test('the logo-print exemption is GET-only', () => {
+    assert.equal(canAccessPath(['orders'], '/me/logo-print', 'POST', { strict: true }), false);
+  });
 });

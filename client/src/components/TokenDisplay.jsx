@@ -38,37 +38,65 @@ export default function TokenDisplay({ fullScreen = false }) {
   const socket = useSocket();
   const [readyTokens, setReadyTokens] = useState([]);
   const [makingTokens, setMakingTokens] = useState([]);
+  // Chimed-order tracking, and every list below, is keyed by the order's OWN id —
+  // never by the raw token number. A token/rollover renumber (see
+  // 2026-08-30-open-table-token-rollover-design.md) can change tokenNumber on an
+  // order that's already sitting in one of these lists; keying by token would
+  // orphan that entry (nothing removes "#47" once the order becomes "#12") and
+  // risk colliding with an unrelated order that already holds the new number.
   const lastChimedRef = useRef(new Set());
+
+  // Upsert one entry by order id: update in place if already tracked (keeping
+  // its original `at` so a renumber doesn't visually reorder the board),
+  // otherwise prepend a fresh one.
+  const upsertToken = (setList, id, fields) => {
+    setList((prev) => {
+      const idx = prev.findIndex((t) => t.id === id);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = { ...prev[idx], ...fields };
+        return next;
+      }
+      return [{ id, at: Date.now(), ...fields }, ...prev].slice(0, MAX_TOKENS);
+    });
+  };
 
   const handleOrderReady = useCallback((order) => {
     if (order?.orderType !== 'counter') return;
+    const id = order._id;
     const token = order.tokenNumber || order.orderNumber;
-    if (!token) return;
+    if (!id || !token) return;
     const isTakeaway = order.isTakeaway === true;
-    if (!lastChimedRef.current.has(token)) {
-      lastChimedRef.current.add(token);
+    if (!lastChimedRef.current.has(id)) {
+      lastChimedRef.current.add(id);
       playPickupChime();
     }
-    setReadyTokens((prev) => {
-      if (prev.some((t) => t.token === token)) return prev;
-      return [{ token, isTakeaway, at: Date.now(), selfOrder: order.intake === 'self_qr', paid: tokenPaidState(order) === 'paid' }, ...prev].slice(0, MAX_TOKENS);
-    });
-    setMakingTokens((prev) => prev.filter((t) => t.token !== token));
+    upsertToken(setReadyTokens, id, { token, isTakeaway, selfOrder: order.intake === 'self_qr', paid: tokenPaidState(order) === 'paid' });
+    setMakingTokens((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
   const handleOrderUpdated = useCallback((order) => {
     if (order?.orderType !== 'counter') return;
+    const id = order._id;
     const token = order.tokenNumber || order.orderNumber;
-    if (!token) return;
+    if (!id || !token) return;
     const isTakeaway = order.isTakeaway === true;
+    const fields = { token, isTakeaway, selfOrder: order.intake === 'self_qr', paid: tokenPaidState(order) === 'paid' };
     if (order.status === 'preparing') {
-      setMakingTokens((prev) => {
-        if (prev.some((t) => t.token === token)) return prev;
-        return [{ token, isTakeaway, at: Date.now(), selfOrder: order.intake === 'self_qr', paid: tokenPaidState(order) === 'paid' }, ...prev].slice(0, MAX_TOKENS);
-      });
+      upsertToken(setMakingTokens, id, fields);
+    } else if (order.status === 'ready') {
+      // Already-ready order (e.g. a renumber while it's sitting unclaimed) —
+      // keep its displayed token in sync without re-chiming or duplicating it.
+      upsertToken(setReadyTokens, id, fields);
+      setMakingTokens((prev) => prev.filter((t) => t.id !== id));
     } else if (order.status === 'served' || order.status === 'delivered') {
-      setReadyTokens((prev) => prev.filter((t) => t.token !== token));
-      setMakingTokens((prev) => prev.filter((t) => t.token !== token));
+      setReadyTokens((prev) => prev.filter((t) => t.id !== id));
+      setMakingTokens((prev) => prev.filter((t) => t.id !== id));
+    } else {
+      // Any other in-flight status change (e.g. a renumber while still
+      // 'received') — sync the token on whichever list already has it.
+      setMakingTokens((prev) => (prev.some((t) => t.id === id) ? prev.map((t) => (t.id === id ? { ...t, ...fields } : t)) : prev));
+      setReadyTokens((prev) => (prev.some((t) => t.id === id) ? prev.map((t) => (t.id === id ? { ...t, ...fields } : t)) : prev));
     }
   }, []);
 
@@ -86,20 +114,21 @@ export default function TokenDisplay({ fullScreen = false }) {
         const making = [];
         const ready = [];
         for (const o of data?.orders || []) {
+          const id = o._id;
           const token = o.tokenNumber || o.orderNumber;
-          if (!token) continue;
-          const entry = { token, isTakeaway: o.isTakeaway === true, at: Date.now(), selfOrder: o.intake === 'self_qr', paid: tokenPaidState(o) === 'paid' };
-          if (o.status === 'ready') { ready.push(entry); lastChimedRef.current.add(token); }
+          if (!id || !token) continue;
+          const entry = { id, token, isTakeaway: o.isTakeaway === true, at: Date.now(), selfOrder: o.intake === 'self_qr', paid: tokenPaidState(o) === 'paid' };
+          if (o.status === 'ready') { ready.push(entry); lastChimedRef.current.add(id); }
           else if (o.status === 'preparing') making.push(entry);
         }
         // Socket events may have landed while the fetch was in flight — keep those.
         setReadyTokens((prev) => {
-          const seen = new Set(prev.map((t) => t.token));
-          return [...prev, ...ready.filter((t) => !seen.has(t.token))].slice(0, MAX_TOKENS);
+          const seen = new Set(prev.map((t) => t.id));
+          return [...prev, ...ready.filter((t) => !seen.has(t.id))].slice(0, MAX_TOKENS);
         });
         setMakingTokens((prev) => {
-          const seen = new Set(prev.map((t) => t.token));
-          return [...prev, ...making.filter((t) => !seen.has(t.token))].slice(0, MAX_TOKENS);
+          const seen = new Set(prev.map((t) => t.id));
+          return [...prev, ...making.filter((t) => !seen.has(t.id))].slice(0, MAX_TOKENS);
         });
       })
       .catch(() => {});
@@ -116,8 +145,8 @@ export default function TokenDisplay({ fullScreen = false }) {
     };
   }, [socket, restaurantId, handleOrderReady, handleOrderUpdated]);
 
-  const dismiss = (token) => {
-    setReadyTokens((prev) => prev.filter((t) => t.token !== token));
+  const dismiss = (id) => {
+    setReadyTokens((prev) => prev.filter((t) => t.id !== id));
   };
 
   if (readyTokens.length === 0 && makingTokens.length === 0 && !fullScreen) return null;
@@ -142,8 +171,8 @@ export default function TokenDisplay({ fullScreen = false }) {
           <div className="flex flex-wrap gap-3">
             {readyTokens.map((t) => (
               <button
-                key={t.token}
-                onClick={() => dismiss(t.token)}
+                key={t.id}
+                onClick={() => dismiss(t.id)}
                 className={`flex flex-col items-center justify-center rounded-xl border-2 border-green-400 bg-green-50 transition hover:bg-green-100 ${
                   fullScreen ? 'h-28 w-28' : 'h-20 w-20'
                 }`}
@@ -176,7 +205,7 @@ export default function TokenDisplay({ fullScreen = false }) {
           <div className="flex flex-wrap gap-2">
             {makingTokens.map((t) => (
               <div
-                key={t.token}
+                key={t.id}
                 className={`flex flex-col items-center justify-center rounded-lg border border-blue-200 bg-blue-50 ${
                   fullScreen ? 'h-16 w-16' : 'h-12 w-12'
                 }`}

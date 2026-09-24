@@ -20,6 +20,7 @@ import menuRoutes from './routes/menu.routes.js';
 import offlineRoutes from './routes/offline.routes.js';
 import whatsappRoutes from './routes/whatsapp.routes.js';
 import orderRoutes from './routes/order.routes.js';
+import printJobsRoutes from './routes/printJobs.routes.js';
 import reviewRoutes from './routes/review.routes.js';
 import complaintRoutes from './routes/complaint.routes.js';
 import supportTicketRoutes from './routes/supportTicket.routes.js';
@@ -49,6 +50,7 @@ import giveawayReportRoutes from './routes/giveawayReport.routes.js';
 import offerReportRoutes from './routes/offerReport.routes.js';
 import expensesRoutes from './routes/expenses.routes.js';
 import opsRoutes from './routes/ops.routes.js';
+import hrRoutes, { publicHrKioskRouter } from './routes/hr.routes.js';
 import brainRoutes from './routes/brain.routes.js';
 import brainInternalRoutes from './routes/brain.internal.routes.js';
 import comboTemplateRoutes from './routes/comboTemplate.routes.js';
@@ -67,6 +69,9 @@ import { kdsBootstrapRouter } from './routes/kdsBootstrap.routes.js';
 import notificationRoutes from './routes/notification.routes.js';
 import connectRoutes from './routes/connect.routes.js';
 import connectFunnelRoutes from './routes/connectFunnel.routes.js';
+import cmsBuildRouter from './routes/cmsBuild.routes.js';
+import cmsAuthRoutes from './routes/cms.auth.routes.js';
+import cmsRoutes from './routes/cms.routes.js';
 import connectPairingRoutes, { claimRouter as connectPairClaimRouter } from './routes/connectPairing.routes.js';
 import brainExtensionRoutes from './routes/brainExtension.routes.js';
 import * as paymentWebhook from './controllers/payment.controller.js';
@@ -261,11 +266,36 @@ app.use(enforceViewOnly);
 app.use('/uploads', express.static(path.join(__dirname, '..', 'uploads')));
 
 const globalMax = Math.max(100, parseInt(process.env.RATE_LIMIT_GLOBAL_MAX, 10) || 300);
+
+/**
+ * Paths the global per-IP limiter must not count.
+ *
+ * The limiter keys on IP, and a restaurant is ONE IP: a dozen tablets, the KDS and the
+ * counter PC all sit behind the same NAT, so they share a single 300/min budget. That
+ * makes any burst from one device an outage for all the others.
+ *
+ * The offline hub's bundle sync is exactly such a burst — 174 files fetched back to
+ * back. It has its own dedicated per-IP limiters below (30/min for the manifest and
+ * snapshot, and a wider one for files), so counting it a SECOND time here bought no
+ * protection and cost the shop its tills: on 2026-09-04 Jalaram's hub reported
+ * "Bundle not refreshed: http-429" on every cycle and never once downloaded the
+ * dashboard, while staff reported tablets flipping to "Offline" at random — the same
+ * exhausted bucket, seen from both ends.
+ *
+ * `/health` stays exempt for the reason it always was: it is the offline detector's own
+ * probe, and rate-limiting it makes a working shop look disconnected.
+ */
+const GLOBAL_LIMIT_EXEMPT = [
+  '/api/v1/health',
+  '/api/v1/print-agent/hub-snapshot',
+  '/api/v1/print-agent/dashboard-bundle/manifest',
+  '/api/v1/print-agent/dashboard-bundle/file',
+];
 const limiter = rateLimit({
   windowMs: 60 * 1000,
   max: globalMax,
   message: { error: 'Too many requests' },
-  skip: (req) => req.path === '/api/v1/health',
+  skip: (req) => GLOBAL_LIMIT_EXEMPT.includes(req.path),
 });
 app.use(limiter);
 
@@ -297,6 +327,7 @@ app.use('/api/v1/restaurants', offlineRoutes);
 app.use('/api/v1/restaurants', whatsappRoutes);
 app.use('/api/v1/restaurants', menuTemplateRoutes);
 app.use('/api/v1/restaurants', orderRoutes);
+app.use('/api/v1/restaurants', printJobsRoutes);
 app.use('/api/v1/restaurants', reviewRoutes);
 app.use('/api/v1/restaurants', complaintRoutes);
 app.use('/api/v1/restaurants', supportTicketRoutes);
@@ -319,6 +350,8 @@ app.use('/api/v1/restaurants', giveawayReportRoutes);
 app.use('/api/v1/restaurants', offerReportRoutes);
 app.use('/api/v1/restaurants', expensesRoutes);
 app.use('/api/v1/restaurants', opsRoutes);
+app.use('/api/v1/restaurants', hrRoutes);
+app.use('/api/v1/hr-kiosk', publicHrKioskRouter);
 app.use('/api/v1/restaurants', brainRoutes);
 app.use('/api/v1/restaurants/:rid/brain', brainExtensionRoutes);
 app.use('/api/v1/restaurants', comboTemplateRoutes);
@@ -342,6 +375,9 @@ app.use('/api/v1/superadmin', superadminRoutes);
 app.use('/api/v1/superadmin', superadminAggregatorRoutes);
 app.use('/api/v1/superadmin', superadminWhatsappRoutes);
 app.use('/api/v1/superadmin/connect', connectFunnelRoutes);
+app.use('/api/v1/cms/build', cmsBuildRouter);
+app.use('/api/v1/cms/auth', cmsAuthRoutes);
+app.use('/api/v1/cms', cmsRoutes);
 app.post('/api/v1/orders', requireOrderQuota(), orderController.createOrder);
 const publicMax = Math.max(30, parseInt(process.env.RATE_LIMIT_PUBLIC_MAX, 10) || 200);
 const publicLimiter = rateLimit({
@@ -350,10 +386,11 @@ const publicLimiter = rateLimit({
   message: { error: 'Too many requests' },
   standardHeaders: true,
 });
-app.use('/api/v1/public', publicLimiter, paymentRoutes);
-app.use('/api/v1/public', publicLimiter, upsellRoutes);
-app.use('/api/v1/public', publicLimiter, publicRoutes);
-app.use('/api/v1/public', publicLimiter, marketingPublicRoutes);
+// PERF-010: ONE mount, so the limiter runs once per request. It used to sit in
+// front of each of the four routers, and a request that fell through to a later
+// router was counted once per mount — diners sharing a restaurant's Wi-Fi hit
+// 429 at a quarter of the intended rate. Router order is unchanged.
+app.use('/api/v1/public', publicLimiter, paymentRoutes, upsellRoutes, publicRoutes, marketingPublicRoutes);
 
 app.use((req, res) => {
   res.status(404).json({ error: 'Not found' });

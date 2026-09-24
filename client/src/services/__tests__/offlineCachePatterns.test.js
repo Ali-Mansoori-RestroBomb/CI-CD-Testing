@@ -24,6 +24,10 @@ describe('offline read cache coverage', () => {
     expect(isCacheableGet('/restaurants/abc123/orders')).toBe(true);
   });
 
+  it('covers the receipt logo, so browser-print stores keep it during an outage', () => {
+    expect(isCacheableGet('/restaurants/me/logo-print')).toBe(true);
+  });
+
   it('ignores unrelated reads', () => {
     expect(isCacheableGet('/restaurants/abc123/analytics/summary')).toBe(false);
     expect(isCacheableGet(undefined)).toBe(false);

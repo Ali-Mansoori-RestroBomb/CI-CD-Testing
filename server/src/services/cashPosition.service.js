@@ -4,6 +4,7 @@ import Expense from '../models/Expense.js';
 import Restaurant from '../models/Restaurant.js';
 import { tenderProjectStages } from '../utils/paymentTender.js';
 import { businessDayStartFor } from './drawerClose.service.js';
+import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
 
 const LIVE_STATUSES = ['received', 'preparing', 'ready', 'served', 'delivered', 'out_for_delivery'];
 const r2 = (n) => Math.round((n || 0) * 100) / 100;
@@ -25,7 +26,12 @@ export async function computeCashPosition(restaurantId) {
   const rid = new mongoose.Types.ObjectId(String(restaurantId));
   const rest = await Restaurant.findById(rid)
     .select('settings.businessDayStart settings.cashRegister.fixedFloat').lean();
-  const offsetMin = rest?.settings?.businessDayStart || 0;
+  // settings.businessDayStart is stored as a String ('00:00', '06:00', ...) — every
+  // other caller converts it via businessDayOffsetMinutes() before doing minutes
+  // arithmetic. Passing the raw string into businessDayStartFor's numeric offset
+  // produced an Invalid Date, and Mongo's $gte against it matched every document —
+  // cashInHand.today / cashInBank.today silently equalled the all-time total.
+  const offsetMin = businessDayOffsetMinutes(rest);
   const dayStart = businessDayStartFor(new Date(), offsetMin);
 
   // Sales, split-tender-aware, per method — all-time and today.

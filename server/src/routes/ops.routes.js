@@ -9,6 +9,10 @@ import { validateObjectId } from '../middleware/validateObjectId.js';
 // this file next.
 import * as processCtrl from '../controllers/opsProcess.controller.js';
 import * as run from '../controllers/opsRun.controller.js';
+import * as taskTpl from '../controllers/opsTaskTemplate.controller.js';
+import * as task from '../controllers/opsTask.controller.js';
+import * as report from '../controllers/opsReport.controller.js';
+import * as award from '../controllers/opsAward.controller.js';
 
 const router = express.Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
@@ -117,6 +121,40 @@ router.get('/:restaurantId/ops/processes', ...buildGate('restaurantId'), process
 router.post('/:restaurantId/ops/processes', ...buildGate('restaurantId'), processCtrl.createProcess);
 router.patch('/:restaurantId/ops/processes/:pid', ...buildGate('restaurantId', 'pid'), processCtrl.updateProcess);
 router.delete('/:restaurantId/ops/processes/:pid', ...buildGate('restaurantId', 'pid'), processCtrl.deleteProcess);
+
+/**
+ * Recurring standards. Designing one is owner/manager work, same as designing
+ * a process — so `buildGate`, not `buildAccessGate`.
+ */
+router.get('/:restaurantId/ops/task-templates', ...buildGate('restaurantId'), taskTpl.listTemplates);
+router.post('/:restaurantId/ops/task-templates', ...buildGate('restaurantId'), taskTpl.createTemplate);
+router.patch('/:restaurantId/ops/task-templates/:tplId', ...buildGate('restaurantId', 'tplId'), taskTpl.updateTemplate);
+router.delete('/:restaurantId/ops/task-templates/:tplId', ...buildGate('restaurantId', 'tplId'), taskTpl.deleteTemplate);
+
+/**
+ * Jobs. Creating and reviewing are owner/manager work; LISTING and SUBMITTING
+ * are not — the cashier, kitchen and captain all hand in their own work, so
+ * those two take the wider gate, exactly as ticking today's checklist does.
+ */
+router.get('/:restaurantId/ops/tasks', ...buildAccessGate('restaurantId'), task.listTasks);
+router.post('/:restaurantId/ops/tasks', ...buildGate('restaurantId'), task.createTask);
+router.patch('/:restaurantId/ops/tasks/:taskId', ...buildGate('restaurantId', 'taskId'), task.updateTask);
+router.post('/:restaurantId/ops/tasks/:taskId/submit', ...buildAccessGate('restaurantId', 'taskId'), task.submitTask);
+router.post('/:restaurantId/ops/tasks/:taskId/review', ...buildGate('restaurantId', 'taskId'), task.reviewTask);
+
+/**
+ * The Report tab. Owner/manager only — a cashier has no business reading the
+ * whole outlet's completion rates, and the per-person view names colleagues.
+ */
+router.get('/:restaurantId/ops/report', ...buildGate('restaurantId'), report.getReport);
+
+/**
+ * Recorded recognition. Owner/manager only — giving and taking back an award
+ * is their call, and the list names colleagues.
+ */
+router.get('/:restaurantId/ops/awards', ...buildGate('restaurantId'), award.listAwards);
+router.post('/:restaurantId/ops/awards', ...buildGate('restaurantId'), award.createAward);
+router.delete('/:restaurantId/ops/awards/:awardId', ...buildGate('restaurantId', 'awardId'), award.deleteAward);
 
 router.get('/:restaurantId/ops/today', ...buildAccessGate('restaurantId'), run.getToday);
 router.post(

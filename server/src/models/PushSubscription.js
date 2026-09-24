@@ -13,6 +13,14 @@ const PushSubscriptionSchema = new Schema(
       },
     },
     sentCount: { type: Number, default: 0 },
+    /** Permanent-looking rejections (400/403) from the push service — see
+     *  services/push.service.js handleSendFailure. Unset while healthy. */
+    pushFailure: {
+      count: { type: Number },
+      firstAt: { type: Date },
+      lastAt: { type: Date },
+      lastStatus: { type: Number },
+    },
   },
   { timestamps: true }
 );

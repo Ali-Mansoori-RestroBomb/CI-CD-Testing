@@ -134,6 +134,21 @@ export const MODULES = [
     actions: [],
   },
   {
+    key: 'hr',
+    label: 'HR & attendance',
+    hint: 'Employee records, duty timings, daily attendance register',
+    // ONE segment, named for the module — same as `ops` and `inventory`.
+    // See server/src/config/modules.js for why: moduleForPath keys off the
+    // first path segment after the restaurant id, which is always 'hr' for
+    // every route under /hr/*.
+    segments: [
+      { key: 'hr', label: 'HR & attendance' },
+    ],
+    actions: [
+      { key: 'mark', label: 'Mark attendance' },
+    ],
+  },
+  {
     key: 'settings',
     label: 'Settings',
     hint: 'Restaurant settings, printers, payments, data',
@@ -180,7 +195,7 @@ export const ALL_PERMISSION_KEYS = MODULES.flatMap((m) => [
  * mid-service.
  */
 export const MODULE_NAV_PATHS = {
-  orders: ['/orders', '/take-order', '/qsr-pos', '/table-map', '/tables', '/ordering-flow', '/captain', '/kitchen', '/prep-today'],
+  orders: ['/orders', '/take-order', '/qsr-pos', '/table-map', '/tables', '/ordering-flow', '/captain', '/kitchen', '/prep-today', '/waitlist'],
   menu: ['/menu', '/menu/upsell', '/menu/intelligence', '/menu/service-slots', '/offers', '/combo-templates', '/menu-doctor'],
   inventory: ['/inventory'],
   reports: ['/reports', '/analytics', '/brain'],
@@ -194,6 +209,10 @@ export const MODULE_NAV_PATHS = {
   team: ['/staff'],
   // /aggregator is its own module now; it was filed under settings here.
   aggregator: ['/aggregator'],
+  // Same reasoning as the `ops` entry's comment further down: leaving this
+  // unmapped would hide /hr/* from a from-scratch custom role with no way to
+  // grant it.
+  hr: ['/hr/attendance', '/hr/people'],
   settings: ['/settings', '/connect/import', '/support', '/launchpad'],
   // task-7 review, Minor 14: this was `[]` while only the builder API existed
   // (restaurant-operations Task 4), before the UI (Task 7) landed. Left empty

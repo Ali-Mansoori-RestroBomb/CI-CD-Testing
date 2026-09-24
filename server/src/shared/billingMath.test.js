@@ -63,3 +63,47 @@ test('computeBill — no charges leaves totals unchanged (round to nearest rupee
   assert.equal(r.grandTotal, 105);
   assert.equal(r.roundOff, 0);
 });
+
+test('computeBill — an exempt line is billed at full price with zero GST, not dropped from the total', () => {
+  // Guards the exact bug this fix closes: taxableAmount used to be the ONLY
+  // input to grandTotal, so an exempt line's price never made it into the
+  // customer's total at all — a ₹20 mineral water became free, not tax-free.
+  const r = computeBill({
+    items: [
+      { name: 'Thali', qty: 1, unitPrice: 100 },
+      { name: 'Mineral Water', qty: 1, unitPrice: 20, taxExempt: true },
+    ],
+    gstRatePercent: 5,
+  });
+  assert.equal(r.subtotal, 120);           // full value, exempt line included
+  assert.equal(r.exemptSubtotal, 20);
+  assert.equal(r.taxableAmount, 100);      // GST base excludes the exempt line
+  assert.equal(r.gstAmount, 5);            // 5% of 100 only, not of 120
+  assert.equal(r.grandTotal, 125);         // 100 + 5 GST + 20 exempt — water is still PAID for
+});
+
+test('computeBill — an order of only exempt lines charges zero GST', () => {
+  const r = computeBill({
+    items: [{ name: 'Wafer packet', qty: 2, unitPrice: 20, taxExempt: true }],
+    gstRatePercent: 5,
+  });
+  assert.equal(r.subtotal, 40);
+  assert.equal(r.exemptSubtotal, 40);
+  assert.equal(r.taxableAmount, 0);
+  assert.equal(r.gstAmount, 0);
+  assert.equal(r.grandTotal, 40);
+});
+
+test('computeBill — a manual discount still only reduces the taxable slice, exempt line untouched', () => {
+  const r = computeBill({
+    items: [
+      { name: 'Thali', qty: 1, unitPrice: 100 },
+      { name: 'Mineral Water', qty: 1, unitPrice: 20, taxExempt: true },
+    ],
+    gstRatePercent: 5,
+    manualDiscount: { type: 'flat', value: 20, reason: 'complaint' },
+  });
+  assert.equal(r.taxableAmount, 80);       // 100 - 20 discount
+  assert.equal(r.gstAmount, 4);
+  assert.equal(r.grandTotal, 104);         // 80 + 4 + 20 (water pays full, undiscounted)
+});

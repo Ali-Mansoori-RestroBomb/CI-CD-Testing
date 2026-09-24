@@ -31,7 +31,7 @@ import Restaurant from '../models/Restaurant.js';
 import { dateRangeInTZ } from '../utils/dateRange.js';
 import { businessDayKey } from '../utils/analyticsPeriod.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
-import { LIVE_STATUSES, billKeyAddFields } from '../utils/orderRollup.js';
+import { settledMatch } from '../utils/orderRollup.js';
 import { computeTodaySummary } from '../utils/todaySummary.js';
 
 const isYmd = (s) => {
@@ -86,6 +86,27 @@ const PRESET_LABELS = {
 };
 const PRESETS = new Set(Object.keys(PRESET_LABELS));
 const MAX_RANGE_DAYS = 92; // ~1 quarter; caps aggregation cost on this un-gated endpoint
+
+// Every device on a store's dashboard polls this every 30 s, and a cold run is a
+// ~850 ms aggregation (measured on prod 2026-09-19). 15 s of staleness is invisible
+// at a 30 s poll. Per-process by design — correct in fork mode and harmless later.
+const SUMMARY_TTL_MS = 15_000;
+const SUMMARY_CACHE_MAX = 500;
+const summaryCache = new Map(); // key -> { expires, body }
+
+export function _clearSummaryCache() { summaryCache.clear(); }
+
+function summaryCacheGet(key) {
+  const hit = summaryCache.get(key);
+  if (!hit) return null;
+  if (hit.expires <= Date.now()) { summaryCache.delete(key); return null; }
+  return hit.body;
+}
+
+function summaryCacheSet(key, body) {
+  if (summaryCache.size >= SUMMARY_CACHE_MAX) summaryCache.delete(summaryCache.keys().next().value);
+  summaryCache.set(key, { expires: Date.now() + SUMMARY_TTL_MS, body });
+}
 
 /** Compute UTC [start,end), validate span, derive days/isLive. Returns { error } on bad input. */
 function finalizeWindow({ fromYmd, toYmd, mode, preset, label }, timezone, today, offset = 0) {
@@ -185,109 +206,130 @@ export async function getTodaySummary(req, res, next) {
     }
     const { start, end, fromYmd, toYmd, mode, preset, label, days, isLive, today } = win;
 
+    // Same fromYmd/toYmd can be reached by different query shapes (no params,
+    // ?preset=today, ?date=<todayYmd>) that resolve to identical figures but a
+    // different meta.mode/meta.preset/meta.label — TodayReportCard's picker trust
+    // check (pickerResolved()) keys off meta.preset, so those must be part of the
+    // cache key too, not just the dates.
+    const cacheKey = [
+      restaurantId, timezone, offset, win.fromYmd, win.toYmd,
+      win.mode, win.preset ?? '', win.label, req.user?.role || '',
+    ].join('|');
+    const cached = summaryCacheGet(cacheKey);
+    if (cached) return res.json(cached);
+
     const restaurantObjectId = new mongoose.Types.ObjectId(restaurantId);
 
-    const baseMatch = {
+    const matchNoDate = {
       restaurantId: restaurantObjectId,
-      createdAt: { $gte: start, $lt: end },
       // Exclude placeholder / test orders defensively — no-op today (schema lacks these)
       // but keeps us safe if they're added later via a schema migration.
       isPlaceholder: { $ne: true },
       isDummy: { $ne: true },
       'internal.isInternal': { $ne: true },
     };
+    const dateRange = { $gte: start, $lt: end };
+    const baseMatch = { ...matchNoDate, createdAt: dateRange };
 
-    // Build $facet aggregation. Stamp _billKey first so count facets collapse dine-in
-    // rounds (which share a TableSession) into one order instead of counting each round.
-    // totals/cancelledTotals/pipeline/byChannel/byPayment/topItems are computed by the
-    // shared computeTodaySummary() (see ../utils/todaySummary.js) and merged in below —
-    // this facet keeps only the fields specific to this controller's response shape.
-    const pipeline = [
-      { $match: baseMatch },
-      billKeyAddFields,
-      {
-        $facet: {
-          // Hourly buckets (0-23) in restaurant timezone. Over a multi-day window this is
-          // an hour-of-day pattern (totals per hour aggregated across all days in the range).
-          hourly: [
-            { $match: { status: { $in: LIVE_STATUSES } } },
-            {
-              $group: {
-                _id: { $hour: { date: '$createdAt', timezone } },
-                orders: { $sum: 1 },
-                revenue: { $sum: { $ifNull: ['$total', 0] } },
-              },
-            },
-          ],
+    // Revenue facets — hourly, byTimeSlot — count only what's been PAID, bucketed
+    // by WHEN it was paid (payment.paidAt), not punched. "Sales by hour" now means
+    // "money collected in that hour", consistent with the headline totals from
+    // computeTodaySummary (see settledMatch in ../utils/orderRollup.js).
+    const revenueMatch = settledMatch(matchNoDate, dateRange);
 
-          // Time-slot buckets — derived from the hour in restaurant timezone.
-          byTimeSlot: [
-            { $match: { status: { $in: LIVE_STATUSES } } },
-            {
-              $project: {
-                total: { $ifNull: ['$total', 0] },
-                hour: { $hour: { date: '$createdAt', timezone } },
+    // deliveryStats is an operational fulfillment metric (how long a delivery took
+    // to arrive), not revenue — stays on the creation-time window, unaffected.
+    //
+    // totals/cancelledTotals/pipeline/byChannel/byPayment/topItems are computed by
+    // the shared computeTodaySummary() (see ../utils/todaySummary.js) and merged in
+    // below — these two aggregates keep only the fields specific to this
+    // controller's response shape.
+    const [[opAgg], [revAgg], summary, sessions] = await Promise.all([
+      Order.aggregate([
+        { $match: baseMatch },
+        {
+          $facet: {
+            // Delivery elapsed minutes (received → deliveredAt) for completed deliveries.
+            deliveryStats: [
+              {
+                $match: {
+                  orderType: 'delivery',
+                  status: 'delivered',
+                  'delivery.deliveredAt': { $ne: null },
+                },
               },
-            },
-            {
-              $project: {
-                total: 1,
-                slot: {
-                  $switch: {
-                    branches: [
-                      { case: { $and: [{ $gte: ['$hour', 6] }, { $lt: ['$hour', 11] }] }, then: 'breakfast' },
-                      { case: { $and: [{ $gte: ['$hour', 11] }, { $lt: ['$hour', 15] }] }, then: 'lunch' },
-                      { case: { $and: [{ $gte: ['$hour', 15] }, { $lt: ['$hour', 21] }] }, then: 'dinner' },
+              {
+                $project: {
+                  minutes: {
+                    $divide: [
+                      { $subtract: ['$delivery.deliveredAt', '$createdAt'] },
+                      1000 * 60,
                     ],
-                    default: 'late_night',
                   },
                 },
               },
-            },
-            { $group: { _id: '$slot', revenue: { $sum: '$total' } } },
-          ],
-
-          // Delivery elapsed minutes (received → deliveredAt) for completed deliveries.
-          deliveryStats: [
-            {
-              $match: {
-                orderType: 'delivery',
-                status: 'delivered',
-                'delivery.deliveredAt': { $ne: null },
-              },
-            },
-            {
-              $project: {
-                minutes: {
-                  $divide: [
-                    { $subtract: ['$delivery.deliveredAt', '$createdAt'] },
-                    1000 * 60,
-                  ],
+              {
+                $group: {
+                  _id: null,
+                  avgMinutes: { $avg: '$minutes' },
+                  count: { $sum: 1 },
                 },
               },
-            },
-            {
-              $group: {
-                _id: null,
-                avgMinutes: { $avg: '$minutes' },
-                count: { $sum: 1 },
-              },
-            },
-          ],
+            ],
+          },
         },
-      },
-    ];
+      ]),
+      Order.aggregate([
+        { $match: revenueMatch },
+        {
+          $facet: {
+            // Hourly buckets (0-23) in restaurant timezone, by settlement hour. Over a
+            // multi-day window this is an hour-of-day pattern aggregated across the range.
+            hourly: [
+              {
+                $group: {
+                  _id: { $hour: { date: '$payment.paidAt', timezone } },
+                  orders: { $sum: 1 },
+                  revenue: { $sum: { $ifNull: ['$total', 0] } },
+                },
+              },
+            ],
 
-    // The order aggregate, the shared totals/pipeline/byChannel/byPayment/topItems
-    // rollup, and the covers query are all independent → run in parallel.
-    const [[agg], summary, sessions] = await Promise.all([
-      Order.aggregate(pipeline),
+            // Time-slot buckets — derived from the settlement hour in restaurant timezone.
+            byTimeSlot: [
+              {
+                $project: {
+                  total: { $ifNull: ['$total', 0] },
+                  hour: { $hour: { date: '$payment.paidAt', timezone } },
+                },
+              },
+              {
+                $project: {
+                  total: 1,
+                  slot: {
+                    $switch: {
+                      branches: [
+                        { case: { $and: [{ $gte: ['$hour', 6] }, { $lt: ['$hour', 11] }] }, then: 'breakfast' },
+                        { case: { $and: [{ $gte: ['$hour', 11] }, { $lt: ['$hour', 15] }] }, then: 'lunch' },
+                        { case: { $and: [{ $gte: ['$hour', 15] }, { $lt: ['$hour', 21] }] }, then: 'dinner' },
+                      ],
+                      default: 'late_night',
+                    },
+                  },
+                },
+              },
+              { $group: { _id: '$slot', revenue: { $sum: '$total' } } },
+            ],
+          },
+        },
+      ]),
       computeTodaySummary(restaurantObjectId, { start, end }),
       TableSession.find({
         restaurantId: restaurantObjectId,
         startedAt: { $gte: start, $lt: end },
       }).select('partySize').lean(),
     ]);
+    const agg = { ...opAgg, ...revAgg };
     const coversEstimate = sessions.reduce(
       (sum, s) => sum + (Number.isFinite(s.partySize) ? s.partySize : 0),
       0
@@ -372,7 +414,7 @@ export async function getTodaySummary(req, res, next) {
       if (hasAcZone) {
         const acIds = new Set(tables.filter((t) => t.isAc).map((t) => String(t._id)));
         const allIds = new Set(tables.map((t) => String(t._id)));
-        const zoneOrders = await Order.find({ ...baseMatch, status: { $in: LIVE_STATUSES } })
+        const zoneOrders = await Order.find(revenueMatch)
           .select('tableId total sessionId checkNumber').lean();
         const sessionIds = [...new Set(zoneOrders.map((o) => o.sessionId).filter(Boolean).map(String))];
         const sessions = sessionIds.length
@@ -389,7 +431,7 @@ export async function getTodaySummary(req, res, next) {
       console.error('[today-summary] zone split failed', e.message);
     }
 
-    res.json({
+    const body = {
       date: fromYmd,
       timezone,
       segment: restaurant.segment || null,
@@ -405,7 +447,9 @@ export async function getTodaySummary(req, res, next) {
       deliveryAvgMinutes,
       serviceSpeed,
       meta: { mode, preset, from: fromYmd, to: toYmd, days, label, isLive, today },
-    });
+    };
+    summaryCacheSet(cacheKey, body);
+    res.json(body);
   } catch (err) {
     next(err);
   }

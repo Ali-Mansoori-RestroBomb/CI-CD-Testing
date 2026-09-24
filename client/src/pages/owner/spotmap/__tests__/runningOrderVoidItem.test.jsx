@@ -263,4 +263,50 @@ describe('RunningOrderSheet — per-item void', () => {
     const pwdField = await screen.findByLabelText(/password/i);
     expect(pwdField).toBeInTheDocument();
   });
+
+  describe('refund on a settled table (BUG-004)', () => {
+    const settledTable = { ...table, sessionPaymentStatus: 'paid' };
+
+    it('does not show the refund checkbox for an unsettled table', () => {
+      render(
+        <RunningOrderSheet table={table} restaurantId={RID} onAddItems={() => {}} onBill={() => {}} onClose={() => {}} />
+      );
+      fireEvent.click(screen.getAllByRole('button', { name: /cancel item/i })[0]);
+      expect(screen.queryByText(/refund this item/i)).not.toBeInTheDocument();
+    });
+
+    it('sends refund:true when the checkbox is checked on a settled table', async () => {
+      render(
+        <RunningOrderSheet table={settledTable} restaurantId={RID} onAddItems={() => {}} onBill={() => {}} onClose={() => {}} />
+      );
+      fireEvent.click(screen.getAllByRole('button', { name: /cancel item/i })[0]);
+      fireEvent.change(screen.getByLabelText(/password/i), { target: { value: 'secret123' } });
+      fireEvent.click(screen.getByText(/refund this item/i));
+      fireEvent.click(screen.getByRole('button', { name: /confirm cancel/i }));
+
+      await waitFor(() =>
+        expect(axios.post).toHaveBeenCalledWith(
+          `/restaurants/${RID}/orders/order-AAA/items/item-111/cancel`,
+          expect.objectContaining({ password: 'secret123', refund: true })
+        )
+      );
+    });
+
+    it('on REFUND_ROLE_REQUIRED, unchecks the box and shows the server message', async () => {
+      axios.post.mockRejectedValueOnce({
+        response: { status: 403, data: { error: 'Only a manager or higher can approve a refund. Void without a refund, or ask a manager.', code: 'REFUND_ROLE_REQUIRED' } },
+      });
+      render(
+        <RunningOrderSheet table={settledTable} restaurantId={RID} onAddItems={() => {}} onBill={() => {}} onClose={() => {}} />
+      );
+      fireEvent.click(screen.getAllByRole('button', { name: /cancel item/i })[0]);
+      fireEvent.change(screen.getByLabelText(/password/i), { target: { value: 'secret123' } });
+      const checkbox = screen.getByText(/refund this item/i).closest('label').querySelector('input');
+      fireEvent.click(checkbox);
+      fireEvent.click(screen.getByRole('button', { name: /confirm cancel/i }));
+
+      await waitFor(() => expect(screen.getByText(/manager or higher can approve/i)).toBeInTheDocument());
+      expect(checkbox.checked).toBe(false);
+    });
+  });
 });
