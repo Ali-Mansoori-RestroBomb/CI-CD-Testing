@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 
-let mongod, Ingredient, StockLog, Supplier, reorder, ledger;
+let mongod, Ingredient, StockLog, Supplier, PO, reorder, ledger;
 const RID = new mongoose.Types.ObjectId();
 const NOW = new Date('2026-09-24T12:00:00Z');
 
@@ -13,12 +13,13 @@ before(async () => {
   Ingredient = (await import('../../models/v2/Ingredient.js')).default;
   StockLog = (await import('../../models/v2/StockLog.js')).default;
   Supplier = (await import('../../models/Supplier.js')).default;
+  PO = (await import('../../models/v2/PurchaseOrder.js')).default;
   reorder = await import('./reorder.js');
   ledger = await import('./stockLedger.service.js');
 });
 after(async () => { await mongoose.disconnect(); await mongod.stop(); });
 beforeEach(async () => {
-  await Promise.all([Ingredient.deleteMany({}), StockLog.deleteMany({}), Supplier.deleteMany({})]);
+  await Promise.all([Ingredient.deleteMany({}), StockLog.deleteMany({}), Supplier.deleteMany({}), PO.deleteMany({})]);
 });
 
 describe('suggestQuantity (pure)', () => {
@@ -105,5 +106,33 @@ describe('buildSuggestions', () => {
     const { groups } = await reorder.buildSuggestions(RID, { now: NOW });
     assert.equal(groups[0].supplierId, null);
     assert.equal(groups[0].sendable, false);
+  });
+  const openPo = (ing, fields) => PO.create({
+    restaurantId: RID, poNumber: `PO-${Math.random().toString(36).slice(2, 8)}`, status: 'draft',
+    lines: [{ ingredientId: ing._id, name: ing.name, unit: 'kg', orderedQty: 0, ...fields.line }],
+    ...fields.po,
+  });
+
+  it('(f) stock already on an open order counts: a draft covering the gap means no suggestion', async () => {
+    const sup = await Supplier.create({ restaurantId: RID, name: 'S', leadTimeDays: 1 });
+    const ing = await make({ name: 'Rice', par: 10, supplierId: sup._id });
+    await openPo(ing, { line: { orderedQty: 12 } });
+    const { groups } = await reorder.buildSuggestions(RID, { now: NOW });
+    assert.equal(groups.length, 0, 'the draft already covers par; suggesting it again makes a duplicate draft');
+  });
+
+  it('(g) partly covered: suggests only the rest; received, cancelled and other outlets do not count', async () => {
+    const sup = await Supplier.create({ restaurantId: RID, name: 'S', leadTimeDays: 0 });
+    const ing = await make({ name: 'Rice', par: 10, supplierId: sup._id });
+    await openPo(ing, { po: { status: 'partial' }, line: { orderedQty: 6, receivedQty: 2 } }); // 4 still coming
+    await openPo(ing, { po: { status: 'sent' }, line: { orderedQty: 3, receivedQty: 5 } }); // over-delivered: 0, never negative
+    await openPo(ing, { po: { status: 'received' }, line: { orderedQty: 50 } });
+    await openPo(ing, { po: { status: 'cancelled' }, line: { orderedQty: 50 } });
+    await openPo(ing, { po: { restaurantId: new mongoose.Types.ObjectId() }, line: { orderedQty: 50 } });
+    const { groups } = await reorder.buildSuggestions(RID, { now: NOW });
+    // stock 0 + 4 on order, no usage, lead 0 → need 10 − 4 = 6
+    assert.equal(groups[0].lines[0].qty, 6);
+    assert.equal(groups[0].lines[0].onOrder, 4);
+    assert.equal(groups[0].lines[0].stock, 0, 'stock is still what is on the shelf');
   });
 });
