@@ -200,6 +200,41 @@ the full task-by-task ledger, the checklist, the rulings, and every deferred ite
   bogus-punch cost check) share one cost book that applies `yieldPercent` in costing
   only, not in deduction quantities. Credit POs on the master register/drawer read both
   legacy and v2 purchase orders, de-duped, counted once.
+- **Decisions D1–D11** (full table in the plan;
+  `.superpowers/sdd/2026-09-25-inventory-redesign-slice-7-reports/global-constraints.md`):
+  - D1: Scope is R1 stock report, R2 variance, R3 dated value on shelf, R4 P&L
+    theoretical COGS, R5 dish cost/margin, R6 waste by reason, R8 credit POs; R7/R9/R10
+    and the Brain/cron readers go on the cutover checklist instead.
+  - D2: P&L theoretical COGS reads `stocklogs_v2` when `flags.inventoryV2` is on,
+    legacy otherwise — correct from cutover day since migrated history makes v2
+    complete on its own.
+  - D3: every new `StockLogV2` row stamps `unitCost` (raw, pre-yield); price at a past
+    date is the latest stamped row before it, else `costHistory`, else current cost —
+    removes the 50-row `costHistory` cap problem.
+  - D4: `StockLogV2.reason` (the six waste reasons) is written on every new waste row;
+    a backfill parses old `"reason — note"` prefixes; reports fall back to the same
+    parse, then "Reason not recorded".
+  - D5: yield % is applied in costing only (cost per usable unit = raw cost × 100 ÷
+    yield%); deduction quantities are unchanged.
+  - D6: a mix with a production recipe is costed recursively from its inputs (cycle
+    guarded); if that comes to 0, the mix's own `cost` is used.
+  - D7: dish cost uses the dish's item-scope recipe only, lines with no
+    `when.orderType`; `cost` is the no-size-condition lines, `byVariant[key]` is also
+    computed but readers use `cost` — matches legacy `Recipe.calculatedCost`'s one
+    number per dish; variant-aware margins are a follow-up.
+  - D8: stock-report buckets — `opening_balance` → Opening; `purchase` → Purchased;
+    `production` (+) → Produced; prep consumption / migrated negative production →
+    Used in mixes; other consumption → Sold (adjustment/order_cancel nets it down);
+    `reconcile` → Order edits; `waste` → Wasted; other `adjustment` → Adjusted.
+    Consumed = Sold + Order edits; frozen column names stay verbatim.
+  - D9: report windows use outlet timezone + business-day start (`dateRangeInTZ`),
+    capped at 366 days; Variance uses register dates instead, since a register is a
+    day.
+  - D10: credit POs read both `PurchaseOrder` and `PurchaseOrderV2`, dropping a legacy
+    PO whose `_id` is some v2 PO's `legacyId` — no flag branch, since a cutover month
+    holds both.
+  - D11: variance ₹ is valued at the cost at the end of the range (one `costsAt`
+    call), not per day — simple and stable.
 - **Cutover checklist** — not built in this slice, must be handled before or at
   cutover for any outlet moving to v2:
   - **Run `backfill-legacy-reftype-v2.js` at cutover for already-migrated outlets.** A

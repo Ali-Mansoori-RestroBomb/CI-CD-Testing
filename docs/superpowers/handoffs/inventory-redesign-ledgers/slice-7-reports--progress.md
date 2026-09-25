@@ -85,7 +85,8 @@ order.
 Task 1: ledger rows remember their raw price (`StockLogV2.unitCost`) and waste rows a
 structured `reason`; `WASTE_REASONS`/`parseWasteReason`. Minor (deferred): `addStock`
 non-numeric cost ("abc") silently treated as no cost (pre-existing); `newCost` parsed
-twice (cosmetic). Complete (commits `a5a3e5f..11e54c9`, review clean).
+twice (cosmetic). ⚠️ backfill + reader fallback — owned by Tasks 2 and 9. Complete
+(commits `a5a3e5f..11e54c9`, review clean).
 
 Task 2: backfill script for waste rows written before `reason` was a field
 (`backfill-waste-reason-v2.js`). Ruling: brief test (a)'s `scanned: 4` is a plan typo — 5
@@ -148,6 +149,8 @@ highest-risk task in the slice.
 - Note: session lost to a laptop restart 2026-09-25 after round-2 fix commits
   (`1a52376`, `c9b2859`); round-2 re-review result lost, round-2 re-review re-dispatched.
 - Fix round 2/5 (2 addressed, 0 open; commits `8c78b83..c9b2859`).
+- Note: `costsAt` tie (a stamped row and a `costHistory` entry at the same instant) →
+  stamped wins; acceptable.
 - Complete (commits `4d38b75..c9b2859`, review clean after 2 fix rounds).
 
 Task 8: variance report — theoretical vs actual over submitted registers, `bandFor`
