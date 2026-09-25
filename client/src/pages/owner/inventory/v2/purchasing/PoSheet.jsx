@@ -63,6 +63,12 @@ export default function PoSheet({ po, rid, onClose, onChanged }) {
   const [confirming, setConfirming] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const debounceRef = useRef(null);
+  // Round 2, finding 2: the debounce timer and the save it triggers are two
+  // separate windows of vulnerability. `flushPendingSave` used to check only
+  // the timer, so once it fired (armed → null) but `updateOrder` was still in
+  // flight, a flush looked like a no-op and Send/Cancel/close could race the
+  // outstanding request. This ref holds THAT promise so a flush can await it.
+  const inFlightSaveRef = useRef(null);
 
   // I1/I2: `updateOrder` rebuilds `lines` server-side on every save, so Mongoose
   // mints a fresh subdocument `_id` each time — these refs exist so a scheduled
@@ -103,7 +109,7 @@ export default function PoSheet({ po, rid, onClose, onChanged }) {
   useEffect(() => () => { if (debounceRef.current) clearTimeout(debounceRef.current); }, []);
 
   /** Builds the save payload from the latest known lines + edited quantities, and saves. */
-  async function runSave() {
+  async function doRunSave() {
     setSavingLines(true);
     setError('');
     try {
@@ -133,6 +139,16 @@ export default function PoSheet({ po, rid, onClose, onChanged }) {
     }
   }
 
+  /** Runs a save and tracks it in `inFlightSaveRef` for the duration, so a flush can await it. */
+  function runSave() {
+    const promise = doRunSave();
+    inFlightSaveRef.current = promise;
+    promise.finally(() => {
+      if (inFlightSaveRef.current === promise) inFlightSaveRef.current = null;
+    });
+    return promise;
+  }
+
   function scheduleSave() {
     if (debounceRef.current) clearTimeout(debounceRef.current);
     debounceRef.current = setTimeout(() => {
@@ -141,12 +157,21 @@ export default function PoSheet({ po, rid, onClose, onChanged }) {
     }, SAVE_DEBOUNCE_MS);
   }
 
-  /** I2: run (and await) whatever save is still pending, before sending or closing. */
+  /**
+   * I2 / round 2 finding 2: run (and await) whatever save is still pending,
+   * before sending, cancelling or closing. Two separate windows: the timer
+   * may still be armed (nothing has hit the network yet — clear it and save
+   * now), or the timer already fired and `updateOrder` is in flight (nothing
+   * new to start — just wait for the one already running).
+   */
   async function flushPendingSave() {
-    if (!debounceRef.current) return true;
-    clearTimeout(debounceRef.current);
-    debounceRef.current = null;
-    return runSave();
+    if (debounceRef.current) {
+      clearTimeout(debounceRef.current);
+      debounceRef.current = null;
+      return runSave();
+    }
+    if (inFlightSaveRef.current) return inFlightSaveRef.current;
+    return true;
   }
 
   // I2: the updater passed to setState must stay pure — scheduling a save is a
@@ -238,6 +263,10 @@ export default function PoSheet({ po, rid, onClose, onChanged }) {
   }
 
   async function cancel() {
+    // Round 2, finding 1: an edit made just before Cancel must reach the
+    // server (or fail loudly) rather than being abandoned mid-flight.
+    const flushed = await flushPendingSave();
+    if (!flushed) return;
     setCancelling(true);
     setError('');
     try {

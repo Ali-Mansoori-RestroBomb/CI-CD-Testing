@@ -250,6 +250,111 @@ describe('PoSheet — confirm delivery', () => {
   });
 });
 
+describe('PoSheet — cancel', () => {
+  it('(j) Cancel order calls cancelOrder and reports the change', async () => {
+    api.listSuggestions.mockResolvedValue({ data: { groups: [] } });
+    api.listOrders.mockResolvedValue({ data: { orders: [
+      { _id: 'po7', poNumber: 'PO-0007', status: 'draft', receiveSeq: 0, lines: [
+        { _id: 'l1', ingredientId: 'i1', name: 'Milk', unit: 'litre', orderedQty: 10, unitCost: 60 },
+      ] } ] } });
+    api.cancelOrder.mockResolvedValue({ data: {} });
+
+    wrap(<OrderSuppliesV2 initialTab="orders" />);
+    fireEvent.click(await screen.findByText('PO-0007'));
+    fireEvent.click(await screen.findByRole('button', { name: /cancel order/i }));
+
+    await waitFor(() => expect(api.cancelOrder).toHaveBeenCalledWith('r1', 'po7'));
+    // onChanged bumps refreshKey, which remounts the Orders tab and reloads it —
+    // the observable signal that a change was reported.
+    await waitFor(() => expect(api.listOrders).toHaveBeenCalledTimes(2));
+    // onClose also fires on a successful cancel — the sheet is gone.
+    expect(screen.queryByRole('button', { name: /cancel order/i })).not.toBeInTheDocument();
+  });
+
+  it('(k) an edit made just before Cancel is flushed (awaited) before cancelOrder is called', async () => {
+    api.listSuggestions.mockResolvedValue({ data: { groups: [] } });
+    api.listOrders.mockResolvedValue({ data: { orders: [
+      { _id: 'po8', poNumber: 'PO-0008', status: 'draft', receiveSeq: 0, lines: [
+        { _id: 'l1', ingredientId: 'i1', name: 'Milk', unit: 'litre', orderedQty: 10, unitCost: 60 },
+      ] } ] } });
+    const callOrder = [];
+    api.updateOrder.mockImplementation(async () => {
+      callOrder.push('updateOrder');
+      return { data: { _id: 'po8', poNumber: 'PO-0008', status: 'draft', receiveSeq: 0, lines: [
+        { _id: 'lX', ingredientId: 'i1', name: 'Milk', unit: 'litre', orderedQty: 14, unitCost: 60 },
+      ] } };
+    });
+    api.cancelOrder.mockImplementation(async () => {
+      callOrder.push('cancelOrder');
+      return { data: {} };
+    });
+
+    wrap(<OrderSuppliesV2 initialTab="orders" />);
+    fireEvent.click(await screen.findByText('PO-0008'));
+    const qtyInput = await screen.findByDisplayValue('10');
+    fireEvent.change(qtyInput, { target: { value: '14' } });
+    // Click Cancel immediately — before the 600ms debounce would have fired
+    // on its own — so the flush must clear the timer and run the save itself.
+    fireEvent.click(await screen.findByRole('button', { name: /cancel order/i }));
+
+    await waitFor(() => expect(api.cancelOrder).toHaveBeenCalled());
+    expect(callOrder).toEqual(['updateOrder', 'cancelOrder']);
+    expect(api.updateOrder).toHaveBeenCalledWith('r1', 'po8', {
+      lines: [{ ingredientId: 'i1', orderedQty: 14, unitCost: 60, suggestedQty: null }],
+    });
+  });
+
+  it('(l) a save already in flight (timer fired, updateOrder pending) is awaited before Cancel proceeds', async () => {
+    api.listSuggestions.mockResolvedValue({ data: { groups: [] } });
+    api.listOrders.mockResolvedValue({ data: { orders: [
+      { _id: 'po9', poNumber: 'PO-0009', status: 'draft', receiveSeq: 0, lines: [
+        { _id: 'l1', ingredientId: 'i1', name: 'Milk', unit: 'litre', orderedQty: 10, unitCost: 60 },
+      ] } ] } });
+    let resolveUpdate;
+    api.updateOrder.mockImplementation(() => new Promise((resolve) => { resolveUpdate = resolve; }));
+    api.cancelOrder.mockResolvedValue({ data: {} });
+
+    wrap(<OrderSuppliesV2 initialTab="orders" />);
+    fireEvent.click(await screen.findByText('PO-0009'));
+    const qtyInput = await screen.findByDisplayValue('10');
+    fireEvent.change(qtyInput, { target: { value: '14' } });
+
+    // Let the real 600ms debounce fire on its own, so `updateOrder` is already
+    // in flight (not merely scheduled) by the time Cancel is clicked.
+    await screen.findByText('Saving…', {}, { timeout: 2000 });
+    expect(api.updateOrder).toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: /cancel order/i }));
+    // The in-flight save hasn't resolved yet — cancel must wait for it, not race it.
+    await new Promise((r) => setTimeout(r, 50));
+    expect(api.cancelOrder).not.toHaveBeenCalled();
+
+    resolveUpdate({ data: { _id: 'po9', poNumber: 'PO-0009', status: 'draft', receiveSeq: 0, lines: [
+      { _id: 'lY', ingredientId: 'i1', name: 'Milk', unit: 'litre', orderedQty: 14, unitCost: 60 },
+    ] } });
+    await waitFor(() => expect(api.cancelOrder).toHaveBeenCalledWith('r1', 'po9'));
+  }, 10000);
+
+  it('(m) a flush that fails to save blocks Cancel — cancelOrder is never called', async () => {
+    api.listSuggestions.mockResolvedValue({ data: { groups: [] } });
+    api.listOrders.mockResolvedValue({ data: { orders: [
+      { _id: 'po10', poNumber: 'PO-0010', status: 'draft', receiveSeq: 0, lines: [
+        { _id: 'l1', ingredientId: 'i1', name: 'Milk', unit: 'litre', orderedQty: 10, unitCost: 60 },
+      ] } ] } });
+    api.updateOrder.mockRejectedValue({ response: { data: { error: 'Could not save that change' } } });
+
+    wrap(<OrderSuppliesV2 initialTab="orders" />);
+    fireEvent.click(await screen.findByText('PO-0010'));
+    const qtyInput = await screen.findByDisplayValue('10');
+    fireEvent.change(qtyInput, { target: { value: '14' } });
+    fireEvent.click(await screen.findByRole('button', { name: /cancel order/i }));
+
+    await waitFor(() => expect(api.updateOrder).toHaveBeenCalled());
+    expect(await screen.findByRole('alert')).toHaveTextContent(/could not save that change/i);
+    expect(api.cancelOrder).not.toHaveBeenCalled();
+  });
+});
+
 describe('PurchasingGate', () => {
   it('(h) shows the off-message and a link to All stock when purchasingV2 is off', async () => {
     mockUseRestaurant.mockReturnValue({ _id: 'r1', flags: { inventoryV2: true, purchasingV2: false } });
