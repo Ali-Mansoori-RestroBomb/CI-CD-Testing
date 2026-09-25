@@ -607,8 +607,14 @@ export async function migrateLedger(restaurantId) {
  * afterwards, so open POs move across. Received and cancelled POs are history.
  * They stay in legacy, and Reports (Slice 7) reads them there.
  *
+ * Pack ingredients (packSize > 1) are copied but FLAGGED, never converted:
+ * legacy ReceiveModal stored receivedQty in packs for them, and legacy
+ * orderedQty's unit is ambiguous, while v2 lines are in stock units (D5).
+ * There is no safe way to tell which a legacy figure is, so a human checks
+ * each flagged PO before receiving against it.
+ *
  * @param {string|ObjectId} restaurantId
- * @returns {Promise<{ copied: number, skipped: Array<{ poNumber, reason }> }>}
+ * @returns {Promise<{ copied: number, skipped: Array<{ poNumber, reason }>, flagged: Array<{ poNumber, reason }> }>}
  */
 export async function migratePurchaseOrders(restaurantId) {
   const rid = new mongoose.Types.ObjectId(String(restaurantId));
@@ -619,6 +625,8 @@ export async function migratePurchaseOrders(restaurantId) {
 
   let copied = 0;
   const skipped = [];
+  const flagged = [];
+  const PACK_FLAG = 'check quantity units — pack ingredient';
   for (const po of open) {
     if (done.has(String(po._id))) continue;
     const lines = [];
@@ -648,6 +656,7 @@ export async function migratePurchaseOrders(restaurantId) {
       line.packSize = ing?.packSize ?? null;
       line.purchaseUnit = ing?.purchaseUnit;
     }
+    const hasPackLine = lines.some((l) => Number(l.packSize) > 1);
 
     const fields = {
       restaurantId: rid, supplierId: po.supplierId || null, poNumber: po.poNumber || `PO-L${String(po._id).slice(-6)}`,
@@ -669,6 +678,7 @@ export async function migratePurchaseOrders(restaurantId) {
     try {
       await PurchaseOrderV2.create(fields);
       copied += 1;
+      if (hasPackLine) flagged.push({ poNumber: fields.poNumber, reason: PACK_FLAG });
     } catch (err) {
       if (err?.code === 11000) {
         const dupFields = Object.keys(err.keyPattern || err.keyValue || {});
@@ -681,6 +691,7 @@ export async function migratePurchaseOrders(restaurantId) {
           try {
             await PurchaseOrderV2.create({ ...fields, poNumber: newNumber });
             copied += 1;
+            if (hasPackLine) flagged.push({ poNumber: newNumber, reason: PACK_FLAG });
             skipped.push({ poNumber: po.poNumber, reason: `Number already used; copied as ${newNumber}` });
           } catch (err2) {
             skipped.push({ poNumber: po.poNumber, reason: err2.message });
@@ -691,7 +702,7 @@ export async function migratePurchaseOrders(restaurantId) {
       skipped.push({ poNumber: po.poNumber, reason: err.message });
     }
   }
-  return { copied, skipped };
+  return { copied, skipped, flagged };
 }
 
 /** Count the legacy link rows that SHOULD have produced a recipes_v2 document. */
@@ -954,6 +965,10 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   if (result.purchaseOrders?.skipped?.length) {
     console.log(`\n${result.purchaseOrders.skipped.length} purchase order(s) skipped:`);
     for (const s of result.purchaseOrders.skipped) console.log(`  - [${s.poNumber}] ${s.reason}`);
+  }
+  if (result.purchaseOrders?.flagged?.length) {
+    console.log(`\n${result.purchaseOrders.flagged.length} purchase order(s) copied but need a human before anyone receives against them:`);
+    for (const f of result.purchaseOrders.flagged) console.log(`  - [${f.poNumber}] ${f.reason}`);
   }
   if (result.ok) {
     console.log('\nMigration verified. Flip flags.inventoryV2 manually when ready.');

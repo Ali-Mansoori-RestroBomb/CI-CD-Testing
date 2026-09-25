@@ -18,9 +18,9 @@ before(async () => {
 after(async () => { await mongoose.disconnect(); await mongod.stop(); });
 beforeEach(async () => { await Promise.all([LegacyPO.deleteMany({}), PO.deleteMany({}), IngredientV2.deleteMany({})]); });
 
-async function twin(name) {
+async function twin(name, extra = {}) {
   const legacyId = new mongoose.Types.ObjectId();
-  const v2 = await IngredientV2.create({ restaurantId: RID, name, unit: 'kg', legacyId, legacySource: 'ingredient' });
+  const v2 = await IngredientV2.create({ restaurantId: RID, name, unit: 'kg', legacyId, legacySource: 'ingredient', ...extra });
   return { legacyId, v2 };
 }
 
@@ -126,5 +126,31 @@ describe('migratePurchaseOrders', () => {
     const badEntry = out.skipped.find((s) => s.poNumber === 'PO-BAD');
     assert.ok(badEntry, 'the failed PO must be reported in skipped');
     assert.ok(badEntry.reason, 'the reason must carry the underlying error message');
+  });
+  it('(h) a PO with a pack-ingredient line is still copied, and flagged for a human to check its units', async () => {
+    const rice = await twin('Rice', { packSize: 25, purchaseUnit: 'bag' });
+    const salt = await twin('Salt', { packSize: 1 });
+    const oil = await twin('Oil');
+    await LegacyPO.create({ restaurantId: RID, poNumber: 'PO-0001', status: 'partial', items: [
+      { ingredientId: rice.legacyId, orderedQty: 2, receivedQty: 1 }, // packs or kg? legacy does not say
+      { ingredientId: oil.legacyId, orderedQty: 5 },
+    ] });
+    await LegacyPO.create({ restaurantId: RID, poNumber: 'PO-0002', status: 'sent', items: [
+      { ingredientId: salt.legacyId, orderedQty: 3 },
+      { ingredientId: oil.legacyId, orderedQty: 5 },
+    ] });
+    const out = await mig.migratePurchaseOrders(RID);
+    assert.equal(out.copied, 2, 'flagging never blocks the copy');
+    assert.deepEqual(out.flagged, [{ poNumber: 'PO-0001', reason: 'check quantity units — pack ingredient' }]);
+    const v2 = await PO.findOne({ restaurantId: RID, poNumber: 'PO-0001' }).lean();
+    assert.equal(v2.lines[0].orderedQty, 2, 'no unit guessing: the quantity is copied as it was');
+    assert.equal(v2.lines[0].receivedQty, 1);
+  });
+
+  it('(i) a plain run has an empty flagged list, and a re-run flags nothing again', async () => {
+    const rice = await twin('Rice', { packSize: 25 });
+    await LegacyPO.create({ restaurantId: RID, poNumber: 'PO-0001', status: 'sent', items: [{ ingredientId: rice.legacyId, orderedQty: 50 }] });
+    assert.equal((await mig.migratePurchaseOrders(RID)).flagged.length, 1);
+    assert.deepEqual((await mig.migratePurchaseOrders(RID)).flagged, []);
   });
 });
