@@ -8,6 +8,9 @@ import PnlAdjustment from '../models/PnlAdjustment.js';
 import StockLog from '../models/StockLog.js';
 import Ingredient from '../models/Ingredient.js';
 import Restaurant from '../models/Restaurant.js';
+import StockLogV2 from '../models/v2/StockLog.js';
+import { isInventoryV2 } from './v2/inventoryFlag.js';
+import { loadCostBook, toUsableCost } from './v2/ingredientCost.js';
 import { dateRangeInTZ } from '../utils/dateRange.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
 
@@ -85,7 +88,31 @@ export async function computePnlCosts(restaurantId, start, end) {
   return totals;
 }
 
-export async function computeRecipeCogs(restaurantId, start, end) {
+// Consumption that an order caused — sales, cancels giving it back, and order
+// edits. Prep inputs are NOT here: the mix they made is costed when an order
+// consumes it, so counting both would charge the food twice.
+const V2_COGS_MATCH = [
+  { type: 'consumption', referenceType: { $in: ['order', 'reconcile', 'migration'] } },
+  { type: 'adjustment', referenceType: { $in: ['order_cancel', 'reconcile'] } },
+];
+
+async function computeRecipeCogsV2(restaurantId, start, end) {
+  const rid = new mongoose.Types.ObjectId(String(restaurantId));
+  const rows = await StockLogV2.find({ restaurantId: rid, createdAt: { $gte: start, $lt: end }, $or: V2_COGS_MATCH })
+    .select('ingredientId quantity unitCost').lean();
+  if (!rows.length) return null;
+  const book = await loadCostBook(rid);
+  let theoretical = 0;
+  for (const r of rows) {
+    const id = String(r.ingredientId);
+    const stamped = Number(r.unitCost) || 0;
+    const perUsable = stamped > 0 ? toUsableCost(stamped, book.yieldOf(id)) : book.usableCost(id);
+    theoretical += -(Number(r.quantity) || 0) * perUsable;
+  }
+  return { theoretical: Math.round(theoretical * 100) / 100 };
+}
+
+async function computeRecipeCogsLegacy(restaurantId, start, end) {
   const rid = new mongoose.Types.ObjectId(String(restaurantId));
   const rows = await StockLog.aggregate([
     { $match: { restaurantId: rid, type: 'consumption', createdAt: { $gte: start, $lt: end } } },
@@ -96,6 +123,11 @@ export async function computeRecipeCogs(restaurantId, start, end) {
   if (!rows.length) return null;
   const theoretical = rows.reduce((sum, r) => sum + Math.abs(r.qty) * (r.costPerUnit || 0), 0);
   return { theoretical };
+}
+
+export async function computeRecipeCogs(restaurantId, start, end) {
+  if (await isInventoryV2(restaurantId)) return computeRecipeCogsV2(restaurantId, start, end);
+  return computeRecipeCogsLegacy(restaurantId, start, end);
 }
 
 function pct(numerator, denominator) {
