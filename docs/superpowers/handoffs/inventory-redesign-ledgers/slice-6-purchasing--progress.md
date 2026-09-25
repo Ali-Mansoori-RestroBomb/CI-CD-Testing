@@ -145,9 +145,8 @@ Task 8: expense stock purchases move v2 stock instead of refusing.
   when `inventoryItems` ids are legacy `Ingredient` ids (expense created pre-cutover,
   voided post-cutover); `applyStockChange` skips unowned ids; the deleted legacy-refusal
   test left it untested — plan-mandated. See Ruling Task 8-I1 above.
-- Pre-existing failures noted (implementer confirmed via a `stash`-free before/after
-  comparison — see Task 14 evidence below): `expenses.controller.test.js` summary block 2
-  timeouts (`node:test`); `closeShift` netting 1 vitest.
+- Pre-existing failures noted (implementer confirmed via `stash`): `expenses.controller.test.js`
+  summary block 2 timeouts (`node:test`); `closeShift` netting 1 vitest.
 - Fix round 1/5 (1 addressed, 0 open; commits `a6a05ec..ea443ab`).
 - Complete (commits `678da82..ea443ab`, review clean after 1 fix round).
 
@@ -228,15 +227,25 @@ Result: **15 test files, 89 tests, 89 pass, 0 fail.**
 No failures occurred in any of the three runs (476/476, 188/188, 89/89 — see counts
 above), so the brief's triage step ("if anything fails, check whether it's one of the
 pre-existing failures... any NEW failure → stop and report BLOCKED") was never triggered:
-there was nothing to classify as pre-existing or new. For the record, none of the three
-files the ledger names as pre-existing-flaky (`register.controller.test.js`
-`submitRegister` under parallel `node --test`; `expenses.controller.test.js` summary block
-2 timeouts; a `closeShift`-related netting vitest test) are inside this task's scoped
-globs — the first two live under `server/src/controllers/` (not `controllers/v2`), and the
-third could not be located by name under `client/src/pages/owner/cash-register` (the
-directory the Task 13 extra run exercised in full, 89/89 green there too). No worktree
-comparison against `40e2b5fc` was run, because the brief only calls for it when a failure
-needs triaging, and none occurred.
+there was nothing to classify as pre-existing or new. For the record, on the three files
+the ledger names as pre-existing-flaky, checked for their real location:
+
+- `register.controller.test.js` is at `server/src/controllers/v2/register.controller.test.js`
+  — it IS inside `controllers/v2`, imports `node:test`, and so WAS matched and run by the
+  Step 1 server command, as part of the 476/476 pass. The known `submitRegister` flake
+  (which the ledger says surfaces only under parallel `node --test` runs) simply didn't
+  flake in this run.
+- `expenses.controller.test.js` is at `server/src/controllers/expenses.controller.test.js`
+  — NOT under `controllers/v2`, so it was correctly outside the Step 1 server glob and
+  did not run here.
+- The `closeShift` netting vitest test was not found under any literal "netting" name; the
+  closest match by content is `DailyReport.test.jsx`'s "renders the Digital block with Net
+  to bank when there is digital activity" (`client/src/pages/owner/cash-register/DailyReport.test.jsx:138`),
+  which IS inside `client/src/pages/owner/cash-register` and so WAS run by the Task 13
+  extra command, as part of its 89/89 pass (10/10 in that file).
+
+No worktree comparison against `40e2b5fc` was run, because the brief only calls for one
+when a failure needs triaging, and none occurred here.
 
 ### Step 2 — manual walk (NOT run by this implementer; Ruling R4)
 
