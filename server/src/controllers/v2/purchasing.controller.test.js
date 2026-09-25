@@ -84,6 +84,7 @@ describe('updateOrder / cancelOrder', () => {
     const ok = await run(ctrl.updateOrder, req({ poId: id }, { lines: [{ ingredientId: a._id, orderedQty: 3, unitCost: 10 }] }));
     assert.equal(ok.body.lines[0].orderedQty, 3);
     assert.equal(ok.body.totalAmount, 30);
+    assert.equal(ok.body.receiveSeq, 1, 'an edit bumps receiveSeq so a receive that read the old lines is refused');
     await PO.updateOne({ _id: id }, { $set: { status: 'sent' } });
     const refused = await run(ctrl.updateOrder, req({ poId: id }, { notes: 'x' }));
     assert.equal(refused.statusCode, 409);

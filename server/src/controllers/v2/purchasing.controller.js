@@ -144,8 +144,11 @@ export async function updateOrder(req, res, next) {
     if (req.body?.notes !== undefined) set.notes = String(req.body.notes || '').slice(0, 1000);
 
     // Conditional on status so an edit cannot land on an order that was sent while the sheet was open.
+    // Bumps receiveSeq: this is the only write besides a receive that changes
+    // `lines`, so a receive that read the draft before this edit is refused
+    // by its receiveSeq claim instead of overwriting the edit.
     const updated = await PurchaseOrderV2.findOneAndUpdate(
-      { _id: po._id, restaurantId, status: 'draft' }, { $set: set }, { new: true },
+      { _id: po._id, restaurantId, status: 'draft' }, { $set: set, $inc: { receiveSeq: 1 } }, { new: true },
     );
     if (!updated) return res.status(409).json({ error: 'Only a draft can be edited' });
     res.json(updated);

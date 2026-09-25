@@ -231,6 +231,32 @@ describe('PoSheet — send', () => {
   });
 });
 
+describe('PoSheet — receiveSeq', () => {
+  it('I1: the receiveSeq a draft save returns is the one the next receive quotes', async () => {
+    api.listSuggestions.mockResolvedValue({ data: { groups: [] } });
+    api.listOrders.mockResolvedValue({ data: { orders: [
+      { _id: 'po8', poNumber: 'PO-0008', status: 'draft', receiveSeq: 0, lines: [
+        { _id: 'l1', ingredientId: 'i1', name: 'Milk', unit: 'litre', orderedQty: 10, receivedQty: 0, unitCost: 60 },
+      ] } ] } });
+    api.updateOrder.mockResolvedValue({ data: { _id: 'po8', poNumber: 'PO-0008', status: 'draft', receiveSeq: 1, lines: [
+      { _id: 'l2', ingredientId: 'i1', name: 'Milk', unit: 'litre', orderedQty: 14, receivedQty: 0, unitCost: 60 },
+    ] } });
+    // A delivered template send that (defensively) carries no PO back.
+    api.sendOrder.mockResolvedValue({ data: { delivered: true, text: 'Order PO-0008', waLink: null, mailto: null } });
+    api.receiveOrder.mockResolvedValue({ data: { _id: 'po8', poNumber: 'PO-0008', status: 'received', receiveSeq: 2, lines: [] } });
+
+    wrap(<OrderSuppliesV2 initialTab="orders" />);
+    fireEvent.click(await screen.findByText('PO-0008'));
+    fireEvent.change(await screen.findByDisplayValue('10'), { target: { value: '14' } });
+    fireEvent.click(await screen.findByRole('button', { name: /send on whatsapp/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /receive delivery/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /^receive$/i }));
+    await waitFor(() => expect(api.receiveOrder).toHaveBeenCalled());
+    expect(api.receiveOrder.mock.calls[0][2].receiveSeq).toBe(1);
+    expect(api.receiveOrder.mock.calls[0][2].lines).toEqual([{ lineId: 'l2', arrived: 14, damaged: 0 }]);
+  });
+});
+
 describe('PoSheet — confirm delivery', () => {
   it('(g) picking a date for a sent order calls confirmOrder', async () => {
     api.listSuggestions.mockResolvedValue({ data: { groups: [] } });

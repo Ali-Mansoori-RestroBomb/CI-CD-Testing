@@ -221,7 +221,10 @@ export default function PoSheet({ po, rid, onClose, onChanged }) {
     try {
       const { data } = await sendOrder(rid, localPo._id, via);
       if (data.delivered) {
-        setLocalPo(data.po || { ...localPo, status: 'sent', sentVia: via });
+        // Functional: `localPo` in this closure predates the flush above, and
+        // a flushed save bumped receiveSeq (I1) — a stale copy would make the
+        // next receive 409.
+        setLocalPo((prev) => data.po || { ...prev, status: 'sent', sentVia: via });
         setSendPrompt(null);
         onChanged?.();
         return;

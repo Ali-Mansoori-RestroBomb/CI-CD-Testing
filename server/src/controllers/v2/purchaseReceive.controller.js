@@ -37,20 +37,16 @@ export function __setPreClaimHook(fn) { preClaimHook = fn || null; }
  *     back: a gap between those two steps is exactly what let one receipt's
  *     write-back clobber a second receipt's receivedQty, or undo a cancel
  *     that landed in between.
- *  3. Claim AND record in one findOneAndUpdate, filtered on receiveSeq, an
- *     open status, AND the exact `lines` array this handler read. The first
- *     two catch a second receive; matching on `lines` is what catches
- *     everything else — chiefly a draft edit landing between this handler's
- *     read and its claim, which is the only other write that can change
- *     what this claim is about to overwrite (a cancel is already caught by
- *     the status filter alone). `updatedAt` was tried first and rejected: it
- *     is a Date with millisecond resolution, and two writes issued back to
- *     back — exactly the concurrency this guard exists for — land in the
- *     same millisecond often enough (measured ~60% in a tight loop against
- *     the in-memory server) that the guard would silently pass a stale
- *     claim. `lines` has no such collision window: either it is byte-for-
- *     byte what was just read, or it is not. A miss is 409 before anything
- *     moves (D6).
+ *  3. Claim AND record in one findOneAndUpdate, filtered on receiveSeq and an
+ *     open status. receiveSeq catches a second receive AND a draft edit
+ *     landing between this handler's read and its claim — updateOrder, the
+ *     only other writer of `lines`, bumps it too. A cancel is caught by the
+ *     status filter. The filter deliberately does not match on `lines`
+ *     itself: a stored line missing a defaulted field, or with its keys in a
+ *     different order, never equals the cast filter, and the PO could then
+ *     never be received at all. `updatedAt` was rejected as a guard earlier:
+ *     millisecond resolution lets back-to-back writes collide. A miss is 409
+ *     before anything moves (D6).
  *  4. Move stock: one applyStockChange call for all lines. The claim has
  *     already committed by this point (receiveSeq bumped, lines/status
  *     written), so if this throws we compensate: restore the pre-read
@@ -130,7 +126,7 @@ export async function receiveOrder(req, res, next) {
 
     // 3. Claim AND record in one write.
     const claimed = await PurchaseOrderV2.findOneAndUpdate(
-      { _id: po._id, restaurantId, receiveSeq: seq, status: { $in: OPEN_STATUSES }, lines: po.lines },
+      { _id: po._id, restaurantId, receiveSeq: seq, status: { $in: OPEN_STATUSES } },
       { $set: { lines: nextLines, status: nextStatus, totalAmount: nextTotalAmount, receivedAt: nextReceivedAt }, $inc: { receiveSeq: 1 } },
       { new: true },
     );
@@ -150,10 +146,11 @@ export async function receiveOrder(req, res, next) {
         });
       } catch (err) {
         try {
-          await PurchaseOrderV2.findOneAndUpdate(
+          const restored = await PurchaseOrderV2.findOneAndUpdate(
             { _id: po._id, restaurantId, receiveSeq: seq + 1 },
             { $set: { lines: po.lines, status: po.status, totalAmount: po.totalAmount, receivedAt: po.receivedAt } },
           );
+          if (!restored) console.error(`[purchaseReceive] compensation found nothing to restore for PO ${po._id}: it moved on after receiveSeq ${seq + 1}; its lines/status may show stock that never arrived`);
         } catch (compErr) {
           console.error(`[purchaseReceive] compensation failed for PO ${po._id}:`, compErr.message);
         }

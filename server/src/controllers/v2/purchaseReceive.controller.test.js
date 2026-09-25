@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 
-let mongod, Ingredient, StockLog, PO, Expense, ctrl, ledger, poMod;
+let mongod, Ingredient, StockLog, PO, Expense, ctrl, purchasing, ledger, poMod;
 const RID = new mongoose.Types.ObjectId();
 const USER = new mongoose.Types.ObjectId();
 
@@ -16,6 +16,7 @@ before(async () => {
   PO = poMod.default;
   Expense = (await import('../../models/Expense.js')).default;
   ctrl = await import('./purchaseReceive.controller.js');
+  purchasing = await import('./purchasing.controller.js');
   ledger = await import('../../services/v2/stockLedger.service.js');
   await PO.init();
 });
@@ -188,19 +189,17 @@ describe('receiveOrder', () => {
     }
   });
 
-  it('(n) a receive against a PO whose lines were edited after the handler read them gets 409 and moves nothing', async () => {
-    const { po, lineId } = await setup();
+  it('(n) a draft edit landing between the read and the claim gets 409 and moves nothing', async () => {
+    const { ing, po, lineId } = await setup({ status: 'draft' });
     ctrl.__setPreClaimHook(async () => {
-      // Simulate a concurrent draft edit landing between this handler's
-      // initial read and its claim — e.g. updateOrder changing the ordered
-      // quantity on the same line. This is exactly what the claim's `lines`
-      // guard exists to catch: status stays 'draft'/'sent'/'partial' and
-      // receiveSeq is untouched by a plain edit, so only an exact match on
-      // the lines this handler actually read can tell the two apart.
-      await PO.updateOne(
-        { _id: po._id, 'lines._id': new mongoose.Types.ObjectId(lineId) },
-        { $set: { 'lines.$.orderedQty': 99 } },
+      // The real concurrent writer: updateOrder, the only other write to
+      // `lines`. It bumps receiveSeq, and that is what the claim catches.
+      const res = mockRes();
+      await purchasing.updateOrder(
+        { params: { restaurantId: String(RID), poId: String(po._id) }, body: { lines: [{ ingredientId: ing._id, orderedQty: 99, unitCost: 50 }] }, user: { restaurantId: String(RID) } },
+        res, (e) => { throw e; },
       );
+      assert.equal(res.statusCode, 200);
     });
     try {
       const res = await receive(po._id, { receiveSeq: 0, lines: [{ lineId, arrived: 10 }] });
@@ -208,10 +207,46 @@ describe('receiveOrder', () => {
       assert.equal(await StockLog.countDocuments(), 0);
       const after = await PO.findById(po._id).lean();
       assert.equal(after.lines[0].orderedQty, 99, 'the concurrent edit is not clobbered by the refused receipt');
-      assert.equal(after.receiveSeq, 0, 'a refused receipt does not consume the sequence');
+      assert.equal(after.receiveSeq, 1, 'the edit bumped the sequence; the refused receipt did not');
       assert.equal(after.lines[0].receivedQty, 0);
+      await assertInvariant();
     } finally {
       ctrl.__setPreClaimHook(null);
     }
+  });
+
+  it('(o) a cancel landing between the read and the claim gets 409 and moves nothing', async () => {
+    const { po, lineId } = await setup();
+    ctrl.__setPreClaimHook(async () => {
+      const res = mockRes();
+      await purchasing.cancelOrder({ params: { restaurantId: String(RID), poId: String(po._id) }, body: {}, user: { restaurantId: String(RID) } }, res, (e) => { throw e; });
+      assert.equal(res.body.status, 'cancelled');
+    });
+    try {
+      const res = await receive(po._id, { receiveSeq: 0, lines: [{ lineId, arrived: 10 }] });
+      assert.equal(res.statusCode, 409);
+      assert.equal(await StockLog.countDocuments(), 0);
+      const after = await PO.findById(po._id).lean();
+      assert.equal(after.status, 'cancelled');
+      assert.equal(after.receiveSeq, 0);
+      await assertInvariant();
+    } finally {
+      ctrl.__setPreClaimHook(null);
+    }
+  });
+
+  it('(p) a PO whose stored line lacks a defaulted field, in a different key order, is still receivable', async () => {
+    const ing = await Ingredient.create({ restaurantId: RID, name: 'Milk', unit: 'litre', cost: 50 });
+    const lineId = new mongoose.Types.ObjectId();
+    const { insertedId } = await PO.collection.insertOne({
+      restaurantId: RID, poNumber: 'PO-0077', status: 'sent', receiveSeq: 0, totalAmount: 500,
+      // No damagedQty / suggestedQty / packSize; keys not in schema order — as a migrated or older row can be.
+      lines: [{ unitCost: 50, orderedQty: 10, _id: lineId, name: 'Milk', ingredientId: ing._id, unit: 'litre', receivedQty: 0 }],
+    });
+    const res = await receive(insertedId, { receiveSeq: 0, lines: [{ lineId: String(lineId), arrived: 10 }] });
+    assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+    assert.equal(res.body.status, 'received');
+    assert.equal((await Ingredient.findById(ing._id)).stock, 10);
+    await assertInvariant();
   });
 });
