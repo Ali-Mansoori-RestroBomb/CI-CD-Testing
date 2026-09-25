@@ -1,8 +1,8 @@
 import Order from '../models/Order.js';
 import Review from '../models/Review.js';
 import Restaurant from '../models/Restaurant.js';
-import Recipe from '../models/Recipe.js';
 import Ingredient from '../models/Ingredient.js';
+import { dishCostMap } from './dishCostMap.js';
 import client, { AI_MODELS } from './claudeClient.js';
 import { checkAndIncrementBudget } from './claudeBudget.js';
 
@@ -66,9 +66,7 @@ export async function generateDigestForRestaurant(restaurantId) {
 
   let costSummary = '';
   try {
-    const recipes = await Recipe.find({ restaurantId }).lean();
-    const costMap = {};
-    for (const r of recipes) costMap[r.menuItemId.toString()] = r.calculatedCost || 0;
+    const costMap = await dishCostMap(restaurantId);
 
     const dishCosts = topDishes.map((d) => {
       const menuItemId = Object.entries(dishMap).find(([, v]) => v.name === d.name)?.[0];

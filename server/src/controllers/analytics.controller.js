@@ -7,6 +7,7 @@ import Recipe from '../models/Recipe.js';
 import Ingredient from '../models/Ingredient.js';
 import PurchaseOrder from '../models/PurchaseOrder.js';
 import Restaurant from '../models/Restaurant.js';
+import { dishCostMap } from '../services/dishCostMap.js';
 import { isSingleDay, comparisonYmdRange, businessDayKey, localHour } from '../utils/analyticsPeriod.js';
 import { dateRangeInTZ } from '../utils/dateRange.js';
 import { businessWindow } from '../utils/businessWindow.js';
@@ -564,16 +565,11 @@ export async function getDishProfitability(req, res, next) {
     const { from, to } = req.query;
     const filter = analyticsMatch(restaurantId, paidAtRangeFilter(from, to));
 
-    const [orders, recipes, menuItems] = await Promise.all([
+    const [orders, costMap, menuItems] = await Promise.all([
       Order.find(filter).select('items').lean(),
-      Recipe.find({ restaurantId }).lean(),
+      dishCostMap(restaurantId),
       MenuItem.find({ restaurantId }).select('_id name category price').lean(),
     ]);
-
-    const costMap = {};
-    for (const r of recipes) {
-      costMap[r.menuItemId.toString()] = r.calculatedCost || 0;
-    }
 
     const nameMap = {};
     const categoryMap = {};
@@ -628,16 +624,11 @@ export async function getMenuMatrix(req, res, next) {
     const { from, to } = req.query;
     const filter = analyticsMatch(restaurantId, paidAtRangeFilter(from, to));
 
-    const [orders, recipes, menuItems] = await Promise.all([
+    const [orders, costMap, menuItems] = await Promise.all([
       Order.find(filter).select('items').lean(),
-      Recipe.find({ restaurantId }).lean(),
+      dishCostMap(restaurantId),
       MenuItem.find({ restaurantId }).select('_id name category price').lean(),
     ]);
-
-    const costMap = {};
-    for (const r of recipes) {
-      costMap[r.menuItemId.toString()] = r.calculatedCost || 0;
-    }
 
     const nameMap = {};
     const priceMapById = {};
