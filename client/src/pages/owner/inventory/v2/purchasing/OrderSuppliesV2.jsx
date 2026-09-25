@@ -229,10 +229,17 @@ function SupplierRow({ s, onEdit }) {
             {s.phone || 'No phone'}{s.email ? ` · ${s.email}` : ''}
           </span>
         </span>
-        <span className="shrink-0 text-xs text-slate-500">{s.leadTimeDays || 1}d lead</span>
+        <span className="shrink-0 text-xs text-slate-500">{s.leadTimeDays ?? 1}d lead</span>
       </button>
     </li>
   );
+}
+
+/** Lead time as typed: blank (or not a number) means the default 1 day; 0 is a real same-day supplier. */
+function leadTimeOf(value) {
+  const raw = String(value ?? '').trim();
+  const n = Number(raw);
+  return raw === '' || !Number.isFinite(n) || n < 0 ? 1 : n;
 }
 
 /**
@@ -261,7 +268,7 @@ function SupplierSheet({ rid, supplier, onClose, onSaved }) {
         name: form.name.trim(),
         phone: form.phone.trim(),
         email: form.email.trim(),
-        leadTimeDays: Number(form.leadTimeDays) || 1,
+        leadTimeDays: leadTimeOf(form.leadTimeDays),
       };
       if (editing) {
         await axiosInstance.patch(`/restaurants/${rid}/inventory/suppliers/${supplier._id}`, body);

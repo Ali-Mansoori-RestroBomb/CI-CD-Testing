@@ -12,7 +12,7 @@ const mockUseRestaurant = vi.fn();
 vi.mock('../../../../../../context/RestaurantContext.jsx', () => ({
   useRestaurant: () => mockUseRestaurant(),
 }));
-vi.mock('../../../../../../api/axiosInstance.js', () => ({ default: { get: vi.fn().mockResolvedValue({ data: [] }) } }));
+vi.mock('../../../../../../api/axiosInstance.js', () => ({ default: { get: vi.fn().mockResolvedValue({ data: [] }), post: vi.fn(), patch: vi.fn() } }));
 
 import * as api from '../../../../../../api/purchasingV2.js';
 import axiosInstance from '../../../../../../api/axiosInstance.js';
@@ -599,6 +599,34 @@ describe('PoSheet — close a partial order (I4)', () => {
     expect(await screen.findByRole('dialog', { name: 'PO-PART' })).toHaveTextContent('Received');
     expect(screen.queryByRole('button', { name: /receive delivery/i })).not.toBeInTheDocument();
     await waitFor(() => expect(api.listOrders.mock.calls.length).toBeGreaterThan(1)); // onChanged refreshed the list
+  });
+});
+
+describe('Suppliers — lead time (M3)', () => {
+  it('a 0-day lead time is saved as 0; a blank one as 1', async () => {
+    api.listSuggestions.mockResolvedValue({ data: { groups: [] } });
+    axiosInstance.post.mockResolvedValue({ data: {} });
+    wrap(<OrderSuppliesV2 initialTab="suppliers" />);
+    fireEvent.click(await screen.findByRole('button', { name: /add supplier/i }));
+    fireEvent.change(screen.getByLabelText(/^name/i), { target: { value: 'Same-day veg' } });
+    fireEvent.change(screen.getByLabelText(/lead time/i), { target: { value: '0' } });
+    fireEvent.click(screen.getByRole('button', { name: /^save$/i }));
+    await waitFor(() => expect(axiosInstance.post).toHaveBeenCalledTimes(1));
+    expect(axiosInstance.post.mock.calls[0][1].leadTimeDays).toBe(0);
+
+    fireEvent.click(await screen.findByRole('button', { name: /add supplier/i }));
+    fireEvent.change(screen.getByLabelText(/^name/i), { target: { value: 'Market' } });
+    fireEvent.change(screen.getByLabelText(/lead time/i), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: /^save$/i }));
+    await waitFor(() => expect(axiosInstance.post).toHaveBeenCalledTimes(2));
+    expect(axiosInstance.post.mock.calls[1][1].leadTimeDays).toBe(1);
+  });
+
+  it('a 0-day supplier is listed as 0d lead, not 1d', async () => {
+    api.listSuggestions.mockResolvedValue({ data: { groups: [] } });
+    axiosInstance.get.mockResolvedValueOnce({ data: [{ _id: 's0', name: 'Same-day veg', leadTimeDays: 0 }] });
+    wrap(<OrderSuppliesV2 initialTab="suppliers" />);
+    expect(await screen.findByText('0d lead')).toBeInTheDocument();
   });
 });
 

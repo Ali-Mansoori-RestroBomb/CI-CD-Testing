@@ -7,10 +7,11 @@ import OrderSuppliesV2 from './OrderSuppliesV2.jsx';
  *
  * `InventoryV2Gate` already decided this outlet is on v2 before routing here;
  * this gate answers a different question — whether the *purchasing* rebuild
- * itself is switched on for this outlet, since it ships behind its own flag
- * so a v2 outlet can keep the legacy Order-supplies screen (already inside
- * this same route via `InventoryV2Gate`'s `legacy` branch) until purchasing
- * is ready for it.
+ * itself is switched on for this outlet (it ships dark, behind its own flag,
+ * D9). A v2 outlet with the flag off does NOT get the legacy Order-supplies
+ * screen: legacy purchase orders write legacy stock, which a v2 outlet no
+ * longer reads. It gets the message below instead, pointing deliveries at
+ * Add stock on All stock.
  */
 export default function PurchasingGate() {
   const restaurant = useRestaurant();
