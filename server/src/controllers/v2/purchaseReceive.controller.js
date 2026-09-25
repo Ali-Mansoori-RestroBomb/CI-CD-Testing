@@ -7,6 +7,7 @@ import { assertRestaurantMatch } from './stock.controller.js';
 import { totalOf } from './purchasing.controller.js';
 
 const COST_HISTORY_LIMIT = 50;
+const COST_EPSILON = 1e-6;
 const OPEN_STATUSES = ['draft', 'sent', 'partial'];
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const round3 = (n) => Math.round((Number(n) || 0) * 1000) / 1000;
@@ -158,11 +159,14 @@ export async function receiveOrder(req, res, next) {
       }
     }
 
-    // 5. Price. Only for lines where something arrived and the price moved.
+    // 5. Price. Only for lines where something arrived, a price was sent (an
+    //    absent unitCost means the owner did not touch it — C1), and it moved.
     for (const r of receipt) {
       if (r.arrived <= 0 || r.unitCost === null) continue;
       const ing = liveById.get(String(r.line.ingredientId));
-      if ((Number(ing?.cost) || 0) === r.unitCost) continue;
+      // A tolerance, not ===: a per-unit price derived from a pack price
+      // carries float noise, and noise is not a price change.
+      if (Math.abs((Number(ing?.cost) || 0) - r.unitCost) < COST_EPSILON) continue;
       await Ingredient.updateOne(
         { _id: r.line.ingredientId, restaurantId },
         {

@@ -29,8 +29,27 @@ function seedLineState(lines) {
     const packMode = packModeOf(l, outstanding);
     const displayAmount = packMode ? toPacks(outstanding, l.packSize) : outstanding;
     const displayPrice = packMode ? perPackCost(l.unitCost, l.packSize) : l.unitCost;
-    return [l._id, { mode: 'all', amount: String(displayAmount ?? 0), price: String(displayPrice ?? '') }];
+    const price = String(displayPrice ?? '');
+    // `seedPrice` is what the field started as. Only a price the owner
+    // actually changed is sent (C1): the seeded pack price is rounded for
+    // display, and converting it back would write a slightly different cost.
+    return [l._id, { mode: 'all', amount: String(displayAmount ?? 0), price, seedPrice: price }];
   }));
+}
+
+/**
+ * The per-stock-unit price to send for a line, or null to send none. A price
+ * is sent only when the owner edited the field to something other than its
+ * seeded value, and it is a real, positive number. A blank or untouched field
+ * sends nothing, and the server keeps the line's price and the ingredient's
+ * cost as they are (I3).
+ */
+function editedUnitCost(st, packMode, packSize) {
+  if (st.price === st.seedPrice) return null;
+  if (String(st.price).trim() === '') return null;
+  const n = Number(st.price);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return packMode ? perUnitCost(n, packSize) : n;
 }
 
 /**
@@ -80,7 +99,7 @@ export default function ReceiveSheet({ rid, po, onDone, onClose }) {
         const outstanding = outstandingOf(l);
         if (outstanding <= 0) continue; // read-only line — nothing left to receive
         const packMode = packModeOf(l, outstanding);
-        const st = lineState[l._id] || { mode: 'all', amount: '', price: '' };
+        const st = lineState[l._id] || { mode: 'all', amount: '', price: '', seedPrice: '' };
         const entered = packMode ? toStockQty(st.amount, l.packSize) : (Number(st.amount) || 0);
 
         let arrived;
@@ -96,8 +115,8 @@ export default function ReceiveSheet({ rid, po, onDone, onClose }) {
           damaged = 0;
         }
 
-        const unitCost = packMode ? perUnitCost(st.price, l.packSize) : (Number(st.price) || 0);
-        lines.push({ lineId: l._id, arrived, damaged, unitCost });
+        const unitCost = editedUnitCost(st, packMode, l.packSize);
+        lines.push(unitCost === null ? { lineId: l._id, arrived, damaged } : { lineId: l._id, arrived, damaged, unitCost });
       }
 
       const body = { receiveSeq: localPo.receiveSeq, lines };
@@ -160,7 +179,7 @@ export default function ReceiveSheet({ rid, po, onDone, onClose }) {
 
           const packMode = packModeOf(l, outstanding);
           const unitLabel = packMode ? l.purchaseUnit : l.unit;
-          const st = lineState[l._id] || { mode: 'all', amount: '', price: '' };
+          const st = lineState[l._id] || { mode: 'all', amount: '', price: '', seedPrice: '' };
 
           return (
             <li key={l._id} className="rounded-lg border border-slate-200 p-2">

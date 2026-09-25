@@ -13,13 +13,13 @@ const po = {
 beforeEach(() => vi.clearAllMocks());
 
 describe('ReceiveSheet', () => {
-  it('(a) one tap receives everything outstanding, in stock units, quoting receiveSeq', async () => {
+  it('(a) one tap receives everything outstanding, in stock units, quoting receiveSeq, with no price', async () => {
     api.receiveOrder.mockResolvedValue({ data: { ...po, status: 'received' } });
     const onDone = vi.fn();
     render(<ReceiveSheet rid="r1" po={po} onDone={onDone} onClose={() => {}} />);
     fireEvent.click(screen.getByRole('button', { name: /receive/i }));
     await waitFor(() => expect(api.receiveOrder).toHaveBeenCalledWith('r1', 'po1', {
-      receiveSeq: 4, lines: [{ lineId: 'l1', arrived: 50, damaged: 0, unitCost: 40 }],
+      receiveSeq: 4, lines: [{ lineId: 'l1', arrived: 50, damaged: 0 }],
     }));
     expect(onDone).toHaveBeenCalled();
   });
@@ -59,7 +59,7 @@ describe('ReceiveSheet', () => {
     fireEvent.change(screen.getByLabelText(/bags damaged/i), { target: { value: '1' } }); // 1 bag = 25 kg
     fireEvent.click(screen.getByRole('button', { name: /^receive$/i }));
     await waitFor(() => expect(api.receiveOrder.mock.calls[0][2].lines[0]).toEqual({
-      lineId: 'l1', arrived: 25, damaged: 25, unitCost: 40,
+      lineId: 'l1', arrived: 25, damaged: 25,
     }));
   });
 
@@ -87,7 +87,7 @@ describe('ReceiveSheet', () => {
     expect(screen.getByText(/rice.*fully received/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /^receive$/i }));
     await waitFor(() => expect(api.receiveOrder).toHaveBeenCalledWith('r1', 'po2', {
-      receiveSeq: 1, lines: [{ lineId: 'l2', arrived: 6, damaged: 0, unitCost: 100 }],
+      receiveSeq: 1, lines: [{ lineId: 'l2', arrived: 6, damaged: 0 }],
     }));
   });
 
@@ -117,7 +117,61 @@ describe('ReceiveSheet', () => {
     expect(screen.getByLabelText(/price per kg/i)).toBeInTheDocument(); // not "price per bag"
     fireEvent.click(screen.getByRole('button', { name: /^receive$/i }));
     await waitFor(() => expect(api.receiveOrder.mock.calls[0][2].lines[0]).toEqual({
-      lineId: 'l1', arrived: 77, damaged: 0, unitCost: 40,
+      lineId: 'l1', arrived: 77, damaged: 0,
     }));
+  });
+  const gramPack = {
+    _id: 'po4', poNumber: 'PO-0004', status: 'sent', receiveSeq: 0,
+    lines: [{ _id: 'l1', name: 'Saffron', unit: 'g', purchaseUnit: 'pack', packSize: 1000, orderedQty: 1000, receivedQty: 0, unitCost: 0.045 }],
+  };
+
+  it('(k) C1: an untouched pack price is never sent, so ₹0.045/g cannot become ₹0.05/g', async () => {
+    api.receiveOrder.mockResolvedValue({ data: gramPack });
+    render(<ReceiveSheet rid="r1" po={gramPack} onDone={() => {}} onClose={() => {}} />);
+    expect(screen.getByLabelText(/price per pack/i)).toHaveValue(45);
+    fireEvent.click(screen.getByRole('button', { name: /^receive$/i }));
+    await waitFor(() => expect(api.receiveOrder).toHaveBeenCalled());
+    expect(api.receiveOrder.mock.calls[0][2].lines[0]).toEqual({ lineId: 'l1', arrived: 1000, damaged: 0 });
+  });
+
+  it('(l) Review Focus #4: ₹480 typed for a 9.6 kg sack is sent as ₹50 per kg', async () => {
+    const sack = {
+      _id: 'po5', poNumber: 'PO-0005', status: 'sent', receiveSeq: 0,
+      lines: [{ _id: 'l1', name: 'Rice', unit: 'kg', purchaseUnit: 'sack', packSize: 9.6, orderedQty: 9.6, receivedQty: 0, unitCost: 45 }],
+    };
+    api.receiveOrder.mockResolvedValue({ data: sack });
+    render(<ReceiveSheet rid="r1" po={sack} onDone={() => {}} onClose={() => {}} />);
+    fireEvent.change(screen.getByLabelText(/price per sack/i), { target: { value: '480' } });
+    fireEvent.click(screen.getByRole('button', { name: /^receive$/i }));
+    await waitFor(() => expect(api.receiveOrder.mock.calls[0][2].lines[0].unitCost).toBe(50));
+  });
+
+  it('(m) an edited price keeps its precision: ₹38.45 a 100 g pack is ₹0.3845/g, not ₹0.38', async () => {
+    const pack = { ...gramPack, lines: [{ ...gramPack.lines[0], packSize: 100, orderedQty: 100, unitCost: 0.4 }] };
+    api.receiveOrder.mockResolvedValue({ data: pack });
+    render(<ReceiveSheet rid="r1" po={pack} onDone={() => {}} onClose={() => {}} />);
+    fireEvent.change(screen.getByLabelText(/price per pack/i), { target: { value: '38.45' } });
+    fireEvent.click(screen.getByRole('button', { name: /^receive$/i }));
+    await waitFor(() => expect(api.receiveOrder.mock.calls[0][2].lines[0].unitCost).toBe(0.3845));
+  });
+
+  it('(n) I3: a cleared price field sends no price, never ₹0', async () => {
+    api.receiveOrder.mockResolvedValue({ data: po });
+    render(<ReceiveSheet rid="r1" po={po} onDone={() => {}} onClose={() => {}} />);
+    fireEvent.change(screen.getByLabelText(/price per bag/i), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: /^receive$/i }));
+    await waitFor(() => expect(api.receiveOrder).toHaveBeenCalled());
+    expect(api.receiveOrder.mock.calls[0][2].lines[0]).not.toHaveProperty('unitCost');
+  });
+
+  it('(o) a price edited then typed back to what it was is not sent', async () => {
+    api.receiveOrder.mockResolvedValue({ data: po });
+    render(<ReceiveSheet rid="r1" po={po} onDone={() => {}} onClose={() => {}} />);
+    const input = screen.getByLabelText(/price per bag/i);
+    fireEvent.change(input, { target: { value: '1100' } });
+    fireEvent.change(input, { target: { value: '1000' } });
+    fireEvent.click(screen.getByRole('button', { name: /^receive$/i }));
+    await waitFor(() => expect(api.receiveOrder).toHaveBeenCalled());
+    expect(api.receiveOrder.mock.calls[0][2].lines[0]).not.toHaveProperty('unitCost');
   });
 });

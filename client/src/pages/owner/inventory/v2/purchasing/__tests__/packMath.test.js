@@ -14,6 +14,11 @@ describe('packMath', () => {
     expect(perPackCost(50, 9.6)).toBe(480);
   });
 
+  it('(d) per-unit cost keeps its precision; only per-pack (display) is rounded', () => {
+    expect(perUnitCost(45, 1000)).toBe(0.045);
+    expect(perUnitCost(100, 3)).toBe(33.333333);
+  });
+
   it('(c) with no pack size, the price is already per unit', () => {
     expect(perUnitCost(60, null)).toBe(60);
   });

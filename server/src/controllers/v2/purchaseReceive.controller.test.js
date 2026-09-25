@@ -249,4 +249,31 @@ describe('receiveOrder', () => {
     assert.equal((await Ingredient.findById(ing._id)).stock, 10);
     await assertInvariant();
   });
+  it('(q) C1: a receipt line with no unitCost keeps the line price and never touches the ingredient cost', async () => {
+    const ing = await Ingredient.create({ restaurantId: RID, name: 'Saffron', unit: 'g', cost: 0.05 });
+    const po = await poMod.createWithNumber({
+      restaurantId: RID, status: 'sent',
+      lines: [{ ingredientId: ing._id, name: 'Saffron', unit: 'g', packSize: 1000, purchaseUnit: 'pack', orderedQty: 1000, unitCost: 0.045 }],
+    });
+    const res = await receive(po._id, { receiveSeq: 0, lines: [{ lineId: String(po.lines[0]._id), arrived: 1000 }], paymentMode: 'cash' });
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.lines[0].unitCost, 0.045);
+    assert.equal(res.body.totalAmount, 45);
+    const after = await Ingredient.findById(ing._id).lean();
+    assert.equal(after.cost, 0.05, 'no price was typed, so the cost is not rewritten');
+    assert.equal(after.costHistory.length, 0);
+    assert.equal((await Expense.findById(res.body.paidExpenseId).lean()).amount, 45);
+    await assertInvariant();
+  });
+
+  it('(r) a price within float noise (1e-6) of the current cost writes no costHistory row', async () => {
+    const ing = await Ingredient.create({ restaurantId: RID, name: 'Saffron', unit: 'g', cost: 0.3 });
+    const po = await poMod.createWithNumber({
+      restaurantId: RID, status: 'sent',
+      lines: [{ ingredientId: ing._id, name: 'Saffron', unit: 'g', orderedQty: 100, unitCost: 0.3 }],
+    });
+    await receive(po._id, { receiveSeq: 0, lines: [{ lineId: String(po.lines[0]._id), arrived: 100, unitCost: 0.1 + 0.2 }] }); // 0.30000000000000004
+    assert.equal((await Ingredient.findById(ing._id).lean()).costHistory.length, 0);
+    await assertInvariant();
+  });
 });
