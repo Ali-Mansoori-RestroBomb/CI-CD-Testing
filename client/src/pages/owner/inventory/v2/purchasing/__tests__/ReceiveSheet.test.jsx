@@ -91,6 +91,22 @@ describe('ReceiveSheet', () => {
     }));
   });
 
+  it('(i) ticking "Paid in cash now" sends paymentMode: cash', async () => {
+    api.receiveOrder.mockResolvedValue({ data: po });
+    render(<ReceiveSheet rid="r1" po={po} onDone={() => {}} onClose={() => {}} />);
+    fireEvent.click(screen.getByLabelText(/paid in cash now/i));
+    fireEvent.click(screen.getByRole('button', { name: /^receive$/i }));
+    await waitFor(() => expect(api.receiveOrder.mock.calls[0][2]).toMatchObject({ paymentMode: 'cash' }));
+  });
+
+  it('(j) leaving "Paid in cash now" unticked sends no paymentMode at all', async () => {
+    api.receiveOrder.mockResolvedValue({ data: po });
+    render(<ReceiveSheet rid="r1" po={po} onDone={() => {}} onClose={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: /^receive$/i }));
+    await waitFor(() => expect(api.receiveOrder).toHaveBeenCalled());
+    expect(api.receiveOrder.mock.calls[0][2]).not.toHaveProperty('paymentMode');
+  });
+
   it('(h) a non-integer-pack outstanding falls back to stock-unit entry', async () => {
     const migrated = {
       _id: 'po3', poNumber: 'PO-0003', status: 'sent', receiveSeq: 0,

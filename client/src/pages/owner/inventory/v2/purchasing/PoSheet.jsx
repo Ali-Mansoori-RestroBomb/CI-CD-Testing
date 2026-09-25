@@ -305,12 +305,43 @@ export default function PoSheet({ po, rid, onClose, onChanged }) {
     onClose?.();
   }
 
+  // Round-1 fix (I1): flush before switching into Receive, same as every
+  // other exit from this sheet (Send, Cancel, close) — a receive must never
+  // read a quantity edit that hasn't reached the server yet.
+  async function openReceive() {
+    const flushed = await flushPendingSave();
+    if (!flushed) return;
+    setShowReceive(true);
+  }
+
   // R1: shown UNLESS the supplier is loaded AND has no phone.
   const showWhatsApp = !(supplierLoaded && !supplier?.phone);
   const showEmail = !!supplier?.email;
   const isDraft = localPo.status === 'draft';
   const isSentLike = localPo.status === 'sent' || localPo.status === 'partial';
   const sendDisabled = sending || savingLines;
+
+  // Round-1 fix (I1): REPLACE this sheet with ReceiveSheet, the same
+  // one-sheet-at-a-time pattern StockRowSheet uses for its own sub-sheets.
+  // Two independently-mounted <SheetShell>s each bind their own Escape
+  // listener with no dedup, so a nested ReceiveSheet used to close both
+  // sheets (and double the backdrop) on a single Escape press. Returning
+  // ReceiveSheet in place of this sheet's own SheetShell means only one
+  // SheetShell — and one Escape listener — is ever mounted at a time.
+  if (showReceive) {
+    return (
+      <ReceiveSheet
+        rid={rid}
+        po={localPo}
+        onClose={() => setShowReceive(false)}
+        onDone={(updatedPo) => {
+          setLocalPo(updatedPo);
+          onChanged?.();
+          setShowReceive(false);
+        }}
+      />
+    );
+  }
 
   return (
     <SheetShell title={localPo.poNumber} subtitle={STATUS_LABEL[localPo.status] || localPo.status} onClose={handleClose}>
@@ -406,24 +437,11 @@ export default function PoSheet({ po, rid, onClose, onChanged }) {
               Save
             </button>
           </div>
-          <button type="button" onClick={() => setShowReceive(true)}
+          <button type="button" onClick={openReceive}
                   className="mt-3 min-h-[44px] w-full rounded-lg bg-emerald-600 text-sm font-medium text-white">
             Receive delivery
           </button>
         </div>
-      )}
-
-      {showReceive && (
-        <ReceiveSheet
-          rid={rid}
-          po={localPo}
-          onClose={() => setShowReceive(false)}
-          onDone={(updatedPo) => {
-            setLocalPo(updatedPo);
-            onChanged?.();
-            setShowReceive(false);
-          }}
-        />
       )}
 
       {(isDraft || localPo.status === 'sent') && (

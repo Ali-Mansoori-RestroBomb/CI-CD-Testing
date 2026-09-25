@@ -405,6 +405,30 @@ describe('PoSheet — receive', () => {
       unmount();
     }
   });
+
+  it('(p) Escape while receiving closes only ReceiveSheet, not the PO sheet (I1 fix)', async () => {
+    api.listSuggestions.mockResolvedValue({ data: { groups: [] } });
+    api.listOrders.mockResolvedValue({ data: { orders: [
+      { _id: 'poE', poNumber: 'PO-ESC', status: 'sent', receiveSeq: 0, lines: [] } ] } });
+    wrap(<OrderSuppliesV2 initialTab="orders" />);
+    fireEvent.click(await screen.findByText('PO-ESC'));
+    fireEvent.click(await screen.findByRole('button', { name: /receive delivery/i }));
+
+    // ReceiveSheet REPLACED PoSheet's own SheetShell — only one dialog is
+    // mounted at a time, and it's ReceiveSheet's.
+    expect(await screen.findByRole('dialog', { name: /receive po-esc/i })).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: 'PO-ESC' })).not.toBeInTheDocument();
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+
+    // Escape closed only ReceiveSheet — back to the PO sheet's own dialog,
+    // Receive delivery still offered. If the pre-fix bug were back (two
+    // independently-mounted SheetShells both reacting to one Escape), the
+    // PO sheet's own onClose would ALSO have fired, and OrderSuppliesV2
+    // would have unmounted this dialog entirely via setOpenPo(null).
+    expect(await screen.findByRole('dialog', { name: 'PO-ESC' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /receive delivery/i })).toBeInTheDocument();
+  });
 });
 
 describe('PurchasingGate', () => {
