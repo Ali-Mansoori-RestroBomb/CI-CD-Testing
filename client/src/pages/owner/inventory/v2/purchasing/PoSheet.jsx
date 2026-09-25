@@ -227,7 +227,13 @@ export default function PoSheet({ po, rid, onClose, onChanged }) {
     }
   }
 
-  /** SPEC 1: 'manual' never opens a link, even though the server may still hand back a waLink. */
+  /**
+   * SPEC 1: 'manual' never opens a link, even though the server may still hand back a waLink.
+   * Final review I7: this runs after an await, and iOS Safari blocks a
+   * window.open that is not in the tap's own call stack — on the default
+   * send path (D2). The attempt stays, but "Did it go?" always carries the
+   * link as a real anchor the owner can tap.
+   */
   async function offerFallback(via, text, waLinkUrl, mailtoUrl) {
     const link = via === 'email' ? mailtoUrl : via === 'whatsapp' ? waLinkUrl : null;
     if (link) {
@@ -235,7 +241,7 @@ export default function PoSheet({ po, rid, onClose, onChanged }) {
     } else {
       await copyText(text);
     }
-    setSendPrompt({ via, text });
+    setSendPrompt({ via, text, link });
   }
 
   async function doSend(via) {
@@ -446,6 +452,12 @@ export default function PoSheet({ po, rid, onClose, onChanged }) {
       {sendPrompt && (
         <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3">
           <p className="text-sm font-medium text-amber-900">Did it go?</p>
+          {sendPrompt.link && (
+            <a href={sendPrompt.link} target="_blank" rel="noopener noreferrer"
+               className="mt-2 flex min-h-[44px] w-full items-center justify-center rounded-lg border border-amber-300 bg-white text-sm font-medium text-amber-900 underline">
+              {sendPrompt.via === 'email' ? 'Open email' : 'Open WhatsApp'}
+            </a>
+          )}
           {clipboardText && (
             <textarea
               readOnly

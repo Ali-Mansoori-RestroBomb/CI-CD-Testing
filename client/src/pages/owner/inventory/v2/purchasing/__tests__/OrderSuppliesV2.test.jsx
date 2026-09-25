@@ -231,6 +231,51 @@ describe('PoSheet — send', () => {
   });
 });
 
+describe('PoSheet — share link (I7)', () => {
+  it('after a WhatsApp send, "Did it go?" carries a real Open WhatsApp link to tap', async () => {
+    api.listSuggestions.mockResolvedValue({ data: { groups: [] } });
+    api.listOrders.mockResolvedValue({ data: { orders: [
+      { _id: 'poW', poNumber: 'PO-WA', status: 'draft', receiveSeq: 0, lines: [] } ] } });
+    api.sendOrder.mockResolvedValue({ data: { delivered: false, text: 'Order PO-WA', waLink: 'https://wa.me/91x?text=y', mailto: null } });
+    vi.spyOn(window, 'open').mockImplementation(() => null); // blocked, as iOS Safari does after an await
+    wrap(<OrderSuppliesV2 initialTab="orders" />);
+    fireEvent.click(await screen.findByText('PO-WA'));
+    fireEvent.click(await screen.findByRole('button', { name: /send on whatsapp/i }));
+    const link = await screen.findByRole('link', { name: /open whatsapp/i });
+    expect(link).toHaveAttribute('href', 'https://wa.me/91x?text=y');
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+  });
+
+  it('after an email send, it carries an Open email link with the mailto', async () => {
+    api.listSuggestions.mockResolvedValue({ data: { groups: [] } });
+    api.listOrders.mockResolvedValue({ data: { orders: [
+      { _id: 'poM', poNumber: 'PO-EM', status: 'draft', receiveSeq: 0, supplierId: 's1', lines: [] } ] } });
+    axiosInstance.get.mockResolvedValueOnce({ data: [{ _id: 's1', name: 'Acme', phone: null, email: 'a@b.c' }] });
+    api.sendOrder.mockResolvedValue({ data: { delivered: false, text: 'Order PO-EM', waLink: null, mailto: 'mailto:a@b.c?subject=x' } });
+    vi.spyOn(window, 'open').mockImplementation(() => null);
+    wrap(<OrderSuppliesV2 initialTab="orders" />);
+    fireEvent.click(await screen.findByText('PO-EM'));
+    fireEvent.click(await screen.findByRole('button', { name: /send by email/i }));
+    const link = await screen.findByRole('link', { name: /open email/i });
+    expect(link).toHaveAttribute('href', 'mailto:a@b.c?subject=x');
+    expect(screen.queryByRole('link', { name: /open whatsapp/i })).not.toBeInTheDocument();
+  });
+
+  it('Copy order offers no link', async () => {
+    api.listSuggestions.mockResolvedValue({ data: { groups: [] } });
+    api.listOrders.mockResolvedValue({ data: { orders: [
+      { _id: 'poC', poNumber: 'PO-CP', status: 'draft', receiveSeq: 0, lines: [] } ] } });
+    api.sendOrder.mockResolvedValue({ data: { delivered: false, text: 'Order PO-CP', waLink: 'https://wa.me/91x?text=y', mailto: null } });
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: vi.fn().mockResolvedValue(undefined) }, configurable: true });
+    wrap(<OrderSuppliesV2 initialTab="orders" />);
+    fireEvent.click(await screen.findByText('PO-CP'));
+    fireEvent.click(await screen.findByRole('button', { name: /^copy order$/i }));
+    expect(await screen.findByText('Did it go?')).toBeInTheDocument();
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+  });
+});
+
 describe('PoSheet — slow saves (I2)', () => {
   const draft = { _id: 'poS', poNumber: 'PO-SLOW', status: 'draft', receiveSeq: 0, lines: [
     { _id: 'l1', ingredientId: 'i1', name: 'Milk', unit: 'litre', orderedQty: 10, unitCost: 60 },
