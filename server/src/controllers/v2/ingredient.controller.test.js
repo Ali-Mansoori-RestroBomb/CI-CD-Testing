@@ -236,6 +236,22 @@ describe('updateIngredient', () => {
     assert.equal(res.statusCode, 400);
   });
 
+  // Task 13: the details sheet's "None" option must send `null`, not `''` —
+  // `''` cast to the ObjectId `supplierId` field throws (updateIngredient
+  // sets `set[key] = b[key]` unvalidated for this key).
+  it('(u) supplierId: null clears an existing supplier', async () => {
+    const supplierId = new mongoose.Types.ObjectId();
+    const ing = await Ingredient.create({ restaurantId: RID, name: 'Onion', unit: 'kg', supplierId });
+    const res = mockRes();
+    await ctrl.updateIngredient(
+      mockReq({ params: { ingredientId: String(ing._id) }, body: { supplierId: null } }),
+      res, (e) => { throw e; },
+    );
+    assert.equal(res.statusCode, 200);
+    const doc = await Ingredient.findById(ing._id).lean();
+    assert.equal(doc.supplierId, null);
+  });
+
   it('(k) another restaurant\'s ingredient is not found', async () => {
     const other = await Ingredient.create({
       restaurantId: new mongoose.Types.ObjectId(), name: 'Theirs', unit: 'kg',

@@ -47,7 +47,8 @@ export async function listStock(req, res, next) {
     const restaurantId = assertRestaurantMatch(req);
 
     const docs = await Ingredient.find({ restaurantId, isActive: true })
-      .select('name unit kind isPackaging stock par cost location countCadence yieldPercent')
+      .select('name unit kind isPackaging stock par cost location countCadence yieldPercent '
+        + 'purchaseUnit packSize packLabel supplierId')
       .lean();
 
     const rows = docs.map((d) => {
@@ -64,6 +65,14 @@ export async function listStock(req, res, next) {
         location: d.location || 'unassigned',
         countCadence: d.countCadence || 'weekly',
         yieldPercent: Number(d.yieldPercent) || 100,
+        // Buying details (Task 13) — carried through so the details sheet can
+        // prefill them. Without this, "edit sends the whole form on every
+        // save" (IngredientDetailsSheet's own rule) would blank an existing
+        // supplier/pack on the very next unrelated save.
+        purchaseUnit: d.purchaseUnit || '',
+        packSize: d.packSize != null ? d.packSize : '',
+        packLabel: d.packLabel || '',
+        supplierId: d.supplierId ? String(d.supplierId) : null,
         status: stockStatus(d.stock, d.par),
         value: round2(stock * (Number(d.cost) || 0)),
       };

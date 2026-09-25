@@ -89,6 +89,32 @@ describe('listStock', () => {
     assert.equal(res.body.summary.valueOnShelf, 1200);
   });
 
+  // Task 13: without these fields on the row, the details sheet's "edit sends
+  // the whole form on every save" would blank an ingredient's existing
+  // supplier/pack on the next unrelated save (see IngredientDetailsSheet.jsx).
+  it('(v) buying details (purchaseUnit, packSize, packLabel, supplierId) are carried on the row', async () => {
+    const supplierId = new mongoose.Types.ObjectId();
+    await make({
+      name: 'Paneer', stock: 4, purchaseUnit: 'bag', packSize: 25, packLabel: '25 kg bag', supplierId,
+    });
+    await make({ name: 'Salt', stock: 9 });
+
+    const res = mockRes();
+    await ctrl.listStock(mockReq(), res, (e) => { throw e; });
+
+    const byName = Object.fromEntries(res.body.rows.map((r) => [r.name, r]));
+    assert.equal(byName.Paneer.purchaseUnit, 'bag');
+    assert.equal(byName.Paneer.packSize, 25);
+    assert.equal(byName.Paneer.packLabel, '25 kg bag');
+    assert.equal(byName.Paneer.supplierId, String(supplierId));
+    // An ingredient with none of these set gets blanks, not `undefined` keys
+    // dropped from the payload — the client's form needs a stable shape.
+    assert.equal(byName.Salt.purchaseUnit, '');
+    assert.equal(byName.Salt.packSize, '');
+    assert.equal(byName.Salt.packLabel, '');
+    assert.equal(byName.Salt.supplierId, null);
+  });
+
   it('(e) inactive ingredients are excluded', async () => {
     await make({ name: 'Retired', stock: 3, isActive: false });
     const res = mockRes();

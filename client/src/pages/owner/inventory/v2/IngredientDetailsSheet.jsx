@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import SheetShell from './SheetShell.jsx';
 import UnitPicker from './UnitPicker.jsx';
 import { createIngredient, updateIngredient, deleteIngredient } from '../../../../api/stockV2.js';
+import { listSuppliers } from '../../../../api/inventory.js';
 
 const LOCATIONS = ['unassigned', 'walk-in', 'dry-store', 'bar', 'counter', 'prep-line'];
 const CADENCES = [
@@ -39,10 +40,29 @@ export default function IngredientDetailsSheet({ row, restaurantId, onClose, onC
     countCadence: row?.countCadence || 'weekly',
     isPackaging: !!row?.isPackaging,
     stock: '',
+    supplierId: row?.supplierId || '',
+    purchaseUnit: row?.purchaseUnit || '',
+    packSize: row?.packSize ?? '',
+    packLabel: row?.packLabel || '',
   });
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [suppliers, setSuppliers] = useState([]);
+
+  // Suppliers keep the legacy collection and CRUD endpoints (D8) — v2 only
+  // links an ingredient to one via `supplierId`, so this reads the same
+  // list the legacy Order-supplies screen uses.
+  useEffect(() => {
+    let cancelled = false;
+    listSuppliers(restaurantId)
+      .then(({ data }) => {
+        if (cancelled) return;
+        setSuppliers(Array.isArray(data) ? data : (data?.suppliers || []));
+      })
+      .catch(() => { if (!cancelled) setSuppliers([]); });
+    return () => { cancelled = true; };
+  }, [restaurantId]);
 
   const set = (key) => (e) => {
     const value = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
@@ -67,6 +87,16 @@ export default function IngredientDetailsSheet({ row, restaurantId, onClose, onC
         location: form.location,
         countCadence: form.countCadence,
         isPackaging: form.isPackaging,
+        // "None" must send `null`, never `''` — an empty string cast to the
+        // ObjectId `supplierId` field throws (server/src/controllers/v2/
+        // ingredient.controller.js's updateIngredient sets it unvalidated).
+        supplierId: form.supplierId ? form.supplierId : null,
+        purchaseUnit: form.purchaseUnit.trim(),
+        packLabel: form.packLabel.trim(),
+        // Left blank, packSize is omitted rather than sent as 0 — packMath.js's
+        // `size()` treats 0 the same as "unset" anyway, but leaving the key out
+        // reads as "not filled in" rather than "set to zero".
+        ...(form.packSize !== '' ? { packSize: Number(form.packSize) } : {}),
       };
       if (editing) {
         await updateIngredient(restaurantId, row._id, body);
@@ -143,6 +173,37 @@ export default function IngredientDetailsSheet({ row, restaurantId, onClose, onC
             {CADENCES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
         </div>
+      </div>
+
+      <div className="mt-4 border-t border-slate-100 pt-3">
+        <p className="text-xs font-bold uppercase tracking-wide text-slate-500">Buying</p>
+
+        <label className="mt-2 block text-xs font-medium text-slate-600" htmlFor="ing-supplier">Supplier</label>
+        <select id="ing-supplier" value={form.supplierId} onChange={set('supplierId')}
+                className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-200 px-2 text-sm">
+          <option value="">None</option>
+          {suppliers.map((s) => <option key={s._id} value={String(s._id)}>{s.name}</option>)}
+        </select>
+
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          <div>
+            <label className="block text-xs font-medium text-slate-600" htmlFor="ing-purchase-unit">Purchase unit</label>
+            <input id="ing-purchase-unit" value={form.purchaseUnit} onChange={set('purchaseUnit')} placeholder="e.g. bag"
+                   className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-200 px-3 text-sm outline-none focus:border-slate-400" />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-600" htmlFor="ing-pack-size">
+              Pack size {form.unit ? `(${form.unit} per ${form.purchaseUnit || 'purchase unit'})` : ''}
+            </label>
+            <input id="ing-pack-size" type="number" inputMode="decimal" step="any" value={form.packSize}
+                   onChange={set('packSize')}
+                   className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-200 px-3 text-sm outline-none focus:border-slate-400" />
+          </div>
+        </div>
+
+        <label className="mt-3 block text-xs font-medium text-slate-600" htmlFor="ing-pack-label">Pack label</label>
+        <input id="ing-pack-label" value={form.packLabel} onChange={set('packLabel')} placeholder="e.g. 9.6 kg sack"
+               className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-200 px-3 text-sm outline-none focus:border-slate-400" />
       </div>
 
       {!editing && (

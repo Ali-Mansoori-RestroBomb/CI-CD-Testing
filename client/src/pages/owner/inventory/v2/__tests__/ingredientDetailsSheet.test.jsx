@@ -12,6 +12,9 @@
  *   7. Neither mode sends `kind` — updateIngredient's whitelist doesn't read
  *      it and neither mode renders a control for it (Finding 6, whole-branch
  *      review)
+ *   8. A Buying section offers Supplier (fetched from GET .../inventory/suppliers,
+ *      plus "None"), Purchase unit, Pack size and Pack label; saving sends
+ *      them, and "None" sends `supplierId: null`, never `''`
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -20,10 +23,15 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 const mockPost = vi.fn(() => Promise.resolve({ data: { _id: 'new-1' } }));
 const mockPatch = vi.fn(() => Promise.resolve({ data: { ok: true } }));
 const mockDelete = vi.fn(() => Promise.resolve({ data: { ok: true, softDeleted: true } }));
+const SUPPLIERS = [{ _id: 's1', name: 'ABC Traders' }, { _id: 's2', name: 'Ramesh Grocers' }];
+const mockGet = vi.fn((url) => {
+  if (String(url).includes('/suppliers')) return Promise.resolve({ data: SUPPLIERS });
+  return Promise.resolve({ data: {} });
+});
 
 vi.mock('../../../../../api/axiosInstance.js', () => ({
   default: {
-    get: vi.fn(() => Promise.resolve({ data: {} })),
+    get: (...args) => mockGet(...args),
     post: (...args) => mockPost(...args),
     patch: (...args) => mockPatch(...args),
     delete: (...args) => mockDelete(...args),
@@ -35,22 +43,25 @@ import IngredientDetailsSheet from '../IngredientDetailsSheet.jsx';
 const ROW = {
   _id: 'i2', name: 'Paneer', unit: 'kg', kind: 'bought', stock: 4, par: 5, cost: 300,
   location: 'walk-in', countCadence: 'daily', yieldPercent: 100, isPackaging: false,
+  supplierId: 's1', purchaseUnit: '', packSize: '', packLabel: '',
 };
 const noop = () => {};
 
 beforeEach(() => vi.clearAllMocks());
 
 describe('IngredientDetailsSheet — edit mode', () => {
-  it('pre-fills and exposes yield, location and cadence', () => {
+  it('pre-fills and exposes yield, location and cadence', async () => {
     render(<IngredientDetailsSheet row={ROW} restaurantId="rest-1" onClose={noop} onChanged={noop} onBack={noop} />);
     expect(screen.getByLabelText(/^name$/i)).toHaveValue('Paneer');
     expect(screen.getByLabelText(/yield/i)).toHaveValue(100);
     expect(screen.getByLabelText(/location/i)).toHaveValue('walk-in');
     expect(screen.getByLabelText(/count cadence/i)).toHaveValue('daily');
+    await screen.findByRole('option', { name: 'ABC Traders' });
   });
 
-  it('has no stock field', () => {
+  it('has no stock field', async () => {
     render(<IngredientDetailsSheet row={ROW} restaurantId="rest-1" onClose={noop} onChanged={noop} onBack={noop} />);
+    await screen.findByRole('option', { name: 'ABC Traders' });
     expect(screen.queryByLabelText(/current stock/i)).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/opening balance/i)).not.toBeInTheDocument();
   });
@@ -70,6 +81,32 @@ describe('IngredientDetailsSheet — edit mode', () => {
     expect(body.stock).toBeUndefined();
     expect(body.kind).toBeUndefined();
     expect(onChanged).toHaveBeenCalled();
+  });
+
+  it('sends supplier, purchase unit and pack size on save', async () => {
+    render(<IngredientDetailsSheet row={ROW} restaurantId="rest-1" onClose={noop} onChanged={noop} onBack={noop} />);
+
+    await screen.findByRole('option', { name: 'ABC Traders' });
+    fireEvent.change(screen.getByLabelText(/^supplier$/i), { target: { value: 's1' } });
+    fireEvent.change(screen.getByLabelText(/^purchase unit$/i), { target: { value: 'bag' } });
+    fireEvent.change(screen.getByLabelText(/pack size/i), { target: { value: '25' } });
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+
+    await waitFor(() => expect(mockPatch).toHaveBeenCalled());
+    const [, body] = mockPatch.mock.calls[0];
+    expect(body).toMatchObject({ supplierId: 's1', purchaseUnit: 'bag', packSize: 25 });
+  });
+
+  it('sends supplierId: null when "None" is chosen', async () => {
+    render(<IngredientDetailsSheet row={ROW} restaurantId="rest-1" onClose={noop} onChanged={noop} onBack={noop} />);
+
+    await screen.findByRole('option', { name: 'ABC Traders' });
+    fireEvent.change(screen.getByLabelText(/^supplier$/i), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+
+    await waitFor(() => expect(mockPatch).toHaveBeenCalled());
+    const [, body] = mockPatch.mock.calls[0];
+    expect(body.supplierId).toBeNull();
   });
 
   it('confirms before deleting, then calls the API', async () => {
@@ -104,15 +141,17 @@ describe('IngredientDetailsSheet — create mode', () => {
     expect(body.kind).toBeUndefined();
   });
 
-  it('has no Delete button', () => {
+  it('has no Delete button', async () => {
     render(<IngredientDetailsSheet restaurantId="rest-1" onClose={noop} onChanged={noop} onBack={noop} />);
+    await screen.findByRole('option', { name: 'ABC Traders' });
     expect(screen.queryByRole('button', { name: /^delete$/i })).not.toBeInTheDocument();
   });
 
-  it('renders no emoji', () => {
+  it('renders no emoji', async () => {
     const { container } = render(
       <IngredientDetailsSheet restaurantId="rest-1" onClose={noop} onChanged={noop} onBack={noop} />,
     );
+    await screen.findByRole('option', { name: 'ABC Traders' });
     expect(container.textContent).not.toMatch(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u);
   });
 });
