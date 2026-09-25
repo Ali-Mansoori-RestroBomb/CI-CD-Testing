@@ -2,22 +2,7 @@ import { useState } from 'react';
 import SheetShell from './SheetShell.jsx';
 import { wasteStock } from '../../../../api/stockV2.js';
 import { fmt } from './format.js';
-
-/**
- * The reasons the legacy Log waste screen offers, unchanged — spec §2
- * ("Naming — a hard constraint", docs/superpowers/specs/2026-08-06-inventory-
- * redesign-design.md) freezes user-facing vocabulary. Same six values, same
- * order, as `WASTE_REASONS` in client/src/pages/owner/inventory/LogWaste.jsx
- * and the `reason` enum in server/src/models/WasteLog.js.
- */
-const REASONS = [
-  ['spoilage', 'Spoilage'],
-  ['cooking_error', 'Cooking Error'],
-  ['over_portion', 'Over Portion'],
-  ['breakage', 'Breakage'],
-  ['expired', 'Expired'],
-  ['other', 'Other'],
-];
+import { REASONS } from './wasteReasons.js';
 
 /**
  * "Log waste" — the row action that replaces the Log waste screen.

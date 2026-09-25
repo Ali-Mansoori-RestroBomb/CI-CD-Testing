@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { useRestaurant } from '../../../../../context/RestaurantContext.jsx';
 import { PRESETS, PRESET_LABEL, presetRange } from './range.js';
 import StockReportTab from './StockReportTab.jsx';
+import VarianceTab from './VarianceTab.jsx';
+import WasteTab from './WasteTab.jsx';
 
 const TABS = [
   { key: 'stock', label: 'Stock report' },
@@ -11,7 +13,7 @@ const TABS = [
 
 /**
  * Reports screen (spec §2) — tab bar + shared date-range bar + the active
- * report. Variance and Waste render null for now; their tabs land in Task 12.
+ * report.
  */
 export default function ReportsV2() {
   const restaurant = useRestaurant();
@@ -97,8 +99,8 @@ export default function ReportsV2() {
 
       <div className="mt-4">
         {tab === 'stock' && <StockReportTab rid={rid} from={range.from} to={range.to} />}
-        {tab === 'variance' && null}
-        {tab === 'waste' && null}
+        {tab === 'variance' && <VarianceTab rid={rid} from={range.from} to={range.to} />}
+        {tab === 'waste' && <WasteTab rid={rid} from={range.from} to={range.to} />}
       </div>
     </div>
   );
