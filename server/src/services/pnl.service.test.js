@@ -366,4 +366,30 @@ describe('pnl.service — computeRecipeCogs (v2 ledger, D2/D5)', () => {
     assert.equal(r.theoretical, 40, 'the migrated cancel give-back of 1kg at 40 nets theoretical down by 40');
     assert.equal((await verifyLedgerInvariant(rid)).ok, true);
   });
+
+  // Fix round 2, controller ruling: a migrated prep input carries top-level
+  // referenceType: 'migration' too (same as a migrated sale), so without
+  // excluding legacyReferenceType: 'preparation' it double-counts — once here,
+  // and again when the mix it made is consumed by an order.
+  test('(i) a migrated consumption row tagged legacyReferenceType preparation adds nothing; one without it still counts', async () => {
+    const restaurant = await v2Restaurant();
+    const rid = restaurant._id;
+    const rice = await IngredientV2.create({ restaurantId: rid, name: 'Rice', unit: 'kg', cost: 40, yieldPercent: 100 });
+    const { start, end } = window();
+
+    await applyStockChange(rid, [{ ingredientId: rice._id, delta: -2, unitCost: 40 }], { type: 'consumption', referenceType: 'migration' });
+    const prepRow = await StockLogV2.findOne({ ingredientId: rice._id, referenceType: 'migration' });
+    await StockLogV2.collection.updateOne({ _id: prepRow._id }, { $set: { legacyReferenceType: 'preparation' } });
+
+    let r = await computeRecipeCogs(rid, start, end);
+    assert.equal(r, null, 'the migrated prep input alone contributes nothing to COGS');
+
+    // An untagged migrated consumption row (no legacyReferenceType at all —
+    // never backfilled, or a legacy sale) is unaffected and still counts.
+    await applyStockChange(rid, [{ ingredientId: rice._id, delta: -3, unitCost: 40 }], { type: 'consumption', referenceType: 'migration' });
+
+    r = await computeRecipeCogs(rid, start, end);
+    assert.equal(r.theoretical, 120, 'the untagged migrated row (3kg @ 40) still counts; the prep row stays excluded');
+    assert.equal((await verifyLedgerInvariant(rid)).ok, true);
+  });
 });

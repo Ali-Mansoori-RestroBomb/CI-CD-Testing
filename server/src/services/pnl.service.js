@@ -92,7 +92,14 @@ export async function computePnlCosts(restaurantId, start, end) {
 // edits. Prep inputs are NOT here: the mix they made is costed when an order
 // consumes it, so counting both would charge the food twice.
 const V2_COGS_MATCH = [
-  { type: 'consumption', referenceType: { $in: ['order', 'reconcile', 'migration'] } },
+  // A migrated consumption row's real referenceType (order, preparation, ...)
+  // lives on legacyReferenceType, not referenceType (which is always
+  // 'migration' — see the clause below). Without excluding 'preparation' here,
+  // a migrated prep input double-counts: once here, and again when the mix it
+  // made is consumed by an order (the "not COGS" comment above). A row with no
+  // legacyReferenceType (non-migrated, or migrated before that field existed)
+  // is untouched — Mongo's $ne matches a missing field.
+  { type: 'consumption', referenceType: { $in: ['order', 'reconcile', 'migration'] }, legacyReferenceType: { $ne: 'preparation' } },
   { type: 'adjustment', referenceType: { $in: ['order_cancel', 'reconcile'] } },
   // A migrated cancel give-back: top-level referenceType is always 'migration'
   // (migrateLedger's idempotency key), with the legacy row's real referenceType
