@@ -1,0 +1,26 @@
+import Restaurant from '../../models/Restaurant.js';
+import { dateRangeInTZ } from '../../utils/dateRange.js';
+import { businessDayOffsetMinutes } from '../../utils/operatingHours.js';
+
+export const MAX_REPORT_DAYS = 366;
+const YMD = /^\d{4}-\d{2}-\d{2}$/;
+const bad = (message) => Object.assign(new Error(message), { status: 400 });
+
+export function validateYmdRange(from, to) {
+  if (!YMD.test(String(from || '')) || !YMD.test(String(to || ''))) throw bad('Pick a start and an end date');
+  if (from > to) throw bad('The start date is after the end date');
+  const days = (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000 + 1;
+  if (!Number.isFinite(days)) throw bad('Pick a start and an end date');
+  if (days > MAX_REPORT_DAYS) throw bad('Pick a range of a year or less');
+}
+
+/** Same day boundary as P&L (D9): outlet timezone + business-day start. */
+export async function reportWindow(restaurantId, from, to) {
+  validateYmdRange(from, to);
+  const restaurant = await Restaurant.findById(restaurantId).select('settings').lean();
+  const timezone = restaurant?.settings?.timezone || 'Asia/Kolkata';
+  const offset = businessDayOffsetMinutes(restaurant);
+  const { start } = dateRangeInTZ(from, timezone, undefined, offset);
+  const { end } = dateRangeInTZ(to, timezone, undefined, offset);
+  return { from, to, start, end, timezone };
+}

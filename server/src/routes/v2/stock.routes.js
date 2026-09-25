@@ -11,6 +11,7 @@ import * as register from '../../controllers/v2/register.controller.js';
 import * as recipes from '../../controllers/v2/recipe.controller.js';
 import * as purchasing from '../../controllers/v2/purchasing.controller.js';
 import * as purchaseReceive from '../../controllers/v2/purchaseReceive.controller.js';
+import * as reports from '../../controllers/v2/reports.controller.js';
 
 /**
  * The v2 inventory router.
@@ -47,6 +48,9 @@ router.get('/recipes', ...guards, recipes.listRecipes);
 router.get('/recipes/:scope/:match', ...guards, recipes.getRecipe);
 router.put('/recipes/:scope/:match', ...guards, recipes.saveRecipe);
 router.delete('/recipes/:scope/:match', ...guards, recipes.deleteRecipe);
+
+// Reports are read-only and ship with the v2 screens — the base guards only.
+router.get('/reports/stock', ...guards, reports.stockReport);
 
 // The register ships DARK (spec §5.3) — a second flag on top of everything
 // the rest of the v2 inventory router already requires.

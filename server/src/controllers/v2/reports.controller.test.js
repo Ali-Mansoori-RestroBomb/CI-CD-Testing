@@ -1,0 +1,120 @@
+import { describe, it, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import mongoose from 'mongoose';
+import { MongoMemoryServer } from 'mongodb-memory-server';
+
+let mongod, Restaurant, Ingredient, StockLog, ledger, ctrl;
+
+before(async () => {
+  mongod = await MongoMemoryServer.create({
+    binary: { systemBinary: process.env.MONGOMS_SYSTEM_BINARY || undefined },
+  });
+  await mongoose.connect(mongod.getUri(), { dbName: 'reportsControllerTest' });
+  Restaurant = (await import('../../models/Restaurant.js')).default;
+  Ingredient = (await import('../../models/v2/Ingredient.js')).default;
+  StockLog = (await import('../../models/v2/StockLog.js')).default;
+  ledger = await import('../../services/v2/stockLedger.service.js');
+  ctrl = await import('./reports.controller.js');
+});
+
+after(async () => {
+  await mongoose.disconnect();
+  await mongod.stop();
+});
+
+beforeEach(async () => {
+  await Restaurant.deleteMany({});
+  await Ingredient.deleteMany({});
+  await StockLog.deleteMany({});
+});
+
+function mockRes() {
+  return {
+    body: null,
+    statusCode: 200,
+    status(code) { this.statusCode = code; return this; },
+    json(payload) { this.body = payload; return this; },
+  };
+}
+
+function mockReq(restaurantId, query = {}, user) {
+  return {
+    params: { restaurantId: String(restaurantId) },
+    query,
+    user: user || { restaurantId: String(restaurantId) },
+  };
+}
+
+async function makeRestaurant({ timezone = 'Asia/Kolkata', businessDayStart } = {}) {
+  const settings = { timezone };
+  if (businessDayStart !== undefined) settings.businessDayStart = businessDayStart;
+  return Restaurant.create({
+    name: 'Reports Diner',
+    owner: {
+      name: 'O',
+      email: `owner-${Math.random()}@test.com`,
+      phone: '+910000000000',
+      passwordHash: 'x',
+    },
+    settings,
+  });
+}
+
+describe('stockReport (controller)', () => {
+  it('(k) a business day starting at 04:00 assigns a 01:30 local sale to the previous calendar day', async () => {
+    const restaurant = await makeRestaurant({ timezone: 'Asia/Kolkata', businessDayStart: '04:00' });
+    const rid = restaurant._id;
+    const ing = await Ingredient.create({ restaurantId: rid, name: 'Rice', unit: 'kg', cost: 40 });
+    await ledger.applyStockChange(rid, [{ ingredientId: ing._id, delta: 10, unitCost: 40 }], { type: 'purchase' });
+    await StockLog.collection.updateOne(
+      { ingredientId: ing._id, type: 'purchase' },
+      { $set: { createdAt: new Date('2026-08-25T00:00:00Z') } },
+    );
+    // 2026-09-02T01:30+05:30 local == 2026-09-01T20:00:00Z
+    await ledger.applyStockChange(rid, [{ ingredientId: ing._id, delta: -1, unitCost: 40 }], { type: 'consumption', referenceType: 'order' });
+    await StockLog.collection.updateOne(
+      { ingredientId: ing._id, type: 'consumption' },
+      { $set: { createdAt: new Date('2026-09-01T20:00:00Z') } },
+    );
+
+    const res1 = mockRes();
+    await ctrl.stockReport(mockReq(rid, { from: '2026-09-01', to: '2026-09-01' }), res1, (e) => { throw e; });
+    const row1 = res1.body.rows.find((r) => r.name === 'Rice');
+    assert.equal(row1.sold, 1, 'the 01:30 sale belongs to the business day it falls before the 04:00 cutover');
+
+    const res2 = mockRes();
+    await ctrl.stockReport(mockReq(rid, { from: '2026-09-02', to: '2026-09-02' }), res2, (e) => { throw e; });
+    const row2 = res2.body.rows.find((r) => r.name === 'Rice');
+    assert.equal(row2?.sold ?? 0, 0, 'the same sale must not also appear on the calendar-next-day report');
+  });
+
+  it('(m) 400 with { error } for bad date input, and 403 for another outlet', async () => {
+    const restaurant = await makeRestaurant();
+    const rid = restaurant._id;
+
+    const res1 = mockRes();
+    await ctrl.stockReport(mockReq(rid, { from: '', to: '2026-09-01' }), res1, (e) => { throw e; });
+    assert.equal(res1.statusCode, 400);
+    assert.ok(res1.body.error);
+
+    const res2 = mockRes();
+    await ctrl.stockReport(mockReq(rid, { from: '2026-09-05', to: '2026-09-01' }), res2, (e) => { throw e; });
+    assert.equal(res2.statusCode, 400);
+    assert.ok(res2.body.error);
+
+    const res3 = mockRes();
+    await ctrl.stockReport(mockReq(rid, { from: '2026-01-01', to: '2027-01-02' }), res3, (e) => { throw e; });
+    assert.equal(res3.statusCode, 400);
+    assert.ok(res3.body.error);
+
+    const otherRid = new mongoose.Types.ObjectId();
+    const res4 = mockRes();
+    let forwarded;
+    await ctrl.stockReport(
+      mockReq(otherRid, { from: '2026-09-01', to: '2026-09-01' }, { restaurantId: String(rid) }),
+      res4,
+      (err) => { forwarded = err; },
+    );
+    assert.equal(forwarded?.status, 403);
+  });
+});
