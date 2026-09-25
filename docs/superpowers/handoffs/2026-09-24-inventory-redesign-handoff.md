@@ -67,7 +67,7 @@ table in the main spec.
 | 4 | Daily register: blind count, % bands, apply once at close, safe reopen | Built and reviewed. **Unmerged** |
 | 5 | Recipes editor: one sheet with Ingredients / Served with / Packaging tabs | Built and reviewed. **Unmerged** |
 | **6** | **Purchasing & vendors** (Part B) | Built — manual dev-DB walk pending. Spec §4 |
-| **7** | **Reports**: expected vs actual usage with bands, yield % in costing | **Not planned.** Main spec |
+| **7** | **Reports**: expected vs actual usage with bands, yield % in costing | Built — manual dev-DB walk pending. Main spec |
 | **8** | **Retire**: delete the old UIs and collections, drop the `_v2` suffix | **Not planned.** Must be last |
 
 **Three slices remain (6, 7, 8).** Slices 3, 4.5, 4 and 5 are finished but have never
@@ -178,10 +178,56 @@ Now that Slice 6 ships purchasing, these two outlets can move off legacy. In ord
 5. Restart the API workers. The `inventoryV2`/`purchasingV2` flags are cached for 30s per
    process and the CLI has no socket to announce the change on.
 
-### 3.5 Slice 7 (Reports), then Slice 8 (Retire)
+### 3.5 Slice 7: Reports, then Slice 8 (Retire)
 
-- Reports: expected vs actual usage with tolerance bands, and yield % in costing. It reads
-  the same ledger rows that purchasing writes, so there is no second source of truth.
+**Status: built — manual dev-DB walk pending.** All 13 tasks are implemented and
+reviewed clean; both v2 suites are green (server 647/647, client 323/323). What has not
+happened yet is the manual walk-through on `restrobomb_test` (backfill scripts, Stock
+report reconciliation, waste-by-reason, a >5% variance register, yield % in dish cost,
+P&L theoretical COGS, a credit PO on the register) — that step touches a shared dev
+database and needs a human, so it was left as an unchecked checklist rather than run by
+an agent. See
+`docs/superpowers/handoffs/inventory-redesign-ledgers/slice-7-reports--progress.md` for
+the full task-by-task ledger, the checklist, the rulings, and every deferred item.
+
+- **Reports** screen (Stock report / Variance / Waste tabs): stock report shows Opening
+  · Purchased · Produced · Adjusted · Sold · Used in mixes · Order edits · Wasted ·
+  Closing with value on shelf at both ends of a date range; Variance reuses the
+  purchasing slice's `bandFor` (3%/5% bands) over submitted daily registers; Waste
+  groups by the structured `reason` field, falling back to parsing old free-text notes.
+  P&L's theoretical COGS reads the v2 ledger (with yield) on v2 outlets from this slice
+  on. Dish cost and margin readers (analytics profitability ×2, the digest, the
+  bogus-punch cost check) share one cost book that applies `yieldPercent` in costing
+  only, not in deduction quantities. Credit POs on the master register/drawer read both
+  legacy and v2 purchase orders, de-duped, counted once.
+- **Cutover checklist** — not built in this slice, must be handled before or at
+  cutover for any outlet moving to v2:
+  - **Run `backfill-legacy-reftype-v2.js` at cutover for already-migrated outlets.** A
+    migration flattens every legacy ledger row's `referenceType` to `'migration'`; this
+    script backfills `StockLogV2.legacyReferenceType` from the legacy row so a migrated
+    cancel give-back reports as a give-back (not a sale) and a migrated prep input
+    reports as Used in mixes (not COGS). Dry-run first (reads `scanned`/`matched`/
+    `missingLegacy`), then `--apply`, with the dev/prod `MONGODB_URI` passed explicitly
+    — like `backfill-waste-reason-v2.js`, it does not support `USE_DEV_DB` and has no
+    other guard against hitting PROD.
+  - **`migrateLedger`'s `insertMany({ordered:false})` silently drops rows that fail
+    Mongo validation** (pre-existing; the new `legacyReferenceType` enum adds one more
+    path for a row to fail). Opening balance absorbs the gap — the ledger sum still
+    equals live stock — but check row counts (legacy vs. migrated) after any migration
+    run.
+  - **Brain Python still reads legacy**: `expected_stock.py`, `par_suggester.py`
+    (writes legacy `suggestedMinimumStock`; v2 uses `suggestedPar`),
+    `inventory_alerts.py`, `pulse.py`, `menu_doctor.py:87` (`Recipe.calculatedCost`).
+  - **Crons still read legacy**: `notificationCron.service.js:9,32` (low stock /
+    expiring) and the 22:30 "register pending" WhatsApp
+    (`cron.service.js:1153-1177`) — the latter **will nag v2 outlets**, since it has no
+    way to know a v2 register was already submitted.
+  - **Unguarded legacy writes**: `brain.internal.controller.js:309, 333, 357`.
+  - `digest.service.js:80-84` low-stock lines still read legacy `Ingredient.currentStock`.
+  - R7 (analytics purchase suggestions), R9 (`inventory.csv` data export) and R10
+    (unified inventory payload) are out of scope here — Slice 8.
+  - Variant-aware dish margins and per-day variance valuation are stated follow-ups,
+    not bugs.
 - Retire comes last:
   - Delete `StockLinkPage.jsx`, `RecipesMixes.jsx`, `PackagingRules.jsx` and the other
     legacy screens that are still the `legacy=` branch in `App.jsx`.
@@ -230,15 +276,20 @@ Open items to check at cutover, from the Slice 2 notes:
 ## 5. Tests
 
 ```bash
-# server: all v2 suites (node:test)
-cd server && node --test $(grep -rl "from 'node:test'" src/services/v2 src/controllers/v2 src/models/v2 --include='*.test.js')
+# server: all v2 suites (node:test) — the base v2 dirs plus the files Slices 6 and 7
+# added outside them (purchasing guard/expenses/migration/backfill scripts, P&L,
+# dish-cost map, credit POs, master register, internal punch, analytics dish cost)
+cd server && node --test $(grep -rl "from 'node:test'" src/services/v2 src/controllers/v2 src/models/v2 src/middleware/requirePurchasingV2.test.js src/controllers/expenses.v2stock.test.js src/scripts/migrate-inventory-v2.purchasing.test.js src/scripts/backfill-waste-reason-v2.test.js src/services/pnl.service.test.js src/services/dishCostMap.test.js src/services/creditPOs.service.test.js src/services/masterRegister.service.test.js src/utils/internalPunch.test.js src/controllers/analytics.dishCost.v2.test.js src/scripts/backfill-legacy-reftype-v2.test.js src/scripts/migrate-inventory-v2.test.js --include='*.test.js')
 
-# client: v2 screens + shared inventory components + API client
-cd client && npx vitest run src/pages/owner/inventory/v2 src/components/inventory src/api/__tests__/recipesV2.test.js
+# client: v2 screens + shared inventory components + API client + expenses + cash register
+# (expenses/cash-register added by Slices 6/7, which touch v2 stock pickers and readers there)
+cd client && npx vitest run src/pages/owner/inventory/v2 src/components/inventory src/api/__tests__/recipesV2.test.js src/pages/owner/expenses src/pages/owner/cash-register
 ```
 
-Last full run was 406/406 on the server and 153/153 on the client. After that, the final
-tab fix (`00bf2960`) ran its own file: 12/12.
+Last full run (Slice 7 Task 13, 2026-09-25) was **647/647** on the server (103 suites)
+and **323/323** on the client (41 files). `register.controller.test.js`'s known
+`submitRegister` flake under parallel `node --test` did not reproduce, either in the
+full run or re-run alone.
 
 Two things about test output:
 
