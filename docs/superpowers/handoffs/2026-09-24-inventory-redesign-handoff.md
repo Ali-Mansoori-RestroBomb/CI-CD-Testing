@@ -181,7 +181,8 @@ Now that Slice 6 ships purchasing, these two outlets can move off legacy. In ord
 ### 3.5 Slice 7: Reports, then Slice 8 (Retire)
 
 **Status: built — manual dev-DB walk pending.** All 13 tasks are implemented and
-reviewed clean; both v2 suites are green (server 647/647, client 323/323). What has not
+reviewed clean; the final whole-branch review's fix wave is in; both v2 suites are
+green (server 652/652, client 326/326). What has not
 happened yet is the manual walk-through on `restrobomb_test` (backfill scripts, Stock
 report reconciliation, waste-by-reason, a >5% variance register, yield % in dish cost,
 P&L theoretical COGS, a credit PO on the register) — that step touches a shared dev
@@ -245,6 +246,14 @@ the full task-by-task ledger, the checklist, the rulings, and every deferred ite
     `missingLegacy`), then `--apply`, with the dev/prod `MONGODB_URI` passed explicitly
     — like `backfill-waste-reason-v2.js`, it does not support `USE_DEV_DB` and has no
     other guard against hitting PROD.
+    **Run it once per outlet with `--restaurant=<id>`**, not across the whole DB: the
+    unscoped run builds one `$in` over every migrated row's `legacyId`, which on a large
+    DB can exceed Mongo's 16 MB BSON limit. It fails before writing anything, so a
+    failed run is safe — just re-run per `--restaurant=`.
+  - **Stock report Consumed ₹ is raw; P&L COGS is yield-adjusted (D5).** The two differ
+    whenever an ingredient's `yieldPercent` is below 100 %. That is by design (the stock
+    report values what left the shelf, COGS what the usable part cost) — expect it when
+    reconciling the two.
   - **`migrateLedger`'s `insertMany({ordered:false})` silently drops rows that fail
     Mongo validation** (pre-existing; the new `legacyReferenceType` enum adds one more
     path for a row to fail). Opening balance absorbs the gap — the ledger sum still
@@ -263,6 +272,18 @@ the full task-by-task ledger, the checklist, the rulings, and every deferred ite
     (unified inventory payload) are out of scope here — Slice 8.
   - Variant-aware dish margins and per-day variance valuation are stated follow-ups,
     not bugs.
+- **Slice 8 follow-ups from the Slice 7 final review** (parked minors — small report
+  disagreements, not wrong totals):
+  - M1: P&L prices migrated unstamped rows at today's cost book, while the stock report
+    prices the same rows at `costsAt(end)`.
+  - M3: Reports date presets use the browser's calendar date, not the outlet's business
+    day / timezone.
+  - M7: Variance ₹ is valued at UTC midnight of `to + 1`, not at the business-day end.
+  - M8: a mix with both its own cost and a recipe — COGS uses the stamped own cost, the
+    cost book prefers the recipe.
+  - Also from the final review (fixed, see the progress note): mixes in the stock /
+    waste / variance reports fall back to today's recipe cost, not the cost at the
+    report date.
 - Retire comes last:
   - Delete `StockLinkPage.jsx`, `RecipesMixes.jsx`, `PackagingRules.jsx` and the other
     legacy screens that are still the `legacy=` branch in `App.jsx`.

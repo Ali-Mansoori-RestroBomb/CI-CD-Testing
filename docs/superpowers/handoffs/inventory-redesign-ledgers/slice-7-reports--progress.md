@@ -262,6 +262,11 @@ Not built in this slice; must be handled before or at cutover:
   correctly (stock report buckets, P&L COGS). Dry-run first, then `--apply`, with the
   dev/prod `MONGODB_URI` passed explicitly (see Step 2 item 1b above; same pattern at
   cutover on the real outlet's DB).
+  **Run it per outlet with `--restaurant=<id>`** — an unscoped run builds one `$in`
+  over every migrated row's `legacyId`, which can exceed the 16 MB BSON limit on a
+  large DB (it fails before writing, so a failed run is safe to repeat per outlet).
+- **Stock report Consumed ₹ is raw; P&L COGS is yield-adjusted (D5)**, so the two
+  differ when an ingredient's yield is below 100 %. Expected, not a bug.
 - **`migrateLedger`'s `insertMany({ordered:false})` silently drops rows that fail
   validation.** Pre-existing; the new `legacyReferenceType` enum adds one more path for
   a row to fail. Opening balance absorbs the gap (the ledger sum still equals live
@@ -270,3 +275,38 @@ Not built in this slice; must be handled before or at cutover:
   (unified inventory payload)** → Slice 8.
 - **Variant-aware dish margins (D7)** and **per-day variance valuation (D11)** are
   follow-ups, not bugs — stated as deferred in the plan's decisions table.
+
+## Final review fix wave (2026-09-25)
+
+Whole-branch review (range a5a3e5f..HEAD) came back "With fixes". Fixed in this wave,
+each test-first (RED seen, then GREEN):
+
+- **I1** — mixes (`kind: 'made'`) were valued ₹0 in the stock, waste and variance
+  reports (every mix row is stamped `unitCost: 0`, D6) while P&L COGS and dish cost
+  priced them from the recipe. Fixed in the readers: `priceWithMixFallback` in
+  `ingredientCost.js` + a `rawCost` accessor on the cost book; a mix whose stamp or
+  `costsAt` value is 0 falls back to its recipe raw (pre-yield) cost. Stamping is
+  unchanged. Tests: `(I1)` in `stockReport.test.js`, `wasteReport.test.js`,
+  `varianceReport.test.js`.
+- **I2** — `findCreditPOs` built its twin set from the already-filtered v2 list, so a
+  legacy PO whose v2 twin was paid or cancelled came back as owed. Twins are now looked
+  up unfiltered by `legacyId`. Tests: two `(I2)` cases in `creditPOs.service.test.js`.
+- **M4** — CSV guard also prefixes a leading tab / CR; a cell containing CR is quoted.
+- **M5** — Stock report, Variance and Waste tabs ignore a slow earlier response that
+  lands after a newer one (ignore flag in the effect cleanup; same code in all three,
+  proven on `WasteTab.test.jsx (M5)`).
+- **M6, M2** — cutover checklist notes above (backfill per `--restaurant=`; Consumed ₹
+  raw vs COGS yield-adjusted).
+
+Suites after the wave: server 652/652, client 326/326.
+
+### Slice 8 follow-ups from final review (parked)
+
+- **M1** P&L prices migrated unstamped rows at today's cost book; the stock report uses
+  `costsAt(end)`.
+- **M3** Reports date presets use the browser's calendar date, not the outlet's
+  business day / timezone.
+- **M7** Variance ₹ is valued at UTC midnight of `to + 1`, not the business-day end.
+- **M8** A mix with both its own cost and a recipe: COGS uses the stamped own cost, the
+  cost book prefers the recipe.
+- I1's fallback uses today's recipe cost, not the cost at the report date.
