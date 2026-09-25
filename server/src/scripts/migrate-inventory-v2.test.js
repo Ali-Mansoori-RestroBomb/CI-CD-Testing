@@ -761,6 +761,36 @@ describe('migrateLedger', () => {
     assert.equal(inv.ok, true, JSON.stringify(inv.mismatches));
     assert.equal(rows.reduce((s, r) => s + r.quantity, 0), 2);
   });
+
+  it('(f) carries the legacy row\'s referenceType onto the copied row, only when present', async () => {
+    const legacy = await LegacyIngredient.create({
+      restaurantId: RID, name: 'Cancelled Rice', unit: 'kg', currentStock: 8,
+    });
+    await LegacyStockLog.create([
+      { restaurantId: RID, ingredientId: legacy._id, type: 'purchase', quantity: 10 },
+      { restaurantId: RID, ingredientId: legacy._id, type: 'adjustment', quantity: 1, referenceType: 'order_cancel' },
+      { restaurantId: RID, ingredientId: legacy._id, type: 'consumption', quantity: -3 },
+    ]);
+    await mig.migrateIngredients(RID);
+    await mig.migrateLedger(RID);
+
+    const v2 = await IngredientV2.findOne({ legacyId: legacy._id }).lean();
+    const rows = await StockLogV2.find({ ingredientId: v2._id, referenceType: 'migration' }).lean();
+
+    const cancelRow = rows.find((r) => r.type === 'adjustment' && r.quantity === 1);
+    assert.equal(cancelRow.legacyReferenceType, 'order_cancel');
+
+    // The legacy consumption row above carries no referenceType at all — the
+    // copy must not invent one.
+    const consumptionRow = rows.find((r) => r.type === 'consumption');
+    assert.equal(consumptionRow.legacyReferenceType, undefined, 'no legacy referenceType means none is stamped');
+
+    // The idempotency/rollback key is untouched by this.
+    assert.ok(rows.every((r) => r.referenceType === 'migration'));
+
+    const inv = await svc.verifyLedgerInvariant(RID);
+    assert.equal(inv.ok, true, JSON.stringify(inv.mismatches));
+  });
 });
 
 describe('runMigration', () => {

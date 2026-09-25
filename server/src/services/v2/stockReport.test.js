@@ -163,6 +163,46 @@ describe('buildStockReport', () => {
     assert.equal(byName.MigPurchased.purchased, 2);
   });
 
+  // Fix round 1, I1(4): migrateLedger now stamps legacyReferenceType — the
+  // legacy row's real referenceType — on every migrated row (see
+  // migrate-inventory-v2.js). A migrated cancel give-back has top-level
+  // type: 'adjustment', referenceType: 'migration' (the idempotency key),
+  // and must still net Sold down, not fall through to Adjusted.
+  it('(g2) a migrated adjustment with legacyReferenceType order_cancel nets Sold, not Adjusted', async () => {
+    const ing = await make({ name: 'MigCancel' });
+    await addRow(ing._id, 5, 'purchase', undefined, 10, BEFORE_WINDOW);
+    await addRow(ing._id, -2, 'consumption', 'migration', 10, IN_WINDOW(12));
+    const cancelRow = await addRow(ing._id, 1, 'adjustment', 'migration', 10, IN_WINDOW(12, 5));
+    await StockLog.collection.updateOne({ _id: cancelRow._id }, { $set: { legacyReferenceType: 'order_cancel' } });
+    await assertInvariant();
+
+    const { rows } = await report.buildStockReport(RID, WINDOW);
+    const row = rows.find((r) => r.name === 'MigCancel');
+    assert.equal(row.sold, 1, 'the give-back nets the migrated sale down to 1');
+    assert.equal(row.adjusted, 0, 'the give-back must not also land in Adjusted');
+  });
+
+  it('(g3) a migrated consumption with legacyReferenceType order is still Sold', async () => {
+    const ing = await make({ name: 'MigSaleTagged' });
+    const saleRow = await addRow(ing._id, -3, 'consumption', 'migration', 10, IN_WINDOW(12));
+    await StockLog.collection.updateOne({ _id: saleRow._id }, { $set: { legacyReferenceType: 'order' } });
+    await assertInvariant();
+
+    const { rows } = await report.buildStockReport(RID, WINDOW);
+    const row = rows.find((r) => r.name === 'MigSaleTagged');
+    assert.equal(row.sold, 3);
+  });
+
+  it('(g4) a migrated row with no legacyReferenceType keeps its pre-backfill bucket', async () => {
+    const ing = await make({ name: 'MigUntagged' });
+    await addRow(ing._id, -1, 'consumption', 'migration', 10, IN_WINDOW(12));
+    await assertInvariant();
+
+    const { rows } = await report.buildStockReport(RID, WINDOW);
+    const row = rows.find((r) => r.name === 'MigUntagged');
+    assert.equal(row.sold, 1, 'unchanged: falls back to the migration-tag behaviour, same as before this fix');
+  });
+
   it('(h) waste and a stock-take adjustment land in their own buckets', async () => {
     const ing = await make({ name: 'Flour' });
     await addRow(ing._id, 5, 'purchase', undefined, 40, BEFORE_WINDOW);

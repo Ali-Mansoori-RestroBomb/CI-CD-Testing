@@ -558,6 +558,10 @@ export async function migrateLedger(restaurantId) {
       quantity: Number(row.quantity) || 0,
       unit: row.unit,
       referenceType: 'migration',
+      // Preserved so a stock report / COGS reader can tell a migrated cancel
+      // give-back from a migrated sale — do not fold this into `referenceType`
+      // above, which is the idempotency and rollback key (see docstring).
+      ...(row.referenceType ? { legacyReferenceType: row.referenceType } : {}),
       note: row.note,
       performedBy: row.performedBy,
       createdAt: row.createdAt,

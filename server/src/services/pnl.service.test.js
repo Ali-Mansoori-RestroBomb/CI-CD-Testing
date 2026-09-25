@@ -343,4 +343,27 @@ describe('pnl.service — computeRecipeCogs (v2 ledger, D2/D5)', () => {
   // (g) a legacy outlet still uses the legacy path — covered by the two
   // existing tests in the "pnl.service — computeRecipeCogs" describe above,
   // which are left untouched and keep passing.
+
+  // Fix round 1, I1(5): a migrated cancel give-back carries top-level
+  // referenceType: 'migration' (migrateLedger's idempotency key) and the
+  // legacy row's real referenceType on legacyReferenceType. V2_COGS_MATCH
+  // must still net it against the sale it reverses.
+  test('(h) a migrated cancel give-back (legacyReferenceType order_cancel) nets theoretical COGS down', async () => {
+    const restaurant = await v2Restaurant();
+    const rid = restaurant._id;
+    const rice = await IngredientV2.create({ restaurantId: rid, name: 'Rice', unit: 'kg', cost: 40, yieldPercent: 100 });
+    const { start, end } = window();
+
+    await applyStockChange(rid, [{ ingredientId: rice._id, delta: -2, unitCost: 40 }], { type: 'consumption', referenceType: 'order' });
+    let r = await computeRecipeCogs(rid, start, end);
+    assert.equal(r.theoretical, 80);
+
+    await applyStockChange(rid, [{ ingredientId: rice._id, delta: 1, unitCost: 40 }], { type: 'adjustment', referenceType: 'migration' });
+    const row = await StockLogV2.findOne({ ingredientId: rice._id, referenceType: 'migration' });
+    await StockLogV2.collection.updateOne({ _id: row._id }, { $set: { legacyReferenceType: 'order_cancel' } });
+
+    r = await computeRecipeCogs(rid, start, end);
+    assert.equal(r.theoretical, 40, 'the migrated cancel give-back of 1kg at 40 nets theoretical down by 40');
+    assert.equal((await verifyLedgerInvariant(rid)).ok, true);
+  });
 });

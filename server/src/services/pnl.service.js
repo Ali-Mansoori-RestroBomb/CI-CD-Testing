@@ -94,6 +94,11 @@ export async function computePnlCosts(restaurantId, start, end) {
 const V2_COGS_MATCH = [
   { type: 'consumption', referenceType: { $in: ['order', 'reconcile', 'migration'] } },
   { type: 'adjustment', referenceType: { $in: ['order_cancel', 'reconcile'] } },
+  // A migrated cancel give-back: top-level referenceType is always 'migration'
+  // (migrateLedger's idempotency key), with the legacy row's real referenceType
+  // carried on legacyReferenceType (Fix round 1, I1). Without this clause a
+  // pre-cutover cancel is invisible to COGS rather than netting Sold down.
+  { type: 'adjustment', referenceType: 'migration', legacyReferenceType: 'order_cancel' },
 ];
 
 async function computeRecipeCogsV2(restaurantId, start, end) {

@@ -31,6 +31,7 @@ export async function buildStockReport(restaurantId, { start, end }) {
           before: { $lt: ['$createdAt', start] },
           type: '$type',
           referenceType: '$referenceType',
+          legacyReferenceType: '$legacyReferenceType',
           negative: { $lt: ['$quantity', 0] },
         },
         qty: { $sum: '$quantity' },
@@ -49,7 +50,15 @@ export async function buildStockReport(restaurantId, { start, end }) {
     const id = String(g._id.ingredientId);
     const a = acc.get(id);
     if (!a) continue;
-    const bucket = g._id.before ? 'opening' : bucketOf(g._id.type, g._id.referenceType, g._id.negative);
+    // A migrated row's own referenceType is always 'migration' (D8/migrateLedger
+    // idempotency key); the legacy row's real referenceType — order, order_cancel,
+    // etc — is what bucketOf needs to place it correctly. A migrated row backfilled
+    // before legacyReferenceType existed has none, and stays bucketed as 'migration'
+    // (unchanged behaviour) rather than guessed at.
+    const effectiveReferenceType = g._id.referenceType === 'migration'
+      ? (g._id.legacyReferenceType || 'migration')
+      : g._id.referenceType;
+    const bucket = g._id.before ? 'opening' : bucketOf(g._id.type, effectiveReferenceType, g._id.negative);
     a[bucket].qty += g.qty;
     a[bucket].value += g.valued + g.unvaluedQty * (costEnd.get(id) || 0);
   }

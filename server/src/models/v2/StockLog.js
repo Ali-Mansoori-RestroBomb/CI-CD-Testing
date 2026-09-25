@@ -53,6 +53,25 @@ const StockLogSchema = new Schema(
     // No `default: null` — an explicit BSON null counts as present, which would
     // neutralise the sparse index below. Unset must mean genuinely absent.
     legacyId: { type: Schema.Types.ObjectId },
+    /**
+     * The legacy row's own `referenceType`, carried across migration. Every
+     * migrated row's top-level `referenceType` is deliberately flattened to
+     * `'migration'` (idempotency and rollback key off that — do not change
+     * it), so without this a migrated `order_cancel` give-back is
+     * indistinguishable from a migrated sale and reports/COGS overstate
+     * Sold/theoretical cost for any pre-cutover window. Absent when the
+     * legacy row itself had no referenceType, or on a row that was never
+     * migrated. Enum matches the legacy StockLog referenceType field exactly
+     * (server/src/models/StockLog.js) — it is a different, smaller list than
+     * this schema's own `referenceType` above.
+     */
+    legacyReferenceType: {
+      type: String,
+      enum: [
+        'order', 'order_cancel', 'purchase_order', 'preparation', 'waste_log',
+        'stock_take', 'manual', 'daily_stock', 'expense', 'expense_void',
+      ],
+    },
   },
   { timestamps: true },
 );
