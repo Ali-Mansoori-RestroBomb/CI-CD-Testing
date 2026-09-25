@@ -90,6 +90,10 @@ export default function PoSheet({ po, rid, onClose, onChanged }) {
   linesRef.current = localPo.lines || [];
   const lineQtyRef = useRef(lineQty);
   lineQtyRef.current = lineQty;
+  // Final review I2: bumped on every keystroke. A save re-seeds the inputs
+  // from its response only if no edit happened after it started — otherwise
+  // a slow response would overwrite what the owner typed while it was out.
+  const editGenRef = useRef(0);
 
   useEffect(() => { setLocalPo(po); }, [po]);
 
@@ -124,6 +128,7 @@ export default function PoSheet({ po, rid, onClose, onChanged }) {
   async function doRunSave() {
     setSavingLines(true);
     setError('');
+    const startGen = editGenRef.current;
     try {
       const qtyMap = lineQtyRef.current;
       const lines = linesRef.current.map((l) => {
@@ -138,10 +143,20 @@ export default function PoSheet({ po, rid, onClose, onChanged }) {
       });
       const { data } = await updateOrder(rid, localPo._id, { lines });
       setLocalPo(data);
+      // Set now, not on the next render: a save chained right behind this one
+      // builds its payload before React has re-rendered.
+      linesRef.current = data.lines || [];
       // I1: re-seed from the SAVED lines, keyed by ingredientId — the server just
       // minted new `_id`s, but ingredientId (unique per PO) survives, so the
       // inputs keep showing what was just saved instead of going blank.
-      setLineQty(seedLineQty(data.lines));
+      // Final review I2: only if nothing was typed since this save started.
+      // If something was, the inputs already hold the newer values and a
+      // debounced save for them is armed or queued behind this one.
+      if (editGenRef.current === startGen) {
+        const seeded = seedLineQty(data.lines);
+        lineQtyRef.current = seeded;
+        setLineQty(seeded);
+      }
       return true;
     } catch (err) {
       setError(err?.response?.data?.error || 'Could not save that change');
@@ -151,9 +166,17 @@ export default function PoSheet({ po, rid, onClose, onChanged }) {
     }
   }
 
-  /** Runs a save and tracks it in `inFlightSaveRef` for the duration, so a flush can await it. */
+  /**
+   * Runs a save and tracks it in `inFlightSaveRef` for the duration, so a flush can await it.
+   * Final review I2: saves are serialized. Each one is chained onto the tail of
+   * the previous, so only one updateOrder is ever out at a time, each builds
+   * its payload from the latest values when it actually starts, and
+   * `inFlightSaveRef` is always the tail — a flush that awaits it waits for
+   * every save queued so far.
+   */
   function runSave() {
-    const promise = doRunSave();
+    const prev = inFlightSaveRef.current || Promise.resolve(true);
+    const promise = prev.then(() => doRunSave());
     inFlightSaveRef.current = promise;
     promise.finally(() => {
       if (inFlightSaveRef.current === promise) inFlightSaveRef.current = null;
@@ -189,6 +212,7 @@ export default function PoSheet({ po, rid, onClose, onChanged }) {
   // I2: the updater passed to setState must stay pure — scheduling a save is a
   // side effect, so it happens here, once, after the state update is queued.
   function onQtyChange(key, value) {
+    editGenRef.current += 1;
     setLineQty((prev) => ({ ...prev, [key]: value }));
     scheduleSave();
   }

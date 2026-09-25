@@ -231,6 +231,70 @@ describe('PoSheet — send', () => {
   });
 });
 
+describe('PoSheet — slow saves (I2)', () => {
+  const draft = { _id: 'poS', poNumber: 'PO-SLOW', status: 'draft', receiveSeq: 0, lines: [
+    { _id: 'l1', ingredientId: 'i1', name: 'Milk', unit: 'litre', orderedQty: 10, unitCost: 60 },
+  ] };
+  const saved = (qty, seq) => ({ data: { ...draft, receiveSeq: seq, lines: [{ ...draft.lines[0], _id: `l-${qty}`, orderedQty: qty }] } });
+
+  it('an edit typed while a save is in flight survives that save, and Send carries it', async () => {
+    api.listSuggestions.mockResolvedValue({ data: { groups: [] } });
+    api.listOrders.mockResolvedValue({ data: { orders: [draft] } });
+    const pending = [];
+    api.updateOrder.mockImplementation((rid, id, body) => new Promise((resolve) => {
+      pending.push(() => resolve(saved(body.lines[0].orderedQty, pending.length)));
+    }));
+    api.sendOrder.mockResolvedValue({ data: { delivered: false, text: 'Order PO-SLOW', waLink: null, mailto: null } });
+
+    wrap(<OrderSuppliesV2 initialTab="orders" />);
+    fireEvent.click(await screen.findByText('PO-SLOW'));
+    fireEvent.change(await screen.findByDisplayValue('10'), { target: { value: '12' } });
+    await waitFor(() => expect(api.updateOrder).toHaveBeenCalledTimes(1), { timeout: 2000 }); // save A in flight
+    fireEvent.change(screen.getByDisplayValue('12'), { target: { value: '15' } }); // typed during A
+    pending[0](); // A returns with 12
+    await waitFor(() => expect(screen.getByRole('spinbutton')).toHaveValue(15));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.getByRole('spinbutton')).toHaveValue(15); // A's response did not overwrite the keystrokes
+
+    fireEvent.click(screen.getByRole('button', { name: /^copy order$/i }));
+    await waitFor(() => expect(api.updateOrder).toHaveBeenCalledTimes(2));
+    expect(api.updateOrder.mock.calls[1][2].lines[0].orderedQty).toBe(15);
+    expect(api.sendOrder).not.toHaveBeenCalled(); // Send waits for the flush
+    pending[1]();
+    await waitFor(() => expect(api.sendOrder).toHaveBeenCalled());
+    expect(screen.getByRole('spinbutton')).toHaveValue(15);
+  }, 10000);
+
+  it('two saves never run at once: the second waits for the first to return', async () => {
+    api.listSuggestions.mockResolvedValue({ data: { groups: [] } });
+    api.listOrders.mockResolvedValue({ data: { orders: [draft] } });
+    let running = 0;
+    let maxRunning = 0;
+    const pending = [];
+    api.updateOrder.mockImplementation((rid, id, body) => {
+      running += 1;
+      maxRunning = Math.max(maxRunning, running);
+      return new Promise((resolve) => {
+        pending.push(() => { running -= 1; resolve(saved(body.lines[0].orderedQty, pending.length)); });
+      });
+    });
+
+    wrap(<OrderSuppliesV2 initialTab="orders" />);
+    fireEvent.click(await screen.findByText('PO-SLOW'));
+    fireEvent.change(await screen.findByDisplayValue('10'), { target: { value: '12' } });
+    await waitFor(() => expect(api.updateOrder).toHaveBeenCalledTimes(1), { timeout: 2000 });
+    fireEvent.change(screen.getByDisplayValue('12'), { target: { value: '15' } });
+    await new Promise((r) => setTimeout(r, 900)); // B's debounce has fired while A is still out
+    expect(api.updateOrder).toHaveBeenCalledTimes(1);
+    pending[0]();
+    await waitFor(() => expect(api.updateOrder).toHaveBeenCalledTimes(2));
+    expect(api.updateOrder.mock.calls[1][2].lines[0].orderedQty).toBe(15);
+    pending[1]();
+    await waitFor(() => expect(screen.getByRole('spinbutton')).toHaveValue(15));
+    expect(maxRunning).toBe(1);
+  }, 10000);
+});
+
 describe('PoSheet — receiveSeq', () => {
   it('I1: the receiveSeq a draft save returns is the one the next receive quotes', async () => {
     api.listSuggestions.mockResolvedValue({ data: { groups: [] } });
