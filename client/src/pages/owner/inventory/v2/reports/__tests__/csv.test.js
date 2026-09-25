@@ -21,6 +21,15 @@ describe('toCsv', () => {
     expect(toCsv(['A'], [['@cmd']])).toBe("A\n'@cmd");
   });
 
+  it('prefixes a leading tab or carriage return too (final review M4)', () => {
+    expect(toCsv(['A'], [['\t=1+1']])).toBe("A\n'\t=1+1");
+    expect(toCsv(['A'], [['\r=1+1']])).toBe("A\n\"'\r=1+1\"");
+  });
+
+  it('quotes a field containing a carriage return (final review M4)', () => {
+    expect(toCsv(['A'], [['a\rb']])).toBe('A\n"a\rb"');
+  });
+
   it('writes numbers as plain numbers, unquoted', () => {
     expect(toCsv(['A', 'B'], [[1, 2.5]])).toBe('A,B\n1,2.5');
   });

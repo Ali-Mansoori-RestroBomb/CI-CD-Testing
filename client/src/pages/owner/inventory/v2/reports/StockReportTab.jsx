@@ -28,22 +28,30 @@ export default function StockReportTab({ rid, from, to }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  const load = useCallback(async () => {
+  // Final review M5: `isStale` is set by the effect cleanup, so a slow earlier
+  // request that lands after a newer one never overwrites its state.
+  const load = useCallback(async (isStale = () => false) => {
     if (!rid) return;
     setLoading(true);
     setError('');
     try {
       const { data } = await stockReport(rid, from, to);
+      if (isStale()) return;
       setRows(data.rows || []);
       setTotals(data.totals || { value: {} });
     } catch (err) {
+      if (isStale()) return;
       setError(err?.response?.data?.error || 'Could not load the stock report.');
     } finally {
-      setLoading(false);
+      if (!isStale()) setLoading(false);
     }
   }, [rid, from, to]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    let ignore = false;
+    load(() => ignore);
+    return () => { ignore = true; };
+  }, [load]);
 
   const download = () => {
     const csvRows = rows.map((r) => [

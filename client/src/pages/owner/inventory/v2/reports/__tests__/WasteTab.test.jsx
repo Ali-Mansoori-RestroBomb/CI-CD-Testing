@@ -92,4 +92,20 @@ describe('WasteTab', () => {
     render(<WasteTab rid="rest-1" from="2026-09-01" to="2026-09-25" />);
     expect(await screen.findByRole('alert')).toHaveTextContent('Report window too large');
   });
+  it('(M5) a slow earlier response landing last is ignored; only the latest range renders', async () => {
+    let resolveSlow;
+    const slow = new Promise((r) => { resolveSlow = r; });
+    const OLD = { ...PAYLOAD, byReason: [{ reason: 'spoilage', entries: 1, value: 5 }],
+      rows: [{ ingredientId: 'old', name: 'Stale Butter', unit: 'kg', reason: 'spoilage', quantity: 1, value: 5, entries: 1 }] };
+    mockGet.mockImplementationOnce(() => slow).mockResolvedValueOnce({ data: PAYLOAD });
+
+    const { rerender } = render(<WasteTab rid="rest-1" from="2026-08-01" to="2026-08-31" />);
+    rerender(<WasteTab rid="rest-1" from="2026-09-01" to="2026-09-25" />);
+    await waitFor(() => expect(screen.getByText('Milk')).toBeInTheDocument());
+
+    resolveSlow({ data: OLD });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.queryByText('Stale Butter')).not.toBeInTheDocument();
+    expect(screen.getByText('Milk')).toBeInTheDocument();
+  });
 });

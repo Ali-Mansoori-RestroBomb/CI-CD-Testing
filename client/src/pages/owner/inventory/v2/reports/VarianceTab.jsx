@@ -40,23 +40,31 @@ export default function VarianceTab({ rid, from, to }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  const load = useCallback(async () => {
+  // Final review M5: `isStale` is set by the effect cleanup, so a slow earlier
+  // request that lands after a newer one never overwrites its state.
+  const load = useCallback(async (isStale = () => false) => {
     if (!rid || !registerOn) return;
     setLoading(true);
     setError('');
     try {
       const { data } = await varianceReport(rid, from, to);
+      if (isStale()) return;
       setRows(data.rows || []);
       setTotals(data.totals || { varianceValue: 0, red: 0, amber: 0, green: 0 });
       setRegisters(data.registers ?? 0);
     } catch (err) {
+      if (isStale()) return;
       setError(err?.response?.data?.error || 'Could not load the variance report.');
     } finally {
-      setLoading(false);
+      if (!isStale()) setLoading(false);
     }
   }, [rid, from, to, registerOn]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    let ignore = false;
+    load(() => ignore);
+    return () => { ignore = true; };
+  }, [load]);
 
   if (!registerOn) {
     return (

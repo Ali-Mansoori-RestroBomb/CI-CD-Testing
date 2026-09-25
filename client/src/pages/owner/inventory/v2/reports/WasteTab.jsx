@@ -19,23 +19,31 @@ export default function WasteTab({ rid, from, to }) {
   const [error, setError] = useState('');
   const [filter, setFilter] = useState(null);
 
-  const load = useCallback(async () => {
+  // Final review M5: `isStale` is set by the effect cleanup, so a slow earlier
+  // request that lands after a newer one never overwrites its state.
+  const load = useCallback(async (isStale = () => false) => {
     if (!rid) return;
     setLoading(true);
     setError('');
     setFilter(null);
     try {
       const { data } = await wasteReport(rid, from, to);
+      if (isStale()) return;
       setByReason(data.byReason || []);
       setRows(data.rows || []);
     } catch (err) {
+      if (isStale()) return;
       setError(err?.response?.data?.error || 'Could not load the waste report.');
     } finally {
-      setLoading(false);
+      if (!isStale()) setLoading(false);
     }
   }, [rid, from, to]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    let ignore = false;
+    load(() => ignore);
+    return () => { ignore = true; };
+  }, [load]);
 
   const toggleFilter = (reason) => setFilter((f) => (f === reason ? null : reason));
 
