@@ -124,4 +124,22 @@ describe('stockReport (controller)', () => {
     );
     assert.equal(forwarded?.status, 403);
   });
+
+  // Fix round 2, M2: an out-of-range month or day makes Date.parse return NaN
+  // rather than rolling forward — new Date(NaN).toISOString() then threw an
+  // uncaught RangeError (no .status), which handleReportError forwarded to
+  // next as a 500 instead of the 400 every other bad date gets. Proven at the
+  // controller level, through ctrl.stockReport, so the actual res.statusCode
+  // is what's asserted — not just that the helper throws.
+  it('(m2) an out-of-range month/day is a 400, never an uncaught 500', async () => {
+    const restaurant = await makeRestaurant();
+    const rid = restaurant._id;
+
+    for (const badDate of ['2026-13-01', '2026-01-32', '2026-00-10', '2026-02-30']) {
+      const res = mockRes();
+      await ctrl.stockReport(mockReq(rid, { from: badDate, to: badDate }), res, (e) => { throw e; });
+      assert.equal(res.statusCode, 400, `${badDate} should be a 400, not an uncaught error`);
+      assert.equal(res.body.error, 'Pick a start and an end date', `${badDate} should carry the expected message`);
+    }
+  });
 });
