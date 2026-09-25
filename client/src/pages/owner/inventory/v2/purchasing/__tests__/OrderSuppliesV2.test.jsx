@@ -381,6 +381,32 @@ describe('PoSheet — cancel', () => {
   });
 });
 
+describe('PoSheet — receive', () => {
+  it('(o) Receive delivery shows for sent/partial, not draft/received/cancelled', async () => {
+    for (const status of ['sent', 'partial']) {
+      api.listSuggestions.mockResolvedValue({ data: { groups: [] } });
+      api.listOrders.mockResolvedValue({ data: { orders: [
+        { _id: `po-${status}`, poNumber: `PO-${status}`, status, receiveSeq: 0, lines: [] } ] } });
+      const { unmount } = wrap(<OrderSuppliesV2 initialTab="orders" />);
+      fireEvent.click(await screen.findByText(`PO-${status}`));
+      expect(await screen.findByRole('button', { name: /receive delivery/i })).toBeInTheDocument();
+      unmount();
+    }
+
+    for (const status of ['draft', 'received', 'cancelled']) {
+      api.listSuggestions.mockResolvedValue({ data: { groups: [] } });
+      api.listOrders.mockResolvedValue({ data: { orders: [
+        { _id: `po-${status}`, poNumber: `PO-${status}`, status, receiveSeq: 0, lines: [] } ] } });
+      const { unmount } = wrap(<OrderSuppliesV2 initialTab="orders" />);
+      fireEvent.click(await screen.findByText(`PO-${status}`));
+      // Give the sheet a render tick, then assert the button never appeared.
+      await screen.findByRole('dialog');
+      expect(screen.queryByRole('button', { name: /receive delivery/i })).not.toBeInTheDocument();
+      unmount();
+    }
+  });
+});
+
 describe('PurchasingGate', () => {
   it('(h) shows the off-message and a link to All stock when purchasingV2 is off', async () => {
     mockUseRestaurant.mockReturnValue({ _id: 'r1', flags: { inventoryV2: true, purchasingV2: false } });

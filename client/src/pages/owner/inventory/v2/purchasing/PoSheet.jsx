@@ -4,6 +4,7 @@ import axiosInstance from '../../../../../api/axiosInstance.js';
 import { updateOrder, sendOrder, markSent, confirmOrder, cancelOrder } from '../../../../../api/purchasingV2.js';
 import { toStockQty, toPacks } from './packMath.js';
 import { fmt } from '../format.js';
+import ReceiveSheet from './ReceiveSheet.jsx';
 
 const STATUS_LABEL = {
   draft: 'Draft', sent: 'Sent', partial: 'Partially received', received: 'Received', cancelled: 'Cancelled',
@@ -62,6 +63,7 @@ export default function PoSheet({ po, rid, onClose, onChanged }) {
   const [confirmDate, setConfirmDate] = useState('');
   const [confirming, setConfirming] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  const [showReceive, setShowReceive] = useState(false);
   const debounceRef = useRef(null);
   // Round 2, finding 2: the debounce timer and the save it triggers are two
   // separate windows of vulnerability. `flushPendingSave` used to check only
@@ -404,8 +406,24 @@ export default function PoSheet({ po, rid, onClose, onChanged }) {
               Save
             </button>
           </div>
-          {/* Task 12 adds Receive here (opens ReceiveSheet). Do not add it in Task 11 — R2. */}
+          <button type="button" onClick={() => setShowReceive(true)}
+                  className="mt-3 min-h-[44px] w-full rounded-lg bg-emerald-600 text-sm font-medium text-white">
+            Receive delivery
+          </button>
         </div>
+      )}
+
+      {showReceive && (
+        <ReceiveSheet
+          rid={rid}
+          po={localPo}
+          onClose={() => setShowReceive(false)}
+          onDone={(updatedPo) => {
+            setLocalPo(updatedPo);
+            onChanged?.();
+            setShowReceive(false);
+          }}
+        />
       )}
 
       {(isDraft || localPo.status === 'sent') && (
