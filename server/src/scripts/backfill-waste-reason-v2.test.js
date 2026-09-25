@@ -70,20 +70,24 @@ describe('backfillWasteReasons', () => {
     assert.strictEqual(burnt.reason, undefined, 'unparsed row stays without reason');
   });
 
-  it('(c) a second apply run reports matched: 0 (idempotent)', async () => {
+  it('(c) a second apply run re-scans unparseable rows but leaves them unmatched (idempotent)', async () => {
     const iid = new mongoose.Types.ObjectId();
     await StockLog.collection.insertMany([
       { restaurantId: RID, ingredientId: iid, type: 'waste', quantity: -1, note: 'spoilage — left out' },
+      { restaurantId: RID, ingredientId: iid, type: 'waste', quantity: -1, note: 'expired' },
+      { restaurantId: RID, ingredientId: iid, type: 'waste', quantity: -1, note: 'burnt' },
     ]);
 
     const first = await backfillWasteReasons({ apply: true });
-    assert.equal(first.matched, 1);
-    assert.equal(first.applied, 1);
+    assert.equal(first.scanned, 3);
+    assert.equal(first.matched, 2, 'spoilage and expired matched');
+    assert.equal(first.applied, 2);
 
     const second = await backfillWasteReasons({ apply: true });
-    assert.equal(second.scanned, 0, 'no waste rows without reason remain');
-    assert.equal(second.matched, 0);
-    assert.equal(second.applied, 0);
+    assert.equal(second.scanned, 1, 'burnt row still lacks reason, gets re-scanned');
+    assert.equal(second.matched, 0, 'burnt still does not match any reason');
+    assert.equal(second.unparsed, 1);
+    assert.equal(second.applied, 0, 'no update because burnt remains unparseable');
   });
 
   it('(d) restaurantId filters the scan', async () => {
