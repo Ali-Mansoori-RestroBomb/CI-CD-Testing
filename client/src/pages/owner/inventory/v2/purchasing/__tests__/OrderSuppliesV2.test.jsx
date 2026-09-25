@@ -4,7 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 
 vi.mock('../../../../../../api/purchasingV2.js', () => ({
   listSuggestions: vi.fn(), listOrders: vi.fn(), createOrder: vi.fn(), getOrder: vi.fn(),
-  updateOrder: vi.fn(), cancelOrder: vi.fn(), sendOrder: vi.fn(), markSent: vi.fn(), confirmOrder: vi.fn(), receiveOrder: vi.fn(),
+  updateOrder: vi.fn(), cancelOrder: vi.fn(), closeOrder: vi.fn(), sendOrder: vi.fn(), markSent: vi.fn(), confirmOrder: vi.fn(), receiveOrder: vi.fn(),
 }));
 // A plain function, not a fixed return value, so test (h) can override what the
 // hook reports (the flag off) without a second vi.mock for the same module.
@@ -454,6 +454,42 @@ describe('PoSheet — receive', () => {
     // would have unmounted this dialog entirely via setOpenPo(null).
     expect(await screen.findByRole('dialog', { name: 'PO-ESC' })).toBeInTheDocument();
     expect(await screen.findByRole('button', { name: /receive delivery/i })).toBeInTheDocument();
+  });
+});
+
+describe('PoSheet — close a partial order (I4)', () => {
+  it('"Close — nothing more coming" shows only on a partial order', async () => {
+    for (const status of ['draft', 'sent', 'received', 'cancelled', 'partial']) {
+      api.listSuggestions.mockResolvedValue({ data: { groups: [] } });
+      api.listOrders.mockResolvedValue({ data: { orders: [
+        { _id: `po-${status}`, poNumber: `PO-${status}`, status, receiveSeq: 0, lines: [] } ] } });
+      const { unmount } = wrap(<OrderSuppliesV2 initialTab="orders" />);
+      fireEvent.click(await screen.findByText(`PO-${status}`));
+      await screen.findByRole('dialog');
+      const btn = screen.queryByRole('button', { name: /close — nothing more coming/i });
+      if (status === 'partial') expect(btn).toBeInTheDocument();
+      else expect(btn).not.toBeInTheDocument();
+      unmount();
+    }
+  });
+
+  it('asks first, then calls closeOrder and shows the order as received', async () => {
+    api.listSuggestions.mockResolvedValue({ data: { groups: [] } });
+    api.listOrders.mockResolvedValue({ data: { orders: [
+      { _id: 'poP', poNumber: 'PO-PART', status: 'partial', receiveSeq: 1, lines: [] } ] } });
+    api.closeOrder.mockResolvedValue({ data: { _id: 'poP', poNumber: 'PO-PART', status: 'received', receiveSeq: 2, lines: [] } });
+    wrap(<OrderSuppliesV2 initialTab="orders" />);
+    fireEvent.click(await screen.findByText('PO-PART'));
+    fireEvent.click(await screen.findByRole('button', { name: /close — nothing more coming/i }));
+    expect(api.closeOrder).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole('button', { name: /keep it open/i }));
+    expect(screen.queryByRole('button', { name: /yes, close it/i })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /close — nothing more coming/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /yes, close it/i }));
+    await waitFor(() => expect(api.closeOrder).toHaveBeenCalledWith('r1', 'poP'));
+    expect(await screen.findByRole('dialog', { name: 'PO-PART' })).toHaveTextContent('Received');
+    expect(screen.queryByRole('button', { name: /receive delivery/i })).not.toBeInTheDocument();
+    await waitFor(() => expect(api.listOrders.mock.calls.length).toBeGreaterThan(1)); // onChanged refreshed the list
   });
 });
 

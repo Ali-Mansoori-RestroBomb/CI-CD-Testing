@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import SheetShell from '../SheetShell.jsx';
 import axiosInstance from '../../../../../api/axiosInstance.js';
-import { updateOrder, sendOrder, markSent, confirmOrder, cancelOrder } from '../../../../../api/purchasingV2.js';
+import { updateOrder, sendOrder, markSent, confirmOrder, cancelOrder, closeOrder } from '../../../../../api/purchasingV2.js';
 import { toStockQty, toPacks } from './packMath.js';
 import { fmt } from '../format.js';
 import ReceiveSheet from './ReceiveSheet.jsx';
@@ -64,6 +64,8 @@ export default function PoSheet({ po, rid, onClose, onChanged }) {
   const [confirming, setConfirming] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [showReceive, setShowReceive] = useState(false);
+  const [askClose, setAskClose] = useState(false);
+  const [closing, setClosing] = useState(false);
   const debounceRef = useRef(null);
   // Round 2, finding 2: the debounce timer and the save it triggers are two
   // separate windows of vulnerability. `flushPendingSave` used to check only
@@ -300,6 +302,23 @@ export default function PoSheet({ po, rid, onClose, onChanged }) {
     }
   }
 
+  // I4: a partial order whose rest is never coming. Asked first — it cannot be undone.
+  async function closeAsReceived() {
+    if (closing) return;
+    setClosing(true);
+    setError('');
+    try {
+      const { data } = await closeOrder(rid, localPo._id);
+      setLocalPo(data);
+      setAskClose(false);
+      onChanged?.();
+    } catch (err) {
+      setError(err?.response?.data?.error || 'Could not close this order');
+    } finally {
+      setClosing(false);
+    }
+  }
+
   // I2: closing (backdrop click / Esc, via SheetShell) must not silently drop
   // an edit that hasn't reached the server yet.
   async function handleClose() {
@@ -444,6 +463,29 @@ export default function PoSheet({ po, rid, onClose, onChanged }) {
                   className="mt-3 min-h-[44px] w-full rounded-lg bg-emerald-600 text-sm font-medium text-white">
             Receive delivery
           </button>
+          {localPo.status === 'partial' && !askClose && (
+            <button type="button" onClick={() => setAskClose(true)}
+                    className="mt-2 min-h-[44px] w-full rounded-lg border border-slate-200 text-sm font-medium text-slate-700">
+              Close — nothing more coming
+            </button>
+          )}
+          {localPo.status === 'partial' && askClose && (
+            <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-3">
+              <p className="text-sm text-amber-900">
+                Close this order as it is? What arrived stays in stock. Nothing more can be received on it.
+              </p>
+              <div className="mt-2 flex gap-2">
+                <button type="button" onClick={() => setAskClose(false)}
+                        className="min-h-[44px] flex-1 rounded-lg border border-amber-300 bg-white text-sm font-medium text-amber-900">
+                  Keep it open
+                </button>
+                <button type="button" onClick={closeAsReceived} disabled={closing}
+                        className="min-h-[44px] flex-1 rounded-lg bg-amber-600 text-sm font-medium text-white disabled:opacity-40">
+                  {closing ? 'Closing…' : 'Yes, close it'}
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

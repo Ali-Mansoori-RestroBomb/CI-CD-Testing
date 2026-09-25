@@ -9,6 +9,8 @@ export const getOrder = (rid, id) => axios.get(`${base(rid)}/orders/${id}`);
 export const createOrder = (rid, body) => axios.post(`${base(rid)}/orders`, body);
 export const updateOrder = (rid, id, body) => axios.patch(`${base(rid)}/orders/${id}`, body);
 export const cancelOrder = (rid, id) => axios.post(`${base(rid)}/orders/${id}/cancel`);
+/** A partial order where the rest is never coming: it becomes received as it stands. No stock moves. */
+export const closeOrder = (rid, id) => axios.post(`${base(rid)}/orders/${id}/close`);
 export const sendOrder = (rid, id, via) => axios.post(`${base(rid)}/orders/${id}/send`, { via });
 export const markSent = (rid, id, via) => axios.post(`${base(rid)}/orders/${id}/mark-sent`, { via });
 export const confirmOrder = (rid, id, expectedDeliveryAt) => axios.post(`${base(rid)}/orders/${id}/confirm`, { expectedDeliveryAt });

@@ -167,7 +167,30 @@ export async function cancelOrder(req, res, next) {
     if (updated) return res.json(updated);
     const exists = await PurchaseOrderV2.exists({ _id: req.params.poId, restaurantId });
     if (!exists) return res.status(404).json({ error: 'Purchase order not found' });
-    return res.status(409).json({ error: 'Part of this order has arrived. Receive the rest, or mark it received as it is.' });
+    return res.status(409).json({ error: 'Part of this order has arrived. Receive the rest, or tap "Close — nothing more coming".' });
+  } catch (err) { next(err); }
+}
+
+/**
+ * POST /purchasing/orders/:poId/close — a partial PO where the rest is never
+ * coming (short-shipped, or the damaged part will not be replaced). It
+ * becomes `received` as it stands: no stock moves and no ledger row is
+ * written, because every receipt already moved its own stock. Bumps
+ * receiveSeq so a ReceiveSheet still open on the old PO gets a 409.
+ */
+export async function closeOrder(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    if (!isId(req.params.poId)) return res.status(404).json({ error: 'Purchase order not found' });
+    const updated = await PurchaseOrderV2.findOneAndUpdate(
+      { _id: req.params.poId, restaurantId, status: 'partial' },
+      { $set: { status: 'received', receivedAt: new Date() }, $inc: { receiveSeq: 1 } },
+      { new: true },
+    );
+    if (updated) return res.json(updated);
+    const exists = await PurchaseOrderV2.exists({ _id: req.params.poId, restaurantId });
+    if (!exists) return res.status(404).json({ error: 'Purchase order not found' });
+    return res.status(409).json({ error: 'Only a partly received order can be closed' });
   } catch (err) { next(err); }
 }
 

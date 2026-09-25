@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 
-let mongod, Ingredient, PO, Supplier, ctrl;
+let mongod, Ingredient, PO, Supplier, StockLog, ledger, ctrl;
 const RID = new mongoose.Types.ObjectId();
 const USER = new mongoose.Types.ObjectId();
 
@@ -13,12 +13,14 @@ before(async () => {
   Ingredient = (await import('../../models/v2/Ingredient.js')).default;
   PO = (await import('../../models/v2/PurchaseOrder.js')).default;
   Supplier = (await import('../../models/Supplier.js')).default;
+  StockLog = (await import('../../models/v2/StockLog.js')).default;
+  ledger = await import('../../services/v2/stockLedger.service.js');
   ctrl = await import('./purchasing.controller.js');
   await PO.init();
 });
 after(async () => { await mongoose.disconnect(); await mongod.stop(); });
 beforeEach(async () => {
-  await Promise.all([Ingredient.deleteMany({}), PO.deleteMany({}), Supplier.deleteMany({})]);
+  await Promise.all([Ingredient.deleteMany({}), PO.deleteMany({}), Supplier.deleteMany({}), StockLog.deleteMany({})]);
 });
 
 const mockRes = () => ({ statusCode: 200, body: null, status(c) { this.statusCode = c; return this; }, json(b) { this.body = b; return this; } });
@@ -99,6 +101,58 @@ describe('updateOrder / cancelOrder', () => {
     await PO.updateOne({ _id: made.body._id }, { $set: { status: 'sent' } });
     const ok = await run(ctrl.cancelOrder, req({ poId: made.body._id }));
     assert.equal(ok.body.status, 'cancelled');
+  });
+
+  it('(c) the partial-cancel refusal names the action that exists', async () => {
+    const a = await make({ name: 'A' });
+    const made = await run(ctrl.createOrder, req({}, { lines: [{ ingredientId: a._id, orderedQty: 1 }] }));
+    await PO.updateOne({ _id: made.body._id }, { $set: { status: 'partial' } });
+    const res = await run(ctrl.cancelOrder, req({ poId: made.body._id }));
+    assert.match(res.body.error, /Close — nothing more coming/);
+  });
+});
+
+describe('closeOrder', () => {
+  const assertInvariant = async () => {
+    const r = await ledger.verifyLedgerInvariant(RID);
+    assert.equal(r.ok, true, `ledger drift: ${JSON.stringify(r.mismatches)}`);
+  };
+
+  it('(a) partial → received: sets receivedAt, bumps receiveSeq, moves no stock', async () => {
+    const a = await make({ name: 'A', stock: 0 });
+    const made = await run(ctrl.createOrder, req({}, { lines: [{ ingredientId: a._id, orderedQty: 10, unitCost: 5 }] }));
+    await PO.updateOne({ _id: made.body._id }, { $set: { status: 'partial', receiveSeq: 2, 'lines.0.receivedQty': 6 } });
+    const res = await run(ctrl.closeOrder, req({ poId: made.body._id }));
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.status, 'received');
+    assert.ok(res.body.receivedAt);
+    assert.equal(res.body.receiveSeq, 3, 'a stale ReceiveSheet quoting the old seq is refused');
+    assert.equal(res.body.lines[0].receivedQty, 6, 'what arrived stays what arrived');
+    assert.equal(await StockLog.countDocuments(), 0);
+    assert.equal((await Ingredient.findById(a._id)).stock, 0);
+    await assertInvariant();
+  });
+
+  it('(b) any other status is refused with 409 and left as it was', async () => {
+    const a = await make({ name: 'A' });
+    for (const status of ['draft', 'sent', 'received', 'cancelled']) {
+      const made = await run(ctrl.createOrder, req({}, { lines: [{ ingredientId: a._id, orderedQty: 1 }] }));
+      await PO.updateOne({ _id: made.body._id }, { $set: { status } });
+      const res = await run(ctrl.closeOrder, req({ poId: made.body._id }));
+      assert.equal(res.statusCode, 409, status);
+      const after = await PO.findById(made.body._id).lean();
+      assert.equal(after.status, status);
+      assert.equal(after.receiveSeq, 0);
+    }
+    assert.equal(await StockLog.countDocuments(), 0);
+    await assertInvariant();
+  });
+
+  it('(c) another outlet\'s PO, or a bad id, is 404', async () => {
+    const foreign = await PO.create({ restaurantId: new mongoose.Types.ObjectId(), poNumber: 'PO-0001', status: 'partial', lines: [] });
+    assert.equal((await run(ctrl.closeOrder, req({ poId: foreign._id }))).statusCode, 404);
+    assert.equal((await PO.findById(foreign._id).lean()).status, 'partial');
+    assert.equal((await run(ctrl.closeOrder, req({ poId: 'nope' }))).statusCode, 404);
   });
 });
 
