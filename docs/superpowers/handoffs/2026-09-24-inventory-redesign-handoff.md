@@ -168,7 +168,10 @@ Now that Slice 6 ships purchasing, these two outlets can move off legacy. In ord
    real outlet, purchasing included.
 2. Run `migrate-inventory-v2.js`, and read `purchaseOrders.skipped` in its output — any
    legacy PO that failed migration (duplicate number, oversized notes) is listed there by
-   `poNumber` and reason; check each one before proceeding.
+   `poNumber` and reason; check each one before proceeding. Also read
+   `purchaseOrders.flagged`: those POs were copied, but they have a pack-ingredient line
+   whose legacy quantities may be in packs rather than stock units. Check each one's
+   ordered and received quantities before anyone receives against it.
 3. `set-inventory-v2-flag.js --on` for the outlet.
 4. `set-store-flag.js` for `purchasingV2` on the outlet — remember it matches store names
    by substring (see §4's Branch B warning).

@@ -344,3 +344,27 @@ Every `minor (deferred)` line from the task-by-task ledger, verbatim in substanc
 Two of the above are explicitly flagged in the ledger as **FINAL REVIEW PLEASE TRIAGE**
 (Task 7's `lines: po.lines` claim-token fragility, and Task 11's unserialized PoSheet
 saves) — call these out first in the final whole-slice review.
+
+## Final review fix wave
+
+Range reviewed: `40e2b5fc..818b6bc7`. The controller took C1, I1–I7 and minors M3, M8;
+every other minor above stays deferred. One commit per finding, each TDD (red first).
+
+| Finding | What the owner saw | Fix | Commit |
+|---|---|---|---|
+| C1 + I3 | An untouched "All arrived" on a pack line rewrote the cost (₹0.045/g → ₹0.05/g), added a costHistory row, overvalued the cash expense; a cleared price wrote ₹0 | ReceiveSheet sends `unitCost` only for a price the owner changed to a real positive number; `perUnitCost` keeps 6 dp; server compares within 1e-6, and a line with no price keeps its unitCost and leaves `Ingredient.cost` alone | `a910e525` |
+| I1 | A PO whose stored line lacked a defaulted field (or had another key order) 409'd on every receive, forever | `updateOrder` bumps `receiveSeq`; the claim filters on `receiveSeq` + open status only (no `lines`); a null compensation is logged; PoSheet keeps the flushed save's `receiveSeq` | `9d9bd428` |
+| I2 | On a slow network, a save returning after more typing reset the field and Send carried the old quantity | Edit-generation counter (re-seed only if nothing typed since the save started); saves chained, one at a time; flush awaits the tail | `275801fa` |
+| I4 | A partial PO could never be closed (every Damaged receipt lands there) | `POST /purchasing/orders/:poId/close`: partial → received, `receivedAt`, `receiveSeq` bumped, no stock, no ledger row; else 409. PoSheet "Close — nothing more coming" with a confirm step; the cancel refusal names it | `4fc0c863` |
+| I5 | Order supplies re-suggested what a draft already covered → duplicate drafts | Outstanding quantity on open POs (draft/sent/partial) counts as stock before `suggestQuantity`; lines carry `onOrder` | `c0bd7a79` |
+| I6 | Migrated POs for pack ingredients have ambiguous units | Still copied as-is; listed in `purchaseOrders.flagged` (`check quantity units — pack ingredient`) and printed by the script | `395fe2c4` |
+| I7 | iOS Safari blocked the share link opened after an await | "Did it go?" always shows a real "Open WhatsApp" / "Open email" anchor | `d7b2eebe` |
+| M3, M8 | A 0-day supplier became 1-day; PurchasingGate comment was wrong | Blank → 1, 0 stays 0 (list shows `0d lead`); comment corrected | `7029e8f5` |
+
+Not fixed, noted: the legacy `createSupplier` (`inventory.controller.js:219`) still does
+`Number(leadTimeDays) || 1`, so a supplier *created* with 0 days is stored as 1 (editing
+it to 0 afterwards sticks). D8 freezes the legacy supplier CRUD, so it was left alone.
+
+Tests, full commands from the brief: server **488/488** (was 476; +12), client
+**293/293** (36 files; +16 in purchasing).
+
