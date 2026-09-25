@@ -94,6 +94,7 @@ const AllStockV2 = lazy(() => import('./pages/owner/inventory/v2/AllStockV2.jsx'
 const DailyRegisterV2 = lazy(() => import('./pages/owner/inventory/v2/DailyRegisterV2.jsx'));
 const RecipesV2 = lazy(() => import('./pages/owner/inventory/v2/RecipesV2.jsx'));
 const PurchasingGate = lazy(() => import('./pages/owner/inventory/v2/purchasing/PurchasingGate.jsx'));
+const ReportsV2 = lazy(() => import('./pages/owner/inventory/v2/reports/ReportsV2.jsx'));
 const PrepToday = lazy(() => import('./pages/owner/PrepToday.jsx'));
 const ShiftReportsPage = lazy(() => import('./pages/owner/ShiftReportsPage.jsx'));
 const ExpensesPage = lazy(() => import('./pages/owner/expenses/ExpensesPage.jsx'));
@@ -281,7 +282,7 @@ function App() {
               everything else. Flag-off outlets keep the legacy screen; a bookmarked URL on
               a v2 outlet lands on the editor rather than 404ing. */}
           <Route path="inventory/stock-links" element={<InventoryV2Gate v2={<Navigate to="/inventory/recipes" replace />} legacy={<div className="inv-fade"><StockLinkPage /></div>} />} />
-          <Route path="inventory/reports"    element={<InventoryV2Gate v2={<div className="inv-fade"><InventoryReports /></div>} legacy={<div className="inv-fade"><InventoryReports /></div>} />} />
+          <Route path="inventory/reports"    element={<InventoryV2Gate v2={<div className="inv-fade"><ReportsV2 /></div>} legacy={<div className="inv-fade"><InventoryReports /></div>} />} />
           {/* Packaging is a TAB of the v2 editor, not its own screen — spec §8 slice 5
               folds three screens into one. A flag-off outlet keeps the legacy page. */}
           <Route path="inventory/packaging"  element={<InventoryV2Gate v2={<Navigate to="/inventory/recipes" replace />} legacy={<div className="inv-fade"><PackagingRules /></div>} />} />
