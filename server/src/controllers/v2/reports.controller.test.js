@@ -107,6 +107,13 @@ describe('stockReport (controller)', () => {
     assert.equal(res3.statusCode, 400);
     assert.ok(res3.body.error);
 
+    // Fix round 1, minor #2: an impossible calendar date (2026 is not a leap
+    // year — Feb has 29 days) must not silently roll forward into March.
+    const res3b = mockRes();
+    await ctrl.stockReport(mockReq(rid, { from: '2026-02-30', to: '2026-02-30' }), res3b, (e) => { throw e; });
+    assert.equal(res3b.statusCode, 400);
+    assert.ok(res3b.body.error);
+
     const otherRid = new mongoose.Types.ObjectId();
     const res4 = mockRes();
     let forwarded;

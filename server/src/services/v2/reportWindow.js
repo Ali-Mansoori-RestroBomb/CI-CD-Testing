@@ -6,8 +6,15 @@ export const MAX_REPORT_DAYS = 366;
 const YMD = /^\d{4}-\d{2}-\d{2}$/;
 const bad = (message) => Object.assign(new Error(message), { status: 400 });
 
+// Fix round 1, minor #2: the regex above accepts the SHAPE of a date, not
+// whether it exists — '2026-02-30' parses and rolls forward to March. A
+// round trip through Date catches that: a real calendar date always reads
+// back out the same string it went in as.
+const isRealDate = (x) => new Date(Date.parse(`${x}T00:00:00Z`)).toISOString().slice(0, 10) === x;
+
 export function validateYmdRange(from, to) {
   if (!YMD.test(String(from || '')) || !YMD.test(String(to || ''))) throw bad('Pick a start and an end date');
+  if (!isRealDate(from) || !isRealDate(to)) throw bad('Pick a start and an end date');
   if (from > to) throw bad('The start date is after the end date');
   const days = (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000 + 1;
   if (!Number.isFinite(days)) throw bad('Pick a start and an end date');
