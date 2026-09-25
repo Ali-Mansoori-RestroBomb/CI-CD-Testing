@@ -15,7 +15,12 @@ export async function findCreditPOs(restaurantId, { from, to, toInclusive = fals
       status: receivedOnly ? { $in: ['received', 'partial'] } : { $ne: 'cancelled' } })
       .select('supplierId totalAmount receivedAt legacyId').populate('supplierId', 'name').lean(),
   ]);
-  const twinned = new Set(v2.filter((p) => p.legacyId).map((p) => String(p.legacyId)));
+  // Final review I2: look twins up unfiltered — a twin that was paid or
+  // cancelled in v2 is not in `v2` above, yet its legacy PO is still not owed.
+  const twins = legacy.length
+    ? await PurchaseOrderV2.find({ restaurantId, legacyId: { $in: legacy.map((p) => p._id) } }).select('legacyId').lean()
+    : [];
+  const twinned = new Set(twins.map((p) => String(p.legacyId)));
   return [...legacy.filter((p) => !twinned.has(String(p._id))), ...v2]
     .sort((a, b) => new Date(a.receivedAt) - new Date(b.receivedAt));
 }

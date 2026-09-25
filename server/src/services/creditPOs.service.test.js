@@ -325,4 +325,29 @@ describe('creditPOs.service', () => {
     assert.equal(result[0].supplierId, null);
     assert.equal(result[0].totalAmount, 1000);
   });
+  test('(I2) a legacy PO whose v2 twin was paid is not owed — neither is returned', async () => {
+    const legacyPO = await PurchaseOrder.create({
+      restaurantId: rid, supplierId, status: 'received', paymentStatus: 'unpaid', receivedAt: at(15), totalAmount: 1500,
+    });
+    await PurchaseOrderV2.create({
+      restaurantId: rid, supplierId, status: 'received', paymentStatus: 'paid', receivedAt: at(15), totalAmount: 1500,
+      legacyId: legacyPO._id, poNumber: 'PO-0001',
+    });
+
+    const result = await findCreditPOs(rid, { from: at(10), to: at(20) });
+    assert.equal(result.length, 0);
+  });
+
+  test('(I2) a legacy PO whose v2 twin was cancelled is not returned', async () => {
+    const legacyPO = await PurchaseOrder.create({
+      restaurantId: rid, supplierId, status: 'partial', paymentStatus: 'unpaid', receivedAt: at(15), totalAmount: 1500,
+    });
+    await PurchaseOrderV2.create({
+      restaurantId: rid, supplierId, status: 'cancelled', paymentStatus: 'unpaid', receivedAt: at(15), totalAmount: 1500,
+      legacyId: legacyPO._id, poNumber: 'PO-0001',
+    });
+
+    const result = await findCreditPOs(rid, { from: at(10), to: at(20) });
+    assert.equal(result.length, 0);
+  });
 });
