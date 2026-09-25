@@ -310,3 +310,13 @@ Suites after the wave: server 652/652, client 326/326.
 - **M8** A mix with both its own cost and a recipe: COGS uses the stamped own cost, the
   cost book prefers the recipe.
 - I1's fallback uses today's recipe cost, not the cost at the report date.
+
+## Final-review rulings (verbatim from the SDD ledger)
+
+- Final: Ruling: final review range = slice start a5a3e5f..HEAD, not merge-base main — branch carries unmerged slices 3–6 already reviewed in their own runs. — cost if wrong: cross-slice interactions only seen via the reviewer reading surrounding code.
+- Final: review (opus) → With fixes: I1 mixes (kind 'made') valued ₹0 in stock/waste/variance reports while P&L + dish cost price them from recipe; I2 creditPOs twinned set built from filtered v2 → paid/cancelled twin resurrects legacy PO as owed. 8 minors, all deferred minors triaged "fine to leave".
+- Final: Ruling: I1 — fix in the readers, not produceStock: in stock/waste/variance reports a mix (kind 'made') whose row stamp or costsAt value is 0/unpriced falls back to the cost book's raw (pre-yield) per-unit cost. — keeps the one write path untouched and matches COGS's stamped-0 rule; changing produceStock stamps is a bigger ledger change for Slice 8. — cost if wrong: mix values use today's recipe cost, not the cost at the report date.
+- Final: Ruling: I2 — build twinned from an unfiltered PurchaseOrderV2 lookup by legacyId $in legacy ids; add paid-twin + cancelled-twin tests. — cost if wrong: none.
+- Final: Ruling: fix wave also takes cheap minors M4 (CSV guard adds leading \t/\r and quotes \r), M5 (ignore-stale-response flag in the three tabs), M6 doc (cutover checklist: run backfill-legacy-reftype-v2 per --restaurant), M2 doc (handoff note: Stock report Consumed ₹ is raw, P&L COGS yield-adjusted). Parked: M1 migrated-row pricing P&L vs costsAt(end); M3 presets use browser date not outlet business day; M7 variance valued at UTC midnight; M8 mix with own cost + recipe — all → Slice 8 list in handoff. — cost if wrong: small report disagreements owners may notice before Slice 8.
+- Final: BASE 36729ff
+- Final: fix wave (commits 36729ff..767fb7c) re-review clean — 6/6 addressed, no new breakage; controller-run suites server 652/652, client 326/326
