@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 
-let mongod, Restaurant, Ingredient, StockLog, ledger, ctrl;
+let mongod, Restaurant, Ingredient, StockLog, DailyStock, ledger, ctrl;
 
 before(async () => {
   mongod = await MongoMemoryServer.create({
@@ -13,6 +13,7 @@ before(async () => {
   Restaurant = (await import('../../models/Restaurant.js')).default;
   Ingredient = (await import('../../models/v2/Ingredient.js')).default;
   StockLog = (await import('../../models/v2/StockLog.js')).default;
+  DailyStock = (await import('../../models/v2/DailyStock.js')).default;
   ledger = await import('../../services/v2/stockLedger.service.js');
   ctrl = await import('./reports.controller.js');
 });
@@ -26,6 +27,7 @@ beforeEach(async () => {
   await Restaurant.deleteMany({});
   await Ingredient.deleteMany({});
   await StockLog.deleteMany({});
+  await DailyStock.deleteMany({});
 });
 
 function mockRes() {
@@ -141,5 +143,59 @@ describe('stockReport (controller)', () => {
       assert.equal(res.statusCode, 400, `${badDate} should be a 400, not an uncaught error`);
       assert.equal(res.body.error, 'Pick a start and an end date', `${badDate} should carry the expected message`);
     }
+  });
+});
+
+describe('varianceReport (controller)', () => {
+  it('400 with { error } for a bad range, and 403 for another outlet', async () => {
+    const restaurant = await makeRestaurant();
+    const rid = restaurant._id;
+
+    const res1 = mockRes();
+    await ctrl.varianceReport(mockReq(rid, { from: '2026-09-05', to: '2026-09-01' }), res1, (e) => { throw e; });
+    assert.equal(res1.statusCode, 400);
+    assert.ok(res1.body.error);
+
+    const otherRid = new mongoose.Types.ObjectId();
+    const res2 = mockRes();
+    let forwarded;
+    await ctrl.varianceReport(
+      mockReq(otherRid, { from: '2026-09-01', to: '2026-09-01' }, { restaurantId: String(rid) }),
+      res2,
+      (err) => { forwarded = err; },
+    );
+    assert.equal(forwarded?.status, 403);
+  });
+
+  it('the response carries registers, the count of submitted registers in range', async () => {
+    const restaurant = await makeRestaurant();
+    const rid = restaurant._id;
+    const ing = await Ingredient.create({ restaurantId: rid, name: 'Rice', unit: 'kg', cost: 40 });
+
+    await DailyStock.create({
+      restaurantId: rid,
+      date: new Date('2026-09-01T00:00:00Z'),
+      status: 'submitted',
+      entries: [
+        { ingredientId: ing._id, opening: 10, purchases: 0, theoretical: 2, counted: 8, band: 'green' },
+      ],
+    });
+    await DailyStock.create({
+      restaurantId: rid,
+      date: new Date('2026-09-02T00:00:00Z'),
+      status: 'draft',
+      entries: [
+        { ingredientId: ing._id, opening: 8, purchases: 0, theoretical: 2, counted: 6, band: 'green' },
+      ],
+    });
+
+    const res = mockRes();
+    await ctrl.varianceReport(mockReq(rid, { from: '2026-09-01', to: '2026-09-02' }), res, (e) => { throw e; });
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.registers, 1);
+    assert.equal(res.body.from, '2026-09-01');
+    assert.equal(res.body.to, '2026-09-02');
+    const row = res.body.rows.find((r) => r.name === 'Rice');
+    assert.equal(row.days, 1);
   });
 });

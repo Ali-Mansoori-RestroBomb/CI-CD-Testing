@@ -51,6 +51,7 @@ router.delete('/recipes/:scope/:match', ...guards, recipes.deleteRecipe);
 
 // Reports are read-only and ship with the v2 screens — the base guards only.
 router.get('/reports/stock', ...guards, reports.stockReport);
+router.get('/reports/variance', ...guards, reports.varianceReport);
 
 // The register ships DARK (spec §5.3) — a second flag on top of everything
 // the rest of the v2 inventory router already requires.
