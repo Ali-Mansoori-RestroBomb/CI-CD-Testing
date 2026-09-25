@@ -180,7 +180,11 @@ export async function createExpense(req, res, next) {
         if (onV2) {
           await applyStockChange(
             restaurantId,
-            inventoryItems.map((i) => ({ ingredientId: i.ingredientId, delta: i.quantity })),
+            inventoryItems.map((i) => ({
+              ingredientId: i.ingredientId,
+              delta: i.quantity,
+              unitCost: i.quantity > 0 ? i.amount / i.quantity : undefined,
+            })),
             { type: 'purchase', referenceType: 'expense', referenceId: created._id, performedBy: req.user?.id, note: `Stock purchase (expense ${created._id})` },
           );
         } else {
@@ -307,6 +311,7 @@ export async function voidExpense(req, res, next) {
           const resolvedRows = invItems.map((i) => ({
             ingredientId: v2IdByOriginal.get(String(i.ingredientId)),
             delta: -Math.abs(Number(i.quantity) || 0),
+            unitCost: Number(i.quantity) > 0 ? Number(i.amount) / Number(i.quantity) : undefined,
           }));
           const expectedCount = new Set(resolvedRows.map((r) => r.ingredientId)).size;
           const result = await applyStockChange(

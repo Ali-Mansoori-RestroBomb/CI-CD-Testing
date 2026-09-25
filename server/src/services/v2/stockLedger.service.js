@@ -2,11 +2,16 @@ import mongoose from 'mongoose';
 import Ingredient from '../../models/v2/Ingredient.js';
 import StockLog from '../../models/v2/StockLog.js';
 import { recomputeAvailabilityV2 } from './recomputeAvailability.js';
+import { WASTE_REASONS } from './wasteReason.js';
 
 const LEDGER_TYPES = ['purchase', 'consumption', 'waste', 'adjustment', 'production'];
 
 /** Rounding guard — stock quantities are meaningful to 3 decimal places. */
 const round3 = (n) => Math.round((Number(n) || 0) * 1000) / 1000;
+/** Rounding guard — unit costs are meaningful to 6 decimal places (D3, global-constraints). */
+const round6 = (n) => Math.round((Number(n) || 0) * 1e6) / 1e6;
+/** A usable price: finite, non-negative, and not merely absent. */
+const validPrice = (v) => (v !== undefined && v !== null && v !== '' && Number.isFinite(Number(v)) && Number(v) >= 0);
 
 function toObjectId(id) {
   if (!id) return null;
@@ -27,14 +32,19 @@ function toObjectId(id) {
  * holds by construction rather than by convention.
  *
  * @param {string|ObjectId} restaurantId
- * @param {Array<{ ingredientId: string|ObjectId, delta?: number, set?: number }>} changes
+ * @param {Array<{ ingredientId: string|ObjectId, delta?: number, set?: number, unitCost?: number }>} changes
  * @param {{ type: string, referenceType?: string, referenceId?: any,
- *           performedBy?: string|ObjectId, note?: string }} meta
+ *           performedBy?: string|ObjectId, note?: string, reason?: string }} meta
  * @returns {Promise<{ applied: number, entries: Array<{ ingredientId: string, delta: number }> }>}
  */
 export async function applyStockChange(restaurantId, changes, meta = {}) {
   if (!LEDGER_TYPES.includes(meta.type)) {
     throw new Error(`applyStockChange: type must be one of ${LEDGER_TYPES.join(', ')}`);
+  }
+  // `reason` is only meaningful on a waste row — refuse before anything moves
+  // rather than silently accept a value that will be dropped downstream.
+  if (meta.type === 'waste' && meta.reason !== undefined && !WASTE_REASONS.includes(meta.reason)) {
+    throw new Error(`applyStockChange: reason must be one of ${WASTE_REASONS.join(', ')}`);
   }
   const rid = toObjectId(restaurantId);
   if (!rid || !Array.isArray(changes) || changes.length === 0) {
@@ -44,11 +54,14 @@ export async function applyStockChange(restaurantId, changes, meta = {}) {
   // Only ingredients that belong to this restaurant may be touched.
   const requestedIds = changes.map((c) => toObjectId(c.ingredientId)).filter(Boolean);
   const owned = await Ingredient.find({ _id: { $in: requestedIds }, restaurantId: rid })
-    .select('_id stock')
+    .select('_id stock cost')
     .lean();
   const priorById = new Map(owned.map((i) => [String(i._id), Number(i.stock) || 0]));
+  const costById = new Map(owned.map((i) => [String(i._id), Number(i.cost) || 0]));
 
-  // Resolve every change to a signed delta.
+  // Resolve every change to a signed delta, and its price (D3): the caller's
+  // price when it gave one, else the ingredient's current cost — stamped now
+  // so a later report never has to chase a price through a 50-row cap.
   const entries = [];
   for (const c of changes) {
     const id = toObjectId(c.ingredientId);
@@ -62,7 +75,8 @@ export async function applyStockChange(restaurantId, changes, meta = {}) {
       delta = round3(c.delta);
     }
     if (!Number.isFinite(delta) || delta === 0) continue;
-    entries.push({ ingredientId: String(id), delta });
+    const unitCost = round6(validPrice(c.unitCost) ? Number(c.unitCost) : costById.get(String(id)));
+    entries.push({ ingredientId: String(id), delta, unitCost });
   }
   if (entries.length === 0) return { applied: 0, entries: [] };
 
@@ -76,6 +90,8 @@ export async function applyStockChange(restaurantId, changes, meta = {}) {
     referenceId: toObjectId(meta.referenceId) || undefined,
     performedBy,
     note: meta.note,
+    unitCost: e.unitCost,
+    ...(meta.type === 'waste' && meta.reason ? { reason: meta.reason } : {}),
   }));
 
   // Validate every ledger row BEFORE either collection is touched. bulkWrite's
@@ -119,7 +135,10 @@ export async function applyStockChange(restaurantId, changes, meta = {}) {
     console.error('[stockLedger] availability recompute failed:', err.message);
   }
 
-  return { applied: entries.length, entries };
+  // `entries` keeps its documented shape — callers (countStock, expenses
+  // void's expectedCount check) rely on exactly { ingredientId, delta }, so
+  // the unitCost carried internally above is not leaked onto the return value.
+  return { applied: entries.length, entries: entries.map(({ ingredientId, delta }) => ({ ingredientId, delta })) };
 }
 
 /**

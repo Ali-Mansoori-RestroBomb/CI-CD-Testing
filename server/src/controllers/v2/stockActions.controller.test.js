@@ -300,6 +300,22 @@ describe('addStock', () => {
     assert.equal(res.statusCode, 404);
   });
 
+  it('(Slice 7) a supplied cost is stamped as the ledger row\'s unitCost', async () => {
+    const ing = await make({ name: 'Paneer', stock: 0, cost: 300 });
+    await ctrl.addStock(mockReq(ing._id, { quantity: 5, cost: 48 }), mockRes(), (e) => { throw e; });
+    const row = await StockLog.findOne({ ingredientId: ing._id, type: 'purchase' }).lean();
+    assert.equal(row.unitCost, 48);
+    await assertInvariant();
+  });
+
+  it('(Slice 7) without a cost, the ledger row carries the ingredient\'s existing cost', async () => {
+    const ing = await make({ name: 'Paneer', stock: 0, cost: 300 });
+    await ctrl.addStock(mockReq(ing._id, { quantity: 5 }), mockRes(), (e) => { throw e; });
+    const row = await StockLog.findOne({ ingredientId: ing._id, type: 'purchase' }).lean();
+    assert.equal(row.unitCost, 300);
+    await assertInvariant();
+  });
+
   // DEVIATION FROM BRIEF: the brief's addStock formula (`now: round3(was +
   // delta)`) reports `now` from a `was` cached before applyStockChange's own
   // write-time read. Under a concurrent mutation on the same ingredient — this
@@ -524,6 +540,20 @@ describe('wasteStock', () => {
 
     const stored = await Ingredient.findOne({ _id: ing._id }).lean();
     assert.equal(stored.stock, 6, 'the database must hold the true post-write stock');
+    await assertInvariant();
+  });
+
+  it('(Slice 7) writes the structured reason, and keeps the "reason — note" note format', async () => {
+    const ing = await make({ name: 'Milk', stock: 0 });
+    await ledger.applyStockChange(RID, [{ ingredientId: ing._id, delta: 5 }], { type: 'purchase' });
+
+    await ctrl.wasteStock(
+      mockReq(ing._id, { quantity: 1, reason: 'breakage', note: 'jar fell' }),
+      mockRes(), (e) => { throw e; },
+    );
+    const row = await StockLog.findOne({ ingredientId: ing._id, type: 'waste' }).lean();
+    assert.equal(row.reason, 'breakage');
+    assert.equal(row.note, 'breakage — jar fell');
     await assertInvariant();
   });
 });

@@ -276,4 +276,22 @@ describe('receiveOrder', () => {
     assert.equal((await Ingredient.findById(ing._id).lean()).costHistory.length, 0);
     await assertInvariant();
   });
+
+  it('(s, Slice 7) an edited price on the receipt line writes that price as the ledger row\'s unitCost', async () => {
+    const { ing, po, lineId } = await setup({ cost: 50 });
+    await receive(po._id, { receiveSeq: 0, lines: [{ lineId, arrived: 10, unitCost: 55 }] });
+    const row = await StockLog.findOne({ ingredientId: ing._id, type: 'purchase' }).lean();
+    assert.equal(row.unitCost, 55);
+    await assertInvariant();
+  });
+
+  it('(t, Slice 7) with no price sent, the ledger row carries the PO line\'s unitCost, not the ingredient\'s current cost', async () => {
+    // setup() always creates the ingredient with cost 50; pass a different
+    // line price so the two cannot be confused for one another.
+    const { ing, po, lineId } = await setup({ cost: 60 });
+    await receive(po._id, { receiveSeq: 0, lines: [{ lineId, arrived: 10 }] });
+    const row = await StockLog.findOne({ ingredientId: ing._id, type: 'purchase' }).lean();
+    assert.equal(row.unitCost, 60);
+    await assertInvariant();
+  });
 });

@@ -3,6 +3,7 @@ import Recipe from '../../models/v2/Recipe.js';
 import { applyStockChange } from '../../services/v2/stockLedger.service.js';
 import { assertRestaurantMatch } from './stock.controller.js';
 import { toBaseQuantity } from '../../utils/unitConvert.js';
+import { WASTE_REASONS } from '../../services/v2/wasteReason.js';
 
 const round3 = (n) => Math.round((Number(n) || 0) * 1000) / 1000;
 
@@ -112,8 +113,10 @@ export async function addStock(req, res, next) {
     // ignore: it would corrupt the `value = stock × cost` figure the stock list
     // computes. Same rule enforced in ingredient.controller.js's
     // createIngredientHandler and updateIngredient.
-    if (req.body?.cost !== undefined) {
-      const parsedCost = Number(req.body.cost);
+    let parsedCost;
+    const costSupplied = req.body?.cost !== undefined;
+    if (costSupplied) {
+      parsedCost = Number(req.body.cost);
       if (Number.isFinite(parsedCost) && parsedCost < 0) return bad(res, 'Cost cannot be negative');
     }
 
@@ -127,9 +130,10 @@ export async function addStock(req, res, next) {
     const delta = round3(toBaseQuantity(entered, req.body?.unit || ing.unit, ing.unit));
     if (!Number.isFinite(delta) || delta <= 0) return bad(res, 'That quantity does not convert to ' + ing.unit);
 
+    const validCostSupplied = costSupplied && Number.isFinite(parsedCost) && parsedCost >= 0;
     await applyStockChange(
       restaurantId,
-      [{ ingredientId: ing._id, delta }],
+      [{ ingredientId: ing._id, delta, ...(validCostSupplied ? { unitCost: parsedCost } : {}) }],
       {
         type: 'purchase',
         referenceType: 'manual',
@@ -176,8 +180,11 @@ export async function addStock(req, res, next) {
  * user-facing vocabulary, and these strings are already in operators' heads.
  * Matches `WasteLog` model's `reason` enum (server/src/models/WasteLog.js)
  * and the legacy UI's option list (client/src/pages/owner/inventory/LogWaste.jsx).
+ * Sourced from services/v2/wasteReason.js — the same list StockLogV2.reason's
+ * enum and applyStockChange's validation use, so this screen can never offer
+ * a value the ledger would refuse.
  */
-const WASTE_REASONS = new Set(['spoilage', 'cooking_error', 'over_portion', 'breakage', 'expired', 'other']);
+const WASTE_REASON_SET = new Set(WASTE_REASONS);
 
 /**
  * POST /stock/:ingredientId/waste — "Log waste".
@@ -201,7 +208,7 @@ export async function wasteStock(req, res, next) {
 
     const reason = String(req.body?.reason || '').trim();
     if (!reason) return bad(res, 'Pick a reason');
-    if (!WASTE_REASONS.has(reason)) return bad(res, 'Pick a reason from the list');
+    if (!WASTE_REASON_SET.has(reason)) return bad(res, 'Pick a reason from the list');
 
     const ing = await loadOwned(restaurantId, req.params.ingredientId);
     if (!ing) return res.status(404).json({ error: 'Ingredient not found' });
@@ -216,7 +223,7 @@ export async function wasteStock(req, res, next) {
     await applyStockChange(
       restaurantId,
       [{ ingredientId: ing._id, delta }],
-      { type: 'waste', referenceType: 'waste_log', performedBy: req.user?.id, note },
+      { type: 'waste', referenceType: 'waste_log', reason, performedBy: req.user?.id, note },
     );
 
     // Same reasoning as addStock above: applyStockChange resolves this delta

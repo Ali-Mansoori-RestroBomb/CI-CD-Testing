@@ -143,4 +143,33 @@ describe('expense stock lines on a v2 outlet', () => {
     assert.notEqual(stillLive.voided?.isVoided, true, 'nothing may be voided when the reversal cannot be resolved');
     assert.equal(await StockLogV2.countDocuments({ referenceType: 'expense_void' }), 0);
   });
+
+  it('(f, Slice 7) create stamps unitCost = amount / quantity on the ledger row', async () => {
+    const r = await Restaurant.create({ name: 'V2', owner: owner(), flags: { inventoryV2: true } });
+    const ing = await IngredientV2.create({ restaurantId: r._id, name: 'Sugar', unit: 'kg' });
+    const res = mockRes();
+    await ctrl.createExpense(req(r._id, {
+      type: 'expense', paymentMode: 'cash', category: String(new mongoose.Types.ObjectId()),
+      inventoryItems: [{ ingredientId: String(ing._id), quantity: 4, amount: 200 }],
+    }), res, (e) => { throw e; });
+    assert.equal(res.statusCode, 201, JSON.stringify(res.body));
+    const row = await StockLogV2.findOne({ ingredientId: ing._id, type: 'purchase' }).lean();
+    assert.equal(row.unitCost, 50);
+    assert.equal((await ledger.verifyLedgerInvariant(r._id)).ok, true);
+  });
+
+  it('(g, Slice 7) voiding it writes the negative row with the same unitCost', async () => {
+    const r = await Restaurant.create({ name: 'V2', owner: owner(), flags: { inventoryV2: true } });
+    const ing = await IngredientV2.create({ restaurantId: r._id, name: 'Sugar', unit: 'kg' });
+    const made = mockRes();
+    await ctrl.createExpense(req(r._id, {
+      type: 'expense', paymentMode: 'cash', category: String(new mongoose.Types.ObjectId()),
+      inventoryItems: [{ ingredientId: String(ing._id), quantity: 4, amount: 200 }],
+    }), made, (e) => { throw e; });
+    const voided = mockRes();
+    await ctrl.voidExpense(req(r._id, { reason: 'wrong entry' }, { id: String(made.body._id) }), voided, (e) => { throw e; });
+    const rev = await StockLogV2.findOne({ referenceType: 'expense_void' }).lean();
+    assert.equal(rev.unitCost, 50);
+    assert.equal((await ledger.verifyLedgerInvariant(r._id)).ok, true);
+  });
 });

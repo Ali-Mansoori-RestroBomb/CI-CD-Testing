@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { WASTE_REASONS } from '../../services/v2/wasteReason.js';
 
 const { Schema } = mongoose;
 
@@ -38,6 +39,15 @@ const StockLogSchema = new Schema(
     },
     referenceId: { type: Schema.Types.ObjectId },
     note: { type: String, maxlength: 500 },
+    /**
+     * Price per stock unit at the moment of the move, before yield. Stamped by
+     * applyStockChange. Absent on rows written before Slice 7 and on migrated
+     * rows — readers fall back (services/v2/ingredientCost.js costsAt).
+     * No default: absence must stay distinguishable from a real 0.
+     */
+    unitCost: { type: Number, min: 0 },
+    /** Waste rows only. Absent on older rows — see parseWasteReason. */
+    reason: { type: String, enum: WASTE_REASONS },
     performedBy: { type: Schema.Types.ObjectId, ref: 'User' },
     /** _id of the legacy stocklogs row this was copied from. Migration idempotency. */
     // No `default: null` — an explicit BSON null counts as present, which would

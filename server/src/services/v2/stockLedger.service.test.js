@@ -31,6 +31,12 @@ async function makeIngredient(stock = 0) {
   return Ingredient.create({ restaurantId: RID, name: 'Milk', unit: 'litre', stock });
 }
 
+/** The invariant is the spine — assert it after every mutation, in every test. */
+async function assertInvariant() {
+  const result = await svc.verifyLedgerInvariant(RID);
+  assert.equal(result.ok, true, `ledger drift: ${JSON.stringify(result.mismatches)}`);
+}
+
 describe('applyStockChange', () => {
   it('(a) a positive delta raises stock and writes one purchase row', async () => {
     const ing = await makeIngredient(10);
@@ -237,5 +243,62 @@ describe('verifyLedgerInvariant', () => {
     assert.ok(hit, 'the ledger-less ingredient must be reported');
     assert.equal(hit.stock, 25);
     assert.equal(hit.ledgerSum, 0);
+  });
+});
+
+describe('applyStockChange — price and reason (Slice 7)', () => {
+  it('(a) stamps the ingredient\'s current cost when the caller gives no price', async () => {
+    const ing = await Ingredient.create({ restaurantId: RID, name: 'Rice', unit: 'kg', cost: 42 });
+    await svc.applyStockChange(RID, [{ ingredientId: ing._id, delta: -2 }], { type: 'consumption', referenceType: 'order' });
+    const row = await StockLog.findOne({ ingredientId: ing._id }).lean();
+    assert.equal(row.unitCost, 42);
+    await assertInvariant();
+  });
+
+  it('(b) a caller-supplied price wins over the ingredient cost', async () => {
+    const ing = await Ingredient.create({ restaurantId: RID, name: 'Rice', unit: 'kg', cost: 42 });
+    await svc.applyStockChange(RID, [{ ingredientId: ing._id, delta: 5, unitCost: 44.5 }], { type: 'purchase', referenceType: 'manual' });
+    assert.equal((await StockLog.findOne({ ingredientId: ing._id }).lean()).unitCost, 44.5);
+  });
+
+  it('(c) a negative or non-numeric price falls back to the ingredient cost', async () => {
+    const ing = await Ingredient.create({ restaurantId: RID, name: 'Rice', unit: 'kg', cost: 42 });
+    await svc.applyStockChange(RID, [{ ingredientId: ing._id, delta: 1, unitCost: -3 }], { type: 'purchase', referenceType: 'manual' });
+    await svc.applyStockChange(RID, [{ ingredientId: ing._id, delta: 1, unitCost: 'x' }], { type: 'purchase', referenceType: 'manual' });
+    const rows = await StockLog.find({ ingredientId: ing._id }).lean();
+    assert.deepEqual(rows.map((r) => r.unitCost), [42, 42]);
+  });
+
+  it('(d) a waste row records its reason', async () => {
+    const ing = await Ingredient.create({ restaurantId: RID, name: 'Milk', unit: 'litre', cost: 60 });
+    await svc.applyStockChange(RID, [{ ingredientId: ing._id, delta: 3 }], { type: 'purchase', referenceType: 'manual' });
+    await svc.applyStockChange(RID, [{ ingredientId: ing._id, delta: -1 }], { type: 'waste', referenceType: 'waste_log', reason: 'spoilage', note: 'spoilage — left out' });
+    const row = await StockLog.findOne({ type: 'waste' }).lean();
+    assert.equal(row.reason, 'spoilage');
+    await assertInvariant();
+  });
+
+  it('(e) an unknown reason is refused before any row or stock moves', async () => {
+    const ing = await Ingredient.create({ restaurantId: RID, name: 'Milk', unit: 'litre', cost: 60, stock: 0 });
+    await assert.rejects(() => svc.applyStockChange(RID, [{ ingredientId: ing._id, delta: -1 }], { type: 'waste', referenceType: 'waste_log', reason: 'eaten' }));
+    assert.equal(await StockLog.countDocuments({}), 0);
+    assert.equal((await Ingredient.findById(ing._id).lean()).stock, 0);
+  });
+
+  it('(f) a reason on a non-waste row is dropped, not stored', async () => {
+    const ing = await Ingredient.create({ restaurantId: RID, name: 'Milk', unit: 'litre', cost: 60 });
+    await svc.applyStockChange(RID, [{ ingredientId: ing._id, delta: 1 }], { type: 'purchase', referenceType: 'manual', reason: 'spoilage' });
+    assert.equal((await StockLog.findOne({}).lean()).reason, undefined);
+  });
+});
+
+describe('parseWasteReason', () => {
+  it('reads the reason prefix and ignores anything else', async () => {
+    const { parseWasteReason } = await import('./wasteReason.js');
+    assert.equal(parseWasteReason('spoilage — left out overnight'), 'spoilage');
+    assert.equal(parseWasteReason('expired'), 'expired');
+    assert.equal(parseWasteReason('burnt it'), null);
+    assert.equal(parseWasteReason(''), null);
+    assert.equal(parseWasteReason(undefined), null);
   });
 });

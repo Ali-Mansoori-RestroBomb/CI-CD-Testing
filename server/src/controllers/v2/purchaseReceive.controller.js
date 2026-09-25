@@ -134,8 +134,10 @@ export async function receiveOrder(req, res, next) {
     if (!claimed) return res.status(409).json({ error: STALE });
     let updated = claimed;
 
-    // 4. Stock.
-    const changes = receipt.filter((r) => r.arrived > 0).map((r) => ({ ingredientId: r.line.ingredientId, delta: r.arrived }));
+    // 4. Stock. unitCost: the price the owner typed on this receipt when they
+    // edited it, else the PO line's own price (D3) — never the ingredient's
+    // current cost, which price 5 above may not even change (C1).
+    const changes = receipt.filter((r) => r.arrived > 0).map((r) => ({ ingredientId: r.line.ingredientId, delta: r.arrived, unitCost: r.unitCost ?? r.line.unitCost }));
     if (changes.length) {
       try {
         await stockApplier(restaurantId, changes, {
