@@ -199,3 +199,56 @@ describe('varianceReport (controller)', () => {
     assert.equal(row.days, 1);
   });
 });
+
+describe('wasteReport (controller)', () => {
+  it('400 with { error } for a bad range, and 403 for another outlet', async () => {
+    const restaurant = await makeRestaurant();
+    const rid = restaurant._id;
+
+    const res1 = mockRes();
+    await ctrl.wasteReport(mockReq(rid, { from: '2026-09-05', to: '2026-09-01' }), res1, (e) => { throw e; });
+    assert.equal(res1.statusCode, 400);
+    assert.ok(res1.body.error);
+
+    const otherRid = new mongoose.Types.ObjectId();
+    const res2 = mockRes();
+    let forwarded;
+    await ctrl.wasteReport(
+      mockReq(otherRid, { from: '2026-09-01', to: '2026-09-01' }, { restaurantId: String(rid) }),
+      res2,
+      (err) => { forwarded = err; },
+    );
+    assert.equal(forwarded?.status, 403);
+  });
+
+  it('the response carries from/to/timezone and the waste grouped by reason', async () => {
+    const restaurant = await makeRestaurant();
+    const rid = restaurant._id;
+    const ing = await Ingredient.create({ restaurantId: rid, name: 'Milk', unit: 'kg', cost: 60 });
+
+    await ledger.applyStockChange(rid, [{ ingredientId: ing._id, delta: 10, unitCost: 60 }], { type: 'purchase' });
+    await StockLog.collection.updateOne(
+      { ingredientId: ing._id, type: 'purchase' },
+      { $set: { createdAt: new Date('2026-08-25T00:00:00Z') } },
+    );
+    await ledger.applyStockChange(
+      rid,
+      [{ ingredientId: ing._id, delta: -1, unitCost: 60 }],
+      { type: 'waste', reason: 'spoilage' },
+    );
+    await StockLog.collection.updateOne(
+      { ingredientId: ing._id, type: 'waste' },
+      { $set: { createdAt: new Date('2026-09-01T06:00:00Z') } },
+    );
+
+    const res = mockRes();
+    await ctrl.wasteReport(mockReq(rid, { from: '2026-09-01', to: '2026-09-01' }), res, (e) => { throw e; });
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.from, '2026-09-01');
+    assert.equal(res.body.to, '2026-09-01');
+    assert.ok(res.body.timezone);
+    assert.deepEqual(res.body.byReason, [{ reason: 'spoilage', entries: 1, value: 60 }]);
+    assert.equal(res.body.totals.value, 60);
+    assert.equal(res.body.totals.entries, 1);
+  });
+});
