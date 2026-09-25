@@ -27,6 +27,7 @@ export async function loadCostBook(restaurantId) {
   const byId = new Map(ingredients.map((i) => [String(i._id), i]));
   const recipeFor = new Map(productions.map((r) => [String(r.match), r]));
   const memo = new Map();
+  const rawMemo = new Map();
 
   function resolve(id, visiting) {
     if (memo.has(id)) return memo.get(id);
@@ -49,6 +50,7 @@ export async function loadCostBook(restaurantId) {
       if (perUnit > 0) raw = perUnit;
     }
     const usable = toUsableCost(raw, ing.yieldPercent);
+    rawMemo.set(id, round6(raw));
     memo.set(id, usable);
     return usable;
   }
@@ -56,9 +58,29 @@ export async function loadCostBook(restaurantId) {
   return {
     byId,
     usableCost: (id) => resolve(String(id), new Set()),
+    /** Price per stock unit before yield — the same basis as a ledger `unitCost` stamp (D3). */
+    rawCost: (id) => {
+      resolve(String(id), new Set());
+      return rawMemo.get(String(id)) || 0;
+    },
     yieldOf: (id) => Number(byId.get(String(id))?.yieldPercent) || 100,
     isMissing: (id) => byId.has(String(id)) && resolve(String(id), new Set()) === 0,
   };
+}
+
+/**
+ * Final review I1: every ledger row on a mix is stamped `unitCost: 0` (D6 — a
+ * mix's own cost is usually unset), so a report reading stamps or `costsAt`
+ * would value mixes at ₹0 while P&L COGS and dish cost price them from their
+ * recipe. A report calls this with the price it would otherwise use: a
+ * positive price is kept; a 0/unpriced price on a `kind: 'made'` ingredient
+ * falls back to the cost book's raw (pre-yield) per-unit cost. Non-mixes are
+ * untouched. Uses today's recipe cost, not the cost at the report date.
+ */
+export function priceWithMixFallback(book, id, price) {
+  const p = Number(price) || 0;
+  if (p > 0) return p;
+  return book.byId.get(String(id))?.kind === 'made' ? book.rawCost(id) : p;
 }
 
 /**

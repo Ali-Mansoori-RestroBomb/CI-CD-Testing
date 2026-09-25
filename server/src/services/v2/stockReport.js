@@ -1,7 +1,7 @@
 import mongoose from 'mongoose';
 import Ingredient from '../../models/v2/Ingredient.js';
 import StockLog from '../../models/v2/StockLog.js';
-import { costsAt } from './ingredientCost.js';
+import { costsAt, loadCostBook, priceWithMixFallback } from './ingredientCost.js';
 
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const round3 = (n) => Math.round((Number(n) || 0) * 1000) / 1000;
@@ -37,13 +37,20 @@ export async function buildStockReport(restaurantId, { start, end }) {
         qty: { $sum: '$quantity' },
         valued: { $sum: { $cond: [{ $gt: ['$unitCost', null] }, { $multiply: ['$quantity', '$unitCost'] }, 0] } },
         unvaluedQty: { $sum: { $cond: [{ $gt: ['$unitCost', null] }, 0, '$quantity'] } },
+        // Rows stamped exactly 0 — for a mix (I1) these are priced like unstamped rows.
+        zeroStampedQty: { $sum: { $cond: [{ $eq: ['$unitCost', 0] }, '$quantity', 0] } },
       } },
     ]),
     Ingredient.find({ restaurantId: rid }).select('name unit kind location isActive').lean(),
   ]);
 
   const ids = ingredients.map((i) => String(i._id));
-  const [costStart, costEnd] = await Promise.all([costsAt(rid, ids, start), costsAt(rid, ids, end)]);
+  const [rawStart, rawEnd, book] = await Promise.all([costsAt(rid, ids, start), costsAt(rid, ids, end), loadCostBook(rid)]);
+  // I1: a mix unpriced at start/end reads its recipe raw cost instead of 0.
+  const withMix = (m) => new Map(ids.map((id) => [id, priceWithMixFallback(book, id, m.get(id))]));
+  const costStart = withMix(rawStart);
+  const costEnd = withMix(rawEnd);
+  const isMix = (id) => book.byId.get(id)?.kind === 'made';
 
   const acc = new Map(ids.map((id) => [id, Object.fromEntries(BUCKETS.map((b) => [b, { qty: 0, value: 0 }]))]));
   for (const g of groups) {
@@ -60,7 +67,10 @@ export async function buildStockReport(restaurantId, { start, end }) {
       : g._id.referenceType;
     const bucket = g._id.before ? 'opening' : bucketOf(g._id.type, effectiveReferenceType, g._id.negative);
     a[bucket].qty += g.qty;
-    a[bucket].value += g.valued + g.unvaluedQty * (costEnd.get(id) || 0);
+    // I1: a mix's zero-stamped rows contribute 0 to `valued`; price them at costEnd instead.
+    const priceAtEnd = costEnd.get(id) || 0;
+    const zeroQty = isMix(id) ? g.zeroStampedQty : 0;
+    a[bucket].value += g.valued + (g.unvaluedQty + zeroQty) * priceAtEnd;
   }
 
   const rows = [];

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 
-let mongod, Ingredient, DailyStock, report;
+let mongod, Ingredient, Recipe, DailyStock, report;
 
 before(async () => {
   mongod = await MongoMemoryServer.create({
@@ -12,6 +12,7 @@ before(async () => {
   await mongoose.connect(mongod.getUri(), { dbName: 'varianceReportTest' });
   Ingredient = (await import('../../models/v2/Ingredient.js')).default;
   DailyStock = (await import('../../models/v2/DailyStock.js')).default;
+  Recipe = (await import('../../models/v2/Recipe.js')).default;
   report = await import('./varianceReport.js');
 });
 
@@ -23,6 +24,7 @@ after(async () => {
 beforeEach(async () => {
   await Ingredient.deleteMany({});
   await DailyStock.deleteMany({});
+  await Recipe.deleteMany({});
 });
 
 const RID = new mongoose.Types.ObjectId();
@@ -193,5 +195,22 @@ describe('buildVarianceReport', () => {
       () => report.buildVarianceReport(RID, { from: '2026-09-05', to: '2026-09-01' }),
       (err) => err.status === 400,
     );
+  });
+  it('(I1) a mix with no own cost is valued at its recipe raw cost', async () => {
+    const flour = await make({ name: 'Flour', cost: 40 });
+    const oil = await make({ name: 'Oil', unit: 'litre', cost: 150 });
+    const batter = await make({ name: 'Batter', kind: 'made', cost: 0, yieldPercent: 50 });
+    await Recipe.create({
+      restaurantId: RID, scope: 'production', match: String(batter._id), yield: 2,
+      lines: [{ ingredientId: flour._id, qty: 1, unit: 'kg' }, { ingredientId: oil._id, qty: 200, unit: 'ml' }],
+    });
+    await makeRegister(RID, '2026-09-01', [
+      { ingredientId: batter._id, opening: 10, purchases: 0, theoretical: 4, counted: 5.6, band: 'red' },
+    ]);
+
+    const { rows } = await report.buildVarianceReport(RID, { from: '2026-09-01', to: '2026-09-01' });
+    const row = rows.find((r) => r.name === 'Batter');
+    assert.equal(row.variance, 0.4);
+    assert.equal(row.varianceValue, 14); // 0.4 x 35 raw
   });
 });

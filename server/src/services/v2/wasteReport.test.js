@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 
-let mongod, Ingredient, StockLog, ledger, report;
+let mongod, Ingredient, Recipe, StockLog, ledger, report;
 
 before(async () => {
   mongod = await MongoMemoryServer.create({
@@ -12,6 +12,7 @@ before(async () => {
   await mongoose.connect(mongod.getUri(), { dbName: 'wasteReportTest' });
   Ingredient = (await import('../../models/v2/Ingredient.js')).default;
   StockLog = (await import('../../models/v2/StockLog.js')).default;
+  Recipe = (await import('../../models/v2/Recipe.js')).default;
   ledger = await import('./stockLedger.service.js');
   report = await import('./wasteReport.js');
 });
@@ -24,6 +25,7 @@ after(async () => {
 beforeEach(async () => {
   await Ingredient.deleteMany({});
   await StockLog.deleteMany({});
+  await Recipe.deleteMany({});
 });
 
 const RID = new mongoose.Types.ObjectId();
@@ -144,5 +146,23 @@ describe('buildWasteReport', () => {
     assert.deepEqual(rows, []);
     assert.equal(totals.entries, 0);
     assert.equal(totals.value, 0);
+  });
+  it('(I1) waste on a mix stamped 0 is valued at its recipe raw cost', async () => {
+    const flour = await make({ name: 'Flour', cost: 40 });
+    const oil = await make({ name: 'Oil', unit: 'litre', cost: 150 });
+    const batter = await make({ name: 'Batter', kind: 'made', cost: 0, yieldPercent: 50 });
+    await Recipe.create({
+      restaurantId: RID, scope: 'production', match: String(batter._id), yield: 2,
+      lines: [{ ingredientId: flour._id, qty: 1, unit: 'kg' }, { ingredientId: oil._id, qty: 200, unit: 'ml' }],
+    });
+    await addRow(RID, batter._id, 3, 'production', { referenceType: 'preparation', createdAt: BEFORE_WINDOW });
+    const w = await addRow(RID, batter._id, -2, 'waste', { reason: 'spoilage', createdAt: IN_WINDOW(9) });
+    await assertInvariant();
+    assert.equal(w.unitCost, 0);
+
+    const { rows, totals } = await report.buildWasteReport(RID, WINDOW);
+    const row = rows.find((r) => r.name === 'Batter');
+    assert.equal(row.value, 70); // 2 x 35 raw
+    assert.equal(totals.value, 70);
   });
 });

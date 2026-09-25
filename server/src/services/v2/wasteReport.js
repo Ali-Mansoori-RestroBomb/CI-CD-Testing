@@ -2,7 +2,7 @@ import mongoose from 'mongoose';
 import Ingredient from '../../models/v2/Ingredient.js';
 import StockLog from '../../models/v2/StockLog.js';
 import { WASTE_REASONS, parseWasteReason } from './wasteReason.js';
-import { costsAt } from './ingredientCost.js';
+import { costsAt, loadCostBook, priceWithMixFallback } from './ingredientCost.js';
 
 /** D4: shown when a waste row carries neither a structured reason nor a note we can parse. */
 export const NOT_RECORDED = 'not_recorded';
@@ -24,9 +24,10 @@ export async function buildWasteReport(restaurantId, { start, end }) {
     .lean();
 
   const ids = [...new Set(logs.map((l) => String(l.ingredientId)))];
-  const [ings, fallbackCost] = await Promise.all([
+  const [ings, fallbackCost, book] = await Promise.all([
     Ingredient.find({ restaurantId: rid, _id: { $in: ids } }).select('name unit').lean(),
     costsAt(rid, ids, end),
+    loadCostBook(rid),
   ]);
   const byId = new Map(ings.map((i) => [String(i._id), i]));
 
@@ -36,7 +37,9 @@ export async function buildWasteReport(restaurantId, { start, end }) {
     const id = String(l.ingredientId);
     const reason = l.reason || parseWasteReason(l.note) || NOT_RECORDED;
     const qty = -(Number(l.quantity) || 0);
-    const price = l.unitCost !== undefined && l.unitCost !== null ? Number(l.unitCost) : (fallbackCost.get(id) || 0);
+    const stamped = l.unitCost !== undefined && l.unitCost !== null ? Number(l.unitCost) : (fallbackCost.get(id) || 0);
+    // I1: a mix stamped 0 (or unpriced at end) reads its recipe raw cost.
+    const price = priceWithMixFallback(book, id, stamped);
     const value = qty * price;
 
     const r = reasons.get(reason) || { reason, entries: 0, value: 0 };

@@ -3,7 +3,7 @@ import DailyStock from '../../models/v2/DailyStock.js';
 import Ingredient from '../../models/v2/Ingredient.js';
 import { parseRegisterDate } from '../../controllers/v2/register.controller.js';
 import { bandFor } from './variance.js';
-import { costsAt } from './ingredientCost.js';
+import { costsAt, loadCostBook, priceWithMixFallback } from './ingredientCost.js';
 import { validateYmdRange } from './reportWindow.js';
 
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
@@ -35,9 +35,10 @@ export async function buildVarianceReport(restaurantId, { from, to }) {
   }
   const ids = [...acc.keys()];
   const endOfRange = new Date(parseRegisterDate(to).getTime() + 86_400_000);
-  const [ings, cost] = await Promise.all([
+  const [ings, cost, book] = await Promise.all([
     Ingredient.find({ restaurantId: rid, _id: { $in: ids } }).select('name unit').lean(),
     costsAt(rid, ids, endOfRange),
+    loadCostBook(rid),
   ]);
   const byId = new Map(ings.map((i) => [String(i._id), i]));
 
@@ -49,7 +50,8 @@ export async function buildVarianceReport(restaurantId, { from, to }) {
     const variance = round3(actualUsage - theoretical);
     const variancePercent = theoretical === 0 ? null : round3((variance / theoretical) * 100);
     const band = bandFor(variancePercent, variance);
-    const varianceValue = round2(variance * (cost.get(id) || 0));
+    // I1: a mix unpriced at end of range reads its recipe raw cost.
+    const varianceValue = round2(variance * priceWithMixFallback(book, id, cost.get(id)));
     const ing = byId.get(id);
     rows.push({ ingredientId: id, name: ing?.name || 'Deleted ingredient', unit: ing?.unit || '', days: a.days,
       theoretical, actualUsage, variance, variancePercent, band, varianceValue, amberDays: a.amberDays, redDays: a.redDays });

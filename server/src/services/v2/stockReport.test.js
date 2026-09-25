@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 
-let mongod, Ingredient, StockLog, ledger, report;
+let mongod, Ingredient, Recipe, StockLog, ledger, report;
 
 before(async () => {
   mongod = await MongoMemoryServer.create({
@@ -12,6 +12,7 @@ before(async () => {
   await mongoose.connect(mongod.getUri(), { dbName: 'stockReportTest' });
   Ingredient = (await import('../../models/v2/Ingredient.js')).default;
   StockLog = (await import('../../models/v2/StockLog.js')).default;
+  Recipe = (await import('../../models/v2/Recipe.js')).default;
   ledger = await import('./stockLedger.service.js');
   report = await import('./stockReport.js');
 });
@@ -24,6 +25,7 @@ after(async () => {
 beforeEach(async () => {
   await Ingredient.deleteMany({});
   await StockLog.deleteMany({});
+  await Recipe.deleteMany({});
 });
 
 const RID = new mongoose.Types.ObjectId();
@@ -293,5 +295,29 @@ describe('buildStockReport', () => {
     assert.equal(pricedRow.costMissing, false);
     assert.equal(unpricedRow.value.purchased, 0);
     assert.equal(unpricedRow.costMissing, true);
+  });
+  it('(I1) a mix with a recipe and zero-stamped rows is valued at its recipe raw cost, not 0', async () => {
+    const flour = await make({ name: 'Flour', cost: 40 });
+    const oil = await make({ name: 'Oil', unit: 'litre', cost: 150 });
+    // yieldPercent 50 proves the fallback is RAW (35), not usable (70).
+    const batter = await make({ name: 'Batter', kind: 'made', cost: 0, yieldPercent: 50 });
+    await Recipe.create({
+      restaurantId: RID, scope: 'production', match: String(batter._id), yield: 2,
+      lines: [{ ingredientId: flour._id, qty: 1, unit: 'kg' }, { ingredientId: oil._id, qty: 200, unit: 'ml' }],
+    });
+    // (1 x 40 + 0.2 x 150) / 2 = 35 raw per kg of batter
+    await addRow(batter._id, 2, 'production', 'preparation', undefined, BEFORE_WINDOW);
+    await addRow(batter._id, 4, 'production', 'preparation', undefined, IN_WINDOW(8));
+    await addRow(batter._id, -1, 'consumption', 'order', undefined, IN_WINDOW(12));
+    await assertInvariant();
+    const stamps = await StockLog.find({ ingredientId: batter._id }).lean();
+    assert.ok(stamps.every((r) => r.unitCost === 0), 'mix rows are stamped 0 (D6) — the fixture must reproduce that');
+
+    const { rows } = await report.buildStockReport(RID, WINDOW);
+    const row = rows.find((r) => r.name === 'Batter');
+    assert.equal(row.value.opening, 70);
+    assert.equal(row.value.consumed, 35);
+    assert.equal(row.value.closing, 175);
+    assert.equal(row.costMissing, false);
   });
 });
