@@ -66,7 +66,7 @@ table in the main spec.
 | 4.5 | Rule conditions: `when.orderType` / `when.variantKey` in model, engine and migration | Built and reviewed. **Unmerged** |
 | 4 | Daily register: blind count, % bands, apply once at close, safe reopen | Built and reviewed. **Unmerged** |
 | 5 | Recipes editor: one sheet with Ingredients / Served with / Packaging tabs | Built and reviewed. **Unmerged** |
-| **6** | **Purchasing & vendors** (Part B) | **Not planned.** Spec §4 |
+| **6** | **Purchasing & vendors** (Part B) | Built — manual dev-DB walk pending. Spec §4 |
 | **7** | **Reports**: expected vs actual usage with bands, yield % in costing | **Not planned.** Main spec |
 | **8** | **Retire**: delete the old UIs and collections, drop the `_v2` suffix | **Not planned.** Must be last |
 
@@ -137,6 +137,14 @@ v2 is reachable.
 
 This is the slice that unblocks customers.
 
+**Status: built — manual dev-DB walk pending.** All 14 tasks are implemented and reviewed
+clean; both v2 suites are green (server 476/476, client 188/188). What has not happened
+yet is the manual walk-through on `restrobomb_test` (flag flip, Order supplies, send,
+receive, expense void, `verifyLedgerInvariant`) — that step touches a shared dev database
+and needs a human, so it was left as an unchecked checklist rather than run by an agent.
+See `docs/superpowers/handoffs/inventory-redesign-ledgers/slice-6-purchasing--progress.md`
+for the full task-by-task ledger, the checklist, the rulings, and every deferred item.
+
 - **Receiving a purchase order returns 409 on a v2 outlet**, and so does "quick purchase
   from an Expense". So **9 Teas and K-Town cannot move to v2** until this ships. Outlets
   that buy at the market and don't use purchase orders can.
@@ -146,6 +154,26 @@ This is the slice that unblocks customers.
   - Still assumptions nobody has asked the owner about (spec §9 #2–#5): nothing is ever
     auto-sent, no standing orders, conditions are order type and variant only, and no
     invoice photo is required. Confirm them before planning.
+- Known deferred: no PDF attachment on a sent PO (D4); no registered Meta WhatsApp
+  template yet — name it in `META_WA_PO_TEMPLATE` when one exists (D2); the Brain
+  `/brain/reorder` endpoint is unused and still reads legacy; `Supplier.items[]` is
+  ignored on v2 (D8).
+
+#### Per-outlet cutover order for 9 Teas and K-Town
+
+Now that Slice 6 ships purchasing, these two outlets can move off legacy. In order:
+
+1. Close the handoff's §3.2.1 unit-family gap first — the unmatched-unit-family bug
+   (recipe unit vs. ingredient unit) must be fixed before `inventoryV2` goes on for any
+   real outlet, purchasing included.
+2. Run `migrate-inventory-v2.js`, and read `purchaseOrders.skipped` in its output — any
+   legacy PO that failed migration (duplicate number, oversized notes) is listed there by
+   `poNumber` and reason; check each one before proceeding.
+3. `set-inventory-v2-flag.js --on` for the outlet.
+4. `set-store-flag.js` for `purchasingV2` on the outlet — remember it matches store names
+   by substring (see §4's Branch B warning).
+5. Restart the API workers. The `inventoryV2`/`purchasingV2` flags are cached for 30s per
+   process and the CLI has no socket to announce the change on.
 
 ### 3.5 Slice 7 (Reports), then Slice 8 (Retire)
 
