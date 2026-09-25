@@ -353,6 +353,32 @@ describe('PoSheet — cancel', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(/could not save that change/i);
     expect(api.cancelOrder).not.toHaveBeenCalled();
   });
+
+  it('(n) clicking Cancel twice fast calls cancelOrder exactly once', async () => {
+    api.listSuggestions.mockResolvedValue({ data: { groups: [] } });
+    api.listOrders.mockResolvedValue({ data: { orders: [
+      { _id: 'po11', poNumber: 'PO-0011', status: 'draft', receiveSeq: 0, lines: [
+        { _id: 'l1', ingredientId: 'i1', name: 'Milk', unit: 'litre', orderedQty: 10, unitCost: 60 },
+      ] } ] } });
+    api.updateOrder.mockResolvedValue({ data: { _id: 'po11', poNumber: 'PO-0011', status: 'draft', receiveSeq: 0, lines: [
+      { _id: 'lZ', ingredientId: 'i1', name: 'Milk', unit: 'litre', orderedQty: 14, unitCost: 60 },
+    ] } });
+    api.cancelOrder.mockResolvedValue({ data: {} });
+
+    wrap(<OrderSuppliesV2 initialTab="orders" />);
+    fireEvent.click(await screen.findByText('PO-0011'));
+    const qtyInput = await screen.findByDisplayValue('10');
+    fireEvent.change(qtyInput, { target: { value: '14' } });
+    // The debounce timer is still armed here (edit just happened, no real
+    // wait), so `savingLines` is false and the button hasn't re-rendered as
+    // disabled yet — exactly the window the synchronous ref guard covers.
+    const cancelBtn = await screen.findByRole('button', { name: /cancel order/i });
+    fireEvent.click(cancelBtn);
+    fireEvent.click(cancelBtn);
+
+    await waitFor(() => expect(api.cancelOrder).toHaveBeenCalled());
+    expect(api.cancelOrder).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('PurchasingGate', () => {

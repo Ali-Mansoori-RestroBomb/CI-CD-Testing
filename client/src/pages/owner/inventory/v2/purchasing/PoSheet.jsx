@@ -69,6 +69,14 @@ export default function PoSheet({ po, rid, onClose, onChanged }) {
   // flight, a flush looked like a no-op and Send/Cancel/close could race the
   // outstanding request. This ref holds THAT promise so a flush can await it.
   const inFlightSaveRef = useRef(null);
+  // Round 3: `cancel()` awaits `flushPendingSave()` before doing anything
+  // else, so `cancelling` (state, re-rendered async) isn't set until AFTER
+  // that await — and while the debounce timer is still armed, `savingLines`
+  // is also still false. A second click landing in that window re-entered
+  // `cancel()` and fired a second `cancelOrder`. This ref is set true
+  // synchronously, before the first `await`, so a same-tick second click is
+  // rejected regardless of what has or hasn't re-rendered yet.
+  const cancellingRef = useRef(false);
 
   // I1/I2: `updateOrder` rebuilds `lines` server-side on every save, so Mongoose
   // mints a fresh subdocument `_id` each time — these refs exist so a scheduled
@@ -263,13 +271,19 @@ export default function PoSheet({ po, rid, onClose, onChanged }) {
   }
 
   async function cancel() {
-    // Round 2, finding 1: an edit made just before Cancel must reach the
-    // server (or fail loudly) rather than being abandoned mid-flight.
-    const flushed = await flushPendingSave();
-    if (!flushed) return;
+    // Round 3: reject re-entry synchronously, before the flush (or anything
+    // else) gets a chance to await. `setCancelling(true)` also happens here,
+    // synchronously, so the button disables on the very next render — the
+    // ref is what makes that safe even a tick before that render lands.
+    if (cancellingRef.current) return;
+    cancellingRef.current = true;
     setCancelling(true);
     setError('');
     try {
+      // Round 2, finding 1: an edit made just before Cancel must reach the
+      // server (or fail loudly) rather than being abandoned mid-flight.
+      const flushed = await flushPendingSave();
+      if (!flushed) return;
       await cancelOrder(rid, localPo._id);
       onChanged?.();
       onClose?.();
@@ -277,6 +291,7 @@ export default function PoSheet({ po, rid, onClose, onChanged }) {
       setError(err?.response?.data?.error || 'Could not cancel this order');
     } finally {
       setCancelling(false);
+      cancellingRef.current = false;
     }
   }
 
