@@ -62,31 +62,61 @@ export async function loadCostBook(restaurantId) {
 }
 
 /**
- * Raw price per stock unit of each ingredient at `at` (D3): the latest ledger
- * row before `at` that carries a price; else the newest costHistory entry at or
- * before `at` (else the oldest entry — the nearest price known); else the
+ * Raw price per stock unit of each ingredient at `at` (D3, amended Fix round 1
+ * ⚠️→fix): the NEWER of (the latest stamped ledger row before `at`, by its own
+ * `createdAt`) and (the latest costHistory entry at or before `at`, by its own
+ * `at`) — an ingredient that moved at cost 0 and was priced later via an edit
+ * must read the edit's price, not the stale stamped 0. Only when neither
+ * exists: the earliest costHistory entry (the nearest price known), else the
  * current cost.
+ *
+ * `unitCost: { $type: 'number' }`, not `$exists: true` (Fix round 1, minor #3):
+ * an explicit `unitCost: null` means "stamped but the price is unknown", the
+ * same as absent — reading it as a literal 0 would silently undercost.
  */
 export async function costsAt(restaurantId, ingredientIds, at) {
   const rid = oid(restaurantId);
   const ids = [...new Set(ingredientIds.map(String))];
   const out = new Map();
   if (!ids.length) return out;
+
   const stamped = await StockLog.aggregate([
-    { $match: { restaurantId: rid, ingredientId: { $in: ids.map(oid) }, createdAt: { $lt: at }, unitCost: { $exists: true } } },
+    { $match: { restaurantId: rid, ingredientId: { $in: ids.map(oid) }, createdAt: { $lt: at }, unitCost: { $type: 'number' } } },
     { $sort: { createdAt: -1 } },
-    { $group: { _id: '$ingredientId', unitCost: { $first: '$unitCost' } } },
+    { $group: { _id: '$ingredientId', unitCost: { $first: '$unitCost' }, at: { $first: '$createdAt' } } },
   ]);
-  for (const s of stamped) out.set(String(s._id), Number(s.unitCost) || 0);
-  const rest = ids.filter((id) => !out.has(id));
-  if (rest.length) {
-    const ings = await Ingredient.find({ restaurantId: rid, _id: { $in: rest.map(oid) } }).select('cost costHistory').lean();
-    for (const ing of ings) {
+  const stampedById = new Map(stamped.map((s) => [String(s._id), { cost: Number(s.unitCost) || 0, at: s.at }]));
+
+  const ings = await Ingredient.find({ restaurantId: rid, _id: { $in: ids.map(oid) } }).select('cost costHistory').lean();
+  const ingById = new Map(ings.map((i) => [String(i._id), i]));
+
+  for (const id of ids) {
+    const stampedEntry = stampedById.get(id);
+    const ing = ingById.get(id);
+
+    let historyEntry = null;
+    let earliestHistory = null;
+    if (ing) {
       const hist = [...(ing.costHistory || [])].sort((a, b) => new Date(a.at) - new Date(b.at));
+      earliestHistory = hist.length ? hist[0] : null;
       const before = hist.filter((h) => new Date(h.at) <= at);
-      const pick = before.length ? before[before.length - 1] : hist[0];
-      out.set(String(ing._id), Number(pick ? pick.cost : ing.cost) || 0);
+      historyEntry = before.length ? before[before.length - 1] : null;
     }
+
+    if (stampedEntry && historyEntry) {
+      const useHistory = new Date(historyEntry.at) > new Date(stampedEntry.at);
+      out.set(id, Number(useHistory ? historyEntry.cost : stampedEntry.cost) || 0);
+    } else if (stampedEntry) {
+      out.set(id, stampedEntry.cost);
+    } else if (historyEntry) {
+      out.set(id, Number(historyEntry.cost) || 0);
+    } else if (ing) {
+      // Neither a stamped ledger row nor an in-window history entry — fall
+      // back to the earliest known price, else the ingredient's current cost.
+      out.set(id, Number(earliestHistory ? earliestHistory.cost : ing.cost) || 0);
+    }
+    // else: no stamped row and no owned Ingredient found — no entry, per the
+    // existing contract (callers read `.get(id) || 0`).
   }
   return out;
 }

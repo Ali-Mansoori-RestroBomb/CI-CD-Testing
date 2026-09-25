@@ -136,4 +136,55 @@ describe('costsAt', () => {
     assert.equal(m.get(String(a._id)), 80);
     assert.equal(m.get(String(b._id)), 600);
   });
+
+  // Fix round 1, ⚠️→fix: costsAt must use whichever of (stamped ledger row,
+  // costHistory entry) is actually newer, not always prefer the ledger row —
+  // an ingredient that moved at cost 0 and was priced later via an edit must
+  // read the edit's price.
+  it('(i) a costHistory edit newer than the stamped ledger row wins; a later stamped row wins back', async () => {
+    const day1 = new Date('2026-02-01T00:00:00Z');
+    const day2 = new Date('2026-02-02T00:00:00Z');
+    const day3 = new Date('2026-02-03T00:00:00Z');
+    const day4 = new Date('2026-02-04T00:00:00Z');
+    const day5 = new Date('2026-02-05T00:00:00Z');
+
+    const ing = await Ingredient.create({
+      restaurantId: RID,
+      name: 'Mystery Meat',
+      unit: 'kg',
+      cost: 0,
+      costHistory: [{ cost: 50, at: day2, source: 'edit' }],
+    });
+    await applyStockChange(RID, [{ ingredientId: ing._id, delta: 5, unitCost: 0 }], { type: 'purchase', referenceType: 'manual' });
+    const stampedZero = await StockLog.findOne({ ingredientId: ing._id, unitCost: 0 });
+    await StockLog.collection.updateOne({ _id: stampedZero._id }, { $set: { createdAt: day1 } });
+
+    assert.equal(
+      (await costsAt(RID, [String(ing._id)], day3)).get(String(ing._id)),
+      50,
+      'the costHistory edit (day2) is newer than the stamped row (day1, cost 0), and wins',
+    );
+
+    await applyStockChange(RID, [{ ingredientId: ing._id, delta: 5, unitCost: 55 }], { type: 'purchase', referenceType: 'manual' });
+    const stampedLater = await StockLog.findOne({ ingredientId: ing._id, unitCost: 55 });
+    await StockLog.collection.updateOne({ _id: stampedLater._id }, { $set: { createdAt: day4 } });
+
+    assert.equal(
+      (await costsAt(RID, [String(ing._id)], day5)).get(String(ing._id)),
+      55,
+      'a stamped purchase (day4) newer than the edit (day2) wins back',
+    );
+    await assertInvariant();
+  });
+
+  // Fix round 1, minor #3: an explicit unitCost: null means "stamped but the
+  // price is unknown" — the same as absent, not a literal 0.
+  it('(j) a row with unitCost: null is treated as unstamped, not a literal 0', async () => {
+    const ing = await Ingredient.create({ restaurantId: RID, name: 'Null Priced', unit: 'kg', cost: 77 });
+    await StockLog.create({ restaurantId: RID, ingredientId: ing._id, type: 'purchase', quantity: 5, unitCost: null });
+
+    const at = new Date(Date.now() + 1000);
+    const m = await costsAt(RID, [String(ing._id)], at);
+    assert.equal(m.get(String(ing._id)), 77, 'unitCost: null is not a stamped price; falls back to the ingredient cost');
+  });
 });
