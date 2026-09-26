@@ -356,10 +356,17 @@ describe('Slice 8a — v2 outlets never land on a legacy inventory screen (R10, 
   });
 
   describe.each([
-    ['/inventory/take', takeRouteElement],
-    ['/inventory/restock', restockRouteElement],
-    ['/inventory/waste', wasteRouteElement],
-  ])('%s', (path, element) => {
+    // headingName: each screen's own PageHeader/h1 title (see this file's
+    // header comment, and StockTakeToday.jsx:599 / Restock.jsx:406 /
+    // LogWaste.jsx:393). Fix round 1, Finding M3: InventoryV2Gate itself
+    // renders an h1 for both its plan-denial notice and its retry panel
+    // (InventoryV2Gate.jsx:68,89), so asserting "some h1 exists" would still
+    // pass if the legacy branch were accidentally swapped for one of those —
+    // it has to be *this screen's* heading.
+    ['/inventory/take', takeRouteElement, /today.s stock take/i],
+    ['/inventory/restock', restockRouteElement, /^restock$/i],
+    ['/inventory/waste', wasteRouteElement, /^waste log$/i],
+  ])('%s', (path, element, headingName) => {
     it('redirects a v2 outlet to /inventory/stock', async () => {
       mockRestaurant = { _id: 'rest-1', flags: { inventoryV2: true } };
       renderInventoryRoute(path, element);
@@ -372,7 +379,7 @@ describe('Slice 8a — v2 outlets never land on a legacy inventory screen (R10, 
       mockRestaurant = { _id: 'rest-1', flags: {} };
       renderInventoryRoute(path, element);
       await waitFor(() => {
-        expect(screen.getAllByRole('heading', { level: 1 }).length).toBeGreaterThan(0);
+        expect(screen.getByRole('heading', { level: 1, name: headingName })).toBeInTheDocument();
       });
       expect(screen.queryByTestId('stock-route-landed')).not.toBeInTheDocument();
     });

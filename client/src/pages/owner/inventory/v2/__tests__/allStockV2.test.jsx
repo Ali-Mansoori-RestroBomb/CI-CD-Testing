@@ -13,10 +13,15 @@
  *      review — the isolated sheet suites cannot catch this, because they
  *      render the sheet directly rather than through AllStockV2's own
  *      onSaved/onChanged wiring)
+ *   8. Links to Daily register, Order supplies, Recipes & mixes and Reports
+ *      point at the right routes (fix round 1, Finding I1 — /inventory no
+ *      longer links here since Slice 8a's redirect, so this screen is the
+ *      only remaining path to those four)
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 
 const mockGet = vi.fn();
 const mockPost = vi.fn(() => Promise.resolve({ data: {} }));
@@ -61,6 +66,18 @@ const PAYLOAD = {
 
 import AllStockV2 from '../AllStockV2.jsx';
 
+// AllStockV2 links to Daily register / Order supplies / Recipes & mixes /
+// Reports (fix round 1, Finding I1) via react-router's <Link>, which needs a
+// Router ancestor or useHref() throws — every render in this file goes
+// through this helper instead of bare render(<AllStockV2 />).
+function renderScreen() {
+  return render(
+    <MemoryRouter>
+      <AllStockV2 />
+    </MemoryRouter>
+  );
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   mockGet.mockResolvedValue({ data: PAYLOAD });
@@ -68,20 +85,20 @@ beforeEach(() => {
 
 describe('AllStockV2', () => {
   it('renders rows in the server order', async () => {
-    render(<AllStockV2 />);
+    renderScreen();
     await waitFor(() => expect(screen.getByText('Rice')).toBeInTheDocument());
     const names = screen.getAllByTestId('stock-row-name').map((n) => n.textContent);
     expect(names).toEqual(['Rice', 'Curd', 'Atta', 'Paneer', 'Sambar']);
   });
 
   it('shows the low-or-out summary from the server', async () => {
-    render(<AllStockV2 />);
+    renderScreen();
     await waitFor(() => expect(screen.getByTestId('summary-out')).toHaveTextContent('1'));
     expect(screen.getByTestId('summary-low')).toHaveTextContent('3');
   });
 
   it('filters by name, preserving server order, and reports how many of how many are showing', async () => {
-    render(<AllStockV2 />);
+    renderScreen();
     await waitFor(() => expect(screen.getByText('Paneer')).toBeInTheDocument());
 
     // 'e' matches Rice and Paneer only — Curd, Atta and Sambar have no 'e' —
@@ -103,14 +120,14 @@ describe('AllStockV2', () => {
   });
 
   it('marks a mix and leaves a bought ingredient unmarked', async () => {
-    render(<AllStockV2 />);
+    renderScreen();
     await waitFor(() => expect(screen.getByText('Sambar')).toBeInTheDocument());
     expect(screen.getByTestId('kind-badge-i3')).toHaveTextContent(/mix/i);
     expect(screen.queryByTestId('kind-badge-i2')).not.toBeInTheDocument();
   });
 
   it('opens the action sheet for the row that was tapped', async () => {
-    render(<AllStockV2 />);
+    renderScreen();
     await waitFor(() => expect(screen.getByText('Paneer')).toBeInTheDocument());
 
     fireEvent.click(screen.getByTestId('stock-row-i2'));
@@ -123,7 +140,7 @@ describe('AllStockV2', () => {
   });
 
   it('renders no emoji', async () => {
-    const { container } = render(<AllStockV2 />);
+    const { container } = renderScreen();
     await waitFor(() => expect(screen.getByText('Rice')).toBeInTheDocument());
     expect(container.textContent).not.toMatch(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u);
   });
@@ -131,7 +148,7 @@ describe('AllStockV2', () => {
   it('drives Count it through a successful save and shows the confirmation in the mounted tree, without the sheet closing itself', async () => {
     mockPost.mockResolvedValueOnce({ data: { was: 15, now: 14, delta: -1, unit: 'kg' } });
 
-    render(<AllStockV2 />);
+    renderScreen();
     await waitFor(() => expect(screen.getByText('Paneer')).toBeInTheDocument());
 
     fireEvent.click(screen.getByTestId('stock-row-i2'));
@@ -155,5 +172,19 @@ describe('AllStockV2', () => {
     // The list behind the sheet was told to reload — proof onSaved actually
     // reached AllStockV2's handler and did real work, not a no-op prop.
     await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(2));
+  });
+
+  it('links to Daily register, Order supplies, Recipes & mixes and Reports', async () => {
+    renderScreen();
+    await waitFor(() => expect(screen.getByText('Rice')).toBeInTheDocument());
+
+    expect(screen.getByRole('link', { name: 'Daily register' })).toHaveAttribute('href', '/daily-stock');
+    expect(screen.getByRole('link', { name: 'Order supplies' })).toHaveAttribute('href', '/inventory/order');
+    expect(screen.getByRole('link', { name: 'Recipes & mixes' })).toHaveAttribute('href', '/inventory/recipes');
+    expect(screen.getByRole('link', { name: 'Reports' })).toHaveAttribute('href', '/inventory/reports');
+
+    // Not Packaging — spec §5.2 folds it into Recipes & mixes as a tab, it
+    // isn't a separate destination.
+    expect(screen.queryByRole('link', { name: /packaging/i })).not.toBeInTheDocument();
   });
 });

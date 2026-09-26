@@ -1,9 +1,30 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useRestaurant } from '../../../../context/RestaurantContext.jsx';
 import { listStock } from '../../../../api/stockV2.js';
 import StockRowSheet from './StockRowSheet.jsx';
 import IngredientDetailsSheet from './IngredientDetailsSheet.jsx';
 import { fmt } from './format.js';
+
+// Fix round 1, Finding I1: /inventory now redirects a v2 outlet straight to
+// this screen (Slice 8a), which left Daily register, Order supplies, Recipes
+// & mixes and Reports with no UI path at all — before, InventoryHome linked
+// all four. Spec §5 makes All stock the home of that set, so the redirect
+// stays and the links move here instead. Labels are copied verbatim from
+// InventoryHome's tiles / the sidebar (spec §2: no new vocabulary) — "Daily
+// register" (OwnerLayout.jsx), "Order supplies" / "Recipes & mixes" /
+// "Reports" (InventoryHome.jsx). Packaging is not listed separately: spec
+// §5.2 folds it into Recipes & mixes as a tab, same as its own /inventory/
+// packaging redirect does. Order supplies always links out, even with
+// purchasingV2 off — PurchasingGate itself (not this screen) already
+// degrades gracefully to a message pointing back at Add stock here, the same
+// pattern InventoryHome used (its tile was never conditionally hidden).
+const NAV_LINKS = [
+  { to: '/daily-stock', label: 'Daily register' },
+  { to: '/inventory/order', label: 'Order supplies' },
+  { to: '/inventory/recipes', label: 'Recipes & mixes' },
+  { to: '/inventory/reports', label: 'Reports' },
+];
 
 /** Inline SVG — the client has no icon library and emoji are not permitted. */
 function SearchIcon() {
@@ -96,6 +117,18 @@ export default function AllStockV2() {
           Add ingredient
         </button>
       </div>
+
+      <nav aria-label="Inventory sections" className="mt-3 flex flex-wrap gap-2">
+        {NAV_LINKS.map((link) => (
+          <Link
+            key={link.to}
+            to={link.to}
+            className="inline-flex min-h-[44px] items-center rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700"
+          >
+            {link.label}
+          </Link>
+        ))}
+      </nav>
 
       <div className="mt-3 grid grid-cols-3 gap-2">
         <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2">
