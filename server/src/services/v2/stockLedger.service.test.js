@@ -330,6 +330,7 @@ describe('applyStockChange — mix stamp (Slice 8a S2)', () => {
     const m = await Ingredient.create({ restaurantId: rid, name: 'Chutney', unit: 'kg', kind: 'made', cost: 55 });
     await svc.applyStockChange(rid, [{ ingredientId: m._id, delta: 1 }], { type: 'production', referenceType: 'preparation' });
     assert.equal((await StockLog.findOne({ ingredientId: m._id })).unitCost, 55);
+    assert.equal((await svc.verifyLedgerInvariant(rid)).ok, true);
   });
 
   it('(c) a mix whose recipe inputs cost nothing keeps its own cost (never 0 over a real price)', async () => {
@@ -342,6 +343,7 @@ describe('applyStockChange — mix stamp (Slice 8a S2)', () => {
     });
     await svc.applyStockChange(rid, [{ ingredientId: m._id, delta: 1 }], { type: 'production', referenceType: 'preparation' });
     assert.equal((await StockLog.findOne({ ingredientId: m._id })).unitCost, 9);
+    assert.equal((await svc.verifyLedgerInvariant(rid)).ok, true);
   });
 
   it('(d) a caller-supplied price still wins for a mix', async () => {
@@ -349,6 +351,7 @@ describe('applyStockChange — mix stamp (Slice 8a S2)', () => {
     const { batter } = await mixWithRecipe(rid);
     await svc.applyStockChange(rid, [{ ingredientId: batter._id, delta: 1, unitCost: 33 }], { type: 'adjustment', referenceType: 'manual' });
     assert.equal((await StockLog.findOne({ ingredientId: batter._id })).unitCost, 33);
+    assert.equal((await svc.verifyLedgerInvariant(rid)).ok, true);
   });
 
   it('(e) a bought-only change never loads the cost book and stamps own cost', async () => {
@@ -362,5 +365,6 @@ describe('applyStockChange — mix stamp (Slice 8a S2)', () => {
     } finally { Recipe.find = before; }
     assert.equal(recipeReads, 0);
     assert.equal((await StockLog.findOne({ ingredientId: flour._id })).unitCost, 40);
+    assert.equal((await svc.verifyLedgerInvariant(rid)).ok, true);
   });
 });

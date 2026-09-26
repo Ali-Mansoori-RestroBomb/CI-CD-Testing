@@ -306,16 +306,40 @@ describe('buildStockReport', () => {
       lines: [{ ingredientId: flour._id, qty: 1, unit: 'kg' }, { ingredientId: oil._id, qty: 200, unit: 'ml' }],
     });
     // (1 x 40 + 0.2 x 150) / 2 = 35 raw per kg of batter
+    // Legacy row: pass an explicit caller price of 0 so the row is stamped 0
+    // as it would have been before Slice 8a S2 — this is the case the
+    // costsAt/priceWithMixFallback fallback still exists for.
+    await addRow(batter._id, 2, 'production', 'preparation', 0, BEFORE_WINDOW);
+    await addRow(batter._id, 4, 'production', 'preparation', 0, IN_WINDOW(8));
+    await addRow(batter._id, -1, 'consumption', 'order', 0, IN_WINDOW(12));
+    await assertInvariant();
+    const stamps = await StockLog.find({ ingredientId: batter._id }).lean();
+    assert.ok(stamps.every((r) => r.unitCost === 0), 'mix rows are stamped 0 (D6) — the fixture must reproduce that');
+
+    const { rows } = await report.buildStockReport(RID, WINDOW);
+    const row = rows.find((r) => r.name === 'Batter');
+    assert.equal(row.value.opening, 70);
+    assert.equal(row.value.consumed, 35);
+    assert.equal(row.value.closing, 175);
+    assert.equal(row.costMissing, false);
+  });
+
+  it('(Slice 8a S2) a mix row with no caller price is stamped at its recipe raw cost, and the report values it there directly', async () => {
+    const flour = await make({ name: 'Flour', cost: 40 });
+    const oil = await make({ name: 'Oil', unit: 'litre', cost: 150 });
+    const batter = await make({ name: 'Batter', kind: 'made', cost: 0, yieldPercent: 50 });
+    await Recipe.create({
+      restaurantId: RID, scope: 'production', match: String(batter._id), yield: 2,
+      lines: [{ ingredientId: flour._id, qty: 1, unit: 'kg' }, { ingredientId: oil._id, qty: 200, unit: 'ml' }],
+    });
+    // (1 x 40 + 0.2 x 150) / 2 = 35 raw per kg of batter — no explicit
+    // unitCost passed, so applyStockChange itself stamps the recipe cost.
     await addRow(batter._id, 2, 'production', 'preparation', undefined, BEFORE_WINDOW);
     await addRow(batter._id, 4, 'production', 'preparation', undefined, IN_WINDOW(8));
     await addRow(batter._id, -1, 'consumption', 'order', undefined, IN_WINDOW(12));
     await assertInvariant();
     const stamps = await StockLog.find({ ingredientId: batter._id }).lean();
-    // Slice 8a S2: applyStockChange now stamps a mix at its recipe raw cost at
-    // write time (this fixture's recipe is priced), so these rows are no
-    // longer stamped 0 — but the report must still read the same 35, whether
-    // it comes from the stamp directly or (for pre-S2 rows) the fallback.
-    assert.ok(stamps.every((r) => r.unitCost === 35), 'Slice 8a S2: mix rows are now stamped at the recipe raw cost, not 0');
+    assert.ok(stamps.every((r) => r.unitCost === 35), 'Slice 8a S2: mix rows are stamped at the recipe raw cost, not 0');
 
     const { rows } = await report.buildStockReport(RID, WINDOW);
     const row = rows.find((r) => r.name === 'Batter');

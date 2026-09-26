@@ -155,18 +155,38 @@ describe('buildWasteReport', () => {
       restaurantId: RID, scope: 'production', match: String(batter._id), yield: 2,
       lines: [{ ingredientId: flour._id, qty: 1, unit: 'kg' }, { ingredientId: oil._id, qty: 200, unit: 'ml' }],
     });
-    await addRow(RID, batter._id, 3, 'production', { referenceType: 'preparation', createdAt: BEFORE_WINDOW });
-    const w = await addRow(RID, batter._id, -2, 'waste', { reason: 'spoilage', createdAt: IN_WINDOW(9) });
+    // Legacy row: pass an explicit caller price of 0 so the row is stamped 0
+    // as it would have been before Slice 8a S2 — this is the case the
+    // costsAt/priceWithMixFallback fallback still exists for.
+    await addRow(RID, batter._id, 3, 'production', { referenceType: 'preparation', unitCost: 0, createdAt: BEFORE_WINDOW });
+    const w = await addRow(RID, batter._id, -2, 'waste', { reason: 'spoilage', unitCost: 0, createdAt: IN_WINDOW(9) });
     await assertInvariant();
-    // Slice 8a S2: applyStockChange now stamps a mix at its recipe raw cost at
-    // write time (this fixture's recipe is priced: (40 + 0.2*150)/2 = 35), so
-    // the waste row is no longer stamped 0 — but the report must still value
-    // it at the same 35/unit.
-    assert.equal(w.unitCost, 35);
+    assert.equal(w.unitCost, 0);
 
     const { rows, totals } = await report.buildWasteReport(RID, WINDOW);
     const row = rows.find((r) => r.name === 'Batter');
     assert.equal(row.value, 70); // 2 x 35 raw
+    assert.equal(totals.value, 70);
+  });
+
+  it('(Slice 8a S2) waste on a mix row stamped at its recipe cost is valued there directly', async () => {
+    const flour = await make({ name: 'Flour', cost: 40 });
+    const oil = await make({ name: 'Oil', unit: 'litre', cost: 150 });
+    const batter = await make({ name: 'Batter', kind: 'made', cost: 0, yieldPercent: 50 });
+    await Recipe.create({
+      restaurantId: RID, scope: 'production', match: String(batter._id), yield: 2,
+      lines: [{ ingredientId: flour._id, qty: 1, unit: 'kg' }, { ingredientId: oil._id, qty: 200, unit: 'ml' }],
+    });
+    // No explicit unitCost — applyStockChange itself stamps the recipe raw
+    // cost (40 + 0.2*150)/2 = 35.
+    await addRow(RID, batter._id, 3, 'production', { referenceType: 'preparation', createdAt: BEFORE_WINDOW });
+    const w = await addRow(RID, batter._id, -2, 'waste', { reason: 'spoilage', createdAt: IN_WINDOW(9) });
+    await assertInvariant();
+    assert.equal(w.unitCost, 35);
+
+    const { rows, totals } = await report.buildWasteReport(RID, WINDOW);
+    const row = rows.find((r) => r.name === 'Batter');
+    assert.equal(row.value, 70); // 2 x 35
     assert.equal(totals.value, 70);
   });
 });
