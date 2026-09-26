@@ -10,7 +10,7 @@ import Ingredient from '../models/Ingredient.js';
 import Restaurant from '../models/Restaurant.js';
 import StockLogV2 from '../models/v2/StockLog.js';
 import { isInventoryV2 } from './v2/inventoryFlag.js';
-import { loadCostBook, toUsableCost } from './v2/ingredientCost.js';
+import { loadCostBook, toUsableCost, costsAt, priceWithMixFallback } from './v2/ingredientCost.js';
 import { dateRangeInTZ } from '../utils/dateRange.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
 
@@ -114,11 +114,24 @@ async function computeRecipeCogsV2(restaurantId, start, end) {
     .select('ingredientId quantity unitCost').lean();
   if (!rows.length) return null;
   const book = await loadCostBook(rid);
+  const unstampedIds = [...new Set(rows.filter((r) => typeof r.unitCost !== 'number').map((r) => String(r.ingredientId)))];
+  const atEnd = unstampedIds.length ? await costsAt(rid, unstampedIds, end) : new Map();
   let theoretical = 0;
   for (const r of rows) {
     const id = String(r.ingredientId);
-    const stamped = Number(r.unitCost) || 0;
-    const perUsable = stamped > 0 ? toUsableCost(stamped, book.yieldOf(id)) : book.usableCost(id);
+    let perUsable;
+    if (typeof r.unitCost !== 'number') {
+      // M1: no stamp (migrated, or pre-Slice-7) → the price in force at the
+      // period end, same instant the stock report uses.
+      perUsable = toUsableCost(priceWithMixFallback(book, id, atEnd.get(id)), book.yieldOf(id));
+    } else if (r.unitCost > 0) {
+      perUsable = toUsableCost(r.unitCost, book.yieldOf(id));
+    } else {
+      // Stamped 0: a mix written before Slice 8a S2, or a bought item whose
+      // cost was unset when it moved. Both reprice from today's cost book —
+      // treating 0 as "free" would zero COGS for every unpriced ingredient.
+      perUsable = book.usableCost(id);
+    }
     theoretical += -(Number(r.quantity) || 0) * perUsable;
   }
   return { theoretical: Math.round(theoretical * 100) / 100 };

@@ -310,6 +310,31 @@ describe('pnl.service — computeRecipeCogs (v2 ledger, D2/D5)', () => {
     assert.equal((await verifyLedgerInvariant(rid)).ok, true);
   });
 
+  test('(M1) a migrated row with no stamp is valued at the cost on the period end, not today', async () => {
+    const restaurant = await v2Restaurant(); const rid = restaurant._id;
+    const { start, end } = window();
+    const rice = await IngredientV2.create({ restaurantId: rid, name: 'Rice', unit: 'kg', cost: 45, yieldPercent: 100,
+      costHistory: [{ cost: 45, at: new Date(start.getTime() - 86_400_000), source: 'edit' }] });
+    await applyStockChange(rid, [{ ingredientId: rice._id, delta: -2 }], { type: 'consumption', referenceType: 'migration' });
+    const row = await StockLogV2.findOne({ ingredientId: rice._id, referenceType: 'migration' });
+    await StockLogV2.collection.updateOne({ _id: row._id }, { $unset: { unitCost: '' } });
+    // price edit AFTER the period ends
+    await IngredientV2.updateOne({ _id: rice._id }, { $set: { cost: 60 },
+      $push: { costHistory: { cost: 60, at: new Date(end.getTime() + 60_000), source: 'edit' } } });
+    const r = await computeRecipeCogs(rid, start, end);
+    assert.equal(r.theoretical, 90); // 2 × 45, not 2 × 60
+  });
+
+  test('(M1b) an unstamped row is yield-adjusted after costsAt', async () => {
+    const restaurant = await v2Restaurant(); const rid = restaurant._id;
+    const { start, end } = window();
+    const onion = await IngredientV2.create({ restaurantId: rid, name: 'Onion', unit: 'kg', cost: 30, yieldPercent: 75 });
+    await applyStockChange(rid, [{ ingredientId: onion._id, delta: -3 }], { type: 'consumption', referenceType: 'order' });
+    await StockLogV2.collection.updateMany({ ingredientId: onion._id }, { $unset: { unitCost: '' } });
+    const r = await computeRecipeCogs(rid, start, end);
+    assert.equal(r.theoretical, 120); // 3 × 30 / 0.75
+  });
+
   test('(e) a mix stamped unitCost 0 is valued from its production recipe', async () => {
     const restaurant = await v2Restaurant();
     const rid = restaurant._id;
