@@ -80,6 +80,17 @@ def _mongo_dow(py_weekday: int) -> int:
     return (py_weekday + 1) % 7 + 1
 
 
+def _register_date(now_local: datetime) -> datetime:
+    """The register-lookup key: naive UTC midnight of the outlet-local calendar day.
+
+    Both `dailystocks.date` and `dailystocks_v2.date` are stored this way (see
+    `server/src/controllers/dailyStock.controller.js` toDateOnly, and the v2 model) —
+    so a single exact-match value works for both conventions.
+    """
+    d = now_local.date()
+    return datetime(d.year, d.month, d.day)
+
+
 async def get_expected_stock(
     restaurant_id: str,
     ingredient_ids: Optional[list[str]] = None,
@@ -104,7 +115,7 @@ async def get_expected_stock(
     # both "today" and which collections we read depend on them.
     tz = await get_business_tz(db, restaurant_id)
     now_local = to_local(now, tz)
-    today_start, tomorrow_start = local_day_bounds(now, tz)
+    today_start, _ = local_day_bounds(now, tz)
     src = await inventory_source(db, restaurant_id)
     is_v2 = src is V2
 
@@ -117,20 +128,13 @@ async def get_expected_stock(
     )
     ingredients = await cursor.to_list(length=MAX_INGREDIENTS)
 
-    # 2. Opening stock from today's register (dailystocks / dailystocks_v2).
-    # v2's `date` is UTC midnight of the outlet-local YYYY-MM-DD, matched exactly,
-    # and its entry field is `opening`; legacy keeps the range query + `openingStock`.
-    if is_v2:
-        d = now_local.date()
-        ds_doc = await db[src["dailystocks"]].find_one(
-            {"restaurantId": rid, "date": datetime(d.year, d.month, d.day)}
-        )
-        opening_field = "opening"
-    else:
-        ds_doc = await db[src["dailystocks"]].find_one(
-            {"restaurantId": rid, "date": {"$gte": today_start, "$lt": tomorrow_start}}
-        )
-        opening_field = "openingStock"
+    # 2. Opening stock from today's register (dailystocks / dailystocks_v2). Both
+    # conventions store `date` as UTC midnight of the outlet-local day, so both are
+    # read with the same exact match — only the entry field name differs.
+    ds_doc = await db[src["dailystocks"]].find_one(
+        {"restaurantId": rid, "date": _register_date(now_local)}
+    )
+    opening_field = "opening" if is_v2 else "openingStock"
     opening_map: dict[str, float] = {}
     if ds_doc:
         for entry in ds_doc.get("entries", []) or []:
@@ -154,7 +158,7 @@ async def get_expected_stock(
 
     # 4. Historical pattern — same weekday, last N weeks, up to the current hour of day.
     # Weekday/hour are computed in the outlet's timezone (both the pipeline and the `now` reference).
-    hist_since = now - timedelta(weeks=LOOKBACK_WEEKS)
+    hist_since = today_start - timedelta(weeks=LOOKBACK_WEEKS)
     hist_pipeline = [
         {
             "$match": {

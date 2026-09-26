@@ -229,3 +229,68 @@ class TestExpectedStockV2:
         assert "dailystocks_v2" in db.accessed
         assert "stocklogs" not in db.accessed
         assert "stocklogs_v2" in db.accessed
+
+
+class _RegisterQueryDatabase(LoggingFakeDatabase):
+    """LoggingFakeDatabase that also records each find_one() filter, per collection.
+
+    FakeCollection.find_one ignores its filter argument entirely, so this is the
+    only way a test can pin down exactly what date the register lookup asked for.
+    """
+
+    def __init__(self, collections=None):
+        super().__init__(collections)
+        self.find_one_filters: dict[str, list[dict]] = {}
+
+    def __getitem__(self, name: str):
+        coll = super().__getitem__(name)
+        real_find_one = coll.find_one
+
+        async def find_one(*args, **kwargs):
+            filt = args[0] if args else kwargs.get("filter", {})
+            self.find_one_filters.setdefault(name, []).append(filt)
+            return await real_find_one(*args, **kwargs)
+
+        coll.find_one = find_one
+        return coll
+
+
+class TestRegisterDateFilter:
+    """The register lookup must be pinned to the outlet-LOCAL date (Task 16 fix round 1, I1)."""
+
+    @pytest.mark.asyncio
+    async def test_v2_register_lookup_uses_local_date_ist(self):
+        now = datetime(2026, 9, 25, 20, 0)  # 01:30 IST on the 26th — already past local midnight
+        db = _RegisterQueryDatabase({
+            "restaurants": [{
+                "_id": ObjectId(FAKE_RID),
+                "flags": {"inventoryV2": True},
+                "settings": {"timezone": "Asia/Kolkata"},
+            }],
+        })
+        with patch("src.orchestrator.expected_stock.get_mongo_client", return_value=FakeMongoClient(db)):
+            await get_expected_stock(FAKE_RID, at_time=now)
+
+        assert db.find_one_filters["dailystocks_v2"][-1]["date"] == datetime(2026, 9, 26)
+
+    @pytest.mark.asyncio
+    async def test_legacy_register_lookup_uses_local_date_ist(self):
+        now = datetime(2026, 9, 25, 20, 0)  # 01:30 IST on the 26th — already past local midnight
+        db = _RegisterQueryDatabase({
+            "restaurants": [{"_id": ObjectId(FAKE_RID), "settings": {"timezone": "Asia/Kolkata"}}],
+        })
+        with patch("src.orchestrator.expected_stock.get_mongo_client", return_value=FakeMongoClient(db)):
+            await get_expected_stock(FAKE_RID, at_time=now)
+
+        assert db.find_one_filters["dailystocks"][-1]["date"] == datetime(2026, 9, 26)
+
+    @pytest.mark.asyncio
+    async def test_legacy_register_lookup_uses_local_date_new_york(self):
+        now = datetime(2026, 9, 26, 2, 0)  # 22:00 on the 25th, America/New_York (EDT, UTC-4)
+        db = _RegisterQueryDatabase({
+            "restaurants": [{"_id": ObjectId(FAKE_RID), "settings": {"timezone": "America/New_York"}}],
+        })
+        with patch("src.orchestrator.expected_stock.get_mongo_client", return_value=FakeMongoClient(db)):
+            await get_expected_stock(FAKE_RID, at_time=now)
+
+        assert db.find_one_filters["dailystocks"][-1]["date"] == datetime(2026, 9, 25)
