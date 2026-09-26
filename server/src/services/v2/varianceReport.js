@@ -4,7 +4,7 @@ import Ingredient from '../../models/v2/Ingredient.js';
 import { parseRegisterDate } from '../../controllers/v2/register.controller.js';
 import { bandFor } from './variance.js';
 import { costsAt, loadCostBook, priceWithMixFallback } from './ingredientCost.js';
-import { validateYmdRange } from './reportWindow.js';
+import { reportWindow } from './reportWindow.js';
 
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const round3 = (n) => Math.round((Number(n) || 0) * 1000) / 1000;
@@ -12,7 +12,7 @@ const BAND_ORDER = { red: 0, amber: 1, green: 2 };
 
 /** Theoretical vs actual over submitted registers (spec §4.1), banded 3 / 5. */
 export async function buildVarianceReport(restaurantId, { from, to }) {
-  validateYmdRange(from, to);
+  const { end, timezone } = await reportWindow(restaurantId, from, to); // also validates
   const rid = new mongoose.Types.ObjectId(String(restaurantId));
   const regs = await DailyStock.find({
     restaurantId: rid, status: 'submitted',
@@ -34,10 +34,9 @@ export async function buildVarianceReport(restaurantId, { from, to }) {
     }
   }
   const ids = [...acc.keys()];
-  const endOfRange = new Date(parseRegisterDate(to).getTime() + 86_400_000);
   const [ings, cost, book] = await Promise.all([
     Ingredient.find({ restaurantId: rid, _id: { $in: ids } }).select('name unit').lean(),
-    costsAt(rid, ids, endOfRange),
+    costsAt(rid, ids, end),
     loadCostBook(rid),
   ]);
   const byId = new Map(ings.map((i) => [String(i._id), i]));
@@ -60,5 +59,5 @@ export async function buildVarianceReport(restaurantId, { from, to }) {
   }
   rows.sort((x, y) => (BAND_ORDER[x.band] - BAND_ORDER[y.band]) || (Math.abs(y.varianceValue) - Math.abs(x.varianceValue)));
   totals.varianceValue = round2(totals.varianceValue);
-  return { registers: regs.length, rows, totals };
+  return { registers: regs.length, rows, totals, timezone };
 }

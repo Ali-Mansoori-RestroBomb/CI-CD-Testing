@@ -195,6 +195,8 @@ describe('varianceReport (controller)', () => {
     assert.equal(res.body.registers, 1);
     assert.equal(res.body.from, '2026-09-01');
     assert.equal(res.body.to, '2026-09-02');
+    assert.equal(typeof res.body.timezone, 'string');
+    assert.ok(res.body.timezone.length > 0);
     const row = res.body.rows.find((r) => r.name === 'Rice');
     assert.equal(row.days, 1);
   });

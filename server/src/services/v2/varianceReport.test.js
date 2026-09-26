@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 
-let mongod, Ingredient, Recipe, DailyStock, report;
+let mongod, Ingredient, Recipe, DailyStock, Restaurant, report;
 
 before(async () => {
   mongod = await MongoMemoryServer.create({
@@ -13,6 +13,7 @@ before(async () => {
   Ingredient = (await import('../../models/v2/Ingredient.js')).default;
   DailyStock = (await import('../../models/v2/DailyStock.js')).default;
   Recipe = (await import('../../models/v2/Recipe.js')).default;
+  Restaurant = (await import('../../models/Restaurant.js')).default;
   report = await import('./varianceReport.js');
 });
 
@@ -25,11 +26,21 @@ beforeEach(async () => {
   await Ingredient.deleteMany({});
   await DailyStock.deleteMany({});
   await Recipe.deleteMany({});
+  await Restaurant.deleteMany({});
 });
 
 const RID = new mongoose.Types.ObjectId();
+const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 
 const make = (fields) => Ingredient.create({ restaurantId: RID, unit: 'kg', cost: 10, ...fields });
+
+function makeRestaurant(overrides = {}) {
+  return Restaurant.create({
+    name: 'Outlet',
+    owner: { name: 'O', email: `owner-${Date.now()}-${Math.random()}@example.com`, phone: '9999999999', passwordHash: 'x' },
+    ...overrides,
+  });
+}
 
 /** date: 'YYYY-MM-DD' UTC-midnight, matching parseRegisterDate. */
 function makeRegister(rid, date, entries, status = 'submitted') {
@@ -212,5 +223,52 @@ describe('buildVarianceReport', () => {
     const row = rows.find((r) => r.name === 'Batter');
     assert.equal(row.variance, 0.4);
     assert.equal(row.varianceValue, 14); // 0.4 x 35 raw
+  });
+
+  it('(M7) values at the outlet business-day end, not UTC midnight of to+1', async () => {
+    const r = await makeRestaurant({ settings: { timezone: 'Asia/Kolkata', businessDayStart: '00:00' } });
+    const rid = r._id;
+    // 40 until 01:30 IST on 2 Sep (= 20:00Z on 1 Sep), then 50
+    const dal = await Ingredient.create({
+      restaurantId: rid, name: 'Dal', unit: 'kg', cost: 50,
+      costHistory: [
+        { cost: 40, at: new Date('2026-08-01T00:00:00Z'), source: 'edit' },
+        { cost: 50, at: new Date('2026-09-01T20:00:00Z'), source: 'edit' },
+      ],
+    });
+    await makeRegister(rid, '2026-09-01', [
+      { ingredientId: dal._id, opening: 10, purchases: 0, theoretical: 4, counted: 5, band: 'red' },
+    ]);
+    const rep = await report.buildVarianceReport(rid, { from: '2026-09-01', to: '2026-09-01' });
+    const row = rep.rows.find((x) => x.name === 'Dal');
+    assert.equal(row.varianceValue, round2(row.variance * 40));
+    assert.equal(rep.timezone, 'Asia/Kolkata');
+  });
+
+  it('(M7b) business-day start shifts the valuation instant', async () => {
+    const r = await makeRestaurant({ settings: { timezone: 'Asia/Kolkata', businessDayStart: '05:00' } });
+    const rid = r._id;
+    // business day 1 Sep ends 05:00 IST 2 Sep = 23:30Z 1 Sep -> the 20:00Z edit is inside -> 50
+    const dal = await Ingredient.create({
+      restaurantId: rid, name: 'Dal', unit: 'kg', cost: 50,
+      costHistory: [
+        { cost: 40, at: new Date('2026-08-01T00:00:00Z'), source: 'edit' },
+        { cost: 50, at: new Date('2026-09-01T20:00:00Z'), source: 'edit' },
+      ],
+    });
+    await makeRegister(rid, '2026-09-01', [
+      { ingredientId: dal._id, opening: 10, purchases: 0, theoretical: 4, counted: 5, band: 'red' },
+    ]);
+    const rep = await report.buildVarianceReport(rid, { from: '2026-09-01', to: '2026-09-01' });
+    const row = rep.rows.find((x) => x.name === 'Dal');
+    assert.equal(row.varianceValue, round2(row.variance * 50));
+    assert.equal(rep.timezone, 'Asia/Kolkata');
+  });
+
+  it('(M7c) invalid range is still a 400', async () => {
+    await assert.rejects(
+      () => report.buildVarianceReport(RID, { from: '2026-13-01', to: '2026-13-02' }),
+      (e) => e.status === 400,
+    );
   });
 });
