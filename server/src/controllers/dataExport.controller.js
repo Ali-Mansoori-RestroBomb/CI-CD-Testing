@@ -5,6 +5,14 @@ import MenuItem from '../models/MenuItem.js';
 import Customer from '../models/Customer.js';
 import StockLog from '../models/StockLog.js';
 import ConnectImport from '../models/ConnectImport.js';
+import StockLogV2 from '../models/v2/StockLog.js';
+import IngredientV2 from '../models/v2/Ingredient.js';
+import { isInventoryV2 } from '../services/v2/inventoryFlag.js';
+
+const INVENTORY_V2_COLUMNS = [
+  'date', 'ingredient', 'unit', 'type', 'quantity', 'unitCost',
+  'referenceType', 'legacyReferenceType', 'reason', 'note', 'referenceId',
+];
 
 // In-memory rate limiter — sufficient for single-process; Spec C ports this to Redis.
 const RATE_LIMIT_TTL = 24 * 60 * 60 * 1000;
@@ -63,12 +71,43 @@ export async function exportData(req, res) {
   const customers = await Customer.find({ restaurantId: req.user.restaurantId }).lean();
   archive.append(stringify(flatten(customers), { header: true }), { name: 'customers.csv' });
 
-  const inventory = await StockLog.find({ restaurantId: req.user.restaurantId }).lean();
-  archive.append(stringify(flatten(inventory), { header: true }), { name: 'inventory.csv' });
+  let inventoryCount;
+  if (await isInventoryV2(req.user.restaurantId)) {
+    const logs = await StockLogV2.find({ restaurantId: req.user.restaurantId }).sort({ createdAt: 1 }).lean();
+    const names = new Map(
+      (await IngredientV2.find({ restaurantId: req.user.restaurantId }).select('name').lean())
+        .map((i) => [String(i._id), i.name]),
+    );
+    const rows = logs.map((l) => ({
+      date: l.createdAt ? new Date(l.createdAt).toISOString() : '',
+      ingredient: names.get(String(l.ingredientId)) || '',
+      unit: l.unit,
+      type: l.type,
+      quantity: l.quantity,
+      unitCost: l.unitCost ?? '',
+      referenceType: l.referenceType,
+      legacyReferenceType: l.legacyReferenceType || '',
+      reason: l.reason || '',
+      note: l.note || '',
+      referenceId: l.referenceId ? String(l.referenceId) : '',
+    }));
+    archive.append(
+      stringify(
+        rows.map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, csvSafe(v)]))),
+        { header: true, columns: INVENTORY_V2_COLUMNS },
+      ),
+      { name: 'inventory.csv' },
+    );
+    inventoryCount = rows.length;
+  } else {
+    const inventory = await StockLog.find({ restaurantId: req.user.restaurantId }).lean();
+    archive.append(stringify(flatten(inventory), { header: true }), { name: 'inventory.csv' });
+    inventoryCount = inventory.length;
+  }
 
   const imports = await ConnectImport.find({ restaurantId: req.user.restaurantId }).lean();
   archive.append(stringify(flatten(imports), { header: true }), { name: 'imports.csv' });
 
-  req.auditTargetCount = orders.length + items.length + customers.length + inventory.length;
+  req.auditTargetCount = orders.length + items.length + customers.length + inventoryCount;
   await archive.finalize();
 }
