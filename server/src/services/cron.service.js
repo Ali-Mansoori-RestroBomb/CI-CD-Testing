@@ -7,7 +7,10 @@ import Restaurant from '../models/Restaurant.js';
 import TableSession from '../models/TableSession.js';
 import MenuItem from '../models/MenuItem.js';
 import Recipe from '../models/Recipe.js';
+import RecipeV2 from '../models/v2/Recipe.js';
 import { recomputeAvailability, emitAvailabilityChange } from './stockMutator.service.js';
+import { isInventoryV2 } from './v2/inventoryFlag.js';
+import { recomputeAvailabilityV2 } from './v2/recomputeAvailability.js';
 import { generateAndSaveDigest } from './digest.service.js';
 import { brain } from './brainClient.js';
 import {
@@ -1293,55 +1296,86 @@ export function startDynoStalePendingCron() {
 }
 
 /**
+ * Expire manual availability overrides where manualUnavailableUntil has passed.
+ * Flips mode back to auto and triggers a per-restaurant recompute so stock-based
+ * availability resumes — the v2 engine on a cut-over outlet, legacy everywhere else.
+ *
+ * Exported (not just scheduled inline) so it can be exercised directly in tests
+ * without waiting on node-cron.
+ *
+ * @param {Date} [now]
+ * @returns {Promise<{ count: number }>}
+ */
+export async function expireManualAvailability(now = new Date()) {
+  const expired = await MenuItem.find({
+    availabilityMode: 'manual',
+    manualUnavailableUntil: { $ne: null, $lte: now },
+  })
+    .select('_id restaurantId')
+    .lean();
+  if (!expired.length) return { count: 0 };
+
+  const ids = expired.map((m) => m._id);
+  await MenuItem.updateMany(
+    { _id: { $in: ids } },
+    {
+      $set: {
+        availabilityMode: 'auto',
+        manualUnavailableUntil: null,
+        manualToggledBy: null,
+        manualToggledAt: null,
+      },
+    },
+  );
+
+  const byRestaurant = new Map();
+  for (const m of expired) {
+    const rid = String(m.restaurantId);
+    if (!byRestaurant.has(rid)) byRestaurant.set(rid, []);
+    byRestaurant.get(rid).push(String(m._id));
+  }
+
+  for (const [rid, menuItemIds] of byRestaurant.entries()) {
+    // One isInventoryV2 call per outlet, branching which recipe collection +
+    // recompute engine re-derives isAvailable. A cut-over outlet's menu
+    // belongs to services/v2/recomputeAvailability.js and to nothing else —
+    // the legacy Recipe query below would no-op on it anyway (the flag gate
+    // inside recomputeAvailability), but must not even run.
+    if (await isInventoryV2(rid)) {
+      const rules = await RecipeV2.find({ restaurantId: rid, scope: 'item', match: { $in: menuItemIds } })
+        .select('lines.ingredientId')
+        .lean();
+      const ingIds = [
+        ...new Set(rules.flatMap((r) => (r.lines || []).map((l) => String(l.ingredientId)))),
+      ];
+      if (ingIds.length) {
+        await recomputeAvailabilityV2(rid, ingIds);
+      }
+    } else {
+      const recipes = await Recipe.find({ restaurantId: rid, menuItemId: { $in: menuItemIds } })
+        .select('ingredients.ingredientId')
+        .lean();
+      const ingIds = [
+        ...new Set(recipes.flatMap((r) => (r.ingredients || []).map((i) => String(i.ingredientId)))),
+      ];
+      if (ingIds.length) {
+        await recomputeAvailability(rid, ingIds);
+      }
+    }
+    emitAvailabilityChange(rid, menuItemIds, 'manual-expired');
+  }
+
+  return { count: expired.length };
+}
+
+/**
  * Every 5 min: expire manual availability overrides where manualUnavailableUntil has passed.
- * Flips mode back to auto and triggers a per-restaurant recompute so stock-based availability resumes.
  */
 export function startManualAvailabilityExpiryCron() {
   cron.schedule('*/5 * * * *', async () => {
     try {
-      const now = new Date();
-      const expired = await MenuItem.find({
-        availabilityMode: 'manual',
-        manualUnavailableUntil: { $ne: null, $lte: now },
-      })
-        .select('_id restaurantId')
-        .lean();
-      if (!expired.length) return;
-
-      const ids = expired.map((m) => m._id);
-      await MenuItem.updateMany(
-        { _id: { $in: ids } },
-        {
-          $set: {
-            availabilityMode: 'auto',
-            manualUnavailableUntil: null,
-            manualToggledBy: null,
-            manualToggledAt: null,
-          },
-        },
-      );
-
-      const byRestaurant = new Map();
-      for (const m of expired) {
-        const rid = String(m.restaurantId);
-        if (!byRestaurant.has(rid)) byRestaurant.set(rid, []);
-        byRestaurant.get(rid).push(String(m._id));
-      }
-
-      for (const [rid, menuItemIds] of byRestaurant.entries()) {
-        const recipes = await Recipe.find({ restaurantId: rid, menuItemId: { $in: menuItemIds } })
-          .select('ingredients.ingredientId')
-          .lean();
-        const ingIds = [
-          ...new Set(recipes.flatMap((r) => (r.ingredients || []).map((i) => String(i.ingredientId)))),
-        ];
-        if (ingIds.length) {
-          await recomputeAvailability(rid, ingIds);
-        }
-        emitAvailabilityChange(rid, menuItemIds, 'manual-expired');
-      }
-
-      console.log(`[cron] Manual availability expiry: reset ${expired.length} item(s) to auto`);
+      const { count } = await expireManualAvailability(new Date());
+      if (count) console.log(`[cron] Manual availability expiry: reset ${count} item(s) to auto`);
     } catch (err) {
       console.error('[cron] Manual availability expiry error:', err);
     }
