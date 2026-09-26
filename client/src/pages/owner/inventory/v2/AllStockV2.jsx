@@ -19,8 +19,16 @@ import { fmt } from './format.js';
 // purchasingV2 off — PurchasingGate itself (not this screen) already
 // degrades gracefully to a message pointing back at Add stock here, the same
 // pattern InventoryHome used (its tile was never conditionally hidden).
+//
+// Fix round 1, Finding I1: Daily register is a dead link on every real v2
+// outlet — `requireDailyRegisterV2.js` forbids flipping `dailyRegisterV2` to
+// true until the submit-vs-reopen race is closed, and `/daily-stock`
+// (`DailyStockGate`, `alsoRequiresFlag="dailyRegisterV2"`) falls back to a
+// route that no longer resolves once Slice 8a's `/inventory` redirect is
+// live. Gate it the same way the sidebar already does
+// (`OwnerLayout.jsx`'s `flag: 'dailyRegisterV2'`) so it only appears once
+// the flag is actually on.
 const NAV_LINKS = [
-  { to: '/daily-stock', label: 'Daily register' },
   { to: '/inventory/order', label: 'Order supplies' },
   { to: '/inventory/recipes', label: 'Recipes & mixes' },
   { to: '/inventory/reports', label: 'Reports' },
@@ -55,6 +63,7 @@ const STATUS_LABEL = { out: 'Out', low: 'Low', ok: '' };
 export default function AllStockV2() {
   const restaurant = useRestaurant();
   const rid = restaurant?._id;
+  const dailyRegisterV2 = restaurant?.flags?.dailyRegisterV2 === true;
 
   const [rows, setRows] = useState([]);
   const [summary, setSummary] = useState({ total: 0, outCount: 0, lowCount: 0, valueOnShelf: 0 });
@@ -119,6 +128,14 @@ export default function AllStockV2() {
       </div>
 
       <nav aria-label="Inventory sections" className="mt-3 flex flex-wrap gap-2">
+        {dailyRegisterV2 && (
+          <Link
+            to="/daily-stock"
+            className="inline-flex min-h-[44px] items-center rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700"
+          >
+            Daily register
+          </Link>
+        )}
         {NAV_LINKS.map((link) => (
           <Link
             key={link.to}

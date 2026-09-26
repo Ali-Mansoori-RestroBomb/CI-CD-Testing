@@ -13,10 +13,14 @@
  *      review — the isolated sheet suites cannot catch this, because they
  *      render the sheet directly rather than through AllStockV2's own
  *      onSaved/onChanged wiring)
- *   8. Links to Daily register, Order supplies, Recipes & mixes and Reports
- *      point at the right routes (fix round 1, Finding I1 — /inventory no
- *      longer links here since Slice 8a's redirect, so this screen is the
- *      only remaining path to those four)
+ *   8. Links to Order supplies, Recipes & mixes and Reports point at the
+ *      right routes (fix round 1, Finding I1 — /inventory no longer links
+ *      here since Slice 8a's redirect, so this screen is the only remaining
+ *      path to those three)
+ *   9. Daily register is gated on `restaurant.flags.dailyRegisterV2` — same
+ *      condition as the sidebar and `DailyStockGate` (fix round 2, Finding
+ *      I1). Absent the flag, `/daily-stock` is a dead link on every real v2
+ *      outlet, so the nav must not offer it.
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -35,8 +39,9 @@ vi.mock('../../../../../api/axiosInstance.js', () => ({
   },
 }));
 
+let mockRestaurant = { _id: 'rest-1', name: 'Test Cafe', flags: { inventoryV2: true } };
 vi.mock('../../../../../context/RestaurantContext.jsx', () => ({
-  useRestaurant: () => ({ _id: 'rest-1', name: 'Test Cafe', flags: { inventoryV2: true } }),
+  useRestaurant: () => mockRestaurant,
 }));
 
 // Deliberately three rows share the 'low' status (Curd, Atta, Paneer). With
@@ -81,6 +86,7 @@ function renderScreen() {
 beforeEach(() => {
   vi.clearAllMocks();
   mockGet.mockResolvedValue({ data: PAYLOAD });
+  mockRestaurant = { _id: 'rest-1', name: 'Test Cafe', flags: { inventoryV2: true } };
 });
 
 describe('AllStockV2', () => {
@@ -174,11 +180,10 @@ describe('AllStockV2', () => {
     await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(2));
   });
 
-  it('links to Daily register, Order supplies, Recipes & mixes and Reports', async () => {
+  it('links to Order supplies, Recipes & mixes and Reports', async () => {
     renderScreen();
     await waitFor(() => expect(screen.getByText('Rice')).toBeInTheDocument());
 
-    expect(screen.getByRole('link', { name: 'Daily register' })).toHaveAttribute('href', '/daily-stock');
     expect(screen.getByRole('link', { name: 'Order supplies' })).toHaveAttribute('href', '/inventory/order');
     expect(screen.getByRole('link', { name: 'Recipes & mixes' })).toHaveAttribute('href', '/inventory/recipes');
     expect(screen.getByRole('link', { name: 'Reports' })).toHaveAttribute('href', '/inventory/reports');
@@ -186,5 +191,21 @@ describe('AllStockV2', () => {
     // Not Packaging — spec §5.2 folds it into Recipes & mixes as a tab, it
     // isn't a separate destination.
     expect(screen.queryByRole('link', { name: /packaging/i })).not.toBeInTheDocument();
+  });
+
+  it('does not link to Daily register when `dailyRegisterV2` is off (fix round 2, Finding I1)', async () => {
+    mockRestaurant = { _id: 'rest-1', name: 'Test Cafe', flags: { inventoryV2: true, dailyRegisterV2: false } };
+    renderScreen();
+    await waitFor(() => expect(screen.getByText('Rice')).toBeInTheDocument());
+
+    expect(screen.queryByRole('link', { name: 'Daily register' })).not.toBeInTheDocument();
+  });
+
+  it('links to Daily register once `dailyRegisterV2` is on (fix round 2, Finding I1)', async () => {
+    mockRestaurant = { _id: 'rest-1', name: 'Test Cafe', flags: { inventoryV2: true, dailyRegisterV2: true } };
+    renderScreen();
+    await waitFor(() => expect(screen.getByText('Rice')).toBeInTheDocument());
+
+    expect(screen.getByRole('link', { name: 'Daily register' })).toHaveAttribute('href', '/daily-stock');
   });
 });
