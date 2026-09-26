@@ -1,7 +1,10 @@
 import cron from 'node-cron';
 import Complaint from '../models/Complaint.js';
 import DailyStock from '../models/DailyStock.js';
+import DailyStockV2 from '../models/v2/DailyStock.js';
 import { closeMissedRegisters } from './v2/closeMissedRegisters.js';
+import { dueIngredients, ymdInTZ } from './v2/countDue.js';
+import { parseRegisterDate } from '../controllers/v2/register.controller.js';
 import Order from '../models/Order.js';
 import Restaurant from '../models/Restaurant.js';
 import TableSession from '../models/TableSession.js';
@@ -1153,42 +1156,94 @@ export function startMissedRegisterCron() {
   console.log('[cron] Missed register sweep started (hourly at :15)');
 }
 
-export function startDailyStockReminderCron() {
-  // 10:30 PM IST = 17:00 UTC
-  cron.schedule('0 17 * * *', async () => {
+const REGISTER_REMINDER_TEXT = (name) =>
+  `Hi ${name || 'there'}, your daily stock register for today is pending. Log your closing stock to keep inventory accurate.`;
+
+/**
+ * Evening nudge for a still-open register. Legacy outlets keep the exact
+ * behaviour they always had — plan-gated, `DailyStock` (legacy), UTC-midnight
+ * `today` — with cutover outlets carved out of that query so a migration
+ * leftover `DailyStock` row can never mute or duplicate the nudge.
+ *
+ * v2 outlets read their own register instead: gated on `flags.dailyRegisterV2`
+ * (not on plan tier — that gate already lives in requireDailyRegisterV2, an
+ * outlet without it never gets the flag flipped on), skipped when nothing is
+ * due today (`dueIngredients`), and skipped when today's outlet-local register
+ * is already submitted (`DailyStockV2` keyed by `parseRegisterDate(ymdInTZ(...))`).
+ *
+ * Each outlet is wrapped in its own try/catch so one bad lookup (a malformed
+ * timezone, a missing register doc) can't take the rest of the fleet's
+ * reminders down with it.
+ */
+export async function sendRegisterReminders(now = new Date(), { send = sendWhatsApp } = {}) {
+  const v2Restaurants = await Restaurant.find({ 'flags.inventoryV2': true })
+    .select('_id owner.phone owner.name settings.timezone flags.dailyRegisterV2')
+    .lean();
+  const v2Ids = v2Restaurants.map((r) => r._id);
+
+  const today = new Date(now);
+  today.setUTCHours(0, 0, 0, 0);
+
+  const legacyFilter = {
+    'plan.isActive': true,
+    'plan.tier': { $in: ['growth', 'pro', 'enterprise', 'custom'] },
+    'owner.phone': { $exists: true, $ne: '' },
+  };
+  if (v2Ids.length) legacyFilter._id = { $nin: v2Ids };
+
+  const restaurants = await Restaurant.find(legacyFilter).select('_id owner.phone owner.name').lean();
+
+  for (const rest of restaurants) {
     try {
-      const today = new Date();
-      today.setUTCHours(0, 0, 0, 0);
+      const existing = await DailyStock.findOne({
+        restaurantId: rest._id,
+        date: today,
+        status: 'submitted',
+      }).lean();
 
-      const restaurants = await Restaurant.find({
-        'plan.isActive': true,
-        'plan.tier': { $in: ['growth', 'pro', 'enterprise', 'custom'] },
-        'owner.phone': { $exists: true, $ne: '' },
-      }).select('_id owner.phone owner.name').lean();
-
-      for (const rest of restaurants) {
-        const existing = await DailyStock.findOne({
-          restaurantId: rest._id,
-          date: today,
-          status: 'submitted',
-        }).lean();
-
-        if (!existing && rest.owner?.phone) {
-          try {
-            await sendWhatsApp(
-              rest.owner.phone,
-              `Hi ${rest.owner.name || 'there'}, your daily stock register for today is pending. Log your closing stock to keep inventory accurate.`
-            );
-          } catch {
-            // WhatsApp not configured or failed — skip silently
-          }
+      if (!existing && rest.owner?.phone) {
+        try {
+          await send(rest.owner.phone, REGISTER_REMINDER_TEXT(rest.owner.name));
+        } catch {
+          // WhatsApp not configured or failed — skip silently
         }
       }
-      console.log('[cron] Daily stock reminder check complete');
     } catch (err) {
-      console.error('[cron] Daily stock reminder error:', err);
+      console.error(`[cron] Daily stock reminder (legacy) failed for ${rest._id}:`, err.message);
     }
-  });
+  }
+
+  for (const rest of v2Restaurants) {
+    if (rest.flags?.dailyRegisterV2 !== true || !rest.owner?.phone) continue;
+    try {
+      const timeZone = rest.settings?.timezone || 'Asia/Kolkata';
+      const due = await dueIngredients(rest._id, { now, timeZone });
+      if (!due.length) continue;
+
+      const ymd = ymdInTZ(now, timeZone);
+      const submitted = await DailyStockV2.exists({
+        restaurantId: rest._id,
+        date: parseRegisterDate(ymd),
+        status: 'submitted',
+      });
+      if (submitted) continue;
+
+      try {
+        await send(rest.owner.phone, REGISTER_REMINDER_TEXT(rest.owner.name));
+      } catch {
+        // WhatsApp not configured or failed — skip silently
+      }
+    } catch (err) {
+      console.error(`[cron] Daily stock reminder (v2) failed for ${rest._id}:`, err.message);
+    }
+  }
+}
+
+export function startDailyStockReminderCron() {
+  // 10:30 PM IST = 17:00 UTC
+  cron.schedule('0 17 * * *', () =>
+    sendRegisterReminders().catch((e) => console.error('[cron] register reminder', e.message))
+  );
   console.log('[cron] Daily stock reminder cron started (10:30 PM IST / 17:00 UTC daily)');
 }
 
