@@ -250,19 +250,22 @@ function App() {
           <Route path="settings/integrations/dyno" element={<Navigate to="/aggregator" replace />} />
           <Route
             path="inventory"
-            element={
-              <InventoryRouteGate
-                legacy={<InventoryPage />}
-                next={<UnifiedInventoryPage />}
-                home={<div className="inv-fade"><InventoryHome /></div>}
+            element={(
+              <InventoryV2Gate
+                v2={<Navigate to="/inventory/stock" replace />}
+                legacy={(
+                  <InventoryRouteGate
+                    legacy={<InventoryPage />}
+                    next={<UnifiedInventoryPage />}
+                    home={<div className="inv-fade"><InventoryHome /></div>}
+                  />
+                )}
               />
-            }
+            )}
           />
-          {/* Direction-D job screens — full-screen replacements (not nested under the home).
-              Every route is gated on the `inventory` plan feature (spec §5.6). Only
-              inventory/stock also switches on flags.inventoryV2 — it is the only route
-              with a v2 screen behind it; the rest keep pointing at legacy for now and
-              disappear in Slice 7. */}
+          {/* Slice 8a (S8): Take stock, Restock and Log waste are row actions on All
+              stock for a v2 outlet (spec §5.1), so their old URLs redirect there.
+              Flag-off outlets keep the legacy screens until Slice 8b. */}
           <Route
             path="inventory/stock"
             element={(
@@ -272,9 +275,9 @@ function App() {
               />
             )}
           />
-          <Route path="inventory/take"       element={<InventoryV2Gate v2={<div className="inv-fade"><StockTakeToday /></div>} legacy={<div className="inv-fade"><StockTakeToday /></div>} />} />
-          <Route path="inventory/restock"    element={<InventoryV2Gate v2={<div className="inv-fade"><Restock /></div>}       legacy={<div className="inv-fade"><Restock /></div>} />} />
-          <Route path="inventory/waste"      element={<InventoryV2Gate v2={<div className="inv-fade"><LogWaste /></div>}      legacy={<div className="inv-fade"><LogWaste /></div>} />} />
+          <Route path="inventory/take"       element={<InventoryV2Gate v2={<Navigate to="/inventory/stock" replace />} legacy={<div className="inv-fade"><StockTakeToday /></div>} />} />
+          <Route path="inventory/restock"    element={<InventoryV2Gate v2={<Navigate to="/inventory/stock" replace />} legacy={<div className="inv-fade"><Restock /></div>} />} />
+          <Route path="inventory/waste"      element={<InventoryV2Gate v2={<Navigate to="/inventory/stock" replace />} legacy={<div className="inv-fade"><LogWaste /></div>} />} />
           <Route path="inventory/order"      element={<InventoryV2Gate v2={<div className="inv-fade"><PurchasingGate /></div>} legacy={<div className="inv-fade"><OrderSupplies /></div>} />} />
           <Route path="inventory/recipes"    element={<InventoryV2Gate v2={<div className="inv-fade"><RecipesV2 /></div>}     legacy={<div className="inv-fade"><RecipesMixes /></div>} />} />
           {/* Retired in slice 5. A link item is not a separate concept in v2 — it is an
