@@ -158,7 +158,11 @@ describe('buildWasteReport', () => {
     await addRow(RID, batter._id, 3, 'production', { referenceType: 'preparation', createdAt: BEFORE_WINDOW });
     const w = await addRow(RID, batter._id, -2, 'waste', { reason: 'spoilage', createdAt: IN_WINDOW(9) });
     await assertInvariant();
-    assert.equal(w.unitCost, 0);
+    // Slice 8a S2: applyStockChange now stamps a mix at its recipe raw cost at
+    // write time (this fixture's recipe is priced: (40 + 0.2*150)/2 = 35), so
+    // the waste row is no longer stamped 0 — but the report must still value
+    // it at the same 35/unit.
+    assert.equal(w.unitCost, 35);
 
     const { rows, totals } = await report.buildWasteReport(RID, WINDOW);
     const row = rows.find((r) => r.name === 'Batter');

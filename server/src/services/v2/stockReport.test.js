@@ -311,7 +311,11 @@ describe('buildStockReport', () => {
     await addRow(batter._id, -1, 'consumption', 'order', undefined, IN_WINDOW(12));
     await assertInvariant();
     const stamps = await StockLog.find({ ingredientId: batter._id }).lean();
-    assert.ok(stamps.every((r) => r.unitCost === 0), 'mix rows are stamped 0 (D6) — the fixture must reproduce that');
+    // Slice 8a S2: applyStockChange now stamps a mix at its recipe raw cost at
+    // write time (this fixture's recipe is priced), so these rows are no
+    // longer stamped 0 — but the report must still read the same 35, whether
+    // it comes from the stamp directly or (for pre-S2 rows) the fallback.
+    assert.ok(stamps.every((r) => r.unitCost === 35), 'Slice 8a S2: mix rows are now stamped at the recipe raw cost, not 0');
 
     const { rows } = await report.buildStockReport(RID, WINDOW);
     const row = rows.find((r) => r.name === 'Batter');

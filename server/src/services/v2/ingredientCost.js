@@ -69,13 +69,12 @@ export async function loadCostBook(restaurantId) {
 }
 
 /**
- * Final review I1: every ledger row on a mix is stamped `unitCost: 0` (D6 — a
- * mix's own cost is usually unset), so a report reading stamps or `costsAt`
- * would value mixes at ₹0 while P&L COGS and dish cost price them from their
- * recipe. A report calls this with the price it would otherwise use: a
- * positive price is kept; a 0/unpriced price on a `kind: 'made'` ingredient
- * falls back to the cost book's raw (pre-yield) per-unit cost. Non-mixes are
- * untouched. Uses today's recipe cost, not the cost at the report date.
+ * Needed for rows written before Slice 8a S2 (mixes stamped at own cost,
+ * usually 0). New mix rows are stamped at the recipe cost. A report calls
+ * this with the price it would otherwise use: a positive price is kept; a
+ * 0/unpriced price on a `kind: 'made'` ingredient falls back to the cost
+ * book's raw (pre-yield) per-unit cost. Non-mixes are untouched. Uses today's
+ * recipe cost, not the cost at the report date.
  */
 export function priceWithMixFallback(book, id, price) {
   const p = Number(price) || 0;

@@ -3,6 +3,7 @@ import Ingredient from '../../models/v2/Ingredient.js';
 import StockLog from '../../models/v2/StockLog.js';
 import { recomputeAvailabilityV2 } from './recomputeAvailability.js';
 import { WASTE_REASONS } from './wasteReason.js';
+import { loadCostBook } from './ingredientCost.js';
 
 const LEDGER_TYPES = ['purchase', 'consumption', 'waste', 'adjustment', 'production'];
 
@@ -54,10 +55,25 @@ export async function applyStockChange(restaurantId, changes, meta = {}) {
   // Only ingredients that belong to this restaurant may be touched.
   const requestedIds = changes.map((c) => toObjectId(c.ingredientId)).filter(Boolean);
   const owned = await Ingredient.find({ _id: { $in: requestedIds }, restaurantId: rid })
-    .select('_id stock cost')
+    .select('_id stock cost kind')
     .lean();
   const priorById = new Map(owned.map((i) => [String(i._id), Number(i.stock) || 0]));
   const costById = new Map(owned.map((i) => [String(i._id), Number(i.cost) || 0]));
+
+  // S2 (Slice 8a): a mix is costed from its recipe (D6), so its stamp is the
+  // recipe's raw cost at the moment of the move — which also dates the price
+  // for reports (I1). Loaded only when a mix without a caller price is in
+  // this change set; the order path rarely moves mixes, so it stays one read.
+  const needsBook = changes.some((c) => !validPrice(c.unitCost)
+    && owned.some((i) => i.kind === 'made' && String(i._id) === String(toObjectId(c.ingredientId))));
+  if (needsBook) {
+    const book = await loadCostBook(rid);
+    for (const i of owned) {
+      if (i.kind !== 'made') continue;
+      const recipeRaw = Number(book.rawCost(String(i._id))) || 0;
+      if (recipeRaw > 0) costById.set(String(i._id), recipeRaw);
+    }
+  }
 
   // Resolve every change to a signed delta, and its price (D3): the caller's
   // price when it gave one, else the ingredient's current cost — stamped now
