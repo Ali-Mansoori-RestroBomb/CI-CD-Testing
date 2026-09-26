@@ -10,6 +10,7 @@ import structlog
 from anthropic import AsyncAnthropic
 
 from src.orchestrator.tz_util import get_business_tz
+from src.orchestrator.inventory_source import V2, inventory_source
 from bson import ObjectId
 
 from src.config.database import get_mongo_client
@@ -45,7 +46,9 @@ async def _check_expiring_stock_trigger(restaurant_id: str) -> tuple[list[dict],
     now = _naive_utc()
     cutoff = now + timedelta(days=3)
 
-    ing_coll = db["ingredients"]
+    src = await inventory_source(db, restaurant_id)
+    is_v2 = src is V2
+    ing_coll = db[src["ingredients"]]
     expiring = await ing_coll.find(
         {
             "restaurantId": rid,
@@ -73,13 +76,21 @@ async def _check_expiring_stock_trigger(restaurant_id: str) -> tuple[list[dict],
 
     # Try recipe-based linking first
     exp_ids = [i["_id"] for i in expiring]
-    recipe_coll = db["recipes"]
-    recipes = await recipe_coll.find(
-        {"restaurantId": rid, "ingredients.ingredientId": {"$in": exp_ids}},
-        {"menuItemId": 1},
-    ).to_list(length=80)
-
-    menu_item_ids = list({r["menuItemId"] for r in recipes if r.get("menuItemId")})
+    recipe_coll = db[src["recipes"]]
+    if is_v2:
+        recipes = await recipe_coll.find(
+            {"restaurantId": rid, "scope": "item", "lines.ingredientId": {"$in": exp_ids}},
+            {"match": 1},
+        ).to_list(length=80)
+        menu_item_ids = list(
+            {ObjectId(r["match"]) for r in recipes if r.get("match") and ObjectId.is_valid(r["match"])}
+        )
+    else:
+        recipes = await recipe_coll.find(
+            {"restaurantId": rid, "ingredients.ingredientId": {"$in": exp_ids}},
+            {"menuItemId": 1},
+        ).to_list(length=80)
+        menu_item_ids = list({r["menuItemId"] for r in recipes if r.get("menuItemId")})
     menu_coll = db["menuitems"]
 
     if menu_item_ids:
