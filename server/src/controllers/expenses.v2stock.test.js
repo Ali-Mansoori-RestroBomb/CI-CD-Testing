@@ -204,4 +204,21 @@ describe('expense stock lines on a v2 outlet', () => {
     assert.equal(updated.cost, 50);
     assert.equal(updated.costHistory.length, 0, 'no new history entry when the price did not change');
   });
+
+  it('(j, Task 10 fix round 1) two lines for the same ingredient in one expense end on the LAST price, not skipped against the pre-loop snapshot', async () => {
+    const r = await Restaurant.create({ name: 'V2', owner: owner(), flags: { inventoryV2: true } });
+    const ing = await IngredientV2.create({ restaurantId: r._id, name: 'Sugar', unit: 'kg', cost: 40 });
+    const res = mockRes();
+    await ctrl.createExpense(req(r._id, {
+      type: 'expense', paymentMode: 'cash', category: String(new mongoose.Types.ObjectId()),
+      inventoryItems: [
+        { ingredientId: String(ing._id), quantity: 1, amount: 45 }, // 45/kg
+        { ingredientId: String(ing._id), quantity: 1, amount: 40 }, // back to 40/kg
+      ],
+    }), res, (e) => { throw e; });
+    assert.equal(res.statusCode, 201, JSON.stringify(res.body));
+    const updated = await IngredientV2.findById(ing._id).lean();
+    assert.equal(updated.cost, 40, 'final cost is the LAST line\'s price, not left at the first (last-price-wins)');
+    assert.deepEqual(updated.costHistory.map((h) => h.cost), [45, 40], 'both real changes get their own history row, in order');
+  });
 });

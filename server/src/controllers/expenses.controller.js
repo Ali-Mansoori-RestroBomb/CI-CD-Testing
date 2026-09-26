@@ -202,18 +202,24 @@ export async function createExpense(req, res, next) {
           const ids = [...new Set(inventoryItems.filter((i) => i.quantity > 0).map((i) => i.ingredientId))];
           const live = await IngredientV2.find({ _id: { $in: ids }, restaurantId }).select('cost').lean();
           const costById = new Map(live.map((l) => [String(l._id), Number(l.cost) || 0]));
-          const now = new Date();
+          const costAt = new Date();
           const ops = [];
           for (const i of inventoryItems) {
             if (i.quantity <= 0) continue;
             const newCost = Math.round((i.amount / i.quantity) * 100) / 100;
+            // Compare against the RUNNING cost, not a snapshot taken before the loop — two
+            // lines for the same ingredient in one expense (e.g. two deliveries priced
+            // differently) must each be judged against what the previous line just set,
+            // so the ingredient ends on the LAST line's price (last-price-wins,
+            // models/v2/Ingredient.js) and every real change gets its own history row.
             if (Math.abs((costById.get(i.ingredientId) ?? 0) - newCost) < COST_EPSILON) continue;
+            costById.set(i.ingredientId, newCost);
             ops.push({
               updateOne: {
                 filter: { _id: i.ingredientId, restaurantId },
                 update: {
                   $set: { cost: newCost },
-                  $push: { costHistory: { $each: [{ cost: newCost, at: now, source: 'add_stock', performedBy: req.user?.id }], $slice: -COST_HISTORY_LIMIT } },
+                  $push: { costHistory: { $each: [{ cost: newCost, at: costAt, source: 'add_stock', performedBy: req.user?.id }], $slice: -COST_HISTORY_LIMIT } },
                 },
               },
             });
