@@ -12,6 +12,7 @@ import { putPublicObject } from '../services/storage.service.js';
 import { dateRangeInTZ } from '../utils/dateRange.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
 import { isInventoryV2 } from '../services/v2/inventoryFlag.js';
+import { COST_HISTORY_LIMIT, COST_EPSILON } from './v2/purchaseReceive.controller.js';
 
 const VALID_TYPES = ['expense', 'withdrawal', 'deposit'];
 const VALID_MODES = ['cash', 'upi', 'card', 'bank', 'credit'];
@@ -194,9 +195,35 @@ export async function createExpense(req, res, next) {
             { source: 'purchase_order', referenceType: 'expense', referenceId: created._id, performedBy: req.user?.id, note: `Stock purchase (expense ${created._id})` },
           );
         }
-        await Ingredient.bulkWrite(inventoryItems.filter((i) => i.quantity > 0).map((i) => ({
-          updateOne: { filter: { _id: i.ingredientId, restaurantId }, update: { $set: { costPerUnit: Math.round((i.amount / i.quantity) * 100) / 100 } } },
-        })));
+        if (onV2) {
+          // Cost refresh, not a stock write — direct updateOne is fine here (stock itself
+          // moved above, through the ledger). Same pattern as purchaseReceive.controller.js:
+          // skip a line whose price didn't move (COST_EPSILON), cap history at COST_HISTORY_LIMIT.
+          const ids = [...new Set(inventoryItems.filter((i) => i.quantity > 0).map((i) => i.ingredientId))];
+          const live = await IngredientV2.find({ _id: { $in: ids }, restaurantId }).select('cost').lean();
+          const costById = new Map(live.map((l) => [String(l._id), Number(l.cost) || 0]));
+          const now = new Date();
+          const ops = [];
+          for (const i of inventoryItems) {
+            if (i.quantity <= 0) continue;
+            const newCost = Math.round((i.amount / i.quantity) * 100) / 100;
+            if (Math.abs((costById.get(i.ingredientId) ?? 0) - newCost) < COST_EPSILON) continue;
+            ops.push({
+              updateOne: {
+                filter: { _id: i.ingredientId, restaurantId },
+                update: {
+                  $set: { cost: newCost },
+                  $push: { costHistory: { $each: [{ cost: newCost, at: now, source: 'add_stock', performedBy: req.user?.id }], $slice: -COST_HISTORY_LIMIT } },
+                },
+              },
+            });
+          }
+          if (ops.length) await IngredientV2.bulkWrite(ops);
+        } else {
+          await Ingredient.bulkWrite(inventoryItems.filter((i) => i.quantity > 0).map((i) => ({
+            updateOne: { filter: { _id: i.ingredientId, restaurantId }, update: { $set: { costPerUnit: Math.round((i.amount / i.quantity) * 100) / 100 } } },
+          })));
+        }
       } catch (stockErr) {
         console.error('[createExpense] stock add failed (expense already saved):', stockErr.message);
       }

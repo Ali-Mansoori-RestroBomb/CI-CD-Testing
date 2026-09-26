@@ -25,13 +25,14 @@ import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 
-let mongod, Restaurant, IngredientV2, StockLogV2, Expense, ctrl, flag, ledger;
+let mongod, Restaurant, IngredientV2, Ingredient, StockLogV2, Expense, ctrl, flag, ledger;
 
 before(async () => {
   mongod = await MongoMemoryServer.create({ binary: { systemBinary: process.env.MONGOMS_SYSTEM_BINARY || undefined } });
   await mongoose.connect(mongod.getUri(), { dbName: 'expensesV2StockTest' });
   Restaurant = (await import('../models/Restaurant.js')).default;
   IngredientV2 = (await import('../models/v2/Ingredient.js')).default;
+  Ingredient = (await import('../models/Ingredient.js')).default;
   StockLogV2 = (await import('../models/v2/StockLog.js')).default;
   Expense = (await import('../models/Expense.js')).default;
   ctrl = await import('./expenses.controller.js');
@@ -40,7 +41,7 @@ before(async () => {
 });
 after(async () => { await mongoose.disconnect(); await mongod.stop(); });
 beforeEach(async () => {
-  await Promise.all([Restaurant.deleteMany({}), IngredientV2.deleteMany({}), StockLogV2.deleteMany({}), Expense.deleteMany({})]);
+  await Promise.all([Restaurant.deleteMany({}), IngredientV2.deleteMany({}), Ingredient.deleteMany({}), StockLogV2.deleteMany({}), Expense.deleteMany({})]);
   flag.__clearFlagCache();
 });
 
@@ -171,5 +172,36 @@ describe('expense stock lines on a v2 outlet', () => {
     const rev = await StockLogV2.findOne({ referenceType: 'expense_void' }).lean();
     assert.equal(rev.unitCost, 50);
     assert.equal((await ledger.verifyLedgerInvariant(r._id)).ok, true);
+  });
+
+  it('(h, Task 10) create updates the v2 ingredient cost + costHistory, not legacy costPerUnit', async () => {
+    const r = await Restaurant.create({ name: 'V2', owner: owner(), flags: { inventoryV2: true } });
+    const ing = await IngredientV2.create({ restaurantId: r._id, name: 'Sugar', unit: 'kg', cost: 40 });
+    const res = mockRes();
+    await ctrl.createExpense(req(r._id, {
+      type: 'expense', paymentMode: 'cash', category: String(new mongoose.Types.ObjectId()),
+      inventoryItems: [{ ingredientId: String(ing._id), quantity: 4, amount: 200 }],
+    }), res, (e) => { throw e; });
+    assert.equal(res.statusCode, 201, JSON.stringify(res.body));
+    const updated = await IngredientV2.findById(ing._id).lean();
+    assert.equal(updated.cost, 50);
+    assert.equal(updated.costHistory.length, 1);
+    assert.equal(updated.costHistory[0].cost, 50);
+    assert.equal(updated.costHistory[0].source, 'add_stock');
+    assert.equal(await Ingredient.countDocuments({ costPerUnit: 50 }), 0);
+  });
+
+  it('(i, Task 10) create skips the cost write when the price is unchanged', async () => {
+    const r = await Restaurant.create({ name: 'V2', owner: owner(), flags: { inventoryV2: true } });
+    const ing = await IngredientV2.create({ restaurantId: r._id, name: 'Sugar', unit: 'kg', cost: 50 });
+    const res = mockRes();
+    await ctrl.createExpense(req(r._id, {
+      type: 'expense', paymentMode: 'cash', category: String(new mongoose.Types.ObjectId()),
+      inventoryItems: [{ ingredientId: String(ing._id), quantity: 4, amount: 200 }],
+    }), res, (e) => { throw e; });
+    assert.equal(res.statusCode, 201, JSON.stringify(res.body));
+    const updated = await IngredientV2.findById(ing._id).lean();
+    assert.equal(updated.cost, 50);
+    assert.equal(updated.costHistory.length, 0, 'no new history entry when the price did not change');
   });
 });
