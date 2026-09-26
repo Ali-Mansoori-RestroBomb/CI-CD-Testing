@@ -45,10 +45,8 @@ async def _lookup_ingredient_names(oids: list[str], restaurant_id: str) -> dict[
     db = _get_db()
     if db is None:
         return {}
-    coll = await _ing_coll(db, restaurant_id)
-    if coll is None:
-        return {}
     try:
+        coll = await _ing_coll(db, restaurant_id)
         from bson import ObjectId
         docs = await coll.find(
             {"_id": {"$in": [ObjectId(o) for o in oids]}}, {"name": 1}
