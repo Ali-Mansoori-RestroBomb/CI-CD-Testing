@@ -17,8 +17,9 @@ from src.orchestrator.expected_stock import (
     VARIANCE_THRESHOLD,
     _confidence,
     get_expected_stock,
+    local_day_bounds,
 )
-from tests.conftest import FAKE_RID, FakeDatabase, FakeMongoClient
+from tests.conftest import FAKE_RID, FakeDatabase, FakeMongoClient, LoggingFakeDatabase
 
 
 def _ing(name: str, current_stock: float = 10.0, unit: str = "kg", iid: ObjectId | None = None) -> dict:
@@ -166,3 +167,65 @@ class TestGetExpectedStock:
     def test_max_ingredients_cap_is_200(self):
         """Route-level cap — keep the constant exposed for the route to read."""
         assert MAX_INGREDIENTS == 200
+
+
+class TestLocalDayBounds:
+    """Pure function: naive-UTC (start, end) bounding the outlet-local day."""
+
+    def test_after_local_midnight_rolls_the_utc_day_forward(self):
+        # 2026-09-25 20:00 UTC == 2026-09-26 01:30 IST (already past local midnight).
+        assert local_day_bounds(datetime(2026, 9, 25, 20, 0), "Asia/Kolkata") == (
+            datetime(2026, 9, 25, 18, 30),
+            datetime(2026, 9, 26, 18, 30),
+        )
+
+    def test_before_local_midnight_stays_on_the_same_utc_day(self):
+        # 2026-09-25 10:00 UTC == 2026-09-25 15:30 IST (before that day's local midnight rollover).
+        assert local_day_bounds(datetime(2026, 9, 25, 10, 0), "Asia/Kolkata") == (
+            datetime(2026, 9, 24, 18, 30),
+            datetime(2026, 9, 25, 18, 30),
+        )
+
+
+class TestExpectedStockV2:
+    """expected_stock reads v2 collections on a v2 outlet (Slice 8a Task 16)."""
+
+    @pytest.mark.asyncio
+    async def test_v2_outlet_reads_v2_collections_and_v2_field_names(self):
+        now = datetime(2026, 4, 19, 14, 0, 0)  # Sunday, no local-day rollover vs UTC for Asia/Kolkata
+        ing_id = ObjectId()
+        db = LoggingFakeDatabase({
+            "restaurants": [{"_id": ObjectId(FAKE_RID), "flags": {"inventoryV2": True}}],
+            "ingredients_v2": [{
+                "_id": ing_id,
+                "restaurantId": ObjectId(FAKE_RID),
+                "name": "Paneer",
+                "unit": "kg",
+                "stock": 3.5,
+                "isActive": True,
+            }],
+            "ingredients": [],
+            "dailystocks_v2": [{
+                "restaurantId": ObjectId(FAKE_RID),
+                "date": datetime(now.year, now.month, now.day),
+                "entries": [{"ingredientId": ing_id, "opening": 5}],
+            }],
+            "dailystocks": [],
+            "stocklogs_v2": [],
+            "stocklogs": [],
+        })
+        with patch("src.orchestrator.expected_stock.get_mongo_client", return_value=FakeMongoClient(db)):
+            result = await get_expected_stock(FAKE_RID, at_time=now)
+
+        assert len(result["items"]) == 1
+        item = result["items"][0]
+        assert item["actual_current_stock"] == 3.5
+        assert item["opening_stock"] == 5.0
+
+        # collection-access proof — legacy collections must not be touched on a v2 outlet
+        assert "ingredients" not in db.accessed
+        assert "ingredients_v2" in db.accessed
+        assert "dailystocks" not in db.accessed
+        assert "dailystocks_v2" in db.accessed
+        assert "stocklogs" not in db.accessed
+        assert "stocklogs_v2" in db.accessed

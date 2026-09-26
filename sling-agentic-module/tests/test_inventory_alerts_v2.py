@@ -12,19 +12,7 @@ from bson import ObjectId
 from unittest.mock import patch
 
 from src.orchestrator import inventory_alerts as ia
-from tests.conftest import FAKE_RID, FakeDatabase
-
-
-class LoggingFakeDatabase(FakeDatabase):
-    """FakeDatabase that records every collection name accessed via __getitem__."""
-
-    def __init__(self, collections=None):
-        super().__init__(collections)
-        self.accessed: list[str] = []
-
-    def __getitem__(self, name: str):
-        self.accessed.append(name)
-        return super().__getitem__(name)
+from tests.conftest import FAKE_RID, LoggingFakeDatabase
 
 
 def test_low_stock_reads_v2_when_flag_set():

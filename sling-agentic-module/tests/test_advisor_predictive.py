@@ -6,19 +6,7 @@ from bson import ObjectId
 
 from src.orchestrator import advisor_predictive as AP
 from src.orchestrator.advisor_predictive import days_left, _build_depletion
-from tests.conftest import FAKE_RID, FakeDatabase
-
-
-class LoggingFakeDatabase(FakeDatabase):
-    """FakeDatabase that records every collection name accessed via __getitem__."""
-
-    def __init__(self, collections=None):
-        super().__init__(collections)
-        self.accessed: list[str] = []
-
-    def __getitem__(self, name: str):
-        self.accessed.append(name)
-        return super().__getitem__(name)
+from tests.conftest import FAKE_RID, LoggingFakeDatabase
 
 def test_days_left():
     assert days_left(10, 5) == 2.0

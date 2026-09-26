@@ -5,7 +5,7 @@ from unittest.mock import patch, MagicMock, AsyncMock
 from bson import ObjectId
 
 from src.orchestrator import advice_ledger as al
-from tests.conftest import FAKE_RID, FakeDatabase
+from tests.conftest import FAKE_RID, LoggingFakeDatabase
 
 def _fake_coll(open_docs):
     coll = MagicMock()
@@ -137,18 +137,6 @@ def test_legacy_row_unresolvable_is_dropped_not_shown_raw():
             return await al.review_and_record("r1", [], now=now)
     out = asyncio.run(go())
     assert out["acknowledgments"] == []
-
-
-class LoggingFakeDatabase(FakeDatabase):
-    """FakeDatabase that records every collection name accessed via __getitem__."""
-
-    def __init__(self, collections=None):
-        super().__init__(collections)
-        self.accessed: list[str] = []
-
-    def __getitem__(self, name: str):
-        self.accessed.append(name)
-        return super().__getitem__(name)
 
 
 def test_legacy_row_resolves_name_from_v2_ingredients_when_flag_set():
