@@ -380,8 +380,9 @@ server both from this branch.
 - [ ] 5. Analytics → Operations shows purchase suggestions for a v2 ingredient below par.
 - [ ] 6. Settings → Data export → `inventory.csv` lists v2 ledger rows with names.
 - [ ] 7. Visit `/inventory`, `/inventory/take`, `/inventory/restock`, `/inventory/waste` → All
-      stock. All stock's nav row reaches Daily register, Order supplies, Recipes & mixes and
-      Reports.
+      stock. All stock's nav row reaches Order supplies, Recipes & mixes and Reports. Daily
+      register appears on All stock only once `flags.dailyRegisterV2` is on for the outlet —
+      keep it off (see the cutover checklist below).
 - [ ] 8. Sling chat: "add 2 kg paneer" → All stock shows +2; "log 1 kg waste of paneer" → −1
       with reason other.
 - [ ] 9. Log a stock-purchase expense → ingredient cost updated in All stock → Edit details.
@@ -400,6 +401,9 @@ Carried forward from Slice 7, minus what 8a closed, plus 8a items. Per outlet, i
       Doctor, offers) ships with the Brain, not the server. Deploy server and Brain together.
 - [ ] **Re-release nothing on the agents** — no print-agent / Android change in 8a.
 - [ ] Owner walk above passes on `restrobomb_test`.
+- [ ] **Keep `flags.dailyRegisterV2` off on every live outlet** until the submit-vs-reopen race in
+      `server/src/middleware/requireDailyRegisterV2.js` is closed. The flag stays off from Slice 4
+      on; this just makes it explicit for 8a's cutover.
 
 **Per outlet, before flipping `flags.inventoryV2`:**
 - [ ] Run `backfill-waste-reason-v2.js --restaurant=<id>` dry-run → read `matched`/`unparsed` → `--apply`.
@@ -412,11 +416,18 @@ Carried forward from Slice 7, minus what 8a closed, plus 8a items. Per outlet, i
 - [ ] After any `migrateLedger` run, compare legacy vs migrated row counts —
       `insertMany({ordered:false})` silently drops rows that fail validation (opening balance
       absorbs the gap, so the ledger still sums to live stock).
+- [ ] **One-shot, after the first v2 low-stock/expiry scan runs post-flip:** resolve any still-open
+      `low_stock` / `expiring_stock` notification whose `refId` is not a v2 ingredient `_id`. The
+      scan's self-heal (Task 12) only resolves a legacy ref for a v2 ingredient the v2 query
+      itself returns — it misses a v2 twin with `par` 0, a v2 twin that no longer expires, or any
+      legacy ingredient with no v2 twin at all, so those stay open forever otherwise (final review
+      M5).
 
 **What changes for the outlet at the flip (tell the owner):**
 - [ ] `/inventory`, `/inventory/take`, `/inventory/restock`, `/inventory/waste` land on
-      **All stock**, which now links to **Daily register / Order supplies / Recipes & mixes /
-      Reports** (Task 7). Legacy inventory write endpoints answer 409.
+      **All stock**, which now links to **Order supplies / Recipes & mixes / Reports** (Task 7).
+      Daily register does not appear there until `flags.dailyRegisterV2` is also on — keep it off
+      for now (see "Before the first live cutover"). Legacy inventory write endpoints answer 409.
 - [ ] Open low-stock / expiring-stock notifications from before the flip **self-heal**: the
       first v2 scan after cutover resolves each migrated ingredient's legacy notification and, if
       still low, opens one under the v2 id (Task 12). No manual cleanup.
@@ -435,9 +446,16 @@ Carried forward from Slice 7, minus what 8a closed, plus 8a items. Per outlet, i
 - Connect import (`services/connect/ingest.service.js`) writes legacy `StockLog` — do not run a
   Connect inventory import for a v2 outlet.
 - Onboarding/seed scripts write legacy collections — do not run them against a v2 outlet.
-- Pre-existing `requireDailyRegisterV2` cutover-gate race (submit vs reopen) — noted in Task 12,
-  for final review.
-- Task 15 `advice_ledger.py:48` best-effort break — flagged FINAL REVIEW SHOULD FIX.
+- Pre-existing `requireDailyRegisterV2` cutover-gate race (submit vs reopen) — noted in Task 12;
+  now covered by the "keep `flags.dailyRegisterV2` off" line above instead of blocking this merge.
+- Task 15 `advice_ledger.py:48` best-effort break — fixed (`fix(brain): keep advice_ledger's
+  best-effort contract when source lookup fails`).
+- Deferred review minors, see the final review doc for detail: M2 the order-punch cost-book load
+  for a mix dish is unmeasured; M3 the v2 register reminder isn't plan-gated; M4 v2 "days of
+  stock left" can show negative; M5 the low-stock/expiry self-heal still misses some v2 twins in
+  code (mitigated above by the one-shot cleanup step, not yet fixed in the scan itself); M6 a
+  known-red Brain test (`test_expected_stock` four-week) isn't marked `xfail`; M7 a zero-amount
+  expense line zeroes the v2 ingredient's cost.
 
 ### Step 5 — 8b outline
 
