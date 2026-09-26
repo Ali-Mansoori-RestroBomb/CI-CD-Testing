@@ -5,7 +5,6 @@ import Customer from '../models/Customer.js';
 import UpsellEvent from '../models/UpsellEvent.js';
 import Recipe from '../models/Recipe.js';
 import Ingredient from '../models/Ingredient.js';
-import PurchaseOrder from '../models/PurchaseOrder.js';
 import Restaurant from '../models/Restaurant.js';
 import { dishCostMap } from '../services/dishCostMap.js';
 import { isSingleDay, comparisonYmdRange, businessDayKey, localHour } from '../utils/analyticsPeriod.js';
@@ -13,6 +12,8 @@ import { dateRangeInTZ } from '../utils/dateRange.js';
 import { businessWindow } from '../utils/businessWindow.js';
 import { billKeyAddFields } from '../utils/orderRollup.js';
 import { isItemVoided } from '../services/sessionBill.service.js';
+import { isInventoryV2 } from '../services/v2/inventoryFlag.js';
+import { buildSuggestions } from '../services/v2/reorder.js';
 
 /**
  * Every revenue-shaped handler below counts only SETTLED orders, landing on the
@@ -689,6 +690,24 @@ export async function getMenuMatrix(req, res, next) {
 export async function getPurchaseSuggestions(req, res, next) {
   try {
     const restaurantId = assertOwnerAccess(req);
+
+    if (await isInventoryV2(restaurantId)) {
+      const { groups } = await buildSuggestions(restaurantId);
+      const r2 = (n) => Math.round(n * 100) / 100;
+      const rows = groups.flatMap((g) => g.lines).map((l) => ({
+        ingredientId: l.ingredientId,
+        name: l.name,
+        unit: l.unit,
+        currentStock: l.stock,
+        minimumStock: l.par,
+        costPerUnit: l.unitCost,
+        dailyUsageRate: l.avgDaily,
+        daysOfStockLeft: l.avgDaily > 0 ? Math.round(l.stock / l.avgDaily) : null,
+        suggestedOrderQty: l.qty,
+        estimatedCost: r2((Number(l.qty) || 0) * (Number(l.unitCost) || 0)),
+      })).sort((a, b) => (a.daysOfStockLeft ?? Infinity) - (b.daysOfStockLeft ?? Infinity));
+      return res.json(rows);
+    }
 
     const ingredients = await Ingredient.find({ restaurantId, isActive: true }).lean();
     const recipes = await Recipe.find({ restaurantId }).lean();
