@@ -1,7 +1,11 @@
 import asyncio
 from datetime import datetime, timezone, timedelta
 from unittest.mock import patch, MagicMock, AsyncMock
+
+from bson import ObjectId
+
 from src.orchestrator import advice_ledger as al
+from tests.conftest import FAKE_RID, FakeDatabase
 
 def _fake_coll(open_docs):
     coll = MagicMock()
@@ -111,6 +115,7 @@ def test_legacy_row_without_label_resolves_ingredient_name():
                   "firstSeenAt": now - timedelta(days=2), "dailyLoss": 400, "resolvedAt": None}]
     async def go():
         with patch.object(al, "_coll", return_value=_fake_coll(open_docs)), \
+             patch.object(al, "_get_db", return_value=MagicMock()), \
              patch.object(al, "_ing_coll", return_value=_fake_ing_coll([{"_id": oid, "name": "Maida"}])):
             return await al.review_and_record("r1", [], now=now)
     out = asyncio.run(go())
@@ -127,10 +132,66 @@ def test_legacy_row_unresolvable_is_dropped_not_shown_raw():
                   "firstSeenAt": now - timedelta(days=2), "dailyLoss": 400, "resolvedAt": None}]
     async def go():
         with patch.object(al, "_coll", return_value=_fake_coll(open_docs)), \
+             patch.object(al, "_get_db", return_value=MagicMock()), \
              patch.object(al, "_ing_coll", return_value=_fake_ing_coll([])):
             return await al.review_and_record("r1", [], now=now)
     out = asyncio.run(go())
     assert out["acknowledgments"] == []
+
+
+class LoggingFakeDatabase(FakeDatabase):
+    """FakeDatabase that records every collection name accessed via __getitem__."""
+
+    def __init__(self, collections=None):
+        super().__init__(collections)
+        self.accessed: list[str] = []
+
+    def __getitem__(self, name: str):
+        self.accessed.append(name)
+        return super().__getitem__(name)
+
+
+def test_legacy_row_resolves_name_from_v2_ingredients_when_flag_set():
+    # Real inventory_source path (not mocked _ing_coll) — proves the v2 collection is used.
+    now = datetime(2026, 7, 7, tzinfo=timezone.utc)
+    oid = "6a34779c7461c4c3d8ece946"
+    open_docs = [{"_id": "d1", "itemId": f"stock:{oid}", "category": "stock",
+                  "firstSeenAt": now - timedelta(days=2), "dailyLoss": 400, "resolvedAt": None}]
+    db = LoggingFakeDatabase({
+        "restaurants": [{"_id": ObjectId(FAKE_RID), "flags": {"inventoryV2": True}}],
+        "ingredients_v2": [{"_id": ObjectId(oid), "name": "Maida"}],
+        "ingredients": [],
+    })
+    async def go():
+        with patch.object(al, "_coll", return_value=_fake_coll(open_docs)), \
+             patch.object(al, "_get_db", return_value=db):
+            return await al.review_and_record(FAKE_RID, [], now=now)
+    out = asyncio.run(go())
+    assert len(out["acknowledgments"]) == 1
+    assert "Maida" in out["acknowledgments"][0]
+    assert "ingredients" not in db.accessed
+    assert "ingredients_v2" in db.accessed
+
+
+def test_legacy_row_resolves_name_from_legacy_ingredients_when_flag_unset():
+    now = datetime(2026, 7, 7, tzinfo=timezone.utc)
+    oid = "6a34779c7461c4c3d8ece946"
+    open_docs = [{"_id": "d1", "itemId": f"stock:{oid}", "category": "stock",
+                  "firstSeenAt": now - timedelta(days=2), "dailyLoss": 400, "resolvedAt": None}]
+    db = LoggingFakeDatabase({
+        "restaurants": [{"_id": ObjectId(FAKE_RID)}],
+        "ingredients": [{"_id": ObjectId(oid), "name": "Besan"}],
+        "ingredients_v2": [],
+    })
+    async def go():
+        with patch.object(al, "_coll", return_value=_fake_coll(open_docs)), \
+             patch.object(al, "_get_db", return_value=db):
+            return await al.review_and_record(FAKE_RID, [], now=now)
+    out = asyncio.run(go())
+    assert len(out["acknowledgments"]) == 1
+    assert "Besan" in out["acknowledgments"][0]
+    assert "ingredients_v2" not in db.accessed
+    assert "ingredients" in db.accessed
 
 
 def test_same_ingredient_under_two_prefixes_acks_once():

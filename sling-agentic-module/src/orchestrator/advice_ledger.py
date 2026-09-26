@@ -24,18 +24,28 @@ def _coll():
     return None if client is None else client.get_default_database()["advice_ledger"]
 
 
-def _ing_coll():
+def _get_db():
     from src.config.database import get_mongo_client
     client = get_mongo_client()
-    return None if client is None else client.get_default_database()["ingredients"]
+    return None if client is None else client.get_default_database()
 
 
-async def _lookup_ingredient_names(oids: list[str]) -> dict[str, str]:
+async def _ing_coll(db, restaurant_id):
+    """Ingredients collection for this outlet — legacy or v2 (Slice 8a S12)."""
+    from src.orchestrator.inventory_source import inventory_source
+    src = await inventory_source(db, restaurant_id)
+    return db[src["ingredients"]]
+
+
+async def _lookup_ingredient_names(oids: list[str], restaurant_id: str) -> dict[str, str]:
     """Batch-resolve ingredient ObjectId strings → names (for legacy ledger rows
     saved before labels existed). Best-effort: failures return {}."""
     if not oids:
         return {}
-    coll = _ing_coll()
+    db = _get_db()
+    if db is None:
+        return {}
+    coll = await _ing_coll(db, restaurant_id)
     if coll is None:
         return {}
     try:
@@ -115,7 +125,7 @@ async def review_and_record(restaurant_id: str, items: list[dict], now: datetime
             tail = str(d.get("itemId", "")).split(":", 1)[-1]
             if _OID_RE.match(tail):
                 unlabeled_oids.append(tail)
-    names_by_oid = await _lookup_ingredient_names(unlabeled_oids)
+    names_by_oid = await _lookup_ingredient_names(unlabeled_oids, restaurant_id)
 
     # One ack per subject (stock:<id> and depletion:<id> both track the same
     # ingredient), keeping the longest-standing row's day count; drop anything
