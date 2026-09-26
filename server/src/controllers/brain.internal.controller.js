@@ -17,6 +17,7 @@ import { updateIngredientStock } from '../services/stockMutator.service.js';
 import IngredientV2 from '../models/v2/Ingredient.js';
 import { isInventoryV2 } from '../services/v2/inventoryFlag.js';
 import { applyStockChange, createIngredient as createIngredientV2 } from '../services/v2/stockLedger.service.js';
+import { dishCostMap } from '../services/dishCostMap.js';
 
 /**
  * v2 ingredient lookup for the Brain's stock writes. Ids arrive already
@@ -397,6 +398,28 @@ export async function logIngredientWaste(req, res, next) {
       { source: 'waste_log', referenceType: 'waste_log', note: String(req.body?.note || 'Waste via Sling chat').slice(0, 200) }
     );
     res.json({ name: ing.name, unit: ing.unit, before, after: before - quantity });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * Menu Doctor's cost source on v2 outlets (S11): `dishCostMap` already
+ * dispatches legacy vs v2 and returns a plain `{ menuItemId: cost }` object
+ * either way (v2 unwraps `dishCosts`' `{ cost, byVariant, missing }` down to
+ * `cost` itself), so there is no Map/object branch to handle here — just
+ * round and drop non-positive costs (no recipe, or a recipe that resolved to 0).
+ */
+export async function getDishCosts(req, res, next) {
+  try {
+    const { restaurantId } = req.params;
+    const map = await dishCostMap(restaurantId);
+    const costs = {};
+    for (const [id, cost] of Object.entries(map || {})) {
+      const n = Number(cost) || 0;
+      if (n > 0) costs[String(id)] = Math.round(n * 100) / 100;
+    }
+    res.json({ costs });
   } catch (err) {
     next(err);
   }

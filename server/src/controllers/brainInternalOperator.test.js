@@ -256,3 +256,99 @@ describe('brain-internal operator: v2 outlets (S10)', () => {
     assert.equal(res2.statusCode, 404);
   });
 });
+
+describe('brain-internal: dish costs (S11, Task 14)', () => {
+  let mongod4, Restaurant, Recipe, IngredientV2, RecipeV2, ctrl, __clearFlagCache;
+  const fail = (e) => { throw e; };
+  const mockResDC = () => ({ statusCode: 200, body: null, status(c) { this.statusCode = c; return this; }, json(b) { this.body = b; return this; } });
+  const reqDC = (restaurantId) => ({ params: { restaurantId: String(restaurantId) }, app: { get: () => null }, get: () => 'secret' });
+
+  before(async () => {
+    process.env.PAYMENT_ENCRYPTION_KEY = 'a'.repeat(64); process.env.BRAIN_INTERNAL_SECRET = 'secret';
+    mongod4 = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } }); await mongoose.connect(mongod4.getUri());
+    Restaurant = (await import('../models/Restaurant.js')).default;
+    Recipe = (await import('../models/Recipe.js')).default;
+    IngredientV2 = (await import('../models/v2/Ingredient.js')).default;
+    RecipeV2 = (await import('../models/v2/Recipe.js')).default;
+    ({ __clearFlagCache } = await import('../services/v2/inventoryFlag.js'));
+    ctrl = await import('./brain.internal.controller.js');
+  });
+  after(async () => { await mongoose.disconnect(); await mongod4.stop(); });
+  beforeEach(async () => {
+    await Promise.all([
+      Restaurant.deleteMany({}), Recipe.deleteMany({}),
+      IngredientV2.deleteMany({}), RecipeV2.deleteMany({}),
+    ]);
+    __clearFlagCache();
+  });
+
+  async function v2Restaurant() {
+    return Restaurant.create({
+      name: 'V2 Outlet', slug: 'v2dc-' + Date.now() + '-' + Math.random().toString(36).slice(2),
+      owner: { name: 'O', email: `o-${Date.now()}-${Math.random()}@x.c`, phone: '1', passwordHash: 'h' },
+      plan: { tier: 'growth', isActive: true },
+      flags: { inventoryV2: true },
+    });
+  }
+
+  async function legacyRestaurant() {
+    return Restaurant.create({
+      name: 'Legacy Outlet', slug: 'legdc-' + Date.now() + '-' + Math.random().toString(36).slice(2),
+      owner: { name: 'O', email: `o-${Date.now()}-${Math.random()}@x.c`, phone: '1', passwordHash: 'h' },
+      plan: { tier: 'growth', isActive: true },
+    });
+  }
+
+  test('(S11a) v2 outlet: item-scope recipe of 0.2kg at ₹100/kg (yield 100) costs 20; a dish with no recipe is absent', async () => {
+    const r = await v2Restaurant(); const rid = r._id;
+    const menuItemId = new mongoose.Types.ObjectId();
+    const noRecipeMenuItemId = new mongoose.Types.ObjectId();
+    const ing = await IngredientV2.create({ restaurantId: rid, name: 'Flour', unit: 'kg', cost: 100 });
+    await RecipeV2.create({ restaurantId: rid, scope: 'item', match: String(menuItemId), lines: [{ ingredientId: ing._id, qty: 0.2, unit: 'kg' }] });
+
+    const res = mockResDC();
+    await ctrl.getDishCosts(reqDC(rid), res, fail);
+
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.costs[String(menuItemId)], 20);
+    assert.equal(Object.prototype.hasOwnProperty.call(res.body.costs, String(noRecipeMenuItemId)), false);
+    assert.equal(Object.keys(res.body.costs).length, 1);
+  });
+
+  test('(S11b) legacy outlet: Recipe.calculatedCost is read as-is, unaffected by v2 branch', async () => {
+    const r = await legacyRestaurant(); const rid = r._id;
+    const menuItemId = new mongoose.Types.ObjectId();
+    const ingId = new mongoose.Types.ObjectId();
+    await Recipe.create({ restaurantId: rid, menuItemId, ingredients: [{ ingredientId: ingId, quantity: 1 }], calculatedCost: 15 });
+
+    const res = mockResDC();
+    await ctrl.getDishCosts(reqDC(rid), res, fail);
+
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.costs[String(menuItemId)], 15);
+    assert.equal(Object.keys(res.body.costs).length, 1);
+  });
+
+  test('(S11c) legacy outlet: a zero-cost recipe is excluded (only cost > 0 survives)', async () => {
+    const r = await legacyRestaurant(); const rid = r._id;
+    const menuItemId = new mongoose.Types.ObjectId();
+    const ingId = new mongoose.Types.ObjectId();
+    await Recipe.create({ restaurantId: rid, menuItemId, ingredients: [{ ingredientId: ingId, quantity: 1 }], calculatedCost: 0 });
+
+    const res = mockResDC();
+    await ctrl.getDishCosts(reqDC(rid), res, fail);
+
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(res.body.costs, {});
+  });
+
+  test('(S11d) route: dish-costs is registered on the internal router, behind router-wide requireBrainInternal', async () => {
+    const router = (await import('../routes/brain.internal.routes.js')).default;
+    const authLayerIndex = router.stack.findIndex((l) => !l.route && l.handle === ctrl.requireBrainInternal);
+    const routeLayerIndex = router.stack.findIndex((l) => l.route && l.route.path === '/restaurants/:restaurantId/dish-costs');
+    assert.notEqual(authLayerIndex, -1, 'requireBrainInternal not mounted on the router');
+    assert.notEqual(routeLayerIndex, -1, 'dish-costs route not registered');
+    assert.ok(authLayerIndex < routeLayerIndex, 'auth middleware must be mounted before the route');
+    assert.equal(router.stack[routeLayerIndex].route.methods.get, true);
+  });
+});
