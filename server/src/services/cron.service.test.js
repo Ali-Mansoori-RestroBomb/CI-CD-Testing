@@ -191,14 +191,114 @@ describe('expireManualAvailability', () => {
   });
 
   it('emits the manual-expired event for both engines', async () => {
-    const r = await cutOverOutlet();
-    const espresso = await expiredDish(r._id);
+    const v2r = await cutOverOutlet();
+    const v2Dish = await expiredDish(v2r._id, 'V2 dish');
+    const legacyR = await legacyOutlet();
+    const legacyDish = await expiredDish(legacyR._id, 'Legacy dish');
 
     await expireManualAvailability(new Date());
     await flushEmits();
 
-    const events = emitted.filter((e) => e.event === 'menu:availability_changed'
-      && e.payload?.changes?.some((c) => c.menuItemId === String(espresso._id) && c.reason === 'manual-expired'));
-    assert.ok(events.length >= 1, 'the cron must still announce the expiry itself');
+    const announced = (menuItemId) => emitted.some((e) => e.event === 'menu:availability_changed'
+      && e.payload?.changes?.some((c) => c.menuItemId === String(menuItemId) && c.reason === 'manual-expired'));
+    assert.ok(announced(v2Dish._id), 'the v2 outlet must still announce the expiry itself');
+    assert.ok(announced(legacyDish._id), 'the legacy outlet must still announce the expiry itself');
+  });
+
+  it('two outlets expire together: each is re-derived by its own engine', async () => {
+    // Proves per-outlet branching (one isInventoryV2 call per outlet, not one
+    // for the whole run) and that the 30s flag cache doesn't leak an answer
+    // from one restaurantId onto another in the same loop.
+    const v2r = await cutOverOutlet();
+    const v2Dish = await expiredDish(v2r._id, 'V2 dish');
+    const beans = await ledger.createIngredient(v2r._id, { name: 'Beans', unit: 'kg', stock: 1 });
+    await RecipeV2.create({
+      restaurantId: v2r._id, scope: 'item', match: String(v2Dish._id),
+      lines: [{ ingredientId: beans._id, qty: 18, unit: 'g' }],
+    });
+
+    const legacyR = await legacyOutlet();
+    const legacyDish = await expiredDish(legacyR._id, 'Legacy dish');
+    const legacyBeans = await Ingredient.create({
+      restaurantId: legacyR._id, name: 'Beans', unit: 'kg', currentStock: 1, minimumStock: 0,
+    });
+    await Recipe.create({
+      restaurantId: legacyR._id,
+      menuItemId: legacyDish._id,
+      ingredients: [{ ingredientId: legacyBeans._id, quantity: 18, unit: 'g' }],
+    });
+
+    const result = await expireManualAvailability(new Date());
+    assert.equal(result.count, 2);
+
+    const v2After = await reload(v2Dish._id);
+    assert.equal(v2After.availabilityMode, 'auto');
+    assert.equal(v2After.isAvailable, true, 'ample stock, re-derived by the v2 engine');
+
+    const legacyAfter = await reload(legacyDish._id);
+    assert.equal(legacyAfter.availabilityMode, 'auto');
+    assert.equal(legacyAfter.isAvailable, true, 'ample stock, re-derived by the legacy engine');
+  });
+
+  it('one outlet failing to recompute does not block another outlet in the same run', async () => {
+    // updateMany has already flipped every expired dish (across ALL outlets)
+    // to auto before the per-restaurant loop runs, so a throw partway through
+    // that loop must not stop the remaining outlets from being recomputed —
+    // otherwise a single bad outlet silently stalls every later restaurant's
+    // availability, with no retry, since the dishes no longer match the
+    // expiry query once their mode has flipped.
+    //
+    // The seam: RecipeV2.find is a real Mongoose model static (unlike the
+    // recomputeAvailability/recomputeAvailabilityV2 functions themselves,
+    // which are ESM named imports into cron.service.js and can't be replaced
+    // from outside it), so it can be stubbed to throw for one restaurantId
+    // only and delegate to the real implementation for every other call.
+    const v2r = await cutOverOutlet();
+    const v2Dish = await expiredDish(v2r._id, 'V2 dish (its outlet blows up)');
+    const beans = await ledger.createIngredient(v2r._id, { name: 'Beans', unit: 'kg', stock: 1 });
+    await RecipeV2.create({
+      restaurantId: v2r._id, scope: 'item', match: String(v2Dish._id),
+      lines: [{ ingredientId: beans._id, qty: 18, unit: 'g' }],
+    });
+
+    const legacyR = await legacyOutlet();
+    const legacyDish = await expiredDish(legacyR._id, 'Legacy dish (must still recompute)');
+    const legacyBeans = await Ingredient.create({
+      restaurantId: legacyR._id, name: 'Beans', unit: 'kg', currentStock: 1, minimumStock: 0,
+    });
+    await Recipe.create({
+      restaurantId: legacyR._id,
+      menuItemId: legacyDish._id,
+      ingredients: [{ ingredientId: legacyBeans._id, quantity: 18, unit: 'g' }],
+    });
+
+    const originalFind = RecipeV2.find.bind(RecipeV2);
+    mock.method(RecipeV2, 'find', (query, ...rest) => {
+      if (query && String(query.restaurantId) === String(v2r._id)) {
+        throw new Error('boom: this outlet\'s recipe lookup exploded');
+      }
+      return originalFind(query, ...rest);
+    });
+    const errSpy = mock.method(console, 'error', () => {});
+
+    const result = await expireManualAvailability(new Date());
+
+    assert.equal(result.count, 2, 'both dishes were already flipped to auto by the initial updateMany');
+
+    const v2After = await reload(v2Dish._id);
+    assert.equal(v2After.availabilityMode, 'auto', 'the flip to auto happens before recompute, so it still lands');
+    assert.equal(v2After.isAvailable, false, 'its own recompute threw before writing anything');
+
+    const legacyAfter = await reload(legacyDish._id);
+    assert.equal(legacyAfter.availabilityMode, 'auto');
+    assert.equal(
+      legacyAfter.isAvailable, true,
+      'the other outlet must still be re-derived despite the first one throwing',
+    );
+
+    assert.ok(
+      errSpy.mock.calls.some((c) => c.arguments.some((a) => String(a).includes(String(v2r._id)))),
+      'the failure must be logged with the offending outlet id',
+    );
   });
 });

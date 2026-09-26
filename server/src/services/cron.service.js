@@ -1336,33 +1336,45 @@ export async function expireManualAvailability(now = new Date()) {
   }
 
   for (const [rid, menuItemIds] of byRestaurant.entries()) {
-    // One isInventoryV2 call per outlet, branching which recipe collection +
-    // recompute engine re-derives isAvailable. A cut-over outlet's menu
-    // belongs to services/v2/recomputeAvailability.js and to nothing else —
-    // the legacy Recipe query below would no-op on it anyway (the flag gate
-    // inside recomputeAvailability), but must not even run.
-    if (await isInventoryV2(rid)) {
-      const rules = await RecipeV2.find({ restaurantId: rid, scope: 'item', match: { $in: menuItemIds } })
-        .select('lines.ingredientId')
-        .lean();
-      const ingIds = [
-        ...new Set(rules.flatMap((r) => (r.lines || []).map((l) => String(l.ingredientId)))),
-      ];
-      if (ingIds.length) {
-        await recomputeAvailabilityV2(rid, ingIds);
+    // Each outlet's recompute is independent of every other's, and the
+    // updateMany above already flipped every expired dish — across ALL
+    // outlets — to auto before this loop starts. A throw from one outlet
+    // (a bad isInventoryV2 lookup, a malformed RecipeV2/Recipe row, a
+    // bulkWrite failure inside the recompute) must not stop the rest of the
+    // outlets from being re-derived, and it must not be silently swallowed:
+    // those dishes are already 'auto' and no longer match the expiry query,
+    // so nothing else will ever retry them.
+    try {
+      // One isInventoryV2 call per outlet, branching which recipe collection +
+      // recompute engine re-derives isAvailable. A cut-over outlet's menu
+      // belongs to services/v2/recomputeAvailability.js and to nothing else —
+      // the legacy Recipe query below would no-op on it anyway (the flag gate
+      // inside recomputeAvailability), but must not even run.
+      if (await isInventoryV2(rid)) {
+        const rules = await RecipeV2.find({ restaurantId: rid, scope: 'item', match: { $in: menuItemIds } })
+          .select('lines.ingredientId')
+          .lean();
+        const ingIds = [
+          ...new Set(rules.flatMap((r) => (r.lines || []).map((l) => String(l.ingredientId)))),
+        ];
+        if (ingIds.length) {
+          await recomputeAvailabilityV2(rid, ingIds);
+        }
+      } else {
+        const recipes = await Recipe.find({ restaurantId: rid, menuItemId: { $in: menuItemIds } })
+          .select('ingredients.ingredientId')
+          .lean();
+        const ingIds = [
+          ...new Set(recipes.flatMap((r) => (r.ingredients || []).map((i) => String(i.ingredientId)))),
+        ];
+        if (ingIds.length) {
+          await recomputeAvailability(rid, ingIds);
+        }
       }
-    } else {
-      const recipes = await Recipe.find({ restaurantId: rid, menuItemId: { $in: menuItemIds } })
-        .select('ingredients.ingredientId')
-        .lean();
-      const ingIds = [
-        ...new Set(recipes.flatMap((r) => (r.ingredients || []).map((i) => String(i.ingredientId)))),
-      ];
-      if (ingIds.length) {
-        await recomputeAvailability(rid, ingIds);
-      }
+      emitAvailabilityChange(rid, menuItemIds, 'manual-expired');
+    } catch (err) {
+      console.error(`[cron] Manual availability expiry failed for ${rid}:`, err.message);
     }
-    emitAvailabilityChange(rid, menuItemIds, 'manual-expired');
   }
 
   return { count: expired.length };
