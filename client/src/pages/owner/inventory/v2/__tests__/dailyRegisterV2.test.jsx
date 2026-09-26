@@ -12,7 +12,7 @@
  *      leaves them enabled (Finding 10, whole-slice review)
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 
@@ -25,8 +25,9 @@ vi.mock('../../../../../api/axiosInstance.js', () => ({
   },
 }));
 
+let mockRestaurant = { _id: 'rest-1', name: 'Test Cafe', flags: { inventoryV2: true, dailyRegisterV2: true } };
 vi.mock('../../../../../context/RestaurantContext.jsx', () => ({
-  useRestaurant: () => ({ _id: 'rest-1', name: 'Test Cafe', flags: { inventoryV2: true, dailyRegisterV2: true } }),
+  useRestaurant: () => mockRestaurant,
 }));
 
 import DailyRegisterV2 from '../DailyRegisterV2.jsx';
@@ -60,6 +61,7 @@ const PAYLOAD = {
 beforeEach(() => {
   vi.clearAllMocks();
   mockGet.mockResolvedValue({ data: PAYLOAD });
+  mockRestaurant = { _id: 'rest-1', name: 'Test Cafe', flags: { inventoryV2: true, dailyRegisterV2: true } };
 });
 
 /** The screen renders a <Link> for "see all", so it needs a router in scope. */
@@ -170,5 +172,31 @@ describe('DailyRegisterV2', () => {
     const inputs = screen.getAllByLabelText(/counted/i);
     expect(inputs.length).toBeGreaterThan(0);
     inputs.forEach((el) => expect(el).toBeDisabled());
+  });
+
+  // S5: the register's "today" is timezone ONLY — no businessDayStart — because
+  // the server's register create check (register.controller.js, ymdInTZ) never
+  // looks at businessDayStart either. Using businessToday() here would disagree
+  // with the server it's checked against.
+  describe('today is the outlet timezone, not the browser calendar (S5)', () => {
+    afterEach(() => { vi.useRealTimers(); });
+
+    it('a 17:00 businessDayStart is ignored — the register still rolls at local midnight IST', async () => {
+      mockRestaurant = { ...mockRestaurant, settings: { timezone: 'Asia/Kolkata', businessDayStart: '17:00' } };
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-07-07T19:00:00Z')); // 00:30 IST on the 8th
+      renderScreen();
+      await waitFor(() => expect(mockGet).toHaveBeenCalled());
+      expect(mockGet.mock.calls[0][0]).toContain('/register/2026-07-08');
+    });
+
+    it('a different outlet timezone gets its own local date', async () => {
+      mockRestaurant = { ...mockRestaurant, settings: { timezone: 'America/New_York' } };
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-07-08T02:00:00Z')); // 22:00 the previous day in New York
+      renderScreen();
+      await waitFor(() => expect(mockGet).toHaveBeenCalled());
+      expect(mockGet.mock.calls[0][0]).toContain('/register/2026-07-07');
+    });
   });
 });

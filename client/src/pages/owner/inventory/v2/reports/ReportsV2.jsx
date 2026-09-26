@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useRestaurant } from '../../../../../context/RestaurantContext.jsx';
+import { businessToday } from '../../../../../utils/businessDay.js';
 import { PRESETS, PRESET_LABEL, presetRange } from './range.js';
 import StockReportTab from './StockReportTab.jsx';
 import VarianceTab from './VarianceTab.jsx';
@@ -18,16 +19,17 @@ const TABS = [
 export default function ReportsV2() {
   const restaurant = useRestaurant();
   const rid = restaurant?._id;
+  const today = businessToday(restaurant);
 
   const [tab, setTab] = useState('stock');
   const [preset, setPreset] = useState('this_month');
-  const [range, setRange] = useState(() => presetRange('this_month'));
+  const [range, setRange] = useState(() => presetRange('this_month', today));
   const [rangeError, setRangeError] = useState('');
 
   const choosePreset = (key) => {
     setPreset(key);
     setRangeError('');
-    setRange(presetRange(key));
+    setRange(presetRange(key, businessToday(restaurant)));
   };
 
   const changeCustom = (field, value) => {

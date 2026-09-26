@@ -13,7 +13,7 @@
  *   (h) no emoji anywhere in the rendered tree
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
@@ -29,11 +29,26 @@ vi.mock('../../../../../../api/axiosInstance.js', () => ({
 }));
 
 vi.mock('../../../../../../context/RestaurantContext.jsx', () => ({
-  useRestaurant: () => ({ _id: 'rest-1', flags: { inventoryV2: true } }),
+  useRestaurant: () => ({
+    _id: 'rest-1',
+    flags: { inventoryV2: true },
+    settings: { timezone: 'Asia/Kolkata', businessDayStart: '17:00' },
+  }),
 }));
 
 import ReportsV2 from '../ReportsV2.jsx';
 import { presetRange } from '../range.js';
+
+// 2026-07-07T19:00:00Z == 00:30 IST on the 8th, which is still the 7th's
+// business day for a 17:00 businessDayStart outlet — so "today" here must
+// resolve to 2026-07-07, not the browser's calendar date (M3).
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-07-07T19:00:00Z'));
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 const ROWS = [
   {
@@ -67,7 +82,7 @@ describe('ReportsV2', () => {
     mockGet.mockResolvedValue({ data: PAYLOAD });
     render(<ReportsV2 />);
 
-    const expected = presetRange('this_month', new Date());
+    const expected = presetRange('this_month', '2026-07-07');
     await waitFor(() => expect(mockGet).toHaveBeenCalledWith(
       '/restaurants/rest-1/inventory/v2/reports/stock',
       { params: { from: expected.from, to: expected.to } },
@@ -111,7 +126,7 @@ describe('ReportsV2', () => {
     await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(1));
 
     await userEvent.click(screen.getByRole('button', { name: /^yesterday$/i }));
-    const yest = presetRange('yesterday', new Date());
+    const yest = presetRange('yesterday', '2026-07-07');
     await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(2));
     expect(mockGet).toHaveBeenLastCalledWith(
       '/restaurants/rest-1/inventory/v2/reports/stock',

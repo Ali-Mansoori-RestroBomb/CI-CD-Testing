@@ -20,11 +20,10 @@ function longDate(key) {
   });
 }
 
-/** Today in the browser's own calendar, as YYYY-MM-DD. */
-function todayKey() {
-  const d = new Date();
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+/** Today at the outlet — timezone only, the same rule the server's register create check uses (S5). */
+function todayKey(restaurant) {
+  const tz = restaurant?.settings?.timezone || 'Asia/Kolkata';
+  return new Date().toLocaleDateString('en-CA', { timeZone: tz });
 }
 
 /**
@@ -55,7 +54,7 @@ function todayKey() {
 export default function DailyRegisterV2() {
   const restaurant = useRestaurant();
   const rid = restaurant?._id;
-  const [date] = useState(todayKey);
+  const [date] = useState(() => todayKey(restaurant));
 
   const role = useAuthStore((s) => s.user?.role);
 
