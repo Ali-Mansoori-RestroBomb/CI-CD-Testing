@@ -5,7 +5,7 @@ Spec: `docs/superpowers/specs/2026-08-06-inventory-redesign-design.md` (§3, §5
 record `slice-7-reports--progress.md` and `slice-7-reports--legacy-survey.md` (R7, R9, R10).
 Worktree: `~/Desktop/restrobomb.worktrees/inventory-redesign`, branch `feat/inventory-redesign`.
 Start HEAD `c07dedb5` (plan commit; Slice 7 ended `47b7a8bf`). Slice code ends at `16ff16be`
-(Task 18); this note (Task 19) adds one docs commit on top. Nothing pushed.
+(Task 18); Task 19 docs `165dafa8`; final-review fixes end at `fd3c97c6`. Nothing pushed.
 
 User decisions taken 2026-09-26: Slice 8 is split into **8a** (this slice — cutover
 readiness, everything flag-gated, legacy outlets unchanged) and **8b** (later — delete legacy,
@@ -450,7 +450,7 @@ Carried forward from Slice 7, minus what 8a closed, plus 8a items. Per outlet, i
   now covered by the "keep `flags.dailyRegisterV2` off" line above instead of blocking this merge.
 - Task 15 `advice_ledger.py:48` best-effort break — fixed (`fix(brain): keep advice_ledger's
   best-effort contract when source lookup fails`).
-- Deferred review minors, see the final review doc for detail: M2 the order-punch cost-book load
+- Deferred review minors (final review below): M2 the order-punch cost-book load
   for a mix dish is unmeasured; M3 the v2 register reminder isn't plan-gated; M4 v2 "days of
   stock left" can show negative; M5 the low-stock/expiry self-heal still misses some v2 twins in
   code (mitigated above by the one-shot cleanup step, not yet fixed in the scan itself); M6 a
@@ -460,3 +460,25 @@ Carried forward from Slice 7, minus what 8a closed, plus 8a items. Per outlet, i
 ### Step 5 — 8b outline
 
 `docs/superpowers/specs/2026-09-26-inventory-slice-8b-retire-outline.md`.
+
+## Final review
+
+Whole slice `c07dedb5..165dafa8`, Opus. **With fixes: 0 Critical, 2 Important, 7 Minor.**
+
+- **I1** — All stock's Daily register link was dead on v2 outlets without `dailyRegisterV2`
+  (every live outlet). Fixed `8b21ac29`: link shows only with the flag; tests both states.
+- **I2** — v2 `inventory.csv` had a blank `unit` for rows written after cutover (ledger rows
+  carry no unit). Fixed `db347083`: unit from `IngredientV2`; R9 fixture no longer fakes it.
+- **M1** — `advice_ledger.py` lookup outside the `try`. Fixed `f0a6542e`.
+- Checklist corrected and extended (keep `dailyRegisterV2` off; one-shot stale-notification
+  cleanup) `fd3c97c6`.
+- M2–M7 deferred (listed under "Still open" above). Ruling: none blocks an `inventoryV2`
+  cutover; M3 is latent until `dailyRegisterV2` flips — cost if wrong: odd numbers on those
+  edges until a follow-up.
+- Every other ledger minor triaged "can wait". Worth doing before the first live cutover:
+  Sling chat's `findV2Ingredient` should filter `isActive: true` (adding stock to an archived row
+  is confusing).
+
+Scoped re-review of `165dafa8..fd3c97c6`: all four addressed, no new breakage. Tests after
+fixes: client 31/31 (touched files), server dataExport 22/22, Brain 1227 pass / 22 fail = the
+pre-slice baseline set exactly.
