@@ -18,7 +18,7 @@ import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 
-let mongod, Restaurant, __clearFlagCache;
+let mongod, Restaurant, Ingredient, PackagingRule, __clearFlagCache;
 
 before(async () => {
   mongod = await MongoMemoryServer.create({
@@ -26,6 +26,8 @@ before(async () => {
   });
   await mongoose.connect(mongod.getUri(), { dbName: 'legacyInventoryV2RefusalTest' });
   ({ default: Restaurant } = await import('../models/Restaurant.js'));
+  ({ default: Ingredient } = await import('../models/Ingredient.js'));
+  ({ default: PackagingRule } = await import('../models/PackagingRule.js'));
   ({ __clearFlagCache } = await import('../services/v2/inventoryFlag.js'));
 });
 
@@ -115,9 +117,60 @@ describe('(S9) legacy inventory writes refuse a v2 outlet', () => {
       const res = mockRes();
       await mod[handlerName](reqFor(restaurant, extraParams), res, (e) => { throw e; });
       assert.equal(res.statusCode, 409, `${label}: expected 409, got ${res.statusCode} (${JSON.stringify(res.body)})`);
-      assert.match(res.body.error, /new inventory/i);
+      // All 20 handlers in this file are NEW guards (brief Step 5) and must use
+      // the exact shared message, not the inventory.controller.js default
+      // ("...Record deliveries from Order supplies...") which is wrong for a
+      // recipe/packaging/link/par endpoint. The 8 pre-existing guards
+      // (stock-take, PO receive, quick-purchase, produce, waste, daily-stock x3)
+      // keep their own messages and are covered by v2/legacyRefusal.test.js.
+      assert.equal(res.body.error, 'This outlet is on the new inventory.', `${label}: wrong refusal message`);
     });
   }
+
+  // An empty-body refusal proves the guard fires, but not that it fires before
+  // any write — a handler that raced a write in before returning 409 would
+  // still pass every case above. These two seed a real document, refuse the
+  // write on a v2 outlet, then assert the document is untouched.
+  it('deleteIngredient on a v2 outlet refuses with 409 and leaves the Ingredient in place', async () => {
+    const restaurant = await v2Restaurant();
+    const ing = await Ingredient.create({
+      restaurantId: restaurant._id, name: 'Tomato', unit: 'kg', currentStock: 5,
+    });
+    const { deleteIngredient } = await import('../controllers/inventory.controller.js');
+    const res = mockRes();
+    await deleteIngredient(
+      reqFor(restaurant, { ingredientId: () => ing._id }),
+      res,
+      (e) => { throw e; },
+    );
+    assert.equal(res.statusCode, 409);
+    assert.equal(res.body.error, 'This outlet is on the new inventory.');
+    const stillThere = await Ingredient.findById(ing._id).lean();
+    assert.ok(stillThere, 'the Ingredient must not have been deleted');
+    assert.equal(stillThere.name, 'Tomato');
+  });
+
+  it('deletePackagingRule on a v2 outlet refuses with 409 and leaves the PackagingRule in place', async () => {
+    const restaurant = await v2Restaurant();
+    const rule = await PackagingRule.create({
+      restaurantId: restaurant._id,
+      name: 'Carry bag',
+      scope: 'bill',
+      items: [{ ingredientId: new mongoose.Types.ObjectId(), quantity: 1 }],
+    });
+    const { deletePackagingRule } = await import('../controllers/packagingRule.controller.js');
+    const res = mockRes();
+    await deletePackagingRule(
+      reqFor(restaurant, { ruleId: () => rule._id }),
+      res,
+      (e) => { throw e; },
+    );
+    assert.equal(res.statusCode, 409);
+    assert.equal(res.body.error, 'This outlet is on the new inventory.');
+    const stillThere = await PackagingRule.findById(rule._id).lean();
+    assert.ok(stillThere, 'the PackagingRule must not have been deleted');
+    assert.equal(stillThere.name, 'Carry bag');
+  });
 
   for (const [label, handlerName, modPath, extraParams] of HANDLERS) {
     it(`${label} is not blocked on a legacy outlet (flag off)`, async () => {
