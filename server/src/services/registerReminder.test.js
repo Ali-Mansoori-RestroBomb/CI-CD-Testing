@@ -213,28 +213,42 @@ describe('sendRegisterReminders', () => {
     assert.deepEqual(phones, [legacy.owner.phone, v2.owner.phone].sort());
   });
 
-  it('one outlet failing does not stop reminders for the rest of the fleet', async () => {
+  it('one outlet failing a lookup does not stop reminders for the rest of the fleet', async () => {
+    // M2: the failure must come from a LOOKUP inside the per-outlet try, not
+    // from `send` — the inner try/catch around `send` already swallows a
+    // throw there, so a `send`-throwing test never reaches the outer
+    // per-outlet catch this test exists to exercise. An invalid IANA zone
+    // makes `ymdInTZ`'s Intl.DateTimeFormat construction throw instead.
     const legacy = await legacyOutlet();
-    const v2 = await v2Outlet();
-    // No timezone set is fine (falls back); force a failure via a corrupt owner
-    // phone-less v2 outlet won't throw — instead simulate a throwing send for
-    // one recipient and confirm the other still gets called.
-    let calls = 0;
-    const send = async (phone) => {
-      calls += 1;
-      if (phone === legacy.owner.phone) throw new Error('boom');
-    };
+    const brokenV2 = await v2Outlet({ timezone: 'Not/AZone' });
+    const healthyV2 = await v2Outlet();
     await IngredientV2.create({
-      restaurantId: v2._id,
+      restaurantId: brokenV2._id,
       name: 'Beans',
+      unit: 'kg',
+      stock: 5,
+      isActive: true,
+      countCadence: 'weekly',
+      lastCountedAt: null, // due, so the v2 branch reaches ymdInTZ before erroring
+    });
+    await IngredientV2.create({
+      restaurantId: healthyV2._id,
+      name: 'Flour',
       unit: 'kg',
       stock: 5,
       isActive: true,
       countCadence: 'weekly',
       lastCountedAt: null,
     });
+    const { send, calls } = spySend();
 
     await assert.doesNotReject(sendRegisterReminders(new Date(), { send }));
-    assert.equal(calls, 2);
+
+    const phones = calls.map((c) => c.phone).sort();
+    assert.deepEqual(
+      phones,
+      [legacy.owner.phone, healthyV2.owner.phone].sort(),
+      'the legacy outlet and the healthy v2 outlet are still reminded despite brokenV2 throwing mid-loop',
+    );
   });
 });

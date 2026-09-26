@@ -1,4 +1,4 @@
-import { describe, it, before, after, beforeEach } from 'node:test';
+import { describe, it, before, after, beforeEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
@@ -28,6 +28,7 @@ after(async () => {
 });
 
 beforeEach(async () => {
+  mock.restoreAll();
   for (const coll of Object.values(mongoose.connection.collections)) {
     await coll.deleteMany({});
   }
@@ -308,5 +309,168 @@ describe('notificationCron.service — v2 outlets (Task 12)', () => {
 
     const v2Notif = notifs.find((n) => String(n.refId) === String(v2Expiring._id));
     assert.equal(v2Notif.deepLink, '/inventory/stock');
+  });
+});
+
+describe('notificationCron.service — fix round 1 (I1, M1)', () => {
+  function ownerFixture() {
+    return {
+      name: 'Owner',
+      email: `owner-${Date.now()}-${Math.random()}@example.com`,
+      phone: '9999999999',
+      passwordHash: 'x',
+    };
+  }
+
+  async function v2Outlet() {
+    const Restaurant = mongoose.model('Restaurant');
+    return Restaurant.create({ name: 'V2 outlet', owner: ownerFixture(), flags: { inventoryV2: true } });
+  }
+
+  // I1: a v2 ingredient's `legacyId` points at the pre-cutover Ingredient
+  // `_id` the same shelf item used to notify under. The legacy scan never
+  // visits a v2 outlet any more, so only the v2 loop itself can ever resolve
+  // that old reference — it must, every time it looks at that ingredient,
+  // regardless of whether the v2 side is itself open or resolved.
+  it('scanLowStock: resolves the pre-cutover legacy notification and leaves exactly the v2 one open', async () => {
+    const { scanLowStock } = await import('./notificationCron.service.js');
+    const Notification = mongoose.model('Notification');
+    const IngredientV2 = mongoose.model('IngredientV2');
+
+    const rest = await v2Outlet();
+    const legacyIngredientId = new mongoose.Types.ObjectId();
+
+    // Notification open before cutover, keyed to the legacy ingredient's _id.
+    await Notification.create({
+      restaurantId: rest._id,
+      type: 'low_stock',
+      title: 'Low stock — Tomatoes',
+      body: '1/5 kg',
+      severity: 'warning',
+      refType: 'ingredient',
+      refId: legacyIngredientId,
+      status: 'unread',
+    });
+
+    // The migrated row: new _id, legacyId points back, still below par.
+    const v2Ing = await IngredientV2.create({
+      restaurantId: rest._id,
+      name: 'Tomatoes',
+      unit: 'kg',
+      stock: 1,
+      par: 5,
+      isActive: true,
+      legacyId: legacyIngredientId,
+    });
+
+    await scanLowStock(fakeIo);
+
+    const legacyNotif = await Notification.findOne({ refId: legacyIngredientId }).lean();
+    assert.equal(legacyNotif.status, 'resolved', 'the pre-cutover legacy notification is resolved');
+
+    const open = await Notification.find({ restaurantId: rest._id, type: 'low_stock', status: { $ne: 'resolved' } }).lean();
+    assert.equal(open.length, 1, 'exactly one open low_stock notification remains');
+    assert.equal(String(open[0].refId), String(v2Ing._id), 'the surviving open notification is the v2 one');
+  });
+
+  it('scanLowStock: legacy ref is resolved even when the v2 ingredient is itself back above par', async () => {
+    const { scanLowStock } = await import('./notificationCron.service.js');
+    const Notification = mongoose.model('Notification');
+    const IngredientV2 = mongoose.model('IngredientV2');
+
+    const rest = await v2Outlet();
+    const legacyIngredientId = new mongoose.Types.ObjectId();
+    await Notification.create({
+      restaurantId: rest._id, type: 'low_stock', title: 'Low stock — Onions', body: '1/5 kg',
+      severity: 'warning', refType: 'ingredient', refId: legacyIngredientId, status: 'unread',
+    });
+    await IngredientV2.create({
+      restaurantId: rest._id, name: 'Onions', unit: 'kg', stock: 10, par: 5, isActive: true,
+      legacyId: legacyIngredientId,
+    });
+
+    await scanLowStock(fakeIo);
+
+    const legacyNotif = await Notification.findOne({ refId: legacyIngredientId }).lean();
+    assert.equal(legacyNotif.status, 'resolved', 'legacy ref resolved even though the v2 side never opened one');
+
+    const open = await Notification.find({ restaurantId: rest._id, type: 'low_stock', status: { $ne: 'resolved' } }).lean();
+    assert.equal(open.length, 0, 'no open low_stock left for this outlet');
+  });
+
+  it('scanExpiringStock: resolves the pre-cutover legacy notification and leaves exactly the v2 one open', async () => {
+    const { scanExpiringStock } = await import('./notificationCron.service.js');
+    const Notification = mongoose.model('Notification');
+    const IngredientV2 = mongoose.model('IngredientV2');
+
+    const rest = await v2Outlet();
+    const legacyIngredientId = new mongoose.Types.ObjectId();
+    const soon = new Date(Date.now() + 2 * 86400000);
+
+    await Notification.create({
+      restaurantId: rest._id, type: 'expiring_stock', title: 'Expiring — Cream', body: 'expires soon',
+      severity: 'warning', refType: 'ingredient', refId: legacyIngredientId, status: 'unread',
+    });
+    const v2Ing = await IngredientV2.create({
+      restaurantId: rest._id, name: 'Cream', unit: 'L', stock: 3, par: 0, isActive: true,
+      expiryDate: soon, legacyId: legacyIngredientId,
+    });
+
+    await scanExpiringStock(fakeIo);
+
+    const legacyNotif = await Notification.findOne({ refId: legacyIngredientId }).lean();
+    assert.equal(legacyNotif.status, 'resolved');
+
+    const open = await Notification.find({ restaurantId: rest._id, type: 'expiring_stock', status: { $ne: 'resolved' } }).lean();
+    assert.equal(open.length, 1);
+    assert.equal(String(open[0].refId), String(v2Ing._id));
+  });
+
+  // M1: error isolation.
+  it('scanLowStock: a legacy-branch failure does not stop the v2 branch from running', async () => {
+    const { scanLowStock } = await import('./notificationCron.service.js');
+    const Ingredient = mongoose.model('Ingredient');
+    const IngredientV2 = mongoose.model('IngredientV2');
+    const Notification = mongoose.model('Notification');
+
+    await mongoose.model('Restaurant').create({ name: 'Legacy outlet', owner: ownerFixture() });
+    const v2Rest = await v2Outlet();
+    await IngredientV2.create({
+      restaurantId: v2Rest._id, name: 'Beans', unit: 'kg', stock: 1, par: 5, isActive: true,
+    });
+
+    mock.method(Ingredient, 'find', () => { throw new Error('boom: legacy query exploded'); });
+    const errSpy = mock.method(console, 'error', () => {});
+
+    await scanLowStock(fakeIo);
+
+    const notifs = await Notification.find({ type: 'low_stock', restaurantId: v2Rest._id }).lean();
+    assert.equal(notifs.length, 1, 'the v2 branch still ran and notified despite the legacy branch throwing');
+    assert.ok(errSpy.mock.calls.length > 0, 'the legacy failure was logged, not swallowed silently');
+  });
+
+  it('scanLowStock: one ingredient failing to notify does not stop the rest of the v2 scan', async () => {
+    const { scanLowStock } = await import('./notificationCron.service.js');
+    const IngredientV2 = mongoose.model('IngredientV2');
+    const Notification = mongoose.model('Notification');
+
+    const rest = await v2Outlet();
+    await IngredientV2.create({ restaurantId: rest._id, name: 'Aaa Fails', unit: 'kg', stock: 1, par: 5, isActive: true });
+    await IngredientV2.create({ restaurantId: rest._id, name: 'Zzz Succeeds', unit: 'kg', stock: 1, par: 5, isActive: true });
+
+    const originalCreate = Notification.create.bind(Notification);
+    let calls = 0;
+    mock.method(Notification, 'create', async (doc) => {
+      calls += 1;
+      if (calls === 1) throw new Error('boom: first insert exploded');
+      return originalCreate(doc);
+    });
+    const errSpy = mock.method(console, 'error', () => {});
+
+    await scanLowStock(fakeIo);
+
+    const notifs = await Notification.find({ type: 'low_stock', restaurantId: rest._id }).lean();
+    assert.equal(notifs.length, 1, 'the second ingredient still notified despite the first one throwing');
+    assert.ok(errSpy.mock.calls.length > 0, 'the per-ingredient failure was logged');
   });
 });
