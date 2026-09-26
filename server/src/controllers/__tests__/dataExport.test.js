@@ -196,12 +196,15 @@ test('(R9) v2 outlet: inventory.csv is built from the v2 stock ledger, formula-g
   isInventoryV2.mockResolvedValueOnce(true);
   StockLogV2.find.mockReturnValue({
     sort: () => ({
+      // No `unit` on the ledger row — real rows written by applyStockChange
+      // never carry one (only rows the migration script carried over do).
+      // Fix round 1, Finding I2: the export must fall back to the
+      // ingredient's own unit rather than emit a blank column.
       lean: () => Promise.resolve([{
         createdAt: new Date('2026-09-01T10:00:00Z'),
         ingredientId: 'i1',
         type: 'waste',
         quantity: -2,
-        unit: 'kg',
         unitCost: 30,
         referenceType: 'waste_log',
         reason: 'spoilage',
@@ -211,7 +214,7 @@ test('(R9) v2 outlet: inventory.csv is built from the v2 stock ledger, formula-g
   });
   IngredientV2.find.mockReturnValue({
     select: () => ({
-      lean: () => Promise.resolve([{ _id: 'i1', name: 'Tomato' }]),
+      lean: () => Promise.resolve([{ _id: 'i1', name: 'Tomato', unit: 'kg' }]),
     }),
   });
 
@@ -230,6 +233,8 @@ test('(R9) v2 outlet: inventory.csv is built from the v2 stock ledger, formula-g
 
   expect(csv.startsWith('date,ingredient,unit,type,quantity,unitCost,referenceType,legacyReferenceType,reason,note,referenceId')).toBe(true);
   expect(csv).toContain('Tomato');
+  // The ingredient's unit fills the ledger row's blank `unit` column.
+  expect(csv).toContain('Tomato,kg,waste');
   // formula-guarded note cell, same convention as the other guard tests
   expect(csv).toContain("'=cmd");
 });

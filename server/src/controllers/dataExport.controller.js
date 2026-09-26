@@ -74,23 +74,30 @@ export async function exportData(req, res) {
   let inventoryCount;
   if (await isInventoryV2(req.user.restaurantId)) {
     const logs = await StockLogV2.find({ restaurantId: req.user.restaurantId }).sort({ createdAt: 1 }).lean();
-    const names = new Map(
-      (await IngredientV2.find({ restaurantId: req.user.restaurantId }).select('name').lean())
-        .map((i) => [String(i._id), i.name]),
+    const ingredients = new Map(
+      (await IngredientV2.find({ restaurantId: req.user.restaurantId }).select('name unit').lean())
+        .map((i) => [String(i._id), i]),
     );
-    const rows = logs.map((l) => ({
-      date: l.createdAt ? new Date(l.createdAt).toISOString() : '',
-      ingredient: names.get(String(l.ingredientId)) || '',
-      unit: l.unit,
-      type: l.type,
-      quantity: l.quantity,
-      unitCost: l.unitCost ?? '',
-      referenceType: l.referenceType,
-      legacyReferenceType: l.legacyReferenceType || '',
-      reason: l.reason || '',
-      note: l.note || '',
-      referenceId: l.referenceId ? String(l.referenceId) : '',
-    }));
+    const rows = logs.map((l) => {
+      const ing = ingredients.get(String(l.ingredientId));
+      return {
+        date: l.createdAt ? new Date(l.createdAt).toISOString() : '',
+        ingredient: ing?.name || '',
+        // `applyStockChange` never writes `unit` on a ledger row — only rows
+        // carried over by the migration script do. Fall back to the
+        // ingredient's current unit so real post-cutover rows aren't blank
+        // (fix round 1, Finding I2).
+        unit: l.unit || ing?.unit || '',
+        type: l.type,
+        quantity: l.quantity,
+        unitCost: l.unitCost ?? '',
+        referenceType: l.referenceType,
+        legacyReferenceType: l.legacyReferenceType || '',
+        reason: l.reason || '',
+        note: l.note || '',
+        referenceId: l.referenceId ? String(l.referenceId) : '',
+      };
+    });
     archive.append(
       stringify(
         rows.map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, csvSafe(v)]))),
