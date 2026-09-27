@@ -458,6 +458,70 @@ describe('migrateRecipes', () => {
     assert.match(res.partial[0].detail, /2 of its 3 lines/);
   });
 
+  const shake = (option) => MenuItem.create({
+    restaurantId: RID, category: 'Shakes', name: 'Mango shake', price: 90,
+    priceVariants: [{ key: 'small', label: 'Small', price: 90 }, { key: 'large', label: 'Large', price: 120 }],
+    modifierGroups: [{ id: 'g1', name: 'Add-ons', options: [{ id: 'o1', price: 20, ...option }] }],
+  });
+  const shape = (r) => r.lines.map((l) => [String(l.ingredientId), l.qty, l.when?.variantKey ?? null]);
+
+  it('(o) size-specific add-on links become size-conditioned option lines', async () => {
+    const s = await seedIngredient('Small mango packet');
+    const l = await seedIngredient('Large mango packet');
+    await shake({ label: 'Mango', variantLinks: [
+      { variantKey: 'small', ingredientId: s.legacy._id, quantity: 1, unit: 'kg' },
+      { variantKey: 'large', ingredientId: l.legacy._id, quantity: 1, unit: 'kg' },
+    ] });
+    const res = await mig.migrateRecipes(RID);
+    const r = await RecipeV2.findOne({ restaurantId: RID, scope: 'option', match: 'Mango' }).lean();
+    assert.ok(r, 'an option with only variantLinks must not be skipped');
+    assert.deepEqual(shape(r), [[String(s.v2._id), 1, 'small'], [String(l.v2._id), 1, 'large']]);
+    assert.equal(res.partial.length, 0);
+  });
+
+  it('(p) variantLinks plus a generic link: sizes migrate, the generic link is reported not converted', async () => {
+    const s = await seedIngredient('Small mango packet');
+    const l = await seedIngredient('Large mango packet');
+    const pulp = await seedIngredient('Mango pulp');
+    await shake({
+      label: 'Mango',
+      ingredientLink: { ingredientId: pulp.legacy._id, quantity: 50, unit: 'g' },
+      variantLinks: [
+        { variantKey: 'small', ingredientId: s.legacy._id, quantity: 1, unit: 'kg' },
+        { variantKey: 'large', ingredientId: l.legacy._id, quantity: 1, unit: 'kg' },
+      ],
+    });
+    const res = await mig.migrateRecipes(RID);
+    const r = await RecipeV2.findOne({ restaurantId: RID, scope: 'option', match: 'Mango' }).lean();
+    assert.deepEqual(shape(r), [[String(s.v2._id), 1, 'small'], [String(l.v2._id), 1, 'large']]);
+    assert.equal(res.partial.length, 1);
+    assert.equal(res.partial[0].reason, 'option_generic_link_with_sizes');
+    assert.equal(res.partial[0].ref, 'Mango');
+  });
+
+  it('(q) an option with no links of any kind is still skipped', async () => {
+    await shake({ label: 'Less sugar' });
+    const res = await mig.migrateRecipes(RID);
+    assert.equal(await RecipeV2.countDocuments({ restaurantId: RID, scope: 'option' }), 0);
+    assert.equal(res.partial.length, 0);
+    assert.equal(res.dropped.length, 0);
+  });
+
+  it('(r) a sized link pointing at an unmigrated ingredient is dropped, the other size still converts', async () => {
+    const l = await seedIngredient('Large mango packet');
+    const orphan = new mongoose.Types.ObjectId();
+    await shake({ label: 'Mango', variantLinks: [
+      { variantKey: 'small', ingredientId: orphan, quantity: 1, unit: 'kg' },
+      { variantKey: 'large', ingredientId: l.legacy._id, quantity: 1, unit: 'kg' },
+    ] });
+    const res = await mig.migrateRecipes(RID);
+    const r = await RecipeV2.findOne({ restaurantId: RID, scope: 'option', match: 'Mango' }).lean();
+    assert.ok(r, 'the resolvable size line still converts');
+    assert.deepEqual(shape(r), [[String(l.v2._id), 1, 'large']], 'only the mapped size survived, correctly paired');
+    assert.equal(res.partial.length, 1);
+    assert.equal(res.partial[0].reason, 'ingredient_not_migrated');
+  });
+
   describe('conditioned packaging rules', () => {
     it('(a) a variant-conditioned dish rule migrates onto the line', async () => {
       const { legacy: ing } = await seedIngredient('Small bowl');

@@ -329,7 +329,8 @@ export async function migrateRecipes(restaurantId) {
         if (!o.label || seenOptionLabels.has(o.label)) continue;
         const link = o.ingredientLink;
         const prepId = o.preparationId;
-        if (!link?.ingredientId && !prepId) continue;
+        const sized = (o.variantLinks || []).filter((v) => v?.variantKey && v?.ingredientId);
+        if (!link?.ingredientId && !prepId && !sized.length) continue;
         seenOptionLabels.add(o.label);
 
         // The legacy engine fires BOTH the preparation BOM and the ingredientLink
@@ -340,14 +341,36 @@ export async function migrateRecipes(restaurantId) {
         // A preparation is a made ingredient now, so the option consumes one unit
         // of the mix itself — the mix's own BOM is a separate production rule.
         if (prepId) sourceLines.push({ ingredientId: prepId, quantity: 1 });
-        if (link?.ingredientId) {
+        // Legacy resolveOptionStockLink: a sized line uses ONLY its size's link;
+        // the generic link is the no-size fallback. v2 has no "only when unsized"
+        // condition, so with sizes present the generic link is reported, not
+        // converted — it is deliberately excluded from sourceLines so it never
+        // counts toward a "lost line" below.
+        if (link?.ingredientId && !sized.length) {
           sourceLines.push({ ingredientId: link.ingredientId, quantity: link.quantity, unit: link.unit });
         }
 
-        const lines = mapLines(sourceLines, idMap);
-        const lost = sourceLines.length - lines.length;
+        // mapLines drops unmapped ingredients, so pairing sized[] to its output
+        // by index would misalign a size onto the wrong ingredient the moment one
+        // link doesn't map — resolve each size's line on its own instead.
+        const sizedLines = [];
+        for (const v of sized) {
+          const [l] = mapLines([{ ingredientId: v.ingredientId, quantity: v.quantity, unit: v.unit }], idMap);
+          if (l) sizedLines.push({ ...l, when: { orderType: null, variantKey: v.variantKey } });
+        }
+
+        const lines = [...mapLines(sourceLines, idMap), ...sizedLines];
+        const lost = sourceLines.length + sized.length - lines.length;
+        if (link?.ingredientId && sized.length) {
+          partial.push({
+            reason: 'option_generic_link_with_sizes',
+            ref: o.label,
+            detail: `Add-on "${o.label}": size-specific stock moved; the no-size fallback was not, because v2 cannot express "only when no size". Check unsized dishes that use this add-on.`,
+          });
+        }
         if (lines.length) {
-          await upsert('option', o.label, lines, 1, prepId ? 'preparation_link' : 'ingredient_link', null);
+          const legacySource = sized.length && !prepId ? 'variant_link' : (prepId ? 'preparation_link' : 'ingredient_link');
+          await upsert('option', o.label, lines, 1, legacySource, null);
           // The rule converted, so it counts as `actual` in Task 11's gate — but
           // a line went missing. Record it in `partial` (which the gate ignores)
           // so the loss surfaces in the operator's report instead of vanishing.
@@ -355,7 +378,7 @@ export async function migrateRecipes(restaurantId) {
             partial.push({
               reason: 'ingredient_not_migrated',
               ref: o.label,
-              detail: `Add-on "${o.label}" converted, but ${lost} of its ${sourceLines.length} lines point at a missing ingredient or mix`,
+              detail: `Add-on "${o.label}" converted, but ${lost} of its ${sourceLines.length + sized.length} lines point at a missing ingredient or mix`,
             });
           }
         } else {

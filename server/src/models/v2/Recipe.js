@@ -72,7 +72,7 @@ const RecipeSchema = new Schema(
     legacyId: { type: Schema.Types.ObjectId },
     legacySource: {
       type: String,
-      enum: ['recipe', 'stock_link', 'preparation_link', 'ingredient_link', 'packaging_rule', 'production_recipe', null],
+      enum: ['recipe', 'stock_link', 'preparation_link', 'ingredient_link', 'variant_link', 'packaging_rule', 'production_recipe', null],
       default: null,
     },
   },
