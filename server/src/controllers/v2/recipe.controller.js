@@ -4,6 +4,7 @@ import IngredientV2 from '../../models/v2/Ingredient.js';
 import Recipe from '../../models/v2/Recipe.js';
 import { coverageFor } from '../../services/v2/recipeCoverage.js';
 import { sizesForScope, ruleTargets } from '../../services/v2/sizeOptions.js';
+import { collectOrderDeltas } from '../../services/v2/orderScopes.js';
 
 /**
  * Same shape as stock.controller.js's. Deliberately duplicated rather than
@@ -250,6 +251,48 @@ export async function saveRecipe(req, res, next) {
     // Re-read through getRecipe so the response shape is identical to a plain
     // load — one shape for the editor to render, whether it just saved or just opened.
     return getRecipe(req, res, next);
+  } catch (err) { next(err); }
+}
+
+const PREVIEW_ORDER_TYPES = ['dine_in', 'delivery', 'counter'];
+
+/**
+ * "What would this order take out of stock?" — runs the real deduction engine
+ * on a made-up order and returns the result. Read-only by construction:
+ * collectOrderDeltas only reads; nothing here calls applyStockChange.
+ */
+export async function previewDeduction(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { menuItemId, variantKey = null, orderType, addOns = [], quantity = 1 } = req.body || {};
+    if (!PREVIEW_ORDER_TYPES.includes(orderType)) return bad(res, 'Pick dine-in, delivery or counter');
+    if (!mongoose.isValidObjectId(menuItemId)) return bad(res, 'Pick a dish');
+    const qty = Number(quantity);
+    if (!Number.isInteger(qty) || qty < 1 || qty > 50) return bad(res, 'Quantity must be 1–50');
+    if (!Array.isArray(addOns) || addOns.some((a) => typeof a !== 'string')) return bad(res, 'Add-ons must be names');
+
+    const dish = await MenuItem.findOne({ restaurantId, _id: menuItemId }).select('name priceVariants').lean();
+    if (!dish) return res.status(404).json({ error: 'Dish not found' });
+    const size = (dish.priceVariants || []).find((v) => v.key === variantKey);
+
+    const { deltas, unresolved } = await collectOrderDeltas({
+      orderType,
+      items: [{
+        menuItemId: dish._id, name: dish.name, quantity: qty,
+        variantKey: size?.key, variantLabel: size?.label,
+        selectedModifiers: addOns.map((label) => ({ label })),
+      }],
+    }, restaurantId);
+
+    const ids = [...deltas.keys()];
+    const ings = ids.length
+      ? await IngredientV2.find({ restaurantId, _id: { $in: ids } }).select('name unit').lean()
+      : [];
+    const byId = new Map(ings.map((i) => [String(i._id), i]));
+    const lines = ids
+      .map((id) => ({ ingredientId: id, name: byId.get(id)?.name || 'Deleted ingredient', unit: byId.get(id)?.unit || '', qty: deltas.get(id) }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    res.json({ lines, unresolved });
   } catch (err) { next(err); }
 }
 

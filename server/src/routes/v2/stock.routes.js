@@ -55,6 +55,7 @@ router.get('/recipes', ...guards, recipes.listRecipes);
 router.get('/recipes/:scope/:match', ...guards, recipes.getRecipe);
 router.put('/recipes/:scope/:match', ...guards, recipes.saveRecipe);
 router.delete('/recipes/:scope/:match', ...guards, recipes.deleteRecipe);
+router.post('/recipes-preview', ...guards, recipes.previewDeduction);
 
 // Reports are read-only and ship with the v2 screens — the base guards only.
 router.get('/reports/stock', ...guards, reports.stockReport);

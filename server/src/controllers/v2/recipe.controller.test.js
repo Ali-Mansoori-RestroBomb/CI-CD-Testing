@@ -417,6 +417,62 @@ describe('saveRecipe', () => {
   });
 });
 
+describe('previewDeduction', () => {
+  async function latte() {
+    const milk = await Ingredient.create({ restaurantId: RID, name: 'Milk', unit: 'litre', stock: 10 });
+    const lcup = await Ingredient.create({ restaurantId: RID, name: 'Large cup', unit: 'piece', stock: 100 });
+    const bag = await Ingredient.create({ restaurantId: RID, name: 'Carry bag', unit: 'piece', stock: 100 });
+    const dish = await MenuItem.create({ restaurantId: RID, category: 'Coffee', name: 'Latte', price: 120,
+      priceVariants: [{ key: 'small', label: 'Small', price: 120 }, { key: 'large', label: 'Large', price: 160 }] });
+    await Recipe.create({ restaurantId: RID, scope: 'item', match: String(dish._id), lines: [
+      { ingredientId: milk._id, qty: 200, unit: 'ml', variants: [{ key: 'large', label: 'Large', qty: 300 }] },
+    ] });
+    await Recipe.create({ restaurantId: RID, scope: 'category', match: 'Coffee', lines: [
+      { ingredientId: lcup._id, qty: 1, unit: 'piece', when: { variantKey: 'large' } },
+    ] });
+    await Recipe.create({ restaurantId: RID, scope: 'order_type', match: 'delivery', lines: [
+      { ingredientId: bag._id, qty: 1, unit: 'piece' },
+    ] });
+    return { dish, milk, lcup, bag };
+  }
+
+  it('shows what a Large on delivery takes, including once-per-order packaging', async () => {
+    const { dish } = await latte();
+    const r = res();
+    await ctrl.previewDeduction(req({}, { menuItemId: String(dish._id), variantKey: 'large', orderType: 'delivery' }), r, (e) => { throw e; });
+    assert.deepEqual(r.body.lines.map((l) => [l.name, l.qty, l.unit]), [
+      ['Carry bag', 1, 'piece'], ['Large cup', 1, 'piece'], ['Milk', 0.3, 'litre'],
+    ]);
+  });
+
+  it('a Small dine-in takes no large cup and no bag', async () => {
+    const { dish } = await latte();
+    const r = res();
+    await ctrl.previewDeduction(req({}, { menuItemId: String(dish._id), variantKey: 'small', orderType: 'dine_in' }), r, (e) => { throw e; });
+    assert.deepEqual(r.body.lines.map((l) => l.name), ['Milk']);
+  });
+
+  it('writes nothing', async () => {
+    const { dish } = await latte();
+    const StockLogV2 = (await import('../../models/v2/StockLog.js')).default;
+    const before = await StockLogV2.countDocuments({});
+    await ctrl.previewDeduction(req({}, { menuItemId: String(dish._id), variantKey: 'large', orderType: 'delivery' }), res(), (e) => { throw e; });
+    assert.equal(await StockLogV2.countDocuments({}), before);
+    assert.equal((await Ingredient.findOne({ name: 'Milk' }).lean()).stock, 10);
+  });
+
+  it('refuses a bad order type and another outlet\'s dish', async () => {
+    const { dish } = await latte();
+    const r1 = res();
+    await ctrl.previewDeduction(req({}, { menuItemId: String(dish._id), orderType: 'takeaway' }), r1, (e) => { throw e; });
+    assert.equal(r1.code, 400);
+    const other = await MenuItem.create({ restaurantId: new mongoose.Types.ObjectId(), category: 'X', name: 'Y', price: 1 });
+    const r2 = res();
+    await ctrl.previewDeduction(req({}, { menuItemId: String(other._id), orderType: 'dine_in' }), r2, (e) => { throw e; });
+    assert.equal(r2.code, 404);
+  });
+});
+
 describe('deleteRecipe', () => {
   it('removes the rule and reports the dish as uncovered again', async () => {
     const ing = await Ingredient.create({ restaurantId: RID, name: 'Milk', unit: 'litre', stock: 0 });
