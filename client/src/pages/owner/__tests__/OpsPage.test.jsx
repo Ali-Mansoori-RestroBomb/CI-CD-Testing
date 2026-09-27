@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 vi.mock('../../../api/ops.js', () => ({
   getOpsToday: vi.fn(),
   tickOpsEntry: vi.fn(),
+  undoOpsEntry: vi.fn(),
   uploadOpsPhoto: vi.fn(),
   // ADDED (task-8 review round 2, Important 5): OpsPage.jsx now statically
   // renders <OpsBuilder> on the Build tab, and OpsBuilder imports these four
@@ -80,7 +81,7 @@ vi.mock('../../../store/authStore.js', () => ({
   useAuthStore: (sel) => sel({ user: getMockUser() }),
 }));
 
-import { getOpsToday, tickOpsEntry, listOpsProcesses, listOpsTasks, getOpsReport, listOpsAwards, listOpsTaskTemplates } from '../../../api/ops.js';
+import { getOpsToday, tickOpsEntry, undoOpsEntry, uploadOpsPhoto, listOpsProcesses, listOpsTasks, getOpsReport, listOpsAwards, listOpsTaskTemplates } from '../../../api/ops.js';
 import { listStaffNames } from '../../../api/staff.js';
 import OpsPage from '../OpsPage.jsx';
 
@@ -473,5 +474,54 @@ describe('Build tab (task-8 review round 2, Important 5)', () => {
     expect(await screen.findByText('Wipe the counter')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /new task/i })).toBeNull();
     expect(screen.queryByRole('button', { name: /send back/i })).toBeNull();
+  });
+});
+
+// 9T-23 / 9T-24 / 9T-25 — undo a tick, several photos, camera or file.
+describe('Ops today — undo and photos', () => {
+  it('offers Undo only when the server says this caller may, and reopens the task', async () => {
+    getOpsToday.mockResolvedValue(payload([
+      entry({ taskId: 't1', label: 'Mine', status: 'done', doneByName: 'Me', canUndo: true }),
+      entry({ taskId: 't2', label: 'Theirs', status: 'done', doneByName: 'Someone', canUndo: false }),
+    ]));
+    undoOpsEntry.mockResolvedValue({ ok: true });
+    const user = userEvent.setup();
+    render(<OpsPage />);
+    await user.click(await screen.findByRole('button', { name: /undo mine/i }));
+    expect(screen.queryByRole('button', { name: /undo theirs/i })).toBeNull();
+    await waitFor(() => expect(undoOpsEntry).toHaveBeenCalledWith('rest1', 'r1', 't1'));
+    expect(await screen.findByRole('button', { name: /mark mine done/i })).toBeInTheDocument();
+  });
+
+  it('shows the server error when an undo is refused', async () => {
+    getOpsToday.mockResolvedValue(payload([entry({ status: 'done', canUndo: true })]));
+    undoOpsEntry.mockRejectedValue({ response: { data: { error: "Only today's checklist can be changed." } } });
+    const user = userEvent.setup();
+    render(<OpsPage />);
+    await user.click(await screen.findByRole('button', { name: /undo opening photo/i }));
+    expect(await screen.findByText(/only today's checklist/i)).toBeInTheDocument();
+  });
+
+  it('uploads every picked photo and ticks with the whole list', async () => {
+    getOpsToday.mockResolvedValue(payload([entry({ proof: 'photo' })]));
+    uploadOpsPhoto.mockResolvedValueOnce({ url: 'https://x/1.jpg' }).mockResolvedValueOnce({ url: 'https://x/2.jpg' });
+    const user = userEvent.setup();
+    render(<OpsPage />);
+    const a = new File(['a'], 'a.jpg', { type: 'image/jpeg' });
+    const b = new File(['b'], 'b.jpg', { type: 'image/jpeg' });
+    await user.upload(await screen.findByLabelText(/photo: take photo/i), a);
+    await user.upload(screen.getByLabelText(/photo: choose file/i), b);
+    await user.click(screen.getByRole('button', { name: /mark opening photo done/i }));
+    await waitFor(() => expect(tickOpsEntry).toHaveBeenCalledWith(
+      'rest1', 'r1', 't1', { photoUrls: ['https://x/1.jpg', 'https://x/2.jpg'] }));
+  });
+
+  it('shows every photo on a done task, and still shows a legacy single photoUrl', async () => {
+    getOpsToday.mockResolvedValue(payload([
+      entry({ taskId: 't1', label: 'Many', proof: 'photo', status: 'done', photoUrls: ['https://x/1.jpg', 'https://x/2.jpg'], photoUrl: 'https://x/1.jpg' }),
+    ]));
+    render(<OpsPage />);
+    expect(await screen.findByRole('link', { name: /view photo 1/i })).toHaveAttribute('href', 'https://x/1.jpg');
+    expect(screen.getByRole('link', { name: /view photo 2/i })).toHaveAttribute('href', 'https://x/2.jpg');
   });
 });
