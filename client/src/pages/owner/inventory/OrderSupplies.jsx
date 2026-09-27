@@ -72,7 +72,10 @@ export function buildPoWhatsAppText(po, supplier, ingredientsById, restaurantNam
   const poRef = po.poNumber ? ` ${po.poNumber}` : '';
   const from = restaurantName || 'our kitchen';
 
+  // 9 Teas #22: only what was actually ordered — older POs may still carry
+  // qty-0 rows saved from "Add this supplier's items".
   const lines = (po.items || [])
+    .filter((item) => Number(item.orderedQty) > 0)
     .map((item) => {
       const name =
         item.ingredientName ||
@@ -352,8 +355,9 @@ function BatchDraftPanel({
 
     const payload = {
       notes: g.notes,
+      // 9 Teas #22: a row with no quantity was not ordered.
       items: g.items
-        .filter((it) => it.ingredientId)
+        .filter((it) => it.ingredientId && Number(it.qty) > 0)
         .map((it) => ({
           ingredientId: it.ingredientId,
           ingredientName: it.name || '',
@@ -879,8 +883,10 @@ function PurchaseOrdersSection({ restaurantId, restaurantName, prefillItems }) {
     const payload = {
       supplierId: selectedSupplierId,
       notes: form.notes,
+      // 9 Teas #22: "Add this supplier's items" fills every item the supplier
+      // carries with a blank qty; only the rows given a quantity were ordered.
       items: form.items
-        .filter((i) => i.ingredientId)
+        .filter((i) => i.ingredientId && Number(i.orderedQty) > 0)
         .map((i) => ({
           ingredientId: i.ingredientId,
           ingredientName: i.ingredientName || '',
