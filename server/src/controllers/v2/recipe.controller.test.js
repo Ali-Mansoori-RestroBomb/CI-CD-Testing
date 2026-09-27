@@ -152,6 +152,19 @@ describe('getRecipe', () => {
     assert.notEqual(r.body.variantOptions[0].key, 'Small');
   });
 
+  it('offers AC and channel price keys too — real order lines carry them', async () => {
+    const dish = await MenuItem.create({
+      restaurantId: RID, category: 'Mains', name: 'Thali', price: 200,
+      priceVariants: [
+        { key: 'ac', label: 'AC', price: 220 },
+        { key: 'non_ac', label: 'Non-AC', price: 200 },
+      ],
+    });
+    const r = res();
+    await ctrl.getRecipe(req({ scope: 'item', match: String(dish._id) }), r, (e) => { throw e; });
+    assert.deepEqual(r.body.variantOptions.map((v) => [v.key, v.label]), [['ac', 'AC'], ['non_ac', 'Non-AC']]);
+  });
+
   it('offers no sizes for a scope that has none', async () => {
     const r = res();
     await ctrl.getRecipe(req({ scope: 'bill', match: '-' }), r, (e) => { throw e; });

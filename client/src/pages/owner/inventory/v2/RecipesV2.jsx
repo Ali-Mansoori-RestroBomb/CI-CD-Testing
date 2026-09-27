@@ -22,10 +22,10 @@ const ORDER_TYPES = [
 // vocabulary (`RecipeEditorSheet`'s own `SCOPE_FOR` maps them straight back).
 const KIND_FOR_SCOPE = { item: 'dish', category: 'category', option: 'option' };
 
-// "Small, Medium and Large" — capitalise each size key (they arrive as raw
-// `priceVariants[].key` values, e.g. 'small') and join for plain-English copy.
+// "Small, Medium and Large" — `sizeBlind.sizes` arrive as the menu's own
+// labels, so they are used verbatim and just joined for plain-English copy.
 function joinSizes(sizes) {
-  const labels = (sizes || []).map((s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s));
+  const labels = sizes || [];
   if (labels.length <= 1) return labels[0] || '';
   if (labels.length === 2) return `${labels[0]} and ${labels[1]}`;
   return `${labels.slice(0, -1).join(', ')} and ${labels[labels.length - 1]}`;
@@ -198,14 +198,17 @@ export default function RecipesV2() {
                       className="rounded-lg border border-amber-200 bg-white p-3 text-sm text-amber-900"
                     >
                       <p>
-                        <strong>{d.name}</strong> — {joinSizes(d.sizes)} take the same stock. Fine for food; for
-                        cups, set sizes.
+                        <strong>{d.name}</strong> — {joinSizes(d.sizes)} take the same stock. If a bigger size
+                        uses more, set sizes.
                       </p>
                       <button
                         type="button"
-                        onClick={() => setEditing({
-                          kind: 'dish', id: String(d.menuItemId), name: d.name, variantOptions: [],
-                        })}
+                        // Open the rule that actually covers the dish — its own,
+                        // else its category's. A fresh dish rule on top of a
+                        // category rule would deduct the cups twice.
+                        onClick={() => setEditing(d.rule?.scope === 'category'
+                          ? { kind: 'category', id: d.rule.match, name: d.rule.match, variantOptions: [] }
+                          : { kind: 'dish', id: String(d.menuItemId), name: d.name, variantOptions: [] })}
                         className="mt-2 min-h-[44px] rounded-lg border border-amber-300 bg-white px-3 text-xs font-medium text-amber-900"
                       >
                         Fix sizes
@@ -290,9 +293,10 @@ export default function RecipesV2() {
               {pickerItems.map((t) => {
                 const idLabel = picker === 'category' ? t.name : t.label;
                 const hasRule = allRules.some((r) => r.scope === pickerScope && r.match === idLabel);
+                const dishes = `${t.dishCount} ${t.dishCount === 1 ? 'dish' : 'dishes'}`;
                 const text = picker === 'category'
-                  ? `${t.name} · ${t.dishCount} dishes`
-                  : `${t.label} · on ${t.dishCount} dishes`;
+                  ? `${t.name} · ${dishes}`
+                  : `${t.label} · on ${dishes}`;
                 return (
                   <li key={idLabel}>
                     <button

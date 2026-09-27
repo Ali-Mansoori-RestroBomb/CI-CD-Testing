@@ -118,6 +118,28 @@ describe('size warnings', () => {
     assert.deepEqual(out.sizeBlind.map((x) => [x.name, x.sizes]), [['Latte', ['small', 'large']]]);
   });
 
+  it('names sizes by their menu labels and points at the rule that covers the dish', async () => {
+    const d = await MenuItem.create({
+      restaurantId: RID, name: 'Latte', category: 'Coffee', price: 100,
+      priceVariants: [{ key: 'sm', label: 'Small', price: 100 }, { key: 'half_plate', label: 'Half plate', price: 150 }],
+    });
+    await Recipe.create({ restaurantId: RID, scope: 'item', match: String(d._id), lines: [line()] });
+    await Recipe.create({ restaurantId: RID, scope: 'category', match: 'Coffee', lines: [line()] });
+    const [x] = (await coverage.coverageFor(RID)).sizeBlind;
+    assert.deepEqual(x.sizes, ['Small', 'Half plate']);
+    assert.deepEqual(x.sizeKeys, ['sm', 'half_plate']);
+    // the dish's own rule wins — opening the category rule instead would add a
+    // second set of cups on top of the item rule's
+    assert.deepEqual(x.rule, { scope: 'item', match: String(d._id) });
+  });
+
+  it('points at the category rule when the dish has no rule of its own', async () => {
+    await sized('Latte', 'Coffee', ['small', 'large']);
+    await Recipe.create({ restaurantId: RID, scope: 'category', match: 'Coffee', lines: [line()] });
+    const [x] = (await coverage.coverageFor(RID)).sizeBlind;
+    assert.deepEqual(x.rule, { scope: 'category', match: 'Coffee' });
+  });
+
   it('does not flag it once any rule line varies by size — item or category', async () => {
     const d = await sized('Latte', 'Coffee', ['small', 'large']);
     await Recipe.create({ restaurantId: RID, scope: 'item', match: String(d._id), lines: [line()] });

@@ -137,6 +137,76 @@ describe('RecipesV2', () => {
     expect(screen.getByText(/take the same stock/i)).toBeInTheDocument();
   });
 
+  it('shows the menu\'s size labels verbatim, with the new wording', async () => {
+    mockList.mockResolvedValue({ data: {
+      coverage: { covered: 1, uncovered: [], staleSizeKeys: [],
+        sizeBlind: [{ menuItemId: 'd1', name: 'Latte', sizes: ['Small', 'Half plate'], sizeKeys: ['sm', 'half_plate'],
+          rule: { scope: 'item', match: 'd1' } }] },
+      rules: [], targets: { categories: [], options: [] },
+    } });
+    render(<RecipesV2 />);
+    await userEvent.click(await screen.findByRole('button', { name: /size checks/i }));
+    expect(screen.getByText(/small and half plate take the same stock/i)).toBeInTheDocument();
+    expect(screen.getByText(/if a bigger size uses more, set sizes\./i)).toBeInTheDocument();
+    expect(screen.queryByText(/fine for food/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/half_plate/i)).not.toBeInTheDocument();
+  });
+
+  it('"Fix sizes" opens the category rule that covers the dish, not a fresh dish rule', async () => {
+    mockList.mockResolvedValue({ data: {
+      coverage: { covered: 1, uncovered: [], staleSizeKeys: [],
+        sizeBlind: [{ menuItemId: 'd1', name: 'Latte', sizes: ['Small', 'Large'], sizeKeys: ['small', 'large'],
+          rule: { scope: 'category', match: 'Coffee' } }] },
+      rules: [{ _id: 'c1', scope: 'category', match: 'Coffee', matchName: 'Coffee', lineCount: 1 }],
+      targets: { categories: [], options: [] },
+    } });
+    render(<RecipesV2 />);
+    await userEvent.click(await screen.findByRole('button', { name: /size checks/i }));
+    await userEvent.click(screen.getByRole('button', { name: /fix sizes/i }));
+    const sheet = await screen.findByTestId('recipe-editor');
+    expect(sheet).toHaveAttribute('data-scope', 'category');
+    expect(sheet).toHaveAttribute('data-id', 'Coffee');
+    expect(sheet).toHaveAttribute('data-name', 'Coffee');
+  });
+
+  it('"Fix sizes" opens the dish\'s own rule when it has one', async () => {
+    mockList.mockResolvedValue({ data: {
+      coverage: { covered: 1, uncovered: [], staleSizeKeys: [],
+        sizeBlind: [{ menuItemId: 'd1', name: 'Latte', sizes: ['Small', 'Large'], sizeKeys: ['small', 'large'],
+          rule: { scope: 'item', match: 'd1' } }] },
+      rules: [], targets: { categories: [], options: [] },
+    } });
+    render(<RecipesV2 />);
+    await userEvent.click(await screen.findByRole('button', { name: /size checks/i }));
+    await userEvent.click(screen.getByRole('button', { name: /fix sizes/i }));
+    const sheet = await screen.findByTestId('recipe-editor');
+    expect(sheet).toHaveAttribute('data-scope', 'item');
+    expect(sheet).toHaveAttribute('data-id', 'd1');
+    expect(sheet).toHaveAttribute('data-name', 'Latte');
+  });
+
+  it('says "1 dish", not "1 dishes", in the category and add-on pickers', async () => {
+    mockList.mockResolvedValue({ data: {
+      coverage: { covered: 1, uncovered: [], sizeBlind: [], staleSizeKeys: [] },
+      rules: [],
+      targets: { categories: [{ name: 'Tea', dishCount: 1 }], options: [{ label: 'Extra shot', dishCount: 1 }] },
+    } });
+    render(<RecipesV2 />);
+    await userEvent.click(await screen.findByRole('button', { name: /a whole category/i }));
+    expect(await screen.findByRole('button', { name: /tea · 1 dish set up/i })).toBeInTheDocument();
+  });
+
+  it('says "on 1 dish" for an add-on on one dish', async () => {
+    mockList.mockResolvedValue({ data: {
+      coverage: { covered: 1, uncovered: [], sizeBlind: [], staleSizeKeys: [] },
+      rules: [],
+      targets: { categories: [], options: [{ label: 'Extra shot', dishCount: 1 }] },
+    } });
+    render(<RecipesV2 />);
+    await userEvent.click(await screen.findByRole('button', { name: /an add-on/i }));
+    expect(await screen.findByRole('button', { name: /extra shot · on 1 dish set up/i })).toBeInTheDocument();
+  });
+
   it('warns about a rule that names a size nothing sells', async () => {
     mockList.mockResolvedValue({ data: {
       coverage: { covered: 1, uncovered: [], sizeBlind: [],

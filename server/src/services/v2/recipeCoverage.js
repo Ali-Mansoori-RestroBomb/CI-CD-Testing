@@ -34,7 +34,8 @@ import { sizesFromDishes } from './sizeOptions.js';
  * - `sizeBlind`: a dish selling 2+ real sizes whose covering item/category
  *   rule has no line that varies by size (no `when.variantKey`, no
  *   `variants[]`). Every size deducts the same qty — often fine for food,
- *   usually wrong for a cup. `option` rules are irrelevant here (they don't
+ *   usually wrong for a cup. `sizes` are menu labels (`sizeKeys` the raw
+ *   keys); `rule` is the `{ scope, match }` to open to fix it. `option` rules are irrelevant here (they don't
  *   cover a dish either, per the note above).
  * - `staleSizeKeys`: for each item/category/option rule, any price key its
  *   lines mention (`when.variantKey` or `variants[].key`) that the menu no
@@ -76,13 +77,23 @@ export async function coverageFor(restaurantId) {
 
   const sizeBlind = [];
   for (const it of items) {
-    const sizes = sizesFromDishes([it], 'item', it._id, { sizesOnly: true }).map((s) => s.key);
+    const sizes = sizesFromDishes([it], 'item', it._id, { sizesOnly: true });
     if (sizes.length < 2) continue;
     const ir = itemRule.get(String(it._id));
     const cr = it.category ? catRule.get(it.category) : null;
     if (!ir && !cr) continue; // already in `uncovered`
     if (variesBySize(ir) || variesBySize(cr)) continue;
-    sizeBlind.push({ menuItemId: it._id, name: it.name, sizes });
+    // `rule` is where to fix it: the dish's own rule when it has one, else the
+    // category rule. Sending the owner to a fresh item rule when a category rule
+    // already deducts would double the cups.
+    const rule = ir ? { scope: 'item', match: String(ir.match) } : { scope: 'category', match: String(cr.match) };
+    sizeBlind.push({
+      menuItemId: it._id,
+      name: it.name,
+      sizes: sizes.map((s) => s.label),
+      sizeKeys: sizes.map((s) => s.key),
+      rule,
+    });
   }
 
   const staleSizeKeys = [];
