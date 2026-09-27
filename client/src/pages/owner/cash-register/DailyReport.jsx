@@ -41,10 +41,10 @@ function reportHtml(r) {
   )).join('');
   const internalBlock = (inc.total?.count || 0) === 0 ? '' : `
         <table>
-          <thead><tr><th colspan="2">Internal / given away (not sales)</th></tr></thead>
+          <thead><tr><th colspan="2">Bogus punch (not sales)</th></tr></thead>
           <tbody>
             ${giveawayLines || '<tr><td colspan="2" class="empty">None</td></tr>'}
-            ${row('<b>Total given away</b>', `<b>${money(inc.total.menu)}</b> <span class="q">(cost ${money(inc.total.cost)})</span>`, 'tot')}
+            ${row('<b>Total bogus punch</b>', `<b>${money(inc.total.menu)}</b> <span class="q">(cost ${money(inc.total.cost)})</span>`, 'tot')}
           </tbody>
         </table>`;
   return `

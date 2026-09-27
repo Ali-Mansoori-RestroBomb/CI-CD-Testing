@@ -180,7 +180,7 @@ function TotalCell({ order }) {
   if (order?.internal?.isInternal) {
     const v = Number(order.internal?.menuValue) || 0;
     return (
-      <span title="Given away — menu value (not a sale)" className="whitespace-nowrap">
+      <span title="Bogus punch — menu value (not a sale)" className="whitespace-nowrap">
         <span className="text-sm font-semibold text-gray-500">₹{v.toLocaleString('en-IN')}</span>
         <span className="ml-1 text-[10px] font-bold uppercase tracking-wide text-amber-600">value</span>
       </span>

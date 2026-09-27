@@ -89,7 +89,7 @@ describe('MasterRegisterPage', () => {
     renderPage();
     expect(await screen.findByText('Suresh')).toBeInTheDocument();       // discounts by staff
     expect(screen.getByText('Amit')).toBeInTheDocument();                // internal by staff
-    expect(screen.getByText('Given away — by dish')).toBeInTheDocument(); // dish breakdown panel
+    expect(screen.getByText('Bogus punch — by dish')).toBeInTheDocument(); // dish breakdown panel
     expect(screen.getByText('Samosa')).toBeInTheDocument();              // given-away dish
     expect(screen.getByText('VeggieCo')).toBeInTheDocument();            // credit POs
     fireEvent.click(screen.getByRole('button', { name: /export csv/i }));
