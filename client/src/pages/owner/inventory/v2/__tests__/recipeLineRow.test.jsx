@@ -68,6 +68,42 @@ describe('RecipeLineRow', () => {
     expect(screen.queryByRole('button', { name: /differs by size/i })).not.toBeInTheDocument();
   });
 
+  it('shows a size the menu no longer sells, so choosing "Any size" is a real change', async () => {
+    const { onChange } = setup({ line: { when: { orderType: null, variantKey: 'jumbo' } } });
+    const select = screen.getByTestId('condition-variant');
+    expect(select).toHaveValue('jumbo');
+    expect(screen.getByRole('option', { name: 'jumbo (no longer sold)' })).toBeInTheDocument();
+    await userEvent.selectOptions(select, '');
+    expect(onChange.mock.calls.at(-1)[0].when.variantKey).toBeNull();
+  });
+
+  it('shows the size select for a stale key even when the menu now sells no sizes', () => {
+    setup({ variantOptions: [], line: { when: { orderType: null, variantKey: 'large' } } });
+    expect(screen.getByTestId('condition-variant')).toHaveValue('large');
+    expect(screen.getByRole('option', { name: 'large (no longer sold)' })).toBeInTheDocument();
+  });
+
+  it('does not add a "no longer sold" option for a size still on the menu', () => {
+    setup({ line: { when: { orderType: null, variantKey: 'large' } } });
+    expect(screen.getByTestId('condition-variant')).toHaveValue('large');
+    expect(screen.queryByText(/no longer sold/i)).not.toBeInTheDocument();
+  });
+
+  it('marks a per-size quantity whose size is no longer sold', () => {
+    setup({ line: { variants: [
+      { key: 'small', label: 'Small', qty: 0.15 },
+      { key: 'jumbo', label: 'Jumbo', qty: 0.5 },
+    ] } });
+    expect(screen.getByText(/jumbo \(no longer sold\)/i)).toBeInTheDocument();
+    expect(screen.queryByText(/small \(no longer sold\)/i)).not.toBeInTheDocument();
+  });
+
+  it('does not mark a per-size quantity whose key changed but whose label still sells', () => {
+    // resolveLineQuantity falls back to the label, so this one still deducts.
+    setup({ line: { variants: [{ key: 'lg', label: 'large', qty: 0.3 }] } });
+    expect(screen.queryByText(/no longer sold/i)).not.toBeInTheDocument();
+  });
+
   it('removes itself', async () => {
     const onRemove = vi.fn();
     setup({ onRemove });

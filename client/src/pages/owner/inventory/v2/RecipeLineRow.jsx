@@ -22,6 +22,17 @@ export default function RecipeLineRow({
   const hasCondition = !!(line.when?.orderType || line.when?.variantKey || line.when?._open);
   const set = (patch) => onChange({ ...line, ...patch });
 
+  // A key the menu no longer sells must still be visible, or the select shows
+  // "Any size" while the saved rule silently never fires. A `variants[]` entry
+  // also resolves by label (resolveLineQuantity), so it is only gone when
+  // neither its key nor its label is on offer; `when.variantKey` has no label
+  // fallback.
+  const norm = (s) => String(s || '').trim().toLowerCase();
+  const offeredKeys = new Set(variantOptions.map((v) => v.key));
+  const offeredLabels = new Set(variantOptions.map((v) => norm(v.label)));
+  const staleWhenKey = line.when?.variantKey && !offeredKeys.has(line.when.variantKey) ? line.when.variantKey : null;
+  const variantGone = (v) => !offeredKeys.has(v.key) && !offeredLabels.has(norm(v.label));
+
   return (
     <li className="rounded-xl border border-slate-200 bg-white p-3">
       <div className="flex flex-wrap items-end gap-2">
@@ -78,7 +89,7 @@ export default function RecipeLineRow({
           <div className="mt-1 flex flex-wrap gap-2">
             {line.variants.map((v, idx) => (
               <label key={v.key} className="text-xs text-slate-600">
-                {v.label}
+                {variantGone(v) ? `${v.label} (no longer sold)` : v.label}
                 <input
                   data-testid={`variant-qty-${v.key}`}
                   type="number" inputMode="decimal" step="any" min="0"
@@ -123,7 +134,7 @@ export default function RecipeLineRow({
             </select>
           </div>
 
-          {variantOptions.length > 0 && (
+          {(variantOptions.length > 0 || line.when?.variantKey) && (
             <div>
               <label className="block text-xs font-medium text-slate-600" htmlFor={`vk-${line.ingredientId}`}>
                 Only for size
@@ -137,6 +148,7 @@ export default function RecipeLineRow({
               >
                 <option value="">Any size</option>
                 {variantOptions.map((v) => <option key={v.key} value={v.key}>{v.label}</option>)}
+                {staleWhenKey && <option value={staleWhenKey}>{`${staleWhenKey} (no longer sold)`}</option>}
               </select>
             </div>
           )}
