@@ -66,6 +66,16 @@ describe('listRecipes', () => {
     assert.equal(names.order_type, 'Delivery');
   });
 
+  it('lists categories and add-ons an owner can write a rule for', async () => {
+    await MenuItem.create({ restaurantId: RID, category: 'Coffee', name: 'Latte', price: 120,
+      modifierGroups: [{ id: 'g', name: 'Add-ons', options: [{ id: 'o', label: 'Oat milk', price: 40 }] }] });
+    await MenuItem.create({ restaurantId: RID, category: 'Coffee', name: 'Mocha', price: 140 });
+    const r = res();
+    await ctrl.listRecipes(req(), r, (e) => { throw e; });
+    assert.deepEqual(r.body.targets.categories, [{ name: 'Coffee', dishCount: 2 }]);
+    assert.deepEqual(r.body.targets.options, [{ label: 'Oat milk', dishCount: 1 }]);
+  });
+
   it('excludes production rules — this editor has no tab that can save one back', async () => {
     // A production rule's match is an IngredientV2._id (the mix being made), not
     // a MenuItem — matchNames() has no branch for it, so if this ever leaked
@@ -134,8 +144,8 @@ describe('getRecipe', () => {
     const r = res();
     await ctrl.getRecipe(req({ scope: 'item', match: String(dish._id) }), r, (e) => { throw e; });
     assert.deepEqual(r.body.variantOptions, [
-      { key: 'sm', label: 'Small' },
-      { key: 'lg', label: 'Large' },
+      { key: 'sm', label: 'Small', dishCount: 1 },
+      { key: 'lg', label: 'Large', dishCount: 1 },
     ]);
     // The key must be priceVariants[].key verbatim — orderScopes.js compares
     // when.variantKey against exactly this, so a slugged label never fires.
@@ -156,6 +166,30 @@ describe('getRecipe', () => {
     const r = res();
     await ctrl.getRecipe(req({ scope: 'item', match: String(dish._id) }), r, (e) => { throw e; });
     assert.deepEqual(r.body.variantOptions, []);
+  });
+
+  it('category rule: offers every size sold in that category, with dish counts', async () => {
+    await MenuItem.create({ restaurantId: RID, category: 'Coffee', name: 'Latte', price: 120,
+      priceVariants: [{ key: 'small', label: 'Small', price: 120 }, { key: 'large', label: 'Large', price: 160 }] });
+    await MenuItem.create({ restaurantId: RID, category: 'Coffee', name: 'Mocha', price: 140,
+      priceVariants: [{ key: 'large', label: 'Large', price: 180 }] });
+    await MenuItem.create({ restaurantId: new mongoose.Types.ObjectId(), category: 'Coffee', name: 'Other outlet', price: 1,
+      priceVariants: [{ key: 'jumbo', label: 'Jumbo', price: 1 }] });
+    const r = res();
+    await ctrl.getRecipe(req({ scope: 'category', match: 'Coffee' }), r, (e) => { throw e; });
+    assert.deepEqual(r.body.variantOptions, [
+      { key: 'small', label: 'Small', dishCount: 1 },
+      { key: 'large', label: 'Large', dishCount: 2 },
+    ]);
+  });
+
+  it('add-on rule: offers the sizes of the dishes that carry that add-on', async () => {
+    await MenuItem.create({ restaurantId: RID, category: 'Shakes', name: 'Mango shake', price: 90,
+      priceVariants: [{ key: 'small', label: 'Small', price: 90 }, { key: 'large', label: 'Large', price: 120 }],
+      modifierGroups: [{ id: 'g', name: 'Add-ons', options: [{ id: 'o', label: 'Extra scoop', price: 30 }] }] });
+    const r = res();
+    await ctrl.getRecipe(req({ scope: 'option', match: 'Extra scoop' }), r, (e) => { throw e; });
+    assert.deepEqual(r.body.variantOptions.map((v) => v.key), ['small', 'large']);
   });
 });
 

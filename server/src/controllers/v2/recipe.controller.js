@@ -3,6 +3,7 @@ import MenuItem from '../../models/MenuItem.js';
 import IngredientV2 from '../../models/v2/Ingredient.js';
 import Recipe from '../../models/v2/Recipe.js';
 import { coverageFor } from '../../services/v2/recipeCoverage.js';
+import { sizesForScope, ruleTargets } from '../../services/v2/sizeOptions.js';
 
 /**
  * Same shape as stock.controller.js's. Deliberately duplicated rather than
@@ -51,7 +52,7 @@ async function matchNames(restaurantId, rules) {
 export async function listRecipes(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
-    const [coverage, rules] = await Promise.all([
+    const [coverage, rules, targets] = await Promise.all([
       coverageFor(restaurantId),
       // `production` is excluded on purpose, not merely unhandled by matchNames:
       // nothing in v2 writes a production rule outside the one-off migration
@@ -63,6 +64,7 @@ export async function listRecipes(req, res, next) {
       // rule. So listing one would offer a door into an editor whose save the
       // schema is guaranteed to reject — worse than not showing the door.
       Recipe.find({ restaurantId, scope: { $ne: 'production' } }).select('scope match lines yield').lean(),
+      ruleTargets(restaurantId),
     ]);
     const nameOf = await matchNames(restaurantId, rules);
     res.json({
@@ -75,6 +77,7 @@ export async function listRecipes(req, res, next) {
         lineCount: (r.lines || []).length,
         yield: r.yield ?? 1,
       })),
+      targets,
     });
   } catch (err) { next(err); }
 }
@@ -92,18 +95,10 @@ export async function getRecipe(req, res, next) {
       : [];
     const ingById = new Map(ings.map((i) => [String(i._id), i]));
 
-    // The sizes this dish actually sells. `when.variantKey` is compared against
-    // these at deduction time (services/v2/orderScopes.js:16 builds `variantKey:
-    // v.key` on the order side, :53 compares it verbatim), so the editor must
-    // offer exactly what the engine will match — a hand-typed or slugged key is
-    // a rule that never fires.
-    let variantOptions = [];
-    if (scope === 'item' && mongoose.isValidObjectId(match)) {
-      const dish = await MenuItem.findOne({ restaurantId, _id: match }).select('priceVariants').lean();
-      variantOptions = (dish?.priceVariants || [])
-        .filter((v) => v?.key)
-        .map((v) => ({ key: v.key, label: v.label || v.key }));
-    }
+    // The sizes this rule can condition on. `when.variantKey` is compared
+    // verbatim at deduction time (orderScopes.js `conditionHolds`), so offer
+    // exactly the keys the menu sells — see services/v2/sizeOptions.js.
+    const variantOptions = await sizesForScope(restaurantId, scope, match === '-' ? '' : match);
 
     res.json({
       exists: !!rule,
