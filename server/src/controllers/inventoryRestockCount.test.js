@@ -33,16 +33,17 @@ describe('restockStatus', () => {
     assert.equal(restockStatus({ currentStock: -2, minimumStock: 0 }), 'out');
     assert.equal(restockStatus({ currentStock: -2, minimumStock: 5 }), 'out');
   });
-  it('LOW strictly below par; AT par is fine', () => {
+  // Same definition as inventory v2's stockStatus — at par counts as low.
+  it('LOW at or below par; above par is fine', () => {
     assert.equal(restockStatus({ currentStock: 4, minimumStock: 5 }), 'low');
-    assert.equal(restockStatus({ currentStock: 5, minimumStock: 5 }), null);
+    assert.equal(restockStatus({ currentStock: 5, minimumStock: 5 }), 'low');
+    assert.equal(restockStatus({ currentStock: 6, minimumStock: 5 }), null);
   });
   it('a row with no stock figure (a Preparation) is untracked, not OUT', () => {
     assert.equal(restockStatus({ name: 'Masala mix' }), null);
   });
-  it('falls back to the Brain suggestion only when no par is set', () => {
-    assert.equal(restockStatus({ currentStock: 1, minimumStock: 0, suggestedMinimumStock: 4 }), 'low');
-    assert.equal(restockStatus({ currentStock: 9, minimumStock: 0, suggestedMinimumStock: 4 }), null);
+  it('no par set means never LOW — the Brain suggestion does not count', () => {
+    assert.equal(restockStatus({ currentStock: 1, minimumStock: 0, suggestedMinimumStock: 4 }), null);
     assert.equal(restockStatus({ currentStock: 6, minimumStock: 5, suggestedMinimumStock: 10 }), null);
   });
 });
@@ -53,7 +54,7 @@ describe('inventory.controller stockDashboard — BUG-014', () => {
     ({ stockDashboard } = await import('./inventory.controller.js'));
   });
 
-  it('counts OUT (incl. negative, no par) + LOW, not items sitting at par', async () => {
+  it('counts OUT (incl. negative, no par) + LOW (at or below par), not no-par items', async () => {
     let seenFilter;
     const spy = mock.method(Ingredient, 'find', (filter) => {
       seenFilter = filter;
@@ -69,7 +70,7 @@ describe('inventory.controller stockDashboard — BUG-014', () => {
       // Same active filter as GET /inventory/unified.
       assert.deepEqual(seenFilter, { restaurantId: 'r1', isActive: { $ne: false } });
       const ids = res.body.lowStockItems.map((i) => i._id).sort();
-      assert.deepEqual(ids, ['brain-low', 'low', 'negative', 'out-no-par']);
+      assert.deepEqual(ids, ['at-par', 'low', 'negative', 'out-no-par']);
       assert.equal(res.body.lowStockCount, 4);
       // And it agrees with the shared rule row for row.
       assert.equal(res.body.lowStockCount, ROWS.filter((r) => restockStatus(r)).length);

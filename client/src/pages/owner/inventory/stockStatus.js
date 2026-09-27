@@ -8,16 +8,12 @@
  * the items shown as out of stock.
  *
  *   'out' — currentStock <= 0 (regardless of par)
- *   'low' — below the reorder level: the owner's par (minimumStock) or, when no
- *           par is set, the Brain's suggestedMinimumStock
+ *   'low' — at or below par (minimumStock), when a par is set
  *   null  — fine
+ *
+ * Same definition as inventory v2's stockStatus (server/src/controllers/v2/
+ * stock.controller.js on feat/inventory-redesign) — keep them identical.
  */
-export function reorderLevel(item) {
-  const par = Number(item?.minimumStock) || 0;
-  if (par > 0) return par;
-  const suggested = Number(item?.suggestedMinimumStock) || 0;
-  return suggested > 0 ? suggested : 0;
-}
 
 export function stockStatus(item) {
   // No stock figure at all (e.g. a Preparation row — a recipe, not a stocked
@@ -26,7 +22,7 @@ export function stockStatus(item) {
   const stock = Number(item.currentStock);
   if (!Number.isFinite(stock)) return null;
   if (stock <= 0) return 'out';
-  const level = reorderLevel(item);
-  if (level > 0 && stock < level) return 'low';
+  const par = Number(item.minimumStock) || 0;
+  if (par > 0 && stock <= par) return 'low';
   return null;
 }

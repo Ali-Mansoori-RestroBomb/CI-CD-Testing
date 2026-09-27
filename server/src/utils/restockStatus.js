@@ -15,17 +15,16 @@
  * change the two together.
  *
  *   'out' — currentStock <= 0 (regardless of par)
- *   'low' — currentStock below the reorder level, where the reorder level is
- *           the owner's par (minimumStock) or, when no par is set, the Brain's
- *           suggestedMinimumStock
+ *   'low' — currentStock at or below par (minimumStock), when a par is set
  *   null  — fine
+ *
+ * Same definition as inventory v2 (feat/inventory-redesign,
+ * server/src/controllers/v2/stock.controller.js stockStatus): a par of 0 means
+ * "no par set", so such an item can be out but never low. The Brain's
+ * suggestedMinimumStock is a suggestion to accept, not a reorder level — it
+ * does not make an item low. Keep the two definitions identical so an outlet
+ * moving to v2 sees the same counts.
  */
-export function reorderLevel(item) {
-  const par = Number(item?.minimumStock) || 0;
-  if (par > 0) return par;
-  const suggested = Number(item?.suggestedMinimumStock) || 0;
-  return suggested > 0 ? suggested : 0;
-}
 
 export function restockStatus(item) {
   // No stock figure at all (e.g. a Preparation row — a recipe, not a stocked
@@ -34,8 +33,8 @@ export function restockStatus(item) {
   const stock = Number(item.currentStock);
   if (!Number.isFinite(stock)) return null;
   if (stock <= 0) return 'out';
-  const level = reorderLevel(item);
-  if (level > 0 && stock < level) return 'low';
+  const par = Number(item.minimumStock) || 0;
+  if (par > 0 && stock <= par) return 'low';
   return null;
 }
 

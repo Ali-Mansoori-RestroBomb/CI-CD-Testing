@@ -13,14 +13,16 @@ describe('stockStatus', () => {
     expect(stockStatus({ currentStock: -3, minimumStock: 5 })).toBe('out');
   });
 
-  it('LOW strictly below par; at par is fine', () => {
+  // Same definition as inventory v2's stockStatus — at par counts as low.
+  it('LOW at or below par; above par is fine', () => {
     expect(stockStatus({ currentStock: 4, minimumStock: 5 })).toBe('low');
-    expect(stockStatus({ currentStock: 5, minimumStock: 5 })).toBe(null);
+    expect(stockStatus({ currentStock: 5, minimumStock: 5 })).toBe('low');
+    expect(stockStatus({ currentStock: 6, minimumStock: 5 })).toBe(null);
   });
 
-  it('uses the Brain suggestion only when no par is set, and only when below it', () => {
-    expect(stockStatus({ currentStock: 2, minimumStock: 0, suggestedMinimumStock: 8 })).toBe('low');
-    expect(stockStatus({ currentStock: 20, minimumStock: 0, suggestedMinimumStock: 8 })).toBe(null);
+  it('no par set means never LOW — the Brain suggestion does not count', () => {
+    expect(stockStatus({ currentStock: 2, minimumStock: 0, suggestedMinimumStock: 8 })).toBe(null);
+    expect(stockStatus({ currentStock: 6, minimumStock: 5, suggestedMinimumStock: 10 })).toBe(null);
   });
 
   it('a row with no stock figure (Preparation) is untracked, not OUT', () => {

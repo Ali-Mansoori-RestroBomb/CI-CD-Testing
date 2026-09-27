@@ -288,4 +288,18 @@ describe('Restock', () => {
     const chickenItem = prefillItems.find((i) => i.ingredientId === 'ing-2');
     expect(chickenItem.qty).toBe(6);
   });
+
+  it('a no-par item with a Brain suggestion is listed under "No par set", not counted as needing restock', async () => {
+    render(<Restock />);
+    await waitFor(() => {
+      expect(screen.getByText('Chicken Breast')).toBeDefined();
+    });
+    // Same rule as inventory v2: no par ⇒ never LOW, so only OUT + LOW count.
+    expect(screen.getByText('2 items need restocking')).toBeDefined();
+    expect(screen.getByText('Below par / Out (2)')).toBeDefined();
+    expect(screen.getByText('No par set (1)')).toBeDefined();
+    expect(screen.getByText('NO PAR')).toBeDefined();
+    // The suggestion can still be accepted from here.
+    expect(screen.getByRole('button', { name: 'Accept suggested par for Chicken Breast' })).toBeDefined();
+  });
 });

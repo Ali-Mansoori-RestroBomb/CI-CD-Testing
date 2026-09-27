@@ -138,6 +138,21 @@ function daysUntilExpiry(dateStr) {
 // Classification is the shared rule in ./stockStatus.js (mirrors the server's
 // utils/restockStatus.js, which drives the Restock tile count) — BUG-014.
 
+/**
+ * No par set, but the Brain has suggested one. Not OUT/LOW under the shared
+ * rule (same as inventory v2: no par ⇒ never low), so it is not counted as
+ * "needs restocking" — but the owner still needs to see it here to accept the
+ * suggestion, so it gets its own section.
+ */
+function needsPar(item) {
+  return (
+    stockStatus(item) === null &&
+    item.currentStock != null &&
+    !(item.minimumStock > 0) &&
+    item.suggestedMinimumStock > 0
+  );
+}
+
 function deficit(item) {
   const par = item.minimumStock || 0;
   return Math.max(par - item.currentStock, 1);
@@ -188,8 +203,10 @@ function BelowParRow({ item, onAcceptPar, acceptingId }) {
         <span className="shrink-0">
           {status === 'out' ? (
             <Badge variant="danger">OUT</Badge>
-          ) : (
+          ) : status === 'low' ? (
             <Badge variant="warning">LOW</Badge>
+          ) : (
+            <Badge variant="neutral">NO PAR</Badge>
           )}
         </span>
       </div>
@@ -199,7 +216,7 @@ function BelowParRow({ item, onAcceptPar, acceptingId }) {
       <div className="grid max-w-sm grid-cols-3 gap-3 text-sm lg:max-w-none">
         <div className="flex min-w-0 flex-col leading-tight">
           <span className="text-xs text-gray-400">Current</span>
-          <span className={`font-semibold tabular-nums ${status === 'out' ? 'text-red-600' : 'text-amber-600'}`}>
+          <span className={`font-semibold tabular-nums ${status === 'out' ? 'text-red-600' : status === 'low' ? 'text-amber-600' : 'text-gray-700'}`}>
             {item.currentStock} {item.unit}
           </span>
         </div>
@@ -212,7 +229,7 @@ function BelowParRow({ item, onAcceptPar, acceptingId }) {
         <div className="flex min-w-0 flex-col leading-tight">
           <span className="text-xs text-gray-400">Deficit</span>
           <span className="font-semibold tabular-nums text-gray-900">
-            {def} {item.unit}
+            {status ? `${def} ${item.unit}` : '—'}
           </span>
         </div>
       </div>
@@ -338,15 +355,17 @@ export default function Restock() {
       return sa - sb;
     });
 
+  const parSuggestionItems = allItems.filter(needsPar);
+
   const expiringItems = allItems.filter((item) => {
     const days = daysUntilExpiry(item.expiryDate);
     return days !== null && days <= 7;
   });
 
   /* Bulk accept condition: ≥1 item with minimumStock === 0 AND suggestedMinimumStock exists */
-  const hasBulkSuggestions = belowParItems.some(
-    (item) => item.minimumStock === 0 && item.suggestedMinimumStock
-  );
+  const hasBulkSuggestions =
+    parSuggestionItems.length > 0 ||
+    belowParItems.some((item) => item.minimumStock === 0 && item.suggestedMinimumStock);
 
   /* Handlers */
   const handleAcceptPar = async (ingredientId) => {
@@ -376,6 +395,13 @@ export default function Restock() {
       const qty = suggestedOrderQty > 0 ? suggestedOrderQty : deficit(item);
       return { ingredientId: item._id, name: item.name, qty };
     });
+    // No-par items below the Brain's suggested level still belong on the order.
+    for (const item of parSuggestionItems) {
+      const { suggestedOrderQty } = suggestedOrder(item);
+      if (suggestedOrderQty > 0) {
+        prefillItems.push({ ingredientId: item._id, name: item.name, qty: suggestedOrderQty });
+      }
+    }
     navigate('/inventory/order', { state: { prefillItems } });
   };
 
@@ -404,7 +430,7 @@ export default function Restock() {
             : `${belowParItems.length} item${belowParItems.length === 1 ? '' : 's'} need restocking`
         }
         actions={
-          belowParItems.length > 0 ? (
+          belowParItems.length > 0 || parSuggestionItems.length > 0 ? (
             <Button
               variant="primary"
               onClick={handleStartOrder}
@@ -490,6 +516,32 @@ export default function Restock() {
               <div className="py-6 text-center">
                 <p className="font-medium text-gray-700">All stock is above par</p>
                 <p className="mt-1 text-sm text-gray-500">No items need restocking right now.</p>
+              </div>
+            </Card>
+          )}
+
+          {/* ── No par set, Brain has a suggestion ─────────────────────────
+              Not counted as "need restocking" (no par ⇒ never low, same as
+              inventory v2), but listed so the suggestion can be accepted. */}
+          {parSuggestionItems.length > 0 && (
+            <Card padding="none" className="mb-5">
+              <div className="flex items-center gap-2 border-b border-gray-100 px-4 py-3">
+                <span className="text-primary-600">
+                  <IconSpark />
+                </span>
+                <h2 className="font-semibold text-gray-800 text-sm">
+                  No par set ({parSuggestionItems.length})
+                </h2>
+              </div>
+              <div>
+                {parSuggestionItems.map((item) => (
+                  <BelowParRow
+                    key={item._id}
+                    item={item}
+                    onAcceptPar={handleAcceptPar}
+                    acceptingId={acceptingId}
+                  />
+                ))}
               </div>
             </Card>
           )}
