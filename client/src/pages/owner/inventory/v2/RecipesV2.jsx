@@ -206,7 +206,7 @@ export default function RecipesV2() {
                         onClick={() => setEditing({
                           kind: 'dish', id: String(d.menuItemId), name: d.name, variantOptions: [],
                         })}
-                        className="mt-2 min-h-[36px] rounded-lg border border-amber-300 bg-white px-3 text-xs font-medium text-amber-900"
+                        className="mt-2 min-h-[44px] rounded-lg border border-amber-300 bg-white px-3 text-xs font-medium text-amber-900"
                       >
                         Fix sizes
                       </button>
@@ -228,7 +228,7 @@ export default function RecipesV2() {
                         <button
                           type="button"
                           onClick={() => setEditing({ kind, id: s.match, name, variantOptions: [] })}
-                          className="mt-2 min-h-[36px] rounded-lg border border-amber-300 bg-white px-3 text-xs font-medium text-amber-900"
+                          className="mt-2 min-h-[44px] rounded-lg border border-amber-300 bg-white px-3 text-xs font-medium text-amber-900"
                         >
                           Fix this rule
                         </button>

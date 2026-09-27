@@ -218,4 +218,37 @@ describe('RecipeEditorSheet', () => {
     expect(screen.getByRole('tab', { name: /ingredients/i })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('tab', { name: /packaging/i })).toHaveAttribute('aria-selected', 'false');
   });
+
+  // recipesV2.test.jsx mocks this component out to test which target it opens
+  // WITH, not the real `SCOPE_FOR` mapping underneath. These two cover the
+  // 'category' and 'option' branches end-to-end — the real sheet fetching the
+  // real scope/match a whole-category or add-on picker row (RecipesV2.jsx)
+  // hands it.
+  it('a category-scope target fetches the category recipe by name, with the server\'s own sizes', async () => {
+    mockGet.mockResolvedValue({
+      data: {
+        exists: false, scope: 'category', match: 'Coffee', yield: 1,
+        variantOptions: [{ key: 'small', label: 'Small' }, { key: 'large', label: 'Large' }],
+        lines: [],
+      },
+    });
+    render(
+      <RecipeEditorSheet
+        target={{ kind: 'category', id: 'Coffee', name: 'Coffee', variantOptions: [] }}
+        restaurantId="r1" ingredients={INGREDIENTS} onClose={vi.fn()} onSaved={vi.fn()}
+      />,
+    );
+    await waitFor(() => expect(mockGet).toHaveBeenCalledWith('r1', 'category', 'Coffee'));
+    // The category's own sizes (from the GET response, not the empty guess
+    // RecipesV2.jsx's picker passes) must reach a line as size choices.
+    await userEvent.click(await screen.findByRole('button', { name: /add ingredient/i }));
+    await userEvent.click(screen.getByRole('button', { name: /differs by size/i }));
+    expect(screen.getByTestId('variant-qty-small')).toBeInTheDocument();
+    expect(screen.getByTestId('variant-qty-large')).toBeInTheDocument();
+  });
+
+  it('an option-scope target fetches the add-on\'s recipe by label', async () => {
+    openAs({ kind: 'option', id: 'Oat milk', name: 'Oat milk', variantOptions: [] }, []);
+    await waitFor(() => expect(mockGet).toHaveBeenCalledWith('r1', 'option', 'Oat milk'));
+  });
 });
