@@ -797,6 +797,26 @@ describe('ReceiveModal — purchase-unit toggle', () => {
     });
   });
 
+  it('9 Teas #12: dialog is height-capped, item list scrolls, Confirm stays outside the scroll region', async () => {
+    setupPackSizeMocks();
+    render(<OrderSupplies />);
+
+    await waitFor(() => expect(screen.getByText('PO-PACK')).toBeDefined());
+    fireEvent.click(screen.getByRole('button', { name: /receive/i }));
+
+    const dialog = await waitFor(() => screen.getByRole('dialog', { name: /receive items/i }));
+    expect(dialog.className).toMatch(/max-h-/);
+    expect(dialog.className).toMatch(/flex-col/);
+
+    const row = screen.getByLabelText(/Received qty for Milk Powder/i);
+    const scroller = row.closest('.overflow-y-auto');
+    expect(scroller).not.toBeNull();
+    expect(dialog.contains(scroller)).toBe(true);
+
+    const confirm = screen.getByRole('button', { name: /confirm received/i });
+    expect(scroller.contains(confirm)).toBe(false);
+  });
+
   it('receiving 2 (in purchase units) shows "= 19.2 kg" conversion preview', async () => {
     setupPackSizeMocks();
     render(<OrderSupplies />);
