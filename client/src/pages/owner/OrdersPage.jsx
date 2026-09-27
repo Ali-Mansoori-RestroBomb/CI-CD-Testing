@@ -736,9 +736,9 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
                 { label: 'Avg Order', value: `₹${Number(summary.avgOrderValue || 0).toFixed(0)}` },
                 { label: 'Top Item', value: summary.topItem ? `${summary.topItem.name} (${summary.topItem.quantity})` : '—' },
               ].map((m) => (
-                <div key={m.label} className="rounded-2xl bg-white p-4 shadow-sm">
+                <div key={m.label} className="min-w-0 rounded-2xl bg-white p-4 shadow-sm">
                   <p className="text-[11px] font-medium uppercase tracking-wider text-gray-400">{m.label}</p>
-                  <p className="mt-1 text-xl font-semibold text-gray-900">{m.value}</p>
+                  <p className="mt-1 break-words text-xl font-semibold text-gray-900">{m.value}</p>
                 </div>
               ))}
             </div>
@@ -777,7 +777,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
                   )}
                   <p className="text-[12px] text-gray-400 mt-0.5 truncate">{truncateItems(order.items)}</p>
                 </div>
-                <div className="flex items-center gap-2 shrink-0 max-md:flex-wrap max-md:justify-end" onClick={(e) => e.stopPropagation()}>
+                <div className="flex items-center gap-2 shrink-0 max-md:w-full max-md:flex-wrap max-md:justify-end" onClick={(e) => e.stopPropagation()}>
                   <TotalCell order={order} />
                   {/* Inline Accept */}
                   <button
@@ -818,13 +818,13 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
               </div>
               {/* Inline reject reason input */}
               {bannerRejectOrderId === order._id && (
-                <div className="flex items-center gap-2 pt-1" onClick={(e) => e.stopPropagation()}>
+                <div className="flex flex-wrap items-center gap-2 pt-1" onClick={(e) => e.stopPropagation()}>
                   <input
                     type="text"
                     value={bannerRejectReason}
                     onChange={(e) => setBannerRejectReason(e.target.value)}
                     placeholder="Reason for rejection"
-                    className="flex-1 rounded-lg border border-gray-200 bg-gray-50 px-3 py-1.5 text-[12px] text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-red-200"
+                    className="min-w-0 flex-1 basis-40 rounded-lg border border-gray-200 bg-gray-50 px-3 py-1.5 text-[12px] text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-red-200"
                     style={{ minHeight: 32 }}
                     autoFocus
                   />
@@ -916,9 +916,9 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
       {datePreset === 'custom' && (
         <div className="mt-2 flex gap-2 md:hidden">
           <input type="date" value={customStart} onChange={(e) => setCustomStart(e.target.value)}
-            className="h-11 flex-1 rounded-2xl border border-gray-200 bg-white px-3 text-[13px] text-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-900/10" />
+            className="h-11 min-w-0 flex-1 rounded-2xl border border-gray-200 bg-white px-3 text-[13px] text-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-900/10" />
           <input type="date" value={customEnd} onChange={(e) => setCustomEnd(e.target.value)}
-            className="h-11 flex-1 rounded-2xl border border-gray-200 bg-white px-3 text-[13px] text-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-900/10" />
+            className="h-11 min-w-0 flex-1 rounded-2xl border border-gray-200 bg-white px-3 text-[13px] text-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-900/10" />
         </div>
       )}
 
@@ -1132,12 +1132,12 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
           )}
           {/* CARD VIEW — always shown on mobile; on desktop only when the card toggle is active */}
           <div className={viewMode === 'table' ? 'md:hidden' : ''}>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 max-sm:gap-3">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 max-sm:gap-3">
             {displayOrders.map((order) => {
               const action = getNextAction(order);
               return (
                 <div key={order._id} onClick={() => setSelectedOrder(order)}
-                  className="cursor-pointer rounded-2xl bg-white p-4 shadow-sm transition hover:shadow-md max-md:shadow-[0_1px_2px_rgba(12,10,9,0.05),0_12px_26px_-16px_rgba(12,10,9,0.3)] max-md:hover:shadow-[0_1px_2px_rgba(12,10,9,0.05),0_12px_26px_-16px_rgba(12,10,9,0.3)] max-md:active:scale-[0.99]">
+                  className="min-w-0 cursor-pointer rounded-2xl bg-white p-4 shadow-sm transition hover:shadow-md max-md:shadow-[0_1px_2px_rgba(12,10,9,0.05),0_12px_26px_-16px_rgba(12,10,9,0.3)] max-md:hover:shadow-[0_1px_2px_rgba(12,10,9,0.05),0_12px_26px_-16px_rgba(12,10,9,0.3)] max-md:active:scale-[0.99]">
                   <div className="flex items-center justify-between">
                     <span className="font-mono text-sm font-semibold tabular-nums text-gray-900">
                       {orderDisplayNo(order)}
