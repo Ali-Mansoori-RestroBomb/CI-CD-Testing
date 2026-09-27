@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { previewDeduction } from '../../../../api/recipesV2.js';
 
-const ORDER_TYPES = [['dine_in', 'Dine-in'], ['delivery', 'Delivery'], ['counter', 'Counter']];
+const ORDER_TYPES = [['dine_in', 'Dine-in'], ['delivery', 'Delivery'], ['counter', 'Takeaway']];
 const chip = (on) => `min-h-[44px] rounded-full border px-3 text-sm ${on ? 'border-slate-900 bg-slate-900 text-white' : 'border-slate-200 text-slate-700'}`;
 
 /** Runs the real deduction engine on one made-up order. Read-only. */
@@ -12,6 +12,17 @@ export default function DeductionPreview({ restaurantId, menuItemId, sizes = [],
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  // Each Show gets a number; changing the size or order type bumps it, so an
+  // answer that comes back for a choice the owner has already left is dropped
+  // instead of landing next to the new chips.
+  const reqRef = useRef(0);
+
+  function invalidate() {
+    reqRef.current += 1;
+    setResult(null);
+    setError('');
+    setBusy(false);
+  }
 
   // The editor's `sizes` can arrive after mount (RecipeEditorSheet seeds them
   // from the server response once `getRecipe` resolves) — if the picked size
@@ -23,7 +34,7 @@ export default function DeductionPreview({ restaurantId, menuItemId, sizes = [],
       setSize(sizes[0]?.key ?? null);
       // The picked size changed under it — a result computed for the old
       // (now-gone) size would be shown next to a chip it no longer matches.
-      setResult(null);
+      invalidate();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sizes]);
@@ -33,22 +44,25 @@ export default function DeductionPreview({ restaurantId, menuItemId, sizes = [],
   // it themselves rather than relying on `show()` to catch up later.
   function pickSize(key) {
     setSize(key);
-    setResult(null);
+    invalidate();
   }
 
   function pickOrderType(v) {
     setOrderType(v);
-    setResult(null);
+    invalidate();
   }
 
   async function show() {
+    const id = ++reqRef.current;
     setBusy(true); setError(''); setResult(null);
     try {
       const r = await previewDeduction(restaurantId, { menuItemId, variantKey: size, orderType, quantity: 1 });
-      setResult(r.data.lines || []);
+      if (id === reqRef.current) setResult(r.data.lines || []);
     } catch (e) {
-      setError(e?.response?.data?.error || 'Could not work this out');
-    } finally { setBusy(false); }
+      if (id === reqRef.current) setError(e?.response?.data?.error || 'Could not work this out');
+    } finally {
+      if (id === reqRef.current) setBusy(false);
+    }
   }
 
   return (
