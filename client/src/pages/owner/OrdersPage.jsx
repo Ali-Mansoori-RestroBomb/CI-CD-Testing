@@ -775,7 +775,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
                   {order.tableNumber && (
                     <span className="ml-2 text-[12px] text-gray-400">· Table {order.tableNumber}</span>
                   )}
-                  <p className="text-[12px] text-gray-400 mt-0.5 truncate">{truncateItems(order.items)}</p>
+                  <p className="text-[12px] text-gray-400 mt-0.5 line-clamp-2 break-words" title={truncateItems(order.items, Infinity)}>{truncateItems(order.items)}</p>
                 </div>
                 <div className="flex items-center gap-2 shrink-0 max-md:w-full max-md:flex-wrap max-md:justify-end" onClick={(e) => e.stopPropagation()}>
                   <TotalCell order={order} />
@@ -1053,7 +1053,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
                         <p className="text-[12px] text-gray-400">{getOrderContext(order, labels)}</p>
                       </td>
                       <td className="max-w-[200px] px-4 py-3">
-                        <p className="truncate text-[12px] text-gray-500">{truncateItems(order.items)}</p>
+                        <p className="line-clamp-2 break-words text-[12px] text-gray-500" title={truncateItems(order.items, Infinity)}>{truncateItems(order.items)}</p>
                       </td>
                       <td className="px-4 py-3">
                         <TotalCell order={order} />
@@ -1153,7 +1153,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
                   <p className="mt-1 text-[11px] text-gray-400">{formatOrderDate(order.createdAt)}</p>
                   <p className="mt-2 text-sm font-medium text-gray-900">{order.customerName || '—'}</p>
                   <p className="text-[12px] text-gray-400">{getOrderContext(order, labels)}</p>
-                  <p className="mt-2 truncate text-[12px] text-gray-500">{truncateItems(order.items)}</p>
+                  <p className="mt-2 line-clamp-2 break-words text-[12px] text-gray-500" title={truncateItems(order.items, Infinity)}>{truncateItems(order.items)}</p>
                   <div className="mt-3 flex items-center justify-between max-md:mt-4">
                     <span className="max-md:tabular-nums max-md:tracking-tight"><TotalCell order={order} /></span>
                     <div className="flex gap-1 max-md:flex-wrap max-md:justify-end max-md:gap-2" onClick={(e) => e.stopPropagation()}>
