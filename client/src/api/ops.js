@@ -4,6 +4,9 @@ export const getOpsToday = (rid, date) =>
   axiosInstance.get(`/restaurants/${rid}/ops/today`, { params: date ? { date } : {} }).then((r) => r.data);
 export const tickOpsEntry = (rid, runId, taskId, body = {}) =>
   axiosInstance.post(`/restaurants/${rid}/ops/runs/${runId}/entries/${taskId}`, body).then((r) => r.data);
+/** Put a done checklist entry back to pending (9T-23). Server decides who may. */
+export const undoOpsEntry = (rid, runId, taskId) =>
+  axiosInstance.post(`/restaurants/${rid}/ops/runs/${runId}/entries/${taskId}/undo`).then((r) => r.data);
 export const uploadOpsPhoto = (rid, file) => {
   const fd = new FormData();
   fd.append('file', file);
