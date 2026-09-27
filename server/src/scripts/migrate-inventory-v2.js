@@ -361,7 +361,10 @@ export async function migrateRecipes(restaurantId) {
 
         const lines = [...mapLines(sourceLines, idMap), ...sizedLines];
         const lost = sourceLines.length + sized.length - lines.length;
-        if (link?.ingredientId && sized.length) {
+        // Only claim the size-specific stock "moved" once at least one sized
+        // line actually converted — if every sized link failed to map, nothing
+        // moved, and the option falls through to `dropped` below instead.
+        if (link?.ingredientId && sizedLines.length) {
           partial.push({
             reason: 'option_generic_link_with_sizes',
             ref: o.label,

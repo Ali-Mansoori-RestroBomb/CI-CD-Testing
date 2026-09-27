@@ -522,6 +522,27 @@ describe('migrateRecipes', () => {
     assert.equal(res.partial[0].reason, 'ingredient_not_migrated');
   });
 
+  it('(s) a generic link plus sizes that ALL fail to map is dropped, not falsely reported as "moved"', async () => {
+    const pulp = await seedIngredient('Mango pulp');
+    const orphanA = new mongoose.Types.ObjectId();
+    const orphanB = new mongoose.Types.ObjectId();
+    await shake({
+      label: 'Mango',
+      ingredientLink: { ingredientId: pulp.legacy._id, quantity: 50, unit: 'g' },
+      variantLinks: [
+        { variantKey: 'small', ingredientId: orphanA, quantity: 1, unit: 'kg' },
+        { variantKey: 'large', ingredientId: orphanB, quantity: 1, unit: 'kg' },
+      ],
+    });
+    const res = await mig.migrateRecipes(RID);
+    assert.equal(await RecipeV2.countDocuments({ restaurantId: RID, scope: 'option', match: 'Mango' }), 0,
+      'no size line converted, so no rule should exist');
+    assert.ok(!res.partial.some((p) => p.reason === 'option_generic_link_with_sizes'),
+      'nothing actually moved, so it must not claim size-specific stock moved');
+    assert.equal(res.dropped.length, 1);
+    assert.equal(res.dropped[0].ref, 'Mango');
+  });
+
   describe('conditioned packaging rules', () => {
     it('(a) a variant-conditioned dish rule migrates onto the line', async () => {
       const { legacy: ing } = await seedIngredient('Small bowl');
