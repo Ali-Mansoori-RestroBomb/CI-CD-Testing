@@ -16,3 +16,7 @@ export const listRecipes = (rid) => axios.get(`${base(rid)}/recipes`);
 export const getRecipe = (rid, scope, match) => axios.get(`${base(rid)}/recipes/${scope}/${seg(match)}`);
 export const saveRecipe = (rid, scope, match, body) => axios.put(`${base(rid)}/recipes/${scope}/${seg(match)}`, body);
 export const deleteRecipe = (rid, scope, match) => axios.delete(`${base(rid)}/recipes/${scope}/${seg(match)}`);
+
+// Runs the real deduction engine on a made-up order, without writing
+// anything — the "Try an order" panel in RecipeEditorSheet.
+export const previewDeduction = (rid, body) => axios.post(`${base(rid)}/recipes-preview`, body);

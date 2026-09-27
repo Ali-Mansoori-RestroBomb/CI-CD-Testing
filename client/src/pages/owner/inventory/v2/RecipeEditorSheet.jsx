@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import SheetShell from './SheetShell.jsx';
 import RecipeLineRow from './RecipeLineRow.jsx';
+import DeductionPreview from './DeductionPreview.jsx';
 import { getRecipe, saveRecipe } from '../../../../api/recipesV2.js';
 
 const SCOPE_FOR = { dish: 'item', category: 'category', option: 'option', bill: 'bill', order_type: 'order_type' };
@@ -66,32 +67,11 @@ export default function RecipeEditorSheet({ target, restaurantId, ingredients, o
   // — getRecipe's response carries the real list read from the MenuItem
   // document, and once it lands it must replace the guess, not merge with it.
   const [variantOptions, setVariantOptions] = useState(target.variantOptions || []);
-
-  useEffect(() => {
-    let alive = true;
-    setLoading(true);
-    getRecipe(restaurantId, scope, target.id)
-      .then((r) => {
-        if (!alive) return;
-        setLines(r.data.lines || []);
-        setVariantOptions(r.data.variantOptions || []);
-        setError('');
-      })
-      .catch((e) => { if (alive) setError(e?.response?.data?.error || 'Could not open this recipe'); })
-      .finally(() => { if (alive) setLoading(false); });
-    return () => { alive = false; };
-  }, [restaurantId, scope, target.id]);
-
-  const shown = useMemo(() => {
-    if (PACKAGING_ONLY_SCOPES.has(scope)) {
-      return tab === 'packaging' ? lines : [];
-    }
-    return tab === 'packaging' ? lines.filter(isConditioned) : lines.filter((l) => !isConditioned(l));
-  }, [lines, tab, scope]);
-
-  const replace = useCallback((line, next) => {
-    setLines((all) => all.map((l) => (l === line ? next : l)));
-  }, []);
+  // Tracks the lines as they stood right after the last load/save, so
+  // `dirty` (below) can tell the "Try an order" panel whether the server's
+  // recipe still matches what's on screen — the preview endpoint always
+  // reads what's saved, never the sheet's in-progress edits.
+  const savedRef = useRef('[]');
 
   const toPayload = (all) => all
     .filter((l) => l.ingredientId && l.qty !== '' && l.qty != null)
@@ -105,11 +85,44 @@ export default function RecipeEditorSheet({ target, restaurantId, ingredients, o
       when: { orderType: l.when?.orderType || null, variantKey: l.when?.variantKey || null },
     }));
 
+  useEffect(() => {
+    let alive = true;
+    setLoading(true);
+    getRecipe(restaurantId, scope, target.id)
+      .then((r) => {
+        if (!alive) return;
+        const loadedLines = r.data.lines || [];
+        setLines(loadedLines);
+        setVariantOptions(r.data.variantOptions || []);
+        savedRef.current = JSON.stringify(toPayload(loadedLines));
+        setError('');
+      })
+      .catch((e) => { if (alive) setError(e?.response?.data?.error || 'Could not open this recipe'); })
+      .finally(() => { if (alive) setLoading(false); });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [restaurantId, scope, target.id]);
+
+  const dirty = JSON.stringify(toPayload(lines)) !== savedRef.current;
+
+  const shown = useMemo(() => {
+    if (PACKAGING_ONLY_SCOPES.has(scope)) {
+      return tab === 'packaging' ? lines : [];
+    }
+    return tab === 'packaging' ? lines.filter(isConditioned) : lines.filter((l) => !isConditioned(l));
+  }, [lines, tab, scope]);
+
+  const replace = useCallback((line, next) => {
+    setLines((all) => all.map((l) => (l === line ? next : l)));
+  }, []);
+
   async function save() {
     setBusy(true);
     setError('');
     try {
-      await saveRecipe(restaurantId, scope, target.id, { lines: toPayload(lines) });
+      const payload = toPayload(lines);
+      await saveRecipe(restaurantId, scope, target.id, { lines: payload });
+      savedRef.current = JSON.stringify(payload);
       onSaved?.();
       onClose?.();
     } catch (e) {
@@ -193,6 +206,10 @@ export default function RecipeEditorSheet({ target, restaurantId, ingredients, o
           >
             Add ingredient
           </button>
+
+          {scope === 'item' && (
+            <DeductionPreview restaurantId={restaurantId} menuItemId={target.id} sizes={variantOptions} dirty={dirty} />
+          )}
 
           <div className="mt-4 flex justify-end gap-2">
             <button type="button" onClick={onClose}

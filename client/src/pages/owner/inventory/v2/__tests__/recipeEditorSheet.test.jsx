@@ -9,6 +9,7 @@ vi.mock('../../../../../api/recipesV2.js', () => ({
   saveRecipe: (...a) => mockSave(...a),
   deleteRecipe: vi.fn(),
   listRecipes: vi.fn(),
+  previewDeduction: vi.fn(),
 }));
 
 import RecipeEditorSheet from '../RecipeEditorSheet.jsx';
@@ -118,6 +119,18 @@ describe('RecipeEditorSheet', () => {
     await waitFor(() => expect(screen.getByDisplayValue('0.2')).toBeInTheDocument());
     await userEvent.click(screen.getByRole('button', { name: /add ingredient/i }));
     expect(screen.getAllByLabelText(/^ingredient$/i).length).toBe(2);
+  });
+
+  it('shows Try an order for a dish', async () => {
+    open();
+    await waitFor(() => expect(screen.getByDisplayValue('0.2')).toBeInTheDocument());
+    expect(screen.getByRole('button', { name: /try an order/i })).toBeInTheDocument();
+  });
+
+  it('does not show Try an order for a bill rule', async () => {
+    openAs({ kind: 'bill', id: '-', name: 'Every bill', variantOptions: [] }, []);
+    await waitFor(() => expect(screen.getByText(/nothing is packed/i)).toBeInTheDocument());
+    expect(screen.queryByRole('button', { name: /try an order/i })).not.toBeInTheDocument();
   });
 
   it('a bill-scope target opens on Packaging directly and files its lines there, never Ingredients', async () => {
