@@ -6,14 +6,18 @@ import MenuItem from '../../models/MenuItem.js';
  *
  * `when.variantKey` is compared verbatim against the order line's variantKey
  * (orderScopes.js `conditionHolds`), so the editor must offer exactly the keys
- * the menu sells — never slugs. Channel prices (dinein/takeaway), AC zones
- * (ac/non_ac) and the drawer's `default` placeholder ride in priceVariants too
- * but are not sizes: a cup does not change with the table's aircon.
+ * the menu sells — never slugs.
+ *
+ * By default EVERY real `priceVariants[].key` is offered, including channel
+ * prices (dinein/takeaway) and AC zones (ac/non_ac): real order lines carry
+ * those keys (OrderScreen, QsrPosPage, order.controller), so a rule keyed on
+ * `ac` does fire. `NOT_SIZE_KEYS` only answers the narrower question "is this
+ * dish sized?" (`{ sizesOnly: true }`) — a Thali priced AC/non-AC is not.
  */
 export const NOT_SIZE_KEYS = ['dinein', 'takeaway', 'ac', 'non_ac', 'default'];
 
-const sizesOf = (dish) => (dish?.priceVariants || [])
-  .filter((v) => v?.key && !NOT_SIZE_KEYS.includes(v.key))
+const sizesOf = (dish, sizesOnly) => (dish?.priceVariants || [])
+  .filter((v) => v?.key && !(sizesOnly && NOT_SIZE_KEYS.includes(v.key)))
   .map((v) => ({ key: v.key, label: v.label || v.key }));
 
 function optionOn(dish, label) {
@@ -23,20 +27,23 @@ function optionOn(dish, label) {
   return null;
 }
 
-/** Pure. `dishes` = lean MenuItems (_id, category, priceVariants, modifierGroups). */
-export function sizesFromDishes(dishes, scope, match) {
+/**
+ * Pure. `dishes` = lean MenuItems (_id, category, priceVariants, modifierGroups).
+ * `sizesOnly` drops channel/zone/placeholder keys (see NOT_SIZE_KEYS).
+ */
+export function sizesFromDishes(dishes, scope, match, { sizesOnly = false } = {}) {
   let pool;
   if (scope === 'item') {
-    pool = dishes.filter((d) => String(d._id) === String(match)).map((d) => sizesOf(d));
+    pool = dishes.filter((d) => String(d._id) === String(match)).map((d) => sizesOf(d, sizesOnly));
   } else if (scope === 'category') {
-    pool = dishes.filter((d) => d.category === match).map((d) => sizesOf(d));
+    pool = dishes.filter((d) => d.category === match).map((d) => sizesOf(d, sizesOnly));
   } else if (scope === 'option') {
     pool = [];
     for (const d of dishes) {
       const opt = optionOn(d, match);
       if (!opt) continue;
       const only = Array.isArray(opt.variantKeys) && opt.variantKeys.length ? new Set(opt.variantKeys) : null;
-      pool.push(sizesOf(d).filter((s) => !only || only.has(s.key)));
+      pool.push(sizesOf(d, sizesOnly).filter((s) => !only || only.has(s.key)));
     }
   } else {
     return [];

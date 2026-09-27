@@ -141,4 +141,53 @@ describe('size warnings', () => {
     const out = await coverage.coverageFor(RID);
     assert.deepEqual(out.staleSizeKeys, [{ scope: 'item', match: String(d._id), key: 'large' }]);
   });
+
+  it('an AC/non-AC keyed line on a zone-priced dish is live, not stale', async () => {
+    const d = await sized('Thali', 'Mains', ['ac', 'non_ac']);
+    await Recipe.create({ restaurantId: RID, scope: 'item', match: String(d._id), lines: [
+      line({ when: { variantKey: 'ac' } }),
+    ] });
+    const out = await coverage.coverageFor(RID);
+    assert.deepEqual(out.staleSizeKeys, []);
+  });
+
+  it('an add-on rule keyed on a size no carrying dish sells is stale', async () => {
+    await MenuItem.create({
+      restaurantId: RID, name: 'Mango shake', category: 'Shakes', price: 90,
+      priceVariants: [{ key: 'small', label: 'Small', price: 90 }, { key: 'large', label: 'Large', price: 120 }],
+      modifierGroups: [{ id: 'g', name: 'Add-ons', options: [{ id: 'o', label: 'Extra scoop', price: 30 }] }],
+    });
+    await Recipe.create({ restaurantId: RID, scope: 'option', match: 'Extra scoop', lines: [
+      line({ when: { variantKey: 'large' } }),
+      line({ when: { variantKey: 'jumbo' } }),
+    ] });
+    const out = await coverage.coverageFor(RID);
+    assert.deepEqual(out.staleSizeKeys, [{ scope: 'option', match: 'Extra scoop', key: 'jumbo' }]);
+  });
+
+  it('a variants[] entry whose key is gone but whose label matches a sold size still resolves — not stale', async () => {
+    // resolveLineQuantity falls back to a case-insensitive label match, so an
+    // order for the renamed-key "Large" still picks this qty.
+    const d = await MenuItem.create({
+      restaurantId: RID, name: 'Latte', category: 'Coffee', price: 100,
+      priceVariants: [{ key: 'sm', label: 'Small', price: 100 }, { key: 'lg', label: 'Large', price: 150 }],
+    });
+    await Recipe.create({ restaurantId: RID, scope: 'item', match: String(d._id), lines: [
+      line({ variants: [{ key: 'sm', label: 'Small', qty: 1 }, { key: 'large', label: 'large ', qty: 2 }] }),
+    ] });
+    const out = await coverage.coverageFor(RID);
+    assert.deepEqual(out.staleSizeKeys, []);
+  });
+
+  it('when.variantKey has no label fallback — a gone key is stale even if a sold size shares its label', async () => {
+    const d = await MenuItem.create({
+      restaurantId: RID, name: 'Latte', category: 'Coffee', price: 100,
+      priceVariants: [{ key: 'sm', label: 'Small', price: 100 }, { key: 'lg', label: 'Large', price: 150 }],
+    });
+    await Recipe.create({ restaurantId: RID, scope: 'item', match: String(d._id), lines: [
+      line({ when: { variantKey: 'Large' } }),
+    ] });
+    const out = await coverage.coverageFor(RID);
+    assert.deepEqual(out.staleSizeKeys, [{ scope: 'item', match: String(d._id), key: 'Large' }]);
+  });
 });

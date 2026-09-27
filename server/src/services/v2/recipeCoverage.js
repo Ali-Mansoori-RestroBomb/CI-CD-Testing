@@ -36,12 +36,16 @@ import { sizesFromDishes } from './sizeOptions.js';
  *   `variants[]`). Every size deducts the same qty — often fine for food,
  *   usually wrong for a cup. `option` rules are irrelevant here (they don't
  *   cover a dish either, per the note above).
- * - `staleSizeKeys`: for each item/category/option rule, any size key its
+ * - `staleSizeKeys`: for each item/category/option rule, any price key its
  *   lines mention (`when.variantKey` or `variants[].key`) that the menu no
- *   longer sells for that scope/match (per `sizesFromDishes`). That line can
+ *   longer sells for that scope/match (per `sizesFromDishes`, ALL keys — an
+ *   `ac` line on an AC-priced dish is live). A `variants[]` entry whose label
+ *   still matches a sold size is not stale (label fallback). That line can
  *   never fire (or silently falls back to the base qty). Deduped per
  *   `(scope, match, key)`.
  */
+const norm = (label) => String(label || '').trim().toLowerCase();
+
 export async function coverageFor(restaurantId) {
   const [items, rules] = await Promise.all([
     MenuItem.find({ restaurantId })
@@ -72,7 +76,7 @@ export async function coverageFor(restaurantId) {
 
   const sizeBlind = [];
   for (const it of items) {
-    const sizes = sizesFromDishes([it], 'item', it._id).map((s) => s.key);
+    const sizes = sizesFromDishes([it], 'item', it._id, { sizesOnly: true }).map((s) => s.key);
     if (sizes.length < 2) continue;
     const ir = itemRule.get(String(it._id));
     const cr = it.category ? catRule.get(it.category) : null;
@@ -83,10 +87,18 @@ export async function coverageFor(restaurantId) {
 
   const staleSizeKeys = [];
   for (const r of rules) {
-    const sold = new Set(sizesFromDishes(items, r.scope, r.match).map((s) => s.key));
+    const soldSizes = sizesFromDishes(items, r.scope, r.match);
+    const sold = new Set(soldSizes.map((s) => s.key));
+    const soldLabels = new Set(soldSizes.map((s) => norm(s.label)));
     const seen = new Set();
     for (const l of r.lines || []) {
-      const keys = [l.when?.variantKey, ...(l.variants || []).map((v) => v.key)].filter(Boolean);
+      // `when.variantKey` is matched verbatim (orderScopes `conditionHolds`),
+      // but a `variants[]` entry also resolves by case-insensitive label
+      // (resolveLineQuantity), so a renamed key whose label still sells is live.
+      const keys = [
+        l.when?.variantKey,
+        ...(l.variants || []).filter((v) => !soldLabels.has(norm(v.label))).map((v) => v.key),
+      ].filter(Boolean);
       for (const key of keys) {
         if (sold.has(key) || seen.has(key)) continue;
         seen.add(key);

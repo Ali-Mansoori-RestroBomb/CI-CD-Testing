@@ -40,8 +40,20 @@ describe('sizesFromDishes', () => {
     assert.deepEqual(out.map((s) => [s.key, s.dishCount]), [['large', 1], ['small', 1], ['medium', 1]]);
   });
 
-  it('never offers channel, zone or placeholder keys as sizes', () => {
-    const out = sizesFromDishes([dish('a', 'Mains', ['dinein', 'takeaway', 'ac', 'non_ac', 'default', 'half'])], 'category', 'Mains');
+  it('offers channel and zone keys by default — real order lines carry them, and when.variantKey matches them', () => {
+    const d = dish('a', 'Mains', ['dinein', 'takeaway', 'ac', 'non_ac', 'half']);
+    d.priceVariants[3].label = 'Non-AC';
+    const out = sizesFromDishes([d], 'category', 'Mains');
+    assert.deepEqual(out.map((s) => s.key), ['dinein', 'takeaway', 'ac', 'non_ac', 'half']);
+    // the menu's own label rides along, so the editor and preview can show it verbatim
+    assert.equal(out.find((s) => s.key === 'non_ac').label, 'Non-AC');
+  });
+
+  it('sizesOnly: filters channel, zone and placeholder keys (is this dish "sized"?)', () => {
+    const out = sizesFromDishes(
+      [dish('a', 'Mains', ['dinein', 'takeaway', 'ac', 'non_ac', 'default', 'half'])],
+      'category', 'Mains', { sizesOnly: true },
+    );
     assert.deepEqual(out.map((s) => s.key), ['half']);
     assert.ok(NOT_SIZE_KEYS.includes('non_ac'));
   });
