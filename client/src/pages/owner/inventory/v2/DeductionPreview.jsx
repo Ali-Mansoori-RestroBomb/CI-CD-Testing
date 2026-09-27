@@ -21,12 +21,28 @@ export default function DeductionPreview({ restaurantId, menuItemId, sizes = [],
   useEffect(() => {
     if (!sizes.some((s) => s.key === size)) {
       setSize(sizes[0]?.key ?? null);
+      // The picked size changed under it — a result computed for the old
+      // (now-gone) size would be shown next to a chip it no longer matches.
+      setResult(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sizes]);
 
+  // A result on screen describes one specific size + order-type combination.
+  // Changing either selection makes that result stale, so both pickers clear
+  // it themselves rather than relying on `show()` to catch up later.
+  function pickSize(key) {
+    setSize(key);
+    setResult(null);
+  }
+
+  function pickOrderType(v) {
+    setOrderType(v);
+    setResult(null);
+  }
+
   async function show() {
-    setBusy(true); setError('');
+    setBusy(true); setError(''); setResult(null);
     try {
       const r = await previewDeduction(restaurantId, { menuItemId, variantKey: size, orderType, quantity: 1 });
       setResult(r.data.lines || []);
@@ -47,13 +63,13 @@ export default function DeductionPreview({ restaurantId, menuItemId, sizes = [],
           {sizes.length > 0 && (
             <div className="flex flex-wrap gap-2">
               {sizes.map((s) => (
-                <button key={s.key} type="button" className={chip(size === s.key)} onClick={() => setSize(s.key)}>{s.label}</button>
+                <button key={s.key} type="button" className={chip(size === s.key)} onClick={() => pickSize(s.key)}>{s.label}</button>
               ))}
             </div>
           )}
           <div className="flex flex-wrap gap-2">
             {ORDER_TYPES.map(([v, l]) => (
-              <button key={v} type="button" className={chip(orderType === v)} onClick={() => setOrderType(v)}>{l}</button>
+              <button key={v} type="button" className={chip(orderType === v)} onClick={() => pickOrderType(v)}>{l}</button>
             ))}
           </div>
           <button type="button" onClick={show} disabled={busy}

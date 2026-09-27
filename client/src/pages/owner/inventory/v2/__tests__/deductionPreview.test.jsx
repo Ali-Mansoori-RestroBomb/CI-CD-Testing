@@ -50,4 +50,29 @@ describe('DeductionPreview', () => {
     await userEvent.click(screen.getByRole('button', { name: /show/i }));
     expect(mockPreview).toHaveBeenCalledWith('r1', { menuItemId: 'd1', variantKey: 'small', orderType: 'dine_in', quantity: 1 });
   });
+
+  it('clears the old result when a different size is picked', async () => {
+    render(<DeductionPreview restaurantId="r1" menuItemId="d1" sizes={SIZES} dirty={false} />);
+    await userEvent.click(screen.getByRole('button', { name: /try an order/i }));
+    await userEvent.click(screen.getByRole('button', { name: 'Large' }));
+    await userEvent.click(screen.getByRole('button', { name: /show/i }));
+    expect(await screen.findByText(/1 piece Large cup/i)).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Small' }));
+    expect(screen.queryByText(/1 piece Large cup/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/0.3 litre Milk/i)).not.toBeInTheDocument();
+  });
+
+  it('clears the old result when a failing Show follows a successful one', async () => {
+    render(<DeductionPreview restaurantId="r1" menuItemId="d1" sizes={SIZES} dirty={false} />);
+    await userEvent.click(screen.getByRole('button', { name: /try an order/i }));
+    await userEvent.click(screen.getByRole('button', { name: /show/i }));
+    expect(await screen.findByText(/1 piece Large cup/i)).toBeInTheDocument();
+
+    mockPreview.mockRejectedValueOnce({ response: { data: { error: 'Dish not found' } } });
+    await userEvent.click(screen.getByRole('button', { name: /show/i }));
+    expect(await screen.findByText(/dish not found/i)).toBeInTheDocument();
+    expect(screen.queryByText(/1 piece Large cup/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/0.3 litre Milk/i)).not.toBeInTheDocument();
+  });
 });
