@@ -37,6 +37,15 @@ const EntrySchema = new Schema({
   doneAt: { type: Date, default: null },
   note: { type: String, default: '' },
   photoUrl: { type: String, default: '' },
+  /**
+   * Every proof photo, in the order they were taken (9T-24). `photoUrl` above
+   * is kept as the FIRST of these, so anything that only knows the old single
+   * field (older clients, raw DB reads) still sees a photo. Readers go through
+   * `entryPhotos()` in opsRun.controller.js, which falls back to `photoUrl`
+   * for a run ticked before this field existed. `default: undefined` so
+   * existing runs are not rewritten with an empty array on their next save.
+   */
+  photoUrls: { type: [String], default: undefined },
 
   /** True when a system signal marked it, so the UI can say the system did it
    *  rather than a person. */

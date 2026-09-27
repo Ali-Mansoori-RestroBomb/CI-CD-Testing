@@ -12,6 +12,31 @@ import { ownsRestaurant } from './opsProcess.controller.js';
 
 const ALLOWED_PHOTO_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
 
+/** Most proof photos one checklist entry may carry (9T-24). */
+export const MAX_ENTRY_PHOTOS = 6;
+
+/**
+ * The photos on an entry, whichever shape it was stored in. A run ticked
+ * before `photoUrls` existed holds only `photoUrl`; one ticked after holds
+ * both (photoUrl = the first). Every reader goes through here so neither
+ * shape is ever shown as "no photo".
+ */
+export function entryPhotos(e) {
+  if (Array.isArray(e?.photoUrls) && e.photoUrls.length) return e.photoUrls.filter(Boolean).map(String);
+  return e?.photoUrl ? [String(e.photoUrl)] : [];
+}
+
+/**
+ * The photos a tick request carries: `photoUrls` (current clients) and/or the
+ * legacy single `photoUrl` (an older client still in a browser cache). Trimmed,
+ * de-duplicated, order kept.
+ */
+function requestPhotos(body = {}) {
+  const list = Array.isArray(body.photoUrls) ? body.photoUrls : [];
+  const all = [...list, body.photoUrl].map((u) => (typeof u === 'string' ? u.trim() : '')).filter(Boolean);
+  return [...new Set(all)];
+}
+
 /** Today in IST, the business date the rest of the product uses. */
 function todayIST() {
   return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
@@ -161,7 +186,12 @@ export async function getToday(req, res, next) {
               // (round 3) only when the entry's own snapshot has none.
               autoSource: e.autoSource || liveTask?.autoSource || null,
               doneByName: e.doneByName || '', doneAt: e.doneAt || null,
-              note: e.note || '', photoUrl: e.photoUrl || '',
+              note: e.note || '', photoUrl: entryPhotos(e)[0] || '',
+              photoUrls: entryPhotos(e),
+              // Whether the CALLER may undo this tick right now (9T-23) — the
+              // same rule `undoEntry` enforces, so the client never offers a
+              // button the server will refuse.
+              canUndo: undoProblem(r, e, req.user) === null,
             };
           }),
         };
@@ -198,20 +228,89 @@ export async function tickEntry(req, res, next) {
     }
 
     const note = String(req.body?.note || '').trim();
-    const photoUrl = String(req.body?.photoUrl || '').trim();
+    const photos = requestPhotos(req.body);
     if (entry.proof === 'note' && !note) return res.status(400).json({ error: 'This task needs a note.' });
-    if (entry.proof === 'photo' && !photoUrl) return res.status(400).json({ error: 'This task needs a photo.' });
+    if (entry.proof === 'photo' && !photos.length) return res.status(400).json({ error: 'This task needs a photo.' });
+    if (photos.length > MAX_ENTRY_PHOTOS) {
+      return res.status(400).json({ error: `At most ${MAX_ENTRY_PHOTOS} photos per task.` });
+    }
 
     entry.status = 'done';
     entry.doneBy = req.user?.id || null;
     entry.doneByName = await resolveActorName(req);
     entry.doneAt = new Date();
     entry.note = note;
-    entry.photoUrl = photoUrl;
+    // Both shapes, always in step: photoUrl is the first of photoUrls.
+    entry.photoUrl = photos[0] || '';
+    entry.photoUrls = photos;
     entry.auto = false;
     await run.save();
 
-    res.json({ ok: true, entry: { taskId: String(entry.taskId), status: entry.status, doneByName: entry.doneByName, doneAt: entry.doneAt } });
+    res.json({
+      ok: true,
+      entry: {
+        taskId: String(entry.taskId), status: entry.status, doneByName: entry.doneByName, doneAt: entry.doneAt,
+        photoUrl: entry.photoUrl, photoUrls: photos, canUndo: true,
+      },
+    });
+  } catch (err) { next(err); }
+}
+
+/**
+ * Why this caller may NOT undo this entry right now, or null when they may
+ * (9T-23 — "I ticked the wrong box / attached the wrong photo").
+ *
+ *   - Only a done, hand-ticked entry. A system-fed one was never a person's
+ *     tick to take back, and undoing it would just be re-fired by the signal.
+ *   - Only on today's run (IST). An ops log that can be rewritten after the
+ *     day is over is worse than none — the Report tab counts yesterday's
+ *     pending entries as missed, and a later undo would quietly turn a
+ *     completed day into a missed one (or cover for one).
+ *   - Only the person who ticked it, or an owner/manager. A cashier must not
+ *     be able to erase a colleague's completed work.
+ */
+export function undoProblem(run, entry, user) {
+  if (!entry || entry.status !== 'done') return 'This task is not done.';
+  if (entry.auto || entry.autoSource) return 'This task is completed by the system, not by hand.';
+  if (String(run?.date) !== todayIST()) return "Only today's checklist can be changed.";
+  const role = user?.role;
+  const isManager = role === 'owner' || role === 'manager';
+  const isDoer = entry.doneBy != null && user?.id != null && String(entry.doneBy) === String(user.id);
+  if (!isManager && !isDoer) return 'Only the person who did this, or a manager, can undo it.';
+  return null;
+}
+
+/**
+ * Put a done entry back to pending, clearing its note and photos, so it can
+ * be done again properly. Same gate chain as ticking (see ops.routes.js).
+ */
+export async function undoEntry(req, res, next) {
+  try {
+    const restaurantId = String(req.params.restaurantId);
+    if (!ownsRestaurant(req)) return res.status(403).json({ error: 'Forbidden' });
+
+    const run = await OpsRun.findOne({ _id: req.params.runId, restaurantId });
+    if (!run) return res.status(404).json({ error: 'Run not found.' });
+    const entry = run.entries.find((e) => String(e.taskId) === String(req.params.taskId));
+    if (!entry) return res.status(404).json({ error: 'Task not found on this run.' });
+
+    const problem = undoProblem(run, entry, req.user);
+    if (problem) {
+      const status = problem.startsWith('Only the person') ? 403 : 400;
+      return res.status(status).json({ error: problem });
+    }
+
+    entry.status = 'pending';
+    entry.doneBy = null;
+    entry.doneByName = '';
+    entry.doneAt = null;
+    entry.note = '';
+    entry.photoUrl = '';
+    entry.photoUrls = [];
+    entry.auto = false;
+    await run.save();
+
+    res.json({ ok: true, entry: { taskId: String(entry.taskId), status: entry.status } });
   } catch (err) { next(err); }
 }
 
