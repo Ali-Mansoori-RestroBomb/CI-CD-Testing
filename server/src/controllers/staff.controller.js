@@ -7,6 +7,8 @@ import { hashPassword } from '../services/auth.service.js';
 import { getAllowedStaffRoles } from '../config/plans.js';
 import { saveOwnerPushSubscription, isPushConfigured, removeOwnerPushSubscriptionsForUser } from '../services/push.service.js';
 import Session from '../models/Session.js';
+import StaffEmployment from '../models/StaffEmployment.js';
+import { businessDateIST } from '../services/drawerClose.service.js';
 
 /**
  * Roles only an owner may hand out — and, it follows, only an owner may touch.
@@ -351,6 +353,27 @@ export async function remove(req, res, next) {
     }
     const denied = assertSeniorityOver(req, staff, 'remove');
     if (denied) return res.status(403).json({ error: denied });
+    // HR outlives the login. The person's StaffEmployment (and every
+    // attendance row and pay line that hangs off it) is not deleted with the
+    // Staff doc — that is history payroll still owes on. But once the Staff
+    // doc is gone the People page can no longer show them, so `exitedOn` could
+    // never be recorded there: they stayed "employed" indefinitely, and every
+    // HR screen could only name them by id (BUG-022/023). Record both facts
+    // now, while the name is still readable. Today stays INCLUSIVE — if they
+    // worked this morning, today's register keeps their row (additive-only);
+    // from tomorrow they are off every register. An exit already on file that
+    // is earlier than today is the owner's own record and is left alone.
+    // Same business-date call as the attendance register (no offset — see
+    // CLAUDE.md on businessDateIST in selfMark), so "today" means one day.
+    const exitDay = new Date(businessDateIST(new Date()));
+    await StaffEmployment.updateOne(
+      { restaurantId, staffId: staff._id },
+      { $set: { formerName: staff.name || '' } }
+    );
+    await StaffEmployment.updateOne(
+      { restaurantId, staffId: staff._id, $or: [{ exitedOn: null }, { exitedOn: { $gt: exitDay } }] },
+      { $set: { exitedOn: exitDay, exitReason: 'Removed from the team' } }
+    );
     await Staff.deleteOne({ _id: staffId, restaurantId });
     // `authenticate` only ever checks the Session row — it never re-reads the
     // Staff document — so deleting the record on its own leaves a removed

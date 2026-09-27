@@ -4,6 +4,8 @@ import Staff from '../models/Staff.js';
 import StaffEmployment from '../models/StaffEmployment.js';
 import DailyAttendance from '../models/DailyAttendance.js';
 import StaffAdjustment from '../models/StaffAdjustment.js';
+import PayRun from '../models/PayRun.js';
+import { displayNameFor } from './staffDisplayName.service.js';
 import { computePayLine, resolvePayrollRules, toPaise } from './payrollRules.service.js';
 import { computeBalances } from './adjustmentBalance.service.js';
 import { monthBounds, daysInMonth, entitlementWindowStart } from './payrollPeriod.service.js';
@@ -127,7 +129,32 @@ export async function buildDraft({ restaurantId, period, rules: rawRules }) {
   ]);
 
   const employments = allEmployments.filter((e) => overlapsPeriod(e, from, to));
-  const nameById = new Map(staff.map((s) => [String(s._id), s.name || '']));
+  const staffById = new Map(staff.map((s) => [String(s._id), s]));
+
+  // A person whose Staff login was deleted is still on the payroll (their
+  // employment and attendance outlive it), but a name looked up through Staff
+  // alone came back '' — and the payroll page fell back to the raw ObjectId
+  // (BUG-022). Recover it: the snapshot taken at removal (formerName), else
+  // the name an earlier pay run copied while they still existed, else a
+  // plain label. Only the orphans pay for the extra read.
+  const orphanIds = employments.map((e) => String(e.staffId)).filter((id) => !staffById.has(id));
+  const priorNameById = new Map();
+  if (orphanIds.length) {
+    const priorRuns = await PayRun.find({ restaurantId, 'lines.staffId': { $in: orphanIds } })
+      .sort({ 'period.year': -1, 'period.month': -1 }).select('lines.staffId lines.name').lean();
+    for (const run of priorRuns) {
+      for (const l of run.lines || []) {
+        const id = String(l.staffId);
+        if (orphanIds.includes(id) && l.name && !priorNameById.has(id)) priorNameById.set(id, l.name);
+      }
+    }
+  }
+  const nameFor = (employment) => {
+    const key = String(employment.staffId);
+    return displayNameFor({
+      staff: staffById.get(key), employment, snapshot: priorNameById.get(key),
+    }).name;
+  };
 
   // Attendance entries, per person, each carrying the date of the day it came
   // from — the engine classifies by date and cannot see the parent document.
@@ -181,7 +208,7 @@ export async function buildDraft({ restaurantId, period, rules: rawRules }) {
 
     lines.push({
       staffId: employment.staffId,
-      name: nameById.get(key) || '',
+      name: nameFor(employment),
       designation: employment.designation || '',
       wageBasis: employment.wageBasis ?? null,
       wageAmount: Number.isFinite(employment.wageAmount) ? employment.wageAmount : null,
