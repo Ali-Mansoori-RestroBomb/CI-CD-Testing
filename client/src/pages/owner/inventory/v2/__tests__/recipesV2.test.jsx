@@ -15,6 +15,19 @@ vi.mock('../../../../../api/stockV2.js', () => ({ listStock: (...a) => mockStock
 vi.mock('../../../../../context/RestaurantContext.jsx', () => ({
   useRestaurant: () => ({ _id: 'r1', name: 'Test' }),
 }));
+// Stubbed rather than rendered for real: the assertions below only need to
+// know WHICH target the sheet was opened with (scope + id), not the sheet's
+// own tab/loading behaviour, which `recipeEditorSheet.test.jsx` already
+// covers in isolation. Map defined inline (not imported) since the real
+// component's own `SCOPE_FOR` isn't exported.
+vi.mock('../RecipeEditorSheet.jsx', () => {
+  const SCOPE_FOR = { dish: 'item', category: 'category', option: 'option', bill: 'bill', order_type: 'order_type' };
+  return {
+    default: ({ target }) => (
+      <div data-testid="recipe-editor" data-scope={SCOPE_FOR[target.kind]} data-id={target.id} data-name={target.name} />
+    ),
+  };
+});
 
 import RecipesV2 from '../RecipesV2.jsx';
 
@@ -26,8 +39,9 @@ beforeEach(() => {
     coverage: { covered: 12, uncovered: [
       { menuItemId: 'd9', name: 'Water Bottle', categoryName: 'Drinks' },
       { menuItemId: 'd8', name: 'Chips', categoryName: 'Sides' },
-    ] },
+    ], sizeBlind: [], staleSizeKeys: [] },
     rules: [{ _id: 'x1', scope: 'item', match: 'd1', matchName: 'Latte', lineCount: 2, yield: 1 }],
+    targets: { categories: [], options: [] },
   } });
 });
 
@@ -56,13 +70,12 @@ describe('RecipesV2', () => {
     render(<RecipesV2 />);
     await waitFor(() => expect(screen.getByText('Water Bottle')).toBeInTheDocument());
     await userEvent.click(screen.getByRole('button', { name: /water bottle/i }));
-    await waitFor(() => expect(screen.getByRole('tab', { name: /ingredients/i })).toBeInTheDocument());
-    // The tab bar renders the same two tabs no matter which target opened
-    // it, so it alone cannot prove the editor opened for THIS dish. Assert on
-    // the actual server call the sheet makes on mount: it must ask for the
-    // clicked dish's own recipe (scope 'item', match its menuItemId), not
-    // some other dish's.
-    expect(mockGetRecipe).toHaveBeenCalledWith('r1', 'item', 'd9');
+    // Assert on which target the sheet was opened with (scope + id) — it
+    // must be THIS dish's own recipe (scope 'item', match its menuItemId),
+    // not some other dish's.
+    const sheet = await screen.findByTestId('recipe-editor');
+    expect(sheet).toHaveAttribute('data-scope', 'item');
+    expect(sheet).toHaveAttribute('data-id', 'd9');
   });
 
   it('lists the rules that do exist, with how many lines each carries', async () => {
@@ -80,19 +93,59 @@ describe('RecipesV2', () => {
     render(<RecipesV2 />);
     await waitFor(() => expect(screen.getByText('Latte')).toBeInTheDocument());
     await userEvent.click(screen.getByRole('button', { name: /^every bill$/i }));
-    await waitFor(() => expect(mockGetRecipe).toHaveBeenCalledWith('r1', 'bill', '-'));
+    const sheet = await screen.findByTestId('recipe-editor');
+    expect(sheet).toHaveAttribute('data-scope', 'bill');
+    expect(sheet).toHaveAttribute('data-id', '-');
   });
 
   it('the Delivery order-type control opens the editor on that order type', async () => {
     render(<RecipesV2 />);
     await waitFor(() => expect(screen.getByText('Latte')).toBeInTheDocument());
     await userEvent.click(screen.getByRole('button', { name: /^delivery$/i }));
-    await waitFor(() => expect(mockGetRecipe).toHaveBeenCalledWith('r1', 'order_type', 'delivery'));
+    const sheet = await screen.findByTestId('recipe-editor');
+    expect(sheet).toHaveAttribute('data-scope', 'order_type');
+    expect(sheet).toHaveAttribute('data-id', 'delivery');
   });
 
   it('surfaces a load failure rather than rendering an empty screen', async () => {
     mockList.mockRejectedValue({ response: { data: { error: 'Inventory v2 is off for this outlet' } } });
     render(<RecipesV2 />);
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/inventory v2 is off/i));
+  });
+
+  it('opens a whole-category rule from the category list', async () => {
+    mockList.mockResolvedValue({ data: {
+      coverage: { covered: 1, uncovered: [], sizeBlind: [], staleSizeKeys: [] },
+      rules: [],
+      targets: { categories: [{ name: 'Coffee', dishCount: 6 }], options: [] },
+    } });
+    render(<RecipesV2 />);
+    await userEvent.click(await screen.findByRole('button', { name: /a whole category/i }));
+    await userEvent.click(await screen.findByRole('button', { name: /coffee · 6 dishes/i }));
+    expect(await screen.findByTestId('recipe-editor')).toHaveAttribute('data-scope', 'category');
+  });
+
+  it('warns about a sized dish whose sizes all take the same stock', async () => {
+    mockList.mockResolvedValue({ data: {
+      coverage: { covered: 1, uncovered: [], staleSizeKeys: [],
+        sizeBlind: [{ menuItemId: 'd1', name: 'Latte', sizes: ['small', 'large'] }] },
+      rules: [], targets: { categories: [], options: [] },
+    } });
+    render(<RecipesV2 />);
+    await userEvent.click(await screen.findByRole('button', { name: /size checks/i }));
+    expect(screen.getByText(/latte/i)).toBeInTheDocument();
+    expect(screen.getByText(/take the same stock/i)).toBeInTheDocument();
+  });
+
+  it('warns about a rule that names a size nothing sells', async () => {
+    mockList.mockResolvedValue({ data: {
+      coverage: { covered: 1, uncovered: [], sizeBlind: [],
+        staleSizeKeys: [{ scope: 'category', match: 'Coffee', key: 'large' }] },
+      rules: [{ _id: 'r1', scope: 'category', match: 'Coffee', matchName: 'Coffee', lineCount: 1 }],
+      targets: { categories: [], options: [] },
+    } });
+    render(<RecipesV2 />);
+    await userEvent.click(await screen.findByRole('button', { name: /size checks/i }));
+    expect(screen.getByText(/never fires/i)).toBeInTheDocument();
   });
 });

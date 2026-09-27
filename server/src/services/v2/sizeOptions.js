@@ -72,7 +72,14 @@ export async function sizesForScope(restaurantId, scope, match) {
   return sizesFromDishes(dishes, scope, match);
 }
 
-/** What the owner can create a whole-category or add-on rule for. */
+/**
+ * What the owner can create a whole-category or add-on rule for.
+ *
+ * `dishCount` here counts every dish in the category / carrying the add-on —
+ * unlike `sizesFromDishes`' `dishCount` above, which counts only the
+ * size-bearing dishes for one particular size key. Two different meanings
+ * sharing a field name (deferred minor from Task 1).
+ */
 export async function ruleTargets(restaurantId) {
   const rid = new mongoose.Types.ObjectId(String(restaurantId));
   const dishes = await MenuItem.find({ restaurantId: rid }).select('category modifierGroups').lean();

@@ -3,6 +3,7 @@ import { useRestaurant } from '../../../../context/RestaurantContext.jsx';
 import { listRecipes } from '../../../../api/recipesV2.js';
 import { listStock } from '../../../../api/stockV2.js';
 import RecipeEditorSheet from './RecipeEditorSheet.jsx';
+import SheetShell from './SheetShell.jsx';
 
 // Codes must match `Order.orderType` verbatim — the value becomes the rule's
 // `match`, and services/v2/orderScopes.js matches it against `order.orderType`
@@ -15,6 +16,20 @@ const ORDER_TYPES = [
   ['delivery', 'Delivery'],
   ['counter', 'Takeaway'],
 ];
+
+// `staleSizeKeys` scopes come back as the server's `Recipe.scope` values
+// ('item'/'category'/'option') — translate to the editor's `target.kind`
+// vocabulary (`RecipeEditorSheet`'s own `SCOPE_FOR` maps them straight back).
+const KIND_FOR_SCOPE = { item: 'dish', category: 'category', option: 'option' };
+
+// "Small, Medium and Large" — capitalise each size key (they arrive as raw
+// `priceVariants[].key` values, e.g. 'small') and join for plain-English copy.
+function joinSizes(sizes) {
+  const labels = (sizes || []).map((s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s));
+  if (labels.length <= 1) return labels[0] || '';
+  if (labels.length === 2) return `${labels[0]} and ${labels[1]}`;
+  return `${labels.slice(0, -1).join(', ')} and ${labels[labels.length - 1]}`;
+}
 
 /**
  * Recipes & mixes — the landing view.
@@ -35,6 +50,8 @@ export default function RecipesV2() {
   const [error, setError] = useState('');
   const [editing, setEditing] = useState(null);
   const [query, setQuery] = useState('');
+  const [picker, setPicker] = useState(null); // null | 'category' | 'option'
+  const [warningsOpen, setWarningsOpen] = useState(false);
 
   const load = useCallback(async () => {
     if (!rid) return;
@@ -60,6 +77,14 @@ export default function RecipesV2() {
   }, [data, query]);
 
   const uncovered = data?.coverage?.uncovered || [];
+  const allRules = data?.rules || [];
+  const targets = data?.targets || { categories: [], options: [] };
+  const sizeBlind = data?.coverage?.sizeBlind || [];
+  const staleSizeKeys = data?.coverage?.staleSizeKeys || [];
+  const warningCount = sizeBlind.length + staleSizeKeys.length;
+
+  const pickerItems = picker === 'category' ? targets.categories : targets.options;
+  const pickerScope = picker === 'category' ? 'category' : 'option';
 
   return (
     <div className="mx-auto w-full max-w-2xl px-3 pb-24 pt-4 lg:max-w-5xl lg:px-6">
@@ -131,6 +156,90 @@ export default function RecipesV2() {
             ))}
           </ul>
 
+          <section className="mt-6 border-t border-slate-100 pt-4">
+            <p className="text-xs font-medium text-slate-400">Rules for many dishes at once</p>
+            <p className="mt-1 text-xs text-slate-500">
+              Set stock once for a whole category, or for an add-on that rides on several dishes.
+            </p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setPicker('category')}
+                className="min-h-[44px] rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-600"
+              >
+                A whole category…
+              </button>
+              <button
+                type="button"
+                onClick={() => setPicker('option')}
+                className="min-h-[44px] rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-600"
+              >
+                An add-on…
+              </button>
+            </div>
+          </section>
+
+          {warningCount > 0 && (
+            <section className="mt-4 rounded-xl border border-amber-200 bg-amber-50">
+              <button
+                type="button"
+                onClick={() => setWarningsOpen((v) => !v)}
+                aria-expanded={warningsOpen}
+                className="flex min-h-[44px] w-full items-center justify-between gap-2 px-4 py-2 text-left text-sm font-semibold text-amber-900"
+              >
+                <span>Size checks</span>
+                <span className="text-xs font-normal text-amber-700">{warningCount}</span>
+              </button>
+              {warningsOpen && (
+                <ul className="space-y-2 px-4 pb-4">
+                  {sizeBlind.map((d) => (
+                    <li
+                      key={`blind-${d.menuItemId}`}
+                      className="rounded-lg border border-amber-200 bg-white p-3 text-sm text-amber-900"
+                    >
+                      <p>
+                        <strong>{d.name}</strong> — {joinSizes(d.sizes)} take the same stock. Fine for food; for
+                        cups, set sizes.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setEditing({
+                          kind: 'dish', id: String(d.menuItemId), name: d.name, variantOptions: [],
+                        })}
+                        className="mt-2 min-h-[36px] rounded-lg border border-amber-300 bg-white px-3 text-xs font-medium text-amber-900"
+                      >
+                        Fix sizes
+                      </button>
+                    </li>
+                  ))}
+                  {staleSizeKeys.map((s) => {
+                    const rule = allRules.find((r) => r.scope === s.scope && r.match === s.match);
+                    const name = rule?.matchName || s.match;
+                    const kind = KIND_FOR_SCOPE[s.scope] || s.scope;
+                    return (
+                      <li
+                        key={`stale-${s.scope}-${s.match}-${s.key}`}
+                        className="rounded-lg border border-amber-200 bg-white p-3 text-sm text-amber-900"
+                      >
+                        <p>
+                          A rule for <strong>{name}</strong> still mentions size <strong>{s.key}</strong>, which
+                          nothing on the menu sells now. It never fires.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setEditing({ kind, id: s.match, name, variantOptions: [] })}
+                          className="mt-2 min-h-[36px] rounded-lg border border-amber-300 bg-white px-3 text-xs font-medium text-amber-900"
+                        >
+                          Fix this rule
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </section>
+          )}
+
           {/*
             Packaging that isn't a dish's own recipe has no coverage card and no
             row in `rules` until one exists — without this, a `bill`/`order_type`
@@ -167,6 +276,42 @@ export default function RecipesV2() {
             </div>
           </section>
         </>
+      )}
+
+      {picker && (
+        <SheetShell
+          title={picker === 'category' ? 'A whole category' : 'An add-on'}
+          onClose={() => setPicker(null)}
+        >
+          {pickerItems.length === 0 ? (
+            <p className="text-sm text-slate-500">Nothing to show yet.</p>
+          ) : (
+            <ul className="space-y-2">
+              {pickerItems.map((t) => {
+                const idLabel = picker === 'category' ? t.name : t.label;
+                const hasRule = allRules.some((r) => r.scope === pickerScope && r.match === idLabel);
+                const text = picker === 'category'
+                  ? `${t.name} · ${t.dishCount} dishes`
+                  : `${t.label} · on ${t.dishCount} dishes`;
+                return (
+                  <li key={idLabel}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPicker(null);
+                        setEditing({ kind: pickerScope, id: idLabel, name: idLabel, variantOptions: [] });
+                      }}
+                      className="flex min-h-[44px] w-full items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-3 text-left text-sm"
+                    >
+                      <span>{text}</span>
+                      <span className="text-xs font-medium text-slate-500">{hasRule ? 'Edit' : 'Set up'}</span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </SheetShell>
       )}
 
       {editing && (
