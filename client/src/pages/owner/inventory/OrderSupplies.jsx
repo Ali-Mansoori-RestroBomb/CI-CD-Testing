@@ -72,7 +72,10 @@ export function buildPoWhatsAppText(po, supplier, ingredientsById, restaurantNam
   const poRef = po.poNumber ? ` ${po.poNumber}` : '';
   const from = restaurantName || 'our kitchen';
 
+  // 9 Teas #22: only what was actually ordered — older POs may still carry
+  // qty-0 rows saved from "Add this supplier's items".
   const lines = (po.items || [])
+    .filter((item) => Number(item.orderedQty) > 0)
     .map((item) => {
       const name =
         item.ingredientName ||
@@ -352,8 +355,9 @@ function BatchDraftPanel({
 
     const payload = {
       notes: g.notes,
+      // 9 Teas #22: a row with no quantity was not ordered.
       items: g.items
-        .filter((it) => it.ingredientId)
+        .filter((it) => it.ingredientId && Number(it.qty) > 0)
         .map((it) => ({
           ingredientId: it.ingredientId,
           ingredientName: it.name || '',
@@ -614,10 +618,22 @@ function ReceiveModal({ po, ingredients, onClose, onConfirm }) {
         aria-hidden="true"
         onClick={onClose}
       />
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-        <div className="w-full max-w-lg rounded-xl bg-white shadow-xl">
-          <div className="flex items-center justify-between border-b border-gray-200 px-6 py-4">
-            <h2 className="text-base font-semibold text-gray-900">Receive Items — {po.poNumber}</h2>
+      {/* 9 Teas #12: the panel had no height cap and no scroll region, so a PO
+          with many lines pushed the rows and the Confirm button off-screen with
+          no way to reach them. Now: capped to the viewport, header + footer
+          pinned, only the item list scrolls. Bottom sheet on phones. */}
+      <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Receive items — ${po.poNumber}`}
+          className="flex w-full max-w-lg max-h-[90vh] flex-col overflow-hidden rounded-t-xl bg-white shadow-xl sm:rounded-xl"
+          // dvh tracks the mobile browser's collapsing toolbar; browsers without
+          // it drop this and keep the 90vh class.
+          style={{ maxHeight: '90dvh' }}
+        >
+          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-gray-200 px-4 py-4 sm:px-6">
+            <h2 className="min-w-0 truncate text-base font-semibold text-gray-900">Receive Items — {po.poNumber}</h2>
             <button
               onClick={onClose}
               className="rounded p-1 text-gray-400 hover:text-gray-600 cursor-pointer"
@@ -626,7 +642,7 @@ function ReceiveModal({ po, ingredients, onClose, onConfirm }) {
               <IconX />
             </button>
           </div>
-          <div className="space-y-3 px-6 py-4">
+          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6">
             {items.map((ri, idx) => {
               const ing = ingredients.find(
                 (i) => i._id === ri.ingredientId || i._id === ri.ingredientId?.toString()
@@ -646,8 +662,8 @@ function ReceiveModal({ po, ingredients, onClose, onConfirm }) {
               return (
                 <div key={idx} className="rounded-lg border border-gray-100 bg-gray-50 p-3 text-sm">
                   {/* Row 1: name + qty input */}
-                  <div className="flex items-center gap-3">
-                    <span className="flex-1 font-medium text-gray-700">{ing?.name || ri.ingredientId}</span>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                    <span className="min-w-0 flex-1 basis-32 break-words font-medium text-gray-700">{ing?.name || ri.ingredientId}</span>
                     <Input
                       type="number"
                       min={0}
@@ -732,7 +748,10 @@ function ReceiveModal({ po, ingredients, onClose, onConfirm }) {
               );
             })}
           </div>
-          <div className="flex justify-end gap-2 border-t border-gray-200 px-6 py-4">
+          <div
+            className="flex shrink-0 justify-end gap-2 border-t border-gray-200 bg-white px-4 pt-4 sm:px-6"
+            style={{ paddingBottom: 'max(1rem, env(safe-area-inset-bottom))' }}
+          >
             <Button variant="secondary" onClick={onClose}>Cancel</Button>
             <Button onClick={handleConfirm}>Confirm Received</Button>
           </div>
@@ -864,8 +883,10 @@ function PurchaseOrdersSection({ restaurantId, restaurantName, prefillItems }) {
     const payload = {
       supplierId: selectedSupplierId,
       notes: form.notes,
+      // 9 Teas #22: "Add this supplier's items" fills every item the supplier
+      // carries with a blank qty; only the rows given a quantity were ordered.
       items: form.items
-        .filter((i) => i.ingredientId)
+        .filter((i) => i.ingredientId && Number(i.orderedQty) > 0)
         .map((i) => ({
           ingredientId: i.ingredientId,
           ingredientName: i.ingredientName || '',

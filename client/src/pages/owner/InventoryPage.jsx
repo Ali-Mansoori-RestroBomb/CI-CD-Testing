@@ -1471,7 +1471,8 @@ export function PurchaseOrdersTab({ restaurantId }) {
     const payload = {
       supplierId: form.supplierId || undefined,
       notes: form.notes,
-      items: form.items.filter((i) => i.ingredientId).map((i) => ({
+      // 9 Teas #22: a row with no quantity was not ordered.
+      items: form.items.filter((i) => i.ingredientId && Number(i.orderedQty) > 0).map((i) => ({
         ingredientId: i.ingredientId,
         ingredientName: i.ingredientName || '',
         orderedQty: Number(i.orderedQty) || 0,

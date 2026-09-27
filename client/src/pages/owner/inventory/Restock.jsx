@@ -33,6 +33,7 @@ import Button from '../../../components/ui/Button.jsx';
 import Card from '../../../components/ui/Card.jsx';
 import Badge from '../../../components/ui/Badge.jsx';
 import Skeleton from '../../../components/ui/Skeleton.jsx';
+import { stockStatus } from './stockStatus.js';
 
 /* ─── Inline SVG icons ───────────────────────────────────────────────────── */
 
@@ -134,20 +135,8 @@ function daysUntilExpiry(dateStr) {
   return Math.ceil(diff / (1000 * 60 * 60 * 24));
 }
 
-/**
- * Classify an ingredient row.
- * Returns 'out' | 'low' | null.
- * An item qualifies if:
- *   - currentStock === 0  (clearly out, regardless of par)
- *   - minimumStock > 0 and currentStock < minimumStock (below par)
- *   - minimumStock === 0 and suggestedMinimumStock exists (no par set but brain flagged it)
- */
-function stockStatus(item) {
-  if (item.currentStock === 0) return 'out';
-  if (item.minimumStock > 0 && item.currentStock < item.minimumStock) return 'low';
-  if (item.minimumStock === 0 && item.suggestedMinimumStock) return 'low';
-  return null;
-}
+// Classification is the shared rule in ./stockStatus.js (mirrors the server's
+// utils/restockStatus.js, which drives the Restock tile count) — BUG-014.
 
 function deficit(item) {
   const par = item.minimumStock || 0;
