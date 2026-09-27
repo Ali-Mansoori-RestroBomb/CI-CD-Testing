@@ -267,6 +267,52 @@ describe('GroupOperations — naming a person in a branch', () => {
   });
 });
 
+describe('GroupOperations — All outlets (9T-11)', () => {
+  const openComposer = async () => {
+    const { default: userEvent } = await import('@testing-library/user-event');
+    render(<GroupOperations />);
+    await userEvent.click(await screen.findByRole('button', { name: /new task/i }));
+    return userEvent;
+  };
+
+  it('offers an All outlets choice and creates one task per branch', async () => {
+    const userEvent = await openComposer();
+    await userEvent.selectOptions(screen.getByLabelText(/which branch/i), '__all__');
+    await userEvent.type(screen.getByLabelText(/what needs doing/i), 'Clean the chiller');
+    await userEvent.selectOptions(screen.getByLabelText(/who\?/i), 'role:kitchen');
+    await userEvent.click(screen.getByRole('button', { name: /assign it/i }));
+
+    expect(createGroupTask).toHaveBeenCalledTimes(4);
+    const rids = createGroupTask.mock.calls.map((c) => c[0].restaurantId);
+    expect(rids).toEqual(['a', 'b', 'c', 'd']);
+    for (const [body] of createGroupTask.mock.calls) {
+      expect(body.assignee).toEqual({ kind: 'role', role: 'kitchen' });
+      expect(body.restaurantIds).toBeUndefined();
+    }
+  });
+
+  it('never loads one branch\'s people for All outlets', async () => {
+    const userEvent = await openComposer();
+    await userEvent.selectOptions(screen.getByLabelText(/which branch/i), '__all__');
+    expect(listBranchStaff).not.toHaveBeenCalled();
+    expect(screen.getByText(/choose a role/i)).toBeInTheDocument();
+  });
+
+  it('names the outlets that refused, without hiding the ones that took it', async () => {
+    createGroupTask.mockImplementation(({ restaurantId }) => (restaurantId === 'c'
+      ? Promise.reject({ response: { data: { error: 'That branch does not have Operations turned on yet.' } } })
+      : Promise.resolve({ task: {} })));
+    const userEvent = await openComposer();
+    await userEvent.selectOptions(screen.getByLabelText(/which branch/i), '__all__');
+    await userEvent.type(screen.getByLabelText(/what needs doing/i), 'Clean the chiller');
+    await userEvent.click(screen.getByRole('button', { name: /assign it/i }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Assigned to 3 of 4 outlets');
+    expect(alert).toHaveTextContent('Kandivali (That branch does not have Operations turned on yet.)');
+  });
+});
+
 describe('GroupOperations — reviewing a branch task from head office', () => {
   const submitted = {
     date: '2026-08-16', totalTasks: 1,

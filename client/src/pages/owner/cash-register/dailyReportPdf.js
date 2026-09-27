@@ -104,8 +104,8 @@ export function dailyReportSections(report) {
       rows.push([`${l.staffName || 'Unknown'} · ${REASON_LABELS[l.reason] || l.reason}`, rs(l.menu)]);
       for (const it of l.items || []) rows.push([`   ${it.name} x${it.qty}`, rs(it.menu)]);
     }
-    rows.push(['Total given away', `${rs(inc.total.menu)} (cost ${rs(inc.total.cost)})`]);
-    out.push({ title: 'Internal / given away (not sales)', rows });
+    rows.push(['Total bogus punch', `${rs(inc.total.menu)} (cost ${rs(inc.total.cost)})`]);
+    out.push({ title: 'Bogus punch (not sales)', rows });
   }
 
   if (d.salesIn || d.expenses || d.withdrawals) {
@@ -122,7 +122,7 @@ export function dailyReportSections(report) {
 }
 
 /** Rows whose label is a running/closing total — rendered bold. */
-const BOLD_LABELS = new Set(['Total', 'TOTAL EXP', 'TOTAL P.USE', 'Total given away', 'Net to bank', 'Cash to bank', 'Total Dining Sale', 'Dining + Online']);
+const BOLD_LABELS = new Set(['Total', 'TOTAL EXP', 'TOTAL P.USE', 'Total bogus punch', 'Net to bank', 'Cash to bank', 'Total Dining Sale', 'Dining + Online']);
 
 /** Build the daily-report PDF. Returns the jsPDF doc. */
 export function buildDailyReportPdf(report) {

@@ -45,7 +45,7 @@ describe('dailyReportSections', () => {
     const t = titles(base);
     expect(t).not.toContain('Online sale (aggregator)');   // both zero
     expect(t).not.toContain('Personal use');               // none
-    expect(t).not.toContain('Internal / given away (not sales)');
+    expect(t).not.toContain('Bogus punch (not sales)');
     expect(t).toContain('Digital (UPI / Card)');           // has activity
   });
 
@@ -69,10 +69,10 @@ describe('dailyReportSections', () => {
         lines: [{ staffName: 'Anita Patel', reason: 'staff_meal', cost: 0, menu: 379, items: [{ name: 'Pasta', qty: 1, menu: 279 }] }],
       },
     };
-    const rows = section(withGiveaways, 'Internal / given away (not sales)').rows;
+    const rows = section(withGiveaways, 'Bogus punch (not sales)').rows;
     expect(rows[0]).toEqual(['Anita Patel · Staff meal', 'Rs. 379']);
     expect(rows[1][0]).toMatch(/Pasta x1/);
-    expect(rows[rows.length - 1][0]).toBe('Total given away');
+    expect(rows[rows.length - 1][0]).toBe('Total bogus punch');
   });
 
   it('adds the bank-out lines only for the extended report', () => {
