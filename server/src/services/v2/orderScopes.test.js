@@ -393,3 +393,56 @@ describe('line conditions', () => {
     assert.equal(deltas.get(String(batter._id)), 0.1);
   });
 });
+
+describe('combo components', () => {
+  async function setup() {
+    const small = await ing('Small cup', 'piece');
+    const large = await ing('Large cup', 'piece');
+    const coffee = await MenuItem.create({
+      restaurantId: RID, name: 'Latte', price: 120, category: 'Coffee',
+      priceVariants: [{ key: 'small', label: 'Small', price: 120 }, { key: 'large', label: 'Large', price: 160 }],
+    });
+    await RecipeV2.create({
+      restaurantId: RID, scope: 'item', match: String(coffee._id),
+      lines: [
+        { ingredientId: small._id, qty: 1, unit: 'piece', when: { variantKey: 'small' } },
+        { ingredientId: large._id, qty: 1, unit: 'piece', when: { variantKey: 'large' } },
+      ],
+    });
+    return { small, large, coffee };
+  }
+
+  it('(a) a component punched with its own size deducts that size', async () => {
+    const { small, large, coffee } = await setup();
+    const combo = await MenuItem.create({ restaurantId: RID, name: 'Breakfast combo', price: 200, category: 'Combos', isCombo: true });
+    const { deltas } = await mod.collectOrderDeltas({
+      orderType: 'dine_in',
+      items: [{ menuItemId: combo._id, quantity: 2, comboSelections: [{ menuItemId: coffee._id, variantId: 'large' }] }],
+    }, RID);
+    assert.equal(deltas.get(String(large._id)), 2);
+    assert.equal(deltas.has(String(small._id)), false);
+  });
+
+  it('(b) with no size on the selection, the combo definition\'s size is used', async () => {
+    const { small, coffee } = await setup();
+    const combo = await MenuItem.create({
+      restaurantId: RID, name: 'Breakfast combo', price: 200, category: 'Combos', isCombo: true,
+      comboItems: [{ menuItemId: coffee._id, variantId: 'small', quantity: 1 }],
+    });
+    const { deltas } = await mod.collectOrderDeltas({
+      orderType: 'dine_in',
+      items: [{ menuItemId: combo._id, quantity: 1, comboSelections: [{ menuItemId: coffee._id }] }],
+    }, RID);
+    assert.equal(deltas.get(String(small._id)), 1);
+  });
+
+  it('(c) no component size anywhere → the parent line\'s size, exactly as before', async () => {
+    const { large, coffee } = await setup();
+    const combo = await MenuItem.create({ restaurantId: RID, name: 'Breakfast combo', price: 200, category: 'Combos', isCombo: true });
+    const { deltas } = await mod.collectOrderDeltas({
+      orderType: 'dine_in',
+      items: [{ menuItemId: combo._id, quantity: 1, variantKey: 'large', comboSelections: [{ menuItemId: coffee._id }] }],
+    }, RID);
+    assert.equal(deltas.get(String(large._id)), 1);
+  });
+});

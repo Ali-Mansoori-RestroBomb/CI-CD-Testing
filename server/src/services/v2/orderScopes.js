@@ -104,10 +104,26 @@ export async function collectOrderDeltas(order, restaurantId, opts = {}) {
   //    model — so category rules key on that name.
   const menuItems = menuItemIds.size
     ? await MenuItem.find({ _id: { $in: [...menuItemIds] }, restaurantId: rid })
-        .select('_id category')
+        .select('_id category priceVariants comboItems')
         .lean()
     : [];
   const categoryByItem = new Map(menuItems.map((m) => [String(m._id), m.category || null]));
+  const sizesByItem = new Map(menuItems.map((m) => [String(m._id), m.priceVariants || []]));
+  const comboDefByItem = new Map(menuItems.map((m) => [String(m._id), m.comboItems || []]));
+
+  // A combo component's size: the selection's own, else the combo definition's,
+  // else the parent line's (the behaviour before this existed). variantId is free
+  // text on both schemas — translate it to the component's real priceVariants key
+  // so `when.variantKey` (compared verbatim) can match.
+  const componentVariant = (parentLine, sel, parentVariant) => {
+    const def = (comboDefByItem.get(String(parentLine.menuItemId)) || [])
+      .find((c) => String(c.menuItemId) === String(sel.menuItemId));
+    const raw = sel.variantId || def?.variantId;
+    if (!raw) return parentVariant;
+    const sizes = sizesByItem.get(String(sel.menuItemId)) || [];
+    const hit = sizes.find((v) => v.key === String(raw)) || sizes.find((v) => String(v._id) === String(raw));
+    return hit ? { variantKey: hit.key, variantLabel: hit.label } : { variantKey: String(raw), variantLabel: undefined };
+  };
 
   // 3. Option labels actually selected on this order.
   const optionLabels = new Set();
@@ -166,9 +182,10 @@ export async function collectOrderDeltas(order, restaurantId, opts = {}) {
 
     for (const sel of line.comboSelections || []) {
       if (!sel.menuItemId) continue;
-      add(ruleFor('item', String(sel.menuItemId)), qty, variant);
+      const cv = componentVariant(line, sel, variant);
+      add(ruleFor('item', String(sel.menuItemId)), qty, cv);
       const cat = categoryByItem.get(String(sel.menuItemId));
-      if (cat) add(ruleFor('category', cat), qty, variant);
+      if (cat) add(ruleFor('category', cat), qty, cv);
     }
 
     for (const sm of line.selectedModifiers || []) {
