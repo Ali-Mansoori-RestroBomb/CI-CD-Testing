@@ -44,6 +44,13 @@ router.post('/ingredients', ...guards, ingredients.createIngredientHandler);
 router.patch('/ingredients/:ingredientId', ...guards, ingredients.updateIngredient);
 router.delete('/ingredients/:ingredientId', ...guards, ingredients.deleteIngredient);
 
+// Suggested par (S13) — the Brain's par_suggester is Growth+ (brainSuggestedPar),
+// the same gate the legacy accept endpoints use.
+const parGuards = [...guards, requirePlanFeature('brainSuggestedPar')];
+
+router.post('/ingredients/accept-suggested-pars', ...parGuards, ingredients.acceptAllSuggestedPars);
+router.post('/ingredients/:ingredientId/accept-suggested-par', ...parGuards, ingredients.acceptSuggestedPar);
+
 router.get('/recipes', ...guards, recipes.listRecipes);
 router.get('/recipes/:scope/:match', ...guards, recipes.getRecipe);
 router.put('/recipes/:scope/:match', ...guards, recipes.saveRecipe);

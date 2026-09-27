@@ -179,3 +179,56 @@ export async function deleteIngredient(req, res, next) {
     next(err);
   }
 }
+
+/**
+ * POST /ingredients/:ingredientId/accept-suggested-par (S13).
+ *
+ * Copies the Brain's `suggestedPar` into `par` with an aggregation-pipeline
+ * update, so the value written is whatever is in the document at that instant.
+ * Nothing comes from the body: the nightly suggester may have rewritten the
+ * suggestion since the screen loaded, and accepting a stale number the owner
+ * can no longer see would be worse than accepting the current one.
+ */
+export async function acceptSuggestedPar(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const filter = { _id: req.params.ingredientId, restaurantId, isActive: true };
+
+    const doc = await Ingredient.findOneAndUpdate(
+      { ...filter, suggestedPar: { $ne: null } },
+      [{ $set: { par: '$suggestedPar' } }],
+      { new: true, projection: { par: 1 } },
+    ).lean();
+
+    if (!doc) {
+      const exists = await Ingredient.exists(filter);
+      if (!exists) return res.status(404).json({ error: 'Ingredient not found' });
+      return bad(res, 'No suggestion available for this ingredient');
+    }
+
+    res.json({ ok: true, par: doc.par });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * POST /ingredients/accept-suggested-pars — body { onlyUnset?: boolean }.
+ *
+ * Defaults to ingredients with no par (par 0 means "no par set", see
+ * stockStatus): a bulk button must never overwrite a par the owner chose.
+ */
+export async function acceptAllSuggestedPars(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const onlyUnset = req.body?.onlyUnset !== false;
+
+    const filter = { restaurantId, isActive: true, suggestedPar: { $ne: null } };
+    if (onlyUnset) filter.$or = [{ par: { $lte: 0 } }, { par: null }];
+
+    const result = await Ingredient.updateMany(filter, [{ $set: { par: '$suggestedPar' } }]);
+    res.json({ accepted: result.modifiedCount });
+  } catch (err) {
+    next(err);
+  }
+}

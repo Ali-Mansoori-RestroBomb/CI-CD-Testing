@@ -137,6 +137,25 @@ describe('listStock', () => {
   });
 });
 
+describe('listStock — suggested par (S13)', () => {
+  it('carries the Brain suggestion on each row, null when there is none', async () => {
+    const at = new Date('2026-09-26T20:30:00Z');
+    await make({ name: 'Paneer', stock: 4, par: 0, suggestedPar: 6, suggestedParAt: at, suggestedParBasis: '1.5 kg/day × 3 days × 1.2' });
+    await make({ name: 'Salt', stock: 9, par: 1 });
+
+    const res = mockRes();
+    await ctrl.listStock(mockReq(), res, (e) => { throw e; });
+
+    const byName = Object.fromEntries(res.body.rows.map((r) => [r.name, r]));
+    assert.equal(byName.Paneer.suggestedPar, 6);
+    assert.equal(new Date(byName.Paneer.suggestedParAt).toISOString(), at.toISOString());
+    assert.equal(byName.Paneer.suggestedParBasis, '1.5 kg/day × 3 days × 1.2');
+    assert.equal(byName.Salt.suggestedPar, null);
+    assert.equal(byName.Salt.suggestedParAt, null);
+    assert.equal(byName.Salt.suggestedParBasis, null);
+  });
+});
+
 describe('ingredientHistory', () => {
   it('(h) returns this ingredient\'s ledger rows, newest first', async () => {
     const ing = await make({ name: 'Milk', stock: 0 });

@@ -48,7 +48,7 @@ export async function listStock(req, res, next) {
 
     const docs = await Ingredient.find({ restaurantId, isActive: true })
       .select('name unit kind isPackaging stock par cost location countCadence yieldPercent '
-        + 'purchaseUnit packSize packLabel supplierId')
+        + 'purchaseUnit packSize packLabel supplierId suggestedPar suggestedParAt suggestedParBasis')
       .lean();
 
     const rows = docs.map((d) => {
@@ -73,6 +73,11 @@ export async function listStock(req, res, next) {
         packSize: d.packSize != null ? d.packSize : '',
         packLabel: d.packLabel || '',
         supplierId: d.supplierId ? String(d.supplierId) : null,
+        // The Brain's nightly par suggestion (par_suggester.py, Growth+). The
+        // client decides whether to show it; the server just reports it.
+        suggestedPar: d.suggestedPar != null ? round3(d.suggestedPar) : null,
+        suggestedParAt: d.suggestedParAt || null,
+        suggestedParBasis: d.suggestedParBasis || null,
         status: stockStatus(d.stock, d.par),
         value: round2(stock * (Number(d.cost) || 0)),
       };

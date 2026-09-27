@@ -337,3 +337,92 @@ describe('deleteIngredient', () => {
     assert.ok(await Ingredient.findById(other._id).lean(), 'must not touch another restaurant\'s row');
   });
 });
+
+describe('acceptSuggestedPar / acceptAllSuggestedPars (S13)', () => {
+  const mk = (fields) => Ingredient.create({ restaurantId: RID, unit: 'kg', ...fields });
+  const fail = (e) => { throw e; };
+
+  it('(a) copies suggestedPar into par', async () => {
+    const ing = await mk({ name: 'Paneer', par: 2, suggestedPar: 6 });
+    const res = mockRes();
+    await ctrl.acceptSuggestedPar(mockReq({ params: { ingredientId: String(ing._id) } }), res, fail);
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(res.body, { ok: true, par: 6 });
+    assert.equal((await Ingredient.findById(ing._id).lean()).par, 6);
+  });
+
+  it('(b) 400s when there is no suggestion, and leaves par alone', async () => {
+    const ing = await mk({ name: 'Salt', par: 1 });
+    const res = mockRes();
+    await ctrl.acceptSuggestedPar(mockReq({ params: { ingredientId: String(ing._id) } }), res, fail);
+    assert.equal(res.statusCode, 400);
+    assert.equal(res.body.error, 'No suggestion available for this ingredient');
+    assert.equal((await Ingredient.findById(ing._id).lean()).par, 1);
+  });
+
+  it('(c) uses the DB value at write time, never a value from the body', async () => {
+    const ing = await mk({ name: 'Rice', par: 0, suggestedPar: 4 });
+    // The nightly job re-ran after the screen loaded.
+    await Ingredient.updateOne({ _id: ing._id }, { $set: { suggestedPar: 9 } });
+    const res = mockRes();
+    await ctrl.acceptSuggestedPar(
+      mockReq({ params: { ingredientId: String(ing._id) }, body: { par: 4, suggestedPar: 4 } }), res, fail);
+    assert.equal(res.body.par, 9);
+    assert.equal((await Ingredient.findById(ing._id).lean()).par, 9);
+  });
+
+  it('(d) 404s for an inactive ingredient', async () => {
+    const ing = await mk({ name: 'Old', par: 0, suggestedPar: 3, isActive: false });
+    const res = mockRes();
+    await ctrl.acceptSuggestedPar(mockReq({ params: { ingredientId: String(ing._id) } }), res, fail);
+    assert.equal(res.statusCode, 404);
+    assert.equal((await Ingredient.findById(ing._id).lean()).par, 0);
+  });
+
+  it("(e) 404s for another restaurant's ingredient and leaves it untouched", async () => {
+    const other = await Ingredient.create({
+      restaurantId: new mongoose.Types.ObjectId(), name: 'Theirs', unit: 'kg', par: 0, suggestedPar: 5,
+    });
+    const res = mockRes();
+    await ctrl.acceptSuggestedPar(mockReq({ params: { ingredientId: String(other._id) } }), res, fail);
+    assert.equal(res.statusCode, 404);
+    assert.equal((await Ingredient.findById(other._id).lean()).par, 0);
+  });
+
+  it('(f) bulk sets par on every active unset ingredient that has a suggestion', async () => {
+    const a = await mk({ name: 'A', par: 0, suggestedPar: 3 });
+    const b = await mk({ name: 'B', par: 0, suggestedPar: 7 });
+    const c = await mk({ name: 'C', par: 0 }); // no suggestion
+    const res = mockRes();
+    await ctrl.acceptAllSuggestedPars(mockReq(), res, fail);
+    assert.deepEqual(res.body, { accepted: 2 });
+    assert.equal((await Ingredient.findById(a._id).lean()).par, 3);
+    assert.equal((await Ingredient.findById(b._id).lean()).par, 7);
+    assert.equal((await Ingredient.findById(c._id).lean()).par, 0);
+  });
+
+  it('(g) bulk never overwrites a par the owner set, unless onlyUnset is false', async () => {
+    const owned = await mk({ name: 'Owned', par: 2, suggestedPar: 8 });
+    let res = mockRes();
+    await ctrl.acceptAllSuggestedPars(mockReq(), res, fail);
+    assert.deepEqual(res.body, { accepted: 0 });
+    assert.equal((await Ingredient.findById(owned._id).lean()).par, 2);
+
+    res = mockRes();
+    await ctrl.acceptAllSuggestedPars(mockReq({ body: { onlyUnset: false } }), res, fail);
+    assert.deepEqual(res.body, { accepted: 1 });
+    assert.equal((await Ingredient.findById(owned._id).lean()).par, 8);
+  });
+
+  it("(h) bulk skips inactive ingredients and other restaurants' rows", async () => {
+    const gone = await mk({ name: 'Gone', par: 0, suggestedPar: 3, isActive: false });
+    const theirs = await Ingredient.create({
+      restaurantId: new mongoose.Types.ObjectId(), name: 'Theirs', unit: 'kg', par: 0, suggestedPar: 5,
+    });
+    const res = mockRes();
+    await ctrl.acceptAllSuggestedPars(mockReq(), res, fail);
+    assert.deepEqual(res.body, { accepted: 0 });
+    assert.equal((await Ingredient.findById(gone._id).lean()).par, 0);
+    assert.equal((await Ingredient.findById(theirs._id).lean()).par, 0);
+  });
+});
