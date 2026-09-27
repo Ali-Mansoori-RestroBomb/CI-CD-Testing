@@ -21,6 +21,7 @@ import Card from '../../../components/ui/Card.jsx';
 import Badge from '../../../components/ui/Badge.jsx';
 import Skeleton from '../../../components/ui/Skeleton.jsx';
 import Alert from '../../../components/ui/Alert.jsx';
+import { stockStatus } from './stockStatus.js';
 
 /* ─── Constants (copied from InventoryPage, not modified) ─────────────────── */
 
@@ -1075,14 +1076,15 @@ function StockCell({ item, restaurantId, onStockChange, onLoadFallback }) {
 /* ─── Stock status badge ─────────────────────────────────────────────────── */
 
 function StockStatusBadge({ item }) {
-  if (item.currentStock <= 0) {
+  const status = stockStatus(item);
+  if (status === 'out') {
     return (
       <Badge variant="danger" className="text-[10px] px-1.5 py-0">
         OUT
       </Badge>
     );
   }
-  if (item.minimumStock > 0 && item.currentStock < item.minimumStock) {
+  if (status === 'low') {
     return (
       <Badge variant="warning" className="text-[10px] px-1.5 py-0">
         LOW
@@ -1208,8 +1210,9 @@ function FilterChip({ label, active, onClick }) {
 /* ─── Sort + merge helpers ───────────────────────────────────────────────── */
 
 function stockPriority(item) {
-  if (item.currentStock <= 0) return 0; // OUT first
-  if (item.minimumStock > 0 && item.currentStock < item.minimumStock) return 1; // LOW second
+  const status = stockStatus(item);
+  if (status === 'out') return 0; // OUT first
+  if (status === 'low') return 1; // LOW second
   return 2; // OK last
 }
 
@@ -1859,11 +1862,9 @@ export default function AllStock() {
 
     // Status filter — subsetting only, never re-sorting
     if (filter === 'low') {
-      rows = rows.filter(
-        (r) => r.minimumStock > 0 && r.currentStock > 0 && r.currentStock < r.minimumStock
-      );
+      rows = rows.filter((r) => stockStatus(r) === 'low');
     } else if (filter === 'out') {
-      rows = rows.filter((r) => r.currentStock <= 0);
+      rows = rows.filter((r) => stockStatus(r) === 'out');
     }
 
     // Text search
@@ -1903,12 +1904,13 @@ export default function AllStock() {
       .catch(() => {});
   };
 
-  /* low count for header ─────────────────────────────────────────────────── */
+  /* restock count for header ───────────────────────────────────────────────
+   * OUT + LOW ingredients — the same set the Restock page lists and the
+   * Restock tile counts (BUG-014). It used to count only below-par items, so
+   * an item out of stock with no par set never showed up here.
+   */
   const lowCount = useMemo(
-    () =>
-      ingredients.filter(
-        (i) => i.minimumStock > 0 && i.currentStock < i.minimumStock
-      ).length,
+    () => ingredients.filter((i) => stockStatus(i) !== null).length,
     [ingredients]
   );
 
@@ -1932,7 +1934,7 @@ export default function AllStock() {
             {preparations.length > 0 && ` + ${preparations.length} preparations`}
             {lowCount > 0 && (
               <span className="ml-1 text-amber-600 font-medium">
-                · {lowCount} low
+                · {lowCount} to restock
               </span>
             )}
           </p>

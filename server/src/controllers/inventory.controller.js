@@ -17,6 +17,7 @@ import { computeRecipeCost } from '../utils/recipeCost.js';
 import { toBaseQuantity } from '../utils/unitConvert.js';
 import { resolveLineQuantity } from '../utils/resolveLineQuantity.js';
 import { staffRoom } from '../sockets/rooms.js';
+import { needsRestock } from '../utils/restockStatus.js';
 
 function assertRestaurantMatch(req) {
   const restaurantId = req.params.restaurantId;
@@ -1181,10 +1182,13 @@ export async function produce(req, res, next) {
 export async function stockDashboard(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
-    const ingredients = await Ingredient.find({ restaurantId, isActive: true }).lean();
+    // Same active filter as GET /inventory/unified (which feeds the Restock
+    // list), so the tile count and the list see the same ingredients.
+    const ingredients = await Ingredient.find({ restaurantId, isActive: { $ne: false } }).lean();
 
-    const lowStock = ingredients.filter((i) => i.currentStock <= i.minimumStock && i.minimumStock > 0);
-    const totalValue = ingredients.reduce((sum, i) => sum + i.currentStock * i.costPerUnit, 0);
+    // BUG-014: one shared rule with the Restock page — see utils/restockStatus.js.
+    const lowStock = ingredients.filter(needsRestock);
+    const totalValue = ingredients.reduce((sum, i) => sum + (i.currentStock || 0) * (i.costPerUnit || 0), 0);
 
     res.json({
       totalIngredients: ingredients.length,
