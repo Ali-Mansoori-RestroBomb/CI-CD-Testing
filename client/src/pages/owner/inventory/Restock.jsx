@@ -172,39 +172,44 @@ function BelowParRow({ item, onAcceptPar, acceptingId }) {
   const isAccepting = acceptingId === item._id;
   const { suggestedOrderQty, fromBrain, hasTarget } = suggestedOrder(item);
 
+  // One shared column template for every row (lg+; stacked below that): name | fixed-width stats |
+  // suggestion + accept. Each row used to be a free flex row whose columns sized
+  // to their own content, so Current/Par/Deficit and the suggestion text started
+  // at a different x on every line, and rows with an Accept button pushed the
+  // rest sideways.
   return (
     <div
-      className="flex flex-col gap-3 border-b border-gray-100 px-4 py-3.5 last:border-0 sm:flex-row sm:items-center sm:gap-4"
+      className="flex flex-col gap-3 border-b border-gray-100 px-4 py-3.5 last:border-0 lg:grid lg:grid-cols-[minmax(0,1fr)_15rem_minmax(0,1fr)] lg:items-center lg:gap-4"
       data-testid={`restock-row-${item._id}`}
     >
       {/* Name + badges */}
-      <div className="flex min-w-0 flex-1 items-center gap-2">
-        <span className="truncate font-medium text-gray-900">{item.name}</span>
-        {status === 'out' ? (
-          <Badge variant="danger">OUT</Badge>
-        ) : (
-          <Badge variant="warning">LOW</Badge>
-        )}
+      <div className="flex min-w-0 items-start gap-2">
+        <span className="min-w-0 break-words font-medium text-gray-900" title={item.name}>{item.name}</span>
+        <span className="shrink-0">
+          {status === 'out' ? (
+            <Badge variant="danger">OUT</Badge>
+          ) : (
+            <Badge variant="warning">LOW</Badge>
+          )}
+        </span>
       </div>
 
-      {/* Stock stats */}
-      <div className="flex items-center gap-4 text-sm">
-        {/* current vs par */}
-        <div className="flex flex-col items-center leading-tight">
+      {/* Stock stats — current vs par, then deficit; fixed 3-col grid so the
+          figures line up row to row */}
+      <div className="grid max-w-sm grid-cols-3 gap-3 text-sm lg:max-w-none">
+        <div className="flex min-w-0 flex-col leading-tight">
           <span className="text-xs text-gray-400">Current</span>
           <span className={`font-semibold tabular-nums ${status === 'out' ? 'text-red-600' : 'text-amber-600'}`}>
             {item.currentStock} {item.unit}
           </span>
         </div>
-        <div className="text-gray-300">/</div>
-        <div className="flex flex-col items-center leading-tight">
+        <div className="flex min-w-0 flex-col leading-tight">
           <span className="text-xs text-gray-400">Par</span>
           <span className="font-semibold tabular-nums text-gray-700">
             {item.minimumStock > 0 ? `${item.minimumStock} ${item.unit}` : 'Not set'}
           </span>
         </div>
-        {/* deficit */}
-        <div className="flex flex-col items-center leading-tight">
+        <div className="flex min-w-0 flex-col leading-tight">
           <span className="text-xs text-gray-400">Deficit</span>
           <span className="font-semibold tabular-nums text-gray-900">
             {def} {item.unit}
@@ -212,8 +217,8 @@ function BelowParRow({ item, onAcceptPar, acceptingId }) {
         </div>
       </div>
 
-      {/* Suggested order quantity */}
-      <div className="flex flex-col items-start leading-tight min-w-0">
+      {/* Suggested order quantity + accept-par action, stacked in one column */}
+      <div className="flex min-w-0 flex-col items-start gap-2 leading-tight">
         {hasTarget && suggestedOrderQty > 0 ? (
           fromBrain ? (
             /* AI-derived: violet brain icon + tooltip */
@@ -249,26 +254,26 @@ function BelowParRow({ item, onAcceptPar, acceptingId }) {
             Set a reorder level to get order suggestions
           </span>
         ) : null}
-      </div>
 
-      {/* Accept par action */}
-      {hasSuggestion && (
-        <div className="flex items-center gap-2">
-          <span className="text-xs text-gray-500">
-            Suggested par: <strong>{item.suggestedMinimumStock} {item.unit}</strong>
-          </span>
-          <button
-            type="button"
-            disabled={isAccepting}
-            onClick={() => onAcceptPar(item._id)}
-            className="inline-flex items-center gap-1 rounded-md border border-primary-200 bg-primary-50 px-2.5 py-1 text-xs font-medium text-primary-700 transition duration-150 hover:bg-primary-100 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-1 disabled:opacity-60 cursor-pointer"
-            aria-label={`Accept suggested par for ${item.name}`}
-          >
-            <IconCheck />
-            Accept suggested par
-          </button>
-        </div>
-      )}
+        {/* Accept par action */}
+        {hasSuggestion && (
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+            <span className="text-xs text-gray-500">
+              Suggested par: <strong>{item.suggestedMinimumStock} {item.unit}</strong>
+            </span>
+            <button
+              type="button"
+              disabled={isAccepting}
+              onClick={() => onAcceptPar(item._id)}
+              className="inline-flex items-center gap-1 rounded-md border border-primary-200 bg-primary-50 px-2.5 py-1 text-xs font-medium text-primary-700 transition duration-150 hover:bg-primary-100 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-1 disabled:opacity-60 cursor-pointer"
+              aria-label={`Accept suggested par for ${item.name}`}
+            >
+              <IconCheck />
+              Accept suggested par
+            </button>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -278,13 +283,13 @@ function ExpiringRow({ item }) {
   const urgent = days !== null && days <= 2;
 
   return (
-    <div className="flex items-center gap-4 border-b border-gray-100 px-4 py-3.5 last:border-0">
-      <span className="flex-1 truncate font-medium text-gray-900">{item.name}</span>
-      <span className="text-sm tabular-nums text-gray-600">
+    <div className="flex items-center gap-3 border-b border-gray-100 px-4 py-3.5 last:border-0 sm:gap-4">
+      <span className="min-w-0 flex-1 break-words font-medium text-gray-900" title={item.name}>{item.name}</span>
+      <span className="shrink-0 text-sm tabular-nums text-gray-600">
         {item.currentStock} {item.unit}
       </span>
       {days !== null && (
-        <Badge variant={urgent ? 'danger' : 'warning'}>
+        <Badge variant={urgent ? 'danger' : 'warning'} className="shrink-0">
           {days <= 0 ? 'Expired' : days === 1 ? '1 day left' : `${days} days left`}
         </Badge>
       )}

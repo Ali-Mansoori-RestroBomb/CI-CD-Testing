@@ -218,7 +218,7 @@ export default function SuperFlashHome({ restaurantId, restaurant, menu, categor
                     )}
 
                     <div className="min-w-0 flex-1">
-                    <span className="block w-full truncate text-sm font-semibold text-slate-800 leading-tight">{m.name}</span>
+                    <span className="block w-full line-clamp-2 break-words text-sm font-semibold text-slate-800 leading-tight" title={m.name}>{m.name}</span>
                     {/* Price-override offers (item.offerPrice, baked in server-side) drop the
                         price automatically — same markup as OrderScreen.jsx's hasOffer display
                         (struck-through base + effective price + "offer" tag). Silent/automatic:
