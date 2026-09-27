@@ -3,6 +3,25 @@ import { buildPrefillEntries, liveEmployments, createRegister } from '../service
 import { businessDateIST } from '../services/drawerClose.service.js';
 import PayRun from '../models/PayRun.js';
 import { periodLabel } from '../services/payrollPeriod.service.js';
+import { resolveStaffNames } from '../services/staffDisplayName.service.js';
+
+/**
+ * Entries as the page shows them: each carries the person's display `name`
+ * and `former: true` when their Staff login has since been deleted. Response
+ * only — nothing is written. The page used to join names through the People
+ * list alone, which only iterates existing Staff docs, so a row kept for a
+ * removed person (a locked day, or today's draft — additive-only) rendered
+ * with a generic placeholder instead of who it was (BUG-023).
+ */
+async function withNames(restaurantId, entries) {
+  const list = entries || [];
+  const names = await resolveStaffNames(restaurantId, list.map((e) => e.staffId));
+  return list.map((e) => {
+    const plain = typeof e?.toObject === 'function' ? e.toObject() : e;
+    const n = names.get(String(plain.staffId)) || { name: '', former: false };
+    return { ...plain, name: n.name, former: n.former };
+  });
+}
 
 const YMD = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -110,7 +129,7 @@ export async function getDay(req, res, next) {
       date: req.params.date,
       status: doc.status,
       lockedAt: doc.lockedAt,
-      entries: doc.entries,
+      entries: await withNames(restaurantId, doc.entries),
       needsSetup,
     });
   } catch (err) {
@@ -213,7 +232,7 @@ export async function patchDay(req, res, next) {
     if (!(opening && !changed)) {
       await doc.save();
     }
-    return res.json({ date: req.params.date, status: doc.status, entries: doc.entries });
+    return res.json({ date: req.params.date, status: doc.status, entries: await withNames(restaurantId, doc.entries) });
   } catch (err) {
     if (err.status === 403) return res.status(403).json({ error: 'Forbidden' });
     return next(err);
@@ -275,7 +294,7 @@ export async function reopenDay(req, res, next) {
       byName: req.user?.name || '', action: 'reopen',
     });
     await doc.save();
-    return res.json({ date: req.params.date, status: doc.status, entries: doc.entries });
+    return res.json({ date: req.params.date, status: doc.status, entries: await withNames(restaurantId, doc.entries) });
   } catch (err) {
     if (err.status === 403) return res.status(403).json({ error: 'Forbidden' });
     return next(err);

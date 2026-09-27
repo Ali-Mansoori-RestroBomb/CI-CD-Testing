@@ -83,6 +83,15 @@ const StaffEmploymentSchema = new Schema(
       acceptedAt: { type: Date, default: null },
       acceptedVersion: { type: String, default: null },
     },
+    /**
+     * The person's name, copied here at the moment their `Staff` login is
+     * hard-deleted (staff.controller.js:remove). Their attendance rows and pay
+     * lines outlive that document, and without a copy every HR screen could
+     * only show an id or a generic label for them. Empty while the Staff doc
+     * exists — the live name there is the source of truth. It lives here, not
+     * on Staff, for the same reason as everything else in this collection.
+     */
+    formerName: { type: String, trim: true, default: '' },
   },
   { timestamps: true }
 );
