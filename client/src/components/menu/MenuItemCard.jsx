@@ -74,7 +74,7 @@ export default function MenuItemCard({ item, labels, deleteConfirmId, onEdit, on
       <div className="flex flex-1 flex-col gap-1.5 p-3">
         <div className="flex items-start gap-1.5">
           <VegDot veg={item.isVeg !== false} className="mt-0.5" />
-          <h3 className="line-clamp-2 flex-1 text-sm font-semibold text-gray-900">{item.name}</h3>
+          <h3 className="line-clamp-2 min-w-0 flex-1 break-words text-sm font-semibold text-gray-900" title={item.name}>{item.name}</h3>
         </div>
         <div className="text-sm font-semibold tabular-nums text-primary-700">{priceLabel(item)}</div>
         <div className="flex flex-wrap gap-1">
@@ -96,9 +96,9 @@ export default function MenuItemCard({ item, labels, deleteConfirmId, onEdit, on
         </div>
       </div>
 
-      <div className="flex items-center justify-between border-t border-gray-100 px-3 py-2">
+      <div className="flex items-center justify-between gap-1 border-t border-gray-100 px-3 py-2">
         <AvailabilityToggle item={item} onToggle={onToggle} onReset={onReset} />
-        <div ref={menuRef} className="relative">
+        <div ref={menuRef} className="relative shrink-0">
           <button
             type="button"
             aria-label="More actions"

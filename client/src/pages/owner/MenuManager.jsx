@@ -387,7 +387,7 @@ export default function MenuManager() {
             Zomato doesn&apos;t provide a direct menu CSV export. Use our template and fill from your menu or any source.
           </p>
           <div className="mb-4 flex flex-wrap items-start gap-6">
-            <div className="shrink-0">
+            <div className="min-w-0 max-w-full shrink-0">
               <input
                 ref={csvFileInputRef}
                 type="file"
@@ -403,7 +403,7 @@ export default function MenuManager() {
                 onDragOver={handleImportDragOver}
                 onDragLeave={handleImportDragLeave}
                 onDrop={handleImportDrop}
-                className={`flex min-w-[200px] flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed px-8 py-6 text-center transition focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2 ${
+                className={`flex min-w-[200px] max-w-full flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed px-8 py-6 text-center transition focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2 ${
                   importDropActive
                     ? 'border-primary-500 bg-primary-100'
                     : 'border-gray-300 bg-surface-50 hover:border-primary-400 hover:bg-primary-50/30'
@@ -412,7 +412,7 @@ export default function MenuManager() {
                 <span className={`rounded-full p-3 ${importDropActive ? 'bg-primary-200 text-primary-700' : 'bg-gray-200 text-gray-500'}`}>
                   <IconDocument />
                 </span>
-                <span className="text-sm font-medium text-gray-700">
+                <span className="break-all text-sm font-medium text-gray-700">
                   {importFile ? importFile.name : importDropActive ? 'Drop CSV here' : 'Choose or drop CSV file'}
                 </span>
                 <span className="text-xs text-gray-500">
@@ -472,12 +472,12 @@ export default function MenuManager() {
           <h3 className="mb-2 text-lg font-semibold text-gray-900">Apply variant template to category</h3>
           <p className="mb-4 text-sm text-gray-500">Set variant structure (keys/labels) for all items in a category. You can then edit each item to set prices.</p>
           <div className="mb-4 flex flex-wrap gap-4">
-            <div>
+            <div className="min-w-0 max-w-full">
               <label className="mb-1 block text-xs font-medium text-gray-600">Template</label>
               <select
                 value={bulkTemplateId}
                 onChange={(e) => setBulkTemplateId(e.target.value)}
-                className="rounded border border-gray-300 px-3 py-2 text-sm"
+                className="max-w-full rounded border border-gray-300 px-3 py-2 text-sm"
               >
                 <option value="">Select template…</option>
                 {orderedTemplates.filter((t) => t.id !== 'custom' && t.variants.length > 0).map((t) => (
@@ -485,12 +485,12 @@ export default function MenuManager() {
                 ))}
               </select>
             </div>
-            <div>
+            <div className="min-w-0 max-w-full">
               <label className="mb-1 block text-xs font-medium text-gray-600">Category</label>
               <select
                 value={bulkCategory}
                 onChange={(e) => setBulkCategory(e.target.value)}
-                className="rounded border border-gray-300 px-3 py-2 text-sm"
+                className="max-w-full rounded border border-gray-300 px-3 py-2 text-sm"
               >
                 <option value="">Select category…</option>
                 {categories.map((cat) => (
