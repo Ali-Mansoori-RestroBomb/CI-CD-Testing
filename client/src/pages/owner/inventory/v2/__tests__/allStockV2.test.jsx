@@ -209,3 +209,68 @@ describe('AllStockV2', () => {
     expect(screen.getByRole('link', { name: 'Daily register' })).toHaveAttribute('href', '/daily-stock');
   });
 });
+
+describe('AllStockV2 — suggested par (S13)', () => {
+  const PAR_ROWS = [
+    { _id: 'p1', name: 'Paneer', unit: 'kg', kind: 'bought', stock: 4, par: 0, cost: 300, status: 'ok', value: 1200,
+      location: 'walk-in', countCadence: 'daily', yieldPercent: 100, isPackaging: false,
+      suggestedPar: 6, suggestedParAt: '2026-09-26T20:30:00Z', suggestedParBasis: '1.5 kg/day × 3 days × 1.2' },
+    { _id: 'p2', name: 'Rice', unit: 'kg', kind: 'bought', stock: 9, par: 5, cost: 60, status: 'ok', value: 540,
+      location: 'dry-store', countCadence: 'weekly', yieldPercent: 100, isPackaging: false,
+      suggestedPar: 5, suggestedParAt: '2026-09-26T20:30:00Z', suggestedParBasis: 'x' },
+    { _id: 'p3', name: 'Salt', unit: 'kg', kind: 'bought', stock: 2, par: 0, cost: 20, status: 'ok', value: 40,
+      location: 'dry-store', countCadence: 'weekly', yieldPercent: 100, isPackaging: false,
+      suggestedPar: null, suggestedParAt: null, suggestedParBasis: null },
+  ];
+  const PAR_PAYLOAD = { rows: PAR_ROWS, summary: { total: 3, outCount: 0, lowCount: 0, valueOnShelf: 1780 } };
+  const WITH_PAR = { _id: 'rest-1', name: 'Test Cafe', flags: { inventoryV2: true },
+    plan: { tier: 'starter', isActive: true, featureOverrides: { brainSuggestedPar: true } } };
+
+  beforeEach(() => {
+    mockGet.mockReset();
+    mockPost.mockReset();
+    mockGet.mockResolvedValue({ data: PAR_PAYLOAD });
+    mockPost.mockResolvedValue({ data: { accepted: 1 } });
+  });
+
+  it('P1: shows nothing when the plan lacks brainSuggestedPar', async () => {
+    mockRestaurant = { _id: 'rest-1', name: 'Test Cafe', flags: { inventoryV2: true },
+      plan: { tier: 'starter', isActive: true } };
+    renderScreen();
+    await screen.findByText('Paneer');
+    expect(screen.queryByText(/suggested par/i)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Use suggested pars' })).toBeNull();
+  });
+
+  it('P2: hints the suggestion on a row only when it differs from par', async () => {
+    mockRestaurant = WITH_PAR;
+    renderScreen();
+    await screen.findByText('Paneer');
+    expect(screen.getByTestId('suggested-par-p1').textContent).toBe('suggested par 6');
+    expect(screen.queryByTestId('suggested-par-p2')).toBeNull(); // equals par
+    expect(screen.queryByTestId('suggested-par-p3')).toBeNull(); // no suggestion
+  });
+
+  it('P3: bulk banner counts only unset ingredients with a suggestion, and accepting reloads', async () => {
+    mockRestaurant = WITH_PAR;
+    renderScreen();
+    await screen.findByText('Paneer');
+    expect(screen.getByTestId('par-banner').textContent).toContain('1 ingredient has no par');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Use suggested pars' }));
+    await waitFor(() => expect(mockPost).toHaveBeenCalledWith(
+      '/restaurants/rest-1/inventory/v2/ingredients/accept-suggested-pars', { onlyUnset: true }));
+    await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText('Par set on 1 ingredient.')).toBeTruthy();
+  });
+
+  it('P4: a failed bulk accept shows the server error and keeps the banner', async () => {
+    mockRestaurant = WITH_PAR;
+    mockPost.mockRejectedValueOnce({ response: { data: { error: 'Plan upgrade required' } } });
+    renderScreen();
+    await screen.findByText('Paneer');
+    fireEvent.click(screen.getByRole('button', { name: 'Use suggested pars' }));
+    expect(await screen.findByText('Plan upgrade required')).toBeTruthy();
+    expect(screen.getByTestId('par-banner')).toBeTruthy();
+  });
+});

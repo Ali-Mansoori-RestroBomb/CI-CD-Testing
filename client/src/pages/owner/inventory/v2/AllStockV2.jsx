@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useRestaurant } from '../../../../context/RestaurantContext.jsx';
-import { listStock } from '../../../../api/stockV2.js';
+import { listStock, acceptAllSuggestedPars } from '../../../../api/stockV2.js';
+import { hasPlanFeature } from '../../../../config/plans.js';
 import StockRowSheet from './StockRowSheet.jsx';
 import IngredientDetailsSheet from './IngredientDetailsSheet.jsx';
 import { fmt } from './format.js';
+import { hasParSuggestion, needsParFromSuggestion } from './parSuggestion.js';
 
 // Fix round 1, Finding I1: /inventory now redirects a v2 outlet straight to
 // this screen (Slice 8a), which left Daily register, Order supplies, Recipes
@@ -64,6 +66,7 @@ export default function AllStockV2() {
   const restaurant = useRestaurant();
   const rid = restaurant?._id;
   const dailyRegisterV2 = restaurant?.flags?.dailyRegisterV2 === true;
+  const parEnabled = !!restaurant && hasPlanFeature(restaurant, 'brainSuggestedPar');
 
   const [rows, setRows] = useState([]);
   const [summary, setSummary] = useState({ total: 0, outCount: 0, lowCount: 0, valueOnShelf: 0 });
@@ -72,6 +75,9 @@ export default function AllStockV2() {
   const [query, setQuery] = useState('');
   const [openRow, setOpenRow] = useState(null);
   const [creating, setCreating] = useState(false);
+  const [parBusy, setParBusy] = useState(false);
+  const [parError, setParError] = useState('');
+  const [parNotice, setParNotice] = useState('');
 
   const load = useCallback(async () => {
     if (!rid) return undefined;
@@ -113,6 +119,27 @@ export default function AllStockV2() {
     if (!q) return rows;
     return rows.filter((r) => r.name.toLowerCase().includes(q));
   }, [rows, query]);
+
+  const unsetWithSuggestion = useMemo(
+    () => (parEnabled ? rows.filter(needsParFromSuggestion).length : 0),
+    [rows, parEnabled],
+  );
+
+  const useAllSuggestedPars = async () => {
+    setParBusy(true);
+    setParError('');
+    setParNotice('');
+    try {
+      const { data } = await acceptAllSuggestedPars(rid);
+      const n = Number(data?.accepted) || 0;
+      setParNotice(`Par set on ${n} ingredient${n === 1 ? '' : 's'}.`);
+      await load();
+    } catch (err) {
+      setParError(err?.response?.data?.error || 'Could not set pars');
+    } finally {
+      setParBusy(false);
+    }
+  };
 
   return (
     <div className="mx-auto w-full max-w-2xl px-3 pb-24 pt-4 lg:max-w-6xl lg:px-6">
@@ -162,6 +189,31 @@ export default function AllStockV2() {
         </div>
       </div>
 
+      {unsetWithSuggestion > 0 && (
+        <div data-testid="par-banner"
+             className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2">
+          <span className="text-sm text-indigo-900">
+            {unsetWithSuggestion === 1
+              ? '1 ingredient has no par. Brain has a suggested par for it.'
+              : `${unsetWithSuggestion} ingredients have no par. Brain has a suggested par for each.`}
+          </span>
+          <button
+            type="button"
+            onClick={useAllSuggestedPars}
+            disabled={parBusy}
+            className="min-h-[44px] rounded-lg bg-indigo-600 px-3 text-sm font-medium text-white disabled:opacity-60"
+          >
+            Use suggested pars
+          </button>
+        </div>
+      )}
+      {parNotice && (
+        <p className="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{parNotice}</p>
+      )}
+      {parError && (
+        <p className="mt-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{parError}</p>
+      )}
+
       <label className="mt-3 flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
         <span className="text-slate-400"><SearchIcon /></span>
         <input
@@ -208,6 +260,14 @@ export default function AllStockV2() {
                 <span className="mt-0.5 block text-xs text-slate-500">
                   {fmt(row.stock)} {row.unit}
                   {row.par > 0 && <> · par {fmt(row.par)}</>}
+                  {parEnabled && hasParSuggestion(row) && (
+                    <>
+                      {' · '}
+                      <span data-testid={`suggested-par-${row._id}`} className="text-indigo-700">
+                        suggested par {fmt(row.suggestedPar)}
+                      </span>
+                    </>
+                  )}
                 </span>
               </span>
               {STATUS_LABEL[row.status] && (
@@ -224,6 +284,7 @@ export default function AllStockV2() {
         <StockRowSheet
           row={openRow}
           restaurantId={rid}
+          parEnabled={parEnabled}
           onClose={() => setOpenRow(null)}
           onChanged={() => { setOpenRow(null); load(); }}
           onSaved={refreshOpenRow}

@@ -22,3 +22,8 @@ export const produceStock = (rid, id, body) => axios.post(`${base(rid)}/stock/${
 export const createIngredient = (rid, body) => axios.post(`${base(rid)}/ingredients`, body);
 export const updateIngredient = (rid, id, body) => axios.patch(`${base(rid)}/ingredients/${id}`, body);
 export const deleteIngredient = (rid, id) => axios.delete(`${base(rid)}/ingredients/${id}`);
+
+export const acceptSuggestedPar = (rid, id) =>
+  axios.post(`${base(rid)}/ingredients/${id}/accept-suggested-par`);
+export const acceptAllSuggestedPars = (rid, body = { onlyUnset: true }) =>
+  axios.post(`${base(rid)}/ingredients/accept-suggested-pars`, body);
