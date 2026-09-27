@@ -1,5 +1,6 @@
 import MenuItem from '../../models/MenuItem.js';
 import Recipe from '../../models/v2/Recipe.js';
+import { sizesFromDishes } from './sizeOptions.js';
 
 /**
  * Which dishes consume nothing when they sell.
@@ -26,14 +27,28 @@ import Recipe from '../../models/v2/Recipe.js';
  * on modifiers, and bill/order_type are collected once per ORDER with no dish in
  * context (see the "Once per ORDER" block in services/v2/orderScopes.js) — a dish
  * whose only associated rule is a carry bag still consumes nothing of itself.
+ *
+ * Two more, purely informational, outputs ride along and never change
+ * `covered`/`uncovered`:
+ *
+ * - `sizeBlind`: a dish selling 2+ real sizes whose covering item/category
+ *   rule has no line that varies by size (no `when.variantKey`, no
+ *   `variants[]`). Every size deducts the same qty — often fine for food,
+ *   usually wrong for a cup. `option` rules are irrelevant here (they don't
+ *   cover a dish either, per the note above).
+ * - `staleSizeKeys`: for each item/category/option rule, any size key its
+ *   lines mention (`when.variantKey` or `variants[].key`) that the menu no
+ *   longer sells for that scope/match (per `sizesFromDishes`). That line can
+ *   never fire (or silently falls back to the base qty). Deduped per
+ *   `(scope, match, key)`.
  */
 export async function coverageFor(restaurantId) {
   const [items, rules] = await Promise.all([
     MenuItem.find({ restaurantId })
-      .select('_id name category')
+      .select('_id name category priceVariants modifierGroups')
       .lean(),
-    Recipe.find({ restaurantId, scope: { $in: ['item', 'category'] } })
-      .select('scope match')
+    Recipe.find({ restaurantId, scope: { $in: ['item', 'category', 'option'] } })
+      .select('scope match lines')
       .lean(),
   ]);
 
@@ -50,5 +65,35 @@ export async function coverageFor(restaurantId) {
     if (isCovered) { covered += 1; continue; }
     uncovered.push({ menuItemId: it._id, name: it.name, category: it.category || null });
   }
-  return { covered, uncovered };
+
+  const variesBySize = (rule) => (rule?.lines || []).some((l) => l.when?.variantKey || (l.variants || []).length);
+  const itemRule = new Map(rules.filter((r) => r.scope === 'item').map((r) => [String(r.match), r]));
+  const catRule = new Map(rules.filter((r) => r.scope === 'category').map((r) => [String(r.match), r]));
+
+  const sizeBlind = [];
+  for (const it of items) {
+    const sizes = sizesFromDishes([it], 'item', it._id).map((s) => s.key);
+    if (sizes.length < 2) continue;
+    const ir = itemRule.get(String(it._id));
+    const cr = it.category ? catRule.get(it.category) : null;
+    if (!ir && !cr) continue; // already in `uncovered`
+    if (variesBySize(ir) || variesBySize(cr)) continue;
+    sizeBlind.push({ menuItemId: it._id, name: it.name, sizes });
+  }
+
+  const staleSizeKeys = [];
+  for (const r of rules) {
+    const sold = new Set(sizesFromDishes(items, r.scope, r.match).map((s) => s.key));
+    const seen = new Set();
+    for (const l of r.lines || []) {
+      const keys = [l.when?.variantKey, ...(l.variants || []).map((v) => v.key)].filter(Boolean);
+      for (const key of keys) {
+        if (sold.has(key) || seen.has(key)) continue;
+        seen.add(key);
+        staleSizeKeys.push({ scope: r.scope, match: String(r.match), key });
+      }
+    }
+  }
+
+  return { covered, uncovered, sizeBlind, staleSizeKeys };
 }

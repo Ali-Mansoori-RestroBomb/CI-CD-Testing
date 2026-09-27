@@ -103,3 +103,42 @@ describe('coverageFor', () => {
   // findOneAndDelete — a deleted dish is simply gone, which coverageFor's
   // plain `{ restaurantId }` query already can't see.
 });
+
+describe('size warnings', () => {
+  const sized = (name, category, keys) => MenuItem.create({
+    restaurantId: RID, name, category, price: 100,
+    priceVariants: keys.map((k) => ({ key: k, label: k, price: 100 })),
+  });
+  const line = (extra = {}) => ({ ingredientId: new mongoose.Types.ObjectId(), qty: 1, unit: 'piece', ...extra });
+
+  it('flags a sized dish whose rules ignore size', async () => {
+    const d = await sized('Latte', 'Coffee', ['small', 'large']);
+    await Recipe.create({ restaurantId: RID, scope: 'item', match: String(d._id), lines: [line()] });
+    const out = await coverage.coverageFor(RID);
+    assert.deepEqual(out.sizeBlind.map((x) => [x.name, x.sizes]), [['Latte', ['small', 'large']]]);
+  });
+
+  it('does not flag it once any rule line varies by size — item or category', async () => {
+    const d = await sized('Latte', 'Coffee', ['small', 'large']);
+    await Recipe.create({ restaurantId: RID, scope: 'item', match: String(d._id), lines: [line()] });
+    await Recipe.create({ restaurantId: RID, scope: 'category', match: 'Coffee', lines: [line({ when: { variantKey: 'large' } })] });
+    const out = await coverage.coverageFor(RID);
+    assert.deepEqual(out.sizeBlind, []);
+  });
+
+  it('channel and AC price keys are not sizes', async () => {
+    const d = await sized('Thali', 'Mains', ['dinein', 'takeaway', 'ac', 'non_ac']);
+    await Recipe.create({ restaurantId: RID, scope: 'item', match: String(d._id), lines: [line()] });
+    assert.deepEqual((await coverage.coverageFor(RID)).sizeBlind, []);
+  });
+
+  it('flags a size the menu no longer sells', async () => {
+    const d = await sized('Latte', 'Coffee', ['small', 'big']);
+    await Recipe.create({ restaurantId: RID, scope: 'item', match: String(d._id), lines: [
+      line({ when: { variantKey: 'large' } }),
+      line({ variants: [{ key: 'small', label: 'Small', qty: 1 }, { key: 'large', label: 'Large', qty: 2 }] }),
+    ] });
+    const out = await coverage.coverageFor(RID);
+    assert.deepEqual(out.staleSizeKeys, [{ scope: 'item', match: String(d._id), key: 'large' }]);
+  });
+});
