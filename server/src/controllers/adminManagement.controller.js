@@ -1,4 +1,5 @@
 import Admin from '../models/Admin.js';
+import { ADMIN_PERMISSIONS } from '../config/adminPermissions.js';
 import { hashPassword, generateSecurePassword } from '../services/auth.service.js';
 import { sendEmail } from '../services/email.service.js';
 
@@ -22,9 +23,8 @@ export async function createAdmin(req, res, next) {
     if (!['support', 'sales'].includes(role)) {
       return res.status(400).json({ error: 'role must be support or sales' });
     }
-    const VALID_PERMISSIONS = ['dashboard', 'leads', 'restaurants', 'complaints', 'alerts', 'support_queue', 'payments', 'revenue', 'admin_management', 'finder_analytics', 'content', 'content_publish'];
     const validatedPermissions = Array.isArray(permissions)
-      ? permissions.filter((p) => VALID_PERMISSIONS.includes(p))
+      ? permissions.filter((p) => ADMIN_PERMISSIONS.includes(p))
       : [];
 
     const tempPassword = generateSecurePassword(14);

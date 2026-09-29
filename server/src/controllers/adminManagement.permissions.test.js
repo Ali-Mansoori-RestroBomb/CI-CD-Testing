@@ -35,8 +35,8 @@ function quotedList(source, marker) {
 }
 
 describe('content permissions', () => {
-  const modelPerms = quotedList(read(join(serverRoot, 'src/models/Admin.js')), 'permissions: {');
-  const apiPerms = quotedList(read(join(serverRoot, 'src/controllers/adminManagement.controller.js')), 'VALID_PERMISSIONS');
+  const modelPerms = quotedList(read(join(serverRoot, 'src/config/adminPermissions.js')), 'export const ADMIN_PERMISSIONS');
+  const apiSource = read(join(serverRoot, 'src/controllers/adminManagement.controller.js'));
   const uiSource = read(join(repoRoot, 'client/src/pages/superadmin/AdminManagementPage.jsx'));
 
   test('the model accepts content and content_publish', () => {
@@ -44,9 +44,12 @@ describe('content permissions', () => {
     assert.ok(modelPerms.includes('content_publish'));
   });
 
-  test('the admin API accepts them too', () => {
-    assert.ok(apiPerms.includes('content'));
-    assert.ok(apiPerms.includes('content_publish'));
+  // createAdmin used to keep its own hardcoded list, which silently dropped
+  // platform_health / audit_log / business_metrics ticked in the dashboard.
+  test('the admin API filters against the shared vocabulary, not its own list', () => {
+    assert.match(apiSource, /import \{ ADMIN_PERMISSIONS \} from '\.\.\/config\/adminPermissions\.js'/);
+    assert.match(apiSource, /permissions\.filter\(\(p\) => ADMIN_PERMISSIONS\.includes\(p\)\)/);
+    assert.doesNotMatch(apiSource, /VALID_PERMISSIONS\s*=\s*\[/);
   });
 
   test('the dashboard offers them as checkboxes', () => {
@@ -54,7 +57,13 @@ describe('content permissions', () => {
     assert.match(uiSource, /key: 'content_publish'/);
   });
 
-  test('the model enum and the API list have not drifted apart', () => {
-    assert.deepEqual([...modelPerms].sort(), [...apiPerms].sort());
+  test('every permission the dashboard offers is one the API accepts', () => {
+    const uiPerms = [...uiSource.matchAll(/key: '([a-z_]+)'/g)].map(([, v]) => v);
+    assert.deepEqual(uiPerms.filter((p) => !modelPerms.includes(p)), []);
+  });
+
+  test('the dashboard offers each permission once', () => {
+    const uiPerms = [...uiSource.matchAll(/key: '([a-z_]+)'/g)].map(([, v]) => v);
+    assert.deepEqual(uiPerms.filter((p, i) => uiPerms.indexOf(p) !== i), []);
   });
 });

@@ -39,7 +39,6 @@ export const PERMISSIONS = [
   { key: 'audit_log', label: 'Audit Log', desc: 'View the admin audit trail' },
   { key: 'business_metrics', label: 'Business Metrics', desc: 'Platform-wide usage and revenue metrics' },
   { key: 'admin_management', label: 'Admin Management', desc: 'Create and manage admins' },
-  { key: 'finder_analytics', label: 'Finder Analytics', desc: 'View finder analytics and reports' },
   { key: 'content', label: 'Website — write', desc: 'Edit blog posts and page SEO, and submit them for review' },
   { key: 'content_publish', label: 'Website — publish', desc: 'Approve, publish, unpublish and roll back the site' },
 ];
