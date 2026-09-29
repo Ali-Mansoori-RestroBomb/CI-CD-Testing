@@ -250,4 +250,39 @@ describe('RegisterRow', () => {
     render(<ul><RegisterRow row={{ ...base, counted: null }} onSave={vi.fn()} /></ul>);
     expect(screen.queryByText('Not counted yet')).toBeNull();
   });
+
+  it('I4: a count typed just before the row unmounts is saved, not dropped', () => {
+    // Filters, search and jump-to-reason unmount rows; a pending debounced
+    // save used to be cancelled with them, losing the count.
+    const onSave = vi.fn();
+    const { unmount } = render(<ul><RegisterRow row={base} onSave={onSave} /></ul>);
+    fireEvent.change(screen.getByLabelText(/counted/i), { target: { value: '3.5' } });
+    act(() => { vi.advanceTimersByTime(200); });
+    expect(onSave).not.toHaveBeenCalled();
+    unmount();
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(onSave).toHaveBeenCalledWith({ ingredientId: 'i3', counted: 3.5 });
+    act(() => { vi.advanceTimersByTime(1000); });
+    expect(onSave).toHaveBeenCalledTimes(1);
+  });
+
+  it('I4: Enter saves the count at once, and only once', () => {
+    const onSave = vi.fn();
+    const onEnter = vi.fn();
+    render(<ul><RegisterRow row={base} onSave={onSave} onEnter={onEnter} /></ul>);
+    const input = screen.getByLabelText(/counted/i);
+    fireEvent.change(input, { target: { value: '2' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onSave).toHaveBeenCalledWith({ ingredientId: 'i3', counted: 2 });
+    expect(onEnter).toHaveBeenCalledWith('i3');
+    act(() => { vi.advanceTimersByTime(1000); });
+    expect(onSave).toHaveBeenCalledTimes(1);
+  });
+
+  it('I4: unmounting with nothing typed saves nothing', () => {
+    const onSave = vi.fn();
+    const { unmount } = render(<ul><RegisterRow row={base} onSave={onSave} /></ul>);
+    unmount();
+    expect(onSave).not.toHaveBeenCalled();
+  });
 });

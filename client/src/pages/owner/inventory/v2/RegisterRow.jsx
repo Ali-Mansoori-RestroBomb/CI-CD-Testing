@@ -89,8 +89,39 @@ export default function RegisterRow({ row, onSave, readOnly = false, onEnter }) 
     setCounted(row.counted ?? '');
   }, [row.counted]);
 
+  // The typed value still waiting on the debounce, or null when nothing is.
+  // Refs, not state, so the unmount cleanup sees the latest of both.
+  const pending = useRef(null);
+  const onSaveRef = useRef(onSave);
+  onSaveRef.current = onSave;
+
+  /**
+   * Send the pending count NOW instead of waiting out the debounce. Called on
+   * Enter and on unmount (I4, final review): filters, search and jump-to-reason
+   * unmount rows, and a cleanup that merely cancelled the timer dropped
+   * whatever was typed in the last 600 ms. `mark` is false on unmount — there
+   * is no component left to show the tick on.
+   */
+  function flush({ mark = true } = {}) {
+    if (timer.current) { clearTimeout(timer.current); timer.current = null; }
+    if (pending.current === null) return;
+    const next = pending.current;
+    pending.current = null;
+    // An empty box means "not counted", which is not the same fact as a
+    // count of zero — the server stores null for one and 0 for the other.
+    onSaveRef.current?.({ ingredientId: row.ingredientId, counted: next === '' ? null : Number(next) });
+    if (!mark) return;
+    // The save is silent otherwise, and a silent save on a screen you fill
+    // in fifteen times is a screen people re-check instead of trusting.
+    setSaved(true);
+    if (savedTimer.current) clearTimeout(savedTimer.current);
+    savedTimer.current = setTimeout(() => setSaved(false), 2000);
+  }
+  const flushRef = useRef(flush);
+  flushRef.current = flush;
+
   useEffect(() => () => {
-    if (timer.current) clearTimeout(timer.current);
+    flushRef.current({ mark: false });
     if (savedTimer.current) clearTimeout(savedTimer.current);
   }, []);
 
@@ -98,16 +129,9 @@ export default function RegisterRow({ row, onSave, readOnly = false, onEnter }) 
     const next = e.target.value;
     setCounted(next);
     setSaved(false);
+    pending.current = next;
     if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => {
-      // An empty box means "not counted", which is not the same fact as a
-      // count of zero — the server stores null for one and 0 for the other.
-      onSave?.({ ingredientId: row.ingredientId, counted: next === '' ? null : Number(next) });
-      // The save is silent otherwise, and a silent save on a screen you fill
-      // in fifteen times is a screen people re-check instead of trusting.
-      setSaved(true);
-      savedTimer.current = setTimeout(() => setSaved(false), 2000);
-    }, SAVE_DEBOUNCE_MS);
+    timer.current = setTimeout(() => flush(), SAVE_DEBOUNCE_MS);
   }
 
   const isCounted = row.counted !== null && row.counted !== undefined;
@@ -157,7 +181,7 @@ export default function RegisterRow({ row, onSave, readOnly = false, onEnter }) 
               placeholder="Count"
               value={counted}
               onChange={onCountChange}
-              onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); onEnter?.(row.ingredientId); } }}
+              onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); flush(); onEnter?.(row.ingredientId); } }}
               onFocus={() => { focused.current = true; }}
               onBlur={() => { focused.current = false; }}
               disabled={readOnly}
