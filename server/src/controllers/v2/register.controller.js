@@ -1,11 +1,12 @@
 import mongoose from 'mongoose';
-import DailyStock, { VARIANCE_REASONS } from '../../models/v2/DailyStock.js';
+import DailyStock, { CLIENT_VARIANCE_REASONS } from '../../models/v2/DailyStock.js';
 import StockLog from '../../models/v2/StockLog.js';
 import Ingredient from '../../models/v2/Ingredient.js';
 import Restaurant from '../../models/Restaurant.js';
 import { dueIngredients, ymdInTZ } from '../../services/v2/countDue.js';
-import { computeVariance, requiresReason } from '../../services/v2/variance.js';
+import { requiresReason } from '../../services/v2/variance.js';
 import { applyStockChange } from '../../services/v2/stockLedger.service.js';
+import { movementSince, buildRegisterBody } from '../../services/v2/registerBody.js';
 import { assertRestaurantMatch } from './stock.controller.js';
 
 const round3 = (n) => Math.round((Number(n) || 0) * 1000) / 1000;
@@ -42,102 +43,6 @@ export function parseRegisterDate(raw) {
 async function timeZoneFor(restaurantId) {
   const r = await Restaurant.findById(restaurantId).select('settings.timezone').lean();
   return r?.settings?.timezone || 'Asia/Kolkata';
-}
-
-/**
- * Ledger movement for these ingredients since the register was opened.
- *
- * `waste` and `adjustment` are deliberately in neither bucket. Waste is stock
- * leaving for a reason the operator already recorded, and an adjustment is a
- * previous count — folding either into `theoretical` would let the register
- * explain away the very discrepancies it exists to surface.
- *
- * @returns {Promise<Map<string, {purchases:number, theoretical:number}>>}
- */
-async function movementSince(restaurantId, ingredientIds, since) {
-  const rows = await StockLog.aggregate([
-    {
-      $match: {
-        restaurantId: new mongoose.Types.ObjectId(String(restaurantId)),
-        ingredientId: { $in: ingredientIds.map((id) => new mongoose.Types.ObjectId(String(id))) },
-        createdAt: { $gte: since },
-        type: { $in: ['purchase', 'production', 'consumption'] },
-      },
-    },
-    {
-      $group: {
-        _id: { ingredientId: '$ingredientId', type: '$type' },
-        total: { $sum: '$quantity' },
-      },
-    },
-  ]);
-
-  const byId = new Map();
-  for (const r of rows) {
-    const key = String(r._id.ingredientId);
-    const acc = byId.get(key) || { purchases: 0, theoretical: 0 };
-    if (r._id.type === 'consumption') acc.theoretical += Math.abs(r.total);
-    else acc.purchases += r.total;
-    byId.set(key, acc);
-  }
-  return byId;
-}
-
-/**
- * Build the response body from a register document. Shared by `getRegister`
- * and `patchRegister` — the two handlers that hand a register's current state
- * back to the client — so those two agree on one shape and the variance maths
- * has exactly one implementation. `reopenRegister` never calls this (it works
- * off a `.lean()` projection and returns a `{ ok, reversed }` summary of its
- * own), and `submitRegister` computes its own `body` up front with this same
- * function but then returns a DIFFERENT shape (`{ ok, applied, submitId,
- * amber, red }`) — not every handler's response looks like this one's.
- */
-async function buildRegisterBody(restaurantId, doc, dateParam) {
-  const ingredientIds = doc.entries.map((e) => e.ingredientId);
-  const [names, movement, totalActive] = await Promise.all([
-    Ingredient.find({ _id: { $in: ingredientIds }, restaurantId }).select('name').lean(),
-    movementSince(restaurantId, ingredientIds, doc.openedAt || doc.createdAt),
-    Ingredient.countDocuments({ restaurantId, isActive: true }),
-  ]);
-  const nameById = new Map(names.map((n) => [String(n._id), n.name]));
-
-  const rows = doc.entries.map((e) => {
-    const m = movement.get(String(e.ingredientId)) || { purchases: 0, theoretical: 0 };
-    const purchases = round3(m.purchases);
-    const theoretical = round3(m.theoretical);
-    const v = computeVariance({ opening: e.opening, purchases, theoretical, counted: e.counted });
-    return {
-      ingredientId: String(e.ingredientId),
-      name: nameById.get(String(e.ingredientId)) || '(deleted)',
-      unit: e.unit,
-      location: e.location || 'unassigned',
-      opening: round3(e.opening),
-      purchases,
-      theoretical,
-      expected: round3(e.opening + purchases - theoretical),
-      counted: e.counted,
-      variance: v.variance,
-      variancePercent: v.variancePercent,
-      band: v.band,
-      varianceReason: e.varianceReason,
-      varianceNote: e.varianceNote,
-    };
-  });
-
-  return {
-    date: dateParam,
-    status: doc.status,
-    rows,
-    locations: [...new Set(rows.map((r) => r.location))].sort(),
-    summary: {
-      due: rows.length,
-      total: totalActive,
-      counted: rows.filter((r) => r.counted !== null && r.counted !== undefined).length,
-      amber: rows.filter((r) => r.band === 'amber').length,
-      red: rows.filter((r) => r.band === 'red').length,
-    },
-  };
 }
 
 /**
@@ -280,7 +185,7 @@ export async function patchRegister(req, res, next) {
         if (n < 0) return bad(res, 'A count cannot be negative');
       }
       if (u.varianceReason !== undefined && u.varianceReason !== null && u.varianceReason !== ''
-          && !VARIANCE_REASONS.includes(u.varianceReason)) {
+          && !CLIENT_VARIANCE_REASONS.includes(u.varianceReason)) {
         return bad(res, 'Pick a reason from the list');
       }
       if (u.varianceNote !== undefined && u.varianceNote !== null && String(u.varianceNote).length > 200) {
@@ -294,6 +199,16 @@ export async function patchRegister(req, res, next) {
       // for an atomic guard to race against; just echo the current state.
       return res.json({ ok: true, ...(await buildRegisterBody(restaurantId, doc, req.params.date)) });
     }
+
+    // Snapshot the expected-stock inputs for every row being COUNTED in this
+    // patch, at this instant (spec §3). One ledger read for the whole patch.
+    const now = new Date();
+    const countingIds = matched
+      .filter(([, u]) => u.counted !== undefined && u.counted !== null)
+      .map(([entry]) => entry.ingredientId);
+    const movementNow = countingIds.length
+      ? await movementSince(restaurantId, countingIds, doc.openedAt || doc.createdAt)
+      : new Map();
 
     // Build one atomic update: an `arrayFilters` entry per matched row that
     // actually has a field to set, keyed by ingredientId (unique within a
@@ -329,6 +244,14 @@ export async function patchRegister(req, res, next) {
           rowSet.variance = null;
           rowSet.variancePercent = null;
           rowSet.band = null;
+          rowSet.countedAt = null;
+          rowSet.purchasesAtCount = null;
+          rowSet.theoreticalAtCount = null;
+        } else {
+          const m = movementNow.get(String(entry.ingredientId)) || { purchases: 0, theoretical: 0 };
+          rowSet.countedAt = now;
+          rowSet.purchasesAtCount = round3(m.purchases);
+          rowSet.theoreticalAtCount = round3(m.theoretical);
         }
       }
       if (u.varianceReason !== undefined) {

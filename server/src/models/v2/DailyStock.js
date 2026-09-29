@@ -10,7 +10,13 @@ const { Schema } = mongoose;
 const VARIANCE_REASONS = [
   'wastage', 'theft', 'spillage', 'measurement_error',
   'unrecorded_usage', 'received_unlogged', 'other',
+  // Written only by the system, when a day auto-closes with an amber/red row
+  // nobody explained (spec D3). Never accepted from a client.
+  'not_explained',
 ];
+
+/** What a person may pick. `not_explained` is the system's, never theirs. */
+const CLIENT_VARIANCE_REASONS = VARIANCE_REASONS.filter((r) => r !== 'not_explained');
 
 const EntrySchema = new Schema(
   {
@@ -25,6 +31,12 @@ const EntrySchema = new Schema(
 
     // null, not 0 — an uncounted row and a row counted as empty are different facts.
     counted: { type: Number, default: null },
+    // The moment the count was saved, and the expected-stock inputs at that
+    // moment. Closing applies (counted − expected-at-count) as a correction, so
+    // sales made after the count survive the close (spec §3). null together.
+    countedAt: { type: Date, default: null },
+    purchasesAtCount: { type: Number, default: null },
+    theoreticalAtCount: { type: Number, default: null },
     variance: { type: Number, default: null },
     variancePercent: { type: Number, default: null },
     band: { type: String, enum: ['green', 'amber', 'red', null], default: null },
@@ -48,6 +60,7 @@ const SubmissionSchema = new Schema(
     by: { type: Schema.Types.ObjectId, ref: 'User' },
     reversedAt: { type: Date, default: null },
     reversedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+    auto: { type: Boolean, default: false },
   },
   { _id: false },
 );
@@ -65,6 +78,15 @@ const DailyStockSchema = new Schema(
      */
     status: { type: String, enum: ['draft', 'submitted', 'missed'], default: 'draft' },
     missedAt: { type: Date, default: null },
+    /** Set when the hourly sweep closed this register by applying what was counted. */
+    autoClosedAt: { type: Date, default: null },
+    autoSummary: {
+      type: new Schema(
+        { applied: Number, uncounted: Number, notExplained: Number },
+        { _id: false },
+      ),
+      default: null,
+    },
     entries: { type: [EntrySchema], default: [] },
     submissions: { type: [SubmissionSchema], default: [] },
 
@@ -87,5 +109,5 @@ const DailyStockSchema = new Schema(
 
 DailyStockSchema.index({ restaurantId: 1, date: 1 }, { unique: true });
 
-export { VARIANCE_REASONS };
+export { VARIANCE_REASONS, CLIENT_VARIANCE_REASONS };
 export default mongoose.model('DailyStockV2', DailyStockSchema, 'dailystocks_v2');

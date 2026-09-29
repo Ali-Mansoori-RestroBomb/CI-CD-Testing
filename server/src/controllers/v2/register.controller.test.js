@@ -563,6 +563,89 @@ describe('patchRegister', () => {
     assert.equal(res.body.rows[0].counted, null);
     await assertInvariant();
   });
+
+  it('(n) a saved count snapshots the time and the expected-stock inputs at that moment', async () => {
+    const ing = await make({ name: 'Milk', countCadence: 'daily' });
+    await ledger.applyStockChange(RID, [{ ingredientId: ing._id, delta: 10 }], { type: 'purchase' });
+    await ctrl.getRegister(mockReq(), mockRes(), (e) => { throw e; });
+    await ledger.applyStockChange(RID, [{ ingredientId: ing._id, delta: -2 }], { type: 'consumption', referenceType: 'order' });
+
+    const res = mockRes();
+    await ctrl.patchRegister(mockReq({ body: { entries: [{ ingredientId: String(ing._id), counted: 7.5 }] } }), res, (e) => { throw e; });
+
+    const entry = (await DailyStock.findOne({ restaurantId: RID }).lean()).entries[0];
+    assert.ok(entry.countedAt instanceof Date, 'countedAt stamped');
+    assert.equal(entry.purchasesAtCount, 0);
+    assert.equal(entry.theoreticalAtCount, 2);
+    assert.equal(res.body.rows[0].expected, 8);
+    assert.equal(res.body.rows[0].countedAt !== null, true);
+    await assertInvariant();
+  });
+
+  it('(o) the variance stays pinned to the count, not to sales made after it', async () => {
+    const ing = await make({ name: 'Milk', countCadence: 'daily' });
+    await ledger.applyStockChange(RID, [{ ingredientId: ing._id, delta: 10 }], { type: 'purchase' });
+    await ctrl.getRegister(mockReq(), mockRes(), (e) => { throw e; });
+    await ledger.applyStockChange(RID, [{ ingredientId: ing._id, delta: -2 }], { type: 'consumption', referenceType: 'order' });
+    await ctrl.patchRegister(mockReq({ body: { entries: [{ ingredientId: String(ing._id), counted: 7.5 }] } }), mockRes(), (e) => { throw e; });
+
+    // Six more sold after the count.
+    await ledger.applyStockChange(RID, [{ ingredientId: ing._id, delta: -6 }], { type: 'consumption', referenceType: 'order' });
+    const res = mockRes();
+    await ctrl.getRegister(mockReq(), res, (e) => { throw e; });
+    assert.equal(res.body.rows[0].expected, 8, 'expected is the figure at count time');
+    assert.equal(res.body.rows[0].variance, 0.5, 'usage 2.5 against theoretical 2');
+  });
+
+  it('(c2) editing a count re-takes the snapshot; clearing it clears the snapshot', async () => {
+    const ing = await make({ name: 'Milk', countCadence: 'daily' });
+    await ledger.applyStockChange(RID, [{ ingredientId: ing._id, delta: 10 }], { type: 'purchase' });
+    await ctrl.getRegister(mockReq(), mockRes(), (e) => { throw e; });
+    const put = (counted) => ctrl.patchRegister(
+      mockReq({ body: { entries: [{ ingredientId: String(ing._id), counted }] } }), mockRes(), (e) => { throw e; });
+
+    await put(9);
+    await ledger.applyStockChange(RID, [{ ingredientId: ing._id, delta: -3 }], { type: 'consumption', referenceType: 'order' });
+    await put(6.8);
+    let entry = (await DailyStock.findOne({ restaurantId: RID }).lean()).entries[0];
+    assert.equal(entry.theoreticalAtCount, 3, 're-taken at the second save');
+
+    await put(null);
+    entry = (await DailyStock.findOne({ restaurantId: RID }).lean()).entries[0];
+    assert.equal(entry.countedAt, null);
+    assert.equal(entry.purchasesAtCount, null);
+    assert.equal(entry.theoreticalAtCount, null);
+  });
+
+  it('(p) a client may not send the system reason not_explained', async () => {
+    const ing = await make({ name: 'Milk', countCadence: 'daily' });
+    await ctrl.getRegister(mockReq(), mockRes(), (e) => { throw e; });
+    const res = mockRes();
+    await ctrl.patchRegister(mockReq({ body: { entries: [{ ingredientId: String(ing._id), varianceReason: 'not_explained' }] } }), res, (e) => { throw e; });
+    assert.equal(res.statusCode, 400);
+  });
+
+  it('(q) the body names the auto-close time from businessDayStart', async () => {
+    await makeRestaurant({ settings: { timezone: 'Asia/Kolkata', businessDayStart: '04:30' } });
+    await make({ name: 'Milk', countCadence: 'daily' });
+    const res = mockRes();
+    await ctrl.getRegister(mockReq(), res, (e) => { throw e; });
+    assert.equal(res.body.autoCloseTime, '05:30');
+    assert.equal(res.body.autoClosedAt, null);
+    assert.equal(res.body.autoSummary, null);
+  });
+});
+
+describe('autoCloseMinutes', () => {
+  it('defaults to 03:00, and to businessDayStart + 1h when that is later', async () => {
+    const { autoCloseMinutes, formatClock } = await import('../../services/v2/registerBody.js');
+    assert.equal(formatClock(autoCloseMinutes('00:00')), '03:00');
+    assert.equal(formatClock(autoCloseMinutes(undefined)), '03:00');
+    assert.equal(formatClock(autoCloseMinutes('01:30')), '03:00');
+    assert.equal(formatClock(autoCloseMinutes('04:30')), '05:30');
+    assert.equal(formatClock(autoCloseMinutes('23:30')), '23:59', 'never rolls past the day');
+    assert.equal(formatClock(autoCloseMinutes('garbage')), '03:00');
+  });
 });
 
 describe('submitRegister', () => {
