@@ -389,7 +389,9 @@ export async function submitRegister(req, res, next) {
       return bad(res, `A reason is needed for: ${needReason.map((r) => r.name).join(', ')}`);
     }
 
-    const result = await closeRegister(doc, { dateParam: req.params.date, body, by: req.user?.id });
+    // closeRegister re-reads what it applies from the claimed document; `body`
+    // above is only what this request validated against.
+    const result = await closeRegister(doc, { dateParam: req.params.date, by: req.user?.id });
     if (!result.claimed) {
       // Lost the race to another submit, or to the missed-register sweep running
       // at exactly the grace hour. Re-read rather than guess which.

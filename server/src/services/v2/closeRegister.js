@@ -41,14 +41,12 @@ export const isCounted = (r) => r.counted !== null && r.counted !== undefined;
  * Callers must not pass a draft with no counted rows — the sweep marks those
  * missed; submitRegister refuses them.
  */
-export async function closeRegister(doc, { dateParam, body, by = null, auto = false, now = new Date() }) {
+export async function closeRegister(doc, { dateParam, by = null, auto = false, now = new Date() }) {
   const restaurantId = doc.restaurantId;
-  const built = body || await buildRegisterBody(restaurantId, doc, dateParam);
-  const countedRows = built.rows.filter(isCounted);
   const submitId = new mongoose.Types.ObjectId();
 
   const claimed = await DailyStock.findOneAndUpdate(
-    { _id: doc._id, status: 'draft' },
+    { _id: doc._id, restaurantId, status: 'draft' },
     {
       $set: { status: 'submitted' },
       $push: { submissions: { submitId, at: now, by: by || undefined, auto } },
@@ -57,12 +55,20 @@ export async function closeRegister(doc, { dateParam, body, by = null, auto = fa
   );
   if (!claimed) return { claimed: false };
 
-  const changes = countedRows.map((r) => (r.stockAtCount != null
-    ? { ingredientId: r.ingredientId, delta: round3(r.counted - r.stockAtCount) }
-    : { ingredientId: r.ingredientId, set: r.counted }));
-
+  // What is applied and frozen is read from the CLAIMED document, never from
+  // `doc`/`body`: a count saved after the caller read the register but before
+  // this claim is on `claimed`, and nothing can change it after the claim
+  // (PATCH is conditional on `status: 'draft'`). A manual close validated its
+  // own pre-claim `body`; that body is not what gets applied (I3b, final review).
+  let built;
+  let countedRows;
   let applied;
   try {
+    built = await buildRegisterBody(restaurantId, claimed, dateParam);
+    countedRows = built.rows.filter(isCounted);
+    const changes = countedRows.map((r) => (r.stockAtCount != null
+      ? { ingredientId: r.ingredientId, delta: round3(r.counted - r.stockAtCount) }
+      : { ingredientId: r.ingredientId, set: r.counted }));
     ({ applied } = await applyStockChange(restaurantId, changes, {
       type: 'adjustment',
       referenceType: 'daily_stock',

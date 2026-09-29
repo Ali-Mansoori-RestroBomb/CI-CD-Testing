@@ -158,6 +158,24 @@ describe('closeRegister', () => {
     await assertInvariant();
   });
 
+  it('(i) I3b: the apply and freeze use the CLAIMED document, not a stale in-memory one', async () => {
+    const { buildRegisterBody } = await import('./registerBody.js');
+    const milk = await make({ name: 'Milk' });
+    await ledger.applyStockChange(RID, [{ ingredientId: milk._id, delta: 10 }], { type: 'purchase' });
+    const doc = await openDraft([milk], new Date());
+    doc.entries[0].counted = 8;
+    await doc.save();
+    const staleBody = await buildRegisterBody(RID, doc, '2026-09-28');
+    // A later save lands before the claim.
+    await DailyStock.updateOne({ _id: doc._id }, { $set: { 'entries.0.counted': 6 } });
+    await closeRegister(doc, { dateParam: '2026-09-28', body: staleBody });
+    assert.equal(await stockOf(milk._id), 6);
+    const after = await DailyStock.findById(doc._id).lean();
+    assert.equal(after.entries[0].counted, 6);
+    assert.equal(Math.abs(after.entries[0].variance), 4, 'frozen figures describe the applied count (10 vs 6), not the stale one (10 vs 8)');
+    await assertInvariant();
+  });
+
   it('(g) a waste row logged BEFORE the count is not taken a second time at close', async () => {
     // Controller ruling on the Task 2 review finding: `expected` (shown
     // variance) excludes waste/adjustment rows by design, so applying the

@@ -60,6 +60,38 @@ export function isDue(dateYmd, now, timeZone, closeMinutes) {
 
 const hasCount = (doc) => (doc.entries || []).some((e) => e.counted !== null && e.counted !== undefined);
 
+/**
+ * End-of-day verdict for ONE draft — shared by the hourly sweep below and by
+ * getRegister, which closes an outlet's older drafts before opening today's
+ * (I1, final review). Re-reads the draft right before deciding, so a count
+ * saved after the caller's own read is the one applied (I3b).
+ *
+ *   - counted rows → closeRegister(auto)   → 'autoClosed'
+ *   - nothing counted → conditional missed → 'missed'
+ *   - no longer draft / lost a claim       → 'skipped'
+ *
+ * Callers decide WHETHER a draft is due; this decides only what closing it means.
+ * Throws on failure; callers log and carry on.
+ */
+export async function closeDraft(draft, { now = new Date() } = {}) {
+  const fresh = await DailyStock.findOne({ _id: draft._id, restaurantId: draft.restaurantId, status: 'draft' });
+  if (!fresh) return 'skipped';
+  const dateYmd = new Date(fresh.date).toISOString().slice(0, 10);
+
+  if (hasCount(fresh)) {
+    const r = await closeRegister(fresh, { dateParam: dateYmd, auto: true, now });
+    return r.claimed ? 'autoClosed' : 'skipped';
+  }
+  // Conditional on `draft` so an operator submitting at this exact moment
+  // wins — their count is real, this verdict is a default.
+  const marked = await DailyStock.findOneAndUpdate(
+    { _id: fresh._id, restaurantId: fresh.restaurantId, status: 'draft' },
+    { $set: { status: 'missed', missedAt: now } },
+    { new: true },
+  );
+  return marked ? 'missed' : 'skipped';
+}
+
 export async function closeMissedRegisters({ now = new Date() } = {}) {
   const drafts = await DailyStock.find({ status: 'draft' });
   if (drafts.length === 0) return { checked: 0, closed: 0, autoClosed: 0, missed: 0, failed: 0 };
@@ -78,22 +110,14 @@ export async function closeMissedRegisters({ now = new Date() } = {}) {
     if (outlet?.isSuspended) continue;
     const timeZone = outlet?.settings?.timezone || 'Asia/Kolkata';
     const dateYmd = new Date(draft.date).toISOString().slice(0, 10);
-    if (!isDue(dateYmd, now, timeZone, autoCloseMinutes(outlet?.settings?.businessDayStart))) continue;
 
+    // isDue is inside the try: an outlet with a bad stored timezone makes Intl
+    // throw, and that must cost this one draft, not the whole sweep (I3a).
     try {
-      if (hasCount(draft)) {
-        const r = await closeRegister(draft, { dateParam: dateYmd, auto: true, now });
-        if (r.claimed) autoClosed += 1;
-      } else {
-        // Conditional on `draft` so an operator submitting at this exact
-        // moment wins — their count is real, this sweep's verdict is a default.
-        const marked = await DailyStock.findOneAndUpdate(
-          { _id: draft._id, status: 'draft' },
-          { $set: { status: 'missed', missedAt: now } },
-          { new: true },
-        );
-        if (marked) missed += 1;
-      }
+      if (!isDue(dateYmd, now, timeZone, autoCloseMinutes(outlet?.settings?.businessDayStart))) continue;
+      const verdict = await closeDraft(draft, { now });
+      if (verdict === 'autoClosed') autoClosed += 1;
+      else if (verdict === 'missed') missed += 1;
     } catch (err) {
       failed += 1;
       console.error(`[register] auto-close failed for ${draft.restaurantId} ${dateYmd}:`, err.message);

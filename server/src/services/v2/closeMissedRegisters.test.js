@@ -201,4 +201,34 @@ describe('closeMissedRegisters', () => {
     after = await DailyStock.findById(doc._id).lean();
     assert.equal(after.status, 'submitted');
   });
+
+  test('(h) I3a: one outlet with an invalid timezone does not abort the sweep for the others', async () => {
+    const bad = await Restaurant.create({
+      name: 'Bad TZ', slug: `b${Date.now()}`, settings: { timezone: 'Not/AZone' },
+      owner: { name: 'O', email: `b${Date.now()}@x.com`, phone: '9000000001', passwordHash: 'x' },
+    });
+    await DailyStock.create({ restaurantId: bad._id, date: new Date('2026-08-14T00:00:00Z'), entries: [] });
+    const good = await mk('2026-08-14');
+    const res = await closeMissedRegisters({ now: new Date('2026-08-16T00:40:00Z') });
+    assert.equal(res.failed, 1);
+    assert.equal(res.missed, 1);
+    assert.equal((await DailyStock.findById(good._id).lean()).status, 'missed');
+  });
+
+  test('(i) I3b: a count PATCHed after the sweep read its drafts is the one applied', async (t) => {
+    const { doc, ing } = await mkCounted('2026-08-14', { counted: 8 });
+    const realFind = DailyStock.find.bind(DailyStock);
+    t.mock.method(DailyStock, 'find', async (...args) => {
+      const drafts = await realFind(...args);
+      // A late save lands after the sweep's up-front read, before its claim.
+      await DailyStock.updateOne({ _id: doc._id }, { $set: { 'entries.0.counted': 6 } });
+      return drafts;
+    });
+    const res = await closeMissedRegisters({ now: new Date('2026-08-16T00:40:00Z') });
+    assert.equal(res.autoClosed, 1);
+    assert.equal((await Ingredient.findById(ing._id).lean()).stock, 6, 'the later count (6), not the stale one (8)');
+    const after = await DailyStock.findById(doc._id).lean();
+    assert.equal(after.entries[0].counted, 6);
+    assert.equal((await ledger.verifyLedgerInvariant(rid)).ok, true);
+  });
 });
