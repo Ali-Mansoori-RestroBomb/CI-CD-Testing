@@ -20,11 +20,13 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from typing import Optional
+from zoneinfo import ZoneInfo
 
 import structlog
 from bson import ObjectId
 
 from src.config.database import get_mongo_client
+from src.orchestrator.inventory_source import V2, inventory_source
 from src.orchestrator.tz_util import get_business_tz, to_local
 
 log = structlog.get_logger()
@@ -58,13 +60,35 @@ def _confidence(weeks: int) -> str:
     return "insufficient_data"
 
 
-def _day_start(now: datetime) -> datetime:
-    return datetime(now.year, now.month, now.day)
+def local_day_bounds(now_utc: datetime, tz: str) -> tuple[datetime, datetime]:
+    """Naive-UTC (start, end) bounding the outlet-local day containing `now_utc`.
+
+    Builds local midnight with its own tzinfo before converting to UTC, so the
+    UTC offset applied is the one in effect at that local wall-clock moment
+    (DST-safe) rather than the offset at `now_utc` itself.
+    """
+    aware = now_utc if now_utc.tzinfo is not None else now_utc.replace(tzinfo=timezone.utc)
+    local_now = aware.astimezone(ZoneInfo(tz))
+    local_midnight = local_now.replace(hour=0, minute=0, second=0, microsecond=0)
+    start = local_midnight.astimezone(timezone.utc).replace(tzinfo=None)
+    end = (local_midnight + timedelta(days=1)).astimezone(timezone.utc).replace(tzinfo=None)
+    return start, end
 
 
 def _mongo_dow(py_weekday: int) -> int:
     """Python Monday=0..Sunday=6  ->  MongoDB $dayOfWeek Sunday=1..Saturday=7."""
     return (py_weekday + 1) % 7 + 1
+
+
+def _register_date(now_local: datetime) -> datetime:
+    """The register-lookup key: naive UTC midnight of the outlet-local calendar day.
+
+    Both `dailystocks.date` and `dailystocks_v2.date` are stored this way (see
+    `server/src/controllers/dailyStock.controller.js` toDateOnly, and the v2 model) —
+    so a single exact-match value works for both conventions.
+    """
+    d = now_local.date()
+    return datetime(d.year, d.month, d.day)
 
 
 async def get_expected_stock(
@@ -86,26 +110,35 @@ async def get_expected_stock(
         return {"as_of": None, "items": []}
 
     now = at_time or datetime.utcnow()
-    today_start = _day_start(now)
-    tomorrow_start = today_start + timedelta(days=1)
+
+    # Resolve the outlet's timezone + inventory source BEFORE computing any window —
+    # both "today" and which collections we read depend on them.
+    tz = await get_business_tz(db, restaurant_id)
+    now_local = to_local(now, tz)
+    today_start, _ = local_day_bounds(now, tz)
+    src = await inventory_source(db, restaurant_id)
+    is_v2 = src is V2
 
     # 1. Load ingredients (optional id filter).
     ing_q: dict = {"restaurantId": rid, "isActive": {"$ne": False}}
     if ingredient_ids:
         ing_q["_id"] = {"$in": [ObjectId(i) for i in ingredient_ids if len(i) == 24]}
-    cursor = db["ingredients"].find(
-        ing_q, {"name": 1, "unit": 1, "currentStock": 1}
+    cursor = db[src["ingredients"]].find(
+        ing_q, {"name": 1, "unit": 1, src["stock"]: 1}
     )
     ingredients = await cursor.to_list(length=MAX_INGREDIENTS)
 
-    # 2. Opening stock from today's DailyStock (if draft/submitted).
-    ds_doc = await db["dailystocks"].find_one(
-        {"restaurantId": rid, "date": {"$gte": today_start, "$lt": tomorrow_start}}
+    # 2. Opening stock from today's register (dailystocks / dailystocks_v2). Both
+    # conventions store `date` as UTC midnight of the outlet-local day, so both are
+    # read with the same exact match — only the entry field name differs.
+    ds_doc = await db[src["dailystocks"]].find_one(
+        {"restaurantId": rid, "date": _register_date(now_local)}
     )
+    opening_field = "opening" if is_v2 else "openingStock"
     opening_map: dict[str, float] = {}
     if ds_doc:
         for entry in ds_doc.get("entries", []) or []:
-            opening_map[str(entry.get("ingredientId"))] = float(entry.get("openingStock") or 0)
+            opening_map[str(entry.get("ingredientId"))] = float(entry.get(opening_field) or 0)
 
     # 3. Today's consumption (consumption+waste lower stock; production raises it).
     today_pipeline = [
@@ -118,16 +151,14 @@ async def get_expected_stock(
         },
         {"$group": {"_id": "$ingredientId", "total": {"$sum": "$quantity"}}},
     ]
-    today_rows = await db["stocklogs"].aggregate(today_pipeline).to_list(length=1000)
+    today_rows = await db[src["stocklogs"]].aggregate(today_pipeline).to_list(length=1000)
     # StockLog.quantity is signed (consumption/waste negative, production positive).
     # consumed_so_far is the *net drain*: positive when stock went down.
     consumed_map: dict[str, float] = {str(r["_id"]): -float(r.get("total") or 0) for r in today_rows}
 
     # 4. Historical pattern — same weekday, last N weeks, up to the current hour of day.
     # Weekday/hour are computed in the outlet's timezone (both the pipeline and the `now` reference).
-    tz = await get_business_tz(db, restaurant_id)
-    now_local = to_local(now, tz)
-    hist_since = now - timedelta(weeks=LOOKBACK_WEEKS)
+    hist_since = today_start - timedelta(weeks=LOOKBACK_WEEKS)
     hist_pipeline = [
         {
             "$match": {
@@ -160,7 +191,7 @@ async def get_expected_stock(
             }
         },
     ]
-    hist_rows = await db["stocklogs"].aggregate(hist_pipeline).to_list(length=1000)
+    hist_rows = await db[src["stocklogs"]].aggregate(hist_pipeline).to_list(length=1000)
     hist_map: dict[str, dict] = {}
     for r in hist_rows:
         weeks_seen = max(1, len(r.get("weeks") or []))
@@ -187,7 +218,7 @@ async def get_expected_stock(
         expected_now_raw = max(0.0, opening - best_drain)
         expected_now = None if confidence == "insufficient_data" else round(expected_now_raw, 3)
 
-        actual = float(ing.get("currentStock") or 0)
+        actual = float(ing.get(src["stock"]) or 0)
         likely_variance = None
         if expected_now is not None and expected_now > 0:
             likely_variance = abs(actual - expected_now) / expected_now > VARIANCE_THRESHOLD

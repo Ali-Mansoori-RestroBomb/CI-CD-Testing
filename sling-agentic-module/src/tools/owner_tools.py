@@ -11,6 +11,7 @@ from bson import ObjectId
 
 from src.config.database import get_mongo_client
 from src.config.settings import settings
+from src.orchestrator.inventory_source import inventory_source
 from src.orchestrator.tz_util import get_business_tz, to_local
 
 log = structlog.get_logger()
@@ -690,17 +691,18 @@ async def query_inventory(restaurant_id: str, name: str | None = None) -> dict:
     db = _get_db()
     if db is None:
         return {"ingredients": []}
+    src = await inventory_source(db, restaurant_id)
     match: dict = {"restaurantId": _parse_rid(restaurant_id)}
     if name:
         match["name"] = {"$regex": re.escape(name), "$options": "i"}
-    cursor = db["ingredients"].find(
-        match, {"name": 1, "currentStock": 1, "unit": 1, "minimumStock": 1}
+    cursor = db[src["ingredients"]].find(
+        match, {"name": 1, src["stock"]: 1, "unit": 1, src["par"]: 1}
     ).limit(300)
     rows = await cursor.to_list(length=300)
     items = []
     for r in rows:
-        cur = r.get("currentStock", 0) or 0
-        mn = r.get("minimumStock", 0) or 0
+        cur = r.get(src["stock"], 0) or 0
+        mn = r.get(src["par"], 0) or 0
         items.append({
             "id": str(r.get("_id", "")),  # needed so write tools (add-stock/waste) get the real id
             "name": r.get("name", ""),

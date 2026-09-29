@@ -2,7 +2,6 @@ import ShiftReport from '../models/ShiftReport.js';
 import Order from '../models/Order.js';
 import mongoose from 'mongoose';
 import Expense from '../models/Expense.js';
-import PurchaseOrder from '../models/PurchaseOrder.js';
 import ExpenseCategory from '../models/ExpenseCategory.js';
 import Restaurant from '../models/Restaurant.js';
 import TableSession from '../models/TableSession.js';
@@ -14,6 +13,7 @@ import { orderTenderBuckets, isSplitTender } from '../utils/paymentTender.js';
 import { sumGstCollected } from '../services/gstCollected.service.js';
 import { resolveWindow } from './todayReport.controller.js';
 import { buildGiveawayBreakdown } from '../services/giveawayReport.service.js';
+import { findCreditPOs } from '../services/creditPOs.service.js';
 
 function assertRestaurantMatch(req) {
   const restaurantId = req.params.restaurantId;
@@ -320,10 +320,7 @@ export async function getCurrentShift(req, res, next) {
         restaurantId: rid, 'payment.status': 'paid', 'payment.method': { $in: ['cash', 'manual'] },
         'payment.paidAt': { $gte: from, $lte: to }, discountAmount: { $gt: 0 },
       }).select('discountAmount').lean(),
-      PurchaseOrder.find({
-        restaurantId: rid, paymentStatus: 'unpaid', status: 'received',
-        receivedAt: { $gte: from, $lte: to },
-      }).select('totalAmount supplierId receivedAt').populate('supplierId', 'name').lean(),
+      findCreditPOs(rid, { from, to, toInclusive: true, receivedOnly: true }),
       Restaurant.findById(rid).select('settings.gstRatePercent').lean(),
     ]);
     const gstRatePercent = restaurantDoc?.settings?.gstRatePercent;

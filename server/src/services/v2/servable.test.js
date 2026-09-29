@@ -170,3 +170,141 @@ describe('servable', () => {
     assert.equal(await mod.servable(RID, menuItemId), 0);
   });
 });
+
+describe('servableFromLines with conditions', () => {
+  const ing = (id, stock, unit = 'piece') => [String(id), { stock, unit, isActive: true }];
+
+  it('(a) a channel-conditioned line NEVER constrains — a takeaway box must not darken a dine-in menu', () => {
+    const cake = new mongoose.Types.ObjectId();
+    const box = new mongoose.Types.ObjectId();
+    const map = new Map([ing(cake, 10, 'kg'), ing(box, 0)]);   // boxes are OUT
+
+    const n = mod.servableFromLines([
+      { ingredientId: cake, qty: 1, unit: 'kg' },
+      { ingredientId: box, qty: 1, unit: 'piece', when: { orderType: 'counter' } },
+    ], map);
+
+    assert.equal(n, 10, 'the dish is still sellable to someone eating in');
+  });
+
+  it('(b) an unconditioned line still constrains — the property that must not regress', () => {
+    const cake = new mongoose.Types.ObjectId();
+    const box = new mongoose.Types.ObjectId();
+    const map = new Map([ing(cake, 10, 'kg'), ing(box, 0)]);
+
+    const n = mod.servableFromLines([
+      { ingredientId: cake, qty: 1, unit: 'kg' },
+      { ingredientId: box, qty: 1, unit: 'piece' },
+    ], map);
+
+    assert.equal(n, 0, 'no condition means it always applies, so out of boxes means sold out');
+  });
+
+  it('(c) a size-conditioned line constrains only that size', () => {
+    const cake = new mongoose.Types.ObjectId();
+    const smallBowl = new mongoose.Types.ObjectId();
+    const map = new Map([ing(cake, 10, 'kg'), ing(smallBowl, 0)]);
+    const lines = [
+      { ingredientId: cake, qty: 1, unit: 'kg' },
+      { ingredientId: smallBowl, qty: 1, unit: 'piece', when: { variantKey: 'small' } },
+    ];
+
+    assert.equal(mod.servableFromLines(lines, map, { variantKey: 'small' }), 0, 'no small bowls, no Smalls');
+    assert.equal(mod.servableFromLines(lines, map, { variantKey: 'large' }), 10, 'Larges are unaffected');
+  });
+
+  it('(d) a size-conditioned line does not constrain an unsized ask', () => {
+    const cake = new mongoose.Types.ObjectId();
+    const smallBowl = new mongoose.Types.ObjectId();
+    const map = new Map([ing(cake, 10, 'kg'), ing(smallBowl, 0)]);
+
+    const n = mod.servableFromLines([
+      { ingredientId: cake, qty: 1, unit: 'kg' },
+      { ingredientId: smallBowl, qty: 1, unit: 'piece', when: { variantKey: 'small' } },
+    ], map, {});
+
+    assert.equal(n, 10);
+  });
+
+  it('(e) a missing ingredient on a NON-applying line does not force zero', () => {
+    // The early `return 0` for a missing ingredient must come after the
+    // condition check, or a deleted takeaway box would darken every channel.
+    const cake = new mongoose.Types.ObjectId();
+    const map = new Map([ing(cake, 10, 'kg')]);   // the box is not in the map at all
+
+    const n = mod.servableFromLines([
+      { ingredientId: cake, qty: 1, unit: 'kg' },
+      { ingredientId: new mongoose.Types.ObjectId(), qty: 1, unit: 'piece', when: { orderType: 'counter' } },
+    ], map);
+
+    assert.equal(n, 10);
+  });
+});
+
+describe('variantDescriptors + servableAnyVariantDetail — the Radhe shape', () => {
+  // Radhe's real rules: no line anywhere declares `variants[]`. The only size
+  // signal is `when.variantKey` on the packaging lines (Small Bowl / Medium
+  // Bowl). Whether that reaches the fold must not depend on some unrelated
+  // line happening to carry a `variants[]` array — that is an accident of
+  // which dish the legacy migration mapped `variantQuantities` for, not a
+  // decision about the size itself.
+  const ing = (id, stock, unit = 'piece') => [String(id), { stock, unit, isActive: true }];
+
+  function radheLines({ withUnrelatedVariants = false } = {}) {
+    const cake = new mongoose.Types.ObjectId();
+    const small = new mongoose.Types.ObjectId();
+    const medium = new mongoose.Types.ObjectId();
+    const foodLine = {
+      ingredientId: cake, qty: 1, unit: 'kg',
+      ...(withUnrelatedVariants
+        ? { variants: [{ key: 'small', label: 'Small' }, { key: 'medium', label: 'Medium' }] }
+        : {}),
+    };
+    return {
+      cake, small, medium,
+      lines: [
+        foodLine,
+        { ingredientId: small, qty: 1, unit: 'piece', when: { variantKey: 'small' } },
+        { ingredientId: medium, qty: 1, unit: 'piece', when: { variantKey: 'medium' } },
+      ],
+    };
+  }
+
+  it('(l) with no variants[] anywhere, both bowl sizes out of stock darkens the dish', () => {
+    const { cake, small, medium, lines } = radheLines();
+    const map = new Map([ing(cake, 10, 'kg'), ing(small, 0), ing(medium, 0)]);
+
+    assert.deepEqual(mod.servableAnyVariantDetail(lines, map), { portions: 0, variant: null });
+  });
+
+  it('(m) with no variants[] anywhere, ONE size still in stock keeps the dish available', () => {
+    const { cake, small, medium, lines } = radheLines();
+    // Small bowls are out, Medium bowls are not — the dish must stay
+    // available, sellable as a Medium.
+    const map = new Map([ing(cake, 10, 'kg'), ing(small, 0), ing(medium, 5)]);
+
+    const detail = mod.servableAnyVariantDetail(lines, map);
+    assert.equal(detail.portions, 5, 'the fold picks the size that is actually cookable');
+    assert.equal(detail.variant.variantKey, 'medium');
+  });
+
+  it('(n) an unrelated line declaring variants[] changes NEITHER answer — the inconsistency this fixes', () => {
+    // Same two scenarios as (l) and (m), except the food line ALSO happens to
+    // carry a variants[] array (as it would post-migration for a dish whose
+    // legacy recipe had per-size quantities). Before the fix, this alone
+    // flipped the dish from available to unavailable and back — an accident
+    // of data shape, not a decision. If it regresses, this assertion fails.
+    const bothOut = radheLines({ withUnrelatedVariants: true });
+    const mapBothOut = new Map([ing(bothOut.cake, 10, 'kg'), ing(bothOut.small, 0), ing(bothOut.medium, 0)]);
+    assert.deepEqual(
+      mod.servableAnyVariantDetail(bothOut.lines, mapBothOut),
+      { portions: 0, variant: null },
+    );
+
+    const oneIn = radheLines({ withUnrelatedVariants: true });
+    const mapOneIn = new Map([ing(oneIn.cake, 10, 'kg'), ing(oneIn.small, 0), ing(oneIn.medium, 5)]);
+    const detail = mod.servableAnyVariantDetail(oneIn.lines, mapOneIn);
+    assert.equal(detail.portions, 5);
+    assert.equal(detail.variant.variantKey, 'medium');
+  });
+});

@@ -1,11 +1,13 @@
 import express from 'express';
 import request from 'supertest';
-import { vi, test, expect, beforeAll, afterAll, beforeEach } from 'vitest';
+import { vi, test, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import mongoose from 'mongoose';
+import AdmZip from 'adm-zip';
 import Order from '../../models/Order.js';
 import MenuItem from '../../models/MenuItem.js';
 import Customer from '../../models/Customer.js';
+import StockLog from '../../models/StockLog.js';
 
 // Mock audit
 vi.mock('../../services/audit.service.js', () => ({ auditWrite: vi.fn() }));
@@ -26,8 +28,18 @@ vi.mock('../../middleware/auth.middleware.js', () => ({
   },
 }));
 
+// Mock the v2 inventory flag + models so inventory.csv sourcing can be asserted
+// without needing real v2 fixtures. Default (no mockResolvedValueOnce set) is
+// undefined → falsy → legacy branch, matching the real flag's safe default.
+vi.mock('../../services/v2/inventoryFlag.js', () => ({ isInventoryV2: vi.fn() }));
+vi.mock('../../models/v2/StockLog.js', () => ({ default: { find: vi.fn() } }));
+vi.mock('../../models/v2/Ingredient.js', () => ({ default: { find: vi.fn() } }));
+
 import { exportData } from '../../controllers/dataExport.controller.js';
 import { auditMiddleware } from '../../middleware/audit.middleware.js';
+import { isInventoryV2 } from '../../services/v2/inventoryFlag.js';
+import StockLogV2 from '../../models/v2/StockLog.js';
+import IngredientV2 from '../../models/v2/Ingredient.js';
 
 let mongo;
 beforeAll(async () => { mongo = await MongoMemoryServer.create(); await mongoose.connect(mongo.getUri()); });
@@ -37,6 +49,7 @@ beforeEach(async () => {
   await MenuItem.deleteMany({});
   await Customer.deleteMany({});
 });
+afterEach(() => { vi.clearAllMocks(); });
 
 function makeApp() {
   const app = express();
@@ -168,4 +181,75 @@ test('GET /me/data/export cross-tenant: controller only queries own restaurant',
   // ZIP magic bytes confirm valid zip
   expect(res.body[0]).toBe(0x50); // 'P'
   expect(res.body[1]).toBe(0x4b); // 'K'
+});
+
+// ─── R9: v2 outlets read inventory.csv from the v2 stock ledger ───────────────
+
+function bufferParse(res, fn) {
+  const chunks = [];
+  res.on('data', (c) => chunks.push(c));
+  res.on('end', () => fn(null, Buffer.concat(chunks)));
+}
+
+test('(R9) v2 outlet: inventory.csv is built from the v2 stock ledger, formula-guarded', async () => {
+  const rid = new mongoose.Types.ObjectId();
+  isInventoryV2.mockResolvedValueOnce(true);
+  StockLogV2.find.mockReturnValue({
+    sort: () => ({
+      // No `unit` on the ledger row — real rows written by applyStockChange
+      // never carry one (only rows the migration script carried over do).
+      // Fix round 1, Finding I2: the export must fall back to the
+      // ingredient's own unit rather than emit a blank column.
+      lean: () => Promise.resolve([{
+        createdAt: new Date('2026-09-01T10:00:00Z'),
+        ingredientId: 'i1',
+        type: 'waste',
+        quantity: -2,
+        unitCost: 30,
+        referenceType: 'waste_log',
+        reason: 'spoilage',
+        note: '=cmd',
+      }]),
+    }),
+  });
+  IngredientV2.find.mockReturnValue({
+    select: () => ({
+      lean: () => Promise.resolve([{ _id: 'i1', name: 'Tomato', unit: 'kg' }]),
+    }),
+  });
+
+  const app = makeApp();
+  const res = await request(app)
+    .get('/me/data/export')
+    .set('x-test-rid', String(rid))
+    .buffer(true)
+    .parse(bufferParse);
+
+  expect(res.status).toBe(200);
+  const zip = new AdmZip(res.body);
+  const entry = zip.getEntry('inventory.csv');
+  expect(entry).toBeTruthy();
+  const csv = entry.getData().toString('utf8');
+
+  expect(csv.startsWith('date,ingredient,unit,type,quantity,unitCost,referenceType,legacyReferenceType,reason,note,referenceId')).toBe(true);
+  expect(csv).toContain('Tomato');
+  // The ingredient's unit fills the ledger row's blank `unit` column.
+  expect(csv).toContain('Tomato,kg,waste');
+  // formula-guarded note cell, same convention as the other guard tests
+  expect(csv).toContain("'=cmd");
+});
+
+test('(R9b) legacy outlet: inventory.csv still reads the legacy StockLog ledger', async () => {
+  const rid = new mongoose.Types.ObjectId();
+  const spy = vi.spyOn(StockLog, 'find');
+
+  const app = makeApp();
+  const res = await request(app)
+    .get('/me/data/export')
+    .set('x-test-rid', String(rid));
+
+  expect(res.status).toBe(200);
+  expect(spy).toHaveBeenCalledWith({ restaurantId: String(rid) });
+  expect(StockLogV2.find).not.toHaveBeenCalled();
+  spy.mockRestore();
 });

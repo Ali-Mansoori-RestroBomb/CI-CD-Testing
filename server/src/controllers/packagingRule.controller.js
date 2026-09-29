@@ -1,5 +1,6 @@
 // server/src/controllers/packagingRule.controller.js
 import PackagingRule from '../models/PackagingRule.js';
+import { refuseIfInventoryV2 } from '../services/v2/inventoryFlag.js';
 
 const VALID_SCOPES = ['order_type', 'dish', 'bill'];
 
@@ -26,6 +27,7 @@ export async function listPackagingRules(req, res, next) {
 export async function createPackagingRule(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
+    if (await refuseIfInventoryV2(restaurantId, res, 'This outlet is on the new inventory.')) return;
     const { name, scope, match, items, variantMatch, orderTypeMatch } = req.body;
 
     if (!scope || !VALID_SCOPES.includes(scope)) {
@@ -61,6 +63,7 @@ export async function createPackagingRule(req, res, next) {
 export async function updatePackagingRule(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
+    if (await refuseIfInventoryV2(restaurantId, res, 'This outlet is on the new inventory.')) return;
     const { ruleId } = req.params;
 
     const rule = await PackagingRule.findOne({ _id: ruleId, restaurantId });
@@ -103,6 +106,7 @@ export async function updatePackagingRule(req, res, next) {
 export async function deletePackagingRule(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
+    if (await refuseIfInventoryV2(restaurantId, res, 'This outlet is on the new inventory.')) return;
     const { ruleId } = req.params;
 
     const rule = await PackagingRule.findOne({ _id: ruleId, restaurantId });

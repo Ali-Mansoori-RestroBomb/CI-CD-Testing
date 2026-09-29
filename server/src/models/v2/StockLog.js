@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { WASTE_REASONS } from '../../services/v2/wasteReason.js';
 
 const { Schema } = mongoose;
 
@@ -38,11 +39,39 @@ const StockLogSchema = new Schema(
     },
     referenceId: { type: Schema.Types.ObjectId },
     note: { type: String, maxlength: 500 },
+    /**
+     * Price per stock unit at the moment of the move, before yield. Stamped by
+     * applyStockChange. Absent on rows written before Slice 7 and on migrated
+     * rows — readers fall back (services/v2/ingredientCost.js costsAt).
+     * No default: absence must stay distinguishable from a real 0.
+     */
+    unitCost: { type: Number, min: 0 },
+    /** Waste rows only. Absent on older rows — see parseWasteReason. */
+    reason: { type: String, enum: WASTE_REASONS },
     performedBy: { type: Schema.Types.ObjectId, ref: 'User' },
     /** _id of the legacy stocklogs row this was copied from. Migration idempotency. */
     // No `default: null` — an explicit BSON null counts as present, which would
     // neutralise the sparse index below. Unset must mean genuinely absent.
     legacyId: { type: Schema.Types.ObjectId },
+    /**
+     * The legacy row's own `referenceType`, carried across migration. Every
+     * migrated row's top-level `referenceType` is deliberately flattened to
+     * `'migration'` (idempotency and rollback key off that — do not change
+     * it), so without this a migrated `order_cancel` give-back is
+     * indistinguishable from a migrated sale and reports/COGS overstate
+     * Sold/theoretical cost for any pre-cutover window. Absent when the
+     * legacy row itself had no referenceType, or on a row that was never
+     * migrated. Enum matches the legacy StockLog referenceType field exactly
+     * (server/src/models/StockLog.js) — it is a different, smaller list than
+     * this schema's own `referenceType` above.
+     */
+    legacyReferenceType: {
+      type: String,
+      enum: [
+        'order', 'order_cancel', 'purchase_order', 'preparation', 'waste_log',
+        'stock_take', 'manual', 'daily_stock', 'expense', 'expense_void',
+      ],
+    },
   },
   { timestamps: true },
 );

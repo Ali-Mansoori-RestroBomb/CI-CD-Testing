@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 
 import structlog
 
+from src.orchestrator.inventory_source import inventory_source
 from src.orchestrator.revenue_forecast import get_revenue_forecast
 from src.tools.owner_tools import _get_db, _parse_rid
 
@@ -61,13 +62,19 @@ async def _fetch_depletion(restaurant_id, now):
     if db is None:
         return {"ingredients": [], "drain_by_id": {}}
     rid = _parse_rid(restaurant_id)
-    ingredients = await db["ingredients"].find(
+    src = await inventory_source(db, restaurant_id)
+    raw = await db[src["ingredients"]].find(
         {"restaurantId": rid},
-        {"name": 1, "currentStock": 1, "unit": 1, "minimumStock": 1}).to_list(length=3000)
+        {"name": 1, src["stock"]: 1, "unit": 1, src["par"]: 1}).to_list(length=3000)
+    # Output keys stay legacy (currentStock/minimumStock) — the LLM/agent contract.
+    ingredients = [
+        {**ing, "currentStock": ing.get(src["stock"], 0), "minimumStock": ing.get(src["par"], 0)}
+        for ing in raw
+    ]
     since = now - timedelta(days=DRAIN_WINDOW_DAYS)
     drain_by_id = {}
     try:
-        cursor = db["stocklogs"].aggregate([
+        cursor = db[src["stocklogs"]].aggregate([
             {"$match": {"restaurantId": rid, "createdAt": {"$gte": since},
                         "type": {"$in": ["consumption", "waste"]}}},
             {"$group": {"_id": "$ingredientId", "total": {"$sum": {"$abs": "$quantity"}}}},

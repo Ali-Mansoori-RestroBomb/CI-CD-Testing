@@ -17,7 +17,7 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Routes, Route } from 'react-router-dom';
+import { MemoryRouter, Routes, Route, Navigate } from 'react-router-dom';
 
 /* ─── mocks ─────────────────────────────────────────────────────────────────
    All vi.mock calls must appear before any imports of the modules under test.
@@ -38,13 +38,19 @@ vi.mock('react-router-dom', async () => {
   };
 });
 
+// Mutable so the Slice 8a route-wiring tests below can flip flags.inventoryV2
+// (and friends) per test. Default matches the fixed object the rest of this
+// file's tests were written against.
+let mockRestaurant = {
+  _id: 'rest-1',
+  name: 'Test Cafe',
+  flags: {},
+  settings: {},
+};
+
 vi.mock('../../../../context/RestaurantContext.jsx', () => ({
-  useRestaurant: () => ({
-    _id: 'rest-1',
-    name: 'Test Cafe',
-    flags: {},
-    settings: {},
-  }),
+  useRestaurant: () => mockRestaurant,
+  useRefetchRestaurant: () => vi.fn(),
 }));
 
 // Stub axios so every request resolves without hitting the network.
@@ -80,9 +86,13 @@ vi.mock('../../../../api/axiosInstance.js', () => ({
   },
 }));
 
-// Stub plan helper used by StockTakeToday.
+// Stub plan helper. StockTakeToday only checks 'brainExpectedStock' (stays
+// false, unchanged from before). InventoryV2Gate checks 'inventory' — the
+// route-wiring tests below need that to grant access so the v2/legacy branch
+// itself is what's under test, not the plan gate (already covered by
+// inventoryV2Gate.test.jsx).
 vi.mock('../../../../config/plans.js', () => ({
-  hasPlanFeature: () => false,
+  hasPlanFeature: (restaurant, feature) => feature === 'inventory',
 }));
 
 // Stub brain API used by StockTakeToday.
@@ -117,6 +127,22 @@ vi.mock('../../../../api/inventory.js', () => ({
   logWaste:            vi.fn(() => Promise.resolve({ data: {} })),
 }));
 
+// Slice 8a route-wiring tests below exercise the real InventoryV2Gate +
+// InventoryRouteGate wired the way App.jsx wires them; the screens they
+// choose between are heavy (real API calls, real forms), so they're stubbed
+// here to plain markers — this suite is about *which* screen mounts, not
+// what it renders. (InventoryPage/UnifiedInventoryPage/InventoryHome have no
+// dedicated tests of their own contents in this file, before or after.)
+vi.mock('../../InventoryPage.jsx', () => ({
+  default: () => <div data-testid="legacy-inventory-page">Legacy Inventory Page</div>,
+}));
+vi.mock('../../UnifiedInventoryPage.jsx', () => ({
+  default: () => <div data-testid="unified-inventory-page">Unified Inventory Page</div>,
+}));
+vi.mock('../InventoryHome.jsx', () => ({
+  default: () => <div data-testid="inventory-home">Inventory Home</div>,
+}));
+
 /* ─── screen imports (after mocks) ─────────────────────────────────────────── */
 
 import StockTakeToday   from '../StockTakeToday.jsx';
@@ -126,6 +152,12 @@ import OrderSupplies    from '../OrderSupplies.jsx';
 import RecipesMixes     from '../RecipesMixes.jsx';
 import InventoryReports from '../InventoryReports.jsx';
 import LogWaste         from '../LogWaste.jsx';
+
+import InventoryPage         from '../../InventoryPage.jsx';
+import UnifiedInventoryPage  from '../../UnifiedInventoryPage.jsx';
+import InventoryHome         from '../InventoryHome.jsx';
+import InventoryRouteGate    from '../../InventoryRouteGate.jsx';
+import InventoryV2Gate       from '../../../../components/inventory/InventoryV2Gate.jsx';
 
 /* ─── helper ────────────────────────────────────────────────────────────────── */
 
@@ -141,7 +173,10 @@ function renderScreen(Screen, slug) {
 
 /* ─── tests ──────────────────────────────────────────────────────────────────── */
 
-beforeEach(() => mockNavigate.mockClear());
+beforeEach(() => {
+  mockNavigate.mockClear();
+  mockRestaurant = { _id: 'rest-1', name: 'Test Cafe', flags: {}, settings: {} };
+});
 
 describe('Inventory route wiring — each slug renders its real screen', () => {
   it('take → StockTakeToday: renders a heading (h1)', async () => {
@@ -234,5 +269,119 @@ describe('Back affordances — screens navigate to /inventory', () => {
       btn.click();
       expect(mockNavigate).toHaveBeenCalledWith('/inventory');
     }
+  });
+});
+
+/* ─── Slice 8a (Task 7): v2 outlets never land on a legacy inventory screen ──
+   (R10, S8). These wire the real InventoryV2Gate — and, for /inventory, the
+   real InventoryRouteGate behind its legacy branch — exactly the way App.jsx
+   wires them, so what's under test is routing, not any one screen's
+   internals: the screens each branch can land on are stubbed to markers
+   above. flags.inventoryV2 is the switch under test; the plan-feature gate
+   itself already has full coverage in inventoryV2Gate.test.jsx.
+   ────────────────────────────────────────────────────────────────────── */
+
+function renderInventoryRoute(path, element) {
+  return render(
+    <MemoryRouter initialEntries={[path]}>
+      <Routes>
+        <Route path={path} element={element} />
+        <Route
+          path="/inventory/stock"
+          element={<div data-testid="stock-route-landed">Landed on /inventory/stock</div>}
+        />
+      </Routes>
+    </MemoryRouter>
+  );
+}
+
+const inventoryRouteElement = (
+  <InventoryV2Gate
+    v2={<Navigate to="/inventory/stock" replace />}
+    legacy={(
+      <InventoryRouteGate
+        legacy={<InventoryPage />}
+        next={<UnifiedInventoryPage />}
+        home={<div><InventoryHome /></div>}
+      />
+    )}
+  />
+);
+const takeRouteElement = (
+  <InventoryV2Gate v2={<Navigate to="/inventory/stock" replace />} legacy={<div><StockTakeToday /></div>} />
+);
+const restockRouteElement = (
+  <InventoryV2Gate v2={<Navigate to="/inventory/stock" replace />} legacy={<div><Restock /></div>} />
+);
+const wasteRouteElement = (
+  <InventoryV2Gate v2={<Navigate to="/inventory/stock" replace />} legacy={<div><LogWaste /></div>} />
+);
+
+describe('Slice 8a — v2 outlets never land on a legacy inventory screen (R10, S8)', () => {
+  describe('/inventory', () => {
+    it('redirects a v2 outlet to /inventory/stock, not any legacy screen', async () => {
+      mockRestaurant = { _id: 'rest-1', flags: { inventoryV2: true } };
+      renderInventoryRoute('/inventory', inventoryRouteElement);
+      await waitFor(() => {
+        expect(screen.getByTestId('stock-route-landed')).toBeInTheDocument();
+      });
+      expect(screen.queryByTestId('legacy-inventory-page')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('unified-inventory-page')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('inventory-home')).not.toBeInTheDocument();
+    });
+
+    it('flag off, no other flags: renders the legacy InventoryPage (today\'s default)', async () => {
+      mockRestaurant = { _id: 'rest-1', flags: {} };
+      renderInventoryRoute('/inventory', inventoryRouteElement);
+      await waitFor(() => {
+        expect(screen.getByTestId('legacy-inventory-page')).toBeInTheDocument();
+      });
+    });
+
+    it('flag off, flags.inventoryHome: renders InventoryHome (today\'s Direction-D behavior)', async () => {
+      mockRestaurant = { _id: 'rest-1', flags: { inventoryHome: true } };
+      renderInventoryRoute('/inventory', inventoryRouteElement);
+      await waitFor(() => {
+        expect(screen.getByTestId('inventory-home')).toBeInTheDocument();
+      });
+    });
+
+    it('flag off, flags.unifiedInventoryPage: renders UnifiedInventoryPage (today\'s rollout behavior)', async () => {
+      mockRestaurant = { _id: 'rest-1', flags: { unifiedInventoryPage: true } };
+      renderInventoryRoute('/inventory', inventoryRouteElement);
+      await waitFor(() => {
+        expect(screen.getByTestId('unified-inventory-page')).toBeInTheDocument();
+      });
+    });
+  });
+
+  describe.each([
+    // headingName: each screen's own PageHeader/h1 title (see this file's
+    // header comment, and StockTakeToday.jsx:599 / Restock.jsx:406 /
+    // LogWaste.jsx:393). Fix round 1, Finding M3: InventoryV2Gate itself
+    // renders an h1 for both its plan-denial notice and its retry panel
+    // (InventoryV2Gate.jsx:68,89), so asserting "some h1 exists" would still
+    // pass if the legacy branch were accidentally swapped for one of those —
+    // it has to be *this screen's* heading.
+    ['/inventory/take', takeRouteElement, /today.s stock take/i],
+    ['/inventory/restock', restockRouteElement, /^restock$/i],
+    ['/inventory/waste', wasteRouteElement, /^waste log$/i],
+  ])('%s', (path, element, headingName) => {
+    it('redirects a v2 outlet to /inventory/stock', async () => {
+      mockRestaurant = { _id: 'rest-1', flags: { inventoryV2: true } };
+      renderInventoryRoute(path, element);
+      await waitFor(() => {
+        expect(screen.getByTestId('stock-route-landed')).toBeInTheDocument();
+      });
+    });
+
+    it('flag off: renders the same legacy screen as today', async () => {
+      mockRestaurant = { _id: 'rest-1', flags: {} };
+      renderInventoryRoute(path, element);
+      await waitFor(() => {
+        expect(screen.getByRole('heading', { level: 1, name: headingName })).toBeInTheDocument();
+      });
+      expect(screen.queryByTestId('stock-route-landed')).not.toBeInTheDocument();
+    });
   });
 });

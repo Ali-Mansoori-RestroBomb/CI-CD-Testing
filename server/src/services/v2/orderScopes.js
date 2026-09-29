@@ -22,6 +22,39 @@ function lineQuantity(line, ingredientUnit, variant) {
 }
 
 /**
+ * Does this line's condition hold for the order and the ordered line?
+ *
+ * A null condition means always, which is what every line written before the
+ * field existed means — so an unconditioned line must behave exactly as it did
+ * before this function existed. That property is the one to protect.
+ *
+ * `.lean()` (used below to load rules) does not apply Mongoose schema
+ * defaults, so a line saved before `RecipeV2.lines[].when` existed comes back
+ * with `when === undefined`, not `{ orderType: null, variantKey: null }` — the
+ * `!when` check guards that case, not just its subfields.
+ *
+ * A size-conditioned line does not fire on an order line with no size: an
+ * unsized order cannot satisfy a size-specific rule.
+ *
+ * This honours `when.orderType` on purpose, and is deliberately NOT symmetric
+ * with `servableFromLines` in `services/v2/servable.js`, which ignores
+ * `when.orderType` entirely (a channel-conditioned line never constrains
+ * servability). This function asks "what did this order consume" — a
+ * takeaway box really was used, so it must be deducted for a takeaway order.
+ * `servableFromLines` asks "can the dish be sold at all" — running low on
+ * takeaway boxes must not mark the dish sold out for a dine-in table. Same
+ * field, two different questions, two different answers; do not "fix" one to
+ * match the other.
+ */
+function conditionHolds(line, orderType, variant) {
+  const when = line?.when;
+  if (!when) return true;
+  if (when.orderType && when.orderType !== orderType) return false;
+  if (when.variantKey && when.variantKey !== variant?.variantKey) return false;
+  return true;
+}
+
+/**
  * Everything one order consumes, across every rule scope it touches.
  *
  * An order can hit five scopes: `item` and `category` per line, `option` per
@@ -71,10 +104,26 @@ export async function collectOrderDeltas(order, restaurantId, opts = {}) {
   //    model — so category rules key on that name.
   const menuItems = menuItemIds.size
     ? await MenuItem.find({ _id: { $in: [...menuItemIds] }, restaurantId: rid })
-        .select('_id category')
+        .select('_id category priceVariants comboItems')
         .lean()
     : [];
   const categoryByItem = new Map(menuItems.map((m) => [String(m._id), m.category || null]));
+  const sizesByItem = new Map(menuItems.map((m) => [String(m._id), m.priceVariants || []]));
+  const comboDefByItem = new Map(menuItems.map((m) => [String(m._id), m.comboItems || []]));
+
+  // A combo component's size: the selection's own, else the combo definition's,
+  // else the parent line's (the behaviour before this existed). variantId is free
+  // text on both schemas — translate it to the component's real priceVariants key
+  // so `when.variantKey` (compared verbatim) can match.
+  const componentVariant = (parentLine, sel, parentVariant) => {
+    const def = (comboDefByItem.get(String(parentLine.menuItemId)) || [])
+      .find((c) => String(c.menuItemId) === String(sel.menuItemId));
+    const raw = sel.variantId || def?.variantId;
+    if (!raw) return parentVariant;
+    const sizes = sizesByItem.get(String(sel.menuItemId)) || [];
+    const hit = sizes.find((v) => v.key === String(raw)) || sizes.find((v) => String(v._id) === String(raw));
+    return hit ? { variantKey: hit.key, variantLabel: hit.label } : { variantKey: String(raw), variantLabel: undefined };
+  };
 
   // 3. Option labels actually selected on this order.
   const optionLabels = new Set();
@@ -112,6 +161,7 @@ export async function collectOrderDeltas(order, restaurantId, opts = {}) {
     if (!rule || !(rule.lines || []).length || multiplier <= 0) return;
     const yieldVal = Number(rule.yield) || 1;
     for (const line of rule.lines) {
+      if (!conditionHolds(line, order?.orderType, variant)) continue;
       const id = String(line.ingredientId);
       const per = lineQuantity(line, unitById.get(id), variant);
       if (per <= 0) continue;
@@ -132,9 +182,10 @@ export async function collectOrderDeltas(order, restaurantId, opts = {}) {
 
     for (const sel of line.comboSelections || []) {
       if (!sel.menuItemId) continue;
-      add(ruleFor('item', String(sel.menuItemId)), qty, variant);
+      const cv = componentVariant(line, sel, variant);
+      add(ruleFor('item', String(sel.menuItemId)), qty, cv);
       const cat = categoryByItem.get(String(sel.menuItemId));
-      if (cat) add(ruleFor('category', cat), qty, variant);
+      if (cat) add(ruleFor('category', cat), qty, cv);
     }
 
     for (const sm of line.selectedModifiers || []) {

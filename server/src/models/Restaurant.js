@@ -1189,6 +1189,23 @@ const RestaurantSchema = new Schema(
        * paired before the flag was turned off stays revocable.
        */
       tvKds: { type: Boolean, default: false },
+      /**
+       * The daily register (Slice 4 of the inventory v2 rewrite) ships DARK —
+       * spec §5.3. A second gate on top of `inventoryV2`: purchase orders,
+       * Suppliers and this register are enabled per outlet, because shipping
+       * them on for everyone is exactly how a four-screen product grows back
+       * into a twelve-tab one. Requires `inventoryV2` to also be on —
+       * requireDailyRegisterV2 is mounted after requireInventoryV2 for that
+       * reason, not enforced here.
+       */
+      dailyRegisterV2: { type: Boolean, default: false },
+      /**
+       * Purchase orders and suppliers on inventory v2 (Slice 6). They ship DARK,
+       * per spec §5.3: market-buying outlets never raise a PO and should not see
+       * the screen. Requires `inventoryV2`; requirePurchasingV2 is mounted after
+       * requireInventoryV2 for that reason, and it is not enforced here.
+       */
+      purchasingV2: { type: Boolean, default: false },
       /** Operations processes: the Ops tab, its builder and daily runs. Per-store opt-in. */
       ops: { type: Boolean, default: false },
       /** The LAN hub (offline Phase 2). Off everywhere until switched on per outlet —

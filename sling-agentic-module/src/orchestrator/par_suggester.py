@@ -11,6 +11,17 @@ Algorithm (per ingredient):
 
 Skip (suggestion=null) when an ingredient has < MIN_DAYS_OF_DATA distinct days of
 usage — we don't have enough history to suggest a par without misleading the owner.
+
+Slice 8a (cutover readiness): v2 outlets (`Restaurant.flags.inventoryV2`) read
+`stocklogs_v2`/`ingredients_v2` instead of the legacy collections and write
+`suggestedPar`/`suggestedParAt`/`suggestedParBasis` instead of the legacy
+`suggestedMinimumStock*` fields. The v2 ledger also carries an `opening_balance`
+row per ingredient (referenceType) — it's written with type `purchase`, so the
+`type in {consumption, production}` filter already excludes it, but the `$match`
+excludes it explicitly by referenceType too, matching the design's aggregation
+contract. `StockLog.quantity` is signed the same way in both schemas (negative
+for consumption, positive for production), so `abs()` behaves identically.
+Legacy outlets are unaffected — same collections, same field names as before.
 """
 
 from __future__ import annotations
@@ -23,6 +34,7 @@ import structlog
 from bson import ObjectId
 
 from src.orchestrator.tz_util import get_business_tz
+from src.orchestrator.inventory_source import LEGACY, V2, is_inventory_v2
 from pymongo import UpdateOne
 
 from src.config.database import get_mongo_client
@@ -76,16 +88,23 @@ async def compute_and_store_par_suggestions(
     now = at_time or datetime.utcnow()
     since = now - timedelta(days=LOOKBACK_DAYS)
     tz = await get_business_tz(db, restaurant_id)
+    is_v2 = await is_inventory_v2(db, restaurant_id)
+    src = V2 if is_v2 else LEGACY
 
     # 1. Aggregate usage by ingredient (consumption + production).
+    match: dict = {
+        "restaurantId": rid,
+        "type": {"$in": ["consumption", "production"]},
+        "createdAt": {"$gte": since},
+    }
+    if is_v2:
+        # Belt-and-suspenders: the type filter above already excludes it
+        # (opening balances are written with type 'purchase'), but the v2
+        # ledger's aggregation contract excludes opening_balance explicitly.
+        match["referenceType"] = {"$ne": "opening_balance"}
+
     pipeline = [
-        {
-            "$match": {
-                "restaurantId": rid,
-                "type": {"$in": ["consumption", "production"]},
-                "createdAt": {"$gte": since},
-            }
-        },
+        {"$match": match},
         {
             "$group": {
                 "_id": "$ingredientId",
@@ -98,7 +117,7 @@ async def compute_and_store_par_suggestions(
             }
         },
     ]
-    rows = await db["stocklogs"].aggregate(pipeline).to_list(length=5000)
+    rows = await db[src["stocklogs"]].aggregate(pipeline).to_list(length=5000)
 
     usage_map: dict[str, dict] = {}
     for r in rows:
@@ -110,7 +129,7 @@ async def compute_and_store_par_suggestions(
         }
 
     # 2. Load ingredients (active only) + their supplier's lead time.
-    ingredients = await db["ingredients"].find(
+    ingredients = await db[src["ingredients"]].find(
         {"restaurantId": rid, "isActive": {"$ne": False}},
         {"supplierId": 1},
     ).to_list(length=5000)
@@ -128,6 +147,11 @@ async def compute_and_store_par_suggestions(
                 supplier_leads[str(s["_id"])] = float(lt)
 
     # 3. Build bulk ops.
+    par_field, par_at_field, par_basis_field = (
+        ("suggestedPar", "suggestedParAt", "suggestedParBasis")
+        if is_v2
+        else ("suggestedMinimumStock", "suggestedMinimumStockAt", "suggestedMinimumStockBasis")
+    )
     ops = []
     updated = 0
     skipped = 0
@@ -155,9 +179,9 @@ async def compute_and_store_par_suggestions(
                 {"_id": ing["_id"]},
                 {
                     "$set": {
-                        "suggestedMinimumStock": par,
-                        "suggestedMinimumStockAt": now,
-                        "suggestedMinimumStockBasis": basis,
+                        par_field: par,
+                        par_at_field: now,
+                        par_basis_field: basis,
                     }
                 },
             )
@@ -165,12 +189,13 @@ async def compute_and_store_par_suggestions(
         updated += 1
 
     if ops:
-        await db["ingredients"].bulk_write(ops, ordered=False)
+        await db[src["ingredients"]].bulk_write(ops, ordered=False)
 
     log.info(
         "par_suggester_done",
         restaurant_id=str(rid),
         updated=updated,
         skipped=skipped,
+        v2=is_v2,
     )
     return {"updated": updated, "skipped": skipped}
