@@ -1145,9 +1145,9 @@ export function startMrrSnapshotCron() {
 export function startMissedRegisterCron() {
   cron.schedule('15 * * * *', async () => {
     try {
-      const { closed, checked } = await closeMissedRegisters({ now: new Date() });
-      if (closed > 0) {
-        console.log(`[cron] Missed registers: closed ${closed} of ${checked} open draft(s)`);
+      const { closed, checked, autoClosed, missed, failed } = await closeMissedRegisters({ now: new Date() });
+      if (closed > 0 || failed > 0) {
+        console.log(`[cron] Registers: auto-closed ${autoClosed}, missed ${missed}, failed ${failed} of ${checked} open draft(s)`);
       }
     } catch (err) {
       console.error('[cron] Missed register sweep error:', err);

@@ -1,37 +1,28 @@
+/**
+ * End of day for the Daily register — spec 2026-09-29-daily-register-autoclose-and-ux-design.md.
+ *
+ * A v2 register sits in `draft` until someone closes it. When nobody does, this
+ * hourly sweep closes it at the outlet's close time (03:00, or businessDayStart
+ * + 1h when later — autoCloseMinutes):
+ *
+ *   - If anything was counted, it closes the day through the SAME routine a
+ *     person uses (closeRegister), applying ONLY the counted rows. Uncounted
+ *     rows keep their stock and stay due tomorrow; an amber/red count nobody
+ *     explained is recorded as `not_explained`. Nothing is guessed — every
+ *     number applied is one a person typed.
+ *   - If nothing was counted, it is marked `missed` and writes no stock, as
+ *     before: there is nothing to apply.
+ *
+ * Either way the register leaves `draft`, which is what stops a stale draft
+ * being submitted days later against an old `opening` snapshot — submit and
+ * this sweep both claim on `status: 'draft'`, so they can never both apply.
+ */
+
 import DailyStock from '../../models/v2/DailyStock.js';
 import Restaurant from '../../models/Restaurant.js';
 import { ymdInTZ } from './countDue.js';
-
-/**
- * Close the registers nobody counted — WITHOUT counting them.
- *
- * A v2 register is created for the outlet's current business day and then sits
- * in `draft` until someone submits it. Nothing ever closed a draft that was
- * simply skipped, which left two problems.
- *
- * The first is a missing record: a skipped day had no closing entry at all, so
- * "we didn't count on the 14th" and "the 14th never existed" looked identical
- * in the data. A run of missed days is exactly the management signal this
- * register exists to produce, and it was invisible.
- *
- * The second is worse. `submitRegister` is deliberately NOT guarded to the
- * current business day — a count that starts at 23:50 has to be submittable at
- * 00:05, and locking that out mid-count would be its own failure. But with
- * nothing else bounding it, a draft left open on the 14th could still be
- * submitted on the 17th, applying a variance computed against a three-day-old
- * `opening` snapshot onto today's stock. That is the shape of the legacy reopen
- * bug this rebuild exists to kill.
- *
- * Marking the draft `missed` solves both, and solves the second one without a
- * second rule: submit already claims on `status: 'draft'`, so a missed register
- * stops being submittable as a consequence of being closed, not because a date
- * check was bolted onto the submit path.
- *
- * This writes NO stock. That is the whole point — an auto-submit would apply
- * variance adjustments nobody verified, and on a half-counted register it would
- * compute them from counts that were never finished. Whatever was typed stays
- * on the document as a partial record of the day.
- */
+import { autoCloseMinutes } from './registerBody.js';
+import { closeRegister } from './closeRegister.js';
 
 /**
  * Local hour, 0-23, in the outlet's own zone. `hourCycle: 'h23'` rather than
@@ -51,48 +42,62 @@ export function previousYmd(ymd) {
   return t.toISOString().slice(0, 10);
 }
 
-/**
- * Grace hour. A register for the 14th is not missed the instant the 15th
- * begins — a late shift closing at 01:00 is still counting the 14th, and
- * closing it out from under them would lose the count they are typing. It
- * becomes missed at 06:00 on the 15th, by which time no shift is still open.
- */
-export const GRACE_HOUR = 6;
-
-export function isMissed(dateYmd, now, timeZone, graceHour = GRACE_HOUR) {
-  const today = ymdInTZ(now, timeZone);
-  if (dateYmd >= today) return false;                    // today's, or dated ahead
-  if (dateYmd < previousYmd(today)) return true;         // older than yesterday: no grace left
-  return hourInTZ(now, timeZone) >= graceHour;           // yesterday's: wait for the grace hour
+/** Minutes after local midnight, in the outlet's own zone. */
+export function minutesInTZ(date, timeZone) {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).formatToParts(date);
+  const get = (t) => Number(parts.find((p) => p.type === t)?.value || 0);
+  return get('hour') * 60 + get('minute');
 }
 
+export function isDue(dateYmd, now, timeZone, closeMinutes) {
+  const today = ymdInTZ(now, timeZone);
+  if (dateYmd >= today) return false;                        // today's, or dated ahead
+  if (dateYmd < previousYmd(today)) return true;             // older than yesterday
+  return minutesInTZ(now, timeZone) >= closeMinutes;         // yesterday's: wait for the close time
+}
+
+const hasCount = (doc) => (doc.entries || []).some((e) => e.counted !== null && e.counted !== undefined);
+
 export async function closeMissedRegisters({ now = new Date() } = {}) {
-  // Only drafts can be missed; a submitted register is already closed.
-  const drafts = await DailyStock.find({ status: 'draft' })
-    .select('_id restaurantId date')
-    .lean();
-  if (drafts.length === 0) return { checked: 0, closed: 0 };
+  const drafts = await DailyStock.find({ status: 'draft' });
+  if (drafts.length === 0) return { checked: 0, closed: 0, autoClosed: 0, missed: 0, failed: 0 };
 
   const ids = [...new Set(drafts.map((d) => String(d.restaurantId)))];
   const restaurants = await Restaurant.find({ _id: { $in: ids } })
-    .select('settings.timezone')
+    .select('settings.timezone settings.businessDayStart isSuspended')
     .lean();
-  const tzById = new Map(restaurants.map((r) => [String(r._id), r?.settings?.timezone || 'Asia/Kolkata']));
+  const byId = new Map(restaurants.map((r) => [String(r._id), r]));
 
-  let closed = 0;
+  let autoClosed = 0;
+  let missed = 0;
+  let failed = 0;
   for (const draft of drafts) {
-    const timeZone = tzById.get(String(draft.restaurantId)) || 'Asia/Kolkata';
+    const outlet = byId.get(String(draft.restaurantId));
+    if (outlet?.isSuspended) continue;
+    const timeZone = outlet?.settings?.timezone || 'Asia/Kolkata';
     const dateYmd = new Date(draft.date).toISOString().slice(0, 10);
-    if (!isMissed(dateYmd, now, timeZone)) continue;
+    if (!isDue(dateYmd, now, timeZone, autoCloseMinutes(outlet?.settings?.businessDayStart))) continue;
 
-    // Conditional on `draft` so an operator submitting at this exact moment
-    // wins — their count is real, this sweep's verdict is only a default.
-    const marked = await DailyStock.findOneAndUpdate(
-      { _id: draft._id, status: 'draft' },
-      { $set: { status: 'missed', missedAt: now } },
-      { new: true },
-    );
-    if (marked) closed += 1;
+    try {
+      if (hasCount(draft)) {
+        const r = await closeRegister(draft, { dateParam: dateYmd, auto: true, now });
+        if (r.claimed) autoClosed += 1;
+      } else {
+        // Conditional on `draft` so an operator submitting at this exact
+        // moment wins — their count is real, this sweep's verdict is a default.
+        const marked = await DailyStock.findOneAndUpdate(
+          { _id: draft._id, status: 'draft' },
+          { $set: { status: 'missed', missedAt: now } },
+          { new: true },
+        );
+        if (marked) missed += 1;
+      }
+    } catch (err) {
+      failed += 1;
+      console.error(`[register] auto-close failed for ${draft.restaurantId} ${dateYmd}:`, err.message);
+    }
   }
-  return { checked: drafts.length, closed };
+  return { checked: drafts.length, closed: autoClosed + missed, autoClosed, missed, failed };
 }

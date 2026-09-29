@@ -36,6 +36,9 @@ export const isCounted = (r) => r.counted !== null && r.counted !== undefined;
  * moved does NOT (the submission already names the movement, for reopen).
  *
  * Returns { claimed: false } when another close won the claim.
+ *
+ * Callers must not pass a draft with no counted rows — the sweep marks those
+ * missed; submitRegister refuses them.
  */
 export async function closeRegister(doc, { dateParam, body, by = null, auto = false, now = new Date() }) {
   const restaurantId = doc.restaurantId;
