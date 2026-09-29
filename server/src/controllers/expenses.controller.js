@@ -4,11 +4,15 @@ import Expense from '../models/Expense.js';
 import ExpenseCategory from '../models/ExpenseCategory.js';
 import Restaurant from '../models/Restaurant.js';
 import Ingredient from '../models/Ingredient.js';
+import IngredientV2 from '../models/v2/Ingredient.js';
 import { updateIngredientStock } from '../services/stockMutator.service.js';
+import { applyStockChange } from '../services/v2/stockLedger.service.js';
 import { markAutoSatisfied } from '../services/opsAutoSatisfy.service.js';
 import { putPublicObject } from '../services/storage.service.js';
 import { dateRangeInTZ } from '../utils/dateRange.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
+import { isInventoryV2 } from '../services/v2/inventoryFlag.js';
+import { COST_HISTORY_LIMIT, COST_EPSILON } from './v2/purchaseReceive.controller.js';
 
 const VALID_TYPES = ['expense', 'withdrawal', 'deposit'];
 const VALID_MODES = ['cash', 'upi', 'card', 'bank', 'credit'];
@@ -22,6 +26,35 @@ function assertAccess(req) {
     throw err;
   }
   return restaurantId;
+}
+
+/**
+ * Resolve every stock-purchase item's ingredientId to a v2 ingredient this
+ * restaurant owns, BEFORE any void write lands. Handles the pre-cutover
+ * expense: it was created while the outlet was legacy, so its inventoryItems
+ * carry a LEGACY Ingredient id that was never a v2 id. That id's migration
+ * twin — `IngredientV2` with `{ legacyId, legacySource: 'ingredient' }` —
+ * was seeded with an opening balance that already includes this purchase, so
+ * reversing on the twin is correct.
+ *
+ * Returns `{ ok: true, resolved }` (a Map of original id string -> v2 id
+ * string) when every item resolves, or `{ ok: false, item }` naming the
+ * first item that resolves to neither a v2 id nor a twin — the caller must
+ * refuse the whole void rather than reverse some lines and not others.
+ */
+async function resolveV2IngredientIds(restaurantId, items) {
+  const ids = [...new Set(items.map((i) => String(i.ingredientId)))];
+  const owned = await IngredientV2.find({ _id: { $in: ids }, restaurantId }).select('_id').lean();
+  const resolved = new Map(owned.map((o) => [String(o._id), String(o._id)]));
+  const remaining = ids.filter((id) => !resolved.has(id));
+  if (remaining.length) {
+    const twins = await IngredientV2.find({ restaurantId, legacyId: { $in: remaining }, legacySource: 'ingredient' })
+      .select('_id legacyId').lean();
+    for (const t of twins) resolved.set(String(t.legacyId), String(t._id));
+  }
+  const missing = items.find((i) => !resolved.has(String(i.ingredientId)));
+  if (missing) return { ok: false, item: missing };
+  return { ok: true, resolved };
 }
 
 /** Safely coerce a value to ObjectId or null (avoids Mongoose cast errors for test-injected string ids). */
@@ -40,7 +73,9 @@ export async function createExpense(req, res, next) {
 
     // Optional stock-purchase lines: each is also added to inventory. Amount = sum of lines.
     let inventoryItems = null;
+    let onV2 = false;
     if (Array.isArray(b.inventoryItems) && b.inventoryItems.length) {
+      onV2 = await isInventoryV2(restaurantId);
       if (type !== 'expense') return res.status(400).json({ error: 'Stock purchases must be type "expense"' });
       const cleaned = [];
       for (const it of b.inventoryItems) {
@@ -52,7 +87,8 @@ export async function createExpense(req, res, next) {
         cleaned.push({ ingredientId: String(it.ingredientId), quantity: q, amount: amt });
       }
       const uniqIds = [...new Set(cleaned.map((c) => c.ingredientId))];
-      const ings = await Ingredient.find({ _id: { $in: uniqIds }, restaurantId }).select('name unit').lean();
+      const IngModel = onV2 ? IngredientV2 : Ingredient;
+      const ings = await IngModel.find({ _id: { $in: uniqIds }, restaurantId, ...(onV2 ? { isActive: true } : {}) }).select('name unit').lean();
       if (ings.length !== uniqIds.length) return res.status(400).json({ error: 'One or more ingredients not found' });
       const ingMap = new Map(ings.map((i) => [String(i._id), i]));
       inventoryItems = cleaned.map((c) => ({
@@ -142,14 +178,58 @@ export async function createExpense(req, res, next) {
     // refresh its cost. Best-effort: a stock failure must not undo the recorded cash.
     if (inventoryItems && inventoryItems.length) {
       try {
-        await updateIngredientStock(
-          restaurantId,
-          inventoryItems.map((i) => ({ ingredientId: i.ingredientId, delta: i.quantity })),
-          { source: 'purchase_order', referenceType: 'expense', referenceId: created._id, performedBy: req.user?.id, note: `Stock purchase (expense ${created._id})` },
-        );
-        await Ingredient.bulkWrite(inventoryItems.filter((i) => i.quantity > 0).map((i) => ({
-          updateOne: { filter: { _id: i.ingredientId, restaurantId }, update: { $set: { costPerUnit: Math.round((i.amount / i.quantity) * 100) / 100 } } },
-        })));
+        if (onV2) {
+          await applyStockChange(
+            restaurantId,
+            inventoryItems.map((i) => ({
+              ingredientId: i.ingredientId,
+              delta: i.quantity,
+              unitCost: i.quantity > 0 ? i.amount / i.quantity : undefined,
+            })),
+            { type: 'purchase', referenceType: 'expense', referenceId: created._id, performedBy: req.user?.id, note: `Stock purchase (expense ${created._id})` },
+          );
+        } else {
+          await updateIngredientStock(
+            restaurantId,
+            inventoryItems.map((i) => ({ ingredientId: i.ingredientId, delta: i.quantity })),
+            { source: 'purchase_order', referenceType: 'expense', referenceId: created._id, performedBy: req.user?.id, note: `Stock purchase (expense ${created._id})` },
+          );
+        }
+        if (onV2) {
+          // Cost refresh, not a stock write — direct updateOne is fine here (stock itself
+          // moved above, through the ledger). Same pattern as purchaseReceive.controller.js:
+          // skip a line whose price didn't move (COST_EPSILON), cap history at COST_HISTORY_LIMIT.
+          const ids = [...new Set(inventoryItems.filter((i) => i.quantity > 0).map((i) => i.ingredientId))];
+          const live = await IngredientV2.find({ _id: { $in: ids }, restaurantId }).select('cost').lean();
+          const costById = new Map(live.map((l) => [String(l._id), Number(l.cost) || 0]));
+          const costAt = new Date();
+          const ops = [];
+          for (const i of inventoryItems) {
+            if (i.quantity <= 0) continue;
+            const newCost = Math.round((i.amount / i.quantity) * 100) / 100;
+            // Compare against the RUNNING cost, not a snapshot taken before the loop — two
+            // lines for the same ingredient in one expense (e.g. two deliveries priced
+            // differently) must each be judged against what the previous line just set,
+            // so the ingredient ends on the LAST line's price (last-price-wins,
+            // models/v2/Ingredient.js) and every real change gets its own history row.
+            if (Math.abs((costById.get(i.ingredientId) ?? 0) - newCost) < COST_EPSILON) continue;
+            costById.set(i.ingredientId, newCost);
+            ops.push({
+              updateOne: {
+                filter: { _id: i.ingredientId, restaurantId },
+                update: {
+                  $set: { cost: newCost },
+                  $push: { costHistory: { $each: [{ cost: newCost, at: costAt, source: 'add_stock', performedBy: req.user?.id }], $slice: -COST_HISTORY_LIMIT } },
+                },
+              },
+            });
+          }
+          if (ops.length) await IngredientV2.bulkWrite(ops);
+        } else {
+          await Ingredient.bulkWrite(inventoryItems.filter((i) => i.quantity > 0).map((i) => ({
+            updateOne: { filter: { _id: i.ingredientId, restaurantId }, update: { $set: { costPerUnit: Math.round((i.amount / i.quantity) * 100) / 100 } } },
+          })));
+        }
       } catch (stockErr) {
         console.error('[createExpense] stock add failed (expense already saved):', stockErr.message);
       }
@@ -219,6 +299,36 @@ export async function voidExpense(req, res, next) {
   try {
     const restaurantId = assertAccess(req);
     const reason = String(req.body?.reason || '').trim();
+
+    // A stock-purchase expense's void reverses the stock it added below. Read
+    // the outlet's inventory version BEFORE the void write lands, so the same
+    // flag value drives both "did this expense carry stock" and "which ledger
+    // reverses it" — never re-checked mid-request.
+    const target = await Expense.findOne(
+      { _id: req.params.id, restaurantId, 'voided.isVoided': { $ne: true } },
+      { inventoryItems: 1 },
+    ).lean();
+    if (!target) return res.status(404).json({ error: 'Expense not found or already voided' });
+    const onV2 = await isInventoryV2(restaurantId);
+
+    // Resolve every stock line to a v2 ingredient id BEFORE the void write
+    // lands — same place `onV2` itself is read, for the same reason: nothing
+    // about this decision may be made after the expense is already marked
+    // voided. An item that resolves to neither a v2 id nor its migration
+    // twin refuses the whole void (409), not a partial one.
+    const targetItems = Array.isArray(target.inventoryItems) ? target.inventoryItems : [];
+    let v2IdByOriginal = null;
+    if (onV2 && targetItems.length) {
+      const resolution = await resolveV2IngredientIds(restaurantId, targetItems);
+      if (!resolution.ok) {
+        const label = resolution.item.name || String(resolution.item.ingredientId);
+        return res.status(409).json({
+          error: `${label} is not in the new inventory, so its stock cannot be reversed. Fix the stock with Count it on All stock, then void.`,
+        });
+      }
+      v2IdByOriginal = resolution.resolved;
+    }
+
     const updated = await Expense.findOneAndUpdate(
       { _id: req.params.id, restaurantId, 'voided.isVoided': { $ne: true } },
       { $set: { voided: { isVoided: true, by: toObjectIdOrNull(req.user?.id), byName: req.user?.name || req.user?.email || '', at: new Date(), reason } } },
@@ -230,11 +340,33 @@ export async function voidExpense(req, res, next) {
     const invItems = Array.isArray(updated.inventoryItems) ? updated.inventoryItems : [];
     if (invItems.length) {
       try {
-        await updateIngredientStock(
-          restaurantId,
-          invItems.filter((i) => Number(i.quantity) > 0).map((i) => ({ ingredientId: i.ingredientId, delta: -Number(i.quantity) })),
-          { source: 'manual', referenceType: 'expense_void', referenceId: updated._id, performedBy: req.user?.id, note: `Reversed stock purchase (expense ${updated._id})` },
-        );
+        if (onV2) {
+          const resolvedRows = invItems.map((i) => ({
+            ingredientId: v2IdByOriginal.get(String(i.ingredientId)),
+            delta: -Math.abs(Number(i.quantity) || 0),
+            unitCost: Number(i.quantity) > 0 ? Number(i.amount) / Number(i.quantity) : undefined,
+          }));
+          const expectedCount = new Set(resolvedRows.map((r) => r.ingredientId)).size;
+          const result = await applyStockChange(
+            restaurantId,
+            resolvedRows,
+            // D7: a negative PURCHASE, so the Purchased column nets to what was really bought.
+            { type: 'purchase', referenceType: 'expense_void', referenceId: updated._id, performedBy: req.user?.id, note: `Reversed stock purchase (expense ${updated._id})` },
+          );
+          // Defence in depth: resolveV2IngredientIds already proved every id is
+          // owned, so this should always match. The void write has already
+          // committed by this point (same as the catch below), so a mismatch is
+          // logged, not thrown — there is no undoing the void from here.
+          if (result.applied !== expectedCount) {
+            console.error(`[voidExpense] stock reversal incomplete (expense voided): expected ${expectedCount} ingredient(s) applied for expense ${updated._id}, got ${result.applied}`);
+          }
+        } else {
+          await updateIngredientStock(
+            restaurantId,
+            invItems.filter((i) => Number(i.quantity) > 0).map((i) => ({ ingredientId: i.ingredientId, delta: -Number(i.quantity) })),
+            { source: 'manual', referenceType: 'expense_void', referenceId: updated._id, performedBy: req.user?.id, note: `Reversed stock purchase (expense ${updated._id})` },
+          );
+        }
       } catch (stockErr) {
         console.error('[voidExpense] stock reversal failed (expense voided):', stockErr.message);
       }

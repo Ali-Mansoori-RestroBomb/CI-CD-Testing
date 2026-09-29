@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 
-let mongod, Ingredient, StockLog, svc;
+let mongod, Ingredient, StockLog, Recipe, svc;
 
 before(async () => {
   mongod = await MongoMemoryServer.create({
@@ -12,6 +12,7 @@ before(async () => {
   await mongoose.connect(mongod.getUri(), { dbName: 'stockLedgerTest' });
   Ingredient = (await import('../../models/v2/Ingredient.js')).default;
   StockLog = (await import('../../models/v2/StockLog.js')).default;
+  Recipe = (await import('../../models/v2/Recipe.js')).default;
   svc = await import('./stockLedger.service.js');
 });
 
@@ -23,12 +24,19 @@ after(async () => {
 beforeEach(async () => {
   await Ingredient.deleteMany({});
   await StockLog.deleteMany({});
+  await Recipe.deleteMany({});
 });
 
 const RID = new mongoose.Types.ObjectId();
 
 async function makeIngredient(stock = 0) {
   return Ingredient.create({ restaurantId: RID, name: 'Milk', unit: 'litre', stock });
+}
+
+/** The invariant is the spine — assert it after every mutation, in every test. */
+async function assertInvariant() {
+  const result = await svc.verifyLedgerInvariant(RID);
+  assert.equal(result.ok, true, `ledger drift: ${JSON.stringify(result.mismatches)}`);
 }
 
 describe('applyStockChange', () => {
@@ -237,5 +245,126 @@ describe('verifyLedgerInvariant', () => {
     assert.ok(hit, 'the ledger-less ingredient must be reported');
     assert.equal(hit.stock, 25);
     assert.equal(hit.ledgerSum, 0);
+  });
+});
+
+describe('applyStockChange — price and reason (Slice 7)', () => {
+  it('(a) stamps the ingredient\'s current cost when the caller gives no price', async () => {
+    const ing = await Ingredient.create({ restaurantId: RID, name: 'Rice', unit: 'kg', cost: 42 });
+    await svc.applyStockChange(RID, [{ ingredientId: ing._id, delta: -2 }], { type: 'consumption', referenceType: 'order' });
+    const row = await StockLog.findOne({ ingredientId: ing._id }).lean();
+    assert.equal(row.unitCost, 42);
+    await assertInvariant();
+  });
+
+  it('(b) a caller-supplied price wins over the ingredient cost', async () => {
+    const ing = await Ingredient.create({ restaurantId: RID, name: 'Rice', unit: 'kg', cost: 42 });
+    await svc.applyStockChange(RID, [{ ingredientId: ing._id, delta: 5, unitCost: 44.5 }], { type: 'purchase', referenceType: 'manual' });
+    assert.equal((await StockLog.findOne({ ingredientId: ing._id }).lean()).unitCost, 44.5);
+  });
+
+  it('(c) a negative or non-numeric price falls back to the ingredient cost', async () => {
+    const ing = await Ingredient.create({ restaurantId: RID, name: 'Rice', unit: 'kg', cost: 42 });
+    await svc.applyStockChange(RID, [{ ingredientId: ing._id, delta: 1, unitCost: -3 }], { type: 'purchase', referenceType: 'manual' });
+    await svc.applyStockChange(RID, [{ ingredientId: ing._id, delta: 1, unitCost: 'x' }], { type: 'purchase', referenceType: 'manual' });
+    const rows = await StockLog.find({ ingredientId: ing._id }).lean();
+    assert.deepEqual(rows.map((r) => r.unitCost), [42, 42]);
+  });
+
+  it('(d) a waste row records its reason', async () => {
+    const ing = await Ingredient.create({ restaurantId: RID, name: 'Milk', unit: 'litre', cost: 60 });
+    await svc.applyStockChange(RID, [{ ingredientId: ing._id, delta: 3 }], { type: 'purchase', referenceType: 'manual' });
+    await svc.applyStockChange(RID, [{ ingredientId: ing._id, delta: -1 }], { type: 'waste', referenceType: 'waste_log', reason: 'spoilage', note: 'spoilage — left out' });
+    const row = await StockLog.findOne({ type: 'waste' }).lean();
+    assert.equal(row.reason, 'spoilage');
+    await assertInvariant();
+  });
+
+  it('(e) an unknown reason is refused before any row or stock moves', async () => {
+    const ing = await Ingredient.create({ restaurantId: RID, name: 'Milk', unit: 'litre', cost: 60, stock: 0 });
+    await assert.rejects(() => svc.applyStockChange(RID, [{ ingredientId: ing._id, delta: -1 }], { type: 'waste', referenceType: 'waste_log', reason: 'eaten' }));
+    assert.equal(await StockLog.countDocuments({}), 0);
+    assert.equal((await Ingredient.findById(ing._id).lean()).stock, 0);
+  });
+
+  it('(f) a reason on a non-waste row is dropped, not stored', async () => {
+    const ing = await Ingredient.create({ restaurantId: RID, name: 'Milk', unit: 'litre', cost: 60 });
+    await svc.applyStockChange(RID, [{ ingredientId: ing._id, delta: 1 }], { type: 'purchase', referenceType: 'manual', reason: 'spoilage' });
+    assert.equal((await StockLog.findOne({}).lean()).reason, undefined);
+  });
+});
+
+describe('parseWasteReason', () => {
+  it('reads the reason prefix and ignores anything else', async () => {
+    const { parseWasteReason } = await import('./wasteReason.js');
+    assert.equal(parseWasteReason('spoilage — left out overnight'), 'spoilage');
+    assert.equal(parseWasteReason('expired'), 'expired');
+    assert.equal(parseWasteReason('burnt it'), null);
+    assert.equal(parseWasteReason(''), null);
+    assert.equal(parseWasteReason(undefined), null);
+  });
+});
+
+describe('applyStockChange — mix stamp (Slice 8a S2)', () => {
+  async function mixWithRecipe(rid, { mixCost = 120 } = {}) {
+    const flour = await Ingredient.create({ restaurantId: rid, name: 'Flour', unit: 'kg', cost: 40 });
+    const batter = await Ingredient.create({ restaurantId: rid, name: 'Batter', unit: 'kg', kind: 'made', cost: mixCost });
+    await Recipe.create({
+      restaurantId: rid, scope: 'production', match: String(batter._id), yield: 2,
+      lines: [{ ingredientId: flour._id, qty: 1, unit: 'kg' }],
+    });
+    return { flour, batter }; // recipe raw cost = 40 / 2 = 20 per kg
+  }
+
+  it('(a) a mix with own cost and a recipe is stamped at the recipe cost', async () => {
+    const rid = new mongoose.Types.ObjectId();
+    const { batter } = await mixWithRecipe(rid, { mixCost: 120 });
+    await svc.applyStockChange(rid, [{ ingredientId: batter._id, delta: 3 }], { type: 'production', referenceType: 'preparation' });
+    const row = await StockLog.findOne({ ingredientId: batter._id });
+    assert.equal(row.unitCost, 20);
+    assert.equal((await svc.verifyLedgerInvariant(rid)).ok, true);
+  });
+
+  it('(b) a mix with no recipe keeps its own cost', async () => {
+    const rid = new mongoose.Types.ObjectId();
+    const m = await Ingredient.create({ restaurantId: rid, name: 'Chutney', unit: 'kg', kind: 'made', cost: 55 });
+    await svc.applyStockChange(rid, [{ ingredientId: m._id, delta: 1 }], { type: 'production', referenceType: 'preparation' });
+    assert.equal((await StockLog.findOne({ ingredientId: m._id })).unitCost, 55);
+    assert.equal((await svc.verifyLedgerInvariant(rid)).ok, true);
+  });
+
+  it('(c) a mix whose recipe inputs cost nothing keeps its own cost (never 0 over a real price)', async () => {
+    const rid = new mongoose.Types.ObjectId();
+    const free = await Ingredient.create({ restaurantId: rid, name: 'Water', unit: 'litre', cost: 0 });
+    const m = await Ingredient.create({ restaurantId: rid, name: 'Stock', unit: 'litre', kind: 'made', cost: 9 });
+    await Recipe.create({
+      restaurantId: rid, scope: 'production', match: String(m._id), yield: 1,
+      lines: [{ ingredientId: free._id, qty: 1, unit: 'litre' }],
+    });
+    await svc.applyStockChange(rid, [{ ingredientId: m._id, delta: 1 }], { type: 'production', referenceType: 'preparation' });
+    assert.equal((await StockLog.findOne({ ingredientId: m._id })).unitCost, 9);
+    assert.equal((await svc.verifyLedgerInvariant(rid)).ok, true);
+  });
+
+  it('(d) a caller-supplied price still wins for a mix', async () => {
+    const rid = new mongoose.Types.ObjectId();
+    const { batter } = await mixWithRecipe(rid);
+    await svc.applyStockChange(rid, [{ ingredientId: batter._id, delta: 1, unitCost: 33 }], { type: 'adjustment', referenceType: 'manual' });
+    assert.equal((await StockLog.findOne({ ingredientId: batter._id })).unitCost, 33);
+    assert.equal((await svc.verifyLedgerInvariant(rid)).ok, true);
+  });
+
+  it('(e) a bought-only change never loads the cost book and stamps own cost', async () => {
+    const rid = new mongoose.Types.ObjectId();
+    const { flour } = await mixWithRecipe(rid);
+    const before = Recipe.find;
+    let recipeReads = 0;
+    Recipe.find = function (...a) { recipeReads += 1; return before.apply(this, a); };
+    try {
+      await svc.applyStockChange(rid, [{ ingredientId: flour._id, delta: -1 }], { type: 'consumption', referenceType: 'order' });
+    } finally { Recipe.find = before; }
+    assert.equal(recipeReads, 0);
+    assert.equal((await StockLog.findOne({ ingredientId: flour._id })).unitCost, 40);
+    assert.equal((await svc.verifyLedgerInvariant(rid)).ok, true);
   });
 });

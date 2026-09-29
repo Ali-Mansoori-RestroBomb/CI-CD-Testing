@@ -65,6 +65,23 @@ class FakeMongoClient:
         return self._db
 
 
+class LoggingFakeDatabase(FakeDatabase):
+    """FakeDatabase that records every collection name accessed via __getitem__.
+
+    Used to prove *which* collection an orchestrator reads (legacy vs v2) —
+    FakeCollection ignores filters/pipelines, so this is the only way a test
+    can distinguish `db["ingredients"]` from `db["ingredients_v2"]`.
+    """
+
+    def __init__(self, collections=None):
+        super().__init__(collections)
+        self.accessed: list[str] = []
+
+    def __getitem__(self, name: str):
+        self.accessed.append(name)
+        return super().__getitem__(name)
+
+
 # --- Fake Supabase pool ------------------------------------------------------
 
 class FakeCursorCtx:

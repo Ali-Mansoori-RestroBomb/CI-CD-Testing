@@ -6,13 +6,16 @@ import json
 import re
 from datetime import datetime, timedelta
 
+import httpx
 import structlog
 from anthropic import AsyncAnthropic
 from bson import ObjectId
 
 from src.config.database import get_mongo_client
 from src.config.settings import settings
+from src.orchestrator.inventory_source import is_inventory_v2
 from src.services.supabase_client import get_connection
+from src.tools.owner_tools import TOOL_TIMEOUT_SECONDS, _internal_headers
 
 log = structlog.get_logger()
 
@@ -84,14 +87,35 @@ async def _get_dish_stats(restaurant_id: str, days: int = 30) -> list[dict]:
     return out
 
 
+async def _get_v2_dish_costs(restaurant_id: str) -> dict[str, float]:
+    """menuItemId str -> cost, from Node's internal dish-costs endpoint (v2 outlets).
+    Fail-soft: any HTTP failure or non-200 -> {} (logged), same as an empty legacy result."""
+    base = settings.node_internal_url.rstrip("/")
+    url = f"{base}/api/v1/internal/restaurants/{restaurant_id}/dish-costs"
+    try:
+        async with httpx.AsyncClient(timeout=TOOL_TIMEOUT_SECONDS) as client:
+            resp = await client.get(url, headers=_internal_headers())
+            if resp.status_code == 200:
+                data = resp.json()
+                return {str(k): float(v) for k, v in (data.get("costs") or {}).items()}
+            log.warning("menu_doctor_dish_costs_failed", status=resp.status_code)
+            return {}
+    except Exception as e:
+        log.warning("menu_doctor_dish_costs_error", error=str(e))
+        return {}
+
+
 async def _get_recipe_costs(restaurant_id: str) -> dict[str, float]:
-    """menuItemId str -> calculatedCost."""
+    """menuItemId str -> cost. v2 outlets: Node dish-costs endpoint. Legacy: recipes.calculatedCost."""
     db = _get_db()
     if db is None:
         return {}
     rid = _parse_rid(restaurant_id)
     if rid is None:
         return {}
+
+    if await is_inventory_v2(db, restaurant_id):
+        return await _get_v2_dish_costs(restaurant_id)
 
     coll = db["recipes"]
     recipes = await coll.find(

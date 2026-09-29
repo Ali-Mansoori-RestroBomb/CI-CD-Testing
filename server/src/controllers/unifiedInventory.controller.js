@@ -8,7 +8,8 @@
  *   - Optional brain `expectedStockNow` (Growth+ only)
  *   - A summary block for the header (belowPar / expiring / dishesAffected)
  *
- * SLICE 3 MUST MOVE THIS. It reads the LEGACY `Ingredient` and `Recipe` collections.
+ * Legacy only; v2 outlets are refused (Slice 8a). Deleted in Slice 8b. It reads the
+ * LEGACY `Ingredient` and `Recipe` collections.
  * Slice 2 made it share `servableAnyVariantDetail` with the deduction engine, which
  * removed one divergence (the page used to quote one line's ratio with no unit
  * conversion) but not the other: on a cut-over outlet the page and the engine now
@@ -26,6 +27,7 @@ import Restaurant from '../models/Restaurant.js';
 import { brain } from '../services/brainClient.js';
 import { hasPlanFeature } from '../config/plans.js';
 import { servableAnyVariantDetail } from '../services/v2/servable.js';
+import { isInventoryV2 } from '../services/v2/inventoryFlag.js';
 
 function startOfDay(date) {
   const d = new Date(date);
@@ -56,6 +58,9 @@ function assertAccess(req) {
 export async function getUnifiedInventory(req, res, next) {
   try {
     const restaurantId = assertAccess(req);
+    if (await isInventoryV2(restaurantId)) {
+      return res.status(409).json({ error: 'This outlet is on the new inventory. Use All stock.' });
+    }
     const date = req.query.date ? new Date(req.query.date) : new Date();
     if (Number.isNaN(date.getTime())) {
       return res.status(400).json({ error: 'Invalid date' });

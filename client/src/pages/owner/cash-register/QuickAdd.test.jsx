@@ -5,8 +5,16 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
+const mockAxiosGet = vi.fn(() => Promise.resolve({ data: [] }));
 vi.mock('../../../api/axiosInstance.js', () => ({
-  default: { get: vi.fn(() => Promise.resolve({ data: [] })) },
+  default: { get: (...args) => mockAxiosGet(...args) },
+}));
+
+const mockListStock = vi.fn(() => Promise.resolve({
+  data: { rows: [{ _id: 'ingV2-1', name: 'Tomato', unit: 'kg' }, { _id: 'ingV2-2', name: 'Onion', unit: 'kg' }] },
+}));
+vi.mock('../../../api/stockV2.js', () => ({
+  listStock: (...args) => mockListStock(...args),
 }));
 
 const createExpenseMock = vi.fn(() => Promise.resolve({ data: {} }));
@@ -31,7 +39,7 @@ const withQuickAddCfg = (quickAdd, ui) => (
   <RestaurantProvider restaurant={{ settings: { cashRegister: { quickAdd } } }}>{ui}</RestaurantProvider>
 );
 
-beforeEach(() => createExpenseMock.mockClear());
+beforeEach(() => { createExpenseMock.mockClear(); mockAxiosGet.mockClear(); mockListStock.mockClear(); });
 
 async function openExpenseModal() {
   render(<QuickAdd rid="r1" onAdded={() => {}} />);
@@ -175,5 +183,42 @@ describe('QuickAdd per-restaurant button config (settings.cashRegister.quickAdd)
     expect(body.subCategory).toBe('July salary');
     expect(body.paidTo).toBe('Ramesh');
     expect(body.paymentMode).toBe('upi');
+  });
+});
+
+
+// Task 8 made a v2 outlet's expense stock purchases move IngredientV2 stock
+// using the ids in inventoryItems — so on v2 the "+ Stock purchase" picker
+// must offer IngredientV2 ids (from listStock), never the legacy ones.
+describe('QuickAdd stock purchase — v2 ingredient picker', () => {
+  const withV2 = (ui) => (
+    <RestaurantProvider restaurant={{ flags: { inventoryV2: true } }}>{ui}</RestaurantProvider>
+  );
+
+  it('lists ingredient names from listStock, and never requests the legacy URL', async () => {
+    render(withV2(<QuickAdd rid="r1" onAdded={() => {}} />));
+    fireEvent.click(screen.getByRole('button', { name: '+ Stock purchase' }));
+    await waitFor(() => expect(mockListStock).toHaveBeenCalledWith('r1'));
+
+    pickOption(screen.getByRole('combobox', { name: 'Ingredient' }), 'ingV2-1');
+    expect(screen.getByRole('combobox', { name: 'Ingredient' })).toHaveTextContent('Tomato');
+
+    const legacyCalls = mockAxiosGet.mock.calls.filter(([url]) => String(url).includes('/inventory/ingredients'));
+    expect(legacyCalls).toHaveLength(0);
+  });
+
+  it('sends the v2 ingredient id in inventoryItems on save', async () => {
+    render(withV2(<QuickAdd rid="r1" onAdded={() => {}} />));
+    fireEvent.click(screen.getByRole('button', { name: '+ Stock purchase' }));
+    await waitFor(() => expect(mockListStock).toHaveBeenCalledWith('r1'));
+
+    pickOption(screen.getByRole('combobox', { name: 'Ingredient' }), 'ingV2-1');
+    fireEvent.change(screen.getByLabelText(/amount paid/i), { target: { value: '80' } });
+    fireEvent.change(screen.getByPlaceholderText('Qty'), { target: { value: '2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+
+    await waitFor(() => expect(createExpenseMock).toHaveBeenCalled());
+    const body = createExpenseMock.mock.calls[0][1];
+    expect(body.inventoryItems).toMatchObject([{ ingredientId: 'ingV2-1', quantity: 2, amount: 80 }]);
   });
 });

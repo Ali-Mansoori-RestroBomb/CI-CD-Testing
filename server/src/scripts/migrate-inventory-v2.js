@@ -10,6 +10,8 @@ import PackagingRule from '../models/PackagingRule.js';
 import RecipeV2 from '../models/v2/Recipe.js';
 import LegacyStockLog from '../models/StockLog.js';
 import Restaurant from '../models/Restaurant.js';
+import LegacyPurchaseOrder from '../models/PurchaseOrder.js';
+import PurchaseOrderV2 from '../models/v2/PurchaseOrder.js';
 
 /**
  * Seed a count cadence from stock value: expensive stock is counted often,
@@ -327,7 +329,8 @@ export async function migrateRecipes(restaurantId) {
         if (!o.label || seenOptionLabels.has(o.label)) continue;
         const link = o.ingredientLink;
         const prepId = o.preparationId;
-        if (!link?.ingredientId && !prepId) continue;
+        const sized = (o.variantLinks || []).filter((v) => v?.variantKey && v?.ingredientId);
+        if (!link?.ingredientId && !prepId && !sized.length) continue;
         seenOptionLabels.add(o.label);
 
         // The legacy engine fires BOTH the preparation BOM and the ingredientLink
@@ -338,14 +341,39 @@ export async function migrateRecipes(restaurantId) {
         // A preparation is a made ingredient now, so the option consumes one unit
         // of the mix itself — the mix's own BOM is a separate production rule.
         if (prepId) sourceLines.push({ ingredientId: prepId, quantity: 1 });
-        if (link?.ingredientId) {
+        // Legacy resolveOptionStockLink: a sized line uses ONLY its size's link;
+        // the generic link is the no-size fallback. v2 has no "only when unsized"
+        // condition, so with sizes present the generic link is reported, not
+        // converted — it is deliberately excluded from sourceLines so it never
+        // counts toward a "lost line" below.
+        if (link?.ingredientId && !sized.length) {
           sourceLines.push({ ingredientId: link.ingredientId, quantity: link.quantity, unit: link.unit });
         }
 
-        const lines = mapLines(sourceLines, idMap);
-        const lost = sourceLines.length - lines.length;
+        // mapLines drops unmapped ingredients, so pairing sized[] to its output
+        // by index would misalign a size onto the wrong ingredient the moment one
+        // link doesn't map — resolve each size's line on its own instead.
+        const sizedLines = [];
+        for (const v of sized) {
+          const [l] = mapLines([{ ingredientId: v.ingredientId, quantity: v.quantity, unit: v.unit }], idMap);
+          if (l) sizedLines.push({ ...l, when: { orderType: null, variantKey: v.variantKey } });
+        }
+
+        const lines = [...mapLines(sourceLines, idMap), ...sizedLines];
+        const lost = sourceLines.length + sized.length - lines.length;
+        // Only claim the size-specific stock "moved" once at least one sized
+        // line actually converted — if every sized link failed to map, nothing
+        // moved, and the option falls through to `dropped` below instead.
+        if (link?.ingredientId && sizedLines.length) {
+          partial.push({
+            reason: 'option_generic_link_with_sizes',
+            ref: o.label,
+            detail: `Add-on "${o.label}": size-specific stock moved; the no-size fallback was not, because v2 cannot express "only when no size". Check unsized dishes that use this add-on.`,
+          });
+        }
         if (lines.length) {
-          await upsert('option', o.label, lines, 1, prepId ? 'preparation_link' : 'ingredient_link', null);
+          const legacySource = sized.length && !prepId ? 'variant_link' : (prepId ? 'preparation_link' : 'ingredient_link');
+          await upsert('option', o.label, lines, 1, legacySource, null);
           // The rule converted, so it counts as `actual` in Task 11's gate — but
           // a line went missing. Record it in `partial` (which the gate ignores)
           // so the loss surfaces in the operator's report instead of vanishing.
@@ -353,7 +381,7 @@ export async function migrateRecipes(restaurantId) {
             partial.push({
               reason: 'ingredient_not_migrated',
               ref: o.label,
-              detail: `Add-on "${o.label}" converted, but ${lost} of its ${sourceLines.length} lines point at a missing ingredient or mix`,
+              detail: `Add-on "${o.label}" converted, but ${lost} of its ${sourceLines.length + sized.length} lines point at a missing ingredient or mix`,
             });
           }
         } else {
@@ -365,18 +393,78 @@ export async function migrateRecipes(restaurantId) {
 
   // 3. PackagingRule → scope bill | order_type | item
   for (const pr of await PackagingRule.find({ restaurantId: rid, active: true }).lean()) {
-    // A v2 recipe line has no condition field, so a rule that only applies to
-    // one order type or one variant cannot be expressed. Flag rather than
-    // migrate it as unconditional, which would over-deduct on every sale.
-    if (pr.orderTypeMatch || pr.variantMatch) {
+    // A v2 recipe line now carries its own condition (Task 1's `lines[].when`),
+    // so a rule that applies to one order type or one size converts rather
+    // than being refused. The legacy condition sits on the RULE and the v2
+    // condition sits on the LINE, so it is copied onto every line this rule
+    // becomes.
+    //
+    // Three cases still cannot be held. The first two mirror RecipeSchema's
+    // pre('validate') hook (server/src/models/v2/Recipe.js) and are rejected
+    // for the schema's own reason — a condition that could never fire:
+    //   - a variant condition on a bill or order_type rule — that rule is
+    //     collected once per order with no variant in context (see the
+    //     "Once per ORDER" resolution in orderScopes.js), so the line could
+    //     never fire.
+    //   - an order-type condition on an order_type rule — that rule already
+    //     matches one order type via its own `match`, so a line-level
+    //     order-type condition on top of it is redundant at best and, if it
+    //     names a different order type, a contradiction that would silently
+    //     never fire at worst.
+    // That hook is document middleware and does NOT run on the
+    // `updateOne`/`$push` merge path below, so both checks are done
+    // explicitly here rather than relied upon to reject them downstream.
+    // Neither combination is reachable through either writer of PackagingRule
+    // today: packagingRule.controller.js nulls variantMatch/orderTypeMatch
+    // whenever scope !== 'dish' (create and update), and setup-radhe-packaging.js
+    // only ever writes scope: 'dish' in the first place. But a migration must
+    // not throw uncaught and leave a partial write if some future writer
+    // produces one anyway.
+    //
+    // The third case is NOT a schema mirror — it is the one place the schema
+    // and legacy EXECUTION disagree. Legacy packaging.service.js's `bill`
+    // branch (computeDeltas) applies every item unconditionally and never
+    // reads `rule.orderTypeMatch` at all — only the `dish` branch checks it.
+    // So a bill-scope rule that somehow carries an `orderTypeMatch` (not
+    // reachable through today's writers, same caveat as above) has always
+    // deducted on every order type in production. The v2 engine, unlike
+    // legacy, DOES honour `when.orderType` uniformly across every scope
+    // (conditionHolds in orderScopes.js) — the schema allows it there on
+    // purpose, for a genuinely new "one bag, delivery only" rule (see
+    // Recipe.test.js (cond-h)). Migrating a legacy value into that field would
+    // silently narrow what a live outlet deducts — the bag would stop being
+    // bought for dine-in and counter orders it used to be bought for. Refusing
+    // is safer than guessing which behaviour the rule was actually relying on.
+    const when = {
+      orderType: pr.orderTypeMatch || null,
+      variantKey: pr.variantMatch || null,
+    };
+    const scope = pr.scope === 'dish' ? 'item' : pr.scope; // 'bill' | 'order_type' | 'item'
+    if (when.variantKey && (scope === 'bill' || scope === 'order_type')) {
       flagged.push({
-        reason: 'packaging_rule_conditional',
+        reason: 'packaging_rule_variant_on_order_scope',
         ref: String(pr.match || ''),
-        detail: `Packaging rule carries a ${pr.orderTypeMatch ? 'order-type' : 'variant'} condition that v2 recipes cannot express. Re-create it as a scoped rule after cutover.`,
+        detail: `Packaging rule applies to one size but is scoped per ${scope}, which is collected once per order with no size in context. Re-create it as a dish rule after cutover.`,
       });
       continue;
     }
-    const lines = mapLines(pr.items || [], idMap);
+    if (when.orderType && scope === 'order_type') {
+      flagged.push({
+        reason: 'packaging_rule_order_type_on_order_type',
+        ref: String(pr.match || ''),
+        detail: `Packaging rule already matches order type "${pr.match}" via its own scope — an order-type condition on top of that is either redundant or a contradiction, and a contradiction would silently never fire. Remove the condition before migrating.`,
+      });
+      continue;
+    }
+    if (when.orderType && scope === 'bill') {
+      flagged.push({
+        reason: 'packaging_rule_order_type_on_bill',
+        ref: String(pr.match || ''),
+        detail: `Packaging rule is scoped per bill but carries an order-type condition. Legacy ran bill-scope rules unconditionally on every order type (packaging.service.js never checks orderTypeMatch for scope "bill") — migrating this condition would make the v2 engine honour it and silently stop deducting for other order types. Remove the condition before migrating, or re-create it as an order_type rule after cutover if the restriction is actually wanted.`,
+      });
+      continue;
+    }
+    const lines = mapLines(pr.items || [], idMap).map((l) => ({ ...l, when }));
     if (!lines.length) {
       dropped.push({
         reason: 'ingredient_not_migrated',
@@ -385,7 +473,6 @@ export async function migrateRecipes(restaurantId) {
       });
       continue;
     }
-    const scope = pr.scope === 'dish' ? 'item' : pr.scope; // 'bill' | 'order_type' | 'item'
     await upsert(scope, pr.scope === 'bill' ? '' : String(pr.match || ''), lines, 1, 'packaging_rule', pr._id);
     const lost = (pr.items || []).length - lines.length;
     if (lost > 0) {
@@ -497,6 +584,10 @@ export async function migrateLedger(restaurantId) {
       quantity: Number(row.quantity) || 0,
       unit: row.unit,
       referenceType: 'migration',
+      // Preserved so a stock report / COGS reader can tell a migrated cancel
+      // give-back from a migrated sale — do not fold this into `referenceType`
+      // above, which is the idempotency and rollback key (see docstring).
+      ...(row.referenceType ? { legacyReferenceType: row.referenceType } : {}),
       note: row.note,
       performedBy: row.performedBy,
       createdAt: row.createdAt,
@@ -539,6 +630,109 @@ export async function migrateLedger(restaurantId) {
   }
 
   return { copied: toInsert.length, reconciled, negativeOpenings };
+}
+
+/**
+ * Slice 6, D10: an order still on its way at cutover must be receivable
+ * afterwards, so open POs move across. Received and cancelled POs are history.
+ * They stay in legacy, and Reports (Slice 7) reads them there.
+ *
+ * Pack ingredients (packSize > 1) are copied but FLAGGED, never converted:
+ * legacy ReceiveModal stored receivedQty in packs for them, and legacy
+ * orderedQty's unit is ambiguous, while v2 lines are in stock units (D5).
+ * There is no safe way to tell which a legacy figure is, so a human checks
+ * each flagged PO before receiving against it.
+ *
+ * @param {string|ObjectId} restaurantId
+ * @returns {Promise<{ copied: number, skipped: Array<{ poNumber, reason }>, flagged: Array<{ poNumber, reason }> }>}
+ */
+export async function migratePurchaseOrders(restaurantId) {
+  const rid = new mongoose.Types.ObjectId(String(restaurantId));
+  const idMap = await buildIdMap(rid);
+  const done = new Set((await PurchaseOrderV2.find({ restaurantId: rid, legacyId: { $exists: true } }).select('legacyId').lean())
+    .map((p) => String(p.legacyId)));
+  const open = await LegacyPurchaseOrder.find({ restaurantId: rid, status: { $in: ['draft', 'sent', 'partial'] } }).lean();
+
+  let copied = 0;
+  const skipped = [];
+  const flagged = [];
+  const PACK_FLAG = 'check quantity units — pack ingredient';
+  for (const po of open) {
+    if (done.has(String(po._id))) continue;
+    const lines = [];
+    const dropped = [];
+    for (const it of po.items || []) {
+      const v2Id = idMap.get(String(it.ingredientId));
+      if (!v2Id) { dropped.push(it.ingredientName || String(it.ingredientId)); continue; }
+      lines.push({
+        ingredientId: v2Id, name: it.ingredientName || '',
+        orderedQty: Number(it.orderedQty) || 0, receivedQty: Number(it.receivedQty) || 0, unitCost: Number(it.unitCost) || 0,
+      });
+    }
+    if (dropped.length) skipped.push({ poNumber: po.poNumber, reason: `No v2 ingredient for: ${dropped.join(', ')}` });
+    if (!lines.length) continue;
+
+    // Snapshot name/unit/packSize/purchaseUnit from the v2 ingredient (current
+    // truth), falling back to the legacy ingredientName only if it is somehow
+    // missing. Batched in one query per PO rather than per line.
+    const ingRows = await IngredientV2.find({ _id: { $in: lines.map((l) => l.ingredientId) } })
+      .select('name unit packSize purchaseUnit')
+      .lean();
+    const ingById = new Map(ingRows.map((r) => [String(r._id), r]));
+    for (const line of lines) {
+      const ing = ingById.get(String(line.ingredientId));
+      line.name = ing?.name || line.name;
+      line.unit = ing?.unit;
+      line.packSize = ing?.packSize ?? null;
+      line.purchaseUnit = ing?.purchaseUnit;
+    }
+    const hasPackLine = lines.some((l) => Number(l.packSize) > 1);
+
+    const fields = {
+      restaurantId: rid, supplierId: po.supplierId || null, poNumber: po.poNumber || `PO-L${String(po._id).slice(-6)}`,
+      status: po.status, lines, totalAmount: Number(po.totalAmount) || 0,
+      sentAt: po.sentAt || null, expectedDeliveryAt: po.expectedDeliveryAt || null, receivedAt: po.receivedAt || null,
+      paymentStatus: po.paymentStatus || 'unpaid', paidExpenseId: po.paidExpenseId || null,
+      // v2's `notes` is capped at maxlength 1000; an over-length legacy note
+      // would otherwise throw a ValidationError and abort this PO.
+      notes: typeof po.notes === 'string' ? po.notes.slice(0, 1000) : po.notes,
+      legacyId: po._id,
+    };
+
+    // Ingredients, recipes and the ledger have already committed and verified
+    // by the time this runs — one bad legacy PO must not blow up the whole
+    // migration. Two known triggers: legacy's countDocuments()+1 poNumber
+    // scheme collides under concurrency (v2 enforces uniqueness where legacy
+    // didn't), and a concurrent/previous run may have already copied this
+    // same legacyId.
+    try {
+      await PurchaseOrderV2.create(fields);
+      copied += 1;
+      if (hasPackLine) flagged.push({ poNumber: fields.poNumber, reason: PACK_FLAG });
+    } catch (err) {
+      if (err?.code === 11000) {
+        const dupFields = Object.keys(err.keyPattern || err.keyValue || {});
+        if (dupFields.includes('legacyId')) {
+          // Another run already copied this PO. Already done, not an error.
+          continue;
+        }
+        if (dupFields.includes('poNumber')) {
+          const newNumber = `${fields.poNumber}-${String(po._id).slice(-4)}`;
+          try {
+            await PurchaseOrderV2.create({ ...fields, poNumber: newNumber });
+            copied += 1;
+            if (hasPackLine) flagged.push({ poNumber: newNumber, reason: PACK_FLAG });
+            skipped.push({ poNumber: po.poNumber, reason: `Number already used; copied as ${newNumber}` });
+          } catch (err2) {
+            skipped.push({ poNumber: po.poNumber, reason: err2.message });
+          }
+          continue;
+        }
+      }
+      skipped.push({ poNumber: po.poNumber, reason: err.message });
+    }
+  }
+  return { copied, skipped, flagged };
 }
 
 /** Count the legacy link rows that SHOULD have produced a recipes_v2 document. */
@@ -634,16 +828,21 @@ export async function verifyMigration(restaurantId, recipesResult = { flagged: [
  */
 export async function rollback(restaurantId) {
   const rid = new mongoose.Types.ObjectId(String(restaurantId));
-  const [ledger, recipes, ingredients] = await Promise.all([
+  const [ledger, recipes, ingredients, purchaseOrders] = await Promise.all([
     StockLogV2.deleteMany({ restaurantId: rid }),
     RecipeV2.deleteMany({ restaurantId: rid }),
     IngredientV2.deleteMany({ restaurantId: rid }),
+    // Only rows this migration created (they carry legacyId). An organic PO an
+    // owner created directly through the v2 API has no legacyId and is never
+    // touched, for the same reason organic ingredients are never touched.
+    PurchaseOrderV2.deleteMany({ restaurantId: rid, legacyId: { $exists: true } }),
   ]);
   return {
     removed: {
       ingredients: ingredients.deletedCount || 0,
       recipes: recipes.deletedCount || 0,
       ledger: ledger.deletedCount || 0,
+      purchaseOrders: purchaseOrders.deletedCount || 0,
     },
   };
 }
@@ -696,7 +895,7 @@ export async function runMigration(restaurantId) {
       ok: false,
       refused: true,
       reason: 'This outlet is already live on inventory v2. Re-migrating would destroy data it is actively using. Disable flags.inventoryV2 first if you genuinely intend to re-migrate.',
-      ingredients: null, recipes: null, ledger: null, verification: null, rolledBack: false,
+      ingredients: null, recipes: null, ledger: null, purchaseOrders: null, verification: null, rolledBack: false,
     };
   }
 
@@ -723,13 +922,13 @@ export async function runMigration(restaurantId) {
   if (!verification.ok) {
     if (preExisting > 0) {
       return {
-        ok: false, ingredients, recipes, ledger: null, verification,
+        ok: false, ingredients, recipes, ledger: null, purchaseOrders: null, verification,
         rolledBack: false,
         rollbackSkipped: `Verification failed, but ${preExisting} v2 ingredient(s) with no legacy origin already existed before this run. Refusing to roll back automatically — that would delete rows this invocation did not create and cannot reproduce. Investigate, then use rollback() deliberately if appropriate.`,
       };
     }
     await rollback(restaurantId);
-    return { ok: false, ingredients, recipes, ledger: null, verification, rolledBack: true };
+    return { ok: false, ingredients, recipes, ledger: null, purchaseOrders: null, verification, rolledBack: true };
   }
 
   const ledger = await migrateLedger(restaurantId);
@@ -744,7 +943,7 @@ export async function runMigration(restaurantId) {
   if (!finalLedger.ok) {
     if (preExisting > 0) {
       return {
-        ok: false, ingredients, recipes, ledger,
+        ok: false, ingredients, recipes, ledger, purchaseOrders: null,
         verification: { ok: false, checks },
         rolledBack: false,
         rollbackSkipped: `Verification failed, but ${preExisting} v2 ingredient(s) with no legacy origin already existed before this run. Refusing to roll back automatically — that would delete rows this invocation did not create and cannot reproduce. Investigate, then use rollback() deliberately if appropriate.`,
@@ -752,14 +951,16 @@ export async function runMigration(restaurantId) {
     }
     await rollback(restaurantId);
     return {
-      ok: false, ingredients, recipes, ledger,
+      ok: false, ingredients, recipes, ledger, purchaseOrders: null,
       verification: { ok: false, checks },
       rolledBack: true,
     };
   }
 
+  const purchaseOrders = await migratePurchaseOrders(restaurantId);
+
   return {
-    ok: true, ingredients, recipes, ledger,
+    ok: true, ingredients, recipes, ledger, purchaseOrders,
     verification: { ok: true, checks },
     rolledBack: false,
   };
@@ -790,6 +991,14 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   if (result.recipes?.partial?.length) {
     console.log(`\n${result.recipes.partial.length} rule(s) converted with a missing line:`);
     for (const p of result.recipes.partial) console.log(`  - ${p.detail}`);
+  }
+  if (result.purchaseOrders?.skipped?.length) {
+    console.log(`\n${result.purchaseOrders.skipped.length} purchase order(s) skipped:`);
+    for (const s of result.purchaseOrders.skipped) console.log(`  - [${s.poNumber}] ${s.reason}`);
+  }
+  if (result.purchaseOrders?.flagged?.length) {
+    console.log(`\n${result.purchaseOrders.flagged.length} purchase order(s) copied but need a human before anyone receives against them:`);
+    for (const f of result.purchaseOrders.flagged) console.log(`  - [${f.poNumber}] ${f.reason}`);
   }
   if (result.ok) {
     console.log('\nMigration verified. Flip flags.inventoryV2 manually when ready.');
