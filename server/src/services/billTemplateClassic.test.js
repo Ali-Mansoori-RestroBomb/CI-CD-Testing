@@ -46,10 +46,25 @@ const strip = (t) => t.replace(/\x1b[@!aE][\x00-\x08]?/g, '').replace(/\x1d[Vv][
 const slip = (tpl, order = ORDER) => strip(raw(tpl, order));
 
 describe('bill template — classic', () => {
-  test('prints the FSSAI licence under the GSTIN', () => {
+  test('prints the GSTIN under the phone number, in the header', () => {
     const t = slip('classic');
     assert.match(t, /GST NO : 27AMOPG6529L1ZH/);
-    assert.match(t, /FSSAI NO : 11524023000177/);
+  });
+
+  // Jalaram's own printed slip (2026-09-22, bill 82) put the FSSAI line at the
+  // BOTTOM, above "Thank You! Visit Again!" — not under the GSTIN in the header,
+  // which is where it used to print. Pinned against that reference photo.
+  test('prints the FSSAI licence at the bottom, above the footer — not under the GSTIN', () => {
+    const t = slip('classic');
+    const gstinIdx = t.indexOf('GST NO :');
+    const fssaiIdx = t.indexOf('FSSAI Lic No.');
+    const grandTotalIdx = t.indexOf('Grand Total');
+    const footerIdx = t.indexOf('Thank You');
+    assert.notEqual(fssaiIdx, -1);
+    assert.match(t, /FSSAI Lic No\. 11524023000177/);
+    assert.ok(fssaiIdx > gstinIdx + 'GST NO :'.length, 'FSSAI must not sit right under the GSTIN any more');
+    assert.ok(fssaiIdx > grandTotalIdx, 'FSSAI must come after the Grand Total');
+    assert.ok(fssaiIdx < footerIdx, 'FSSAI must come before "Thank You"');
   });
 
   test('FSSAI is omitted entirely when the outlet has not supplied one', () => {
@@ -141,6 +156,6 @@ describe('bill template — default is untouched', () => {
   });
 
   test('FSSAI prints on default too — it is a legal line, not a style choice', () => {
-    assert.match(slip('default'), /FSSAI NO : 11524023000177/);
+    assert.match(slip('default'), /FSSAI Lic No\. 11524023000177/);
   });
 });

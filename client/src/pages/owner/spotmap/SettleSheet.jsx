@@ -41,8 +41,15 @@ import { evaluateOffers } from './offerEligibility.js';
 import { rupees2 } from '../../../utils/money.js';
 import { isValidPhone } from '../../../utils/phone.js';
 import { useRestaurant } from '../../../context/RestaurantContext.jsx';
-import { dispatchPrint } from '../../../services/printDispatcher.js';
+import { dispatchPrint, printThroughHubOnly } from '../../../services/printDispatcher.js';
+import { isHubOrigin } from '../../../services/hubOrigin.js';
+// The cloud's own billing maths, imported rather than mirrored — see
+// print-agent-desktop/src/hub/sessionBillView.js for why this is the one rule that
+// must never have two implementations.
+import { computeSessionBill } from '../../../../../server/src/services/sessionBill.service.js';
 import { printOrderReceiptViaBrowser } from '../../../services/browserPrinter.js';
+import { withLogoPrint } from '../../../services/logoPrint.js';
+import { mergeBillLines } from '../../../services/billLines.js';
 
 // ─── Inline SVG Icons (no emoji) ─────────────────────────────────────────────
 
@@ -286,9 +293,39 @@ export default function SettleSheet({
   const [promoCode, setPromoCode] = useState('');
   const [promoError, setPromoError] = useState('');
 
+  /**
+   * Offline, a session discount cannot be written to the session when it is applied
+   * (see applyDiscount), so the bill the hub just served does not know about it yet.
+   * Recompute here with the CLOUD'S OWN `computeSessionBill` — the same function the
+   * hub and the server call — so the figure on screen is the figure the customer will
+   * be charged when this replays. Without it a captain applies a discount, watches the
+   * total not move, and collects the wrong amount.
+   *
+   * Online this never runs: the discount is already on the session and `bill` carries it.
+   */
+  const offlineDiscountedBill = useMemo(() => {
+    if (!isSession || !manualDiscount || !isHubOrigin() || !bill?.orders) return null;
+    try {
+      return computeSessionBill(
+        { manualDiscount: {
+          type: manualDiscount.type,
+          discountType: manualDiscount.type,
+          value: manualDiscount.value,
+          ...(manualDiscount.maxAmount != null ? { maxAmount: manualDiscount.maxAmount } : {}),
+        } },
+        bill.orders,
+        Number(restaurant?.settings?.gstRatePercent) || 0,
+      );
+    } catch {
+      return null; // never let a preview break the ability to settle
+    }
+  }, [isSession, manualDiscount, bill, restaurant]);
+
   // Derived totals differ by mode
-  const grandTotal = isSession ? (bill?.grandTotal ?? 0) : (propTotal ?? 0);
-  const breakdown = isSession ? (bill?.billBreakdown ?? {}) : {};
+  const grandTotal = isSession
+    ? (offlineDiscountedBill?.grandTotal ?? bill?.grandTotal ?? 0)
+    : (propTotal ?? 0);
+  const breakdown = isSession ? (offlineDiscountedBill ?? bill?.billBreakdown ?? {}) : {};
 
   // ── Evaluated offers (client-side preview) ──────────────────────────────────
   // cart/order: evaluate against lineItems; session: evaluate against bill items
@@ -445,7 +482,19 @@ export default function SettleSheet({
     setRedeemPoints('');
     setSelectedOfferId(null);
     try {
-      if (isSession) {
+      if (isSession && isHubOrigin()) {
+        // Offline. POST /tables/:id/discount mutates a SESSION, and the hub serves reads
+        // and the op-log — not session writes — so that call cannot land. The discount
+        // instead travels in the bill_done op at settle (handleSettle below) and is
+        // applied server-side at replay by markBillDone, onto the same
+        // `session.manualDiscount` the online endpoint writes.
+        //
+        // Held in local state exactly as cart/order mode already does, and the total on
+        // screen is recomputed from it so the captain sees the discounted figure BEFORE
+        // taking the money — otherwise they would apply a discount, watch nothing
+        // change, and collect the wrong amount.
+        setManualDiscount(preset);
+      } else if (isSession) {
         await axios.post(`/restaurants/${restaurantId}/tables/${table.tableId}/discount`, {
           name: preset.name,
           type: preset.type,
@@ -648,10 +697,42 @@ export default function SettleSheet({
             ...(selectedOfferId ? { offerId: selectedOfferId } : {}),
             ...(promoCode && !selectedOfferId ? { offerCode: promoCode } : {}),
           };
+        } else if (manualDiscount && isHubOrigin()) {
+          // Offline: the discount could not be written to the session when the staffer
+          // applied it (see applyDiscount above), so it rides here and markBillDone puts
+          // it on the session at replay. Only offline — online it is already on the
+          // session and re-sending it would be a second source of truth.
+          body = {
+            ...body,
+            manualDiscount: {
+              name: manualDiscount.name,
+              type: manualDiscount.type,
+              value: manualDiscount.value,
+              ...(manualDiscount.maxAmount != null ? { maxAmount: manualDiscount.maxAmount } : {}),
+            },
+          };
         }
         const { data: settleRes } = await axios.post(`/restaurants/${restaurantId}/tables/${table.tableId}/bill-done`, body);
         if (settleRes?.luckyBill) {
           window.alert('90TH CUSTOMER!\n\nThis order is FREE — collect ₹0 from the customer.');
+        }
+        // ONLINE the server prints this bill: markBillDone builds the session invoice
+        // and queues it to the table's area printer. During an outage that never runs,
+        // and until 2026-09-04 a shop settling a table offline simply got no bill —
+        // the customer paid and walked away with nothing.
+        //
+        // Only on the hub, and only through its relay: an automatic print has no user
+        // gesture behind it, so falling through to Web Bluetooth would pop a pairing
+        // dialog over the till on every settle. Same rule as the offline KOT.
+        //
+        // `print` is the staffer's own choice — "Settle" means no paper, "Settle &
+        // print" means paper — and it is honoured here exactly as the server honours
+        // `body.print` when it is online.
+        //
+        // Not awaited into the settle's own success: the table is already closed and a
+        // jammed printer must not make a completed settle look like a failure.
+        if (print && isHubOrigin()) {
+          printThroughHubOnly({ restaurant, bill, type: 'invoice' }).catch(() => {});
         }
         onSettled?.();
       } else {
@@ -703,7 +784,7 @@ export default function SettleSheet({
           orderType: 'counter',
           createdAt: new Date().toISOString(),
         };
-        printOrderReceiptViaBrowser(draft, restaurant, 'bill');
+        printOrderReceiptViaBrowser(draft, await withLogoPrint(restaurant), 'bill');
       }
     } catch (e) {
       setError(e?.response?.data?.error || e?.message || 'Could not print the bill.');
@@ -1163,7 +1244,8 @@ export default function SettleSheet({
           <div className="px-4 pt-2 pb-1">
             {/* Items — session: flattened from bill.orders; cart/order: from lineItems prop */}
             {isSession
-              ? (bill?.orders ?? []).flatMap((o) => o.items ?? []).map((item, i) => (
+              // One row per dish, not one per punch — matches the printed bill.
+              ? mergeBillLines((bill?.orders ?? []).flatMap((o) => o.items ?? [])).map((item, i) => (
                   <div key={i} className="flex justify-between py-1 border-b border-gray-50">
                     <span className="text-sm text-gray-700">
                       {item.quantity} × {item.name}

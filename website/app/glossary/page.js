@@ -6,36 +6,18 @@ import MeshBackdrop from '../../components/site/MeshBackdrop';
 import Reveal from '../../components/site/Reveal';
 import SectionIntro from '../../components/site/SectionIntro';
 import StructuredData from '../../components/StructuredData';
-import { GLOSSARY } from '../../data/glossary';
+import { getPage } from '../../lib/content.js';
 import { definedTermSetSchema, breadcrumbSchema } from '../../lib/seo/schema';
+import { pageMetadata } from '../../lib/seo/meta.js';
 
-export const metadata = {
-  // No "| RestroBomb" — the root layout template appends it.
-  title: 'Glossary — KOT, KDS, BOM, Par Level and the Rest',
-  description:
-    'Plain definitions of the terms restaurant software uses: KOT, KDS, POS, BOM, par level, food cost percentage, variance, AOV, table turnover and more.',
-  alternates: { canonical: 'https://restrobomb.com/glossary' },
-  openGraph: {
-    title: 'Restaurant glossary — the words the software uses',
-    description: 'Plain definitions of KOT, KDS, POS, BOM, par level, food cost percentage, variance and the rest.',
-    url: 'https://restrobomb.com/glossary',
-    type: 'website',
-    siteName: 'RestroBomb',
-    locale: 'en_IN',
-  },
-  twitter: {
-    card: 'summary_large_image',
-    title: 'Restaurant glossary — the words the software uses',
-    description: 'Plain definitions of KOT, KDS, POS, BOM, par level and the rest.',
-  },
-};
+export const generateMetadata = () => pageMetadata('/glossary');
 
 /* Grouped by first letter, computed rather than declared: the old page hard-
    coded A-D / E-K / L-R / S-Z bands, which quietly went lopsided every time a
    term was added. */
-function groups() {
+function groups(terms) {
   const byLetter = new Map();
-  for (const t of [...GLOSSARY].sort((a, b) => a.term.localeCompare(b.term))) {
+  for (const t of [...terms].sort((a, b) => a.term.localeCompare(b.term))) {
     const letter = t.term[0].toUpperCase();
     if (!byLetter.has(letter)) byLetter.set(letter, []);
     byLetter.get(letter).push(t);
@@ -44,7 +26,8 @@ function groups() {
 }
 
 export default function GlossaryPage() {
-  const sections = groups();
+  const page = getPage('/glossary');
+  const sections = groups(page.terms);
   const crumbs = breadcrumbSchema([
     { name: 'Home', url: '/' },
     { name: 'Glossary', url: '/glossary' },
@@ -52,7 +35,9 @@ export default function GlossaryPage() {
   const terms = definedTermSetSchema({
     name: 'RestroBomb restaurant glossary',
     description: 'Definitions of terms used in Indian restaurant operations and restaurant software.',
-    terms: GLOSSARY.map((g) => ({ term: g.term, definition: g.definition, url: g.related })),
+    // `|| undefined`: a term with no related page carries '' in the CMS, and
+    // the schema builder must still see "no url" rather than an empty one.
+    terms: page.terms.map((g) => ({ term: g.term, definition: g.definition, url: g.related || undefined })),
   });
 
   return (
@@ -65,11 +50,7 @@ export default function GlossaryPage() {
       <section className="relative z-10 pt-14 pb-10 md:pt-20">
         <div className="mx-auto w-[min(1100px,92%)]">
           <Reveal>
-            <SectionIntro
-              eyebrow="Glossary"
-              title={<>The words the software uses, <span className="text-mesh-ember">in plain ones.</span></>}
-              sub="Every trade has its shorthand and restaurant software has more than most. Nothing here is a feature of ours — these are the industry terms, defined."
-            />
+            <SectionIntro {...page.hero} />
           </Reveal>
 
           <Reveal delay={90}>
@@ -110,7 +91,7 @@ export default function GlossaryPage() {
                         <>
                           {' '}
                           <Link href={t.related} className="text-mesh-ember underline decoration-transparent underline-offset-4 transition-colors hover:decoration-current">
-                            See it working
+                            {page.seeItWorking}
                           </Link>
                         </>
                       )}

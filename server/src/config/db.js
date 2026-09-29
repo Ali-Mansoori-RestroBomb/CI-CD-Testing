@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import LedgerLock from '../models/LedgerLock.js';
 
 const connectDB = async () => {
   // Dev safety: opt in with USE_DEV_DB=1 to connect to MONGODB_URI_DEV (e.g. the
@@ -11,17 +12,63 @@ const connectDB = async () => {
   }
   const uri = useDev ? process.env.MONGODB_URI_DEV : process.env.MONGODB_URI;
   try {
-    const conn = await mongoose.connect(uri);
+    const conn = await mongoose.connect(uri, {
+      // Belt-and-suspenders: the Atlas connection string already carries
+      // retryWrites=true&w=majority, but that only helps if it survives someone
+      // hand-editing the URI later. Both let the driver silently retry a write/read
+      // that hits a "not writable primary" error — exactly what a rolling index
+      // build's brief end-of-build primary stepdown, or a normal Atlas election,
+      // produces for a few seconds. Without this, that window surfaces as a request
+      // error instead of the driver quietly retrying once against the new primary.
+      retryWrites: true,
+      retryReads: true,
+      // Long enough to ride out a normal few-second primary election/stepdown
+      // without every in-flight request failing; short enough that a genuinely
+      // dead cluster still surfaces as an error instead of Express hanging forever.
+      serverSelectionTimeoutMS: 15000,
+    });
     const { host, port, name } = conn.connection;
     console.log(`MongoDB connected: host=${host} port=${port} name=${name}${useDev ? '  [DEV DB — USE_DEV_DB=1]' : ''}`);
+
+    // Assert the pay-ledger lease's unique index on `key` — the entire basis of
+    // the concurrency guarantee in ledgerLock.service.js. If it is absent,
+    // `acquireOnce` upsert never sees a duplicate-key error; every caller
+    // believes it holds the lease; concurrent approvals of one person's
+    // repayments interleave silently; pay is over-recovered. No error surfaces
+    // anywhere, just wrong money.
+    //
+    // Use `createIndexes()` not `init()`: the latter honours the `autoIndex`
+    // connection option and skips the build silently if `autoIndex: false`
+    // (production hardening this repo already applies). The lease guard must
+    // survive that hardening or else not start.
+    //
+    // Idempotent, and deliberately fatal.
+    try {
+      await LedgerLock.createIndexes();
+    } catch (err) {
+      console.error('Pay-ledger lock index could not be built — refusing to start:', err.message);
+      process.exit(1);
+    }
   } catch (err) {
     console.error('MongoDB connection error:', err.message);
     process.exit(1);
   }
 };
 
+// The driver already retries and reconnects on its own in the background — these
+// handlers are observability only. Deliberately NOT exiting/restarting on
+// 'disconnected': this process runs as a single PM2 instance (fork mode, no
+// redundant worker to absorb traffic), so killing it on every transient blip
+// would turn a self-healing few-second reconnect into a real outage until PM2
+// notices and restarts it. If 'disconnected' fires without a matching
+// 'connected'/'reconnected' within a reasonable window, that's the signal to
+// manually `pm2 restart` rather than something this process should do to itself.
 mongoose.connection.on('disconnected', () => {
   console.log('MongoDB disconnected');
+});
+
+mongoose.connection.on('reconnected', () => {
+  console.log('MongoDB reconnected');
 });
 
 mongoose.connection.on('error', (err) => {

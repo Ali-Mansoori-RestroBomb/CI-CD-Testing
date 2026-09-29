@@ -1,5 +1,7 @@
 'use client';
 
+import Character from './Character';
+
 /**
  * The vertical form of the journey, for portrait sequences.
  *
@@ -33,7 +35,8 @@ export default function JourneySteps({ steps, captions, active, onSelect }) {
                     isActive ? 'bg-ember/12 ring-ember/45' : 'bg-white/[.03] ring-glassline'
                   }`}
                 >
-                  <step.Char
+                  <Character
+                    name={step.char}
                     className={`h-[18px] w-[18px] transition-colors duration-500 ${
                       isActive ? 'text-ember' : done ? 'text-mid' : 'text-low'
                     } group-hover:text-hi`}

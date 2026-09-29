@@ -39,6 +39,16 @@ describe('requireRestaurantAuth', () => {
     assert.equal(res.body.error, 'Forbidden');
   });
 
+  test('an hr_kiosk principal is refused, even though it carries restaurantId same as any staff role', () => {
+    // Mirrors the kds_device case above exactly: hrKioskAuth.middleware.js sets
+    // req.user + restaurantId for a device principal too, and this guard has no
+    // role allow-list of its own.
+    const { passed, res } = run({ role: 'hr_kiosk', restaurantId: RID });
+    assert.equal(passed, false);
+    assert.equal(res.statusCode, 403);
+    assert.equal(res.body.error, 'Forbidden');
+  });
+
   test('no req.user at all is unauthorized, not forbidden', () => {
     const { passed, res } = run(undefined);
     assert.equal(passed, false);

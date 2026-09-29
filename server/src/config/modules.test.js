@@ -233,3 +233,74 @@ describe('view-only and specific write powers', () => {
     assert.equal(new Set(ALL_PERMISSION_KEYS).size, ALL_PERMISSION_KEYS.length);
   });
 });
+
+// Failed-print alerts. /print-jobs/* is governed by Orders without growing a
+// new tick-box: reading the list is an Orders read, reprinting/dismissing is
+// the existing "Print bills and KOTs" power.
+describe('print-jobs', () => {
+  const LIST = `/${RID}/print-jobs/unresolved`;
+  const RETRY = `/${RID}/print-jobs/retry`;
+  const DISMISS = `/${RID}/print-jobs/dismiss`;
+
+  test('resolves to the orders module', () => {
+    assert.equal(moduleForPath(LIST, 'GET'), 'orders');
+    assert.equal(moduleForPath(RETRY, 'POST'), 'orders');
+    assert.equal(moduleForPath(DISMISS, 'POST'), 'orders');
+  });
+
+  test('orders:view reads the list but cannot reprint or dismiss', () => {
+    assert.equal(canAccessPath(['orders:view'], LIST, 'GET'), true);
+    assert.equal(canAccessPath(['orders:view'], RETRY, 'POST'), false);
+    assert.equal(canAccessPath(['orders:view'], DISMISS, 'POST'), false);
+  });
+
+  test('the print power reprints and dismisses', () => {
+    assert.equal(canAccessPath(['orders:view', 'orders:print'], RETRY, 'POST'), true);
+    assert.equal(canAccessPath(['orders:view', 'orders:print'], DISMISS, 'POST'), true);
+  });
+
+  test('the Orders feature tick covers it, like the order screens it sits on', () => {
+    assert.equal(canAccessPath(['orders:orders'], LIST, 'GET'), true);
+    assert.equal(canAccessPath(['orders:orders'], RETRY, 'POST'), true);
+  });
+
+  test('another area\'s ticks do not reach it; a strict role needs Orders', () => {
+    assert.equal(canAccessPath(['menu'], LIST, 'GET'), false);
+    assert.equal(canAccessPath(['menu'], RETRY, 'POST'), false);
+    assert.equal(canAccessPath(['menu'], LIST, 'GET', { strict: true }), false);
+    assert.equal(canAccessPath(['orders:view'], LIST, 'GET', { strict: true }), true);
+  });
+
+  test('adds no new permission key', () => {
+    assert.ok(!ALL_PERMISSION_KEYS.some((k) => k.includes('print-jobs')));
+  });
+});
+
+// Reroute (send a dead printer's tickets to a working one): governed by
+// Orders like the rest of print-jobs, the acting routes by the print power.
+describe('print reroute', () => {
+  const TARGETS = `/${RID}/print-jobs/targets`;
+  const REROUTE = `/${RID}/print-jobs/reroute`;
+  const SET = `/${RID}/print-redirects`;
+  const CLEAR = `/${RID}/print-redirects/kot-kitchen`;
+
+  test('resolves to the orders module', () => {
+    assert.equal(moduleForPath(TARGETS, 'GET'), 'orders');
+    assert.equal(moduleForPath(REROUTE, 'POST'), 'orders');
+    assert.equal(moduleForPath(SET, 'POST'), 'orders');
+    assert.equal(moduleForPath(CLEAR, 'DELETE'), 'orders');
+  });
+
+  test('orders:view reads targets only; orders:print acts', () => {
+    assert.equal(canAccessPath(['orders:view'], TARGETS, 'GET'), true);
+    for (const [path, verb] of [[REROUTE, 'POST'], [SET, 'POST'], [CLEAR, 'DELETE']]) {
+      assert.equal(canAccessPath(['orders:view'], path, verb), false, `${verb} ${path}`);
+      assert.equal(canAccessPath(['orders:view', 'orders:print'], path, verb), true, `${verb} ${path}`);
+    }
+  });
+
+  test('another area\'s ticks do not reach it; no new permission key', () => {
+    assert.equal(canAccessPath(['menu'], SET, 'POST'), false);
+    assert.ok(!ALL_PERMISSION_KEYS.some((k) => k.includes('print-redirects')));
+  });
+});

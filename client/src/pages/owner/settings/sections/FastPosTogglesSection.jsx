@@ -27,6 +27,7 @@ export default function FastPosTogglesSection({ restaurant, save, refetch }) {
   const [showOffers, setShowOffers] = useState(fp.showOffersOnSettle ?? true);
   const [tableLimit, setTableLimit] = useState(fp.tableTimeLimitMinutes ?? 30);
   const [prepBuffer, setPrepBuffer] = useState(fp.prepBufferMinutes ?? 5);
+  const [punchScreen, setPunchScreen] = useState(fp.punchScreen ?? 'standard');
   const [posMode, setPosMode] = useState(restaurant?.settings?.fastOrderMode || 'both');
   const [saving, setSaving] = useState(false);
 
@@ -37,6 +38,7 @@ export default function FastPosTogglesSection({ restaurant, save, refetch }) {
     setShowOffers(f.showOffersOnSettle ?? true);
     setTableLimit(f.tableTimeLimitMinutes ?? 30);
     setPrepBuffer(f.prepBufferMinutes ?? 5);
+    setPunchScreen(f.punchScreen ?? 'standard');
   }, [restaurant?.settings?.fastPos]);
 
   useEffect(() => {
@@ -51,7 +53,13 @@ export default function FastPosTogglesSection({ restaurant, save, refetch }) {
   const savePosMode = async (value) => {
     setPosMode(value);
     setSaving(true);
-    try { if (save) await save({ settings: { fastOrderMode: value } }); }
+    try {
+      if (save) await save({ settings: { fastOrderMode: value } });
+      if (value !== 'takeaway' && punchScreen === 'super') {
+        setPunchScreen('standard');
+        await persist({ punchScreen: 'standard' });
+      }
+    }
     finally { refetch?.(); setSaving(false); }
   };
 
@@ -60,6 +68,7 @@ export default function FastPosTogglesSection({ restaurant, save, refetch }) {
     const next = {
       captureCustomer, showImages, showOffersOnSettle: showOffers,
       tableTimeLimitMinutes: tableLimit, prepBufferMinutes: prepBuffer,
+      punchScreen,
       ...over,
     };
     setSaving(true);
@@ -72,6 +81,11 @@ export default function FastPosTogglesSection({ restaurant, save, refetch }) {
     else if (field === 'showOffersOnSettle') setShowOffers(next);
     else setShowImages(next);
     persist({ [field]: next });
+  };
+
+  const savePunchScreen = (value) => {
+    setPunchScreen(value);
+    persist({ punchScreen: value });
   };
 
   const saveNumber = (field, raw, min, max, fallback) => {
@@ -108,6 +122,36 @@ export default function FastPosTogglesSection({ restaurant, save, refetch }) {
           </label>
         ))}
       </fieldset>
+
+      {posMode === 'takeaway' && (
+        <fieldset className="space-y-2">
+          <legend className="text-sm font-medium text-slate-800">Flash POS style</legend>
+          {[
+            { value: 'standard', label: 'Standard', hint: 'Category tabs, review the cart before paying.' },
+            { value: 'super', label: 'Super Flash POS', hint: 'Full menu on one scroll, cart always visible. Built for a fast counter line.' },
+          ].map((m) => (
+            <label
+              key={m.value}
+              className="flex cursor-pointer items-start gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4 transition hover:bg-slate-100 focus-within:ring-2 focus-within:ring-orange-500/30"
+            >
+              <input
+                type="radio"
+                name="punchScreen"
+                value={m.value}
+                className="mt-0.5 h-4 w-4 border-slate-300 text-orange-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"
+                checked={punchScreen === m.value}
+                disabled={saving}
+                onChange={() => savePunchScreen(m.value)}
+                aria-label={m.label}
+              />
+              <span>
+                <span className="block text-sm font-medium text-slate-800">{m.label}</span>
+                <span className="mt-0.5 block text-xs text-slate-500">{m.hint}</span>
+              </span>
+            </label>
+          ))}
+        </fieldset>
+      )}
 
       {/* Capture customer name + phone */}
       <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4 transition hover:bg-slate-100 focus-within:ring-2 focus-within:ring-orange-500/30">

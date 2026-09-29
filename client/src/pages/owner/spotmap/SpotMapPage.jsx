@@ -18,6 +18,7 @@ import { useUiStore } from '../../../store/uiStore.js';
 import { useRestaurant } from '../../../context/RestaurantContext.jsx';
 import { useSpotMapData, flattenBillOrders, elapsedLabel, isOverdue, intakeChannel, SPOT_FILTERS, spotCounts, filterSpots } from './useSpotMapData.js';
 import { useSocket } from '../../../hooks/useSocket.js';
+import useTrailingThrottle from '../../../hooks/useTrailingThrottle.js';
 import usePullToRefresh from '../../../hooks/usePullToRefresh.js';
 import PullIndicator from '../../../components/ui/PullIndicator.jsx';
 import { useParkedCarts } from './useParkedCarts.js';
@@ -29,6 +30,7 @@ import { splitFlashLanes } from './flashLanes.js';
 import { businessToday } from '../../../utils/businessDay.js';
 import LuckyBillCounter from '../../../components/LuckyBillCounter.jsx';
 import OrderScreen from './OrderScreen.jsx';
+import SuperFlashScreen from './SuperFlashScreen.jsx';
 import RunningOrderSheet from './RunningOrderSheet.jsx';
 import SettleSheet from './SettleSheet.jsx';
 import AddSpotModal from './AddSpotModal.jsx';
@@ -66,7 +68,7 @@ function useFillHeight() {
   return [ref, h];
 }
 
-export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
+export default function SpotMapPage({ fullscreen = false, onFlowChange, onHeaderAvatarChange }) {
   const user = useAuthStore((s) => s.user);
   // Mirrors requireOwnerOrManager on POST /tables — see SpotGrid (#20).
   const canAddSpot = ['owner', 'manager'].includes(user?.role);
@@ -129,11 +131,42 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
   const [addSpotOpen, setAddSpotOpen] = useState(false);
   const [parkedOpen, setParkedOpen] = useState(false);
 
+  // Super Flash POS IS the takeaway screen (no token-lane home to land on
+  // first — see the render branch below), so it's never reached by setting
+  // `ordering` the way every other flow here is. Its own fixed-bottom Pay bar
+  // would otherwise sit under (or fight with) the global mobile tab bar the
+  // same way every other full-screen POS flow's bottom bar does.
+  const superFlashActive = fastOrderMode === 'takeaway' && (restaurant?.settings?.fastPos?.punchScreen || 'standard') === 'super';
+  // Whether SuperFlashScreen's OWN settle sheet (not just the screen itself)
+  // is open — reported up via onSettleOpenChange. Unlike `superFlashActive`,
+  // which is permanently true the entire time this mode is active (there is
+  // no separate "browsing" vs "ordering" step to distinguish), this is only
+  // true during actual checkout — see checkoutSheetOpen below.
+  const [superFlashSettling, setSuperFlashSettling] = useState(false);
+
   // Tell the /pos shell whether a flow (order screen / running sheet / settle) is
   // open — it hides the floating tab bar so tabs can't be switched mid-flow and
-  // the bar never floats over a modal.
-  const flowActive = Boolean(ordering || sheet || settling || settlingOrder || parkedOpen || tokenTab || paidToken);
-  useEffect(() => { onFlowChange?.(flowActive); }, [flowActive, onFlowChange]);
+  // the bar never floats over a modal. Also drives the mobile OwnerLayout's own
+  // bottom nav outside fullscreen (below), where Super Flash POS's cart bar
+  // competes with it the whole time the screen is active, not just at
+  // checkout — so THAT usage keeps the broad `superFlashActive`.
+  const flowActive = Boolean(ordering || sheet || settling || settlingOrder || parkedOpen || tokenTab || paidToken || superFlashActive);
+  // Narrower signal for the /pos shell's floating tab bar specifically: Super
+  // Flash POS IS its own landing screen (no separate grid step before it, the
+  // way OrderScreen has), so treating `superFlashActive` as "a flow is open"
+  // meant the tab bar could never show there at all. Swapping in
+  // `superFlashSettling` lets it show while merely browsing/building a cart,
+  // and hide only once the settle sheet actually covers the screen — matching
+  // how the spot-grid home screen already behaves for its own sheets.
+  const checkoutSheetOpen = Boolean(ordering || sheet || settling || settlingOrder || parkedOpen || tokenTab || paidToken || superFlashSettling);
+  useEffect(() => { onFlowChange?.(checkoutSheetOpen); }, [checkoutSheetOpen, onFlowChange]);
+  // Precisely "SuperFlashScreen or OrderScreen is mounted" (narrower than
+  // flowActive, which also covers sheets open over the spot-grid home) — those
+  // two screens render their own inline "Signed in as" avatar in their header,
+  // so /pos's floating one should stand down only while one of them owns the
+  // screen, not for every sheet/modal.
+  const hasOwnHeaderAvatar = Boolean(ordering) || superFlashActive;
+  useEffect(() => { onHeaderAvatarChange?.(hasOwnHeaderAvatar); }, [hasOwnHeaderAvatar, onHeaderAvatarChange]);
   // A full-screen POS flow (OrderScreen/SettleSheet/running sheet) owns the bottom with
   // its own cart/settle bar — hide the global mobile tab bar so the two don't overlap.
   const setBottomNavHidden = useUiStore((s) => s.setBottomNavHidden);
@@ -228,11 +261,11 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
 
   // Active riders — for assigning a delivery directly from the spot map.
   const fetchRiders = useCallback(() => {
-    if (!restaurantId) return;
+    if (!restaurantId || !restaurant?.settings?.deliveryEnabled) return;
     axios.get(`/restaurants/${restaurantId}/riders`, { params: { active: true } })
       .then(({ data }) => setRiders(Array.isArray(data) ? data : []))
       .catch(() => {});
-  }, [restaurantId]);
+  }, [restaurantId, restaurant?.settings?.deliveryEnabled]);
 
   const assignRiderToOrder = (orderId, riderId) => {
     if (!riderId) return;
@@ -250,11 +283,25 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
       .catch((err) => window.alert(err.response?.data?.error || 'Failed to send out'));
   };
 
+  // Grid only. This fires on every order event and every 15s; pulling the
+  // whole menu with it is what put the punch behind a queue of large GETs.
+  // Trailing, not leading: the last event of a burst must still refresh.
+  const refreshGridThrottled = useTrailingThrottle(refreshTables, 2000);
+
+  // Both lanes on every order event used to fire two /orders GETs per event on
+  // every open Spot Map (pairs every ~2s at a busy store, 2026-09-19 logs).
+  // One throttle per lane, so a burst of counter events can't hold back a
+  // delivery refresh (and vice versa).
+  const refreshTakeawayThrottled = useTrailingThrottle(fetchTakeaway, 2000);
+  const refreshDeliveryThrottled = useTrailingThrottle(fetchDelivery, 2000);
+
   useEffect(() => {
     fetchTakeaway();
     fetchDelivery();
     fetchRiders();
-    const id = setInterval(() => { fetchTakeaway(); fetchDelivery(); }, 8000);
+    // Fallback only — socket order events drive the lanes (throttled above). This
+    // was 8s and ran even with a live socket, doubling every store's /orders load.
+    const id = setInterval(() => { fetchTakeaway(); fetchDelivery(); }, 30000);
     return () => clearInterval(id);
   }, [fetchTakeaway, fetchDelivery, fetchRiders]);
 
@@ -263,22 +310,36 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
   // ANOTHER device (manager's phone) never appeared on this screen until some
   // local action refetched — the two-device Kebabji bug. Throttled so an order
   // burst doesn't stampede the 4 refresh endpoints.
-  const lastGridRefreshRef = useRef(0);
-  const refreshGridThrottled = useCallback(() => {
-    const now = Date.now();
-    if (now - lastGridRefreshRef.current < 2000) return;
-    lastGridRefreshRef.current = now;
-    // Grid only. This fires on every order event and every 15s; pulling the
-    // whole menu with it is what put the punch behind a queue of large GETs.
-    refreshTables();
-  }, [refreshTables]);
   useEffect(() => {
     if (!socket) return;
-    const onOrder = () => { fetchTakeaway(); fetchDelivery(); refreshGridThrottled(); };
+    // The lanes are scope=counter and scope=delivery, which the server maps 1:1 to
+    // orderType — so a dine-in event can't change either. At a dine-in store it
+    // still made every open Spot Map fetch both (Jalaram, 2026-09-19: /orders
+    // pairs ~1s apart, API at 108% CPU). Partial payloads with no orderType
+    // (some status emits) keep refreshing both.
+    const onOrder = (payload) => {
+      const type = payload?.orderType;
+      if (type !== 'dine_in' && type !== 'delivery') refreshTakeawayThrottled();
+      if (type !== 'dine_in' && type !== 'counter') refreshDeliveryThrottled();
+      refreshGridThrottled();
+    };
+    // table:updated (table assignment, settle, transfer/merge) and bill:requested
+    // (customer PWA "request bill") already exist on the server — nothing here
+    // ever listened for them, so a settle or a bill request only reached this
+    // screen via the 15s fallback poll below. Grid-only refresh: neither event
+    // implies the takeaway/delivery trays changed.
+    const onGridEvent = () => refreshGridThrottled();
     socket.on('order:new', onOrder);
     socket.on('order:updated', onOrder);
-    return () => { socket.off('order:new', onOrder); socket.off('order:updated', onOrder); };
-  }, [socket, fetchTakeaway, fetchDelivery, refreshGridThrottled]);
+    socket.on('table:updated', onGridEvent);
+    socket.on('bill:requested', onGridEvent);
+    return () => {
+      socket.off('order:new', onOrder);
+      socket.off('order:updated', onOrder);
+      socket.off('table:updated', onGridEvent);
+      socket.off('bill:requested', onGridEvent);
+    };
+  }, [socket, refreshTakeawayThrottled, refreshDeliveryThrottled, refreshGridThrottled]);
 
   // Polling fallback for the dine-in grid: if the socket silently dies (laptop
   // tab open for days), the map must not freeze looking "all free". Visible
@@ -298,7 +359,7 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
 
   const settleTakeaway = (orderId, payment) =>
     axios.post(`/restaurants/${restaurantId}/orders/${orderId}/settle`, payment)
-      .then(() => { setSettlingOrder(null); fetchTakeaway(); fetchDelivery(); refresh(); })
+      .then(() => { setSettlingOrder(null); fetchTakeaway(); fetchDelivery(); refreshTables(); })
       .catch((err) => window.alert(err.response?.data?.error || 'Settle failed'));
 
   // Fetch bill items whenever the RunningOrderSheet opens for an occupied spot
@@ -331,7 +392,11 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
   function afterPunch() {
     setOrdering(null);
     setResumedCart(null);
-    refresh();
+    // Grid only — the full refresh() (menu + offers + favorites + tables) is what
+    // the refreshGridThrottled comment above documents as putting the punch POST
+    // behind a queue of large GETs; the socket 'menu:availability_changed' handler
+    // (onAvail) already covers the case where a punch actually changes the menu.
+    refreshTables();
   }
 
   function handleHold(cart) {
@@ -359,7 +424,7 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
 
   function handleSettled() {
     setSettling(null);
-    refresh();
+    refreshTables();
   }
 
   async function handleDeleteSpot(table) {
@@ -629,11 +694,45 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
   ) : null;
 
   if (fastOrderMode === 'takeaway') {
+    // Super Flash POS IS the whole screen for this mode — no token-lane home
+    // to land on first, no "New order" tap to reach it, and no add-to-open-
+    // token flow to route around (SettleSheet always collects payment before
+    // punch inside SuperFlashScreen, so nothing punched here is ever left
+    // open/unpaid — there is no "continue" case). `onPunched` just refreshes
+    // the background token/order lists and stays put; SuperFlashScreen
+    // already clears its own cart after a successful punch, so the screen is
+    // immediately ready for the next customer. Mirrors the shape of QsrPosPage
+    // (the equivalent single-screen counter POS) rather than FlashHome's
+    // multi-lane model.
+    if (superFlashActive) {
+      return (
+        <div ref={fillRef} style={fillH ? { height: fillH } : undefined} className="flex flex-col">
+          <SuperFlashScreen
+            restaurantId={restaurantId}
+            target={takeawayTarget}
+            menu={menu}
+            categoryColors={categoryColors}
+            presetCharges={presetCharges}
+            offers={offers}
+            restaurant={restaurant}
+            fastKeys={fastKeys}
+            initialCart={[]}
+            onPunched={refresh}
+            onHold={handleHold}
+            fullscreen={fullscreen}
+            user={user}
+            onSettleOpenChange={setSuperFlashSettling}
+          />
+        </div>
+      );
+    }
+
     if (ordering) {
       return (
         <div ref={fillRef} style={fillH ? { height: fillH } : undefined} className="flex flex-col">
           <OrderScreen
             fullscreen={fullscreen}
+            user={user}
             restaurantId={restaurantId}
             // `ordering` IS the target in this branch — a plain counter target from
             // "New order", a parked cart's own target on resume, or a token carrying
@@ -704,6 +803,7 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
       <div ref={fillRef} style={fillH ? { height: fillH } : undefined} className="flex flex-col">
         <OrderScreen
           fullscreen={fullscreen}
+          user={user}
           restaurantId={restaurantId}
           target={target}
           menu={menu}
@@ -771,8 +871,12 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange }) {
           const counts = spotCounts(tables); // counts read the FULL set so they don't change while filtering
           // Status dot per chip — these ARE the colour legend now (the old KEY strip is gone).
           const DOT = { free: '#22c55e', running: '#f59e0b', bill: '#6b7280' };
+          // pl-16 when fullscreen clears FullScreenPos's floating fixed 44px
+          // "Signed in as" avatar (absolute top-2 left-2) — this row scrolls
+          // with the grid, but starts flush at the top on load, same as every
+          // other fullscreen header this avatar had to be cleared from.
           return (
-            <div className="mb-3 flex items-center gap-1.5 md:overflow-x-auto" role="tablist" aria-label="Filter spots">
+            <div className={`mb-3 flex items-center gap-1.5 md:overflow-x-auto ${fullscreen ? 'pl-16' : ''}`} role="tablist" aria-label="Filter spots">
               {SPOT_FILTERS.map((f) => {
                 const active = spotFilter === f.key;
                 return (

@@ -200,6 +200,65 @@ describe('OrderDetailDrawer — per-item cancel/void', () => {
     });
   });
 
+  describe('refund on a settled order (BUG-004)', () => {
+    it('does not show the refund checkbox for an unpaid order', () => {
+      renderDrawer(UNPAID_ORDER);
+      fireEvent.click(screen.getByRole('button', { name: /cancel item/i }));
+      expect(screen.queryByText(/refund this item/i)).not.toBeInTheDocument();
+    });
+
+    it('omits refund from the body when the checkbox is left unchecked (plain void)', async () => {
+      axios.post.mockResolvedValue({ data: { order: PAID_ORDER } });
+      renderDrawer(PAID_ORDER);
+
+      fireEvent.click(screen.getAllByRole('button', { name: /cancel item/i })[0]);
+      fireEvent.change(screen.getByLabelText(/password/i), { target: { value: 'secret123' } });
+      fireEvent.click(screen.getByRole('button', { name: /confirm cancel/i }));
+
+      await waitFor(() => expect(axios.post).toHaveBeenCalled());
+      const [, body] = axios.post.mock.calls[0];
+      expect(body).not.toHaveProperty('refund');
+    });
+
+    it('sends refund:true when the checkbox is checked', async () => {
+      axios.post.mockResolvedValue({ data: { order: PAID_ORDER } });
+      renderDrawer(PAID_ORDER);
+
+      fireEvent.click(screen.getAllByRole('button', { name: /cancel item/i })[0]);
+      fireEvent.change(screen.getByLabelText(/password/i), { target: { value: 'secret123' } });
+      fireEvent.click(screen.getByText(/refund this item/i));
+      fireEvent.click(screen.getByRole('button', { name: /confirm cancel/i }));
+
+      await waitFor(() =>
+        expect(axios.post).toHaveBeenCalledWith(
+          '/restaurants/r1/orders/ord2/items/item_c/cancel',
+          expect.objectContaining({ password: 'secret123', refund: true })
+        )
+      );
+    });
+
+    it('on REFUND_ROLE_REQUIRED, unchecks the box and shows the server message', async () => {
+      const err403 = Object.assign(new Error('Forbidden'), {
+        response: { status: 403, data: { error: 'Only a manager or higher can approve a refund. Void without a refund, or ask a manager.', code: 'REFUND_ROLE_REQUIRED' } },
+      });
+      axios.post.mockRejectedValueOnce(err403);
+      renderDrawer(PAID_ORDER);
+
+      fireEvent.click(screen.getAllByRole('button', { name: /cancel item/i })[0]);
+      fireEvent.change(screen.getByLabelText(/password/i), { target: { value: 'secret123' } });
+      const checkbox = screen.getByText(/refund this item/i).closest('label').querySelector('input');
+      fireEvent.click(checkbox);
+      expect(checkbox.checked).toBe(true);
+      fireEvent.click(screen.getByRole('button', { name: /confirm cancel/i }));
+
+      await waitFor(() => expect(screen.getByText(/manager or higher can approve/i)).toBeInTheDocument());
+      expect(checkbox.checked).toBe(false);
+      // Password field must NOT be forced to reappear/reset by this error path —
+      // it's a role problem, not a settled/password problem.
+      expect(screen.getByLabelText(/password/i)).toBeInTheDocument();
+    });
+  });
+
   describe('UI updates immediately after a successful void', () => {
     it('the voided line shows as Voided without reopening the drawer', async () => {
       // Server confirms the void — the drawer must render the returned order,

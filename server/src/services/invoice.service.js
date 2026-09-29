@@ -1,5 +1,5 @@
 import PDFDocument from 'pdfkit';
-import { isItemVoided } from './sessionBill.service.js';
+import { isItemVoided, mergeBillLines } from './sessionBill.service.js';
 
 const SAC_CODE = '9963'; // Restaurant service
 
@@ -138,25 +138,24 @@ export function generateInvoicePdf({
 
   let itemsRunningTotal = 0;
   let zebra = false;
-  for (const order of orders) {
-    for (const item of order.items || []) {
-      if (isItemVoided(item)) continue;
-      const qty = item.quantity || 0;
-      const rate = item.price || 0;
-      const amount = qty * rate;
-      itemsRunningTotal += amount;
-      const itemDisplayName = item.variantLabel ? `${item.name || 'Item'} (${item.variantLabel})` : (item.name || 'Item');
-      const rowH = 20;
-      if (zebra) { doc.rect(M, ty, RIGHT - M, rowH).fill(ZEBRA); }
-      zebra = !zebra;
-      doc.font('Helvetica').fontSize(9.5).fillColor(INK).text(String(itemDisplayName).slice(0, 46), COL.item, ty + 6, { width: COL.qtyR - COL.item - 8, lineBreak: false });
-      doc.fillColor(BODY);
-      doc.text(String(qty), COL.qtyR, ty + 6, { width: COL.qtyW, align: 'right' });
-      doc.text(money(rate), COL.rateR, ty + 6, { width: COL.rateW, align: 'right' });
-      doc.font('Helvetica-Bold').fillColor(INK).text(money(amount), COL.amtR, ty + 6, { width: COL.amtW, align: 'right' });
-      ty += rowH;
-      if (ty > 720) { doc.addPage(); ty = 40; drawTableHeader(); zebra = false; }
-    }
+  // One row per dish across every round, not one per punch — see mergeBillLines.
+  for (const item of mergeBillLines((orders || []).flatMap((o) => o?.items || []))) {
+    if (isItemVoided(item)) continue;
+    const qty = item.quantity || 0;
+    const rate = item.price || 0;
+    const amount = qty * rate;
+    itemsRunningTotal += amount;
+    const itemDisplayName = item.variantLabel ? `${item.name || 'Item'} (${item.variantLabel})` : (item.name || 'Item');
+    const rowH = 20;
+    if (zebra) { doc.rect(M, ty, RIGHT - M, rowH).fill(ZEBRA); }
+    zebra = !zebra;
+    doc.font('Helvetica').fontSize(9.5).fillColor(INK).text(String(itemDisplayName).slice(0, 46), COL.item, ty + 6, { width: COL.qtyR - COL.item - 8, lineBreak: false });
+    doc.fillColor(BODY);
+    doc.text(String(qty), COL.qtyR, ty + 6, { width: COL.qtyW, align: 'right' });
+    doc.text(money(rate), COL.rateR, ty + 6, { width: COL.rateW, align: 'right' });
+    doc.font('Helvetica-Bold').fillColor(INK).text(money(amount), COL.amtR, ty + 6, { width: COL.amtW, align: 'right' });
+    ty += rowH;
+    if (ty > 720) { doc.addPage(); ty = 40; drawTableHeader(); zebra = false; }
   }
   doc.moveTo(M, ty).lineTo(RIGHT, ty).lineWidth(0.5).strokeColor(LINE).stroke();
 

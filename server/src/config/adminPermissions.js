@@ -21,6 +21,12 @@ export const ADMIN_PERMISSIONS = [
   'revenue',
   'admin_management',
   'finder_analytics',
+  // Added on origin/main by the website CMS work: `services/cmsAccess.js` admits
+  // root, or any admin holding one of these. They must live here too — the enum
+  // is sourced from this array, so a key missing here cannot be stored at all,
+  // which is exactly how `finder_analytics` stayed ungrantable for months.
+  'content',
+  'content_publish',
   'platform_health',
   'audit_log',
   'business_metrics',

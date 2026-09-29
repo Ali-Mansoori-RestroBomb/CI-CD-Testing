@@ -30,6 +30,7 @@ export const GUARD_ROLES = {
   requireCaptain: ['owner', 'manager', 'captain'],
   requireBilling: ['owner', 'manager', 'cashier'],
   requireTableMapOrBilling: ['owner', 'manager', 'supervisor', 'cashier', 'captain'],
+  requireOrderCancel: ['owner', 'manager', 'supervisor', 'cashier'],
   requireReports: ['owner', 'manager', 'accountant'],
   requireExpenseAccess: ['owner', 'manager', 'cashier', 'supervisor', 'accountant'],
   requireOrdersOps: ['owner', 'manager', 'supervisor', 'kitchen', 'cashier', 'captain'],
@@ -45,6 +46,9 @@ export const GUARD_ROLES = {
   // Doing today's checklist, and handing in an assigned job, are not
   // owner/manager work — every role a task can be assigned to needs them.
   requireOpsAccess: ['owner', 'manager', 'supervisor', 'kitchen', 'cashier', 'captain', 'accountant'],
+  // Device-authenticated kiosk routes; no role-based access control.
+  requireHrKiosk: [],
+  requireKioskOwnsRestaurant: [],
 };
 
 export const BUILT_IN_ROLES = ['manager', 'supervisor', 'kitchen', 'cashier', 'captain', 'accountant'];

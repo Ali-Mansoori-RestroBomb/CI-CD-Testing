@@ -12,6 +12,7 @@ vi.mock('../../../../api/axiosInstance.js', () => ({
 import axios from '../../../../api/axiosInstance.js';
 import RunningOrderSheet from '../RunningOrderSheet.jsx';
 import { RestaurantProvider } from '../../../../context/RestaurantContext.jsx';
+import { useAuthStore } from '../../../../store/authStore.js';
 
 const unsettledTable = {
   tableId: 't2',
@@ -138,6 +139,18 @@ describe('RunningOrderSheet', () => {
         expect.objectContaining({ password: 'secret123', reason: expect.any(String) })
       )
     );
+  });
+
+  it('a captain sees no Cancel order or Cancel item controls', () => {
+    useAuthStore.setState({ user: { role: 'captain' } });
+    const table = {
+      ...unsettledTable,
+      items: [{ name: 'Lemonade', quantity: 2, price: 70, lineTotal: 140, menuItemId: 'm1', itemId: 'i1' }],
+    };
+    render(<RunningOrderSheet table={table} restaurantId="r1" onAddItems={() => {}} onBill={() => {}} onClose={() => {}} />);
+    expect(screen.queryByRole('button', { name: /cancel order/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /cancel item/i })).not.toBeInTheDocument();
+    useAuthStore.setState({ user: null });
   });
 });
 

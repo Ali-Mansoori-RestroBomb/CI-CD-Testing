@@ -1,8 +1,10 @@
 // client/src/pages/owner/spotmap/ItemGridCart.jsx
-import { useState, useMemo, useRef } from 'react';
+import { useState, useMemo, useRef, useCallback } from 'react';
 import axios from '../../../api/axiosInstance.js';
 import { PlusIcon, MinusIcon, CheckIcon, SearchIcon, StarIcon } from './spotIcons.jsx';
 import { getDeviceId } from '../../../services/offlineDevice.js';
+import useCartHandoff from '../../../hooks/useCartHandoff.js';
+import { CART_SURFACES } from '../../../services/cartHandoff.js';
 
 const rupee = (n) => `₹${Math.round(Number(n) || 0)}`;
 
@@ -25,6 +27,21 @@ export default function ItemGridCart({ restaurantId, menu, favorites, presetChar
   const [adHocAmount, setAdHocAmount] = useState('');
   const [placing, setPlacing] = useState(false);
   const placingRef = useRef(false); // synchronous in-flight guard (offline resolves before `placing` commits)
+
+  /**
+   * The cart travels to the hub when the network drops mid-order, and comes back
+   * out of the URL fragment on arrival — the switch is automatic and has no
+   * countdown, so without this a captain loses whatever they had typed.
+   * Charges ride along too: they are punched with the order, not after it.
+   */
+  useCartHandoff(
+    CART_SURFACES.spotMapCart,
+    { items: cart, charges },
+    useCallback((handed) => {
+      setCart(handed.items || []);
+      setCharges(Array.isArray(handed.charges) ? handed.charges : []);
+    }, []),
+  );
 
   const categories = useMemo(() => ['favorites', 'all', ...Array.from(new Set((menu || []).map((m) => m.category).filter(Boolean)))], [menu]);
   const shown = useMemo(() => {

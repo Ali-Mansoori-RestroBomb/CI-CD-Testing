@@ -39,10 +39,15 @@ export default function WhatsappSection({ restaurant, refetch, notify }) {
   const wa = restaurant?.settings?.whatsapp || {};
 
   const [status, setStatus] = useState('loading');
+  const [safeMode, setSafeMode] = useState(false);
+  const [safeModeDaysLeft, setSafeModeDaysLeft] = useState(0);
   const [qr, setQr] = useState(null);
   const [linking, setLinking] = useState(false);
   const [ebill, setEbill] = useState(wa.ebillEnabled ?? false);
   const [savingToggles, setSavingToggles] = useState(false);
+  const [messageTemplate, setMessageTemplate] = useState(wa.ebillMessageTemplate ?? '');
+  const [safeModeTemplate, setSafeModeTemplate] = useState(wa.ebillSafeModeTemplate ?? '');
+  const [savingWording, setSavingWording] = useState(false);
   const [customers, setCustomers] = useState([]);
   const [custLoading, setCustLoading] = useState(true);
   const [custSearch, setCustSearch] = useState('');
@@ -52,11 +57,17 @@ export default function WhatsappSection({ restaurant, refetch, notify }) {
 
   useEffect(() => {
     if (!rid) return;
-    getWhatsappStatus(rid).then((d) => setStatus(d.status)).catch(() => setStatus('logged_out'));
+    getWhatsappStatus(rid)
+      .then((d) => { setStatus(d.status); setSafeMode(!!d.safeMode); setSafeModeDaysLeft(Number(d.safeModeDaysLeft) || 0); })
+      .catch(() => setStatus('logged_out'));
     return stopPolling;
   }, [rid]);
 
-  useEffect(() => { setEbill(wa.ebillEnabled ?? false); }, [restaurant]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    setEbill(wa.ebillEnabled ?? false);
+    setMessageTemplate(wa.ebillMessageTemplate ?? '');
+    setSafeModeTemplate(wa.ebillSafeModeTemplate ?? '');
+  }, [restaurant]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Load customers (debounced on search).
   useEffect(() => {
@@ -102,6 +113,19 @@ export default function WhatsappSection({ restaurant, refetch, notify }) {
     try { await updateWhatsappSettings(rid, { ebillEnabled: v }); refetch(); }
     catch (e) { notify('error', e.response?.data?.error || 'Failed to save'); setEbill(wa.ebillEnabled ?? false); }
     finally { setSavingToggles(false); }
+  };
+
+  const saveWording = async () => {
+    setSavingWording(true);
+    try {
+      await updateWhatsappSettings(rid, {
+        ebillMessageTemplate: messageTemplate,
+        ebillSafeModeTemplate: safeModeTemplate,
+      });
+      refetch();
+      notify('success', 'Message wording saved.');
+    } catch (e) { notify('error', e.response?.data?.error || 'Failed to save'); }
+    finally { setSavingWording(false); }
   };
 
   const toggleOptOut = async (c) => {
@@ -169,6 +193,71 @@ export default function WhatsappSection({ restaurant, refetch, notify }) {
         {!connected && ebill && (
           <p className="text-xs text-amber-600">E-bills will start sending once your number is connected above.</p>
         )}
+      </div>
+
+      {/* BUG-013: while the number is warming up, EVERY e-bill goes out with the
+          safe-mode wording and no link or PDF, regardless of the templates below
+          — an anti-ban measure (see server's ebillDelivery.js), not a setting.
+          Without this notice an owner who edits "Bill message" below has no way
+          to know why nothing changes. */}
+      {safeMode && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+          Your number is still warming up — {safeModeDaysLeft} day{safeModeDaysLeft === 1 ? '' : 's'} left. To protect it
+          from a WhatsApp ban, e-bills send as the safe-mode text below only — no link or invoice attached.
+          The Bill message below will start being used once warm-up ends.
+        </div>
+      )}
+
+      {/* Customizable e-bill message wording — replaces the native PDF attachment;
+          the link points to the hosted invoice PDF for this bill. */}
+      <div className="space-y-3 rounded-lg border border-gray-200 p-4">
+        <div>
+          <p className="font-medium text-gray-900">E-bill message wording</p>
+          <p className="text-sm text-gray-500">
+            Customize what customers receive on WhatsApp. Leave blank to use the default wording.
+          </p>
+        </div>
+
+        <div>
+          <label htmlFor="wa-message-template" className="mb-1 block text-sm font-medium text-gray-700">
+            Bill message
+          </label>
+          <textarea
+            id="wa-message-template"
+            rows={2}
+            value={messageTemplate}
+            onChange={(e) => setMessageTemplate(e.target.value)}
+            placeholder="Your bill {invoiceNumber} from {name}. View/download: {link}"
+            className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500"
+          />
+        </div>
+
+        <div>
+          <label htmlFor="wa-safe-mode-template" className="mb-1 block text-sm font-medium text-gray-700">
+            Safe-mode message
+          </label>
+          <p className="mb-1 text-xs text-gray-500">Used while your number is still warming up (no link).</p>
+          <textarea
+            id="wa-safe-mode-template"
+            rows={2}
+            value={safeModeTemplate}
+            onChange={(e) => setSafeModeTemplate(e.target.value)}
+            placeholder="Thanks for visiting {name}! Bill {invoiceNumber}. Total ₹{total}. A detailed invoice will follow soon."
+            className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500"
+          />
+        </div>
+
+        <div className="flex items-center justify-between gap-3">
+          <p className="text-xs text-gray-500">
+            Placeholders: <code className="rounded bg-gray-100 px-1">{'{name}'}</code>{' '}
+            <code className="rounded bg-gray-100 px-1">{'{invoiceNumber}'}</code>{' '}
+            <code className="rounded bg-gray-100 px-1">{'{total}'}</code>{' '}
+            <code className="rounded bg-gray-100 px-1">{'{link}'}</code>
+          </p>
+          <Button variant="secondary" onClick={saveWording} disabled={savingWording}>
+            {savingWording ? 'Saving…' : 'Save wording'}
+          </Button>
+        </div>
       </div>
 
       {/* Customer messaging — opt-out model: everyone opted in by default */}

@@ -16,6 +16,19 @@ import { disconnectKdsDevice, disconnectPrintAgent } from '../sockets/order.sock
 
 const CATEGORY_COLOR_PALETTE = ['#ef4444','#3b82f6','#22c55e','#f59e0b','#8b5cf6','#ec4899','#14b8a6','#94a3b8'];
 
+/** HR self-marking geofence bounds (models/Restaurant.js has the same max).
+ *
+ * The schema had `min: 1` and NO maximum, so a fence of 50,000 m would save —
+ * and the rule is `distance - accuracy > fenceMeters`, so that is a fence
+ * which accepts a mark from the next town while still reading as "on". A cap
+ * is what keeps the control meaningful.
+ *
+ * 200 m: large enough for a basement counter, a mall unit or a hotel
+ * compound, and comfortably below the spec §6 worked example that MUST stay
+ * refused — 400 m away with ±20 m accuracy nets 380 m. */
+const HR_FENCE_MAX_METERS = 200;
+const HR_FENCE_DEFAULT_METERS = 10;
+
 export async function getMe(req, res, next) {
   try {
     const restaurantId = req.user.restaurantId;
@@ -34,9 +47,36 @@ export async function getMe(req, res, next) {
       restaurant = await Restaurant.findById(restaurantId).select('-owner.passwordHash');
     }
     const out = restaurant.toObject();
+    // `settings.payroll` decides every wage and has its own owner-only route
+    // (`GET/PUT /:restaurantId/hr/payroll/rules`, see hr.routes.js). This
+    // route (`/restaurants/me`) carries no `:restaurantId`, so `moduleForPath`
+    // cannot resolve it to the `hr` module and no plan-feature tick reaches
+    // it either — `requireRestaurantAuth` accepts any staff role. Stripping
+    // it here is the only place that owner-only intent can be enforced for
+    // this response. Fails CLOSED on a missing/unexpected role, same as
+    // `staffEmployment.controller.js`'s `isOwner` check.
+    const isOwner = req.user?.role === 'owner';
+    if (!isOwner && out.settings) delete out.settings.payroll;
     out.hasPrintAgentToken = !!out.printAgentToken;
     delete out.printAgentToken;
+    // logoPrint is ~55 KB at stores with a receipt logo (base64 dataUrl + ESC/POS
+    // bitmap), and every dashboard/POS load fetched it only to ignore it. Browser
+    // print and the receipt designer fetch it from GET /me/logo-print instead.
+    out.hasLogoPrint = !!out.logoPrint?.dataUrl;
+    delete out.logoPrint;
     res.json(out);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getLogoPrint(req, res, next) {
+  try {
+    const restaurantId = req.user.restaurantId;
+    if (!restaurantId) return res.status(404).json({ error: 'Restaurant not found' });
+    const r = await Restaurant.findById(restaurantId).select('logoPrint').lean();
+    if (!r) return res.status(404).json({ error: 'Restaurant not found' });
+    res.json({ logoPrint: r.logoPrint?.dataUrl ? r.logoPrint : null });
   } catch (err) {
     next(err);
   }
@@ -148,6 +188,19 @@ export async function patchMe(req, res, next) {
     }
     if (req.body.settings && typeof req.body.settings === 'object') {
       const incoming = { ...req.body.settings };
+      /**
+       * Payroll rules are NOT editable here.
+       *
+       * This route is owner-or-manager and its settings block has no
+       * whitelist — `updates.settings = { ...current.settings, ...incoming }`
+       * below writes whatever arrives. `settings.payroll` decides what every
+       * member of staff is paid and has its own owner-only endpoint
+       * (`PUT /:restaurantId/hr/payroll/rules`), so accepting it here would
+       * make that gate decorative. Dropped rather than refused: the settings
+       * screen may legitimately echo a whole `settings` object back, and a
+       * 403 on an unrelated save would be a bug of its own.
+       */
+      delete incoming.payroll;
       if (Array.isArray(incoming.charges)) {
         incoming.charges = incoming.charges
           .filter((c) => c && typeof c.name === 'string' && c.name.trim()
@@ -273,6 +326,43 @@ export async function patchMe(req, res, next) {
         if (typeof k.batchItems === 'boolean') validKitchen.batchItems = k.batchItems;
         incoming.kitchen = { ...(current?.settings?.kitchen || {}), ...validKitchen };
       }
+      if (incoming.upsell !== undefined) {
+        // BUG-002: same shape of bug as kitchen above, same fix. Two screens save
+        // this object — UpsellSection.jsx (enabled/aggressiveness/maxSuggestionsPerOrder/
+        // excludedItemIds/customPairings) and UpsellConfig.jsx, the Waiter Upsell
+        // priority-items picker, whose save sent ONLY `{ priorityItemIds }`. Before
+        // this fix that request landed here as `incoming.upsell`, and the generic
+        // shallow `updates.settings = {...current.settings, ...incoming}` below
+        // replaced the ENTIRE upsell object with it — every save of priority items
+        // silently reset enabled/aggressiveness/maxSuggestionsPerOrder/excludedItemIds/
+        // customPairings to nothing, which is why "old" behaviour (upselling default
+        // off) kept "applying" no matter what the owner had configured earlier.
+        const u = incoming.upsell;
+        if (u && typeof u === 'object' && !Array.isArray(u)) {
+          const validUpsell = {};
+          const asObjectIdList = (arr) => Array.isArray(arr)
+            ? [...new Set(arr.map(String))].filter((id) => mongoose.Types.ObjectId.isValid(id))
+            : undefined;
+          if (typeof u.enabled === 'boolean') validUpsell.enabled = u.enabled;
+          if (['subtle', 'moderate', 'active'].includes(u.aggressiveness)) validUpsell.aggressiveness = u.aggressiveness;
+          if (u.maxSuggestionsPerOrder !== undefined) {
+            const n = Number(u.maxSuggestionsPerOrder);
+            if (Number.isFinite(n)) validUpsell.maxSuggestionsPerOrder = Math.max(1, Math.min(5, Math.round(n)));
+          }
+          if (u.priorityItemIds !== undefined) validUpsell.priorityItemIds = asObjectIdList(u.priorityItemIds);
+          if (u.excludedItemIds !== undefined) validUpsell.excludedItemIds = asObjectIdList(u.excludedItemIds);
+          if (u.customPairings !== undefined) {
+            validUpsell.customPairings = Array.isArray(u.customPairings)
+              ? u.customPairings
+                  .filter((p) => p && mongoose.Types.ObjectId.isValid(p.triggerItemId) && mongoose.Types.ObjectId.isValid(p.suggestItemId))
+                  .map((p) => ({ triggerItemId: String(p.triggerItemId), suggestItemId: String(p.suggestItemId) }))
+              : undefined;
+          }
+          incoming.upsell = { ...(current?.settings?.upsell || {}), ...validUpsell };
+        } else {
+          delete incoming.upsell;
+        }
+      }
       if (incoming.smartFeatures !== undefined) {
         // Owner opt-outs, merged onto what is stored so switching one feature off
         // does not wipe the rest. Only known feature keys, only booleans, and never
@@ -297,6 +387,46 @@ export async function patchMe(req, res, next) {
           validInv.autoDisableOnZeroStock = incoming.inventory.autoDisableOnZeroStock;
         }
         incoming.inventory = { ...(current?.settings?.inventory || {}), ...validInv };
+      }
+      if (incoming.hrSelfMarking !== undefined) {
+        // OWNER-ONLY, per field, and enforced here rather than on the route.
+        //
+        // PATCH /restaurants/me is owner-or-manager and carries every other
+        // setting a manager legitimately edits, so a route-level
+        // `requireOwner` would take those away too. The same shape
+        // `upsertEmployment` uses for wages (staffEmployment.controller.js),
+        // and for the same reason: the distinction is per-field, which a
+        // route gate cannot make. A UI-only gate would be theatre — the
+        // request is one curl away.
+        //
+        // The fence is the only thing standing between a mark and someone
+        // marking from home; widening it is not an operational tweak.
+        const hs = incoming.hrSelfMarking;
+        const storedHr = current?.settings?.hrSelfMarking || {};
+        const out = {};
+        if (hs && typeof hs === 'object' && !Array.isArray(hs)) {
+          if (typeof hs.enabled === 'boolean') out.enabled = hs.enabled;
+          if (hs.fenceMeters !== undefined) {
+            const n = Math.round(Number(hs.fenceMeters));
+            if (!Number.isFinite(n) || n < 1 || n > HR_FENCE_MAX_METERS) {
+              return res.status(400).json({
+                error: `Geofence radius must be between 1 and ${HR_FENCE_MAX_METERS} metres`,
+              });
+            }
+            // Only a CHANGE is owner-gated: the settings section sends both
+            // fields together (patchMe merges `settings` shallowly), so a
+            // manager flipping the enabled switch resends the stored radius
+            // unchanged and must not be refused for it.
+            const storedFence = storedHr.fenceMeters ?? HR_FENCE_DEFAULT_METERS;
+            if (n !== storedFence && req.user?.role !== 'owner') {
+              return res.status(403).json({ error: 'Only the owner can change the geofence radius' });
+            }
+            out.fenceMeters = n;
+          }
+        }
+        // Merged onto what is stored: `settings` itself is merged shallowly
+        // below, so a save carrying one field would otherwise drop the other.
+        incoming.hrSelfMarking = { ...storedHr, ...out };
       }
       if (incoming.cashRegister && typeof incoming.cashRegister === 'object') {
         const validCr = {};
@@ -513,6 +643,9 @@ export async function testPrint(req, res, next) {
       type: variant === 'kot' ? 'kot' : 'receipt',
       printerKey: variant === 'kot' ? 'kot' : 'bill',
       label,
+      // A test print is a diagnostic of THIS printer: never follow a reroute
+      // (owner-approved 2026-09-19), or fixing the printer cannot be checked.
+      skipRedirect: true,
     });
     console.log(`[test-print] Restaurant ${restaurantId} test ${variant} queued`);
     res.json({ success: true, message: `${label} sent` });
@@ -948,20 +1081,43 @@ export async function getPrintAgentStatus(req, res, next) {
     const restaurantId = req.user.restaurantId;
     if (!restaurantId) return res.status(404).json({ error: 'Restaurant not found' });
     const r = await Restaurant.findById(restaurantId)
-      .select('printAgents printAgentStatus')
+      .select('printAgents printAgentStatus hub flags.offlineHub')
       .lean();
     if (!r) return res.status(404).json({ error: 'Restaurant not found' });
 
     const now = Date.now();
-    const arrayAgents = (r.printAgents || []).map((a) => ({
-      agentId: a.agentId || null,
-      deviceLabel: a.deviceLabel || null,
-      platform: a.platform || null,
-      version: a.version || null,
-      printerKeys: a.printerKeys || [],
-      lastSeenAt: a.lastSeenAt || null,
-      connected: !!(a.lastSeenAt && now - new Date(a.lastSeenAt).getTime() < AGENT_STALE_MS),
-    }));
+    const hubAgentId = r.hub?.agentId || null;
+    const hubEnabled = r.flags?.offlineHub === true;
+    const arrayAgents = (r.printAgents || []).map((a) => {
+      const connected = !!(a.lastSeenAt && now - new Date(a.lastSeenAt).getTime() < AGENT_STALE_MS);
+      const isHub = !!(hubAgentId && a.agentId === hubAgentId);
+      return {
+        agentId: a.agentId || null,
+        deviceLabel: a.deviceLabel || null,
+        platform: a.platform || null,
+        version: a.version || null,
+        printerKeys: a.printerKeys || [],
+        lanAddresses: a.lanAddresses || [],
+        lastSeenAt: a.lastSeenAt || null,
+        connected,
+        // --- offline-hub readiness -------------------------------------------
+        // A hub needs BOTH halves to be of any use in a power cut: the dashboard
+        // build to serve (bundleVersion) and the shop's data to serve it with
+        // (snapshotVersion). Reporting them separately, rather than one boolean,
+        // is deliberate — "which half is missing" is the question worth answering,
+        // and a single flag would have hidden it just as thoroughly as having
+        // nothing did.
+        isHub,
+        bundleVersion: a.bundleVersion || null,
+        snapshotVersion: a.snapshotVersion || null,
+        snapshotAt: a.snapshotAt || null,
+        undrainedOps: a.undrainedOps || 0,
+        // Only meaningful for the designated hub; null elsewhere so the UI never
+        // shows a readiness verdict about a plain print agent, which has no bundle
+        // and is not supposed to have one.
+        hubReady: isHub ? !!(hubEnabled && connected && a.bundleVersion && a.snapshotVersion) : null,
+      };
+    });
 
     // Legacy single-field fallback: if no printAgents[] entries but the legacy
     // printAgentStatus subdoc has data, surface it as a single "legacy" agent.
@@ -982,6 +1138,12 @@ export async function getPrintAgentStatus(req, res, next) {
       agents: arrayAgents,
       anyConnected: arrayAgents.some((a) => a.connected),
       totalAgents: arrayAgents.length,
+      hub: {
+        enabled: hubEnabled,
+        agentId: hubAgentId,
+        // The one line worth reading: is this shop actually covered for a power cut?
+        ready: arrayAgents.some((a) => a.hubReady === true),
+      },
     });
   } catch (err) {
     next(err);

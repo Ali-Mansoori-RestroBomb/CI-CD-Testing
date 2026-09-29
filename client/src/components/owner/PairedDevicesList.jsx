@@ -145,6 +145,50 @@ export default function PairedDevicesList({ onPairClick, stations }) {
                     ? `Offline (last seen ${new Date(a.lastSeenAt).toLocaleString('en-IN')})`
                     : 'Never connected'}
                 </div>
+                {/*
+                  Only on the designated hub (hubReady is null elsewhere), and it says
+                  WHICH half is missing rather than a bare "not ready".
+
+                  A hub with no dashboard bundle looks identical to a healthy one on
+                  every other signal on this row — connected, recently seen, right
+                  version. Jalaram's was in exactly that state for weeks and nobody
+                  could tell.
+                */}
+                {a.hubReady !== null && a.hubReady !== undefined && (
+                  <div className="mt-1 text-xs">
+                    {a.hubReady ? (
+                      <span className="inline-flex items-center gap-1 text-green-700">
+                        <svg viewBox="0 0 20 20" fill="currentColor" className="w-3.5 h-3.5" aria-hidden="true">
+                          <path fillRule="evenodd" d="M16.7 5.3a1 1 0 0 1 0 1.4l-7.5 7.5a1 1 0 0 1-1.4 0L3.3 9.7a1 1 0 1 1 1.4-1.4l3.8 3.8 6.8-6.8a1 1 0 0 1 1.4 0Z" clipRule="evenodd" />
+                        </svg>
+                        Offline hub ready — serves the till if the internet drops
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-start gap-1 text-amber-700">
+                        <svg viewBox="0 0 20 20" fill="currentColor" className="w-3.5 h-3.5 mt-px shrink-0" aria-hidden="true">
+                          <path fillRule="evenodd" d="M8.5 3.2a1.7 1.7 0 0 1 3 0l6 10.6a1.7 1.7 0 0 1-1.5 2.6H4a1.7 1.7 0 0 1-1.5-2.6l6-10.6ZM10 7a.9.9 0 0 0-.9.9v3a.9.9 0 0 0 1.8 0v-3A.9.9 0 0 0 10 7Zm0 7.5a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z" clipRule="evenodd" />
+                        </svg>
+                        <span>
+                          Offline hub NOT ready —{' '}
+                          {!a.connected
+                            ? 'this device is offline'
+                            : !a.bundleVersion && !a.snapshotVersion
+                            ? 'it has neither the dashboard nor the shop data yet'
+                            : !a.bundleVersion
+                            ? 'it has not downloaded the dashboard, so it can serve no page during an outage'
+                            : !a.snapshotVersion
+                            ? 'it has the dashboard but no menu/table/staff data'
+                            : 'the offline hub feature is switched off'}
+                        </span>
+                      </span>
+                    )}
+                  </div>
+                )}
+                {a.isHub && a.undrainedOps > 0 && (
+                  <div className="mt-1 text-xs text-amber-700">
+                    {a.undrainedOps} order{a.undrainedOps === 1 ? '' : 's'} still held on this machine, not yet in the cloud
+                  </div>
+                )}
                 {editingId === a.agentId ? (
                   <div className="mt-2 space-y-2">
                     <input

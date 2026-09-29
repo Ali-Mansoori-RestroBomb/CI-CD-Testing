@@ -340,7 +340,7 @@ export const TIERS = [
 export const PRICING_FAQS = [
   {
     q: 'Why is the full price not on this page?',
-    a: `Because the honest answer depends on what you run, and a table would have to guess. ${PRICE_LINE} is the floor, and the rest is fifteen minutes on a call where we look at your outlet, your menu and your channels and give you one number for the year. If that number is more than you want to spend, we will say so rather than sell you the tier down and watch it not work.`,
+    a: `Because the honest answer depends on what you run, and a table would have to guess. {priceLine} is the floor, and the rest is fifteen minutes on a call where we look at your outlet, your menu and your channels and give you one number for the year. If that number is more than you want to spend, we will say so rather than sell you the tier down and watch it not work.`,
   },
   {
     q: 'Is it per outlet or per device?',

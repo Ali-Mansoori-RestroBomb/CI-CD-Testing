@@ -29,6 +29,7 @@ const ALL_FALSE = {
   captainApp: false,
   whatsappKitchenAlerts: false,
   inventory: false,
+  hr: false,
   shiftReports: false,
   splitBill: false,
   profitabilityAnalytics: false,
@@ -100,6 +101,7 @@ export const PLAN_FEATURES = {
     captainApp: false,
     whatsappKitchenAlerts: false,
     inventory: true,
+    hr: true,
     shiftReports: true,
     splitBill: true,
     profitabilityAnalytics: false,
@@ -140,6 +142,7 @@ export const PLAN_FEATURES = {
     captainApp: true,
     whatsappKitchenAlerts: true,
     inventory: true,
+    hr: true,
     shiftReports: true,
     splitBill: true,
     profitabilityAnalytics: true,
@@ -180,6 +183,7 @@ export const PLAN_FEATURES = {
     captainApp: true,
     whatsappKitchenAlerts: true,
     inventory: true,
+    hr: true,
     shiftReports: true,
     splitBill: true,
     profitabilityAnalytics: true,
@@ -241,6 +245,7 @@ const CLOUD_GROWTH_OVERRIDES = {
   ...CLOUD_STARTER_OVERRIDES,
   analytics: true,
   inventory: true,
+  hr: true,
   upsell: true,
   repeatCustomer: true,
   loyaltyProgram: true,
@@ -261,6 +266,7 @@ const CLOUD_PRO_OVERRIDES = {
   purchaseSuggestions: true,
   brainAsk: true,
   deadHourOffers: true,
+  hr: true,
 };
 
 /** India prices: monthly (INR). Yearly = 10 × monthly (2 months free). */
@@ -331,6 +337,7 @@ const CAFE_GROWTH_OVERRIDES = {
   captainApp: false,
   whatsappKitchenAlerts: false,
   inventory: true,
+  hr: true,
   shiftReports: true,
   splitBill: true,
   profitabilityAnalytics: false,
@@ -389,6 +396,7 @@ const QSR_GROWTH_OVERRIDES = {
   deadHourOffers: true,
   brainExpectedStock: true,
   brainSuggestedPar: true,
+  hr: true,
 };
 
 const QSR_PRO_OVERRIDES = {
@@ -407,6 +415,7 @@ const QSR_PRO_OVERRIDES = {
   deadHourOffers: true,
   brainExpectedStock: true,
   brainSuggestedPar: true,
+  hr: true,
 };
 
 /** Template key → { tier, featureOverrides, label, monthlyPrice, yearlyPrice }. */

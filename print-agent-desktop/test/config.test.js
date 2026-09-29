@@ -69,4 +69,46 @@ describe('config migration', () => {
     const cfg = configModule.readConfigWithPrinters();
     assert.deepEqual(cfg.printers, {});
   });
+
+  // Jalaram, 2026-09-04. `serverUrl` is joined with paths that already start with '/'
+  // in five places. One stored trailing slash made every one of them build
+  // "https://host//api/v1/..." — a 404 — and the hub never downloaded the dashboard, so
+  // an outage would have left every tablet with no page to load. It was fixed at one
+  // call site at a time until it was fixed here, at the only place the value enters.
+  test('a stored trailing slash never reaches a caller', () => {
+    fs.writeFileSync(path.join(tmpDir, 'config.json'), JSON.stringify({
+      serverUrl: 'https://app.restrobomb.com/',
+      agentToken: 'tok-abc',
+    }, null, 2));
+
+    assert.equal(configModule.readConfig().serverUrl, 'https://app.restrobomb.com');
+  });
+
+  test('several trailing slashes and stray whitespace go too', () => {
+    fs.writeFileSync(path.join(tmpDir, 'config.json'), JSON.stringify({
+      serverUrl: '  https://app.restrobomb.com///  ',
+      agentToken: 'tok-abc',
+    }, null, 2));
+
+    assert.equal(configModule.readConfig().serverUrl, 'https://app.restrobomb.com');
+  });
+
+  test('writeConfig cleans it on the way in, so the file on disk is clean too', () => {
+    // The pairing response and the setup form both hand us whatever the server sent or
+    // a human typed. Anything reading config.json directly must not inherit the bug.
+    configModule.writeConfig({ serverUrl: 'https://app.restrobomb.com/', agentToken: 't' });
+
+    const onDisk = JSON.parse(fs.readFileSync(path.join(tmpDir, 'config.json'), 'utf-8'));
+    assert.equal(onDisk.serverUrl, 'https://app.restrobomb.com');
+  });
+
+  test('an empty serverUrl falls back to the default rather than becoming ""', () => {
+    // '' would build "/api/v1/..." — a relative URL that fetch rejects outright, which
+    // is a worse failure than the doubled slash and just as silent.
+    fs.writeFileSync(path.join(tmpDir, 'config.json'), JSON.stringify({
+      serverUrl: '', agentToken: 'tok-abc',
+    }, null, 2));
+
+    assert.ok(configModule.readConfig().serverUrl.startsWith('https://'));
+  });
 });

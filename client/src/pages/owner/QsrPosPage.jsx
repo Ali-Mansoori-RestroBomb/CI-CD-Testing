@@ -14,8 +14,11 @@ import { hasPlanFeature } from '../../config/plans.js';
 import { getLabels } from '../../utils/labels.js';
 import { isValidPhone, isValidCustomerName } from '../../utils/phone.js';
 import { getDeviceId } from '../../services/offlineDevice.js';
+import useCartHandoff from '../../hooks/useCartHandoff.js';
+import { CART_SURFACES } from '../../services/cartHandoff.js';
 import TreeFlowBuilder from './TreeFlowBuilder.jsx';
 import ItemPickerSheet from './spotmap/ItemPickerSheet.jsx';
+import SettleSheet from './spotmap/SettleSheet.jsx';
 import B2BInvoiceFields from '../../components/billing/B2BInvoiceFields.jsx';
 import { gstOnBase } from '../../utils/orderBill.js';
 import { rupees2 } from '../../utils/money.js';
@@ -64,6 +67,39 @@ export function mergeIncomingOrder(list = [], order) {
   return incomingSelfOrders(belongs ? [...rest, order] : rest);
 }
 
+/** Fast POS "Send Bill" (settings.fastPos.billOnRequest): statuses a counter/
+ *  takeaway order can sit in while still awaiting its bill or its payment. Wider
+ *  than INCOMING_ACTIVE on purpose — 'served' belongs here (the whole point is a
+ *  diner who has finished eating and is now asking for the bill), but that status
+ *  is deliberately excluded from the self-order Incoming strip above. */
+const BILLS_ACTIVE = new Set(['received', 'preparing', 'ready', 'served']);
+
+/**
+ * Unpaid, staff-punched (not self_qr — that's the Incoming strip's job) counter/
+ * delivery orders: the queue a cashier works the "Send Bill" / "Settle" flow off
+ * of. Bills already sent (billRequestedAt set) sort first — that's the part of
+ * the queue actually waiting on the cashier right now.
+ */
+export function billsAwaitingOrders(orders = []) {
+  return orders
+    .filter((o) => o.intake !== 'self_qr' && BILLS_ACTIVE.has(o.status) && o.payment?.status !== 'paid')
+    .sort((a, b) => {
+      const ar = a.billRequestedAt ? 1 : 0;
+      const br = b.billRequestedAt ? 1 : 0;
+      if (ar !== br) return br - ar;
+      return (b.createdAt > a.createdAt ? 1 : b.createdAt < a.createdAt ? -1 : 0);
+    });
+}
+
+/** Fold ONE socket-delivered order into the bills list — same in-place-apply
+ *  reasoning as mergeIncomingOrder above (see its comment). */
+export function mergeBillsOrder(list = [], order) {
+  if (!order?._id) return list;
+  const rest = list.filter((o) => String(o._id) !== String(order._id));
+  const belongs = order.intake !== 'self_qr' && BILLS_ACTIVE.has(order.status) && order.payment?.status !== 'paid';
+  return billsAwaitingOrders(belongs ? [...rest, order] : rest);
+}
+
 export default function QsrPosPage() {
   const user = useAuthStore((s) => s.user);
   const restaurantId = user?.restaurantId;
@@ -72,6 +108,10 @@ export default function QsrPosPage() {
   const [restaurant, setRestaurant] = useState(null);
   const [incomingOrders, setIncomingOrders] = useState([]);
   const [settlingId, setSettlingId] = useState(null);
+  // Fast POS "Send Bill" (settings.fastPos.billOnRequest) — see billsAwaitingOrders.
+  const [billsOrders, setBillsOrders] = useState([]);
+  const [sendingBillId, setSendingBillId] = useState(null);
+  const [billsSettleOrder, setBillsSettleOrder] = useState(null);
   const [gateLoading, setGateLoading] = useState(true);
   const [menuItems, setMenuItems] = useState([]);
   const [frequentItems, setFrequentItems] = useState([]);
@@ -98,12 +138,31 @@ export default function QsrPosPage() {
   const labels = getLabels(restaurant?.segment);
   const captureCustomer = restaurant?.settings?.fastPos?.captureCustomer ?? true;
   const showImages = restaurant?.settings?.fastPos?.showImages ?? false;
+  const billOnRequest = restaurant?.settings?.fastPos?.billOnRequest === true;
   const deliveryAvailable = (restaurant?.settings?.deliveryEnabled === true || restaurant?.segment === 'cloud_kitchen') && hasPlanFeature(restaurant, 'delivery');
   const [delivery, setDelivery] = useState({ address: '', landmark: '', pinCode: '', phone: '' });
   const [deliveryFee, setDeliveryFee] = useState('');
   const [deliveryEta, setDeliveryEta] = useState(null);
   const [deliveryNote, setDeliveryNote] = useState('');
   const [checkingDelivery, setCheckingDelivery] = useState(false);
+
+  /**
+   * The cart travels to the hub when the network drops mid-order, and comes back
+   * out of the URL fragment on arrival. The switch is automatic and has no
+   * countdown (spec §3), so without this a till with a queue in front of it loses
+   * the order it was halfway through typing. The customer row rides along because
+   * it was typed on the same screen and is just as lost otherwise.
+   */
+  useCartHandoff(
+    CART_SURFACES.qsrPos,
+    { items: cart, isTakeaway, customerName, customerPhone },
+    useCallback((handed) => {
+      setCart(handed.items || []);
+      setIsTakeaway(!!handed.isTakeaway);
+      setCustomerName(handed.customerName || '');
+      setCustomerPhone(handed.customerPhone || '');
+    }, []),
+  );
 
   useEffect(() => {
     if (!restaurantId) return;
@@ -173,6 +232,34 @@ export default function QsrPosPage() {
     };
   }, [socket, restaurantId, fetchIncoming]);
 
+  // Fast POS "Send Bill" (settings.fastPos.billOnRequest) — off for everyone until
+  // an outlet's owner turns it on. No-ops entirely when off, so this changes
+  // nothing for a store that never asked for it. Wider status net than
+  // fetchIncoming above: 'served' belongs here (the whole point is a diner who has
+  // finished eating and is now asking for the bill).
+  const fetchBills = useCallback(() => {
+    if (!restaurantId || !billOnRequest) return Promise.resolve();
+    return axios
+      .get(`/restaurants/${restaurantId}/orders`, { params: { scope: 'counter', status: 'received,preparing,ready,served', limit: 50 } })
+      .then(({ data }) => setBillsOrders(billsAwaitingOrders(data?.orders || [])))
+      .catch(() => {});
+  }, [restaurantId, billOnRequest]);
+
+  useEffect(() => { fetchBills(); }, [fetchBills]);
+
+  useEffect(() => {
+    if (!socket || !restaurantId || !billOnRequest) return;
+    const apply = (order) => setBillsOrders((list) => mergeBillsOrder(list, order));
+    socket.on('order:new', apply);
+    socket.on('order:updated', apply);
+    socket.on('connect', fetchBills);
+    return () => {
+      socket.off('order:new', apply);
+      socket.off('order:updated', apply);
+      socket.off('connect', fetchBills);
+    };
+  }, [socket, restaurantId, billOnRequest, fetchBills]);
+
   // Pull-to-refresh: /qsr-pos routes under OwnerLayout, whose AppLayout puts the page
   // inside `<main class="flex-1 overflow-auto">` — the document itself never scrolls,
   // the item grid does. So the gesture must scope to that container, not the page.
@@ -181,7 +268,10 @@ export default function QsrPosPage() {
   // short-circuit on the first rejection and settle the indicator while the other
   // request was still running. customer-pwa made the same call for the same reason.
   const posScrollRef = useRef(null);
-  const refreshPos = useCallback(() => Promise.allSettled([fetchTables(), fetchIncoming()]), [fetchTables, fetchIncoming]);
+  const refreshPos = useCallback(
+    () => Promise.allSettled([fetchTables(), fetchIncoming(), fetchBills()]),
+    [fetchTables, fetchIncoming, fetchBills],
+  );
   const pull = usePullToRefresh(refreshPos, { scrollRef: posScrollRef });
 
   const settleIncoming = useCallback((orderId) => {
@@ -193,6 +283,28 @@ export default function QsrPosPage() {
       .catch(() => {})
       .finally(() => setSettlingId(null));
   }, [restaurantId, settlingId, fetchIncoming]);
+
+  // Send Bill: prints the bill and stamps billRequestedAt — does NOT settle.
+  // Re-tappable on purpose (the cashier taps it again if the paper ran out).
+  const sendBill = useCallback((orderId) => {
+    if (!restaurantId || sendingBillId) return;
+    setSendingBillId(orderId);
+    axios
+      .post(`/restaurants/${restaurantId}/orders/${orderId}/request-bill`, {})
+      .then(() => fetchBills())
+      .catch((err) => alert(err?.response?.data?.error || 'Could not send the bill'))
+      .finally(() => setSendingBillId(null));
+  }, [restaurantId, sendingBillId, fetchBills]);
+
+  // Settle a bill from the "Bills" strip — same endpoint + payload shape
+  // OrdersPage's own SettleSheet integration uses (settleOrder there).
+  const settleBillsOrder = useCallback((orderId, payment) => {
+    if (!restaurantId) return;
+    axios
+      .post(`/restaurants/${restaurantId}/orders/${orderId}/settle`, payment)
+      .then(() => { setBillsSettleOrder(null); fetchBills(); })
+      .catch((err) => alert(err?.response?.data?.error || 'Could not settle the bill'));
+  }, [restaurantId, fetchBills]);
 
   const categoryOrder = restaurant?.settings?.categoryOrder;
   const categories = useMemo(() => {
@@ -902,6 +1014,47 @@ export default function QsrPosPage() {
               </div>
             </div>
           )}
+          {billOnRequest && billsOrders.length > 0 && (
+            <div className="shrink-0 border-b border-amber-100 bg-amber-50/60 px-3 py-2 sm:px-4">
+              <p className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-amber-800">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" /><path d="M14 2v6h6" /><path d="M9 13h6" /><path d="M9 17h6" />
+                </svg>
+                Bills
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {billsOrders.map((o) => {
+                  const sent = !!o.billRequestedAt;
+                  return (
+                    <div key={o._id} className="flex items-center gap-2 rounded-lg border border-amber-200 bg-white px-2.5 py-1.5 shadow-sm">
+                      <span className="text-sm font-bold text-gray-900">#{o.tokenNumber || o.orderNumber}</span>
+                      <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${sent ? 'bg-amber-100 text-amber-700' : 'bg-gray-100 text-gray-600'}`}>
+                        {sent ? `SENT · ₹${o.total ?? 0}` : `₹${o.total ?? 0}`}
+                      </span>
+                      {sent ? (
+                        <button
+                          type="button"
+                          onClick={() => setBillsSettleOrder(o)}
+                          className="rounded-full bg-green-600 px-2.5 py-0.5 text-[10px] font-semibold text-white transition hover:bg-green-700"
+                        >
+                          Settle
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => sendBill(o._id)}
+                          disabled={sendingBillId === o._id}
+                          className="rounded-full bg-amber-600 px-2.5 py-0.5 text-[10px] font-semibold text-white transition hover:bg-amber-700 disabled:opacity-50"
+                        >
+                          {sendingBillId === o._id ? '…' : 'Send Bill'}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
           {isNarrow && modeBar}
           {captureCustomer && (
             <div className="shrink-0 border-b bg-white px-3 py-2 sm:px-4">
@@ -1161,6 +1314,32 @@ export default function QsrPosPage() {
                 </button>
               </div>
             </div>
+          )}
+
+          {billsSettleOrder && (
+            <SettleSheet
+              mode="order"
+              restaurantId={restaurantId}
+              table={{ tableId: null, tableNumber: billsSettleOrder.tokenNumber || billsSettleOrder.orderNumber }}
+              lineItems={(billsSettleOrder.items || []).map((it) => ({ name: it.name, quantity: it.quantity, price: it.price }))}
+              total={billsSettleOrder.total}
+              orderDiscountApplied={billsSettleOrder.discountAmount || 0}
+              discounts={[]}
+              upiId={restaurant?.paymentConfig?.upiId || null}
+              primaryLabel="Settle & print bill"
+              customerName={billsSettleOrder.customerName || undefined}
+              customerPhone={billsSettleOrder.customerPhone || undefined}
+              offers={[]}
+              onConfirm={(payment, manualDiscount, offerPayload) => {
+                const extra = offerPayload?.offerId
+                  ? { offerId: offerPayload.offerId, ...(offerPayload.offerCode ? { offerCode: offerPayload.offerCode } : {}) }
+                  : manualDiscount
+                    ? { manualDiscount }
+                    : {};
+                settleBillsOrder(billsSettleOrder._id, { ...payment, ...extra });
+              }}
+              onClose={() => setBillsSettleOrder(null)}
+            />
           )}
         </div>
       )}

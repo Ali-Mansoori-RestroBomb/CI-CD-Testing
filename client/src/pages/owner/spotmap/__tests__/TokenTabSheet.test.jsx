@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import TokenTabSheet from '../TokenTabSheet.jsx';
+import { useAuthStore } from '../../../../store/authStore.js';
 
 const post = vi.fn(() => Promise.resolve({ data: {} }));
 const patch = vi.fn(() => Promise.resolve({ data: {} }));
@@ -100,6 +101,13 @@ describe('TokenTabSheet', () => {
       { reason: 'other', reasonNote: 'flash_pos_void' },
     ));
     await waitFor(() => expect(p.onRefresh).toHaveBeenCalled());
+  });
+
+  it('offers no remove control for a captain', () => {
+    useAuthStore.setState({ user: { role: 'captain' } });
+    render(<TokenTabSheet {...props()} />);
+    expect(screen.queryByLabelText(/remove Veg Roll/i)).toBeNull();
+    useAuthStore.setState({ user: null });
   });
 
   it('shows a voided line struck through and offers no remove for it', () => {

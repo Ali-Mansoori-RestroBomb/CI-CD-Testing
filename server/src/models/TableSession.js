@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import readCacheInvalidation from './plugins/readCacheInvalidation.js';
 
 const { Schema } = mongoose;
 
@@ -16,6 +17,16 @@ const ManualDiscountSchema = new Schema(
     discountType: { type: String, enum: ['percentage', 'fixed'] },
     value: { type: Number },
     amount: { type: Number },
+    /**
+     * Cap on a percentage discount — the "up to ₹100" half of a "10% up to ₹100" preset.
+     * computeSessionBill has always applied this cap (see its manualDiscount branch) and
+     * both Order.manualDiscount and the preset itself store it; only this schema omitted
+     * it, so a cap set on a SESSION was silently dropped on save and the customer got the
+     * uncapped percentage. Online that never showed, because applyDiscountPreset pre-caps
+     * and stores a plain `fixed`; the offline settle path sends the preset as-is and
+     * relies on the cap being honoured here.
+     */
+    maxAmount: { type: Number },
     /** Human-readable preset label (e.g. "10% off") — surfaced on the bill + Orders drawer. */
     presetName: { type: String },
     reason: {
@@ -52,7 +63,8 @@ const TableSessionSchema = new Schema(
     endedAt: { type: Date },
     closedBy: { type: String },
     billRequestedAt: { type: Date },
-    /** bcrypt hash of ownerToken issued at creation; used to prove session ownership on resume */
+    /** Hash of the ownerToken issued at creation (`sha256:<hex>`, or bcrypt `$2…` for sessions
+     *  opened before PERF-032); used to prove session ownership on resume. utils/ownerToken.js. */
     ownerTokenHash: { type: String },
     partySize: { type: Number },
     /** Bill / invoice: walk-in guest for this session (owner-entered). */
@@ -78,6 +90,17 @@ const TableSessionSchema = new Schema(
 
 TableSessionSchema.index({ restaurantId: 1, tableId: 1, endedAt: 1 });
 TableSessionSchema.index({ endedAt: 1, lastActivityAt: 1 });
+// PERF-011: the today report, the sales report and the waitlist's dining-time
+// learner all ask "this restaurant's sessions started in [from, to)". The only
+// restaurantId-led index continues with tableId, so each of those read every
+// session the restaurant ever had.
+TableSessionSchema.index({ restaurantId: 1, startedAt: -1 });
+// getCurrentShift (Cash Register) filters by exactly this shape on every
+// load and every order-event refresh — see
+// docs/superpowers/plans/2026-09-06-cash-register-perf.md. Not unique, so
+// (unlike uniq_open_session_per_table below) autoIndex can build this safely
+// even with pre-existing duplicate open sessions in prod.
+TableSessionSchema.index({ restaurantId: 1, 'payment.status': 1, 'payment.paidAt': 1 });
 // At most ONE open session per table — bulletproofs the upsert against the
 // find-then-create race that produced duplicate open sessions. Partial filter
 // matches open sessions (endedAt absent/null); closed sessions (endedAt set) are
@@ -88,5 +111,8 @@ TableSessionSchema.index(
   { restaurantId: 1, tableId: 1 },
   { unique: true, partialFilterExpression: { endedAt: null }, name: 'uniq_open_session_per_table' }
 );
+
+// Shared board reads (services/readCoalescer.js) are invalidated on every write.
+TableSessionSchema.plugin(readCacheInvalidation);
 
 export default mongoose.model('TableSession', TableSessionSchema);

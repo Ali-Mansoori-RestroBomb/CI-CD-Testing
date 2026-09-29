@@ -110,7 +110,7 @@ function ymd(date) {
 }
 
 export async function buildPnlPeriod(restaurantId, fromYmd, toYmd) {
-  const restaurant = await Restaurant.findById(restaurantId).lean();
+  const restaurant = await Restaurant.findById(restaurantId).select('settings').lean();
   if (!restaurant) throw new Error('Restaurant not found');
   const tz = restaurant.settings?.timezone || 'Asia/Kolkata';
   const gstRate = Number(restaurant.settings?.gstRatePercent) || 0;
@@ -118,9 +118,12 @@ export async function buildPnlPeriod(restaurantId, fromYmd, toYmd) {
   const { start } = dateRangeInTZ(fromYmd, tz, undefined, offset);
   const { end } = dateRangeInTZ(toYmd, tz, undefined, offset);
 
-  const revenue = await computePnlRevenue(restaurantId, start, end, tz, gstRate);
-  const costs = await computePnlCosts(restaurantId, start, end);
-  const recipe = await computeRecipeCogs(restaurantId, start, end);
+  // All three are independent reads over the same window — no ordering dependency.
+  const [revenue, costs, recipe] = await Promise.all([
+    computePnlRevenue(restaurantId, start, end, tz, gstRate),
+    computePnlCosts(restaurantId, start, end),
+    computeRecipeCogs(restaurantId, start, end),
+  ]);
 
   const netSales = revenue.netSales;
   const cogs = costs.cogs;
@@ -153,8 +156,10 @@ export async function buildPnlPeriod(restaurantId, fromYmd, toYmd) {
 }
 
 export async function buildPnlReport(restaurantId, fromYmd, toYmd, { compare = false } = {}) {
-  const current = await buildPnlPeriod(restaurantId, fromYmd, toYmd);
-  if (!compare) return { current, previous: null, deltas: null };
+  if (!compare) {
+    const current = await buildPnlPeriod(restaurantId, fromYmd, toYmd);
+    return { current, previous: null, deltas: null };
+  }
 
   // Equal-length window ending the day before `from`.
   const fromMs = Date.parse(`${fromYmd}T00:00:00Z`);
@@ -162,7 +167,12 @@ export async function buildPnlReport(restaurantId, fromYmd, toYmd, { compare = f
   const lenDays = Math.round((toMs - fromMs) / MS_PER_DAY); // diff in calendar days (Apr1->Apr30 = 29); used as offset so the previous window is equal length
   const prevTo = new Date(fromMs - MS_PER_DAY);
   const prevFrom = new Date(prevTo.getTime() - lenDays * MS_PER_DAY);
-  const previous = await buildPnlPeriod(restaurantId, ymd(prevFrom), ymd(prevTo));
+
+  // current/previous are independent periods — no ordering dependency.
+  const [current, previous] = await Promise.all([
+    buildPnlPeriod(restaurantId, fromYmd, toYmd),
+    buildPnlPeriod(restaurantId, ymd(prevFrom), ymd(prevTo)),
+  ]);
 
   const deltas = {
     netSales: current.netSales - previous.netSales,

@@ -6,6 +6,12 @@ const schema = new mongoose.Schema({
   purpose: { type: String, enum: ['platform', 'restaurant'], required: true },
   phone: { type: String, default: '' },
   status: { type: String, enum: ['connecting', 'qr', 'connected', 'cooling', 'logged_out', 'banned'], default: 'connecting' },
+  // Latest unscanned QR string (or null). Persisted, not just held in the linking
+  // worker's memory: the app runs PM2 cluster mode, so a browser's polling
+  // GET /whatsapp/qr requests are load-balanced across every worker — one that
+  // never handled the link request has no in-memory copy of it at all. See
+  // sessionManagerQrCluster.test.js.
+  qr: { type: String, default: null },
   linkedAt: { type: Date, default: null },
   warmup: {
     dailyCount: { type: Number, default: 0 },

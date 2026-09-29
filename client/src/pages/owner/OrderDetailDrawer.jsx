@@ -216,6 +216,10 @@ function VoidItemForm({ sources, formId, isSettled, restaurantId, onSuccess, onC
   // needsPassword starts true for proactively-known settled orders;
   // flips true reactively when server responds 403 (session-settled case).
   const [needsPassword, setNeedsPassword] = useState(isSettled);
+  // "Refund" is a separate choice from a plain void (e.g. a goodwill comp
+  // needs no refund) — only meaningful once the order is settled/paid, and
+  // gated server-side to manager-or-higher (or a store-granted role).
+  const [refund, setRefund] = useState(false);
 
   async function handleConfirm() {
     setError('');
@@ -231,13 +235,21 @@ function VoidItemForm({ sources, formId, isSettled, restaurantId, onSuccess, onC
           reason,
           reasonNote: note.trim() || undefined,
           password:   needsPassword ? password : undefined,
+          refund:     needsPassword && refund ? true : undefined,
         });
       }
       onSuccess(result);
     } catch (err) {
       const status  = err?.response?.status;
-      const message = err?.response?.data?.error || '';
-      if (status === 403) {
+      const data     = err?.response?.data || {};
+      const message = data.error || '';
+      if (data.code === 'REFUND_ROLE_REQUIRED') {
+        // Password was correct — the acting user just isn't allowed to
+        // approve a refund. Uncheck it so a retry (plain void, or asking a
+        // manager to do it) doesn't just repeat the same refusal.
+        setRefund(false);
+        setError(message || 'Only a manager or higher can approve a refund.');
+      } else if (status === 403) {
         // Server says password required (order is session-settled).
         // Reveal the password field and prompt the user to re-submit.
         setNeedsPassword(true);
@@ -306,6 +318,20 @@ function VoidItemForm({ sources, formId, isSettled, restaurantId, onSuccess, onC
         </div>
       )}
 
+      {/* Refund — only meaningful once the order is settled; a manager approval
+          check happens server-side, this is just the customer's own request. */}
+      {needsPassword && (
+        <label className="flex items-center gap-2 text-[12px] text-gray-600">
+          <input
+            type="checkbox"
+            checked={refund}
+            onChange={(e) => setRefund(e.target.checked)}
+            className="h-3.5 w-3.5 rounded border-gray-300 text-red-600 focus:ring-red-300"
+          />
+          Refund this item to the customer (needs manager approval)
+        </label>
+      )}
+
       {error && (
         <p className="text-[12px] text-red-600">{error}</p>
       )}
@@ -361,6 +387,10 @@ export default function OrderDetailDrawer({
   );
   const canReconcile = (role === 'owner' || role === 'manager') && order?.status !== 'cancelled';
   const canViewHistory = role === 'owner' || role === 'manager';
+  // Server gate: requireOrderCancel (auth.middleware.js) — a captain runs the
+  // floor, not the books, so cancelling a whole order or voiding a line is not
+  // theirs to do.
+  const canCancel = role !== 'captain';
   // Whole-order cancel flow (shared hook — settled-password gate + inventory restore).
   const cancel = useCancelOrder({
     restaurantId,
@@ -612,7 +642,7 @@ export default function OrderDetailDrawer({
                             </svg>
                             Voided
                           </span>
-                        ) : (
+                        ) : canCancel ? (
                           /* Cancel control — 44×44 hit area via p-2.5 (10px padding around 24px icon).
                              On a consolidated line this cancels every unit it represents. */
                           <button
@@ -633,7 +663,7 @@ export default function OrderDetailDrawer({
                               <path strokeLinecap="round" d="M6 18 18 6M6 6l12 12" />
                             </svg>
                           </button>
-                        )}
+                        ) : null}
                       </div>
                     </div>
 
@@ -879,7 +909,7 @@ export default function OrderDetailDrawer({
               </button>
             )}
             {printerActions?.(order)}
-            {canCancelOrder(order) && (
+            {canCancel && canCancelOrder(order) && (
               <button
                 onClick={() => cancel.open(order)}
                 className="rounded-full border border-red-200 bg-red-50 px-5 py-2 text-[13px] font-medium text-red-700 transition hover:bg-red-100"

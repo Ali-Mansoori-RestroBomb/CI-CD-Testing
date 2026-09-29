@@ -16,7 +16,10 @@ export async function linkPlatform(req, res, next) {
 export async function getPlatformQr(req, res, next) {
   try {
     const { status } = await whatsappGateway.getStatus(PLATFORM_INSTANCE_KEY);
-    res.json({ qr: sessionManager.getQr(PLATFORM_INSTANCE_KEY), status });
+    // getQr is async — see sessionManagerQrCluster.test.js (BUG-012): it reads
+    // Mongo, not just this worker's own memory, since a poll can land on a
+    // different cluster worker than the one that generated the QR.
+    res.json({ qr: await sessionManager.getQr(PLATFORM_INSTANCE_KEY), status });
   } catch (err) { next(err); }
 }
 

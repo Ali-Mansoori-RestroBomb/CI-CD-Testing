@@ -4,6 +4,7 @@
  */
 
 import { createElement } from 'react';
+import { mergeBillLines } from './billLines.js';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { QRCodeSVG } from 'qrcode.react';
 
@@ -206,7 +207,8 @@ export function printOrderReceiptViaBrowser(order, restaurant, type = 'order') {
   const gstin = layout.showGSTIN !== false ? r.gstin : null;
   const typeLabel = order.isTakeaway ? 'TAKE AWAY' : order.orderType === 'delivery' ? 'DELIVERY' : order.orderType === 'counter' ? 'COUNTER' : 'DINE IN';
 
-  const items = order.items || [];
+  // One line per dish, not one per punch — see billLines.js.
+  const items = mergeBillLines(order.items);
   let totalQty = 0;
   const lines = items
     .map((item) => {
@@ -276,8 +278,10 @@ export function printInvoiceViaBrowser(bill, restaurant) {
   const gst = bill.gstBreakdown || bd;
 
   let totalQty = 0;
-  const lines = (bill.orders || [])
-    .flatMap((order) => order.items || [])
+  const sessionItems = (bill.orders || [])
+    .flatMap((order) => order.items || []);
+  // One line per dish across every round — see billLines.js.
+  const lines = mergeBillLines(sessionItems)
     .map((item) => {
       if (item?.billAdjustment?.voided) {
         return `<div class="row muted"><span>${escapeHtml(item.name)} (void)</span><span>${formatMoney(0, currency)}</span></div>`;

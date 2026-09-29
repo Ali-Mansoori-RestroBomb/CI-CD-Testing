@@ -26,6 +26,17 @@ const schema = new mongoose.Schema({
   tableId: { type: mongoose.Schema.Types.ObjectId, ref: 'Table', default: null },
   clientTs: { type: Date },
   appliedAt: { type: Date, default: Date.now },
+  /**
+   * Who actually performed this write — a hub-origin op's real staff member
+   * (offline.controller.js's `actorFor`, stamped by the hub at write time, never
+   * from a request body a client could spoof). String, not an ObjectId ref: the
+   * owner's roster row uses the restaurant id as its own `id`
+   * (hubSnapshot.controller.js), so this is not always a Staff document id.
+   * Null for the direct staff replay route, whose own req.user (the session)
+   * is already the audited actor and needs no separate row here.
+   */
+  staffId: { type: String, default: null },
+  staffRole: { type: String, default: null },
 });
 
 schema.index({ restaurantId: 1, clientOpId: 1 }, { unique: true });

@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import readCacheInvalidation from './plugins/readCacheInvalidation.js';
 
 const { Schema } = mongoose;
 
@@ -29,5 +30,8 @@ const WaitlistEntrySchema = new Schema(
 );
 
 WaitlistEntrySchema.index({ restaurantId: 1, status: 1, createdAt: 1 });
+
+// Shared board reads (services/readCoalescer.js) are invalidated on every write.
+WaitlistEntrySchema.plugin(readCacheInvalidation);
 
 export default mongoose.model('WaitlistEntry', WaitlistEntrySchema);

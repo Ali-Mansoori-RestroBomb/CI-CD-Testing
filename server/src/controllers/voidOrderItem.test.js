@@ -34,6 +34,7 @@ let app;
 
 const OWNER_PASSWORD = 'OwnerPass123!';
 const MANAGER_PASSWORD = 'ManagerPass123!';
+const CASHIER_PASSWORD = 'CashierPass123!';
 
 // Item prices
 const PRICE_A = 100;
@@ -100,15 +101,15 @@ describe('voidOrderItem', () => {
       async (req, _res, next) => {
         try {
           const role = req.headers['x-user-role'] || 'owner';
-          if (role === 'manager') {
+          if (role === 'manager' || role === 'cashier') {
             const staffDoc = await Staff.findOne({
               restaurantId: req.params.restaurantId,
-              role: 'manager',
+              role,
             }).lean();
             req.user = {
               id: staffDoc?._id?.toString() || new mongoose.Types.ObjectId().toString(),
-              email: staffDoc?.email || 'manager@test.com',
-              role: 'manager',
+              email: staffDoc?.email || `${role}@test.com`,
+              role,
               restaurantId: req.params.restaurantId,
             };
           } else {
@@ -196,6 +197,15 @@ describe('voidOrderItem', () => {
       passwordHash: managerHash,
       name: 'Manager',
       role: 'manager',
+    });
+
+    const cashierHash = await hashPassword(CASHIER_PASSWORD);
+    await Staff.create({
+      restaurantId: restaurant._id,
+      email: 'cashier-' + Math.random().toString(36).slice(2) + '@test.com',
+      passwordHash: cashierHash,
+      name: 'Cashier',
+      role: 'cashier',
     });
 
     const table = await Table.create({
@@ -329,6 +339,57 @@ describe('voidOrderItem', () => {
       const updated = await Order.findById(order._id).lean();
       assert.equal(updated.status, 'cancelled', 'empty round cancelled');
       assert.equal(updated.items.length, 0, 'item pulled');
+    } finally { server.close(); }
+  });
+
+  /**
+   * Regression: cancelOrder already frees the spot when a cancel leaves no
+   * billable orders (step 8, "Free the spot"); decrementOrderItem never did
+   * the same. A captain removing the only item on a table's only round left
+   * the TableSession open forever — invisible on the spot map (no live
+   * orders, looks free), but still `endedAt: null` in the database, which is
+   * ALL the midnight token-rollover sweep checks. Confirmed live at Jalaram
+   * on 2026-09-08/09: one such table (P-1, cancelled 13:57 IST) was rolled
+   * into the next business day and silently took token #1, so the visible
+   * numbering for the day started at #2 — nobody had done anything wrong,
+   * a phantom table nobody could see or find had simply taken the slot.
+   */
+  it('decrement: cancelling the session\'s only live round closes the session too — same as cancelOrder', async () => {
+    // seed() attaches its own two-item order to this session — cancel it first
+    // so the "Solo" order below really is the session's only live round, same
+    // as it genuinely was for the Jalaram table this bug was found on.
+    const { restaurant, table, session, order: seedOrder } = await seed();
+    await Order.updateOne({ _id: seedOrder._id }, { $set: { status: 'cancelled' } });
+    const order = await Order.create({ restaurantId: restaurant._id, tableId: table._id, sessionId: session._id,
+      orderType: 'dine_in', tableType: 'dine_in', status: 'received',
+      items: [{ name: 'Solo', price: 50, quantity: 1 }], subtotal: 50, total: 53 });
+    const item = order.items[0];
+    const server = app.listen(0);
+    try {
+      const r = await jsonPost(server, `/test/${restaurant._id}/orders/${order._id}/items/${item._id}/decrement`, {}, { 'X-User-Role': 'owner' });
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      const freshSession = await TableSession.findById(session._id).lean();
+      assert.ok(freshSession.endedAt, 'the table\'s only LIVE round is gone — the session must not stay open forever');
+    } finally { server.close(); }
+  });
+
+  it('decrement: a round left open on the SAME table is not closed just because a sibling round was cancelled', async () => {
+    const { restaurant, table, session } = await seed();
+    // A second, still-live round on the same session — cancelling the first
+    // round must NOT close a table that genuinely still has an open bill.
+    await Order.create({ restaurantId: restaurant._id, tableId: table._id, sessionId: session._id,
+      orderType: 'dine_in', tableType: 'dine_in', status: 'received', roundSeq: 2,
+      items: [{ name: 'Chai', price: 20, quantity: 1 }], subtotal: 20, total: 21 });
+    const order = await Order.create({ restaurantId: restaurant._id, tableId: table._id, sessionId: session._id,
+      orderType: 'dine_in', tableType: 'dine_in', status: 'received', roundSeq: 1,
+      items: [{ name: 'Solo', price: 50, quantity: 1 }], subtotal: 50, total: 53 });
+    const item = order.items[0];
+    const server = app.listen(0);
+    try {
+      const r = await jsonPost(server, `/test/${restaurant._id}/orders/${order._id}/items/${item._id}/decrement`, {}, { 'X-User-Role': 'owner' });
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      const freshSession = await TableSession.findById(session._id).lean();
+      assert.equal(freshSession.endedAt, null, 'a live sibling round means the table is genuinely still occupied');
     } finally { server.close(); }
   });
 
@@ -475,5 +536,119 @@ describe('voidOrderItem', () => {
     } finally {
       server.close();
     }
+  });
+
+  describe('refund on settled-order void (BUG-004)', () => {
+    it('plain void on a settled order (refund omitted) is unchanged — no billAdjustment.refund', async () => {
+      const { restaurant, order, itemA } = await seed({ settled: true });
+      const server = app.listen(0);
+      try {
+        const r = await jsonPost(
+          server,
+          `/test/${restaurant._id}/orders/${order._id}/items/${itemA._id}/cancel`,
+          { password: OWNER_PASSWORD, reason: 'other' },
+          { 'X-User-Role': 'owner' }
+        );
+        assert.equal(r.status, 200, JSON.stringify(r.body));
+        const updated = await Order.findById(order._id).lean();
+        const a = updated.items.find((i) => i._id.toString() === itemA._id.toString());
+        assert.equal(a.billAdjustment.voided, true);
+        assert.equal(a.billAdjustment.refund, undefined, 'no refund requested — nothing should be recorded');
+      } finally { server.close(); }
+    });
+
+    it('owner can void + refund a settled item — refund.amount/approvedBy/approvedAt recorded', async () => {
+      const { restaurant, order, itemA } = await seed({ settled: true });
+      const server = app.listen(0);
+      try {
+        const r = await jsonPost(
+          server,
+          `/test/${restaurant._id}/orders/${order._id}/items/${itemA._id}/cancel`,
+          { password: OWNER_PASSWORD, reason: 'customer_complaint', refund: true },
+          { 'X-User-Role': 'owner' }
+        );
+        assert.equal(r.status, 200, JSON.stringify(r.body));
+        const updated = await Order.findById(order._id).lean();
+        const a = updated.items.find((i) => i._id.toString() === itemA._id.toString());
+        assert.equal(a.billAdjustment.voided, true);
+        assert.equal(a.billAdjustment.refund.amount, PRICE_A, 'refund amount = the line\'s value at void time');
+        assert.ok(a.billAdjustment.refund.approvedBy, 'approvedBy must be set');
+        assert.ok(a.billAdjustment.refund.approvedAt, 'approvedAt must be set');
+      } finally { server.close(); }
+    });
+
+    it('manager can void + refund (default allowedRoles = owner/manager)', async () => {
+      const { restaurant, order, itemA } = await seed({ settled: true });
+      const server = app.listen(0);
+      try {
+        const r = await jsonPost(
+          server,
+          `/test/${restaurant._id}/orders/${order._id}/items/${itemA._id}/cancel`,
+          { password: MANAGER_PASSWORD, refund: true },
+          { 'X-User-Role': 'manager' }
+        );
+        assert.equal(r.status, 200, JSON.stringify(r.body));
+        const updated = await Order.findById(order._id).lean();
+        const a = updated.items.find((i) => i._id.toString() === itemA._id.toString());
+        assert.equal(a.billAdjustment.refund.amount, PRICE_A);
+      } finally { server.close(); }
+    });
+
+    it('cashier cannot void + refund by default — 403 REFUND_ROLE_REQUIRED, item left untouched', async () => {
+      const { restaurant, order, itemA } = await seed({ settled: true });
+      const server = app.listen(0);
+      try {
+        const r = await jsonPost(
+          server,
+          `/test/${restaurant._id}/orders/${order._id}/items/${itemA._id}/cancel`,
+          { password: CASHIER_PASSWORD, refund: true },
+          { 'X-User-Role': 'cashier' }
+        );
+        assert.equal(r.status, 403, JSON.stringify(r.body));
+        assert.equal(r.body.code, 'REFUND_ROLE_REQUIRED');
+        const untouched = await Order.findById(order._id).lean();
+        const a = untouched.items.find((i) => i._id.toString() === itemA._id.toString());
+        assert.notEqual(a.billAdjustment?.voided, true, 'a refused refund must not void the item either');
+      } finally { server.close(); }
+    });
+
+    it('a cashier CAN void + refund once the restaurant grants it via settings.refundApproval.allowedRoles', async () => {
+      const { restaurant, order, itemA } = await seed({ settled: true });
+      await Restaurant.updateOne(
+        { _id: restaurant._id },
+        { $set: { 'settings.refundApproval.allowedRoles': ['owner', 'manager', 'cashier'] } }
+      );
+      const server = app.listen(0);
+      try {
+        const r = await jsonPost(
+          server,
+          `/test/${restaurant._id}/orders/${order._id}/items/${itemA._id}/cancel`,
+          { password: CASHIER_PASSWORD, refund: true },
+          { 'X-User-Role': 'cashier' }
+        );
+        assert.equal(r.status, 200, JSON.stringify(r.body));
+        const updated = await Order.findById(order._id).lean();
+        const a = updated.items.find((i) => i._id.toString() === itemA._id.toString());
+        assert.equal(a.billAdjustment.refund.amount, PRICE_A);
+      } finally { server.close(); }
+    });
+
+    it('refund:true on an UNSETTLED order is a no-op flag — ordinary void, no password needed, no refund recorded', async () => {
+      const { restaurant, order, itemA } = await seed({ settled: false });
+      const server = app.listen(0);
+      try {
+        const r = await jsonPost(
+          server,
+          `/test/${restaurant._id}/orders/${order._id}/items/${itemA._id}/cancel`,
+          { reason: 'cancelled', refund: true },
+          { 'X-User-Role': 'cashier' }
+        );
+        assert.equal(r.status, 200, JSON.stringify(r.body));
+        const updated = await Order.findById(order._id).lean();
+        const a = updated.items.find((i) => i._id.toString() === itemA._id.toString());
+        assert.equal(a.billAdjustment.voided, true);
+        assert.equal(a.billAdjustment.refund, undefined, 'nothing was ever collected — refund must not be recorded');
+      } finally { server.close(); }
+    });
   });
 });

@@ -351,6 +351,14 @@ export async function createItem(req, res, next) {
       isManualBestseller: req.body.isManualBestseller === true,
       isTodaysSpecial: req.body.isTodaysSpecial === true,
       isChefSpecial: req.body.isChefSpecial === true,
+      // Packaged goods sold at a printed MRP (bottled soft drinks, mineral water)
+      // already carry tax at the source, so adding the outlet's GST on top charges
+      // the customer twice. The field, the snapshot onto the order line and the
+      // whole billing path for it have existed since the beginning — but it was
+      // absent from createItem and from updateItem's allowlist, so an owner had no
+      // way to set it and exactly one item in the field ever had it, set by hand in
+      // the database.
+      taxExempt: req.body.taxExempt === true,
       // Derived, never taken from the request — serviceTypes is the truth.
       serviceTypes,
       takeawayOnly: deriveTakeawayOnly(serviceTypes),
@@ -401,6 +409,7 @@ export async function updateItem(req, res, next) {
       // takeawayOnly is NOT here — it is derived from serviceTypes below.
       // Accepting it from the request would let the two disagree.
       'isManualBestseller',
+      'taxExempt',
       'isLimitedTime',
       'limitedUntil',
       'availableInSlots',

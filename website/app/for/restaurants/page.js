@@ -1,11 +1,8 @@
 import SegmentPage from '../../../components/site/SegmentPage';
 import { SEGMENTS } from '../../../data/segments';
+import { pageMetadata } from '../../../lib/seo/meta.js';
 
-export const metadata = {
-  title: SEGMENTS.restaurants.meta.title,
-  description: SEGMENTS.restaurants.meta.description,
-  alternates: { canonical: '/for/restaurants' },
-};
+export const generateMetadata = () => pageMetadata('/for/restaurants');
 
 export default function Page() {
   return <SegmentPage data={SEGMENTS.restaurants} />;

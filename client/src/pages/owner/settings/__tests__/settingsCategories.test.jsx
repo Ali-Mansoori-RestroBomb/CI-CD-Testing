@@ -6,7 +6,7 @@ const base = { _id: 'r1', segment: 'restro', settings: {}, plan: { tier: 'growth
 describe('settings registry', () => {
   it('has stable category ids', () => {
     expect(SETTINGS_CATEGORIES.map((c) => c.id)).toEqual(
-      ['general', 'ordering', 'upsell', 'fast-pos', 'kitchen', 'billing', 'delivery', 'notifications', 'account', 'whatsapp', 'offline', 'kiosk']
+      ['general', 'ordering', 'upsell', 'fast-pos', 'kitchen', 'billing', 'delivery', 'notifications', 'account', 'whatsapp', 'offline', 'kiosk', 'hr']
     );
   });
 
@@ -151,5 +151,29 @@ describe('UPI payment QR lives under Billing & charges', () => {
     const fastPos = getVisibleCategories(withFastPos).find((c) => c.id === 'fast-pos');
     expect(fastPos, 'fast-pos category should be visible with the feature on').toBeTruthy();
     expect(fastPos.sections.map((s) => s.id)).not.toContain('upi-pos');
+  });
+});
+
+describe('HR self-marking is two-gated — the hr plan feature AND the hrms per-outlet flag', () => {
+  // `base` is on the growth tier, which carries `hr: true` (config/plans.js) —
+  // so the plan feature alone is not enough to show this category; the outlet
+  // flag must ALSO be on, matching requireHrFlag's own two-gate shape on the
+  // server (hr.routes.js).
+  const categoryIds = (r) => getVisibleCategories(r).map((c) => c.id);
+
+  it('is hidden with the plan feature on but the flag unset', () => {
+    expect(categoryIds(base)).not.toContain('hr');
+  });
+
+  it('is hidden with the flag on but no plan feature', () => {
+    const noHr = { ...base, plan: { tier: 'starter', isActive: true }, flags: { hrms: true } };
+    expect(categoryIds(noHr)).not.toContain('hr');
+  });
+
+  it('is visible only once both gates are open', () => {
+    const eligible = { ...base, flags: { hrms: true } };
+    const hr = getVisibleCategories(eligible).find((c) => c.id === 'hr');
+    expect(hr).toBeTruthy();
+    expect(hr.sections.map((s) => s.id)).toContain('hr-self-marking');
   });
 });

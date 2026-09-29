@@ -63,6 +63,10 @@ const CANONICAL_SECTION_IDS = [
   'whatsapp',
   'offline',
   'kiosk-settings',
+  // HR self-marking (project B, task-13) — pair/revoke counter tablets, the
+  // enabled toggle, the fence radius. Two-gated (hr plan feature + hrms flag),
+  // same shape as kitchen-screens above.
+  'hr-self-marking',
 ];
 
 // ---------------------------------------------------------------------------

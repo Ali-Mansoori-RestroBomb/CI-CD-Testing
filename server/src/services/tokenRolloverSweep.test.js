@@ -254,6 +254,42 @@ describe('runTokenRolloverSweep', () => {
     assert.equal(walkIn.tokenNumber, 6, 'the next new customer gets #6, sharing the day\'s counter');
   });
 
+  /**
+   * Live on Jalaram, 2026-08-31: four tables carried over and were renumbered
+   * 1321→#1, 1322→#2, 1323→#3, 1320→#4 — the table seated FIRST (23:43) got the
+   * LAST number. Without a sort this is Mongo's natural order, which is
+   * undefined and shifts as documents are updated; the earliest session had
+   * been relocated by its own round updates.
+   */
+  test('carried-over tables are renumbered oldest-first, whatever order the DB returns them in', async () => {
+    // Created newest-first, then the oldest one is updated so natural order
+    // cannot coincidentally be correct.
+    const mk = async (minutesAgo, label) => {
+      const t = await Table.create({ restaurantId: restaurant._id, tableNumber: 60 + minutesAgo, qrToken: `o-${label}-${Date.now()}` });
+      return TableSession.create({
+        restaurantId: restaurant._id, tableId: t._id, endedAt: null,
+        tokenNumber: 300 + minutesAgo, tokenMintedAt: yesterday,
+        startedAt: new Date(Date.now() - (24 * 60 + minutesAgo) * 60000),
+        checkNumber: label,
+      });
+    };
+    const newest = await mk(10, 'ORD-C');   // seated last
+    const middle = await mk(20, 'ORD-B');
+    const oldest = await mk(30, 'ORD-A');   // seated first
+    // Touch the oldest so it is no longer in insertion position on disk.
+    await TableSession.updateOne({ _id: oldest._id }, { $set: { roundCount: 2 } });
+
+    await runTokenRolloverSweep(recordingIo());
+
+    const byId = Object.fromEntries(
+      (await TableSession.find({ _id: { $in: [oldest._id, middle._id, newest._id] } }).lean())
+        .map((s) => [String(s._id), s.tokenNumber]),
+    );
+    assert.equal(byId[String(oldest._id)], 1, 'seated first → #1');
+    assert.equal(byId[String(middle._id)], 2);
+    assert.equal(byId[String(newest._id)], 3, 'seated last → #3');
+  });
+
   test('a counter tab punched TODAY with no tokenMintedAt yet is NOT renumbered', async () => {
     const counterTable = await Table.create({
       restaurantId: restaurant._id, tableType: 'counter', tableNumber: 0, label: 'Counter Pickup', qrToken: `c3-${Date.now()}`,

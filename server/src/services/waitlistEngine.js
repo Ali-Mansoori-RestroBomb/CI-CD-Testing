@@ -40,8 +40,36 @@ async function resolveTimezone(restaurantId) {
   return r?.settings?.timezone || 'Asia/Kolkata';
 }
 
+// 30-day averages move by minutes per day, but this was recomputed from ~2,600
+// sessions on every /orders/active-by-table poll from every till — 35% of API
+// CPU in a lunch-time profile (2026-09-19). Cached per restaurant; concurrent
+// callers share one computation; failures are not cached.
+const SMART_AVG_TTL_MS = 5 * 60 * 1000;
+const smartAvgCache = new Map(); // restaurantId -> { at, promise }
+let smartAvgTtlMs = SMART_AVG_TTL_MS;
+
+/** Test hook. */
+export function _resetSmartAvgCache({ ttlMs = SMART_AVG_TTL_MS } = {}) {
+  smartAvgCache.clear();
+  smartAvgTtlMs = ttlMs;
+}
+
 /** Segment-aware average dining minutes. Falls back to null if insufficient data. */
-export async function getSmartAvgDining(restaurantId, tz) {
+export function getSmartAvgDining(restaurantId, tz) {
+  const key = `${restaurantId}|${tz || ''}`;
+  const now = Date.now();
+  const hit = smartAvgCache.get(key);
+  if (hit && now - hit.at < smartAvgTtlMs) return hit.promise;
+  const promise = computeSmartAvgDining(restaurantId, tz);
+  smartAvgCache.set(key, { at: now, promise });
+  promise.catch(() => { if (smartAvgCache.get(key)?.promise === promise) smartAvgCache.delete(key); });
+  if (smartAvgCache.size > 5000) {
+    for (const [k, v] of smartAvgCache) if (now - v.at >= smartAvgTtlMs) smartAvgCache.delete(k);
+  }
+  return promise;
+}
+
+async function computeSmartAvgDining(restaurantId, tz) {
   const cutoff = new Date(Date.now() - THIRTY_DAYS_MS);
   const timezone = tz || (await resolveTimezone(restaurantId));
   const sessions = await TableSession.find({
