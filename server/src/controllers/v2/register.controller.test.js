@@ -340,6 +340,76 @@ describe('getRegister', () => {
     assert.equal(res2.statusCode, 200);
     assert.equal(await DailyStock.countDocuments({ restaurantId: RID }), 1, 'today\'s own date opens normally');
   });
+  describe('I1: opening today closes the outlet\'s older drafts first', () => {
+    const FIXED_NOW = new Date('2026-08-11T10:00:00.000Z'); // 15:30 IST on the 11th
+    const yesterdayDraft = (fields) => DailyStock.create({
+      restaurantId: RID, date: new Date('2026-08-10T00:00:00Z'), openedAt: new Date('2026-08-10T03:00:00Z'), ...fields,
+    });
+
+    it('a counted yesterday is auto-closed and today\'s opening includes its correction', async (t) => {
+      t.mock.timers.enable({ apis: ['Date'], now: FIXED_NOW });
+      const milk = await make({ name: 'Milk', countCadence: 'daily' });
+      await ledger.applyStockChange(RID, [{ ingredientId: milk._id, delta: 10 }], { type: 'purchase' });
+      const countedAt = new Date('2026-08-10T12:00:00Z');
+      const y = await yesterdayDraft({
+        entries: [{ ingredientId: milk._id, unit: 'kg', opening: 10, counted: 7, countedAt, purchasesAtCount: 0, theoreticalAtCount: 0, stockAtCount: 10, varianceReason: 'wastage' }],
+      });
+
+      const res = mockRes();
+      await ctrl.getRegister(mockReq({ params: { date: '2026-08-11' } }), res, (e) => { throw e; });
+      assert.equal(res.statusCode, 200);
+      const closed = await DailyStock.findById(y._id).lean();
+      assert.equal(closed.status, 'submitted');
+      assert.ok(closed.autoClosedAt);
+      const row = res.body.rows.find((r) => r.ingredientId === String(milk._id));
+      assert.ok(row, 'Milk (counted yesterday) is still due today');
+      assert.equal(row.opening, 7, 'today opens on the corrected stock');
+      assert.equal((await Ingredient.findById(milk._id).lean()).stock, 7);
+      await assertInvariant();
+    });
+
+    it('an empty yesterday is marked missed', async (t) => {
+      t.mock.timers.enable({ apis: ['Date'], now: FIXED_NOW });
+      const milk = await make({ name: 'Milk', countCadence: 'daily' });
+      const y = await yesterdayDraft({ entries: [{ ingredientId: milk._id, unit: 'kg', opening: 0 }] });
+      const res = mockRes();
+      await ctrl.getRegister(mockReq({ params: { date: '2026-08-11' } }), res, (e) => { throw e; });
+      assert.equal(res.statusCode, 200);
+      assert.equal((await DailyStock.findById(y._id).lean()).status, 'missed');
+      assert.equal(await StockLog.countDocuments({ referenceType: 'daily_stock' }), 0);
+    });
+
+    it('an owner-reopened yesterday is left draft', async (t) => {
+      t.mock.timers.enable({ apis: ['Date'], now: FIXED_NOW });
+      const milk = await make({ name: 'Milk', countCadence: 'daily' });
+      const y = await yesterdayDraft({
+        entries: [{ ingredientId: milk._id, unit: 'kg', opening: 10, counted: 7 }],
+        submissions: [{ submitId: new mongoose.Types.ObjectId(), at: new Date('2026-08-10T20:00:00Z'), reversedAt: new Date('2026-08-11T05:00:00Z') }],
+      });
+      const res = mockRes();
+      await ctrl.getRegister(mockReq({ params: { date: '2026-08-11' } }), res, (e) => { throw e; });
+      assert.equal(res.statusCode, 200);
+      assert.equal((await DailyStock.findById(y._id).lean()).status, 'draft');
+      assert.equal(await StockLog.countDocuments({ referenceType: 'daily_stock' }), 0);
+    });
+
+    it('a failure closing yesterday is logged and does not fail today\'s GET', async (t) => {
+      t.mock.timers.enable({ apis: ['Date'], now: FIXED_NOW });
+      const milk = await make({ name: 'Milk', countCadence: 'daily' });
+      await ledger.applyStockChange(RID, [{ ingredientId: milk._id, delta: 10 }], { type: 'purchase' });
+      const y = await yesterdayDraft({
+        entries: [{ ingredientId: milk._id, unit: 'kg', opening: 10, counted: 7, countedAt: new Date('2026-08-10T12:00:00Z'), purchasesAtCount: 0, theoreticalAtCount: 0, stockAtCount: 10 }],
+      });
+      const errLog = t.mock.method(console, 'error', () => {});
+      t.mock.method(StockLog, 'insertMany', async () => { throw new Error('boom'); });
+      const res = mockRes();
+      await ctrl.getRegister(mockReq({ params: { date: '2026-08-11' } }), res, (e) => { throw e; });
+      assert.equal(res.statusCode, 200);
+      assert.equal(res.body.status, 'draft');
+      assert.equal((await DailyStock.findById(y._id).lean()).status, 'draft', 'the claim was released');
+      assert.ok(errLog.mock.calls.some((c) => String(c.arguments[0]).includes('2026-08-10')), 'the failure is logged');
+    });
+  });
 });
 
 describe('patchRegister', () => {

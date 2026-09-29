@@ -7,6 +7,7 @@ import { requiresReason } from '../../services/v2/variance.js';
 import { applyStockChange } from '../../services/v2/stockLedger.service.js';
 import { movementSince, buildRegisterBody } from '../../services/v2/registerBody.js';
 import { closeRegister, isCounted } from '../../services/v2/closeRegister.js';
+import { closeDraft } from '../../services/v2/closeMissedRegisters.js';
 import { assertRestaurantMatch } from './stock.controller.js';
 
 const round3 = (n) => Math.round((Number(n) || 0) * 1000) / 1000;
@@ -45,6 +46,18 @@ async function timeZoneFor(restaurantId) {
   return r?.settings?.timezone || 'Asia/Kolkata';
 }
 
+async function closeOlderDrafts(restaurantId, date) {
+  const older = await DailyStock.find({ restaurantId, status: 'draft', date: { $lt: date } });
+  for (const draft of older) {
+    try {
+      await closeDraft(draft, { now: new Date() });
+    } catch (err) {
+      const ymd = new Date(draft.date).toISOString().slice(0, 10);
+      console.error(`[register] closing ${restaurantId} ${ymd} before opening a new day failed:`, err.message);
+    }
+  }
+}
+
 /**
  * GET /register/:date — open the register, creating it on first call.
  *
@@ -81,13 +94,21 @@ export async function getRegister(req, res, next) {
 
     let doc = await DailyStock.findOne({ restaurantId, date });
     if (!doc) {
-      const openedAt = new Date();
-
-      const today = ymdInTZ(openedAt, timeZone);
+      const today = ymdInTZ(new Date(), timeZone);
       if (req.params.date !== today) {
         return bad(res, `The register can only be opened for the outlet's current business day (${today}).`);
       }
 
+      // Close this outlet's older drafts BEFORE snapshotting today's opening
+      // (I1, final review). The page rolls over at midnight, hours before the
+      // sweep's close time; opening today first would snapshot stock without
+      // yesterday's correction (false variances today), and a re-count today
+      // could then apply that correction a second time. Same verdict the
+      // sweep reaches (closeDraft); an owner-reopened draft is left alone. A
+      // failure is logged and never blocks opening today.
+      await closeOlderDrafts(restaurantId, date);
+
+      const openedAt = new Date();
       const due = await dueIngredients(restaurantId, { now: openedAt, timeZone });
       const entries = due.map((i) => ({
         ingredientId: i._id,
