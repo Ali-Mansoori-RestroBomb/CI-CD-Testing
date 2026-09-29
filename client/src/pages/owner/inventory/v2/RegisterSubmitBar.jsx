@@ -9,6 +9,7 @@
  * confirm and close with allowUncounted; a cashier is taken to them. Spec D7.
  */
 import { useState } from 'react';
+import SheetShell from './SheetShell.jsx';
 
 const PARTIAL_CLOSE_ROLES = new Set(['owner', 'manager']);
 
@@ -86,29 +87,27 @@ export default function RegisterSubmitBar({
       </div>
 
       {confirming && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-3 sm:items-center">
-          <div role="dialog" aria-modal="true" aria-label="Close the day" className="w-full max-w-sm rounded-2xl bg-white p-4 shadow-xl">
-            <p className="text-sm text-slate-800">
-              {toCount} not counted — they keep their current stock and stay due tomorrow. Close anyway?
-            </p>
-            <div className="mt-4 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setConfirming(false)}
-                className="min-h-[44px] rounded-lg border border-slate-200 px-4 text-sm font-medium text-slate-700"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => { setConfirming(false); onSubmit?.({ allowUncounted: true }); }}
-                className="min-h-[44px] rounded-lg bg-slate-900 px-4 text-sm font-semibold text-white"
-              >
-                Close anyway
-              </button>
-            </div>
+        <SheetShell title="Close the day" onClose={() => setConfirming(false)}>
+          <p className="text-sm text-slate-800">
+            {toCount} not counted — they keep their current stock and stay due tomorrow. Close anyway?
+          </p>
+          <div className="mt-4 flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setConfirming(false)}
+              className="min-h-[44px] rounded-lg border border-slate-200 px-4 text-sm font-medium text-slate-700"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => { setConfirming(false); onSubmit?.({ allowUncounted: true }); }}
+              className="min-h-[44px] rounded-lg bg-slate-900 px-4 text-sm font-semibold text-white"
+            >
+              Close anyway
+            </button>
           </div>
-        </div>
+        </SheetShell>
       )}
     </div>
   );

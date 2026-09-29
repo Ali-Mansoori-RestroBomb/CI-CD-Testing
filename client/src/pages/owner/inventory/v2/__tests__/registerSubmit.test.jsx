@@ -232,6 +232,15 @@ describe('RegisterSubmitBar — close is always usable, the right answer per rol
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  it('(o2) Escape closes the confirm without submitting — SheetShell chrome, not a hand-rolled overlay', async () => {
+    const p = bar();
+    await userEvent.click(screen.getByRole('button', { name: 'Close the day' }));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    await userEvent.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(p.onSubmit).not.toHaveBeenCalled();
+  });
+
   it('(p) a cashier is pointed at the uncounted rows instead', async () => {
     const p = bar({ role: 'cashier', isOwner: false });
     expect(screen.getByTestId('submit-hint')).toHaveTextContent('1 still to count — an owner or manager can close with items uncounted');
