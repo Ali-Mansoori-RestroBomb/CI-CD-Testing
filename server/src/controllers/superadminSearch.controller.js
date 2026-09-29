@@ -7,9 +7,38 @@ import Lead from '../models/Lead.js';
 
 const PER_CATEGORY = 5;
 
+function escapeRegex(term) {
+  return term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 /** Escape regex metacharacters so a query is matched as literal text. */
 function literalRegex(term) {
-  return new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+  return new RegExp(escapeRegex(term), 'i');
+}
+
+// Strict 24-hex check. mongoose.isValidObjectId also accepts any 12-character
+// string, which would route a term like "ORD-00000042" to an _id lookup.
+const HEX_ID = /^[0-9a-f]{24}$/i;
+
+/**
+ * Orders filter for the search box, or null when no index can serve the term.
+ *
+ * Every Order index leads with restaurantId, so an unscoped orderNumber regex is
+ * a COLLSCAN over every order on the platform — and orderNumber is per-restaurant
+ * anyway, so "ORD-0042" unscoped would match one order in every store. Only two
+ * shapes are allowed:
+ *  - a 24-hex term: `_id` lookup, any restaurant.
+ *  - an orderNumber prefix WITH a restaurantId: rides {restaurantId, orderNumber}.
+ *    Anchored and case-sensitive against the uppercased term (numbers are
+ *    generated uppercase, e.g. ORD-0042) so the index bounds stay tight; an `i`
+ *    flag would scan every key for the restaurant.
+ */
+export function buildOrderQuery(term, restaurantId) {
+  if (HEX_ID.test(term)) return { _id: term };
+  if (restaurantId && HEX_ID.test(restaurantId)) {
+    return { restaurantId, orderNumber: { $regex: '^' + escapeRegex(term.toUpperCase()) } };
+  }
+  return null;
 }
 
 function can(user, permission) {
@@ -76,9 +105,12 @@ export async function globalSearch(req, res, next) {
       jobs.push(restaurantMatch.then((r) => { out.restaurants = r; }));
     }
 
-    if (canRestaurants) {
+    // Optional `?restaurantId=` scopes orderNumber search; same non-string
+    // coercion as `q` above.
+    const orderQuery = buildOrderQuery(term, String(req.query.restaurantId || ''));
+    if (canRestaurants && orderQuery) {
       jobs.push(
-        Order.find({ $or: [{ orderNumber: re }, ...(idMatch ? [{ _id: idMatch }] : [])] })
+        Order.find(orderQuery)
           .select('orderNumber restaurantId total status createdAt')
           .limit(PER_CATEGORY)
           .lean()

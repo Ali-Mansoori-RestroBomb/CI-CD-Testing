@@ -194,6 +194,75 @@ describe('superadmin global search', () => {
     });
   });
 
+  describe('orders search is index-backed (#53 COLLSCAN)', () => {
+    let restaurantA, restaurantB, orderA, orderB;
+
+    beforeEach(async () => {
+      await Order.deleteMany({});
+      await Order.syncIndexes();
+      restaurantA = await Restaurant.create({
+        name: 'Alpha Grill', slug: 'alpha-' + Date.now(), orderType: 'delivery',
+        owner: { name: 'O', email: `alpha-${Date.now()}@x.com`, phone: '3333333333', passwordHash: 'h' },
+        plan: { tier: 'starter', isActive: true },
+      });
+      restaurantB = await Restaurant.create({
+        name: 'Beta Grill', slug: 'beta-' + Date.now(), orderType: 'delivery',
+        owner: { name: 'O', email: `beta-${Date.now()}@x.com`, phone: '4444444444', passwordHash: 'h' },
+        plan: { tier: 'starter', isActive: true },
+      });
+      // orderNumber is per-restaurant, so the same number exists in both.
+      orderA = await Order.create({ restaurantId: restaurantA._id, orderNumber: 'ORD-0042', orderType: 'delivery', total: 1, status: 'received' });
+      orderB = await Order.create({ restaurantId: restaurantB._id, orderNumber: 'ORD-0042', orderType: 'delivery', total: 1, status: 'received' });
+    });
+
+    function planStages(explain) {
+      const stages = [];
+      (function walk(node) {
+        if (!node || typeof node !== 'object') return;
+        if (node.stage) stages.push(node.stage);
+        for (const v of Object.values(node)) walk(v);
+      })(explain.queryPlanner.winningPlan);
+      return stages;
+    }
+
+    test('an orderNumber with no restaurant scope runs no orders query and returns no orders', async () => {
+      const res = await supertest(app).get('/search/root?q=ORD-0042').expect(200);
+      assert.deepEqual(res.body.orders, []);
+    });
+
+    test('an orderNumber scoped to a restaurant returns only that restaurant\'s order', async () => {
+      const res = await supertest(app).get(`/search/root?q=ord-004&restaurantId=${restaurantA._id}`).expect(200);
+      assert.equal(res.body.orders.length, 1);
+      assert.equal(String(res.body.orders[0]._id), String(orderA._id));
+    });
+
+    test('an invalid restaurantId is ignored rather than a CastError 500', async () => {
+      const res = await supertest(app).get('/search/root?q=ORD-0042&restaurantId=nope').expect(200);
+      assert.deepEqual(res.body.orders, []);
+    });
+
+    test('an ObjectId still finds the order across restaurants, no scope needed', async () => {
+      const res = await supertest(app).get('/search/root?q=' + orderB._id.toString()).expect(200);
+      assert.equal(res.body.orders.length, 1);
+      assert.equal(String(res.body.orders[0]._id), String(orderB._id));
+    });
+
+    test('every query shape the controller builds is an index scan, never a COLLSCAN', async () => {
+      const { buildOrderQuery } = await import('./superadminSearch.controller.js');
+      const shapes = [
+        buildOrderQuery('ord-004', String(restaurantA._id)),
+        buildOrderQuery(orderA._id.toString(), null),
+        buildOrderQuery(orderA._id.toString(), String(restaurantA._id)),
+      ];
+      for (const filter of shapes) {
+        assert.ok(filter, 'expected a query for this shape');
+        const stages = planStages(await Order.find(filter).explain('queryPlanner'));
+        assert.ok(!stages.includes('COLLSCAN'), `COLLSCAN for ${JSON.stringify(filter)}: ${stages}`);
+      }
+      assert.equal(buildOrderQuery('ORD-0042', null), null, 'unscoped orderNumber must build no query');
+    });
+  });
+
   describe('Finding 3 — the outer route gate does not lock out an entitled admin', () => {
     test('an admin with only support_queue (no dashboard) can call /superadmin/search and gets 200', async () => {
       const token = tokenFor('support', ['support_queue']);
