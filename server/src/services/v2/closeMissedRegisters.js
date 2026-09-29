@@ -69,6 +69,7 @@ const hasCount = (doc) => (doc.entries || []).some((e) => e.counted !== null && 
  *   - counted rows → closeRegister(auto)   → 'autoClosed'
  *   - nothing counted → conditional missed → 'missed'
  *   - no longer draft / lost a claim       → 'skipped'
+ *   - reopened by an owner                 → 'reopened' (left draft)
  *
  * Callers decide WHETHER a draft is due; this decides only what closing it means.
  * Throws on failure; callers log and carry on.
@@ -76,6 +77,10 @@ const hasCount = (doc) => (doc.entries || []).some((e) => e.counted !== null && 
 export async function closeDraft(draft, { now = new Date() } = {}) {
   const fresh = await DailyStock.findOne({ _id: draft._id, restaurantId: draft.restaurantId, status: 'draft' });
   if (!fresh) return 'skipped';
+  // A draft with a reversed submission is one an owner reopened to correct.
+  // Closing it again automatically would undo that reopen behind their back
+  // (I2, final review); it stays a draft until a person closes it.
+  if ((fresh.submissions || []).some((s) => s.reversedAt)) return 'reopened';
   const dateYmd = new Date(fresh.date).toISOString().slice(0, 10);
 
   if (hasCount(fresh)) {

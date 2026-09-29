@@ -499,7 +499,7 @@ export async function reopenRegister(req, res, next) {
     if (!date) return bad(res, 'Date must be YYYY-MM-DD');
 
     const existing = await DailyStock.findOne({ restaurantId, date })
-      .select('status submissions').lean();
+      .select('status submissions autoClosedAt autoSummary entries.ingredientId entries.varianceReason').lean();
     if (!existing) return res.status(404).json({ error: 'No register for that date' });
     if (existing.status === 'missed') {
       return bad(res, 'Nobody counted this day, so there is nothing to reopen. Its stock was never adjusted.');
@@ -514,9 +514,19 @@ export async function reopenRegister(req, res, next) {
     // before a loser's own findOneAndUpdate is evaluated, so the loser's
     // filter simply no longer matches — no stock work has happened for
     // either caller yet.
+    //
+    // Reopening also undoes the auto-close's own marks (I2, final review): the
+    // day is a draft a person is now correcting, so it must not still say
+    // "Closed automatically", and a system `not_explained` must not satisfy
+    // the reason gate on the re-close — the picker has to come back. A reason
+    // a person chose is left alone.
+    const systemReasonIds = (existing.entries || [])
+      .filter((e) => e.varianceReason === 'not_explained')
+      .map((e) => e.ingredientId);
     const claimed = await DailyStock.findOneAndUpdate(
       {
         _id: existing._id,
+        restaurantId,
         status: 'submitted',
         submissions: { $elemMatch: { submitId: target.submitId, reversedAt: null } },
       },
@@ -525,9 +535,12 @@ export async function reopenRegister(req, res, next) {
           'submissions.$.reversedAt': new Date(),
           'submissions.$.reversedBy': req.user?.id,
           status: 'draft',
+          autoClosedAt: null,
+          autoSummary: null,
+          'entries.$[nx].varianceReason': null,
         },
       },
-      { new: true },
+      { new: true, arrayFilters: [{ 'nx.varianceReason': 'not_explained' }] },
     );
     if (!claimed) {
       return res.status(409).json({ error: 'This register was already reopened' });
@@ -557,15 +570,20 @@ export async function reopenRegister(req, res, next) {
 
       return res.json({ ok: true, reversed: applied });
     } catch (err) {
+      // Hand back everything the claim took, auto-close marks included.
       await DailyStock.updateOne(
-        { _id: existing._id, 'submissions.submitId': target.submitId },
+        { _id: existing._id, restaurantId, 'submissions.submitId': target.submitId },
         {
           $set: {
             'submissions.$.reversedAt': null,
             'submissions.$.reversedBy': null,
             status: 'submitted',
+            autoClosedAt: existing.autoClosedAt ?? null,
+            autoSummary: existing.autoSummary ?? null,
+            'entries.$[nx].varianceReason': 'not_explained',
           },
         },
+        { arrayFilters: [{ 'nx.ingredientId': { $in: systemReasonIds }, 'nx.varianceReason': null }] },
       ).catch((releaseErr) => {
         console.error('[reopenRegister] could not release the reopen claim:', releaseErr.message);
       });

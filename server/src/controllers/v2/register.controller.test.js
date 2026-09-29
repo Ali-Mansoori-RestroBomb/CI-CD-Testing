@@ -995,6 +995,47 @@ describe('reopenRegister', () => {
     return ing;
   }
 
+  it('(l) spec §7.7 / I2: reopening an auto-closed day reverses exactly its rows, clears the auto-close state, and the next sweep leaves it draft', async () => {
+    const { closeMissedRegisters } = await import('../../services/v2/closeMissedRegisters.js');
+    const milk = await make({ name: 'Milk', countCadence: 'daily' });
+    const rice = await make({ name: 'Rice', countCadence: 'daily' });
+    await ledger.applyStockChange(RID, [{ ingredientId: milk._id, delta: 10 }, { ingredientId: rice._id, delta: 10 }], { type: 'purchase' });
+    const openedAt = new Date('2026-08-14T03:00:00Z');
+    const doc = await DailyStock.create({
+      restaurantId: RID, date: new Date('2026-08-14T00:00:00Z'), openedAt,
+      entries: [
+        { ingredientId: milk._id, unit: 'kg', opening: 10, counted: 4, countedAt: openedAt, purchasesAtCount: 0, theoreticalAtCount: 0, stockAtCount: 10 },
+        { ingredientId: rice._id, unit: 'kg', opening: 10, counted: 5, countedAt: openedAt, purchasesAtCount: 0, theoreticalAtCount: 0, stockAtCount: 10, varianceReason: 'wastage' },
+      ],
+    });
+    const now = new Date('2026-08-16T00:40:00Z');
+    assert.equal((await closeMissedRegisters({ now })).autoClosed, 1);
+    let after = await DailyStock.findById(doc._id).lean();
+    assert.ok(after.autoClosedAt);
+    assert.equal(after.entries[0].varianceReason, 'not_explained');
+    assert.equal((await Ingredient.findById(milk._id).lean()).stock, 4);
+
+    const res = mockRes();
+    await ctrl.reopenRegister(mockReq({ params: { date: '2026-08-14' } }), res, (e) => { throw e; });
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.reversed, 2);
+    assert.equal((await Ingredient.findById(milk._id).lean()).stock, 10);
+    assert.equal((await Ingredient.findById(rice._id).lean()).stock, 10);
+    after = await DailyStock.findById(doc._id).lean();
+    assert.equal(after.status, 'draft');
+    assert.equal(after.autoClosedAt ?? null, null);
+    assert.equal(after.autoSummary ?? null, null);
+    assert.equal(after.entries[0].varianceReason ?? null, null, 'the system reason is cleared so the reason picker comes back');
+    assert.equal(after.entries[1].varianceReason, 'wastage', 'a reason a person picked survives');
+    await assertInvariant();
+
+    const again = await closeMissedRegisters({ now });
+    assert.equal(again.closed, 0);
+    assert.equal((await DailyStock.findById(doc._id).lean()).status, 'draft', 'an owner-reopened day is not auto-closed again');
+    assert.equal((await Ingredient.findById(milk._id).lean()).stock, 10);
+    await assertInvariant();
+  });
+
   it('(a) puts stock back exactly where it was before the close', async () => {
     const ing = await submittedRegister();
     assert.equal((await Ingredient.findById(ing._id).lean()).stock, 4);
