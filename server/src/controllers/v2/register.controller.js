@@ -1,12 +1,11 @@
-import mongoose from 'mongoose';
 import DailyStock, { CLIENT_VARIANCE_REASONS } from '../../models/v2/DailyStock.js';
 import StockLog from '../../models/v2/StockLog.js';
-import Ingredient from '../../models/v2/Ingredient.js';
 import Restaurant from '../../models/Restaurant.js';
 import { dueIngredients, ymdInTZ } from '../../services/v2/countDue.js';
 import { requiresReason } from '../../services/v2/variance.js';
 import { applyStockChange } from '../../services/v2/stockLedger.service.js';
 import { movementSince, buildRegisterBody } from '../../services/v2/registerBody.js';
+import { closeRegister, isCounted } from '../../services/v2/closeRegister.js';
 import { assertRestaurantMatch } from './stock.controller.js';
 
 const round3 = (n) => Math.round((Number(n) || 0) * 1000) / 1000;
@@ -339,7 +338,12 @@ export async function patchRegister(req, res, next) {
  *     the movement stays fully discoverable via `submissions` for a manual
  *     reopen, and the error is surfaced to the caller rather than swallowed
  *     into a false "back to draft, try again".
+ *
+ * The claim/apply/freeze body lives in services/v2/closeRegister.js, shared
+ * with the end-of-day sweep.
  */
+const PARTIAL_CLOSE_ROLES = new Set(['owner', 'manager']);
+
 export async function submitRegister(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
@@ -355,101 +359,45 @@ export async function submitRegister(req, res, next) {
 
     const body = await buildRegisterBody(restaurantId, doc, req.params.date);
 
-    const uncounted = body.rows.filter((r) => r.counted === null || r.counted === undefined);
-    if (uncounted.length) {
+    const counted = body.rows.filter(isCounted);
+    if (!counted.length) return bad(res, 'Count at least one item before closing the day');
+
+    // Owners and managers may close with rows uncounted (spec D7) — those rows
+    // keep their stock and stay due tomorrow. A cashier counts everything.
+    const uncounted = body.rows.filter((r) => !isCounted(r));
+    const mayLeaveUncounted = req.body?.allowUncounted === true && PARTIAL_CLOSE_ROLES.has(req.user?.role);
+    if (uncounted.length && !mayLeaveUncounted) {
       return bad(res, `Still to count: ${uncounted.map((r) => r.name).join(', ')}`);
     }
 
     // A reason is demanded only on amber and red — spec §4.1. The thresholds
     // live in variance.js; never re-implement them here.
-    const needReason = body.rows.filter((r) => requiresReason(r.band) && !r.varianceReason);
+    const needReason = counted.filter((r) => requiresReason(r.band) && !r.varianceReason);
     if (needReason.length) {
       return bad(res, `A reason is needed for: ${needReason.map((r) => r.name).join(', ')}`);
     }
 
-    const submitId = new mongoose.Types.ObjectId();
-
-    const claimed = await DailyStock.findOneAndUpdate(
-      { _id: doc._id, status: 'draft' },
-      {
-        $set: { status: 'submitted' },
-        $push: { submissions: { submitId, at: new Date(), by: req.user?.id } },
-      },
-      { new: true },
-    );
-    if (!claimed) {
+    const result = await closeRegister(doc, { dateParam: req.params.date, body, by: req.user?.id });
+    if (!result.claimed) {
       // Lost the race to another submit, or to the missed-register sweep running
       // at exactly the grace hour. Re-read rather than guess which.
-      const now = await DailyStock.findById(doc._id).select('status').lean();
+      const now = await DailyStock.findById(doc._id).select('status autoClosedAt').lean();
       return res.status(409).json({
         error: now?.status === 'missed'
           ? 'This register was closed unmarked while you were submitting it'
-          : 'This register was already submitted',
+          : now?.autoClosedAt
+            ? 'This register was closed automatically while you were submitting it'
+            : 'This register was already submitted',
       });
-    }
-
-    const changes = body.rows.map((r) => ({ ingredientId: r.ingredientId, set: r.counted }));
-
-    let applied;
-    try {
-      ({ applied } = await applyStockChange(restaurantId, changes, {
-        type: 'adjustment',
-        referenceType: 'daily_stock',
-        referenceId: submitId,
-        performedBy: req.user?.id,
-        note: `Daily register ${req.params.date}`,
-      }));
-    } catch (err) {
-      // Nothing has moved yet — hand the claim all the way back, including
-      // the submission record just pushed, so this looks like it never
-      // happened and a retry starts from a clean draft. Conditioned on
-      // `status: 'submitted'` for the same reason the claim itself is
-      // conditional — this must not blindly stamp `draft` over whatever a
-      // concurrent operation has done to the document since.
-      await DailyStock.updateOne(
-        { _id: claimed._id, status: 'submitted' },
-        { $set: { status: 'draft' }, $pull: { submissions: { submitId } } },
-      ).catch((releaseErr) => {
-        console.error('[submitRegister] could not release the submit claim:', releaseErr.message);
-      });
-      throw err;
-    }
-
-    // Stock has moved and the submission is already durably recorded. From
-    // here on the claim must NOT be released on failure — see the function
-    // comment above.
-    try {
-      // Freeze the computed figures onto the document, so the closed register is
-      // a record of what was decided rather than something that re-derives later.
-      for (const row of body.rows) {
-        const entry = claimed.entries.find((e) => String(e.ingredientId) === row.ingredientId);
-        if (!entry) continue;
-        entry.purchases = row.purchases;
-        entry.theoretical = row.theoretical;
-        entry.variance = row.variance;
-        entry.variancePercent = row.variancePercent;
-        entry.band = row.band;
-      }
-      await claimed.save();
-
-      await Ingredient.updateMany(
-        { _id: { $in: body.rows.map((r) => r.ingredientId) }, restaurantId },
-        { $set: { lastCountedAt: new Date() } },
-      );
-    } catch (err) {
-      console.error(
-        '[submitRegister] stock moved and the close is recorded, but freezing the closed figures failed:',
-        err.message,
-      );
-      throw err;
     }
 
     return res.json({
       ok: true,
-      applied,
-      submitId: String(submitId),
+      applied: result.applied,
+      submitId: String(result.submitId),
       amber: body.summary.amber,
       red: body.summary.red,
+      uncounted: result.uncounted,
     });
   } catch (err) {
     next(err);

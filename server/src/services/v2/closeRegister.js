@@ -1,0 +1,117 @@
+import mongoose from 'mongoose';
+import DailyStock from '../../models/v2/DailyStock.js';
+import Ingredient from '../../models/v2/Ingredient.js';
+import { applyStockChange } from './stockLedger.service.js';
+import { requiresReason } from './variance.js';
+import { buildRegisterBody } from './registerBody.js';
+
+const round3 = (n) => Math.round((Number(n) || 0) * 1000) / 1000;
+
+export const isCounted = (r) => r.counted !== null && r.counted !== undefined;
+
+/**
+ * Close one register — the ONE routine behind both a person pressing "Close
+ * the day" (submitRegister) and the end-of-day sweep (closeMissedRegisters).
+ * Spec: 2026-09-29-daily-register-autoclose-and-ux-design.md §4.2.
+ *
+ * Only COUNTED rows move stock. A row counted with a count-time snapshot
+ * (`countedAt`) applies `counted − expected-at-count` as a delta, so sales made
+ * after the count survive the close (spec §3); an older row without one keeps
+ * the original `{ set: counted }`. Uncounted rows are untouched and keep their
+ * lastCountedAt, so they stay due tomorrow.
+ *
+ * Claim → record the submission → apply → freeze, in that order, with the
+ * release semantics submitRegister has always had: a throw from
+ * applyStockChange hands the claim back (nothing moved); a throw after stock
+ * moved does NOT (the submission already names the movement, for reopen).
+ *
+ * Returns { claimed: false } when another close won the claim.
+ */
+export async function closeRegister(doc, { dateParam, body, by = null, auto = false, now = new Date() }) {
+  const restaurantId = doc.restaurantId;
+  const built = body || await buildRegisterBody(restaurantId, doc, dateParam);
+  const countedRows = built.rows.filter(isCounted);
+  const submitId = new mongoose.Types.ObjectId();
+
+  const claimed = await DailyStock.findOneAndUpdate(
+    { _id: doc._id, status: 'draft' },
+    {
+      $set: { status: 'submitted' },
+      $push: { submissions: { submitId, at: now, by: by || undefined, auto } },
+    },
+    { new: true },
+  );
+  if (!claimed) return { claimed: false };
+
+  const changes = countedRows.map((r) => (r.countedAt
+    ? { ingredientId: r.ingredientId, delta: round3(r.counted - r.expected) }
+    : { ingredientId: r.ingredientId, set: r.counted }));
+
+  let applied;
+  try {
+    ({ applied } = await applyStockChange(restaurantId, changes, {
+      type: 'adjustment',
+      referenceType: 'daily_stock',
+      referenceId: submitId,
+      performedBy: by || undefined,
+      note: auto ? `Daily register ${dateParam} (closed automatically)` : `Daily register ${dateParam}`,
+    }));
+  } catch (err) {
+    await DailyStock.updateOne(
+      { _id: claimed._id, status: 'submitted' },
+      { $set: { status: 'draft' }, $pull: { submissions: { submitId } } },
+    ).catch((releaseErr) => {
+      console.error('[closeRegister] could not release the close claim:', releaseErr.message);
+    });
+    throw err;
+  }
+
+  let notExplained = 0;
+  try {
+    for (const row of built.rows) {
+      const entry = claimed.entries.find((e) => String(e.ingredientId) === row.ingredientId);
+      if (!entry) continue;
+      entry.purchases = row.purchases;
+      entry.theoretical = row.theoretical;
+      entry.variance = row.variance;
+      entry.variancePercent = row.variancePercent;
+      entry.band = row.band;
+      if (auto && isCounted(row) && requiresReason(row.band) && !row.varianceReason) {
+        entry.varianceReason = 'not_explained';
+        notExplained += 1;
+      }
+    }
+    if (auto) {
+      claimed.autoClosedAt = now;
+      claimed.autoSummary = {
+        applied: countedRows.length,
+        uncounted: built.rows.length - countedRows.length,
+        notExplained,
+      };
+    }
+    await claimed.save();
+
+    if (countedRows.length) {
+      await Ingredient.updateMany(
+        { _id: { $in: countedRows.map((r) => r.ingredientId) }, restaurantId },
+        { $set: { lastCountedAt: now } },
+      );
+    }
+  } catch (err) {
+    console.error(
+      '[closeRegister] stock moved and the close is recorded, but freezing the closed figures failed:',
+      err.message,
+    );
+    throw err;
+  }
+
+  return {
+    claimed: true,
+    applied,
+    submitId,
+    body: built,
+    counted: countedRows.length,
+    uncounted: built.rows.length - countedRows.length,
+    notExplained,
+  };
+}

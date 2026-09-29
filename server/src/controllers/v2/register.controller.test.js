@@ -919,6 +919,63 @@ describe('submitRegister', () => {
     assert.equal(doc2.submissions.length, 1, 'exactly one generation — the failed attempt did not leave a fork');
     await assertInvariant();
   });
+
+  it('(n) an owner may close with rows uncounted when allowUncounted is sent', async () => {
+    const a = await make({ name: 'Atta', countCadence: 'daily' });
+    const b = await make({ name: 'Butter', countCadence: 'daily' });
+    await ledger.applyStockChange(RID, [{ ingredientId: a._id, delta: 5 }, { ingredientId: b._id, delta: 3 }], { type: 'purchase' });
+    await ctrl.getRegister(mockReq(), mockRes(), (e) => { throw e; });
+    await ctrl.patchRegister(mockReq({ body: { entries: [{ ingredientId: String(a._id), counted: 5 }] } }), mockRes(), (e) => { throw e; });
+
+    const res = mockRes();
+    await ctrl.submitRegister(mockReq({ body: { allowUncounted: true } }), res, (e) => { throw e; });
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.uncounted, 1);
+    assert.equal((await DailyStock.findOne({ restaurantId: RID }).lean()).status, 'submitted');
+    await assertInvariant();
+  });
+
+  it('(o) without allowUncounted the old refusal stands', async () => {
+    const a = await make({ name: 'Atta', countCadence: 'daily' });
+    await make({ name: 'Butter', countCadence: 'daily' });
+    await ctrl.getRegister(mockReq(), mockRes(), (e) => { throw e; });
+    await ctrl.patchRegister(mockReq({ body: { entries: [{ ingredientId: String(a._id), counted: 0 }] } }), mockRes(), (e) => { throw e; });
+    const res = mockRes();
+    await ctrl.submitRegister(mockReq(), res, (e) => { throw e; });
+    assert.equal(res.statusCode, 400);
+    assert.match(res.body.error, /Still to count: Butter/);
+  });
+
+  it('(p) a cashier sending allowUncounted is still refused', async () => {
+    const a = await make({ name: 'Atta', countCadence: 'daily' });
+    await make({ name: 'Butter', countCadence: 'daily' });
+    await ctrl.getRegister(mockReq(), mockRes(), (e) => { throw e; });
+    await ctrl.patchRegister(mockReq({ body: { entries: [{ ingredientId: String(a._id), counted: 0 }] } }), mockRes(), (e) => { throw e; });
+    const res = mockRes();
+    await ctrl.submitRegister(mockReq({ role: 'cashier', body: { allowUncounted: true } }), res, (e) => { throw e; });
+    assert.equal(res.statusCode, 400);
+  });
+
+  it('(q) nothing counted at all cannot be closed by hand, even with allowUncounted', async () => {
+    await make({ name: 'Atta', countCadence: 'daily' });
+    await ctrl.getRegister(mockReq(), mockRes(), (e) => { throw e; });
+    const res = mockRes();
+    await ctrl.submitRegister(mockReq({ body: { allowUncounted: true } }), res, (e) => { throw e; });
+    assert.equal(res.statusCode, 400);
+    assert.equal(res.body.error, 'Count at least one item before closing the day');
+  });
+
+  it('(r) a manager may close partially; a missing reason still blocks', async () => {
+    const a = await make({ name: 'Atta', countCadence: 'daily' });
+    await make({ name: 'Butter', countCadence: 'daily' });
+    await ledger.applyStockChange(RID, [{ ingredientId: a._id, delta: 5 }], { type: 'purchase' });
+    await ctrl.getRegister(mockReq(), mockRes(), (e) => { throw e; });
+    await ctrl.patchRegister(mockReq({ body: { entries: [{ ingredientId: String(a._id), counted: 1 }] } }), mockRes(), (e) => { throw e; });
+    const res = mockRes();
+    await ctrl.submitRegister(mockReq({ role: 'manager', body: { allowUncounted: true } }), res, (e) => { throw e; });
+    assert.equal(res.statusCode, 400);
+    assert.match(res.body.error, /A reason is needed for: Atta/);
+  });
 });
 
 describe('reopenRegister', () => {
