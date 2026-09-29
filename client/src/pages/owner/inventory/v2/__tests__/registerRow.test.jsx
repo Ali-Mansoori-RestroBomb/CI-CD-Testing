@@ -35,6 +35,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 
 import RegisterRow from '../RegisterRow.jsx';
 
@@ -54,7 +55,6 @@ describe('RegisterRow', () => {
     // the count starts measuring the screen instead of the shelf.
     render(<RegisterRow row={base} onSave={vi.fn()} />);
     expect(screen.queryByText(/should be/i)).not.toBeInTheDocument();
-    expect(screen.getByText(/not counted yet/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/counted/i)).toBeInTheDocument();
   });
 
@@ -225,5 +225,29 @@ describe('RegisterRow', () => {
 
     rerender(<RegisterRow row={{ ...base, counted: null }} onSave={onSave} />);
     expect(input.value).toBe('');
+  });
+
+  it('calls onEnter with its ingredient id when Enter is pressed in the count box', async () => {
+    // userEvent's internal waits don't tick vitest's fake timers, so use real
+    // ones for this test — Enter fires onEnter synchronously and doesn't
+    // depend on the debounced save.
+    vi.useRealTimers();
+    const user = userEvent.setup();
+    const onEnter = vi.fn();
+    render(<ul><RegisterRow row={{ ...base, counted: null }} onSave={vi.fn()} onEnter={onEnter} /></ul>);
+    const input = screen.getByLabelText(new RegExp(`Counted ${base.name}`));
+    await user.type(input, '4{Enter}');
+    expect(onEnter).toHaveBeenCalledWith(base.ingredientId);
+  });
+
+  it('shows "Not explained" for a system-recorded reason instead of a picker', () => {
+    render(<ul><RegisterRow row={{ ...base, counted: 1, band: 'red', variance: 3, variancePercent: 30, varianceReason: 'not_explained' }} readOnly /></ul>);
+    expect(screen.getByText('Not explained')).toBeInTheDocument();
+    expect(screen.queryByRole('combobox')).toBeNull();
+  });
+
+  it('an uncounted row has no "Not counted yet" line — the empty box says it', () => {
+    render(<ul><RegisterRow row={{ ...base, counted: null }} onSave={vi.fn()} /></ul>);
+    expect(screen.queryByText('Not counted yet')).toBeNull();
   });
 });
