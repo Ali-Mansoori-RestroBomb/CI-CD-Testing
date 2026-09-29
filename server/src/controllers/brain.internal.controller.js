@@ -14,6 +14,22 @@ import { deleteAICacheByPattern } from '../services/aiCache.service.js';
 import { sendPushToStaffByRole } from '../services/push.service.js';
 import { recalculateComboSavingsForItem } from '../services/combo.service.js';
 import { updateIngredientStock } from '../services/stockMutator.service.js';
+import IngredientV2 from '../models/v2/Ingredient.js';
+import { isInventoryV2 } from '../services/v2/inventoryFlag.js';
+import { applyStockChange, createIngredient as createIngredientV2 } from '../services/v2/stockLedger.service.js';
+import { dishCostMap } from '../services/dishCostMap.js';
+
+/**
+ * v2 ingredient lookup for the Brain's stock writes. Ids arrive already
+ * validated as ObjectId strings by the caller (id/quantity checks run before
+ * this), so no CastError risk here. Falls back to `legacyId` so a chat
+ * session started against the legacy id (from an older brain snapshot) still
+ * resolves on an outlet that has since cut over.
+ */
+async function findV2Ingredient(restaurantId, id) {
+  return (await IngredientV2.findOne({ _id: id, restaurantId }).select('name unit stock').lean())
+    || IngredientV2.findOne({ legacyId: id, restaurantId }).select('name unit stock').lean();
+}
 
 export function secretsMatch(provided, expected) {
   if (!provided || !expected) return false;
@@ -316,6 +332,20 @@ export async function addIngredientStock(req, res, next) {
     if (!Number.isFinite(quantity) || quantity <= 0) {
       return res.status(400).json({ error: 'quantity (positive number) required' });
     }
+
+    if (await isInventoryV2(restaurantId)) {
+      const ing = await findV2Ingredient(restaurantId, ingredientId);
+      if (!ing) return res.status(404).json({ error: 'Ingredient not found' });
+      await applyStockChange(
+        restaurantId,
+        [{ ingredientId: ing._id, delta: quantity }],
+        { type: 'purchase', referenceType: 'manual', note: String(req.body?.note || 'Added via Sling chat').slice(0, 200) }
+      );
+      const fresh = await IngredientV2.findById(ing._id).select('stock').lean();
+      const before = Number(ing.stock) || 0;
+      return res.json({ name: ing.name, unit: ing.unit, before, after: Number(fresh?.stock) || 0 });
+    }
+
     const ing = await Ingredient.findOne({ _id: ingredientId, restaurantId }).select('name unit currentStock').lean();
     if (!ing) return res.status(404).json({ error: 'Ingredient not found' });
     const before = ing.currentStock || 0;
@@ -340,6 +370,25 @@ export async function logIngredientWaste(req, res, next) {
     if (!Number.isFinite(quantity) || quantity <= 0) {
       return res.status(400).json({ error: 'quantity (positive number) required' });
     }
+
+    if (await isInventoryV2(restaurantId)) {
+      const ing = await findV2Ingredient(restaurantId, ingredientId);
+      if (!ing) return res.status(404).json({ error: 'Ingredient not found' });
+      // The v2 ledger deliberately lets waste drive stock below zero (see
+      // wasteStock in controllers/v2/stockActions.controller.js) rather than
+      // clamp like the legacy mutator — a negative figure is the true signal
+      // that a count is overdue, and stockMutator's clamp would require a
+      // direct write to Ingredient.stock outside the ledger to replicate.
+      await applyStockChange(
+        restaurantId,
+        [{ ingredientId: ing._id, delta: -quantity }],
+        { type: 'waste', referenceType: 'waste_log', reason: 'other', note: String(req.body?.note || 'Waste via Sling chat').slice(0, 200) }
+      );
+      const fresh = await IngredientV2.findById(ing._id).select('stock').lean();
+      const before = Number(ing.stock) || 0;
+      return res.json({ name: ing.name, unit: ing.unit, before, after: Number(fresh?.stock) || 0 });
+    }
+
     const ing = await Ingredient.findOne({ _id: ingredientId, restaurantId }).select('name unit currentStock').lean();
     if (!ing) return res.status(404).json({ error: 'Ingredient not found' });
     const before = ing.currentStock || 0;
@@ -349,6 +398,28 @@ export async function logIngredientWaste(req, res, next) {
       { source: 'waste_log', referenceType: 'waste_log', note: String(req.body?.note || 'Waste via Sling chat').slice(0, 200) }
     );
     res.json({ name: ing.name, unit: ing.unit, before, after: before - quantity });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * Menu Doctor's cost source on v2 outlets (S11): `dishCostMap` already
+ * dispatches legacy vs v2 and returns a plain `{ menuItemId: cost }` object
+ * either way (v2 unwraps `dishCosts`' `{ cost, byVariant, missing }` down to
+ * `cost` itself), so there is no Map/object branch to handle here — just
+ * round and drop non-positive costs (no recipe, or a recipe that resolved to 0).
+ */
+export async function getDishCosts(req, res, next) {
+  try {
+    const { restaurantId } = req.params;
+    const map = await dishCostMap(restaurantId);
+    const costs = {};
+    for (const [id, cost] of Object.entries(map || {})) {
+      const n = Number(cost) || 0;
+      if (n > 0) costs[String(id)] = Math.round(n * 100) / 100;
+    }
+    res.json({ costs });
   } catch (err) {
     next(err);
   }
@@ -367,6 +438,18 @@ export async function createIngredient(req, res, next) {
     const initialStock = Math.max(0, Number(req.body?.initial_stock) || 0);
     // Reject a duplicate (case-insensitive same name for this restaurant).
     const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+    if (await isInventoryV2(restaurantId)) {
+      const existingV2 = await IngredientV2.findOne({
+        restaurantId, name: { $regex: `^${escaped}$`, $options: 'i' },
+      }).select('_id name unit').lean();
+      if (existingV2) {
+        return res.status(409).json({ error: 'Ingredient already exists', ingredient_id: String(existingV2._id), name: existingV2.name, unit: existingV2.unit });
+      }
+      const doc = await createIngredientV2(restaurantId, { name, unit, par: minimumStock, stock: initialStock });
+      return res.json({ ingredient_id: String(doc._id), name: doc.name, unit: doc.unit, minimumStock: doc.par, currentStock: doc.stock });
+    }
+
     const existing = await Ingredient.findOne({
       restaurantId, name: { $regex: `^${escaped}$`, $options: 'i' },
     }).select('_id name unit').lean();

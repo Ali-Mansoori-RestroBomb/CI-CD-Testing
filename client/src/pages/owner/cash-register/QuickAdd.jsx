@@ -4,6 +4,7 @@ import Button from '../../../components/ui/Button.jsx';
 import Input from '../../../components/ui/Input.jsx';
 import axios from '../../../api/axiosInstance.js';
 import { createExpense, listExpenseCategories } from '../../../api/expenses.js';
+import { listStock } from '../../../api/stockV2.js';
 import { resolveCashSource } from './reserveDecision.js';
 import VendorPicker from '../expenses/VendorPicker.jsx';
 import { useRestaurant } from '../../../context/RestaurantContext.jsx';
@@ -16,6 +17,7 @@ const PAY_MODES = ['cash', 'upi', 'card', 'bank'];
 
 export default function QuickAdd({ rid, onAdded, pettyBalance = null, drawerExpected = null }) {
   const restaurant = useRestaurant();
+  const isV2 = restaurant?.flags?.inventoryV2 === true;
   const quickAddCfg = restaurant?.settings?.cashRegister?.quickAdd;
   const showPetty = quickAddCfg?.pettyCash !== false;
   const showSalary = quickAddCfg?.salary === true;
@@ -44,12 +46,21 @@ export default function QuickAdd({ rid, onAdded, pettyBalance = null, drawerExpe
     listExpenseCategories(rid).then(({ data }) => setCats(data?.categories || [])).catch(() => setCats([]));
   }, [rid]);
 
+  // Same v2/legacy split as RecordExpenseForm's stock-purchase picker: Task 8
+  // moves IngredientV2 stock on a v2 outlet, so this picker must offer
+  // IngredientV2 ids there, or the purchase silently doesn't touch stock.
   useEffect(() => {
     if (mode !== 'stock' || !rid || ingredients.length) return;
+    if (isV2) {
+      listStock(rid)
+        .then(({ data }) => setIngredients((data?.rows || []).map((r) => ({ _id: r._id, name: r.name, unit: r.unit }))))
+        .catch(() => setIngredients([]));
+      return;
+    }
     axios.get(`/restaurants/${rid}/inventory/ingredients`)
       .then(({ data }) => setIngredients((Array.isArray(data) ? data : (data?.items || data?.ingredients || [])).filter((i) => i && i.name)))
       .catch(() => setIngredients([]));
-  }, [mode, rid, ingredients.length]);
+  }, [mode, rid, ingredients.length, isV2]);
 
   const expenseCats = cats.filter((c) => c.kind === 'expense' && !c.archived);
   // Food / raw-material (COGS) categories belong to "+ Stock purchase" (they hit inventory),

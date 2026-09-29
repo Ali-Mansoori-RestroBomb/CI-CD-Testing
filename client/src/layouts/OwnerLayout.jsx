@@ -95,6 +95,9 @@ const NAV_GROUPS = [
     { to: '/analytics', label: 'Analytics', feature: 'analytics', roles: ['owner'] },
     { to: '/menu-doctor', label: 'Menu Doctor', feature: 'menuMatrix', roles: ['owner'] },
     { to: '/inventory', label: 'Inventory', feature: 'inventory', roles: ['owner', 'manager', 'cashier'] },
+    // Slice 4's register. Gated on `dailyRegisterV2` so it stays dark for every
+    // outlet still on the legacy tab, which reaches it through Inventory instead.
+    { to: '/daily-stock', label: 'Daily register', flag: 'dailyRegisterV2', feature: 'inventory', notLanding: true, roles: ['owner', 'manager', 'cashier'] },
     { to: '/reports', label: 'Reports', roles: ['owner', 'manager', 'accountant'] },
     { to: '/expenses', label: 'Expenses & Withdrawal', roles: ['owner', 'manager', 'cashier', 'supervisor', 'accountant'] },
     { to: '/payments', label: 'Payments', feature: 'onlinePayments', roles: ['owner'] },

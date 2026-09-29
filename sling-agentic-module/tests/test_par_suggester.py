@@ -34,16 +34,19 @@ class _Cursor:
 
 
 class _Collection:
-    """Routes aggregate/find/bulk_write calls to pre-seeded results.
+    """Routes aggregate/find/find_one/bulk_write calls to pre-seeded results.
 
     `aggregate_rows` and `find_rows` hold the docs returned for this test run.
+    `find_one_doc` is the single doc returned by `find_one` (e.g. the
+    restaurant doc `is_inventory_v2` reads `flags.inventoryV2` from).
     `bulk_ops` captures every UpdateOne issued by par_suggester so we can assert
     the computed value.
     """
 
-    def __init__(self, aggregate_rows=None, find_rows=None, bulk_ops=None):
+    def __init__(self, aggregate_rows=None, find_rows=None, bulk_ops=None, find_one_doc=None):
         self._agg = aggregate_rows or []
         self._find = find_rows or []
+        self._find_one_doc = find_one_doc
         self.bulk_ops = bulk_ops if bulk_ops is not None else []
 
     def aggregate(self, pipeline, **kwargs):
@@ -51,6 +54,9 @@ class _Collection:
 
     def find(self, *args, **kwargs):
         return _Cursor(self._find)
+
+    async def find_one(self, *args, **kwargs):
+        return self._find_one_doc
 
     async def bulk_write(self, ops, ordered=False):
         self.bulk_ops.extend(ops)
@@ -62,7 +68,10 @@ class _Database:
         self._cols = cols
 
     def __getitem__(self, name):
-        return self._cols[name]
+        # A real Mongo db handle never KeyErrors for an unlisted collection
+        # name — it just returns an (empty) handle. Match that so a test only
+        # needs to seed the collections it cares about.
+        return self._cols.get(name) or _Collection()
 
 
 class _Client:
@@ -179,3 +188,91 @@ class TestComputeAndStore:
         ):
             result = await compute_and_store_par_suggestions(FAKE_RID)
         assert result == {"updated": 0, "skipped": 0}
+
+
+class TestComputeAndStoreV2:
+    """v2 outlets (flags.inventoryV2 true) read/write ingredients_v2 + stocklogs_v2
+    with the v2 field names; legacy `ingredients`/`stocklogs` must stay untouched."""
+
+    @pytest.mark.asyncio
+    async def test_v2_outlet_writes_suggested_par_to_ingredients_v2(self):
+        ing_id = ObjectId()
+        v2_bulk_ops = []
+        legacy_bulk_ops = []
+        # 28 distinct days, 56 units total → avg 2/day (same fixture shape as
+        # the legacy default-lead-time test above).
+        cols = {
+            "restaurants": _Collection(find_one_doc={"flags": {"inventoryV2": True}}),
+            "stocklogs_v2": _Collection(aggregate_rows=[{
+                "_id": ing_id,
+                "total_abs": 56.0,
+                "days": [f"2026-03-{d:02d}" for d in range(1, LOOKBACK_DAYS + 1)],
+            }]),
+            "ingredients_v2": _Collection(
+                find_rows=[{"_id": ing_id, "supplierId": None}],
+                bulk_ops=v2_bulk_ops,
+            ),
+            "suppliers": _Collection(find_rows=[]),
+            # Legacy collections present but must never be touched for a v2 outlet.
+            "ingredients": _Collection(bulk_ops=legacy_bulk_ops),
+            "stocklogs": _Collection(aggregate_rows=[{
+                "_id": ing_id,
+                "total_abs": 999.0,
+                "days": [f"2099-01-{d:02d}" for d in range(1, LOOKBACK_DAYS + 1)],
+            }]),
+        }
+        db = _Database(cols)
+        with patch(
+            "src.orchestrator.par_suggester.get_mongo_client",
+            return_value=_Client(db),
+        ):
+            result = await compute_and_store_par_suggestions(FAKE_RID)
+
+        assert result["updated"] == 1
+        assert len(v2_bulk_ops) == 1
+        update = v2_bulk_ops[0]._doc["$set"]
+        assert set(update.keys()) == {"suggestedPar", "suggestedParAt", "suggestedParBasis"}
+        expected = math.ceil(2.0 * DEFAULT_LEAD_TIME_DAYS * (1 + SAFETY_PCT))
+        assert update["suggestedPar"] == expected
+        assert isinstance(update["suggestedParBasis"], str)
+
+        # Legacy collections were never written.
+        assert legacy_bulk_ops == []
+
+    @pytest.mark.asyncio
+    async def test_legacy_outlet_writes_nothing_to_ingredients_v2(self):
+        """Sanity check for the inverse: a legacy outlet (no flags.inventoryV2)
+        never touches the v2 collections."""
+        ing_id = ObjectId()
+        legacy_bulk_ops = []
+        v2_bulk_ops = []
+        cols = {
+            "restaurants": _Collection(find_one_doc={}),
+            "stocklogs": _Collection(aggregate_rows=[{
+                "_id": ing_id,
+                "total_abs": 56.0,
+                "days": [f"2026-03-{d:02d}" for d in range(1, LOOKBACK_DAYS + 1)],
+            }]),
+            "ingredients": _Collection(
+                find_rows=[{"_id": ing_id, "supplierId": None}],
+                bulk_ops=legacy_bulk_ops,
+            ),
+            "suppliers": _Collection(find_rows=[]),
+            "ingredients_v2": _Collection(bulk_ops=v2_bulk_ops),
+        }
+        db = _Database(cols)
+        with patch(
+            "src.orchestrator.par_suggester.get_mongo_client",
+            return_value=_Client(db),
+        ):
+            result = await compute_and_store_par_suggestions(FAKE_RID)
+
+        assert result["updated"] == 1
+        assert len(legacy_bulk_ops) == 1
+        update = legacy_bulk_ops[0]._doc["$set"]
+        assert set(update.keys()) == {
+            "suggestedMinimumStock",
+            "suggestedMinimumStockAt",
+            "suggestedMinimumStockBasis",
+        }
+        assert v2_bulk_ops == []

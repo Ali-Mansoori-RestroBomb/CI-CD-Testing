@@ -13,6 +13,8 @@ import GroupLayout from './layouts/GroupLayout.jsx';
 import ReportsLayout from './layouts/ReportsLayout.jsx';
 import SuperadminLayout from './layouts/SuperadminLayout.jsx';
 import InventoryRouteGate from './pages/owner/InventoryRouteGate.jsx';
+import InventoryV2Gate from './components/inventory/InventoryV2Gate.jsx';
+import DailyStockGate from './components/inventory/DailyStockGate.jsx';
 import SpotMapRouteGate from './pages/owner/SpotMapRouteGate.jsx';
 import LandingPage from './pages/LandingPage.jsx';
 
@@ -88,6 +90,11 @@ const StockLinkPage = lazy(() => import('./pages/owner/inventory/StockLinkPage.j
 const InventoryReports = lazy(() => import('./pages/owner/inventory/InventoryReports.jsx'));
 const LogWaste = lazy(() => import('./pages/owner/inventory/LogWaste.jsx'));
 const PackagingRules = lazy(() => import('./pages/owner/inventory/PackagingRules.jsx'));
+const AllStockV2 = lazy(() => import('./pages/owner/inventory/v2/AllStockV2.jsx'));
+const DailyRegisterV2 = lazy(() => import('./pages/owner/inventory/v2/DailyRegisterV2.jsx'));
+const RecipesV2 = lazy(() => import('./pages/owner/inventory/v2/RecipesV2.jsx'));
+const PurchasingGate = lazy(() => import('./pages/owner/inventory/v2/purchasing/PurchasingGate.jsx'));
+const ReportsV2 = lazy(() => import('./pages/owner/inventory/v2/reports/ReportsV2.jsx'));
 const PrepToday = lazy(() => import('./pages/owner/PrepToday.jsx'));
 const ShiftReportsPage = lazy(() => import('./pages/owner/ShiftReportsPage.jsx'));
 const ExpensesPage = lazy(() => import('./pages/owner/expenses/ExpensesPage.jsx'));
@@ -249,25 +256,55 @@ function App() {
           <Route path="settings/integrations/dyno" element={<Navigate to="/aggregator" replace />} />
           <Route
             path="inventory"
-            element={
-              <InventoryRouteGate
-                legacy={<InventoryPage />}
-                next={<UnifiedInventoryPage />}
-                home={<div className="inv-fade"><InventoryHome /></div>}
+            element={(
+              <InventoryV2Gate
+                v2={<Navigate to="/inventory/stock" replace />}
+                legacy={(
+                  <InventoryRouteGate
+                    legacy={<InventoryPage />}
+                    next={<UnifiedInventoryPage />}
+                    home={<div className="inv-fade"><InventoryHome /></div>}
+                  />
+                )}
               />
-            }
+            )}
           />
-          {/* Direction-D job screens — full-screen replacements (not nested under the home) */}
-          <Route path="inventory/take"    element={<div className="inv-fade"><StockTakeToday /></div>} />
-          <Route path="inventory/stock"   element={<div className="inv-fade"><AllStock /></div>} />
-          <Route path="inventory/restock" element={<div className="inv-fade"><Restock /></div>} />
-          <Route path="inventory/order"   element={<div className="inv-fade"><OrderSupplies /></div>} />
-          <Route path="inventory/recipes" element={<div className="inv-fade"><RecipesMixes /></div>} />
-          <Route path="inventory/stock-links" element={<div className="inv-fade"><StockLinkPage /></div>} />
-          <Route path="inventory/reports" element={<div className="inv-fade"><InventoryReports /></div>} />
-          <Route path="inventory/waste"      element={<div className="inv-fade"><LogWaste /></div>} />
-          <Route path="inventory/packaging" element={<div className="inv-fade"><PackagingRules /></div>} />
-          <Route path="daily-stock" element={<InventoryRouteGate legacy={<InventoryPage />} next={<UnifiedInventoryPage />} legacyQuery="tab=daily-stock" newQuery="view=register" />} />
+          {/* Slice 8a (S8): Take stock, Restock and Log waste are row actions on All
+              stock for a v2 outlet (spec §5.1), so their old URLs redirect there.
+              Flag-off outlets keep the legacy screens until Slice 8b. */}
+          <Route
+            path="inventory/stock"
+            element={(
+              <InventoryV2Gate
+                v2={<div className="inv-fade"><AllStockV2 /></div>}
+                legacy={<div className="inv-fade"><AllStock /></div>}
+              />
+            )}
+          />
+          <Route path="inventory/take"       element={<InventoryV2Gate v2={<Navigate to="/inventory/stock" replace />} legacy={<div className="inv-fade"><StockTakeToday /></div>} />} />
+          <Route path="inventory/restock"    element={<InventoryV2Gate v2={<Navigate to="/inventory/stock" replace />} legacy={<div className="inv-fade"><Restock /></div>} />} />
+          <Route path="inventory/waste"      element={<InventoryV2Gate v2={<Navigate to="/inventory/stock" replace />} legacy={<div className="inv-fade"><LogWaste /></div>} />} />
+          <Route path="inventory/order"      element={<InventoryV2Gate v2={<div className="inv-fade"><PurchasingGate /></div>} legacy={<div className="inv-fade"><OrderSupplies /></div>} />} />
+          <Route path="inventory/recipes"    element={<InventoryV2Gate v2={<div className="inv-fade"><RecipesV2 /></div>}     legacy={<div className="inv-fade"><RecipesMixes /></div>} />} />
+          {/* Retired in slice 5. A link item is not a separate concept in v2 — it is an
+              `item` rule with one line — so it is edited in the recipe editor like
+              everything else. Flag-off outlets keep the legacy screen; a bookmarked URL on
+              a v2 outlet lands on the editor rather than 404ing. */}
+          <Route path="inventory/stock-links" element={<InventoryV2Gate v2={<Navigate to="/inventory/recipes" replace />} legacy={<div className="inv-fade"><StockLinkPage /></div>} />} />
+          <Route path="inventory/reports"    element={<InventoryV2Gate v2={<div className="inv-fade"><ReportsV2 /></div>} legacy={<div className="inv-fade"><InventoryReports /></div>} />} />
+          {/* Packaging is a TAB of the v2 editor, not its own screen — spec §8 slice 5
+              folds three screens into one. A flag-off outlet keeps the legacy page. */}
+          <Route path="inventory/packaging"  element={<InventoryV2Gate v2={<Navigate to="/inventory/recipes" replace />} legacy={<div className="inv-fade"><PackagingRules /></div>} />} />
+          <Route
+            path="daily-stock"
+            element={(
+              <DailyStockGate
+                alsoRequiresFlag="dailyRegisterV2"
+                v2={<div className="inv-fade"><DailyRegisterV2 /></div>}
+                legacy={<InventoryRouteGate legacy={<InventoryPage />} next={<UnifiedInventoryPage />} legacyQuery="tab=daily-stock" newQuery="view=register" />}
+              />
+            )}
+          />
           <Route path="prep-today" element={<PrepToday />} />
           <Route path="ops" element={<OpsPage />} />
           <Route path="hr/attendance" element={<AttendancePage />} />

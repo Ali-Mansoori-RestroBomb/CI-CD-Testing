@@ -1,10 +1,40 @@
 import Order from '../models/Order.js';
 import Review from '../models/Review.js';
 import Restaurant from '../models/Restaurant.js';
-import Recipe from '../models/Recipe.js';
 import Ingredient from '../models/Ingredient.js';
+import IngredientV2 from '../models/v2/Ingredient.js';
+import { dishCostMap } from './dishCostMap.js';
 import client, { AI_MODELS } from './claudeClient.js';
 import { checkAndIncrementBudget } from './claudeBudget.js';
+import { isInventoryV2 } from './v2/inventoryFlag.js';
+
+/**
+ * Out-of-stock and near-low ingredient names for the weekly digest's cost
+ * intelligence section. v2 outlets read `ingredients_v2` (field map:
+ * currentStock -> stock, minimumStock -> par); legacy outlets are unchanged.
+ *
+ * @param {string|import('mongoose').Types.ObjectId} restaurantId
+ * @returns {Promise<{ lowStockItems: string[], nearLowStock: string[] }>}
+ */
+export async function lowStockLines(restaurantId) {
+  if (await isInventoryV2(restaurantId)) {
+    const ingredients = await IngredientV2.find({ restaurantId, isActive: true })
+      .select('name stock par')
+      .lean();
+    const lowStockItems = ingredients.filter((i) => i.stock <= 0).map((i) => i.name);
+    const nearLowStock = ingredients
+      .filter((i) => i.par > 0 && i.stock > 0 && i.stock <= i.par)
+      .map((i) => i.name);
+    return { lowStockItems, nearLowStock };
+  }
+
+  const lowStockItems = await Ingredient.find({ restaurantId, isActive: true })
+    .where('currentStock').lte(0).select('name unit').lean()
+    .then((items) => items.map((i) => i.name));
+  const nearLowStock = await Ingredient.find({ restaurantId, isActive: true, minimumStock: { $gt: 0 } })
+    .lean().then((items) => items.filter((i) => i.currentStock <= i.minimumStock && i.currentStock > 0).map((i) => i.name));
+  return { lowStockItems, nearLowStock };
+}
 
 function buildDishMapFromOrders(orders) {
   const map = {};
@@ -66,9 +96,7 @@ export async function generateDigestForRestaurant(restaurantId) {
 
   let costSummary = '';
   try {
-    const recipes = await Recipe.find({ restaurantId }).lean();
-    const costMap = {};
-    for (const r of recipes) costMap[r.menuItemId.toString()] = r.calculatedCost || 0;
+    const costMap = await dishCostMap(restaurantId);
 
     const dishCosts = topDishes.map((d) => {
       const menuItemId = Object.entries(dishMap).find(([, v]) => v.name === d.name)?.[0];
@@ -77,11 +105,7 @@ export async function generateDigestForRestaurant(restaurantId) {
       return { name: d.name, cost, margin };
     }).filter((d) => d.cost > 0);
 
-    const lowStockItems = await Ingredient.find({ restaurantId, isActive: true })
-      .where('currentStock').lte(0).select('name unit').lean()
-      .then((items) => items.map((i) => i.name));
-    const nearLowStock = await Ingredient.find({ restaurantId, isActive: true, minimumStock: { $gt: 0 } })
-      .lean().then((items) => items.filter((i) => i.currentStock <= i.minimumStock && i.currentStock > 0).map((i) => i.name));
+    const { lowStockItems, nearLowStock } = await lowStockLines(restaurantId);
 
     if (dishCosts.length > 0 || lowStockItems.length > 0 || nearLowStock.length > 0) {
       costSummary = '\n- Cost intelligence:';

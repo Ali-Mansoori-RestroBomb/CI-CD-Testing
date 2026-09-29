@@ -34,3 +34,6 @@ sdd/
 
 # Subagent-driven-development scratch (ledger, briefs, review packages)
 .superpowers/
+
+# Hypothesis test cache
+sling-agentic-module/.hypothesis/

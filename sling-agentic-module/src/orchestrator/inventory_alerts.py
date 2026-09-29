@@ -12,6 +12,7 @@ from bson import ObjectId
 
 from src.config.database import get_mongo_client
 from src.config.settings import settings
+from src.orchestrator.inventory_source import inventory_source
 from src.services.supabase_client import get_connection
 
 log = structlog.get_logger()
@@ -46,34 +47,35 @@ async def _query_low_stock(restaurant_id: str) -> list[dict]:
     rid = _parse_rid(restaurant_id)
     if rid is None:
         return []
-    coll = db["ingredients"]
+    src = await inventory_source(db, restaurant_id)
+    coll = db[src["ingredients"]]
     cursor = coll.find(
         {
             "restaurantId": rid,
             "isActive": {"$ne": False},
-            "minimumStock": {"$exists": True, "$gt": 0},
+            src["par"]: {"$exists": True, "$gt": 0},
             "$expr": {
                 "$lt": [
-                    "$currentStock",
-                    {"$multiply": ["$minimumStock", LOW_STOCK_MULTIPLIER]},
+                    f"${src['stock']}",
+                    {"$multiply": [f"${src['par']}", LOW_STOCK_MULTIPLIER]},
                 ]
             },
         },
-        {"name": 1, "currentStock": 1, "minimumStock": 1, "unit": 1, "costPerUnit": 1},
+        {"name": 1, src["stock"]: 1, src["par"]: 1, "unit": 1, src["cost"]: 1},
     )
     items = await cursor.to_list(length=100)
     out = []
     for i in items:
-        cur = float(i.get("currentStock") or 0)
+        cur = float(i.get(src["stock"]) or 0)
         sev = "critical" if cur <= 0 else "warning"
         out.append(
             {
                 "id": str(i["_id"]),
                 "name": i.get("name") or "Item",
                 "current_stock": cur,
-                "minimum_stock": float(i.get("minimumStock") or 0),
+                "minimum_stock": float(i.get(src["par"]) or 0),
                 "unit": i.get("unit", "unit"),
-                "cost_per_unit": float(i.get("costPerUnit") or 0),
+                "cost_per_unit": float(i.get(src["cost"]) or 0),
                 "alert_type": "low_stock",
                 "severity": sev,
             }
@@ -101,14 +103,15 @@ async def _query_expiring(restaurant_id: str) -> list[dict]:
     now = _utc_now_naive()
     expiry_cutoff = now + timedelta(days=EXPIRY_WARNING_DAYS)
 
-    coll = db["ingredients"]
+    src = await inventory_source(db, restaurant_id)
+    coll = db[src["ingredients"]]
     cursor = coll.find(
         {
             "restaurantId": rid,
             "isActive": {"$ne": False},
             "expiryDate": {"$exists": True, "$ne": None, "$lte": expiry_cutoff},
         },
-        {"name": 1, "expiryDate": 1, "currentStock": 1, "unit": 1, "costPerUnit": 1},
+        {"name": 1, "expiryDate": 1, src["stock"]: 1, "unit": 1, src["cost"]: 1},
     )
     items = await cursor.to_list(length=100)
     out = []
@@ -128,9 +131,9 @@ async def _query_expiring(restaurant_id: str) -> list[dict]:
                 "name": i.get("name") or "Item",
                 "expiry_date": exp.isoformat() if exp else None,
                 "days_until_expiry": max(0, days_left),
-                "current_stock": float(i.get("currentStock") or 0),
+                "current_stock": float(i.get(src["stock"]) or 0),
                 "unit": i.get("unit", "unit"),
-                "cost_per_unit": float(i.get("costPerUnit") or 0),
+                "cost_per_unit": float(i.get(src["cost"]) or 0),
                 "alert_type": "expiring",
                 "severity": sev,
             }

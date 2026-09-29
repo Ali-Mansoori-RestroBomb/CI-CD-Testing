@@ -12,6 +12,12 @@ import { resolveLineQuantity } from '../../utils/resolveLineQuantity.js';
  * conversion — off by 1000x on a gram line against a kg ingredient — while
  * the engine converted correctly. One function removes that whole class.
  *
+ * The count excludes any channel-conditioned line (`when.orderType` set) —
+ * correct for the sold-out boolean, but it makes the number an upper bound,
+ * not a promise: an outlet with 4 dine-in plates and unlimited takeaway boxes
+ * reads a count that assumes the boxes, not the plates, for any caller that
+ * does not itself split by channel.
+ *
  * @param {Array<{ ingredientId: any, qty: number, unit?: string, variants?: Array }>} lines
  * @param {Map<string, { stock: number, unit: string, isActive?: boolean }>} ingredientById
  * @param {{ variantKey?: string, variantLabel?: string }} [variant]
@@ -22,6 +28,20 @@ export function servableFromLines(lines, ingredientById, variant = {}) {
 
   let min = Infinity;
   for (const line of lines) {
+    // Sold-out is a property of the dish on the menu, not of one channel. A
+    // line that only applies to one order type must NEVER constrain
+    // availability: running out of takeaway boxes would otherwise mark the
+    // dish sold out for someone sitting at a table. A size-conditioned line
+    // constrains only the size being asked about.
+    //
+    // This is deliberately NOT symmetric with the deduction engine, which does
+    // honour orderType — see conditionHolds in services/v2/orderScopes.js.
+    // Deduction asks "what did this order consume"; this asks "can the dish be
+    // sold at all", and those have different answers.
+    const when = line.when;
+    if (when?.orderType) continue;
+    if (when?.variantKey && when.variantKey !== variant?.variantKey) continue;
+
     const ing = ingredientById.get(String(line.ingredientId));
     if (!ing || ing.isActive === false) return 0;
 
@@ -52,13 +72,31 @@ export function servableFromLines(lines, ingredientById, variant = {}) {
 /**
  * Every variant descriptor a rule's lines mention, de-duplicated.
  *
+ * Two sources feed this, because a size can be named two different ways:
+ *   1. A line's own `variants[]` — "here is how much THIS line takes per size".
+ *   2. Another line's `when.variantKey` — "this line only applies to ONE size",
+ *      with no `variants[]` of its own. A packaging line is the common case:
+ *      "1 Small Bowl, but only when the order is Small" has no per-size
+ *      quantity to vary, so it never gets a `variants[]` array, but it still
+ *      names a size that must reach the fold in `servableAnyVariantDetail` —
+ *      otherwise whether that size darkens the dish depends on whether some
+ *      unrelated line in the same rule happens to declare `variants[]`, which
+ *      is an accident of migrated data shape (migrate-inventory-v2.js maps
+ *      legacy `variantQuantities` onto `variants[]` only for the lines that
+ *      had them), not a decision about the size itself.
+ *
  * A descriptor is `{ variantKey, variantLabel }` because `resolveLineQuantity`
  * matches on either — a v2 line's `variants[]` entry may carry a key, a label,
  * or both, and the legacy data this migrates from is full of label-only rows
  * (migrate-inventory-v2.js maps `variantQuantities` straight across). Keying the
- * dedup on `key|lowercased label` is legacy's own rule, verbatim.
+ * dedup on `key|lowercased label` is legacy's own rule, verbatim; a
+ * `when.variantKey`-sourced descriptor has no label, so it dedupes against a
+ * `variants[]` entry only when that entry also has no label — a
+ * `variants[]` entry that does carry a label is a distinct descriptor, and
+ * that is fine: the fold below matches on `variantKey` alone, so two
+ * descriptors sharing a key produce the same portions count either way.
  *
- * @param {Array<{ variants?: Array<{ key?: string, label?: string }> }>} lines
+ * @param {Array<{ variants?: Array<{ key?: string, label?: string }>, when?: { variantKey?: string } }>} lines
  * @returns {Array<{ variantKey?: string, variantLabel?: string }>}
  */
 export function variantDescriptors(lines) {
@@ -71,6 +109,14 @@ export function variantDescriptors(lines) {
       seen.add(id);
       out.push({ variantKey: v.key, variantLabel: v.label });
     }
+  }
+  for (const line of lines || []) {
+    const key = line.when?.variantKey;
+    if (!key) continue;
+    const id = `${key}|`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    out.push({ variantKey: key, variantLabel: undefined });
   }
   return out;
 }

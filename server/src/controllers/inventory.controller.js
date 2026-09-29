@@ -16,6 +16,7 @@ import { stockLinkMatch } from '../utils/stockLinkMatch.js';
 import { computeRecipeCost } from '../utils/recipeCost.js';
 import { toBaseQuantity } from '../utils/unitConvert.js';
 import { resolveLineQuantity } from '../utils/resolveLineQuantity.js';
+import { refuseIfInventoryV2 } from '../services/v2/inventoryFlag.js';
 import { staffRoom } from '../sockets/rooms.js';
 
 function assertRestaurantMatch(req) {
@@ -46,6 +47,7 @@ export async function listIngredients(req, res, next) {
 export async function createIngredient(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
+    if (await refuseIfInventoryV2(restaurantId, res, 'This outlet is on the new inventory.')) return;
     const {
       name, unit, currentStock, minimumStock, costPerUnit, category, supplierId, expiryDate,
       kind, isPackaging, purchase, productionRecipe,
@@ -92,6 +94,7 @@ export async function createIngredient(req, res, next) {
 export async function updateIngredient(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
+    if (await refuseIfInventoryV2(restaurantId, res, 'This outlet is on the new inventory.')) return;
     // currentStock is routed through the central mutator for logging + availability recompute.
     const allowed = ['name', 'unit', 'minimumStock', 'costPerUnit', 'category', 'supplierId', 'isActive', 'expiryDate', 'kind', 'isPackaging', 'purchase', 'productionRecipe'];
     const update = {};
@@ -170,6 +173,7 @@ export async function updateIngredient(req, res, next) {
 export async function deleteIngredient(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
+    if (await refuseIfInventoryV2(restaurantId, res, 'This outlet is on the new inventory.')) return;
     await Ingredient.findOneAndDelete({ _id: req.params.ingredientId, restaurantId });
     res.json({ ok: true });
   } catch (err) {
@@ -276,6 +280,7 @@ export async function listRecipes(req, res, next) {
 export async function upsertRecipe(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
+    if (await refuseIfInventoryV2(restaurantId, res, 'This outlet is on the new inventory.')) return;
     const { menuItemId, ingredients, yield: recipeYield, sauceBlendNote } = req.body;
     if (!menuItemId) return res.status(400).json({ error: 'menuItemId is required' });
 
@@ -326,6 +331,7 @@ export async function upsertRecipe(req, res, next) {
 export async function updateRecipe(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
+    if (await refuseIfInventoryV2(restaurantId, res, 'This outlet is on the new inventory.')) return;
     const { recipeId } = req.params;
     const { ingredients, yield: recipeYield, sauceBlendNote } = req.body;
 
@@ -385,6 +391,7 @@ export async function getRecipe(req, res, next) {
 export async function deleteRecipe(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
+    if (await refuseIfInventoryV2(restaurantId, res, 'This outlet is on the new inventory.')) return;
     await Recipe.findOneAndDelete({ _id: req.params.recipeId, restaurantId });
     res.json({ ok: true });
   } catch (err) {
@@ -444,6 +451,7 @@ export async function listPreparations(req, res, next) {
 export async function createPreparation(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
+    if (await refuseIfInventoryV2(restaurantId, res, 'This outlet is on the new inventory.')) return;
     const { name, ingredients, yield: prepYield, price, category } = req.body;
     if (!name?.trim()) return res.status(400).json({ error: 'Name is required' });
     const recipeIngredients = (ingredients || []).map((i) => ({
@@ -476,6 +484,7 @@ export async function createPreparation(req, res, next) {
 export async function updatePreparation(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
+    if (await refuseIfInventoryV2(restaurantId, res, 'This outlet is on the new inventory.')) return;
     const { preparationId } = req.params;
     const { name, ingredients, yield: prepYield, price, category, isActive } = req.body;
 
@@ -512,6 +521,7 @@ export async function updatePreparation(req, res, next) {
 export async function deletePreparation(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
+    if (await refuseIfInventoryV2(restaurantId, res, 'This outlet is on the new inventory.')) return;
     const prep = await Preparation.findOneAndUpdate(
       { _id: req.params.preparationId, restaurantId },
       { $set: { isActive: false } },
@@ -551,6 +561,7 @@ export async function listPurchaseOrders(req, res, next) {
 export async function createPurchaseOrder(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
+    if (await refuseIfInventoryV2(restaurantId, res, 'This outlet is on the new inventory.')) return;
     const { supplierId, items, notes, expectedDeliveryAt } = req.body;
     if (!items || items.length === 0) return res.status(400).json({ error: 'PO must have at least one item' });
 
@@ -581,6 +592,7 @@ export async function createPurchaseOrder(req, res, next) {
 export async function receivePurchaseOrder(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
+    if (await refuseIfInventoryV2(restaurantId, res)) return;
     const po = await PurchaseOrder.findOne({ _id: req.params.poId, restaurantId });
     if (!po) return res.status(404).json({ error: 'Purchase order not found' });
     if (po.status === 'received' || po.status === 'cancelled') {
@@ -678,6 +690,7 @@ export async function receivePurchaseOrder(req, res, next) {
 export async function updatePOStatus(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
+    if (await refuseIfInventoryV2(restaurantId, res, 'This outlet is on the new inventory.')) return;
     const { status } = req.body;
     const allowed = ['sent', 'cancelled'];
     if (!allowed.includes(status)) return res.status(400).json({ error: 'Invalid status' });
@@ -700,6 +713,7 @@ export async function updatePOStatus(req, res, next) {
 export async function quickPurchase(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
+    if (await refuseIfInventoryV2(restaurantId, res)) return;
     const { ingredientId, quantity, unitCost, supplierId, note } = req.body;
     const qty = Number(quantity);
     if (!ingredientId) return res.status(400).json({ error: 'ingredientId is required' });
@@ -779,6 +793,8 @@ export async function listWasteLogs(req, res, next) {
 export async function createWasteLog(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
+    if (await refuseIfInventoryV2(restaurantId, res,
+      'This outlet is on the new inventory. Use All stock — Log waste — to record this.')) return;
     const { ingredientId, quantity, reason, notes } = req.body;
     if (!ingredientId || !quantity) return res.status(400).json({ error: 'ingredientId and quantity are required' });
 
@@ -985,6 +1001,8 @@ export async function stockReport(req, res, next) {
 export async function stockTake(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
+    if (await refuseIfInventoryV2(restaurantId, res,
+      'This outlet is on the new inventory. Use All stock — Count it — to record a stock take.')) return;
     const { items } = req.body;
     if (!Array.isArray(items) || items.length === 0) {
       return res.status(400).json({ error: 'items array required' });
@@ -1045,6 +1063,7 @@ function emitParAccepted(restaurantId, payload) {
 export async function acceptSuggestedPar(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
+    if (await refuseIfInventoryV2(restaurantId, res, 'This outlet is on the new inventory.')) return;
     const { ingredientId } = req.params;
     const ing = await Ingredient.findOne({ _id: ingredientId, restaurantId });
     if (!ing) return res.status(404).json({ error: 'Ingredient not found' });
@@ -1066,6 +1085,7 @@ export async function acceptSuggestedPar(req, res, next) {
 export async function acceptAllSuggestedPars(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
+    if (await refuseIfInventoryV2(restaurantId, res, 'This outlet is on the new inventory.')) return;
     const onlyUnset = req.body?.onlyUnset !== false; // default true
     const filter = {
       restaurantId,
@@ -1110,6 +1130,8 @@ export async function acceptAllSuggestedPars(req, res, next) {
 export async function produce(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
+    if (await refuseIfInventoryV2(restaurantId, res,
+      'This outlet is on the new inventory. Use All stock — Produce — to record this.')) return;
     const { id } = req.params;
 
     const item = await Ingredient.findOne({ _id: id, restaurantId }).lean();
@@ -1247,6 +1269,7 @@ export async function stockLinkSuggestions(req, res, next) {
 export async function saveStockLinks(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
+    if (await refuseIfInventoryV2(restaurantId, res, 'This outlet is on the new inventory.')) return;
     const links = Array.isArray(req.body?.links) ? req.body.links : [];
     const ops = links
       .filter((l) => l.menuItemId && l.ingredientId)
@@ -1276,6 +1299,7 @@ export async function saveStockLinks(req, res, next) {
 export async function removeStockLink(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
+    if (await refuseIfInventoryV2(restaurantId, res, 'This outlet is on the new inventory.')) return;
     const { menuItemId } = req.params;
     await MenuItem.updateOne({ _id: menuItemId, restaurantId }, { $unset: { stockLink: 1 } });
     res.json({ ok: true });
@@ -1342,6 +1366,7 @@ export async function addonLinkSuggestions(req, res, next) {
 export async function saveAddonLinks(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
+    if (await refuseIfInventoryV2(restaurantId, res, 'This outlet is on the new inventory.')) return;
     const links = Array.isArray(req.body?.links) ? req.body.links : [];
     let updated = 0;
     for (const l of links) {
@@ -1365,6 +1390,7 @@ export async function saveAddonLinks(req, res, next) {
 export async function removeAddonLink(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
+    if (await refuseIfInventoryV2(restaurantId, res, 'This outlet is on the new inventory.')) return;
     const label = req.params.label;
     await MenuItem.updateMany(
       { restaurantId, 'modifierGroups.options.label': label },

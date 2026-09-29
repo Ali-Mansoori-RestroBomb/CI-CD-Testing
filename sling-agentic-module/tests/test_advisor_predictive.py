@@ -2,8 +2,11 @@ import asyncio
 from datetime import datetime, timezone
 from unittest.mock import patch, AsyncMock
 
+from bson import ObjectId
+
 from src.orchestrator import advisor_predictive as AP
 from src.orchestrator.advisor_predictive import days_left, _build_depletion
+from tests.conftest import FAKE_RID, LoggingFakeDatabase
 
 def test_days_left():
     assert days_left(10, 5) == 2.0
@@ -72,3 +75,43 @@ def test_demand_item_silent_without_tomorrow_row():
         with patch.object(AP, "get_revenue_forecast", new=AsyncMock(return_value=_fc([]))):
             return await AP.demand_forecast_items("r1", now=now)
     assert asyncio.run(go()) == []
+
+
+def test_fetch_depletion_reads_v2_when_flag_set():
+    now = datetime(2026, 7, 9, tzinfo=timezone.utc)
+    db = LoggingFakeDatabase({
+        "restaurants": [{"_id": ObjectId(FAKE_RID), "flags": {"inventoryV2": True}}],
+        "ingredients_v2": [{"_id": ObjectId(), "name": "Milk", "stock": 3, "unit": "litre", "par": 5}],
+        "stocklogs_v2": [],
+        "ingredients": [],
+        "stocklogs": [],
+    })
+    async def go():
+        with patch.object(AP, "_get_db", return_value=db):
+            return await AP._fetch_depletion(FAKE_RID, now)
+    data = asyncio.run(go())
+    assert data["ingredients"][0]["name"] == "Milk"
+    assert data["ingredients"][0]["currentStock"] == 3
+    assert "ingredients" not in db.accessed
+    assert "stocklogs" not in db.accessed
+    assert "ingredients_v2" in db.accessed
+    assert "stocklogs_v2" in db.accessed
+
+
+def test_fetch_depletion_reads_legacy_when_flag_false():
+    now = datetime(2026, 7, 9, tzinfo=timezone.utc)
+    db = LoggingFakeDatabase({
+        "restaurants": [{"_id": ObjectId(FAKE_RID)}],
+        "ingredients": [{"_id": ObjectId(), "name": "Milk", "currentStock": 3, "unit": "litre", "minimumStock": 5}],
+        "stocklogs": [],
+        "ingredients_v2": [],
+        "stocklogs_v2": [],
+    })
+    async def go():
+        with patch.object(AP, "_get_db", return_value=db):
+            return await AP._fetch_depletion(FAKE_RID, now)
+    data = asyncio.run(go())
+    assert data["ingredients"][0]["name"] == "Milk"
+    assert "ingredients_v2" not in db.accessed
+    assert "stocklogs_v2" not in db.accessed
+    assert "ingredients" in db.accessed

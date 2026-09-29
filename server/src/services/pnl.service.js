@@ -8,6 +8,9 @@ import PnlAdjustment from '../models/PnlAdjustment.js';
 import StockLog from '../models/StockLog.js';
 import Ingredient from '../models/Ingredient.js';
 import Restaurant from '../models/Restaurant.js';
+import StockLogV2 from '../models/v2/StockLog.js';
+import { isInventoryV2 } from './v2/inventoryFlag.js';
+import { loadCostBook, toUsableCost, costsAt, priceWithMixFallback } from './v2/ingredientCost.js';
 import { dateRangeInTZ } from '../utils/dateRange.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
 
@@ -85,7 +88,56 @@ export async function computePnlCosts(restaurantId, start, end) {
   return totals;
 }
 
-export async function computeRecipeCogs(restaurantId, start, end) {
+// Consumption that an order caused — sales, cancels giving it back, and order
+// edits. Prep inputs are NOT here: the mix they made is costed when an order
+// consumes it, so counting both would charge the food twice.
+const V2_COGS_MATCH = [
+  // A migrated consumption row's real referenceType (order, preparation, ...)
+  // lives on legacyReferenceType, not referenceType (which is always
+  // 'migration' — see the clause below). Without excluding 'preparation' here,
+  // a migrated prep input double-counts: once here, and again when the mix it
+  // made is consumed by an order (the "not COGS" comment above). A row with no
+  // legacyReferenceType (non-migrated, or migrated before that field existed)
+  // is untouched — Mongo's $ne matches a missing field.
+  { type: 'consumption', referenceType: { $in: ['order', 'reconcile', 'migration'] }, legacyReferenceType: { $ne: 'preparation' } },
+  { type: 'adjustment', referenceType: { $in: ['order_cancel', 'reconcile'] } },
+  // A migrated cancel give-back: top-level referenceType is always 'migration'
+  // (migrateLedger's idempotency key), with the legacy row's real referenceType
+  // carried on legacyReferenceType (Fix round 1, I1). Without this clause a
+  // pre-cutover cancel is invisible to COGS rather than netting Sold down.
+  { type: 'adjustment', referenceType: 'migration', legacyReferenceType: 'order_cancel' },
+];
+
+async function computeRecipeCogsV2(restaurantId, start, end) {
+  const rid = new mongoose.Types.ObjectId(String(restaurantId));
+  const rows = await StockLogV2.find({ restaurantId: rid, createdAt: { $gte: start, $lt: end }, $or: V2_COGS_MATCH })
+    .select('ingredientId quantity unitCost').lean();
+  if (!rows.length) return null;
+  const book = await loadCostBook(rid);
+  const unstampedIds = [...new Set(rows.filter((r) => typeof r.unitCost !== 'number').map((r) => String(r.ingredientId)))];
+  const atEnd = unstampedIds.length ? await costsAt(rid, unstampedIds, end) : new Map();
+  let theoretical = 0;
+  for (const r of rows) {
+    const id = String(r.ingredientId);
+    let perUsable;
+    if (typeof r.unitCost !== 'number') {
+      // M1: no stamp (migrated, or pre-Slice-7) → the price in force at the
+      // period end, same instant the stock report uses.
+      perUsable = toUsableCost(priceWithMixFallback(book, id, atEnd.get(id)), book.yieldOf(id));
+    } else if (r.unitCost > 0) {
+      perUsable = toUsableCost(r.unitCost, book.yieldOf(id));
+    } else {
+      // Stamped 0: a mix written before Slice 8a S2, or a bought item whose
+      // cost was unset when it moved. Both reprice from today's cost book —
+      // treating 0 as "free" would zero COGS for every unpriced ingredient.
+      perUsable = book.usableCost(id);
+    }
+    theoretical += -(Number(r.quantity) || 0) * perUsable;
+  }
+  return { theoretical: Math.round(theoretical * 100) / 100 };
+}
+
+async function computeRecipeCogsLegacy(restaurantId, start, end) {
   const rid = new mongoose.Types.ObjectId(String(restaurantId));
   const rows = await StockLog.aggregate([
     { $match: { restaurantId: rid, type: 'consumption', createdAt: { $gte: start, $lt: end } } },
@@ -96,6 +148,11 @@ export async function computeRecipeCogs(restaurantId, start, end) {
   if (!rows.length) return null;
   const theoretical = rows.reduce((sum, r) => sum + Math.abs(r.qty) * (r.costPerUnit || 0), 0);
   return { theoretical };
+}
+
+export async function computeRecipeCogs(restaurantId, start, end) {
+  if (await isInventoryV2(restaurantId)) return computeRecipeCogsV2(restaurantId, start, end);
+  return computeRecipeCogsLegacy(restaurantId, start, end);
 }
 
 function pct(numerator, denominator) {
