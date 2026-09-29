@@ -75,6 +75,25 @@ describe('importCsv golden', () => {
     assert.equal((await MenuItem.findOne({ restaurantId: rid }).lean()).price, 280);
   });
 
+  test('replace mode deletes existing items then imports', async () => {
+    await MenuItem.create({ restaurantId: rid, name: 'Old A', category: 'Starters', price: 100 });
+    await MenuItem.create({ restaurantId: rid, name: 'Old B', category: 'Mains', price: 200 });
+    const { body } = await run(`${HEADER}\nPaneer Tikka,Starters,280,,,,yes,,`, 'replace');
+    assert.deepEqual(body, { created: 1, updated: 0, errors: [] });
+    const items = await MenuItem.find({ restaurantId: rid }).lean();
+    assert.equal(items.length, 1);
+    assert.equal(items[0].name, 'Paneer Tikka');
+  });
+
+  test('partial size columns (small+medium only) become a plain item', async () => {
+    const { body } = await run(`${HEADER}\nTea,Drinks,30,30,40,,yes,,`);
+    assert.deepEqual(body, { created: 1, updated: 0, errors: [] });
+    const item = await MenuItem.findOne({ restaurantId: rid, name: 'Tea' }).lean();
+    assert.equal(item.price, 30);
+    assert.equal(item.priceVariants, undefined);
+    assert.equal(item.variantType, undefined);
+  });
+
   // KNOWN BUG, deliberately not fixed in #56: AC/Non-AC rows set
   // variantType 'zone', which MenuItem's enum rejects. Pinned so a fix is a
   // deliberate edit of this test, not an accident.
