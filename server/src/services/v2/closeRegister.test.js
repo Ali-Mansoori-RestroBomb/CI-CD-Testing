@@ -135,6 +135,29 @@ describe('closeRegister', () => {
     await assertInvariant();
   });
 
+  it('(h) C1: an auto-close the next morning stamps lastCountedAt at the COUNT time, so the daily item is still due that day', async () => {
+    const { dueIngredients } = await import('./countDue.js');
+    const milk = await make({ name: 'Milk' });
+    await ledger.applyStockChange(RID, [{ ingredientId: milk._id, delta: 10 }], { type: 'purchase' });
+    const doc = await openDraft([milk], new Date('2026-09-28T03:00:00Z'));
+    // Counted at 20:30 IST on the 28th.
+    const countedAt = new Date('2026-09-28T15:00:00Z');
+    doc.entries[0].counted = 9;
+    doc.entries[0].countedAt = countedAt;
+    doc.entries[0].purchasesAtCount = 0;
+    doc.entries[0].theoreticalAtCount = 0;
+    doc.entries[0].stockAtCount = 10;
+    await doc.save();
+    // The sweep closes it at 03:15 IST on the 29th.
+    await closeRegister(doc, { dateParam: '2026-09-28', auto: true, now: new Date('2026-09-28T21:45:00Z') });
+    const stamped = (await Ingredient.findById(milk._id).lean()).lastCountedAt;
+    assert.equal(stamped.toISOString(), countedAt.toISOString());
+    // 09:00 IST on the 29th: Milk is due on the 29th's register.
+    const due = await dueIngredients(RID, { now: new Date('2026-09-29T03:30:00Z'), timeZone: 'Asia/Kolkata' });
+    assert.ok(due.some((i) => String(i._id) === String(milk._id)), 'Milk must be due the morning after an auto-close');
+    await assertInvariant();
+  });
+
   it('(g) a waste row logged BEFORE the count is not taken a second time at close', async () => {
     // Controller ruling on the Task 2 review finding: `expected` (shown
     // variance) excludes waste/adjustment rows by design, so applying the

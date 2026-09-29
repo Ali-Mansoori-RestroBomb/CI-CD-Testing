@@ -28,7 +28,8 @@ export const isCounted = (r) => r.counted !== null && r.counted !== undefined;
  * keeps the original `{ set: counted }`. Either way, sales AND waste/adjustments
  * logged AFTER the count survive the close untouched — only what happened
  * before the count is folded into the correction. Uncounted rows are
- * untouched and keep their lastCountedAt, so they stay due tomorrow.
+ * untouched and keep their lastCountedAt, so they stay due tomorrow. A
+ * counted row's lastCountedAt is its own countedAt, never the close time.
  *
  * Claim → record the submission → apply → freeze, in that order, with the
  * release semantics submitRegister has always had: a throw from
@@ -104,11 +105,25 @@ export async function closeRegister(doc, { dateParam, body, by = null, auto = fa
     }
     await claimed.save();
 
+    // Each counted ingredient is stamped with ITS OWN count time, not the
+    // close time. The sweep closes yesterday's register at ~03:15 TODAY; a
+    // `now` stamp would make countDue treat those daily items as counted
+    // today, and they would vanish from today's register (C1, final review).
+    // A row with no pinned countedAt (pre-snapshot data) falls back to `now`.
     if (countedRows.length) {
-      await Ingredient.updateMany(
-        { _id: { $in: countedRows.map((r) => r.ingredientId) }, restaurantId },
-        { $set: { lastCountedAt: now } },
-      );
+      const byTime = new Map();
+      for (const r of countedRows) {
+        const at = r.countedAt ? new Date(r.countedAt) : now;
+        const key = at.getTime();
+        if (!byTime.has(key)) byTime.set(key, { at, ids: [] });
+        byTime.get(key).ids.push(r.ingredientId);
+      }
+      await Ingredient.bulkWrite([...byTime.values()].map(({ at, ids }) => ({
+        updateMany: {
+          filter: { _id: { $in: ids }, restaurantId },
+          update: { $set: { lastCountedAt: at } },
+        },
+      })));
     }
   } catch (err) {
     console.error(
