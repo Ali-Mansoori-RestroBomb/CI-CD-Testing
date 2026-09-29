@@ -655,18 +655,22 @@ export async function importCsv(req, res, next) {
       const priceMedium = row.price_medium != null && row.price_medium !== '' ? Number(row.price_medium) : null;
       const priceLarge = row.price_large != null && row.price_large !== '' ? Number(row.price_large) : null;
 
-      if (!Number.isNaN(priceAc) && priceAc >= 0 && !Number.isNaN(priceNonAc) && priceNonAc >= 0) {
+      // `null >= 0` is true, so the old `!Number.isNaN(x) && x >= 0` accepted a
+      // missing column as a price and built null-priced variants for every
+      // plain row — which MenuItem then refused.
+      const isPrice = (n) => n != null && !Number.isNaN(n) && n >= 0;
+      if (isPrice(priceAc) && isPrice(priceNonAc)) {
         priceVariants = [
           { key: 'non_ac', label: 'Non-AC', price: priceNonAc },
           { key: 'ac', label: 'AC', price: priceAc },
         ];
-      } else if (!Number.isNaN(priceSmall) && priceSmall >= 0 && !Number.isNaN(priceMedium) && priceMedium >= 0 && !Number.isNaN(priceLarge) && priceLarge >= 0) {
+      } else if (isPrice(priceSmall) && isPrice(priceMedium) && isPrice(priceLarge)) {
         priceVariants = [
           { key: 'small', label: 'Small', price: priceSmall },
           { key: 'medium', label: 'Medium', price: priceMedium },
           { key: 'large', label: 'Large', price: priceLarge },
         ];
-      } else if (!Number.isNaN(priceAc) && priceAc >= 0) {
+      } else if (isPrice(priceAc)) {
         priceVariants = [{ key: 'ac', label: 'AC', price: priceAc }];
         if (price !== priceAc) priceVariants.unshift({ key: 'default', label: 'Default', price });
       }
