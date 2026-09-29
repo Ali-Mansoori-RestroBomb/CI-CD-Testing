@@ -23,8 +23,14 @@ vi.mock('../../../../../context/RestaurantContext.jsx', () => ({
 vi.mock('../RecipeEditorSheet.jsx', () => {
   const SCOPE_FOR = { dish: 'item', category: 'category', option: 'option', bill: 'bill', order_type: 'order_type' };
   return {
-    default: ({ target }) => (
-      <div data-testid="recipe-editor" data-scope={SCOPE_FOR[target.kind]} data-id={target.id} data-name={target.name} />
+    default: ({ target, ingredients }) => (
+      <div
+        data-testid="recipe-editor"
+        data-scope={SCOPE_FOR[target.kind]}
+        data-id={target.id}
+        data-name={target.name}
+        data-ingredients={Array.isArray(ingredients) ? ingredients.map((i) => i.name).join(',') : 'not-a-list'}
+      />
     ),
   };
 });
@@ -33,7 +39,8 @@ import RecipesV2 from '../RecipesV2.jsx';
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mockStock.mockResolvedValue({ data: [{ _id: 'i1', name: 'Milk', unit: 'litre' }] });
+  // Same shape as GET /inventory/v2/stock: { rows, summary }, not a bare array.
+  mockStock.mockResolvedValue({ data: { rows: [{ _id: 'i1', name: 'Milk', unit: 'litre' }], summary: { total: 1 } } });
   mockGetRecipe.mockResolvedValue({ data: { exists: false, lines: [] } });
   mockList.mockResolvedValue({ data: {
     coverage: { covered: 12, uncovered: [
@@ -76,6 +83,17 @@ describe('RecipesV2', () => {
     const sheet = await screen.findByTestId('recipe-editor');
     expect(sheet).toHaveAttribute('data-scope', 'item');
     expect(sheet).toHaveAttribute('data-id', 'd9');
+  });
+
+  // GET /inventory/v2/stock answers { rows, summary }. Handing the editor the
+  // whole object crashed the ingredient picker ("ingredients.map is not a
+  // function") the moment a recipe line rendered.
+  it('hands the editor the stock rows as its ingredient list', async () => {
+    render(<RecipesV2 />);
+    await waitFor(() => expect(screen.getByText('Water Bottle')).toBeInTheDocument());
+    await userEvent.click(screen.getByRole('button', { name: /water bottle/i }));
+    const sheet = await screen.findByTestId('recipe-editor');
+    expect(sheet).toHaveAttribute('data-ingredients', 'Milk');
   });
 
   it('lists the rules that do exist, with how many lines each carries', async () => {
