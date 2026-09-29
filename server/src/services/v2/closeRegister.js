@@ -15,10 +15,20 @@ export const isCounted = (r) => r.counted !== null && r.counted !== undefined;
  * Spec: 2026-09-29-daily-register-autoclose-and-ux-design.md §4.2.
  *
  * Only COUNTED rows move stock. A row counted with a count-time snapshot
- * (`countedAt`) applies `counted − expected-at-count` as a delta, so sales made
- * after the count survive the close (spec §3); an older row without one keeps
- * the original `{ set: counted }`. Uncounted rows are untouched and keep their
- * lastCountedAt, so they stay due tomorrow.
+ * (`stockAtCount`) applies `counted − stockAtCount` as a delta — the LIVE
+ * Ingredient.stock read at the moment of the count, which already reflects
+ * every ledger row up to that instant. Using the SHOWN `expected`
+ * (opening + purchasesAtCount − theoreticalAtCount) instead would double-count
+ * any waste or stock-take logged between opening and the count: those rows
+ * are deliberately excluded from purchases/theoretical (registerBody.js's
+ * movementSince only sums purchase/production/consumption) so the variance
+ * shown stays about recipe-vs-shelf, but they have already moved stock, so a
+ * correction computed against `expected` would apply them a second time. A
+ * row without a snapshot (pre-existing data from before this pin existed)
+ * keeps the original `{ set: counted }`. Either way, sales AND waste/adjustments
+ * logged AFTER the count survive the close untouched — only what happened
+ * before the count is folded into the correction. Uncounted rows are
+ * untouched and keep their lastCountedAt, so they stay due tomorrow.
  *
  * Claim → record the submission → apply → freeze, in that order, with the
  * release semantics submitRegister has always had: a throw from
@@ -43,8 +53,8 @@ export async function closeRegister(doc, { dateParam, body, by = null, auto = fa
   );
   if (!claimed) return { claimed: false };
 
-  const changes = countedRows.map((r) => (r.countedAt
-    ? { ingredientId: r.ingredientId, delta: round3(r.counted - r.expected) }
+  const changes = countedRows.map((r) => (r.stockAtCount != null
+    ? { ingredientId: r.ingredientId, delta: round3(r.counted - r.stockAtCount) }
     : { ingredientId: r.ingredientId, set: r.counted }));
 
   let applied;

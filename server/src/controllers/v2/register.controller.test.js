@@ -577,6 +577,7 @@ describe('patchRegister', () => {
     assert.ok(entry.countedAt instanceof Date, 'countedAt stamped');
     assert.equal(entry.purchasesAtCount, 0);
     assert.equal(entry.theoreticalAtCount, 2);
+    assert.equal(entry.stockAtCount, 8, 'the live Ingredient.stock at count time, used by closeRegister');
     assert.equal(res.body.rows[0].expected, 8);
     assert.equal(res.body.rows[0].countedAt !== null, true);
     await assertInvariant();
@@ -609,12 +610,14 @@ describe('patchRegister', () => {
     await put(6.8);
     let entry = (await DailyStock.findOne({ restaurantId: RID }).lean()).entries[0];
     assert.equal(entry.theoreticalAtCount, 3, 're-taken at the second save');
+    assert.equal(entry.stockAtCount, 7, 're-taken at the second save (10 purchased - 3 consumed)');
 
     await put(null);
     entry = (await DailyStock.findOne({ restaurantId: RID }).lean()).entries[0];
     assert.equal(entry.countedAt, null);
     assert.equal(entry.purchasesAtCount, null);
     assert.equal(entry.theoreticalAtCount, null);
+    assert.equal(entry.stockAtCount, null);
   });
 
   it('(p) a client may not send the system reason not_explained', async () => {

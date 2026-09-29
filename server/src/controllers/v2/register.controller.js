@@ -1,5 +1,6 @@
 import DailyStock, { CLIENT_VARIANCE_REASONS } from '../../models/v2/DailyStock.js';
 import StockLog from '../../models/v2/StockLog.js';
+import Ingredient from '../../models/v2/Ingredient.js';
 import Restaurant from '../../models/Restaurant.js';
 import { dueIngredients, ymdInTZ } from '../../services/v2/countDue.js';
 import { requiresReason } from '../../services/v2/variance.js';
@@ -200,14 +201,23 @@ export async function patchRegister(req, res, next) {
     }
 
     // Snapshot the expected-stock inputs for every row being COUNTED in this
-    // patch, at this instant (spec §3). One ledger read for the whole patch.
+    // patch, at this instant (spec §3). One ledger read for the whole patch,
+    // plus one live-stock read: `stockAtCount` is what closeRegister.js uses
+    // to apply the correction, since it already reflects every ledger row up
+    // to this instant — waste and adjustments included — where
+    // purchasesAtCount/theoreticalAtCount deliberately do not (they drive the
+    // variance SHOWN, not the correction applied; see DailyStock.js).
     const now = new Date();
     const countingIds = matched
       .filter(([, u]) => u.counted !== undefined && u.counted !== null)
       .map(([entry]) => entry.ingredientId);
-    const movementNow = countingIds.length
-      ? await movementSince(restaurantId, countingIds, doc.openedAt || doc.createdAt)
-      : new Map();
+    const [movementNow, liveStock] = countingIds.length
+      ? await Promise.all([
+        movementSince(restaurantId, countingIds, doc.openedAt || doc.createdAt),
+        Ingredient.find({ _id: { $in: countingIds }, restaurantId }).select('stock').lean(),
+      ])
+      : [new Map(), []];
+    const stockById = new Map(liveStock.map((i) => [String(i._id), Number(i.stock) || 0]));
 
     // Build one atomic update: an `arrayFilters` entry per matched row that
     // actually has a field to set, keyed by ingredientId (unique within a
@@ -246,11 +256,13 @@ export async function patchRegister(req, res, next) {
           rowSet.countedAt = null;
           rowSet.purchasesAtCount = null;
           rowSet.theoreticalAtCount = null;
+          rowSet.stockAtCount = null;
         } else {
           const m = movementNow.get(String(entry.ingredientId)) || { purchases: 0, theoretical: 0 };
           rowSet.countedAt = now;
           rowSet.purchasesAtCount = round3(m.purchases);
           rowSet.theoreticalAtCount = round3(m.theoretical);
+          rowSet.stockAtCount = round3(stockById.get(String(entry.ingredientId)) ?? 0);
         }
       }
       if (u.varianceReason !== undefined) {

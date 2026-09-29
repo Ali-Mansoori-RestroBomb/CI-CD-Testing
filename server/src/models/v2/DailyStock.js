@@ -32,11 +32,19 @@ const EntrySchema = new Schema(
     // null, not 0 — an uncounted row and a row counted as empty are different facts.
     counted: { type: Number, default: null },
     // The moment the count was saved, and the expected-stock inputs at that
-    // moment. Closing applies (counted − expected-at-count) as a correction, so
-    // sales made after the count survive the close (spec §3). null together.
+    // moment. `purchasesAtCount`/`theoreticalAtCount` pin the variance SHOWN
+    // (opening + purchasesAtCount − theoreticalAtCount): they exclude waste and
+    // adjustment rows by design (registerBody.js's movementSince), so they are
+    // deliberately NOT what drives the stock correction. `stockAtCount` — the
+    // LIVE Ingredient.stock read at the same instant — is what drives that: it
+    // already reflects every ledger row up to the count, waste and adjustments
+    // included, so `counted − stockAtCount` never double-counts a waste entry
+    // logged between opening and the count (closeRegister.js). All four null
+    // together.
     countedAt: { type: Date, default: null },
     purchasesAtCount: { type: Number, default: null },
     theoreticalAtCount: { type: Number, default: null },
+    stockAtCount: { type: Number, default: null },
     variance: { type: Number, default: null },
     variancePercent: { type: Number, default: null },
     band: { type: String, enum: ['green', 'amber', 'red', null], default: null },

@@ -40,13 +40,17 @@ describe('closeRegister', () => {
     const milk = await make({ name: 'Milk' });
     await ledger.applyStockChange(RID, [{ ingredientId: milk._id, delta: 10 }], { type: 'purchase' });
     const doc = await openDraft([milk]);
-    // Counted 7.5 when 2 had sold: expected 8, so the correction is -0.5.
+    // 2 sold BEFORE the count (stock now 8), then counted 7.5: the correction
+    // is against the LIVE stock at count time (8), not the shown `expected`
+    // (opening 10 + purchasesAtCount 0 - theoreticalAtCount 2 = 8 — same
+    // figure here, but stockAtCount is the one closeRegister actually uses).
+    await ledger.applyStockChange(RID, [{ ingredientId: milk._id, delta: -2 }], { type: 'consumption', referenceType: 'order' });
     doc.entries[0].counted = 7.5;
     doc.entries[0].countedAt = new Date();
     doc.entries[0].purchasesAtCount = 0;
     doc.entries[0].theoreticalAtCount = 2;
+    doc.entries[0].stockAtCount = 8;
     await doc.save();
-    await ledger.applyStockChange(RID, [{ ingredientId: milk._id, delta: -2 }], { type: 'consumption', referenceType: 'order' });
     // Six more sold after the count.
     await ledger.applyStockChange(RID, [{ ingredientId: milk._id, delta: -6 }], { type: 'consumption', referenceType: 'order' });
 
@@ -128,6 +132,33 @@ describe('closeRegister', () => {
     assert.equal([a.claimed, b.claimed].filter(Boolean).length, 1);
     assert.equal(await stockOf(milk._id), 9);
     assert.equal(await StockLog.countDocuments({ referenceType: 'daily_stock' }), 1);
+    await assertInvariant();
+  });
+
+  it('(g) a waste row logged BEFORE the count is not taken a second time at close', async () => {
+    // Controller ruling on the Task 2 review finding: `expected` (shown
+    // variance) excludes waste/adjustment rows by design, so applying the
+    // correction against `expected` would double-count a waste entry that
+    // happened between opening and the count. `stockAtCount` — the live
+    // Ingredient.stock at count time — already reflects the waste, so
+    // `counted - stockAtCount` does not.
+    const milk = await make({ name: 'Milk' });
+    await ledger.applyStockChange(RID, [{ ingredientId: milk._id, delta: 10 }], { type: 'purchase' });
+    const doc = await openDraft([milk]);
+    // 1 kg wasted BEFORE the count: stock 10 -> 9.
+    await ledger.applyStockChange(RID, [{ ingredientId: milk._id, delta: -1 }], { type: 'waste', referenceType: 'waste_log' });
+    // Counted exactly what's on the shelf (9) — no real variance.
+    doc.entries[0].counted = 9;
+    doc.entries[0].countedAt = new Date();
+    doc.entries[0].purchasesAtCount = 0;
+    doc.entries[0].theoreticalAtCount = 0;
+    doc.entries[0].stockAtCount = 9;
+    await doc.save();
+    // 2 sold AFTER the count: stock 9 -> 7.
+    await ledger.applyStockChange(RID, [{ ingredientId: milk._id, delta: -2 }], { type: 'consumption', referenceType: 'order' });
+
+    await closeRegister(doc, { dateParam: '2026-09-28' });
+    assert.equal(await stockOf(milk._id), 7, 'not 6 — the waste must not be applied a second time');
     await assertInvariant();
   });
 });

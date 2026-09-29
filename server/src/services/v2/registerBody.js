@@ -106,6 +106,7 @@ export async function buildRegisterBody(restaurantId, doc, dateParam) {
       expected: round3(e.opening + purchases - theoretical),
       counted: e.counted,
       countedAt: pinned ? new Date(e.countedAt).toISOString() : null,
+      stockAtCount: pinned && e.stockAtCount != null ? round3(e.stockAtCount) : null,
       variance: v.variance,
       variancePercent: v.variancePercent,
       band: v.band,
