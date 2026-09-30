@@ -7,8 +7,9 @@ import Alert from '../../components/ui/Alert.jsx';
 import Button from '../../components/ui/Button.jsx';
 import DynoIntegrationPanel from '../../components/superadmin/DynoIntegrationPanel.jsx';
 import FlagsCard from './FlagsCard.jsx';
+import MenuImportTab from './menuExtraction/MenuImportTab.jsx';
 
-const TABS = ['Overview', 'Timeline', 'Dashboard', 'Notes'];
+const TABS = ['Overview', 'Timeline', 'Dashboard', 'Notes', 'Menu import'];
 
 function formatDate(d) {
   if (!d) return '—';
@@ -334,6 +335,7 @@ export default function RestaurantDetailPage() {
       {tab === 1 && <TimelineTab restaurantId={id} />}
       {tab === 2 && <DashboardTab detail={detail} />}
       {tab === 3 && <NotesTab restaurantId={id} />}
+      {tab === 4 && <MenuImportTab restaurantId={id} />}
     </div>
   );
 }
