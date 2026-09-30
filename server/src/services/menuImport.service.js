@@ -64,8 +64,12 @@ export function buildMenuItemPayload(row, restaurantId) {
   let priceVariants;
   let explicitVariantType;
   if (Array.isArray(row.priceVariants) && row.priceVariants.length >= 2) {
-    priceVariants = row.priceVariants.map((v) => ({ key: String(v.key), label: String(v.label), price: Number(v.price) }));
-    if (priceVariants.some((v) => !isPrice(v.price))) return { error: 'valid price required' };
+    // Only the photo commit sends an array here (CSV cells are strings), so this
+    // branch can be strict: no 'undefined' key/label, no ₹0 size price.
+    const named = (x) => typeof x === 'string' && x.trim() !== '';
+    if (row.priceVariants.some((v) => !v || !named(v.key) || !named(v.label))) return { error: 'variant key and label required' };
+    priceVariants = row.priceVariants.map((v) => ({ key: v.key.trim(), label: v.label.trim(), price: Number(v.price) }));
+    if (priceVariants.some((v) => !isPrice(v.price) || v.price <= 0)) return { error: 'valid price required' };
     explicitVariantType = 'portion';
   } else {
     if (isPrice(priceAc) && isPrice(priceNonAc)) {
@@ -162,7 +166,30 @@ export function buildMergeUpdate(payload, existing) {
   };
 }
 
-export async function upsertMenuItemPayloads(restaurantId, entries, { mode = 'merge', importId = null, originKind = null } = {}) {
+/**
+ * The $set for a photo-extraction update (spec #56). A photo row knows only name,
+ * category, price(s), description and veg — so it may write only price, priceVariants,
+ * variantType, isVeg and a non-empty description. Everything else the owner set up
+ * (spice, prep time, station, stock, specials…) is left alone.
+ *
+ * Price and variants never diverge: a plain-priced row leaves an item that has size
+ * prices untouched (the review screen warns `existing_variants_kept`); a row with
+ * variants replaces them and sets price to the first one, as create does.
+ */
+export function buildPhotoMergeUpdate(payload, existing) {
+  const update = { isVeg: payload.isVeg };
+  if (payload.description) update.description = payload.description;
+  if (payload.priceVariants?.length) {
+    update.price = payload.priceVariants[0].price;
+    update.priceVariants = payload.priceVariants;
+    update.variantType = payload.variantType;
+  } else if (!existing.priceVariants?.length) {
+    update.price = payload.price;
+  }
+  return update;
+}
+
+export async function upsertMenuItemPayloads(restaurantId, entries, { mode = 'merge', importId = null, originKind = null, mergeUpdate = buildMergeUpdate } = {}) {
   let created = 0;
   let updated = 0;
   const createdIds = [];
@@ -174,7 +201,7 @@ export async function upsertMenuItemPayloads(restaurantId, entries, { mode = 'me
         ? await MenuItem.findOne({ _id: matchId, restaurantId })
         : await MenuItem.findOne({ restaurantId, name: payload.name, category: payload.category });
       if (existing) {
-        const update = buildMergeUpdate(payload, existing);
+        const update = mergeUpdate(payload, existing);
         const current = existing.toObject();
         const before = Object.fromEntries(Object.keys(update).map((k) => [k, current[k] ?? null]));
         await MenuItem.updateOne({ _id: existing._id }, { $set: update });

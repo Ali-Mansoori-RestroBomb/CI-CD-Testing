@@ -73,4 +73,48 @@ describe('menuImport.service', () => {
     assert.equal(r.created, 1);
     assert.equal((await MenuItem.findById(other._id).lean()).price, 1);
   });
+
+  test('explicit priceVariants: missing key/label or a ₹0 size is refused, never "undefined"', () => {
+    const row = (vs) => ({ name: 'Dal', category: 'Mains', price: '100', priceVariants: vs });
+    const ok = { key: 'full', label: 'Full', price: 200 };
+    assert.deepEqual(svc.buildMenuItemPayload(row([{ price: 100 }, ok]), rid), { error: 'variant key and label required' });
+    assert.deepEqual(svc.buildMenuItemPayload(row([{ key: 'half', price: 100 }, ok]), rid), { error: 'variant key and label required' });
+    assert.deepEqual(svc.buildMenuItemPayload(row([null, ok]), rid), { error: 'variant key and label required' });
+    assert.deepEqual(svc.buildMenuItemPayload(row([{ key: 'half', label: 'Half', price: 0 }, ok]), rid), { error: 'valid price required' });
+    assert.deepEqual(svc.buildMenuItemPayload(row([{ key: 'half', label: 'Half', price: null }, ok]), rid), { error: 'valid price required' });
+  });
+
+  describe('buildPhotoMergeUpdate', () => {
+    const plain = (over = {}) => svc.buildMenuItemPayload({ name: 'Dal', category: 'Mains', price: '200', isveg: 'no', ...over }, rid).payload;
+    const withVariants = () => svc.buildMenuItemPayload({ name: 'Dal', category: 'Mains', price: '160',
+      priceVariants: [{ key: 'half', label: 'Half', price: 160 }, { key: 'full', label: 'Full', price: 300 }] }, rid).payload;
+    const sized = { priceVariants: [{ key: 'half', label: 'Half', price: 150 }] };
+
+    test('plain row on plain item: price + veg only (description only when present)', () => {
+      assert.deepEqual(svc.buildPhotoMergeUpdate(plain(), {}), { isVeg: false, price: 200 });
+      assert.deepEqual(svc.buildPhotoMergeUpdate(plain({ description: 'Slow' }), {}), { isVeg: false, price: 200, description: 'Slow' });
+    });
+
+    test('plain row on an item with size prices leaves price and variants alone', () => {
+      assert.deepEqual(svc.buildPhotoMergeUpdate(plain(), sized), { isVeg: false });
+    });
+
+    test('row with variants writes variants, variantType and price = first variant', () => {
+      const u = svc.buildPhotoMergeUpdate(withVariants(), {});
+      assert.equal(u.price, 160);
+      assert.equal(u.variantType, 'portion');
+      assert.deepEqual(u.priceVariants.map((v) => v.price), [160, 300]);
+      assert.deepEqual(svc.buildPhotoMergeUpdate(withVariants(), sized), u);
+    });
+
+    test('upsert with mergeUpdate snapshots only the keys it writes', async () => {
+      const existing = await MenuItem.create({ restaurantId: rid, name: 'Dal', category: 'Mains', price: 120, prepTime: 40 });
+      const r = await svc.upsertMenuItemPayloads(rid, [{ payload: plain(), matchId: existing._id }],
+        { importId: new mongoose.Types.ObjectId(), originKind: 'photo', mergeUpdate: svc.buildPhotoMergeUpdate });
+      assert.deepEqual(r.updatedSnapshots[0].before, { isVeg: true, price: 120 });
+      const after = await MenuItem.findById(existing._id).lean();
+      assert.equal(after.prepTime, 40);
+      assert.equal(after.price, 200);
+    });
+  });
 });

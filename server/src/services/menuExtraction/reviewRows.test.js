@@ -57,6 +57,20 @@ describe('annotateMatches', () => {
     assert.equal(row.matchId, null);
     assert.equal(row.category, 'Starters');
   });
+
+  test('plain-priced row matching an item with size prices warns existing_variants_kept (once)', () => {
+    const cat = [{ _id: 'm2', name: 'Dal', category: 'Mains', price: 150,
+      priceVariants: [{ key: 'half', label: 'Half', price: 150 }, { key: 'full', label: 'Full', price: 280 }] }];
+    const [row] = annotateMatches([{ name: 'Dal', category: 'Mains', price: 200, variants: [], warnings: ['low_confidence'] }], cat);
+    assert.deepEqual(row.warnings, ['low_confidence', 'existing_variants_kept']);
+    const [again] = annotateMatches([row], cat);
+    assert.deepEqual(again.warnings, ['low_confidence', 'existing_variants_kept']);
+    const [withVariants] = annotateMatches([{ name: 'Dal', category: 'Mains', price: null, warnings: [],
+      variants: [{ key: 'half', label: 'Half', price: 160 }, { key: 'full', label: 'Full', price: 300 }] }], cat);
+    assert.deepEqual(withVariants.warnings, []);
+    const [plainItem] = annotateMatches([{ name: 'Paneer Tikka', category: 'Starters', price: 1, variants: [], warnings: [] }], catalog);
+    assert.deepEqual(plainItem.warnings, []);
+  });
 });
 
 describe('rowToImportRow / commitBlockers', () => {
@@ -69,11 +83,45 @@ describe('rowToImportRow / commitBlockers', () => {
 
   test('blockers count only included rows', () => {
     const rows = [
-      { include: true, price: null, variants: [], isVeg: true },
-      { include: true, price: 10, variants: [], isVeg: null },
-      { include: false, price: null, variants: [], isVeg: null },
+      { include: true, price: null, variants: [], isVeg: true, category: 'C', name: 'A' },
+      { include: true, price: 10, variants: [], isVeg: null, category: 'C', name: 'B' },
+      { include: false, price: null, variants: [], isVeg: null, category: 'C', name: 'A' },
     ];
-    assert.deepEqual(commitBlockers(rows), { noPrice: 1, vegUnknown: 1 });
+    assert.deepEqual(commitBlockers(rows), { noPrice: 1, vegUnknown: 1, duplicate: 0 });
+  });
+
+  test('variant rows take their price from the first variant, never the stale price box', () => {
+    const r = rowToImportRow({ name: 'Dal', category: 'Mains', price: 999, isVeg: true,
+      variants: [{ key: 'half', label: 'Half', price: 150 }, { key: 'full', label: 'Full', price: 280 }] });
+    assert.equal(r.price, '150');
+    assert.deepEqual(r.priceVariants.map((v) => v.price), [150, 280]);
+  });
+
+  test('a priced row needs price > 0, or every variant priced > 0 with a key and label', () => {
+    const v = (over = {}) => ({ key: 'half', label: 'Half', price: 100, ...over });
+    const row = (over) => ({ include: true, isVeg: true, name: `n${Math.random()}`, category: 'C', price: null, variants: [], ...over });
+    const cases = [
+      [row({ price: 0 }), 1],
+      [row({ price: '' }), 1],
+      [row({ price: null, variants: [v({ price: null })] }), 1],
+      [row({ price: null, variants: [v(), v({ key: 'full', price: null })] }), 1],
+      [row({ price: null, variants: [v({ label: undefined })] }), 1],
+      [row({ price: null, variants: [v({ key: undefined })] }), 1],
+      [row({ price: 120 }), 0],
+      [row({ price: '120' }), 0],
+      [row({ price: null, variants: [v(), v({ key: 'full', label: 'Full', price: 180 })] }), 0],
+    ];
+    for (const [r, want] of cases) assert.equal(commitBlockers([r]).noPrice, want, JSON.stringify(r));
+  });
+
+  test('two included rows with the same normalised category + name are a duplicate blocker', () => {
+    const rows = [
+      { include: true, price: 10, variants: [], isVeg: true, category: 'Starters', name: 'Tikka' },
+      { include: true, price: 12, variants: [], isVeg: true, category: ' STARTERS', name: 'tikka ' },
+      { include: false, price: 12, variants: [], isVeg: true, category: 'Starters', name: 'Tikka' },
+      { include: true, price: 12, variants: [], isVeg: true, category: 'Mains', name: 'Tikka' },
+    ];
+    assert.deepEqual(commitBlockers(rows), { noPrice: 0, vegUnknown: 0, duplicate: 1 });
   });
 
   test('normKey', () => {

@@ -114,6 +114,12 @@ export async function sweepStale({ now = new Date() } = {}) {
     await MenuExtraction.updateOne({ _id: job._id }, { $set: set });
     await finalizeIfDone(job._id);
   }
+  // Every file terminal but finalizeIfDone never ran (crash between the last file and
+  // the finalize): nothing will ever move the job, so move it now.
+  const orphaned = await MenuExtraction.find({
+    status: 'extracting', files: { $not: { $elemMatch: { status: { $in: ['queued', 'extracting'] } } } },
+  }).select('_id').lean();
+  for (const job of orphaned) await finalizeIfDone(job._id);
   // A crash mid-commit/undo leaves the job locked; hand it back so requests stop getting 409.
   const stuckCommits = await MenuExtraction.find({ status: 'committing', updatedAt: { $lt: cutoff } }).select('restaurantId commit.connectImportId').lean();
   for (const job of stuckCommits) await discardPartialCommit(job);

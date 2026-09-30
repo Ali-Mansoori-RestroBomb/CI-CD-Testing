@@ -11,10 +11,12 @@ import { discardPartialCommit } from '../services/menuExtraction/commitCleanup.j
 import ConnectImport from '../models/ConnectImport.js';
 import Order from '../models/Order.js';
 import { rollbackImport } from '../services/connect/ingest.service.js';
-import { buildMenuItemPayload, upsertMenuItemPayloads } from '../services/menuImport.service.js';
+import { buildMenuItemPayload, upsertMenuItemPayloads, buildPhotoMergeUpdate } from '../services/menuImport.service.js';
 
 export const MAX_ATTEMPTS = 3;
 const MAX_DRAFT_ROWS = 2000;
+// priceVariants feeds annotateMatches' existing_variants_kept warning.
+const CATALOG_FIELDS = 'name category price priceVariants';
 
 async function loadJob(req, res, select) {
   const { id, jobId } = req.params;
@@ -26,7 +28,7 @@ async function loadJob(req, res, select) {
 }
 
 export async function assembleRows(job) {
-  const catalog = await MenuItem.find({ restaurantId: job.restaurantId }).select('name category price').lean();
+  const catalog = await MenuItem.find({ restaurantId: job.restaurantId }).select(CATALOG_FIELDS).lean();
   const draftRows = job.draft?.rows || [];
   const fresh = buildReviewRows(job.files, {
     skipFileIndexes: job.draft?.fileIndexes || [],
@@ -90,7 +92,7 @@ export async function createJob(req, res, next) {
     }
 
     await MenuExtraction.create({ _id: jobId, restaurantId: rid, createdBy: req.user.id, files });
-    await req.audit('menu_extraction.upload', 'restaurant', 'restaurant', rid, restaurant.name, { jobId, files: files.length });
+    await req.audit('menu_extraction.upload', 'restaurant', 'restaurant', rid, restaurant.name, { after: { jobId, files: files.length } });
 
     res.status(202).json({ id: jobId, skippedDuplicates: req.files.length - accepted.length });
     runJob(jobId, accepted.map((a) => a.file.buffer)).catch((err) => console.error('[menu-extraction] job failed:', err.message));
@@ -126,7 +128,7 @@ export async function retryFile(req, res, next) {
       }
     );
     if (!moved.modifiedCount) return res.status(409).json({ error: 'Job changed — reload and try again' });
-    await req.audit('menu_extraction.retry', 'restaurant', 'restaurant', job.restaurantId, null, { jobId: job._id, index });
+    await req.audit('menu_extraction.retry', 'restaurant', 'restaurant', job.restaurantId, null, { after: { jobId: job._id, index } });
     res.status(202).json({ ok: true });
     runJob(job._id, job.files.map((_, i) => (i === index ? bytes : null))).catch((err) => console.error('[menu-extraction] retry failed:', err.message));
   } catch (err) { next(err); }
@@ -160,6 +162,12 @@ const STATUS_CONFLICT = {
 export async function commitJob(req, res, next) {
   let jobId = null;
   try {
+    const bodyRows = req.body?.rows;
+    if (bodyRows !== undefined) {
+      if (!Array.isArray(bodyRows)) return res.status(400).json({ error: 'rows must be an array' });
+      if (bodyRows.length > MAX_DRAFT_ROWS) return res.status(400).json({ error: `At most ${MAX_DRAFT_ROWS} rows` });
+      if (bodyRows.some((r) => r === null || typeof r !== 'object' || Array.isArray(r))) return res.status(400).json({ error: 'Each row must be an object' });
+    }
     const job = await loadJob(req, res, 'status');
     if (!job) return;
     jobId = job._id;
@@ -172,14 +180,14 @@ export async function commitJob(req, res, next) {
       return res.status(409).json({ error: STATUS_CONFLICT[now?.status] || 'Job is not ready to commit' });
     }
 
-    const rows = Array.isArray(req.body?.rows)
-      ? annotateMatches(req.body.rows, await MenuItem.find({ restaurantId: claimed.restaurantId }).select('name category price').lean())
+    const rows = Array.isArray(bodyRows)
+      ? annotateMatches(bodyRows, await MenuItem.find({ restaurantId: claimed.restaurantId }).select(CATALOG_FIELDS).lean())
       : await assembleRows(claimed);
     const blockers = commitBlockers(rows);
-    if (blockers.noPrice || blockers.vegUnknown) {
+    if (blockers.noPrice || blockers.vegUnknown || blockers.duplicate) {
       await MenuExtraction.updateOne({ _id: claimed._id }, { $set: { status: 'review' } });
       jobId = null;
-      return res.status(400).json({ error: 'Resolve rows with no price or unknown veg/non-veg first', blockers });
+      return res.status(400).json({ error: 'Resolve rows with no price, unknown veg/non-veg or duplicates first', blockers });
     }
 
     const included = rows.filter((r) => r.include);
@@ -188,6 +196,8 @@ export async function commitJob(req, res, next) {
     for (const row of included) {
       const built = buildMenuItemPayload(rowToImportRow(row), claimed.restaurantId);
       if (built.error) errors.push({ rowId: row.rowId, message: built.error });
+      // Belt and braces behind commitBlockers: a photo commit never creates a ₹0 item.
+      else if (!(built.payload.price > 0)) errors.push({ rowId: row.rowId, message: 'valid price required' });
       else entries.push({ payload: built.payload, matchId: row.matchId || undefined });
     }
 
@@ -199,7 +209,9 @@ export async function commitJob(req, res, next) {
       status: 'ingesting',
     });
     await MenuExtraction.updateOne({ _id: claimed._id }, { $set: { 'commit.connectImportId': ci._id } });
-    const result = await upsertMenuItemPayloads(claimed.restaurantId, entries, { mode: 'merge', importId: ci._id, originKind: 'photo' });
+    const result = await upsertMenuItemPayloads(claimed.restaurantId, entries, {
+      mode: 'merge', importId: ci._id, originKind: 'photo', mergeUpdate: buildPhotoMergeUpdate,
+    });
     await ConnectImport.updateOne({ _id: ci._id }, {
       $set: { status: errors.length ? 'completed_partial' : 'completed', completedAt: new Date(), 'counts.menuItemsIngested': result.created, 'counts.rowsFailed': errors.length },
     });
@@ -213,9 +225,9 @@ export async function commitJob(req, res, next) {
       },
     } });
     jobId = null;
-    await req.audit('menu_extraction.commit', 'restaurant', 'restaurant', claimed.restaurantId, null, {
+    await req.audit('menu_extraction.commit', 'restaurant', 'restaurant', claimed.restaurantId, null, { after: {
       jobId: claimed._id, created: result.created, updated: result.updated, skipped, errors: errors.length,
-    });
+    } });
     res.json({ created: result.created, updated: result.updated, skipped, errors });
   } catch (err) {
     if (jobId) {
@@ -247,16 +259,18 @@ export async function undoJob(req, res, next) {
 
     await rollbackImport(importId);
     let restored = 0;
-    for (const { menuItemId, before } of claimed.commit.updatedSnapshots || []) {
+    // Reverse commit order: if one item was updated twice, the FIRST snapshot holds its
+    // true pre-import values and must be applied last.
+    for (const { menuItemId, before } of [...(claimed.commit.updatedSnapshots || [])].reverse()) {
       const r = await MenuItem.updateOne({ _id: menuItemId, restaurantId: claimed.restaurantId }, { $set: before });
       restored += r.matchedCount;
     }
     await ConnectImport.updateOne({ _id: importId }, { $set: { status: 'cancelled' } });
     await MenuExtraction.updateOne({ _id: jobId }, { $set: { status: 'undone' } });
     jobId = null;
-    await req.audit('menu_extraction.undo', 'restaurant', 'restaurant', claimed.restaurantId, null, {
+    await req.audit('menu_extraction.undo', 'restaurant', 'restaurant', claimed.restaurantId, null, { after: {
       jobId: claimed._id, deleted: createdIds.length, restored,
-    });
+    } });
     res.json({ deleted: createdIds.length, restored });
   } catch (err) {
     if (jobId) await MenuExtraction.updateOne({ _id: jobId, status: 'undoing' }, { $set: { status: 'committed' } }).catch(() => {});

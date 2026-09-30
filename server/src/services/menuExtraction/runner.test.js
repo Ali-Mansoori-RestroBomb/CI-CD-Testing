@@ -94,6 +94,20 @@ describe('menu extraction runner', () => {
     assert.equal((await MenuExtraction.findById(fresh._id).lean()).status, 'extracting');
   });
 
+  test('sweepStale finalizes an extracting job whose files are all terminal', async () => {
+    const orphan = await MenuExtraction.create({ restaurantId: rid, files: [
+      { name: 'a', status: 'done', result: { items: [] } },
+      { name: 'b', status: 'failed', error: 'unreadable' },
+    ] });
+    const running = await MenuExtraction.create({ restaurantId: rid, files: [
+      { name: 'c', status: 'done', result: { items: [] } },
+      { name: 'd', status: 'extracting', startedAt: new Date() },
+    ] });
+    await runner.sweepStale();
+    assert.equal((await MenuExtraction.findById(orphan._id).lean()).status, 'review');
+    assert.equal((await MenuExtraction.findById(running._id).lean()).status, 'extracting');
+  });
+
   test('sweepStale reverts stale committing (with cleanup) and stale undoing jobs, leaves fresh ones', async () => {
     const MenuItem = (await import('../../models/MenuItem.js')).default;
     const ConnectImport = (await import('../../models/ConnectImport.js')).default;

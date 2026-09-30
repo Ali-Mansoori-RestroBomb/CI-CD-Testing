@@ -198,7 +198,7 @@ describe('menu extraction routes', () => {
     const rows = body.rows.map((r) => ({ ...r, isVeg: null }));
     const c = await request().post(`${base()}/${id}/commit`).set(auth()).send({ rows });
     assert.equal(c.status, 400);
-    assert.deepEqual(c.body.blockers, { noPrice: 0, vegUnknown: 1 });
+    assert.deepEqual(c.body.blockers, { noPrice: 0, vegUnknown: 1, duplicate: 0 });
     assert.equal((await MenuExtraction.findById(id).lean()).status, 'review');
   });
 
@@ -266,5 +266,161 @@ describe('menu extraction routes', () => {
     const retry = await request().post(`${base()}/${id}/commit`).set(auth()).send({});
     assert.equal(retry.status, 200);
     assert.deepEqual({ created: retry.body.created, updated: retry.body.updated }, { created: 2, updated: 0 });
+  });
+
+  const extractItems = (items) => {
+    deps.extract = async () => ({ ok: true, page_quality: { legible: true, issues: [] }, categories: [],
+      items: items.map((it, i) => ({ ref: `r${i}`, category_name: 'Starters', is_veg: true, confidence: 0.9, variants: [], warnings: [], ...it })),
+      usage: { cost_usd: 0 } });
+  };
+
+  test('photo update changes only price/veg/description — every other live setting survives', async () => {
+    const existing = await MenuItem.create({
+      restaurantId: rid, name: 'Tikka', category: 'Starters', price: 250, isVeg: false, description: 'Smoky',
+      isJain: true, isVegan: true, spiceLevel: 'hot', prepTime: 25, sortOrder: 7, courseOrder: 1,
+      stockTrackingEnabled: true, dailyStock: 30, stockRemaining: 12, isChefSpecial: true, isTodaysSpecial: true,
+      isManualBestseller: true, isLimitedTime: true, stationName: 'Tandoor', imageUrl: 'https://img/x.jpg',
+      ingredients: 'paneer', allergens: ['dairy'], tasteProfile: 'smoky',
+    });
+    extractItems([{ name: 'Tikka', price: 280, description: null, is_veg: true }]);
+    const id = await readyJob();
+    const c = await request().post(`${base()}/${id}/commit`).set(auth()).send({});
+    assert.equal(c.status, 200);
+    assert.equal(c.body.updated, 1);
+    const after = await MenuItem.findById(existing._id).lean();
+    assert.equal(after.price, 280);
+    assert.equal(after.isVeg, true);
+    const kept = ['description', 'isJain', 'isVegan', 'spiceLevel', 'prepTime', 'sortOrder', 'courseOrder',
+      'stockTrackingEnabled', 'dailyStock', 'stockRemaining', 'isChefSpecial', 'isTodaysSpecial', 'isManualBestseller',
+      'isLimitedTime', 'stationName', 'imageUrl', 'ingredients', 'allergens', 'tasteProfile'];
+    const before = existing.toObject();
+    for (const k of kept) assert.deepEqual(after[k], before[k], k);
+    const job = await MenuExtraction.findById(id).lean();
+    assert.deepEqual(Object.keys(job.commit.updatedSnapshots[0].before).sort(), ['isVeg', 'price']);
+
+    const u = await request().post(`${base()}/${id}/undo`).set(auth());
+    assert.equal(u.status, 200);
+    const restored = await MenuItem.findById(existing._id).lean();
+    assert.equal(restored.price, 250);
+    assert.equal(restored.isVeg, false);
+    for (const k of kept) assert.deepEqual(restored[k], before[k], k);
+  });
+
+  test('plain-priced photo row never touches an existing item\'s size prices; the row is warned', async () => {
+    const variants = [{ key: 'half', label: 'Half', price: 150 }, { key: 'full', label: 'Full', price: 280 }];
+    const existing = await MenuItem.create({ restaurantId: rid, name: 'Dal', category: 'Starters', price: 150,
+      priceVariants: variants, variantType: 'portion', isVeg: false });
+    extractItems([{ name: 'Dal', price: 200, is_veg: true, description: 'Slow cooked' }]);
+    const id = await readyJob();
+    const { body } = await request().get(`${base()}/${id}`).set(auth());
+    assert.ok(body.rows[0].warnings.includes('existing_variants_kept'));
+    const c = await request().post(`${base()}/${id}/commit`).set(auth()).send({ rows: body.rows });
+    assert.equal(c.status, 200);
+    const after = await MenuItem.findById(existing._id).lean();
+    assert.equal(after.price, 150);
+    assert.deepEqual(after.priceVariants.map(({ key, label, price }) => ({ key, label, price })), variants);
+    assert.equal(after.variantType, 'portion');
+    assert.equal(after.isVeg, true);
+    assert.equal(after.description, 'Slow cooked');
+
+    await request().post(`${base()}/${id}/undo`).set(auth());
+    const restored = await MenuItem.findById(existing._id).lean();
+    assert.equal(restored.isVeg, false);
+    assert.equal(restored.description, null);
+    assert.equal(restored.price, 150);
+    assert.equal(restored.priceVariants.length, 2);
+  });
+
+  test('photo row with variants on a plain existing item writes variants with price = first variant', async () => {
+    const existing = await MenuItem.create({ restaurantId: rid, name: 'Dal', category: 'Starters', price: 120, prepTime: 40 });
+    extractItems([{ name: 'Dal', price: null, variants: [{ key: 'half', label: 'Half', price: 160 }, { key: 'full', label: 'Full', price: 300 }] }]);
+    const id = await readyJob();
+    const { body } = await request().get(`${base()}/${id}`).set(auth());
+    const c = await request().post(`${base()}/${id}/commit`).set(auth()).send({ rows: body.rows.map((r) => ({ ...r, include: true })) });
+    assert.equal(c.status, 200);
+    const after = await MenuItem.findById(existing._id).lean();
+    assert.equal(after.price, 160);
+    assert.deepEqual(after.priceVariants.map((v) => v.price), [160, 300]);
+    assert.equal(after.variantType, 'portion');
+    assert.equal(after.prepTime, 40);
+  });
+
+  test('₹0, empty, null-variant and unlabelled-variant rows are noPrice blockers', async () => {
+    const id = await readyJob();
+    const { body } = await request().get(`${base()}/${id}`).set(auth());
+    const r0 = body.rows[0];
+    const v = (over = {}) => ({ key: 'half', label: 'Half', price: 100, ...over });
+    const bad = [
+      { ...r0, price: 0 },
+      { ...r0, price: '' },
+      { ...r0, price: null, variants: [v({ price: null })] },
+      { ...r0, price: null, variants: [v(), v({ key: 'full', price: null })] },
+      { ...r0, price: null, variants: [v({ label: undefined }), v({ key: 'full', label: 'Full' })] },
+    ];
+    for (const row of bad) {
+      const c = await request().post(`${base()}/${id}/commit`).set(auth()).send({ rows: [row] });
+      assert.equal(c.status, 400, JSON.stringify(row));
+      assert.equal(c.body.blockers.noPrice, 1);
+    }
+    assert.equal(await MenuItem.countDocuments({ restaurantId: rid }), 0);
+  });
+
+  test('a variant with no key or label never becomes the string "undefined"', async () => {
+    const id = await readyJob();
+    const { body } = await request().get(`${base()}/${id}`).set(auth());
+    const row = { ...body.rows[0], price: 100, variants: [{ price: 100 }, { key: 'full', label: 'Full', price: 200 }] };
+    const c = await request().post(`${base()}/${id}/commit`).set(auth()).send({ rows: [row] });
+    assert.equal(c.status, 200);
+    assert.equal(c.body.errors.length, 1);
+    assert.equal(await MenuItem.countDocuments({ restaurantId: rid, 'priceVariants.key': 'undefined' }), 0);
+    assert.equal(await MenuItem.countDocuments({ restaurantId: rid }), 0);
+  });
+
+  test('commit body: rows not an array, oversized, or with a non-object element → 400', async () => {
+    const id = await readyJob();
+    const { body } = await request().get(`${base()}/${id}`).set(auth());
+    for (const rows of ['nope', { a: 1 }, Array.from({ length: 2001 }, () => body.rows[0]), [body.rows[0], null], [body.rows[0], 'x'], [[1]]]) {
+      const c = await request().post(`${base()}/${id}/commit`).set(auth()).send({ rows });
+      assert.equal(c.status, 400);
+      assert.equal(typeof c.body.error, 'string');
+    }
+    assert.equal((await MenuExtraction.findById(id).lean()).status, 'review');
+  });
+
+  test('two included rows for the same dish → 400 duplicate blocker', async () => {
+    const id = await readyJob();
+    const { body } = await request().get(`${base()}/${id}`).set(auth());
+    const rows = [body.rows[0], { ...body.rows[0], rowId: 'x', name: ' TIKKA ', price: 300 }];
+    const c = await request().post(`${base()}/${id}/commit`).set(auth()).send({ rows });
+    assert.equal(c.status, 400);
+    assert.deepEqual(c.body.blockers, { noPrice: 0, vegUnknown: 0, duplicate: 1 });
+  });
+
+  test('undo restores snapshots in reverse commit order', async () => {
+    const item = await MenuItem.create({ restaurantId: rid, name: 'Tikka', category: 'Starters', price: 300 });
+    const ConnectImport = (await import('../models/ConnectImport.js')).default;
+    const ci = await ConnectImport.create({ restaurantId: rid, posSource: 'photo', status: 'completed' });
+    const job = await MenuExtraction.create({ restaurantId: rid, status: 'committed', files: [], commit: {
+      connectImportId: ci._id, created: 0, updated: 2, skipped: 0, committedAt: new Date(),
+      updatedSnapshots: [{ menuItemId: item._id, before: { price: 100 } }, { menuItemId: item._id, before: { price: 200 } }],
+    } });
+    const u = await request().post(`${base()}/${job._id}/undo`).set(auth());
+    assert.equal(u.status, 200);
+    assert.equal((await MenuItem.findById(item._id).lean()).price, 100);
+  });
+
+  test('audit rows keep the controller details under details.after', async () => {
+    const AuditLog = (await import('../models/AuditLog.js')).default;
+    await AuditLog.deleteMany({});
+    const id = await readyJob();
+    await request().post(`${base()}/${id}/commit`).set(auth()).send({});
+    await request().post(`${base()}/${id}/undo`).set(auth());
+    const logs = await AuditLog.find({}).lean();
+    const by = Object.fromEntries(logs.map((l) => [l.action, l.details]));
+    assert.equal(String(by['menu_extraction.upload'].after.jobId), id);
+    assert.equal(by['menu_extraction.upload'].after.files, 1);
+    assert.deepEqual({ ...by['menu_extraction.commit'].after, jobId: String(by['menu_extraction.commit'].after.jobId) },
+      { jobId: id, created: 1, updated: 0, skipped: 0, errors: 0 });
+    assert.equal(by['menu_extraction.undo'].after.deleted, 1);
   });
 });
