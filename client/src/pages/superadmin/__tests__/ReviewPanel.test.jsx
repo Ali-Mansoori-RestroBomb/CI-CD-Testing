@@ -1,3 +1,4 @@
+import { StrictMode } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import ReviewPanel from '../menuExtraction/ReviewPanel.jsx';
@@ -64,5 +65,61 @@ describe('ReviewPanel', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
     await waitFor(() => expect(api.getMenuExtraction).toHaveBeenCalledTimes(2));
     vi.useRealTimers();
+  });
+
+  it('restarts polling after a retry flips the job back to extracting', async () => {
+    api.getMenuExtraction.mockResolvedValueOnce({ job: job(), rows });
+    api.retryMenuFile.mockResolvedValue({ ok: true });
+    render(<ReviewPanel restaurantId="r1" jobId="j1" onBack={() => {}} />);
+    const retry = await screen.findByRole('button', { name: /retry p2\.jpg/i });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      api.getMenuExtraction
+        .mockResolvedValueOnce({ job: job({ status: 'extracting' }), rows })
+        .mockResolvedValue({ job: job(), rows });
+      await act(async () => { fireEvent.click(retry); });
+      await waitFor(() => expect(api.getMenuExtraction).toHaveBeenCalledTimes(2));
+      await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
+      await waitFor(() => expect(api.getMenuExtraction).toHaveBeenCalledTimes(3));
+      expect(await screen.findByRole('button', { name: /commit/i })).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('renders rows under StrictMode', async () => {
+    api.getMenuExtraction.mockResolvedValue({ job: job(), rows });
+    render(<StrictMode><ReviewPanel restaurantId="r1" jobId="j1" onBack={() => {}} /></StrictMode>);
+    expect(await screen.findByDisplayValue('Paneer Tikka')).toBeTruthy();
+  });
+
+  it('flushes unsaved edits on unmount', async () => {
+    api.getMenuExtraction.mockResolvedValue({ job: job(), rows });
+    const { unmount } = render(<ReviewPanel restaurantId="r1" jobId="j1" onBack={() => {}} />);
+    fireEvent.change(await screen.findByDisplayValue('Paneer Tikka'), { target: { value: 'Paneer Tikka Masala' } });
+    unmount();
+    expect(api.saveMenuDraft).toHaveBeenCalledTimes(1);
+    expect(api.saveMenuDraft.mock.calls[0][2][0].name).toBe('Paneer Tikka Masala');
+  });
+
+  it('flushes on Back before calling onBack', async () => {
+    api.getMenuExtraction.mockResolvedValue({ job: job(), rows });
+    const onBack = vi.fn();
+    render(<ReviewPanel restaurantId="r1" jobId="j1" onBack={onBack} />);
+    fireEvent.change(await screen.findByDisplayValue('Soup'), { target: { value: 'Tomato Soup' } });
+    fireEvent.click(screen.getByRole('button', { name: /all imports/i }));
+    expect(api.saveMenuDraft).toHaveBeenCalledTimes(1);
+    expect(onBack).toHaveBeenCalled();
+  });
+
+  it('saves the draft before retrying a file', async () => {
+    api.getMenuExtraction.mockResolvedValue({ job: job(), rows });
+    api.retryMenuFile.mockResolvedValue({ ok: true });
+    render(<ReviewPanel restaurantId="r1" jobId="j1" onBack={() => {}} />);
+    fireEvent.change(await screen.findByDisplayValue('Soup'), { target: { value: 'Tomato Soup' } });
+    fireEvent.click(screen.getByRole('button', { name: /retry p2\.jpg/i }));
+    await waitFor(() => expect(api.retryMenuFile).toHaveBeenCalled());
+    expect(api.saveMenuDraft).toHaveBeenCalledTimes(1);
+    expect(api.saveMenuDraft.mock.invocationCallOrder[0]).toBeLessThan(api.retryMenuFile.mock.invocationCallOrder[0]);
   });
 });

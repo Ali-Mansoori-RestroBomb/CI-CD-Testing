@@ -21,11 +21,22 @@ export default function ReviewPanel({ restaurantId, jobId, onBack }) {
   const [message, setMessage] = useState(null);
   const [busy, setBusy] = useState(false);
   const saveTimer = useRef(null);
-  const currentJob = useRef(jobId);
-  currentJob.current = jobId;
+  const currentJob = useRef(null);
+  // Latest values for cleanup / async paths, which must not read stale closures.
+  const latest = useRef({ rows: [], dirty: false, status: null, restaurantId, jobId });
+  const savedRows = useRef(null);
 
-  // A response for a job we have since navigated away from (or an unmounted panel)
-  // must not overwrite state — currentJob is cleared on unmount.
+  useEffect(() => {
+    latest.current = { rows: state.rows, dirty: state.dirty, status: job?.status ?? null, restaurantId, jobId };
+  });
+
+  // Ownership marker set in an effect (never during render) so StrictMode's simulated
+  // unmount/remount re-arms it. A response for another job, or after unmount, is dropped.
+  useEffect(() => {
+    currentJob.current = jobId;
+    return () => { currentJob.current = null; };
+  }, [jobId]);
+
   const load = useCallback(async () => {
     const data = await getMenuExtraction(restaurantId, jobId);
     if (currentJob.current !== jobId) return null;
@@ -34,40 +45,55 @@ export default function ReviewPanel({ restaurantId, jobId, onBack }) {
     return data.job;
   }, [restaurantId, jobId]);
 
-  useEffect(() => () => { currentJob.current = null; }, []);
+  // Save the current rows once if there are unsaved edits. Resolves immediately otherwise.
+  const flush = useCallback(() => {
+    const l = latest.current;
+    clearTimeout(saveTimer.current);
+    if (!l.dirty || l.status !== 'review' || savedRows.current === l.rows) return Promise.resolve();
+    savedRows.current = l.rows;
+    return saveMenuDraft(l.restaurantId, l.jobId, l.rows).catch((err) => {
+      savedRows.current = null;
+      throw err;
+    });
+  }, []);
 
   useEffect(() => {
     setJob(null);
     setMessage(null);
     setPage(0);
     setBusy(false);
-  }, [restaurantId, jobId]);
+    return () => { flush().catch(() => {}); };
+  }, [restaurantId, jobId, flush]);
 
   useEffect(() => {
-    let timer;
-    let cancelled = false;
-    const tick = async () => {
-      try {
-        const j = await load();
-        if (!cancelled && j && j.status === 'extracting') timer = setTimeout(tick, POLL_MS);
-      } catch {
-        if (!cancelled) setMessage({ kind: 'error', text: 'Could not load this import' });
-      }
-    };
-    tick();
-    return () => { cancelled = true; clearTimeout(timer); };
-  }, [load]);
+    load().catch(() => {
+      if (currentJob.current === jobId) setMessage({ kind: 'error', text: 'Could not load this import' });
+    });
+  }, [load, jobId]);
+
+  // Poll only while extracting — keyed on status so a Retry (which flips the job back
+  // to extracting) restarts it.
+  const extracting = job?.status === 'extracting';
+  useEffect(() => {
+    if (!extracting) return undefined;
+    const timer = setInterval(() => {
+      load().catch(() => {
+        if (currentJob.current === jobId) setMessage({ kind: 'error', text: 'Could not load this import' });
+      });
+    }, POLL_MS);
+    return () => clearInterval(timer);
+  }, [extracting, load, jobId]);
 
   useEffect(() => {
     if (!state.dirty || job?.status !== 'review') return undefined;
     clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(() => {
-      saveMenuDraft(restaurantId, jobId, state.rows).catch(() => {
+      flush().catch(() => {
         if (currentJob.current === jobId) setMessage({ kind: 'error', text: 'Draft not saved — keep this tab open' });
       });
     }, AUTOSAVE_MS);
     return () => clearTimeout(saveTimer.current);
-  }, [state, job?.status, restaurantId, jobId]);
+  }, [state, job?.status, jobId, flush]);
 
   if (!job) return <p className="text-sm text-gray-500">Loading…</p>;
 
@@ -100,7 +126,7 @@ export default function ReviewPanel({ restaurantId, jobId, onBack }) {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <button type="button" onClick={onBack} className="text-sm text-gray-600 hover:underline">← All imports</button>
+        <button type="button" onClick={() => { flush().catch(() => {}); onBack(); }} className="text-sm text-gray-600 hover:underline">← All imports</button>
         <span className="text-xs text-gray-500">Extraction cost ₹{((job.totals?.costUsd || 0) * USD_TO_INR).toFixed(2)}</span>
       </div>
 
@@ -118,7 +144,7 @@ export default function ReviewPanel({ restaurantId, jobId, onBack }) {
                 {FILE_ERROR_TEXT[f.error] ?? FILE_ERROR_FALLBACK}
                 {job.status === 'review' && (
                   <button type="button" aria-label={`Retry ${f.name}`} className="ml-2 underline"
-                    onClick={() => act(() => retryMenuFile(restaurantId, jobId, i))}>Retry</button>
+                    onClick={() => act(async () => { await flush(); return retryMenuFile(restaurantId, jobId, i); })}>Retry</button>
                 )}
               </div>
             )}
@@ -185,7 +211,7 @@ export default function ReviewPanel({ restaurantId, jobId, onBack }) {
           )}
           {blockers.noPrice > 0 && <span className="text-red-700">{blockers.noPrice} row(s) have no price — fix or untick</span>}
           <span className="ml-auto text-gray-500">{warningCount} with warnings</span>
-          <Button disabled={!canCommit} onClick={() => act(() => commitMenuExtraction(restaurantId, jobId, state.rows),
+          <Button disabled={!canCommit} onClick={() => act(() => { clearTimeout(saveTimer.current); return commitMenuExtraction(restaurantId, jobId, state.rows); },
             (o) => `Committed: ${o.created} created, ${o.updated} updated, ${o.skipped} skipped`)}>Commit to menu</Button>
         </div>
       )}
