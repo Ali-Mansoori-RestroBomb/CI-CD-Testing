@@ -74,6 +74,38 @@ describe('orderReconcile.service', () => {
     assert.equal(saved.items[0].billAdjustment?.voided, true);
   });
 
+  // Hotfix: every line carries billAdjustment { voided: false } by default, and
+  // spreading that Mongoose nested object copied an unset `refund` along with it
+  // — save() then failed "Cast to Object failed for value undefined at path
+  // billAdjustment.refund" whenever the edit screen removed a line (live report,
+  // 2026-09-30).
+  test('removing one line while keeping and adding others saves cleanly', async () => {
+    const order = await Order.create({
+      restaurantId: restaurant._id, orderType: 'counter', tableType: 'counter', status: 'served',
+      orderNumber: 'ORD-0002',
+      items: [
+        { menuItemId: chai._id, name: 'Chai', price: 50, quantity: 1 },
+        { menuItemId: samosa._id, name: 'Samosa', price: 20, quantity: 1 },
+      ],
+      subtotal: 70, total: 70, charges: [],
+    });
+    const fresh = await Order.findById(order._id);
+    const res = await svc.reconcileOrder(fresh, restaurant, {
+      items: [
+        { _id: order.items[0]._id.toString(), menuItemId: chai._id.toString(), quantity: 1 },
+        { menuItemId: samosa._id.toString(), quantity: 2 },
+      ],
+    });
+    await res.order.save();
+    const saved = await Order.findById(order._id).lean();
+    const removed = saved.items.find((i) => String(i._id) === String(order.items[1]._id));
+    assert.equal(removed.billAdjustment.voided, true);
+    assert.equal(removed.billAdjustment.reasonNote, 'reconcile_remove');
+    assert.equal(removed.billAdjustment.originalQty, 1);
+    assert.equal(removed.billAdjustment.refund, undefined, 'a reconcile removal is not a refund');
+    assert.equal(saved.total, 90, '50 + 2x20, removed line excluded');
+  });
+
   test('manual discount recomputes total', async () => {
     const order = await seedOrder();
     const res = await svc.reconcileOrder(order, restaurant, {
