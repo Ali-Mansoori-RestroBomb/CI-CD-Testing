@@ -349,11 +349,27 @@ export default function SuperFlashScreen({
       if (paymentBody?.paymentSplits) payload.paymentSplits = paymentBody.paymentSplits;
       if (manualDiscount) payload.manualDiscount = manualDiscount;
       if (offerPayload?.offerId) payload.offerId = offerPayload.offerId;
-      // captureCustomer-gated, same as OrderScreen.jsx:1034-1038 (Important #13) —
-      // only reachable via a restored cart handoff, since Super Flash's own UI
-      // already hides the name/phone fields when the setting is off.
-      if (captureCustomer && customerName.trim()) payload.customerName = customerName.trim();
-      if (captureCustomer && customerPhone.trim()) payload.customerPhone = customerPhone.trim();
+      // SettleSheet's onConfirm body carries `print: false` for its plain "Settle"
+      // button and `sendEbill: true` for "Settle & e-bill" (SettleSheet.jsx:620-752)
+      // — both were silently dropped here, so "Settle" (no print) always printed
+      // anyway and the e-bill never sent.
+      if (paymentBody?.print === false) payload.print = false;
+      if (paymentBody?.sendEbill) payload.sendEbill = true;
+      // SettleSheet's own body can carry a customerName/Phone it captured/validated
+      // itself (required for "Settle & e-bill") — prefer that over this screen's own
+      // name/phone fields when the sheet sent one. Screen-state fallback stays
+      // captureCustomer-gated, same as OrderScreen.jsx (Important #13) — only
+      // reachable via a restored cart handoff, since Super Flash's own UI already
+      // hides the name/phone fields when the setting is off.
+      // Only trusted when the setting is on or the cashier asked for an e-bill — the
+      // sheet echoes this screen's own (possibly hidden) name/phone back otherwise.
+      const useSheetCustomer = captureCustomer || Boolean(paymentBody?.sendEbill);
+      const settleCustomerName = useSheetCustomer ? paymentBody?.customerName?.trim() : undefined;
+      const settleCustomerPhone = useSheetCustomer ? paymentBody?.customerPhone?.trim() : undefined;
+      if (settleCustomerName) payload.customerName = settleCustomerName;
+      else if (captureCustomer && customerName.trim()) payload.customerName = customerName.trim();
+      if (settleCustomerPhone) payload.customerPhone = settleCustomerPhone;
+      else if (captureCustomer && customerPhone.trim()) payload.customerPhone = customerPhone.trim();
       if (charges.length) payload.charges = charges.map((c) => ({ name: c.name, amount: c.amount }));
       const { data } = await axios.post(`/restaurants/${restaurantId}/orders/manual`, payload);
       setCart([]);
@@ -669,6 +685,7 @@ export default function SuperFlashScreen({
             offers={offers}
             customerName={customerName || undefined}
             customerPhone={customerPhone || undefined}
+            ebillEnabled={restaurant?.settings?.whatsapp?.ebillEnabled ?? false}
             primaryLabel="Pay & punch"
             onConfirm={punch}
             onClose={() => setShowSettle(false)}

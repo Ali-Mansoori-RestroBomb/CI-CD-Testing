@@ -513,6 +513,27 @@ describe('buildEscPosKOT', () => {
     assert.ok(!bufContains(buf, 'Paneer Tikka'));
   });
 
+  // TokenTabSheet's "Name or note (e.g. blue shirt)" field (~line 101) saves onto
+  // order.customerName, but the KOT header never printed it — a Flash token opened
+  // with a note had no way for the kitchen to see it.
+  test('customerName (Flash token "Name or note") prints as a "For:" header line', () => {
+    const buf = buildEscPosKOT({ ...baseOrder, customerName: 'Blue shirt' }, sampleRestaurant, { sequence: 1 });
+    assert.ok(bufContains(buf, 'For: Blue shirt'));
+  });
+
+  test('no customerName set → no "For:" line at all', () => {
+    const buf = buildEscPosKOT(baseOrder, sampleRestaurant, { sequence: 1 });
+    assert.ok(!bufContains(buf, 'For:'));
+  });
+
+  test('a customerName longer than the slip width is truncated, not wrapped', () => {
+    const longName = 'A'.repeat(60);
+    const buf = buildEscPosKOT({ ...baseOrder, customerName: longName }, sampleRestaurant, { sequence: 1 });
+    // 58mm paper = 32 cols; "For: " is 5 chars, so at most 27 of the A's should print.
+    assert.ok(!bufContains(buf, 'A'.repeat(28)));
+    assert.ok(bufContains(buf, 'For: ' + 'A'.repeat(27)));
+  });
+
   test('total items count printed', () => {
     const buf = buildEscPosKOT(baseOrder, sampleRestaurant, { sequence: 1 });
     // 2 + 1 + 3 = 6 total items
