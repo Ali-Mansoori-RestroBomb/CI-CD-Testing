@@ -153,4 +153,90 @@ describe('menu extraction routes', () => {
     const got = await request().get(`/superadmin/restaurants/${other}/menu-extractions/${res.body.id}`).set(auth());
     assert.equal(got.status, 404);
   });
+
+  async function readyJob() {
+    const res = await upload(request().post(base()).set(auth()), [[Buffer.from('x'), 'p.jpg']]);
+    await waitForStatus(res.body.id, 'review');
+    return res.body.id;
+  }
+
+  test('commit while extracting → 409', async () => {
+    deps.extract = () => new Promise(() => {}); // never resolves
+    const res = await upload(request().post(base()).set(auth()), [[Buffer.from('x'), 'p.jpg']]);
+    const c = await request().post(`${base()}/${res.body.id}/commit`).set(auth()).send({});
+    assert.equal(c.status, 409);
+    assert.match(c.body.error, /still running/i);
+  });
+
+  test('commit creates items stamped photo, records ConnectImport', async () => {
+    const id = await readyJob();
+    const c = await request().post(`${base()}/${id}/commit`).set(auth()).send({});
+    assert.equal(c.status, 200);
+    assert.deepEqual({ created: c.body.created, updated: c.body.updated, skipped: c.body.skipped }, { created: 1, updated: 0, skipped: 0 });
+    const item = await MenuItem.findOne({ restaurantId: rid, name: 'Tikka' }).lean();
+    assert.equal(item.dataOrigin.kind, 'photo');
+    const ConnectImport = (await import('../models/ConnectImport.js')).default;
+    const ci = await ConnectImport.findById(item.dataOrigin.importId).lean();
+    assert.equal(ci.posSource, 'photo');
+    assert.equal(ci.counts.menuItemsIngested, 1);
+    assert.equal((await MenuExtraction.findById(id).lean()).status, 'committed');
+  });
+
+  test('double commit writes once', async () => {
+    const id = await readyJob();
+    const [a, b] = await Promise.all([
+      request().post(`${base()}/${id}/commit`).set(auth()).send({}),
+      request().post(`${base()}/${id}/commit`).set(auth()).send({}),
+    ]);
+    assert.deepEqual([a.status, b.status].sort(), [200, 409]);
+    assert.equal(await MenuItem.countDocuments({ restaurantId: rid }), 1);
+  });
+
+  test('unknown veg or missing price on an included row blocks commit', async () => {
+    const id = await readyJob();
+    const { body } = await request().get(`${base()}/${id}`).set(auth());
+    const rows = body.rows.map((r) => ({ ...r, isVeg: null }));
+    const c = await request().post(`${base()}/${id}/commit`).set(auth()).send({ rows });
+    assert.equal(c.status, 400);
+    assert.deepEqual(c.body.blockers, { noPrice: 0, vegUnknown: 1 });
+    assert.equal((await MenuExtraction.findById(id).lean()).status, 'review');
+  });
+
+  test('excluded rows are skipped', async () => {
+    const id = await readyJob();
+    const { body } = await request().get(`${base()}/${id}`).set(auth());
+    const c = await request().post(`${base()}/${id}/commit`).set(auth()).send({ rows: body.rows.map((r) => ({ ...r, include: false })) });
+    assert.equal(c.status, 200);
+    assert.equal(c.body.skipped, 1);
+    assert.equal(await MenuItem.countDocuments({ restaurantId: rid }), 0);
+  });
+
+  test('undo deletes created items and restores updated ones', async () => {
+    const existing = await MenuItem.create({ restaurantId: rid, name: 'Tikka', category: 'Starters', price: 250 });
+    deps.extract = async () => ({ ok: true, page_quality: { legible: true, issues: [] }, categories: [], items: [
+      { ref: 'a', category_name: 'Starters', name: 'Tikka', price: 280, is_veg: true, confidence: 0.9, variants: [], warnings: [] },
+      { ref: 'b', category_name: 'Breads', name: 'Naan', price: 40, is_veg: true, confidence: 0.9, variants: [], warnings: [] },
+    ], usage: { cost_usd: 0 } });
+    const id = await readyJob();
+    await request().post(`${base()}/${id}/commit`).set(auth()).send({});
+    assert.equal((await MenuItem.findById(existing._id).lean()).price, 280);
+
+    const u = await request().post(`${base()}/${id}/undo`).set(auth());
+    assert.equal(u.status, 200);
+    assert.deepEqual(u.body, { deleted: 1, restored: 1 });
+    assert.equal(await MenuItem.countDocuments({ restaurantId: rid, name: 'Naan' }), 0);
+    assert.equal((await MenuItem.findById(existing._id).lean()).price, 250);
+    assert.equal((await MenuExtraction.findById(id).lean()).status, 'undone');
+  });
+
+  test('undo refused once an order references a created item', async () => {
+    const id = await readyJob();
+    await request().post(`${base()}/${id}/commit`).set(auth()).send({});
+    const item = await MenuItem.findOne({ restaurantId: rid, name: 'Tikka' }).lean();
+    const Order = (await import('../models/Order.js')).default;
+    await Order.collection.insertOne({ restaurantId: new mongoose.Types.ObjectId(rid), items: [{ menuItemId: item._id }] });
+    const u = await request().post(`${base()}/${id}/undo`).set(auth());
+    assert.equal(u.status, 409);
+    assert.equal(await MenuItem.countDocuments({ _id: item._id }), 1);
+  });
 });

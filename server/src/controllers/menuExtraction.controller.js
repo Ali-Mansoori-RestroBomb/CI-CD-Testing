@@ -6,7 +6,11 @@ import Restaurant from '../models/Restaurant.js';
 import { deps } from '../services/menuExtraction/deps.js';
 import { runJob } from '../services/menuExtraction/runner.js';
 import { resolveMime, EXT_FOR_MIME } from '../services/menuExtraction/mime.js';
-import { buildReviewRows, annotateMatches } from '../services/menuExtraction/reviewRows.js';
+import { buildReviewRows, annotateMatches, rowToImportRow, commitBlockers } from '../services/menuExtraction/reviewRows.js';
+import ConnectImport from '../models/ConnectImport.js';
+import Order from '../models/Order.js';
+import { rollbackImport } from '../services/connect/ingest.service.js';
+import { buildMenuItemPayload, upsertMenuItemPayloads } from '../services/menuImport.service.js';
 
 export const MAX_ATTEMPTS = 3;
 const MAX_DRAFT_ROWS = 2000;
@@ -144,5 +148,113 @@ export async function saveDraft(req, res, next) {
   } catch (err) { next(err); }
 }
 
-export async function commitJob(_req, res) { res.status(501).json({ error: 'Not implemented' }); }
-export async function undoJob(_req, res) { res.status(501).json({ error: 'Not implemented' }); }
+const STATUS_CONFLICT = {
+  extracting: 'Extraction still running — wait for every page to finish',
+  committing: 'Commit already in progress',
+  committed: 'Already committed',
+  undoing: 'Undo in progress',
+  undone: 'This import was undone — start a new upload',
+};
+
+export async function commitJob(req, res, next) {
+  let jobId = null;
+  try {
+    const job = await loadJob(req, res, 'status');
+    if (!job) return;
+    jobId = job._id;
+    const claimed = await MenuExtraction.findOneAndUpdate(
+      { _id: job._id, status: 'review' }, { $set: { status: 'committing' } }, { new: true }
+    ).lean();
+    if (!claimed) {
+      const now = await MenuExtraction.findById(job._id).select('status').lean();
+      jobId = null;
+      return res.status(409).json({ error: STATUS_CONFLICT[now?.status] || 'Job is not ready to commit' });
+    }
+
+    const rows = Array.isArray(req.body?.rows)
+      ? annotateMatches(req.body.rows, await MenuItem.find({ restaurantId: claimed.restaurantId }).select('name category price').lean())
+      : await assembleRows(claimed);
+    const blockers = commitBlockers(rows);
+    if (blockers.noPrice || blockers.vegUnknown) {
+      await MenuExtraction.updateOne({ _id: claimed._id }, { $set: { status: 'review' } });
+      jobId = null;
+      return res.status(400).json({ error: 'Resolve rows with no price or unknown veg/non-veg first', blockers });
+    }
+
+    const included = rows.filter((r) => r.include);
+    const errors = [];
+    const entries = [];
+    for (const row of included) {
+      const built = buildMenuItemPayload(rowToImportRow(row), claimed.restaurantId);
+      if (built.error) errors.push({ rowId: row.rowId, message: built.error });
+      else entries.push({ payload: built.payload, matchId: row.matchId || undefined });
+    }
+
+    const ci = await ConnectImport.create({
+      restaurantId: claimed.restaurantId,
+      posSource: 'photo',
+      uploadedByUserId: req.user.id,
+      files: claimed.files.map((f) => ({ name: f.name, size: f.size, sha256: f.sha256, entityType: 'menu', mime: f.mime })),
+      status: 'ingesting',
+    });
+    const result = await upsertMenuItemPayloads(claimed.restaurantId, entries, { mode: 'merge', importId: ci._id, originKind: 'photo' });
+    await ConnectImport.updateOne({ _id: ci._id }, {
+      $set: { status: errors.length ? 'completed_partial' : 'completed', completedAt: new Date(), 'counts.menuItemsIngested': result.created, 'counts.rowsFailed': errors.length },
+    });
+
+    const skipped = rows.length - included.length;
+    await MenuExtraction.updateOne({ _id: claimed._id }, { $set: {
+      status: 'committed',
+      commit: {
+        connectImportId: ci._id, created: result.created, updated: result.updated, skipped,
+        committedAt: new Date(), committedBy: req.user.id, updatedSnapshots: result.updatedSnapshots,
+      },
+    } });
+    jobId = null;
+    await req.audit('menu_extraction.commit', 'restaurant', 'restaurant', claimed.restaurantId, null, {
+      jobId: claimed._id, created: result.created, updated: result.updated, skipped, errors: errors.length,
+    });
+    res.json({ created: result.created, updated: result.updated, skipped, errors });
+  } catch (err) {
+    if (jobId) await MenuExtraction.updateOne({ _id: jobId, status: 'committing' }, { $set: { status: 'review' } }).catch(() => {});
+    next(err);
+  }
+}
+
+export async function undoJob(req, res, next) {
+  let jobId = null;
+  try {
+    const job = await loadJob(req, res, 'status');
+    if (!job) return;
+    const claimed = await MenuExtraction.findOneAndUpdate(
+      { _id: job._id, status: 'committed' }, { $set: { status: 'undoing' } }, { new: true }
+    ).lean();
+    if (!claimed) return res.status(409).json({ error: 'Only a committed import can be undone' });
+    jobId = claimed._id;
+
+    const importId = claimed.commit.connectImportId;
+    const createdIds = await MenuItem.find({ 'dataOrigin.importId': importId }).distinct('_id');
+    if (createdIds.length && await Order.exists({ restaurantId: claimed.restaurantId, 'items.menuItemId': { $in: createdIds } })) {
+      await MenuExtraction.updateOne({ _id: jobId }, { $set: { status: 'committed' } });
+      jobId = null;
+      return res.status(409).json({ error: 'Orders already use items from this import — edit the menu by hand instead' });
+    }
+
+    await rollbackImport(importId);
+    let restored = 0;
+    for (const { menuItemId, before } of claimed.commit.updatedSnapshots || []) {
+      const r = await MenuItem.updateOne({ _id: menuItemId, restaurantId: claimed.restaurantId }, { $set: before });
+      restored += r.matchedCount;
+    }
+    await ConnectImport.updateOne({ _id: importId }, { $set: { status: 'cancelled' } });
+    await MenuExtraction.updateOne({ _id: jobId }, { $set: { status: 'undone' } });
+    jobId = null;
+    await req.audit('menu_extraction.undo', 'restaurant', 'restaurant', claimed.restaurantId, null, {
+      jobId: claimed._id, deleted: createdIds.length, restored,
+    });
+    res.json({ deleted: createdIds.length, restored });
+  } catch (err) {
+    if (jobId) await MenuExtraction.updateOne({ _id: jobId, status: 'undoing' }, { $set: { status: 'committed' } }).catch(() => {});
+    next(err);
+  }
+}
