@@ -1,0 +1,156 @@
+process.env.JWT_SECRET = process.env.JWT_SECRET || 'x'.repeat(40);
+
+import { test, describe, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import express from 'express';
+import mongoose from 'mongoose';
+import jwt from 'jsonwebtoken';
+import { MongoMemoryServer } from 'mongodb-memory-server';
+
+const token = (role = 'root', permissions = []) =>
+  jwt.sign({ id: '000000000000000000000001', role, permissions }, process.env.JWT_SECRET);
+
+describe('menu extraction routes', () => {
+  let mongoServer, app, request, Restaurant, MenuExtraction, MenuItem, deps, rid;
+
+  before(async () => {
+    mongoServer = await MongoMemoryServer.create({ instance: { launchTimeout: 120000 } });
+    await mongoose.connect(mongoServer.getUri());
+    Restaurant = (await import('../models/Restaurant.js')).default;
+    MenuExtraction = (await import('../models/MenuExtraction.js')).default;
+    MenuItem = (await import('../models/MenuItem.js')).default;
+    ({ deps } = await import('../services/menuExtraction/deps.js'));
+    const { default: supertest } = await import('supertest');
+    const superadminRouter = (await import('../routes/superadmin.routes.js')).default;
+    app = express();
+    app.use(express.json({ limit: '5mb' }));
+    app.use('/superadmin', superadminRouter);
+    request = () => supertest(app);
+  });
+  after(async () => { await mongoose.disconnect(); await mongoServer.stop(); });
+
+  beforeEach(async () => {
+    process.env.MENU_EXTRACTION_ENABLED = 'true';
+    await Promise.all([Restaurant.deleteMany({}), MenuExtraction.deleteMany({}), MenuItem.deleteMany({})]);
+    const r = await Restaurant.create({
+      name: 'Kebabji', slug: `keb-${Date.now()}`, orderType: 'delivery',
+      owner: { name: 'O', email: `k${Date.now()}@x.com`, phone: '0000000000', passwordHash: 'h' },
+      plan: { tier: 'starter', isActive: true },
+    });
+    rid = String(r._id);
+    deps.putObject = async ({ key }) => `https://cdn.test/${key}`;
+    deps.fetchBytes = async () => Buffer.from('refetched');
+    deps.extract = async () => ({ ok: true, page_quality: { legible: true, issues: [] }, categories: [],
+      items: [{ ref: 'i1', category_name: 'Starters', name: 'Tikka', price: 280, is_veg: true, confidence: 0.9, variants: [], warnings: [] }],
+      usage: { cost_usd: 0.002, tokens_in: 1, tokens_out: 1 } });
+  });
+
+  const base = () => `/superadmin/restaurants/${rid}/menu-extractions`;
+  const auth = (t = token()) => ({ Authorization: `Bearer ${t}` });
+  async function waitForStatus(id, status) {
+    for (let i = 0; i < 100; i++) {
+      const job = await MenuExtraction.findById(id).lean();
+      if (job?.status === status) return job;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    throw new Error(`job never reached ${status}`);
+  }
+  const upload = (req, files) => files.reduce((r, [buf, name]) => r.attach('files', buf, name), req);
+
+  test('flag off → 404 on every route', async () => {
+    process.env.MENU_EXTRACTION_ENABLED = 'false';
+    const res = await request().get(base()).set(auth());
+    assert.equal(res.status, 404);
+  });
+
+  test('admin without restaurants permission → 403', async () => {
+    const res = await request().get(base()).set(auth(token('support', ['dashboard'])));
+    assert.equal(res.status, 403);
+  });
+
+  test('upload → 202, runs extraction, GET shows annotated rows', async () => {
+    await MenuItem.create({ restaurantId: rid, name: 'tikka', category: 'STARTERS', price: 250 });
+    const res = await upload(request().post(base()).set(auth()),
+      [[Buffer.from('jpeg-bytes'), 'p1.jpg']]);
+    assert.equal(res.status, 202);
+    await waitForStatus(res.body.id, 'review');
+    const got = await request().get(`${base()}/${res.body.id}`).set(auth());
+    assert.equal(got.status, 200);
+    assert.equal(got.body.job.files[0].status, 'done');
+    assert.equal(got.body.job.files[0].url.startsWith('https://cdn.test/menu-extractions/'), true);
+    assert.equal(got.body.rows.length, 1);
+    assert.equal(got.body.rows[0].match, 'update');
+    assert.equal(got.body.rows[0].category, 'STARTERS');
+  });
+
+  test('identical files in one upload are extracted once', async () => {
+    let calls = 0;
+    const real = deps.extract;
+    deps.extract = async (b) => { calls++; return real(b); };
+    const res = await upload(request().post(base()).set(auth()),
+      [[Buffer.from('same'), 'a.jpg'], [Buffer.from('same'), 'b.jpg']]);
+    assert.equal(res.body.skippedDuplicates, 1);
+    await waitForStatus(res.body.id, 'review');
+    assert.equal(calls, 1);
+  });
+
+  test('HEIC as octet-stream accepted; gif refused', async () => {
+    const ok = await request().post(base()).set(auth())
+      .attach('files', Buffer.from('heic'), { filename: 'IMG_1.HEIC', contentType: 'application/octet-stream' });
+    assert.equal(ok.status, 202);
+    await waitForStatus(ok.body.id, 'review');
+    const bad = await request().post(base()).set(auth())
+      .attach('files', Buffer.from('gif'), { filename: 'x.gif', contentType: 'image/gif' });
+    assert.equal(bad.status, 400);
+    assert.equal(bad.body.code, 'INVALID_FILE_TYPE');
+  });
+
+  test('no files → 400 NO_FILES; storage missing → 503', async () => {
+    const none = await request().post(base()).set(auth());
+    assert.equal(none.status, 400);
+    deps.putObject = async () => { throw new Error('No object storage configured'); };
+    const res = await upload(request().post(base()).set(auth()), [[Buffer.from('x'), 'p.jpg']]);
+    assert.equal(res.status, 503);
+  });
+
+  test('retry re-runs a failed file from storage', async () => {
+    deps.extract = async () => ({ ok: false, error_code: 'rate_limited' });
+    const res = await upload(request().post(base()).set(auth()), [[Buffer.from('x'), 'p.jpg']]);
+    await waitForStatus(res.body.id, 'review');
+    deps.extract = async (b) => {
+      assert.equal(b.data_b64, Buffer.from('refetched').toString('base64'));
+      return { ok: true, page_quality: { legible: true, issues: [] }, categories: [], items: [], usage: { cost_usd: 0 } };
+    };
+    const retry = await request().post(`${base()}/${res.body.id}/files/0/retry`).set(auth());
+    assert.equal(retry.status, 202);
+    const job = await waitForStatus(res.body.id, 'review');
+    assert.equal(job.files[0].status, 'done');
+    assert.equal(job.files[0].attempts, 2);
+  });
+
+  test('retry of a done file → 409', async () => {
+    const res = await upload(request().post(base()).set(auth()), [[Buffer.from('x'), 'p.jpg']]);
+    await waitForStatus(res.body.id, 'review');
+    const retry = await request().post(`${base()}/${res.body.id}/files/0/retry`).set(auth());
+    assert.equal(retry.status, 409);
+  });
+
+  test('draft PATCH is returned by GET instead of fresh rows', async () => {
+    const res = await upload(request().post(base()).set(auth()), [[Buffer.from('x'), 'p.jpg']]);
+    await waitForStatus(res.body.id, 'review');
+    const { body } = await request().get(`${base()}/${res.body.id}`).set(auth());
+    const edited = body.rows.map((r) => ({ ...r, name: 'Paneer Tikka' }));
+    const patch = await request().patch(`${base()}/${res.body.id}/draft`).set(auth()).send({ rows: edited });
+    assert.equal(patch.status, 200);
+    const again = await request().get(`${base()}/${res.body.id}`).set(auth());
+    assert.equal(again.body.rows[0].name, 'Paneer Tikka');
+  });
+
+  test('another restaurant cannot read the job', async () => {
+    const res = await upload(request().post(base()).set(auth()), [[Buffer.from('x'), 'p.jpg']]);
+    await waitForStatus(res.body.id, 'review');
+    const other = new mongoose.Types.ObjectId();
+    const got = await request().get(`/superadmin/restaurants/${other}/menu-extractions/${res.body.id}`).set(auth());
+    assert.equal(got.status, 404);
+  });
+});

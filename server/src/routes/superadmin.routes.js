@@ -6,6 +6,7 @@ import * as superadminController from '../controllers/superadmin.controller.js';
 import { changeAdminPassword } from '../controllers/auth.controller.js';
 import adminManagementRouter from './adminManagement.routes.js';
 import restaurantDetailRouter from './restaurantDetail.routes.js';
+import menuExtractionRouter from './menuExtraction.routes.js';
 import { getDashboard } from '../controllers/superadminDashboard.controller.js';
 import supportQueueRouter from './supportQueue.routes.js';
 import * as alertController from '../controllers/alert.controller.js';
@@ -63,6 +64,7 @@ router.get('/marketing-kits/hot-leads', ...requirePermission('restaurants'), mar
 router.get('/marketing-kits/:restaurantId/readiness', validateObjectId('restaurantId'), ...requirePermission('restaurants'), marketingKitAdmin.getMarketingKitReadiness);
 router.get('/marketing-kits/:restaurantId/qr-pdfs', validateObjectId('restaurantId'), ...requirePermission('restaurants'), marketingKitAdmin.getMarketingKitQrPdf);
 router.patch('/restaurants/:id/test-store', ...requirePermission('admin_management'), superadminController.toggleTestStore);
+router.use('/restaurants/:id/menu-extractions', menuExtractionRouter);
 router.use('/restaurants/:id', restaurantDetailRouter);
 router.use('/support-queue', supportQueueRouter);
 
