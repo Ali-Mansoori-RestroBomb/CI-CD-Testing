@@ -12,7 +12,14 @@ import { FILE_ERROR_TEXT, FILE_ERROR_FALLBACK, ISSUE_TEXT } from './fileErrors.j
 const POLL_MS = 3000;
 const AUTOSAVE_MS = 1500;
 const USD_TO_INR = 84; // display only
-const WARN_TEXT = { price_unreadable: 'price unreadable', price_outlier: 'price looks wrong', low_confidence: 'low confidence', uncategorised: 'no category' };
+const WARN_TEXT = {
+  price_unreadable: 'price unreadable', price_outlier: 'price looks wrong', low_confidence: 'low confidence', uncategorised: 'no category',
+  existing_variants_kept: "Existing item has size prices — they won't change; edit them in the menu",
+};
+// Browsers other than Safari cannot render HEIC/HEIF in <img>; link to the file like a PDF.
+const LINK_ONLY_MIMES = new Set(['application/pdf', 'image/heic', 'image/heif']);
+// A budget failure would fail again on retry — the cap is per job.
+const NO_RETRY_ERRORS = new Set(['budget']);
 
 export default function ReviewPanel({ restaurantId, jobId, onBack }) {
   const [job, setJob] = useState(null);
@@ -100,7 +107,7 @@ export default function ReviewPanel({ restaurantId, jobId, onBack }) {
   const blockers = selectCommitBlockers(state.rows);
   const warningCount = selectWarningCount(state.rows);
   const categories = selectCategories(state.rows);
-  const canCommit = job.status === 'review' && state.rows.some((r) => r.include) && !blockers.noPrice && !blockers.vegUnknown && !busy;
+  const canCommit = job.status === 'review' && state.rows.some((r) => r.include) && !blockers.noPrice && !blockers.vegUnknown && !blockers.duplicate && !busy;
   const pageRows = state.rows.filter((r) => r.fileIndex === page);
   const file = job.files[page];
 
@@ -142,7 +149,7 @@ export default function ReviewPanel({ restaurantId, jobId, onBack }) {
             {f.status === 'failed' && (
               <div className="mt-1 max-w-xs text-red-700">
                 {FILE_ERROR_TEXT[f.error] ?? FILE_ERROR_FALLBACK}
-                {job.status === 'review' && (
+                {job.status === 'review' && !NO_RETRY_ERRORS.has(f.error) && (
                   <button type="button" aria-label={`Retry ${f.name}`} className="ml-2 underline"
                     onClick={() => act(async () => { await flush(); return retryMenuFile(restaurantId, jobId, i); })}>Retry</button>
                 )}
@@ -154,8 +161,8 @@ export default function ReviewPanel({ restaurantId, jobId, onBack }) {
 
       <div className="grid gap-4 lg:grid-cols-2">
         <div className="rounded-xl border border-gray-200 bg-gray-50 p-2">
-          {file?.url && file.mime !== 'application/pdf' && <img src={file.url} alt={`Source ${file.name}`} className="max-h-[70vh] w-full object-contain" />}
-          {file?.url && file.mime === 'application/pdf' && <a href={file.url} target="_blank" rel="noreferrer" className="text-sm underline">Open {file.name}</a>}
+          {file?.url && !LINK_ONLY_MIMES.has(file.mime) && <img src={file.url} alt={`Source ${file.name}`} className="max-h-[70vh] w-full object-contain" />}
+          {file?.url && LINK_ONLY_MIMES.has(file.mime) && <a href={file.url} target="_blank" rel="noreferrer" className="text-sm underline">Open {file.name}</a>}
           {!file?.url && <p className="p-4 text-sm text-gray-500">Source image no longer stored.</p>}
         </div>
 
@@ -172,6 +179,9 @@ export default function ReviewPanel({ restaurantId, jobId, onBack }) {
                   <td className="p-2">
                     <input value={r.name} aria-label="Name" className="w-full rounded border px-1" disabled={job.status !== 'review'}
                       onChange={(e) => dispatch({ type: 'edit', rowId: r.rowId, field: 'name', value: e.target.value })} />
+                    <input value={r.description ?? ''} aria-label={`Description for ${r.name}`} placeholder="Description" disabled={job.status !== 'review'}
+                      className="mt-1 w-full rounded border px-1 text-xs text-gray-600"
+                      onChange={(e) => dispatch({ type: 'edit', rowId: r.rowId, field: 'description', value: e.target.value })} />
                     {r.warnings?.length > 0 && <div className="text-xs text-amber-700">{r.warnings.map((w) => WARN_TEXT[w] || w).join(', ')}</div>}
                   </td>
                   <td className="p-2">
@@ -179,10 +189,20 @@ export default function ReviewPanel({ restaurantId, jobId, onBack }) {
                       onChange={(e) => dispatch({ type: 'edit', rowId: r.rowId, field: 'category', value: e.target.value })} />
                   </td>
                   <td className="p-2">
-                    <input key={`${r.rowId}:${r.price}`} defaultValue={r.price ?? ''} aria-label="Price" className="w-20 rounded border px-1" disabled={job.status !== 'review'}
-                      onBlur={(e) => dispatch({ type: 'edit', rowId: r.rowId, field: 'price', value: parsePriceInput(e.target.value) })} />
+                    {r.variants?.length > 0 ? r.variants.map((v, i) => {
+                      const label = v.label || `Size ${i + 1}`;
+                      return (
+                        <label key={`${r.rowId}:v${i}:${v.price}`} className="flex items-center gap-1 text-xs text-gray-500">
+                          <span className="w-12 truncate">{label}</span>
+                          <input defaultValue={v.price ?? ''} aria-label={`${label} price for ${r.name}`} className="w-20 rounded border px-1 text-sm text-gray-900" disabled={job.status !== 'review'}
+                            onBlur={(e) => dispatch({ type: 'editVariant', rowId: r.rowId, index: i, value: parsePriceInput(e.target.value) })} />
+                        </label>
+                      );
+                    }) : (
+                      <input key={`${r.rowId}:${r.price}`} defaultValue={r.price ?? ''} aria-label="Price" className="w-20 rounded border px-1" disabled={job.status !== 'review'}
+                        onBlur={(e) => dispatch({ type: 'edit', rowId: r.rowId, field: 'price', value: parsePriceInput(e.target.value) })} />
+                    )}
                     {r.priceText && <div className="text-xs text-gray-400">printed: {r.priceText}</div>}
-                    {r.variants?.length > 0 && <div className="text-xs text-gray-500">{r.variants.map((v) => `${v.label} ${v.price}`).join(' · ')}</div>}
                   </td>
                   <td className="p-2">
                     <select value={r.isVeg == null ? '' : String(r.isVeg)} aria-label="Veg" disabled={job.status !== 'review'}
@@ -190,7 +210,7 @@ export default function ReviewPanel({ restaurantId, jobId, onBack }) {
                       <option value="">?</option><option value="true">Veg</option><option value="false">Non-veg</option>
                     </select>
                   </td>
-                  <td className="p-2 text-xs">{r.match === 'update' ? `Updates · ${r.currentPrice} → ${r.price ?? '?'}` : 'New'}</td>
+                  <td className="p-2 text-xs">{r.match === 'update' ? `Updates · ${r.currentPrice} → ${(r.variants?.length ? r.variants[0]?.price : r.price) ?? '?'}` : 'New'}</td>
                 </tr>
               ))}
             </tbody>
@@ -210,6 +230,7 @@ export default function ReviewPanel({ restaurantId, jobId, onBack }) {
             </>
           )}
           {blockers.noPrice > 0 && <span className="text-red-700">{blockers.noPrice} row(s) have no price — fix or untick</span>}
+          {blockers.duplicate > 0 && <span className="text-red-700">{blockers.duplicate} row(s) duplicate another dish in the same category — rename or untick</span>}
           <span className="ml-auto text-gray-500">{warningCount} with warnings</span>
           <Button disabled={!canCommit} onClick={() => act(() => { clearTimeout(saveTimer.current); return commitMenuExtraction(restaurantId, jobId, state.rows); },
             (o) => `Committed: ${o.created} created, ${o.updated} updated, ${o.skipped} skipped`)}>Commit to menu</Button>

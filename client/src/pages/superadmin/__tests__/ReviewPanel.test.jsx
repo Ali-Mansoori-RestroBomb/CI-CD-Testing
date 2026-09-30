@@ -122,4 +122,53 @@ describe('ReviewPanel', () => {
     expect(api.saveMenuDraft).toHaveBeenCalledTimes(1);
     expect(api.saveMenuDraft.mock.invocationCallOrder[0]).toBeLessThan(api.retryMenuFile.mock.invocationCallOrder[0]);
   });
+
+  it('variant rows show one price input per variant; an edited variant price is what commit sends', async () => {
+    const variantRow = { rowId: '0:c', fileIndex: 0, include: true, category: 'Mains', name: 'Dal', price: 150, priceText: null,
+      variants: [{ key: 'half', label: 'Half', price: 150 }, { key: 'full', label: 'Full', price: 280 }],
+      isVeg: true, warnings: [], match: 'new', description: null };
+    api.getMenuExtraction.mockResolvedValue({ job: job(), rows: [{ ...rows[0] }, variantRow] });
+    api.commitMenuExtraction.mockResolvedValue({ created: 1, updated: 1, skipped: 0, errors: [] });
+    render(<ReviewPanel restaurantId="r1" jobId="j1" onBack={() => {}} />);
+    const full = await screen.findByLabelText('Full price for Dal');
+    expect(screen.getByLabelText('Half price for Dal')).toBeTruthy();
+    expect(screen.getAllByLabelText('Price')).toHaveLength(1); // only the plain row
+    fireEvent.blur(full, { target: { value: '₹ 320' } });
+    fireEvent.change(screen.getByLabelText('Description for Dal'), { target: { value: 'Slow cooked' } });
+    fireEvent.click(screen.getByRole('button', { name: /commit/i }));
+    await waitFor(() => expect(api.commitMenuExtraction).toHaveBeenCalled());
+    const sent = api.commitMenuExtraction.mock.calls[0][2].find((r) => r.rowId === '0:c');
+    expect(sent.variants.map((v) => v.price)).toEqual([150, 320]);
+    expect(sent.description).toBe('Slow cooked');
+  });
+
+  it('shows the existing_variants_kept warning in plain words', async () => {
+    api.getMenuExtraction.mockResolvedValue({ job: job(), rows: [{ ...rows[0], warnings: ['existing_variants_kept'] }] });
+    render(<ReviewPanel restaurantId="r1" jobId="j1" onBack={() => {}} />);
+    expect(await screen.findByText(/existing item has size prices/i)).toBeTruthy();
+  });
+
+  it('duplicate rows block commit with a message', async () => {
+    api.getMenuExtraction.mockResolvedValue({ job: job(), rows: [{ ...rows[0] }, { ...rows[0], rowId: '0:z', name: 'paneer tikka' }] });
+    render(<ReviewPanel restaurantId="r1" jobId="j1" onBack={() => {}} />);
+    expect(await screen.findByText(/1 row\(s\) duplicate/i)).toBeTruthy();
+    expect(screen.getByRole('button', { name: /commit/i }).disabled).toBe(true);
+  });
+
+  it('no Retry for a file that hit the budget cap', async () => {
+    const files = [job().files[0], { ...job().files[1], error: 'budget' }];
+    api.getMenuExtraction.mockResolvedValue({ job: job({ files }), rows });
+    render(<ReviewPanel restaurantId="r1" jobId="j1" onBack={() => {}} />);
+    expect(await screen.findByText(/spending cap/i)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /retry p2\.jpg/i })).toBeNull();
+  });
+
+  it('HEIC pages get an Open link, not an <img>', async () => {
+    const files = [{ ...job().files[0], name: 'IMG_1.HEIC', mime: 'image/heic', url: 'https://cdn/p1.heic' }, job().files[1]];
+    api.getMenuExtraction.mockResolvedValue({ job: job({ files }), rows });
+    render(<ReviewPanel restaurantId="r1" jobId="j1" onBack={() => {}} />);
+    const link = await screen.findByRole('link', { name: /open img_1\.heic/i });
+    expect(link.getAttribute('href')).toBe('https://cdn/p1.heic');
+    expect(screen.queryByAltText(/source img_1/i)).toBeNull();
+  });
 });

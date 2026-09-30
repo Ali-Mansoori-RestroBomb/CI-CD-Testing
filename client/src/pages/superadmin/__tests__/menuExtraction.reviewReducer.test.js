@@ -40,6 +40,28 @@ describe('reviewReducer', () => {
     expect(s.rows.map((r) => r.isVeg)).toEqual([false, true]);
   });
 
+  it('editVariant sets one variant price and leaves the others alone', () => {
+    const variants = [{ key: 'half', label: 'Half', price: 150 }, { key: 'full', label: 'Full', price: 280 }];
+    const s = reviewReducer(initReviewState([row('a', { price: null, variants, warnings: ['price_unreadable'] })]),
+      { type: 'editVariant', rowId: 'a', index: 1, value: 300 });
+    expect(s.rows[0].variants).toEqual([variants[0], { ...variants[1], price: 300 }]);
+    expect(variants[1].price).toBe(280);
+    expect(s.rows[0].warnings).toEqual([]);
+    expect(s.dirty).toBe(true);
+    const s2 = reviewReducer(s, { type: 'editVariant', rowId: 'a', index: 0, value: null });
+    expect(s2.rows[0].variants.map((v) => v.price)).toEqual([null, 300]);
+  });
+
+  it('edit accepts description', () => {
+    const s = reviewReducer(initReviewState([row('a')]), { type: 'edit', rowId: 'a', field: 'description', value: 'Smoky' });
+    expect(s.rows[0].description).toBe('Smoky');
+  });
+
+  it('edit ignores fields that are not editable', () => {
+    const start = initReviewState([row('a')]);
+    expect(reviewReducer(start, { type: 'edit', rowId: 'a', field: 'matchId', value: 'x' })).toBe(start);
+  });
+
   it('load replaces rows and resets dirty', () => {
     const s = reviewReducer({ rows: [], dirty: true }, { type: 'load', rows: [row('z')] });
     expect(s).toEqual({ rows: [row('z')], dirty: false });
@@ -53,7 +75,30 @@ describe('selectors', () => {
       row('b', { price: null, variants: [{ key: 'h', label: 'Half', price: 90 }] }),
       row('c', { isVeg: null }),
       row('d', { include: false, price: null, isVeg: null }),
-    ])).toEqual({ noPrice: 1, vegUnknown: 1 });
+    ])).toEqual({ noPrice: 1, vegUnknown: 1, duplicate: 0 });
+  });
+
+  it('a priced row needs price > 0, or every variant priced > 0 with a key and label', () => {
+    const v = (over = {}) => ({ key: 'half', label: 'Half', price: 100, ...over });
+    const cases = [
+      [{ price: 0 }, 1],
+      [{ price: '' }, 1],
+      [{ price: null, variants: [v({ price: null })] }, 1],
+      [{ price: null, variants: [v(), v({ key: 'full', price: null })] }, 1],
+      [{ price: null, variants: [v({ label: undefined })] }, 1],
+      [{ price: null, variants: [v({ key: undefined })] }, 1],
+      [{ price: 120 }, 0],
+      [{ price: '120' }, 0],
+      [{ price: null, variants: [v(), v({ key: 'full', label: 'Full', price: 180 })] }, 0],
+    ];
+    for (const [over, want] of cases) expect(selectCommitBlockers([row('a', over)]).noPrice).toBe(want);
+  });
+
+  it('duplicate counts included rows sharing a normalised category + name', () => {
+    expect(selectCommitBlockers([
+      row('a', { name: 'Tikka' }), row('b', { name: ' TIKKA ', category: 'starters' }),
+      row('c', { name: 'Tikka', include: false }), row('d', { name: 'Tikka', category: 'Mains' }),
+    ])).toEqual({ noPrice: 0, vegUnknown: 0, duplicate: 1 });
   });
 
   it('warning count and category list', () => {

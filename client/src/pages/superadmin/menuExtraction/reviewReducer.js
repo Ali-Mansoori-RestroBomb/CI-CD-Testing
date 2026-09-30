@@ -2,6 +2,9 @@
 const norm = (s) => String(s ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
 const without = (warnings, code) => (warnings || []).filter((w) => w !== code);
 
+// Fields a reviewer may change in place (spec §8). Variant prices go through editVariant.
+const EDITABLE = new Set(['name', 'category', 'price', 'isVeg', 'description']);
+
 export const initReviewState = (rows) => ({ rows, dirty: false });
 
 export function parsePriceInput(text) {
@@ -16,10 +19,19 @@ export function reviewReducer(state, action) {
     case 'load':
       return initReviewState(action.rows);
     case 'edit':
+      if (!EDITABLE.has(action.field)) return state;
       return mapRows((r) => {
         if (r.rowId !== action.rowId) return r;
         const next = { ...r, [action.field]: action.value };
         if (action.field === 'price' && action.value != null) next.warnings = without(r.warnings, 'price_unreadable');
+        return next;
+      });
+    case 'editVariant':
+      return mapRows((r) => {
+        if (r.rowId !== action.rowId || !r.variants?.[action.index]) return r;
+        const variants = r.variants.map((v, i) => (i === action.index ? { ...v, price: action.value } : v));
+        const next = { ...r, variants };
+        if (action.value != null) next.warnings = without(r.warnings, 'price_unreadable');
         return next;
       });
     case 'toggle':
@@ -35,11 +47,26 @@ export function reviewReducer(state, action) {
   }
 }
 
+// Keep IDENTICAL to server commitBlockers (server/src/services/menuExtraction/reviewRows.js).
+const isPositive = (p) => p != null && p !== '' && Number(p) > 0;
+const isPricedVariant = (v) => v != null && typeof v === 'object' && isPositive(v.price)
+  && typeof v.key === 'string' && v.key !== '' && typeof v.label === 'string' && v.label !== '';
+export const isPricedRow = (r) => isPositive(r.price)
+  || (Array.isArray(r.variants) && r.variants.length > 0 && r.variants.every(isPricedVariant));
+
 export function selectCommitBlockers(rows) {
   const included = rows.filter((r) => r.include);
+  const seen = new Set();
+  let duplicate = 0;
+  for (const r of included) {
+    const key = `${norm(r.category)}\u0000${norm(r.name)}`;
+    if (seen.has(key)) duplicate++;
+    else seen.add(key);
+  }
   return {
-    noPrice: included.filter((r) => r.price == null && !(r.variants?.length)).length,
+    noPrice: included.filter((r) => !isPricedRow(r)).length,
     vegUnknown: included.filter((r) => typeof r.isVeg !== 'boolean').length,
+    duplicate,
   };
 }
 
