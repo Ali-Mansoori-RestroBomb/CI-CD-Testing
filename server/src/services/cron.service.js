@@ -39,6 +39,8 @@ import { businessDayKey } from '../utils/analyticsPeriod.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
 import { lockYesterdayForAllRestaurants } from './attendanceDayLock.service.js';
 import { purgeExpiredSelfies } from './selfiePurge.service.js';
+import { sweepStale } from './menuExtraction/runner.js';
+import { purgeOldExtractionFiles } from './menuExtraction/purge.js';
 
 const FORTY_EIGHT_HOURS_MS = 48 * 60 * 60 * 1000;
 const THIRTY_MIN_MS = 30 * 60 * 1000;
@@ -219,6 +221,40 @@ export function startSelfiePurgeCron() {
     { timezone: 'Asia/Kolkata' }
   );
   console.log('[cron] Selfie purge cron started (03:40 Asia/Kolkata)');
+}
+
+/** Photo → menu: fail files stuck >10 min (process restart mid-job), every 5 min. */
+export function startMenuExtractionSweepCron() {
+  const run = async () => {
+    try {
+      const n = await sweepStale();
+      if (n) console.log(`[menu-extraction] marked ${n} stuck file(s) interrupted`);
+    } catch (err) {
+      console.error('[menu-extraction] sweep failed:', err.message);
+    }
+  };
+  run(); // once at boot: anything 'extracting' from before this process is dead
+  cron.schedule('*/5 * * * *', run);
+  console.log('[cron] Menu extraction sweep cron started (every 5 min)');
+}
+
+/** Photo → menu: delete source images 30 days after the job last changed. */
+export function startMenuExtractionPurgeCron() {
+  cron.schedule(
+    '50 3 * * *',
+    async () => {
+      try {
+        const r = await purgeOldExtractionFiles();
+        if (r.deleted || r.failed) {
+          console.log(`[menu-extraction-purge] jobs=${r.jobs} deleted=${r.deleted} failed=${r.failed}`);
+        }
+      } catch (err) {
+        console.error('[menu-extraction-purge] run failed:', err.message);
+      }
+    },
+    { timezone: 'Asia/Kolkata' }
+  );
+  console.log('[cron] Menu extraction purge cron started (03:50 Asia/Kolkata)');
 }
 
 export function startMoodPresetsCron() {

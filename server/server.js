@@ -18,7 +18,7 @@ import { attachOrderSocket } from './src/sockets/order.socket.js';
 import { attachFinderSocket } from './src/sockets/finder.socket.js';
 import { setIO } from './src/sockets/io.js';
 import { setPrinterIo } from './src/services/printer.service.js';
-import { startComplaintEscalationCron, startWhatsAppReviewNudgeCron, startDigestCron, startMarketingWeeklyReportCron, startMarketingWinbackCron, startMoodPresetsCron, startPaymentTimeoutCron, startTableSessionIdleCron, startTokenRolloverCron, startAttendanceLockCron, startSelfiePurgeCron, startWaveFireInterval, startDelayNotificationCron, startCooccurrenceCron, startStockResetCron, startFrequentItemsCron, startPeakHourPrepWhatsAppCron, startDailyPulseCron, startAwarenessProfileCron, startDeadHourOfferCron, startChurnScanCron, startPrepPredictorCron, startHealthScoreCron, startAlertCron, startOverdueCron, startMrrSnapshotCron, startDailyStockReminderCron, startCashRegisterReminderCron, startInventoryAlertScanCron, startSessionCleanupCron, startAggregatorPollingCron, startAggregatorReconcileCron, startDynoStalePendingCron, startManualAvailabilityExpiryCron, startOrphanRecipeCleanupCron, startMissedRegisterCron } from './src/services/cron.service.js';
+import { startComplaintEscalationCron, startWhatsAppReviewNudgeCron, startDigestCron, startMarketingWeeklyReportCron, startMarketingWinbackCron, startMoodPresetsCron, startPaymentTimeoutCron, startTableSessionIdleCron, startTokenRolloverCron, startAttendanceLockCron, startSelfiePurgeCron, startMenuExtractionSweepCron, startMenuExtractionPurgeCron, startWaveFireInterval, startDelayNotificationCron, startCooccurrenceCron, startStockResetCron, startFrequentItemsCron, startPeakHourPrepWhatsAppCron, startDailyPulseCron, startAwarenessProfileCron, startDeadHourOfferCron, startChurnScanCron, startPrepPredictorCron, startHealthScoreCron, startAlertCron, startOverdueCron, startMrrSnapshotCron, startDailyStockReminderCron, startCashRegisterReminderCron, startInventoryAlertScanCron, startSessionCleanupCron, startAggregatorPollingCron, startAggregatorReconcileCron, startDynoStalePendingCron, startManualAvailabilityExpiryCron, startOrphanRecipeCleanupCron, startMissedRegisterCron } from './src/services/cron.service.js';
 import { attachRedirectInvalidation } from './src/services/printRedirect.service.js';
 import { startNotificationCron } from './src/services/notificationCron.service.js';
 
@@ -119,6 +119,8 @@ connectDB().then(() => {
     startOrphanRecipeCleanupCron();
     startAttendanceLockCron();
     startSelfiePurgeCron();
+    startMenuExtractionSweepCron();
+    startMenuExtractionPurgeCron();
     startNotificationCron(io);
     // Reconnect previously-linked WhatsApp numbers (staggered, non-blocking). Only the
     // primary worker owns the in-process Baileys sessions — same gating as the crons.
