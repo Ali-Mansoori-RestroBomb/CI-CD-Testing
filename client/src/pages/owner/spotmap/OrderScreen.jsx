@@ -1008,6 +1008,10 @@ export default function OrderScreen({
         if (paymentFields.paymentMethod) payload.paymentMethod = paymentFields.paymentMethod;
         if (paymentFields.paymentSplits) payload.paymentSplits = paymentFields.paymentSplits;
         if (manualDiscount) payload.manualDiscount = manualDiscount;
+        // SettleSheet's "Settle" (no print) / "Settle & e-bill" choices — see the
+        // counter branch below for the full story.
+        if (paymentFields.print === false) payload.print = false;
+        if (paymentFields.sendEbill) payload.sendEbill = true;
       } else if (target.tableId && !isTakeaway) {
         payload.tableId = target.tableId;
         // The checkbox was added to the dine-in footer (desktop + mobile) so a
@@ -1024,6 +1028,12 @@ export default function OrderScreen({
         if (paymentFields.paymentMethod) payload.paymentMethod = paymentFields.paymentMethod;
         if (paymentFields.paymentSplits) payload.paymentSplits = paymentFields.paymentSplits;
         if (manualDiscount) payload.manualDiscount = manualDiscount;
+        // SettleSheet's onConfirm body (SettleSheet.jsx:620-752) carries `print: false`
+        // for its plain "Settle" button and `sendEbill: true` for "Settle & e-bill" —
+        // both were silently dropped here, so "Settle" (no print) always printed
+        // anyway and the e-bill never sent.
+        if (paymentFields.print === false) payload.print = false;
+        if (paymentFields.sendEbill) payload.sendEbill = true;
       }
       // Offer selection (both spot + counter). OrderScreen has no manual-discount
       // UI, so this punch only carries offerId; the SettleSheet enforces XOR with
@@ -1033,9 +1043,17 @@ export default function OrderScreen({
       const effectiveOfferId = overrideOfferId || selectedOfferId;
       if (effectiveOfferId) payload.offerId = effectiveOfferId;
       // Bogus/internal punches carry no customer (staff meal / comp — not a customer visit).
-      if (captureCustomer && !internal && customerName.trim())
+      // SettleSheet's own body (mode="cart"'s onConfirm) can carry a customerName/Phone
+      // it captured/validated itself (required for "Settle & e-bill") — prefer that over
+      // this screen's own name/phone fields when the sheet sent one, so the customer the
+      // cashier just typed into the sheet's e-bill form actually reaches the order.
+      const settleCustomerName = paymentFields.customerName?.trim();
+      const settleCustomerPhone = paymentFields.customerPhone?.trim();
+      if (!internal && settleCustomerName) payload.customerName = settleCustomerName;
+      else if (captureCustomer && !internal && customerName.trim())
         payload.customerName = customerName.trim();
-      if (captureCustomer && !internal && customerPhone.trim())
+      if (!internal && settleCustomerPhone) payload.customerPhone = settleCustomerPhone;
+      else if (captureCustomer && !internal && customerPhone.trim())
         payload.customerPhone = customerPhone.trim();
       if (charges.length)
         payload.charges = charges.map((c) => ({ name: c.name, amount: c.amount }));
@@ -2858,6 +2876,7 @@ export default function OrderScreen({
           offerId={selectedOfferId}
           customerName={customerName || undefined}
           customerPhone={customerPhone || undefined}
+          ebillEnabled={restaurant?.settings?.whatsapp?.ebillEnabled ?? false}
           primaryLabel="Pay & punch"
           onConfirm={payAndPunch}
           onClose={() => setShowSettleSheet(false)}
