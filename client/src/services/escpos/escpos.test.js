@@ -44,6 +44,14 @@ test('KOT bytes: an item note sent as `instructions` (not specialInstructions/no
   assert.ok(text.includes('no onion'));
 });
 
+// TokenTabSheet's "Name or note (e.g. blue shirt)" field saves onto order.customerName.
+// This browser-side builder never printed it — same gap as the server-side builder.
+test('KOT bytes: order.customerName (Flash token "Name or note") prints as a "For:" line', () => {
+  const kot = buildKotBytes({ ...order, customerName: 'Blue shirt' }, restaurant);
+  const text = new TextDecoder().decode(kot);
+  assert.ok(text.includes('For: Blue shirt'));
+});
+
 test('bill bytes: header + items + TOTAL + payment', () => {
   const bill = buildBillBytes(order, restaurant);
   const text = new TextDecoder().decode(bill);
