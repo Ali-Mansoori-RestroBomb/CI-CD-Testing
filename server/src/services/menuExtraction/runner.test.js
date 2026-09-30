@@ -93,4 +93,24 @@ describe('menu extraction runner', () => {
     assert.equal(after.status, 'review');
     assert.equal((await MenuExtraction.findById(fresh._id).lean()).status, 'extracting');
   });
+
+  test('sweepStale reverts stale committing (with cleanup) and stale undoing jobs, leaves fresh ones', async () => {
+    const MenuItem = (await import('../../models/MenuItem.js')).default;
+    const ConnectImport = (await import('../../models/ConnectImport.js')).default;
+    const ci = await ConnectImport.create({ restaurantId: rid, posSource: 'photo', status: 'ingesting' });
+    await MenuItem.create({ restaurantId: rid, name: 'Orphan', category: 'X', price: 1, dataOrigin: { kind: 'photo', importId: ci._id, importedAt: new Date() } });
+    const stale = await makeJob(1, { status: 'committing', 'commit.connectImportId': ci._id });
+    const undoing = await makeJob(1, { status: 'undoing' });
+    const fresh = await makeJob(1, { status: 'committing' });
+    const old = new Date(Date.now() - 11 * 60 * 1000);
+    await MenuExtraction.collection.updateMany({ _id: { $in: [stale._id, undoing._id] } }, { $set: { updatedAt: old } });
+    await runner.sweepStale();
+    const s = await MenuExtraction.findById(stale._id).lean();
+    assert.equal(s.status, 'review');
+    assert.equal(s.commit?.connectImportId, undefined);
+    assert.equal(await MenuItem.countDocuments({ restaurantId: rid }), 0);
+    assert.equal((await ConnectImport.findById(ci._id).lean()).status, 'failed');
+    assert.equal((await MenuExtraction.findById(undoing._id).lean()).status, 'committed');
+    assert.equal((await MenuExtraction.findById(fresh._id).lean()).status, 'committing');
+  });
 });

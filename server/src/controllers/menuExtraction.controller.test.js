@@ -239,4 +239,32 @@ describe('menu extraction routes', () => {
     assert.equal(u.status, 409);
     assert.equal(await MenuItem.countDocuments({ _id: item._id }), 1);
   });
+
+  test('commit that fails midway discards created items and a retry creates them fresh', async () => {
+    deps.extract = async () => ({ ok: true, page_quality: { legible: true, issues: [] }, categories: [], items: [
+      { ref: 'a', category_name: 'Starters', name: 'Tikka', price: 280, is_veg: true, confidence: 0.9, variants: [], warnings: [] },
+      { ref: 'b', category_name: 'Breads', name: 'Naan', price: 40, is_veg: true, confidence: 0.9, variants: [], warnings: [] },
+    ], usage: { cost_usd: 0 } });
+    const id = await readyJob();
+    const realCreate = MenuItem.create;
+    let calls = 0;
+    MenuItem.create = async function (...a) {
+      if (++calls === 2) throw new Error('boom');
+      return realCreate.apply(this, a);
+    };
+    let c;
+    try { c = await request().post(`${base()}/${id}/commit`).set(auth()).send({}); } finally { MenuItem.create = realCreate; }
+    assert.equal(c.status, 500);
+    assert.equal(await MenuItem.countDocuments({ restaurantId: rid }), 0);
+    const job = await MenuExtraction.findById(id).lean();
+    assert.equal(job.status, 'review');
+    assert.equal(job.commit?.connectImportId, undefined);
+    const ConnectImport = (await import('../models/ConnectImport.js')).default;
+    const cis = await ConnectImport.find({ restaurantId: rid, posSource: 'photo' }).lean();
+    assert.deepEqual(cis.map((x) => x.status), ['failed']);
+
+    const retry = await request().post(`${base()}/${id}/commit`).set(auth()).send({});
+    assert.equal(retry.status, 200);
+    assert.deepEqual({ created: retry.body.created, updated: retry.body.updated }, { created: 2, updated: 0 });
+  });
 });

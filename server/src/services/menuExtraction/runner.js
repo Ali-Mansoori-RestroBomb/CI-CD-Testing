@@ -3,6 +3,7 @@
 // files in flight — sweepStale() marks those 'interrupted' for a retry.
 import MenuExtraction from '../../models/MenuExtraction.js';
 import { deps } from './deps.js';
+import { discardPartialCommit } from './commitCleanup.js';
 
 export const JOB_BUDGET_USD = 0.5;
 export const STALE_MS = 10 * 60 * 1000;
@@ -113,5 +114,9 @@ export async function sweepStale({ now = new Date() } = {}) {
     await MenuExtraction.updateOne({ _id: job._id }, { $set: set });
     await finalizeIfDone(job._id);
   }
+  // A crash mid-commit/undo leaves the job locked; hand it back so requests stop getting 409.
+  const stuckCommits = await MenuExtraction.find({ status: 'committing', updatedAt: { $lt: cutoff } }).select('restaurantId commit.connectImportId').lean();
+  for (const job of stuckCommits) await discardPartialCommit(job);
+  await MenuExtraction.updateMany({ status: 'undoing', updatedAt: { $lt: cutoff } }, { $set: { status: 'committed' } });
   return failed;
 }

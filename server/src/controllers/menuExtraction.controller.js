@@ -7,6 +7,7 @@ import { deps } from '../services/menuExtraction/deps.js';
 import { runJob } from '../services/menuExtraction/runner.js';
 import { resolveMime, EXT_FOR_MIME } from '../services/menuExtraction/mime.js';
 import { buildReviewRows, annotateMatches, rowToImportRow, commitBlockers } from '../services/menuExtraction/reviewRows.js';
+import { discardPartialCommit } from '../services/menuExtraction/commitCleanup.js';
 import ConnectImport from '../models/ConnectImport.js';
 import Order from '../models/Order.js';
 import { rollbackImport } from '../services/connect/ingest.service.js';
@@ -197,6 +198,7 @@ export async function commitJob(req, res, next) {
       files: claimed.files.map((f) => ({ name: f.name, size: f.size, sha256: f.sha256, entityType: 'menu', mime: f.mime })),
       status: 'ingesting',
     });
+    await MenuExtraction.updateOne({ _id: claimed._id }, { $set: { 'commit.connectImportId': ci._id } });
     const result = await upsertMenuItemPayloads(claimed.restaurantId, entries, { mode: 'merge', importId: ci._id, originKind: 'photo' });
     await ConnectImport.updateOne({ _id: ci._id }, {
       $set: { status: errors.length ? 'completed_partial' : 'completed', completedAt: new Date(), 'counts.menuItemsIngested': result.created, 'counts.rowsFailed': errors.length },
@@ -216,7 +218,10 @@ export async function commitJob(req, res, next) {
     });
     res.json({ created: result.created, updated: result.updated, skipped, errors });
   } catch (err) {
-    if (jobId) await MenuExtraction.updateOne({ _id: jobId, status: 'committing' }, { $set: { status: 'review' } }).catch(() => {});
+    if (jobId) {
+      const cur = await MenuExtraction.findById(jobId).select('restaurantId commit.connectImportId').lean().catch(() => null);
+      await (cur ? discardPartialCommit(cur) : MenuExtraction.updateOne({ _id: jobId, status: 'committing' }, { $set: { status: 'review' } })).catch(() => {});
+    }
     next(err);
   }
 }
