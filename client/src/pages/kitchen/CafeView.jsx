@@ -317,7 +317,7 @@ export default function CafeView({
                     <>
                       {order.items.map((it, i) => (
                         <div key={i} className="flex items-center justify-between gap-2 py-0.5 text-sm">
-                          <span className={it.served ? 'line-through text-gray-400' : ''}>
+                          <span className={`min-w-0 break-words ${it.served ? 'line-through text-gray-400' : ''}`}>
                             {it.quantity}× {it.name}
                             {it.instructions && <span className="block text-xs font-normal text-gray-500">{it.instructions}</span>}
                           </span>
@@ -433,7 +433,7 @@ export default function CafeView({
                       <>
                         {order.items.map((it, i) => (
                           <div key={i} className="flex items-center justify-between gap-2 py-0.5 text-sm">
-                            <span className={it.served ? 'line-through text-gray-400' : ''}>
+                            <span className={`min-w-0 break-words ${it.served ? 'line-through text-gray-400' : ''}`}>
                             {it.quantity}× {it.name}
                             {it.instructions && <span className="block text-xs font-normal text-gray-500">{it.instructions}</span>}
                           </span>

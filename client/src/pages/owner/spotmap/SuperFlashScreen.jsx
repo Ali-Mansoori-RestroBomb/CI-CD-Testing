@@ -361,8 +361,11 @@ export default function SuperFlashScreen({
       // captureCustomer-gated, same as OrderScreen.jsx (Important #13) — only
       // reachable via a restored cart handoff, since Super Flash's own UI already
       // hides the name/phone fields when the setting is off.
-      const settleCustomerName = paymentBody?.customerName?.trim();
-      const settleCustomerPhone = paymentBody?.customerPhone?.trim();
+      // Only trusted when the setting is on or the cashier asked for an e-bill — the
+      // sheet echoes this screen's own (possibly hidden) name/phone back otherwise.
+      const useSheetCustomer = captureCustomer || Boolean(paymentBody?.sendEbill);
+      const settleCustomerName = useSheetCustomer ? paymentBody?.customerName?.trim() : undefined;
+      const settleCustomerPhone = useSheetCustomer ? paymentBody?.customerPhone?.trim() : undefined;
       if (settleCustomerName) payload.customerName = settleCustomerName;
       else if (captureCustomer && customerName.trim()) payload.customerName = customerName.trim();
       if (settleCustomerPhone) payload.customerPhone = settleCustomerPhone;

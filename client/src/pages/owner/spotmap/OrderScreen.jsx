@@ -1047,8 +1047,12 @@ export default function OrderScreen({
       // it captured/validated itself (required for "Settle & e-bill") — prefer that over
       // this screen's own name/phone fields when the sheet sent one, so the customer the
       // cashier just typed into the sheet's e-bill form actually reaches the order.
-      const settleCustomerName = paymentFields.customerName?.trim();
-      const settleCustomerPhone = paymentFields.customerPhone?.trim();
+      // Only trusted when the setting is on or the cashier asked for an e-bill — in
+      // cart mode the sheet echoes this screen's own (possibly hidden, restored)
+      // name/phone back, which must not bypass the captureCustomer gate.
+      const useSheetCustomer = captureCustomer || Boolean(paymentFields.sendEbill);
+      const settleCustomerName = useSheetCustomer ? paymentFields.customerName?.trim() : undefined;
+      const settleCustomerPhone = useSheetCustomer ? paymentFields.customerPhone?.trim() : undefined;
       if (!internal && settleCustomerName) payload.customerName = settleCustomerName;
       else if (captureCustomer && !internal && customerName.trim())
         payload.customerName = customerName.trim();
