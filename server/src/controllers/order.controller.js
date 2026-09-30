@@ -1982,6 +1982,7 @@ export function buildCafeMakeNext(orders, opts = {}) {
           variantLabel: item.variantLabel,
           variantKey: item.variantKey,
           menuItemId: item.menuItemId,
+          instructions: item.instructions,
         };
         if (!orderIdToMadeEntries.has(order._id)) orderIdToMadeEntries.set(order._id, []);
         orderIdToMadeEntries.get(order._id).push(madeEntry);
@@ -1999,6 +2000,7 @@ export function buildCafeMakeNext(orders, opts = {}) {
         variantLabel: item.variantLabel,
         variantKey: item.variantKey,
         menuItemId: item.menuItemId,
+        instructions: item.instructions,
       };
       if (!entriesByKey.has(key)) {
         entriesByKey.set(key, {

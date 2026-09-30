@@ -218,7 +218,12 @@ export default function CafeView({
                   <OrderAge createdAt={q.order?.createdAt} />
                   {q.items && (
                     <ul className="mt-2 space-y-0.5 text-sm text-gray-600">
-                      {q.items.slice(0, 3).map((item, j) => <li key={j}>×{item.quantity} {item.name}</li>)}
+                      {q.items.slice(0, 3).map((item, j) => (
+                        <li key={j}>
+                          ×{item.quantity} {item.name}
+                          {item.instructions && <span className="block text-xs font-normal text-gray-400">{item.instructions}</span>}
+                        </li>
+                      ))}
                       {q.items.length > 3 && <li className="text-xs text-gray-400">+{q.items.length - 3} more</li>}
                     </ul>
                   )}
@@ -312,7 +317,10 @@ export default function CafeView({
                     <>
                       {order.items.map((it, i) => (
                         <div key={i} className="flex items-center justify-between gap-2 py-0.5 text-sm">
-                          <span className={it.served ? 'line-through text-gray-400' : ''}>{it.quantity}× {it.name}</span>
+                          <span className={it.served ? 'line-through text-gray-400' : ''}>
+                            {it.quantity}× {it.name}
+                            {it.instructions && <span className="block text-xs font-normal text-gray-500">{it.instructions}</span>}
+                          </span>
                           <ServeItemButton restaurantId={restaurantId} orderId={order._id} itemIndex={i} served={!!it.served} onServed={fetchOrders} />
                         </div>
                       ))}
@@ -425,7 +433,10 @@ export default function CafeView({
                       <>
                         {order.items.map((it, i) => (
                           <div key={i} className="flex items-center justify-between gap-2 py-0.5 text-sm">
-                            <span className={it.served ? 'line-through text-gray-400' : ''}>{it.quantity}× {it.name}</span>
+                            <span className={it.served ? 'line-through text-gray-400' : ''}>
+                            {it.quantity}× {it.name}
+                            {it.instructions && <span className="block text-xs font-normal text-gray-500">{it.instructions}</span>}
+                          </span>
                             <ServeItemButton restaurantId={restaurantId} orderId={order._id} itemIndex={i} served={!!it.served} onServed={fetchOrders} />
                           </div>
                         ))}
