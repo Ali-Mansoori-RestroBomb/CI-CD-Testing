@@ -27,7 +27,7 @@ export function buildKotBytes(order, restaurant, opts = {}) {
   p.line(rule());
   for (const it of (order?.items || [])) {
     p.size(true, true).line(`${it.quantity || 1} x ${it.name || ''}`).size(false, false);
-    const notes = it.specialInstructions || it.notes;
+    const notes = it.instructions || it.specialInstructions || it.notes;
     if (notes) p.line(`   >> ${notes}`);
     (it.modifiers || it.addons || []).forEach((m) => p.line(`   + ${m?.name || m}`));
   }
