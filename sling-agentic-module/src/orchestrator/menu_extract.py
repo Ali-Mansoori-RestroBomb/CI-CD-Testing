@@ -163,7 +163,14 @@ async def extract_menu_file(*, data: bytes, mime_type: str, filename: str | None
         return {"ok": False, "error_code": "bad_output",
                 "message": "Model output was not a JSON object", "usage": usage}
 
-    page = normalise_page(raw)
+    # A malformed entry (e.g. an item that is not an object) must not escape as a 500:
+    # Node would record brain_unreachable and the spend already made would go uncounted.
+    try:
+        page = normalise_page(raw)
+    except Exception as exc:  # noqa: BLE001 — any shape error is bad_output
+        log.warning("menu_extract_bad_shape", error=str(exc)[:300], filename=filename)
+        return {"ok": False, "error_code": "bad_output",
+                "message": "Model output did not match the menu schema", "usage": usage}
     if not page["page_quality"]["legible"]:
         return {"ok": False, "error_code": "unreadable", "message": "Page could not be read",
                 "issues": page["page_quality"]["issues"], "usage": usage}

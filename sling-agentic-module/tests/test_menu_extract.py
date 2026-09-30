@@ -109,3 +109,13 @@ def test_classify_error_table():
     assert classify_error(RuntimeError("Session cost budget exceeded: $0.51 >= $0.50.")) == "budget"
     assert classify_error(RuntimeError("No LLM provider available for task 'vision_extraction'.")) == "provider_unavailable"
     assert classify_error(ValueError("anything else")) == "provider_error"
+
+
+async def test_malformed_entry_is_bad_output_with_usage_not_a_raise():
+    for bad in ({**_GOOD, "items": [42]}, {**_GOOD, "page_quality": "legible"}):
+        out = await extract_menu_file(data=b"x", mime_type="image/jpeg", filename=None, hints=None,
+                                      router=_StubRouter(text=json.dumps(bad)))
+        assert out == {"ok": False, "error_code": "bad_output",
+                       "message": "Model output did not match the menu schema",
+                       "usage": {"model": "gemini-3.5-flash-lite", "provider": "gemini",
+                                 "tokens_in": 1032, "tokens_out": 790, "cost_usd": 0.0023}}
