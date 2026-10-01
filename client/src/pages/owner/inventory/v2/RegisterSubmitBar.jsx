@@ -52,7 +52,11 @@ export default function RegisterSubmitBar({
 
   const ready = status === 'draft' && counted > 0 && toExplain === 0 && toCount === 0;
 
+  // The confirm sheet is a SIBLING of the bar, not a child: the bar's
+  // backdrop-blur makes it the containing block for `fixed` descendants, which
+  // pinned the sheet (and its backdrop) inside the bar, cut off off-screen.
   return (
+    <>
     <div className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 px-3 py-2 backdrop-blur">
       <div className="mx-auto flex w-full max-w-2xl items-center justify-between gap-3 lg:max-w-4xl lg:px-3">
         <span
@@ -85,6 +89,7 @@ export default function RegisterSubmitBar({
           </button>
         )}
       </div>
+    </div>
 
       {confirming && (
         <SheetShell title="Close the day" onClose={() => setConfirming(false)}>
@@ -109,6 +114,6 @@ export default function RegisterSubmitBar({
           </div>
         </SheetShell>
       )}
-    </div>
+    </>
   );
 }
