@@ -23,6 +23,10 @@ const STATUS_LABEL = {
   flagged: 'Sent back',
 };
 
+// "All outlets" in the branch picker (9T-11). Not a real id — the parent fans
+// the task out, one create per writable branch, through the same endpoint.
+export const ALL_BRANCHES = '__all__';
+
 const ROLES = ['manager', 'supervisor', 'kitchen', 'cashier', 'captain', 'accountant'];
 
 function ClipboardIcon() {
@@ -135,8 +139,11 @@ function Composer({ branches, onCreate, busy }) {
   const [proof, setProof] = useState('photo');
   const [error, setError] = useState('');
 
+  const isAll = restaurantId === ALL_BRANCHES;
+
   useEffect(() => {
-    if (!restaurantId) { setStaff([]); return; }
+    // A person belongs to ONE outlet, so "All outlets" can only name a role.
+    if (!restaurantId || restaurantId === ALL_BRANCHES) { setStaff([]); setWho('role:manager'); return; }
     setWho('role:manager');            // never carry a person across branches
     listBranchStaff(restaurantId)
       .then((d) => setStaff(d?.staff || []))
@@ -148,11 +155,14 @@ function Composer({ branches, onCreate, busy }) {
     if (!title.trim()) return setError('Give this task a title.');
     const [kind, value] = who.split(':');
     setError('');
-    onCreate({
-      restaurantId, title: title.trim(), details: details.trim(),
+    const body = {
+      title: title.trim(), details: details.trim(),
       assignee: kind === 'staff' ? { kind: 'staff', staffId: value } : { kind: 'role', role: value },
       dueYmd, proof,
-    });
+    };
+    onCreate(isAll
+      ? { ...body, restaurantIds: branches.map((b) => b.restaurantId) }
+      : { ...body, restaurantId });
     setTitle(''); setDetails(''); setOpen(false);
   };
 
@@ -170,9 +180,14 @@ function Composer({ branches, onCreate, busy }) {
         <label htmlFor="gt-branch" className="block text-sm font-medium text-gray-700">Which branch?</label>
         <select id="gt-branch" value={restaurantId} onChange={(e) => setRestaurantId(e.target.value)} className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm">
           <option value="">Choose a branch</option>
+          {branches.length > 1 ? <option value={ALL_BRANCHES}>All outlets ({branches.length})</option> : null}
           {branches.map((b) => <option key={b.restaurantId} value={b.restaurantId}>{b.name}</option>)}
         </select>
-        <p className="mt-1 text-xs text-gray-500">The task is created inside that outlet, and its staff are told.</p>
+        <p className="mt-1 text-xs text-gray-500">
+          {isAll
+            ? 'One task is created inside each outlet, and each outlet\'s staff are told.'
+            : 'The task is created inside that outlet, and its staff are told.'}
+        </p>
       </div>
 
       <div>
@@ -199,7 +214,9 @@ function Composer({ branches, onCreate, busy }) {
             ) : null}
           </select>
           <p className="mt-1 text-xs text-gray-500">
-            {restaurantId
+            {isAll
+              ? 'For all outlets, choose a role — each outlet has its own people.'
+              : restaurantId
               ? 'A role reaches everyone who holds it. A person is told directly, and only them.'
               : 'Choose a branch first to name one of its people.'}
           </p>
@@ -414,6 +431,29 @@ export default function GroupOperations() {
 
   const handleCreate = (body) => {
     setBusy(true);
+    setError('');
+    if (Array.isArray(body.restaurantIds)) {
+      // "All outlets": one create per branch through the SAME endpoint, so each
+      // write is checked against its own branch (access, Operations switched
+      // on) exactly as a single one is. One refusal must not hide the others.
+      const { restaurantIds, ...rest } = body;
+      const nameOf = (rid) => writable.find((b) => b.restaurantId === rid)?.name || 'A branch';
+      Promise.allSettled(restaurantIds.map((restaurantId) => createGroupTask({ ...rest, restaurantId })))
+        .then((results) => {
+          const failed = results
+            .map((r, i) => (r.status === 'rejected'
+              ? `${nameOf(restaurantIds[i])} (${r.reason?.response?.data?.error || 'could not create'})`
+              : null))
+            .filter(Boolean);
+          // load() clears the page error first, so it runs BEFORE the message.
+          load();
+          if (failed.length) {
+            setError(`Assigned to ${results.length - failed.length} of ${results.length} outlets. Not assigned: ${failed.join('; ')}`);
+          }
+        })
+        .finally(() => setBusy(false));
+      return;
+    }
     createGroupTask(body)
       .then(load)
       .catch((err) => setError(err?.response?.data?.error || 'Could not create that task.'))

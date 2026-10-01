@@ -340,6 +340,76 @@ describe('getRegister', () => {
     assert.equal(res2.statusCode, 200);
     assert.equal(await DailyStock.countDocuments({ restaurantId: RID }), 1, 'today\'s own date opens normally');
   });
+  describe('I1: opening today closes the outlet\'s older drafts first', () => {
+    const FIXED_NOW = new Date('2026-08-11T10:00:00.000Z'); // 15:30 IST on the 11th
+    const yesterdayDraft = (fields) => DailyStock.create({
+      restaurantId: RID, date: new Date('2026-08-10T00:00:00Z'), openedAt: new Date('2026-08-10T03:00:00Z'), ...fields,
+    });
+
+    it('a counted yesterday is auto-closed and today\'s opening includes its correction', async (t) => {
+      t.mock.timers.enable({ apis: ['Date'], now: FIXED_NOW });
+      const milk = await make({ name: 'Milk', countCadence: 'daily' });
+      await ledger.applyStockChange(RID, [{ ingredientId: milk._id, delta: 10 }], { type: 'purchase' });
+      const countedAt = new Date('2026-08-10T12:00:00Z');
+      const y = await yesterdayDraft({
+        entries: [{ ingredientId: milk._id, unit: 'kg', opening: 10, counted: 7, countedAt, purchasesAtCount: 0, theoreticalAtCount: 0, stockAtCount: 10, varianceReason: 'wastage' }],
+      });
+
+      const res = mockRes();
+      await ctrl.getRegister(mockReq({ params: { date: '2026-08-11' } }), res, (e) => { throw e; });
+      assert.equal(res.statusCode, 200);
+      const closed = await DailyStock.findById(y._id).lean();
+      assert.equal(closed.status, 'submitted');
+      assert.ok(closed.autoClosedAt);
+      const row = res.body.rows.find((r) => r.ingredientId === String(milk._id));
+      assert.ok(row, 'Milk (counted yesterday) is still due today');
+      assert.equal(row.opening, 7, 'today opens on the corrected stock');
+      assert.equal((await Ingredient.findById(milk._id).lean()).stock, 7);
+      await assertInvariant();
+    });
+
+    it('an empty yesterday is marked missed', async (t) => {
+      t.mock.timers.enable({ apis: ['Date'], now: FIXED_NOW });
+      const milk = await make({ name: 'Milk', countCadence: 'daily' });
+      const y = await yesterdayDraft({ entries: [{ ingredientId: milk._id, unit: 'kg', opening: 0 }] });
+      const res = mockRes();
+      await ctrl.getRegister(mockReq({ params: { date: '2026-08-11' } }), res, (e) => { throw e; });
+      assert.equal(res.statusCode, 200);
+      assert.equal((await DailyStock.findById(y._id).lean()).status, 'missed');
+      assert.equal(await StockLog.countDocuments({ referenceType: 'daily_stock' }), 0);
+    });
+
+    it('an owner-reopened yesterday is left draft', async (t) => {
+      t.mock.timers.enable({ apis: ['Date'], now: FIXED_NOW });
+      const milk = await make({ name: 'Milk', countCadence: 'daily' });
+      const y = await yesterdayDraft({
+        entries: [{ ingredientId: milk._id, unit: 'kg', opening: 10, counted: 7 }],
+        submissions: [{ submitId: new mongoose.Types.ObjectId(), at: new Date('2026-08-10T20:00:00Z'), reversedAt: new Date('2026-08-11T05:00:00Z') }],
+      });
+      const res = mockRes();
+      await ctrl.getRegister(mockReq({ params: { date: '2026-08-11' } }), res, (e) => { throw e; });
+      assert.equal(res.statusCode, 200);
+      assert.equal((await DailyStock.findById(y._id).lean()).status, 'draft');
+      assert.equal(await StockLog.countDocuments({ referenceType: 'daily_stock' }), 0);
+    });
+
+    it('a failure closing yesterday is logged and does not fail today\'s GET', async (t) => {
+      t.mock.timers.enable({ apis: ['Date'], now: FIXED_NOW });
+      const milk = await make({ name: 'Milk', countCadence: 'daily' });
+      await ledger.applyStockChange(RID, [{ ingredientId: milk._id, delta: 10 }], { type: 'purchase' });
+      const y = await yesterdayDraft({
+        entries: [{ ingredientId: milk._id, unit: 'kg', opening: 10, counted: 7, countedAt: new Date('2026-08-10T12:00:00Z'), purchasesAtCount: 0, theoreticalAtCount: 0, stockAtCount: 10 }],
+      });
+      const errLog = t.mock.method(console, 'error', () => {});
+      t.mock.method(StockLog, 'insertMany', async () => { throw new Error('boom'); });
+      const res = mockRes();
+      await ctrl.getRegister(mockReq({ params: { date: '2026-08-11' } }), res, (e) => { throw e; });
+      assert.equal(res.statusCode, 200);
+      assert.equal(res.body.status, 'draft');
+      assert.equal((await DailyStock.findById(y._id).lean()).status, 'draft', 'the claim was released');
+      assert.ok(errLog.mock.calls.some((c) => String(c.arguments[0]).includes('2026-08-10')), 'the failure is logged');
+    });
+  });
 });
 
 describe('patchRegister', () => {
@@ -562,6 +632,92 @@ describe('patchRegister', () => {
     assert.equal(res.statusCode, 200);
     assert.equal(res.body.rows[0].counted, null);
     await assertInvariant();
+  });
+
+  it('(n) a saved count snapshots the time and the expected-stock inputs at that moment', async () => {
+    const ing = await make({ name: 'Milk', countCadence: 'daily' });
+    await ledger.applyStockChange(RID, [{ ingredientId: ing._id, delta: 10 }], { type: 'purchase' });
+    await ctrl.getRegister(mockReq(), mockRes(), (e) => { throw e; });
+    await ledger.applyStockChange(RID, [{ ingredientId: ing._id, delta: -2 }], { type: 'consumption', referenceType: 'order' });
+
+    const res = mockRes();
+    await ctrl.patchRegister(mockReq({ body: { entries: [{ ingredientId: String(ing._id), counted: 7.5 }] } }), res, (e) => { throw e; });
+
+    const entry = (await DailyStock.findOne({ restaurantId: RID }).lean()).entries[0];
+    assert.ok(entry.countedAt instanceof Date, 'countedAt stamped');
+    assert.equal(entry.purchasesAtCount, 0);
+    assert.equal(entry.theoreticalAtCount, 2);
+    assert.equal(entry.stockAtCount, 8, 'the live Ingredient.stock at count time, used by closeRegister');
+    assert.equal(res.body.rows[0].expected, 8);
+    assert.equal(res.body.rows[0].countedAt !== null, true);
+    await assertInvariant();
+  });
+
+  it('(o) the variance stays pinned to the count, not to sales made after it', async () => {
+    const ing = await make({ name: 'Milk', countCadence: 'daily' });
+    await ledger.applyStockChange(RID, [{ ingredientId: ing._id, delta: 10 }], { type: 'purchase' });
+    await ctrl.getRegister(mockReq(), mockRes(), (e) => { throw e; });
+    await ledger.applyStockChange(RID, [{ ingredientId: ing._id, delta: -2 }], { type: 'consumption', referenceType: 'order' });
+    await ctrl.patchRegister(mockReq({ body: { entries: [{ ingredientId: String(ing._id), counted: 7.5 }] } }), mockRes(), (e) => { throw e; });
+
+    // Six more sold after the count.
+    await ledger.applyStockChange(RID, [{ ingredientId: ing._id, delta: -6 }], { type: 'consumption', referenceType: 'order' });
+    const res = mockRes();
+    await ctrl.getRegister(mockReq(), res, (e) => { throw e; });
+    assert.equal(res.body.rows[0].expected, 8, 'expected is the figure at count time');
+    assert.equal(res.body.rows[0].variance, 0.5, 'usage 2.5 against theoretical 2');
+  });
+
+  it('(c2) editing a count re-takes the snapshot; clearing it clears the snapshot', async () => {
+    const ing = await make({ name: 'Milk', countCadence: 'daily' });
+    await ledger.applyStockChange(RID, [{ ingredientId: ing._id, delta: 10 }], { type: 'purchase' });
+    await ctrl.getRegister(mockReq(), mockRes(), (e) => { throw e; });
+    const put = (counted) => ctrl.patchRegister(
+      mockReq({ body: { entries: [{ ingredientId: String(ing._id), counted }] } }), mockRes(), (e) => { throw e; });
+
+    await put(9);
+    await ledger.applyStockChange(RID, [{ ingredientId: ing._id, delta: -3 }], { type: 'consumption', referenceType: 'order' });
+    await put(6.8);
+    let entry = (await DailyStock.findOne({ restaurantId: RID }).lean()).entries[0];
+    assert.equal(entry.theoreticalAtCount, 3, 're-taken at the second save');
+    assert.equal(entry.stockAtCount, 7, 're-taken at the second save (10 purchased - 3 consumed)');
+
+    await put(null);
+    entry = (await DailyStock.findOne({ restaurantId: RID }).lean()).entries[0];
+    assert.equal(entry.countedAt, null);
+    assert.equal(entry.purchasesAtCount, null);
+    assert.equal(entry.theoreticalAtCount, null);
+    assert.equal(entry.stockAtCount, null);
+  });
+
+  it('(p) a client may not send the system reason not_explained', async () => {
+    const ing = await make({ name: 'Milk', countCadence: 'daily' });
+    await ctrl.getRegister(mockReq(), mockRes(), (e) => { throw e; });
+    const res = mockRes();
+    await ctrl.patchRegister(mockReq({ body: { entries: [{ ingredientId: String(ing._id), varianceReason: 'not_explained' }] } }), res, (e) => { throw e; });
+    assert.equal(res.statusCode, 400);
+  });
+
+  it('(q) the body names the auto-close time from businessDayStart', async () => {
+    await makeRestaurant({ settings: { timezone: 'Asia/Kolkata', businessDayStart: '04:30' } });
+    await make({ name: 'Milk', countCadence: 'daily' });
+    const res = mockRes();
+    await ctrl.getRegister(mockReq(), res, (e) => { throw e; });
+    assert.equal(res.body.autoCloseTime, '05:30');
+    assert.equal(res.body.autoClosedAt, null);
+    assert.equal(res.body.autoSummary, null);
+  });
+});
+
+describe('autoCloseMinutes', () => {
+  it('defaults to 03:00, and to businessDayStart + 1h when that is later', async () => {
+    const { autoCloseMinutes, formatClock } = await import('../../services/v2/registerBody.js');
+    assert.equal(formatClock(autoCloseMinutes('00:00')), '03:00');
+    assert.equal(formatClock(autoCloseMinutes(undefined)), '03:00');
+    assert.equal(formatClock(autoCloseMinutes('01:30')), '03:00');
+    assert.equal(formatClock(autoCloseMinutes('04:30')), '05:30');
+    assert.equal(formatClock(autoCloseMinutes('23:30')), '23:59', 'never rolls past the day');
+    assert.equal(formatClock(autoCloseMinutes('garbage')), '03:00');
   });
 });
 
@@ -836,6 +992,63 @@ describe('submitRegister', () => {
     assert.equal(doc2.submissions.length, 1, 'exactly one generation — the failed attempt did not leave a fork');
     await assertInvariant();
   });
+
+  it('(n) an owner may close with rows uncounted when allowUncounted is sent', async () => {
+    const a = await make({ name: 'Atta', countCadence: 'daily' });
+    const b = await make({ name: 'Butter', countCadence: 'daily' });
+    await ledger.applyStockChange(RID, [{ ingredientId: a._id, delta: 5 }, { ingredientId: b._id, delta: 3 }], { type: 'purchase' });
+    await ctrl.getRegister(mockReq(), mockRes(), (e) => { throw e; });
+    await ctrl.patchRegister(mockReq({ body: { entries: [{ ingredientId: String(a._id), counted: 5 }] } }), mockRes(), (e) => { throw e; });
+
+    const res = mockRes();
+    await ctrl.submitRegister(mockReq({ body: { allowUncounted: true } }), res, (e) => { throw e; });
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.uncounted, 1);
+    assert.equal((await DailyStock.findOne({ restaurantId: RID }).lean()).status, 'submitted');
+    await assertInvariant();
+  });
+
+  it('(o) without allowUncounted the old refusal stands', async () => {
+    const a = await make({ name: 'Atta', countCadence: 'daily' });
+    await make({ name: 'Butter', countCadence: 'daily' });
+    await ctrl.getRegister(mockReq(), mockRes(), (e) => { throw e; });
+    await ctrl.patchRegister(mockReq({ body: { entries: [{ ingredientId: String(a._id), counted: 0 }] } }), mockRes(), (e) => { throw e; });
+    const res = mockRes();
+    await ctrl.submitRegister(mockReq(), res, (e) => { throw e; });
+    assert.equal(res.statusCode, 400);
+    assert.match(res.body.error, /Still to count: Butter/);
+  });
+
+  it('(p) a cashier sending allowUncounted is still refused', async () => {
+    const a = await make({ name: 'Atta', countCadence: 'daily' });
+    await make({ name: 'Butter', countCadence: 'daily' });
+    await ctrl.getRegister(mockReq(), mockRes(), (e) => { throw e; });
+    await ctrl.patchRegister(mockReq({ body: { entries: [{ ingredientId: String(a._id), counted: 0 }] } }), mockRes(), (e) => { throw e; });
+    const res = mockRes();
+    await ctrl.submitRegister(mockReq({ role: 'cashier', body: { allowUncounted: true } }), res, (e) => { throw e; });
+    assert.equal(res.statusCode, 400);
+  });
+
+  it('(q) nothing counted at all cannot be closed by hand, even with allowUncounted', async () => {
+    await make({ name: 'Atta', countCadence: 'daily' });
+    await ctrl.getRegister(mockReq(), mockRes(), (e) => { throw e; });
+    const res = mockRes();
+    await ctrl.submitRegister(mockReq({ body: { allowUncounted: true } }), res, (e) => { throw e; });
+    assert.equal(res.statusCode, 400);
+    assert.equal(res.body.error, 'Count at least one item before closing the day');
+  });
+
+  it('(r) a manager may close partially; a missing reason still blocks', async () => {
+    const a = await make({ name: 'Atta', countCadence: 'daily' });
+    await make({ name: 'Butter', countCadence: 'daily' });
+    await ledger.applyStockChange(RID, [{ ingredientId: a._id, delta: 5 }], { type: 'purchase' });
+    await ctrl.getRegister(mockReq(), mockRes(), (e) => { throw e; });
+    await ctrl.patchRegister(mockReq({ body: { entries: [{ ingredientId: String(a._id), counted: 1 }] } }), mockRes(), (e) => { throw e; });
+    const res = mockRes();
+    await ctrl.submitRegister(mockReq({ role: 'manager', body: { allowUncounted: true } }), res, (e) => { throw e; });
+    assert.equal(res.statusCode, 400);
+    assert.match(res.body.error, /A reason is needed for: Atta/);
+  });
 });
 
 describe('reopenRegister', () => {
@@ -851,6 +1064,47 @@ describe('reopenRegister', () => {
     await ctrl.submitRegister(mockReq(), mockRes(), (e) => { throw e; });
     return ing;
   }
+
+  it('(l) spec §7.7 / I2: reopening an auto-closed day reverses exactly its rows, clears the auto-close state, and the next sweep leaves it draft', async () => {
+    const { closeMissedRegisters } = await import('../../services/v2/closeMissedRegisters.js');
+    const milk = await make({ name: 'Milk', countCadence: 'daily' });
+    const rice = await make({ name: 'Rice', countCadence: 'daily' });
+    await ledger.applyStockChange(RID, [{ ingredientId: milk._id, delta: 10 }, { ingredientId: rice._id, delta: 10 }], { type: 'purchase' });
+    const openedAt = new Date('2026-08-14T03:00:00Z');
+    const doc = await DailyStock.create({
+      restaurantId: RID, date: new Date('2026-08-14T00:00:00Z'), openedAt,
+      entries: [
+        { ingredientId: milk._id, unit: 'kg', opening: 10, counted: 4, countedAt: openedAt, purchasesAtCount: 0, theoreticalAtCount: 0, stockAtCount: 10 },
+        { ingredientId: rice._id, unit: 'kg', opening: 10, counted: 5, countedAt: openedAt, purchasesAtCount: 0, theoreticalAtCount: 0, stockAtCount: 10, varianceReason: 'wastage' },
+      ],
+    });
+    const now = new Date('2026-08-16T00:40:00Z');
+    assert.equal((await closeMissedRegisters({ now })).autoClosed, 1);
+    let after = await DailyStock.findById(doc._id).lean();
+    assert.ok(after.autoClosedAt);
+    assert.equal(after.entries[0].varianceReason, 'not_explained');
+    assert.equal((await Ingredient.findById(milk._id).lean()).stock, 4);
+
+    const res = mockRes();
+    await ctrl.reopenRegister(mockReq({ params: { date: '2026-08-14' } }), res, (e) => { throw e; });
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.reversed, 2);
+    assert.equal((await Ingredient.findById(milk._id).lean()).stock, 10);
+    assert.equal((await Ingredient.findById(rice._id).lean()).stock, 10);
+    after = await DailyStock.findById(doc._id).lean();
+    assert.equal(after.status, 'draft');
+    assert.equal(after.autoClosedAt ?? null, null);
+    assert.equal(after.autoSummary ?? null, null);
+    assert.equal(after.entries[0].varianceReason ?? null, null, 'the system reason is cleared so the reason picker comes back');
+    assert.equal(after.entries[1].varianceReason, 'wastage', 'a reason a person picked survives');
+    await assertInvariant();
+
+    const again = await closeMissedRegisters({ now });
+    assert.equal(again.closed, 0);
+    assert.equal((await DailyStock.findById(doc._id).lean()).status, 'draft', 'an owner-reopened day is not auto-closed again');
+    assert.equal((await Ingredient.findById(milk._id).lean()).stock, 10);
+    await assertInvariant();
+  });
 
   it('(a) puts stock back exactly where it was before the close', async () => {
     const ing = await submittedRegister();

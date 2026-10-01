@@ -9,6 +9,12 @@ export default function GroupBanner() {
   const activeBranch = useAuthStore((s) => s.activeBranch);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  // z-20 is the same level as the Ask bar that renders right after this
+  // banner, and equal z-index resolves by DOM order — so the Ask bar covered
+  // the top of the branch list (9T-10). Lift the banner only while the list
+  // is open: a permanent z-30+ would paint it over the fixed z-30 mobile app
+  // bar as the page scrolls.
+  const [switcherOpen, setSwitcherOpen] = useState(false);
   if (!activeBranch) return null;
 
   const onBack = async () => {
@@ -24,7 +30,7 @@ export default function GroupBanner() {
   };
 
   return (
-    <div className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-2 border-b border-primary-100 bg-primary-50 px-4 py-2 text-sm">
+    <div className={`sticky top-0 ${switcherOpen ? 'z-40' : 'z-20'} flex flex-wrap items-center justify-between gap-2 border-b border-primary-100 bg-primary-50 px-4 py-2 text-sm`}>
       <span className="text-primary-800">
         Viewing <span className="font-semibold">{activeBranch.name}</span> · Group account
         {activeBranch.access === 'view' && (
@@ -35,7 +41,7 @@ export default function GroupBanner() {
       </span>
       <div className="flex items-center gap-2">
         {err && <span className="text-xs font-medium text-danger-600">{err}</span>}
-        <BranchSwitcher />
+        <BranchSwitcher onOpenChange={setSwitcherOpen} />
         <button
           type="button"
           onClick={onBack}

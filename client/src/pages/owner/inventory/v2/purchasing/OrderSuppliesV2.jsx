@@ -86,7 +86,7 @@ function SuggestionGroupCard({ group, rid, onDrafted }) {
                   type="number" inputMode="decimal" step="any"
                   value={qty[l.ingredientId] ?? ''}
                   onChange={(e) => setQty((q) => ({ ...q, [l.ingredientId]: e.target.value }))}
-                  className="min-h-[44px] w-16 rounded-lg border border-slate-200 px-2 text-right text-sm"
+                  className="min-h-[44px] w-20 rounded-lg border border-slate-200 px-2 text-right text-sm"
                 />
                 <span className="text-xs text-slate-500">{l.packSize ? (l.purchaseUnit || 'pack') : l.unit}</span>
               </label>

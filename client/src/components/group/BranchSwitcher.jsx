@@ -3,9 +3,30 @@ import { useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../../store/authStore.js';
 import { getGroupMe, enterBranchApi } from '../../api/group.js';
 
-export default function BranchSwitcher() {
+/**
+ * Every branch the signed-in chain identity can enter.
+ *
+ * The chain owner gets the whole group. A chain member is narrowed to the
+ * branches on their own grant — /group/me returns the whole chain for both,
+ * and offering a member a branch they cannot enter only ends in a silent 403.
+ * Exported for tests.
+ */
+export function switchableBranches(data) {
+  const all = data?.branches || [];
+  const scope = data?.member?.branches;
+  if (!Array.isArray(scope)) return all;
+  const allowed = new Set(scope.map(String));
+  return all.filter((b) => allowed.has(String(b.restaurantId)));
+}
+
+export default function BranchSwitcher({ onOpenChange }) {
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
+  // The banner raises its own stacking level while this list is open — see
+  // GroupBanner. Without that, the Ask bar (same z-20, later in the DOM)
+  // painted over the top of the list and the chain owner saw only the last
+  // two outlets (9T-10).
+  useEffect(() => { onOpenChange?.(open); }, [open, onOpenChange]);
   const [branches, setBranches] = useState(null);
   const rootRef = useRef(null);
 
@@ -21,7 +42,7 @@ export default function BranchSwitcher() {
     if (!open && !branches) {
       try {
         const data = await getGroupMe();
-        setBranches(data.branches || []);
+        setBranches(switchableBranches(data));
       } catch {
         setBranches([]);
       }
@@ -60,7 +81,7 @@ export default function BranchSwitcher() {
         </svg>
       </button>
       {open && (
-        <div className="absolute right-0 z-50 mt-1 w-56 rounded-md border border-gray-200 bg-white py-1 shadow-lg">
+        <div className="absolute right-0 z-50 mt-1 max-h-[60vh] w-56 overflow-y-auto rounded-md border border-gray-200 bg-white py-1 shadow-lg">
           {branches && branches.length === 0 && (
             <div className="px-3 py-2 text-xs text-gray-500">No branches</div>
           )}

@@ -48,23 +48,23 @@ export default function MenuToolbar({
           placeholder="Search name or description..."
           value={filters.search}
           onChange={(e) => onFilterChange('search', e.target.value)}
-          className={`${selectCls} min-w-[200px] flex-1`}
+          className={`${selectCls} w-full min-w-0 sm:w-auto sm:min-w-[200px] sm:flex-1`}
         />
-        <select value={filters.category} onChange={(e) => onFilterChange('category', e.target.value)} className={selectCls}>
+        <select value={filters.category} onChange={(e) => onFilterChange('category', e.target.value)} className={`${selectCls} w-full min-w-0 max-w-full sm:w-auto`}>
           <option value="">All categories</option>
           {categories.map((c) => <option key={c} value={c}>{c}</option>)}
         </select>
-        <select value={filters.availability} onChange={(e) => onFilterChange('availability', e.target.value)} className={selectCls}>
+        <select value={filters.availability} onChange={(e) => onFilterChange('availability', e.target.value)} className={`${selectCls} min-w-0 flex-1 sm:flex-none`}>
           <option value="">All</option>
           <option value="true">Available</option>
           <option value="false">Unavailable</option>
         </select>
-        <select value={filters.veg} onChange={(e) => onFilterChange('veg', e.target.value)} className={selectCls}>
+        <select value={filters.veg} onChange={(e) => onFilterChange('veg', e.target.value)} className={`${selectCls} min-w-0 flex-1 sm:flex-none`}>
           <option value="">All</option>
           <option value="true">Veg</option>
           <option value="false">Non-veg</option>
         </select>
-        <div className="ml-auto flex gap-1">
+        <div className="flex w-full justify-end gap-1 sm:ml-auto sm:w-auto">
           <Button variant="ghost" size="sm" onClick={onExpandAll}>Expand all</Button>
           <Button variant="ghost" size="sm" onClick={onCollapseAll}>Collapse all</Button>
         </div>

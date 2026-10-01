@@ -3,7 +3,7 @@ export default function AvailabilityToggle({ item, onToggle, onReset }) {
   const manual = item.availabilityMode === 'manual';
   const stop = (fn) => (e) => { e.stopPropagation(); fn(); };
   return (
-    <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1" onClick={(e) => e.stopPropagation()}>
       <button
         type="button"
         role="switch"

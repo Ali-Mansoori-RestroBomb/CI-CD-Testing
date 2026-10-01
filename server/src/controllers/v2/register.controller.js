@@ -1,11 +1,13 @@
-import mongoose from 'mongoose';
-import DailyStock, { VARIANCE_REASONS } from '../../models/v2/DailyStock.js';
+import DailyStock, { CLIENT_VARIANCE_REASONS } from '../../models/v2/DailyStock.js';
 import StockLog from '../../models/v2/StockLog.js';
 import Ingredient from '../../models/v2/Ingredient.js';
 import Restaurant from '../../models/Restaurant.js';
 import { dueIngredients, ymdInTZ } from '../../services/v2/countDue.js';
-import { computeVariance, requiresReason } from '../../services/v2/variance.js';
+import { requiresReason } from '../../services/v2/variance.js';
 import { applyStockChange } from '../../services/v2/stockLedger.service.js';
+import { movementSince, buildRegisterBody } from '../../services/v2/registerBody.js';
+import { closeRegister, isCounted } from '../../services/v2/closeRegister.js';
+import { closeDraft } from '../../services/v2/closeMissedRegisters.js';
 import { assertRestaurantMatch } from './stock.controller.js';
 
 const round3 = (n) => Math.round((Number(n) || 0) * 1000) / 1000;
@@ -44,100 +46,16 @@ async function timeZoneFor(restaurantId) {
   return r?.settings?.timezone || 'Asia/Kolkata';
 }
 
-/**
- * Ledger movement for these ingredients since the register was opened.
- *
- * `waste` and `adjustment` are deliberately in neither bucket. Waste is stock
- * leaving for a reason the operator already recorded, and an adjustment is a
- * previous count — folding either into `theoretical` would let the register
- * explain away the very discrepancies it exists to surface.
- *
- * @returns {Promise<Map<string, {purchases:number, theoretical:number}>>}
- */
-async function movementSince(restaurantId, ingredientIds, since) {
-  const rows = await StockLog.aggregate([
-    {
-      $match: {
-        restaurantId: new mongoose.Types.ObjectId(String(restaurantId)),
-        ingredientId: { $in: ingredientIds.map((id) => new mongoose.Types.ObjectId(String(id))) },
-        createdAt: { $gte: since },
-        type: { $in: ['purchase', 'production', 'consumption'] },
-      },
-    },
-    {
-      $group: {
-        _id: { ingredientId: '$ingredientId', type: '$type' },
-        total: { $sum: '$quantity' },
-      },
-    },
-  ]);
-
-  const byId = new Map();
-  for (const r of rows) {
-    const key = String(r._id.ingredientId);
-    const acc = byId.get(key) || { purchases: 0, theoretical: 0 };
-    if (r._id.type === 'consumption') acc.theoretical += Math.abs(r.total);
-    else acc.purchases += r.total;
-    byId.set(key, acc);
+async function closeOlderDrafts(restaurantId, date) {
+  const older = await DailyStock.find({ restaurantId, status: 'draft', date: { $lt: date } });
+  for (const draft of older) {
+    try {
+      await closeDraft(draft, { now: new Date() });
+    } catch (err) {
+      const ymd = new Date(draft.date).toISOString().slice(0, 10);
+      console.error(`[register] closing ${restaurantId} ${ymd} before opening a new day failed:`, err.message);
+    }
   }
-  return byId;
-}
-
-/**
- * Build the response body from a register document. Shared by `getRegister`
- * and `patchRegister` — the two handlers that hand a register's current state
- * back to the client — so those two agree on one shape and the variance maths
- * has exactly one implementation. `reopenRegister` never calls this (it works
- * off a `.lean()` projection and returns a `{ ok, reversed }` summary of its
- * own), and `submitRegister` computes its own `body` up front with this same
- * function but then returns a DIFFERENT shape (`{ ok, applied, submitId,
- * amber, red }`) — not every handler's response looks like this one's.
- */
-async function buildRegisterBody(restaurantId, doc, dateParam) {
-  const ingredientIds = doc.entries.map((e) => e.ingredientId);
-  const [names, movement, totalActive] = await Promise.all([
-    Ingredient.find({ _id: { $in: ingredientIds }, restaurantId }).select('name').lean(),
-    movementSince(restaurantId, ingredientIds, doc.openedAt || doc.createdAt),
-    Ingredient.countDocuments({ restaurantId, isActive: true }),
-  ]);
-  const nameById = new Map(names.map((n) => [String(n._id), n.name]));
-
-  const rows = doc.entries.map((e) => {
-    const m = movement.get(String(e.ingredientId)) || { purchases: 0, theoretical: 0 };
-    const purchases = round3(m.purchases);
-    const theoretical = round3(m.theoretical);
-    const v = computeVariance({ opening: e.opening, purchases, theoretical, counted: e.counted });
-    return {
-      ingredientId: String(e.ingredientId),
-      name: nameById.get(String(e.ingredientId)) || '(deleted)',
-      unit: e.unit,
-      location: e.location || 'unassigned',
-      opening: round3(e.opening),
-      purchases,
-      theoretical,
-      expected: round3(e.opening + purchases - theoretical),
-      counted: e.counted,
-      variance: v.variance,
-      variancePercent: v.variancePercent,
-      band: v.band,
-      varianceReason: e.varianceReason,
-      varianceNote: e.varianceNote,
-    };
-  });
-
-  return {
-    date: dateParam,
-    status: doc.status,
-    rows,
-    locations: [...new Set(rows.map((r) => r.location))].sort(),
-    summary: {
-      due: rows.length,
-      total: totalActive,
-      counted: rows.filter((r) => r.counted !== null && r.counted !== undefined).length,
-      amber: rows.filter((r) => r.band === 'amber').length,
-      red: rows.filter((r) => r.band === 'red').length,
-    },
-  };
 }
 
 /**
@@ -176,13 +94,21 @@ export async function getRegister(req, res, next) {
 
     let doc = await DailyStock.findOne({ restaurantId, date });
     if (!doc) {
-      const openedAt = new Date();
-
-      const today = ymdInTZ(openedAt, timeZone);
+      const today = ymdInTZ(new Date(), timeZone);
       if (req.params.date !== today) {
         return bad(res, `The register can only be opened for the outlet's current business day (${today}).`);
       }
 
+      // Close this outlet's older drafts BEFORE snapshotting today's opening
+      // (I1, final review). The page rolls over at midnight, hours before the
+      // sweep's close time; opening today first would snapshot stock without
+      // yesterday's correction (false variances today), and a re-count today
+      // could then apply that correction a second time. Same verdict the
+      // sweep reaches (closeDraft); an owner-reopened draft is left alone. A
+      // failure is logged and never blocks opening today.
+      await closeOlderDrafts(restaurantId, date);
+
+      const openedAt = new Date();
       const due = await dueIngredients(restaurantId, { now: openedAt, timeZone });
       const entries = due.map((i) => ({
         ingredientId: i._id,
@@ -280,7 +206,7 @@ export async function patchRegister(req, res, next) {
         if (n < 0) return bad(res, 'A count cannot be negative');
       }
       if (u.varianceReason !== undefined && u.varianceReason !== null && u.varianceReason !== ''
-          && !VARIANCE_REASONS.includes(u.varianceReason)) {
+          && !CLIENT_VARIANCE_REASONS.includes(u.varianceReason)) {
         return bad(res, 'Pick a reason from the list');
       }
       if (u.varianceNote !== undefined && u.varianceNote !== null && String(u.varianceNote).length > 200) {
@@ -294,6 +220,25 @@ export async function patchRegister(req, res, next) {
       // for an atomic guard to race against; just echo the current state.
       return res.json({ ok: true, ...(await buildRegisterBody(restaurantId, doc, req.params.date)) });
     }
+
+    // Snapshot the expected-stock inputs for every row being COUNTED in this
+    // patch, at this instant (spec §3). One ledger read for the whole patch,
+    // plus one live-stock read: `stockAtCount` is what closeRegister.js uses
+    // to apply the correction, since it already reflects every ledger row up
+    // to this instant — waste and adjustments included — where
+    // purchasesAtCount/theoreticalAtCount deliberately do not (they drive the
+    // variance SHOWN, not the correction applied; see DailyStock.js).
+    const now = new Date();
+    const countingIds = matched
+      .filter(([, u]) => u.counted !== undefined && u.counted !== null)
+      .map(([entry]) => entry.ingredientId);
+    const [movementNow, liveStock] = countingIds.length
+      ? await Promise.all([
+        movementSince(restaurantId, countingIds, doc.openedAt || doc.createdAt),
+        Ingredient.find({ _id: { $in: countingIds }, restaurantId }).select('stock').lean(),
+      ])
+      : [new Map(), []];
+    const stockById = new Map(liveStock.map((i) => [String(i._id), Number(i.stock) || 0]));
 
     // Build one atomic update: an `arrayFilters` entry per matched row that
     // actually has a field to set, keyed by ingredientId (unique within a
@@ -329,6 +274,16 @@ export async function patchRegister(req, res, next) {
           rowSet.variance = null;
           rowSet.variancePercent = null;
           rowSet.band = null;
+          rowSet.countedAt = null;
+          rowSet.purchasesAtCount = null;
+          rowSet.theoreticalAtCount = null;
+          rowSet.stockAtCount = null;
+        } else {
+          const m = movementNow.get(String(entry.ingredientId)) || { purchases: 0, theoretical: 0 };
+          rowSet.countedAt = now;
+          rowSet.purchasesAtCount = round3(m.purchases);
+          rowSet.theoreticalAtCount = round3(m.theoretical);
+          rowSet.stockAtCount = round3(stockById.get(String(entry.ingredientId)) ?? 0);
         }
       }
       if (u.varianceReason !== undefined) {
@@ -416,7 +371,12 @@ export async function patchRegister(req, res, next) {
  *     the movement stays fully discoverable via `submissions` for a manual
  *     reopen, and the error is surfaced to the caller rather than swallowed
  *     into a false "back to draft, try again".
+ *
+ * The claim/apply/freeze body lives in services/v2/closeRegister.js, shared
+ * with the end-of-day sweep.
  */
+const PARTIAL_CLOSE_ROLES = new Set(['owner', 'manager']);
+
 export async function submitRegister(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
@@ -432,101 +392,47 @@ export async function submitRegister(req, res, next) {
 
     const body = await buildRegisterBody(restaurantId, doc, req.params.date);
 
-    const uncounted = body.rows.filter((r) => r.counted === null || r.counted === undefined);
-    if (uncounted.length) {
+    const counted = body.rows.filter(isCounted);
+    if (!counted.length) return bad(res, 'Count at least one item before closing the day');
+
+    // Owners and managers may close with rows uncounted (spec D7) — those rows
+    // keep their stock and stay due tomorrow. A cashier counts everything.
+    const uncounted = body.rows.filter((r) => !isCounted(r));
+    const mayLeaveUncounted = req.body?.allowUncounted === true && PARTIAL_CLOSE_ROLES.has(req.user?.role);
+    if (uncounted.length && !mayLeaveUncounted) {
       return bad(res, `Still to count: ${uncounted.map((r) => r.name).join(', ')}`);
     }
 
     // A reason is demanded only on amber and red — spec §4.1. The thresholds
     // live in variance.js; never re-implement them here.
-    const needReason = body.rows.filter((r) => requiresReason(r.band) && !r.varianceReason);
+    const needReason = counted.filter((r) => requiresReason(r.band) && !r.varianceReason);
     if (needReason.length) {
       return bad(res, `A reason is needed for: ${needReason.map((r) => r.name).join(', ')}`);
     }
 
-    const submitId = new mongoose.Types.ObjectId();
-
-    const claimed = await DailyStock.findOneAndUpdate(
-      { _id: doc._id, status: 'draft' },
-      {
-        $set: { status: 'submitted' },
-        $push: { submissions: { submitId, at: new Date(), by: req.user?.id } },
-      },
-      { new: true },
-    );
-    if (!claimed) {
+    // closeRegister re-reads what it applies from the claimed document; `body`
+    // above is only what this request validated against.
+    const result = await closeRegister(doc, { dateParam: req.params.date, by: req.user?.id });
+    if (!result.claimed) {
       // Lost the race to another submit, or to the missed-register sweep running
       // at exactly the grace hour. Re-read rather than guess which.
-      const now = await DailyStock.findById(doc._id).select('status').lean();
+      const now = await DailyStock.findById(doc._id).select('status autoClosedAt').lean();
       return res.status(409).json({
         error: now?.status === 'missed'
           ? 'This register was closed unmarked while you were submitting it'
-          : 'This register was already submitted',
+          : now?.autoClosedAt
+            ? 'This register was closed automatically while you were submitting it'
+            : 'This register was already submitted',
       });
-    }
-
-    const changes = body.rows.map((r) => ({ ingredientId: r.ingredientId, set: r.counted }));
-
-    let applied;
-    try {
-      ({ applied } = await applyStockChange(restaurantId, changes, {
-        type: 'adjustment',
-        referenceType: 'daily_stock',
-        referenceId: submitId,
-        performedBy: req.user?.id,
-        note: `Daily register ${req.params.date}`,
-      }));
-    } catch (err) {
-      // Nothing has moved yet — hand the claim all the way back, including
-      // the submission record just pushed, so this looks like it never
-      // happened and a retry starts from a clean draft. Conditioned on
-      // `status: 'submitted'` for the same reason the claim itself is
-      // conditional — this must not blindly stamp `draft` over whatever a
-      // concurrent operation has done to the document since.
-      await DailyStock.updateOne(
-        { _id: claimed._id, status: 'submitted' },
-        { $set: { status: 'draft' }, $pull: { submissions: { submitId } } },
-      ).catch((releaseErr) => {
-        console.error('[submitRegister] could not release the submit claim:', releaseErr.message);
-      });
-      throw err;
-    }
-
-    // Stock has moved and the submission is already durably recorded. From
-    // here on the claim must NOT be released on failure — see the function
-    // comment above.
-    try {
-      // Freeze the computed figures onto the document, so the closed register is
-      // a record of what was decided rather than something that re-derives later.
-      for (const row of body.rows) {
-        const entry = claimed.entries.find((e) => String(e.ingredientId) === row.ingredientId);
-        if (!entry) continue;
-        entry.purchases = row.purchases;
-        entry.theoretical = row.theoretical;
-        entry.variance = row.variance;
-        entry.variancePercent = row.variancePercent;
-        entry.band = row.band;
-      }
-      await claimed.save();
-
-      await Ingredient.updateMany(
-        { _id: { $in: body.rows.map((r) => r.ingredientId) }, restaurantId },
-        { $set: { lastCountedAt: new Date() } },
-      );
-    } catch (err) {
-      console.error(
-        '[submitRegister] stock moved and the close is recorded, but freezing the closed figures failed:',
-        err.message,
-      );
-      throw err;
     }
 
     return res.json({
       ok: true,
-      applied,
-      submitId: String(submitId),
+      applied: result.applied,
+      submitId: String(result.submitId),
       amber: body.summary.amber,
       red: body.summary.red,
+      uncounted: result.uncounted,
     });
   } catch (err) {
     next(err);
@@ -614,7 +520,7 @@ export async function reopenRegister(req, res, next) {
     if (!date) return bad(res, 'Date must be YYYY-MM-DD');
 
     const existing = await DailyStock.findOne({ restaurantId, date })
-      .select('status submissions').lean();
+      .select('status submissions autoClosedAt autoSummary entries.ingredientId entries.varianceReason').lean();
     if (!existing) return res.status(404).json({ error: 'No register for that date' });
     if (existing.status === 'missed') {
       return bad(res, 'Nobody counted this day, so there is nothing to reopen. Its stock was never adjusted.');
@@ -629,9 +535,19 @@ export async function reopenRegister(req, res, next) {
     // before a loser's own findOneAndUpdate is evaluated, so the loser's
     // filter simply no longer matches — no stock work has happened for
     // either caller yet.
+    //
+    // Reopening also undoes the auto-close's own marks (I2, final review): the
+    // day is a draft a person is now correcting, so it must not still say
+    // "Closed automatically", and a system `not_explained` must not satisfy
+    // the reason gate on the re-close — the picker has to come back. A reason
+    // a person chose is left alone.
+    const systemReasonIds = (existing.entries || [])
+      .filter((e) => e.varianceReason === 'not_explained')
+      .map((e) => e.ingredientId);
     const claimed = await DailyStock.findOneAndUpdate(
       {
         _id: existing._id,
+        restaurantId,
         status: 'submitted',
         submissions: { $elemMatch: { submitId: target.submitId, reversedAt: null } },
       },
@@ -640,9 +556,12 @@ export async function reopenRegister(req, res, next) {
           'submissions.$.reversedAt': new Date(),
           'submissions.$.reversedBy': req.user?.id,
           status: 'draft',
+          autoClosedAt: null,
+          autoSummary: null,
+          'entries.$[nx].varianceReason': null,
         },
       },
-      { new: true },
+      { new: true, arrayFilters: [{ 'nx.varianceReason': 'not_explained' }] },
     );
     if (!claimed) {
       return res.status(409).json({ error: 'This register was already reopened' });
@@ -672,15 +591,20 @@ export async function reopenRegister(req, res, next) {
 
       return res.json({ ok: true, reversed: applied });
     } catch (err) {
+      // Hand back everything the claim took, auto-close marks included.
       await DailyStock.updateOne(
-        { _id: existing._id, 'submissions.submitId': target.submitId },
+        { _id: existing._id, restaurantId, 'submissions.submitId': target.submitId },
         {
           $set: {
             'submissions.$.reversedAt': null,
             'submissions.$.reversedBy': null,
             status: 'submitted',
+            autoClosedAt: existing.autoClosedAt ?? null,
+            autoSummary: existing.autoSummary ?? null,
+            'entries.$[nx].varianceReason': 'not_explained',
           },
         },
+        { arrayFilters: [{ 'nx.ingredientId': { $in: systemReasonIds }, 'nx.varianceReason': null }] },
       ).catch((releaseErr) => {
         console.error('[reopenRegister] could not release the reopen claim:', releaseErr.message);
       });

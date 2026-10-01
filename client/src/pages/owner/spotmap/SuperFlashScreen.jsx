@@ -72,7 +72,7 @@ function CartLineRow({ c, onDec, onRemove, isEditingNote, onStartEditNote, onCha
   return (
     <div className="flex items-center justify-between gap-2 py-1.5 border-b border-slate-100 last:border-b-0">
       <div className="min-w-0 flex-1">
-        <div className="text-sm text-slate-700 truncate">{c.name} ×{c.quantity}</div>
+        <div className="text-sm text-slate-700 break-words">{c.name} ×{c.quantity}</div>
         {c.variantLabel && <div className="text-[11px] text-slate-400 truncate">{c.variantLabel}</div>}
         {/* Per-item kitchen note — mirrors OrderScreen.jsx's own "+ Note"
             inline-edit pattern exactly (same placeholder, same 140-char cap). */}

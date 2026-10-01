@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import TaskHistory from './TaskHistory.jsx';
+import PhotoPicker from './PhotoPicker.jsx';
 
 /**
  * The day's jobs.
@@ -156,7 +157,7 @@ function TaskEditor({ task, people, onEdit, onClose }) {
 
 function TaskCard({ task, canReview, onSubmit, onReview, onEdit, people, busy }) {
   const [note, setNote] = useState('');
-  const [photoFile, setPhotoFile] = useState(null);
+  const [photoFiles, setPhotoFiles] = useState([]);
   const [reason, setReason] = useState('');
   const [showHistory, setShowHistory] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -173,10 +174,10 @@ function TaskCard({ task, canReview, onSubmit, onReview, onEdit, people, busy })
   const handleSubmit = () => {
     // Mirrors the server's own refusal, so the person is told before a round
     // trip rather than after one.
-    if (task.proof === 'photo' && !photoFile) return setError('This task needs a photo.');
+    if (task.proof === 'photo' && !photoFiles.length) return setError('This task needs a photo.');
     if (task.proof === 'note' && !note.trim()) return setError('This task needs a note.');
     setError('');
-    onSubmit(task._id, { note: note.trim(), photoFile });
+    onSubmit(task._id, { note: note.trim(), photoFiles });
   };
 
   const handleFlag = () => {
@@ -213,9 +214,9 @@ function TaskCard({ task, canReview, onSubmit, onReview, onEdit, people, busy })
 
       {task.photoUrls?.length ? (
         <div className="mt-3 flex flex-wrap gap-2">
-          {task.photoUrls.map((url) => (
+          {task.photoUrls.map((url, i) => (
             <a key={url} href={url} target="_blank" rel="noreferrer" className="text-xs text-primary-600 underline">
-              View photo
+              View photo{task.photoUrls.length > 1 ? ` ${i + 1}` : ''}
             </a>
           ))}
         </div>
@@ -234,13 +235,7 @@ function TaskCard({ task, canReview, onSubmit, onReview, onEdit, people, busy })
             />
           ) : null}
           {task.proof === 'photo' ? (
-            <input
-              type="file"
-              accept="image/*"
-              aria-label="Photo"
-              onChange={(e) => setPhotoFile(e.target.files?.[0] || null)}
-              className="w-full text-sm text-gray-600"
-            />
+            <PhotoPicker files={photoFiles} onChange={setPhotoFiles} disabled={busy} />
           ) : null}
           <button
             type="button"

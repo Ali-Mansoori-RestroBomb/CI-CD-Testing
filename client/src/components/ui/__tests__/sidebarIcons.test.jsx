@@ -19,7 +19,9 @@ describe('Sidebar icon coverage', () => {
     // has an icon — the guard silently stopped covering the one link it was
     // just extended for. Every other flag-gated link this suite is meant to
     // cover should get the same treatment as new ones are added.
-    flags: { ops: true },
+    // BUG-007: /waitlist shipped with no icon because this fixture never
+    // switched its flag on, so the guard never saw the link.
+    flags: { ops: true, cafeWaitlist: true },
     plan: {
       tier: 'Growth',
       isActive: true,
@@ -37,6 +39,7 @@ describe('Sidebar icon coverage', () => {
         onlinePayments: true,
         roomService: true,
         fastPos: true,
+        waitlist: true,
       },
     },
     integrations: {},

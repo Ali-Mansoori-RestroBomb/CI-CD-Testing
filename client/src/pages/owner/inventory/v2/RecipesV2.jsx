@@ -60,7 +60,8 @@ export default function RecipesV2() {
     try {
       const [rules, stock] = await Promise.all([listRecipes(rid), listStock(rid)]);
       setData(rules.data);
-      setIngredients(stock.data || []);
+      // GET /inventory/v2/stock answers { rows, summary } — the list is `rows`.
+      setIngredients(stock.data?.rows || []);
     } catch (err) {
       setError(err?.response?.data?.error || 'Could not load recipes');
     } finally {

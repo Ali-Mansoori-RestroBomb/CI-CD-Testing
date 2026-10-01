@@ -3,14 +3,14 @@ import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 
-let mongod, DailyStock, Ingredient;
+let mongod, DailyStock, Ingredient, CLIENT_VARIANCE_REASONS;
 
 before(async () => {
   mongod = await MongoMemoryServer.create({
     binary: { systemBinary: process.env.MONGOMS_SYSTEM_BINARY || undefined },
   });
   await mongoose.connect(mongod.getUri(), { dbName: 'dailyStockV2Test' });
-  DailyStock = (await import('./DailyStock.js')).default;
+  ({ default: DailyStock, CLIENT_VARIANCE_REASONS } = await import('./DailyStock.js'));
   Ingredient = (await import('./Ingredient.js')).default;
 });
 
@@ -81,10 +81,22 @@ describe('DailyStockV2', () => {
   });
 
   it('(g) the variance reason enum is the register vocabulary, not the waste one', async () => {
+    // The 7 reasons a PERSON may pick — CLIENT_VARIANCE_REASONS — are the
+    // register's own vocabulary, distinct from the waste-log one. The schema
+    // enum (VARIANCE_REASONS, via the actual path) is that same list plus
+    // `not_explained`, which the system alone writes on an unexplained
+    // amber/red row at auto-close (spec D3) and a client may never send —
+    // see (h) below.
+    const CLIENT_REASONS = ['measurement_error', 'other', 'received_unlogged', 'spillage', 'theft', 'unrecorded_usage', 'wastage'];
+    assert.deepEqual(
+      [...CLIENT_VARIANCE_REASONS].sort(),
+      [...CLIENT_REASONS].sort(),
+    );
+
     const path = DailyStock.schema.path('entries').schema.path('varianceReason');
     assert.deepEqual(
       path.enumValues.filter(Boolean).sort(),
-      ['measurement_error', 'other', 'received_unlogged', 'spillage', 'theft', 'unrecorded_usage', 'wastage'].sort(),
+      [...CLIENT_REASONS, 'not_explained'].sort(),
     );
   });
 

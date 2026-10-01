@@ -202,6 +202,7 @@ function PersonCell({ entry, person, name, locked, saveState }) {
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <p className="truncate font-medium text-gray-900">{name}</p>
+          {entry.former && <Badge variant="neutral">Removed from team</Badge>}
           {entry.incomplete && (
             <Badge variant="danger" className="inline-flex items-center gap-1">
               <IconFlag /> Needs review
@@ -229,7 +230,11 @@ function PersonCell({ entry, person, name, locked, saveState }) {
  * reason.
  */
 function AttendanceRow({ entry, person, locked, onFieldSave, saving, saveState, rowError }) {
-  const name = person?.name || 'Team member';
+  // The server names every entry (`entry.name`, `entry.former`) because the
+  // People list only covers people whose login still exists — a row kept for
+  // someone since removed (a locked day, or today's draft) would otherwise
+  // have no name at all (BUG-023).
+  const name = person?.name || entry.name || 'Team member';
   const wageBasis = person?.employment?.wageBasis;
   const showOutTime = wageBasis === 'hourly';
   const showShiftCount = wageBasis === 'per_shift';

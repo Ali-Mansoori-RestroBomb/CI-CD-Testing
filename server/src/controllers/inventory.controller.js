@@ -18,6 +18,7 @@ import { toBaseQuantity } from '../utils/unitConvert.js';
 import { resolveLineQuantity } from '../utils/resolveLineQuantity.js';
 import { refuseIfInventoryV2 } from '../services/v2/inventoryFlag.js';
 import { staffRoom } from '../sockets/rooms.js';
+import { needsRestock } from '../utils/restockStatus.js';
 
 function assertRestaurantMatch(req) {
   const restaurantId = req.params.restaurantId;
@@ -563,14 +564,25 @@ export async function createPurchaseOrder(req, res, next) {
     const restaurantId = assertRestaurantMatch(req);
     if (await refuseIfInventoryV2(restaurantId, res, 'This outlet is on the new inventory.')) return;
     const { supplierId, items, notes, expectedDeliveryAt } = req.body;
-    if (!items || items.length === 0) return res.status(400).json({ error: 'PO must have at least one item' });
+    if (!Array.isArray(items) || items.length === 0) return res.status(400).json({ error: 'PO must have at least one item' });
 
-    const poItems = items.map((i) => ({
-      ingredientId: i.ingredientId,
-      ingredientName: i.ingredientName || '',
-      orderedQty: Number(i.orderedQty) || 0,
-      unitCost: Number(i.unitCost) || 0,
-    }));
+    // 9 Teas #22: a PO holds exactly what was ordered. "Add this supplier's
+    // items" (and the Restock batch panel) fill the form with EVERY item the
+    // supplier carries, qty blank; the owner types quantities for the few they
+    // want and submits. Blank rows used to be saved as orderedQty 0, so the PO,
+    // its WhatsApp message and the Receive sheet listed every supplier item.
+    // A line with no ingredient or no positive quantity was not ordered.
+    const poItems = items
+      .map((i) => ({
+        ingredientId: i?.ingredientId,
+        ingredientName: i?.ingredientName || '',
+        orderedQty: Number(i?.orderedQty) || 0,
+        unitCost: Number(i?.unitCost) || 0,
+      }))
+      .filter((i) => i.ingredientId && Number.isFinite(i.orderedQty) && i.orderedQty > 0);
+    if (poItems.length === 0) {
+      return res.status(400).json({ error: 'Enter a quantity for at least one item' });
+    }
 
     const totalAmount = poItems.reduce((sum, i) => sum + i.orderedQty * i.unitCost, 0);
 
@@ -1203,10 +1215,13 @@ export async function produce(req, res, next) {
 export async function stockDashboard(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
-    const ingredients = await Ingredient.find({ restaurantId, isActive: true }).lean();
+    // Same active filter as GET /inventory/unified (which feeds the Restock
+    // list), so the tile count and the list see the same ingredients.
+    const ingredients = await Ingredient.find({ restaurantId, isActive: { $ne: false } }).lean();
 
-    const lowStock = ingredients.filter((i) => i.currentStock <= i.minimumStock && i.minimumStock > 0);
-    const totalValue = ingredients.reduce((sum, i) => sum + i.currentStock * i.costPerUnit, 0);
+    // BUG-014: one shared rule with the Restock page — see utils/restockStatus.js.
+    const lowStock = ingredients.filter(needsRestock);
+    const totalValue = ingredients.reduce((sum, i) => sum + (i.currentStock || 0) * (i.costPerUnit || 0), 0);
 
     res.json({
       totalIngredients: ingredients.length,

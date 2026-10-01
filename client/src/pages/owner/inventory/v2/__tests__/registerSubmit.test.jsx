@@ -18,6 +18,7 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 
 const mockGet = vi.fn();
@@ -41,6 +42,7 @@ vi.mock('../../../../../store/authStore.js', () => ({
 }));
 
 import DailyRegisterV2 from '../DailyRegisterV2.jsx';
+import RegisterSubmitBar from '../RegisterSubmitBar.jsx';
 
 const row = (over = {}) => ({
   ingredientId: 'i1', name: 'Paneer', unit: 'kg', location: 'walk-in',
@@ -67,14 +69,18 @@ beforeEach(() => {
 const renderScreen = () => render(<MemoryRouter><DailyRegisterV2 /></MemoryRouter>);
 
 describe('closing the register', () => {
-  it('will not submit while something is still to count, and says so', async () => {
+  it('will not submit with nothing counted at all, and says so', async () => {
+    // Spec D7: an uncounted row alone no longer disables Close once something
+    // is counted — but with ZERO counts (this fixture) there is nothing an
+    // owner/manager confirm or a cashier redirect could usefully do, so the
+    // button stays disabled and the bar says why.
     renderScreen();
     await waitFor(() => expect(screen.getByText('Paneer')).toBeInTheDocument());
     expect(screen.getByRole('button', { name: /close the day/i })).toBeDisabled();
     // The bar names the BLOCKER, not the progress — progress has its own bar at
     // the top of the screen, and saying "0 of 1" in both places told the
     // operator how far along they were twice and what to do about it never.
-    expect(screen.getByTestId('submit-hint')).toHaveTextContent('1 still to count');
+    expect(screen.getByTestId('submit-hint')).toHaveTextContent('Count at least one item to close the day');
   });
 
   it('submits once everything is counted, and reloads the now-submitted register', async () => {
@@ -112,11 +118,12 @@ describe('closing the register', () => {
     expect(screen.queryByRole('button', { name: /close the day/i })).not.toBeInTheDocument();
   });
 
-  it('refuses to close while an AMBER row is unexplained — the server gate, mirrored', async () => {
+  it('an unexplained AMBER row is not submitted — Close jumps to the reason instead', async () => {
     // requiresReason() in server/src/services/v2/variance.js is amber OR red, and
-    // submitRegister refuses on it. The bar used to enable Close on
-    // count-completeness alone and count only `summary.red`, so an unexplained
-    // amber row produced a live button and a 400 after the walk was over.
+    // submitRegister refuses on it. Spec D7 keeps a missing reason as the one
+    // blocker that is always fixed first, for every role — but it is now a
+    // redirect (onJumpToReason), not a disabled button, because count-completeness
+    // alone must not disable Close once something is counted.
     mockGet.mockResolvedValue({
       data: payload({
         rows: [row({ counted: 4.3, variance: 0.2, variancePercent: 4.4, band: 'amber' })],
@@ -125,9 +132,13 @@ describe('closing the register', () => {
     });
     renderScreen();
     await waitFor(() => expect(screen.getByText('Paneer')).toBeInTheDocument());
-    expect(screen.getByRole('button', { name: /close the day/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /close the day/i })).toBeEnabled();
     expect(screen.getByTestId('submit-hint')).toHaveTextContent('1 row needs a reason');
+    fireEvent.click(screen.getByRole('button', { name: /close the day/i }));
     expect(mockPost).not.toHaveBeenCalled();
+    // The register itself is unchanged — no confirm dialog, still offering Close.
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByRole('button', { name: /close the day/i })).toBeInTheDocument();
   });
 
   it('surfaces a server refusal and leaves the register genuinely open', async () => {
@@ -184,5 +195,77 @@ describe('closing the register', () => {
     const { container } = renderScreen();
     await waitFor(() => expect(screen.getByText('Paneer')).toBeInTheDocument());
     expect(container.textContent).not.toMatch(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u);
+  });
+});
+
+/**
+ * Close is usable once anything is counted (spec D7) — unit tests against
+ * RegisterSubmitBar directly, one confirm/redirect path per role.
+ */
+describe('RegisterSubmitBar — close is always usable, the right answer per role', () => {
+  const rowsOf = (spec) => spec.map(([id, counted, band = null, varianceReason = null]) => ({ ingredientId: id, name: id, counted, band, varianceReason }));
+  const bar = (over = {}) => {
+    const props = {
+      status: 'draft', busy: false, isOwner: true, role: 'owner',
+      onSubmit: vi.fn(), onReopen: vi.fn(), onJumpToReason: vi.fn(), onJumpToUncounted: vi.fn(),
+      ...over,
+    };
+    const rows = props.rows || rowsOf([['a', 1], ['b', null]]);
+    const summary = { due: rows.length, counted: rows.filter((r) => r.counted !== null).length };
+    render(<RegisterSubmitBar {...props} rows={rows} summary={summary} />);
+    return props;
+  };
+
+  it('(n) is enabled with at least one count, and an owner gets a confirm for the rest', async () => {
+    const p = bar();
+    await userEvent.click(screen.getByRole('button', { name: 'Close the day' }));
+    expect(screen.getByRole('dialog')).toHaveTextContent('1 not counted — they keep their current stock and stay due tomorrow. Close anyway?');
+    await userEvent.click(screen.getByRole('button', { name: 'Close anyway' }));
+    expect(p.onSubmit).toHaveBeenCalledWith({ allowUncounted: true });
+  });
+
+  it('(o) a manager gets the same confirm; Cancel closes nothing', async () => {
+    const p = bar({ role: 'manager', isOwner: false });
+    await userEvent.click(screen.getByRole('button', { name: 'Close the day' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(p.onSubmit).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('(o2) Escape closes the confirm without submitting — SheetShell chrome, not a hand-rolled overlay', async () => {
+    const p = bar();
+    await userEvent.click(screen.getByRole('button', { name: 'Close the day' }));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    await userEvent.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(p.onSubmit).not.toHaveBeenCalled();
+  });
+
+  it('(p) a cashier is pointed at the uncounted rows instead', async () => {
+    const p = bar({ role: 'cashier', isOwner: false });
+    expect(screen.getByTestId('submit-hint')).toHaveTextContent('1 still to count — an owner or manager can close with items uncounted');
+    await userEvent.click(screen.getByRole('button', { name: 'Close the day' }));
+    expect(p.onJumpToUncounted).toHaveBeenCalled();
+    expect(p.onSubmit).not.toHaveBeenCalled();
+  });
+
+  it('(q) a missing reason jumps to it, for everyone, before anything else', async () => {
+    const p = bar({ rows: rowsOf([['a', 1, 'red'], ['b', null]]) });
+    await userEvent.click(screen.getByRole('button', { name: 'Close the day' }));
+    expect(p.onJumpToReason).toHaveBeenCalled();
+    expect(p.onSubmit).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('(r) nothing counted: disabled', () => {
+    bar({ rows: rowsOf([['a', null]]) });
+    expect(screen.getByRole('button', { name: 'Close the day' })).toBeDisabled();
+  });
+
+  it('(s) everything counted and explained: closes straight away, no confirm', async () => {
+    const p = bar({ rows: rowsOf([['a', 1], ['b', 2, 'amber', 'wastage']]) });
+    await userEvent.click(screen.getByRole('button', { name: 'Close the day' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(p.onSubmit).toHaveBeenCalledWith({ allowUncounted: false });
   });
 });

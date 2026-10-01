@@ -1989,7 +1989,8 @@ export default function OrderScreen({
                           only) and the veg dot / qty badge (top-right). Without this the badge
                           sits on the text and "Americano" reads as "mericano". */}
                       <div
-                        className={`text-[13px] font-extrabold text-slate-900 leading-tight line-clamp-1${
+                        title={m.name}
+                        className={`text-[13px] font-extrabold text-slate-900 leading-tight line-clamp-2 break-words${
                           showImages ? '' : ` pr-5${idx < 9 ? ' md:pl-7' : ''}`
                         }`}
                       >
@@ -2297,7 +2298,7 @@ export default function OrderScreen({
                   </div>
                   {/* Name + price */}
                   <div className="flex-1 min-w-0">
-                    <div className="text-[12px] font-bold text-slate-900 truncate leading-tight">
+                    <div className="text-[12px] font-bold text-slate-900 line-clamp-2 break-words leading-tight" title={s.name}>
                       {s.name}
                     </div>
                     <div className="text-[11px] font-black text-amber-700 leading-tight">
@@ -2678,7 +2679,7 @@ export default function OrderScreen({
                       )}
                     </div>
                     <div className="flex-1 min-w-0">
-                      <div className="text-[12px] font-bold text-slate-900 truncate leading-tight">
+                      <div className="text-[12px] font-bold text-slate-900 line-clamp-2 break-words leading-tight" title={s.name}>
                         {s.name}
                       </div>
                       <div className="text-[11px] font-black tabular-nums text-amber-700 leading-tight">

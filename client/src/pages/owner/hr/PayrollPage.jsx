@@ -62,6 +62,10 @@ const ADVANCE_RECOVERY_MODE_OPTIONS = [
   { value: 'capped_percent', label: 'Capped percent' },
 ];
 
+// What a pay line is called when its person's login has been deleted and no
+// name could be recovered. Mirrors server/src/utils/formerStaff.js.
+const FORMER_STAFF_LABEL = 'Former staff member';
+
 const BLOCKER_REASON_LABEL = {
   no_wage: 'No wage set for this month',
   no_attendance: 'No attendance recorded',
@@ -265,7 +269,7 @@ function PayrollLineRow({ line, expanded, onToggle, showDownloads, onPayslip }) 
           className="grid flex-1 grid-cols-[2fr_1fr_1fr_1fr_1fr_1fr] items-center gap-2 text-left text-sm focus:outline-none focus:ring-2 focus:ring-inset focus:ring-primary-500"
         >
           <span className="min-w-0">
-            <span className="block truncate font-medium text-gray-900">{line.name}</span>
+            <span className="block truncate font-medium text-gray-900">{line.name || FORMER_STAFF_LABEL}</span>
             <span className="block truncate text-xs text-gray-500">{line.designation || '—'}</span>
             {line.payable === false && <Badge variant="danger" className="mt-1">Blocked</Badge>}
           </span>
@@ -518,7 +522,7 @@ export default function PayrollPage() {
     if (!run) return;
     setError('');
     try {
-      const filename = `payslip-${slug(line.name)}-${periodSuffix(run.period)}.pdf`;
+      const filename = `payslip-${slug(line.name || FORMER_STAFF_LABEL)}-${periodSuffix(run.period)}.pdf`;
       await downloadPayslip(restaurantId, run._id, line.staffId, filename);
     } catch (err) {
       setError(err?.response?.data?.error || 'Could not download this payslip.');
@@ -673,7 +677,9 @@ export default function PayrollPage() {
               <ul className="space-y-1">
                 {run.blockers.map((b, i) => {
                   const person = run.lines?.find((l) => String(l.staffId) === String(b.staffId));
-                  const name = person?.name || b.staffId || 'Someone';
+                  // Never the raw staffId (BUG-022) — runs computed before the server
+                  // recovered removed people's names carry an empty name.
+                  const name = person?.name || FORMER_STAFF_LABEL;
                   return (
                     <li key={i}>
                       {name} — {BLOCKER_REASON_LABEL[b.reason] || b.reason}

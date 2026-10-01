@@ -58,7 +58,6 @@ import { recordOrderAudit } from '../services/orderAudit.service.js';
 import { restoreOrderStock } from './orderApproval.controller.js';
 import OrderAudit from '../models/OrderAudit.js';
 import Staff from '../models/Staff.js';
-import { touchSessionActivityById } from '../services/tableSessionActivity.service.js';
 import { scheduleBrainCustomerMemoryUpdate } from '../services/customerMemory.service.js';
 import { reserveRoundNumbering, finalizeFirstCheck } from '../services/checkNumber.service.js';
 import AggregatorAlert from '../models/AggregatorAlert.js';
@@ -1086,32 +1085,28 @@ export async function createManualOrder(req, res, next) {
     const custPhoneForSession = customerPhone ? String(customerPhone).trim().slice(0, 20) : undefined;
     let session = null;
     if (!isCounter && !isDelivery) {
-      session = await TableSession.findOne({
+      // Atomic findOneAndUpdate upsert — same helper createOrder (PWA punch) already
+      // uses, and the same one this table's own concurrency test proves converges to
+      // a single session. The plain find-then-create this replaced left a window
+      // between the read and the write with nothing atomic tying them together; the
+      // partial unique index caught most cases but not all, and let a genuine gap
+      // surface as a second open session instead of a joined one.
+      session = await upsertOpenSession({
         restaurantId,
         tableId: table._id,
-        endedAt: null,
+        customerName: custNameForSession,
+        customerPhone: custPhoneForSession,
       });
-      const now = new Date();
-      if (!session) {
-        session = await TableSession.create({
-          restaurantId,
-          tableId: table._id,
-          startedAt: now,
-          lastActivityAt: now,
-          ...(custNameForSession ? { customerName: custNameForSession } : {}),
-          ...(custPhoneForSession ? { customerPhone: custPhoneForSession } : {}),
-        });
-      } else {
-        await touchSessionActivityById(session._id, session.restaurantId);
-        // Fill the session customer from this punch only if it doesn't have one yet
-        // (first-punch-with-a-customer wins; never overwrite an existing session customer).
-        const custSet = {};
-        if (custNameForSession && !session.customerName) custSet.customerName = custNameForSession;
-        if (custPhoneForSession && !session.customerPhone) custSet.customerPhone = custPhoneForSession;
-        if (Object.keys(custSet).length) {
-          await TableSession.updateOne({ _id: session._id, restaurantId: session.restaurantId }, { $set: custSet });
-          Object.assign(session, custSet);
-        }
+      // Fill the session customer from this punch only if it doesn't have one yet
+      // (first-punch-with-a-customer wins; never overwrite an existing session customer).
+      // upsertOpenSession only stamps the customer on insert, so a session opened
+      // without one still needs this catch-up on a later punch.
+      const custSet = {};
+      if (custNameForSession && !session.customerName) custSet.customerName = custNameForSession;
+      if (custPhoneForSession && !session.customerPhone) custSet.customerPhone = custPhoneForSession;
+      if (Object.keys(custSet).length) {
+        await TableSession.updateOne({ _id: session._id, restaurantId: session.restaurantId }, { $set: custSet });
+        Object.assign(session, custSet);
       }
     }
 
