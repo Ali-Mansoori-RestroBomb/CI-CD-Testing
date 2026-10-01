@@ -13,8 +13,8 @@ export const PAY_RUN_STATUSES = ['draft', 'approved', 'paid'];
 export const PAY_RUN_PAYMENT_MODES = ['cash', 'upi', 'card', 'bank', 'credit'];
 
 /**
- * Closed vocabulary, matching what `computePayLine` returns. Approval refuses
- * while any line carries one.
+ * Closed vocabulary, matching what `computePayLine` returns. A line carrying
+ * one is held out of approval; the rest of the run approves without it.
  */
 export const BLOCKER_REASONS = [
   'no_wage', 'no_attendance', 'partial_attendance', 'incomplete_attendance', 'missing_hours',
@@ -65,6 +65,23 @@ const LineSchema = new Schema({
    *  figure back to the exact ledger rows behind it. */
   adjustmentIds: { type: [Schema.Types.ObjectId], default: () => [] },
   payable: { type: Boolean, default: true },
+  /**
+   * Blocked when the run was approved, so NOT approved with it. Approval is
+   * partial: everybody cleared is frozen and paid from the ledger, a blocked
+   * person waits here — their figures are a preview, outside `totals`, with no
+   * payslip and no payout row — and approving the run again once their
+   * blocker is fixed adds them. Always false on a draft.
+   */
+  held: { type: Boolean, default: false },
+  /**
+   * This line's C1 ledger writes are done. Per line, because a supplementary
+   * approval must run the ledger for the people it adds and NOBODY else:
+   * re-running `applyLedgerForLine` for someone already settled would recover
+   * an advance approved since, out of wages that were already frozen.
+   * Absent on runs approved before this field existed, which is why the run-
+   * level `approval.ledgerApplied` still decides whether a run is finished.
+   */
+  ledgerApplied: { type: Boolean, default: false },
   blockers: {
     type: [{
       _id: false,

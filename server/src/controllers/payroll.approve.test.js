@@ -8,10 +8,12 @@ import LedgerLock from '../models/LedgerLock.js';
 import StaffAdjustment from '../models/StaffAdjustment.js';
 import DailyAttendance from '../models/DailyAttendance.js';
 import Restaurant from '../models/Restaurant.js';
+import StaffEmployment from '../models/StaffEmployment.js';
+import Expense from '../models/Expense.js';
 import * as ctrl from './payroll.controller.js';
 import * as adjustments from './staffAdjustment.controller.js';
 import {
-  utc, wipe, seedRestaurant, seedPerson, seedWholeMonth, mockRes, next, ownerReq,
+  utc, wipe, seedRestaurant, seedPerson, seedWholeMonth, mockRes, next, ownerReq, salaryCategory,
 } from '../services/__tests__/payrollFixtures.js';
 
 let mongo, rid, staffId;
@@ -254,3 +256,124 @@ describe('POST /:runId/approve', () => {
     assert.equal(runRes.statusCode, 200);
   });
 });
+
+describe('partial approval — blocked people are held, everyone cleared is approved', () => {
+  let blocked;
+  beforeEach(async () => {
+    await wipe();
+    await LedgerLock.deleteMany({});
+    rid = await seedRestaurant();
+    ({ staffId } = await seedPerson(rid, 'Ramesh'));
+    ({ staffId: blocked } = await seedPerson(rid, 'Suresh', { wageBasis: undefined, wageAmount: undefined }));
+    await seedWholeMonth(rid, [staffId, blocked]);
+  });
+
+  const lineOf = (run, id) => run.lines.find((l) => String(l.staffId) === String(id));
+
+  test('approves the cleared person and holds the blocked one', async () => {
+    await StaffAdjustment.create({
+      restaurantId: rid, staffId, kind: 'advance', amount: 2000, paymentMode: 'cash',
+      approval: { status: 'approved' },
+    });
+    const draft = await compute();
+    const res = await approve(draft._id);
+
+    assert.equal(res.statusCode, 200);
+    const { run } = res.body;
+    assert.equal(run.status, 'approved');
+    assert.equal(run.approval.ledgerApplied, true);
+    assert.equal(lineOf(run, staffId).held, false);
+    assert.equal(lineOf(run, staffId).ledgerApplied, true);
+    assert.equal(lineOf(run, staffId).advanceRecovered, 2000);
+    assert.equal(lineOf(run, blocked).held, true);
+    assert.equal(run.totals.headcount, 1, 'a held line is outside the totals');
+    assert.equal(run.totals.netPay, 28000);
+    assert.ok(run.blockers.every((b) => String(b.staffId) === String(blocked)));
+    assert.match(JSON.stringify(run.blockers), /no_wage/);
+  });
+
+  test('nobody held is written to the ledger', async () => {
+    await StaffAdjustment.create({
+      restaurantId: rid, staffId: blocked, kind: 'advance', amount: 2000, paymentMode: 'cash',
+      approval: { status: 'approved' },
+    });
+    const draft = await compute();
+    await approve(draft._id);
+    assert.equal(await StaffAdjustment.countDocuments({ restaurantId: rid, staffId: blocked, kind: 'repayment' }), 0);
+  });
+
+  test('a held person has no payslip and no payout row; the run cannot be marked paid', async () => {
+    const draft = await compute();
+    await approve(draft._id);
+
+    const slip = mockRes();
+    await ctrl.payslip(ownerReq(rid, { params: { runId: String(draft._id), staffId: blocked } }), slip, next);
+    assert.equal(slip.statusCode, 409);
+
+    const sheet = mockRes();
+    await ctrl.payoutSheet(ownerReq(rid, { params: { runId: String(draft._id) } }), sheet, next);
+    assert.equal(sheet.statusCode, 200);
+    assert.match(String(sheet.body), /Ramesh/);
+    assert.doesNotMatch(String(sheet.body), /Suresh/);
+
+    await salaryCategory(rid);
+    const pay = mockRes();
+    await ctrl.payRun(ownerReq(rid, { params: { runId: String(draft._id) }, body: { paymentMode: 'cash' } }), pay, next);
+    assert.equal(pay.statusCode, 409);
+    assert.match(pay.body.error, /held/);
+    assert.equal(await Expense.countDocuments({ restaurantId: rid }), 0);
+  });
+
+  test('approving again once the blocker is fixed adds the held person — and only runs the ledger for them', async () => {
+    const draft = await compute();
+    await approve(draft._id);
+
+    // An advance for the ALREADY-APPROVED person, after their wages froze:
+    // the supplementary approval must not reach back and recover it.
+    await StaffAdjustment.create({
+      restaurantId: rid, staffId, kind: 'advance', amount: 1500, paymentMode: 'cash',
+      approval: { status: 'approved' },
+    });
+    await StaffEmployment.updateOne({ restaurantId: rid, staffId: blocked }, { $set: { wageBasis: 'monthly', wageAmount: 20000 } });
+
+    const res = await approve(draft._id);
+    assert.equal(res.statusCode, 200);
+    const { run } = res.body;
+    assert.equal(lineOf(run, blocked).held, false);
+    assert.equal(lineOf(run, blocked).netPay, 20000);
+    assert.equal(lineOf(run, staffId).netPay, 30000, 'the frozen line is untouched');
+    assert.equal(run.totals.headcount, 2);
+    assert.equal(run.totals.netPay, 50000);
+    assert.deepEqual(run.blockers, []);
+    assert.equal(run.approval.ledgerApplied, true);
+    assert.equal(await StaffAdjustment.countDocuments({ restaurantId: rid, staffId, kind: 'repayment' }), 0);
+
+    const again = await approve(draft._id);
+    assert.equal(again.statusCode, 409, 'nobody left to add');
+  });
+
+  test('approving again while the held person is still blocked is refused and changes nothing', async () => {
+    const draft = await compute();
+    await approve(draft._id);
+    const before = await PayRun.findById(draft._id).lean();
+
+    const res = await approve(draft._id);
+    assert.equal(res.statusCode, 400);
+    assert.match(res.body.error, /held/i);
+    const after = await PayRun.findById(draft._id).lean();
+    assert.equal(String(after.updatedAt), String(before.updatedAt));
+  });
+
+  test('a held person deleted after approval drops off the run on the next approval', async () => {
+    const draft = await compute();
+    await approve(draft._id);
+    const { default: Staff } = await import('../models/Staff.js');
+    await Staff.deleteOne({ _id: blocked });
+
+    const res = await approve(draft._id);
+    assert.equal(res.statusCode, 200);
+    assert.equal(lineOf(res.body.run, blocked), undefined);
+    assert.equal(res.body.run.lines.length, 1);
+  });
+});
+
