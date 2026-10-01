@@ -2381,7 +2381,7 @@ export async function ordersSummary(req, res, next) {
     const { createdAt: dateRange, ...matchNoDate } = match;
     const salesMatch = settledMatch(matchNoDate, dateRange);
 
-    const [totals, byKind, topItem, internalCount, actionAgg] = await Promise.all([
+    const [totals, byKind, topItem, internalCount, actionAgg, listByKind] = await Promise.all([
       // Count DISTINCT bills (dine-in rounds sharing a session collapse to one order),
       // then sum their revenue — so multi-round bills count once, not once per round.
       Order.aggregate([
@@ -2435,6 +2435,17 @@ export async function ordersSummary(req, res, next) {
           },
         },
       ]),
+      // What the LIST shows: every bill punched in the window, any status or
+      // payment state, a table's rounds counted once. The header and type tabs
+      // read this — they sat beside the list saying "2 orders" / "Dine-in (0)"
+      // while it showed an unpaid dine-in table, because the settled-only
+      // figures above were all they had.
+      Order.aggregate([
+        { $match: actionMatch },
+        billKeyAddFields,
+        { $group: { _id: { kind: { $cond: [{ $eq: ['$tableType', 'room'] }, 'room', '$orderType'] }, bill: '$_billKey' } } },
+        { $group: { _id: '$_id.kind', count: { $sum: 1 } } },
+      ]),
     ]);
 
     const t = totals[0] || { count: 0, revenue: 0 };
@@ -2454,12 +2465,21 @@ export async function ordersSummary(req, res, next) {
       if (k && countsByTab[k] !== undefined) countsByTab[k] = b.count;
       if (k && revenueByTab[k] !== undefined) revenueByTab[k] = b.revenue;
     }
+    const listCountsByTab = { all: 0, dine_in: 0, delivery: 0, counter: 0, room: 0, internal: internalCount };
+    for (const b of listByKind) {
+      listCountsByTab.all += b.count;
+      if (b._id && listCountsByTab[b._id] !== undefined && b._id !== 'internal') listCountsByTab[b._id] = b.count;
+    }
 
     res.json({
       totalOrders: t.count,
       totalRevenue: t.revenue,
       avgOrderValue: t.count ? Math.round((t.revenue / t.count) * 100) / 100 : 0,
+      // Settled bills (revenue basis) — what totalOrders/AOV are counted on.
       countsByTab,
+      // Every bill in the window, any status — what the list and its tabs show.
+      listTotal: listCountsByTab.all,
+      listCountsByTab,
       revenueByTab,
       countsByAction,
       topItem: topItem[0] ? { name: topItem[0]._id, quantity: topItem[0].qty } : null,

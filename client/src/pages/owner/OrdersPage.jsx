@@ -664,6 +664,9 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
   // Active-filter chips — one per non-default filter, each with its own clear().
   const statusLabelFor = (v) => resolvedStatusOptions.find((o) => o.value === v)?.label || v;
   const DATE_LABEL = { yesterday: 'Yesterday', week: 'This week', month: 'This month', custom: 'Custom range' };
+  // Header / filter-sheet count: every bill the list can show in this window
+  // (listTotal), not just the settled ones — an unpaid table is still an order.
+  const listCount = summary ? (summary.listTotal ?? summary.totalOrders) : total;
   const TYPE_LABEL = { dine_in: 'Dine-in', delivery: 'Delivery', counter: 'Counter', room: 'Room service', internal: 'Internal' };
   const filterChips = [];
   if (currentPreset) {
@@ -694,7 +697,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
       <div className="flex flex-col items-stretch gap-3 md:flex-row md:items-end md:justify-between md:gap-0">
         <div className="max-md:hidden">
           <h1 className="text-[28px] font-semibold tracking-tight text-gray-900">{title}</h1>
-          <p className="mt-1 text-[15px] text-gray-400">{loading ? 'Loading…' : `${summary ? summary.totalOrders : total} order${(summary ? summary.totalOrders : total) !== 1 ? 's' : ''}`}</p>
+          <p className="mt-1 text-[15px] text-gray-400">{loading ? 'Loading…' : `${listCount} order${listCount !== 1 ? 's' : ''}`}</p>
         </div>
         <div className="flex items-center gap-3 max-md:flex-col max-md:items-stretch">
           {/* Search */}
@@ -712,7 +715,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
           </div>
           {/* Mobile-only order count (the <h1> column is hidden on mobile) */}
           <p className="md:hidden px-1 text-[13px] text-gray-400">
-            {loading ? 'Loading…' : `${summary ? summary.totalOrders : total} order${(summary ? summary.totalOrders : total) !== 1 ? 's' : ''}`}
+            {loading ? 'Loading…' : `${listCount} order${listCount !== 1 ? 's' : ''}`}
           </p>
           {/* View toggle — desktop/tablet only; mobile always uses cards (a 7-col table can't
               fit a phone). */}
@@ -744,7 +747,8 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
           {summaryOpen && summary && (
             <div className="mt-3 grid grid-cols-2 gap-4 lg:grid-cols-5">
               {[
-                { label: 'Total Orders', value: summary.totalOrders },
+                // Settled bills only — the basis Revenue and Avg Order are counted on.
+                { label: 'Settled bills', value: summary.totalOrders },
                 { label: 'Revenue', value: `₹${Number(summary.totalRevenue || 0).toLocaleString('en-IN')}` },
                 { label: 'Avg Order', value: `₹${Number(summary.avgOrderValue || 0).toFixed(0)}` },
                 { label: 'Top Item', value: summary.topItem ? `${summary.topItem.name} (${summary.topItem.quantity})` : '—' },
@@ -891,7 +895,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
               }`}>
               {tab.label}
               <span className="ml-1.5 opacity-80">
-                ({tab.id === 'all' ? (summary?.countsByTab?.all ?? '—') : (summary?.countsByTab?.[tab.id] ?? '—')})
+                ({(summary?.listCountsByTab ?? summary?.countsByTab)?.[tab.id] ?? '—'})
               </span>
             </button>
           ))}
@@ -1390,7 +1394,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
               onClick={() => setFilterSheetOpen(false)}
               className="flex-1 rounded-2xl bg-gradient-to-b from-blue-600 to-blue-700 py-3 text-center text-[15px] font-bold text-white shadow-[0_6px_16px_-6px_rgba(37,99,235,0.6)] active:scale-[0.99]"
             >
-              Show {summary ? summary.totalOrders : total} order{(summary ? summary.totalOrders : total) !== 1 ? 's' : ''}
+              Show {listCount} order{listCount !== 1 ? 's' : ''}
             </button>
           </div>
         </div>
