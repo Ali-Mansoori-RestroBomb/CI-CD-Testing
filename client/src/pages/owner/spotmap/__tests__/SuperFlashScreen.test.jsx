@@ -2,7 +2,8 @@ import { render, screen, fireEvent, waitFor, within } from '@testing-library/rea
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 vi.mock('../../../../api/axiosInstance.js', () => ({
-  default: { post: vi.fn(() => Promise.resolve({ data: { order: { _id: 'o1' } } })) },
+  // get: SettleSheet's customer lookups (by-phone / search) run on counter bills too.
+  default: { post: vi.fn(() => Promise.resolve({ data: { order: { _id: 'o1' } } })), get: vi.fn(() => Promise.resolve({ data: {} })) },
 }));
 
 import axios from '../../../../api/axiosInstance.js';

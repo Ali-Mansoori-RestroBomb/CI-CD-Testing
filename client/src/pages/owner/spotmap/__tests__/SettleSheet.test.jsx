@@ -611,6 +611,52 @@ describe('SettleSheet — Settle & e-bill customer capture', () => {
   });
 });
 
+describe('SettleSheet e-bill — known customer is filled in (BUG-026 follow-up)', () => {
+  beforeEach(() => vi.clearAllMocks());
+  const ebillBtn = () => screen.getByRole('button', { name: /settle and send e-bill/i });
+  const renderFlash = (props = {}) => render(
+    <SettleSheet
+      restaurantId="r1"
+      table={{ tableId: 'tbl1', tableNumber: 0 }}
+      mode="order"
+      lineItems={[{ name: 'Chai', quantity: 1, price: 100 }]}
+      total={100}
+      discounts={[]}
+      charges={[]}
+      upiId={null}
+      ebillEnabled
+      customerName="blue shirt"
+      onConfirm={() => {}}
+      onClose={() => {}}
+      {...props}
+    />
+  );
+
+  it('opens with the name captured at punch, and fills the number of the one saved customer by that name', async () => {
+    axios.get.mockImplementation((url) => (url.endsWith('/customers/search')
+      ? Promise.resolve({ data: { items: [{ name: 'Blue Shirt', phone: '9000000002' }] } })
+      : Promise.resolve({ data: { found: false } })));
+    renderFlash();
+    fireEvent.click(screen.getByRole('button', { name: /^cash$/i }));
+    fireEvent.click(ebillBtn());
+    const name = await screen.findByLabelText(/customer name/i);
+    expect(name.value).toBe('blue shirt');
+    await waitFor(() => expect(screen.getByLabelText(/mobile number/i).value).toBe('9000000002'));
+    expect(axios.get).toHaveBeenCalledWith('/restaurants/r1/customers/search', { params: { q: 'blue shirt' } });
+  });
+
+  it('several matches: offers the pick-list instead of guessing a number', async () => {
+    axios.get.mockImplementation((url) => (url.endsWith('/customers/search')
+      ? Promise.resolve({ data: { items: [{ name: 'blue shirt', phone: '9000000002' }, { name: 'blue shirt', phone: '9000000003' }] } })
+      : Promise.resolve({ data: { found: false } })));
+    renderFlash();
+    fireEvent.click(screen.getByRole('button', { name: /^cash$/i }));
+    fireEvent.click(ebillBtn());
+    await screen.findByText('9000000003');
+    expect(screen.getByLabelText(/mobile number/i).value).toBe('');
+  });
+});
+
 describe('SettleSheet mode="cart" — exempt lines are not double-taxed in the preview', () => {
   beforeEach(() => vi.clearAllMocks());
 

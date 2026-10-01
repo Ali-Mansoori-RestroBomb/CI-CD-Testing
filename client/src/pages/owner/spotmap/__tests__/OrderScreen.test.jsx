@@ -3,7 +3,8 @@ import { render, screen, fireEvent, waitFor, within } from '@testing-library/rea
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 vi.mock('../../../../api/axiosInstance.js', () => ({
-  default: { post: vi.fn(() => Promise.resolve({ data: { _id: 'ord1', tokenNumber: 3 } })) },
+  // get: SettleSheet's customer lookups (by-phone / search) run on counter bills too.
+  default: { post: vi.fn(() => Promise.resolve({ data: { _id: 'ord1', tokenNumber: 3 } })), get: vi.fn(() => Promise.resolve({ data: {} })) },
 }));
 
 // SettleSheet uses qrcode.react — provide a simple stub so it renders without error
