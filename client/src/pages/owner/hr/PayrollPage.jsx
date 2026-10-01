@@ -322,9 +322,15 @@ function PayrollLineRow({ line, expanded, onToggle, showDownloads, onPayslip }) 
           <span className="text-gray-700">{formatMoney(line.advanceRecovered)}</span>
           <span className="font-semibold text-gray-900">{formatMoney(line.netPay)}</span>
         </button>
-        {showDownloads && !isHeld(line) && (
+        {showDownloads && (isHeld(line) ? (
+          // A held line has no payslip, but keeps the button's width so its
+          // columns line up with the rows that do.
+          <span aria-hidden="true" className="invisible">
+            <Button size="sm" variant="secondary" tabIndex={-1}>Payslip</Button>
+          </span>
+        ) : (
           <Button size="sm" variant="secondary" onClick={() => onPayslip(line)}>Payslip</Button>
-        )}
+        ))}
       </div>
 
       {expanded && (
