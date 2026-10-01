@@ -364,16 +364,21 @@ describe('partial approval — blocked people are held, everyone cleared is appr
     assert.equal(String(after.updatedAt), String(before.updatedAt));
   });
 
-  test('a held person deleted after approval drops off the run on the next approval', async () => {
+  // Removed staff stay on the payroll for what they worked (BUG-022/023), so
+  // removing a held person neither drops nor approves them: they stay held,
+  // by name, until their blocker is fixed.
+  test('a held person removed after approval stays held, by name', async () => {
     const draft = await compute();
     await approve(draft._id);
     const { default: Staff } = await import('../models/Staff.js');
     await Staff.deleteOne({ _id: blocked });
 
     const res = await approve(draft._id);
-    assert.equal(res.statusCode, 200);
-    assert.equal(lineOf(res.body.run, blocked), undefined);
-    assert.equal(res.body.run.lines.length, 1);
+    assert.equal(res.statusCode, 400);
+    const run = await PayRun.findById(draft._id).lean();
+    assert.equal(lineOf(run, blocked).held, true);
+    assert.equal(lineOf(run, blocked).name, 'Suresh');
+    assert.equal(lineOf(run, staffId).held, false);
   });
 });
 
