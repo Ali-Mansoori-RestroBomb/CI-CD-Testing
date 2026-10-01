@@ -337,7 +337,7 @@ export default function KioskApp({ mode = 'tablet' }) {
   const onAddUpsell = useCallback((menuItemId) => {
     const item = menuItemsById[menuItemId];
     if (item) cart.add(item, { qty: 1 });
-    trackUpsell(restaurantId, { suggestedItemId: menuItemId, source: 'checkout_upsell' });
+    trackUpsell(restaurantId, { type: 'accepted', suggestedItemId: menuItemId, source: 'checkout_upsell' });
   }, [menuItemsById, cart, restaurantId]);
 
   const addMoodItem = useCallback((menuItemId) => {

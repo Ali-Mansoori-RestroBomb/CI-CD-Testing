@@ -2760,11 +2760,17 @@ export async function geocodePincode(req, res, next) {
   }
 }
 
+const UPSELL_TYPE_ALIASES = { impression: 'shown', conversion: 'accepted' };
+
 /** Fire-and-forget upsell tracking for analytics. */
 export async function trackUpsell(req, res, next) {
   try {
     const { restaurantId } = req.params;
-    const { type, triggerItemId, suggestedItemId, source } = req.body || {};
+    const { triggerItemId, suggestedItemId, source } = req.body || {};
+    // The Fast POS used to send impression/conversion, which this refused with a
+    // 400 on every event — so POS upsells never reached analytics. The client is
+    // fixed; the aliases keep already-loaded/cached bundles counting too.
+    const type = UPSELL_TYPE_ALIASES[req.body?.type] || req.body?.type;
     if (!type || !['shown', 'accepted', 'dismissed'].includes(type)) {
       return res.status(400).json({ error: 'type must be one of: shown, accepted, dismissed' });
     }

@@ -662,7 +662,7 @@ export default function OrderScreen({
     impressionKeyRef.current = key;
     upsellSuggestions.forEach((s) => {
       trackUpsell(restaurantId, {
-        type: 'impression',
+        type: 'shown',
         triggerItemId: lastCartItemId,
         suggestedItemId: String(s.menuItemId),
         source: 'pairing',
@@ -2319,7 +2319,7 @@ export default function OrderScreen({
                       const menuItem = menuById.get(String(s.menuItemId));
                       add(menuItem || { _id: s.menuItemId, name: s.name, price: s.price });
                       trackUpsell(restaurantId, {
-                        type: 'conversion',
+                        type: 'accepted',
                         triggerItemId: lastCartItemId,
                         suggestedItemId: String(s.menuItemId),
                         source: 'pairing',
@@ -2699,7 +2699,7 @@ export default function OrderScreen({
                         const menuItem = menuById.get(String(s.menuItemId));
                         add(menuItem || { _id: s.menuItemId, name: s.name, price: s.price });
                         trackUpsell(restaurantId, {
-                          type: 'conversion',
+                          type: 'accepted',
                           triggerItemId: lastCartItemId,
                           suggestedItemId: String(s.menuItemId),
                           source: 'pairing',
