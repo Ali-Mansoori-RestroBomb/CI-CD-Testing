@@ -30,10 +30,12 @@ export function restockStatus(item) {
   // No stock figure at all (e.g. a Preparation row — a recipe, not a stocked
   // item) is untracked, not out.
   if (item?.currentStock == null || item.currentStock === '') return null;
-  const stock = Number(item.currentStock);
+  // Rounded to 3dp: stock writes leave float noise (2.0000000000000004), which
+  // would put an item shown "2 kg · par 2" above par.
+  const stock = Math.round(Number(item.currentStock) * 1000) / 1000;
   if (!Number.isFinite(stock)) return null;
   if (stock <= 0) return 'out';
-  const par = Number(item.minimumStock) || 0;
+  const par = Math.round((Number(item.minimumStock) || 0) * 1000) / 1000;
   if (par > 0 && stock <= par) return 'low';
   return null;
 }

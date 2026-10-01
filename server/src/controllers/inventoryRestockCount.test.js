@@ -38,6 +38,8 @@ describe('restockStatus', () => {
     assert.equal(restockStatus({ currentStock: 4, minimumStock: 5 }), 'low');
     assert.equal(restockStatus({ currentStock: 5, minimumStock: 5 }), 'low');
     assert.equal(restockStatus({ currentStock: 6, minimumStock: 5 }), null);
+    // float noise from a stock write must not lift an at-par item out of LOW
+    assert.equal(restockStatus({ currentStock: 4.94 - 1.94, minimumStock: 3 }), 'low');
   });
   it('a row with no stock figure (a Preparation) is untracked, not OUT', () => {
     assert.equal(restockStatus({ name: 'Masala mix' }), null);

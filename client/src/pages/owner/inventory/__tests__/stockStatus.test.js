@@ -28,4 +28,7 @@ describe('stockStatus', () => {
   it('a row with no stock figure (Preparation) is untracked, not OUT', () => {
     expect(stockStatus({ name: 'Masala mix' })).toBe(null);
   });
+  it('float noise from stock writes does not lift an at-par item out of LOW', () => {
+    expect(stockStatus({ currentStock: 4.94 - 1.94, minimumStock: 3 })).toBe('low');
+  });
 });
