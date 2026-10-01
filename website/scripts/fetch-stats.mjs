@@ -25,6 +25,7 @@ import { MongoClient } from 'mongodb';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { internalTenantReason } from '../../server/src/cms/pure/internalTenants.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -46,18 +47,11 @@ function getUri() {
 
 /**
  * Tenants that exist for our own purposes rather than for a customer's, listed
- * by name in data/excluded-tenants.json. See that file for why it is a list
+ * by name in server/src/cms/pure/internalTenants.js (shared with the live
+ * counter behind GET /public/site-stats). See that file for why it is a list
  * and not a regex.
  */
-const EXCLUDED = JSON.parse(readFileSync(resolve(here, '../data/excluded-tenants.json'), 'utf8'));
-const notACustomer = (name) => {
-  const n = (name || '').trim();
-  if (n in EXCLUDED.exact) return EXCLUDED.exact[n];
-  for (const [prefix, why] of Object.entries(EXCLUDED.prefixes)) {
-    if (n.startsWith(prefix)) return why;
-  }
-  return null;
-};
+const notACustomer = internalTenantReason;
 
 /**
  * An outlet is "live" if it took an order in the last 30 days.

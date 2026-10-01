@@ -67,6 +67,7 @@ import { getActivePriceOverrides } from '../services/offerPrice.service.js';
 import { isOfferLiveNow } from '../services/offerTiming.js';
 import { getActiveComboOffers } from '../services/comboCache.service.js';
 import { buildMenuOffers, APPLYABLE_OFFER_TYPES } from '../services/menuOffers.service.js';
+import { getSiteStats as getSiteStatsCached } from '../services/siteStats.service.js';
 
 const moodRateLimit = new Map();
 const MOOD_RATE_LIMIT_WINDOW_MS = 60 * 1000;
@@ -3089,6 +3090,21 @@ export async function verifyKioskExitPin(req, res, next) {
     // Async: compareSync held the one event loop for the whole hash.
     const ok = !!hash && typeof pin === 'string' && await bcrypt.compare(pin, hash);
     res.json({ ok });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * GET /public/site-stats — the marketing site's live "orders processed" and
+ * "bills generated". Totals only; cached server-side (siteStats.service.js) and
+ * for a minute at the edge/browser, which matches how often the site polls.
+ */
+export async function getSiteStats(req, res, next) {
+  try {
+    const stats = await getSiteStatsCached();
+    res.set('Cache-Control', 'public, max-age=60');
+    res.json(stats);
   } catch (err) {
     next(err);
   }

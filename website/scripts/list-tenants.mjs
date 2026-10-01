@@ -21,6 +21,7 @@ import { MongoClient } from 'mongodb';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { internalTenantReason } from '../../server/src/cms/pure/internalTenants.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const asCsv = process.argv.includes('--csv');
@@ -56,15 +57,7 @@ function getUri() {
 }
 
 /** The same list fetch-stats.mjs excludes, so the table and the page agree. */
-const EXCLUDED = JSON.parse(readFileSync(resolve(here, '../data/excluded-tenants.json'), 'utf8'));
-const notACustomer = (name) => {
-  const n = (name || '').trim();
-  if (n in EXCLUDED.exact) return EXCLUDED.exact[n];
-  for (const [prefix, why] of Object.entries(EXCLUDED.prefixes)) {
-    if (n.startsWith(prefix)) return why;
-  }
-  return null;
-};
+const notACustomer = internalTenantReason;
 
 const client = new MongoClient(getUri());
 await client.connect();
