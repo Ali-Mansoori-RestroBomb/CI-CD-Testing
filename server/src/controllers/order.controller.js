@@ -1634,7 +1634,7 @@ export async function createManualOrder(req, res, next) {
           console.error('[punch] manual stock deduction failed (order already placed):', stockErr?.message);
         }
         try {
-          const type = orderNotificationType(order);
+          const type = orderNotificationType(order, { staffPunch: true }); // POS punch — never a "PWA order"
           await createNotification(io, {
             restaurantId, type,
             title: type === 'pwa_order' ? 'New PWA order' : 'Order punched',

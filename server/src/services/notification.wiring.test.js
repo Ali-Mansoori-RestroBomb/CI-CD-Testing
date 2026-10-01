@@ -23,6 +23,15 @@ describe('orderNotificationType', () => {
     assert.equal(orderNotificationType({ orderType: 'counter' }), 'order_punched');
   });
 
+  it('staffPunch: a POS table or delivery punch is order_punched, never a PWA order', async () => {
+    const { orderNotificationType } = await import('./notification.service.js');
+    // What createManualOrder actually saves for a Fast POS table punch.
+    assert.equal(orderNotificationType({ source: 'direct', orderType: 'dine_in', intake: 'pos' }, { staffPunch: true }), 'order_punched');
+    assert.equal(orderNotificationType({ source: 'direct', orderType: 'delivery' }, { staffPunch: true }), 'order_punched');
+    // Without the flag the same shape stays a customer order (intake is not trusted).
+    assert.equal(orderNotificationType({ source: 'direct', orderType: 'dine_in', intake: 'pos' }), 'pwa_order');
+  });
+
   it('returns pwa_order for a typical PWA dine-in order', async () => {
     const { orderNotificationType } = await import('./notification.service.js');
     assert.equal(orderNotificationType({ source: 'dinein', orderType: 'dine_in' }), 'pwa_order');
