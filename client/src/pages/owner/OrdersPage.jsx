@@ -199,6 +199,19 @@ function pickGroupStatus(rounds) {
   const list = active.length ? active : rounds;
   return list.reduce((min, r) => ((STATUS_RANK[r.status] ?? 5) < (STATUS_RANK[min.status] ?? 5) ? r : min), list[0]).status;
 }
+/**
+ * The rounds a merged table row should move when it is advanced to `status`:
+ * only live rounds that are BEHIND it. Patching every round blindly re-stamped
+ * rounds already there and could move one backwards (a "ready" round dragged to
+ * "preparing" because a later round was still "received"). BUG-024.
+ */
+export function roundsToAdvance(rounds, status) {
+  const target = STATUS_RANK[status];
+  if (target === undefined) return [];
+  return (rounds || []).filter((r) => r.status !== 'cancelled' && r.status !== 'rejected'
+    && (STATUS_RANK[r.status] ?? 5) < target);
+}
+
 export function mergeDineInBySession(orders) {
   const groups = new Map();
   const out = [];
@@ -479,7 +492,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
   // Advance a row's status — for a merged dine-in table this advances every round it contains.
   const advanceOrder = (order, status) => {
     if (order?._isGroup) {
-      Promise.all(order._rounds.map((r) => axios.patch(`/restaurants/${restaurantId}/orders/${r._id}/status`, { status })))
+      Promise.all(roundsToAdvance(order._rounds, status).map((r) => axios.patch(`/restaurants/${restaurantId}/orders/${r._id}/status`, { status })))
         .then(() => { fetchOrders(); fetchSummary(); })
         .catch((err) => setError(err.response?.data?.error || 'Update failed'));
       return;
@@ -1248,7 +1261,18 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
         <OrderDetailDrawer
           order={selectedOrder}
           onClose={() => setSelectedOrder(null)}
-          onStatusUpdate={(orderId, status) => { updateStatus(orderId, status); setSelectedOrder(null); }}
+          onStatusUpdate={(orderId, status) => {
+            // A merged table row's _id is only its FIRST round. Advancing it from the
+            // drawer used to move round 1 alone, so the row (which shows the slowest
+            // round) never left "received" — BUG-024. Advance the whole table instead.
+            if (selectedOrder?._isGroup && String(orderId) === String(selectedOrder._id)
+              && ['preparing', 'ready', 'served', 'out_for_delivery', 'delivered'].includes(status)) {
+              advanceOrder(selectedOrder, status);
+            } else {
+              updateStatus(orderId, status);
+            }
+            setSelectedOrder(null);
+          }}
           onAssignRider={(orderId, riderId) => { assignRider(orderId, riderId); setSelectedOrder(null); }}
           riders={riders}
           printerActions={(order) => renderPrintButtons(order)}
