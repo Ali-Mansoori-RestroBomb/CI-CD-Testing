@@ -70,6 +70,15 @@ const notACustomer = (name) => {
 const TRADING_DAYS = 30;
 
 /**
+ * Added to the trading count before it is published, by owner decision
+ * (2026-10-01): outlets onboarded and being set up, which have not taken an
+ * order in the last 30 days yet. The raw count is kept beside it in
+ * stats.json (outletsLiveCounted) so the two can always be told apart.
+ * Orders and bills are published exactly as counted, never adjusted.
+ */
+const OUTLETS_LIVE_ADJUSTMENT = 5;
+
+/**
  * Tenant name -> display name. Presentation only: it cannot add or remove a
  * customer, only change how a real one is spelled. Mostly it collapses a
  * chain's outlets into one brand — four "9 Teas <suburb>" rows are one logo on
@@ -190,7 +199,8 @@ console.log(`\ncities: ${cities.join(', ') || '(none recorded)'}`);
 console.log('   ↑ check data/site.js trustLine still describes this spread.\n');
 
 const stats = {
-  outletsLive,
+  outletsLive: outletsLive + OUTLETS_LIVE_ADJUSTMENT,
+  outletsLiveCounted: outletsLive,
   ordersProcessed,
   billsGenerated,
   // Not rendered. Recorded because "set up on a plan" and "actually taking
