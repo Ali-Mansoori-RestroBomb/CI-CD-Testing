@@ -90,6 +90,8 @@ const VALID_STATUSES = [
 
 const MAX_ITEMS = 30;
 const MAX_QTY = 20;
+// Upper bound on a fee typed at the POS (client/src/utils/deliveryFee.js mirrors it).
+const MAX_DELIVERY_FEE = 5000;
 const ORDER_RATE_WINDOW_MS = 60 * 1000;
 const ORDER_RATE_MAX = 3;
 /** In-memory rate limit: key (restaurantId or restaurantId:tableId) -> timestamps in current window */
@@ -1124,8 +1126,18 @@ export async function createManualOrder(req, res, next) {
       if (deliveryBody?.phone && !isValidPhone(deliveryBody.phone)) {
         return res.status(400).json({ error: 'Enter a valid 10-digit delivery phone.' });
       }
+      // A typed fee is used as typed — but only a sane one. It used to fall
+      // through to the computed fee on a negative, silently, while the POS had
+      // already shown the cashier `total − fee` (BUG-025). Refuse instead.
+      const feeGiven = deliveryChargeBody !== undefined && deliveryChargeBody !== null && deliveryChargeBody !== '';
       const provided = Number(deliveryChargeBody);
-      if (Number.isFinite(provided) && provided >= 0) {
+      if (feeGiven && (!Number.isFinite(provided) || provided < 0)) {
+        return res.status(400).json({ error: "Delivery fee can't be negative." });
+      }
+      if (feeGiven && provided > MAX_DELIVERY_FEE) {
+        return res.status(400).json({ error: `Delivery fee can't be more than ₹${MAX_DELIVERY_FEE}.` });
+      }
+      if (feeGiven) {
         deliveryFee = Math.round(provided * 100) / 100;
       } else {
         const dv = await validateDeliverability(restaurant, pin, null);

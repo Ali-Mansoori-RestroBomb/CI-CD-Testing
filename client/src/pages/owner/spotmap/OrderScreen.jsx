@@ -51,6 +51,7 @@ import { hasPlanFeature } from '../../../config/plans.js';
 import { getUpsellPairings, trackUpsell } from '../../../api/upsell.js';
 import { channelFor, splitByChannel, hiddenHint, itemAllowedIn } from '../../../utils/serviceTypes.js';
 import { useIsNarrow } from '../../../hooks/useIsNarrow.js';
+import { parseDeliveryFee } from '../../../utils/deliveryFee.js';
 
 /* ── inline SVG helpers ──────────────────────────────────────────────── */
 function BackIcon({ className = 'w-4 h-4' }) {
@@ -881,7 +882,9 @@ export default function OrderScreen({
   }, [offers, evaluatedOffers, cart, selectedOfferId]);
   const comboDiscount = autoCombo.totalDiscount || 0;
 
-  const netTotal = Math.max(0, total - offerDiscount - comboDiscount) + (isDelivery ? (Number(deliveryFee) || 0) : 0);
+  // BUG-025: one validated fee for the total, the GST base and the punch.
+  const feeCheck = parseDeliveryFee(deliveryFee);
+  const netTotal = Math.max(0, total - offerDiscount - comboDiscount) + (isDelivery ? feeCheck.fee : 0);
   // The punch stores a GST-inclusive total, so the cart has to quote one. Mirrors the
   // server: tax on (items − discounts + charges), nearest-rupee round, delivery on top.
   const cartGst = gstOnBase({
@@ -889,7 +892,7 @@ export default function OrderScreen({
     exemptSubtotal: exemptItemsTotal,
     discount: offerDiscount + comboDiscount,
     chargesTotal,
-    deliveryCharge: isDelivery ? (Number(deliveryFee) || 0) : 0,
+    deliveryCharge: isDelivery ? feeCheck.fee : 0,
     gstRatePercent: restaurant?.settings?.gstRatePercent,
   });
   const payableTotal = cartGst ? cartGst.grandTotal : netTotal;
@@ -924,6 +927,7 @@ export default function OrderScreen({
    */
   async function punchWithPayload({ paymentFields = {}, manualDiscount = null, overrideOfferId = null, internal = null } = {}) {
     if (placingRef.current || placing || cart.length === 0) return;
+    if (isDelivery && feeCheck.error) { alert(feeCheck.error); return; }
     // Validate captured contact when present (format must be a real mobile / name).
     // Bogus/internal punches never capture a customer — skip the gate entirely.
     if (captureCustomer && !internal) {
@@ -1002,8 +1006,7 @@ export default function OrderScreen({
           pinCode: delivery.pinCode.trim(),
           phone: delivery.phone.trim() || undefined,
         };
-        const fee = Number(deliveryFee);
-        if (Number.isFinite(fee) && fee >= 0) payload.deliveryCharge = fee;
+        payload.deliveryCharge = feeCheck.fee;
         if (skipKot) payload.skipKot = true;
         if (paymentFields.paymentMethod) payload.paymentMethod = paymentFields.paymentMethod;
         if (paymentFields.paymentSplits) payload.paymentSplits = paymentFields.paymentSplits;
@@ -1212,6 +1215,7 @@ export default function OrderScreen({
     if (!delivery.address.trim()) { alert('Enter a delivery address'); return; }
     if (!/^\d{6}$/.test(delivery.pinCode.trim())) { alert('Enter a valid 6-digit pincode'); return; }
     if (delivery.phone.trim() && !isValidPhone(delivery.phone)) { alert('Enter a valid 10-digit phone'); return; }
+    if (feeCheck.error) { alert(feeCheck.error); return; }
     setShowDeliveryModal(false);
   };
 
@@ -1228,7 +1232,7 @@ export default function OrderScreen({
       ) : (
         <div className="text-[13px] font-semibold text-amber-600">Tap to add delivery address</div>
       )}
-      <div className="text-[12px] text-slate-500 tabular-nums">Fee ₹{Number(deliveryFee) || 0}{deliveryEta != null ? ` · ~${deliveryEta} min` : ''}</div>
+      <div className="text-[12px] text-slate-500 tabular-nums">Fee ₹{feeCheck.fee}{deliveryEta != null ? ` · ~${deliveryEta} min` : ''}</div>
     </button>
   );
 
@@ -1253,12 +1257,15 @@ export default function OrderScreen({
       </div>
       <div className="flex items-center gap-2">
         <span className="text-[13px] font-medium text-slate-600">Delivery fee ₹</span>
-        <input type="number" min="0" placeholder="0" value={deliveryFee}
+        <input type="number" min="0" max="5000" placeholder="0" value={deliveryFee}
           onChange={(e) => setDeliveryFee(e.target.value)}
-          className="w-24 rounded-lg border border-slate-200 px-3 py-2 text-[13px]" />
+          aria-invalid={feeCheck.error ? 'true' : undefined}
+          aria-describedby={feeCheck.error ? 'delivery-fee-error' : undefined}
+          className={`w-24 rounded-lg border px-3 py-2 text-[13px] ${feeCheck.error ? 'border-red-400' : 'border-slate-200'}`} />
         {checkingDelivery && <span className="text-xs text-slate-400">checking…</span>}
         {deliveryEta != null && <span className="text-xs text-slate-500">~{deliveryEta} min</span>}
       </div>
+      {feeCheck.error && <p id="delivery-fee-error" role="alert" className="text-xs text-red-600">{feeCheck.error}</p>}
       {deliveryNote && <p className="text-xs text-amber-600">{deliveryNote}</p>}
     </div>
   );

@@ -22,6 +22,7 @@ import SettleSheet from './spotmap/SettleSheet.jsx';
 import B2BInvoiceFields from '../../components/billing/B2BInvoiceFields.jsx';
 import { gstOnBase } from '../../utils/orderBill.js';
 import { rupees2 } from '../../utils/money.js';
+import { parseDeliveryFee } from '../../utils/deliveryFee.js';
 
 const INCOMING_ACTIVE = new Set(['received', 'preparing', 'ready', 'pending_approval', 'payment_pending']);
 
@@ -532,6 +533,8 @@ export default function QsrPosPage() {
       if (!delivery.address.trim()) { alert('Enter a delivery address'); return; }
       if (!/^\d{6}$/.test(delivery.pinCode.trim())) { alert('Enter a valid 6-digit pincode'); return; }
       if (delivery.phone.trim() && !isValidPhone(delivery.phone)) { alert('Enter a valid 10-digit phone'); return; }
+      const { error: feeError } = parseDeliveryFee(deliveryFee);
+      if (feeError) { alert(feeError); return; }
     }
     // Validate captured contact when present (can't OTP-verify, but the format must be real).
     if (captureCustomer) {
@@ -582,8 +585,7 @@ export default function QsrPosPage() {
           pinCode: delivery.pinCode.trim(),
           phone: delivery.phone.trim() || undefined,
         };
-        const fee = Number(deliveryFee);
-        if (Number.isFinite(fee) && fee >= 0) payload.deliveryCharge = fee;
+        payload.deliveryCharge = parseDeliveryFee(deliveryFee).fee;
       } else if (cafeSpotMode) {
         payload.tableId = selectedTableId;
       } else {
@@ -917,12 +919,14 @@ export default function QsrPosPage() {
           </div>
           <div className="flex items-center gap-2">
             <span className="text-sm text-gray-600">Delivery fee ₹</span>
-            <input type="number" min="0" placeholder="0" value={deliveryFee}
+            <input type="number" min="0" max="5000" placeholder="0" value={deliveryFee}
               onChange={(e) => setDeliveryFee(e.target.value)}
-              className="w-24 rounded-lg border px-3 py-2 text-sm" />
+              aria-invalid={parseDeliveryFee(deliveryFee).error ? 'true' : undefined}
+              className={`w-24 rounded-lg border px-3 py-2 text-sm ${parseDeliveryFee(deliveryFee).error ? 'border-red-400' : ''}`} />
             {checkingDelivery && <span className="text-xs text-gray-400">checking…</span>}
             {deliveryEta != null && <span className="text-xs text-gray-500">~{deliveryEta} min</span>}
           </div>
+          {parseDeliveryFee(deliveryFee).error && <p role="alert" className="text-xs text-red-600">{parseDeliveryFee(deliveryFee).error}</p>}
           {deliveryNote && <p className="text-xs text-amber-600">{deliveryNote}</p>}
         </div>
       )}
