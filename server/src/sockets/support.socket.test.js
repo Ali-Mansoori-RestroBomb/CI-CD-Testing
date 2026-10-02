@@ -59,7 +59,7 @@ describe('support sockets', () => {
     }
   });
 
-  test('pool gets summary rows without bodies; owners and managers get messages; cashier does not', async () => {
+  test('pool gets open rows with subject+preview but no thread; owners and managers get messages; cashier does not', async () => {
     await SupportTicket.deleteMany({});
     const admin = connectAdmin(adminCookie(ashaId, 'support', ['support_chat']));
     const o1 = connectStaff('owner');
@@ -81,9 +81,9 @@ describe('support sockets', () => {
     assert.equal(row.status, 'open');
     assert.equal(row.restaurantId, rid);
     assert.equal(row.messages, undefined, 'pool rows never carry a thread');
-    assert.ok(!JSON.stringify(row).includes('secret printer detail'), 'pool rows carry no body or preview');
-    assert.equal(row.lastMessagePreview, undefined);
-    assert.equal(row.subject, undefined);
+    assert.ok(row.subject, 'open rows carry the subject so admins can triage');
+    assert.equal(row.lastMessagePreview, 'secret printer detail', 'open rows carry the preview');
+    assert.equal(row.contact, undefined);
     await o2P; await mP;
     await sleep(150);
     assert.equal(leaked, false);
@@ -160,6 +160,50 @@ describe('support sockets', () => {
     await sleep(200);
     assert.equal(leaked, false);
     asha.close(); ravi.close();
+  });
+
+  test('pool row for an unpopulated ticket carries the resolved restaurantName', async () => {
+    await SupportTicket.deleteMany({});
+    const Restaurant = (await import('../models/Restaurant.js')).default;
+    const rid2 = new mongoose.Types.ObjectId();
+    await Restaurant.collection.insertOne({ _id: rid2, name: 'Spice Route' });
+    const asha = connectAdmin(adminCookie(ashaId, 'support', ['support_chat']));
+    await connected(asha);
+    const created = once(asha, 'pool:ticket_created');
+    await svc.ownerSend({ restaurantId: String(rid2), user: owner, body: 'hi', clientMsgId: 'n1' });
+    const { row } = await created;
+    assert.equal(row.restaurantName, 'Spice Route');
+    asha.close();
+  });
+
+  test('watch re-checks the claimant after joining (release between check and join)', async () => {
+    await SupportTicket.deleteMany({});
+    const asha = connectAdmin(adminCookie(ashaId, 'support', ['support_chat']));
+    await connected(asha);
+    const { ticket } = await svc.ownerSend({ restaurantId: rid, user: owner, body: 'help', clientMsgId: 'x1' });
+    await svc.claim({ ticketId: ticket._id, admin: { id: ashaId, name: 'Asha', role: 'support' } });
+    // Reassign lands right after the first claimant read, before socket.join.
+    const real = SupportTicket.findById;
+    let first = true;
+    SupportTicket.findById = function (...a) {
+      const q = real.apply(this, a);
+      if (!first) return q;
+      first = false;
+      return { select: () => ({ lean: async () => {
+        const r = await q.select('claimedBy').lean();
+        await SupportTicket.updateOne({ _id: ticket._id }, { claimedBy: raviId });
+        return r;
+      } }) };
+    };
+    let res;
+    try { res = await asha.emitWithAck('support:watch', { ticketId: String(ticket._id) }); } finally { SupportTicket.findById = real; }
+    assert.equal(res.ok, false);
+    let leaked = false;
+    asha.on('support:message', (p) => { if (p.message?.body === 'after race') leaked = true; });
+    await svc.ownerSend({ restaurantId: rid, user: owner, body: 'after race', clientMsgId: 'x2' });
+    await sleep(200);
+    assert.equal(leaked, false);
+    asha.close();
   });
 
   test('listOnlineAdmins de-duplicates by admin id', async () => {

@@ -3,6 +3,7 @@ import { AUTH_COOKIE } from '../services/cookieAuth.js';
 import { getIO } from './io.js';
 import { supportRoom, ADMIN_POOL_ROOM, adminTicketRoom, adminUserRoom } from './rooms.js';
 import SupportTicket from '../models/SupportTicket.js';
+import Restaurant from '../models/Restaurant.js';
 import { setNotifier } from '../services/supportChat.service.js';
 
 const ADMIN_ROLES = new Set(['root', 'support', 'sales']);
@@ -23,14 +24,17 @@ const ageOf = (t) => (t.createdAt ? Date.now() - new Date(t.createdAt).getTime()
 
 /**
  * What every support_chat admin may see: restaurant, category, priority,
- * claimant, age, status. Never a subject, preview or body — only the claimant
- * (or root, via support:watch) reads the conversation.
+ * claimant, age, status. The subject and last-message preview are shown only
+ * while a ticket is open (so admins can triage); once claimed, only the
+ * claimant (or root, via support:watch) reads the conversation.
  */
-export function poolRow(t) {
+export function poolRow(t, restaurantName) {
+  const triage = t.status === 'open' ? { subject: t.subject, lastMessagePreview: t.lastMessagePreview } : {};
   return {
+    ...triage,
     _id: String(t._id),
     restaurantId: String(t.restaurantId?._id || t.restaurantId),
-    restaurantName: t.restaurantId?.name,
+    restaurantName: restaurantName ?? t.restaurantId?.name,
     channel: t.channel,
     category: t.category,
     priority: t.priority,
@@ -60,6 +64,34 @@ export async function listOnlineAdmins() {
   return [...byId.values()];
 }
 
+// Tickets arrive unpopulated, so names are looked up here. Small TTL cache.
+const NAME_TTL_MS = 5 * 60 * 1000;
+const NAME_MAX = 500;
+const nameCache = new Map();
+
+async function restaurantNameOf(ticket) {
+  if (ticket.restaurantId?.name) return ticket.restaurantId.name;
+  const id = String(ticket.restaurantId?._id || ticket.restaurantId || '');
+  if (!/^[a-f\d]{24}$/i.test(id)) return undefined;
+  const hit = nameCache.get(id);
+  if (hit && hit.exp > Date.now()) return hit.name;
+  const r = await Restaurant.findById(id).select('name').lean();
+  if (nameCache.size >= NAME_MAX) nameCache.delete(nameCache.keys().next().value);
+  nameCache.set(id, { name: r?.name, exp: Date.now() + NAME_TTL_MS });
+  return r?.name;
+}
+
+/** Pool emits wait for the name; fire-and-forget, falls back to no name. */
+function emitPoolRow(ticket, poolEvent) {
+  restaurantNameOf(ticket)
+    .catch((err) => { console.error('[support.socket] restaurant name lookup failed:', err.message); return undefined; })
+    .then((name) => {
+      const io = getIO();
+      if (io) io.of('/admin').to(ADMIN_POOL_ROOM).emit(poolEvent, { row: poolRow(ticket, name) });
+    })
+    .catch((err) => console.error('[support.socket] pool emit failed:', err.message));
+}
+
 function dispatch(event, { ticket, message, previousAdminId } = {}) {
   const io = getIO();
   if (!io || !ticket) return;
@@ -71,10 +103,10 @@ function dispatch(event, { ticket, message, previousAdminId } = {}) {
       // visibility 'admin' (the auto-attached context note) is for admins only.
       if (message?.visibility !== 'admin') io.to(supportRoom(rid)).emit('support:message', { ticketId: tid, message });
       admin.to(adminTicketRoom(tid)).emit('support:message', { ticketId: tid, message });
-      if (ticket.status === 'open') admin.to(ADMIN_POOL_ROOM).emit('pool:ticket_updated', { row: poolRow(ticket) });
+      if (ticket.status === 'open') emitPoolRow(ticket, 'pool:ticket_updated');
       return;
     case 'ticket_created':
-      admin.to(ADMIN_POOL_ROOM).emit('pool:ticket_created', { row: poolRow(ticket) });
+      emitPoolRow(ticket, 'pool:ticket_created');
       return;
     case 'claimed':
     case 'reassigned':
@@ -86,7 +118,7 @@ function dispatch(event, { ticket, message, previousAdminId } = {}) {
         claimed: 'pool:ticket_claimed', reassigned: 'pool:ticket_claimed', reopened: ticket.status === 'open' ? 'pool:ticket_released' : 'pool:ticket_claimed',
         released: 'pool:ticket_released', resolved: 'pool:ticket_closed', closed: 'pool:ticket_closed',
       }[event];
-      admin.to(ADMIN_POOL_ROOM).emit(poolEvent, { row: poolRow(ticket) });
+      emitPoolRow(ticket, poolEvent);
       if (ticket.status) io.to(supportRoom(rid)).emit('support:ticket_updated', { ticket: ownerView(ticket) });
       admin.to(adminTicketRoom(tid)).emit('support:ticket_updated', {
         ticketId: tid, status: ticket.status, claimedBy: ticket.claimedBy ? String(ticket.claimedBy) : null, claimedByName: ticket.claimedByName || null,
@@ -101,7 +133,7 @@ function dispatch(event, { ticket, message, previousAdminId } = {}) {
       return;
     }
     case 'stale':
-      admin.to(ADMIN_POOL_ROOM).emit('pool:ticket_stale', { row: poolRow(ticket) });
+      emitPoolRow(ticket, 'pool:ticket_stale');
       return;
     default:
   }
@@ -140,6 +172,15 @@ export function attachSupportSocket(io) {
         const mine = t.claimedBy && String(t.claimedBy) === socket.data.adminId;
         if (!mine && socket.data.adminRole !== 'root') return reply({ ok: false, error: 'claim first' });
         socket.join(adminTicketRoom(ticketId));
+        // A release/reassign may have landed between the check and the join —
+        // the eviction would have missed this socket. Re-read and back out.
+        if (socket.data.adminRole !== 'root') {
+          const again = await SupportTicket.findById(ticketId).select('claimedBy').lean();
+          if (!again?.claimedBy || String(again.claimedBy) !== socket.data.adminId) {
+            socket.leave(adminTicketRoom(ticketId));
+            return reply({ ok: false, error: 'claim first' });
+          }
+        }
         reply({ ok: true });
       } catch (err) {
         reply({ ok: false, error: err.message });
