@@ -59,7 +59,7 @@ export function assertClaimantOrRoot(ticket, admin) {
  * Insert one message and bump the ticket summary. Idempotent on clientMsgId:
  * a duplicate returns the stored row and touches nothing.
  */
-async function appendMessage(ticket, { sender, senderId, senderName, body, attachments = [], clientMsgId, visibility = 'all' }) {
+async function appendMessage(ticket, { sender, senderId, senderName, body, attachments = [], clientMsgId, visibility = 'all', guard = null }) {
   let message;
   try {
     message = await SupportMessage.create({
@@ -81,7 +81,14 @@ async function appendMessage(ticket, { sender, senderId, senderName, body, attac
   if (sender === 'owner') inc.adminUnread = 1;
   else inc.ownerUnread = 1; // admin + system messages are news to the owner
   const set = { lastMessageAt: message.createdAt, lastMessageFrom: sender, lastMessagePreview: preview(body) };
-  const updated = await SupportTicket.findByIdAndUpdate(ticket._id, { $inc: inc, $set: set }, { new: true });
+  // `guard` makes the write conditional on the ticket still being in the state the
+  // caller checked (e.g. still claimed by the sender). If it no longer matches,
+  // the inserted row is withdrawn and nothing on the ticket changes.
+  const updated = await SupportTicket.findOneAndUpdate({ _id: ticket._id, ...(guard || {}) }, { $inc: inc, $set: set }, { new: true });
+  if (!updated) {
+    await SupportMessage.deleteOne({ _id: message._id });
+    throw new SupportChatError(409, 'Ticket changed, reload');
+  }
   return { message: message.toObject(), duplicate: false, ticket: updated };
 }
 
@@ -181,9 +188,15 @@ export async function createFormTicket({ restaurantId, user, category, subject, 
 export async function adminSend({ ticketId, admin, body, attachments, clientMsgId }) {
   const text = cleanBody(body);
   const ticket = await load(ticketId);
+  if (clientMsgId) {
+    // A retry of an already-saved message returns the stored row, whatever the ticket has become since.
+    const saved = await SupportMessage.findOne({ ticketId: ticket._id, clientMsgId: String(clientMsgId).slice(0, 64), sender: 'admin', senderId: String(admin.id) }).lean();
+    if (saved) return { ticket, message: saved };
+  }
   assertClaimantOrRoot(ticket, admin);
   if (ticket.status !== 'claimed') throw new SupportChatError(409, `Ticket is ${ticket.status}`);
-  const r = await appendMessage(ticket, { sender: 'admin', senderId: String(admin.id), senderName: admin.name, body: text, attachments: cleanAttachments(attachments), clientMsgId });
+  const guard = { status: 'claimed', ...(admin.role === 'root' ? {} : { claimedBy: oid(admin.id) }) };
+  const r = await appendMessage(ticket, { guard, sender: 'admin', senderId: String(admin.id), senderName: admin.name, body: text, attachments: cleanAttachments(attachments), clientMsgId });
   if (!r.duplicate) {
     if (!ticket.firstResponseAt) await SupportTicket.updateOne({ _id: ticket._id, firstResponseAt: null }, { $set: { firstResponseAt: new Date() } });
     emit('message', { ticket: r.ticket, message: r.message });
@@ -242,13 +255,14 @@ export async function reassign({ ticketId, admin, toAdminId }) {
   if (!target) throw new SupportChatError(400, 'Target admin not found or inactive');
   const previousAdminId = ticket.claimedBy ? String(ticket.claimedBy) : null;
   const now = new Date();
-  const t = await SupportTicket.findByIdAndUpdate(ticket._id, {
+  const t = await SupportTicket.findOneAndUpdate({ _id: ticket._id, status: { $in: ['open', 'claimed'] }, claimedBy: ticket.claimedBy ?? null }, {
     $set: {
       status: 'claimed', active: true, claimedBy: target._id, claimedByName: target.displayName, claimedByRole: target.role,
       claimedAt: now, assignedTo: target._id, assignedToName: target.displayName,
     },
     $push: { claimHistory: { adminId: target._id, adminName: target.displayName, action: 'reassign', by: oid(admin.id), at: now } },
   }, { new: true });
+  if (!t) throw new SupportChatError(409, 'Ticket changed, reload');
   const r = await systemMsg(t, `${target.displayName} from RestroBomb joined the chat`);
   emit('reassigned', { ticket: r.ticket, previousAdminId });
   emit('message', { ticket: r.ticket, message: r.message });

@@ -190,4 +190,44 @@ describe('supportChat.service', () => {
     assert.equal(b.channel, 'form');
     assert.equal(await SupportTicket.countDocuments({ restaurantId: rid }), 3);
   });
+
+  test('adminSend after the claim was lost writes nothing; saved retry still returns the row', async () => {
+    const { ticket } = await send('q', 'c');
+    await svc.claim({ ticketId: ticket._id, admin: asha });
+    const first = await svc.adminSend({ ticketId: ticket._id, admin: asha, body: 'hi', clientMsgId: 'k1' });
+    await svc.release({ ticketId: ticket._id, admin: asha });
+    const before = await SupportTicket.findById(ticket._id).lean();
+    const msgs = await SupportMessage.countDocuments();
+    await assert.rejects(svc.adminSend({ ticketId: ticket._id, admin: asha, body: 'late', clientMsgId: 'k2' }), (e) => e.status === 403);
+    const retry = await svc.adminSend({ ticketId: ticket._id, admin: asha, body: 'hi', clientMsgId: 'k1' });
+    assert.equal(String(retry.message._id), String(first.message._id));
+    assert.equal(await SupportMessage.countDocuments(), msgs);
+    const after = await SupportTicket.findById(ticket._id).lean();
+    assert.equal(after.ownerUnread, before.ownerUnread);
+    assert.equal(after.messageCount, before.messageCount);
+  });
+
+  test('release landing between adminSend read and write: message withdrawn, counters untouched', async () => {
+    const { ticket } = await send('q', 'c');
+    await svc.claim({ ticketId: ticket._id, admin: asha });
+    const orig = SupportMessage.create.bind(SupportMessage);
+    SupportMessage.create = async (...a) => { SupportMessage.create = orig; await svc.release({ ticketId: ticket._id, admin: asha }); return orig(...a); };
+    const beforeMsgs = await SupportMessage.countDocuments();
+    try {
+      await assert.rejects(svc.adminSend({ ticketId: ticket._id, admin: asha, body: 'race', clientMsgId: 'r1' }), (e) => e.status === 409);
+    } finally { SupportMessage.create = orig; }
+    // only the release's system message was added; the raced admin message is gone
+    assert.equal(await SupportMessage.countDocuments({ sender: 'admin' }), 0);
+    assert.equal(await SupportMessage.countDocuments(), beforeMsgs + 1);
+  });
+
+  test('reassign of a resolved ticket is refused and leaves it resolved', async () => {
+    const { ticket } = await send('q', 'c');
+    await svc.claim({ ticketId: ticket._id, admin: asha });
+    await svc.resolve({ ticketId: ticket._id, admin: asha });
+    await assert.rejects(svc.reassign({ ticketId: ticket._id, admin: root, toAdminId: ravi.id }), (e) => e.status === 409);
+    const t = await SupportTicket.findById(ticket._id).lean();
+    assert.equal(t.status, 'resolved');
+    assert.equal(t.active, false);
+  });
 });
