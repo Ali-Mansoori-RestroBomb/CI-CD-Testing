@@ -1,0 +1,174 @@
+import { test, before, after, describe } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import mongoose from 'mongoose';
+import { MongoMemoryServer } from 'mongodb-memory-server';
+import { Server } from 'socket.io';
+import { io as ioc } from 'socket.io-client';
+
+describe('support sockets', () => {
+  let mongoServer, httpServer, io, url, signToken, svc, SupportTicket, Admin;
+  const rid = new mongoose.Types.ObjectId().toString();
+  let ashaId, raviId;
+
+  before(async () => {
+    process.env.JWT_SECRET = process.env.JWT_SECRET || 'x'.repeat(40);
+    mongoServer = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
+    await mongoose.connect(mongoServer.getUri());
+    ({ signToken } = await import('../services/auth.service.js'));
+    Admin = (await import('../models/Admin.js')).default;
+    SupportTicket = (await import('../models/SupportTicket.js')).default;
+    await SupportTicket.syncIndexes();
+    svc = await import('../services/supportChat.service.js');
+    const [a, r] = await Promise.all([
+      Admin.create({ username: 'asha', email: 'a@rb.com', displayName: 'Asha', passwordHash: 'h', role: 'support', permissions: ['support_chat'] }),
+      Admin.create({ username: 'ravi', email: 'r@rb.com', displayName: 'Ravi', passwordHash: 'h', role: 'sales', permissions: ['support_chat'] }),
+    ]);
+    ashaId = String(a._id); raviId = String(r._id);
+    httpServer = http.createServer();
+    io = new Server(httpServer);
+    const { setIO } = await import('./io.js');
+    setIO(io);
+    const { attachOrderSocket } = await import('./order.socket.js');
+    const { attachSupportSocket } = await import('./support.socket.js');
+    attachOrderSocket(io);
+    attachSupportSocket(io);
+    await new Promise((res) => httpServer.listen(0, res));
+    url = `http://127.0.0.1:${httpServer.address().port}`;
+  });
+  after(async () => {
+    svc.setNotifier(null);
+    await io.close();
+    await mongoose.disconnect();
+    await mongoServer.stop();
+  });
+
+  const adminCookie = (id, role, perms) => `rb_auth=${signToken({ id, role, displayName: id === ashaId ? 'Asha' : 'Ravi', permissions: perms })}`;
+  const connectAdmin = (cookie) => ioc(`${url}/admin`, { extraHeaders: { cookie }, transports: ['websocket'], forceNew: true });
+  const connectStaff = (role) => ioc(url, { auth: { token: signToken({ id: `u-${role}`, restaurantId: rid, role }) }, transports: ['websocket'], forceNew: true });
+  const once = (s, ev, ms = 2000) => new Promise((res, rej) => { const t = setTimeout(() => rej(new Error(`timeout ${ev}`)), ms); s.once(ev, (p) => { clearTimeout(t); res(p); }); });
+  const connected = (s) => new Promise((res, rej) => { s.on('connect', res); s.on('connect_error', rej); s.on('disconnect', () => rej(new Error('disconnected'))); });
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const owner = { id: 'u-owner', name: 'Rakesh', role: 'owner' };
+
+  test('/admin refuses no cookie, restaurant token, and admin without support_chat', async () => {
+    for (const cookie of ['', `rb_auth=${signToken({ id: 'o', role: 'owner', restaurantId: rid })}`, adminCookie(raviId, 'sales', ['leads'])]) {
+      const s = connectAdmin(cookie);
+      await assert.rejects(connected(s));
+      s.close();
+    }
+  });
+
+  test('pool gets summary rows without bodies; owners and managers get messages; cashier does not', async () => {
+    await SupportTicket.deleteMany({});
+    const admin = connectAdmin(adminCookie(ashaId, 'support', ['support_chat']));
+    const o1 = connectStaff('owner');
+    const owner2 = connectStaff('owner');
+    const manager = connectStaff('manager');
+    const cashier = connectStaff('cashier');
+    const kitchen = connectStaff('kitchen');
+    await Promise.all([connected(admin), connected(o1), connected(owner2), connected(manager), connected(cashier), connected(kitchen)]);
+    await sleep(100);
+    let leaked = false;
+    cashier.on('support:message', () => { leaked = true; });
+    kitchen.on('support:message', () => { leaked = true; });
+    cashier.on('support:ticket_updated', () => { leaked = true; });
+    const poolP = once(admin, 'pool:ticket_created');
+    const o2P = once(owner2, 'support:message');
+    const mP = once(manager, 'support:message');
+    await svc.ownerSend({ restaurantId: rid, user: owner, body: 'secret printer detail', clientMsgId: 'k1' });
+    const { row } = await poolP;
+    assert.equal(row.status, 'open');
+    assert.equal(row.restaurantId, rid);
+    assert.equal(row.messages, undefined, 'pool rows never carry a thread');
+    assert.ok(!JSON.stringify(row).includes('secret printer detail'), 'pool rows carry no body or preview');
+    assert.equal(row.lastMessagePreview, undefined);
+    assert.equal(row.subject, undefined);
+    await o2P; await mP;
+    await sleep(150);
+    assert.equal(leaked, false);
+    [admin, o1, owner2, manager, cashier, kitchen].forEach((s) => s.close());
+  });
+
+  test('admin-only context note never reaches the restaurant room', async () => {
+    await SupportTicket.deleteMany({});
+    const o1 = connectStaff('owner');
+    const asha = connectAdmin(adminCookie(ashaId, 'support', ['support_chat']));
+    await Promise.all([connected(o1), connected(asha)]);
+    await sleep(100);
+    const bodies = [];
+    o1.on('support:message', (p) => bodies.push(p.message.body));
+    await svc.ownerSend({ restaurantId: rid, user: owner, body: 'hello', clientMsgId: 'c1', context: { route: '/orders', appVersion: '1', userAgent: 'UA' } });
+    await sleep(200);
+    assert.deepEqual(bodies, ['hello']);
+    assert.ok(!bodies.some((b) => b.startsWith('Context')));
+    o1.close(); asha.close();
+  });
+
+  test('notifier never throws or rejects on a bad payload', async () => {
+    const { supportNotifier } = await import('./support.socket.js');
+    assert.doesNotThrow(() => supportNotifier('message', { ticket: { _id: 'x', restaurantId: null }, message: null }));
+    assert.doesNotThrow(() => supportNotifier('nope', {}));
+    assert.doesNotThrow(() => supportNotifier('claimed'));
+    assert.equal(supportNotifier('message', { ticket: { _id: 'x' } }), undefined);
+  });
+
+  test('watch requires claimant; release evicts the old claimant from the ticket room', async () => {
+    await SupportTicket.deleteMany({});
+    const asha = connectAdmin(adminCookie(ashaId, 'support', ['support_chat']));
+    const ravi = connectAdmin(adminCookie(raviId, 'sales', ['support_chat']));
+    await Promise.all([connected(asha), connected(ravi)]);
+    const { ticket } = await svc.ownerSend({ restaurantId: rid, user: owner, body: 'help', clientMsgId: 'w1' });
+    const denied = await ravi.emitWithAck('support:watch', { ticketId: String(ticket._id) });
+    assert.equal(denied.ok, false);
+    const claimedP = once(ravi, 'pool:ticket_claimed');
+    await svc.claim({ ticketId: ticket._id, admin: { id: ashaId, name: 'Asha', role: 'support' } });
+    const { row } = await claimedP;
+    assert.equal(row.claimedByName, 'Asha');
+    assert.equal(row.lastMessagePreview, undefined);
+    assert.equal(row.subject, undefined);
+    const ok = await asha.emitWithAck('support:watch', { ticketId: String(ticket._id) });
+    assert.equal(ok.ok, true);
+    const got = once(asha, 'support:message');
+    await svc.ownerSend({ restaurantId: rid, user: owner, body: 'more', clientMsgId: 'w2' });
+    await got;
+    await svc.release({ ticketId: ticket._id, admin: { id: ashaId, name: 'Asha', role: 'support' } });
+    await sleep(100);
+    let stillGetting = false;
+    asha.on('support:message', (p) => { if (p.message?.body === 'after release') stillGetting = true; });
+    await svc.ownerSend({ restaurantId: rid, user: owner, body: 'after release', clientMsgId: 'w3' });
+    await sleep(200);
+    assert.equal(stillGetting, false);
+    asha.close(); ravi.close();
+  });
+
+  test('reassign evicts the previous claimant and notifies the new one', async () => {
+    await SupportTicket.deleteMany({});
+    const asha = connectAdmin(adminCookie(ashaId, 'support', ['support_chat']));
+    const ravi = connectAdmin(adminCookie(raviId, 'sales', ['support_chat']));
+    await Promise.all([connected(asha), connected(ravi)]);
+    const { ticket } = await svc.ownerSend({ restaurantId: rid, user: owner, body: 'help', clientMsgId: 'r1' });
+    await svc.claim({ ticketId: ticket._id, admin: { id: ashaId, name: 'Asha', role: 'support' } });
+    assert.equal((await asha.emitWithAck('support:watch', { ticketId: String(ticket._id) })).ok, true);
+    const assigned = once(ravi, 'support:assigned_to_you');
+    await svc.reassign({ ticketId: ticket._id, admin: { id: String(new mongoose.Types.ObjectId()), name: 'Root', role: 'root' }, toAdminId: raviId });
+    const a = await assigned;
+    assert.equal(a.row._id, String(ticket._id));
+    let leaked = false;
+    asha.on('support:message', (p) => { if (p.message?.body === 'post reassign') leaked = true; });
+    await svc.ownerSend({ restaurantId: rid, user: owner, body: 'post reassign', clientMsgId: 'r2' });
+    await sleep(200);
+    assert.equal(leaked, false);
+    asha.close(); ravi.close();
+  });
+
+  test('listOnlineAdmins de-duplicates by admin id', async () => {
+    const { listOnlineAdmins } = await import('./support.socket.js');
+    const a1 = connectAdmin(adminCookie(ashaId, 'support', ['support_chat']));
+    const a2 = connectAdmin(adminCookie(ashaId, 'support', ['support_chat']));
+    await Promise.all([connected(a1), connected(a2)]);
+    const online = await listOnlineAdmins();
+    assert.equal(online.filter((o) => o.id === ashaId).length, 1);
+    a1.close(); a2.close();
+  });
+});

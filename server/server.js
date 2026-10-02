@@ -15,6 +15,7 @@ import { bootWhatsapp } from './src/services/whatsapp/boot.js';
 import { sessionManager } from './src/services/whatsapp/sessionManager.js';
 import app from './src/app.js';
 import { attachOrderSocket } from './src/sockets/order.socket.js';
+import { attachSupportSocket } from './src/sockets/support.socket.js';
 import { attachFinderSocket } from './src/sockets/finder.socket.js';
 import { setIO } from './src/sockets/io.js';
 import { setPrinterIo } from './src/services/printer.service.js';
@@ -67,6 +68,7 @@ async function setupRedisAdapter() {
 await setupRedisAdapter();
 setIO(io);
 attachOrderSocket(io);
+attachSupportSocket(io);
 attachFinderSocket(io, { groupColl: () => mongoose.connection.db.collection('finder_groups') });
 setPrinterIo(io);
 // Failed-print reroutes: every process drops its cached redirects when any
