@@ -97,13 +97,17 @@ export default function SupportChatWidget() {
   }, [rid, setTicketBoth]);
 
   // Outlet switch (or first mount): drop everything that belonged to the previous outlet.
+  // Keyed on rid ALONE: `visible` flips on navigation to/from a hidden path while the
+  // component stays mounted, and that must not wipe the draft, the pop-up or in-flight sends.
   useEffect(() => {
     epochRef.current += 1;
     payloads.current.clear();
     setTicketBoth(null); setMessages([]); setHours(null); setDraft(''); setAttachments([]);
     setUploading(0); setUnread(0); setNotice(''); setRated(false); setOpen(false);
-    if (visible) load().catch(() => {});
-  }, [rid, visible, load, setTicketBoth]);
+  }, [rid, setTicketBoth]);
+
+  // Load/refresh when the widget becomes available. Merges (see load), never clears.
+  useEffect(() => { if (visible) load().catch(() => {}); }, [visible, load]);
 
   const ticketId = ticket?._id;
   useEffect(() => {

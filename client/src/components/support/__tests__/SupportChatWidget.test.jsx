@@ -1,5 +1,5 @@
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useNavigate } from 'react-router-dom';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const handlers = {};
@@ -21,6 +21,7 @@ vi.mock('../../../api/supportChat.js', () => ({
 import * as api from '../../../api/supportChat.js';
 import SupportChatWidget from '../SupportChatWidget.jsx';
 
+function Nav() { const go = useNavigate(); return <><button type="button" onClick={() => go('/kitchen')}>to-kitchen</button><button type="button" onClick={() => go('/dashboard')}>to-dash</button></>; }
 const ui = (path = '/dashboard') => render(<MemoryRouter initialEntries={[path]}><SupportChatWidget /></MemoryRouter>);
 const now = () => new Date().toISOString();
 const hours = { open: true, label: '09:00–21:00' };
@@ -231,6 +232,26 @@ describe('SupportChatWidget', () => {
       await act(async () => { resolveSend({ ticket: { _id: 'tA', status: 'open' }, message: { _id: 'm1', sender: 'owner', body: 'for A', clientMsgId: 'cid-1', createdAt: now() }, created: false }); });
       fireEvent.click(screen.getByRole('button', { name: /help/i }));
       expect(screen.queryByText('for A')).toBeNull();
+    });
+
+    it('flipping to a hidden path and back keeps draft, pop-up and the in-flight send (no reset)', async () => {
+      api.getOwnerChat.mockResolvedValue({ ticket: { _id: 't1', status: 'open' }, messages: [], supportHours: hours });
+      let resolveSend;
+      api.sendOwnerMessage.mockReturnValue(new Promise((r) => { resolveSend = r; }));
+      render(<MemoryRouter initialEntries={['/dashboard']}><Nav /><SupportChatWidget /></MemoryRouter>);
+      await openIt();
+      type('first'); send();
+      type('second draft');
+      fireEvent.click(screen.getByText('to-kitchen'));
+      expect(screen.queryByRole('button', { name: /help/i })).toBeNull();
+      fireEvent.click(screen.getByText('to-dash'));
+      await waitFor(() => expect(api.getOwnerChat).toHaveBeenCalledTimes(2));
+      await act(async () => {});
+      expect(screen.getByPlaceholderText(/type your question/i).value).toBe('second draft');
+      expect(screen.getAllByText('first').length).toBe(1);
+      await act(async () => { resolveSend({ ticket: { _id: 't1', status: 'open' }, message: { _id: 'm1', sender: 'owner', body: 'first', clientMsgId: 'cid-1', createdAt: now() }, created: false }); });
+      expect(screen.getAllByText('first').length).toBe(1);
+      expect(screen.queryByText(/sending/i)).toBeNull();
     });
 
     it('a message for another ticket is ignored', async () => {
