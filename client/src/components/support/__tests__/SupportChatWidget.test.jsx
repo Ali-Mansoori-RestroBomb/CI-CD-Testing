@@ -1,0 +1,240 @@
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+const handlers = {};
+const fakeSocket = { on: (ev, fn) => { handlers[ev] = fn; }, off: vi.fn() };
+vi.mock('../../../hooks/useSocket.js', () => ({ useSocket: () => fakeSocket }));
+let role = 'owner';
+vi.mock('../../../store/authStore.js', () => ({ useAuthStore: (sel) => sel({ user: { role, restaurantId: 'r1' } }) }));
+let cidN = 0;
+vi.mock('../../../api/supportChat.js', () => ({
+  newClientMsgId: vi.fn(),
+  getOwnerChat: vi.fn(),
+  sendOwnerMessage: vi.fn(),
+  markOwnerRead: vi.fn(),
+  getOwnerOlder: vi.fn(),
+  uploadOwnerAttachment: vi.fn(),
+  submitOwnerSatisfaction: vi.fn(),
+}));
+import * as api from '../../../api/supportChat.js';
+import SupportChatWidget from '../SupportChatWidget.jsx';
+
+const ui = (path = '/dashboard') => render(<MemoryRouter initialEntries={[path]}><SupportChatWidget /></MemoryRouter>);
+const now = () => new Date().toISOString();
+const hours = { open: true, label: '09:00–21:00' };
+const openIt = async () => {
+  fireEvent.click(screen.getByRole('button', { name: /help/i }));
+  await waitFor(() => expect(api.getOwnerChat).toHaveBeenCalledWith('r1'));
+};
+const type = (v) => fireEvent.change(screen.getByPlaceholderText(/type your question/i), { target: { value: v } });
+const send = () => fireEvent.click(screen.getByRole('button', { name: /^send$/i }));
+
+describe('SupportChatWidget', () => {
+  beforeEach(() => {
+    vi.clearAllMocks(); role = 'owner'; cidN = 0;
+    for (const k of Object.keys(handlers)) delete handlers[k];
+    api.newClientMsgId.mockImplementation(() => `cid-${++cidN}`);
+    api.markOwnerRead.mockResolvedValue({});
+  });
+
+  it.each(['cashier', 'kitchen', 'supervisor', 'superadmin', 'root', 'support'])('hidden for %s', (r) => {
+    role = r;
+    const a = ui();
+    expect(a.queryByRole('button', { name: /help/i })).toBeNull();
+    expect(api.getOwnerChat).not.toHaveBeenCalled();
+  });
+
+  it.each(['/qsr-pos', '/kitchen', '/kitchen/settings', '/captain', '/kds'])('hidden on %s', (p) => {
+    ui(p);
+    expect(screen.queryByRole('button', { name: /help/i })).toBeNull();
+  });
+
+  it('shown for owner and manager, with no plan gating', async () => {
+    api.getOwnerChat.mockResolvedValue({ ticket: null, messages: [], supportHours: hours });
+    const a = ui();
+    await waitFor(() => expect(api.getOwnerChat).toHaveBeenCalledTimes(1));
+    await act(async () => {});
+    expect(a.getByRole('button', { name: /help/i })).toBeTruthy(); a.unmount();
+    role = 'manager';
+    const b = ui();
+    await waitFor(() => expect(api.getOwnerChat).toHaveBeenCalledTimes(2));
+    await act(async () => {});
+    expect(b.getByRole('button', { name: /help/i })).toBeTruthy();
+  });
+
+  it('idle → send creates ticket, waiting banner, context attached on first send only', async () => {
+    api.getOwnerChat.mockResolvedValue({ ticket: null, messages: [], supportHours: hours });
+    api.sendOwnerMessage
+      .mockResolvedValueOnce({ ticket: { _id: 't1', status: 'open' }, message: { _id: 'm1', sender: 'owner', body: 'help', clientMsgId: 'cid-1', createdAt: now() }, created: true })
+      .mockResolvedValueOnce({ ticket: { _id: 't1', status: 'open' }, message: { _id: 'm2', sender: 'owner', body: 'more', clientMsgId: 'cid-2', createdAt: now() }, created: false });
+    ui(); await openIt();
+    type('help'); send();
+    await waitFor(() => expect(screen.getByText(/someone from the team will join/i)).toBeTruthy());
+    const first = api.sendOwnerMessage.mock.calls[0];
+    expect(first[0]).toBe('r1');
+    expect(first[1]).toMatchObject({ body: 'help', clientMsgId: 'cid-1' });
+    expect(first[1].context.route).toBe('/dashboard');
+    type('more'); send();
+    await waitFor(() => expect(api.sendOwnerMessage).toHaveBeenCalledTimes(2));
+    expect(api.sendOwnerMessage.mock.calls[1][1].context).toBeUndefined();
+  });
+
+  it('send is optimistic: bubble shows before the server answers, then exactly once after', async () => {
+    api.getOwnerChat.mockResolvedValue({ ticket: { _id: 't1', status: 'open' }, messages: [], supportHours: hours });
+    let resolve;
+    api.sendOwnerMessage.mockReturnValue(new Promise((r) => { resolve = r; }));
+    ui(); await openIt();
+    type('hello'); send();
+    expect(screen.getAllByText('hello').length).toBe(1);
+    expect(screen.getByText(/sending/i)).toBeTruthy();
+    await act(async () => { resolve({ ticket: { _id: 't1', status: 'open' }, message: { _id: 'm1', sender: 'owner', body: 'hello', clientMsgId: 'cid-1', createdAt: now() }, created: false }); });
+    expect(screen.getAllByText('hello').length).toBe(1);
+    expect(screen.queryByText(/sending/i)).toBeNull();
+  });
+
+  it('own socket echo after the POST response does not duplicate', async () => {
+    api.getOwnerChat.mockResolvedValue({ ticket: { _id: 't1', status: 'open' }, messages: [], supportHours: hours });
+    const m = { _id: 'm1', sender: 'owner', body: 'hello', clientMsgId: 'cid-1', createdAt: now() };
+    api.sendOwnerMessage.mockResolvedValue({ ticket: { _id: 't1', status: 'open' }, message: m, created: false });
+    ui(); await openIt();
+    type('hello'); send();
+    await waitFor(() => expect(screen.queryByText(/sending/i)).toBeNull());
+    act(() => handlers['support:message']({ ticketId: 't1', message: m }));
+    expect(screen.getAllByText('hello').length).toBe(1);
+  });
+
+  it('own socket echo BEFORE the POST response replaces the optimistic copy, no duplicate', async () => {
+    api.getOwnerChat.mockResolvedValue({ ticket: { _id: 't1', status: 'open' }, messages: [], supportHours: hours });
+    const m = { _id: 'm1', sender: 'owner', body: 'hello', clientMsgId: 'cid-1', createdAt: now() };
+    let resolve;
+    api.sendOwnerMessage.mockReturnValue(new Promise((r) => { resolve = r; }));
+    ui(); await openIt();
+    type('hello'); send();
+    act(() => handlers['support:message']({ ticketId: 't1', message: m }));
+    expect(screen.getAllByText('hello').length).toBe(1);
+    await act(async () => { resolve({ ticket: { _id: 't1', status: 'open' }, message: m, created: false }); });
+    expect(screen.getAllByText('hello').length).toBe(1);
+  });
+
+  it('a message sent from another device arrives via socket once', async () => {
+    api.getOwnerChat.mockResolvedValue({ ticket: { _id: 't1', status: 'open' }, messages: [], supportHours: hours });
+    ui(); await openIt();
+    const m = { _id: 'm7', sender: 'owner', senderName: 'Ravi', body: 'from phone', clientMsgId: 'other-device', createdAt: now() };
+    act(() => { handlers['support:message']({ ticketId: 't1', message: m }); handlers['support:message']({ ticketId: 't1', message: m }); });
+    expect(screen.getAllByText('from phone').length).toBe(1);
+  });
+
+  it('failed send keeps the bubble and Retry reuses the same clientMsgId', async () => {
+    api.getOwnerChat.mockResolvedValue({ ticket: { _id: 't1', status: 'open' }, messages: [], supportHours: hours });
+    api.sendOwnerMessage
+      .mockRejectedValueOnce(new Error('Network Error'))
+      .mockResolvedValueOnce({ ticket: { _id: 't1', status: 'open' }, message: { _id: 'm1', sender: 'owner', body: 'hello', clientMsgId: 'cid-1', createdAt: now() }, created: false });
+    ui(); await openIt();
+    type('hello'); send();
+    await waitFor(() => expect(screen.getByText(/not sent/i)).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: /retry/i }));
+    await waitFor(() => expect(api.sendOwnerMessage).toHaveBeenCalledTimes(2));
+    expect(api.sendOwnerMessage.mock.calls[1][1].clientMsgId).toBe('cid-1');
+    await waitFor(() => expect(screen.queryByText(/not sent/i)).toBeNull());
+    expect(screen.getAllByText('hello').length).toBe(1);
+  });
+
+  it('live admin message appends; ticket_updated to claimed shows who joined', async () => {
+    api.getOwnerChat.mockResolvedValue({ ticket: { _id: 't1', status: 'open' }, messages: [], supportHours: { open: true } });
+    ui(); await openIt();
+    await waitFor(() => expect(handlers['support:message']).toBeTruthy());
+    const m = { _id: 'm9', sender: 'admin', senderName: 'Asha', body: 'Hi, Asha here', createdAt: now() };
+    act(() => { handlers['support:message']({ ticketId: 't1', message: m }); handlers['support:message']({ ticketId: 't1', message: m }); });
+    expect(screen.getAllByText('Hi, Asha here').length).toBe(1);
+    act(() => handlers['support:ticket_updated']({ ticket: { _id: 't1', status: 'claimed', claimedByName: 'Asha' } }));
+    expect(screen.getByText(/asha from restrobomb joined/i)).toBeTruthy();
+  });
+
+  it('unread badge counts admin messages while closed', async () => {
+    api.getOwnerChat.mockResolvedValue({ ticket: { _id: 't1', status: 'claimed', claimedByName: 'A', ownerUnread: 0 }, messages: [], supportHours: hours });
+    ui();
+    await waitFor(() => expect(api.getOwnerChat).toHaveBeenCalled());
+    await waitFor(() => expect(handlers['support:message']).toBeTruthy());
+    act(() => handlers['support:message']({ ticketId: 't1', message: { _id: 'm1', sender: 'admin', body: 'hey', createdAt: now() } }));
+    expect(screen.getByRole('button', { name: /help/i }).textContent).toContain('1');
+  });
+
+  it('outside support hours says so up front but still allows sending', async () => {
+    api.getOwnerChat.mockResolvedValue({ ticket: null, messages: [], supportHours: { open: false, label: '09:00–21:00' } });
+    ui(); await openIt();
+    await waitFor(() => expect(screen.getByText(/09:00–21:00/)).toBeTruthy());
+    type('x');
+    expect(screen.getByRole('button', { name: /^send$/i }).disabled).toBe(false);
+  });
+
+  it('resolved shows still-need-help and rating; 5th star posts rating 5', async () => {
+    api.getOwnerChat.mockResolvedValue({ ticket: { _id: 't1', status: 'resolved' }, messages: [], supportHours: hours });
+    api.submitOwnerSatisfaction.mockResolvedValue({});
+    ui(); await openIt();
+    await waitFor(() => expect(screen.getByText(/still need help/i)).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: /rate 5 stars/i }));
+    await waitFor(() => expect(api.submitOwnerSatisfaction).toHaveBeenCalledWith('r1', 't1', 5));
+    expect(await screen.findByText(/thanks/i)).toBeTruthy();
+  });
+
+  it('body is capped at 2000 characters in the UI', async () => {
+    api.getOwnerChat.mockResolvedValue({ ticket: null, messages: [], supportHours: hours });
+    ui(); await openIt();
+    expect(screen.getByPlaceholderText(/type your question/i).getAttribute('maxlength')).toBe('2000');
+    type('x'.repeat(2500));
+    expect(screen.getByPlaceholderText(/type your question/i).value.length).toBe(2000);
+  });
+
+  describe('attachments', () => {
+    const png = (n = 'a.png') => new File(['x'], n, { type: 'image/png' });
+    const pick = (files) => fireEvent.change(document.querySelector('input[type="file"]'), { target: { files } });
+
+    beforeEach(() => {
+      api.getOwnerChat.mockResolvedValue({ ticket: { _id: 't1', status: 'open' }, messages: [], supportHours: hours });
+    });
+
+    it('uploads, shows a chip, and sends the urls with the message', async () => {
+      api.uploadOwnerAttachment.mockResolvedValue({ url: 'https://cdn/a.png' });
+      api.sendOwnerMessage.mockResolvedValue({ ticket: { _id: 't1', status: 'open' }, message: { _id: 'm1', sender: 'owner', body: 'see', clientMsgId: 'cid-1', attachments: [{ url: 'https://cdn/a.png', kind: 'image' }], createdAt: now() }, created: false });
+      ui(); await openIt();
+      pick([png()]);
+      await waitFor(() => expect(screen.getByAltText(/pending attachment/i)).toBeTruthy());
+      type('see'); send();
+      await waitFor(() => expect(api.sendOwnerMessage).toHaveBeenCalled());
+      expect(api.sendOwnerMessage.mock.calls[0][1].attachments).toEqual(['https://cdn/a.png']);
+    });
+
+    it('503 shows an attachments-unavailable message and does not crash', async () => {
+      api.uploadOwnerAttachment.mockRejectedValue({ response: { status: 503, data: { error: 'Attachment storage is not configured' } } });
+      ui(); await openIt();
+      pick([png()]);
+      expect(await screen.findByText(/attachments are unavailable/i)).toBeTruthy();
+      expect(screen.getByPlaceholderText(/type your question/i)).toBeTruthy();
+    });
+
+    it('413 shows a size message', async () => {
+      api.uploadOwnerAttachment.mockRejectedValue({ response: { status: 413 } });
+      ui(); await openIt();
+      pick([png()]);
+      expect(await screen.findByText(/5 MB/i)).toBeTruthy();
+    });
+
+    it('non-image is refused client-side without calling upload', async () => {
+      ui(); await openIt();
+      pick([new File(['x'], 'a.pdf', { type: 'application/pdf' })]);
+      expect(await screen.findByText(/png, jpg, webp or gif/i)).toBeTruthy();
+      expect(api.uploadOwnerAttachment).not.toHaveBeenCalled();
+    });
+
+    it('allows at most 3 attachments per message', async () => {
+      let n = 0;
+      api.uploadOwnerAttachment.mockImplementation(async () => ({ url: `https://cdn/${++n}.png` }));
+      ui(); await openIt();
+      pick([png('1.png'), png('2.png'), png('3.png'), png('4.png')]);
+      await waitFor(() => expect(screen.getAllByAltText(/pending attachment/i).length).toBe(3));
+      expect(api.uploadOwnerAttachment).toHaveBeenCalledTimes(3);
+      expect(screen.getByText(/up to 3/i)).toBeTruthy();
+    });
+  });
+});
