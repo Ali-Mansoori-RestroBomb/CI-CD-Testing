@@ -196,6 +196,19 @@ describe('support sockets', () => {
     asha.close();
   });
 
+  test('service stale event reaches the pool as pool:ticket_stale', async () => {
+    await SupportTicket.deleteMany({});
+    const asha = connectAdmin(adminCookie(ashaId, 'support', ['support_chat']));
+    await connected(asha);
+    const { ticket } = await svc.ownerSend({ restaurantId: String(new mongoose.Types.ObjectId()), user: owner, body: 'hi', clientMsgId: 'st1' });
+    await SupportTicket.collection.updateOne({ _id: ticket._id }, { $set: { createdAt: new Date(Date.now() - 11 * 60000) } });
+    const stale = once(asha, 'pool:ticket_stale');
+    assert.equal((await svc.findStaleOpen(10)).length, 1);
+    const { row } = await stale;
+    assert.equal(String(row._id ?? row.id), String(ticket._id));
+    asha.close();
+  });
+
   test('watch re-checks the claimant after joining (release between check and join)', async () => {
     await SupportTicket.deleteMany({});
     const asha = connectAdmin(adminCookie(ashaId, 'support', ['support_chat']));

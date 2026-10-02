@@ -5,9 +5,10 @@ import Restaurant from '../models/Restaurant.js';
  * One minute's work for the support chat: nudge about tickets nobody has
  * claimed, and close resolved ones past the reopen window.
  *
- * Alerting is OFF unless both `alertEmail` and `send` are given. In that case
- * stale tickets are NOT claimed (`staleAlertedAt` stays null) so that turning
- * email on later still alerts tickets that are already stale; `stale` is 0.
+ * The stale claim ALWAYS runs: it sets `staleAlertedAt` and emits the pool's
+ * `stale` event (pool row turns red) whether or not email is configured. The
+ * email goes out only when both `alertEmail` and `send` are given. Accepted:
+ * tickets already flagged before email is enabled get no email later.
  *
  * The claim in findStaleOpen is atomic per ticket, so concurrent sweeps send
  * one email per ticket. A failed send is logged and NOT retried — the claim is
@@ -18,9 +19,9 @@ import Restaurant from '../models/Restaurant.js';
  */
 export async function runSupportChatSweep({ now = new Date(), staleMinutes = 10, alertEmail, send } = {}) {
   let staleCount = 0;
+  const stale = await findStaleOpen(staleMinutes, now);
+  staleCount = stale.length;
   if (alertEmail && send) {
-    const stale = await findStaleOpen(staleMinutes, now);
-    staleCount = stale.length;
     for (const t of stale) {
       try {
         const r = await Restaurant.findById(t.restaurantId).select('name').lean();

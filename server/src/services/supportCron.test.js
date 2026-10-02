@@ -71,16 +71,18 @@ describe('supportCron', () => {
     assert.equal(sent.length, 3);
   });
 
-  test('alerting disabled: no send and staleAlertedAt stays null, so enabling later still alerts', async () => {
+  test('alerting disabled: still claims and emits stale once, sends nothing', async () => {
     const t = await staleChat('Spice Hut');
+    const events = [];
+    svc.setNotifier((event, payload) => events.push({ event, ...payload }));
     const sent = [];
-    const s = async (m) => sent.push(m);
-    assert.deepEqual(await sweep({ staleMinutes: 10, alertEmail: '', send: s }), { stale: 0, closed: 0 });
-    assert.deepEqual(await sweep({ staleMinutes: 10, alertEmail: 'ops@rb.com', send: undefined }), { stale: 0, closed: 0 });
+    try {
+      assert.deepEqual(await sweep({ staleMinutes: 10, alertEmail: '', send: async (m) => sent.push(m) }), { stale: 1, closed: 0 });
+      assert.deepEqual(await sweep({ staleMinutes: 10, alertEmail: '', send: async (m) => sent.push(m) }), { stale: 0, closed: 0 });
+    } finally { svc.setNotifier(() => {}); }
     assert.equal(sent.length, 0);
-    assert.equal((await SupportTicket.findById(t._id).lean()).staleAlertedAt ?? null, null);
-    assert.equal((await sweep({ staleMinutes: 10, alertEmail: 'ops@rb.com', send: s })).stale, 1);
-    assert.equal(sent.length, 1);
+    assert.ok((await SupportTicket.findById(t._id).lean()).staleAlertedAt);
+    assert.equal(events.filter((e) => e.event === 'stale').length, 1);
   });
 
   test('a failing send is logged, not thrown, and not retried', async () => {
