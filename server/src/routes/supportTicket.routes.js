@@ -2,15 +2,20 @@ import express from 'express';
 import { requireOwnerOrManager } from '../middleware/auth.middleware.js';
 import { requireActivePlan } from '../middleware/planFeatures.js';
 import { validateObjectId } from '../middleware/validateObjectId.js';
+import { requireOutletMatch } from './ops.routes.js';
 import * as ctrl from '../controllers/supportTicket.controller.js';
 
+// Per-route, not `router.use(validateObjectId(...))`: a pathless router.use runs
+// before `:restaurantId` is matched, so req.params is empty and it never fires
+// (see ops.routes.js). Without requireOutletMatch the owner of store A could
+// reach /restaurants/<B>/support/tickets*.
 const router = express.Router();
-router.use(validateObjectId('restaurantId', 'ticketId'));
+const gate = (...ids) => [validateObjectId('restaurantId', ...ids), ...requireOwnerOrManager, requireOutletMatch, requireActivePlan];
 
-router.post('/:restaurantId/support/tickets', requireOwnerOrManager, requireActivePlan, ctrl.createTicket);
-router.get('/:restaurantId/support/tickets', requireOwnerOrManager, requireActivePlan, ctrl.listTickets);
-router.get('/:restaurantId/support/tickets/:ticketId', requireOwnerOrManager, requireActivePlan, ctrl.getTicket);
-router.post('/:restaurantId/support/tickets/:ticketId/reply', requireOwnerOrManager, requireActivePlan, ctrl.replyToTicket);
-router.post('/:restaurantId/support/tickets/:ticketId/satisfaction', requireOwnerOrManager, requireActivePlan, ctrl.submitSatisfaction);
+router.post('/:restaurantId/support/tickets', ...gate(), ctrl.createTicket);
+router.get('/:restaurantId/support/tickets', ...gate(), ctrl.listTickets);
+router.get('/:restaurantId/support/tickets/:ticketId', ...gate('ticketId'), ctrl.getTicket);
+router.post('/:restaurantId/support/tickets/:ticketId/reply', ...gate('ticketId'), ctrl.replyToTicket);
+router.post('/:restaurantId/support/tickets/:ticketId/satisfaction', ...gate('ticketId'), ctrl.submitSatisfaction);
 
 export default router;
