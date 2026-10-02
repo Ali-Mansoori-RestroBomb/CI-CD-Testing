@@ -1,4 +1,5 @@
 import express from 'express';
+import rateLimit from 'express-rate-limit';
 import { requirePermission } from '../middleware/auth.middleware.js';
 import { validateObjectId } from '../middleware/validateObjectId.js';
 import { injectAuditHelper } from '../middleware/adminAudit.middleware.js';
@@ -17,6 +18,7 @@ import { globalSearch } from '../controllers/superadminSearch.controller.js';
 import * as finderInsights from '../controllers/finderInsights.controller.js';
 import * as groupAdmin from '../controllers/groupAdmin.controller.js';
 import * as marketingKitAdmin from '../controllers/marketingKit.superadmin.controller.js';
+import * as quickOnboarding from '../controllers/quickOnboarding.controller.js';
 
 const router = express.Router();
 router.use(validateObjectId('id'));
@@ -58,6 +60,19 @@ router.delete('/groups/:id/members/:mid', ...requirePermission('restaurants'), g
 router.post('/groups/:id/members/:mid/reactivate', ...requirePermission('restaurants'), groupAdmin.reactivateMember);
 router.post('/groups/:id/members/:mid/reset-password', ...requirePermission('restaurants'), groupAdmin.resetMemberPassword);
 router.get('/group-role-presets/:key', ...requirePermission('restaurants'), groupAdmin.getRolePreset);
+// Instant onboarding. Mints working logins, so: rate-limited per admin, audited
+// in the controller. `onboarding` (Sales) or `restaurants` admits.
+// Must stay above `/restaurants/:id` routers so `quick` is not read as an id.
+const quickCreateLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 20,
+  keyGenerator: (req) => `quick:${req.user?.id || req.ip}`,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many stores created in the last hour. Try again later.' },
+});
+router.post('/restaurants/quick', ...requirePermission('onboarding', 'restaurants'), quickCreateLimiter, quickOnboarding.quickCreate);
+router.get('/restaurants/quick/:id/status', ...requirePermission('onboarding', 'restaurants'), quickOnboarding.quickStatus);
 router.post('/restaurants', ...requirePermission('restaurants'), superadminController.createRestaurant);
 router.post('/marketing-kits', ...requirePermission('restaurants'), marketingKitAdmin.createMarketingKit);
 router.get('/marketing-kits/hot-leads', ...requirePermission('restaurants'), marketingKitAdmin.getHotLeads);
