@@ -30,4 +30,11 @@ export const ADMIN_PERMISSIONS = [
   'platform_health',
   'audit_log',
   'business_metrics',
+  // Instant onboarding (2026-10-02 spec): Sales can quick-create stores and
+  // reach QR PDFs / menu extraction for stores they created — nothing else
+  // that `restaurants` unlocks.
+  'onboarding',
+  // Support chat pool (2026-10-02 spec). Separate from support_queue so Sales
+  // can work chats without access to the customer-complaints queue.
+  'support_chat',
 ];

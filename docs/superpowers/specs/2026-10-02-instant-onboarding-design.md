@@ -176,7 +176,7 @@ Server work — one function, `quickCreateRestaurant` in a new
 1. Slug via existing `slugify` + `ensureUniqueSlug`.
 2. Plan: `{ tier: 'starter', billingInterval: 'monthly', isActive: false, trialEndsAt: now+14d, trialTableLimit: tableCount, tableLimitOverride: tableCount }`. Segment templates applied as in `createRestaurant` when `segment` is given.
 3. Password: `generateSecurePassword()` — but a **readable** variant (§6.4), because it will be read aloud and typed on a phone.
-4. `Restaurant.create(...)` with `owner.mustChangePassword: true`, `onboarding: { phase: 'menu', source: 'admin_quick', createdByAdmin }`, `settings.menuPending: true` (B4).
+4. `Restaurant.create(...)` with `owner.mustChangePassword: true`, `onboarding: { phase: 'menu', source: 'admin_quick', createdByAdmin }`.
 5. Tables `1..N` via `Table.insertMany`, each with its own `generateTableToken()` and `getQrUrlForToken()` — the token set **at insert**, for the reason already documented in `table.controller.js:create` (null `qrToken` + global unique index → E11000 under concurrency).
 6. `AuditLog`: `action: 'restaurant.quick_created'`, `targetType: 'restaurant'`, with table count. Never the password.
 7. If `ownerEmail` given and SMTP configured: send credentials email as today, fire-and-forget. The response does **not** wait for it.
@@ -228,21 +228,20 @@ password living a little longer. The flag stays set and the prompt returns at th
 ### 6.4 Readable passwords
 
 `generateSecurePassword(14)` produces strings that are miserable to read aloud. Add
-`generateReadablePassword()` in `services/auth.service.js`: **three words from a fixed
-~2,000-word list + two digits**, hyphen-joined (`tiger-mango-river-42`, ≈ 39 bits). Two
-words would be ≈ 28 bits — too low. 39 bits is acceptable here because login is
-rate-limited (`loginLimiter`) and the owner is prompted to change it on first sign-in.
+`generateReadablePassword()` in `services/auth.service.js`: **pronounceable CVCV chunks**
+(consonants `bdfghjkmnprstvwz` (16) × vowels `aeiou` (5), generating 6,400 combinations per chunk;
+three chunks + two digits = log2(6400³ × 100) ≈ 44.6 bits, hyphen-joined (`tamo-rike-basu-42`).
+44.6 bits exceeds the ≥ 38-bit bar and is acceptable here because login is rate-limited
+(`loginLimiter`) and the owner is prompted to change it on first sign-in. No data file required.
 Generated with `crypto.randomInt`, never `Math.random`.
 
 ## 7. Menu-pending state
 
 A zero-day store has no menu. Two surfaces need to handle that:
 
-- **Customer PWA.** `GET /public/...` menu resolution returns `menuPending: true` when
-  `settings.menuPending` is set and the restaurant has zero available items. The
-  PWA shows the restaurant name and "Menu coming soon — please order with staff." The flag is
-  cleared automatically the first time a menu item is created (in the menu item create path),
-  so nobody has to remember to turn ordering on.
+- **Customer PWA.** `GET /public/...` menu resolution returns `menuPending: true` whenever
+  the restaurant has zero menu items; there is no stored flag. The
+  PWA shows the restaurant name and "Menu coming soon — please order with staff."
 - **Owner dashboard.** `onboarding.phase: 'menu'` sends the owner straight to the existing
   `MenuFirst` step of `OnboardingWizard.jsx`, which already offers template, quick-add and
   CSV import.

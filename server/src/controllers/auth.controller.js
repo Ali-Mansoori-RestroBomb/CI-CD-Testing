@@ -509,7 +509,7 @@ async function adminLogin(req, res, next, { gate, backfillPermissions, cookieNam
         displayName: admin.displayName || admin.username,
         role: admin.role,
         permissions: admin.role === 'root'
-          ? ['dashboard', 'leads', 'restaurants', 'complaints', 'alerts', 'support_queue', 'payments', 'revenue', 'admin_management']
+          ? ['dashboard', 'leads', 'restaurants', 'complaints', 'alerts', 'support_queue', 'payments', 'revenue', 'admin_management', 'onboarding', 'support_chat']
           : (admin.permissions || []),
       },
       '8h'

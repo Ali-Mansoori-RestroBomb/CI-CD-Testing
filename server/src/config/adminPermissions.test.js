@@ -33,4 +33,10 @@ describe('admin permission vocabulary', () => {
   test('finder_analytics is grantable', () => {
     assert.ok(ADMIN_PERMISSIONS.includes('finder_analytics'));
   });
+
+  test('onboarding and support_chat are grantable', async () => {
+    const { ADMIN_PERMISSIONS } = await import('./adminPermissions.js');
+    assert.ok(ADMIN_PERMISSIONS.includes('onboarding'));
+    assert.ok(ADMIN_PERMISSIONS.includes('support_chat'));
+  });
 });
