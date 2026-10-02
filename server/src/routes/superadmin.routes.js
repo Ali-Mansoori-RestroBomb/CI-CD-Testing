@@ -1,6 +1,7 @@
 import express from 'express';
 import rateLimit from 'express-rate-limit';
 import { requirePermission } from '../middleware/auth.middleware.js';
+import { requireRestaurantsOrCreator } from '../middleware/creatorOrPermission.js';
 import { validateObjectId } from '../middleware/validateObjectId.js';
 import { injectAuditHelper } from '../middleware/adminAudit.middleware.js';
 import * as superadminController from '../controllers/superadmin.controller.js';
@@ -77,7 +78,7 @@ router.post('/restaurants', ...requirePermission('restaurants'), superadminContr
 router.post('/marketing-kits', ...requirePermission('restaurants'), marketingKitAdmin.createMarketingKit);
 router.get('/marketing-kits/hot-leads', ...requirePermission('restaurants'), marketingKitAdmin.getHotLeads);
 router.get('/marketing-kits/:restaurantId/readiness', validateObjectId('restaurantId'), ...requirePermission('restaurants'), marketingKitAdmin.getMarketingKitReadiness);
-router.get('/marketing-kits/:restaurantId/qr-pdfs', validateObjectId('restaurantId'), ...requirePermission('restaurants'), marketingKitAdmin.getMarketingKitQrPdf);
+router.get('/marketing-kits/:restaurantId/qr-pdfs', validateObjectId('restaurantId'), ...requireRestaurantsOrCreator('restaurantId'), marketingKitAdmin.getMarketingKitQrPdf);
 router.patch('/restaurants/:id/test-store', ...requirePermission('admin_management'), superadminController.toggleTestStore);
 router.use('/restaurants/:id/menu-extractions', menuExtractionRouter);
 router.use('/restaurants/:id', restaurantDetailRouter);

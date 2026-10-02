@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import multer from 'multer';
-import { requirePermission } from '../middleware/auth.middleware.js';
+import { requireRestaurantsOrCreator } from '../middleware/creatorOrPermission.js';
 import { resolveMime } from '../services/menuExtraction/mime.js';
 import * as ctrl from '../controllers/menuExtraction.controller.js';
 
@@ -41,7 +41,7 @@ function handleUpload(req, res, next) {
   });
 }
 
-const gate = [requireMenuExtractionEnabled, ...requirePermission('restaurants')];
+const gate = [requireMenuExtractionEnabled, ...requireRestaurantsOrCreator('id')];
 
 router.get('/', ...gate, ctrl.listJobs);
 router.post('/', ...gate, handleUpload, ctrl.createJob);
