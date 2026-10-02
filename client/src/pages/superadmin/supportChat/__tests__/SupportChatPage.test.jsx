@@ -105,4 +105,23 @@ describe('SupportChatPage', () => {
     expect(screen.getByText(/moved to Ravi/)).toBeTruthy();
     expect(screen.queryByText('Hello there')).toBeNull();
   });
+
+  it('pool:ticket_claimed for a claim that is mine does not land in claimedByOthers; /mine is refreshed', async () => {
+    const { container } = ui(); await screen.findByText('Spice Hub');
+    const calls = api.getMine.mock.calls.length;
+    api.getPool.mockResolvedValue({ open: [], claimedByOthers: [], online: [] });
+    act(() => socket.fire('pool:ticket_claimed', { row: row({ status: 'claimed', claimedBy: 'me1', claimedByName: 'Me' }) }));
+    // Synchronously, before the refetch lands: the optimistic update itself must not misfile it.
+    expect(screen.queryByText(/claimed by me/i)).toBeNull();
+    expect(container.textContent).not.toMatch(/With other admins/);
+    await waitFor(() => expect(api.getMine.mock.calls.length).toBe(calls + 1));
+  });
+
+  it('a deep link opens the Thread tab on mobile', async () => {
+    api.getMine.mockResolvedValue({ tickets: [row({ status: 'claimed', claimedBy: 'me1' })] });
+    api.getThread.mockResolvedValue({ ticket: { ...row({ status: 'claimed', claimedBy: 'me1' }), restaurant: { _id: 'r', name: 'Spice Hub' }, internalNotes: [] }, messages: [] });
+    ui('/superadmin/support-chat?ticket=t1');
+    expect(screen.getByRole('tab', { name: 'Thread' }).getAttribute('aria-selected')).toBe('true');
+    await screen.findByLabelText('Thread');
+  });
 });

@@ -56,7 +56,7 @@ describe('ThreadPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: /^send$/i }));
     expect(api.sendAdminMessage).toHaveBeenCalledWith('t1', { body: 'On it', clientMsgId: 'cid-1' });
     expect(screen.getAllByText('On it').length).toBe(1);
-    expect(screen.getByText(/sending/i)).toBeTruthy();
+    expect(screen.getByText('Sending…')).toBeTruthy();
     act(() => socket.fire('support:message', { ticketId: 't1', message: saved }));
     await act(async () => { resolve({ message: saved }); });
     expect(screen.getAllByText('On it').length).toBe(1);
@@ -161,5 +161,54 @@ describe('ThreadPanel', () => {
     ui(); await ready();
     fireEvent.change(screen.getByLabelText(/category/i), { target: { value: 'technical' } });
     await waitFor(() => expect(api.patchTicket).toHaveBeenCalledWith('t1', { category: 'technical' }));
+  });
+
+  it('deep link to a ticket that is not yours: 403 + refused watch keeps the summary, never "no longer yours"', async () => {
+    socket = makeSocket({ ack: { ok: false, error: 'claim first' } });
+    api.getThread.mockRejectedValue({ response: { status: 403, data: { error: 'nope' } } });
+    ui({ summary: { restaurantName: 'Zaika', claimedByName: 'Ravi', category: 'billing', priority: 'normal', status: 'claimed' } });
+    expect(await screen.findByText(/only a summary/i)).toBeTruthy();
+    await act(async () => {});
+    expect(screen.queryByText(/no longer yours/i)).toBeNull();
+    expect(onClosed).not.toHaveBeenCalled();
+    expect(screen.getByText(/only a summary/i)).toBeTruthy();
+  });
+
+  it('does not watch once the load came back 403', async () => {
+    api.getThread.mockRejectedValue({ response: { status: 403, data: { error: 'nope' } } });
+    ui();
+    await screen.findByText(/only a summary/i);
+    socket.emitWithAck.mockClear();
+    act(() => socket.fire('connect'));
+    expect(socket.emitWithAck).not.toHaveBeenCalled();
+  });
+
+  it('reconnect re-fetches the thread: the missed message appears once and pending bubbles survive', async () => {
+    ui(); await ready();
+    api.sendAdminMessage.mockReturnValue(new Promise(() => {})); // never settles: stays pending
+    fireEvent.change(screen.getByPlaceholderText(/reply/i), { target: { value: 'Still sending' } });
+    fireEvent.click(screen.getByRole('button', { name: /^send$/i }));
+    expect(screen.getByText('Still sending')).toBeTruthy();
+    api.getThread.mockResolvedValue({ ticket: ticket(), messages: [msg(), msg({ _id: 'm7', body: 'Sent while offline' })] });
+    api.getThread.mockClear();
+    act(() => socket.fire('connect'));
+    expect(await screen.findByText('Sent while offline')).toBeTruthy();
+    expect(api.getThread).toHaveBeenCalledWith('t1');
+    expect(screen.getAllByText('Sent while offline').length).toBe(1);
+    expect(screen.getAllByText('Help please').length).toBe(1);
+    expect(screen.getByText('Still sending')).toBeTruthy();
+    expect(screen.getByText('Sending…')).toBeTruthy();
+    expect(socket.emitWithAck).toHaveBeenCalledTimes(2); // re-watched too
+  });
+
+  it('watch uses a 5s timeout; a dropped ack does not close the thread and the next connect retries', async () => {
+    socket.emitWithAck.mockRejectedValueOnce(new Error('operation has timed out'));
+    ui(); await ready();
+    expect(socket.lastTimeout).toBe(5000);
+    await act(async () => {});
+    expect(onClosed).not.toHaveBeenCalled();
+    expect(screen.queryByText(/no longer yours/i)).toBeNull();
+    act(() => socket.fire('connect'));
+    await waitFor(() => expect(socket.emitWithAck).toHaveBeenCalledTimes(2));
   });
 });

@@ -27,8 +27,9 @@ export default function SupportChatPage() {
   const [mine, setMine] = useState([]);
   const [stale, setStale] = useState(() => new Set());
   const [closed, setClosed] = useState('');
-  const [tab, setTab] = useState('pool');
   const selected = params.get('ticket');
+  // A deep link on a phone must land on the thread, not the pool.
+  const [tab, setTab] = useState(() => (selected ? 'thread' : 'pool'));
 
   const refresh = useCallback(async () => {
     const [p, m] = await Promise.all([api.getPool(), api.getMine()]);
@@ -49,7 +50,9 @@ export default function SupportChatPage() {
       },
       'pool:ticket_updated': ({ row }) => setPool((p) => ({ ...p, open: p.open.map((r) => (r._id === row._id ? row : r)) })),
       'pool:ticket_claimed': ({ row }) => {
-        setPool((p) => ({ ...p, open: drop(p.open, row._id), claimedByOthers: upsert(p.claimedByOthers, row) }));
+        // My own claim belongs in /mine, never under "other admins".
+        const mineNow = !!user?.id && row.claimedBy === user.id;
+        setPool((p) => ({ ...p, open: drop(p.open, row._id), claimedByOthers: mineNow ? drop(p.claimedByOthers, row._id) : upsert(p.claimedByOthers, row) }));
         refreshQuiet(); // also reconciles /mine when this claim was ours
       },
       'pool:ticket_released': ({ row }) => {
@@ -69,7 +72,7 @@ export default function SupportChatPage() {
     };
     Object.entries(h).forEach(([ev, fn]) => socket.on(ev, fn));
     return () => Object.entries(h).forEach(([ev, fn]) => socket.off(ev, fn));
-  }, [socket, refreshQuiet]);
+  }, [socket, refreshQuiet, user?.id]);
 
   useEffect(() => {
     if (window.Notification?.permission === 'default') window.Notification.requestPermission?.();

@@ -55,6 +55,19 @@ function KanbanCard({ item, onClick }) {
   );
 }
 
+/**
+ * Query for the queue endpoint. Tickets have no escalated state and the server maps
+ * `escalated_or_awaiting` to every claimed ticket, so Escalated is a complaints-only view.
+ */
+export function buildQueueParams(filters) {
+  const params = {};
+  if (filters.status) params.status = filters.status;
+  if (filters.priority) params.priority = filters.priority;
+  if (filters.type) params.type = filters.type;
+  if (filters.status === 'escalated_or_awaiting') params.type = 'complaint';
+  return params;
+}
+
 /* ─── Kanban View ──────────────────────────── */
 function KanbanView({ items, onSelect }) {
   const columns = [
@@ -143,10 +156,7 @@ export default function SupportQueuePage() {
   const [selectedItem, setSelectedItem] = useState(null);
 
   const fetchQueue = useCallback(() => {
-    const params = {};
-    if (filters.status) params.status = filters.status;
-    if (filters.priority) params.priority = filters.priority;
-    if (filters.type) params.type = filters.type;
+    const params = buildQueueParams(filters);
     api.get('/superadmin/support-queue', { params })
       .then(({ data }) => setItems(data))
       .catch(() => {})

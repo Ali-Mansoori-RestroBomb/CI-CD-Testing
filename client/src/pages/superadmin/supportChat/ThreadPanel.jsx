@@ -67,41 +67,55 @@ export default function ThreadPanel({ ticketId, socket, me, summary, onClosed, o
 
   const markRead = useTrailingThrottle(() => { api.markAdminRead(ticketId)?.catch?.(() => {}); }, 1500);
 
-  // Load once per ticket. The server is the authority: a non-claimant gets 403 and sees only the summary.
-  useEffect(() => {
-    let cancelled = false;
-    api.getThread(ticketId).then((d) => {
-      if (cancelled) return;
-      setTicket(d.ticket);
+  // True once this panel has proved the ticket is ours (a thread load or a watch succeeded as claimant/root).
+  const everOurs = useRef(false);
+  // A watch the server refused before we knew either way; settled by whichever of the load/ack lands second.
+  const refused = useRef(false);
+
+  // Fetch the thread and fold it into what is on screen. Used for the first load and again after a reconnect
+  // (messages broadcast while the socket was down never arrive otherwise). The server is the authority: a
+  // non-claimant gets 403 and sees only the summary.
+  const fetchThread = useCallback(async (reconnect) => {
+    try {
+      const d = await api.getThread(ticketId);
+      if (!alive.current) return;
+      everOurs.current = true;
+      setTicket((t) => (reconnect && t ? { ...t, ...d.ticket } : d.ticket));
       setMessages((l) => mergeLoaded(l, d.messages || []));
       setLoading(false);
       markRead();
-    }).catch((err) => {
-      if (cancelled) return;
+      // The first watch was refused while we also loaded as claimant: the claim moved in between.
+      if (refused.current) close('lost');
+    } catch (err) {
+      if (!alive.current) return;
       setLoading(false);
-      if (err?.response?.status === 403) setForbidden(true);
-      else setNotice(err?.response?.data?.error || 'Could not load this chat.');
-    });
-    return () => { cancelled = true; };
-    // markRead is stable per mount; the ticket never changes for a mounted panel (page keys on it).
-  }, [ticketId]); // eslint-disable-line react-hooks/exhaustive-deps
+      if (err?.response?.status === 403) {
+        if (everOurs.current) close('lost'); else setForbidden(true);
+      } else if (!reconnect) setNotice(err?.response?.data?.error || 'Could not load this chat.');
+    }
+  }, [ticketId, close, markRead]);
 
-  // Watch the ticket's room. The ack can refuse: the server re-checks the claim after joining.
+  useEffect(() => { fetchThread(false); }, [fetchThread]);
+
+  // Watch the ticket's room. Not at all once the load said 403: that ticket was never ours.
   useEffect(() => {
-    if (!socket) return undefined;
+    if (!socket || forbidden) return undefined;
     let cancelled = false;
     const watch = async () => {
       try {
-        const ack = await socket.emitWithAck('support:watch', { ticketId });
-        if (!cancelled && ack && ack.ok === false) close('lost');
-      } catch { /* ack timeout: REST still enforces the claim */ }
+        const ack = await socket.timeout(5000).emitWithAck('support:watch', { ticketId });
+        if (cancelled || !ack) return;
+        if (ack.ok === true) { everOurs.current = true; refused.current = false; return; }
+        // Refused. Only "lost" if it was ours; otherwise the load decides (403 -> summary, 200 -> lost).
+        if (everOurs.current) close('lost'); else refused.current = true;
+      } catch { /* ack timed out: not confirmed, REST still enforces the claim; the next connect retries */ }
     };
     watch();
-    // Rooms do not survive a reconnect.
-    const onConnect = () => { watch(); };
+    // Rooms do not survive a reconnect, and anything said meanwhile was missed.
+    const onConnect = () => { watch(); fetchThread(true); };
     socket.on('connect', onConnect);
     return () => { cancelled = true; socket.off('connect', onConnect); socket.emit('support:unwatch', { ticketId }); };
-  }, [socket, ticketId, close]);
+  }, [socket, ticketId, forbidden, close, fetchThread]);
 
   useEffect(() => {
     if (!socket) return undefined;
