@@ -8,6 +8,8 @@ import { generateTableToken, getQrUrlForToken } from './qr.service.js';
 import { normalizePhone, isValidPhone } from '../utils/phone.js';
 import { applySegmentTemplate } from '../config/plans.js';
 import { deriveServiceModel } from '../utils/serviceModel.js';
+import { ownerEmailRegexExact } from '../utils/ownerEmail.js';
+import Session from '../models/Session.js';
 
 const SEGMENT_ENUM = Restaurant.schema.path('segment').enumValues;
 const TRIAL_DAYS = 14;
@@ -45,7 +47,7 @@ export async function quickCreateRestaurant(input, { adminId }) {
   const v = validate(input);
 
   if (v.email) {
-    if (await Restaurant.exists({ 'owner.email': v.email })) {
+    if (await Restaurant.exists({ 'owner.email': ownerEmailRegexExact(v.email) })) {
       throw new QuickOnboardingError(409, 'Email already registered');
     }
   } else if (await Restaurant.exists({ 'owner.phone': v.phone })) {
@@ -101,13 +103,49 @@ export async function quickCreateRestaurant(input, { adminId }) {
     }
   } catch (err) {
     // A store with no tables is worse than a retry. No transactions in this
-    // codebase, so undo by hand.
-    await Table.deleteMany({ restaurantId: restaurant._id });
-    await Restaurant.deleteOne({ _id: restaurant._id });
+    // codebase, so undo by hand. Each cleanup is attempted on its own and a
+    // cleanup failure is logged, never thrown — the caller must see the ORIGINAL
+    // error. Logs name the store id only (no owner fields, no password).
+    try {
+      await Table.deleteMany({ restaurantId: restaurant._id });
+    } catch (cleanupErr) {
+      console.error(`[quickOnboarding] ROLLBACK CLEANUP FAILED: tables for restaurant ${restaurant._id} were not removed:`, cleanupErr?.message);
+    }
+    try {
+      await Restaurant.deleteOne({ _id: restaurant._id });
+    } catch (cleanupErr) {
+      console.error(`[quickOnboarding] ROLLBACK CLEANUP FAILED: restaurant ${restaurant._id} was not removed (orphan store, remove by hand):`, cleanupErr?.message);
+    }
     throw err;
   }
 
   return { restaurant, tableCount: v.tableCount, password };
+}
+
+/**
+ * Issue a fresh one-time owner password (phone-only owners have no email reset).
+ * Stores only the hash, re-arms the first-login prompt and revokes every live
+ * owner session — the old password is in those tokens' blast radius. Staff
+ * sessions are untouched. Returns the plaintext once, for the caller's response.
+ */
+export async function resetOwnerPassword(restaurantId) {
+  const password = generateReadablePassword();
+  const passwordHash = await hashPassword(password);
+  const restaurant = await Restaurant.findOneAndUpdate(
+    { _id: restaurantId },
+    { $set: { 'owner.passwordHash': passwordHash, 'owner.mustChangePassword': true } },
+    { new: true, projection: { name: 1, slug: 1, 'owner.email': 1, 'owner.phone': 1 } },
+  ).lean();
+  if (!restaurant) return null;
+  // Owner sessions are written by createSession(token, restaurant._id, 'Restaurant', ...).
+  // Session's cache-invalidation plugin flushes authCache on this write, so a
+  // revoked token is refused on its next request.
+  await Session.updateMany(
+    { userId: restaurant._id, userModel: 'Restaurant', isRevoked: false },
+    { $set: { isRevoked: true, revokedAt: new Date() } },
+  );
+  const tableCount = await Table.countDocuments({ restaurantId: restaurant._id });
+  return { restaurant, tableCount, password };
 }
 
 export async function getQuickStatus(restaurantId) {

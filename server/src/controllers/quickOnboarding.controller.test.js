@@ -34,6 +34,8 @@ describe('quick onboarding controller', () => {
     assert.equal(credentials.shownOnce, true);
     assert.equal(credentials.loginUrl, 'https://app.example.com/login?u=9876543210');
     assert.equal(tables.count, 3);
+    assert.equal(tables.qrPdfUrl, `/api/v1/superadmin/restaurants/${restaurant._id}/table-qrs.pdf`);
+    assert.equal(res.headers['cache-control'], 'no-store');
     assert.ok(restaurant._id);
     assert.equal(restaurant.owner, undefined, 'owner subdoc (with hash) must not be returned');
     const audits = await AuditLog.find().lean();

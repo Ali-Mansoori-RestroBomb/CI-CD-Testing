@@ -80,6 +80,10 @@ router.get('/marketing-kits/hot-leads', ...requirePermission('restaurants'), mar
 router.get('/marketing-kits/:restaurantId/readiness', validateObjectId('restaurantId'), ...requirePermission('restaurants'), marketingKitAdmin.getMarketingKitReadiness);
 router.get('/marketing-kits/:restaurantId/qr-pdfs', validateObjectId('restaurantId'), ...requireRestaurantsOrCreator('restaurantId'), marketingKitAdmin.getMarketingKitQrPdf);
 router.patch('/restaurants/:id/test-store', ...requirePermission('admin_management'), superadminController.toggleTestStore);
+// Creator-or-`restaurants` follow-ups on a store. Above the `/restaurants/:id`
+// routers so those cannot shadow them.
+router.post('/restaurants/:restaurantId/reset-owner-password', validateObjectId('restaurantId'), ...requireRestaurantsOrCreator('restaurantId'), injectAuditHelper, quickOnboarding.resetOwnerPassword);
+router.get('/restaurants/:restaurantId/table-qrs.pdf', validateObjectId('restaurantId'), ...requireRestaurantsOrCreator('restaurantId'), quickOnboarding.tableQrsPdf);
 router.use('/restaurants/:id/menu-extractions', menuExtractionRouter);
 router.use('/restaurants/:id', restaurantDetailRouter);
 router.use('/support-queue', supportQueueRouter);

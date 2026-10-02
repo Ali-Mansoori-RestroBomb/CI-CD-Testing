@@ -94,6 +94,38 @@ describe('quickCreateRestaurant', () => {
     assert.equal(await Table.countDocuments(), 0);
   });
 
+  test('existing email in different case → 409 (case-insensitive like login)', async () => {
+    await Restaurant.create({ name: 'Old', slug: 'old', owner: { name: 'o', email: 'Mixed@X.com', phone: '9000000003', passwordHash: 'h' }, plan: { tier: 'starter' } });
+    await assert.rejects(
+      svc.quickCreateRestaurant(input({ ownerEmail: 'mixed@x.com' }), { adminId }),
+      (e) => e.status === 409
+    );
+  });
+
+  test('a failing cleanup still rethrows the ORIGINAL error and tries every cleanup', async () => {
+    const origInsert = Table.insertMany;
+    const origDeleteMany = Table.deleteMany;
+    let restaurantDeleteCalled = false;
+    const origDeleteOne = Restaurant.deleteOne;
+    Table.insertMany = async () => { throw new Error('boom-original'); };
+    Table.deleteMany = async () => { throw new Error('cleanup-failed'); };
+    Restaurant.deleteOne = function (...a) { restaurantDeleteCalled = true; return origDeleteOne.apply(this, a); };
+    const origErr = console.error;
+    const logged = [];
+    console.error = (...a) => { logged.push(a.map(String).join(' ')); };
+    let password;
+    try {
+      await assert.rejects(svc.quickCreateRestaurant(input(), { adminId }), /boom-original/);
+    } finally {
+      Table.insertMany = origInsert; Table.deleteMany = origDeleteMany; Restaurant.deleteOne = origDeleteOne;
+      console.error = origErr;
+    }
+    assert.ok(restaurantDeleteCalled, 'restaurant cleanup runs even when table cleanup throws');
+    assert.equal(await Restaurant.countDocuments(), 0);
+    assert.ok(logged.some((l) => /cleanup/i.test(l)), 'cleanup failure is logged');
+    assert.ok(!logged.some((l) => /passwordHash|\$2[aby]\$/.test(l)), 'no password material in logs');
+  });
+
   test('getQuickStatus reports booleans only', async () => {
     const { restaurant } = await svc.quickCreateRestaurant(input(), { adminId });
     const s = await svc.getQuickStatus(restaurant._id);
