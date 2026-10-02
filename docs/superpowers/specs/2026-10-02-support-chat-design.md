@@ -332,11 +332,12 @@ The ticket room is joined by an explicit, server-checked request rather than at 
 a release or reassign can `socketsLeave` the old claimant — the same revoke-through-room
 handle `kdsRoom` provides for paired screens.
 
-**Presence.** On connect/disconnect the namespace maintains a Redis set
-`support:online` (admin ids, with a 90 s TTL refreshed by heartbeat, like
-`printAgents[].lastSeenAt`). `GET /pool` returns the online list; the pool header shows
-"3 admins online (2 Tech, 1 Sales)". Claiming does **not** require being "online" in this
-sense — anyone logged in who clicks Claim is by definition present.
+**Presence.** Deviation from the original Redis design: there is no `support:online` Redis
+set. Online admins are `io.of('/admin').in('admin:support:pool').fetchSockets()` (which
+spans nodes through the Redis adapter), de-duplicated by `socket.data.adminId` so several
+tabs count once. `GET /pool` returns that list; the pool header shows "3 admins online
+(2 Tech, 1 Sales)". Claiming does **not** require being "online" in this sense — anyone
+logged in who clicks Claim is by definition present.
 
 ## 9. UI
 
