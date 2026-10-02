@@ -78,6 +78,7 @@ Requires `.env.e2e` in `e2e/` with `E2E_BASE_URL_DASHBOARD`, `E2E_BASE_URL_PWA`,
 - `PUBLIC_API_BASE_URL` / `API_BASE_URL` — embedded in pairing QR payload (falls back to `https://api.restrobomb.com`)
 - `DASHBOARD_BUNDLE_DIR` — where the built dashboard lives on this server (default `../client/dist`); the offline hub (print-agent-desktop) downloads it from `GET /print-agent/dashboard-bundle/*` while online and serves it from the counter PC's LAN during an outage
 - `MENU_EXTRACTION_ENABLED` — photo → menu extraction superadmin routes (default off → 404)
+- `SUPPORT_HOURS` — support chat hours shown to owners, `"HH:MM-HH:MM <IANA tz>"` (default `09:00-21:00 Asia/Kolkata`; informational, never blocks sending); `SUPPORT_STALE_MINUTES` — minutes an unclaimed chat waits before the stale flag (default 10); `SUPPORT_ALERT_EMAIL` — optional recipient of the stale-chat email (needs SMTP)
 
 **`sling-agentic-module/.env`**: `MONGODB_URI` (same as server), `DATABASE_URL` (Supabase PG), `ANTHROPIC_API_KEY`, `PRIMARY_MODEL` (e.g. `claude-haiku-4-5-20251001`).
 
@@ -323,6 +324,22 @@ Gated the same way as the rest of HR: the `hr` plan feature (Growth+) AND
 (`'Set the restaurant location before pairing a kiosk — the geofence has nothing to measure
 against'`) if `Restaurant.location.coordinates` isn't set — a kiosk paired without one would
 have every mark silently return `no_location`, enforcing nothing while looking like it works.
+
+### Support chat
+
+Spec: `docs/superpowers/specs/2026-10-02-support-chat-design.md`. Owners/managers chat from a pop-up (`SupportChatWidget`, owner/manager only, hidden on `/kitchen`, `/qsr-pos`, `/captain`, `/kds`); the first message creates a `SupportTicket` (`channel: 'chat'`) in one pool every `support_chat` admin sees on `/superadmin/support-chat`. **`supportChat.service.js` is the only writer of ticket status and `SupportMessage` rows** — claim is a conditional update on `{ status: 'open', claimedBy: null }`; `active` must mirror `status ∈ {open, claimed}` because the partial unique index `one_active_chat_per_restaurant` (`channel: 'chat', active: true`) keys on it. No admin may post before claiming (root excepted); any claimant may resolve. Internal notes live in `SupportTicket.internalNotes` and never reach an owner payload.
+
+**Owner routes are not plan-gated** (`supportChat.owner.routes.js`: `requireOwnerOrManager` + `requireOutletMatch`, deliberately no `requireActivePlan`) — a suspended store can still ask for help. Rating is `POST /restaurants/:rid/support/chat/satisfaction`; the legacy `.../support/tickets/:ticketId/satisfaction` keeps `requireActivePlan`. The legacy `/restaurants/:rid/support/tickets*` routes now carry `requireOutletMatch`, their tickets are `channel: 'form'`, and the legacy superadmin support-queue answers 409 `{ supportChatUrl }` to status/assignment changes (priority still patches there).
+
+**Owner payloads are whitelisted.** `ownerMessageView` / `ownerView` project everything an owner (or manager) receives — there is no admin `senderId` — and `support.socket.js` applies the same projection on the restaurant-room emit, so a socket never carries more than REST. Admin-only messages (`visibility: 'admin'`) are never emitted to the restaurant room.
+
+**Contact reveal** (`GET /superadmin/support-chat/:id/contact`) refuses once closed, answers `Cache-Control: no-store`, and is written with `AuditLog.create` directly (not `req.audit`, which swallows errors) so it fails closed: a failed audit is a 500 and nothing is revealed. Audit metadata holds field NAMES only, never the values. Never put phone/email in list or thread payloads.
+
+**Sockets are notify-only:** `support:${rid}` (owner/manager sessions only — never kitchen/cashier) and the `/admin` namespace (rb_auth cookie + `support_chat`), whose per-ticket room is joined by a server-checked `support:watch` and left on release/reassign. Presence = `fetchSockets()` on the pool room.
+
+**Cron** (`startSupportChatCron`, every minute, `supportCron.js`): flags tickets unclaimed past `SUPPORT_STALE_MINUTES` (default 10) — the sweep ALWAYS claims `staleAlertedAt` atomically per ticket and emits `pool:ticket_stale`; the email goes out only when `SUPPORT_ALERT_EMAIL` is set and SMTP is configured, carries no chat text or contact, and is not retried. Tickets flagged before email was enabled never get an email. It also closes resolved tickets after the 7-day reopen window. `SUPPORT_HOURS` (default `09:00-21:00 Asia/Kolkata`) only drives the owner's "we're online" notice.
+
+**Deploy:** run `cd server && node src/scripts/migrate-support-messages.js` once (embedded `messages[]` → `SupportMessage`, old status enum → `open|claimed|resolved|closed`, `channel: 'form'` on legacy tickets). Idempotent, safe to re-run after deploy. Until it runs, legacy tickets show no messages to owners.
 
 ### Instant onboarding
 
