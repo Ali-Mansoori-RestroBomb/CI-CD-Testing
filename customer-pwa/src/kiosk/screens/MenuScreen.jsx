@@ -222,6 +222,8 @@ export default function MenuScreen({
   onMyOrders,
   curatedItems = [],
   curatedLabel = 'Curated for you',
+  onBack,
+  orderTypeLabel,
 }) {
   const [activeCategory, setActiveCategory] = useState(null);
   const [query, setQuery] = useState('');
@@ -261,7 +263,7 @@ export default function MenuScreen({
 
   return (
     <div data-testid="kiosk-menu-screen" className="flex h-[100dvh] w-full flex-col overflow-hidden bg-stone-50">
-      <KioskHeader restaurant={restaurant} cartCount={cart?.count || 0} onCart={onViewCart} myOrdersCount={myOrdersCount} onMyOrders={onMyOrders} />
+      <KioskHeader restaurant={restaurant} onBack={onBack} orderTypeLabel={orderTypeLabel} onChangeOrderType={onBack} cartCount={cart?.count || 0} onCart={onViewCart} myOrdersCount={myOrdersCount} onMyOrders={onMyOrders} />
 
       {(showSuggestMe || showYourUsual) && (
         <div data-testid="kiosk-decide-chips" className="flex shrink-0 items-stretch gap-2.5 border-b border-stone-100 bg-white px-3.5 py-3">

@@ -222,6 +222,12 @@ export default function KioskApp({ mode = 'tablet' }) {
     window.location.href = '/';
   }, []);
 
+  // Both Dine-in and Takeaway on offer → the customer can go back and switch.
+  const canChangeOrderType = Boolean(config?.orderTypes?.dineIn && config?.orderTypes?.takeaway);
+  const orderTypeLabel = orderType === 'takeaway'
+    ? 'Takeaway'
+    : orderType === 'dine_in' ? (config?.dineInLabel || 'Dine-in') : undefined;
+
   const goTo = useCallback((nextStage) => {
     if (!STAGES.includes(nextStage)) return;
     setStage(nextStage);
@@ -696,6 +702,10 @@ export default function KioskApp({ mode = 'tablet' }) {
             restaurant={config?.restaurant}
             orderTypes={config?.orderTypes}
             dineInLabel={config?.dineInLabel}
+            current={orderType}
+            // Came back from the menu to change the type: Back returns there with
+            // the cart and the type untouched.
+            onBack={orderType ? () => goTo('menu') : undefined}
             onPick={(type) => {
               setOrderType(type);
               goTo('menu');
@@ -723,6 +733,11 @@ export default function KioskApp({ mode = 'tablet' }) {
             onMyOrders={mode === 'phone' ? (() => { refreshMyOrders(); setShowMyOrders(true); }) : undefined}
             curatedItems={mode === 'phone' ? curated : []}
             curatedLabel={curatedLabel}
+            // Back to "How would you like to enjoy your meal?" — the cart is kept,
+            // so a wrong Dine-in/Takeaway tap is a one-tap fix. Only offered when
+            // there is a choice to change.
+            onBack={canChangeOrderType ? () => goTo('orderType') : undefined}
+            orderTypeLabel={canChangeOrderType ? orderTypeLabel : undefined}
           />
           {showMoodSheet && (
             <MoodSheet

@@ -44,14 +44,18 @@ const TILES = [
   },
 ];
 
-export default function OrderTypeScreen({ restaurant, orderTypes, onPick, dineInLabel }) {
+/**
+ * `current`: the type already picked when the customer came BACK from the menu
+ * to change it — that tile is marked. `onBack` returns to the menu unchanged.
+ */
+export default function OrderTypeScreen({ restaurant, orderTypes, onPick, dineInLabel, current = null, onBack }) {
   const tiles = TILES.filter((tile) => orderTypes?.[tile.key]).map((tile) =>
     tile.key === 'dineIn' && dineInLabel ? { ...tile, label: dineInLabel } : tile
   );
 
   return (
     <div data-testid="kiosk-order-type-screen" className="flex min-h-screen w-full flex-col bg-stone-50">
-      <KioskHeader restaurant={restaurant} />
+      <KioskHeader restaurant={restaurant} onBack={onBack} />
       <div className="relative flex flex-1 flex-col items-center justify-center gap-8 px-6 py-10">
       <KioskDoodles />
       <p className="relative z-10 text-2xl font-bold tracking-tight text-stone-900 sm:text-4xl">How would you like to enjoy your meal?</p>
@@ -62,10 +66,12 @@ export default function OrderTypeScreen({ restaurant, orderTypes, onPick, dineIn
             type="button"
             data-testid={tile.testId}
             onClick={() => onPick(tile.value)}
-            className="flex min-h-[220px] flex-col items-center justify-center gap-4 rounded-3xl border border-gray-200 bg-white p-8 text-gray-900 shadow-widget transition-transform active:scale-95"
+            aria-pressed={current === tile.value ? 'true' : undefined}
+            className={`flex min-h-[220px] flex-col items-center justify-center gap-4 rounded-3xl border bg-white p-8 text-gray-900 shadow-widget transition-transform active:scale-95 ${current === tile.value ? 'border-primary-600 ring-2 ring-primary-600' : 'border-gray-200'}`}
           >
             <span className="text-primary-600">{tile.icon}</span>
             <span className="text-xl font-extrabold sm:text-2xl">{tile.label}</span>
+            {current === tile.value && <span className="text-sm font-semibold text-primary-600">Current choice</span>}
           </button>
         ))}
       </div>
