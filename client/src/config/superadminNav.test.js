@@ -140,3 +140,27 @@ describe('superadmin nav registry', () => {
     expect(new Set(ranks).size).toBe(ranks.length);
   });
 });
+
+describe('any-of permission (Quick create)', () => {
+  const onboardingOnly = { role: 'sales', permissions: ['onboarding'] };
+  const restaurantsOnly = { role: 'support', permissions: ['restaurants'] };
+  const neither = { role: 'support', permissions: ['dashboard'] };
+
+  it('is reachable and visible with onboarding alone', () => {
+    expect(canAccess(onboardingOnly, '/superadmin/restaurants/quick')).toBe(true);
+    expect(canAccess(onboardingOnly, '/superadmin/restaurants/quick/abc/menu')).toBe(true);
+    const links = navGroupsForUser(onboardingOnly).flatMap((g) => g.links.map((l) => l.to));
+    expect(links).toContain('/superadmin/restaurants/quick');
+    expect(canAccess(onboardingOnly, '/superadmin/restaurants')).toBe(false);
+  });
+
+  it('is reachable and visible with restaurants alone', () => {
+    expect(canAccess(restaurantsOnly, '/superadmin/restaurants/quick')).toBe(true);
+    const links = navGroupsForUser(restaurantsOnly).flatMap((g) => g.links.map((l) => l.to));
+    expect(links).toContain('/superadmin/restaurants/quick');
+  });
+
+  it('is denied with neither', () => {
+    expect(canAccess(neither, '/superadmin/restaurants/quick')).toBe(false);
+  });
+});

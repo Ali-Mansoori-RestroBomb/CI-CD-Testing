@@ -84,7 +84,9 @@ describe('nav registry vs router', () => {
    * should fail this test, not be silently skipped.
    */
   it('every routed destination appears in the registry (except the parameterised detail route)', () => {
-    const ALLOWLIST = new Set(['/superadmin/restaurants/:id']);
+    // restaurants/quick/:id/menu likewise inherits its any-of permission from the
+    // /superadmin/restaurants/quick entry by prefix.
+    const ALLOWLIST = new Set(['/superadmin/restaurants/:id', '/superadmin/restaurants/quick/:id/menu']);
     const routed = allRoutedSuperadminPaths();
     const registryPaths = new Set(SUPERADMIN_NAV.map((e) => e.to));
 

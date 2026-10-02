@@ -153,7 +153,7 @@ export async function listRestaurants(req, res, next) {
     const [total, restaurants] = await Promise.all([
       Restaurant.countDocuments(filter),
       Restaurant.find(filter)
-        .select('name slug owner.name owner.email owner.phone city segment plan isTestStore isSuspended suspendedAt warningCount lastWarningAt healthScore paymentStatus ownerLastLoginAt createdAt')
+        .select('name slug owner.name owner.email owner.phone city segment plan isTestStore isSuspended suspendedAt warningCount lastWarningAt healthScore paymentStatus ownerLastLoginAt createdAt onboarding.source onboarding.firstOwnerLoginAt')
         .sort(sort)
         .skip(skip)
         .limit(limit)

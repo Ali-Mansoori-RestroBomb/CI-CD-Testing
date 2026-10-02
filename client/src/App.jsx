@@ -58,6 +58,8 @@ const SupportQueuePage = lazy(() => import('./pages/superadmin/SupportQueuePage.
 const AlertsPage = lazy(() => import('./pages/superadmin/AlertsPage.jsx'));
 const LeadsPage = lazy(() => import('./pages/superadmin/LeadsPage.jsx'));
 const CreateRestaurantPage = lazy(() => import('./pages/superadmin/CreateRestaurantPage.jsx'));
+const QuickCreatePage = lazy(() => import('./pages/superadmin/QuickCreatePage.jsx'));
+const QuickMenuPage = lazy(() => import('./pages/superadmin/QuickMenuPage.jsx'));
 const CreateMarketingKitPage = lazy(() => import('./pages/superadmin/CreateMarketingKitPage.jsx'));
 const MarketingKitLeadsPage = lazy(() => import('./pages/superadmin/MarketingKitLeadsPage.jsx'));
 const RestaurantsPage = lazy(() => import('./pages/superadmin/RestaurantsPage.jsx'));
@@ -345,6 +347,8 @@ function App() {
         <Route path="/superadmin" element={<SuperadminLayout />}>
           <Route index element={<SuperadminDashboard />} />
           <Route path="restaurants/new" element={<CreateRestaurantPage />} />
+          <Route path="restaurants/quick" element={<QuickCreatePage />} />
+          <Route path="restaurants/quick/:id/menu" element={<QuickMenuPage />} />
           <Route path="marketing-kits/new" element={<CreateMarketingKitPage />} />
           <Route path="marketing-kits/leads" element={<MarketingKitLeadsPage />} />
           <Route path="restaurants" element={<RestaurantsPage />} />

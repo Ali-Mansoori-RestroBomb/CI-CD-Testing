@@ -461,13 +461,21 @@ export default function RestaurantsPage() {
             {activeFilterCount > 0 && <span className="ml-1.5 text-primary-500">{activeFilterCount} filter{activeFilterCount > 1 ? 's' : ''}</span>}
           </p>
         </div>
-        <button
-          onClick={() => navigate('/superadmin/restaurants/new')}
-          className="flex h-9 items-center gap-2 rounded-full bg-gray-900 px-5 text-[13px] font-medium text-white transition-all hover:bg-gray-800 hover:shadow-lg hover:shadow-gray-900/20 active:scale-[0.97]"
-        >
-          <svg width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" d="M12 4.5v15m7.5-7.5h-15" /></svg>
-          Add Restaurant
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => navigate('/superadmin/restaurants/new')}
+            className="flex h-9 items-center rounded-full border border-gray-200 px-5 text-[13px] font-medium text-gray-700 transition hover:bg-gray-50"
+          >
+            Full setup
+          </button>
+          <button
+            onClick={() => navigate('/superadmin/restaurants/quick')}
+            className="flex h-9 items-center gap-2 rounded-full bg-gray-900 px-5 text-[13px] font-medium text-white transition-all hover:bg-gray-800 hover:shadow-lg hover:shadow-gray-900/20 active:scale-[0.97]"
+          >
+            <svg width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" d="M12 4.5v15m7.5-7.5h-15" /></svg>
+            Quick create
+          </button>
+        </div>
       </div>
 
       {/* Error */}
@@ -600,6 +608,9 @@ export default function RestaurantsPage() {
                               {r.owner?.email && <span className="truncate max-w-[180px]">{r.owner.email}</span>}
                               {r.city && <><span className="text-gray-200">·</span><span>{r.city}</span></>}
                               {r.segment && <SegmentChip segment={r.segment} />}
+                              {r.onboarding?.source === 'admin_quick' && !r.onboarding?.firstOwnerLoginAt && Date.now() - new Date(r.createdAt) > 86400000 && (
+                                <span className="rounded bg-amber-100 px-1.5 text-xs text-amber-800">Never logged in</span>
+                              )}
                             </div>
                           </div>
                         </div>

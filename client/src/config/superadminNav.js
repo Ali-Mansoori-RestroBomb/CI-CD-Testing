@@ -36,6 +36,9 @@ export const SUPERADMIN_NAV = [
 
   { to: '/superadmin/restaurants', label: 'Restaurants', icon: IconShoppingBag, group: 'Stores', permission: 'restaurants', mobileRank: 40 },
   { to: '/superadmin/restaurants/new', permission: 'restaurants', navHidden: true },
+  // Array permission = any-of. Sales holds only `onboarding`; support holds `restaurants`.
+  // Also gates /restaurants/quick/:id/menu by prefix.
+  { to: '/superadmin/restaurants/quick', label: 'Quick create', icon: IconShoppingBag, group: 'Stores', permission: ['onboarding', 'restaurants'] },
   { to: '/superadmin/groups', label: 'Chains', icon: IconLayers, group: 'Stores', permission: 'restaurants' },
   { to: '/superadmin/marketing-kits/leads', label: 'Kit Upsell Leads', icon: IconUpsell, group: 'Stores', permission: 'restaurants' },
   { to: '/superadmin/marketing-kits/new', permission: 'restaurants', navHidden: true },
@@ -73,7 +76,9 @@ const GROUP_ORDER = ['Overview', 'Stores', 'Support', 'Growth', 'Money', 'Insigh
 function hasPermission(user, permission) {
   if (!user) return false;
   if (user.role === 'root') return true;
-  return (user.permissions || []).includes(permission);
+  const held = user.permissions || [];
+  // An array means any-of.
+  return Array.isArray(permission) ? permission.some((p) => held.includes(p)) : held.includes(permission);
 }
 
 /**

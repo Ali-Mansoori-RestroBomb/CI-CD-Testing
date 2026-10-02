@@ -89,3 +89,9 @@
 @media (prefers-reduced-motion: reduce) {
   .snake-border::before { animation: none; background: #ef4444; }
 }
+
+@media print {
+  body * { visibility: hidden; }
+  .credentials-card, .credentials-card * { visibility: visible; }
+  .credentials-card { position: absolute; left: 0; top: 0; width: 105mm; }
+}
