@@ -63,6 +63,43 @@ describe('owner first login', () => {
     assert.equal(relog.body.mustChangePassword, false);
   });
 
+  test('set-password after the flag is cleared requires the current password', async () => {
+    const { password } = await quick();
+    const agent = supertest.agent(app);
+    await agent.post('/login').send({ email: '9876543210', password });
+    const first = await agent.post('/owner/set-password').send({ newPassword: 'first-pass-1' });
+    assert.equal(first.status, 200);
+    // Flag is now false: a stolen cookie / counter tablet must not replace it.
+    const missing = await agent.post('/owner/set-password').send({ newPassword: 'hijack-pass-1' });
+    assert.equal(missing.status, 400);
+    const wrong = await agent.post('/owner/set-password').send({ newPassword: 'hijack-pass-1', currentPassword: 'nope-nope' });
+    assert.equal(wrong.status, 401);
+    const still = await supertest(app).post('/login').send({ email: '9876543210', password: 'first-pass-1' });
+    assert.equal(still.status, 200, 'refused attempts must not change the password');
+    const ok = await agent.post('/owner/set-password').send({ newPassword: 'second-pass-1', currentPassword: 'first-pass-1' });
+    assert.equal(ok.status, 200);
+    const relog = await supertest(app).post('/login').send({ email: '9876543210', password: 'second-pass-1' });
+    assert.equal(relog.status, 200);
+  });
+
+  test('set-password while the flag is true needs no current password', async () => {
+    const { password } = await quick();
+    const agent = supertest.agent(app);
+    await agent.post('/login').send({ email: '9876543210', password });
+    const ok = await agent.post('/owner/set-password').send({ newPassword: 'fresh-pass-1' });
+    assert.equal(ok.status, 200);
+  });
+
+  test('set-password email clash is case-insensitive', async () => {
+    const { hashPassword } = await import('../services/auth.service.js');
+    await Restaurant.create({ name: 'Other', slug: 'other', owner: { name: 'o', email: 'Taken@X.com', phone: '9000000002', passwordHash: await hashPassword('pw-123456') }, plan: { tier: 'starter' } });
+    const { password } = await quick();
+    const agent = supertest.agent(app);
+    await agent.post('/login').send({ email: '9876543210', password });
+    const res = await agent.post('/owner/set-password').send({ newPassword: 'fresh-pass-1', email: 'taken@x.com' });
+    assert.equal(res.status, 409);
+  });
+
   test('self-registered owner gets mustChangePassword false', async () => {
     const { hashPassword } = await import('../services/auth.service.js');
     await Restaurant.create({ name: 'S', slug: 's', owner: { name: 'o', email: 's@x.com', phone: '9000000001', passwordHash: await hashPassword('pw-123456') }, plan: { tier: 'starter' } });

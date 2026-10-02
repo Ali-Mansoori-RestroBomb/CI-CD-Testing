@@ -13,6 +13,7 @@ import { isEmailConfigured, sendPasswordResetOtp } from '../services/email.servi
 import { applySegmentTemplate } from '../config/plans.js';
 import { normalizePhoneForLookup } from '../models/Customer.js';
 import { normalizePhone } from '../utils/phone.js';
+import { ownerEmailRegexExact } from '../utils/ownerEmail.js';
 import { UAParser } from 'ua-parser-js';
 import Session from '../models/Session.js';
 import { setAuthCookie, AUTH_COOKIE, CMS_AUTH_COOKIE } from '../services/cookieAuth.js';
@@ -27,13 +28,6 @@ const DUMMY_HASH = '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy
 
 /** Shape-check for an id arriving from the client, before it reaches a query. */
 const OBJECT_ID_RE = /^[a-f\d]{24}$/i;
-
-/** Case-insensitive exact match for owner email (stored casing may vary). */
-function ownerEmailRegexExact(emailRaw) {
-  const trimmed = String(emailRaw).trim();
-  const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`^${escaped}$`, 'i');
-}
 
 function ownerOnboardingPhaseDoc(doc) {
   if (!doc?.onboarding?.phase) return 'live';
@@ -220,8 +214,9 @@ export async function login(req, res, next) {
     if (restaurant) {
       ownerMatch = await comparePassword(password, restaurant.owner?.passwordHash || DUMMY_HASH);
     } else {
-      // Strips +91 / leading 0 so a formatted number finds the 10-digit stored one;
-      // the digits-only form is kept as an alternative for rows stored that way.
+      // Strips +91 / leading 0 so a formatted number finds the 10-digit stored one
+      // (utils/phone.js). Customer.normalizePhoneForLookup is digits-only — NOT the
+      // same function — and is kept as an alternative for rows stored that way.
       const phoneNorm = normalizePhone(email);
       const phoneDigits = normalizePhoneForLookup(email);
       if (phoneNorm) {
@@ -766,12 +761,30 @@ export async function kitchenLogin(req, res) {
   res.status(501).json({ error: 'Kitchen login in Phase 2' });
 }
 
-/** POST /auth/owner/set-password — owner replaces an admin-generated password; may add an email. */
+/**
+ * POST /auth/owner/set-password — owner replaces an admin-generated password; may add an email.
+ *
+ * Without a current password this is only allowed while `owner.mustChangePassword`
+ * is true (the admin-issued password the owner has not replaced yet). After that a
+ * signed-in counter tablet or a stolen cookie must not be able to lock the real
+ * owner out, so the current password is required — same rule as changeAdminPassword.
+ */
 export async function setOwnerPassword(req, res, next) {
   try {
-    const { newPassword, email } = req.body || {};
+    const { newPassword, email, currentPassword } = req.body || {};
     if (typeof newPassword !== 'string' || newPassword.length < 8) {
       return res.status(400).json({ error: 'Password must be at least 8 characters' });
+    }
+    const owner = await Restaurant.findById(req.user.restaurantId)
+      .select('owner.mustChangePassword owner.passwordHash')
+      .lean();
+    if (!owner) return res.status(404).json({ error: 'Restaurant not found' });
+    if (owner.owner?.mustChangePassword !== true) {
+      if (typeof currentPassword !== 'string' || !currentPassword) {
+        return res.status(400).json({ error: 'currentPassword required' });
+      }
+      const match = await comparePassword(currentPassword, owner.owner?.passwordHash || DUMMY_HASH);
+      if (!match) return res.status(401).json({ error: 'Current password incorrect' });
     }
     const set = {
       'owner.passwordHash': await hashPassword(newPassword),
@@ -780,12 +793,17 @@ export async function setOwnerPassword(req, res, next) {
     const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
     if (cleanEmail) {
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) return res.status(400).json({ error: 'Email looks wrong' });
-      const taken = await Restaurant.exists({ 'owner.email': cleanEmail, _id: { $ne: req.user.restaurantId } });
+      const taken = await Restaurant.exists({ 'owner.email': ownerEmailRegexExact(cleanEmail), _id: { $ne: req.user.restaurantId } });
       if (taken) return res.status(409).json({ error: 'Email already registered' });
       set['owner.email'] = cleanEmail;
     }
-    const r = await Restaurant.updateOne({ _id: req.user.restaurantId }, { $set: set });
-    if (!r.matchedCount) return res.status(404).json({ error: 'Restaurant not found' });
+    // Conditional on what was checked above, so a concurrent change between the
+    // read and this write cannot be skipped past (flag cleared, or hash replaced).
+    const guard = owner.owner?.mustChangePassword === true
+      ? { 'owner.mustChangePassword': true }
+      : { 'owner.passwordHash': owner.owner?.passwordHash };
+    const r = await Restaurant.updateOne({ _id: req.user.restaurantId, ...guard }, { $set: set });
+    if (!r.matchedCount) return res.status(409).json({ error: 'Password was changed meanwhile. Please try again.' });
     res.json({ ok: true });
   } catch (err) {
     if (err?.code === 11000) return res.status(409).json({ error: 'Email already registered' });
