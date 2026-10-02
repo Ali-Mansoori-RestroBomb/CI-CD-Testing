@@ -38,6 +38,8 @@ export const PERMISSIONS = [
   { key: 'platform_health', label: 'Platform Health', desc: 'System health, aggregator health, WhatsApp' },
   { key: 'audit_log', label: 'Audit Log', desc: 'View the admin audit trail' },
   { key: 'business_metrics', label: 'Business Metrics', desc: 'Platform-wide usage and revenue metrics' },
+  { key: 'onboarding', label: 'Quick onboarding', desc: 'Quick-create stores; QR PDFs and menu-from-photos for stores they created' },
+  { key: 'support_chat', label: 'Support chat', desc: 'Claim and answer restaurant support chats' },
   { key: 'admin_management', label: 'Admin Management', desc: 'Create and manage admins' },
   { key: 'content', label: 'Website — write', desc: 'Edit blog posts and page SEO, and submit them for review' },
   { key: 'content_publish', label: 'Website — publish', desc: 'Approve, publish, unpublish and roll back the site' },
@@ -45,7 +47,7 @@ export const PERMISSIONS = [
 
 const ROLE_PRESETS = {
   support: ['dashboard', 'restaurants', 'complaints', 'alerts', 'support_queue'],
-  sales: ['dashboard', 'leads', 'restaurants'],
+  sales: ['dashboard', 'leads', 'restaurants', 'onboarding'],
 };
 
 function AdminAvatar({ name, role, isActive }) {
