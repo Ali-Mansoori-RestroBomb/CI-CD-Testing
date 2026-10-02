@@ -44,6 +44,8 @@ export const SUPERADMIN_NAV = [
   { to: '/superadmin/marketing-kits/new', permission: 'restaurants', navHidden: true },
 
   { to: '/superadmin/support', label: 'Support Queue', icon: IconSupport, group: 'Support', permission: 'support_queue', mobileRank: 20 },
+  // No mobileRank: the support tab slot stays with the queue; ranks must be globally unique.
+  { to: '/superadmin/support-chat', label: 'Support Chat', icon: IconSupport, group: 'Support', permission: 'support_chat' },
   { to: '/superadmin/complaints', label: 'Complaints', icon: IconComplaints, group: 'Support', permission: 'complaints', mobileRank: 70 },
   { to: '/superadmin/alerts', label: 'Alerts', icon: IconNotifications, group: 'Support', permission: 'alerts', mobileRank: 30 },
 

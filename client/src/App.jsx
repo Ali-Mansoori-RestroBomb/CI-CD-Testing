@@ -56,6 +56,7 @@ const RidersPage = lazy(() => import('./pages/owner/RidersPage.jsx'));
 const OrdersPage = lazy(() => import('./pages/owner/OrdersPage.jsx'));
 const ComplaintsQueue = lazy(() => import('./pages/superadmin/ComplaintsQueue.jsx'));
 const SupportQueuePage = lazy(() => import('./pages/superadmin/SupportQueuePage.jsx'));
+const SupportChatPage = lazy(() => import('./pages/superadmin/SupportChatPage.jsx'));
 const AlertsPage = lazy(() => import('./pages/superadmin/AlertsPage.jsx'));
 const LeadsPage = lazy(() => import('./pages/superadmin/LeadsPage.jsx'));
 const CreateRestaurantPage = lazy(() => import('./pages/superadmin/CreateRestaurantPage.jsx'));
@@ -357,6 +358,7 @@ function App() {
           <Route path="restaurants/:id" element={<RestaurantDetailPage />} />
           <Route path="complaints" element={<ComplaintsQueue />} />
           <Route path="support" element={<SupportQueuePage />} />
+          <Route path="support-chat" element={<SupportChatPage />} />
           <Route path="alerts" element={<AlertsPage />} />
           <Route path="pipeline" element={<PipelinePage />} />
           <Route path="payments" element={<PaymentsPage />} />

@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import api from '../../api/axiosInstance.js';
 import SlaIndicator from '../../components/superadmin/SlaIndicator.jsx';
 import HealthBadge from '../../components/superadmin/HealthBadge.jsx';
@@ -22,6 +23,7 @@ function elapsed(d) {
 }
 
 export default function SupportDetailDrawer({ item, onClose, onUpdated }) {
+  const navigate = useNavigate();
   const [detail, setDetail] = useState(null);
   const [loading, setLoading] = useState(true);
   const [noteBody, setNoteBody] = useState('');
@@ -31,6 +33,7 @@ export default function SupportDetailDrawer({ item, onClose, onUpdated }) {
   const [resolutionSummary, setResolutionSummary] = useState('');
 
   const isTicket = item.type === 'ticket';
+  const isChat = isTicket && (detail?.channel || item.channel) === 'chat';
   const basePath = `/superadmin/support-queue/${isTicket ? 'tickets' : 'complaints'}/${item._id}`;
 
   const fetchDetail = () => {
@@ -42,13 +45,20 @@ export default function SupportDetailDrawer({ item, onClose, onUpdated }) {
 
   useEffect(() => { fetchDetail(); }, [item._id]);
 
+  // Ticket status and assignment moved to Support Chat; the server answers 409 { supportChatUrl }.
+  const sendToSupportChat = (err) => {
+    const url = err?.response?.status === 409 && err.response.data?.supportChatUrl;
+    if (url) navigate(url);
+    return !!url;
+  };
+
   const handleStatusChange = async (status) => {
     setSaving(true);
     try {
       await api.patch(basePath, { status });
       fetchDetail();
       onUpdated?.();
-    } catch { /* ignore */ }
+    } catch (err) { sendToSupportChat(err); }
     finally { setSaving(false); }
   };
 
@@ -63,7 +73,7 @@ export default function SupportDetailDrawer({ item, onClose, onUpdated }) {
       await api.patch(basePath, payload);
       fetchDetail();
       onUpdated?.();
-    } catch { /* ignore */ }
+    } catch (err) { sendToSupportChat(err); }
     finally { setSaving(false); }
   };
 
@@ -188,7 +198,7 @@ export default function SupportDetailDrawer({ item, onClose, onUpdated }) {
             )}
 
             {/* Admin reply (tickets only) */}
-            {isTicket && detail.status !== 'resolved' && detail.status !== 'closed' && (
+            {isTicket && !isChat && detail.status !== 'resolved' && detail.status !== 'closed' && (
               <div>
                 <p className="mb-2 text-[11px] font-medium uppercase tracking-wider text-gray-400">Reply to Owner</p>
                 <div className="flex gap-2">
@@ -244,14 +254,19 @@ export default function SupportDetailDrawer({ item, onClose, onUpdated }) {
             {/* Actions */}
             <div>
               <p className="mb-2 text-[11px] font-medium uppercase tracking-wider text-gray-400">Actions</p>
+              {isChat && (
+                <Link to={`/superadmin/support-chat?ticket=${item._id}`} className="inline-block rounded-full bg-indigo-500/10 px-4 py-2 text-[13px] font-medium text-indigo-600 transition hover:bg-indigo-500/20">
+                  Open in Support Chat
+                </Link>
+              )}
               <div className="flex flex-wrap gap-2">
-                {detail.status === 'open' && (
+                {!isTicket && detail.status === 'open' && (
                   <button
-                    onClick={() => handleStatusChange(isTicket ? 'in_progress' : 'investigating')}
+                    onClick={() => handleStatusChange('investigating')}
                     disabled={saving}
                     className="rounded-full bg-amber-500/10 px-4 py-2 text-[13px] font-medium text-amber-600 transition hover:bg-amber-500/20 disabled:opacity-50"
                   >
-                    {isTicket ? 'Start Working' : 'Investigate'}
+                    Investigate
                   </button>
                 )}
                 {!isTicket && detail.status !== 'escalated' && detail.status !== 'resolved' && (
@@ -263,7 +278,7 @@ export default function SupportDetailDrawer({ item, onClose, onUpdated }) {
                     Escalate
                   </button>
                 )}
-                {detail.status !== 'resolved' && detail.status !== 'closed' && (
+                {!isChat && detail.status !== 'resolved' && detail.status !== 'closed' && (
                   <button
                     onClick={handleResolve}
                     disabled={saving}

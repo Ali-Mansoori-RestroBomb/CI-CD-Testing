@@ -25,9 +25,8 @@ const PRIORITY_STYLES = {
 const STATUS_MAP = {
   open: { label: 'Open', color: 'bg-blue-500/10 text-blue-600' },
   investigating: { label: 'Investigating', color: 'bg-amber-500/10 text-amber-600' },
-  in_progress: { label: 'In Progress', color: 'bg-amber-500/10 text-amber-600' },
+  claimed: { label: 'Claimed', color: 'bg-amber-500/10 text-amber-600' },
   escalated: { label: 'Escalated', color: 'bg-red-500/10 text-red-600' },
-  awaiting_reply: { label: 'Awaiting Reply', color: 'bg-violet-500/10 text-violet-600' },
   resolved: { label: 'Resolved', color: 'bg-emerald-500/10 text-emerald-600' },
   closed: { label: 'Closed', color: 'bg-gray-100 text-gray-500' },
 };
@@ -60,8 +59,8 @@ function KanbanCard({ item, onClick }) {
 function KanbanView({ items, onSelect }) {
   const columns = [
     { key: 'open', label: 'Open', filter: (i) => i.status === 'open' },
-    { key: 'in_progress', label: 'In Progress', filter: (i) => ['investigating', 'in_progress'].includes(i.status) },
-    { key: 'escalated', label: 'Escalated / Awaiting', filter: (i) => ['escalated', 'awaiting_reply'].includes(i.status) },
+    { key: 'in_progress', label: 'In Progress', filter: (i) => ['investigating', 'claimed'].includes(i.status) },
+    { key: 'escalated', label: 'Escalated', filter: (i) => i.status === 'escalated' },
     { key: 'resolved', label: 'Resolved', filter: (i) => ['resolved', 'closed'].includes(i.status) },
   ];
 
@@ -190,8 +189,8 @@ export default function SupportQueuePage() {
           { key: 'type', label: 'Type', options: [{ value: 'complaint', label: 'Complaints' }, { value: 'ticket', label: 'Tickets' }] },
           { key: 'status', label: 'Status', options: [
             { value: 'open', label: 'Open' },
-            { value: 'in_progress', label: 'In Progress' },
-            { value: 'escalated_or_awaiting', label: 'Escalated / Awaiting' },
+            { value: 'in_progress', label: 'In Progress / Claimed' },
+            { value: 'escalated_or_awaiting', label: 'Escalated' },
             { value: 'resolved', label: 'Resolved' },
           ]},
           { key: 'priority', label: 'Priority', options: [{ value: 'normal', label: 'Normal' }, { value: 'urgent', label: 'Urgent' }] },
