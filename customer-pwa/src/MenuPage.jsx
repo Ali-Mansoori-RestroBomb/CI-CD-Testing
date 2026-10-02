@@ -67,6 +67,7 @@ import {
 } from './components/menu/index.js';
 import { getCartCategories } from './hooks/useWaiterNudge.js';
 import ReturningCustomerView from './components/returning/ReturningCustomerView.jsx';
+import MenuComingSoon from './components/MenuComingSoon.jsx';
 
 /** A valid mobile = at least 10 digits (ignores spaces / +country prefix punctuation). */
 function isValidMobile(phone) {
@@ -1198,6 +1199,10 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
   const handleVariantSelect = (itemId, variant) => {
     setSelectedVariantByItem((p) => ({ ...p, [itemId]: variant }));
   };
+
+  if (menu?.menuPending) {
+    return <MenuComingSoon restaurantName={menu.restaurantName} />;
+  }
 
   return (
     <div className="min-h-screen bg-gray-50 pb-28">
