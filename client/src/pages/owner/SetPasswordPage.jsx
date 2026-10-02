@@ -2,11 +2,20 @@ import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import axios from '../../api/axiosInstance.js';
 
+/**
+ * Only same-origin paths: must start with "/" but not "//" (protocol-relative)
+ * or "/" + backslash (browsers read that backslash as a slash). Anything else → /dashboard.
+ */
+export function safeNext(raw) {
+  if (typeof raw !== 'string' || !raw.startsWith('/') || raw.startsWith('//') || raw.startsWith('/\\')) return '/dashboard';
+  return raw;
+}
+
 /** First sign-in after an admin created the store. Skippable; login asks again until done. */
 export default function SetPasswordPage() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
-  const next = params.get('next') || '/dashboard';
+  const next = safeNext(params.get('next'));
   const [pw, setPw] = useState('');
   const [confirm, setConfirm] = useState('');
   const [email, setEmail] = useState('');

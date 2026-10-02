@@ -5,6 +5,9 @@ import { describe, it, expect, vi } from 'vitest';
 vi.mock('../menuExtraction/MenuImportTab.jsx', () => ({
   default: ({ restaurantId }) => <div data-testid="tab">{restaurantId}</div>,
 }));
+vi.mock('../quickCreate/ResetOwnerPasswordButton.jsx', () => ({
+  default: ({ restaurantId }) => <div data-testid="reset">{restaurantId}</div>,
+}));
 import QuickMenuPage from '../QuickMenuPage.jsx';
 
 describe('QuickMenuPage', () => {
@@ -15,5 +18,6 @@ describe('QuickMenuPage', () => {
       </MemoryRouter>,
     );
     expect(screen.getByTestId('tab').textContent).toBe('r9');
+    expect(screen.getByTestId('reset').textContent).toBe('r9');
   });
 });

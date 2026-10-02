@@ -90,8 +90,10 @@
   .snake-border::before { animation: none; background: #ef4444; }
 }
 
+/* Scoped: CredentialsCard adds this class to <body> only while it is mounted,
+   so every other browser print of the dashboard prints normally. */
 @media print {
-  body * { visibility: hidden; }
-  .credentials-card, .credentials-card * { visibility: visible; }
-  .credentials-card { position: absolute; left: 0; top: 0; width: 105mm; }
+  body.print-credentials-card * { visibility: hidden; }
+  body.print-credentials-card .credentials-card, body.print-credentials-card .credentials-card * { visibility: visible; }
+  body.print-credentials-card .credentials-card { position: absolute; left: 0; top: 0; width: 105mm; }
 }
