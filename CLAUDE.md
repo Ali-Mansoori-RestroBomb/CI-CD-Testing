@@ -324,6 +324,10 @@ Gated the same way as the rest of HR: the `hr` plan feature (Growth+) AND
 against'`) if `Restaurant.location.coordinates` isn't set — a kiosk paired without one would
 have every mark silently return `no_location`, enforcing nothing while looking like it works.
 
+### Instant onboarding
+
+Spec: `docs/superpowers/specs/2026-10-02-instant-onboarding-design.md`. `POST /superadmin/restaurants/quick` (`onboarding` or `restaurants` permission, 20/h/admin) creates a 14-day `starter` trial, N tables with QR tokens, and an owner whose readable password (`services/readablePassword.js`) is returned **once** and never stored or logged. `owner.email` is optional (partial unique index — run `node src/scripts/migrate-owner-email-index.js` once on deploy). A phone that already owns a store needs an email (`OWNER_PHONE_TAKEN`) because login refuses ambiguous phones. Login returns `mustChangePassword` (skippable, re-asked every login) and `quickOnboardingPending`. `getPublicMenu` returns `menuPending` when a store has zero items; the PWA shows "Menu coming soon". `onboarding` admins reach QR PDFs and menu extraction only for stores they created (`middleware/creatorOrPermission.js`); the admin card downloads the QR PDFs via an authenticated request, and `onboarding` admins also get a `/superadmin/restaurants/quick/:id/menu` page that wraps the existing menu-import tab.
+
 ### Print Agent System
 
 Spec: `docs/superpowers/specs/2026-05-06-print-agent-unification.md` + `2026-05-21-multi-device-pairing.md`.
@@ -359,6 +363,7 @@ Spec: `docs/superpowers/specs/2026-05-06-print-agent-unification.md` + `2026-05-
 - `cd server && node src/scripts/migrate-printer-types.js` — legacy enums (`lan/usb/local/network/browser`) → new (`agent/browser_print/bluetooth`)
 - `cd server && node src/scripts/migrate-print-agents.js` — populate `printAgents[]` from legacy `printAgentToken`
 - `cd server && node src/scripts/migrate-order-external-index.js` — rebuilds the orders `externalOrderId` compound index from `sparse:true` → `partialFilterExpression`; required for the duplicate-order-number fix to take effect on prod
+- `cd server && node src/scripts/migrate-owner-email-index.js` — owner.email unique → partial unique; required before any quick-create
 
 ### Website CMS — pages + SEO
 
