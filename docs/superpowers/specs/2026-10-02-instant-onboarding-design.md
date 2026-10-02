@@ -2,7 +2,7 @@
 
 **Date:** 2026-10-02
 **Branch:** `super-admin-rework`
-**Status:** Draft — awaiting review
+**Status:** Approved 2026-10-02 — decisions in §13
 **Related code:** `controllers/superadmin.controller.js:createRestaurant`,
 `client/src/pages/superadmin/CreateRestaurantPage.jsx`, `controllers/table.controller.js`
 (`create`, `bulkCreate`, `generateTableToken`, `getQrUrlForToken`), `controllers/auth.controller.js:login`,
@@ -41,7 +41,7 @@ and the menu is filled in afterwards through the paths that already exist — th
 the background. A store with tables, QRs and a working login on day zero is worth more than a
 perfect store on day two.
 
-## 3. Assumptions — please confirm or correct
+## 3. Decisions (confirmed 2026-10-02)
 
 - **B1. Owner phone is a required input.** "Name + tables" alone cannot produce a login: the
   owner signs in by email or phone (`auth.controller.js:login`), and phone is also what the
@@ -142,7 +142,7 @@ No new collections.
 
 ### 6.1 `POST /api/v1/superadmin/restaurants/quick`
 
-Gate: `requirePermission('restaurants')`, `injectAuditHelper`. Rate-limited per admin
+Gate: `requirePermission('onboarding', 'restaurants')` (either key admits), `injectAuditHelper`. `onboarding` is a new key in `config/adminPermissions.js` granted to Sales: it admits quick-create, the `/quick/:id/status` poll and the QR-PDF / photo-extraction hand-off for stores the admin created — **not** editing plans, warnings, Dyno tokens or any other `restaurants` route. Rate-limited per admin
 (20/hour) — the endpoint mints logins.
 
 Request:
@@ -335,10 +335,13 @@ After submit — the **credentials card**:
 - Automatic menu import from Swiggy/Zomato listings.
 - Paid-plan conversion during quick create.
 
-## 13. Open questions
+## 13. Resolved questions (2026-10-02)
 
-1. B1 — is the owner phone acceptable as a third required field? (Without it, there is no login.)
-2. B3 — 14-day trial at `starter` with table cap = tables entered: right defaults?
-3. B4 — QR ordering off until a menu exists, or show an empty menu?
-4. B5 — force-but-skippable password change, or fully forced?
-5. Should Sales admins (who will mostly do this) get quick-create under `restaurants`, or a narrower new permission `onboarding` that can create but not edit existing stores?
+| # | Question | Decision |
+|---|---|---|
+| 1 | Owner phone as third required field? | **Yes** — inputs are restaurant name, owner phone, table count (B1). |
+| 2 | 14-day `starter` trial, table cap = tables entered? | **Yes** (B3). |
+| 3 | QR ordering off until a menu exists? | **Yes** — "Menu coming soon" until the first item exists (B4). |
+| 4 | Password change forced or skippable? | **Skippable**, re-prompted every login until changed (B5). |
+| 5 | Sales permission | **New `onboarding` permission** (§6.1). |
+| 6 | Password shown once, never stored in plaintext? | **Yes** (§6.1, §9). |

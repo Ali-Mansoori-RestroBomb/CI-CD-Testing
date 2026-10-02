@@ -2,7 +2,7 @@
 
 **Date:** 2026-10-02
 **Branch:** `super-admin-rework`
-**Status:** Draft — awaiting review
+**Status:** Approved 2026-10-02 — decisions in §15
 **Related code:** `models/SupportTicket.js`, `controllers/supportTicket.controller.js` (owner side),
 `controllers/supportQueue.controller.js` (admin side), `client/src/pages/owner/SupportPage.jsx`,
 `client/src/pages/superadmin/SupportQueuePage.jsx` + `SupportDetailDrawer.jsx`, `sockets/order.socket.js`,
@@ -42,7 +42,7 @@ computation and satisfaction rating keep working) and changes four things: messa
 to their own collection, assignment becomes an atomic claim, a live channel is added for
 both sides, and the owner UI becomes a pop-up.
 
-## 3. Assumptions — please confirm or correct
+## 3. Decisions (confirmed 2026-10-02)
 
 - **A1. "Consumer app/dashboard" means the restaurant dashboard (`client/`)**, i.e. the
   owner/manager UI. The customer PWA (`customer-pwa/`) is for diners; diners do not get a
@@ -54,7 +54,7 @@ both sides, and the owner UI becomes a pop-up.
 - **A3. Not plan-gated.** Today's routes carry `requireActivePlan`, which means an owner
   whose plan has *expired* cannot ask for help — exactly when they most need it. This spec
   drops `requireActivePlan` from the chat routes. Suspended restaurants can still chat.
-- **A4. Phone disclosed = `Restaurant.owner.phone`**, plus the phone of the staff member who
+- **A4. Contact disclosed = `Restaurant.owner.phone` and `Restaurant.owner.email`** (email may be absent on zero-day stores), plus the phone of the staff member who
   raised the ticket if they are a manager and have one. Disclosure is to the claimant
   only.
 - **A5. Sales and Tech are told apart by `Admin.role` (`sales` / `support`)**, not by a new
@@ -76,7 +76,7 @@ both sides, and the owner UI becomes a pop-up.
 
 - `open` — in the shared pool, visible to every admin with `support_chat`. Nobody can reply.
 - `claimed` — one admin owns it. Only that admin (and `root`) can read the thread, reply,
-  reveal the phone number or resolve.
+  reveal the owner's contact details or resolve. **Any claimant may resolve, whatever their role** (Sales or Tech) — there is no type-based routing (A5).
 - `resolved` — admin marked it done. If the owner writes again within 7 days the ticket
   re-opens **to the same claimant** (`claimed`), not to the pool. After 7 days it auto-closes.
 - `closed` — terminal. A new message from the pop-up starts a new ticket.
@@ -222,7 +222,7 @@ The legacy form routes (`/support/tickets*`) stay working for one release and cr
 | `GET  /:id/messages?before=` | Claimant or root only; else 403. |
 | `POST /:id/messages` `{ body, attachments?, clientMsgId }` | Claimant only. Sets `firstResponseAt` if unset. |
 | `POST /:id/read` | Zero `adminUnread`. |
-| `GET  /:id/contact` | Claimant or root only. Returns `{ ownerName, ownerPhone, raiserName?, raiserPhone? }`. **Writes an `AuditLog` row every call** (§7). |
+| `GET  /:id/contact` | Claimant or root only. Returns `{ ownerName, ownerPhone, ownerEmail?, raiserName?, raiserPhone? }`. **Writes an `AuditLog` row every call** (§7). |
 | `PATCH /:id` `{ category?, priority? }` | Claimant or root. |
 | `POST /:id/resolve` | Claimant or root. |
 | `POST /:id/notes` | Internal notes — unchanged behaviour, any `support_chat` admin. |
@@ -259,8 +259,8 @@ every `/:id/*` route — not by the UI hiding a column.
 `root` sees everything, because someone must be able to take over a ticket from an admin
 who has gone home.
 
-**Phone reveal is a separate request, not a field on the ticket.** The phone number is
-never in a list or thread payload; the claimant clicks "Show phone" and the client calls
+**Contact reveal is a separate request, not a field on the ticket.** The phone number and email are
+never in a list or thread payload; the claimant clicks "Show contact" and the client calls
 `GET /:id/contact`. That gives:
 - an `AuditLog` row per reveal: `category: 'support'`, `action: 'support.contact_revealed'`,
   `targetType: 'ticket'`, `targetId`, `adminId`, restaurant id — "who looked up whose number,
@@ -359,7 +359,7 @@ sense — anyone logged in who clicks Claim is by definition present.
 ### 9.2 Super Admin panel — `SupportChatPage` (`/superadmin/support-chat`)
 Three columns: **Pool** (open tickets, oldest first, Claim button; claimed-by-others shown
 greyed with claimant name) · **My chats** (claimed by me, unread first) · **Thread**
-(messages, composer, restaurant summary card with plan/segment/outlet link, "Show phone"
+(messages, composer, restaurant summary card with plan/segment/outlet link, "Show contact"
 button, category/priority, Resolve, Release, internal notes tab).
 
 Browser notification + sound on `pool:ticket_created` when the tab is in the background.
@@ -376,8 +376,8 @@ that is the guard working.
 
 ## 11. Escalation and SLA
 
-- Ticket `open` for 10 minutes with nobody claiming → `pool:ticket_stale` event (pool row turns red) and one email to `SUPPORT_ALERT_EMAIL` (new optional env var). De-duplicated per ticket.
-- Outside staffed hours (config: `SUPPORT_HOURS="09:00-21:00 Asia/Kolkata"`), the pop-up says so up front and gives the expected response time; the ticket is still created.
+- Ticket `open` for `SUPPORT_STALE_MINUTES` (default **10**) with nobody claiming → `pool:ticket_stale` event (pool row turns red) and one email to `SUPPORT_ALERT_EMAIL` (new optional env var). De-duplicated per ticket.
+- Outside staffed hours (config: `SUPPORT_HOURS`, default `"09:00-21:00 Asia/Kolkata"`), the pop-up says so up front and gives the expected response time; the ticket is still created.
 - Existing SLA computation in `getSupportQueue` reads `firstResponseAt` / `resolvedAt`, which this design keeps writing.
 - `resolved` → `closed` after 7 days: added to the existing 15-min cron loop in `cron.service.js`.
 
@@ -411,10 +411,12 @@ that is the guard working.
 - Diner-facing support in the customer PWA.
 - Routing tickets to Sales vs Tech automatically (A5 — pool is shared by design).
 
-## 15. Open questions
+## 15. Resolved questions (2026-10-02)
 
-1. Is A1 right — dashboard only, not the customer PWA?
-2. Should managers (not just owners) be allowed to open chats (A2)?
-3. Should "Show phone" also reveal the owner's **email**, or phone only?
-4. Staffed hours and the stale-ticket threshold (10 min) — what are the real numbers?
-5. Should `sales` admins be allowed to resolve tech tickets, or only release them back to the pool?
+| # | Question | Decision |
+|---|---|---|
+| 1 | Dashboard only, not the customer PWA? | **Yes** — restaurant dashboard (`client/`) only (A1). |
+| 2 | Managers as well as owners? | **Yes** — `owner` and `manager` (A2). |
+| 3 | Reveal email as well as phone? | **Yes** — phone and email, same audited `/contact` call (A4). |
+| 4 | Staffed hours / stale threshold | **09:00–21:00 IST, 10 minutes** — both configurable (`SUPPORT_HOURS`, `SUPPORT_STALE_MINUTES`). |
+| 5 | Can Sales resolve Tech tickets? | **Yes** — any claimant may resolve. |
