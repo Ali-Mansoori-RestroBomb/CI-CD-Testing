@@ -972,6 +972,13 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
     );
   }
 
+  // Day-zero store: nothing to order yet. Ahead of the whoDining / mood /
+  // suggestions views so a diner is not walked through them to an empty menu.
+  // Must stay after every hook above.
+  if (menu?.menuPending) {
+    return <MenuComingSoon restaurantName={menu.restaurantName} />;
+  }
+
   if (view === 'goodbye') {
     return (
       <GoodbyeView
@@ -1199,10 +1206,6 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
   const handleVariantSelect = (itemId, variant) => {
     setSelectedVariantByItem((p) => ({ ...p, [itemId]: variant }));
   };
-
-  if (menu?.menuPending) {
-    return <MenuComingSoon restaurantName={menu.restaurantName} />;
-  }
 
   return (
     <div className="min-h-screen bg-gray-50 pb-28">

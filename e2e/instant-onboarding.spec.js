@@ -1,19 +1,16 @@
 import { test, expect } from '@playwright/test';
-import { dashboardBaseURL } from './helpers/env.js';
-import { getSuperadminToken } from './helpers/auth.js';
+import { dashboardBaseURL, superadminUsername, superadminPassword } from './helpers/env.js';
 
-test('admin quick-creates a store and the owner signs in on day zero', async ({ browser, request }) => {
-  const { token, user } = await getSuperadminToken(request);
-  expect(token).toBeTruthy();
-
+test('admin quick-creates a store and the owner signs in on day zero', async ({ browser }) => {
+  // Superadmin auth is an httpOnly cookie set by the login response (no token in
+  // the body), and a Playwright `request` context does not share cookies with a
+  // page — so sign in through the real form in the page's own context.
   const admin = await browser.newPage({ viewport: { width: 390, height: 844 } });
   await admin.goto(`${dashboardBaseURL}/superadmin/login`);
-  await admin.evaluate(
-    ({ token: t, user: u }) => {
-      localStorage.setItem('tableos-auth', JSON.stringify({ token: t, user: u }));
-    },
-    { token, user }
-  );
+  await admin.getByLabel(/^username$/i).fill(superadminUsername);
+  await admin.getByLabel(/^password$/i).fill(superadminPassword);
+  await admin.getByRole('button', { name: /^log in$/i }).click();
+  await expect(admin).not.toHaveURL(/\/superadmin\/login/, { timeout: 15000 });
   await admin.goto(`${dashboardBaseURL}/superadmin/restaurants/quick`, { waitUntil: 'networkidle' });
 
   const phone = `9${String(Date.now()).slice(-9)}`;

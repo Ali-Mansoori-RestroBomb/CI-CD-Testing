@@ -1339,7 +1339,9 @@ const RestaurantSchema = new Schema(
 /** owner.email is optional; unique only among stores that have one. */
 RestaurantSchema.index(
   { 'owner.email': 1 },
-  { unique: true, partialFilterExpression: { 'owner.email': { $type: 'string' } } }
+  // Named to match migrate-owner-email-index.js — Mongoose's default name
+  // ('owner.email_1') made boot autoIndex fail with code 85 on migrated DBs.
+  { unique: true, partialFilterExpression: { 'owner.email': { $type: 'string' } }, name: 'owner.email_partial_unique' }
 );
 
 /** Multikey index on printAgents[].token for fast socket-auth lookup.

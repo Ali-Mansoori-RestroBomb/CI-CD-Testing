@@ -42,4 +42,17 @@ describe('Restaurant.owner.email optional', () => {
     assert.equal(r.owner.mustChangePassword, false);
     assert.equal(r.onboarding.firstOwnerLoginAt, undefined);
   });
+
+  test('schema index is named like the migration creates it, so autoIndex does not conflict (code 85)', async () => {
+    const coll = mongoose.connection.collection('restaurants');
+    const idx = (await coll.indexes()).find((i) => i.key?.['owner.email'] === 1);
+    assert.equal(idx.name, 'owner.email_partial_unique');
+    // Simulate a DB where only the migration ran, then boot-time autoIndex.
+    await coll.dropIndex(idx.name);
+    await coll.createIndex(
+      { 'owner.email': 1 },
+      { unique: true, partialFilterExpression: { 'owner.email': { $type: 'string' } }, name: 'owner.email_partial_unique' }
+    );
+    await Restaurant.createIndexes();
+  });
 });

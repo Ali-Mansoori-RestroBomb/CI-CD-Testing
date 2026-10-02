@@ -180,6 +180,7 @@ Server work — one function, `quickCreateRestaurant` in a new
 5. Tables `1..N` via `Table.insertMany`, each with its own `generateTableToken()` and `getQrUrlForToken()` — the token set **at insert**, for the reason already documented in `table.controller.js:create` (null `qrToken` + global unique index → E11000 under concurrency).
 6. `AuditLog`: `action: 'restaurant.quick_created'`, `targetType: 'restaurant'`, with table count. Never the password.
 7. If `ownerEmail` given and SMTP configured: send credentials email as today, fire-and-forget. The response does **not** wait for it.
+   **Deviation (as built):** no credentials email is sent. The one-time card (copy, print, QR) and the WhatsApp share are the handoff; emailing a plaintext password would put it in a second place this design otherwise forbids (§9). A phone-only owner who loses the password is recovered by `POST /superadmin/restaurants/:restaurantId/reset-owner-password` (creator or `restaurants`), which issues a new one-time password in the same response shape, re-arms `mustChangePassword` and revokes the owner's sessions.
 
 **Atomicity.** If table creation fails after the restaurant is created, the service deletes
 the restaurant and its tables and returns 500 — a half-made store with no tables is worse
@@ -219,7 +220,9 @@ yet when this ships.
 the response includes `mustChangePassword: true`, and the client routes to a
 `SetPasswordPage` before anything else (same idea as `Admin.mustChangePassword`, which
 `auth.controller.js` already implements for superadmins). `POST /auth/owner/set-password`
-clears the flag. `login` also sets `onboarding.firstOwnerLoginAt` if unset.
+clears the flag. Without a current password it is accepted only while the flag is true; once
+cleared, `currentPassword` is required (400 missing, 401 wrong), so a signed-in counter tablet
+cannot replace the owner's password. `login` also sets `onboarding.firstOwnerLoginAt` if unset.
 
 The owner can skip once ("Later") — refusing entry to a restaurant owner at the counter
 because they don't want to pick a password right now is a worse outcome than a temporary
@@ -228,8 +231,8 @@ password living a little longer. The flag stays set and the prompt returns at th
 ### 6.4 Readable passwords
 
 `generateSecurePassword(14)` produces strings that are miserable to read aloud. Add
-`generateReadablePassword()` in `services/auth.service.js`: **pronounceable CVCV chunks**
-(consonants `bdfghjkmnprstvwz` (16) × vowels `aeiou` (5), generating 6,400 combinations per chunk;
+`generateReadablePassword()` in `services/readablePassword.js`: **pronounceable CVCV chunks** —
+consonants `bdfghjkmnprstvwz` (16) × vowels `aeiou` (5), giving 6,400 combinations per chunk;
 three chunks + two digits = log2(6400³ × 100) ≈ 44.6 bits, hyphen-joined (`tamo-rike-basu-42`).
 44.6 bits exceeds the ≥ 38-bit bar and is acceptable here because login is rate-limited
 (`loginLimiter`) and the owner is prompted to change it on first sign-in. No data file required.
@@ -323,7 +326,7 @@ After submit — the **credentials card**:
 - **Email optional:** two quick-created stores without email both save (partial index); empty string normalised away.
 - **Password:** never present in AuditLog, never in `/status`, never in a second response; readable generator entropy ≥ 38 bits.
 - **First login:** `mustChangePassword` surfaces; set-password clears it; skip keeps it; `firstOwnerLoginAt` set once.
-- **Menu pending:** PWA payload says `menuPending` with zero items; first menu item clears the flag.
+- **Menu pending:** PWA payload says `menuPending` with zero items; `menuPending` is derived from the item count (no stored flag), so it turns false as soon as the first menu item exists.
 - **Migration:** index script idempotent; old unique index gone, partial one present.
 - **E2E:** admin quick-creates on a mobile viewport → reads credentials → second browser context logs in as owner → sets password → lands on menu step → admin card shows signed in.
 

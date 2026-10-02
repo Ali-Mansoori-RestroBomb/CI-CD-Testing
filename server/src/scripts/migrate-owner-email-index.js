@@ -15,7 +15,15 @@ if (old) {
   await coll.dropIndex(old.name);
   console.log(`dropped ${old.name}`);
 }
-const hasPartial = indexes.some((i) => i.key?.['owner.email'] === 1 && i.partialFilterExpression);
+// A partial index under another name (e.g. Mongoose's default 'owner.email_1'
+// from a syncIndexes run) would make the named schema index fail with code 85.
+const NAME = 'owner.email_partial_unique';
+const misnamed = indexes.find((i) => i.key?.['owner.email'] === 1 && i.partialFilterExpression && i.name !== NAME);
+if (misnamed) {
+  await coll.dropIndex(misnamed.name);
+  console.log(`dropped misnamed ${misnamed.name}`);
+}
+const hasPartial = indexes.some((i) => i.key?.['owner.email'] === 1 && i.partialFilterExpression && i.name === NAME);
 if (!hasPartial) {
   await coll.createIndex(
     { 'owner.email': 1 },
