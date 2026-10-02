@@ -20,6 +20,7 @@ import LandingPage from './pages/LandingPage.jsx';
 
 // Lazy: every page is its own chunk so the initial bundle stays small (fast first load).
 const ForgotPasswordPage = lazy(() => import('./pages/owner/ForgotPasswordPage.jsx'));
+const SetPasswordPage = lazy(() => import('./pages/owner/SetPasswordPage.jsx'));
 const OnboardingWizard = lazy(() => import('./pages/owner/OnboardingWizard.jsx'));
 const QuickIdentity = lazy(() => import('./pages/owner/onboarding/QuickIdentity.jsx'));
 const MenuFirst = lazy(() => import('./pages/owner/onboarding/MenuFirst.jsx'));
@@ -187,6 +188,7 @@ function App() {
       <Routes>
         <Route path="/landing" element={<LandingPage />} />
         <Route path="/login" element={<OwnerLogin />} />
+        <Route path="/set-password" element={<SetPasswordPage />} />
         <Route path="/forgot-password" element={<ForgotPasswordPage />} />
         {/* Self-serve signup is closed: restaurants are provisioned by
             RestroBomb, so this route only ever created accounts nobody
