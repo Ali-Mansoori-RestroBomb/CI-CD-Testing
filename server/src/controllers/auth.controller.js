@@ -12,6 +12,7 @@ import { hashPassword, comparePassword, signToken, generateOtp, DEFAULT_JWT_EXPI
 import { isEmailConfigured, sendPasswordResetOtp } from '../services/email.service.js';
 import { applySegmentTemplate } from '../config/plans.js';
 import { normalizePhoneForLookup } from '../models/Customer.js';
+import { normalizePhone } from '../utils/phone.js';
 import { UAParser } from 'ua-parser-js';
 import Session from '../models/Session.js';
 import { setAuthCookie, AUTH_COOKIE, CMS_AUTH_COOKIE } from '../services/cookieAuth.js';
@@ -219,7 +220,10 @@ export async function login(req, res, next) {
     if (restaurant) {
       ownerMatch = await comparePassword(password, restaurant.owner?.passwordHash || DUMMY_HASH);
     } else {
-      const phoneNorm = normalizePhoneForLookup(email);
+      // Strips +91 / leading 0 so a formatted number finds the 10-digit stored one;
+      // the digits-only form is kept as an alternative for rows stored that way.
+      const phoneNorm = normalizePhone(email);
+      const phoneDigits = normalizePhoneForLookup(email);
       if (phoneNorm) {
         // A phone is NOT unique across restaurants — owners of two branches
         // share one number, and prod has three such groups (9 Teas Cafe and
@@ -228,7 +232,7 @@ export async function login(req, res, next) {
         // had happened. Check every candidate and refuse when more than one
         // answers to the password, exactly as the staff path does.
         const candidates = await Restaurant.find({
-          $or: [{ 'owner.phone': phoneNorm }, { 'owner.phone': email.trim() }],
+          $or: [{ 'owner.phone': phoneNorm }, { 'owner.phone': phoneDigits }, { 'owner.phone': email.trim() }],
         }).limit(10);
         const matches = [];
         for (const c of candidates) {
@@ -261,6 +265,12 @@ export async function login(req, res, next) {
           { _id: restaurant._id },
           { $set: { ownerLastLoginAt: new Date() } }
         ).catch(() => {});
+        // First owner sign-in, stamped once — drives the admin's "Owner signed in".
+        // Awaited (one indexed write) so the stamp is deterministic.
+        await Restaurant.updateOne(
+          { _id: restaurant._id, 'onboarding.firstOwnerLoginAt': { $exists: false } },
+          { $set: { 'onboarding.firstOwnerLoginAt': new Date() } }
+        );
       }
       await createSession(token, restaurant._id, 'Restaurant', restaurant._id, req);
       setAuthCookie(res, AUTH_COOKIE, token, DEFAULT_JWT_EXPIRY_MS);
@@ -272,6 +282,11 @@ export async function login(req, res, next) {
           role: 'owner',
         },
         onboardingPhase: ownerOnboardingPhaseDoc(restaurant),
+        // An admin generated this password and has seen it. Skippable; asked
+        // again on every login until changed.
+        mustChangePassword: restaurant.owner?.mustChangePassword === true,
+        quickOnboardingPending: restaurant.onboarding?.source === 'admin_quick'
+          && restaurant.onboarding?.phase === 'menu',
       });
     }
 
@@ -749,4 +764,31 @@ export async function getSocketToken(req, res) {
 
 export async function kitchenLogin(req, res) {
   res.status(501).json({ error: 'Kitchen login in Phase 2' });
+}
+
+/** POST /auth/owner/set-password — owner replaces an admin-generated password; may add an email. */
+export async function setOwnerPassword(req, res, next) {
+  try {
+    const { newPassword, email } = req.body || {};
+    if (typeof newPassword !== 'string' || newPassword.length < 8) {
+      return res.status(400).json({ error: 'Password must be at least 8 characters' });
+    }
+    const set = {
+      'owner.passwordHash': await hashPassword(newPassword),
+      'owner.mustChangePassword': false,
+    };
+    const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+    if (cleanEmail) {
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) return res.status(400).json({ error: 'Email looks wrong' });
+      const taken = await Restaurant.exists({ 'owner.email': cleanEmail, _id: { $ne: req.user.restaurantId } });
+      if (taken) return res.status(409).json({ error: 'Email already registered' });
+      set['owner.email'] = cleanEmail;
+    }
+    const r = await Restaurant.updateOne({ _id: req.user.restaurantId }, { $set: set });
+    if (!r.matchedCount) return res.status(404).json({ error: 'Restaurant not found' });
+    res.json({ ok: true });
+  } catch (err) {
+    if (err?.code === 11000) return res.status(409).json({ error: 'Email already registered' });
+    next(err);
+  }
 }
