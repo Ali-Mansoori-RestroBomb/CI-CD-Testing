@@ -11,6 +11,7 @@ import restaurantDetailRouter from './restaurantDetail.routes.js';
 import menuExtractionRouter from './menuExtraction.routes.js';
 import { getDashboard } from '../controllers/superadminDashboard.controller.js';
 import supportQueueRouter from './supportQueue.routes.js';
+import supportChatAdminRouter from './supportChat.admin.routes.js';
 import * as alertController from '../controllers/alert.controller.js';
 import * as superadminPaymentController from '../controllers/superadminPayment.controller.js';
 import * as leadController from '../controllers/lead.controller.js';
@@ -87,6 +88,7 @@ router.get('/restaurants/:restaurantId/table-qrs.pdf', validateObjectId('restaur
 router.use('/restaurants/:id/menu-extractions', menuExtractionRouter);
 router.use('/restaurants/:id', restaurantDetailRouter);
 router.use('/support-queue', supportQueueRouter);
+router.use('/support-chat', supportChatAdminRouter);
 
 router.get('/alerts', ...requirePermission('alerts'), alertController.listAlerts);
 router.get('/alerts/count', ...requirePermission('alerts'), alertController.getAlertCount);
