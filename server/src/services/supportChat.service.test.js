@@ -130,6 +130,38 @@ describe('supportChat.service', () => {
     assert.notEqual(String(next.ticket._id), String(ticket._id));
   });
 
+  test('close is conditional: a ticket re-opened between find and update is neither closed nor emitted', async () => {
+    const { ticket: a } = await send('q', 'c');
+    await svc.claim({ ticketId: a._id, admin: asha });
+    await svc.resolve({ ticketId: a._id, admin: asha });
+    const rid2 = new mongoose.Types.ObjectId();
+    const { ticket: b } = await svc.ownerSend({ restaurantId: rid2, user: owner, body: 'q2', attachments: [], clientMsgId: 'c2' });
+    await svc.claim({ ticketId: b._id, admin: asha });
+    await svc.resolve({ ticketId: b._id, admin: asha });
+    await SupportTicket.updateMany({}, { $set: { resolvedAt: new Date(Date.now() - 8 * 86400000) } });
+    events.length = 0;
+    const realFind = SupportTicket.find;
+    // Deterministic race: after the sweep has read its due list, ticket `a` is re-opened by its owner.
+    SupportTicket.find = function (...args) {
+      const q = realFind.apply(this, args);
+      const realLean = q.lean.bind(q);
+      q.lean = async () => {
+        const rows = await realLean();
+        await SupportTicket.updateOne({ _id: a._id }, { $set: { status: 'claimed', active: true, resolvedAt: null } });
+        return rows;
+      };
+      return q;
+    };
+    let n;
+    try { n = await svc.closeResolvedOlderThan(7); } finally { SupportTicket.find = realFind; }
+    assert.equal(n, 1);
+    assert.equal((await SupportTicket.findById(a._id).lean()).status, 'claimed');
+    assert.equal((await SupportTicket.findById(b._id).lean()).status, 'closed');
+    const closed = events.filter((e) => e.event === 'closed');
+    assert.equal(closed.length, 1);
+    assert.equal(String(closed[0].ticket._id), String(b._id));
+  });
+
   test('release returns to pool; reassign is root-only', async () => {
     const { ticket } = await send('q', 'c');
     await svc.claim({ ticketId: ticket._id, admin: asha });

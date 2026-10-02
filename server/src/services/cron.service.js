@@ -33,6 +33,8 @@ import { runHealthScoreCron } from './healthScore.service.js';
 import { runAlertCron } from './alertCron.service.js';
 import { runOverdueCron, runMrrSnapshotCron } from './overdueCron.service.js';
 import { runCashRegisterReminderSweep } from './cashRegisterReminder.service.js';
+import { runSupportChatSweep } from './supportCron.js';
+import { sendEmail, isEmailConfigured } from './email.service.js';
 import Session from '../models/Session.js';
 import { getNextToken } from './token.service.js';
 import { businessDayKey } from '../utils/analyticsPeriod.js';
@@ -1541,4 +1543,20 @@ export function startSessionCleanupCron() {
     }
   });
   console.log('[cron] Session cleanup cron started (3:00 AM IST / 21:30 UTC Sunday)');
+}
+
+/** Support chat: flag tickets unclaimed past SUPPORT_STALE_MINUTES (default 10); close resolved > 7 days. */
+export function startSupportChatCron() {
+  cron.schedule('* * * * *', async () => {
+    try {
+      await runSupportChatSweep({
+        staleMinutes: Number(process.env.SUPPORT_STALE_MINUTES) || 10,
+        alertEmail: isEmailConfigured() ? (process.env.SUPPORT_ALERT_EMAIL || '') : '',
+        send: sendEmail,
+      });
+    } catch (err) {
+      console.error('[cron] support chat sweep failed:', err.message);
+    }
+  });
+  console.log('[cron] Support chat sweep started (every minute)');
 }

@@ -2,6 +2,7 @@ import Admin from '../models/Admin.js';
 import { ADMIN_PERMISSIONS } from '../config/adminPermissions.js';
 import { hashPassword, generateSecurePassword } from '../services/auth.service.js';
 import { sendEmail } from '../services/email.service.js';
+import { releaseAllFor } from '../services/supportChat.service.js';
 
 /** GET /superadmin/admins — root only */
 export async function listAdmins(req, res, next) {
@@ -88,6 +89,14 @@ export async function deactivateAdmin(req, res, next) {
 
     admin.isActive = false;
     await admin.save();
+
+    // Their claimed chats go back to the pool instead of waiting on someone who has left.
+    // A failure here must not undo or fail the deactivation that already happened.
+    try {
+      await releaseAllFor(admin._id);
+    } catch (err) {
+      console.error('[adminMgmt] releasing support chats failed for', String(admin._id), err.message);
+    }
 
     await req.audit('admin.deactivate', 'admin', 'admin', admin._id, admin.displayName);
 

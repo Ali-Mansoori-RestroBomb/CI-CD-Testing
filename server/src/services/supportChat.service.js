@@ -325,20 +325,44 @@ export async function listMessages({ ticketId, before, limit = 50, includeAdminO
 
 export async function closeResolvedOlderThan(days = REOPEN_WINDOW_DAYS, now = new Date()) {
   const cutoff = new Date(now.getTime() - days * DAY);
-  const due = await SupportTicket.find({ status: 'resolved', resolvedAt: { $lte: cutoff } }).select('_id restaurantId').lean();
-  if (!due.length) return 0;
-  await SupportTicket.updateMany({ _id: { $in: due.map((d) => d._id) }, status: 'resolved' }, { $set: { status: 'closed', active: false, closedAt: now } });
-  for (const d of due) emit('closed', { ticket: d });
-  return due.length;
+  const due = await SupportTicket.find({ status: 'resolved', resolvedAt: { $lte: cutoff } }).select('_id').lean();
+  let closed = 0;
+  for (const d of due) {
+    // Conditional per ticket: an owner who re-opened it since the find above
+    // (status/resolvedAt changed) is not closed, not emitted, not counted.
+    const t = await SupportTicket.findOneAndUpdate(
+      { _id: d._id, status: 'resolved', resolvedAt: { $lte: cutoff } },
+      { $set: { status: 'closed', active: false, closedAt: now } },
+      { new: true }
+    ).lean();
+    if (!t) continue;
+    closed += 1;
+    emit('closed', { ticket: t });
+  }
+  return closed;
 }
 
+/**
+ * Claim open tickets older than `minutes` for a stale alert. The claim is one
+ * conditional update per ticket (`staleAlertedAt: null`), so when two sweeps
+ * race, exactly one wins each ticket and only winners are returned/emitted.
+ * Includes form tickets: any `status: 'open'` row counts as waiting in the pool.
+ */
 export async function findStaleOpen(minutes, now = new Date()) {
   const cutoff = new Date(now.getTime() - minutes * 60000);
-  const stale = await SupportTicket.find({ status: 'open', createdAt: { $lte: cutoff }, staleAlertedAt: null }).lean();
-  if (!stale.length) return [];
-  await SupportTicket.updateMany({ _id: { $in: stale.map((t) => t._id) }, staleAlertedAt: null }, { $set: { staleAlertedAt: now } });
-  for (const t of stale) emit('stale', { ticket: t });
-  return stale;
+  const candidates = await SupportTicket.find({ status: 'open', createdAt: { $lte: cutoff }, staleAlertedAt: null }).select('_id').lean();
+  const won = [];
+  for (const c of candidates) {
+    const t = await SupportTicket.findOneAndUpdate(
+      { _id: c._id, status: 'open', createdAt: { $lte: cutoff }, staleAlertedAt: null },
+      { $set: { staleAlertedAt: now } },
+      { new: true }
+    ).lean();
+    if (!t) continue;
+    won.push(t);
+    emit('stale', { ticket: t });
+  }
+  return won;
 }
 
 export async function releaseAllFor(adminId) {
