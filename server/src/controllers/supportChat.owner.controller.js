@@ -1,4 +1,5 @@
 import * as svc from '../services/supportChat.service.js';
+import mongoose from 'mongoose';
 import { ownerView } from '../sockets/support.socket.js';
 
 // Owner side of support chat. Writes never emit from here: the service notifies
@@ -42,19 +43,22 @@ function handler(fn) {
 export const getChat = handler(async (req, res) => {
   const ticket = await svc.getActiveChat(req.params.restaurantId);
   const messages = ticket ? await svc.listMessages({ ticketId: ticket._id }) : [];
-  res.json({ ticket: ticket ? ownerView(ticket) : null, messages, supportHours: isWithinSupportHours() });
+  res.json({ ticket: ticket ? ownerView(ticket) : null, messages: messages.map(svc.ownerMessageView), supportHours: isWithinSupportHours() });
 });
 
 export const postMessage = handler(async (req, res) => {
   const { body, attachments, clientMsgId, context } = req.body || {};
   const r = await svc.ownerSend({ restaurantId: req.params.restaurantId, user: userOf(req), body, attachments, clientMsgId, context });
-  res.status(201).json({ ticket: ownerView(r.ticket), message: r.message, created: r.created });
+  res.status(201).json({ ticket: ownerView(r.ticket), message: svc.ownerMessageView(r.message), created: r.created });
 });
 
 export const getMessages = handler(async (req, res) => {
   const ticket = await svc.getActiveChat(req.params.restaurantId);
   if (!ticket) return res.json({ messages: [] });
-  res.json({ messages: await svc.listMessages({ ticketId: ticket._id, before: req.query.before }) });
+  const { before } = req.query;
+  if (before != null && !mongoose.Types.ObjectId.isValid(String(before))) return res.status(400).json({ error: 'Invalid before' });
+  const rows = await svc.listMessages({ ticketId: ticket._id, before });
+  res.json({ messages: rows.map(svc.ownerMessageView) });
 });
 
 export const markRead = handler(async (req, res) => {

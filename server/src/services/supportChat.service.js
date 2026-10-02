@@ -94,6 +94,21 @@ async function appendMessage(ticket, { sender, senderId, senderName, body, attac
 
 const systemMsg = (ticket, body) => appendMessage(ticket, { sender: 'system', senderId: null, senderName: 'RestroBomb', body });
 
+/**
+ * The only shape of a message the restaurant may see — HTTP and socket both go
+ * through it. Whitelist, not blacklist: `senderId` is the admin's identity for
+ * admin messages (the claimant `ownerView` hides), and ticketId/restaurantId/
+ * visibility are internal. The owner's own id adds nothing, so it goes too.
+ */
+export function ownerMessageView(m) {
+  if (!m) return m;
+  return {
+    _id: String(m._id), sender: m.sender, senderName: m.senderName || null, body: m.body,
+    attachments: (m.attachments || []).map((a) => ({ url: a.url, kind: a.kind || 'image' })),
+    createdAt: m.createdAt, clientMsgId: m.clientMsgId,
+  };
+}
+
 export async function getActiveChat(restaurantId) {
   const active = await SupportTicket.findOne({ restaurantId, channel: 'chat', active: true });
   if (active) return active;
@@ -299,8 +314,10 @@ export async function listMessages({ ticketId, before, limit = 50, includeAdminO
   const q = { ticketId };
   if (!includeAdminOnly) q.visibility = { $ne: 'admin' };
   if (before) {
-    const pivot = await SupportMessage.findById(before).select('createdAt').lean();
-    if (pivot) q.createdAt = { $lt: pivot.createdAt };
+    // The pivot must belong to this ticket: a foreign or unknown id pages nothing.
+    const pivot = await SupportMessage.findOne({ _id: before, ticketId }).select('createdAt').lean();
+    if (!pivot) return [];
+    q.createdAt = { $lt: pivot.createdAt };
   }
   const rows = await SupportMessage.find(q).sort({ createdAt: -1 }).limit(Math.min(Number(limit) || 50, 100)).lean();
   return rows.reverse();

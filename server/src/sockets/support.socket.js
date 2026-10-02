@@ -4,7 +4,7 @@ import { getIO } from './io.js';
 import { supportRoom, ADMIN_POOL_ROOM, adminTicketRoom, adminUserRoom } from './rooms.js';
 import SupportTicket from '../models/SupportTicket.js';
 import Restaurant from '../models/Restaurant.js';
-import { setNotifier } from '../services/supportChat.service.js';
+import { setNotifier, ownerMessageView } from '../services/supportChat.service.js';
 
 const ADMIN_ROLES = new Set(['root', 'support', 'sales']);
 
@@ -101,7 +101,7 @@ function dispatch(event, { ticket, message, previousAdminId } = {}) {
   switch (event) {
     case 'message':
       // visibility 'admin' (the auto-attached context note) is for admins only.
-      if (message?.visibility !== 'admin') io.to(supportRoom(rid)).emit('support:message', { ticketId: tid, message });
+      if (message?.visibility !== 'admin') io.to(supportRoom(rid)).emit('support:message', { ticketId: tid, message: ownerMessageView(message) });
       admin.to(adminTicketRoom(tid)).emit('support:message', { ticketId: tid, message });
       if (ticket.status === 'open') emitPoolRow(ticket, 'pool:ticket_updated');
       return;

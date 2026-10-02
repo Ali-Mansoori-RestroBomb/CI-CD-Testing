@@ -90,6 +90,26 @@ describe('support sockets', () => {
     [admin, o1, owner2, manager, cashier, kitchen].forEach((s) => s.close());
   });
 
+  test('restaurant room payload never carries senderId, ticketId-in-message or visibility', async () => {
+    await SupportTicket.deleteMany({});
+    const o1 = connectStaff('owner');
+    await connected(o1);
+    await sleep(100);
+    const { ticket } = await svc.ownerSend({ restaurantId: rid, user: owner, body: 'help', clientMsgId: 'pv1' });
+    await svc.claim({ ticketId: ticket._id, admin: { id: ashaId, name: 'Asha', role: 'support' } });
+    const seen = [];
+    o1.on('support:message', (x) => seen.push(x));
+    await svc.adminSend({ ticketId: ticket._id, admin: { id: ashaId, name: 'Asha', role: 'support' }, body: 'on it', clientMsgId: 'pv2' });
+    await sleep(200);
+    const p = seen.find((x) => x.message.body === 'on it');
+    assert.ok(p, 'admin message reached the restaurant room');
+    assert.equal(p.message.body, 'on it');
+    assert.equal(p.message.senderName, 'Asha');
+    assert.equal(p.message.sender, 'admin');
+    for (const k of ['senderId', 'ticketId', 'visibility', 'restaurantId']) assert.equal(p.message[k], undefined, k);
+    o1.close();
+  });
+
   test('admin-only context note never reaches the restaurant room', async () => {
     await SupportTicket.deleteMany({});
     const o1 = connectStaff('owner');

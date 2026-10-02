@@ -177,6 +177,40 @@ describe('support chat owner routes', () => {
     assert.ok(r.body.message._id);
   });
 
+  test('owner payloads carry no internal fields (senderId, ticketId, visibility) on all three paths', async () => {
+    const adm = { id: String(new mongoose.Types.ObjectId()), name: 'Asha', role: 'root' };
+    const first = await post(ridA, ownerA, { body: 'help', clientMsgId: 'iv1' });
+    const ticketId = first.body.ticket._id;
+    await svc.claim({ ticketId, admin: adm });
+    await svc.adminSend({ ticketId, admin: adm, body: 'on it', clientMsgId: 'iv2' });
+    const posted = await post(ridA, ownerA, { body: 'thanks', clientMsgId: 'iv3' });
+    const all = [
+      ...(await get(ridA, ownerA)).body.messages,
+      ...(await get(ridA, ownerA, '/messages')).body.messages,
+      posted.body.message,
+    ];
+    assert.ok(all.length >= 7);
+    for (const m of all) {
+      for (const k of ['senderId', 'ticketId', 'visibility', 'restaurantId', '__v']) assert.equal(m[k], undefined, `${k} leaked`);
+      assert.ok(m.body && m.createdAt && m.senderName && m._id && m.sender);
+    }
+    const adminMsg = all.find((m) => m.body === 'on it');
+    assert.equal(adminMsg.senderName, 'Asha');
+    assert.ok(!JSON.stringify(all).includes(adm.id), 'admin id must not appear anywhere');
+  });
+
+  test('?before pivot is scoped to this outlet\'s ticket: a foreign message id yields no rows', async () => {
+    await post(ridA, ownerA, { body: 'a1', clientMsgId: 'b1' });
+    await post(ridB, ownerB, { body: 'b1', clientMsgId: 'b2' });
+    await post(ridA, ownerA, { body: 'a2', clientMsgId: 'b3' });
+    const foreign = await SupportMessage.findOne({ restaurantId: ridB });
+    const r = await get(ridA, ownerA, `/messages?before=${foreign._id}`);
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.body.messages, []);
+    const unknown = await get(ridA, ownerA, `/messages?before=${new mongoose.Types.ObjectId()}`);
+    assert.deepEqual(unknown.body.messages, []);
+  });
+
   describe('attachments', () => {
     const upload = (tok, file) => {
       const req = supertest(app).post(`/api/v1/restaurants/${ridA}/support/chat/attachments`).set(bearer(tok));
