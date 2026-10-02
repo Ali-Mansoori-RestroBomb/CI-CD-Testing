@@ -19,9 +19,10 @@ export const sendOwnerMessage = (rid, payload) => axios.post(`${owner(rid)}/mess
 export const getOwnerOlder = (rid, before) => axios.get(`${owner(rid)}/messages`, { params: { before } }).then((r) => r.data);
 export const markOwnerRead = (rid) => axios.post(`${owner(rid)}/read`);
 export const uploadOwnerAttachment = (rid, file) => axios.post(`${owner(rid)}/attachments`, fileForm(file), multipart).then((r) => r.data);
-// Legacy ticket endpoint; accepts chat tickets once resolved.
-export const submitOwnerSatisfaction = (rid, ticketId, rating) =>
-  axios.post(`/restaurants/${rid}/support/tickets/${ticketId}/satisfaction`, { rating }).then((r) => r.data);
+// Chat route, not the legacy /support/tickets one: that carries requireActivePlan, and a
+// suspended or expired store may still rate its conversation.
+export const submitOwnerSatisfaction = (rid, ticketId, rating, comment) =>
+  axios.post(`${owner(rid)}/satisfaction`, { ticketId, rating, ...(comment ? { comment } : {}) }).then((r) => r.data);
 
 const admin = '/superadmin/support-chat';
 export const getPool = () => axios.get(`${admin}/pool`).then((r) => r.data);

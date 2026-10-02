@@ -31,6 +31,8 @@ export function mergeMessage(list, msg) {
   return [...list, msg];
 }
 
+const isLocal = (m) => m.pending || m.failed;
+
 function uploadError(err) {
   const s = err?.response?.status;
   if (s === 503) return 'Attachments are unavailable right now. You can still send text.';
@@ -57,16 +59,51 @@ export default function SupportChatWidget() {
   const [notice, setNotice] = useState('');
   const [rated, setRated] = useState(false);
   const ticketRef = useRef(null);
+  const epochRef = useRef(0); // bumped on every outlet change; late responses from an earlier epoch are dropped
   const payloads = useRef(new Map()); // clientMsgId -> payload, so Retry resends the SAME id
-  ticketRef.current = ticket;
+
+  const setTicketBoth = useCallback((t) => { ticketRef.current = t; setTicket(t); }, []);
+
+  /**
+   * Apply a ticket from the server. A different _id means a new conversation: the old
+   * thread goes (local pending/failed bubbles stay, they belong to the next send); a
+   * closed ticket leaves the widget ready to start fresh, so the next send carries
+   * context again.
+   */
+  const applyTicket = useCallback((t) => {
+    if (!t) return;
+    const cur = ticketRef.current;
+    if (t.status === 'closed') {
+      setTicketBoth(null); setMessages((l) => l.filter(isLocal)); setRated(false); setUnread(0);
+      return;
+    }
+    if (cur && cur._id !== t._id) { setMessages((l) => l.filter(isLocal)); setRated(false); setUnread(0); }
+    setTicketBoth(cur && cur._id === t._id ? { ...cur, ...t } : t);
+  }, [setTicketBoth]);
 
   const load = useCallback(async () => {
+    const epoch = epochRef.current;
     const d = await api.getOwnerChat(rid);
-    setTicket(d.ticket || null); setMessages(d.messages || []); setHours(d.supportHours || null);
-    setUnread(d.ticket?.ownerUnread || 0); setRated(false);
-  }, [rid]);
+    if (epoch !== epochRef.current) return; // outlet changed while this was in flight
+    const prevId = ticketRef.current?._id;
+    setTicketBoth(d.ticket || null);
+    const server = d.messages || [];
+    const known = new Set(server.map((m) => m.clientMsgId).filter(Boolean));
+    // Keep optimistic bubbles the server has not echoed yet; their payloads are still queued for Retry.
+    setMessages((l) => [...server, ...l.filter((m) => isLocal(m) && !known.has(m.clientMsgId))]);
+    setHours(d.supportHours || null);
+    setUnread(d.ticket?.ownerUnread || 0);
+    if (!d.ticket || d.ticket._id !== prevId) setRated(false);
+  }, [rid, setTicketBoth]);
 
-  useEffect(() => { if (visible) load().catch(() => {}); }, [visible, load]);
+  // Outlet switch (or first mount): drop everything that belonged to the previous outlet.
+  useEffect(() => {
+    epochRef.current += 1;
+    payloads.current.clear();
+    setTicketBoth(null); setMessages([]); setHours(null); setDraft(''); setAttachments([]);
+    setUploading(0); setUnread(0); setNotice(''); setRated(false); setOpen(false);
+    if (visible) load().catch(() => {});
+  }, [rid, visible, load, setTicketBoth]);
 
   const ticketId = ticket?._id;
   useEffect(() => {
@@ -75,15 +112,18 @@ export default function SupportChatWidget() {
 
   useEffect(() => {
     if (!socket || !visible) return undefined;
-    const onMessage = ({ message }) => {
+    const onMessage = ({ ticketId: tid, message }) => {
       if (!message) return;
+      const cur = ticketRef.current;
+      if (cur && tid && String(tid) !== cur._id) return; // another conversation
       setMessages((l) => mergeMessage(l, message));
       if (message.sender === 'admin' && !open) setUnread((n) => n + 1);
-      if (!ticketRef.current) load().catch(() => {}); // first message came from another device
+      if (!cur && tid) { // first message came from another device: adopt its ticket, then fetch the rest
+        setTicketBoth({ _id: String(tid), status: 'open' });
+        load().catch(() => {});
+      }
     };
-    const onTicket = ({ ticket: t }) => {
-      if (t) setTicket((cur) => (cur && cur._id === t._id ? { ...cur, ...t } : t));
-    };
+    const onTicket = ({ ticket: t }) => applyTicket(t);
     const onReconnect = () => load().catch(() => {});
     socket.on('support:message', onMessage);
     socket.on('support:ticket_updated', onTicket);
@@ -93,21 +133,24 @@ export default function SupportChatWidget() {
       socket.off('support:ticket_updated', onTicket);
       socket.off('connect', onReconnect);
     };
-  }, [socket, visible, open, load]);
+  }, [socket, visible, open, load, applyTicket, setTicketBoth]);
 
   const post = useCallback(async (clientMsgId) => {
+    const epoch = epochRef.current;
     const payload = payloads.current.get(clientMsgId);
-    const mark = (patch) => setMessages((l) => l.map((m) => (m.clientMsgId === clientMsgId && !String(m._id).match(/^[a-f\d]{24}$/i) ? { ...m, ...patch } : m)));
+    if (!payload) return;
+    const mark = (patch) => setMessages((l) => l.map((m) => (m.clientMsgId === clientMsgId && isLocal(m) ? { ...m, ...patch } : m)));
     mark({ pending: true, failed: false });
     try {
       const r = await api.sendOwnerMessage(rid, payload);
+      if (epoch !== epochRef.current) return; // sent under another outlet; never show it here
       payloads.current.delete(clientMsgId);
+      if (r.ticket) applyTicket(r.ticket);
       setMessages((l) => mergeMessage(l, r.message));
-      if (r.ticket) setTicket((cur) => (cur && cur._id === r.ticket._id ? { ...cur, ...r.ticket } : r.ticket));
     } catch {
-      mark({ pending: false, failed: true });
+      if (epoch === epochRef.current) mark({ pending: false, failed: true });
     }
-  }, [rid]);
+  }, [rid, applyTicket]);
 
   if (!visible) return null;
 
@@ -143,15 +186,16 @@ export default function SupportChatWidget() {
       ok.push(f);
     }
     if (!ok.length) return;
+    const epoch = epochRef.current;
     setUploading((n) => n + ok.length);
     await Promise.all(ok.map(async (f) => {
       try {
         const { url } = await api.uploadOwnerAttachment(rid, f);
-        setAttachments((a) => (a.length < MAX_ATTACH ? [...a, { url, name: f.name }] : a));
+        if (epoch === epochRef.current) setAttachments((a) => (a.length < MAX_ATTACH ? [...a, { url, name: f.name }] : a));
       } catch (err) {
-        setNotice(uploadError(err));
+        if (epoch === epochRef.current) setNotice(uploadError(err));
       } finally {
-        setUploading((n) => n - 1);
+        if (epoch === epochRef.current) setUploading((n) => n - 1);
       }
     }));
   };

@@ -90,27 +90,8 @@ export async function submitSatisfaction(req, res, next) {
   try {
     const { restaurantId, ticketId } = req.params;
     const { rating, comment } = req.body;
-
-    if (!rating || rating < 1 || rating > 5) {
-      return res.status(400).json({ error: 'Rating must be 1-5' });
-    }
-
-    const ticket = await SupportTicket.findOneAndUpdate(
-      { _id: ticketId, restaurantId, status: { $in: ['resolved', 'closed'] } },
-      {
-        $set: {
-          satisfaction: {
-            rating: Number(rating),
-            comment: comment ? String(comment).trim().slice(0, 500) : undefined,
-          },
-        },
-      },
-      { new: true }
-    ).select(OWNER_HIDDEN).lean();
-
-    if (!ticket) return res.status(404).json({ error: 'Ticket not found or not resolved' });
-    res.json(ticket);
+    res.json(await svc.submitSatisfaction({ restaurantId, ticketId, rating, comment, select: OWNER_HIDDEN }));
   } catch (err) {
-    next(err);
+    fail(res, next, err);
   }
 }

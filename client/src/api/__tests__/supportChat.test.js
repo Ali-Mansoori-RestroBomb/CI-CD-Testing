@@ -43,7 +43,7 @@ describe('supportChat api', () => {
     await api.markOwnerRead('r1');
     expect(axios.post).toHaveBeenCalledWith('/restaurants/r1/support/chat/read');
     await api.submitOwnerSatisfaction('r1', 't1', 5);
-    expect(axios.post).toHaveBeenCalledWith('/restaurants/r1/support/tickets/t1/satisfaction', { rating: 5 });
+    expect(axios.post).toHaveBeenCalledWith('/restaurants/r1/support/chat/satisfaction', { ticketId: 't1', rating: 5 });
   });
 
   it('owner upload sends multipart FormData with explicit content type', async () => {

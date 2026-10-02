@@ -66,3 +66,10 @@ export const markRead = handler(async (req, res) => {
   if (ticket) await svc.markOwnerRead({ restaurantId: req.params.restaurantId, ticketId: ticket._id });
   res.status(204).end();
 });
+
+/** Rate a finished chat. Not plan-gated, like the rest of the chat surface. */
+export const postSatisfaction = handler(async (req, res) => {
+  const { ticketId, rating, comment } = req.body || {};
+  const t = await svc.submitSatisfaction({ restaurantId: req.params.restaurantId, ticketId, rating, comment });
+  res.json({ ticket: ownerView(t) });
+});

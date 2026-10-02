@@ -18,6 +18,7 @@ router.get('/:restaurantId/support/chat', ...gate, ctrl.getChat);
 router.post('/:restaurantId/support/chat/messages', ...gate, ctrl.postMessage);
 router.get('/:restaurantId/support/chat/messages', ...gate, ctrl.getMessages);
 router.post('/:restaurantId/support/chat/read', ...gate, ctrl.markRead);
+router.post('/:restaurantId/support/chat/satisfaction', ...gate, ctrl.postSatisfaction);
 router.post('/:restaurantId/support/chat/attachments', ...gate, ...uploadSupportAttachment((req) => req.params.restaurantId));
 
 export default router;

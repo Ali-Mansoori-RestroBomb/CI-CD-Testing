@@ -6,7 +6,8 @@ const handlers = {};
 const fakeSocket = { on: (ev, fn) => { handlers[ev] = fn; }, off: vi.fn() };
 vi.mock('../../../hooks/useSocket.js', () => ({ useSocket: () => fakeSocket }));
 let role = 'owner';
-vi.mock('../../../store/authStore.js', () => ({ useAuthStore: (sel) => sel({ user: { role, restaurantId: 'r1' } }) }));
+let rid = 'r1';
+vi.mock('../../../store/authStore.js', () => ({ useAuthStore: (sel) => sel({ user: { role, restaurantId: rid } }) }));
 let cidN = 0;
 vi.mock('../../../api/supportChat.js', () => ({
   newClientMsgId: vi.fn(),
@@ -32,7 +33,7 @@ const send = () => fireEvent.click(screen.getByRole('button', { name: /^send$/i 
 
 describe('SupportChatWidget', () => {
   beforeEach(() => {
-    vi.clearAllMocks(); role = 'owner'; cidN = 0;
+    vi.clearAllMocks(); role = 'owner'; rid = 'r1'; cidN = 0;
     for (const k of Object.keys(handlers)) delete handlers[k];
     api.newClientMsgId.mockImplementation(() => `cid-${++cidN}`);
     api.markOwnerRead.mockResolvedValue({});
@@ -184,6 +185,128 @@ describe('SupportChatWidget', () => {
     expect(screen.getByPlaceholderText(/type your question/i).getAttribute('maxlength')).toBe('2000');
     type('x'.repeat(2500));
     expect(screen.getByPlaceholderText(/type your question/i).value.length).toBe(2000);
+  });
+
+  describe('outlet switch and ticket scoping', () => {
+    it('late response for the previous outlet is ignored; new outlet state wins, no stale messages', async () => {
+      let resolveA;
+      api.getOwnerChat.mockImplementation((r) => (r === 'r1'
+        ? new Promise((res) => { resolveA = res; })
+        : Promise.resolve({ ticket: { _id: 'tB', status: 'open' }, messages: [{ _id: 'b1', sender: 'admin', body: 'B hello', createdAt: now() }], supportHours: hours })));
+      const { rerender } = ui();
+      rid = 'r2';
+      rerender(<MemoryRouter initialEntries={['/dashboard']}><SupportChatWidget /></MemoryRouter>);
+      await waitFor(() => expect(api.getOwnerChat).toHaveBeenCalledWith('r2'));
+      fireEvent.click(screen.getByRole('button', { name: /help/i }));
+      await screen.findByText('B hello');
+      await act(async () => { resolveA({ ticket: { _id: 'tA', status: 'claimed', claimedByName: 'Zed' }, messages: [{ _id: 'a1', sender: 'admin', body: 'A secret', createdAt: now() }], supportHours: hours }); });
+      expect(screen.queryByText('A secret')).toBeNull();
+      expect(screen.queryByText(/zed from restrobomb/i)).toBeNull();
+      expect(screen.getByText('B hello')).toBeTruthy();
+    });
+
+    it('switching outlet clears the draft and closes the pop-up', async () => {
+      api.getOwnerChat.mockResolvedValue({ ticket: null, messages: [], supportHours: hours });
+      const { rerender } = ui(); await openIt();
+      type('draft for A');
+      rid = 'r2';
+      rerender(<MemoryRouter initialEntries={['/dashboard']}><SupportChatWidget /></MemoryRouter>);
+      await waitFor(() => expect(api.getOwnerChat).toHaveBeenCalledWith('r2'));
+      await act(async () => {});
+      expect(screen.queryByPlaceholderText(/type your question/i)).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: /help/i }));
+      expect(screen.getByPlaceholderText(/type your question/i).value).toBe('');
+    });
+
+    it('a send in flight for outlet A never lands in outlet B', async () => {
+      api.getOwnerChat.mockResolvedValue({ ticket: { _id: 'tA', status: 'open' }, messages: [], supportHours: hours });
+      let resolveSend;
+      api.sendOwnerMessage.mockReturnValue(new Promise((r) => { resolveSend = r; }));
+      const { rerender } = ui(); await openIt();
+      type('for A'); send();
+      api.getOwnerChat.mockResolvedValue({ ticket: { _id: 'tB', status: 'open' }, messages: [], supportHours: hours });
+      rid = 'r2';
+      rerender(<MemoryRouter initialEntries={['/dashboard']}><SupportChatWidget /></MemoryRouter>);
+      await waitFor(() => expect(api.getOwnerChat).toHaveBeenCalledWith('r2'));
+      await act(async () => { resolveSend({ ticket: { _id: 'tA', status: 'open' }, message: { _id: 'm1', sender: 'owner', body: 'for A', clientMsgId: 'cid-1', createdAt: now() }, created: false }); });
+      fireEvent.click(screen.getByRole('button', { name: /help/i }));
+      expect(screen.queryByText('for A')).toBeNull();
+    });
+
+    it('a message for another ticket is ignored', async () => {
+      api.getOwnerChat.mockResolvedValue({ ticket: { _id: 't1', status: 'open' }, messages: [], supportHours: hours });
+      ui(); await openIt();
+      act(() => handlers['support:message']({ ticketId: 'other', message: { _id: 'x1', sender: 'admin', body: 'wrong ticket', createdAt: now() } }));
+      expect(screen.queryByText('wrong ticket')).toBeNull();
+    });
+
+    it('first message with no ticket yet is accepted (adopts its ticketId)', async () => {
+      api.getOwnerChat
+        .mockResolvedValueOnce({ ticket: null, messages: [], supportHours: hours })
+        .mockResolvedValue({ ticket: { _id: 't9', status: 'open' }, messages: [{ _id: 'x1', sender: 'owner', body: 'from phone', createdAt: now() }], supportHours: hours });
+      ui(); await openIt();
+      act(() => handlers['support:message']({ ticketId: 't9', message: { _id: 'x1', sender: 'owner', body: 'from phone', createdAt: now() } }));
+      expect(screen.getAllByText('from phone').length).toBe(1);
+      await waitFor(() => expect(api.getOwnerChat).toHaveBeenCalledTimes(2));
+      expect(screen.getAllByText('from phone').length).toBe(1);
+    });
+
+    it('closed then a new ticket: old messages gone, first send carries context again', async () => {
+      api.getOwnerChat.mockResolvedValue({ ticket: { _id: 't1', status: 'resolved' }, messages: [{ _id: 'o1', sender: 'admin', body: 'old thread', createdAt: now() }], supportHours: hours });
+      api.sendOwnerMessage.mockResolvedValue({ ticket: { _id: 't2', status: 'open' }, message: { _id: 'n1', sender: 'owner', body: 'new q', clientMsgId: 'cid-1', createdAt: now() }, created: true });
+      ui(); await openIt();
+      await screen.findByText('old thread');
+      act(() => handlers['support:ticket_updated']({ ticket: { _id: 't1', status: 'closed' } }));
+      expect(screen.queryByText('old thread')).toBeNull();
+      type('new q'); send();
+      await waitFor(() => expect(api.sendOwnerMessage).toHaveBeenCalled());
+      expect(api.sendOwnerMessage.mock.calls[0][1].context.route).toBe('/dashboard');
+      await screen.findByText('new q');
+      // follow-up on the new ticket: no context
+      api.sendOwnerMessage.mockResolvedValue({ ticket: { _id: 't2', status: 'open' }, message: { _id: 'n2', sender: 'owner', body: 'again', clientMsgId: 'cid-2', createdAt: now() }, created: false });
+      type('again'); send();
+      await waitFor(() => expect(api.sendOwnerMessage).toHaveBeenCalledTimes(2));
+      expect(api.sendOwnerMessage.mock.calls[1][1].context).toBeUndefined();
+    });
+
+    it('ticket_updated carrying a different ticket id replaces the thread', async () => {
+      api.getOwnerChat.mockResolvedValue({ ticket: { _id: 't1', status: 'open' }, messages: [{ _id: 'o1', sender: 'admin', body: 'old thread', createdAt: now() }], supportHours: hours });
+      ui(); await openIt();
+      await screen.findByText('old thread');
+      act(() => handlers['support:ticket_updated']({ ticket: { _id: 't2', status: 'open' } }));
+      expect(screen.queryByText('old thread')).toBeNull();
+    });
+
+    it('reconnect reload keeps pending/failed optimistic bubbles and their retry payload', async () => {
+      api.getOwnerChat.mockResolvedValue({ ticket: { _id: 't1', status: 'open' }, messages: [], supportHours: hours });
+      api.sendOwnerMessage.mockRejectedValueOnce(new Error('Network Error'))
+        .mockResolvedValueOnce({ ticket: { _id: 't1', status: 'open' }, message: { _id: 'm1', sender: 'owner', body: 'hello', clientMsgId: 'cid-1', createdAt: now() }, created: false });
+      ui(); await openIt();
+      type('hello'); send();
+      await screen.findByText(/not sent/i);
+      await act(async () => { handlers.connect(); });
+      await waitFor(() => expect(api.getOwnerChat).toHaveBeenCalledTimes(2));
+      await act(async () => {});
+      expect(screen.getAllByText('hello').length).toBe(1);
+      fireEvent.click(screen.getByRole('button', { name: /retry/i }));
+      await waitFor(() => expect(api.sendOwnerMessage).toHaveBeenCalledTimes(2));
+      expect(api.sendOwnerMessage.mock.calls[1][1].clientMsgId).toBe('cid-1');
+    });
+
+    it('reconnect reload does not duplicate a message the server already has', async () => {
+      api.getOwnerChat.mockResolvedValueOnce({ ticket: { _id: 't1', status: 'open' }, messages: [], supportHours: hours });
+      let resolveSend;
+      api.sendOwnerMessage.mockReturnValue(new Promise((r) => { resolveSend = r; }));
+      ui(); await openIt();
+      type('hello'); send();
+      api.getOwnerChat.mockResolvedValue({ ticket: { _id: 't1', status: 'open' }, messages: [{ _id: 'm1', sender: 'owner', body: 'hello', clientMsgId: 'cid-1', createdAt: now() }], supportHours: hours });
+      await act(async () => { handlers.connect(); });
+      await waitFor(() => expect(api.getOwnerChat).toHaveBeenCalledTimes(2));
+      await act(async () => {});
+      expect(screen.getAllByText('hello').length).toBe(1);
+      await act(async () => { resolveSend({ ticket: { _id: 't1', status: 'open' }, message: { _id: 'm1', sender: 'owner', body: 'hello', clientMsgId: 'cid-1', createdAt: now() }, created: false }); });
+      expect(screen.getAllByText('hello').length).toBe(1);
+    });
   });
 
   describe('attachments', () => {

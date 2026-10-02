@@ -374,3 +374,21 @@ export async function releaseAllFor(adminId) {
   }
   return n;
 }
+
+/**
+ * Owner's 1-5 rating of a finished conversation. Shared by the legacy ticket route
+ * and the chat route so the rules cannot drift: same outlet, resolved/closed only.
+ * `select` lets each caller project its own owner-safe view.
+ */
+export async function submitSatisfaction({ restaurantId, ticketId, rating, comment, select = '' }) {
+  const n = Number(rating);
+  if (!rating || !(n >= 1 && n <= 5)) throw new SupportChatError(400, 'Rating must be 1-5');
+  if (!mongoose.Types.ObjectId.isValid(String(ticketId))) throw new SupportChatError(400, 'Invalid ticketId');
+  const ticket = await SupportTicket.findOneAndUpdate(
+    { _id: ticketId, restaurantId, status: { $in: ['resolved', 'closed'] } },
+    { $set: { satisfaction: { rating: n, comment: comment ? String(comment).trim().slice(0, 500) : undefined } } },
+    { new: true },
+  ).select(select).lean();
+  if (!ticket) throw new SupportChatError(404, 'Ticket not found or not resolved');
+  return ticket;
+}

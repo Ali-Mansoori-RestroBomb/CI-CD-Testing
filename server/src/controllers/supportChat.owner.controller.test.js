@@ -231,6 +231,31 @@ describe('support chat owner routes', () => {
     });
   });
 
+  describe('POST /support/chat/satisfaction', () => {
+    const rate = (rid, tok, body) => supertest(app).post(`/api/v1/restaurants/${rid}/support/chat/satisfaction`).set(bearer(tok)).send(body);
+    test('inactive-plan store can rate its resolved chat ticket', async () => {
+      await post(ridA, ownerA, { body: 'help', clientMsgId: 's1' });
+      const t = await SupportTicket.findOne({ restaurantId: ridA });
+      await SupportTicket.updateOne({ _id: t._id }, { $set: { status: 'resolved', active: false, resolvedAt: new Date() } });
+      await Restaurant.updateOne({ _id: ridA }, { $set: { 'plan.isActive': false } });
+      const r = await rate(ridA, ownerA, { ticketId: String(t._id), rating: 5 });
+      assert.equal(r.status, 200);
+      assert.equal(r.body.ticket._id, String(t._id));
+      assert.equal((await SupportTicket.findById(t._id).lean()).satisfaction.rating, 5);
+    });
+    test('foreign ticket 404; open ticket refused; bad rating 400; outlet mismatch 403', async () => {
+      await post(ridB, ownerB, { body: 'b help', clientMsgId: 's2' });
+      const foreign = await SupportTicket.findOne({ restaurantId: ridB });
+      await SupportTicket.updateOne({ _id: foreign._id }, { $set: { status: 'resolved' } });
+      assert.equal((await rate(ridA, ownerA, { ticketId: String(foreign._id), rating: 4 })).status, 404);
+      await post(ridA, ownerA, { body: 'a help', clientMsgId: 's3' });
+      const open = await SupportTicket.findOne({ restaurantId: ridA });
+      assert.equal((await rate(ridA, ownerA, { ticketId: String(open._id), rating: 4 })).status, 404);
+      assert.equal((await rate(ridA, ownerA, { ticketId: String(open._id), rating: 9 })).status, 400);
+      assert.equal((await rate(ridB, ownerA, { ticketId: String(foreign._id), rating: 4 })).status, 403);
+    });
+  });
+
   test('isWithinSupportHours', () => {
     const at = (iso) => ctrl.isWithinSupportHours(new Date(iso), '09:00-21:00 Asia/Kolkata').open;
     assert.equal(at('2026-10-02T04:00:00Z'), true);   // 09:30 IST
