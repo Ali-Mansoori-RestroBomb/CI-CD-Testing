@@ -126,7 +126,15 @@ function ItemTile({ item, index, qty, onCustomize, onQuickAdd, onDec }) {
   const price = priceParts(item);
   const badge = itemBadge(item);
   const activate = () => (customizable ? onCustomize(item) : onQuickAdd(item));
-  const span = feature ? 'col-span-2 row-span-2' : 'col-span-1 row-span-1';
+  // Photos keep a real shape (4:3, the hero 16:9) instead of filling whatever
+  // a fixed 9.75rem row left after the text — that left ~70px of height on a
+  // wide tile and cropped dishes to a sliver (Benne Podi Ahmedabad kiosk,
+  // 2026-10-02; Fast POS shows the same photos near-square). On the 4-column
+  // 3/4-column grids (md+) the hero takes a 2x2 block, its photo filling it.
+  const span = feature ? 'col-span-2 md:row-span-2' : 'col-span-1';
+  const photoBox = feature
+    ? 'relative aspect-[16/9] bg-stone-100 md:aspect-auto md:min-h-[16rem] md:flex-1'
+    : 'relative aspect-[4/3] bg-stone-100';
   const stop = (e) => e.stopPropagation();
 
   return (
@@ -139,7 +147,7 @@ function ItemTile({ item, index, qty, onCustomize, onQuickAdd, onDec }) {
       aria-label={`${customizable ? 'Customise' : 'Add'} ${item.name}, ${price.prefix}${price.amount}`}
       className={`group relative flex cursor-pointer flex-col overflow-hidden rounded-[20px] bg-white text-left ring-1 ring-stone-900/[0.07] transition-all duration-200 hover:ring-stone-900/15 active:scale-[0.985] ${span}`}
     >
-      <div className="relative min-h-0 flex-1 bg-stone-100">
+      <div className={photoBox}>
         {hasImage ? (
           <img src={item.imageUrl} alt={item.name} loading="lazy" onError={() => setFailed(true)} className="absolute inset-0 h-full w-full object-cover" />
         ) : (
@@ -358,7 +366,7 @@ export default function MenuScreen({
                 <p className="text-[15px] font-medium text-stone-500">No dishes match “{query}”.</p>
               </div>
             ) : (
-              <div className="grid auto-rows-[9.75rem] grid-flow-dense grid-cols-2 gap-4 lg:grid-cols-4">
+              <div className="grid grid-flow-dense grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-4">
                 {items.map((item, index) => (
                   <ItemTile
                     key={item._id}
