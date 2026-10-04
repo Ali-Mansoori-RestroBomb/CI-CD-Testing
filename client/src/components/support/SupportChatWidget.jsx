@@ -19,6 +19,18 @@ const onHiddenPath = (pathname) => HIDDEN_PREFIXES.some((p) => pathname === p ||
 
 export { mergeMessage };
 
+/**
+ * A manager narrowed by module ticks reaches /support/* only with the whole Settings
+ * area or its "Support tickets" segment (server: config/modules.js, enforced by
+ * enforceModulePermissions). `settings:view` alone opens reads but refuses the send,
+ * so it does not count. No ticks = the role's usual access.
+ */
+export function canUseSupportChat(user) {
+  const perms = user?.permissions;
+  if (user?.role !== 'manager' || !Array.isArray(perms) || perms.length === 0) return true;
+  return perms.includes('settings') || perms.includes('settings:support');
+}
+
 const isLocal = (m) => m.pending || m.failed;
 
 function uploadError(err) {
@@ -35,6 +47,9 @@ export default function SupportChatWidget() {
   const socket = useSocket();
   const rid = user?.restaurantId;
   const visible = !!rid && ALLOWED_ROLES.has(user?.role) && !onHiddenPath(pathname);
+  const [forbidden, setForbidden] = useState(false); // the server said MODULE_FORBIDDEN despite the ticks we hold
+  const blocked = !canUseSupportChat(user) || forbidden;
+  const live = visible && !blocked; // only a live widget loads, listens or sends
 
   const [open, setOpen] = useState(false);
   const [ticket, setTicket] = useState(null);
@@ -92,11 +107,14 @@ export default function SupportChatWidget() {
     epochRef.current += 1;
     payloads.current.clear();
     setTicketBoth(null); setMessages([]); setHours(null); setDraft(''); setAttachments([]);
-    setUploading(0); setUnread(0); setNotice(''); setRated(false); setOpen(false);
+    setUploading(0); setUnread(0); setNotice(''); setRated(false); setOpen(false); setForbidden(false);
   }, [rid, setTicketBoth]);
 
   // Load/refresh when the widget becomes available. Merges (see load), never clears.
-  useEffect(() => { if (visible) load().catch(() => {}); }, [visible, load]);
+  useEffect(() => {
+    if (!live) return;
+    load().catch((err) => { if (err?.response?.data?.code === 'MODULE_FORBIDDEN') setForbidden(true); });
+  }, [live, load]);
 
   const ticketId = ticket?._id;
   useEffect(() => {
@@ -104,7 +122,7 @@ export default function SupportChatWidget() {
   }, [open, ticketId, rid, messages.length]);
 
   useEffect(() => {
-    if (!socket || !visible) return undefined;
+    if (!socket || !live) return undefined;
     // The outlet room also carries legacy form tickets; only chat tickets belong in this widget.
     const onMessage = ({ ticketId: tid, channel, message }) => {
       if (!message || channel !== 'chat') return;
@@ -127,7 +145,7 @@ export default function SupportChatWidget() {
       socket.off('support:ticket_updated', onTicket);
       socket.off('connect', onReconnect);
     };
-  }, [socket, visible, open, load, applyTicket, setTicketBoth]);
+  }, [socket, live, open, load, applyTicket, setTicketBoth]);
 
   const post = useCallback(async (clientMsgId) => {
     const epoch = epochRef.current;
@@ -216,6 +234,12 @@ export default function SupportChatWidget() {
             <p className="font-medium">RestroBomb help</p>
             <button type="button" aria-label="Close" onClick={() => setOpen(false)}>✕</button>
           </div>
+          {blocked ? (
+            <div className="flex-1 px-4 py-6 text-sm text-gray-600" role="status">
+              <p className="font-medium text-gray-800">Support chat isn't turned on for your account.</p>
+              <p className="mt-2">Ask the owner to give you access to Settings → Support tickets, or ask them to message us.</p>
+            </div>
+          ) : (<>
           {hours && !hours.open && <p className="bg-amber-50 px-4 py-2 text-xs text-amber-800">We're online {hours.label} IST. Leave a message and we'll reply when we're back.</p>}
           {banner && <p className="bg-indigo-50 px-4 py-2 text-xs text-indigo-800">{banner}</p>}
           {!ticket && !messages.length && <p className="px-4 pt-3 text-sm text-gray-600">Tell us what's going wrong — a person from our team will reply here.</p>}
@@ -255,6 +279,7 @@ export default function SupportChatWidget() {
               onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) send(e); }} />
             <button type="submit" disabled={!canSend} className="rounded bg-indigo-600 px-3 py-1.5 text-sm text-white disabled:opacity-50">Send</button>
           </form>
+          </>)}
         </div>
       )}
     </>

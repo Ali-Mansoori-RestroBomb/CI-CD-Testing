@@ -7,7 +7,8 @@ const fakeSocket = { on: (ev, fn) => { handlers[ev] = fn; }, off: vi.fn() };
 vi.mock('../../../hooks/useSocket.js', () => ({ useSocket: () => fakeSocket }));
 let role = 'owner';
 let rid = 'r1';
-vi.mock('../../../store/authStore.js', () => ({ useAuthStore: (sel) => sel({ user: { role, restaurantId: rid } }) }));
+let perms;
+vi.mock('../../../store/authStore.js', () => ({ useAuthStore: (sel) => sel({ user: { role, restaurantId: rid, permissions: perms } }) }));
 let cidN = 0;
 vi.mock('../../../api/supportChat.js', () => ({
   newClientMsgId: vi.fn(),
@@ -34,7 +35,7 @@ const send = () => fireEvent.click(screen.getByRole('button', { name: /^send$/i 
 
 describe('SupportChatWidget', () => {
   beforeEach(() => {
-    vi.clearAllMocks(); role = 'owner'; rid = 'r1'; cidN = 0;
+    vi.clearAllMocks(); role = 'owner'; rid = 'r1'; cidN = 0; perms = undefined;
     for (const k of Object.keys(handlers)) delete handlers[k];
     api.newClientMsgId.mockImplementation(() => `cid-${++cidN}`);
     api.markOwnerRead.mockResolvedValue({});
@@ -63,6 +64,44 @@ describe('SupportChatWidget', () => {
     await waitFor(() => expect(api.getOwnerChat).toHaveBeenCalledTimes(2));
     await act(async () => {});
     expect(b.getByRole('button', { name: /help/i })).toBeTruthy();
+  });
+
+  describe('manager narrowed by module ticks', () => {
+    it.each([[['orders']], [['orders', 'settings:view']], [['settings:payments']]])('without Settings → Support tickets (%j): fallback, no load, no listeners, no composer', async (p) => {
+      role = 'manager'; perms = p;
+      ui();
+      fireEvent.click(screen.getByRole('button', { name: /help/i }));
+      expect(screen.getByText(/support chat isn't turned on for your account/i)).toBeTruthy();
+      expect(screen.queryByPlaceholderText(/type your question/i)).toBeNull();
+      await act(async () => {});
+      expect(api.getOwnerChat).not.toHaveBeenCalled();
+      expect(handlers['support:message']).toBeUndefined();
+    });
+
+    it.each([[['settings']], [['orders', 'settings:support']]])('with %j: the normal chat', async (p) => {
+      role = 'manager'; perms = p;
+      api.getOwnerChat.mockResolvedValue({ ticket: null, messages: [], supportHours: hours });
+      ui();
+      await openIt();
+      expect(screen.getByPlaceholderText(/type your question/i)).toBeTruthy();
+    });
+
+    it('owner ticks never block the owner', async () => {
+      perms = ['orders'];
+      api.getOwnerChat.mockResolvedValue({ ticket: null, messages: [], supportHours: hours });
+      ui();
+      await openIt();
+      expect(screen.getByPlaceholderText(/type your question/i)).toBeTruthy();
+    });
+
+    it('a MODULE_FORBIDDEN from the server switches to the fallback', async () => {
+      role = 'manager';
+      api.getOwnerChat.mockRejectedValue({ response: { status: 403, data: { code: 'MODULE_FORBIDDEN' } } });
+      ui();
+      await openIt();
+      await waitFor(() => expect(screen.getByText(/support chat isn't turned on for your account/i)).toBeTruthy());
+      expect(screen.queryByPlaceholderText(/type your question/i)).toBeNull();
+    });
   });
 
   it('idle → send creates ticket, waiting banner, context attached on first send only', async () => {
