@@ -3,7 +3,7 @@ import mongoose from 'mongoose';
 import Restaurant from '../models/Restaurant.js';
 import PayRun from '../models/PayRun.js';
 import { PAYROLL_RULE_DEFAULTS, resolvePayrollRules } from '../services/payrollRules.service.js';
-import { buildDraft } from '../services/payrollRun.service.js';
+import { buildDraft, totalsFor } from '../services/payrollRun.service.js';
 import { periodLabel } from '../services/payrollPeriod.service.js';
 import { businessDateIST } from '../services/drawerClose.service.js';
 import { applyLedgerForLine } from '../services/payrollLedger.service.js';
@@ -318,20 +318,80 @@ function describeBlockers(blockers) {
     .join('; ');
 }
 
+const isHeld = (line) => line?.held === true;
+
+/** The run-level blocker list, rebuilt from the lines still held. */
+function heldBlockers(lines) {
+  return lines.filter(isHeld).flatMap((l) => (l.blockers || []).map((b) => ({
+    date: b.date ?? null, staffId: l.staffId, reason: b.reason,
+  })));
+}
+
+/**
+ * The lines an approval would write, and how many people it newly approves.
+ *
+ * FIRST approval (a draft): every fresh line, the blocked ones held.
+ *
+ * SUPPLEMENTARY approval (an approved run with people held): lines already
+ * approved are kept EXACTLY as frozen — their figures are money that moved —
+ * and only the held ones are re-read from the fresh computation. One whose
+ * blocker is gone joins the run; one still blocked stays held with today's
+ * blockers; one who no longer appears at all (deleted since) is dropped, as
+ * there is nobody left to pay.
+ */
+function linesForApproval({ run, fresh, supplementary }) {
+  if (!supplementary) {
+    const lines = fresh.lines.map((l) => ({ ...l, held: !l.payable, ledgerApplied: false }));
+    return { lines, added: lines.filter((l) => !isHeld(l)).length };
+  }
+  const freshByStaff = new Map(fresh.lines.map((l) => [String(l.staffId), l]));
+  const lines = [];
+  let added = 0;
+  for (const line of run.lines || []) {
+    if (!isHeld(line)) {
+      // Settled: the run's `approval.ledgerApplied` is true to get here.
+      // Stamped explicitly because a line written before the per-line flag
+      // existed carries no value, and the ledger loop must never revisit it.
+      lines.push({ ...line, ledgerApplied: true });
+      continue;
+    }
+    const now = freshByStaff.get(String(line.staffId));
+    if (!now) continue;
+    if (now.payable) {
+      lines.push({ ...now, held: false, ledgerApplied: false });
+      added += 1;
+    } else {
+      lines.push({ ...now, held: true, ledgerApplied: false });
+    }
+  }
+  return { lines, added };
+}
+
 /**
  * Freeze the month and consume the C1 ledger. Owner only.
+ *
+ * Approval is PARTIAL. Somebody with a blocker is held — kept on the run with
+ * their blockers, outside its totals, with no payslip or payout row — and
+ * everybody cleared is approved without waiting for them. Approving the run
+ * again once a held person's blocker is fixed adds them (a supplementary
+ * approval). Only a run where NOBODY is cleared is refused outright.
  *
  * Order is load-bearing:
  *
  *  1. RECOMPUTE from locked attendance. The stored draft is a preview — it may
  *     have been computed before an advance was approved, or before a day was
- *     locked — and a preview must never be what gets paid.
- *  2. Refuse while any line carries a blocker, naming the dates. Guessing an
+ *     locked — and a preview must never be what gets paid. A supplementary
+ *     approval recomputes under the run's own `rulesSnapshot`, so the people
+ *     it adds are priced by the same rules as the people already frozen.
+ *  2. Hold every line carrying a blocker, naming the dates. Guessing an
  *     hourly worker's hours is inventing the number this whole system exists
  *     to stop people inventing.
- *  3. Compare-and-set `draft -> approved`, BEFORE any ledger write. Two
- *     approvals racing must not both reach the ledger; the loser gets a 409.
- *  4. Per person, under the per-person lease, write the recovery rows.
+ *  3. Compare-and-set, BEFORE any ledger write: `draft -> approved` for a
+ *     first approval; for a supplementary one, the run as it was read
+ *     (`updatedAt`) with its ledger settled. Two approvals racing must not
+ *     both reach the ledger; the loser gets a 409.
+ *  4. Per person, under the per-person lease, write the recovery rows — for
+ *     lines not held and not already `ledgerApplied`, and nobody else.
  *  5. Persist the committed figures and set `approval.ledgerApplied`.
  *
  * A crash between 3 and 5 leaves an approved run whose ledger is unconsumed.
@@ -346,50 +406,77 @@ export async function approveRun(req, res, next) {
     if (run.status === 'paid') {
       return res.status(409).json({ error: 'This pay run is already paid' });
     }
-    if (run.status === 'approved' && run.approval?.ledgerApplied) {
+    const settled = run.status === 'approved' && run.approval?.ledgerApplied;
+    if (settled && !(run.lines || []).some(isHeld)) {
       return res.status(409).json({ error: 'This pay run is already approved' });
     }
 
     const actor = { userId: req.user?.id ?? null, name: req.user?.name || '' };
 
-    if (run.status === 'draft') {
-      const fresh = await buildDraft({ restaurantId, period: run.period });
-      if (fresh.blockers.length) {
+    if (run.status === 'draft' || settled) {
+      const supplementary = run.status !== 'draft';
+      const fresh = await buildDraft({
+        restaurantId, period: run.period, rules: supplementary ? run.rulesSnapshot : undefined,
+      });
+      const { lines, added } = linesForApproval({ run, fresh, supplementary });
+      const blockers = heldBlockers(lines);
+
+      if (added === 0 && blockers.length) {
         return res.status(400).json({
-          error: `This month cannot be approved yet — ${describeBlockers(fresh.blockers)}.`,
+          error: supplementary
+            ? `Nobody held on this run can be approved yet — ${describeBlockers(blockers)}.`
+            : `This month cannot be approved yet — ${describeBlockers(blockers)}.`,
           // Passed through as-is: `computeRun` and `getRun` both return
           // `PayRun.blockers` with full `Date` values, and giving this one
           // refusal a different shape (date-only strings) would mean the same
           // field means two things depending which endpoint answered.
-          blockers: fresh.blockers,
+          blockers,
         });
       }
 
       const at = new Date();
-      const cas = await PayRun.findOneAndUpdate(
-        { _id: run._id, restaurantId, status: 'draft' },
-        {
-          $set: {
-            status: 'approved',
-            rulesSnapshot: fresh.rulesSnapshot,
-            lines: fresh.lines,
-            totals: fresh.totals,
-            blockers: [],
-            computedAt: at,
-            computedBy: actor.userId,
-            approval: {
-              status: 'approved', by: actor.userId, byName: actor.name, at, ledgerApplied: false,
+      const cas = supplementary
+        ? await PayRun.findOneAndUpdate(
+          {
+            _id: run._id, restaurantId, status: 'approved', 'approval.ledgerApplied': true, updatedAt: run.updatedAt,
+          },
+          { $set: { lines, totals: totalsFor(lines), blockers, 'approval.ledgerApplied': false } },
+          { new: true, runValidators: true }
+        ).lean()
+        : await PayRun.findOneAndUpdate(
+          { _id: run._id, restaurantId, status: 'draft' },
+          {
+            $set: {
+              status: 'approved',
+              rulesSnapshot: fresh.rulesSnapshot,
+              lines,
+              totals: totalsFor(lines),
+              blockers,
+              computedAt: at,
+              computedBy: actor.userId,
+              approval: {
+                status: 'approved', by: actor.userId, byName: actor.name, at, ledgerApplied: false,
+              },
             },
           },
-        },
-        { new: true, runValidators: true }
-      ).lean();
-      if (!cas) return res.status(409).json({ error: 'This pay run is no longer a draft' });
+          { new: true, runValidators: true }
+        ).lean();
+      if (!cas) {
+        return res.status(409).json({
+          error: supplementary
+            ? 'This pay run changed while it was being approved — refresh and try again'
+            : 'This pay run is no longer a draft',
+        });
+      }
       run = cas;
     }
 
     const lines = [];
     for (const line of run.lines) {
+      if (isHeld(line) || line.ledgerApplied) {
+        lines.push(line);
+        continue;
+      }
       // Sequential, not Promise.all: each call takes a lease and does two or
       // three round trips, and a store's whole team is twenty people. Parallel
       // leases would buy milliseconds and lose the readable failure.
@@ -403,18 +490,13 @@ export async function approveRun(req, res, next) {
         overRecoveryReturned: applied.overRecoveryReturned,
         netPay: applied.netPay,
         adjustmentIds: applied.adjustmentIds,
+        ledgerApplied: true,
       });
     }
 
-    const totals = {
-      ...run.totals,
-      advanceRecovered: toPaise(lines.reduce((s, l) => s + l.advanceRecovered, 0)),
-      netPay: toPaise(lines.reduce((s, l) => s + l.netPay, 0)),
-    };
-
     const final = await PayRun.findOneAndUpdate(
       { _id: run._id, restaurantId, status: 'approved' },
-      { $set: { lines, totals, 'approval.ledgerApplied': true } },
+      { $set: { lines, totals: totalsFor(lines), 'approval.ledgerApplied': true } },
       { new: true, runValidators: true }
     ).lean();
     if (!final) return res.status(409).json({ error: 'This pay run changed while it was being approved' });
@@ -475,6 +557,16 @@ export async function payRun(req, res, next) {
     if (run.status === 'approved' && !run.approval?.ledgerApplied) {
       return res.status(409).json({ error: 'This pay run is not fully approved yet — approve it again to finish' });
     }
+    // Paid is terminal: nothing can be approved onto the run afterwards, so
+    // marking it paid with somebody still held would drop their month's
+    // wages from the system for good. The cleared people are not waiting on
+    // this — their payslips and payout rows exist from approval.
+    const heldCount = run.status === 'approved' ? (run.lines || []).filter(isHeld).length : 0;
+    if (heldCount) {
+      return res.status(409).json({
+        error: `${heldCount === 1 ? '1 person is' : `${heldCount} people are`} still held on this run — fix their blockers and approve again before marking it paid`,
+      });
+    }
     // "Already paid" only really means done once the expense it claimed
     // actually exists — a claimed-but-uncreated id (see doc comment above)
     // must stay recoverable, never be read as finished.
@@ -492,7 +584,7 @@ export async function payRun(req, res, next) {
     // are never reconcilable — Σ `grossBeforeRecovery` is. A run recovered
     // down to zero net pay still has a real labour cost, so the guard reads
     // the same figure.
-    const grossEarned = toPaise(run.lines.reduce((s, l) => s + (l.grossBeforeRecovery || 0), 0));
+    const grossEarned = toPaise(run.lines.filter((l) => !isHeld(l)).reduce((s, l) => s + (l.grossBeforeRecovery || 0), 0));
     const needsExpense = grossEarned > 0;
     let category = null;
     if (needsExpense) {
@@ -628,6 +720,9 @@ export async function payslip(req, res, next) {
 
     const line = (run.lines || []).find((l) => String(l.staffId) === String(req.params.staffId));
     if (!line) return res.status(404).json({ error: 'This person has no line on this pay run' });
+    if (isHeld(line)) {
+      return res.status(409).json({ error: 'This person is held on this pay run — fix their blockers and approve the run again first' });
+    }
 
     const restaurant = await Restaurant.findById(restaurantId).select('name address gstin').lean();
     const buffer = await generatePayslipPdf({ restaurant, period: run.period, line });

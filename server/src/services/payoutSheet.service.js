@@ -21,6 +21,9 @@ export function buildPayoutRows({ run, employments }) {
   const stamp = `${run.period.year}-${String(run.period.month).padStart(2, '0')}`;
 
   const rows = (run.lines || [])
+    // A held line (blocked at approval) has not been approved: its figure is
+    // a preview, and a preview is not something to pay from.
+    .filter((line) => !line.held)
     // A zero is not a payment. It happens legitimately — a month whose
     // recovery took the whole wage — and a bank file of zero-rupee transfers
     // is a support call waiting to happen.

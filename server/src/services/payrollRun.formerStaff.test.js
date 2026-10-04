@@ -11,7 +11,7 @@ import PayRun from '../models/PayRun.js';
 import { buildDraft } from './payrollRun.service.js';
 import { buildPayoutRows } from './payoutSheet.service.js';
 import { FORMER_STAFF_LABEL, displayNameFor } from '../utils/formerStaff.js';
-import { PERIOD, wipe, seedRestaurant, seedPerson } from './__tests__/payrollFixtures.js';
+import { PERIOD, wipe, seedRestaurant, seedPerson, seedLockedDays } from './__tests__/payrollFixtures.js';
 
 let mongo, rid;
 before(async () => {
@@ -22,6 +22,11 @@ after(async () => { await mongoose.disconnect(); await mongo.stop(); });
 beforeEach(async () => { await wipe(); rid = await seedRestaurant(); });
 
 const lineFor = (draft, staffId) => draft.lines.find((l) => String(l.staffId) === String(staffId));
+
+// A removed or deactivated person with no register row this month has nothing
+// owed and is not a line (payrollRun.service.js:payableEmployments), so each
+// person here worked one locked day — enough to be on the run and be named.
+const workedOneDay = (p) => seedLockedDays(rid, { 1: [{ staffId: p.staffId }] });
 
 describe('displayNameFor (pure)', () => {
   test('a live Staff doc wins, even over a snapshot', () => {
@@ -38,6 +43,7 @@ describe('displayNameFor (pure)', () => {
 describe('buildDraft — names for removed staff (BUG-022)', () => {
   test('a deactivated (not deleted) person keeps their real name', async () => {
     const p = await seedPerson(rid, 'Ramesh');
+    await workedOneDay(p);
     await Staff.updateOne({ _id: p.staffId }, { $set: { isActive: false } });
     const draft = await buildDraft({ restaurantId: rid, period: PERIOD });
     assert.equal(lineFor(draft, p.staffId).name, 'Ramesh');
@@ -45,6 +51,7 @@ describe('buildDraft — names for removed staff (BUG-022)', () => {
 
   test('a deleted person is named from the formerName snapshot', async () => {
     const p = await seedPerson(rid, 'Ramesh');
+    await workedOneDay(p);
     await StaffEmployment.updateOne({ staffId: p.staffId }, { $set: { formerName: 'Ramesh' } });
     await Staff.deleteOne({ _id: p.staffId });
     const draft = await buildDraft({ restaurantId: rid, period: PERIOD });
@@ -53,6 +60,7 @@ describe('buildDraft — names for removed staff (BUG-022)', () => {
 
   test('deleted before snapshots existed: the name an earlier run copied is reused', async () => {
     const p = await seedPerson(rid, 'Sunita');
+    await workedOneDay(p);
     await PayRun.create({
       restaurantId: rid, period: { year: 2026, month: 8 }, status: 'paid', rulesSnapshot: {},
       lines: [{ staffId: p.staffId, name: 'Sunita' }],
@@ -64,6 +72,7 @@ describe('buildDraft — names for removed staff (BUG-022)', () => {
 
   test('nothing recoverable: the plain label — never the ObjectId', async () => {
     const p = await seedPerson(rid, 'Ghost');
+    await workedOneDay(p);
     await Staff.deleteOne({ _id: p.staffId });
     const draft = await buildDraft({ restaurantId: rid, period: PERIOD });
     const line = lineFor(draft, p.staffId);
@@ -73,6 +82,7 @@ describe('buildDraft — names for removed staff (BUG-022)', () => {
 
   test('another restaurant’s run is never a source of the name', async () => {
     const p = await seedPerson(rid, 'Ghost');
+    await workedOneDay(p);
     const other = await seedRestaurant();
     await PayRun.create({
       restaurantId: other, period: { year: 2026, month: 8 }, rulesSnapshot: {},
