@@ -17,6 +17,7 @@ import UpsellEvent from '../models/UpsellEvent.js';
 import PushEvent from '../models/PushEvent.js';
 import Customer, { normalizePhoneForLookup } from '../models/Customer.js';
 import { getLearnedAvgDiningMinutes, upsertOpenSession } from './order.controller.js';
+import { attributeOrderToCustomer } from '../services/customerContact.service.js';
 import { computeWaitEstimatesSmart, getSmartAvgDining } from '../services/waitlistEngine.js';
 import { waitRange } from '../utils/waitRange.js';
 import { emitWaitlistUpdate, emitWaitlistEntryStatus } from '../sockets/order.socket.js';
@@ -3014,6 +3015,13 @@ export async function attachOrderContact(req, res, next) {
       order.customerName = String(name).trim().slice(0, 100);
     }
     await order.save();
+    // Save the customer too (Customers page), counting the order unless it is
+    // still awaiting approval / prepayment or was cancelled.
+    if (!order.customerId) {
+      await attributeOrderToCustomer(order, {
+        countOrder: !['pending_approval', 'payment_pending', 'cancelled', 'rejected'].includes(order.status),
+      });
+    }
     return res.json({ ok: true });
   } catch (err) {
     next(err);

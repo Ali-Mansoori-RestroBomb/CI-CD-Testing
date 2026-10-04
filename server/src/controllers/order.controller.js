@@ -59,6 +59,7 @@ import { restoreOrderStock } from './orderApproval.controller.js';
 import OrderAudit from '../models/OrderAudit.js';
 import Staff from '../models/Staff.js';
 import { scheduleBrainCustomerMemoryUpdate } from '../services/customerMemory.service.js';
+import { attributeOrderToCustomer } from '../services/customerContact.service.js';
 import { reserveRoundNumbering, finalizeFirstCheck } from '../services/checkNumber.service.js';
 import AggregatorAlert from '../models/AggregatorAlert.js';
 import { setDynoTargetStatus } from '../services/dynoStatusTransition.service.js';
@@ -867,6 +868,12 @@ export async function createOrder(req, res, next) {
             { _id: order.customerId },
             { $set: { lastOrderAt: order.createdAt, lastOrderId: order._id }, $inc: { orderCount: 1 } }
           );
+        } else if (order.customerPhone) {
+          // Kiosk / QR / customer-PWA: the name + number the customer typed now
+          // reaches the Customers page, same as a POS punch. An order still
+          // waiting for approval or prepayment saves the contact but is not
+          // counted — it may never happen.
+          await attributeOrderToCustomer(order, { countOrder: !isPending && order.status !== 'payment_pending' });
         }
         if (isPending) {
           await createNotification(io, {
@@ -1334,44 +1341,10 @@ export async function createManualOrder(req, res, next) {
       if (fresh) { order.total = fresh.total; order.discountAmount = fresh.discountAmount; }
     }
 
-    // Customer attribution — store/enrich the Customer from this punch so a name + number
-    // entered in Fast POS actually lands on the Customers page (with order count + spend),
-    // independent of loyalty. Upsert by phone, fill a BLANK name without clobbering a real one,
-    // link the order, and bump counters. Best-effort: never fail the punch on this.
+    // Customer attribution — a name + number entered in Fast POS lands on the
+    // Customers page with order count + spend, independent of loyalty. Best-effort.
     if (!isInternalPunch && order.customerPhone) {
-      try {
-        const nm = (order.customerName || '').trim();
-        // NOTE: restaurantId + phone come from the (Mongoose-cast) filter on upsert — do NOT
-        // set them in the pipeline, or restaurantId would be stored as a raw string (aggregation
-        // $set does no schema casting) and break every ObjectId match afterwards.
-        const cust = await Customer.findOneAndUpdate(
-          { restaurantId, phone: order.customerPhone },
-          [
-            {
-              $set: {
-                // fill name only when the stored one is missing/blank (don't overwrite a real name)
-                name: { $cond: [{ $in: [{ $ifNull: ['$name', ''] }, ['', null]] }, nm, '$name'] },
-                orderCount: { $add: [{ $ifNull: ['$orderCount', 0] }, 1] },
-                totalSpend: { $add: [{ $ifNull: ['$totalSpend', 0] }, order.total || 0] },
-                lastOrderAt: order.createdAt,
-                lastOrderId: order._id,
-                // Pipeline upserts don't apply schema defaults, so set lastSeenAt explicitly —
-                // it's the "Last visit" the Customers page sorts by (default desc), so a newly
-                // added / just-punched customer sorts to the TOP as expected.
-                lastSeenAt: order.createdAt,
-                firstSeenAt: { $ifNull: ['$firstSeenAt', order.createdAt] },
-              },
-            },
-          ],
-          { new: true, upsert: true }
-        );
-        if (cust?._id) {
-          order.customerId = cust._id; // so the emit below + any later order.save() persist it
-          await Order.updateOne({ _id: order._id, restaurantId: order.restaurantId }, { $set: { customerId: cust._id } });
-        }
-      } catch (custErr) {
-        console.error('[punch] customer attribution failed for order', order?._id?.toString(), '—', custErr?.message);
-      }
+      await attributeOrderToCustomer(order);
     }
 
     notifyRegisterClosedOnOrder(req.app.get('io'), restaurantId).catch(() => {}); // nudge to open drawer if none is running
