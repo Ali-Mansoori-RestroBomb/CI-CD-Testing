@@ -469,11 +469,18 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
 
   useEffect(() => {
     if (!socket || !restaurantId) return;
-    const refresh = () => { fetchOrders(); fetchSummary(); };
+    // One trailing reload per burst: a 40-order bulk settle used to reload the
+    // list + summary 80 times back to back on every open Orders screen.
+    let timer = null;
+    const refresh = () => {
+      if (timer) return;
+      timer = setTimeout(() => { timer = null; fetchOrders(); fetchSummary(); }, 400);
+    };
     socket.on('order:new', refresh);
     socket.on('order:updated', refresh);
     socket.on('order:pending_approval', refresh);
     return () => {
+      if (timer) clearTimeout(timer);
       socket.off('order:new', refresh);
       socket.off('order:updated', refresh);
       socket.off('order:pending_approval', refresh);
