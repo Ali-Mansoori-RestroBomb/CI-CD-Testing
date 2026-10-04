@@ -102,7 +102,7 @@ describe('SupportChatWidget', () => {
     ui(); await openIt();
     type('hello'); send();
     await waitFor(() => expect(screen.queryByText(/sending/i)).toBeNull());
-    act(() => handlers['support:message']({ ticketId: 't1', message: m }));
+    act(() => handlers['support:message']({ channel: 'chat', ticketId: 't1', message: m }));
     expect(screen.getAllByText('hello').length).toBe(1);
   });
 
@@ -113,7 +113,7 @@ describe('SupportChatWidget', () => {
     api.sendOwnerMessage.mockReturnValue(new Promise((r) => { resolve = r; }));
     ui(); await openIt();
     type('hello'); send();
-    act(() => handlers['support:message']({ ticketId: 't1', message: m }));
+    act(() => handlers['support:message']({ channel: 'chat', ticketId: 't1', message: m }));
     expect(screen.getAllByText('hello').length).toBe(1);
     await act(async () => { resolve({ ticket: { _id: 't1', status: 'open' }, message: m, created: false }); });
     expect(screen.getAllByText('hello').length).toBe(1);
@@ -123,7 +123,7 @@ describe('SupportChatWidget', () => {
     api.getOwnerChat.mockResolvedValue({ ticket: { _id: 't1', status: 'open' }, messages: [], supportHours: hours });
     ui(); await openIt();
     const m = { _id: 'm7', sender: 'owner', senderName: 'Ravi', body: 'from phone', clientMsgId: 'other-device', createdAt: now() };
-    act(() => { handlers['support:message']({ ticketId: 't1', message: m }); handlers['support:message']({ ticketId: 't1', message: m }); });
+    act(() => { handlers['support:message']({ channel: 'chat', ticketId: 't1', message: m }); handlers['support:message']({ channel: 'chat', ticketId: 't1', message: m }); });
     expect(screen.getAllByText('from phone').length).toBe(1);
   });
 
@@ -147,9 +147,9 @@ describe('SupportChatWidget', () => {
     ui(); await openIt();
     await waitFor(() => expect(handlers['support:message']).toBeTruthy());
     const m = { _id: 'm9', sender: 'admin', senderName: 'Asha', body: 'Hi, Asha here', createdAt: now() };
-    act(() => { handlers['support:message']({ ticketId: 't1', message: m }); handlers['support:message']({ ticketId: 't1', message: m }); });
+    act(() => { handlers['support:message']({ channel: 'chat', ticketId: 't1', message: m }); handlers['support:message']({ channel: 'chat', ticketId: 't1', message: m }); });
     expect(screen.getAllByText('Hi, Asha here').length).toBe(1);
-    act(() => handlers['support:ticket_updated']({ ticket: { _id: 't1', status: 'claimed', claimedByName: 'Asha' } }));
+    act(() => handlers['support:ticket_updated']({ ticket: { channel: 'chat', _id: 't1', status: 'claimed', claimedByName: 'Asha' } }));
     expect(screen.getByText(/asha from restrobomb joined/i)).toBeTruthy();
   });
 
@@ -158,7 +158,7 @@ describe('SupportChatWidget', () => {
     ui();
     await waitFor(() => expect(api.getOwnerChat).toHaveBeenCalled());
     await waitFor(() => expect(handlers['support:message']).toBeTruthy());
-    act(() => handlers['support:message']({ ticketId: 't1', message: { _id: 'm1', sender: 'admin', body: 'hey', createdAt: now() } }));
+    act(() => handlers['support:message']({ channel: 'chat', ticketId: 't1', message: { _id: 'm1', sender: 'admin', body: 'hey', createdAt: now() } }));
     expect(screen.getByRole('button', { name: /help/i }).textContent).toContain('1');
   });
 
@@ -257,8 +257,33 @@ describe('SupportChatWidget', () => {
     it('a message for another ticket is ignored', async () => {
       api.getOwnerChat.mockResolvedValue({ ticket: { _id: 't1', status: 'open' }, messages: [], supportHours: hours });
       ui(); await openIt();
-      act(() => handlers['support:message']({ ticketId: 'other', message: { _id: 'x1', sender: 'admin', body: 'wrong ticket', createdAt: now() } }));
+      act(() => handlers['support:message']({ channel: 'chat', ticketId: 'other', message: { _id: 'x1', sender: 'admin', body: 'wrong ticket', createdAt: now() } }));
       expect(screen.queryByText('wrong ticket')).toBeNull();
+    });
+
+    it('form-ticket events never touch the chat thread (message, update, close)', async () => {
+      api.getOwnerChat.mockResolvedValue({ ticket: { _id: 't1', status: 'claimed', claimedByName: 'Asha' }, messages: [{ _id: 'o1', sender: 'admin', body: 'chat thread', createdAt: now() }], supportHours: hours });
+      ui(); await openIt();
+      await screen.findByText('chat thread');
+      act(() => {
+        handlers['support:ticket_updated']({ ticket: { _id: 'f1', channel: 'form', status: 'claimed', claimedByName: 'Ravi' } });
+        handlers['support:ticket_updated']({ ticket: { _id: 'f1', channel: 'form', status: 'closed' } });
+        handlers['support:message']({ ticketId: 'f1', channel: 'form', message: { _id: 'fx', sender: 'admin', body: 'form reply', createdAt: now() } });
+        handlers['support:ticket_updated']({ ticket: { _id: 'f1', status: 'closed' } }); // no channel: not trusted either
+      });
+      expect(screen.getByText('chat thread')).toBeTruthy();
+      expect(screen.queryByText('form reply')).toBeNull();
+      // later chat traffic still lands
+      act(() => handlers['support:message']({ ticketId: 't1', channel: 'chat', message: { _id: 'm5', sender: 'admin', body: 'still here', createdAt: now() } }));
+      expect(screen.getByText('still here')).toBeTruthy();
+    });
+
+    it('a close for a different chat ticket does not null the current one', async () => {
+      api.getOwnerChat.mockResolvedValue({ ticket: { _id: 't1', status: 'claimed' }, messages: [{ _id: 'o1', sender: 'admin', body: 'chat thread', createdAt: now() }], supportHours: hours });
+      ui(); await openIt();
+      await screen.findByText('chat thread');
+      act(() => handlers['support:ticket_updated']({ ticket: { _id: 'old', channel: 'chat', status: 'closed' } }));
+      expect(screen.getByText('chat thread')).toBeTruthy();
     });
 
     it('first message with no ticket yet is accepted (adopts its ticketId)', async () => {
@@ -266,7 +291,7 @@ describe('SupportChatWidget', () => {
         .mockResolvedValueOnce({ ticket: null, messages: [], supportHours: hours })
         .mockResolvedValue({ ticket: { _id: 't9', status: 'open' }, messages: [{ _id: 'x1', sender: 'owner', body: 'from phone', createdAt: now() }], supportHours: hours });
       ui(); await openIt();
-      act(() => handlers['support:message']({ ticketId: 't9', message: { _id: 'x1', sender: 'owner', body: 'from phone', createdAt: now() } }));
+      act(() => handlers['support:message']({ channel: 'chat', ticketId: 't9', message: { _id: 'x1', sender: 'owner', body: 'from phone', createdAt: now() } }));
       expect(screen.getAllByText('from phone').length).toBe(1);
       await waitFor(() => expect(api.getOwnerChat).toHaveBeenCalledTimes(2));
       expect(screen.getAllByText('from phone').length).toBe(1);
@@ -277,7 +302,7 @@ describe('SupportChatWidget', () => {
       api.sendOwnerMessage.mockResolvedValue({ ticket: { _id: 't2', status: 'open' }, message: { _id: 'n1', sender: 'owner', body: 'new q', clientMsgId: 'cid-1', createdAt: now() }, created: true });
       ui(); await openIt();
       await screen.findByText('old thread');
-      act(() => handlers['support:ticket_updated']({ ticket: { _id: 't1', status: 'closed' } }));
+      act(() => handlers['support:ticket_updated']({ ticket: { channel: 'chat', _id: 't1', status: 'closed' } }));
       expect(screen.queryByText('old thread')).toBeNull();
       type('new q'); send();
       await waitFor(() => expect(api.sendOwnerMessage).toHaveBeenCalled());
@@ -294,7 +319,7 @@ describe('SupportChatWidget', () => {
       api.getOwnerChat.mockResolvedValue({ ticket: { _id: 't1', status: 'open' }, messages: [{ _id: 'o1', sender: 'admin', body: 'old thread', createdAt: now() }], supportHours: hours });
       ui(); await openIt();
       await screen.findByText('old thread');
-      act(() => handlers['support:ticket_updated']({ ticket: { _id: 't2', status: 'open' } }));
+      act(() => handlers['support:ticket_updated']({ ticket: { channel: 'chat', _id: 't2', status: 'open' } }));
       expect(screen.queryByText('old thread')).toBeNull();
     });
 

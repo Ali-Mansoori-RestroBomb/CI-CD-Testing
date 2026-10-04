@@ -62,6 +62,7 @@ export default function SupportChatWidget() {
     if (!t) return;
     const cur = ticketRef.current;
     if (t.status === 'closed') {
+      if (cur && cur._id !== t._id) return; // some other conversation closed
       setTicketBoth(null); setMessages((l) => l.filter(isLocal)); setRated(false); setUnread(0);
       return;
     }
@@ -104,8 +105,9 @@ export default function SupportChatWidget() {
 
   useEffect(() => {
     if (!socket || !visible) return undefined;
-    const onMessage = ({ ticketId: tid, message }) => {
-      if (!message) return;
+    // The outlet room also carries legacy form tickets; only chat tickets belong in this widget.
+    const onMessage = ({ ticketId: tid, channel, message }) => {
+      if (!message || channel !== 'chat') return;
       const cur = ticketRef.current;
       if (cur && tid && String(tid) !== cur._id) return; // another conversation
       setMessages((l) => mergeMessage(l, message));
@@ -115,7 +117,7 @@ export default function SupportChatWidget() {
         load().catch(() => {});
       }
     };
-    const onTicket = ({ ticket: t }) => applyTicket(t);
+    const onTicket = ({ ticket: t }) => { if (t?.channel === 'chat') applyTicket(t); };
     const onReconnect = () => load().catch(() => {});
     socket.on('support:message', onMessage);
     socket.on('support:ticket_updated', onTicket);
