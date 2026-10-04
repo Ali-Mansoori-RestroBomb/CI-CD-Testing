@@ -23,6 +23,9 @@ describe('superadmin follow-up routes: reset-owner-password, table-qrs.pdf', () 
     Session = (await import('../models/Session.js')).default;
     AuditLog = (await import('../models/AuditLog.js')).default;
     await Restaurant.syncIndexes();
+    // authenticate() re-reads Admin.isActive for admin tokens, so the token's admin must exist.
+    const Admin = (await import('../models/Admin.js')).default;
+    await Admin.create([creatorId, otherId].map((id, i) => ({ _id: id, username: `a${i}`, email: `a${i}@rb.com`, displayName: 'Asha', passwordHash: 'h', role: 'sales' })));
     svc = await import('../services/quickOnboarding.service.js');
     ({ signToken } = await import('../services/auth.service.js'));
     const superadminRouter = (await import('./superadmin.routes.js')).default;

@@ -1,7 +1,9 @@
-import { test, describe, before } from 'node:test';
+import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
 import jwt from 'jsonwebtoken';
+import mongoose from 'mongoose';
+import { MongoMemoryServer } from 'mongodb-memory-server';
 import { readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
@@ -22,14 +24,19 @@ function tokenFor(role, permissions) {
 }
 
 describe('permission matrix', () => {
-  let app, supertest;
+  let app, supertest, mongoServer;
   before(async () => {
+    // authenticate() re-reads Admin.isActive for admin tokens, so the token's admin must exist.
+    mongoServer = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
+    await mongoose.connect(mongoServer.getUri());
+    await (await import('../models/Admin.js')).default.create({ _id: '000000000000000000000001', username: 'fixture', email: 'fixture@rb.com', displayName: 'Fixture', passwordHash: 'h', role: 'support' });
     ({ default: supertest } = await import('supertest'));
     const { requirePermission } = await import('./auth.middleware.js');
     app = express();
     app.get('/payments', ...requirePermission('payments'), (req, res) => res.json({ ok: true }));
     app.get('/finder', ...requirePermission('finder_analytics'), (req, res) => res.json({ ok: true }));
   });
+  after(async () => { await mongoose.disconnect(); await mongoServer.stop(); });
 
   test('root bypasses every permission check', async () => {
     const t = tokenFor('root', []);

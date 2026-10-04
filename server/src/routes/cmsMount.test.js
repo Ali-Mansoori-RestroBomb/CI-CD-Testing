@@ -21,6 +21,8 @@ describe('the /api/v1/cms mounts', () => {
     mongoServer = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
     await mongoose.connect(mongoServer.getUri());
     ({ signToken } = await import('../services/auth.service.js'));
+    // authenticate() re-reads Admin.isActive for admin tokens, so the token's admin must exist.
+    await (await import('../models/Admin.js')).default.create({ _id: '000000000000000000000001', username: 'fixture', email: 'fixture@rb.com', displayName: 'Fixture', passwordHash: 'h', role: 'support' });
     const cmsBuildRouter = (await import('./cmsBuild.routes.js')).default;
     const cmsAuthRoutes = (await import('./cms.auth.routes.js')).default;
     const cmsRoutes = (await import('./cms.routes.js')).default;
@@ -41,7 +43,7 @@ describe('the /api/v1/cms mounts', () => {
   });
 
   const writer = () => signToken({
-    id: new mongoose.Types.ObjectId().toString(), email: 'w@example.com',
+    id: '000000000000000000000001', email: 'w@example.com',
     role: 'support', permissions: ['content'],
   }, '1h');
 
@@ -88,7 +90,7 @@ describe('the /api/v1/cms mounts', () => {
 
   test('an admin without a website permission is refused', async () => {
     const token = signToken({
-      id: new mongoose.Types.ObjectId().toString(), role: 'support', permissions: ['dashboard'],
+      id: '000000000000000000000001', role: 'support', permissions: ['dashboard'],
     }, '1h');
     await request(app).get('/api/v1/cms/pages').set('Authorization', `Bearer ${token}`).expect(403);
   });

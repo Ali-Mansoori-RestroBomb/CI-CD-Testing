@@ -60,6 +60,31 @@ describe('support sockets', () => {
     }
   });
 
+  test('/admin refuses a deactivated or unknown admin even with a valid support_chat token', async () => {
+    const gone = await Admin.create({ username: 'gone', email: 'g@rb.com', displayName: 'Gone', passwordHash: 'h', role: 'support', permissions: ['support_chat'], isActive: false });
+    for (const id of [String(gone._id), String(new mongoose.Types.ObjectId())]) {
+      const s = connectAdmin(adminCookie(id, 'support', ['support_chat']));
+      await assert.rejects(connected(s));
+      s.close();
+    }
+    const ok = connectAdmin(adminCookie(ashaId, 'support', ['support_chat']));
+    await connected(ok);
+    ok.close();
+  });
+
+  test('disconnectAdmin drops that admin\'s live sockets and nobody else\'s', async () => {
+    const { disconnectAdmin } = await import('./support.socket.js');
+    const a = connectAdmin(adminCookie(ashaId, 'support', ['support_chat']));
+    const r = connectAdmin(adminCookie(raviId, 'sales', ['support_chat']));
+    await Promise.all([connected(a), connected(r)]);
+    const dropped = once(a, 'disconnect');
+    disconnectAdmin(ashaId);
+    assert.equal(await dropped, 'io server disconnect');
+    await sleep(100);
+    assert.equal(r.connected, true);
+    a.close(); r.close();
+  });
+
   test('pool gets open rows with subject+preview but no thread; owners and managers get messages; cashier does not', async () => {
     await SupportTicket.deleteMany({});
     const admin = connectAdmin(adminCookie(ashaId, 'support', ['support_chat']));

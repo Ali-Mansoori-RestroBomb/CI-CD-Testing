@@ -16,6 +16,8 @@ describe('menu extraction routes', () => {
   before(async () => {
     mongoServer = await MongoMemoryServer.create({ instance: { launchTimeout: 120000 } });
     await mongoose.connect(mongoServer.getUri());
+    // authenticate() re-reads Admin.isActive for admin tokens, so the token's admin must exist.
+    await (await import('../models/Admin.js')).default.create({ _id: '000000000000000000000001', username: 'fixture', email: 'fixture@rb.com', displayName: 'Fixture', passwordHash: 'h', role: 'support' });
     Restaurant = (await import('../models/Restaurant.js')).default;
     MenuExtraction = (await import('../models/MenuExtraction.js')).default;
     MenuItem = (await import('../models/MenuItem.js')).default;

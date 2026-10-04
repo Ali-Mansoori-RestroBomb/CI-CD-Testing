@@ -1,5 +1,6 @@
 import { verifyToken } from '../services/auth.service.js';
 import { AUTH_COOKIE } from '../services/cookieAuth.js';
+import { isActiveAdmin } from '../middleware/auth.middleware.js';
 import { getIO } from './io.js';
 import { supportRoom, ADMIN_POOL_ROOM, adminTicketRoom, adminUserRoom } from './rooms.js';
 import SupportTicket from '../models/SupportTicket.js';
@@ -53,6 +54,12 @@ export function ownerView(t) {
     _id: String(t._id), channel: t.channel, status: t.status, claimedByName: t.claimedByName || null,
     ownerUnread: t.ownerUnread, resolvedAt: t.resolvedAt || null,
   };
+}
+
+/** Drop every live /admin socket an admin holds (deactivation): the handshake check only runs on connect. */
+export function disconnectAdmin(adminId) {
+  const io = getIO();
+  if (io) io.of('/admin').in(adminUserRoom(String(adminId))).disconnectSockets(true);
 }
 
 export async function listOnlineAdmins() {
@@ -147,13 +154,15 @@ export function supportNotifier(event, payload) {
 export function attachSupportSocket(io) {
   setNotifier(supportNotifier);
   const nsp = io.of('/admin');
-  nsp.use((socket, next) => {
+  nsp.use(async (socket, next) => {
     const token = parseCookie(socket.handshake.headers?.cookie, AUTH_COOKIE);
     if (!token) return next(new Error('unauthorized'));
     let p;
     try { p = verifyToken(token); } catch { return next(new Error('unauthorized')); }
     if (!ADMIN_ROLES.has(p?.role)) return next(new Error('forbidden'));
     if (p.role !== 'root' && !(p.permissions || []).includes('support_chat')) return next(new Error('forbidden'));
+    // Same live check as the REST gate: a deactivated admin's still-valid cookie opens nothing.
+    try { if (!(await isActiveAdmin(p.id))) return next(new Error('unauthorized')); } catch { return next(new Error('unauthorized')); }
     socket.data.adminId = String(p.id);
     socket.data.adminName = p.displayName || p.email || String(p.id);
     socket.data.adminRole = p.role;
