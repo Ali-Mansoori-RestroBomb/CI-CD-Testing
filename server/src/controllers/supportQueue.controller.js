@@ -11,10 +11,16 @@ const fail = (res, next, err) => (err instanceof svc.SupportChatError ? res.stat
 const legacyMsg = (m) => ({ _id: m._id, sender: m.sender === 'system' ? 'admin' : m.sender, senderName: m.senderName, body: m.body, attachments: (m.attachments || []).map((a) => a.url), timestamp: m.createdAt });
 
 /**
- * True when the conversation is another admin's to read (root reads everything). A chat
- * stays its claimant's after it resolves or closes; a legacy form ticket is only hidden while claimed.
+ * True when the conversation is not this admin's to read (root reads everything). A chat
+ * belongs to the support chat desk: without `support_chat` it is summary-only here even
+ * while unclaimed. A chat stays its claimant's after it resolves or closes; a legacy form
+ * ticket is only hidden while claimed.
  */
-const hiddenFrom = (t, req) => (t.channel === 'chat' || t.status === 'claimed') && t.claimedBy && req.user.role !== 'root' && String(t.claimedBy) !== String(req.user.id);
+const hiddenFrom = (t, req) => {
+  if (req.user.role === 'root') return false;
+  if (t.channel === 'chat' && !(req.user.permissions || []).includes('support_chat')) return true;
+  return Boolean((t.channel === 'chat' || t.status === 'claimed') && t.claimedBy && String(t.claimedBy) !== String(req.user.id));
+};
 
 /** GET /superadmin/support-queue */
 export async function getSupportQueue(req, res, next) {

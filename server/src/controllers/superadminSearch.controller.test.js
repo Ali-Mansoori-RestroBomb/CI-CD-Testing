@@ -17,6 +17,8 @@ describe('superadmin global search', () => {
   before(async () => {
     mongoServer = await MongoMemoryServer.create({ instance: { launchTimeout: 120000 } });
     await mongoose.connect(mongoServer.getUri());
+    // authenticate() re-reads Admin.isActive for admin tokens, so the token's admin must exist.
+    await (await import('../models/Admin.js')).default.create({ _id: '000000000000000000000001', username: 'fixture', email: 'fixture@rb.com', displayName: 'Fixture', passwordHash: 'h', role: 'support' });
     Restaurant = (await import('../models/Restaurant.js')).default;
     Order = (await import('../models/Order.js')).default;
     SupportTicket = (await import('../models/SupportTicket.js')).default;
@@ -83,6 +85,19 @@ describe('superadmin global search', () => {
     const res = await supertest(app).get('/search/sales?q=Kebabji&perms=restaurants').expect(200);
     assert.ok(Array.isArray(res.body.restaurants));
     assert.deepEqual(res.body.tickets, []);
+  });
+
+  test('chat tickets reach search only for root or support_chat; form tickets for support_queue', async () => {
+    await SupportTicket.deleteMany({});
+    const rid = new mongoose.Types.ObjectId();
+    await SupportTicket.create([
+      { restaurantId: rid, channel: 'chat', subject: 'Zebrafish chat', raisedBy: 'o', status: 'open', active: true },
+      { restaurantId: rid, channel: 'form', subject: 'Zebrafish form', raisedBy: 'o', status: 'open', active: false },
+    ]);
+    const subjects = async (url) => (await supertest(app).get(url).expect(200)).body.tickets.map((t) => t.subject).sort();
+    assert.deepEqual(await subjects('/search/support?q=Zebrafish&perms=support_queue'), ['Zebrafish form']);
+    assert.deepEqual(await subjects('/search/support?q=Zebrafish&perms=support_queue,support_chat'), ['Zebrafish chat', 'Zebrafish form']);
+    assert.deepEqual(await subjects('/search/root?q=Zebrafish'), ['Zebrafish chat', 'Zebrafish form']);
   });
 
   test('restaurant results include the phone field that was searched', async () => {
@@ -182,6 +197,7 @@ describe('superadmin global search', () => {
     test('a support_queue-only caller (no restaurants permission) still resolves ticket-by-restaurant-name, without the restaurants category itself appearing', async () => {
       const ticket = await SupportTicket.create({
         restaurantId: restaurant._id,
+        channel: 'form', // a support_queue-only caller never sees chat tickets
         raisedBy: 'owner@zeta.com',
         category: 'other',
         subject: 'irrelevant subject',

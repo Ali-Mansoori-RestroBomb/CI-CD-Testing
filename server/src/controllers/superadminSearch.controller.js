@@ -124,6 +124,8 @@ export async function globalSearch(req, res, next) {
           .then((matchedRestaurants) => {
             const restaurantIds = matchedRestaurants.map((r) => r._id);
             return SupportTicket.find({
+              // A chat's subject is the owner's first message: the support chat desk's to show.
+              ...(can(req.user, 'support_chat') ? {} : { channel: { $ne: 'chat' } }),
               $or: [
                 { subject: re },
                 ...(restaurantIds.length ? [{ restaurantId: { $in: restaurantIds } }] : []),

@@ -241,6 +241,8 @@ describe('legacy support paths delegate to the chat service', () => {
   test('support-queue detail on a claimed CHAT stays summary-only for others after resolve and close; claimant and root read', async () => {
     const { ticket } = await svc.ownerSend({ restaurantId: ridA, user: { id: ownerA.id, name: 'O', role: 'owner' }, body: 'CHAT-SECRET', clientMsgId: 'ch2' });
     const a = { id: asha.id, name: 'asha', role: 'support' };
+    asha.permissions = ['support_queue', 'support_chat']; // only a support_chat admin can have claimed it
+    ravi.permissions = ['support_queue', 'support_chat']; // hidden as a non-claimant, not for lack of the permission
     await svc.claim({ ticketId: ticket._id, admin: a });
     await svc.resolve({ ticketId: ticket._id, admin: a });
     for (const status of ['resolved', 'closed']) {
@@ -256,6 +258,25 @@ describe('legacy support paths delegate to the chat service', () => {
       adm(root);
       assert.ok((await supertest(app).get(`/queue/tickets/${ticket._id}`)).body.messages.length >= 1);
     }
+  });
+
+  test('support-queue on an UNCLAIMED chat: support_queue-only admin gets summary in detail and list; support_chat admin and root read', async () => {
+    const { ticket } = await svc.ownerSend({ restaurantId: ridA, user: { id: ownerA.id, name: 'O', role: 'owner' }, body: 'OPEN-CHAT-SECRET', clientMsgId: 'ch3' });
+    adm(asha); // permissions: ['support_queue']
+    let r = await supertest(app).get(`/queue/tickets/${ticket._id}`);
+    assert.equal(r.status, 200);
+    assert.equal(r.body.messages, undefined);
+    assert.equal(r.body.channel, 'chat');
+    assert.ok(!JSON.stringify(r.body).includes('OPEN-CHAT-SECRET'));
+    r = await supertest(app).get('/queue?type=ticket');
+    assert.equal(r.body.length, 1);
+    assert.ok(!JSON.stringify(r.body).includes('OPEN-CHAT-SECRET'), 'list carries no subject/description either');
+
+    adm({ ...ravi, permissions: ['support_queue', 'support_chat'] });
+    r = await supertest(app).get(`/queue/tickets/${ticket._id}`);
+    assert.ok(r.body.messages.some((m) => m.body === 'OPEN-CHAT-SECRET'));
+    adm(root);
+    assert.ok((await supertest(app).get(`/queue/tickets/${ticket._id}`)).body.messages.length >= 1);
   });
 
   test('support-queue ticket detail: claimant and root see the thread; others get the summary only', async () => {
