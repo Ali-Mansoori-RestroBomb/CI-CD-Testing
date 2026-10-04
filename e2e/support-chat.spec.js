@@ -37,12 +37,11 @@ test('owner chats with a support admin from first message to rating', async ({ b
   const ownerCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const owner = await ownerCtx.newPage();
   await owner.goto(`${dashboardBaseURL}/login`);
-  await owner.getByRole('button', { name: 'Owner' }).click();
-  await owner.getByLabel(/email/i).fill(ownerEmail);
-  await owner.getByLabel(/password/i).fill(OWNER_PASSWORD);
-  await owner.getByRole('button', { name: /log in/i }).click();
-  await expect(owner).toHaveURL(/\/onboarding/, { timeout: 15000 });
-  // The widget is not hidden on onboarding, but the dashboard is the realistic landing spot.
+  await owner.locator('#identity').fill(ownerEmail);
+  await owner.locator('#password').fill(OWNER_PASSWORD);
+  await owner.getByRole('button', { name: /^log in$/i }).click();
+  // Landing depends on onboarding state (dashboard or onboarding); either way, signed in.
+  await expect(owner).not.toHaveURL(/\/login/, { timeout: 15000 });
   await owner.goto(`${dashboardBaseURL}/dashboard`);
 
   // 1. Owner opens Help and sends the first message.
@@ -60,22 +59,25 @@ test('owner chats with a support admin from first message to rating', async ({ b
 
   // 3. Claim: the owner sees "<name> from RestroBomb joined".
   await row.getByRole('button', { name: 'Claim' }).click();
-  await expect(owner.getByText(/from RestroBomb joined/)).toBeVisible({ timeout: 10000 });
+  await expect(owner.getByText(/from RestroBomb joined$/)).toBeVisible({ timeout: 10000 });
 
-  // 4. Admin replies, owner sees it; owner answers, admin sees it.
-  await admin.getByLabel('Reply').fill('Can you restart the agent?');
-  await admin.getByRole('button', { name: 'Send', exact: true }).click();
+  // 4. Admin replies, owner sees it; owner answers, admin sees it. Admin actions are
+  //    scoped to the thread: earlier runs' chats stay in My chats with their previews.
+  const thread = admin.getByRole('region', { name: 'Thread' });
+  await thread.getByLabel('Reply').fill('Can you restart the agent?');
+  await thread.getByRole('button', { name: 'Send', exact: true }).click();
   await expect(owner.getByText('Can you restart the agent?')).toBeVisible({ timeout: 10000 });
-  await owner.getByPlaceholder('Type your question…').fill('Done');
+  const answer = `Done ${stamp}`;
+  await owner.getByPlaceholder('Type your question…').fill(answer);
   await owner.getByRole('button', { name: 'Send', exact: true }).click();
-  await expect(admin.getByText('Done', { exact: true })).toBeVisible({ timeout: 10000 });
+  await expect(thread.getByText(answer, { exact: true })).toBeVisible({ timeout: 10000 });
 
   // 5. Contact is revealed only on click and arrives as a tel: link.
-  await admin.getByRole('button', { name: 'Show contact' }).click();
-  await expect(admin.locator('a[href^="tel:"]').first()).toBeVisible({ timeout: 10000 });
+  await thread.getByRole('button', { name: 'Show contact' }).click();
+  await expect(thread.locator('a[href^="tel:"]').first()).toBeVisible({ timeout: 10000 });
 
   // 6. Resolve; the owner is asked to rate, rates five stars, and is thanked.
-  await admin.getByRole('button', { name: 'Resolve' }).click();
+  await thread.getByRole('button', { name: 'Resolve', exact: true }).click();
   await expect(owner.getByText(/Still need help\?/)).toBeVisible({ timeout: 10000 });
   await owner.getByRole('button', { name: 'Rate 5 stars' }).click();
   await expect(owner.getByText(/Thanks for the feedback/)).toBeVisible({ timeout: 10000 });
