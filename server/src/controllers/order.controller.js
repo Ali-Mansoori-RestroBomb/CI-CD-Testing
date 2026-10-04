@@ -249,6 +249,11 @@ async function emitOrderUpdatedWithQueuePosition(io, restaurantId, orderDoc) {
   return payload;
 }
 
+export const CREATE_ORDER_RESTAURANT_FIELDS = [
+  ...PRINT_RESTAURANT_FIELDS.split(' ').filter((f) => f && !f.startsWith('paymentConfig.')),
+  'paymentConfig', 'plan', 'location',
+].join(' ');
+
 export async function createOrder(req, res, next) {
   try {
     const {
@@ -507,7 +512,14 @@ export async function createOrder(req, res, next) {
       ? String(customerNoteBody).trim().slice(0, 200) || undefined
       : undefined;
 
-    const restaurant = await Restaurant.findById(restaurantId).select('settings name paymentConfig plan location flags').lean();
+    // PRINT_RESTAURANT_FIELDS: this order's bill/KOT is printed below, and the
+    // receipt reads logo/logoPrint, owner.phone, address, GSTIN, FSSAI… — none of
+    // which this projection used to fetch. Every kiosk / QR / customer-app bill
+    // printed without its logo and mobile number while the same order settled at
+    // the POS printed both (Benne Podi Ahmedabad, ORD-0022, 2026-10-02).
+    // paymentConfig is needed whole (prepay), so its print sub-paths fold into it —
+    // a parent and its child together are a Mongoose path collision.
+    const restaurant = await Restaurant.findById(restaurantId).select(CREATE_ORDER_RESTAURANT_FIELDS).lean();
     const settings = restaurant?.settings || {};
     if (!isRestaurantOpen(restaurant)) {
       return res.status(403).json({ error: 'Restaurant is currently closed' });
