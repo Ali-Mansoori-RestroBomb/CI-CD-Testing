@@ -10,8 +10,11 @@ const adminOf = (req) => ({ id: String(req.user.id), name: req.user.displayName 
 const fail = (res, next, err) => (err instanceof svc.SupportChatError ? res.status(err.status).json({ error: err.message, ...(err.extra || {}) }) : next(err));
 const legacyMsg = (m) => ({ _id: m._id, sender: m.sender === 'system' ? 'admin' : m.sender, senderName: m.senderName, body: m.body, attachments: (m.attachments || []).map((a) => a.url), timestamp: m.createdAt });
 
-/** True when the conversation is another admin's to read (root reads everything). */
-const hiddenFrom = (t, req) => t.status === 'claimed' && t.claimedBy && req.user.role !== 'root' && String(t.claimedBy) !== String(req.user.id);
+/**
+ * True when the conversation is another admin's to read (root reads everything). A chat
+ * stays its claimant's after it resolves or closes; a legacy form ticket is only hidden while claimed.
+ */
+const hiddenFrom = (t, req) => (t.channel === 'chat' || t.status === 'claimed') && t.claimedBy && req.user.role !== 'root' && String(t.claimedBy) !== String(req.user.id);
 
 /** GET /superadmin/support-queue */
 export async function getSupportQueue(req, res, next) {
@@ -303,8 +306,10 @@ export async function adminReplyToTicket(req, res, next) {
     if (!body?.trim()) return res.status(400).json({ error: 'Message body is required' });
 
     const admin = adminOf(req);
-    const t = await SupportTicket.findById(req.params.id).select('status').lean();
+    const t = await SupportTicket.findById(req.params.id).select('status channel').lean();
     if (!t) return res.status(404).json({ error: 'Ticket not found' });
+    // Chats are answered from the support chat desk (support_chat permission, claimant-only).
+    if (t.channel === 'chat') return res.status(409).json({ error: 'Chat tickets are answered from the support chat desk', supportChatUrl: `/superadmin/support-chat?ticket=${req.params.id}` });
     if (t.status === 'open') await svc.claim({ ticketId: req.params.id, admin });
     const { message } = await svc.adminSend({ ticketId: req.params.id, admin, body, attachments });
 

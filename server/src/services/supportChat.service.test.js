@@ -3,6 +3,11 @@ import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 
+// Attachment URLs are checked against the public base of the configured object storage
+// (read at import), so storage is configured here with a fixed CDN base.
+process.env.R2_ACCESS_KEY_ID = 'k'; process.env.R2_SECRET_ACCESS_KEY = 's';
+process.env.R2_ENDPOINT = 'https://r2.test'; process.env.R2_BUCKET = 'b'; process.env.R2_PUBLIC_URL = 'https://cdn.test';
+
 describe('supportChat.service', () => {
   let mongoServer, svc, SupportTicket, SupportMessage, Admin;
   const rid = new mongoose.Types.ObjectId();
@@ -181,6 +186,81 @@ describe('supportChat.service', () => {
     await SupportTicket.collection.updateOne({ _id: ticket._id }, { $set: { createdAt: new Date(Date.now() - 11 * 60000) } });
     assert.equal((await svc.findStaleOpen(10)).length, 1);
     assert.equal((await svc.findStaleOpen(10)).length, 0);
+  });
+
+  test('stale scan ignores tickets older than the 24h lookback (legacy backlog)', async () => {
+    const { ticket: old } = await send('old', 'o');
+    await SupportTicket.collection.updateOne({ _id: old._id }, { $set: { createdAt: new Date(Date.now() - 3 * 86400000) } });
+    await SupportTicket.updateOne({ _id: old._id }, { $set: { active: false } });
+    const { ticket: fresh } = await send('fresh', 'f');
+    await SupportTicket.collection.updateOne({ _id: fresh._id }, { $set: { createdAt: new Date(Date.now() - 15 * 60000) } });
+    const won = await svc.findStaleOpen(10);
+    assert.deepEqual(won.map((t) => String(t._id)), [String(fresh._id)]);
+    assert.ok(!(await SupportTicket.findById(old._id).lean()).staleAlertedAt);
+  });
+
+  // `load` reads the ticket, then the conditional update runs; a reassign landing between the two
+  // must make the old claimant's write fail rather than act on the new claimant's ticket.
+  async function withStaleRead(ticketId, fn) {
+    const snapshot = await SupportTicket.findById(ticketId);
+    await svc.reassign({ ticketId, admin: root, toAdminId: ravi.id });
+    const orig = SupportTicket.findById;
+    SupportTicket.findById = () => { SupportTicket.findById = orig; return Promise.resolve(snapshot); };
+    try { return await fn(); } finally { SupportTicket.findById = orig; }
+  }
+
+  test('release/resolve by a claimant who lost the ticket in between write nothing', async () => {
+    const { ticket } = await send('q', 'c');
+    await svc.claim({ ticketId: ticket._id, admin: asha });
+    await assert.rejects(withStaleRead(ticket._id, () => svc.release({ ticketId: ticket._id, admin: asha })), (e) => e.status === 409);
+    let t = await SupportTicket.findById(ticket._id).lean();
+    assert.equal(t.status, 'claimed');
+    assert.equal(String(t.claimedBy), ravi.id);
+    await assert.rejects(withStaleRead(ticket._id, () => svc.resolve({ ticketId: ticket._id, admin: asha })).catch((e) => { throw e; }), (e) => e.status === 409 || e.status === 403);
+    t = await SupportTicket.findById(ticket._id).lean();
+    assert.equal(t.status, 'claimed');
+  });
+
+  test('reassign target must hold support_chat (or be root)', async () => {
+    const { ticket } = await send('q', 'c');
+    const noPerm = await Admin.create({ username: 'np', email: 'np@rb.com', displayName: 'np', passwordHash: 'h', role: 'support', permissions: ['restaurants'] });
+    await assert.rejects(svc.reassign({ ticketId: ticket._id, admin: root, toAdminId: String(noPerm._id) }), (e) => e.status === 400);
+    assert.equal((await SupportTicket.findById(ticket._id).lean()).status, 'open');
+    const r = await svc.reassign({ ticketId: ticket._id, admin: root, toAdminId: root.id });
+    assert.equal(r.ticket.status, 'claimed');
+  });
+
+  describe('attachment URLs', () => {
+    const own = (r, n = 'a') => `https://cdn.test/support/${r}/123e4567-e89b-12d3-a456-42661417400${n}.png`;
+    const sendWith = (attachments, restaurantId = rid) => svc.ownerSend({ restaurantId, user: owner, body: 'shot', attachments, clientMsgId: String(Math.random()) });
+
+    test('own upload URLs are accepted and capped at 3', async () => {
+      const r = await sendWith([0, 1, 2, 3, 4].map((n) => own(rid, n)));
+      assert.equal(r.message.attachments.length, 3);
+    });
+    test('foreign host, other outlet prefix, traversal and non-upload names are refused', async () => {
+      const other = new mongoose.Types.ObjectId();
+      for (const bad of [
+        'https://evil.test/support/' + rid + '/123e4567-e89b-12d3-a456-426614174000.png',
+        own(other),
+        `https://cdn.test/support/${rid}/../${other}/123e4567-e89b-12d3-a456-426614174000.png`,
+        `https://cdn.test/support/${rid}/x.png`,
+        `https://cdn.test/support/${rid}/123e4567-e89b-12d3-a456-426614174000.png?x=1`,
+        'javascript:alert(1)',
+      ]) {
+        await assert.rejects(sendWith([bad]), (e) => e.status === 400, bad);
+      }
+      assert.equal(await SupportMessage.countDocuments(), 0);
+    });
+    test('admin attachments must sit under their own ticket path', async () => {
+      const { ticket } = await send('q', 'c');
+      const { ticket: other } = await svc.ownerSend({ restaurantId: new mongoose.Types.ObjectId(), user: owner, body: 'z', attachments: [], clientMsgId: 'z' });
+      await svc.claim({ ticketId: ticket._id, admin: asha });
+      const u = (t) => `https://cdn.test/support/ticket-${t._id}/123e4567-e89b-12d3-a456-426614174000.png`;
+      await assert.rejects(svc.adminSend({ ticketId: ticket._id, admin: asha, body: 'x', attachments: [u(other)] }), (e) => e.status === 400);
+      const r = await svc.adminSend({ ticketId: ticket._id, admin: asha, body: 'x', attachments: [u(ticket)] });
+      assert.equal(r.message.attachments.length, 1);
+    });
   });
 
   test('releaseAllFor returns claimed tickets to the pool', async () => {

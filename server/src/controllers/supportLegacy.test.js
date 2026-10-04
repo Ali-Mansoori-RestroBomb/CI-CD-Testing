@@ -224,6 +224,40 @@ describe('legacy support paths delegate to the chat service', () => {
     assert.equal((await supertest(app).post(`/queue/tickets/${t._id}/reply`).send({ body: '' })).status, 400);
   });
 
+  test('support-queue adminReply on a CHAT ticket: 409 + supportChatUrl, never claims (support_queue admin without support_chat)', async () => {
+    const { ticket } = await svc.ownerSend({ restaurantId: ridA, user: { id: ownerA.id, name: 'O', role: 'owner' }, body: 'chat q', clientMsgId: 'ch1' });
+    for (const who of [asha, root]) {
+      adm(who);
+      const r = await supertest(app).post(`/queue/tickets/${ticket._id}/reply`).send({ body: 'bypass' });
+      assert.equal(r.status, 409);
+      assert.match(r.body.supportChatUrl, /^\/superadmin\/support-chat/);
+    }
+    const cur = await SupportTicket.findById(ticket._id).lean();
+    assert.equal(cur.status, 'open');
+    assert.equal(cur.claimedBy, null);
+    assert.equal(await SupportMessage.countDocuments({ ticketId: ticket._id, sender: 'admin' }), 0);
+  });
+
+  test('support-queue detail on a claimed CHAT stays summary-only for others after resolve and close; claimant and root read', async () => {
+    const { ticket } = await svc.ownerSend({ restaurantId: ridA, user: { id: ownerA.id, name: 'O', role: 'owner' }, body: 'CHAT-SECRET', clientMsgId: 'ch2' });
+    const a = { id: asha.id, name: 'asha', role: 'support' };
+    await svc.claim({ ticketId: ticket._id, admin: a });
+    await svc.resolve({ ticketId: ticket._id, admin: a });
+    for (const status of ['resolved', 'closed']) {
+      await SupportTicket.updateOne({ _id: ticket._id }, { $set: { status, active: false } });
+      adm(ravi);
+      let r = await supertest(app).get(`/queue/tickets/${ticket._id}`);
+      assert.equal(r.status, 200);
+      assert.equal(r.body.messages, undefined, status);
+      assert.ok(!JSON.stringify(r.body).includes('CHAT-SECRET'));
+      adm(asha);
+      r = await supertest(app).get(`/queue/tickets/${ticket._id}`);
+      assert.ok(r.body.messages.some((m) => m.body === 'CHAT-SECRET'));
+      adm(root);
+      assert.ok((await supertest(app).get(`/queue/tickets/${ticket._id}`)).body.messages.length >= 1);
+    }
+  });
+
   test('support-queue ticket detail: claimant and root see the thread; others get the summary only', async () => {
     const { body: t } = await createForm(ridA, ownerA, { description: 'PRIVATE-BODY' });
     await svc.claim({ ticketId: t._id, admin: { id: asha.id, name: 'asha', role: 'support' } });

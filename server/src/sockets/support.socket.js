@@ -50,7 +50,7 @@ export function poolRow(t, restaurantName) {
 /** What the restaurant may see of its own ticket. */
 export function ownerView(t) {
   return {
-    _id: String(t._id), status: t.status, claimedByName: t.claimedByName || null,
+    _id: String(t._id), channel: t.channel, status: t.status, claimedByName: t.claimedByName || null,
     ownerUnread: t.ownerUnread, resolvedAt: t.resolvedAt || null,
   };
 }
@@ -101,7 +101,7 @@ function dispatch(event, { ticket, message, previousAdminId } = {}) {
   switch (event) {
     case 'message':
       // visibility 'admin' (the auto-attached context note) is for admins only.
-      if (message?.visibility !== 'admin') io.to(supportRoom(rid)).emit('support:message', { ticketId: tid, message: ownerMessageView(message) });
+      if (message?.visibility !== 'admin') io.to(supportRoom(rid)).emit('support:message', { ticketId: tid, channel: ticket.channel, message: ownerMessageView(message) });
       admin.to(adminTicketRoom(tid)).emit('support:message', { ticketId: tid, message });
       if (ticket.status === 'open') emitPoolRow(ticket, 'pool:ticket_updated');
       return;

@@ -33,7 +33,8 @@ export async function getPool(req, res, next) {
     const [open, claimed, online] = await Promise.all([
       SupportTicket.find({ status: 'open' }).sort({ createdAt: 1 }).limit(200).populate('restaurantId', 'name').lean(),
       SupportTicket.find({ status: 'claimed', claimedBy: { $ne: me } }).sort({ claimedAt: -1 }).limit(200).populate('restaurantId', 'name').lean(),
-      listOnlineAdmins(),
+      // Presence is a nicety: a socket-layer failure must not take the pool down.
+      Promise.resolve().then(() => listOnlineAdmins()).catch((err) => { console.error('[supportChat] online admins lookup failed:', err.message); return []; }),
     ]);
     res.json({ open: open.map((t) => poolRow(t)), claimedByOthers: claimed.map((t) => poolRow(t)), online });
   } catch (err) { fail(res, next, err); }

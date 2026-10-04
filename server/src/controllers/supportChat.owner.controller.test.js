@@ -77,6 +77,8 @@ describe('support chat owner routes', () => {
     assert.equal(g.body.messages.length, 1);
     assert.equal(g.body.ticket.internalNotes, undefined);
     assert.equal(g.body.ticket.claimedBy, undefined);
+    assert.equal(g.body.ticket.channel, 'chat');
+    assert.equal(r.body.ticket.channel, 'chat');
     assert.equal(typeof g.body.supportHours.open, 'boolean');
   });
 
@@ -137,11 +139,11 @@ describe('support chat owner routes', () => {
     assert.equal((await post(ridA, ownerA, { body: 'a'.repeat(2000), clientMsgId: 'ok' })).status, 201);
   });
 
-  test('at most 3 attachments are kept', async () => {
-    const attachments = [1, 2, 3, 4, 5].map((n) => `https://cdn.example.com/s${n}.png`);
+  test('attachment URLs that are not our own upload are refused with 400 (cap and accept cases live in the service test)', async () => {
+    const attachments = [1, 2, 3].map((n) => `https://cdn.example.com/s${n}.png`);
     const r = await post(ridA, ownerA, { body: 'shots', clientMsgId: 'att', attachments });
-    assert.equal(r.status, 201);
-    assert.equal(r.body.message.attachments.length, 3);
+    assert.equal(r.status, 400);
+    assert.equal(await SupportMessage.countDocuments(), 0);
   });
 
   test('retry with the same clientMsgId does not duplicate and reports created: false', async () => {

@@ -49,6 +49,7 @@ describe('support sockets', () => {
   const once = (s, ev, ms = 2000) => new Promise((res, rej) => { const t = setTimeout(() => rej(new Error(`timeout ${ev}`)), ms); s.once(ev, (p) => { clearTimeout(t); res(p); }); });
   const connected = (s) => new Promise((res, rej) => { s.on('connect', res); s.on('connect_error', rej); s.on('disconnect', () => rej(new Error('disconnected'))); });
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const ownerViewKeys = (o) => Object.keys(o).sort().join(',');
   const owner = { id: 'u-owner', name: 'Rakesh', role: 'owner' };
 
   test('/admin refuses no cookie, restaurant token, and admin without support_chat', async () => {
@@ -107,6 +108,27 @@ describe('support sockets', () => {
     assert.equal(p.message.senderName, 'Asha');
     assert.equal(p.message.sender, 'admin');
     for (const k of ['senderId', 'ticketId', 'visibility', 'restaurantId']) assert.equal(p.message[k], undefined, k);
+    o1.close();
+  });
+
+  test('owner payloads name the ticket channel so a widget can tell chat from a form ticket', async () => {
+    await SupportTicket.deleteMany({});
+    const o1 = connectStaff('owner');
+    await connected(o1);
+    await sleep(100);
+    const msgs = []; const upd = [];
+    o1.on('support:message', (x) => msgs.push(x));
+    o1.on('support:ticket_updated', (x) => upd.push(x));
+    const asha = { id: ashaId, name: 'Asha', role: 'support' };
+    const form = await svc.createFormTicket({ restaurantId: rid, user: owner, subject: 'GST', description: 'Invoice wrong' });
+    await svc.claim({ ticketId: form._id, admin: asha });
+    const { ticket: chat } = await svc.ownerSend({ restaurantId: rid, user: owner, body: 'hi chat', clientMsgId: 'ch-1' });
+    await sleep(250);
+    assert.ok(msgs.length >= 2 && upd.length >= 1);
+    for (const m of msgs) assert.equal(m.channel, String(m.ticketId) === String(chat._id) ? 'chat' : 'form');
+    assert.equal(upd.find((u) => u.ticket._id === String(form._id)).ticket.channel, 'form');
+    assert.equal(msgs.find((m) => m.message.body === 'hi chat').channel, 'chat');
+    assert.equal(ownerViewKeys(upd[0].ticket), 'channel,claimedByName,ownerUnread,resolvedAt,status,_id'.split(',').sort().join(','));
     o1.close();
   });
 

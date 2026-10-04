@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import SupportTicket from '../models/SupportTicket.js';
 import SupportMessage from '../models/SupportMessage.js';
 import Admin from '../models/Admin.js';
+import { buildPublicUrlForKey } from './storage.service.js';
 
 // The ONLY writer of SupportTicket.status and SupportMessage rows. Every
 // transition keeps `active` in step with `status` — the partial unique index
@@ -10,6 +11,8 @@ import Admin from '../models/Admin.js';
 export const REOPEN_WINDOW_DAYS = 7;
 const DAY = 86400000;
 const MAX_BODY = 2000;
+// A stale sweep looks back this far only: the first run after deploy must not alert on a legacy backlog.
+export const STALE_LOOKBACK_MS = DAY;
 
 export class SupportChatError extends Error {
   constructor(status, message, extra) {
@@ -32,13 +35,21 @@ function cleanBody(body) {
   if (b.length > MAX_BODY) throw new SupportChatError(400, `Message is longer than ${MAX_BODY} characters`);
   return b;
 }
-function cleanAttachments(attachments) {
+// Our own upload endpoints write `support/<prefix>/<uuid>.<ext>` (supportChatUpload.js), so an
+// attachment is accepted only as exactly that URL under the caller's prefix. Anything else — a foreign
+// host, another outlet's folder, a path trick — is refused, never silently dropped. With no object
+// storage configured there is no such URL, so every attachment is refused.
+const UPLOAD_NAME_RE = /^[0-9a-f-]{36}\.(png|jpg|webp|gif)$/;
+function cleanAttachments(attachments, prefix) {
   if (!Array.isArray(attachments)) return [];
-  return attachments
-    .map((a) => (typeof a === 'string' ? { url: a } : a))
-    .filter((a) => a && typeof a.url === 'string' && /^https?:\/\//.test(a.url))
-    .slice(0, 3)
-    .map((a) => ({ url: a.url, kind: 'image' }));
+  const base = buildPublicUrlForKey(`support/${prefix}/`);
+  const urls = attachments.map((a) => (typeof a === 'string' ? a : a?.url));
+  for (const u of urls) {
+    if (typeof u !== 'string' || !base || !u.startsWith(base) || !UPLOAD_NAME_RE.test(u.slice(base.length))) {
+      throw new SupportChatError(400, 'Attachment must be an image uploaded through support chat');
+    }
+  }
+  return urls.slice(0, 3).map((url) => ({ url, kind: 'image' }));
 }
 const preview = (s) => s.slice(0, 120);
 const oid = (v) => (v instanceof mongoose.Types.ObjectId ? v : new mongoose.Types.ObjectId(String(v)));
@@ -142,7 +153,7 @@ async function reopen(ticket) {
 
 export async function ownerSend({ restaurantId, user, body, attachments, clientMsgId, context }) {
   const text = cleanBody(body);
-  const files = cleanAttachments(attachments);
+  const files = cleanAttachments(attachments, String(restaurantId));
   let created = false;
   let ticket = await getActiveChat(restaurantId);
   if (ticket && ticket.status === 'resolved') ticket = await reopen(ticket);
@@ -179,7 +190,7 @@ export async function ownerSendToTicket({ restaurantId, ticketId, user, body, at
   if (!ticket) throw new SupportChatError(404, 'Ticket not found');
   if (ticket.status === 'closed') throw new SupportChatError(409, 'This conversation is closed');
   if (ticket.status === 'resolved') ticket = await reopen(ticket);
-  const r = await appendMessage(ticket, { sender: 'owner', senderId: String(user.id), senderName: user.name, body: text, attachments: cleanAttachments(attachments), clientMsgId });
+  const r = await appendMessage(ticket, { sender: 'owner', senderId: String(user.id), senderName: user.name, body: text, attachments: cleanAttachments(attachments, String(restaurantId)), clientMsgId });
   if (!r.duplicate) emit('message', { ticket: r.ticket, message: r.message });
   return { ticket: r.ticket, message: r.message };
 }
@@ -211,7 +222,7 @@ export async function adminSend({ ticketId, admin, body, attachments, clientMsgI
   assertClaimantOrRoot(ticket, admin);
   if (ticket.status !== 'claimed') throw new SupportChatError(409, `Ticket is ${ticket.status}`);
   const guard = { status: 'claimed', ...(admin.role === 'root' ? {} : { claimedBy: oid(admin.id) }) };
-  const r = await appendMessage(ticket, { guard, sender: 'admin', senderId: String(admin.id), senderName: admin.name, body: text, attachments: cleanAttachments(attachments), clientMsgId });
+  const r = await appendMessage(ticket, { guard, sender: 'admin', senderId: String(admin.id), senderName: admin.name, body: text, attachments: cleanAttachments(attachments, `ticket-${ticket._id}`), clientMsgId });
   if (!r.duplicate) {
     if (!ticket.firstResponseAt) await SupportTicket.updateOne({ _id: ticket._id, firstResponseAt: null }, { $set: { firstResponseAt: new Date() } });
     emit('message', { ticket: r.ticket, message: r.message });
@@ -251,7 +262,7 @@ export async function release({ ticketId, admin }) {
   if (ticket.status !== 'claimed') throw new SupportChatError(409, `Ticket is ${ticket.status}`);
   const previousAdminId = ticket.claimedBy ? String(ticket.claimedBy) : null;
   const t = await SupportTicket.findOneAndUpdate(
-    { _id: ticket._id, status: 'claimed' },
+    { _id: ticket._id, status: 'claimed', ...(admin.role === 'root' ? {} : { claimedBy: oid(admin.id) }) },
     { $set: { status: 'open', active: true, ...UNCLAIM }, $push: { claimHistory: { adminId: ticket.claimedBy, adminName: ticket.claimedByName, action: 'release', by: oid(admin.id), at: new Date() } } },
     { new: true }
   );
@@ -266,8 +277,9 @@ export async function reassign({ ticketId, admin, toAdminId }) {
   if (admin.role !== 'root') throw new SupportChatError(403, 'Only root can reassign');
   const ticket = await load(ticketId);
   if (!['open', 'claimed'].includes(ticket.status)) throw new SupportChatError(409, `Ticket is ${ticket.status}`);
-  const target = await Admin.findOne({ _id: toAdminId, isActive: true }).select('displayName role').lean();
+  const target = await Admin.findOne({ _id: toAdminId, isActive: true }).select('displayName role permissions').lean();
   if (!target) throw new SupportChatError(400, 'Target admin not found or inactive');
+  if (target.role !== 'root' && !(target.permissions || []).includes('support_chat')) throw new SupportChatError(400, 'Target admin cannot handle support chat');
   const previousAdminId = ticket.claimedBy ? String(ticket.claimedBy) : null;
   const now = new Date();
   const t = await SupportTicket.findOneAndUpdate({ _id: ticket._id, status: { $in: ['open', 'claimed'] }, claimedBy: ticket.claimedBy ?? null }, {
@@ -289,7 +301,7 @@ export async function resolve({ ticketId, admin }) {
   assertClaimantOrRoot(ticket, admin);
   if (ticket.status !== 'claimed') throw new SupportChatError(409, `Ticket is ${ticket.status}`);
   const t = await SupportTicket.findOneAndUpdate(
-    { _id: ticket._id, status: 'claimed' },
+    { _id: ticket._id, status: 'claimed', ...(admin.role === 'root' ? {} : { claimedBy: oid(admin.id) }) },
     { $set: { status: 'resolved', active: false, resolvedAt: new Date() } },
     { new: true }
   );
@@ -347,14 +359,16 @@ export async function closeResolvedOlderThan(days = REOPEN_WINDOW_DAYS, now = ne
  * conditional update per ticket (`staleAlertedAt: null`), so when two sweeps
  * race, exactly one wins each ticket and only winners are returned/emitted.
  * Includes form tickets: any `status: 'open'` row counts as waiting in the pool.
+ * Only tickets created within STALE_LOOKBACK_MS are considered.
  */
 export async function findStaleOpen(minutes, now = new Date()) {
   const cutoff = new Date(now.getTime() - minutes * 60000);
-  const candidates = await SupportTicket.find({ status: 'open', createdAt: { $lte: cutoff }, staleAlertedAt: null }).select('_id').lean();
+  const since = new Date(now.getTime() - STALE_LOOKBACK_MS);
+  const candidates = await SupportTicket.find({ status: 'open', createdAt: { $gte: since, $lte: cutoff }, staleAlertedAt: null }).select('_id').lean();
   const won = [];
   for (const c of candidates) {
     const t = await SupportTicket.findOneAndUpdate(
-      { _id: c._id, status: 'open', createdAt: { $lte: cutoff }, staleAlertedAt: null },
+      { _id: c._id, status: 'open', createdAt: { $gte: since, $lte: cutoff }, staleAlertedAt: null },
       { $set: { staleAlertedAt: now } },
       { new: true }
     ).lean();

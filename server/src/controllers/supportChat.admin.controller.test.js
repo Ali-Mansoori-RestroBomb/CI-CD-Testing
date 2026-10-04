@@ -91,6 +91,17 @@ describe('support chat admin routes', () => {
     assert.ok(Array.isArray(res.body.online));
   });
 
+  test('pool: a failing presence lookup still answers 200 with online: []', async () => {
+    const { setIO } = await import('../sockets/io.js');
+    setIO({ of: () => { throw new Error('socket layer down'); } });
+    const origErr = console.error; console.error = () => {};
+    try {
+      const res = await supertest(app).get('/admin/pool').set(as(asha));
+      assert.equal(res.status, 200);
+      assert.deepEqual(res.body.online, []);
+    } finally { console.error = origErr; setIO(null); }
+  });
+
   test('pool: my own claimed tickets are not in claimedByOthers; /mine has name + preview', async () => {
     const { ticket } = await send(rid, 'mine q', 'm1');
     await claim(ticket, asha).expect(200);
@@ -193,14 +204,15 @@ describe('support chat admin routes', () => {
     assert.equal(r.status, 403);
   });
 
-  test('send: 201, idempotent on clientMsgId, 2000-char cap, attachments capped at 3, admin gets full rows', async () => {
+  test('send: 201, idempotent on clientMsgId, 2000-char cap, foreign attachments refused, admin gets full rows', async () => {
     const { ticket } = await send(rid, 'q', 's1');
     await claim(ticket, asha).expect(200);
-    const url = (n) => `https://cdn.x/${n}.png`;
-    const a = await supertest(app).post(`/admin/${ticket._id}/messages`).set(as(asha))
-      .send({ body: 'hello', clientMsgId: 'dup', attachments: [1, 2, 3, 4, 5].map(url) });
+    // Foreign URLs are refused (storage is unconfigured here; accept/cap cases live in the service test).
+    const bad = await supertest(app).post(`/admin/${ticket._id}/messages`).set(as(asha))
+      .send({ body: 'hello', clientMsgId: 'bad', attachments: ['https://cdn.x/1.png'] });
+    assert.equal(bad.status, 400);
+    const a = await supertest(app).post(`/admin/${ticket._id}/messages`).set(as(asha)).send({ body: 'hello', clientMsgId: 'dup' });
     assert.equal(a.status, 201);
-    assert.equal(a.body.message.attachments.length, 3);
     assert.equal(a.body.message.senderId, asha.id);
     const b = await supertest(app).post(`/admin/${ticket._id}/messages`).set(as(asha)).send({ body: 'hello', clientMsgId: 'dup' });
     assert.equal(b.status, 201);
