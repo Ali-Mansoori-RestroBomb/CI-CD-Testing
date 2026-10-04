@@ -50,6 +50,9 @@ const io = new Server(server, {
       }
       callback(null, false);
     },
+    // The /admin namespace authenticates by the rb_auth cookie (useAdminSocket sets
+    // withCredentials); without this the browser drops the cross-origin handshake.
+    credentials: true,
   },
 });
 app.set('io', io);
