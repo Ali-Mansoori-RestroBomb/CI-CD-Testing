@@ -199,11 +199,14 @@ export async function createFormTicket({ restaurantId, user, category, subject, 
   const subj = String(subject ?? '').trim().slice(0, 150);
   const desc = cleanBody(description);
   if (!subj) throw new SupportChatError(400, 'Subject is required');
+  // Same rule as chat attachments: only our own upload under this outlet's prefix. The admin
+  // queue renders these as images and links, so a foreign URL is never stored.
+  const shots = cleanAttachments(screenshots, String(restaurantId)).map((a) => a.url);
   const ticket = await SupportTicket.create({
     restaurantId, channel: 'form', raisedBy: String(user.id), raisedByName: user.name,
     raisedByRole: user.role === 'manager' ? 'manager' : 'owner',
     category: category || 'other', subject: subj, description: desc,
-    screenshots: Array.isArray(screenshots) ? screenshots.slice(0, 3) : [],
+    screenshots: shots,
     priority: priority === 'urgent' ? 'urgent' : 'normal', status: 'open', active: true,
   });
   const r = await appendMessage(ticket, { sender: 'owner', senderId: String(user.id), senderName: user.name, body: desc });

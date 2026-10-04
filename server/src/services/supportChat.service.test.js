@@ -252,6 +252,18 @@ describe('supportChat.service', () => {
       }
       assert.equal(await SupportMessage.countDocuments(), 0);
     });
+    test('form-ticket screenshots follow the same rule: own uploads kept (max 3), anything else refused and nothing written', async () => {
+      const user = { id: String(new mongoose.Types.ObjectId()), name: 'O', role: 'owner' };
+      const form = (screenshots) => svc.createFormTicket({ restaurantId: rid, user, category: 'billing', subject: 'S', description: 'D', screenshots });
+      const t = await form([0, 1, 2, 3].map((n) => own(rid, n)));
+      assert.deepEqual(t.screenshots, [0, 1, 2].map((n) => own(rid, n)));
+      assert.deepEqual((await form(undefined)).screenshots, []);
+      const before = await SupportTicket.countDocuments();
+      for (const bad of ['javascript:alert(1)', 'https://evil.test/x.png', own(new mongoose.Types.ObjectId()), 42]) {
+        await assert.rejects(form([bad]), (e) => e.status === 400, String(bad));
+      }
+      assert.equal(await SupportTicket.countDocuments(), before);
+    });
     test('admin attachments must sit under their own ticket path', async () => {
       const { ticket } = await send('q', 'c');
       const { ticket: other } = await svc.ownerSend({ restaurantId: new mongoose.Types.ObjectId(), user: owner, body: 'z', attachments: [], clientMsgId: 'z' });

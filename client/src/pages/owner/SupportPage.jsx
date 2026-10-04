@@ -22,6 +22,7 @@ const STATUS_STYLES = {
 // Server statuses: open | claimed | resolved | closed. `claimed` reads as in progress to the restaurant.
 const STATUS_LABELS = { claimed: 'in progress' };
 const statusLabel = (s) => STATUS_LABELS[s] || s?.replace(/_/g, ' ');
+const isWebUrl = (u) => typeof u === 'string' && /^https?:\/\//i.test(u);
 
 function elapsed(d) {
   if (!d) return '';
@@ -270,9 +271,10 @@ function TicketDetail({ restaurantId, ticketId, onBack }) {
 
       <div className="mb-6 rounded-2xl bg-black/[0.02] p-5">
         <p className="whitespace-pre-wrap text-sm text-gray-700">{ticket.description}</p>
-        {ticket.screenshots?.length > 0 && (
+        {/* Tickets stored before the server validated screenshots may hold any string; link only http(s). */}
+        {ticket.screenshots?.some(isWebUrl) && (
           <div className="mt-3 flex gap-2">
-            {ticket.screenshots.map((url, i) => (
+            {ticket.screenshots.filter(isWebUrl).map((url, i) => (
               <a key={i} href={url} target="_blank" rel="noopener noreferrer" className="text-xs text-blue-500 underline">
                 Screenshot {i + 1}
               </a>
