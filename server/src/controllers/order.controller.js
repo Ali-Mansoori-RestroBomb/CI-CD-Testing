@@ -2065,7 +2065,7 @@ export function buildCafeMakeNext(orders, opts = {}) {
 export async function listOrders(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
-    const { status, limit = 25, skip = 0, search, view, tableType, station, scope: scopeFromQuery, orderType, startDate, endDate, source, paymentStatus, paymentMethod, discounted } =
+    const { status, limit = 25, skip = 0, search, view, tableType, station, scope: scopeFromQuery, orderType, startDate, endDate, source, paymentStatus, paymentMethod, discounted, edited } =
       req.query;
     /** `scope` is canonical; `orderType` is accepted as an alias for API/doc parity. */
     const scope = scopeFromQuery || orderType;
@@ -2113,6 +2113,8 @@ export async function listOrders(req, res, next) {
     }
     // Only bills that carried a discount / free-bill give-away.
     if (discounted === 'true') filter.discountAmount = { $gt: 0 };
+    // Changed after punching (Edit panel or an item removed) — see Order.editedAt.
+    if (edited === 'true') filter.editedAt = { $type: 'date' };
     // Bogus/internal punches are a separate section: shown only under the Internal tab, kept out
     // of the normal management tabs. The kitchen view (KDS) is exempt — internal punches still cook.
     if (scope === 'internal') {
