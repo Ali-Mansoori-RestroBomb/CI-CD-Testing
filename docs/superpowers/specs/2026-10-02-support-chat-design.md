@@ -201,7 +201,7 @@ All owner routes carry `requireOwnerOrManager` + outlet match; **not** `requireA
 | `POST /chat/messages` `{ body, attachments?, clientMsgId }` | If no active ticket: create one (`status: open`) **and** the first message in one call. Else append. Returns `{ ticket, message }`. |
 | `GET  /chat/messages?before=<msgId>` | Older page (50). |
 | `POST /chat/read` | Zero `ownerUnread`. |
-| `POST /chat/:ticketId/satisfaction` | Unchanged semantics. |
+| `POST /chat/satisfaction` `{ ticketId, rating, comment? }` | Rates a resolved/closed conversation of this outlet. (The legacy `.../support/tickets/:ticketId/satisfaction` is unchanged.) |
 
 Ticket creation races (owner double-clicks, two managers type at once) resolve on the
 partial unique index: the loser catches `E11000`, re-reads the active ticket and appends to
