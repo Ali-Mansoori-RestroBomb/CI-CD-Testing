@@ -2515,8 +2515,36 @@ const LEARNED_DINING_MIN_SESSIONS = 10;
 const LEARNED_DINING_OUTLIER_MIN = 5;
 const LEARNED_DINING_OUTLIER_MAX = 180;
 
+// Same story as waitlistEngine's getSmartAvgDining (cached 2026-09-19 after it
+// was 35% of API CPU): this one ALSO downloaded every closed session of the
+// last 30 days on every /orders/active-by-table poll from every till — ~40k
+// calls a day on prod, the endpoint's p95 at 383ms and a large share of the
+// Atlas data-transfer bill. A 30-day average moves by minutes per day, so a
+// 5-minute per-restaurant cache changes nothing visible. Concurrent callers
+// share one computation; failures are not cached.
+const LEARNED_AVG_TTL_MS = 5 * 60 * 1000;
+const learnedAvgCache = new Map(); // restaurantId -> { at, promise }
+
+/** Test hook. */
+export function _resetLearnedAvgCache() { learnedAvgCache.clear(); }
+
+/** Learned average dining minutes (cached 5 min per restaurant), or null if insufficient data. */
+export function getLearnedAvgDiningMinutes(restaurantId) {
+  const key = String(restaurantId);
+  const now = Date.now();
+  const hit = learnedAvgCache.get(key);
+  if (hit && now - hit.at < LEARNED_AVG_TTL_MS) return hit.promise;
+  const promise = computeLearnedAvgDiningMinutes(restaurantId);
+  learnedAvgCache.set(key, { at: now, promise });
+  promise.catch(() => { if (learnedAvgCache.get(key)?.promise === promise) learnedAvgCache.delete(key); });
+  if (learnedAvgCache.size > 5000) {
+    for (const [k, v] of learnedAvgCache) if (now - v.at >= LEARNED_AVG_TTL_MS) learnedAvgCache.delete(k);
+  }
+  return promise;
+}
+
 /** Returns learned average dining duration in minutes from closed sessions (last 30 days), or null if insufficient data. */
-export async function getLearnedAvgDiningMinutes(restaurantId) {
+async function computeLearnedAvgDiningMinutes(restaurantId) {
   const cutoff = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
   const sessions = await TableSession.find({
     restaurantId,
@@ -2565,17 +2593,45 @@ export function computeWaitEstimates(openSessions, waitlistEntries, avgDiningMin
   });
 }
 
+// Menu prep times for the spot-map timer change when the owner edits a dish,
+// not between two polls. Cached briefly per restaurant instead of reading the
+// whole menu on every /active-by-table call; a dish added in the last 2 minutes
+// just uses the 10-minute default meanwhile.
+const MENU_PREP_TTL_MS = 2 * 60 * 1000;
+const menuPrepCache = new Map(); // restaurantId -> { at, promise }
+function getMenuPrepTimes(restaurantId) {
+  const key = String(restaurantId);
+  const now = Date.now();
+  const hit = menuPrepCache.get(key);
+  if (hit && now - hit.at < MENU_PREP_TTL_MS) return hit.promise;
+  // .exec(): a Mongoose Query is a one-shot thenable — sharing it between callers
+  // re-runs it ("Query was already executed"). A real promise can be awaited by many.
+  const promise = MenuItem.find({ restaurantId }).select('_id prepTime').lean().exec();
+  menuPrepCache.set(key, { at: now, promise });
+  promise.catch(() => { if (menuPrepCache.get(key)?.promise === promise) menuPrepCache.delete(key); });
+  if (menuPrepCache.size > 5000) {
+    for (const [k, v] of menuPrepCache) if (now - v.at >= MENU_PREP_TTL_MS) menuPrepCache.delete(k);
+  }
+  return promise;
+}
+/** Test hook. */
+export function _resetMenuPrepCache() { menuPrepCache.clear(); }
+
 export async function getActiveOrdersByTable(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
     const [restaurant, tables, openSessions, waitlistEntries, learnedAvgDining, smartAvgDining, menuPrep] = await Promise.all([
-      Restaurant.findById(restaurantId).select('settings').lean(),
+      // Only the three settings this endpoint reads — `settings` whole is the
+      // biggest field on the restaurant and was shipped on every poll.
+      Restaurant.findById(restaurantId)
+        .select('settings.avgDiningDurationMinutes settings.turnoverBufferMinutes settings.requireTableOccupancy')
+        .lean(),
       Table.find({ restaurantId, isActive: true }).sort({ tableNumber: 1 }).select('_id tableNumber label capacity orderingEnabled tableType floorOrWing isAc').lean(),
       TableSession.find({ restaurantId, endedAt: null }).select('tableId startedAt billRequestedAt payment manualDiscount mergedTableIds').lean(),
       WaitlistEntry.find({ restaurantId, status: 'waiting' }).sort({ createdAt: 1 }).lean(),
       getLearnedAvgDiningMinutes(restaurantId),
       getSmartAvgDining(restaurantId),
-      MenuItem.find({ restaurantId }).select('_id prepTime').lean(),
+      getMenuPrepTimes(restaurantId),
     ]);
     const settings = restaurant?.settings || {};
     const avgDiningMin =
