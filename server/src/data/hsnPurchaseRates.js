@@ -5,7 +5,9 @@
  * 22-Sep-2025. They are DEFAULTS only: the rate printed on a supplier's bill
  * always wins, and the owner can override per ingredient. `ownerReviewed`
  * stays false until the owner has checked every row against the current CBIC
- * schedule (plan Phase 1, Task 7 Step 7) — no outlet sees these until then.
+ * schedule (plan Phase 1, Task 7 Step 7). Defaults are gated in code by
+ * gstDefaultsEnabled() (services/v2/gstDefaults.js): while this is false, no
+ * outlet gets a default unless HSN_DEFAULTS_ENABLED=true (staging only).
  *
  * Several goods are taxed differently loose vs pre-packaged-and-labelled; the
  * row's default is the common restaurant case and `note` says when it differs.

@@ -60,7 +60,9 @@ export default function IngredientDetailsSheet({ row, restaurantId, onClose, onC
     if (!name) { setGstSuggestion(null); return undefined; }
     const t = setTimeout(() => {
       gstSuggest(restaurantId, { name })
-        .then(({ data }) => setGstSuggestion(data?.suggestion || null))
+        // `enabled: false` → HSN defaults are off server-side (table not yet
+        // owner-reviewed): offer nothing.
+        .then(({ data }) => setGstSuggestion(data?.enabled === false ? null : (data?.suggestion || null)))
         .catch(() => setGstSuggestion(null));
     }, 400);
     return () => clearTimeout(t);

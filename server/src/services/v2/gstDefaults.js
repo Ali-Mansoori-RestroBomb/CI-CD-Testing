@@ -1,10 +1,21 @@
-import { HSN_PURCHASE_RATES, GST_RATES } from '../../data/hsnPurchaseRates.js';
+import { HSN_PURCHASE_RATES, GST_RATES, HSN_TABLE_META } from '../../data/hsnPurchaseRates.js';
 
 /**
  * GST defaults for purchased goods (spec 2026-10-05 §5.2, item #9).
  * Pure — no database. A suggestion is a starting point the owner can change;
  * nothing here ever decides a rate on a posted bill.
  */
+
+/**
+ * Whether HSN-table defaults may reach an outlet at all. Off until the owner has
+ * checked every row against the CBIC schedule and set `ownerReviewed: true`;
+ * `HSN_DEFAULTS_ENABLED=true` turns them on for staging only. Every consumer
+ * (ingredient create, gst-suggest, prefill, the GST backfill) checks this —
+ * suggestHsn itself stays pure.
+ */
+export function gstDefaultsEnabled() {
+  return HSN_TABLE_META.ownerReviewed === true || process.env.HSN_DEFAULTS_ENABLED === 'true';
+}
 
 const norm = (s) => ` ${String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()} `;
 

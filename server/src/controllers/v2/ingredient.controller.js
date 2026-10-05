@@ -3,7 +3,7 @@ import StockLog from '../../models/v2/StockLog.js';
 import Recipe from '../../models/v2/Recipe.js';
 import { createIngredient } from '../../services/v2/stockLedger.service.js';
 import { assertRestaurantMatch } from './stock.controller.js';
-import { suggestHsn, isValidGstRate, isValidHsn } from '../../services/v2/gstDefaults.js';
+import { suggestHsn, isValidGstRate, isValidHsn, gstDefaultsEnabled } from '../../services/v2/gstDefaults.js';
 
 const CADENCES = new Set(['daily', 'weekly', 'monthly', 'never']);
 const COST_HISTORY_LIMIT = 50;
@@ -75,8 +75,9 @@ export async function createIngredientHandler(req, res, next) {
 
     const gst = gstFieldsFrom(req.body || {});
     if (gst.error) return bad(res, gst.error);
-    // No rate sent → the HSN table's default for this name/category, marked as such.
-    if (gst.fields.gstRatePercent === undefined) {
+    // No rate sent → the HSN table's default for this name/category, marked as
+    // such — only once defaults are enabled (gstDefaultsEnabled); otherwise none.
+    if (gst.fields.gstRatePercent === undefined && gstDefaultsEnabled()) {
       const s = suggestHsn(name, req.body?.category);
       if (s) {
         gst.fields.gstRatePercent = s.ratePercent;

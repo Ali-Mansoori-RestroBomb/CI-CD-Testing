@@ -5,13 +5,14 @@ import { MongoMemoryServer } from 'mongodb-memory-server';
 
 let mongod, Ingredient, ctrl, stock;
 before(async () => {
+  process.env.HSN_DEFAULTS_ENABLED = 'true';
   mongod = await MongoMemoryServer.create({ binary: { systemBinary: process.env.MONGOMS_SYSTEM_BINARY || undefined } });
   await mongoose.connect(mongod.getUri());
   Ingredient = (await import('../../models/v2/Ingredient.js')).default;
   ctrl = await import('./ingredient.controller.js');
   stock = await import('./stock.controller.js');
 });
-after(async () => { await mongoose.disconnect(); await mongod.stop(); });
+after(async () => { delete process.env.HSN_DEFAULTS_ENABLED; await mongoose.disconnect(); await mongod.stop(); });
 beforeEach(async () => { await Ingredient.deleteMany({}); });
 
 const RID = new mongoose.Types.ObjectId();
@@ -67,4 +68,19 @@ test('listStock rows carry the GST fields', async () => {
   const r = await run(stock.listStock);
   const row = r.body.rows.find((x) => x.name === 'Onion');
   assert.deepEqual([row.hsnCode, row.gstRatePercent, row.gstRateSource], ['0703', 0, 'hsn_default']);
+});
+
+// Defaults stay off until the HSN table is owner-reviewed (HSN_TABLE_META.ownerReviewed).
+async function withDefaultsOff(fn) {
+  delete process.env.HSN_DEFAULTS_ENABLED;
+  try { return await fn(); } finally { process.env.HSN_DEFAULTS_ENABLED = 'true'; }
+}
+
+test('defaults disabled: create writes no default (no rate, no source, no HSN)', async () => {
+  await withDefaultsOff(async () => {
+    const r = await run(ctrl.createIngredientHandler, { body: { name: 'Tomato', unit: 'kg' } });
+    assert.equal(r.code, 201);
+    const doc = await Ingredient.findById(r.body._id).lean();
+    assert.deepEqual([doc.hsnCode ?? null, doc.gstRatePercent, doc.gstRateSource], [null, null, null]);
+  });
 });

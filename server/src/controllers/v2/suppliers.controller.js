@@ -3,7 +3,7 @@ import Supplier from '../../models/Supplier.js';
 import SupplierItem from '../../models/v2/SupplierItem.js';
 import { assertRestaurantMatch } from './stock.controller.js';
 import { prefillLine } from '../../services/v2/prefill.js';
-import { suggestHsn } from '../../services/v2/gstDefaults.js';
+import { suggestHsn, gstDefaultsEnabled } from '../../services/v2/gstDefaults.js';
 import { GST_RATES, HSN_PURCHASE_RATES, HSN_TABLE_META } from '../../data/hsnPurchaseRates.js';
 
 /**
@@ -124,13 +124,14 @@ export async function getPrefill(req, res, next) {
 export async function gstSuggest(req, res, next) {
   try {
     assertRestaurantMatch(req);
-    res.json({ suggestion: suggestHsn(req.query.name, req.query.category) });
+    const enabled = gstDefaultsEnabled();
+    res.json({ suggestion: enabled ? suggestHsn(req.query.name, req.query.category) : null, enabled });
   } catch (err) { next(err); }
 }
 
 export async function gstRates(req, res, next) {
   try {
     assertRestaurantMatch(req);
-    res.json({ rates: GST_RATES, rows: HSN_PURCHASE_RATES, meta: HSN_TABLE_META });
+    res.json({ rates: GST_RATES, rows: HSN_PURCHASE_RATES, meta: HSN_TABLE_META, enabled: gstDefaultsEnabled() });
   } catch (err) { next(err); }
 }

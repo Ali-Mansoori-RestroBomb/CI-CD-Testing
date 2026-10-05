@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { suggestHsn, rateForHsn, isValidGstRate, isValidHsn } from './gstDefaults.js';
+import { suggestHsn, rateForHsn, isValidGstRate, isValidHsn, gstDefaultsEnabled } from './gstDefaults.js';
 import { HSN_PURCHASE_RATES, GST_RATES, HSN_TABLE_META } from '../../data/hsnPurchaseRates.js';
 
 test('every table row is well-formed', () => {
@@ -52,4 +52,19 @@ test('validators', () => {
   for (const r of [1, 7.5, -5, 'abc', null, undefined]) assert.equal(isValidGstRate(r), false, String(r));
   for (const h of ['0401', '04012000', '07031010']) assert.equal(isValidHsn(h), true, h);
   for (const h of ['401', '040120001', '04A1', '']) assert.equal(isValidHsn(h), false, h);
+});
+
+test('gstDefaultsEnabled: off while the table is unreviewed, unless HSN_DEFAULTS_ENABLED=true (staging)', () => {
+  const prev = process.env.HSN_DEFAULTS_ENABLED;
+  try {
+    delete process.env.HSN_DEFAULTS_ENABLED;
+    assert.equal(HSN_TABLE_META.ownerReviewed, false);
+    assert.equal(gstDefaultsEnabled(), false);
+    process.env.HSN_DEFAULTS_ENABLED = '1';
+    assert.equal(gstDefaultsEnabled(), false, 'only the exact string "true" enables');
+    process.env.HSN_DEFAULTS_ENABLED = 'true';
+    assert.equal(gstDefaultsEnabled(), true);
+  } finally {
+    if (prev === undefined) delete process.env.HSN_DEFAULTS_ENABLED; else process.env.HSN_DEFAULTS_ENABLED = prev;
+  }
 });

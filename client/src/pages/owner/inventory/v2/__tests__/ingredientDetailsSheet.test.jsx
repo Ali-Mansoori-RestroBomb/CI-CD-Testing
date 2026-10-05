@@ -179,3 +179,21 @@ describe('Supplier options hide deactivated suppliers', () => {
     expect(document.querySelector('#ing-supplier').value).toBe('s2');
   });
 });
+
+describe('GST suggestion while HSN defaults are disabled', () => {
+  it('shows nothing extra when the suggest response says enabled: false', async () => {
+    mockGet.mockImplementation((url) => {
+      if (String(url).includes('/gst/suggest')) {
+        return Promise.resolve({ data: { enabled: false, suggestion: { hsnCode: '0703', ratePercent: 0, description: 'Onions', note: '' } } });
+      }
+      if (String(url).includes('/suppliers')) return Promise.resolve({ data: SUPPLIERS });
+      return Promise.resolve({ data: {} });
+    });
+    render(<IngredientDetailsSheet restaurantId="rest-1" onClose={noop} onChanged={noop} onBack={noop} />);
+    fireEvent.change(screen.getByLabelText(/^name$/i), { target: { value: 'Onion' } });
+    await waitFor(() => expect(mockGet.mock.calls.some(([u]) => String(u).includes('/gst/suggest'))).toBe(true), { timeout: 2000 });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.queryByText(/Suggested:/)).not.toBeInTheDocument();
+    expect(screen.getByLabelText('GST rate')).toHaveValue('');
+  });
+});

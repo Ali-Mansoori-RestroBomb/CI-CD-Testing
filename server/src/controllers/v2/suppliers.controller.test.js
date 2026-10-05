@@ -5,6 +5,7 @@ import { MongoMemoryServer } from 'mongodb-memory-server';
 
 let mongod, Supplier, Ingredient, SupplierItem, ctrl, prefillLine;
 before(async () => {
+  process.env.HSN_DEFAULTS_ENABLED = 'true';
   mongod = await MongoMemoryServer.create({ binary: { systemBinary: process.env.MONGOMS_SYSTEM_BINARY || undefined } });
   await mongoose.connect(mongod.getUri());
   Supplier = (await import('../../models/Supplier.js')).default;
@@ -14,7 +15,7 @@ before(async () => {
   ({ prefillLine } = await import('../../services/v2/prefill.js'));
   await SupplierItem.init();
 });
-after(async () => { await mongoose.disconnect(); await mongod.stop(); });
+after(async () => { delete process.env.HSN_DEFAULTS_ENABLED; await mongoose.disconnect(); await mongod.stop(); });
 beforeEach(async () => { await Promise.all([Supplier, Ingredient, SupplierItem].map((m) => m.deleteMany({}))); });
 
 const RID = new mongoose.Types.ObjectId();
@@ -108,10 +109,30 @@ test('prefill and suggest endpoints', async () => {
   assert.equal((await run(ctrl.getPrefill, { query: { ingredientId: 'bad' } })).code, 400);
   const sug = await run(ctrl.gstSuggest, { query: { name: 'Fresh milk 1L' } });
   assert.equal(sug.body.suggestion.ratePercent, 0);
+  assert.equal(sug.body.enabled, true);
   const none = await run(ctrl.gstSuggest, { query: { name: 'xyz' } });
   assert.equal(none.body.suggestion, null);
   const rates = await run(ctrl.gstRates);
   assert.ok(rates.body.rates.includes(18));
   assert.ok(rates.body.rows.length > 10);
   assert.equal(rates.body.meta.ownerReviewed, false);
+  assert.equal(rates.body.enabled, true);
+});
+
+// Defaults stay off until the HSN table is owner-reviewed (HSN_TABLE_META.ownerReviewed).
+async function withDefaultsOff(fn) {
+  delete process.env.HSN_DEFAULTS_ENABLED;
+  try { return await fn(); } finally { process.env.HSN_DEFAULTS_ENABLED = 'true'; }
+}
+
+test('defaults disabled: suggest answers null + enabled:false, rates says enabled:false, prefill skips hsn_default', async () => {
+  await withDefaultsOff(async () => {
+    const sug = await run(ctrl.gstSuggest, { query: { name: 'Fresh milk 1L' } });
+    assert.deepEqual(sug.body, { suggestion: null, enabled: false });
+    const rates = await run(ctrl.gstRates);
+    assert.equal(rates.body.enabled, false);
+    const butter = await Ingredient.create({ restaurantId: RID, name: 'Amul Butter', unit: 'g' });
+    const p = await prefillLine({ restaurantId: RID, ingredientId: butter._id });
+    assert.deepEqual([p.source, p.gstRatePercent, p.hsnCode], ['none', null, null]);
+  });
 });

@@ -1,12 +1,13 @@
 import mongoose from 'mongoose';
 import SupplierItem from '../../models/v2/SupplierItem.js';
 import Ingredient from '../../models/v2/Ingredient.js';
-import { suggestHsn } from './gstDefaults.js';
+import { suggestHsn, gstDefaultsEnabled } from './gstDefaults.js';
 
 /**
  * What to pre-fill on a bill or PO line (spec 2026-10-05 §5.3, item #8).
  * Order: this supplier's memory → any supplier's memory (most recently billed)
- * → the ingredient's own GST → the HSN table default → nothing.
+ * → the ingredient's own GST → the HSN table default (only when
+ * gstDefaultsEnabled()) → nothing.
  */
 const EMPTY = {
   supplierItemId: null, purchaseUnit: null, packSize: null, lastPrice: null,
@@ -46,7 +47,7 @@ export async function prefillLine({ restaurantId, supplierId, ingredientId }) {
   if (ing.gstRatePercent !== null && ing.gstRatePercent !== undefined) {
     return { ...EMPTY, source: 'ingredient', purchaseUnit: ing.purchaseUnit ?? null, packSize: ing.packSize ?? null, hsnCode: ing.hsnCode ?? null, gstRatePercent: ing.gstRatePercent };
   }
-  const s = suggestHsn(ing.name, ing.category);
+  const s = gstDefaultsEnabled() ? suggestHsn(ing.name, ing.category) : null;
   if (s) {
     return { ...EMPTY, source: 'hsn_default', purchaseUnit: ing.purchaseUnit ?? null, packSize: ing.packSize ?? null, hsnCode: s.hsnCode, gstRatePercent: s.ratePercent };
   }

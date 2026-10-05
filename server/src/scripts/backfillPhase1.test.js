@@ -5,6 +5,7 @@ import { MongoMemoryServer } from 'mongodb-memory-server';
 
 let mongod, Ingredient, SupplierItem, backfillSupplierItems, backfillIngredientGst;
 before(async () => {
+  process.env.HSN_DEFAULTS_ENABLED = 'true';
   mongod = await MongoMemoryServer.create({ binary: { systemBinary: process.env.MONGOMS_SYSTEM_BINARY || undefined } });
   await mongoose.connect(mongod.getUri());
   Ingredient = (await import('../models/v2/Ingredient.js')).default;
@@ -13,7 +14,7 @@ before(async () => {
   ({ backfillSupplierItems } = await import('./backfill-supplier-items.js'));
   ({ backfillIngredientGst } = await import('./backfill-ingredient-gst.js'));
 });
-after(async () => { await mongoose.disconnect(); await mongod.stop(); });
+after(async () => { delete process.env.HSN_DEFAULTS_ENABLED; await mongoose.disconnect(); await mongod.stop(); });
 beforeEach(async () => { await Promise.all([Ingredient.deleteMany({}), SupplierItem.deleteMany({})]); });
 
 const RID = new mongoose.Types.ObjectId();
@@ -52,4 +53,21 @@ test('ingredient GST: suggests where empty, never overwrites an owner rate', asy
   const butter = await Ingredient.findOne({ name: 'Butter' }).lean();
   assert.deepEqual([onion.gstRatePercent, onion.gstRateSource], [0, 'hsn_default']);
   assert.deepEqual([butter.gstRatePercent, butter.gstRateSource], [12, 'owner']);
+});
+
+// Defaults stay off until the HSN table is owner-reviewed (HSN_TABLE_META.ownerReviewed).
+async function withDefaultsOff(fn) {
+  delete process.env.HSN_DEFAULTS_ENABLED;
+  try { return await fn(); } finally { process.env.HSN_DEFAULTS_ENABLED = 'true'; }
+}
+
+test('ingredient GST: --apply refuses while defaults are disabled; dry run still reports', async () => {
+  await Ingredient.create({ restaurantId: RID, name: 'Onion', unit: 'kg' });
+  await withDefaultsOff(async () => {
+    await assert.rejects(() => backfillIngredientGst({ apply: true }), /GST defaults are disabled/);
+    const dry = await backfillIngredientGst({ apply: false });
+    assert.equal(dry.suggested, 1);
+    assert.equal(dry.defaultsEnabled, false);
+  });
+  assert.equal((await Ingredient.findOne({}).lean()).gstRatePercent, null);
 });
