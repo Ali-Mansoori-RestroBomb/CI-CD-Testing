@@ -39,6 +39,7 @@ import { businessDayKey } from '../utils/analyticsPeriod.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
 import { lockYesterdayForAllRestaurants } from './attendanceDayLock.service.js';
 import { purgeExpiredSelfies } from './selfiePurge.service.js';
+import { sweepStaleExtractions } from './v2/billExtraction.service.js';
 
 const FORTY_EIGHT_HOURS_MS = 48 * 60 * 60 * 1000;
 const THIRTY_MIN_MS = 30 * 60 * 1000;
@@ -219,6 +220,20 @@ export function startSelfiePurgeCron() {
     { timezone: 'Asia/Kolkata' }
   );
   console.log('[cron] Selfie purge cron started (03:40 Asia/Kolkata)');
+}
+
+/** Supplier bills: fail reads stuck >10 min (process restart mid-read), every 5 min. */
+export function startBillExtractionSweepCron() {
+  const run = async () => {
+    try {
+      const n = await sweepStaleExtractions();
+      if (n) console.log(`[cron] bill extraction sweep failed ${n} stuck read(s)`);
+    } catch (err) {
+      console.error('[cron] bill extraction sweep error:', err.message);
+    }
+  };
+  run(); // at boot: anything 'extracting' from before this process is dead
+  cron.schedule('*/5 * * * *', run);
 }
 
 export function startMoodPresetsCron() {

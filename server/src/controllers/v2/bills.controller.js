@@ -3,11 +3,14 @@ import mongoose from 'mongoose';
 import SupplierInvoice, { EDITABLE_STATUSES, MAX_BILL_FILES, normaliseInvoiceNumber } from '../../models/v2/SupplierInvoice.js';
 import Supplier from '../../models/Supplier.js';
 import Ingredient from '../../models/v2/Ingredient.js';
+import Restaurant from '../../models/Restaurant.js';
 import { assertRestaurantMatch } from './stock.controller.js';
 import { buildBill } from '../../services/v2/billCompute.js';
 import { postInvoice, voidInvoice } from '../../services/v2/invoicePost.js';
 import { taxModeFor } from '../../services/v2/billTax.js';
 import { billDeps } from '../../services/v2/billDeps.js';
+import { packSizeFor } from '../../services/v2/normaliseExtraction.js';
+import { runExtraction, MAX_ATTEMPTS } from '../../services/v2/billExtraction.service.js';
 
 /** Supplier bills on inventory v2 (spec 2026-10-05 §6.2). Routes: billGuards in stock.routes.js. */
 
@@ -78,6 +81,22 @@ async function duplicateWarning(restaurantId, supplierId, invoiceNumber, exclude
   return hit ? `Bill ${invoiceNumber} from this supplier is already posted` : null;
 }
 
+/** Lines a person matched by hand during review have no pack size yet — work it out like the reader would. */
+export async function fillPackSizes(restaurantId, lines) {
+  const need = lines.filter((l) => l.ingredientId && (l.packSize === null || l.packSize === undefined) && l.match?.status !== 'ignored');
+  if (!need.length) return [];
+  const ings = await Ingredient.find({ _id: { $in: need.map((l) => l.ingredientId) }, restaurantId }).select('unit').lean();
+  const unitOf = new Map(ings.map((i) => [String(i._id), i.unit]));
+  const warnings = [];
+  lines.forEach((l, i) => {
+    if (!need.includes(l) || !unitOf.has(String(l.ingredientId))) return;
+    const p = packSizeFor({ unit: l.billedUnit, description: l.description }, { unit: unitOf.get(String(l.ingredientId)) });
+    l.packSize = p.packSize;
+    if (p.warning) warnings.push(`Line ${i + 1}: ${p.warning}`);
+  });
+  return warnings;
+}
+
 export async function billsConfig(req, res, next) {
   try {
     assertRestaurantMatch(req);
@@ -139,7 +158,9 @@ export async function createBill(req, res, next) {
     const supplierId = await checkSupplier(restaurantId, b.supplierId);
     const resolved = await taxModeFor(restaurantId, supplierId);
     const taxMode = TAX_MODES.has(b.taxMode) ? b.taxMode : resolved.taxMode;
-    const built = buildBill({ lines: (b.lines || []).map(pickLine), taxMode, billedGrandTotal: b.billedGrandTotal });
+    const lines = (b.lines || []).map(pickLine);
+    const packWarnings = await fillPackSizes(restaurantId, lines);
+    const built = buildBill({ lines, taxMode, billedGrandTotal: b.billedGrandTotal });
     const bill = await SupplierInvoice.create({
       restaurantId, supplierId,
       invoiceNumber: b.invoiceNumber ? String(b.invoiceNumber).trim() : '',
@@ -150,7 +171,7 @@ export async function createBill(req, res, next) {
       createdBy: req.user?.id,
     });
     const dup = await duplicateWarning(restaurantId, supplierId, bill.invoiceNumber, bill._id);
-    res.status(201).json({ bill: bill.toObject(), warnings: [...resolved.warnings, ...(dup ? [dup] : [])] });
+    res.status(201).json({ bill: bill.toObject(), warnings: [...resolved.warnings, ...packWarnings, ...(dup ? [dup] : [])] });
   } catch (err) { sendError(res, err, next); }
 }
 
@@ -176,6 +197,7 @@ export async function updateBill(req, res, next) {
     if (TAX_MODES.has(b.taxMode)) taxMode = b.taxMode;
     else if ('supplierId' in b) taxMode = resolved.taxMode;
     const lines = Array.isArray(b.lines) ? b.lines.map(pickLine) : current.lines.map(pickLine);
+    const packWarnings = await fillPackSizes(restaurantId, lines);
     const billedGrandTotal = 'billedGrandTotal' in b ? b.billedGrandTotal : current.totals?.billedGrandTotal ?? null;
     const built = buildBill({ lines, taxMode, billedGrandTotal });
     Object.assign(set, { taxMode, lines: built.lines, totals: built.totals, checks: built.checks });
@@ -188,7 +210,7 @@ export async function updateBill(req, res, next) {
     ).lean();
     if (!bill) throw fail(409, 'This bill can no longer be edited');
     const dup = await duplicateWarning(restaurantId, supplierId, bill.invoiceNumber, bill._id);
-    res.json({ bill, warnings: [...resolved.warnings, ...(dup ? [dup] : [])] });
+    res.json({ bill, warnings: [...resolved.warnings, ...packWarnings, ...(dup ? [dup] : [])] });
   } catch (err) { sendError(res, err, next); }
 }
 
@@ -270,5 +292,38 @@ export async function removeBillFile(req, res, next) {
     ).lean();
     if (!updated) throw fail(409, 'This bill can no longer be edited');
     res.json({ bill: updated });
+  } catch (err) { sendError(res, err, next); }
+}
+
+const READABLE = ['draft', 'failed'];
+const MAX_READ_BYTES = 20 * 1024 * 1024;
+
+export async function startBillExtraction(req, res, next) {
+  try {
+    if (process.env.INVOICE_EXTRACTION_ENABLED !== 'true') return res.status(404).json({ error: 'Not found' });
+    const restaurantId = assertRestaurantMatch(req);
+    const bill = await loadBill(restaurantId, req.params.billId);
+    if (!READABLE.includes(bill.status)) throw fail(409, 'This bill has already been read');
+    if (!bill.files.length) throw fail(400, 'Add a photo or PDF of the bill first');
+    if (bill.lines.length) throw fail(409, 'This bill already has lines — finish it by hand');
+    if (bill.files.reduce((s, f) => s + (f.bytes || 0), 0) > MAX_READ_BYTES) throw fail(400, 'These files are too large to read together — upload fewer pages');
+    if ((bill.extraction?.attempts || 0) >= MAX_ATTEMPTS) throw fail(409, `Tried ${MAX_ATTEMPTS} times — enter this bill by hand`);
+    // Claim first, so a double tap or a lost race never spends the AI budget.
+    const claimed = await SupplierInvoice.findOneAndUpdate(
+      { _id: bill._id, restaurantId, status: { $in: READABLE }, lines: { $size: 0 }, 'extraction.attempts': { $not: { $gte: MAX_ATTEMPTS } } },
+      { $set: { status: 'extracting', 'extraction.startedAt': new Date(), 'extraction.error': null }, $inc: { 'extraction.attempts': 1, editSeq: 1 } },
+      { new: true },
+    ).lean();
+    if (!claimed) throw fail(409, 'This bill has already been read');
+    const restaurant = await Restaurant.findById(restaurantId).select('plan.tier').lean();
+    if (!(await billDeps.checkBudget(restaurantId, restaurant?.plan?.tier))) {
+      await SupplierInvoice.updateOne(
+        { _id: bill._id, status: 'extracting' },
+        { $set: { status: bill.status, 'extraction.startedAt': bill.extraction?.startedAt ?? null }, $inc: { 'extraction.attempts': -1 } },
+      );
+      return res.status(429).json({ error: 'Daily AI limit reached. Try again tomorrow.', code: 'BRAIN_BUDGET' });
+    }
+    res.status(202).json({ id: String(claimed._id) });
+    runExtraction(claimed._id).catch((err) => console.error('[billExtraction] run failed:', err.message));
   } catch (err) { sendError(res, err, next); }
 }

@@ -111,6 +111,7 @@ router.get('/bills/:billId', ...billGuards, bills.getBill);
 router.patch('/bills/:billId', ...billGuards, bills.updateBill);
 router.post('/bills/:billId/post', ...billGuards, bills.postBill);
 router.post('/bills/:billId/void', ...billGuards, bills.voidBill);
+router.post('/bills/:billId/extract', ...billGuards, bills.startBillExtraction);
 const billUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024, files: 1 } });
 function handleBillFile(req, res, next) {
   billUpload.single('file')(req, res, (err) => {
