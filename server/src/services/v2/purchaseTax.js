@@ -1,11 +1,14 @@
 /**
  * Purchase-side GST math (spec 2026-10-05 §5.4, item #8). Pure.
  *
- * Money is rounded to paise at each line, the way bills are printed; the bill
+ * Money is rounded half-up to whole paise at each line (integer arithmetic),
+ * the way bills are printed; the bill
  * total is rounded to whole rupees with an explicit round-off, the way Indian
  * tax invoices show it. Intra-state GST is split into equal CGST and SGST
  * halves, each rounded independently; inter-state is a single IGST.
  */
+
+import { GST_RATES } from '../../data/hsnPurchaseRates.js';
 
 const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 
@@ -33,7 +36,10 @@ export function taxModeFor({ supplierGstin, supplierStateCode, restaurantGstin, 
   return supplierState === restaurantState ? 'intra' : 'inter';
 }
 
+const TAX_MODES = new Set(['intra', 'inter', 'unregistered']);
+
 export function computeLine({ qty, unitPrice, discount = 0, gstRatePercent = 0, cess = 0 }, taxMode) {
+  if (!TAX_MODES.has(taxMode)) throw new Error(`Unknown tax mode: ${taxMode}`);
   const q = Number(qty);
   const p = Number(unitPrice);
   const d = Number(discount) || 0;
@@ -42,13 +48,21 @@ export function computeLine({ qty, unitPrice, discount = 0, gstRatePercent = 0, 
   if (![q, p, d, rate, c].every((n) => Number.isFinite(n) && n >= 0)) {
     throw new Error('Quantity, price, discount, GST rate and cess cannot be negative');
   }
-  const gross = q * p;
-  if (d > gross + 1e-9) throw new Error('A discount cannot be larger than the line amount');
-  const taxableValue = r2(gross - d);
+  if (!GST_RATES.includes(rate)) throw new Error('GST rate must be one of 0, 0.25, 3, 5, 12, 18, 28 or 40');
 
-  // Compute in integer paise with half-up rounding for accuracy.
-  // taxableValue is already r2'd (paise-rounded), so * 100 gives integer paise.
-  const taxablePaise = Math.round(taxableValue * 100);
+  // Whole-number arithmetic, so a half paisa rounds UP the way the bill prints
+  // it (2.5 × 33.33 = 83.325 → 83.33; the float product 83.32499… would not).
+  // Quantities carry at most 3 decimals and prices at most 2, so these
+  // Math.round calls only undo float representation error.
+  const qtyMilli = Math.round(q * 1000);
+  const pricePaise = Math.round(p * 100);
+  const grossMilliPaise = qtyMilli * pricePaise;
+  const grossPaise = Math.floor((grossMilliPaise + 500) / 1000); // half-up
+  const discountPaise = Math.round(d * 100);
+  const taxablePaise = grossPaise - discountPaise;
+  if (taxablePaise < 0) throw new Error('A discount cannot be larger than the line amount');
+  const taxableValue = taxablePaise / 100;
+
   // rate is a percentage; rate100 is rate in units of 0.01% (e.g., 3% → 300, 5% → 500, 0.25% → 25).
   const rate100 = Math.round(rate * 100);
 

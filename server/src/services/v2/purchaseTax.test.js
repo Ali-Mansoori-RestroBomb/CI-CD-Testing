@@ -90,37 +90,84 @@ test('half-paise rounding: ₹42.70 at 5% = 2.14 IGST, 1.07 CGST + 1.07 SGST', (
   assert.equal(intra.sgst, 1.07);
 });
 
-test('sweep: IGST half-up rounding holds for all taxable amounts and valid rates', () => {
-  const rates = [3, 5, 18];
-  const refFn = (taxablePaise, rate100) => Math.floor((taxablePaise * rate100 + 5000) / 10000) / 100;
-  for (let paise = 1; paise <= 20000; paise += 1) {
-    const taxableValue = paise / 100;
-    for (const rate of rates) {
-      const computed = computeLine({ qty: 1, unitPrice: taxableValue, gstRatePercent: rate }, 'inter');
-      const reference = refFn(paise, Math.round(rate * 100));
-      assert.equal(
-        computed.igst,
-        reference,
-        `taxable ₹${taxableValue} at ${rate}%: got ${computed.igst}, expected ${reference}`,
-      );
+// INDEPENDENT reference: parses the decimal strings with BigInt — no floats and
+// no reuse of the implementation's formula.
+function toUnits(str, places) {
+  const [i, f = ''] = String(str).split('.');
+  return BigInt(i) * 10n ** BigInt(places) + BigInt((f + '0'.repeat(places)).slice(0, places) || '0');
+}
+const halfUpDiv = (n, d) => (n + d / 2n) / d; // n, d ≥ 0; d even
+function refLine(qtyStr, priceStr, rateStr) {
+  const grossMilliPaise = toUnits(qtyStr, 3) * toUnits(priceStr, 2);
+  const taxablePaise = halfUpDiv(grossMilliPaise, 1000n);
+  const rate100 = toUnits(rateStr, 2); // percent in hundredths
+  return {
+    taxablePaise,
+    igstPaise: halfUpDiv(taxablePaise * rate100, 10000n),
+    halfPaise: halfUpDiv(taxablePaise * rate100, 20000n),
+  };
+}
+const paise = (b) => Number(b) / 100;
+
+test('taxable value rounds half-paisa UP (final-review probes)', () => {
+  assert.equal(computeLine({ qty: 2.5, unitPrice: 33.33, gstRatePercent: 0 }, 'intra').taxableValue, 83.33);
+  assert.equal(computeLine({ qty: 0.75, unitPrice: 50.86, gstRatePercent: 0 }, 'intra').taxableValue, 38.15);
+  assert.equal(computeLine({ qty: 0.47, unitPrice: 170.5, gstRatePercent: 0 }, 'intra').taxableValue, 80.14);
+});
+
+test('sweep: taxable value and IGST match a BigInt reference (qty 3 dp, price 2 dp)', () => {
+  let seed = 12345;
+  const rnd = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+  const rates = ['0', '0.25', '3', '5', '12', '18', '28', '40'];
+  for (let i = 0; i < 5000; i += 1) {
+    const qm = 1 + rnd(99999); // 0.001 … 99.999
+    const pp = 1 + rnd(999999); // 0.01 … 9999.99
+    const qtyStr = `${Math.floor(qm / 1000)}.${String(qm % 1000).padStart(3, '0')}`;
+    const priceStr = `${Math.floor(pp / 100)}.${String(pp % 100).padStart(2, '0')}`;
+    const rateStr = rates[i % rates.length];
+    const ref = refLine(qtyStr, priceStr, rateStr);
+    const inter = computeLine({ qty: Number(qtyStr), unitPrice: Number(priceStr), gstRatePercent: Number(rateStr) }, 'inter');
+    assert.equal(inter.taxableValue, paise(ref.taxablePaise), `${qtyStr} × ${priceStr}`);
+    assert.equal(inter.igst, paise(ref.igstPaise), `${qtyStr} × ${priceStr} at ${rateStr}%`);
+    const intra = computeLine({ qty: Number(qtyStr), unitPrice: Number(priceStr), gstRatePercent: Number(rateStr) }, 'intra');
+    assert.equal(intra.cgst, paise(ref.halfPaise), `CGST ${qtyStr} × ${priceStr} at ${rateStr}%`);
+    assert.equal(intra.sgst, paise(ref.halfPaise));
+  }
+});
+
+test('sweep: IGST half-up rounding matches a BigInt reference for every taxable amount', () => {
+  const rates = ['3', '5', '18'];
+  for (let p = 1; p <= 20000; p += 1) {
+    const priceStr = `${Math.floor(p / 100)}.${String(p % 100).padStart(2, '0')}`;
+    for (const rateStr of rates) {
+      const computed = computeLine({ qty: 1, unitPrice: Number(priceStr), gstRatePercent: Number(rateStr) }, 'inter');
+      const reference = paise(refLine('1', priceStr, rateStr).igstPaise);
+      assert.equal(computed.igst, reference, `taxable ₹${priceStr} at ${rateStr}%: got ${computed.igst}, expected ${reference}`);
     }
   }
 });
 
-test('sweep: CGST + SGST half-up rounding within 0.01 of IGST for all taxable amounts and rates', () => {
-  const rates = [3, 5, 18];
-  const refFn = (taxablePaise, rate100) => Math.floor((taxablePaise * rate100 + 5000) / 10000) / 100;
-  for (let paise = 1; paise <= 20000; paise += 1) {
-    const taxableValue = paise / 100;
-    for (const rate of rates) {
-      const intra = computeLine({ qty: 1, unitPrice: taxableValue, gstRatePercent: rate }, 'intra');
-      const inter = computeLine({ qty: 1, unitPrice: taxableValue, gstRatePercent: rate }, 'inter');
-      const reference = refFn(paise, Math.round(rate * 100));
-      const difference = Math.abs((intra.cgst + intra.sgst) - reference);
-      assert.ok(
-        difference <= 0.01 + 1e-9,
-        `taxable ₹${taxableValue} at ${rate}%: CGST+SGST=${intra.cgst + intra.sgst}, IGST=${inter.igst}, ref=${reference}, diff=${difference}`,
-      );
+test('sweep: CGST + SGST within 0.01 of the BigInt IGST reference for every taxable amount', () => {
+  const rates = ['3', '5', '18'];
+  for (let p = 1; p <= 20000; p += 1) {
+    const priceStr = `${Math.floor(p / 100)}.${String(p % 100).padStart(2, '0')}`;
+    for (const rateStr of rates) {
+      const intra = computeLine({ qty: 1, unitPrice: Number(priceStr), gstRatePercent: Number(rateStr) }, 'intra');
+      const ref = refLine('1', priceStr, rateStr);
+      assert.equal(intra.cgst, paise(ref.halfPaise), `CGST ₹${priceStr} at ${rateStr}%`);
+      const difference = Math.abs((intra.cgst + intra.sgst) - paise(ref.igstPaise));
+      assert.ok(difference <= 0.01 + 1e-9, `taxable ₹${priceStr} at ${rateStr}%: diff=${difference}`);
     }
+  }
+});
+
+test('an unknown tax mode or a rate outside GST_RATES is refused', () => {
+  assert.throws(() => computeLine({ qty: 1, unitPrice: 10, gstRatePercent: 5 }), /tax mode/i);
+  assert.throws(() => computeLine({ qty: 1, unitPrice: 10, gstRatePercent: 5 }, 'interstate'), /tax mode/i);
+  assert.throws(() => computeLine({ qty: 1, unitPrice: 10, gstRatePercent: 7 }, 'intra'),
+    /^Error: GST rate must be one of 0, 0.25, 3, 5, 12, 18, 28 or 40$/);
+  assert.throws(() => computeLine({ qty: 1, unitPrice: 10, gstRatePercent: 7.5 }, 'unregistered'), /GST rate must be one of/);
+  for (const r of [0, 0.25, 3, 5, 12, 18, 28, 40]) {
+    assert.doesNotThrow(() => computeLine({ qty: 1, unitPrice: 10, gstRatePercent: r }, 'unregistered'));
   }
 });
