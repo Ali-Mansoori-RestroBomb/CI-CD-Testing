@@ -9,7 +9,26 @@ export default function MatchChip({ rid, supplierId, line, onPatch, readOnly }) 
   const [mode, setMode] = useState(null); // 'pick' | 'new'
   const status = line.match?.status || 'matched';
   if (readOnly) return null;
-  if (status === 'matched') return <span className="mt-1 inline-block rounded-full bg-emerald-50 px-2 py-0.5 text-xs text-emerald-800">Matched</span>;
+  const picker = mode === 'pick' && (
+    <div className="mt-2">
+      <AddItemPicker rid={rid} supplierId={supplierId} excludeIds={[]}
+                     onPick={(p) => { setMode(null); onPatch(matched({ ingredientId: p.ingredientId, ingredientName: p.name, ingredientUnit: p.unit, packSize: '' })); }} />
+    </div>
+  );
+  const ignore = () => onPatch({ match: { status: 'ignored', confidence: null, by: 'user' } });
+  if (status === 'matched') {
+    // An auto-match can be wrong; let the person correct it here (F3).
+    return (
+      <div className="mt-1">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-emerald-800">Matched</span>
+          <button type="button" onClick={() => setMode(mode === 'pick' ? null : 'pick')} className="min-h-[36px] rounded border px-2">Change</button>
+          <button type="button" onClick={ignore} className="min-h-[36px] rounded border px-2">Not stock</button>
+        </div>
+        {picker}
+      </div>
+    );
+  }
   if (status === 'ignored') {
     return (
       <div className="mt-1 flex items-center gap-2 text-xs text-slate-500">
@@ -31,15 +50,10 @@ export default function MatchChip({ rid, supplierId, line, onPatch, readOnly }) 
           <span className="rounded-full bg-red-50 px-2 py-0.5 text-red-800">Not matched</span>
           <button type="button" onClick={() => setMode('pick')} className="min-h-[36px] rounded border px-2">Pick item</button>
           <button type="button" onClick={() => setMode('new')} className="min-h-[36px] rounded border px-2">New item</button>
-          <button type="button" onClick={() => onPatch({ match: { status: 'ignored', confidence: null, by: 'user' } })} className="min-h-[36px] rounded border px-2">Not stock</button>
+          <button type="button" onClick={ignore} className="min-h-[36px] rounded border px-2">Not stock</button>
         </div>
       )}
-      {mode === 'pick' && (
-        <div className="mt-2">
-          <AddItemPicker rid={rid} supplierId={supplierId} excludeIds={[]}
-                         onPick={(p) => { setMode(null); onPatch(matched({ ingredientId: p.ingredientId, ingredientName: p.name, ingredientUnit: p.unit, packSize: '' })); }} />
-        </div>
-      )}
+      {picker}
       {mode === 'new' && (
         <NewIngredientInline rid={rid} line={line}
                              onCancel={() => setMode(null)} onCreated={(patch) => { setMode(null); onPatch(matched({ ...patch, packSize: '' })); }} />

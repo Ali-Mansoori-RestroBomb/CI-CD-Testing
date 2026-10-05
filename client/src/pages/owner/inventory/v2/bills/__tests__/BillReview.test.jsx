@@ -56,7 +56,8 @@ describe('bill review', () => {
     expect(screen.getByRole('button', { name: 'Post bill' })).toBeDisabled();
     expect(screen.getByText('3 lines need an item')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Yes, it is Milk' }));
-    fireEvent.click(screen.getAllByRole('button', { name: 'Not stock' })[0]);
+    // Line 1 is matched now and has its own Not stock button, so Delivery fee's is [1].
+    fireEvent.click(screen.getAllByRole('button', { name: 'Not stock' })[1]);
     fireEvent.click(screen.getAllByRole('button', { name: 'Pick item' })[0]);
     // BillLines' own bottom picker uses the same mock, so MatchChip's (first in the DOM) is [0].
     fireEvent.click(screen.getAllByRole('button', { name: 'Pick from list' })[0]);
@@ -68,6 +69,33 @@ describe('bill review', () => {
     expect(sent.map((l) => [l.ingredientId, l.match.status, l.match.by])).toEqual([
       ['i1', 'matched', 'user'], [null, 'ignored', 'user'], ['i9', 'matched', 'user'],
     ]);
+  });
+
+  it('(h) a wrong auto-match can be changed or marked not stock', async () => {
+    api.getBill.mockResolvedValue({ data: { bill: { ...base, status: 'review', lines: [
+      line({ description: 'Paneer 1kg', ingredientId: 'i1', packSize: 1, match: { status: 'matched', confidence: 1, by: 'alias' } }),
+      line({ description: 'Carry bag', ingredientId: 'i2', match: { status: 'matched', confidence: 1, by: 'name' } }),
+    ] }, ingredients: [{ _id: 'i1', name: 'Milk', unit: 'litre' }, { _id: 'i2', name: 'Bags', unit: 'pc' }] } });
+    api.updateBill.mockResolvedValue({ data: { bill: { ...base, status: 'review', lines: [] }, warnings: [] } });
+    sheet();
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Change' }))[0]);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Pick from list' })[0]);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Not stock' })[1]);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(api.updateBill).toHaveBeenCalled());
+    const sent = api.updateBill.mock.calls[0][2].lines;
+    expect([sent[0].ingredientId, sent[0].packSize, sent[0].match.status, sent[0].match.by]).toEqual(['i9', null, 'matched', 'user']);
+    expect(sent[1].match.status).toBe('ignored');
+  });
+
+  it('(i) repeated reader warnings each render, without duplicate-key errors', async () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      api.getBill.mockResolvedValue({ data: { bill: { ...base, status: 'review', extraction: { attempts: 1, warnings: ['Check the total', 'Check the total'] }, lines: [] }, ingredients: [] } });
+      sheet();
+      await waitFor(() => expect(screen.getAllByText('Check the total')).toHaveLength(2));
+      expect(spy.mock.calls.some((c) => String(c[0]).includes('same key'))).toBe(false);
+    } finally { spy.mockRestore(); }
   });
 
   it('(c) a new ingredient can be created from an unmatched line', async () => {

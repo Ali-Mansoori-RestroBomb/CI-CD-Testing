@@ -30,7 +30,7 @@ export default function ExtractionPanel({ bill, extractionEnabled, onRead, onMan
   if (status === 'review' && extraction.warnings?.length) {
     return (
       <ul className="mb-3 space-y-1 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
-        {extraction.warnings.map((w) => <li key={w}>{w}</li>)}
+        {extraction.warnings.map((w, i) => <li key={`${i}-${w}`}>{w}</li>)}
       </ul>
     );
   }
