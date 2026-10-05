@@ -79,6 +79,7 @@ describe('postInvoice', () => {
     const { milk, bill } = await setup();
     await post(bill);
     assert.equal((await Ingredient.findById(milk._id).lean()).cost, 50);
+    await invariant();
   });
 
   it('never overwrites an owner-set GST rate', async () => {
@@ -87,6 +88,7 @@ describe('postInvoice', () => {
     await post(bill);
     const ing = await Ingredient.findById(milk._id).lean();
     assert.deepEqual([ing.gstRatePercent, ing.gstRateSource], [0, 'owner']);
+    await invariant();
   });
 
   it('two posts at once move stock once', async () => {
@@ -103,6 +105,7 @@ describe('postInvoice', () => {
     await post(bill);
     const { bill: again } = await setup({ invoiceNumber: 'hp 1' });
     await assert.rejects(post(again), (e) => e.status === 409 && e.message === 'Bill hp 1 from this supplier is already posted' && e.existingId === String(bill._id));
+    await invariant();
   });
 
   it('validation: supplier, matched lines, positive quantities', async () => {
@@ -137,6 +140,7 @@ describe('postInvoice', () => {
     const si = await SupplierItem.findOne({ ingredientId: milk._id }).lean();
     assert.ok(si.aliases.includes('milk 1l pouch') && si.aliases.includes('milk 500ml pouch'));
     assert.equal((await Ingredient.findById(onion._id).lean()).cost, 32);
+    await invariant();
   });
 
   it('a stock failure puts the bill back the way it was', async () => {
@@ -177,6 +181,7 @@ describe('voidInvoice', () => {
     // A voided number can be posted again.
     const { bill: redo } = await setup();
     await post(redo);
+    await invariant();
   });
 
   it('owner/manager only, reason required, posted only', async () => {
@@ -187,5 +192,6 @@ describe('voidInvoice', () => {
     await assert.rejects(doVoid(bill, { reason: '  ' }), (e) => e.status === 400 && e.message === 'Give a reason to void this bill');
     await doVoid(bill, { role: 'manager' });
     await assert.rejects(doVoid(bill), (e) => e.status === 409);
+    await invariant();
   });
 });
