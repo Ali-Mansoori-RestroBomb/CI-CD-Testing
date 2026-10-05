@@ -2,12 +2,14 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import SheetShell from '../SheetShell.jsx';
 import BillLines, { newKey } from './BillLines.jsx';
 import BillFiles from './BillFiles.jsx';
+import ExtractionPanel from './ExtractionPanel.jsx';
+import MatchChip from './MatchChip.jsx';
 import { computeBill } from './billMath.js';
 import { fmt } from '../format.js';
 import {
-  getBill, createBill, updateBill, postBill, voidBill, uploadBillFile, removeBillFile, MAX_BILL_UPLOAD_BYTES, shrinkBillFile,
+  getBill, createBill, extractBill, updateBill, postBill, voidBill, uploadBillFile, removeBillFile, MAX_BILL_UPLOAD_BYTES, shrinkBillFile,
 } from '../../../../../api/billsV2.js';
-import { listSuppliersV2 } from '../../../../../api/suppliersV2.js';
+import { listSuppliersV2, createSupplierV2 } from '../../../../../api/suppliersV2.js';
 
 const STATUS_LABEL = { draft: 'Draft', extracting: 'Reading…', review: 'To review', failed: 'Could not read', posted: 'Posted', voided: 'Voided' };
 const EDITABLE = new Set(['draft', 'review', 'failed']);
@@ -42,9 +44,9 @@ function toPayloadLine(l) {
 
 /**
  * Add, review, post and void a supplier bill (spec §8 #5). `children` renders
- * extra panels above the form (Task 18 adds the reading status there).
+ * extra panels above the form.
  */
-export default function BillSheet({ rid, billId, onClose, onChanged, renderMatch, children }) {
+export default function BillSheet({ rid, billId, onClose, onChanged, extractionEnabled = false, renderMatch, children }) {
   const [bill, setBill] = useState(null);
   const [suppliers, setSuppliers] = useState([]);
   const [form, setForm] = useState({ supplierId: '', invoiceNumber: '', invoiceDate: '', taxMode: '', billedGrandTotal: '' });
@@ -80,6 +82,22 @@ export default function BillSheet({ rid, billId, onClose, onChanged, renderMatch
     }
     return () => { alive = false; };
   }, [rid, billId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const [stalled, setStalled] = useState(false);
+  useEffect(() => {
+    if (bill?.status !== 'extracting') return undefined;
+    let polls = 0;
+    setStalled(false);
+    const t = setInterval(async () => {
+      polls += 1;
+      if (polls > 100) { clearInterval(t); setStalled(true); return; }
+      try {
+        const { data } = await getBill(rid, bill._id);
+        if (data.bill.status !== 'extracting') { remember(data.ingredients); adopt(data.bill); onChanged?.(); }
+      } catch { /* keep polling */ }
+    }, 3000);
+    return () => clearInterval(t);
+  }, [bill?.status, bill?._id, rid]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const status = bill?.status || 'draft';
   const editable = EDITABLE.has(status);
@@ -163,6 +181,23 @@ export default function BillSheet({ rid, billId, onClose, onChanged, renderMatch
     try { const { data } = await removeBillFile(rid, bill._id, index); setBill(data.bill); } catch (err) { setError(errorOf(err, 'Could not remove this file')); }
   });
 
+  const onRead = () => run(async () => {
+    try {
+      await extractBill(rid, bill._id);
+      const { data } = await getBill(rid, bill._id);
+      remember(data.ingredients);
+      adopt(data.bill);
+    } catch (err) { setError(errorOf(err, 'Could not start reading this bill')); }
+  });
+  const onManual = () => run(async () => { try { await save(); } catch (err) { setError(errorOf(err, 'Could not save this bill')); } });
+  const onAddSupplier = () => run(async () => {
+    try {
+      const { data } = await createSupplierV2(rid, { name: bill.supplierNameRaw, ...(bill.supplierGstinRaw ? { gstin: bill.supplierGstinRaw } : {}) });
+      setSuppliers((list) => [...list, data]);
+      setForm((f) => ({ ...f, supplierId: data._id, taxMode: '' }));
+    } catch (err) { setError(errorOf(err, 'Could not add this supplier')); }
+  });
+
   const onLinesChange = (updater) => setLines((prev) => {
     const next = typeof updater === 'function' ? updater(prev) : updater;
     remember(next.filter((l) => l.ingredientId && l.ingredientUnit).map((l) => ({ _id: l.ingredientId, name: l.ingredientName, unit: l.ingredientUnit })));
@@ -179,6 +214,10 @@ export default function BillSheet({ rid, billId, onClose, onChanged, renderMatch
 
   const stockSummary = preview.lines.filter((l) => l.stockQty > 0)
     .map((l) => `${fmt(l.stockQty)} ${l.ingredientUnit || l.billedUnit || ''} of ${l.ingredientName || l.description}`.replace(/\s+/g, ' ')).join(', ');
+  const matchRenderer = renderMatch || ((l, patch) => (
+    <MatchChip rid={rid} supplierId={form.supplierId || null} line={l} onPatch={patch} readOnly={!editable} />
+  ));
+  const unresolved = lines.filter((l) => ['unmatched', 'suggested'].includes(l.match?.status)).length;
   const checks = [...(bill?.checks || []), ...warnings];
 
   return (
@@ -189,6 +228,7 @@ export default function BillSheet({ rid, billId, onClose, onChanged, renderMatch
           {checks.map((c, i) => <li key={`${i}-${c}`}>{c}</li>)}
         </ul>
       )}
+      <ExtractionPanel bill={bill} extractionEnabled={extractionEnabled} onRead={onRead} onManual={onManual} busy={busy} stalled={stalled} />
       {children}
 
       <div className="grid grid-cols-2 gap-2">
@@ -200,6 +240,13 @@ export default function BillSheet({ rid, billId, onClose, onChanged, renderMatch
             {suppliers.map((s) => <option key={s._id} value={s._id}>{s.name}</option>)}
           </select>
         </label>
+        <div className="col-span-2 -mt-1 empty:hidden">
+          {editable && !form.supplierId && bill?.supplierNameRaw && (
+            <button type="button" disabled={busy} onClick={onAddSupplier} className="mt-1 min-h-[44px] text-sm text-sky-700 underline">
+              Add {bill.supplierNameRaw} as a supplier
+            </button>
+          )}
+        </div>
         <label className="text-xs">Bill number
           <input aria-label="Bill number" disabled={locked} value={form.invoiceNumber}
                  onChange={(e) => setForm((f) => ({ ...f, invoiceNumber: e.target.value }))} className="mt-1 w-full rounded border px-2 py-2 text-sm" />
@@ -228,7 +275,7 @@ export default function BillSheet({ rid, billId, onClose, onChanged, renderMatch
       {fileNote && <p className="mt-1 text-sm text-amber-700">{fileNote}</p>}
 
       <BillLines rid={rid} supplierId={form.supplierId || null} lines={lines} taxMode={taxMode}
-                 onChange={onLinesChange} readOnly={locked} renderMatch={renderMatch} />
+                 onChange={onLinesChange} readOnly={locked} renderMatch={bill?.source === 'upload' ? matchRenderer : renderMatch} />
 
       <dl className="mt-3 space-y-1 border-t border-slate-100 pt-2 text-sm">
         <div className="flex justify-between"><dt>Taxable</dt><dd className="tabular-nums">{money(preview.totals.taxable)}</dd></div>
@@ -242,10 +289,11 @@ export default function BillSheet({ rid, billId, onClose, onChanged, renderMatch
       {editable && !confirmPost && (
         <div className="mt-4 grid grid-cols-2 gap-2">
           <button type="button" disabled={busy} onClick={onSave} className="min-h-[44px] rounded-lg border border-slate-300 text-sm">Save</button>
-          <button type="button" disabled={busy || status === 'failed'} onClick={onAskPost}
+          <button type="button" disabled={busy || status === 'failed' || unresolved > 0} onClick={onAskPost}
                   className="min-h-[44px] rounded-lg bg-emerald-600 text-sm font-medium text-white">Post bill</button>
         </div>
       )}
+      {editable && !confirmPost && unresolved > 0 && <p className="mt-1 text-xs text-amber-700">{unresolved} {unresolved === 1 ? 'line needs' : 'lines need'} an item</p>}
       {confirmPost && (
         <div className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm">
           <p>{bill?.stockPosted === false

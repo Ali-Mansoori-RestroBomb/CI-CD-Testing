@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useRestaurant } from '../../../../../context/RestaurantContext.jsx';
-import { billsConfig, listBills } from '../../../../../api/billsV2.js';
+import { billsConfig, listBills, createBill } from '../../../../../api/billsV2.js';
 import BillSheet from './BillSheet.jsx';
 
 const TABS = [
@@ -21,7 +21,6 @@ export default function BillsPage() {
   const [params, setParams] = useSearchParams();
   const [tab, setTab] = useState('all');
   const [bills, setBills] = useState([]);
-  // eslint-disable-next-line no-unused-vars -- read by Task 18's Upload button
   const [config, setConfig] = useState({ extractionEnabled: false });
   const [error, setError] = useState('');
   const openId = params.get('bill');
@@ -49,6 +48,12 @@ export default function BillsPage() {
           <h1 className="text-xl font-semibold">Bills</h1>
         </div>
         <div className="flex gap-2">
+          {config.extractionEnabled && (
+            <button type="button" onClick={async () => {
+              try { const { data } = await createBill(rid, { source: 'upload' }); load(); open(data.bill._id); }
+              catch { setError('Could not start an upload'); }
+            }} className="min-h-[44px] rounded-lg border border-slate-300 px-4 text-sm">Upload bill</button>
+          )}
           <button type="button" onClick={() => setCreating(true)} className="min-h-[44px] rounded-lg bg-emerald-600 px-4 text-sm font-medium text-white">Add bill</button>
         </div>
       </div>
@@ -80,7 +85,7 @@ export default function BillsPage() {
       </ul>
 
       {(creating || openId) && (
-        <BillSheet rid={rid} billId={creating ? null : openId} onClose={close} onChanged={load} />
+        <BillSheet rid={rid} billId={creating ? null : openId} onClose={close} onChanged={load} extractionEnabled={!!config.extractionEnabled} />
       )}
     </div>
   );

@@ -56,4 +56,13 @@ describe('Bills screen', () => {
     expect(screen.getByText(/Bills are off for this outlet/)).toBeInTheDocument();
     expect(api.listBills).not.toHaveBeenCalled();
   });
+
+  it('(e) Upload bill appears only when reading is on, and opens a new upload draft', async () => {
+    api.billsConfig.mockResolvedValue({ data: { extractionEnabled: true, maxFiles: 5 } });
+    api.createBill.mockResolvedValue({ data: { bill: { _id: 'b5' } } });
+    wrap();
+    fireEvent.click(await screen.findByRole('button', { name: 'Upload bill' }));
+    await waitFor(() => expect(api.createBill).toHaveBeenCalledWith('r1', { source: 'upload' }));
+    expect(await screen.findByText('Sheet for b5')).toBeInTheDocument();
+  });
 });
