@@ -125,6 +125,17 @@ export async function resetGroupPassword(req, res, next) {
 
 /* ────────────────────────── Chain members (C-suite) ────────────────────────── */
 
+/* ────────────────────────── Executive filters ────────────────────────── */
+
+/**
+ * The executive surface never sees an owner (spec 2026-10-04 §4.3). Owners have
+ * their own superadmin-only routes (groupOwners.controller.js). Without this
+ * filter, owner A could reset owner B's password through /group/members/:mid —
+ * an account takeover between peers. 404, not 403, so the response does not
+ * reveal which tier an id belongs to.
+ */
+export const EXECUTIVES_ONLY = { isOwner: { $ne: true } };
+
 /**
  * Turn a request body into a storable member.
  *
@@ -248,7 +259,7 @@ export async function assertIdentityFree(email, phone, excludeId = null) {
 
 export async function listMembers(req, res, next) {
   try {
-    const members = await GroupMember.find({ groupId: req.params.id })
+    const members = await GroupMember.find({ groupId: req.params.id, ...EXECUTIVES_ONLY })
       .select('-passwordHash -otpCode -otpExpiresAt -otpAttempts -otpLockedUntil')
       .lean();
     res.json({ members });
@@ -265,6 +276,7 @@ export async function createMember(req, res, next) {
     }
     payload.passwordHash = await hashPassword(password);
     payload.createdBy = req.user?.id;
+    payload.isOwner = false; // never from the body
     const member = await GroupMember.create(payload);
     await record(req, {
       groupId: req.params.id,
@@ -319,12 +331,12 @@ export async function updateMember(req, res, next) {
     // fired on every 404 path too.
     const needsDiff = 'permissions' in update || 'branches' in update;
     const existing = needsDiff
-      ? await GroupMember.findOne({ _id: req.params.mid, groupId: req.params.id })
+      ? await GroupMember.findOne({ _id: req.params.mid, groupId: req.params.id, ...EXECUTIVES_ONLY })
           .select('permissions branches name email title').lean()
       : null;
 
     const member = await GroupMember.findOneAndUpdate(
-      { _id: req.params.mid, groupId: req.params.id },
+      { _id: req.params.mid, groupId: req.params.id, ...EXECUTIVES_ONLY },
       { $set: update },
       // runValidators because Mongoose skips schema validators on update by
       // default — that is how a branch grant naming a platform role reached
@@ -371,7 +383,7 @@ export async function deactivateMember(req, res, next) {
     // Deactivate, never destroy — the audit trail on their past actions must
     // keep resolving to a name.
     const member = await GroupMember.findOneAndUpdate(
-      { _id: req.params.mid, groupId: req.params.id },
+      { _id: req.params.mid, groupId: req.params.id, ...EXECUTIVES_ONLY },
       { $set: { isActive: false, deactivatedAt: new Date() } },
       { new: true }
     ).select('-passwordHash');
@@ -389,7 +401,7 @@ export async function deactivateMember(req, res, next) {
 export async function reactivateMember(req, res, next) {
   try {
     const member = await GroupMember.findOneAndUpdate(
-      { _id: req.params.mid, groupId: req.params.id },
+      { _id: req.params.mid, groupId: req.params.id, ...EXECUTIVES_ONLY },
       { $set: { isActive: true, deactivatedAt: null } },
       { new: true }
     ).select('-passwordHash');
@@ -427,7 +439,7 @@ export async function resetMemberPassword(req, res, next) {
       return res.status(400).json({ error: 'A password of at least 8 characters is required.' });
     }
     const member = await GroupMember.findOneAndUpdate(
-      { _id: req.params.mid, groupId: req.params.id },
+      { _id: req.params.mid, groupId: req.params.id, ...EXECUTIVES_ONLY },
       { $set: { passwordHash: await hashPassword(password) } },
       { new: true }
     ).select('-passwordHash');
