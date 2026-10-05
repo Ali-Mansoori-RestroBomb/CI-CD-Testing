@@ -41,3 +41,10 @@ test('explicit multipliers are recognised; a bare count is not one', () => {
   for (const t of ['Coke 750ml x 24', '12 x 1L', 'Paneer 200g (Pack of 2)', 'Eggs 6 × 5']) assert.equal(hasMultiplier(t), true, t);
   for (const t of ['Eggs 30 pcs', 'Onion 5 kg', 'Tomato']) assert.equal(hasMultiplier(t), false, t);
 });
+
+test('ambiguous multipliers give null, never a guess', () => {
+  assert.equal(parsePack('Maggi 70g x 12 x 4'), null);
+  assert.equal(parsePack('Milk 500 ml x 20 (Pack of 2)'), null);
+  assert.deepEqual(parsePack('Milk 1L x 12'), { qty: 12, unit: 'litre' });
+  assert.notDeepEqual(parsePack('Milk 1L x 12 l'), { qty: 1, unit: 'litre' });
+});

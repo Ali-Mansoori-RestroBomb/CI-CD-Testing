@@ -43,9 +43,37 @@ export function parsePack(text) {
   let count = 1;
   const after = s.slice(m.index + m[0].length);
   const before = s.slice(0, m.index);
-  const mulAfter = /^\s*[x*]\s*(\d+)(?!\s*(?:g|kg|ml|l)\b)/.exec(after);
+  const mulAfter = /^\s*[x*]\s*(\d+)(?!\d)(?!\s*(?:g|kg|ml|l)\b)/.exec(after);
   const mulBefore = /(\d+)\s*[x*]\s*$/.exec(before);
   const packOf = /pack\s*of\s*(\d+)/.exec(s);
+
+  // If mulAfter didn't match due to a trailing unit, it's ambiguous (e.g., "x 12 l")
+  if (!mulAfter) {
+    const potentialMulAfter = /^\s*[x*]\s*(\d+)/.exec(after);
+    if (potentialMulAfter) {
+      // There's an x pattern; check if it's followed by a unit
+      const afterPotential = after.slice(potentialMulAfter.index + potentialMulAfter[0].length);
+      if (/^\s*(?:kg|kgs|kilo|kilogram|kilograms|g|gm|gms|gr|gram|grams|l|lt|ltr|ltrs|litre|litres|liter|liters|ml|millilitre|milliliter|pc|pcs|piece|pieces|nos|no)\b/.test(afterPotential)) {
+        return null; // Ambiguous: x N followed by a unit
+      }
+    }
+  }
+
+  // Count how many multiplier types are present
+  let multiplierCount = (mulAfter ? 1 : 0) + (mulBefore ? 1 : 0) + (packOf ? 1 : 0);
+
+  // Check for additional multipliers beyond the first found
+  // E.g., "70g x 12 x 4" has two x patterns, or "500ml x 20 (Pack of 2)" has both x and pack of
+  if (mulAfter) {
+    // Check if there's another x/*/pack-of pattern after the first multiplier
+    const afterMultiplier = after.slice(mulAfter.index + mulAfter[0].length);
+    if (/[x*]\s*\d|pack\s*of\s*\d/.test(afterMultiplier)) {
+      return null; // Multiple multipliers detected
+    }
+  }
+
+  if (multiplierCount > 1) return null;
+
   if (mulAfter) count = Number(mulAfter[1]);
   else if (mulBefore) count = Number(mulBefore[1]);
   else if (packOf) count = Number(packOf[1]);
