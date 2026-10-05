@@ -508,6 +508,9 @@ async function adminLogin(req, res, next, { gate, backfillPermissions, cookieNam
       timestamp: new Date(),
     }).catch(() => {});
 
+    const permissions = admin.role === 'root'
+      ? ['dashboard', 'leads', 'restaurants', 'complaints', 'alerts', 'support_queue', 'payments', 'revenue', 'admin_management', 'onboarding', 'support_chat']
+      : (admin.permissions || []);
     const token = signToken(
       {
         id: admin._id.toString(),
@@ -518,9 +521,7 @@ async function adminLogin(req, res, next, { gate, backfillPermissions, cookieNam
         // platform audit row has silently shown an email address instead.
         displayName: admin.displayName || admin.username,
         role: admin.role,
-        permissions: admin.role === 'root'
-          ? ['dashboard', 'leads', 'restaurants', 'complaints', 'alerts', 'support_queue', 'payments', 'revenue', 'admin_management', 'onboarding', 'support_chat']
-          : (admin.permissions || []),
+        permissions,
       },
       '8h'
     );
@@ -533,6 +534,9 @@ async function adminLogin(req, res, next, { gate, backfillPermissions, cookieNam
         email: admin.email,
         displayName: admin.displayName,
         role: admin.role,
+        // The dashboard stores this object as the user; its sidebar and route
+        // guard read `permissions` from it. Same value the token carries.
+        permissions,
       },
       mustChangePassword: admin.mustChangePassword === true,
     });
