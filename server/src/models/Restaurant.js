@@ -1210,6 +1210,12 @@ const RestaurantSchema = new Schema(
        * requireInventoryV2 for that reason, and it is not enforced here.
        */
       purchasingV2: { type: Boolean, default: false },
+      /**
+       * Supplier bills on inventory v2 (spec 2026-10-05 §9): add/upload/post/void
+       * bills, attach a bill on PO receive. Ships DARK. Requires inventoryV2;
+       * requireSupplierBillsV2 is mounted after requireInventoryV2 for that reason.
+       */
+      supplierBillsV2: { type: Boolean, default: false },
       /** Operations processes: the Ops tab, its builder and daily runs. Per-store opt-in. */
       ops: { type: Boolean, default: false },
       /** The LAN hub (offline Phase 2). Off everywhere until switched on per outlet —

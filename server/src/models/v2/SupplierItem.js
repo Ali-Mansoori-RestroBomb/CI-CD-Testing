@@ -39,7 +39,7 @@ const SupplierItemSchema = new Schema(
       },
     },
     lastBilledAt: { type: Date },
-    lastInvoiceId: { type: Schema.Types.ObjectId },
+    lastInvoiceId: { type: Schema.Types.ObjectId, ref: 'SupplierInvoice' },
     isPreferred: { type: Boolean, default: false },
     isActive: { type: Boolean, default: true },
   },

@@ -12,7 +12,7 @@ const CostHistorySchema = new Schema(
   {
     cost: { type: Number, required: true },
     at: { type: Date, required: true },
-    source: { type: String, enum: ['add_stock', 'purchase_order', 'edit'], required: true },
+    source: { type: String, enum: ['add_stock', 'purchase_order', 'edit', 'invoice'], required: true },
     performedBy: { type: Schema.Types.ObjectId, ref: 'User' },
   },
   { _id: false },
