@@ -1,4 +1,5 @@
 import express from 'express';
+import multer from 'multer';
 import { requireInventoryAccess } from '../../middleware/auth.middleware.js';
 import { requireActivePlan, requirePlanFeature } from '../../middleware/planFeatures.js';
 import { requireInventoryV2 } from '../../middleware/requireInventoryV2.js';
@@ -109,5 +110,16 @@ router.get('/bills/:billId', ...billGuards, bills.getBill);
 router.patch('/bills/:billId', ...billGuards, bills.updateBill);
 router.post('/bills/:billId/post', ...billGuards, bills.postBill);
 router.post('/bills/:billId/void', ...billGuards, bills.voidBill);
+const billUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024, files: 1 } });
+function handleBillFile(req, res, next) {
+  billUpload.single('file')(req, res, (err) => {
+    if (!err) return next();
+    if (err.code === 'LIMIT_FILE_SIZE') return res.status(400).json({ error: 'Each file must be 10 MB or less' });
+    if (err.code === 'LIMIT_FILE_COUNT' || err.code === 'LIMIT_UNEXPECTED_FILE') return res.status(400).json({ error: 'Upload one file at a time' });
+    return res.status(400).json({ error: 'Add a photo or PDF of the bill first' });
+  });
+}
+router.post('/bills/:billId/files', ...billGuards, handleBillFile, bills.addBillFile);
+router.delete('/bills/:billId/files/:index', ...billGuards, bills.removeBillFile);
 
 export default router;

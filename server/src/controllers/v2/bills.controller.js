@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import mongoose from 'mongoose';
 import SupplierInvoice, { EDITABLE_STATUSES, MAX_BILL_FILES, normaliseInvoiceNumber } from '../../models/v2/SupplierInvoice.js';
 import Supplier from '../../models/Supplier.js';
@@ -6,6 +7,7 @@ import { assertRestaurantMatch } from './stock.controller.js';
 import { buildBill } from '../../services/v2/billCompute.js';
 import { postInvoice, voidInvoice } from '../../services/v2/invoicePost.js';
 import { taxModeFor } from '../../services/v2/billTax.js';
+import { billDeps } from '../../services/v2/billDeps.js';
 
 /** Supplier bills on inventory v2 (spec 2026-10-05 §6.2). Routes: billGuards in stock.routes.js. */
 
@@ -203,5 +205,70 @@ export async function voidBill(req, res, next) {
     const restaurantId = assertRestaurantMatch(req);
     const out = await voidInvoice({ restaurantId, invoiceId: req.params.billId, userId: req.user?.id, role: req.user?.role, reason: req.body?.reason });
     res.json(out);
+  } catch (err) { sendError(res, err, next); }
+}
+
+const BY_EXT = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', pdf: 'application/pdf' };
+const ALLOWED = new Set(Object.values(BY_EXT));
+const EXT_FOR = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'application/pdf': 'pdf' };
+export const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // Claude's per-image limit
+
+/** Browsers send PDFs and photos as application/octet-stream often enough; fall back to the extension. */
+export function resolveBillMime({ mimetype, originalname }) {
+  if (ALLOWED.has(mimetype)) return mimetype;
+  const ext = String(originalname || '').split('.').pop().toLowerCase();
+  return BY_EXT[ext] || null;
+}
+
+export async function addBillFile(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const bill = await loadBill(restaurantId, req.params.billId);
+    if (!EDITABLE_STATUSES.includes(bill.status)) throw fail(409, 'This bill can no longer be edited');
+    const file = req.file;
+    if (!file?.buffer?.length) throw fail(400, 'Add a photo or PDF of the bill first');
+    const contentType = resolveBillMime(file);
+    if (!contentType) throw fail(400, 'Upload a JPEG, PNG, WebP or PDF file');
+    if (contentType !== 'application/pdf' && file.size > MAX_IMAGE_BYTES) throw fail(400, 'This photo is too large — retake it or upload a smaller one');
+    if (bill.files.length >= MAX_BILL_FILES) throw fail(400, `A bill can have at most ${MAX_BILL_FILES} files`);
+
+    const sha256 = crypto.createHash('sha256').update(file.buffer).digest('hex');
+    const key = `supplier-bills/${restaurantId}/${crypto.randomUUID()}.${EXT_FOR[contentType]}`;
+    let url;
+    try {
+      url = await billDeps.putObject({ key, body: file.buffer, contentType });
+    } catch (e) {
+      if (/storage/i.test(e.message || '')) return res.status(503).json({ error: 'Bill storage is not configured' });
+      throw e;
+    }
+    const entry = { url, key, name: String(file.originalname || 'bill').slice(0, 255), contentType, bytes: file.size, sha256, uploadedAt: new Date() };
+    // `files.<max-1>` must not exist: two uploads racing for the last slot cannot both win.
+    const updated = await SupplierInvoice.findOneAndUpdate(
+      { _id: bill._id, restaurantId, status: { $in: EDITABLE_STATUSES }, [`files.${MAX_BILL_FILES - 1}`]: { $exists: false } },
+      { $push: { files: entry }, $inc: { editSeq: 1 } },
+      { new: true },
+    ).lean();
+    if (!updated) throw fail(400, `A bill can have at most ${MAX_BILL_FILES} files`);
+    const dup = await SupplierInvoice.findOne({ restaurantId, _id: { $ne: bill._id }, status: { $ne: 'voided' }, 'files.sha256': sha256 })
+      .select('invoiceNumber status').lean();
+    res.status(201).json({ bill: updated, duplicateOf: dup ? { id: String(dup._id), invoiceNumber: dup.invoiceNumber, status: dup.status } : null });
+  } catch (err) { sendError(res, err, next); }
+}
+
+export async function removeBillFile(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const bill = await loadBill(restaurantId, req.params.billId);
+    if (!EDITABLE_STATUSES.includes(bill.status)) throw fail(409, 'This bill can no longer be edited');
+    const target = bill.files[Number(req.params.index)];
+    if (!target) throw fail(404, 'File not found');
+    // The stored object is kept: bills are financial records, and the key is unguessable.
+    const updated = await SupplierInvoice.findOneAndUpdate(
+      { _id: bill._id, restaurantId, status: { $in: EDITABLE_STATUSES } },
+      { $pull: { files: { key: target.key } }, $inc: { editSeq: 1 } },
+      { new: true },
+    ).lean();
+    if (!updated) throw fail(409, 'This bill can no longer be edited');
+    res.json({ bill: updated });
   } catch (err) { sendError(res, err, next); }
 }
