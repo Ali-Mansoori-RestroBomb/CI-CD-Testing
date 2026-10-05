@@ -59,6 +59,7 @@ import { restoreOrderStock } from './orderApproval.controller.js';
 import OrderAudit from '../models/OrderAudit.js';
 import Staff from '../models/Staff.js';
 import { scheduleBrainCustomerMemoryUpdate } from '../services/customerMemory.service.js';
+import { attributeOrderToCustomer } from '../services/customerContact.service.js';
 import { reserveRoundNumbering, finalizeFirstCheck } from '../services/checkNumber.service.js';
 import AggregatorAlert from '../models/AggregatorAlert.js';
 import { setDynoTargetStatus } from '../services/dynoStatusTransition.service.js';
@@ -247,6 +248,11 @@ async function emitOrderUpdatedWithQueuePosition(io, restaurantId, orderDoc) {
   }
   return payload;
 }
+
+export const CREATE_ORDER_RESTAURANT_FIELDS = [
+  ...PRINT_RESTAURANT_FIELDS.split(' ').filter((f) => f && !f.startsWith('paymentConfig.')),
+  'paymentConfig', 'plan', 'location',
+].join(' ');
 
 export async function createOrder(req, res, next) {
   try {
@@ -506,7 +512,14 @@ export async function createOrder(req, res, next) {
       ? String(customerNoteBody).trim().slice(0, 200) || undefined
       : undefined;
 
-    const restaurant = await Restaurant.findById(restaurantId).select('settings name paymentConfig plan location flags').lean();
+    // PRINT_RESTAURANT_FIELDS: this order's bill/KOT is printed below, and the
+    // receipt reads logo/logoPrint, owner.phone, address, GSTIN, FSSAI… — none of
+    // which this projection used to fetch. Every kiosk / QR / customer-app bill
+    // printed without its logo and mobile number while the same order settled at
+    // the POS printed both (Benne Podi Ahmedabad, ORD-0022, 2026-10-02).
+    // paymentConfig is needed whole (prepay), so its print sub-paths fold into it —
+    // a parent and its child together are a Mongoose path collision.
+    const restaurant = await Restaurant.findById(restaurantId).select(CREATE_ORDER_RESTAURANT_FIELDS).lean();
     const settings = restaurant?.settings || {};
     if (!isRestaurantOpen(restaurant)) {
       return res.status(403).json({ error: 'Restaurant is currently closed' });
@@ -867,6 +880,12 @@ export async function createOrder(req, res, next) {
             { _id: order.customerId },
             { $set: { lastOrderAt: order.createdAt, lastOrderId: order._id }, $inc: { orderCount: 1 } }
           );
+        } else if (order.customerPhone) {
+          // Kiosk / QR / customer-PWA: the name + number the customer typed now
+          // reaches the Customers page, same as a POS punch. An order still
+          // waiting for approval or prepayment saves the contact but is not
+          // counted — it may never happen.
+          await attributeOrderToCustomer(order, { countOrder: !isPending && order.status !== 'payment_pending' });
         }
         if (isPending) {
           await createNotification(io, {
@@ -1334,44 +1353,10 @@ export async function createManualOrder(req, res, next) {
       if (fresh) { order.total = fresh.total; order.discountAmount = fresh.discountAmount; }
     }
 
-    // Customer attribution — store/enrich the Customer from this punch so a name + number
-    // entered in Fast POS actually lands on the Customers page (with order count + spend),
-    // independent of loyalty. Upsert by phone, fill a BLANK name without clobbering a real one,
-    // link the order, and bump counters. Best-effort: never fail the punch on this.
+    // Customer attribution — a name + number entered in Fast POS lands on the
+    // Customers page with order count + spend, independent of loyalty. Best-effort.
     if (!isInternalPunch && order.customerPhone) {
-      try {
-        const nm = (order.customerName || '').trim();
-        // NOTE: restaurantId + phone come from the (Mongoose-cast) filter on upsert — do NOT
-        // set them in the pipeline, or restaurantId would be stored as a raw string (aggregation
-        // $set does no schema casting) and break every ObjectId match afterwards.
-        const cust = await Customer.findOneAndUpdate(
-          { restaurantId, phone: order.customerPhone },
-          [
-            {
-              $set: {
-                // fill name only when the stored one is missing/blank (don't overwrite a real name)
-                name: { $cond: [{ $in: [{ $ifNull: ['$name', ''] }, ['', null]] }, nm, '$name'] },
-                orderCount: { $add: [{ $ifNull: ['$orderCount', 0] }, 1] },
-                totalSpend: { $add: [{ $ifNull: ['$totalSpend', 0] }, order.total || 0] },
-                lastOrderAt: order.createdAt,
-                lastOrderId: order._id,
-                // Pipeline upserts don't apply schema defaults, so set lastSeenAt explicitly —
-                // it's the "Last visit" the Customers page sorts by (default desc), so a newly
-                // added / just-punched customer sorts to the TOP as expected.
-                lastSeenAt: order.createdAt,
-                firstSeenAt: { $ifNull: ['$firstSeenAt', order.createdAt] },
-              },
-            },
-          ],
-          { new: true, upsert: true }
-        );
-        if (cust?._id) {
-          order.customerId = cust._id; // so the emit below + any later order.save() persist it
-          await Order.updateOne({ _id: order._id, restaurantId: order.restaurantId }, { $set: { customerId: cust._id } });
-        }
-      } catch (custErr) {
-        console.error('[punch] customer attribution failed for order', order?._id?.toString(), '—', custErr?.message);
-      }
+      await attributeOrderToCustomer(order);
     }
 
     notifyRegisterClosedOnOrder(req.app.get('io'), restaurantId).catch(() => {}); // nudge to open drawer if none is running
@@ -2065,7 +2050,7 @@ export function buildCafeMakeNext(orders, opts = {}) {
 export async function listOrders(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
-    const { status, limit = 25, skip = 0, search, view, tableType, station, scope: scopeFromQuery, orderType, startDate, endDate, source, paymentStatus, paymentMethod, discounted } =
+    const { status, limit = 25, skip = 0, search, view, tableType, station, scope: scopeFromQuery, orderType, startDate, endDate, source, paymentStatus, paymentMethod, discounted, edited } =
       req.query;
     /** `scope` is canonical; `orderType` is accepted as an alias for API/doc parity. */
     const scope = scopeFromQuery || orderType;
@@ -2113,6 +2098,8 @@ export async function listOrders(req, res, next) {
     }
     // Only bills that carried a discount / free-bill give-away.
     if (discounted === 'true') filter.discountAmount = { $gt: 0 };
+    // Changed after punching (Edit panel or an item removed) — see Order.editedAt.
+    if (edited === 'true') filter.editedAt = { $type: 'date' };
     // Bogus/internal punches are a separate section: shown only under the Internal tab, kept out
     // of the normal management tabs. The kitchen view (KDS) is exempt — internal punches still cook.
     if (scope === 'internal') {
@@ -2515,8 +2502,36 @@ const LEARNED_DINING_MIN_SESSIONS = 10;
 const LEARNED_DINING_OUTLIER_MIN = 5;
 const LEARNED_DINING_OUTLIER_MAX = 180;
 
+// Same story as waitlistEngine's getSmartAvgDining (cached 2026-09-19 after it
+// was 35% of API CPU): this one ALSO downloaded every closed session of the
+// last 30 days on every /orders/active-by-table poll from every till — ~40k
+// calls a day on prod, the endpoint's p95 at 383ms and a large share of the
+// Atlas data-transfer bill. A 30-day average moves by minutes per day, so a
+// 5-minute per-restaurant cache changes nothing visible. Concurrent callers
+// share one computation; failures are not cached.
+const LEARNED_AVG_TTL_MS = 5 * 60 * 1000;
+const learnedAvgCache = new Map(); // restaurantId -> { at, promise }
+
+/** Test hook. */
+export function _resetLearnedAvgCache() { learnedAvgCache.clear(); }
+
+/** Learned average dining minutes (cached 5 min per restaurant), or null if insufficient data. */
+export function getLearnedAvgDiningMinutes(restaurantId) {
+  const key = String(restaurantId);
+  const now = Date.now();
+  const hit = learnedAvgCache.get(key);
+  if (hit && now - hit.at < LEARNED_AVG_TTL_MS) return hit.promise;
+  const promise = computeLearnedAvgDiningMinutes(restaurantId);
+  learnedAvgCache.set(key, { at: now, promise });
+  promise.catch(() => { if (learnedAvgCache.get(key)?.promise === promise) learnedAvgCache.delete(key); });
+  if (learnedAvgCache.size > 5000) {
+    for (const [k, v] of learnedAvgCache) if (now - v.at >= LEARNED_AVG_TTL_MS) learnedAvgCache.delete(k);
+  }
+  return promise;
+}
+
 /** Returns learned average dining duration in minutes from closed sessions (last 30 days), or null if insufficient data. */
-export async function getLearnedAvgDiningMinutes(restaurantId) {
+async function computeLearnedAvgDiningMinutes(restaurantId) {
   const cutoff = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
   const sessions = await TableSession.find({
     restaurantId,
@@ -2565,17 +2580,45 @@ export function computeWaitEstimates(openSessions, waitlistEntries, avgDiningMin
   });
 }
 
+// Menu prep times for the spot-map timer change when the owner edits a dish,
+// not between two polls. Cached briefly per restaurant instead of reading the
+// whole menu on every /active-by-table call; a dish added in the last 2 minutes
+// just uses the 10-minute default meanwhile.
+const MENU_PREP_TTL_MS = 2 * 60 * 1000;
+const menuPrepCache = new Map(); // restaurantId -> { at, promise }
+function getMenuPrepTimes(restaurantId) {
+  const key = String(restaurantId);
+  const now = Date.now();
+  const hit = menuPrepCache.get(key);
+  if (hit && now - hit.at < MENU_PREP_TTL_MS) return hit.promise;
+  // .exec(): a Mongoose Query is a one-shot thenable — sharing it between callers
+  // re-runs it ("Query was already executed"). A real promise can be awaited by many.
+  const promise = MenuItem.find({ restaurantId }).select('_id prepTime').lean().exec();
+  menuPrepCache.set(key, { at: now, promise });
+  promise.catch(() => { if (menuPrepCache.get(key)?.promise === promise) menuPrepCache.delete(key); });
+  if (menuPrepCache.size > 5000) {
+    for (const [k, v] of menuPrepCache) if (now - v.at >= MENU_PREP_TTL_MS) menuPrepCache.delete(k);
+  }
+  return promise;
+}
+/** Test hook. */
+export function _resetMenuPrepCache() { menuPrepCache.clear(); }
+
 export async function getActiveOrdersByTable(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
     const [restaurant, tables, openSessions, waitlistEntries, learnedAvgDining, smartAvgDining, menuPrep] = await Promise.all([
-      Restaurant.findById(restaurantId).select('settings').lean(),
+      // Only the three settings this endpoint reads — `settings` whole is the
+      // biggest field on the restaurant and was shipped on every poll.
+      Restaurant.findById(restaurantId)
+        .select('settings.avgDiningDurationMinutes settings.turnoverBufferMinutes settings.requireTableOccupancy')
+        .lean(),
       Table.find({ restaurantId, isActive: true }).sort({ tableNumber: 1 }).select('_id tableNumber label capacity orderingEnabled tableType floorOrWing isAc').lean(),
       TableSession.find({ restaurantId, endedAt: null }).select('tableId startedAt billRequestedAt payment manualDiscount mergedTableIds').lean(),
       WaitlistEntry.find({ restaurantId, status: 'waiting' }).sort({ createdAt: 1 }).lean(),
       getLearnedAvgDiningMinutes(restaurantId),
       getSmartAvgDining(restaurantId),
-      MenuItem.find({ restaurantId }).select('_id prepTime').lean(),
+      getMenuPrepTimes(restaurantId),
     ]);
     const settings = restaurant?.settings || {};
     const avgDiningMin =

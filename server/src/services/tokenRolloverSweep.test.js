@@ -159,6 +159,32 @@ describe('runTokenRolloverSweep', () => {
     assert.equal(fresh.tokenNumber, 10, 'already settled — not "still open", never swept');
   });
 
+  // Benne Podi Ahmedabad, 4 Oct: 39 kiosk orders the KDS had marked served but
+  // nobody had settled took #1-#39 of the new day, so it opened at #40.
+  test('a SERVED but unpaid kiosk / customer-QR order is a finished sale, not a running tab — left on its own day', async () => {
+    const counterTable = await Table.create({
+      restaurantId: restaurant._id, tableType: 'counter', tableNumber: 0, label: 'Counter Pickup', qrToken: `ck-${Date.now()}`,
+    });
+    const mk = (n, intake, status) => Order.create({
+      restaurantId: restaurant._id, tableId: counterTable._id, orderType: 'counter', intake,
+      orderNumber: `ORD-00${n}`, status, tokenNumber: n, tokenMintedAt: yesterday,
+      payment: { status: 'pending' }, items: [{ name: 'Dose', quantity: 1, price: 150 }], total: 150,
+    });
+    const kioskServed = await mk(21, 'kiosk', 'served');
+    const qrServed = await mk(22, 'self_qr', 'served');
+    const kioskCooking = await mk(23, 'kiosk', 'preparing');
+    const posTabServed = await mk(24, 'pos', 'served');
+
+    await runTokenRolloverSweep(recordingIo());
+
+    const get = async (o) => Order.findById(o._id).lean();
+    assert.equal((await get(kioskServed)).tokenNumber, 21, 'served kiosk order keeps its number');
+    assert.equal(String((await get(kioskServed)).tokenMintedAt), String(yesterday), '...and its day');
+    assert.equal((await get(qrServed)).tokenNumber, 22, 'served self-order QR order keeps its number');
+    assert.notEqual((await get(kioskCooking)).tokenNumber, 23, 'a kiosk order the kitchen never finished still rolls over');
+    assert.notEqual((await get(posTabServed)).tokenNumber, 24, 'a staff POS (Flash) tab still rolls over — it may still be running');
+  });
+
   test('a table already on today\'s token (no rollover due) is untouched', async () => {
     const now = new Date();
     const session = await TableSession.create({

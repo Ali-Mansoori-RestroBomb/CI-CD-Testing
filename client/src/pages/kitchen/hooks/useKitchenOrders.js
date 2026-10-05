@@ -2,6 +2,21 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import axios from '../../../api/axiosInstance.js';
 import { playOverdueBeep, getMinutesRemaining, TICK_MS } from '../kitchenUtils.js';
 
+/** Burst window: socket updates inside it share ONE board reload. */
+export const KITCHEN_REFETCH_COALESCE_MS = 400;
+
+/**
+ * What the kitchen board actually shows of an order. An `order:updated` whose
+ * fingerprint matches the card already on the board — a settle, a customer
+ * name, a print — changes nothing the kitchen sees and needs no reload.
+ * Benne Podi Ahmedabad's KDS hung through a 40-order bulk settle that reloaded
+ * the whole board 40 times in a minute.
+ */
+export function kitchenFingerprint(o) {
+  if (!o) return null;
+  return JSON.stringify([o.status, o.items || [], o.waveProgress || [], o.station || null]);
+}
+
 export default function useKitchenOrders({ restaurantId, railMode, activeStation, socket }) {
   const [orders, setOrders] = useState([]);
   const [cafeMakeNext, setCafeMakeNext] = useState(null);
@@ -10,6 +25,8 @@ export default function useKitchenOrders({ restaurantId, railMode, activeStation
   const [tick, setTick] = useState(0);
   const [stockMap, setStockMap] = useState({});
   const overdueBeepPlayed = useRef(new Set());
+  const ordersRef = useRef([]);
+  useEffect(() => { ordersRef.current = orders; }, [orders]);
 
   // Returns the promise: this is the callback the KDS hands to usePullToRefresh, and
   // the gesture races it against the 10s cap. Returning undefined resolved that race
@@ -67,7 +84,13 @@ export default function useKitchenOrders({ restaurantId, railMode, activeStation
   // Socket subscriptions
   useEffect(() => {
     if (!socket || !restaurantId) return;
-    socket.on('order:new', () => fetchOrders());
+    // Bursts (a rush of kiosk orders, a bulk settle) share one trailing reload.
+    let timer = null;
+    const scheduleFetch = () => {
+      if (timer) return;
+      timer = setTimeout(() => { timer = null; fetchOrders(); }, KITCHEN_REFETCH_COALESCE_MS);
+    };
+    socket.on('order:new', () => scheduleFetch());
     // When an order:updated event arrives with the updated order payload, check
     // if it has transitioned to a status outside our fetch filter (e.g. served,
     // delivered, cancelled). If so, remove it from local state immediately
@@ -79,8 +102,11 @@ export default function useKitchenOrders({ restaurantId, railMode, activeStation
         // Terminal status: remove this order from local state now
         setOrders((prev) => prev.filter((o) => String(o._id) !== String(payload._id)));
       } else {
-        // Active status (or no payload): re-fetch as before
-        fetchOrders();
+        // Already on the board and nothing the kitchen sees changed (payment,
+        // customer, print): skip. Otherwise reload, coalesced with the burst.
+        const onBoard = payload?._id && ordersRef.current.find((o) => String(o._id) === String(payload._id));
+        if (onBoard && kitchenFingerprint(onBoard) === kitchenFingerprint(payload)) return;
+        scheduleFetch();
       }
     });
     socket.on('menu:stock_update', (data) => {
@@ -88,7 +114,7 @@ export default function useKitchenOrders({ restaurantId, railMode, activeStation
         setStockMap((prev) => ({ ...prev, [data.menuItemId]: data }));
       }
     });
-    return () => { socket.off('order:new'); socket.off('order:updated'); socket.off('menu:stock_update'); };
+    return () => { if (timer) clearTimeout(timer); socket.off('order:new'); socket.off('order:updated'); socket.off('menu:stock_update'); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [socket, restaurantId, fetchOrders]);
 

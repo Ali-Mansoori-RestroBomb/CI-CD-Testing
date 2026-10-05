@@ -212,6 +212,17 @@ export function roundsToAdvance(rounds, status) {
     && (STATUS_RANK[r.status] ?? 5) < target);
 }
 
+/** A merged table row's "Edited" flag, from its rounds. */
+export function mergeEditFlags(rounds) {
+  const edited = (rounds || []).filter((r) => r.editedAt);
+  if (!edited.length) return {};
+  return {
+    editCount: edited.reduce((s, r) => s + (Number(r.editCount) || 1), 0),
+    editedAt: edited.map((r) => r.editedAt).sort().at(-1),
+    editKinds: [...new Set(edited.flatMap((r) => r.editKinds || []))],
+  };
+}
+
 export function mergeDineInBySession(orders) {
   const groups = new Map();
   const out = [];
@@ -256,9 +267,41 @@ export function mergeDineInBySession(orders) {
           : (Number(r.appliedOffer?.discountAmount) || 0) + comboTotal;
       }),
       status: pickGroupStatus(rounds),
+      // Edited if ANY round was: counts add up, latest edit wins, kinds union.
+      ...mergeEditFlags(rounds),
     };
   });
 }
+const EDIT_KIND_LABEL = { edited: 'edited', item_removed: 'items removed' };
+const fmtEditedAt = (d) => new Date(d).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+
+/** "Edited 2× · items removed · last 4 Oct, 9:31 pm" — the badge's tooltip. */
+export function editSummary(order) {
+  if (!order?.editedAt) return '';
+  const n = Number(order.editCount) || 1;
+  const kinds = (order.editKinds || []).map((k) => EDIT_KIND_LABEL[k]).filter(Boolean);
+  return [`Edited ${n}×`, ...kinds, `last ${fmtEditedAt(order.editedAt)}`].join(' · ');
+}
+
+/** Changed after punching — Edit panel or an item removed (Order.editedAt). */
+function EditedBadge({ order }) {
+  if (!order?.editedAt) return null;
+  const summary = editSummary(order);
+  return (
+    <span
+      title={summary}
+      aria-label={summary}
+      data-testid="order-edited-badge"
+      className="ml-1.5 inline-flex items-center gap-1 rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 ring-1 ring-inset ring-amber-200"
+    >
+      <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true">
+        <path strokeLinecap="round" strokeLinejoin="round" d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+      </svg>
+      Edited
+    </span>
+  );
+}
+
 function RoundsTag({ order }) {
   if (!order?._isGroup) return null;
   return (
@@ -343,6 +386,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
   const [paymentFilter, setPaymentFilter] = useState(''); // '' | 'paid' | 'unpaid'
   const [methodFilter, setMethodFilter] = useState('');   // '' | 'cash' | 'upi' | 'card' | 'online'
   const [discountedOnly, setDiscountedOnly] = useState(false);
+  const [editedOnly, setEditedOnly] = useState(false);
   const [sourceFilter, setSourceFilter] = useState(''); // '' | 'direct' | 'swiggy' | 'zomato'
   const [typeTab, setTypeTab] = useState('all');
   const [datePreset, setDatePreset] = useState('today');
@@ -398,6 +442,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
       ...(paymentFilter ? { paymentStatus: paymentFilter } : {}),
       ...(methodFilter ? { paymentMethod: methodFilter } : {}),
       ...(discountedOnly ? { discounted: 'true' } : {}),
+      ...(editedOnly ? { edited: 'true' } : {}),
       ...(sourceFilter ? { source: sourceFilter } : {}),
       ...(isRoomOnlyPage ? { tableType: 'room' } : typeTab !== 'all' ? { scope: typeTab } : {}),
       ...(search ? { search } : {}),
@@ -416,7 +461,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
       // punches this device just took reads as data loss.
       .catch((err) => { if (!isOfflineError(err)) setError('Failed to load orders'); })
       .finally(() => { setLoading(false); refreshQueued(); });
-  }, [restaurantId, statusFilter, paymentFilter, methodFilter, discountedOnly, sourceFilter, isRoomOnlyPage, typeTab, startDate, endDate, search, page, sortOrder]);
+  }, [restaurantId, statusFilter, paymentFilter, methodFilter, discountedOnly, editedOnly, sourceFilter, isRoomOnlyPage, typeTab, startDate, endDate, search, page, sortOrder]);
 
   const pull = usePullToRefresh(fetchOrders);
 
@@ -469,11 +514,18 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
 
   useEffect(() => {
     if (!socket || !restaurantId) return;
-    const refresh = () => { fetchOrders(); fetchSummary(); };
+    // One trailing reload per burst: a 40-order bulk settle used to reload the
+    // list + summary 80 times back to back on every open Orders screen.
+    let timer = null;
+    const refresh = () => {
+      if (timer) return;
+      timer = setTimeout(() => { timer = null; fetchOrders(); fetchSummary(); }, 400);
+    };
     socket.on('order:new', refresh);
     socket.on('order:updated', refresh);
     socket.on('order:pending_approval', refresh);
     return () => {
+      if (timer) clearTimeout(timer);
       socket.off('order:new', refresh);
       socket.off('order:updated', refresh);
       socket.off('order:pending_approval', refresh);
@@ -481,7 +533,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
   }, [socket, restaurantId, fetchOrders, fetchSummary]);
 
   // Reset page when filters change
-  useEffect(() => { setPage(0); }, [statusFilter, paymentFilter, methodFilter, discountedOnly, sourceFilter, typeTab, datePreset, customStart, customEnd, search, sortOrder]);
+  useEffect(() => { setPage(0); }, [statusFilter, paymentFilter, methodFilter, discountedOnly, editedOnly, sourceFilter, typeTab, datePreset, customStart, customEnd, search, sortOrder]);
 
   const updateStatus = (orderId, status) => {
     axios.patch(`/restaurants/${restaurantId}/orders/${orderId}/status`, { status })
@@ -509,11 +561,11 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
    */
   const visibleQueued = useMemo(() => {
     const unfiltered = page === 0 && !statusFilter && !paymentFilter && !methodFilter
-      && !discountedOnly && !sourceFilter && !search && datePreset === 'today' && !isRoomOnlyPage;
+      && !discountedOnly && !editedOnly && !sourceFilter && !search && datePreset === 'today' && !isRoomOnlyPage;
     if (!unfiltered) return [];
     if (typeTab === 'all') return queued;
     return queued.filter((o) => (o.orderType || 'counter') === typeTab);
-  }, [queued, page, statusFilter, paymentFilter, methodFilter, discountedOnly,
+  }, [queued, page, statusFilter, paymentFilter, methodFilter, discountedOnly, editedOnly,
       sourceFilter, search, datePreset, isRoomOnlyPage, typeTab]);
 
   // Orders list with a dine-in table's rounds merged into one row.
@@ -666,7 +718,10 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
   const DATE_LABEL = { yesterday: 'Yesterday', week: 'This week', month: 'This month', custom: 'Custom range' };
   // Header / filter-sheet count: every bill the list can show in this window
   // (listTotal), not just the settled ones — an unpaid table is still an order.
-  const listCount = summary ? (summary.listTotal ?? summary.totalOrders) : total;
+  // With a list filter on (status, payment, Edited…), the window-wide summary
+  // count no longer describes the list — show the filtered list's own total.
+  const listFiltered = !!(statusFilter || paymentFilter || methodFilter || discountedOnly || editedOnly || sourceFilter || search);
+  const listCount = listFiltered || !summary ? total : (summary.listTotal ?? summary.totalOrders);
   const TYPE_LABEL = { dine_in: 'Dine-in', delivery: 'Delivery', counter: 'Counter', room: 'Room service', internal: 'Internal' };
   const filterChips = [];
   if (currentPreset) {
@@ -677,11 +732,12 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
   }
   if (methodFilter) filterChips.push({ key: 'method', label: METHOD_LABEL[methodFilter], clear: () => setMethodFilter('') });
   if (discountedOnly) filterChips.push({ key: 'discounted', label: 'Discounted', clear: () => setDiscountedOnly(false) });
+  if (editedOnly) filterChips.push({ key: 'edited', label: 'Edited', clear: () => setEditedOnly(false) });
   if (sourceFilter) filterChips.push({ key: 'source', label: SOURCE_LABEL[sourceFilter], clear: () => setSourceFilter('') });
   if (!isRoomOnlyPage && typeTab !== 'all') filterChips.push({ key: 'type', label: TYPE_LABEL[typeTab] || typeTab, clear: () => setTypeTab('all') });
   if (datePreset !== 'today') filterChips.push({ key: 'date', label: DATE_LABEL[datePreset] || datePreset, clear: () => setDatePreset('today') });
   const clearAllFilters = () => {
-    setStatusFilter(''); setPaymentFilter(''); setMethodFilter(''); setDiscountedOnly(false); setSourceFilter('');
+    setStatusFilter(''); setPaymentFilter(''); setMethodFilter(''); setDiscountedOnly(false); setEditedOnly(false); setSourceFilter('');
     if (!isRoomOnlyPage) setTypeTab('all');
     setDatePreset('today');
   };
@@ -1001,6 +1057,19 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
           </svg>
           Discounted
         </button>
+
+        {/* Edited toggle — changed after punching (Edit panel or an item removed) */}
+        <button
+          type="button"
+          aria-pressed={editedOnly}
+          onClick={() => setEditedOnly((v) => !v)}
+          className={`inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[13px] font-medium transition ${editedOnly ? 'bg-gray-900 text-white' : 'bg-black/[0.04] text-gray-500 hover:bg-black/[0.06]'}`}
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+            <path strokeLinecap="round" strokeLinejoin="round" d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+          </svg>
+          Edited
+        </button>
       </div>
 
       {/* Active filters */}
@@ -1079,7 +1148,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
                         <Badge variant={STATUS_COLORS[order.status] || 'neutral'}>
                           {order.status?.replace(/_/g, ' ')}
                         </Badge>
-                        <InternalBadge order={order} /><OfflineBadge order={order} /><RoundsTag order={order} />
+                        <InternalBadge order={order} /><OfflineBadge order={order} /><RoundsTag order={order} /><EditedBadge order={order} />
                         <DynoSyncStatus order={order} />
                       </td>
                       <td className="px-4 py-3">
@@ -1163,7 +1232,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
                       <Badge variant={STATUS_COLORS[order.status] || 'neutral'}>
                         {order.status?.replace(/_/g, ' ')}
                       </Badge>
-                      <InternalBadge order={order} /><OfflineBadge order={order} /><RoundsTag order={order} />
+                      <InternalBadge order={order} /><OfflineBadge order={order} /><RoundsTag order={order} /><EditedBadge order={order} />
                       <DynoSyncStatus order={order} />
                     </div>
                   </div>
@@ -1379,6 +1448,22 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
             </span>
             <span className={`inline-flex h-6 w-10 items-center rounded-full p-0.5 transition ${discountedOnly ? 'bg-white/30' : 'bg-gray-300'}`}>
               <span className={`h-5 w-5 rounded-full bg-white shadow transition ${discountedOnly ? 'translate-x-4' : ''}`} />
+            </span>
+          </button>
+          <button
+            type="button"
+            aria-pressed={editedOnly}
+            onClick={() => setEditedOnly((v) => !v)}
+            className={`flex w-full items-center justify-between rounded-2xl px-4 py-3 text-[14px] font-semibold transition ${editedOnly ? 'bg-gray-900 text-white' : 'bg-gray-50 text-gray-600'}`}
+          >
+            <span className="inline-flex items-center gap-2">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+              </svg>
+              Edited only
+            </span>
+            <span className={`inline-flex h-6 w-10 items-center rounded-full p-0.5 transition ${editedOnly ? 'bg-white/30' : 'bg-gray-300'}`}>
+              <span className={`h-5 w-5 rounded-full bg-white shadow transition ${editedOnly ? 'translate-x-4' : ''}`} />
             </span>
           </button>
           <div className="flex items-center gap-3 pt-1">

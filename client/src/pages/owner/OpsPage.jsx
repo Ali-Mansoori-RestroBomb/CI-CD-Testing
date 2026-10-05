@@ -468,7 +468,10 @@ export default function OpsPage() {
         }
       )));
     } catch (err) {
-      setRowErrors((prev) => ({ ...prev, [key]: err?.response?.data?.error || 'Could not complete this task.' }));
+      const msg = err?.response?.status === 413
+        ? 'A photo is too large to upload. Try again with fewer or smaller photos.'
+        : err?.response?.data?.error || 'Could not complete this task.';
+      setRowErrors((prev) => ({ ...prev, [key]: msg }));
     } finally {
       setSubmitting((prev) => ({ ...prev, [key]: false }));
     }

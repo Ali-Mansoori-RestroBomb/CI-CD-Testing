@@ -288,4 +288,76 @@ describe('PayrollPage', () => {
     await userEvent.click(screen.getByRole('button', { name: /^confirm/i }));
     expect(await screen.findByText(/cannot be approved yet/i)).toBeInTheDocument();
   });
+
+  describe('partial approval', () => {
+    const blockedLine = line({
+      staffId: 'S2', name: 'Suresh', netPay: 20000, payable: false,
+      blockers: [{ date: null, reason: 'no_wage' }],
+    });
+    const blockers = [{ date: null, staffId: 'S2', reason: 'no_wage' }];
+
+    test('a blocked person does not disable Approve for everyone cleared', async () => {
+      api.getRun.mockResolvedValue({ run: run({ lines: [line(), blockedLine], blockers }), label: 'September 2026' });
+      renderPage();
+      const approve = await screen.findByRole('button', { name: /approve 1 cleared/i });
+      expect(approve).toBeEnabled();
+    });
+
+    test('the confirmation names only the cleared people and says who is held', async () => {
+      api.getRun.mockResolvedValue({ run: run({ lines: [line(), blockedLine], blockers }), label: 'September 2026' });
+      renderPage();
+      await userEvent.click(await screen.findByRole('button', { name: /approve 1 cleared/i }));
+      expect(await screen.findByText(/net pay of ₹27,500\.00 across 1 person/)).toBeInTheDocument();
+      expect(screen.getByText(/1 blocked person is held out/)).toBeInTheDocument();
+    });
+
+    test('blockers name the person, never the raw staff id', async () => {
+      api.getRun.mockResolvedValue({
+        run: run({
+          lines: [line(), blockedLine],
+          blockers: [...blockers, { date: null, staffId: '6ab4d28103ba03ec00d3d900', reason: 'no_wage' }],
+        }),
+        label: 'September 2026',
+      });
+      renderPage();
+      await screen.findByRole('button', { name: /Ramesh/ });
+      expect(screen.getAllByText('Suresh').length).toBeGreaterThan(0);
+      expect(screen.queryByText(/6ab4d28103ba03ec00d3d900/)).not.toBeInTheDocument();
+      expect(screen.getByText('Former staff member')).toBeInTheDocument();
+    });
+
+    test('an approved run with people held offers Approve held, not Mark paid, and no payslip for the held', async () => {
+      api.getRun.mockResolvedValue({
+        run: run({
+          status: 'approved',
+          lines: [line({ held: false, ledgerApplied: true }), { ...blockedLine, held: true }],
+          blockers,
+          approval: { status: 'approved', byName: 'Owner', at: '2026-10-01T10:00:00.000Z', ledgerApplied: true },
+        }),
+        label: 'September 2026',
+      });
+      renderPage();
+      expect(await screen.findByRole('button', { name: /approve held \(1\)/i })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /mark paid/i })).not.toBeInTheDocument();
+      expect(screen.getByText('Held')).toBeInTheDocument();
+      expect(screen.getAllByRole('button', { name: /payslip/i })).toHaveLength(1);
+    });
+
+    test('Approve held calls approveRun again', async () => {
+      api.getRun.mockResolvedValue({
+        run: run({
+          status: 'approved',
+          lines: [line({ held: false, ledgerApplied: true }), { ...blockedLine, held: true }],
+          blockers,
+          approval: { status: 'approved', byName: 'Owner', at: '2026-10-01T10:00:00.000Z', ledgerApplied: true },
+        }),
+        label: 'September 2026',
+      });
+      api.approveRun.mockResolvedValue({ run: run({ status: 'approved' }), label: 'September 2026' });
+      renderPage();
+      await userEvent.click(await screen.findByRole('button', { name: /approve held/i }));
+      await userEvent.click(screen.getByRole('button', { name: /^confirm/i }));
+      await waitFor(() => expect(api.approveRun).toHaveBeenCalledWith('rest1', 'R1'));
+    });
+  });
 });

@@ -1,4 +1,5 @@
 import axiosInstance from './axiosInstance.js';
+import { compressImage } from '../utils/compressImage.js';
 
 export const getOpsToday = (rid, date) =>
   axiosInstance.get(`/restaurants/${rid}/ops/today`, { params: date ? { date } : {} }).then((r) => r.data);
@@ -7,7 +8,10 @@ export const tickOpsEntry = (rid, runId, taskId, body = {}) =>
 /** Put a done checklist entry back to pending (9T-23). Server decides who may. */
 export const undoOpsEntry = (rid, runId, taskId) =>
   axiosInstance.post(`/restaurants/${rid}/ops/runs/${runId}/entries/${taskId}/undo`).then((r) => r.data);
-export const uploadOpsPhoto = (rid, file) => {
+export const uploadOpsPhoto = async (rid, original) => {
+  // Shrunk first: phone photos are 2-5 MB and prod's nginx refuses bodies over
+  // ~1 MB, which surfaced as "Could not complete this task." on Mark done.
+  const file = await compressImage(original);
   const fd = new FormData();
   fd.append('file', file);
   // Explicit header, not left to axios to infer (task-7 review, Critical 1):

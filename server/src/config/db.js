@@ -1,6 +1,14 @@
 import mongoose from 'mongoose';
 import LedgerLock from '../models/LedgerLock.js';
 
+/** Driver compression options from MONGODB_COMPRESSORS (default: zlib). */
+export function mongoCompressionOptions(raw) {
+  const value = (raw ?? 'zlib').trim().toLowerCase();
+  if (!value || value === 'none') return {};
+  const compressors = value.split(',').map((c) => c.trim()).filter((c) => ['zstd', 'snappy', 'zlib'].includes(c));
+  return compressors.length ? { compressors } : {};
+}
+
 const connectDB = async () => {
   // Dev safety: opt in with USE_DEV_DB=1 to connect to MONGODB_URI_DEV (e.g. the
   // isolated restrobomb_test DB) instead of production. Production (no flag) is
@@ -26,9 +34,22 @@ const connectDB = async () => {
       // without every in-flight request failing; short enough that a genuinely
       // dead cluster still surfaces as an error instead of Express hanging forever.
       serverSelectionTimeoutMS: 15000,
+      // Wire compression. The API runs outside AWS, so every byte Atlas sends it
+      // is billed as internet data transfer — and the dashboards poll order lists
+      // all day. zlib is built into the driver (zstd/snappy need native packages
+      // we don't ship). MONGODB_COMPRESSORS=none switches it off;
+      // MONGODB_COMPRESSORS=zstd,zlib once @mongodb-js/zstd is installed.
+      ...mongoCompressionOptions(process.env.MONGODB_COMPRESSORS),
     });
     const { host, port, name } = conn.connection;
-    console.log(`MongoDB connected: host=${host} port=${port} name=${name}${useDev ? '  [DEV DB — USE_DEV_DB=1]' : ''}`);
+    // What the server actually agreed to (empty = uncompressed) — the line to
+    // grep for in the PM2 log to confirm compression is live.
+    let wireCompression = 'none';
+    try {
+      const hello = await conn.connection.db.admin().command({ hello: 1 });
+      if (Array.isArray(hello?.compression) && hello.compression.length) wireCompression = hello.compression.join(',');
+    } catch { /* informational only */ }
+    console.log(`MongoDB connected: host=${host} port=${port} name=${name} compression=${wireCompression}${useDev ? '  [DEV DB — USE_DEV_DB=1]' : ''}`);
 
     // Assert the pay-ledger lease's unique index on `key` — the entire basis of
     // the concurrency guarantee in ledgerLock.service.js. If it is absent,

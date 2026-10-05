@@ -1,4 +1,5 @@
 import axios from './axiosInstance.js';
+import { compressImage } from '../utils/compressImage.js';
 
 export function listExpenses(restaurantId, params = {}) {
   return axios.get(`/restaurants/${restaurantId}/expenses`, { params });
@@ -27,7 +28,9 @@ export function createExpenseCategory(restaurantId, body) {
 export function archiveExpenseCategory(restaurantId, id) {
   return axios.post(`/restaurants/${restaurantId}/expenses/categories/${id}/archive`);
 }
-export function uploadReceipt(restaurantId, file) {
+export async function uploadReceipt(restaurantId, original) {
+  // Same 1 MB nginx limit as Ops photos — shrink a camera receipt first.
+  const file = await compressImage(original);
   const fd = new FormData();
   fd.append('file', file);
   return axios.post(`/restaurants/${restaurantId}/expenses/receipt`, fd, {

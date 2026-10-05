@@ -517,11 +517,25 @@ async function rolloverSession(restaurantId, sessionId, tz, offset, io) {
   }
 }
 
+/**
+ * A kiosk / customer-QR / online order the kitchen has already marked served is
+ * a finished sale whose payment simply wasn't recorded yet — not a running tab.
+ * Carrying it handed yesterday's forgotten-to-settle orders the new day's
+ * lowest numbers: Benne Podi Ahmedabad's 4 Oct opened at #40 because 39 such
+ * kiosk orders from 2-3 Oct took #1-#39, and their revenue moved to 4 Oct with
+ * them. They now keep their own day's number (and day). Staff POS tabs
+ * (intake 'pos': Flash / Fast POS) still roll over — that is what the feature
+ * is for. Orders the kitchen never finished still roll over too.
+ */
+const NOT_A_RUNNING_TAB = {
+  $nor: [{ status: { $in: ['served', 'delivered'] }, intake: { $in: ['kiosk', 'self_qr', 'qr_dinein', 'online'] } }],
+};
+
 async function rolloverCounterOrder(restaurantId, orderId, tz, offset, io) {
   const newToken = await getNextToken(restaurantId, tz, offset);
   const now = new Date();
   const updated = await Order.findOneAndUpdate(
-    { _id: orderId, status: { $nin: ['cancelled', 'rejected'] }, 'payment.status': { $ne: 'paid' } },
+    { _id: orderId, status: { $nin: ['cancelled', 'rejected'] }, 'payment.status': { $ne: 'paid' }, ...NOT_A_RUNNING_TAB },
     { $set: { tokenNumber: newToken, tokenMintedAt: now } },
     { new: true }
   );
@@ -540,6 +554,7 @@ export async function runTokenRolloverSweep(io) {
     $or: [{ sessionId: { $exists: false } }, { sessionId: null }],
     status: { $nin: ['cancelled', 'rejected'] },
     'payment.status': { $ne: 'paid' },
+    ...NOT_A_RUNNING_TAB,
   };
   const [sessionRestaurantIds, counterRestaurantIds] = await Promise.all([
     TableSession.distinct('restaurantId', openSessionFilter),
