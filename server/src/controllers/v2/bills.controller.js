@@ -4,6 +4,7 @@ import SupplierInvoice, { EDITABLE_STATUSES, MAX_BILL_FILES, normaliseInvoiceNum
 import Supplier from '../../models/Supplier.js';
 import Ingredient from '../../models/v2/Ingredient.js';
 import Restaurant from '../../models/Restaurant.js';
+import PurchaseOrderV2 from '../../models/v2/PurchaseOrder.js';
 import { assertRestaurantMatch } from './stock.controller.js';
 import { buildBill } from '../../services/v2/billCompute.js';
 import { postInvoice, voidInvoice } from '../../services/v2/invoicePost.js';
@@ -79,6 +80,29 @@ async function duplicateWarning(restaurantId, supplierId, invoiceNumber, exclude
     restaurantId, supplierId, invoiceNumberNorm: norm, status: 'posted', ...(excludeId ? { _id: { $ne: excludeId } } : {}),
   }).select('_id').lean();
   return hit ? `Bill ${invoiceNumber} from this supplier is already posted` : null;
+}
+
+const UNBILLED_RECEIPT_DAYS = 14;
+const MAX_UNBILLED_WARNINGS = 3;
+
+/**
+ * A delivery received on a PO without a bill already added stock. Posting the
+ * same goods as a separate bill would add them again, so say so (F2).
+ */
+async function unbilledReceiptWarnings(restaurantId, supplierId, source) {
+  if (!supplierId || source === 'po_receive') return [];
+  const cutoff = new Date(Date.now() - UNBILLED_RECEIPT_DAYS * 24 * 3600 * 1000);
+  const pos = await PurchaseOrderV2.find({
+    restaurantId, supplierId, receipts: { $elemMatch: { at: { $gte: cutoff }, invoiceId: null } },
+  }).select('poNumber receipts.at receipts.invoiceId').lean();
+  return pos
+    .map((po) => ({
+      poNumber: po.poNumber,
+      at: new Date(Math.max(...po.receipts.filter((r) => !r.invoiceId && new Date(r.at) >= cutoff).map((r) => new Date(r.at).getTime()))),
+    }))
+    .sort((a, b) => b.at - a.at)
+    .slice(0, MAX_UNBILLED_WARNINGS)
+    .map(({ poNumber, at }) => `${poNumber} from this supplier was received on ${at.toISOString().slice(0, 10)} without a bill — that delivery already added stock. Open the order and attach this bill there instead of posting it here.`);
 }
 
 /** Lines a person matched by hand during review have no pack size yet — work it out like the reader would. */
@@ -171,7 +195,8 @@ export async function createBill(req, res, next) {
       createdBy: req.user?.id,
     });
     const dup = await duplicateWarning(restaurantId, supplierId, bill.invoiceNumber, bill._id);
-    res.status(201).json({ bill: bill.toObject(), warnings: [...resolved.warnings, ...packWarnings, ...(dup ? [dup] : [])] });
+    const unbilled = await unbilledReceiptWarnings(restaurantId, supplierId, bill.source);
+    res.status(201).json({ bill: bill.toObject(), warnings: [...resolved.warnings, ...packWarnings, ...(dup ? [dup] : []), ...unbilled] });
   } catch (err) { sendError(res, err, next); }
 }
 
@@ -201,7 +226,8 @@ export async function updateBill(req, res, next) {
     const billedGrandTotal = 'billedGrandTotal' in b ? b.billedGrandTotal : current.totals?.billedGrandTotal ?? null;
     const built = buildBill({ lines, taxMode, billedGrandTotal });
     Object.assign(set, { taxMode, lines: built.lines, totals: built.totals, checks: built.checks });
-    if (current.status === 'failed') set.status = 'review';
+    // An empty failed bill stays failed, so "Try again" is still offered (M1).
+    if (current.status === 'failed' && built.lines.length > 0) set.status = 'review';
 
     const bill = await SupplierInvoice.findOneAndUpdate(
       { _id: current._id, restaurantId, status: { $in: EDITABLE_STATUSES } },
@@ -210,7 +236,8 @@ export async function updateBill(req, res, next) {
     ).lean();
     if (!bill) throw fail(409, 'This bill can no longer be edited');
     const dup = await duplicateWarning(restaurantId, supplierId, bill.invoiceNumber, bill._id);
-    res.json({ bill, warnings: [...resolved.warnings, ...packWarnings, ...(dup ? [dup] : [])] });
+    const unbilled = await unbilledReceiptWarnings(restaurantId, supplierId, bill.source);
+    res.json({ bill, warnings: [...resolved.warnings, ...packWarnings, ...(dup ? [dup] : []), ...unbilled] });
   } catch (err) { sendError(res, err, next); }
 }
 

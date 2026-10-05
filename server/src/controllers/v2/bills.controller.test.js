@@ -89,6 +89,51 @@ describe('bills controller', () => {
     assert.deepEqual([again.statusCode, again.body.error], [409, 'This bill can no longer be edited']);
   });
 
+  it('patch: a failed bill stays failed when the edit leaves no lines (Try again stays available)', async () => {
+    const { local } = await fixtures();
+    const { body: { bill } } = await run(ctrl.createBill, { body: { supplierId: String(local._id), lines: [] } });
+    await Bill.updateOne({ _id: bill._id }, { $set: { status: 'failed' } });
+    const r = await run(ctrl.updateBill, { params: { billId: String(bill._id) }, body: { invoiceNumber: 'Z-1' } });
+    assert.deepEqual([r.statusCode, r.body.bill.status, r.body.bill.invoiceNumber], [200, 'failed', 'Z-1']);
+    const r2 = await run(ctrl.updateBill, { params: { billId: String(bill._id) }, body: { lines: [] } });
+    assert.equal(r2.body.bill.status, 'failed');
+  });
+
+  it('create/patch warn when a recent PO from the supplier was received without a bill', async () => {
+    const { local, outOfState, milk } = await fixtures();
+    const poMod = await import('../../models/v2/PurchaseOrder.js');
+    const PO = poMod.default;
+    await PO.deleteMany({});
+    const day = 24 * 3600 * 1000;
+    const line = { ingredientId: milk._id, name: 'Milk', unit: 'litre', orderedQty: 10, unitCost: 50 };
+    const recent = await poMod.createWithNumber({ restaurantId: RID, supplierId: local._id, status: 'received', lines: [line],
+      receipts: [{ seq: 0, at: new Date('2026-10-03T06:00:00Z'), lines: [], invoiceId: null }] });
+    // Billed receipt, old receipt, other supplier, other restaurant: no warning.
+    await poMod.createWithNumber({ restaurantId: RID, supplierId: local._id, status: 'received', lines: [line],
+      receipts: [{ seq: 0, at: new Date(), lines: [], invoiceId: new mongoose.Types.ObjectId() }] });
+    await poMod.createWithNumber({ restaurantId: RID, supplierId: local._id, status: 'received', lines: [line],
+      receipts: [{ seq: 0, at: new Date(Date.now() - 20 * day), lines: [], invoiceId: null }] });
+    await poMod.createWithNumber({ restaurantId: RID, supplierId: outOfState._id, status: 'received', lines: [line],
+      receipts: [{ seq: 0, at: new Date(), lines: [], invoiceId: null }] });
+    await poMod.createWithNumber({ restaurantId: new mongoose.Types.ObjectId(), supplierId: local._id, status: 'received', lines: [line],
+      receipts: [{ seq: 0, at: new Date(), lines: [], invoiceId: null }] });
+    const msg = `${recent.poNumber} from this supplier was received on 2026-10-03 without a bill — that delivery already added stock. Open the order and attach this bill there instead of posting it here.`;
+    const now = Date.now;
+    Date.now = () => new Date('2026-10-05T10:00:00Z').getTime();
+    try {
+      const c = await run(ctrl.createBill, { body: { supplierId: String(local._id), lines: [] } });
+      assert.deepEqual(c.body.warnings.filter((w) => w.includes('without a bill')), [msg]);
+      const u = await run(ctrl.updateBill, { params: { billId: String(c.body.bill._id) }, body: { notes: 'n' } });
+      assert.deepEqual(u.body.warnings.filter((w) => w.includes('without a bill')), [msg]);
+      const none = await run(ctrl.createBill, { body: { lines: [] } });
+      assert.equal(none.body.warnings.filter((w) => w.includes('without a bill')).length, 0);
+      const po = await run(ctrl.createBill, { body: { supplierId: String(local._id), lines: [] } });
+      await Bill.updateOne({ _id: po.body.bill._id }, { $set: { source: 'po_receive' } });
+      const pu = await run(ctrl.updateBill, { params: { billId: String(po.body.bill._id) }, body: { notes: 'n' } });
+      assert.equal(pu.body.warnings.filter((w) => w.includes('without a bill')).length, 0);
+    } finally { Date.now = now; }
+  });
+
   it('post and void map service errors to status codes; void reads the role from the session', async () => {
     const { local, milk } = await fixtures();
     const { body: { bill } } = await run(ctrl.createBill, { body: { supplierId: String(local._id), lines: [{ ingredientId: String(milk._id), billedQty: 3, unitPrice: 10, gstRatePercent: 0 }] } });
