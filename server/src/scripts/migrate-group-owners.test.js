@@ -4,7 +4,7 @@ import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 
 describe('migrate-group-owners', () => {
-  let mongod, RestaurantGroup, GroupMember, Session, Staff, m;
+  let mongod, RestaurantGroup, GroupMember, Session, Staff, Restaurant, m;
 
   before(async () => {
     mongod = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
@@ -13,10 +13,11 @@ describe('migrate-group-owners', () => {
     GroupMember = (await import('../models/GroupMember.js')).default;
     Session = (await import('../models/Session.js')).default;
     Staff = (await import('../models/Staff.js')).default;
+    Restaurant = (await import('../models/Restaurant.js')).default;
     m = await import('./migrate-group-owners.js');
   });
   after(async () => { await mongoose.disconnect(); await mongod.stop(); });
-  beforeEach(async () => { await Promise.all([RestaurantGroup, GroupMember, Session, Staff].map((x) => x.deleteMany({}))); });
+  beforeEach(async () => { await Promise.all([RestaurantGroup, GroupMember, Session, Staff, Restaurant].map((x) => x.deleteMany({}))); });
 
   // Raw insert: the legacy shape, as it sits in production.
   const legacy = async (extra = {}) => {
@@ -86,5 +87,49 @@ describe('migrate-group-owners', () => {
     const idx = await RestaurantGroup.collection.indexes();
     assert.equal(idx.some((i) => i.key['owner.email'] === 1), false);
     assert.equal(await m.dropLegacyOwnerEmailIndex(), false, 'second run finds nothing to drop');
+  });
+
+  test('an email equal (different case) to a Restaurant owner blocks creation', async () => {
+    const id = await legacy();
+    await Restaurant.collection.insertOne({ name: 'R', slug: 'r', owner: { name: 'Existing', email: 'OLD@X.COM', phone: '1234567890', passwordHash: 'h' } });
+    await Session.create({ userId: id, userModel: 'RestaurantGroup', tokenHash: 'sess' });
+    const { results } = await m.runMigration();
+    assert.equal(results[0].status, 'collision');
+    assert.equal(results[0].reason, 'email');
+    assert.equal(results[0].sessionsRevoked, 1);
+    assert.equal(await GroupMember.countDocuments({ groupId: id }), 0);
+  });
+
+  test('an email equal to a Staff email blocks creation', async () => {
+    const id = await legacy();
+    await Staff.collection.insertOne({ name: 's', email: 'old@x.com', restaurantId: new mongoose.Types.ObjectId(), role: 'cashier', passwordHash: 'h' });
+    await Session.create({ userId: id, userModel: 'RestaurantGroup', tokenHash: 'sess' });
+    const { results } = await m.runMigration();
+    assert.equal(results[0].status, 'collision');
+    assert.equal(results[0].reason, 'email');
+    assert.equal(results[0].sessionsRevoked, 1);
+    assert.equal(await GroupMember.countDocuments({ groupId: id }), 0);
+  });
+
+  test('a phone held by a Restaurant owner is dropped, not fatal', async () => {
+    const id = await legacy();
+    await Restaurant.collection.insertOne({ name: 'R', slug: 'r', owner: { name: 'Existing', email: 'other@x.com', phone: '9876543210', passwordHash: 'h' } });
+    const { results } = await m.runMigration();
+    assert.equal(results[0].status, 'created_without_phone');
+    const o = await GroupMember.findOne({ groupId: id }).lean();
+    assert.equal(o.phone, undefined);
+    assert.equal(o.email, 'old@x.com');
+  });
+
+  test('one chain fails while another migrates; error chain revokes sessions and continues', async () => {
+    const ok = await legacy({ owner: { name: 'Fine', email: 'fine@x.com', phone: '9876500002', passwordHash: 'h2' } });
+    const bad = await legacy({ owner: { name: 'Bad', email: 'bad@x.com', phone: '9876543210', passwordHash: {} } });
+    await Session.create({ userId: bad, userModel: 'RestaurantGroup', tokenHash: 'bad-sess' });
+    const { results } = await m.runMigration();
+    const byId = Object.fromEntries(results.map((r) => [r.groupId, r]));
+    assert.equal(byId[String(ok)].status, 'created');
+    assert.equal(byId[String(bad)].status, 'error');
+    assert(byId[String(bad)].error, 'has error message');
+    assert.equal(byId[String(bad)].sessionsRevoked, 1, 'error chain still revokes sessions');
   });
 });

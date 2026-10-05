@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import RestaurantGroup from '../models/RestaurantGroup.js';
 import GroupMember from '../models/GroupMember.js';
 import Session from '../models/Session.js';
+import Restaurant from '../models/Restaurant.js';
 import Staff, { normalizeStaffPhone } from '../models/Staff.js';
 import { createOwnerRow } from '../services/groupOwner.service.js';
 
@@ -22,6 +23,29 @@ import { createOwnerRow } from '../services/groupOwner.service.js';
  *   cd server && node src/scripts/migrate-group-owners.js --check
  */
 
+function emailRegexExact(raw) {
+  const escaped = String(raw).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`^${escaped}$`, 'i');
+}
+
+async function isEmailTakenByBranchOrStaff(email) {
+  const rx = emailRegexExact(email);
+  const [r, s] = await Promise.all([
+    Restaurant.findOne({ 'owner.email': rx }).select('_id').lean(),
+    Staff.findOne({ email: rx }).select('_id').lean(),
+  ]);
+  return Boolean(r || s);
+}
+
+async function isPhoneTakenByBranchOrStaff(phoneNorm) {
+  if (!phoneNorm) return false;
+  const [r, s] = await Promise.all([
+    Restaurant.findOne({ $or: [{ 'owner.phone': phoneNorm }, { 'owner.phone': normalizeStaffPhone(phoneNorm) || phoneNorm }] }).select('_id').lean(),
+    Staff.findOne({ phone: phoneNorm }).select('_id').lean(),
+  ]);
+  return Boolean(r || s);
+}
+
 async function revokeGroupKeyedSessions(groupId) {
   const r = await Session.updateMany({ userId: groupId, isRevoked: false }, { $set: { isRevoked: true, revokedAt: new Date() } });
   return r.modifiedCount || 0;
@@ -38,11 +62,18 @@ export async function migrateOneGroup(g) {
   } else {
     const email = String(g.owner.email).trim().toLowerCase();
     let phone = g.owner.phone ? normalizeStaffPhone(g.owner.phone) || undefined : undefined;
+    // Check email against all possible holders: GroupMember, Restaurant owner, Staff
     if (await GroupMember.exists({ email })) {
       status = 'collision';
       reason = 'email';
+    } else if (await isEmailTakenByBranchOrStaff(email)) {
+      status = 'collision';
+      reason = 'email';
     } else {
-      if (phone && ((await GroupMember.exists({ phone })) || (await Staff.exists({ phone })))) phone = undefined;
+      // Phone collisions are non-fatal: drop the phone but create the owner
+      if (phone && ((await GroupMember.exists({ phone })) || (await Staff.exists({ phone })) || (await isPhoneTakenByBranchOrStaff(phone)))) {
+        phone = undefined;
+      }
       await createOwnerRow({
         groupId: g._id, name: g.owner.name, email, phone, passwordHash: g.owner.passwordHash,
         createdBy: g.createdBy || null, lastLoginAt: g.ownerLastLoginAt,
@@ -68,7 +99,24 @@ export async function runMigration() {
   // Raw driver read: the schema no longer requires the legacy owner, and this
   // must see exactly what is stored.
   for await (const g of RestaurantGroup.collection.find({})) {
-    results.push(await migrateOneGroup(g));
+    try {
+      results.push(await migrateOneGroup(g));
+    } catch (err) {
+      // One bad chain does not abort the run. Still attempt session revocation.
+      let sessionsRevoked = 0;
+      try {
+        sessionsRevoked = await revokeGroupKeyedSessions(g._id);
+      } catch {
+        // If revocation fails, keep going; we still log the error
+      }
+      results.push({
+        groupId: String(g._id),
+        name: g.name,
+        status: 'error',
+        error: err.message,
+        sessionsRevoked,
+      });
+    }
   }
   const indexDropped = await dropLegacyOwnerEmailIndex();
   return { results, indexDropped };
@@ -97,9 +145,19 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     process.exit(missing.length ? 1 : 0);
   }
   const { results, indexDropped } = await runMigration();
-  for (const r of results) console.log(`${r.status.padEnd(22)} ${r.groupId} ${r.name}${r.reason ? ` (${r.reason} already used)` : ''} — ${r.sessionsRevoked} old sessions revoked`);
+  for (const r of results) {
+    let suffix = `— ${r.sessionsRevoked} old sessions revoked`;
+    if (r.reason) suffix = `(${r.reason} already used) ${suffix}`;
+    if (r.status === 'created_without_phone') suffix = `— now signs in by email only — ${r.sessionsRevoked} old sessions revoked`;
+    if (r.error) suffix = `— error: ${r.error}`;
+    console.log(`${r.status.padEnd(22)} ${r.groupId} ${r.name} ${suffix}`);
+  }
   console.log(`Legacy owner.email index dropped: ${indexDropped}`);
+  const errors = results.filter((r) => r.status === 'error');
   const skipped = results.filter((r) => r.status === 'collision' || r.status === 'no_owner');
+  const skippedPhone = results.filter((r) => r.status === 'created_without_phone');
+  if (skippedPhone.length) console.log(`\n${skippedPhone.length} chain(s) now sign in by email only (phone shadowed by another account).`);
   if (skipped.length) console.error(`\n${skipped.length} chain(s) need a superadmin to add an owner: Groups → detail → Owners.`);
   await mongoose.disconnect();
+  if (errors.length || skipped.length) process.exit(1);
 }
