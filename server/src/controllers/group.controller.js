@@ -23,6 +23,7 @@ import { buildPnlData, buildGstData, buildCashData } from './groupFinance.contro
 import GroupMember from '../models/GroupMember.js';
 import { buildGroupMemberToken } from './auth.controller.js';
 import { record } from '../services/chainAudit.service.js';
+import { isChainOwner } from '../middleware/groupPermissions.middleware.js';
 
 async function loadGroup(req) {
   const groupId = req.user?.groupId;
@@ -49,22 +50,19 @@ export async function getGroupMe(req, res, next) {
         isActive: r.isActive !== false,
       };
     });
-    // Absent for the group owner, whose console is unchanged.
-    let member = null;
-    if (req.user?.role === 'group_member') {
-      const m = await GroupMember.findById(req.user.id).select('title permissions branches').lean();
-      if (m) {
-        member = {
-          title: m.title,
-          permissions: m.permissions || [],
-          branches: (m.branches || []).map((b) => String(b.restaurantId)),
-        };
-      }
-    }
+    const tier = isChainOwner(req.user) ? 'owner' : 'member';
+    const row = await GroupMember.findOne({ _id: req.user.groupMemberId || req.user.id, groupId: group._id })
+      .select('name title permissions branches').lean().catch(() => null);
+    // `member` keeps its old contract — the executive's grant, null for an owner.
+    const member = tier === 'member' && row
+      ? { title: row.title, permissions: row.permissions || [], branches: (row.branches || []).map((b) => String(b.restaurantId)) }
+      : null;
 
     res.json({
       group: { id: String(group._id), name: group.name, logo: group.logo || null },
       branches,
+      tier,
+      me: row ? { name: row.name || null, title: row.title || null } : null,
       member,
     });
   } catch (err) { next(err); }
@@ -111,6 +109,25 @@ export function buildBranchToken(member, scope, link, groupId) {
   };
 }
 
+/**
+ * The branch token for a chain OWNER (spec 2026-10-04 §4.2). Names the person
+ * (id + groupMemberId) so audit and session revocation are per-owner, and says
+ * chainTier 'owner' so requireChainOwner still passes inside the branch.
+ */
+export function buildOwnerBranchToken(owner, link, groupId, rid) {
+  return {
+    id: String(owner._id),
+    role: 'owner',
+    restaurantId: String(rid),
+    actingAs: 'group',
+    groupId: String(groupId),
+    groupMemberId: String(owner._id),
+    chainTier: 'owner',
+    access: link.access,
+    email: owner.email,
+  };
+}
+
 export async function enterBranch(req, res, next) {
   try {
     const group = await loadGroup(req);
@@ -123,12 +140,12 @@ export async function enterBranch(req, res, next) {
 
     // A chain MEMBER enters as themselves. The owner keeps the existing
     // behaviour — full owner access to any branch in the group.
-    if (req.user?.role === 'group_member') {
+    if (!isChainOwner(req.user)) {
       // groupId is in the filter deliberately. It is currently unwritable, so
       // _id alone would be safe today — but that makes the tenant boundary an
       // accident of another file rather than something this query states.
       const member = await GroupMember.findOne({
-        _id: req.user.id,
+        _id: req.user.groupMemberId || req.user.id,
         groupId: group._id,
         isActive: true,
       });
@@ -152,17 +169,12 @@ export async function enterBranch(req, res, next) {
       });
     }
 
-    const token = signToken({
-      id: group._id.toString(),
-      role: 'owner',
-      restaurantId: rid,
-      actingAs: 'group',
-      groupId: group._id.toString(),
-      chainTier: 'owner',
-      access: link.access,
-      email: group.owner.email,
+    const owner = await GroupMember.findOne({
+      _id: req.user.groupMemberId || req.user.id, groupId: group._id, isOwner: true, isActive: true,
     });
-    await createLoginSession(token, group._id, 'Restaurant', rid, req);
+    if (!owner) return res.status(403).json({ error: 'Your chain account is not active.' });
+    const token = signToken(buildOwnerBranchToken(owner, link, group._id, rid));
+    await createLoginSession(token, owner._id, 'Restaurant', rid, req);
     setAuthCookie(res, AUTH_COOKIE, token, 7 * 24 * 60 * 60 * 1000);
     // The owner genuinely does enter as an unrestricted owner; saying so
     // explicitly means the client never has to assume it.
@@ -175,46 +187,29 @@ export async function resumeGroup(req, res, next) {
     if (!(req.user?.groupId && req.user?.actingAs === 'group')) {
       return res.status(403).json({ error: 'Not in a group branch session.' });
     }
-
-    // A member returning from a branch must come back as THEMSELVES. Without
-    // this, any member who entered a branch would resume as the chain owner
-    // with full access to P&L, GST and every branch.
-    if (req.user?.groupMemberId) {
-      const member = await GroupMember.findOne({ _id: req.user.groupMemberId, isActive: true });
-      if (!member) return res.status(403).json({ error: 'Your chain account is not active.' });
-      const memberToken = signToken(buildGroupMemberToken(member));
-      await createLoginSession(memberToken, member._id, 'RestaurantGroup', null, req);
-      setAuthCookie(res, AUTH_COOKIE, memberToken, 7 * 24 * 60 * 60 * 1000);
-      return res.json({
-        user: {
-          id: String(member._id),
-          role: 'group_member',
-          groupId: String(member.groupId),
-          name: member.name,
-          title: member.title,
-        },
-      });
+    // Every branch token minted since 2026-10-04 names its person. One that
+    // does not is a pre-deploy owner token: send them through login rather than
+    // guess who they are.
+    if (!req.user.groupMemberId) {
+      return res.status(403).json({ error: 'Sign in again to return to your chain console.' });
     }
-
-    const group = await RestaurantGroup.findById(req.user.groupId);
+    const group = await RestaurantGroup.findById(req.user.groupId).select('isActive').lean();
     if (!group) return res.status(404).json({ error: 'Group not found' });
-
-    const token = signToken({
-      id: group._id.toString(),
-      role: 'group_owner',
-      groupId: group._id.toString(),
-      restaurantId: null,
-      chainTier: 'owner',
-      email: group.owner.email,
-    });
-    await createLoginSession(token, group._id, 'RestaurantGroup', null, req);
+    if (group.isActive === false) return res.status(403).json({ error: 'Account deactivated.' });
+    const row = await GroupMember.findOne({ _id: req.user.groupMemberId, groupId: req.user.groupId, isActive: true });
+    if (!row) return res.status(403).json({ error: 'Your chain account is not active.' });
+    // Come back as the SAME tier you left as — never upgraded on the way.
+    if ((row.isOwner === true) !== isChainOwner(req.user)) {
+      return res.status(403).json({ error: 'Your chain account is not active.' });
+    }
+    const claims = buildGroupMemberToken(row);
+    const token = signToken(claims);
+    await createLoginSession(token, row._id, 'RestaurantGroup', null, req);
     setAuthCookie(res, AUTH_COOKIE, token, 7 * 24 * 60 * 60 * 1000);
     res.json({
       user: {
-        id: String(group._id),
-        role: 'group_owner',
-        groupId: String(group._id),
-        email: group.owner.email,
+        id: String(row._id), role: claims.role, groupId: String(row.groupId),
+        email: row.email, name: row.name, title: row.title,
       },
     });
   } catch (err) { next(err); }

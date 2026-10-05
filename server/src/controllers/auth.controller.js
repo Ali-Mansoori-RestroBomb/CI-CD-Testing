@@ -186,19 +186,20 @@ export async function register(req, res, next) {
 const RESTAURANT_ROLES = ['owner', 'manager', 'supervisor', 'kitchen', 'cashier', 'captain', 'accountant'];
 
 /**
- * The JWT claims for a chain executive.
- *
- * Exported so the shape is testable without a database — the one thing that
- * must never regress here is that a member's token cannot say `group_owner`.
+ * The CONSOLE JWT claims for any chain identity — owner or executive (spec
+ * 2026-10-04 §4.2). The tier comes only from the row's immutable isOwner, so an
+ * executive's token can never say group_owner or chainTier 'owner'.
  */
 export function buildGroupMemberToken(member) {
+  const owner = member.isOwner === true;
   return {
     id: String(member._id),
-    role: GROUP_MEMBER_ROLE,
+    role: owner ? 'group_owner' : GROUP_MEMBER_ROLE,
     groupId: String(member.groupId),
     restaurantId: null,
-    chainTier: 'member',
-    groupPerms: member.permissions || [],
+    chainTier: owner ? 'owner' : 'member',
+    // Owners bypass the chain tick layer; their row stores no ticks anyway.
+    groupPerms: owner ? [] : (member.permissions || []),
     email: member.email,
   };
 }
@@ -276,32 +277,6 @@ export async function login(req, res, next) {
       });
     }
 
-    // Chain group owner (owner tab only). Branch/staff logins are checked first, so
-    // group emails — kept distinct at create time — resolve unambiguously here.
-    if (roleHint === 'owner') {
-      const group = await RestaurantGroup.findOne({ 'owner.email': ownerEmailRegexExact(email) });
-      const groupHash = group?.owner?.passwordHash || DUMMY_HASH;
-      const groupMatch = await comparePassword(password, groupHash);
-      if (group && groupMatch) {
-        if (group.isActive === false) return res.status(403).json({ error: 'Account deactivated.' });
-        const token = signToken({
-          id: group._id.toString(),
-          role: 'group_owner',
-          groupId: group._id.toString(),
-          restaurantId: null,
-          chainTier: 'owner',
-          email: group.owner.email,
-        });
-        RestaurantGroup.updateOne({ _id: group._id }, { $set: { ownerLastLoginAt: new Date() } }).catch(() => {});
-        await createSession(token, group._id, 'RestaurantGroup', null, req);
-        setAuthCookie(res, AUTH_COOKIE, token, DEFAULT_JWT_EXPIRY_MS);
-        return res.json({
-          kind: 'group',
-          user: { id: group._id, role: 'group_owner', groupId: group._id, email: group.owner.email },
-        });
-      }
-    }
-
     // Staff are unique per {restaurantId, email}, not globally — one person
     // legitimately holds an account at several branches of a chain. So the
     // email alone does not identify the account; the PASSWORD says which branch.
@@ -328,17 +303,20 @@ export async function login(req, res, next) {
     // ARE candidates the loop above has already paid it.)
     if (!candidates.length) await comparePassword(password, DUMMY_HASH);
 
-    // Chain executives (CFO/CMO/COO/R&D) resolve LAST — after restaurant owner,
-    // chain owner and staff — so every login that works today keeps precedence
-    // and nothing about existing behaviour changes. Not gated on roleHint: the
-    // chip is a hint about which tab was clicked, never a gate (see above).
+    // Chain identities — owners AND executives (spec 2026-10-04) — resolve
+    // after restaurant owners and staff. assertIdentityFree keeps chain and
+    // branch identities disjoint, so the order never decides between two
+    // accounts. Not gated on roleHint: the chip is a hint, never a gate.
     if (!matches.length) {
       const typedEmail = email.trim().toLowerCase();
       const memberIdentity = [{ email: typedEmail }];
       if (typedPhone) memberIdentity.push({ phone: typedPhone });
       const member = await GroupMember.findOne({ $or: memberIdentity, isActive: true });
       if (member && (await comparePassword(password, member.passwordHash))) {
-        const token = signToken(buildGroupMemberToken(member));
+        const chain = await RestaurantGroup.findById(member.groupId).select('isActive').lean();
+        if (!chain || chain.isActive === false) return res.status(403).json({ error: 'Account deactivated.' });
+        const claims = buildGroupMemberToken(member);
+        const token = signToken(claims);
         await createSession(token, member._id, 'RestaurantGroup', null, req);
         setAuthCookie(res, AUTH_COOKIE, token, DEFAULT_JWT_EXPIRY_MS);
         GroupMember.updateOne({ _id: member._id }, { $set: { lastLoginAt: new Date() } }).catch(() => {});
@@ -346,7 +324,7 @@ export async function login(req, res, next) {
           kind: 'group',
           user: {
             id: member._id,
-            role: GROUP_MEMBER_ROLE,
+            role: claims.role,
             groupId: member.groupId,
             email: member.email,
             name: member.name,

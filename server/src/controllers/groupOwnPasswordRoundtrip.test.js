@@ -1,7 +1,6 @@
 // Both chain identities reach POST /group/me/password, and their credentials
 // live in different places: an executive is a GroupMember row keyed by their
-// own _id, while the chain OWNER is the RestaurantGroup itself, whose token
-// carries the GROUP id and whose hash sits on owner.passwordHash.
+// own _id, while the chain OWNER is a GroupMember row too (isOwner: true, spec 2026-10-04).
 //
 // The first implementation looked only in GroupMember, so the owner was 404'd
 // off their own account — which the spec explicitly promises them. These are
@@ -17,6 +16,7 @@ import GroupMember from '../models/GroupMember.js';
 import RestaurantGroup from '../models/RestaurantGroup.js';
 import Session from '../models/Session.js';
 import { hashPassword, comparePassword } from '../services/auth.service.js';
+import { createOwnerRow } from '../services/groupOwner.service.js';
 import { changeMyPassword } from './groupTeam.controller.js';
 
 let mongod;
@@ -41,17 +41,16 @@ test('an executive changes their own password', async () => {
 test('the CHAIN OWNER changes their own password', async () => {
   // The token's `id` is the GROUP id, not a GroupMember id. Looking only in
   // GroupMember 404s here.
-  const g = await RestaurantGroup.create({
-    name: 'Chain', owner: { name: 'O', email: 'o@x.com', phone: '9', passwordHash: await hashPassword('ownerpass1') },
-  });
+  const g = await RestaurantGroup.create({ name: 'Chain' });
+  const owner = await createOwnerRow({ groupId: g._id, name: 'O', email: 'o@x.com', passwordHash: await hashPassword('ownerpass1') });
   const res = mkRes();
   await changeMyPassword(
-    { user: { id: String(g._id), role: 'group_owner', chainTier: 'owner', groupId: String(g._id) }, body: { currentPassword: 'ownerpass1', newPassword: 'ownerpass2' } },
+    { user: { id: String(owner._id), role: 'group_owner', chainTier: 'owner', groupId: String(g._id) }, body: { currentPassword: 'ownerpass1', newPassword: 'ownerpass2' } },
     res, (e) => { throw e; }
   );
   assert.equal(res.code, 200, `owner was refused: ${JSON.stringify(res.body)}`);
-  const after = await RestaurantGroup.findById(g._id);
-  assert.equal(await comparePassword('ownerpass2', after.owner.passwordHash), true);
+  const after = await GroupMember.findById(owner._id);
+  assert.equal(await comparePassword('ownerpass2', after.passwordHash), true);
 });
 
 test('an executive INSIDE a branch still reaches their own account', async () => {
@@ -80,12 +79,11 @@ test('the wrong current password is refused, for both identities', async () => {
   // …and the hash is untouched.
   assert.equal(await comparePassword('realpass12', (await GroupMember.findById(m._id)).passwordHash), true);
 
-  const g = await RestaurantGroup.create({
-    name: 'C2', owner: { name: 'O', email: 'o2@x.com', phone: '8', passwordHash: await hashPassword('ownerreal1') },
-  });
+  const g = await RestaurantGroup.create({ name: 'C2' });
+  const owner2 = await createOwnerRow({ groupId: g._id, name: 'O', email: 'o2@x.com', passwordHash: await hashPassword('ownerreal1') });
   const r2 = mkRes();
   await changeMyPassword(
-    { user: { id: String(g._id), role: 'group_owner', chainTier: 'owner', groupId: String(g._id) }, body: { currentPassword: 'nope', newPassword: 'newpass123' } },
+    { user: { id: String(owner2._id), role: 'group_owner', chainTier: 'owner', groupId: String(g._id) }, body: { currentPassword: 'nope', newPassword: 'newpass123' } },
     r2, (e) => { throw e; }
   );
   assert.equal(r2.code, 401);
