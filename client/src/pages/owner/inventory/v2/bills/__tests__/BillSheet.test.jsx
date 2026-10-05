@@ -67,6 +67,26 @@ describe('BillSheet', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Post bill' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Yes, post' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Bill AD-1 from this supplier is already posted');
+    expect(screen.getByRole('link', { name: 'Open the posted bill' })).toHaveAttribute('href', '/inventory/bills?bill=b0');
+  });
+
+  it('(c2) an error without existingId shows no posted-bill link', async () => {
+    api.getBill.mockResolvedValue({ data: { bill: saved(), supplierName: 'Anand Dairy', ingredients: [{ _id: 'i1', name: 'Milk', unit: 'litre' }] } });
+    api.updateBill.mockResolvedValue({ data: { bill: saved(), warnings: [] } });
+    api.postBill.mockRejectedValue({ response: { status: 409, data: { error: 'This bill changed — reopen it' } } });
+    render(<BillSheet rid="r1" billId="b1" onClose={() => {}} onChanged={() => {}} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Post bill' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Yes, post' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('This bill changed — reopen it');
+    expect(screen.queryByRole('link', { name: 'Open the posted bill' })).toBeNull();
+  });
+
+  it('(d2) a PO bill that moved no stock voids without promising to remove stock', async () => {
+    api.getBill.mockResolvedValue({ data: { bill: saved({ status: 'posted', stockPosted: false, source: 'po_receive' }), supplierName: 'Anand Dairy', ingredients: [{ _id: 'i1', name: 'Milk', unit: 'litre' }] } });
+    render(<BillSheet rid="r1" billId="b1" onClose={() => {}} onChanged={() => {}} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Void bill' }));
+    expect(screen.getByRole('button', { name: 'Void bill' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Void and remove stock' })).toBeNull();
   });
 
   it('(d) posted bill is read-only and can be voided with a reason', async () => {
@@ -103,7 +123,12 @@ describe('BillSheet', () => {
     expect(await screen.findByText(/already on bill Z-1/)).toBeInTheDocument();
     const big = new File([new Uint8Array(1_000_001)], 'big.pdf', { type: 'application/pdf' });
     fireEvent.change(input, { target: { files: [big] } });
-    expect(await screen.findByRole('alert')).toHaveTextContent('This file is over 1 MB');
+    expect(await screen.findByRole('alert')).toHaveTextContent('This PDF is over 1 MB — photograph the pages instead');
+    expect(api.uploadBillFile).toHaveBeenCalledTimes(1);
+    // A photo still over the limit after every shrink step gets photo advice.
+    api.shrinkBillFile.mockResolvedValueOnce(new File([new Uint8Array(1_000_001)], 'big.jpg', { type: 'image/jpeg' }));
+    fireEvent.change(input, { target: { files: [new File(['y'], 'big.jpg', { type: 'image/jpeg' })] } });
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('This photo is too large — retake it closer to the bill'));
     expect(api.uploadBillFile).toHaveBeenCalledTimes(1);
   });
 });

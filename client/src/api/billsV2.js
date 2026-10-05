@@ -18,9 +18,25 @@ export const voidBill = (rid, id, reason) => axios.post(`${base(rid)}/${id}/void
 export const removeBillFile = (rid, id, index) => axios.delete(`${base(rid)}/${id}/files/${index}`);
 export const extractBill = (rid, id) => axios.post(`${base(rid)}/${id}/extract`);
 
-/** Bill text needs more pixels than a receipt: 2000 px long edge, JPEG 0.85. */
+/**
+ * Bill text needs more pixels than a receipt, so start at 2000 px / JPEG 0.85
+ * and step down only as far as needed to get under the upload limit. Returns
+ * the first result that fits, else the smallest attempt.
+ */
+export const BILL_SHRINK_STEPS = [
+  { maxSide: 2000, quality: 0.85 },
+  { maxSide: 2000, quality: 0.75 },
+  { maxSide: 1600, quality: 0.75 },
+  { maxSide: 1400, quality: 0.7 },
+];
+
 export async function shrinkBillFile(original) {
-  return compressImage(original, { maxSide: 2000, quality: 0.85 });
+  let last = original;
+  for (const step of BILL_SHRINK_STEPS) {
+    last = await compressImage(original, step);
+    if (!last || last.size <= MAX_BILL_UPLOAD_BYTES) return last;
+  }
+  return last;
 }
 
 export async function uploadBillFile(rid, id, file) {

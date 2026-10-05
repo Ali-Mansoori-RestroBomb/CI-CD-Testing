@@ -53,6 +53,7 @@ export default function BillSheet({ rid, billId, onClose, onChanged, extractionE
   const [lines, setLines] = useState([]);
   const [warnings, setWarnings] = useState([]);
   const [error, setError] = useState('');
+  const [existingId, setExistingId] = useState(null); // a duplicate refusal names the posted twin
   const [busy, setBusy] = useState(false);
   const [confirmPost, setConfirmPost] = useState(false);
   const [voiding, setVoiding] = useState(false);
@@ -78,7 +79,7 @@ export default function BillSheet({ rid, billId, onClose, onChanged, extractionE
     if (billId) {
       getBill(rid, billId)
         .then(({ data }) => { if (alive) { remember(data.ingredients); adopt(data.bill); } })
-        .catch((err) => { if (alive) setError(errorOf(err, 'Could not load this bill')); });
+        .catch((err) => { if (alive) showError(err, 'Could not load this bill'); });
     }
     return () => { alive = false; };
   }, [rid, billId]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -106,11 +107,17 @@ export default function BillSheet({ rid, billId, onClose, onChanged, extractionE
   const taxMode = form.taxMode || bill?.taxMode || 'intra';
   const preview = useMemo(() => computeBill(lines, taxMode), [lines, taxMode]);
 
+  function showError(err, fallback) {
+    setError(errorOf(err, fallback));
+    setExistingId(err?.response?.data?.existingId || null);
+  }
+
   async function run(fn) {
     if (busyRef.current) return null;
     busyRef.current = true;
     setBusy(true);
     setError('');
+    setExistingId(null);
     try { return await fn(); } finally { busyRef.current = false; setBusy(false); }
   }
 
@@ -132,11 +139,11 @@ export default function BillSheet({ rid, billId, onClose, onChanged, extractionE
     return data.bill;
   }
 
-  const onSave = () => run(async () => { try { await save(); } catch (err) { setError(errorOf(err, 'Could not save this bill')); } });
+  const onSave = () => run(async () => { try { await save(); } catch (err) { showError(err, 'Could not save this bill'); } });
 
   // Save first so the confirmation describes exactly what will post.
   const onAskPost = () => run(async () => {
-    try { await save(); setConfirmPost(true); } catch (err) { setError(errorOf(err, 'Could not save this bill')); }
+    try { await save(); setConfirmPost(true); } catch (err) { showError(err, 'Could not save this bill'); }
   });
 
   const onPost = () => run(async () => {
@@ -149,7 +156,7 @@ export default function BillSheet({ rid, billId, onClose, onChanged, extractionE
       onChanged?.();
     } catch (err) {
       setConfirmPost(false);
-      setError(errorOf(err, 'Could not post this bill'));
+      showError(err, 'Could not post this bill');
     }
   });
 
@@ -159,7 +166,7 @@ export default function BillSheet({ rid, billId, onClose, onChanged, extractionE
       adopt(data.bill);
       setVoiding(false);
       onChanged?.();
-    } catch (err) { setError(errorOf(err, 'Could not void this bill')); }
+    } catch (err) { showError(err, 'Could not void this bill'); }
   });
 
   const onAddFile = (original) => run(async () => {
@@ -167,18 +174,20 @@ export default function BillSheet({ rid, billId, onClose, onChanged, extractionE
     try {
       const file = await shrinkBillFile(original);
       if (file.size > MAX_BILL_UPLOAD_BYTES) {
-        setError('This file is over 1 MB — take a photo of each page instead');
+        setError(file.type === 'application/pdf'
+          ? 'This PDF is over 1 MB — photograph the pages instead'
+          : 'This photo is too large — retake it closer to the bill');
         return;
       }
       const target = bill?._id ? bill : await save();
       const { data } = await uploadBillFile(rid, target._id, file);
       setBill(data.bill);
       if (data.duplicateOf) setFileNote(`This file is already on bill ${data.duplicateOf.invoiceNumber || '(no number)'}`);
-    } catch (err) { setError(errorOf(err, 'Could not upload this file')); }
+    } catch (err) { showError(err, 'Could not upload this file'); }
   });
 
   const onRemoveFile = (index) => run(async () => {
-    try { const { data } = await removeBillFile(rid, bill._id, index); setBill(data.bill); } catch (err) { setError(errorOf(err, 'Could not remove this file')); }
+    try { const { data } = await removeBillFile(rid, bill._id, index); setBill(data.bill); } catch (err) { showError(err, 'Could not remove this file'); }
   });
 
   const onRead = () => run(async () => {
@@ -187,15 +196,15 @@ export default function BillSheet({ rid, billId, onClose, onChanged, extractionE
       const { data } = await getBill(rid, bill._id);
       remember(data.ingredients);
       adopt(data.bill);
-    } catch (err) { setError(errorOf(err, 'Could not start reading this bill')); }
+    } catch (err) { showError(err, 'Could not start reading this bill'); }
   });
-  const onManual = () => run(async () => { try { await save(); } catch (err) { setError(errorOf(err, 'Could not save this bill')); } });
+  const onManual = () => run(async () => { try { await save(); } catch (err) { showError(err, 'Could not save this bill'); } });
   const onAddSupplier = () => run(async () => {
     try {
       const { data } = await createSupplierV2(rid, { name: bill.supplierNameRaw, ...(bill.supplierGstinRaw ? { gstin: bill.supplierGstinRaw } : {}) });
       setSuppliers((list) => [...list, data]);
       setForm((f) => ({ ...f, supplierId: data._id, taxMode: '' }));
-    } catch (err) { setError(errorOf(err, 'Could not add this supplier')); }
+    } catch (err) { showError(err, 'Could not add this supplier'); }
   });
 
   const onLinesChange = (updater) => setLines((prev) => {
@@ -223,6 +232,9 @@ export default function BillSheet({ rid, billId, onClose, onChanged, extractionE
   return (
     <SheetShell title={bill?.invoiceNumber ? `Bill ${bill.invoiceNumber}` : 'Add bill'} subtitle={STATUS_LABEL[status]} onClose={onClose} wide>
       {error && <p role="alert" className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+      {error && existingId && (
+        <a href={`/inventory/bills?bill=${existingId}`} className="-mt-2 mb-3 inline-block text-sm text-sky-700 underline">Open the posted bill</a>
+      )}
       {checks.length > 0 && (
         <ul className="mb-3 space-y-1 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
           {checks.map((c, i) => <li key={`${i}-${c}`}>{c}</li>)}
@@ -315,7 +327,7 @@ export default function BillSheet({ rid, billId, onClose, onChanged, extractionE
           </label>
           <div className="mt-2 grid grid-cols-2 gap-2">
             <button type="button" onClick={() => setVoiding(false)} className="min-h-[44px] rounded-lg border border-slate-300">Cancel</button>
-            <button type="button" disabled={busy || !reason.trim()} onClick={onVoid} className="min-h-[44px] rounded-lg bg-red-600 font-medium text-white">Void and remove stock</button>
+            <button type="button" disabled={busy || !reason.trim()} onClick={onVoid} className="min-h-[44px] rounded-lg bg-red-600 font-medium text-white">{bill?.stockPosted === false ? 'Void bill' : 'Void and remove stock'}</button>
           </div>
         </div>
       )}
