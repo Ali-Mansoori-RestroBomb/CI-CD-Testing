@@ -53,7 +53,9 @@ test('create: needs an identity and a password; refuses a taken email; 404 for a
   assert.equal((await addOwner({ name: 'No id' })).code, 400);
   assert.equal((await run(createGroupOwner, req({ id: gid() }, { email: 'a@x.com', password: 'short' }))).code, 400);
   await GroupMember.create({ groupId: chain._id, email: 'taken@x.com', passwordHash: 'h' });
-  assert.equal((await addOwner({ email: 'taken@x.com' })).code, 409);
+  const clash = await addOwner({ email: 'taken@x.com' });
+  assert.equal(clash.code, 409);
+  assert.ok(clash.body.error && clash.body.error !== 'Something went wrong', 'the reason reaches the superadmin via res, not next(err)');
   assert.equal((await run(createGroupOwner, req({ id: String(new mongoose.Types.ObjectId()) }, { email: 'n@x.com', password: 'secret123' }))).code, 404);
 });
 
@@ -98,6 +100,16 @@ test('deactivate: allowed with a second owner — revokes sessions, audits; then
   const second = await run(deactivateGroupOwner, req({ id: gid(), oid: String(b._id) }));
   assert.equal(second.code, 409, 'the sequential half of a race leaves one owner standing');
   assert.equal((await GroupMember.findById(b._id).lean()).isActive, true);
+});
+
+test('deactivate: re-deactivating an already-inactive owner still revokes live sessions', async () => {
+  const a = (await addOwner({ email: 'a@x.com' })).body.owner;
+  await addOwner({ email: 'b@x.com' });
+  assert.equal((await run(deactivateGroupOwner, req({ id: gid(), oid: String(a._id) }))).code, 200);
+  await Session.create({ userId: a._id, userModel: 'RestaurantGroup', tokenHash: 'late' }); // a failed first revoke
+  assert.equal(await Session.countDocuments({ userId: a._id, isRevoked: false }), 1);
+  assert.equal((await run(deactivateGroupOwner, req({ id: gid(), oid: String(a._id) }))).code, 200);
+  assert.equal(await Session.countDocuments({ userId: a._id, isRevoked: false }), 0);
 });
 
 test('deactivate: the last owner of an INACTIVE chain may go', async () => {

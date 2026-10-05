@@ -61,7 +61,11 @@ export async function createGroup(req, res, next) {
     }
     await record(req, { groupId: group._id, action: 'owner.created', target: { type: 'owner', id: owner._id, label: ownerLabel(owner) } });
     res.status(201).json({ id: String(group._id), name: group.name });
-  } catch (err) { next(err); }
+  } catch (err) {
+    // app.js masks every message in production; answer identity clashes inline.
+    if (err?.status >= 400 && err.status < 500) return res.status(err.status).json({ error: err.message });
+    next(err);
+  }
 }
 
 export async function getGroup(req, res, next) {

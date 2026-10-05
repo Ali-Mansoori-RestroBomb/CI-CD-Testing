@@ -5,15 +5,6 @@ const MOUNT = '/api/v1';
 /** The role a chain executive signs in with. */
 export const GROUP_MEMBER_ROLE = 'group_member';
 
-/**
- * Enforce a chain member's ticks across the whole group console.
- *
- * Mounted once on the group router, so no per-route edits — and no route can
- * be added without the drift guard in groupModules.test.js noticing.
- *
- * The group OWNER bypasses this entirely and behaves exactly as before this
- * feature existed. Only `group_member` tokens are filtered.
- */
 export const CHAIN_TIER_OWNER = 'owner';
 export const CHAIN_TIER_MEMBER = 'member';
 
@@ -58,6 +49,15 @@ export function requireChainOwner(req, res, next) {
   });
 }
 
+/**
+ * Enforce a chain member's ticks across the whole group console.
+ *
+ * Mounted once on the group router, so no per-route edits — and no route can
+ * be added without the drift guard in groupModules.test.js noticing.
+ *
+ * A chain OWNER bypasses this entirely. The tick layer applies to every chain
+ * token that is not an owner (isChainMember), including tokens with no tier.
+ */
 export function enforceGroupPermissions(req, res, next) {
   if (!isChainMember(req.user)) return next();
 

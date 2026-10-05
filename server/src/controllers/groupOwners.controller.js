@@ -26,6 +26,12 @@ export function buildOwnerPayload(body = {}) {
   };
 }
 
+/** assertIdentityFree throws a 4xx; app.js masks every message in production, so answer it inline. */
+function answerClientError(err, res, next) {
+  if (err?.status >= 400 && err.status < 500) return res.status(err.status).json({ error: err.message });
+  return next(err);
+}
+
 const ownerFilter = (req) => ({ _id: req.params.oid, groupId: req.params.id, isOwner: true });
 const auditTarget = (o) => ({ type: 'owner', id: o._id, label: ownerLabel(o) });
 
@@ -49,7 +55,7 @@ export async function createGroupOwner(req, res, next) {
     const owner = await GroupMember.findById(created._id).select(OWNER_PRIVATE_FIELDS).lean();
     await record(req, { groupId: req.params.id, action: 'owner.created', target: auditTarget(owner) });
     res.status(201).json({ owner });
-  } catch (err) { next(err); }
+  } catch (err) { answerClientError(err, res, next); }
 }
 
 export async function updateGroupOwner(req, res, next) {
@@ -75,7 +81,7 @@ export async function updateGroupOwner(req, res, next) {
     const out = await GroupMember.findById(owner._id).select(OWNER_PRIVATE_FIELDS).lean();
     await record(req, { groupId: req.params.id, action: 'owner.updated', target: auditTarget(out) });
     res.json({ owner: out });
-  } catch (err) { next(err); }
+  } catch (err) { answerClientError(err, res, next); }
 }
 
 /**
@@ -95,7 +101,9 @@ export async function deactivateGroupOwner(req, res, next) {
     if (!owner) {
       const existing = await GroupMember.findOne(ownerFilter(req)).select(OWNER_PRIVATE_FIELDS).lean();
       if (!existing) return res.status(404).json({ error: 'Owner not found' });
-      return res.json({ owner: existing }); // already inactive — idempotent
+      // Already inactive — idempotent, but still revoke: a first attempt may have saved and then failed to revoke.
+      await revokeMemberSessions(existing._id);
+      return res.json({ owner: existing });
     }
     const group = await RestaurantGroup.findById(req.params.id).select('isActive').lean();
     if (group?.isActive !== false && (await countActiveOwners(req.params.id)) === 0) {

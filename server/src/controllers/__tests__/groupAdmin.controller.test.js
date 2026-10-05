@@ -18,8 +18,10 @@ test('createGroup rejects an email already used by a branch owner', async () => 
   const res = mkRes();
   let err;
   await createGroup(req, res, (e) => { err = e; });
-  // assertIdentityFree reports the clash through next(err), status 409.
-  assert.equal(err?.status, 409);
+  // Answered inline: app.js masks next(err) messages in production.
+  assert.equal(err, undefined);
+  assert.equal(res.code, 409);
+  assert.match(res.body.error, /already/i);
 });
 
 test('attach then detach keeps Restaurant.groupId in sync', async () => {
