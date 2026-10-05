@@ -99,6 +99,7 @@ router.post('/purchasing/orders/:poId/send', ...purchasingGuards, purchasing.sen
 router.post('/purchasing/orders/:poId/mark-sent', ...purchasingGuards, purchasing.markSent);
 router.post('/purchasing/orders/:poId/confirm', ...purchasingGuards, purchasing.confirmOrder);
 router.post('/purchasing/orders/:poId/receive', ...purchasingGuards, purchaseReceive.receiveOrder);
+router.get('/purchasing/orders/:poId/timeline', ...purchasingGuards, purchasing.getTimeline);
 
 // Supplier bills ship DARK (spec 2026-10-05 §9). `/bills/config` is declared
 // before `/bills/:billId` so "config" is never read as a bill id.
