@@ -1,3 +1,5 @@
+// Loads server/.env so the documented `cd server && node src/scripts/migrate-group-owners.js` works.
+import 'dotenv/config';
 import mongoose from 'mongoose';
 import RestaurantGroup from '../models/RestaurantGroup.js';
 import GroupMember from '../models/GroupMember.js';
