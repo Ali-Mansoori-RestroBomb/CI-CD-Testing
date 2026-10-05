@@ -114,16 +114,16 @@ export async function postInvoice({ restaurantId, invoiceId, userId }) {
   }
 
   const failed = await learnFromBill({ restaurantId, bill, lines, ingredients, landed, userId, at: bill.invoiceDate || now });
-  const warnings = failed.length
+  const warnings = !failed.length ? [] : bill.stockPosted
     ? [`Stock was added, but prices could not be updated for ${failed.length} item(s). Edit those items to fix their cost.`]
-    : [];
+    : [`Prices could not be updated for ${failed.length} item(s). Edit those items to fix their cost.`];
   return { bill: claimed, warnings };
 }
 
 /** Returns the ingredient ids whose memory/cost update failed. Never throws. */
 async function learnFromBill({ restaurantId, bill, lines, ingredients, landed, userId, at }) {
   const byId = new Map(ingredients.map((i) => [String(i._id), i]));
-  const fromReceipt = bill.source === 'po_receive'; // stock-unit lines: never teach pack/unit/price
+  const fromReceipt = bill.source === 'po_receive'; // PO-shaped lines: never teach pack/unit/price/cost
   const groups = new Map();
   for (const l of lines) {
     const k = String(l.ingredientId);
@@ -135,7 +135,9 @@ async function learnFromBill({ restaurantId, bill, lines, ingredients, landed, u
       const ing = byId.get(ingId);
       const l = group.at(-1); // last line wins, like last-price-wins on receive
       const cost = landed.get(String(l._id));
-      if (Math.abs((ing.cost || 0) - cost) >= COST_EPSILON) {
+      // A PO bill's cost was already written exactly by the receive; the bill
+      // line's price is rounded to 2 decimals and must not overwrite it.
+      if (!fromReceipt && Math.abs((ing.cost || 0) - cost) >= COST_EPSILON) {
         await Ingredient.updateOne({ _id: ingId, restaurantId }, {
           $set: { cost },
           $push: { costHistory: { $each: [{ cost, at: new Date(), source: 'invoice', performedBy: userId }], $slice: -COST_HISTORY_LIMIT } },
@@ -154,7 +156,7 @@ async function learnFromBill({ restaurantId, bill, lines, ingredients, landed, u
       const aliases = [...new Set([...learned.reverse(), ...(existing?.aliases || [])])];
       const set = {
         aliases,
-        lastPricePerStockUnit: l.stockQty > 0 ? r6(l.taxableValue / l.stockQty) : undefined,
+        lastPricePerStockUnit: !fromReceipt && l.stockQty > 0 ? r6(l.taxableValue / l.stockQty) : undefined,
         lastBilledAt: at,
         lastInvoiceId: bill._id,
         isActive: true,

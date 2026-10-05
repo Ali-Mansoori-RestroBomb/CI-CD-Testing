@@ -81,11 +81,44 @@ describe('PO tracking', () => {
     await invoicePost.postInvoice({ restaurantId: String(RID), invoiceId: String(billId), userId: String(USER) });
     const after = await Ingredient.findById(ing._id).lean();
     assert.equal(after.stock, 20);
-    assert.equal(after.cost, 52.5); // landed with GST
+    // F1: the receive already wrote the exact PO cost; a PO bill never rewrites it.
+    assert.equal(after.cost, 50);
+    assert.equal(after.costHistory.filter((h) => h.source === 'invoice').length, 0);
     const si = await SupplierItem.findOne({ ingredientId: ing._id }).lean();
-    assert.deepEqual([si.purchaseUnit, si.packSize, si.lastPrice, si.lastPricePerStockUnit, String(si.lastInvoiceId)], ['crate', 12, 600, 50, String(billId)]);
+    assert.deepEqual([si.purchaseUnit, si.packSize, si.lastPrice, si.lastPricePerStockUnit, String(si.lastInvoiceId)], ['crate', 12, 600, undefined, String(billId)]);
     const check = await ledger.verifyLedgerInvariant(RID);
     assert.equal(check.ok, true);
+  });
+
+  it('a gram item received in packs is billed in packs and posting keeps the exact PO cost', async () => {
+    const sup = await Supplier.create({ restaurantId: RID, name: 'Spice Co', gstin: '27AAACZ1234A1Z5' });
+    const ing = await Ingredient.create({ restaurantId: RID, name: 'Saffron', unit: 'g', cost: 0.034, gstRatePercent: 5, gstRateSource: 'owner' });
+    const po = await poMod.createWithNumber({ restaurantId: RID, supplierId: sup._id, status: 'sent', lines: [{ ingredientId: ing._id, name: 'Saffron', unit: 'g', purchaseUnit: 'pack', packSize: 500, orderedQty: 1000, unitCost: 0.034 }] });
+    const lineId = String(po.lines[0]._id);
+    const r = await call(receive.receiveOrder, { params: { poId: String(po._id) }, body: { receiveSeq: 0, lines: [{ lineId, arrived: 1000 }], bill: { invoiceNumber: 'SC-1' } } });
+    const billId = r.body.receipts[0].invoiceId;
+    const bill = await Bill.findById(billId).lean();
+    const l = bill.lines[0];
+    assert.deepEqual([l.billedQty, l.billedUnit, l.packSize, l.unitPrice, l.stockQty], [2, 'pack', 500, 17, 1000]);
+    await invoicePost.postInvoice({ restaurantId: String(RID), invoiceId: String(billId), userId: String(USER) });
+    const after = await Ingredient.findById(ing._id).lean();
+    assert.deepEqual([after.stock, after.cost], [1000, 0.034]);
+    const SupplierItem = (await import('../../models/v2/SupplierItem.js')).default;
+    const si = await SupplierItem.findOne({ ingredientId: ing._id }).lean();
+    assert.equal(si?.lastPricePerStockUnit, undefined);
+    const { invoiceStatusOf } = await import('../../services/v2/poTimeline.js');
+    const posted = await Bill.findById(billId).lean();
+    assert.equal(invoiceStatusOf(await PO.findById(po._id).lean(), [posted]), 'invoiced');
+    assert.equal((await ledger.verifyLedgerInvariant(RID)).ok, true);
+  });
+
+  it('a pack size that does not divide the delivery cleanly keeps the stock-unit line', async () => {
+    const sup = await Supplier.create({ restaurantId: RID, name: 'Spice Co', gstin: '27AAACZ1234A1Z5' });
+    const ing = await Ingredient.create({ restaurantId: RID, name: 'Saffron', unit: 'g', cost: 0.5, gstRatePercent: 5, gstRateSource: 'owner' });
+    const po = await poMod.createWithNumber({ restaurantId: RID, supplierId: sup._id, status: 'sent', lines: [{ ingredientId: ing._id, name: 'Saffron', unit: 'g', purchaseUnit: 'pack', packSize: 3, orderedQty: 10, unitCost: 0.5 }] });
+    const r = await call(receive.receiveOrder, { params: { poId: String(po._id) }, body: { receiveSeq: 0, lines: [{ lineId: String(po.lines[0]._id), arrived: 10 }], bill: { invoiceNumber: 'SC-2' } } });
+    const l = (await Bill.findById(r.body.receipts[0].invoiceId).lean()).lines[0];
+    assert.deepEqual([l.billedQty, l.billedUnit, l.packSize, l.unitPrice, l.stockQty], [10, 'g', 1, 0.5, 10]);
   });
 
   it('attach a bill is refused when bills are off, before anything moves', async () => {

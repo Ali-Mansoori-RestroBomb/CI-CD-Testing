@@ -74,6 +74,20 @@ describe('postInvoice', () => {
     await invariant();
   });
 
+  it('a memory failure warns without claiming stock moved when the bill moves no stock (M3)', async () => {
+    const orig = SupplierItem.updateOne;
+    SupplierItem.updateOne = async () => { throw new Error('memory down'); };
+    try {
+      const { bill } = await setup({ source: 'po_receive', stockPosted: false });
+      const r = await post(bill);
+      assert.deepEqual(r.warnings, ['Prices could not be updated for 1 item(s). Edit those items to fix their cost.']);
+      const b2 = await setup({ invoiceNumber: 'HP-2' });
+      const r2 = await post(b2.bill);
+      assert.deepEqual(r2.warnings, ['Stock was added, but prices could not be updated for 1 item(s). Edit those items to fix their cost.']);
+    } finally { SupplierItem.updateOne = orig; }
+    await invariant();
+  });
+
   it('GST stays out of cost when the outlet claims input credit', async () => {
     await Restaurant.collection.updateOne({ _id: RID }, { $set: { 'settings.inventory.purchaseGstInCost': false } });
     const { milk, bill } = await setup();
@@ -152,12 +166,14 @@ describe('postInvoice', () => {
     assert.equal((await Ingredient.findById(milk._id).lean()).stock, 0);
   });
 
-  it('stockPosted:false (PO receive bill) updates cost and memory but moves no stock', async () => {
+  it('stockPosted:false (PO receive bill) updates memory but neither cost nor stock (F1: the receive wrote the exact cost)', async () => {
     const { milk, bill } = await setup({ stockPosted: false, source: 'po_receive' });
     await post(bill);
     const ing = await Ingredient.findById(milk._id).lean();
-    assert.deepEqual([ing.stock, ing.cost], [0, 52.5]);
+    assert.deepEqual([ing.stock, ing.cost, ing.costHistory.length], [0, 50, 0]);
     assert.equal(await StockLog.countDocuments({}), 0);
+    const si = await SupplierItem.findOne({ supplierId: SUP, ingredientId: milk._id }).lean();
+    assert.deepEqual([si.lastPricePerStockUnit, si.mrp, si.gstRatePercent, String(si.lastInvoiceId)], [undefined, 720, 5, String(bill._id)]);
   });
 
   it('a cross-tenant id is not found', async () => {
