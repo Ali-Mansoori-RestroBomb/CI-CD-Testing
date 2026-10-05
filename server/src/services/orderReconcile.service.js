@@ -47,7 +47,14 @@ export async function reconcileOrder(order, restaurant, payload) {
     if (!want) {
       // removed → void + restore full qty
       const originalQty = item.quantity;
-      item.billAdjustment = { ...(item.billAdjustment || {}), voided: true, reason: 'other', reasonNote: 'reconcile_remove', originalQty: item.quantity, originalPrice: item.price };
+      // toObject(), not a spread: every line carries billAdjustment { voided: false }
+      // by default, and spreading that Mongoose nested object copies an unset
+      // `refund` along with it, which save() rejects ("Cast to Object failed …
+      // billAdjustment.refund"). Same pattern as table.controller's bill adjust.
+      const prevAdj = item.billAdjustment && typeof item.billAdjustment.toObject === 'function'
+        ? item.billAdjustment.toObject()
+        : { ...(item.billAdjustment || {}) };
+      item.billAdjustment = { ...prevAdj, voided: true, reason: 'other', reasonNote: 'reconcile_remove', originalQty: item.quantity, originalPrice: item.price };
       itemChanges.push({ field: 'removed', from: `${item.name}×${originalQty}`, to: null });
       try {
         await routeOrderRestore(

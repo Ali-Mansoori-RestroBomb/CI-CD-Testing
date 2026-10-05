@@ -596,6 +596,46 @@ describe('OrderSupplies — Feature B: autofill PO items from supplier', () => {
     });
   });
 
+  it('9 Teas #22: autofilled rows left blank are NOT sent — the PO holds only what was ordered', async () => {
+    mockAxiosGet.mockImplementation((url) => {
+      if (url.includes('purchase-orders')) return Promise.resolve({ data: { orders: MOCK_POS } });
+      if (url.includes('ingredients'))
+        return Promise.resolve({
+          data: [
+            { _id: 'ing-1', name: 'Flour', unit: 'kg', supplierId: 'sup-1' },
+            { _id: 'ing-2', name: 'Sugar', unit: 'kg', supplierId: 'sup-1' },
+            { _id: 'ing-3', name: 'Salt', unit: 'kg', supplierId: 'sup-1' },
+          ],
+        });
+      if (url.includes('suppliers')) return Promise.resolve({ data: MOCK_SUPPLIERS });
+      return Promise.resolve({ data: [] });
+    });
+    mockAxiosPost.mockResolvedValue({ data: {} });
+
+    render(<OrderSupplies />);
+    await waitFor(() => expect(screen.getByText('PO-0001')).toBeDefined());
+    fireEvent.click(screen.getByRole('button', { name: /new purchase order/i }));
+    fireEvent.change(screen.getAllByRole('combobox')[0], { target: { value: 'sup-1' } });
+    fireEvent.click(await waitFor(() => screen.getByRole('button', { name: /add this supplier.s items/i })));
+
+    const qtyInputs = await waitFor(() => {
+      const els = screen.getAllByLabelText(/ordered quantity/i);
+      expect(els.length).toBe(3);
+      return els;
+    });
+    // Owner orders only Sugar.
+    fireEvent.change(qtyInputs[1], { target: { value: '5' } });
+    fireEvent.click(screen.getByRole('button', { name: /^create po$/i }));
+
+    await waitFor(() => {
+      const poPosts = mockAxiosPost.mock.calls.filter(([url]) => url.includes('purchase-orders'));
+      expect(poPosts.length).toBe(1);
+      expect(poPosts[0][1].items).toEqual([
+        expect.objectContaining({ ingredientId: 'ing-2', orderedQty: 5 }),
+      ]);
+    });
+  });
+
   it('disables the autofill button when the supplier has no mapped ingredients', async () => {
     // Override ingredients so none are mapped to sup-1
     mockAxiosGet.mockImplementation((url) => {
@@ -795,6 +835,26 @@ describe('ReceiveModal — purchase-unit toggle', () => {
       const body = document.body.textContent;
       expect(body).toContain('boxes');
     });
+  });
+
+  it('9 Teas #12: dialog is height-capped, item list scrolls, Confirm stays outside the scroll region', async () => {
+    setupPackSizeMocks();
+    render(<OrderSupplies />);
+
+    await waitFor(() => expect(screen.getByText('PO-PACK')).toBeDefined());
+    fireEvent.click(screen.getByRole('button', { name: /receive/i }));
+
+    const dialog = await waitFor(() => screen.getByRole('dialog', { name: /receive items/i }));
+    expect(dialog.className).toMatch(/max-h-/);
+    expect(dialog.className).toMatch(/flex-col/);
+
+    const row = screen.getByLabelText(/Received qty for Milk Powder/i);
+    const scroller = row.closest('.overflow-y-auto');
+    expect(scroller).not.toBeNull();
+    expect(dialog.contains(scroller)).toBe(true);
+
+    const confirm = screen.getByRole('button', { name: /confirm received/i });
+    expect(scroller.contains(confirm)).toBe(false);
   });
 
   it('receiving 2 (in purchase units) shows "= 19.2 kg" conversion preview', async () => {

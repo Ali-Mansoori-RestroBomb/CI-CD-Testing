@@ -1,5 +1,5 @@
 import { useEffect, useState, useMemo, useCallback } from 'react';
-import { getOpsToday, tickOpsEntry, uploadOpsPhoto, listOpsTasks, createOpsTask, updateOpsTask, submitOpsTask, reviewOpsTask, getOpsReport, listOpsAwards, createOpsAward } from '../../api/ops.js';
+import { getOpsToday, tickOpsEntry, undoOpsEntry, uploadOpsPhoto, listOpsTasks, createOpsTask, updateOpsTask, submitOpsTask, reviewOpsTask, getOpsReport, listOpsAwards, createOpsAward } from '../../api/ops.js';
 import { listStaffNames } from '../../api/staff.js';
 import { useAuthStore } from '../../store/authStore.js';
 import Card from '../../components/ui/Card.jsx';
@@ -15,6 +15,7 @@ import TaskList from '../../components/ops/TaskList.jsx';
 import TaskComposer from '../../components/ops/TaskComposer.jsx';
 import ComplianceReport from '../../components/ops/ComplianceReport.jsx';
 import TaskStandards from '../../components/ops/TaskStandards.jsx';
+import PhotoPicker from '../../components/ops/PhotoPicker.jsx';
 import { groupIntoSections } from '../../utils/opsSections.js';
 
 const todayYmd = () => new Date().toLocaleDateString('en-CA'); // browser-local 'YYYY-MM-DD'
@@ -67,10 +68,25 @@ function IconPhoto() {
   );
 }
 
+/** Icon: a counter-clockwise arrow, for undoing a tick. */
+function IconUndo() {
+  return (
+    <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+      <path strokeLinecap="round" strokeLinejoin="round" d="M9 14L4 9l5-5M4 9h10.5a5.5 5.5 0 010 11H11" />
+    </svg>
+  );
+}
+
+/** A done entry's photos, whichever shape the server sent (photoUrls, or a legacy lone photoUrl). */
+function entryPhotos(entry) {
+  if (Array.isArray(entry.photoUrls) && entry.photoUrls.length) return entry.photoUrls;
+  return entry.photoUrl ? [entry.photoUrl] : [];
+}
+
 /** One task row inside a section card — label, who it's for, status, and the tick control. */
-function TaskRow({ entry, onComplete, submitting, rowError, showProcessName }) {
+function TaskRow({ entry, onComplete, onUndo, submitting, rowError, showProcessName }) {
   const [note, setNote] = useState('');
-  const [photoFile, setPhotoFile] = useState(null);
+  const [photoFiles, setPhotoFiles] = useState([]);
   const isDone = entry.status === 'done';
   // `autoSource`, not `auto` (task-7 review, Important 2): `auto` only ever
   // turns true once the system has actually fired, so a task fed by a signal
@@ -86,10 +102,16 @@ function TaskRow({ entry, onComplete, submitting, rowError, showProcessName }) {
   // something real to break: see task-7-report.md.
   const canTick = !isDone && !entry.autoSource;
   const noteId = `ops-note-${entry.taskId}`;
-  const photoId = `ops-photo-${entry.taskId}`;
+  const photos = entryPhotos(entry);
+
+  // Once the tick lands, drop what was staged — otherwise an Undo would
+  // reopen the row still holding the very photo it was undone to replace.
+  useEffect(() => {
+    if (isDone) { setNote(''); setPhotoFiles([]); }
+  }, [isDone]);
 
   const handleClick = () => {
-    onComplete(entry, { note: note.trim(), photoFile });
+    onComplete(entry, { note: note.trim(), photoFiles });
   };
 
   return (
@@ -126,18 +148,26 @@ function TaskRow({ entry, onComplete, submitting, rowError, showProcessName }) {
             photo again — defeating the point of a proof a manager can check
             up on later. A thumbnail link is enough; the full image lives at
             the URL a click opens. */}
-        {isDone && entry.proof === 'photo' && entry.photoUrl && (
-          <a
-            href={entry.photoUrl}
-            target="_blank"
-            rel="noreferrer"
-            className="mt-2 inline-flex items-center gap-2 rounded-lg border border-gray-200 p-1 hover:border-primary-300"
-          >
-            <img src={entry.photoUrl} alt={`Proof photo for ${entry.label}`} className="h-14 w-14 rounded object-cover" />
-            <span className="inline-flex items-center gap-1 pr-2 text-xs font-medium text-primary-700">
-              <IconPhoto /> View photo
-            </span>
-          </a>
+        {isDone && entry.proof === 'photo' && photos.length > 0 && (
+          <div className="mt-2 flex flex-wrap gap-2">
+            {photos.map((url, i) => {
+              const n = photos.length > 1 ? ` ${i + 1}` : '';
+              return (
+                <a
+                  key={url}
+                  href={url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-2 rounded-lg border border-gray-200 p-1 hover:border-primary-300"
+                >
+                  <img src={url} alt={`Proof photo${n} for ${entry.label}`} className="h-14 w-14 rounded object-cover" />
+                  <span className="inline-flex items-center gap-1 pr-2 text-xs font-medium text-primary-700">
+                    <IconPhoto /> View photo{n}
+                  </span>
+                </a>
+              );
+            })}
+          </div>
         )}
 
         {canTick && entry.proof === 'note' && (
@@ -155,14 +185,7 @@ function TaskRow({ entry, onComplete, submitting, rowError, showProcessName }) {
         )}
         {canTick && entry.proof === 'photo' && (
           <div className="mt-2">
-            <label htmlFor={photoId} className="block text-xs font-medium text-gray-600">Photo</label>
-            <input
-              id={photoId}
-              type="file"
-              accept="image/*"
-              onChange={(e) => setPhotoFile(e.target.files?.[0] || null)}
-              className="mt-1 block w-full text-sm text-gray-600 file:mr-3 file:rounded-lg file:border-0 file:bg-gray-100 file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-gray-700 hover:file:bg-gray-200"
-            />
+            <PhotoPicker files={photoFiles} onChange={setPhotoFiles} disabled={submitting} />
           </div>
         )}
 
@@ -173,7 +196,24 @@ function TaskRow({ entry, onComplete, submitting, rowError, showProcessName }) {
 
       <div className="shrink-0">
         {isDone ? (
-          <Badge variant="success">Done</Badge>
+          <div className="flex flex-col items-stretch gap-2 sm:items-end">
+            <Badge variant="success">Done</Badge>
+            {/* 9T-23: take back a wrong tick or a wrong photo. Offered only
+                when the server says THIS caller may (today's run, their own
+                tick or a manager) — `canUndo` comes from the same rule the
+                undo endpoint enforces. */}
+            {entry.canUndo && onUndo && (
+              <button
+                type="button"
+                onClick={() => onUndo(entry)}
+                disabled={submitting}
+                aria-label={`Undo ${entry.label}`}
+                className="inline-flex min-h-[36px] items-center justify-center gap-1 rounded-lg border border-gray-300 px-3 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+              >
+                <IconUndo /> Undo
+              </button>
+            )}
+          </div>
         ) : entry.autoSource ? (
           <Badge variant="info">Automatic</Badge>
         ) : (
@@ -295,14 +335,17 @@ export default function OpsPage() {
       .finally(() => setBusyTaskId(null));
   };
 
-  const handleSubmitTask = async (taskId, { note, photoFile }) => {
+  const handleSubmitTask = async (taskId, { note, photoFiles = [] }) => {
     setBusyTaskId(taskId);
     setTaskError('');
     try {
       // The photo goes through the SAME endpoint the checklist uses — no
       // second upload path, and no second place for the multipart header to
       // be got wrong.
-      const photoUrls = photoFile ? [(await uploadOpsPhoto(restaurantId, photoFile)).url] : [];
+      // One at a time: a phone on shop wifi uploading six 4 MB photos at once
+      // is where these calls time out.
+      const photoUrls = [];
+      for (const f of photoFiles) photoUrls.push((await uploadOpsPhoto(restaurantId, f)).url);
       await submitOpsTask(restaurantId, taskId, { note, photoUrls });
       loadTasks();
     } catch (err) {
@@ -392,7 +435,7 @@ export default function OpsPage() {
     [runs],
   );
 
-  const handleComplete = async (entry, { note, photoFile }) => {
+  const handleComplete = async (entry, { note, photoFiles = [] }) => {
     const key = `${entry.runId}:${entry.taskId}`;
     setRowErrors((prev) => ({ ...prev, [key]: '' }));
     setSubmitting((prev) => ({ ...prev, [key]: true }));
@@ -400,9 +443,10 @@ export default function OpsPage() {
       let body = {};
       if (entry.proof === 'note') {
         body = { note };
-      } else if (entry.proof === 'photo' && photoFile) {
-        const { url } = await uploadOpsPhoto(restaurantId, photoFile);
-        body = { photoUrl: url };
+      } else if (entry.proof === 'photo' && photoFiles.length) {
+        const photoUrls = [];
+        for (const f of photoFiles) photoUrls.push((await uploadOpsPhoto(restaurantId, f)).url);
+        body = { photoUrls };
       }
       const res = await tickOpsEntry(restaurantId, entry.runId, entry.taskId, body);
       const updated = res?.entry || {};
@@ -416,13 +460,41 @@ export default function OpsPage() {
               doneByName: updated.doneByName ?? e.doneByName,
               doneAt: updated.doneAt ?? new Date().toISOString(),
               note: body.note ?? e.note,
-              photoUrl: body.photoUrl ?? e.photoUrl,
+              photoUrls: updated.photoUrls ?? body.photoUrls ?? e.photoUrls,
+              photoUrl: updated.photoUrl ?? body.photoUrls?.[0] ?? e.photoUrl,
+              canUndo: updated.canUndo ?? true,
             }
           )),
         }
       )));
     } catch (err) {
-      setRowErrors((prev) => ({ ...prev, [key]: err?.response?.data?.error || 'Could not complete this task.' }));
+      const msg = err?.response?.status === 413
+        ? 'A photo is too large to upload. Try again with fewer or smaller photos.'
+        : err?.response?.data?.error || 'Could not complete this task.';
+      setRowErrors((prev) => ({ ...prev, [key]: msg }));
+    } finally {
+      setSubmitting((prev) => ({ ...prev, [key]: false }));
+    }
+  };
+
+  const handleUndo = async (entry) => {
+    const key = `${entry.runId}:${entry.taskId}`;
+    setRowErrors((prev) => ({ ...prev, [key]: '' }));
+    setSubmitting((prev) => ({ ...prev, [key]: true }));
+    try {
+      await undoOpsEntry(restaurantId, entry.runId, entry.taskId);
+      setRuns((prev) => prev.map((run) => (
+        run.id !== entry.runId ? run : {
+          ...run,
+          entries: run.entries.map((e) => (
+            e.taskId !== entry.taskId ? e : {
+              ...e, status: 'pending', doneByName: '', doneAt: null, note: '', photoUrl: '', photoUrls: [], canUndo: false,
+            }
+          )),
+        }
+      )));
+    } catch (err) {
+      setRowErrors((prev) => ({ ...prev, [key]: err?.response?.data?.error || 'Could not undo this task.' }));
     } finally {
       setSubmitting((prev) => ({ ...prev, [key]: false }));
     }
@@ -608,6 +680,7 @@ export default function OpsPage() {
                             submitting={!!submitting[`${entry.runId}:${entry.taskId}`]}
                             rowError={rowErrors[`${entry.runId}:${entry.taskId}`]}
                             onComplete={handleComplete}
+                            onUndo={handleUndo}
                             showProcessName={showProcessName}
                           />
                         ))}

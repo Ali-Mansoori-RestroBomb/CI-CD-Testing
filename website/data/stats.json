@@ -1,8 +1,9 @@
 {
-  "outletsLive": 21,
-  "ordersProcessed": 17737,
-  "billsGenerated": 16373,
+  "outletsLive": 28,
+  "outletsLiveCounted": 23,
+  "ordersProcessed": 69800,
+  "billsGenerated": 65061,
   "outletsOnAPlan": 30,
-  "brandsLive": 18,
-  "fetchedAt": "2026-08-15T08:56:10.376Z"
+  "brandsLive": 20,
+  "fetchedAt": "2026-10-01T11:11:25.287Z"
 }

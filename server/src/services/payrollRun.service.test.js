@@ -12,6 +12,7 @@ import { MongoMemoryServer } from 'mongodb-memory-server';
 import DailyAttendance from '../models/DailyAttendance.js';
 import StaffAdjustment from '../models/StaffAdjustment.js';
 import Restaurant from '../models/Restaurant.js';
+import Staff from '../models/Staff.js';
 import { recoveryFor, buildDraft } from './payrollRun.service.js';
 import {
   PERIOD, utc, wipe, seedRestaurant, seedPerson, seedLockedDays, seedWholeMonth,
@@ -156,6 +157,96 @@ describe('buildDraft — the month', () => {
     assert.ok(flagged, 'an incomplete row must reach the run as a blocker');
     assert.equal(new Date(flagged.date).toISOString().slice(0, 10), '2026-09-12');
     assert.equal(String(flagged.staffId), String(staffId));
+  });
+});
+
+describe('buildDraft — deleted and deactivated staff', () => {
+  // Removed before `remove` started stamping exitedOn: the employment has no
+  // exit and the register rows just stop. That used to read as partial
+  // attendance for ever — a blocker nobody could clear.
+  test('removed before exits were stamped: paid to the last day worked, and blocks nothing', async () => {
+    const { staffId: here } = await seedPerson(rid, 'Here');
+    const { staffId: deleted } = await seedPerson(rid, 'Deleted');
+    const days = {};
+    for (let d = 1; d <= 30; d += 1) days[d] = d <= 10 ? [{ staffId: here }, { staffId: deleted }] : [{ staffId: here }];
+    await seedLockedDays(rid, days);
+    await Staff.deleteOne({ _id: deleted });
+
+    const draft = await buildDraft({ restaurantId: rid, period: PERIOD });
+    const line = lineFor(draft, deleted);
+    assert.equal(line.payable, true);
+    assert.equal(line.earnings.base, 10000, '10 of 30 days at 30000');
+    assert.deepEqual(draft.blockers, []);
+  });
+
+  test('removed, with no register rows this month: not a line', async () => {
+    const { staffId: here } = await seedPerson(rid, 'Here');
+    const { staffId: deleted } = await seedPerson(rid, 'Deleted');
+    await seedWholeMonth(rid, [here]);
+    await Staff.deleteOne({ _id: deleted });
+
+    const draft = await buildDraft({ restaurantId: rid, period: PERIOD });
+    assert.equal(lineFor(draft, deleted), undefined);
+    assert.deepEqual(draft.blockers, []);
+  });
+
+  test('a DEACTIVATED person is paid up to their deactivation day, and is not blocked by the days after', async () => {
+    const { staffId } = await seedPerson(rid, 'Left');
+    const { staffId: here } = await seedPerson(rid, 'Here');
+    const days = {};
+    for (let d = 1; d <= 30; d += 1) days[d] = d <= 12 ? [{ staffId }, { staffId: here }] : [{ staffId: here }];
+    await seedLockedDays(rid, days);
+    await Staff.updateOne({ _id: staffId }, {
+      $set: { isActive: false, deactivatedAt: new Date('2026-09-12T15:00:00+05:30') },
+    });
+
+    const draft = await buildDraft({ restaurantId: rid, period: PERIOD });
+    const line = lineFor(draft, staffId);
+    assert.equal(line.payable, true, 'twelve locked days of twelve employed is complete');
+    assert.equal(line.earnings.base, 12000, '12 of 30 days at 30000');
+    assert.deepEqual(draft.blockers, []);
+  });
+
+  test("deactivated before that day's register opened: the last day worked is the day before", async () => {
+    const { staffId } = await seedPerson(rid, 'Left');
+    const { staffId: here } = await seedPerson(rid, 'Here');
+    const days = {};
+    for (let d = 1; d <= 30; d += 1) days[d] = d <= 11 ? [{ staffId }, { staffId: here }] : [{ staffId: here }];
+    await seedLockedDays(rid, days);
+    await Staff.updateOne({ _id: staffId }, {
+      $set: { isActive: false, deactivatedAt: new Date('2026-09-12T07:00:00+05:30') },
+    });
+
+    const line = lineFor(await buildDraft({ restaurantId: rid, period: PERIOD }), staffId);
+    assert.equal(line.payable, true);
+    assert.equal(line.earnings.base, 11000);
+  });
+
+  test('deactivated before the month began is not a line at all', async () => {
+    const { staffId } = await seedPerson(rid, 'Long gone', { joinedOn: utc(1, 2025, 1) });
+    const { staffId: here } = await seedPerson(rid, 'Here');
+    await seedWholeMonth(rid, [here]);
+    await Staff.updateOne({ _id: staffId }, {
+      $set: { isActive: false, deactivatedAt: new Date('2026-08-20T12:00:00+05:30') },
+    });
+
+    const draft = await buildDraft({ restaurantId: rid, period: PERIOD });
+    assert.equal(lineFor(draft, staffId), undefined);
+    assert.deepEqual(draft.blockers, []);
+  });
+
+  test('an earlier recorded exit date wins over a later deactivation', async () => {
+    const { staffId } = await seedPerson(rid, 'Left', { exitedOn: utc(5) });
+    const days = {};
+    for (let d = 1; d <= 30; d += 1) days[d] = d <= 5 ? [{ staffId }] : [];
+    await seedLockedDays(rid, days);
+    await Staff.updateOne({ _id: staffId }, {
+      $set: { isActive: false, deactivatedAt: new Date('2026-09-12T15:00:00+05:30') },
+    });
+
+    const line = lineFor(await buildDraft({ restaurantId: rid, period: PERIOD }), staffId);
+    assert.equal(line.earnings.base, 5000);
+    assert.equal(line.payable, true);
   });
 });
 

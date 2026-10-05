@@ -33,6 +33,7 @@ import Button from '../../../components/ui/Button.jsx';
 import Card from '../../../components/ui/Card.jsx';
 import Badge from '../../../components/ui/Badge.jsx';
 import Skeleton from '../../../components/ui/Skeleton.jsx';
+import { stockStatus } from './stockStatus.js';
 
 /* ─── Inline SVG icons ───────────────────────────────────────────────────── */
 
@@ -134,19 +135,22 @@ function daysUntilExpiry(dateStr) {
   return Math.ceil(diff / (1000 * 60 * 60 * 24));
 }
 
+// Classification is the shared rule in ./stockStatus.js (mirrors the server's
+// utils/restockStatus.js, which drives the Restock tile count) — BUG-014.
+
 /**
- * Classify an ingredient row.
- * Returns 'out' | 'low' | null.
- * An item qualifies if:
- *   - currentStock === 0  (clearly out, regardless of par)
- *   - minimumStock > 0 and currentStock < minimumStock (below par)
- *   - minimumStock === 0 and suggestedMinimumStock exists (no par set but brain flagged it)
+ * No par set, but the Brain has suggested one. Not OUT/LOW under the shared
+ * rule (same as inventory v2: no par ⇒ never low), so it is not counted as
+ * "needs restocking" — but the owner still needs to see it here to accept the
+ * suggestion, so it gets its own section.
  */
-function stockStatus(item) {
-  if (item.currentStock === 0) return 'out';
-  if (item.minimumStock > 0 && item.currentStock < item.minimumStock) return 'low';
-  if (item.minimumStock === 0 && item.suggestedMinimumStock) return 'low';
-  return null;
+function needsPar(item) {
+  return (
+    stockStatus(item) === null &&
+    item.currentStock != null &&
+    !(item.minimumStock > 0) &&
+    item.suggestedMinimumStock > 0
+  );
 }
 
 function deficit(item) {
@@ -183,48 +187,55 @@ function BelowParRow({ item, onAcceptPar, acceptingId }) {
   const isAccepting = acceptingId === item._id;
   const { suggestedOrderQty, fromBrain, hasTarget } = suggestedOrder(item);
 
+  // One shared column template for every row (lg+; stacked below that): name | fixed-width stats |
+  // suggestion + accept. Each row used to be a free flex row whose columns sized
+  // to their own content, so Current/Par/Deficit and the suggestion text started
+  // at a different x on every line, and rows with an Accept button pushed the
+  // rest sideways.
   return (
     <div
-      className="flex flex-col gap-3 border-b border-gray-100 px-4 py-3.5 last:border-0 sm:flex-row sm:items-center sm:gap-4"
+      className="flex flex-col gap-3 border-b border-gray-100 px-4 py-3.5 last:border-0 lg:grid lg:grid-cols-[minmax(0,1fr)_15rem_minmax(0,1fr)] lg:items-center lg:gap-4"
       data-testid={`restock-row-${item._id}`}
     >
       {/* Name + badges */}
-      <div className="flex min-w-0 flex-1 items-center gap-2">
-        <span className="truncate font-medium text-gray-900">{item.name}</span>
-        {status === 'out' ? (
-          <Badge variant="danger">OUT</Badge>
-        ) : (
-          <Badge variant="warning">LOW</Badge>
-        )}
+      <div className="flex min-w-0 items-start gap-2">
+        <span className="min-w-0 break-words font-medium text-gray-900" title={item.name}>{item.name}</span>
+        <span className="shrink-0">
+          {status === 'out' ? (
+            <Badge variant="danger">OUT</Badge>
+          ) : status === 'low' ? (
+            <Badge variant="warning">LOW</Badge>
+          ) : (
+            <Badge variant="neutral">NO PAR</Badge>
+          )}
+        </span>
       </div>
 
-      {/* Stock stats */}
-      <div className="flex items-center gap-4 text-sm">
-        {/* current vs par */}
-        <div className="flex flex-col items-center leading-tight">
+      {/* Stock stats — current vs par, then deficit; fixed 3-col grid so the
+          figures line up row to row */}
+      <div className="grid max-w-sm grid-cols-3 gap-3 text-sm lg:max-w-none">
+        <div className="flex min-w-0 flex-col leading-tight">
           <span className="text-xs text-gray-400">Current</span>
-          <span className={`font-semibold tabular-nums ${status === 'out' ? 'text-red-600' : 'text-amber-600'}`}>
+          <span className={`font-semibold tabular-nums ${status === 'out' ? 'text-red-600' : status === 'low' ? 'text-amber-600' : 'text-gray-700'}`}>
             {item.currentStock} {item.unit}
           </span>
         </div>
-        <div className="text-gray-300">/</div>
-        <div className="flex flex-col items-center leading-tight">
+        <div className="flex min-w-0 flex-col leading-tight">
           <span className="text-xs text-gray-400">Par</span>
           <span className="font-semibold tabular-nums text-gray-700">
             {item.minimumStock > 0 ? `${item.minimumStock} ${item.unit}` : 'Not set'}
           </span>
         </div>
-        {/* deficit */}
-        <div className="flex flex-col items-center leading-tight">
+        <div className="flex min-w-0 flex-col leading-tight">
           <span className="text-xs text-gray-400">Deficit</span>
           <span className="font-semibold tabular-nums text-gray-900">
-            {def} {item.unit}
+            {status ? `${def} ${item.unit}` : '—'}
           </span>
         </div>
       </div>
 
-      {/* Suggested order quantity */}
-      <div className="flex flex-col items-start leading-tight min-w-0">
+      {/* Suggested order quantity + accept-par action, stacked in one column */}
+      <div className="flex min-w-0 flex-col items-start gap-2 leading-tight">
         {hasTarget && suggestedOrderQty > 0 ? (
           fromBrain ? (
             /* AI-derived: violet brain icon + tooltip */
@@ -260,26 +271,26 @@ function BelowParRow({ item, onAcceptPar, acceptingId }) {
             Set a reorder level to get order suggestions
           </span>
         ) : null}
-      </div>
 
-      {/* Accept par action */}
-      {hasSuggestion && (
-        <div className="flex items-center gap-2">
-          <span className="text-xs text-gray-500">
-            Suggested par: <strong>{item.suggestedMinimumStock} {item.unit}</strong>
-          </span>
-          <button
-            type="button"
-            disabled={isAccepting}
-            onClick={() => onAcceptPar(item._id)}
-            className="inline-flex items-center gap-1 rounded-md border border-primary-200 bg-primary-50 px-2.5 py-1 text-xs font-medium text-primary-700 transition duration-150 hover:bg-primary-100 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-1 disabled:opacity-60 cursor-pointer"
-            aria-label={`Accept suggested par for ${item.name}`}
-          >
-            <IconCheck />
-            Accept suggested par
-          </button>
-        </div>
-      )}
+        {/* Accept par action */}
+        {hasSuggestion && (
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+            <span className="text-xs text-gray-500">
+              Suggested par: <strong>{item.suggestedMinimumStock} {item.unit}</strong>
+            </span>
+            <button
+              type="button"
+              disabled={isAccepting}
+              onClick={() => onAcceptPar(item._id)}
+              className="inline-flex items-center gap-1 rounded-md border border-primary-200 bg-primary-50 px-2.5 py-1 text-xs font-medium text-primary-700 transition duration-150 hover:bg-primary-100 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-1 disabled:opacity-60 cursor-pointer"
+              aria-label={`Accept suggested par for ${item.name}`}
+            >
+              <IconCheck />
+              Accept suggested par
+            </button>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -289,13 +300,13 @@ function ExpiringRow({ item }) {
   const urgent = days !== null && days <= 2;
 
   return (
-    <div className="flex items-center gap-4 border-b border-gray-100 px-4 py-3.5 last:border-0">
-      <span className="flex-1 truncate font-medium text-gray-900">{item.name}</span>
-      <span className="text-sm tabular-nums text-gray-600">
+    <div className="flex items-center gap-3 border-b border-gray-100 px-4 py-3.5 last:border-0 sm:gap-4">
+      <span className="min-w-0 flex-1 break-words font-medium text-gray-900" title={item.name}>{item.name}</span>
+      <span className="shrink-0 text-sm tabular-nums text-gray-600">
         {item.currentStock} {item.unit}
       </span>
       {days !== null && (
-        <Badge variant={urgent ? 'danger' : 'warning'}>
+        <Badge variant={urgent ? 'danger' : 'warning'} className="shrink-0">
           {days <= 0 ? 'Expired' : days === 1 ? '1 day left' : `${days} days left`}
         </Badge>
       )}
@@ -344,15 +355,17 @@ export default function Restock() {
       return sa - sb;
     });
 
+  const parSuggestionItems = allItems.filter(needsPar);
+
   const expiringItems = allItems.filter((item) => {
     const days = daysUntilExpiry(item.expiryDate);
     return days !== null && days <= 7;
   });
 
   /* Bulk accept condition: ≥1 item with minimumStock === 0 AND suggestedMinimumStock exists */
-  const hasBulkSuggestions = belowParItems.some(
-    (item) => item.minimumStock === 0 && item.suggestedMinimumStock
-  );
+  const hasBulkSuggestions =
+    parSuggestionItems.length > 0 ||
+    belowParItems.some((item) => item.minimumStock === 0 && item.suggestedMinimumStock);
 
   /* Handlers */
   const handleAcceptPar = async (ingredientId) => {
@@ -382,6 +395,13 @@ export default function Restock() {
       const qty = suggestedOrderQty > 0 ? suggestedOrderQty : deficit(item);
       return { ingredientId: item._id, name: item.name, qty };
     });
+    // No-par items below the Brain's suggested level still belong on the order.
+    for (const item of parSuggestionItems) {
+      const { suggestedOrderQty } = suggestedOrder(item);
+      if (suggestedOrderQty > 0) {
+        prefillItems.push({ ingredientId: item._id, name: item.name, qty: suggestedOrderQty });
+      }
+    }
     navigate('/inventory/order', { state: { prefillItems } });
   };
 
@@ -410,7 +430,7 @@ export default function Restock() {
             : `${belowParItems.length} item${belowParItems.length === 1 ? '' : 's'} need restocking`
         }
         actions={
-          belowParItems.length > 0 ? (
+          belowParItems.length > 0 || parSuggestionItems.length > 0 ? (
             <Button
               variant="primary"
               onClick={handleStartOrder}
@@ -496,6 +516,32 @@ export default function Restock() {
               <div className="py-6 text-center">
                 <p className="font-medium text-gray-700">All stock is above par</p>
                 <p className="mt-1 text-sm text-gray-500">No items need restocking right now.</p>
+              </div>
+            </Card>
+          )}
+
+          {/* ── No par set, Brain has a suggestion ─────────────────────────
+              Not counted as "need restocking" (no par ⇒ never low, same as
+              inventory v2), but listed so the suggestion can be accepted. */}
+          {parSuggestionItems.length > 0 && (
+            <Card padding="none" className="mb-5">
+              <div className="flex items-center gap-2 border-b border-gray-100 px-4 py-3">
+                <span className="text-primary-600">
+                  <IconSpark />
+                </span>
+                <h2 className="font-semibold text-gray-800 text-sm">
+                  No par set ({parSuggestionItems.length})
+                </h2>
+              </div>
+              <div>
+                {parSuggestionItems.map((item) => (
+                  <BelowParRow
+                    key={item._id}
+                    item={item}
+                    onAcceptPar={handleAcceptPar}
+                    acceptingId={acceptingId}
+                  />
+                ))}
               </div>
             </Card>
           )}

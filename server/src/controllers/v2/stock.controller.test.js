@@ -67,6 +67,13 @@ describe('listStock', () => {
     assert.equal(res.body.rows[0].status, 'ok');
   });
 
+  it('(b2) float noise from a delta write does not lift an at-par item out of low', async () => {
+    await make({ name: 'Syrup', stock: 4.94 - 1.94, par: 3 });
+    const res = mockRes();
+    await ctrl.listStock(mockReq(), res, (e) => { throw e; });
+    assert.equal(res.body.rows[0].status, 'low');
+  });
+
   it('(c) out sorts before low, low before ok, then by name', async () => {
     await make({ name: 'Zucchini', stock: 0, par: 1 });
     await make({ name: 'Apple', stock: 50, par: 1 });

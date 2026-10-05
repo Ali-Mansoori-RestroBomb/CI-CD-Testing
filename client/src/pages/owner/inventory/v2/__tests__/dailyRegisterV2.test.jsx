@@ -13,7 +13,8 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { render, screen, waitFor, within, act, fireEvent } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 
 const mockGet = vi.fn();
@@ -198,5 +199,144 @@ describe('DailyRegisterV2', () => {
       await waitFor(() => expect(mockGet).toHaveBeenCalled());
       expect(mockGet.mock.calls[0][0]).toContain('/register/2026-07-07');
     });
+  });
+});
+
+// Task 5: filters, headings, auto-close notice/summary, midnight rollover.
+const reg = (over = {}) => ({
+  date: '2026-09-29', status: 'draft', autoCloseTime: '03:00', autoClosedAt: null, autoSummary: null,
+  locations: ['unassigned'],
+  summary: { due: 3, total: 3, counted: 1, amber: 0, red: 1 },
+  rows: [
+    { ingredientId: 'a', name: 'Atta', unit: 'kg', location: 'unassigned', counted: null, expected: 5, band: null, varianceReason: null },
+    { ingredientId: 'b', name: 'Butter', unit: 'kg', location: 'unassigned', counted: 1, expected: 3, variance: 2, variancePercent: null, band: 'red', varianceReason: null },
+    { ingredientId: 'c', name: 'Cheese', unit: 'kg', location: 'unassigned', counted: null, expected: 2, band: null, varianceReason: null },
+  ],
+  ...over,
+});
+
+describe('DailyRegisterV2 — filters, headings, auto-close, rollover (Task 5)', () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('(a) hides the location heading when everything is in one location', async () => {
+    mockGet.mockResolvedValue({ data: reg() });
+    renderScreen();
+    await screen.findByText('Atta');
+    expect(screen.queryByTestId('location-heading')).toBeNull();
+  });
+
+  it('(b) shows "No location" for unassigned when there are several locations', async () => {
+    const d = reg({ locations: ['dry-store', 'unassigned'] });
+    d.rows[0].location = 'dry-store';
+    mockGet.mockResolvedValue({ data: d });
+    renderScreen();
+    await screen.findByText('Atta');
+    expect(screen.getAllByTestId('location-heading').map((h) => h.textContent)).toEqual(['dry-store', 'No location']);
+  });
+
+  it('(c) filters and search narrow the list without changing the counts', async () => {
+    mockGet.mockResolvedValue({ data: reg() });
+    renderScreen();
+    await screen.findByText('Atta');
+    await userEvent.click(screen.getByRole('button', { name: /^To count/ }));
+    expect(screen.queryByText('Butter')).toBeNull();
+    expect(screen.getByText('Atta')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /^Needs reason/ }));
+    expect(screen.getByText('Butter')).toBeInTheDocument();
+    expect(screen.queryByText('Atta')).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: /^All/ }));
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Search ingredients' }), 'chee');
+    expect(screen.getByText('Cheese')).toBeInTheDocument();
+    expect(screen.queryByText('Atta')).toBeNull();
+    // The progress line's "1" and "3" render in separate <span>s (tabular-nums
+    // styling), so a single-node text match can't see "1 of 3" as one string —
+    // assert on the progressbar's own values instead. Same intent as the
+    // literal text match: filtering/searching never touches `data.summary`.
+    const progress = screen.getByRole('progressbar');
+    expect(progress).toHaveAttribute('aria-valuenow', '1');
+    expect(progress).toHaveAttribute('aria-valuemax', '3');
+  });
+
+  it('(d) tells the operator when the day closes itself', async () => {
+    mockGet.mockResolvedValue({ data: reg() });
+    renderScreen();
+    expect(await screen.findByTestId('autoclose-note')).toHaveTextContent(
+      'Closes automatically after 3:00 am — everything counted by then is applied.',
+    );
+  });
+
+  it('(e) moves to the new day on focus once the outlet date has changed', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date('2026-09-29T18:00:00Z')); // 23:30 IST on the 29th
+    mockGet.mockResolvedValue({ data: reg() });
+    renderScreen();
+    await screen.findByText('Atta');
+    expect(mockGet).toHaveBeenLastCalledWith(expect.stringContaining('/register/2026-09-29'));
+    vi.setSystemTime(new Date('2026-09-29T19:00:00Z')); // 00:30 IST on the 30th
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    await waitFor(() => expect(mockGet).toHaveBeenLastCalledWith(expect.stringContaining('/register/2026-09-30')));
+    expect(await screen.findByTestId('rolled-over-note')).toHaveTextContent(
+      "Moved to today's register — yesterday's closes automatically.",
+    );
+    vi.useRealTimers();
+  });
+
+  const autoClosed = () => {
+    const d = reg({
+      status: 'submitted', autoClosedAt: '2026-09-29T21:45:00.000Z', // 03:15 IST — the sweep's real time, not the 03:00 setting
+      autoSummary: { applied: 1, uncounted: 2, notExplained: 1 },
+    });
+    d.rows[1].varianceReason = 'not_explained';
+    return d;
+  };
+
+  it('(f) an auto-closed day shows what happened, at the time it actually closed', async () => {
+    mockGet.mockResolvedValue({ data: autoClosed() });
+    renderScreen();
+    expect(await screen.findByTestId('register-status')).toHaveTextContent('Closed automatically at 3:15 am');
+    expect(screen.getByTestId('autoclose-summary')).toHaveTextContent('1 applied · 2 not counted · 1 not explained');
+  });
+
+  it('(f2) the close time is read in the outlet timezone', async () => {
+    mockRestaurant = { ...mockRestaurant, settings: { timezone: 'America/New_York' } };
+    mockGet.mockResolvedValue({ data: autoClosed() });
+    renderScreen();
+    expect(await screen.findByTestId('register-status')).toHaveTextContent('Closed automatically at 5:45 pm');
+  });
+
+  it('(g) each figure in the auto-close summary filters the list — spec §5', async () => {
+    mockGet.mockResolvedValue({ data: autoClosed() });
+    renderScreen();
+    await screen.findByText('Atta');
+    const summary = screen.getByTestId('autoclose-summary');
+
+    await userEvent.click(within(summary).getByRole('button', { name: '2 not counted' }));
+    expect(screen.getByText('Atta')).toBeInTheDocument();
+    expect(screen.getByText('Cheese')).toBeInTheDocument();
+    expect(screen.queryByText('Butter')).toBeNull();
+    expect(screen.getByRole('button', { name: /^To count/ })).toHaveAttribute('aria-pressed', 'true');
+
+    await userEvent.click(within(summary).getByRole('button', { name: '1 applied' }));
+    expect(screen.getByText('Butter')).toBeInTheDocument();
+    expect(screen.queryByText('Atta')).toBeNull();
+    expect(screen.getByRole('button', { name: /^Done/ })).toHaveAttribute('aria-pressed', 'true');
+
+    await userEvent.click(within(summary).getByRole('button', { name: '1 not explained' }));
+    expect(screen.getByText('Butter')).toBeInTheDocument();
+    expect(screen.queryByText('Atta')).toBeNull();
+    expect(screen.queryByText('Cheese')).toBeNull();
+    expect(screen.getByRole('button', { name: /^Needs reason/ })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('(h) Enter in one row\'s Count box moves focus to the next row\'s box', async () => {
+    mockGet.mockResolvedValue({ data: reg() });
+    renderScreen();
+    await screen.findByText('Atta');
+    const atta = screen.getByLabelText('Counted Atta');
+    atta.focus();
+    fireEvent.keyDown(atta, { key: 'Enter' });
+    expect(screen.getByLabelText('Counted Butter')).toHaveFocus();
+    fireEvent.keyDown(screen.getByLabelText('Counted Butter'), { key: 'Enter' });
+    expect(screen.getByLabelText('Counted Cheese')).toHaveFocus();
   });
 });

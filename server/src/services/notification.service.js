@@ -33,7 +33,16 @@ const PUSH_ROLES = {
 
 const DASHBOARD_BASE_URL = (process.env.CLIENT_URL || 'http://localhost:5173').replace(/\/$/, '');
 
-export function orderNotificationType(order) {
+/**
+ * `staffPunch`: the caller KNOWS a staff member created this order (the POS
+ * punch endpoint). Without it, a POS table or delivery punch — saved as
+ * source 'direct', orderType dine_in/delivery — read as a customer order and
+ * raised a high-severity "New PWA order" on every punch. Deliberately not
+ * inferred from order.intake: that field is client-supplied on the public
+ * endpoint, and a mislabelled customer order must never lose its alert.
+ */
+export function orderNotificationType(order, { staffPunch = false } = {}) {
+  if (staffPunch) return 'order_punched';
   const src = order?.source || order?.createdVia || '';
   if (order?.orderType === 'counter' || STAFF_SOURCES.includes(src)) return 'order_punched';
   return 'pwa_order';

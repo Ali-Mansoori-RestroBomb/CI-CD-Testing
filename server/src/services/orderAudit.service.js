@@ -1,4 +1,8 @@
 import OrderAudit from '../models/OrderAudit.js';
+import Order from '../models/Order.js';
+
+/** Audit actions that count as "this order was edited after punching" → its flag kind. */
+export const EDIT_ACTION_KIND = { reconcile: 'edited', void_item: 'item_removed' };
 import { isMongoId } from '../utils/mongoId.js';
 
 /** Return only the fields that changed, as [{field, from, to}]. */
@@ -40,5 +44,18 @@ export async function recordOrderAudit({ req, order, action, changes = [], note 
     });
   } catch (err) {
     console.warn('[orderAudit] write failed (non-fatal):', err?.message);
+  }
+  // The Orders page "Edited" flag. Separate try: a failed flag must not lose the
+  // audit row, and neither may block the mutation. A direct update (not a save)
+  // so it never races the caller's own save of the same document.
+  const kind = EDIT_ACTION_KIND[action];
+  if (!kind || !order?._id) return;
+  try {
+    await Order.updateOne(
+      { _id: order._id },
+      { $inc: { editCount: 1 }, $set: { editedAt: new Date() }, $addToSet: { editKinds: kind } },
+    );
+  } catch (err) {
+    console.warn('[orderAudit] edit flag failed (non-fatal):', err?.message);
   }
 }

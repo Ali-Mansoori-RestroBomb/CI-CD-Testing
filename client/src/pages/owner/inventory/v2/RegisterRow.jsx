@@ -35,12 +35,12 @@ const SAVE_DEBOUNCE_MS = 600;
 /**
  * One ingredient on the register.
  *
- * The row is a two-state card, and that state is the screen's whole structure:
- * BEFORE a count it is a question (name and an empty box); AFTER a count it is
- * an answer (what it should have been, how far off it landed, and — only when
- * that matters — a reason to give). Nothing appears or disappears that the
- * operator did not cause, which is what makes a list of fifteen of these
- * scannable while walking a walk-in.
+ * The row is one line: name, then (after a count) what it should have been
+ * and the band, then the Count box. BEFORE a count it is a question (name and
+ * an empty box); AFTER a count it is an answer (what it should have been, how
+ * far off it landed, and — only when that matters — a reason to give).
+ * Nothing appears or disappears that the operator did not cause, which is
+ * what makes a list of fifteen of these scannable while walking a walk-in.
  *
  * The expected figure is HIDDEN until a count is saved. This is a blind count,
  * the standard control for stocktaking: an operator shown "should be 4.5 kg"
@@ -66,7 +66,7 @@ const SAVE_DEBOUNCE_MS = 600;
  * the server's own `status === 'submitted'` guard (Finding 10, whole-slice
  * review).
  */
-export default function RegisterRow({ row, onSave, readOnly = false }) {
+export default function RegisterRow({ row, onSave, readOnly = false, onEnter }) {
   const [counted, setCounted] = useState(row.counted ?? '');
   const [saved, setSaved] = useState(false);
   const timer = useRef(null);
@@ -89,8 +89,39 @@ export default function RegisterRow({ row, onSave, readOnly = false }) {
     setCounted(row.counted ?? '');
   }, [row.counted]);
 
+  // The typed value still waiting on the debounce, or null when nothing is.
+  // Refs, not state, so the unmount cleanup sees the latest of both.
+  const pending = useRef(null);
+  const onSaveRef = useRef(onSave);
+  onSaveRef.current = onSave;
+
+  /**
+   * Send the pending count NOW instead of waiting out the debounce. Called on
+   * Enter and on unmount (I4, final review): filters, search and jump-to-reason
+   * unmount rows, and a cleanup that merely cancelled the timer dropped
+   * whatever was typed in the last 600 ms. `mark` is false on unmount — there
+   * is no component left to show the tick on.
+   */
+  function flush({ mark = true } = {}) {
+    if (timer.current) { clearTimeout(timer.current); timer.current = null; }
+    if (pending.current === null) return;
+    const next = pending.current;
+    pending.current = null;
+    // An empty box means "not counted", which is not the same fact as a
+    // count of zero — the server stores null for one and 0 for the other.
+    onSaveRef.current?.({ ingredientId: row.ingredientId, counted: next === '' ? null : Number(next) });
+    if (!mark) return;
+    // The save is silent otherwise, and a silent save on a screen you fill
+    // in fifteen times is a screen people re-check instead of trusting.
+    setSaved(true);
+    if (savedTimer.current) clearTimeout(savedTimer.current);
+    savedTimer.current = setTimeout(() => setSaved(false), 2000);
+  }
+  const flushRef = useRef(flush);
+  flushRef.current = flush;
+
   useEffect(() => () => {
-    if (timer.current) clearTimeout(timer.current);
+    flushRef.current({ mark: false });
     if (savedTimer.current) clearTimeout(savedTimer.current);
   }, []);
 
@@ -98,16 +129,9 @@ export default function RegisterRow({ row, onSave, readOnly = false }) {
     const next = e.target.value;
     setCounted(next);
     setSaved(false);
+    pending.current = next;
     if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => {
-      // An empty box means "not counted", which is not the same fact as a
-      // count of zero — the server stores null for one and 0 for the other.
-      onSave?.({ ingredientId: row.ingredientId, counted: next === '' ? null : Number(next) });
-      // The save is silent otherwise, and a silent save on a screen you fill
-      // in fifteen times is a screen people re-check instead of trusting.
-      setSaved(true);
-      savedTimer.current = setTimeout(() => setSaved(false), 2000);
-    }, SAVE_DEBOUNCE_MS);
+    timer.current = setTimeout(() => flush(), SAVE_DEBOUNCE_MS);
   }
 
   const isCounted = row.counted !== null && row.counted !== undefined;
@@ -118,89 +142,87 @@ export default function RegisterRow({ row, onSave, readOnly = false }) {
     <li
       data-testid={`register-row-${row.ingredientId}`}
       data-counted={isCounted ? 'yes' : 'no'}
+      data-reason-missing={reasonMissing ? 'yes' : 'no'}
       className={`relative overflow-hidden rounded-xl border bg-white before:absolute before:inset-y-0 before:left-0 before:w-1 before:content-[''] ${
         reasonMissing ? 'border-amber-300' : 'border-slate-200'
       } ${isCounted ? EDGE_STYLE[row.band] || 'before:bg-slate-300' : 'before:bg-slate-200'}`}
     >
-      <div className="py-3 pl-4 pr-3">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <p className="truncate text-sm font-semibold text-slate-900">{row.name}</p>
-            {isCounted ? (
-              <p
-                data-testid={`expected-${row.ingredientId}`}
-                className="mt-0.5 text-xs text-slate-500"
-              >
-                should be {fmt(row.expected)} {row.unit}
-              </p>
-            ) : (
-              <p className="mt-0.5 text-xs text-slate-400">Not counted yet</p>
-            )}
-          </div>
-
-          {isCounted && row.band && (
-            <span
-              data-testid={`band-${row.ingredientId}`}
-              data-band={row.band}
-              className={`shrink-0 rounded-full border px-2 py-0.5 text-xs font-semibold tabular-nums ${BAND_STYLE[row.band]}`}
-            >
-              {row.variancePercent === null
-                ? `${fmt(row.variance)} ${row.unit}`
-                : `${row.variancePercent > 0 ? '+' : ''}${fmt(row.variancePercent)}%`}
-            </span>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 py-2 pl-3 pr-2">
+        <div className="min-w-0 flex-1 basis-32">
+          <p className="line-clamp-2 break-words text-sm font-semibold text-slate-900" title={row.name}>{row.name}</p>
+          {isCounted && (
+            <p data-testid={`expected-${row.ingredientId}`} className="text-xs text-slate-500">
+              should be {fmt(row.expected)} {row.unit}
+            </p>
           )}
         </div>
 
-        <div className="mt-2 flex items-center gap-2">
-          <label className="sr-only" htmlFor={`counted-${row.ingredientId}`}>
-            Counted {row.name}
-          </label>
+        {isCounted && row.band && (
+          <span
+            data-testid={`band-${row.ingredientId}`}
+            data-band={row.band}
+            className={`shrink-0 rounded-full border px-2 py-0.5 text-xs font-semibold tabular-nums ${BAND_STYLE[row.band]}`}
+          >
+            {row.variancePercent === null
+              ? `${fmt(row.variance)} ${row.unit}`
+              : `${row.variancePercent > 0 ? '+' : ''}${fmt(row.variancePercent)}%`}
+          </span>
+        )}
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          <label className="sr-only" htmlFor={`counted-${row.ingredientId}`}>Counted {row.name}</label>
           <div className="flex items-center rounded-lg border border-slate-200 focus-within:border-slate-400">
             <input
               id={`counted-${row.ingredientId}`}
               type="number"
               inputMode="decimal"
+              enterKeyHint="next"
               step="any"
               placeholder="Count"
               value={counted}
               onChange={onCountChange}
+              onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); flush(); onEnter?.(row.ingredientId); } }}
               onFocus={() => { focused.current = true; }}
               onBlur={() => { focused.current = false; }}
               disabled={readOnly}
-              className="min-h-[44px] w-24 rounded-l-lg bg-transparent px-3 text-base tabular-nums outline-none disabled:text-slate-400"
+              className="min-h-[44px] w-20 rounded-l-lg bg-transparent px-2.5 text-base tabular-nums outline-none disabled:text-slate-400"
             />
-            <span className="pr-3 text-xs text-slate-500">{row.unit}</span>
+            <span className="pr-2.5 text-xs text-slate-500">{row.unit}</span>
           </div>
-
-          {saved && (
-            <span data-testid={`saved-${row.ingredientId}`} className="flex items-center gap-1 text-xs text-emerald-600">
-              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+          <span className="w-4" aria-live="polite">
+            {saved && (
+              <svg data-testid={`saved-${row.ingredientId}`} width="14" height="14" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="2" className="text-emerald-600" aria-label="Saved">
                 <path d="M2.5 6.5 5 9l4.5-5" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
-              Saved
-            </span>
-          )}
+            )}
+          </span>
         </div>
 
         {showReason && (
-          <div className="mt-2">
-            <label className="block text-xs font-medium text-slate-700" htmlFor={`reason-${row.ingredientId}`}>
-              {reasonMissing ? 'Needs a reason before you can close the day' : 'Reason'}
-            </label>
-            <select
-              id={`reason-${row.ingredientId}`}
-              value={row.varianceReason || ''}
-              onChange={(e) => onSave?.({ ingredientId: row.ingredientId, varianceReason: e.target.value })}
-              disabled={readOnly}
-              className={`mt-1 min-h-[44px] w-full rounded-lg border px-2 text-sm disabled:bg-slate-50 disabled:text-slate-400 ${
-                reasonMissing ? 'border-amber-300 bg-amber-50' : 'border-slate-200'
-              }`}
-            >
-              <option value="">Pick a reason</option>
-              {VARIANCE_REASONS.map(([value, label]) => (
-                <option key={value} value={value}>{label}</option>
-              ))}
-            </select>
+          <div className="basis-full">
+            {row.varianceReason === 'not_explained' ? (
+              <p className="text-xs font-medium text-red-700">Not explained</p>
+            ) : (
+              <>
+                <label className="block text-xs font-medium text-slate-700" htmlFor={`reason-${row.ingredientId}`}>
+                  {reasonMissing ? 'Needs a reason before you can close the day' : 'Reason'}
+                </label>
+                <select
+                  id={`reason-${row.ingredientId}`}
+                  value={row.varianceReason || ''}
+                  onChange={(e) => onSave?.({ ingredientId: row.ingredientId, varianceReason: e.target.value })}
+                  disabled={readOnly}
+                  className={`mt-1 min-h-[44px] w-full rounded-lg border px-2 text-sm disabled:bg-slate-50 disabled:text-slate-400 ${
+                    reasonMissing ? 'border-amber-300 bg-amber-50' : 'border-slate-200'
+                  }`}
+                >
+                  <option value="">Pick a reason</option>
+                  {VARIANCE_REASONS.map(([value, label]) => (
+                    <option key={value} value={value}>{label}</option>
+                  ))}
+                </select>
+              </>
+            )}
           </div>
         )}
       </div>

@@ -12,6 +12,8 @@
  * their wages, and dropping them from the sheet is how a person quietly does
  * not get paid.
  */
+import { FORMER_STAFF_LABEL } from '../utils/formerStaff.js';
+
 export const PAYOUT_COLUMNS = ['name', 'accountNumber', 'ifsc', 'amount', 'reference'];
 
 export function buildPayoutRows({ run, employments }) {
@@ -19,6 +21,9 @@ export function buildPayoutRows({ run, employments }) {
   const stamp = `${run.period.year}-${String(run.period.month).padStart(2, '0')}`;
 
   const rows = (run.lines || [])
+    // A held line (blocked at approval) has not been approved: its figure is
+    // a preview, and a preview is not something to pay from.
+    .filter((line) => !line.held)
     // A zero is not a payment. It happens legitimately — a month whose
     // recovery took the whole wage — and a bank file of zero-rupee transfers
     // is a support call waiting to happen.
@@ -42,7 +47,7 @@ export function buildPayoutRows({ run, employments }) {
       const accountNumber = emp.bankAccountNumber ? `\t${emp.bankAccountNumber}` : '';
       return {
         staffId: line.staffId,
-        name: line.name || '',
+        name: line.name || FORMER_STAFF_LABEL,
         accountNumber,
         ifsc: emp.bankIfsc || '',
         amount: line.netPay,

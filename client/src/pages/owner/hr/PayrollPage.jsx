@@ -32,8 +32,13 @@ import { IconCurrency } from '../../../components/icons/index.jsx';
 //   - Approve and Pay are two-step: click, review a figure, then a button
 //     whose name literally starts with "Confirm". Nothing is committed on
 //     the first click.
-//   - Approve is refused (disabled) while `run.blockers` is non-empty — the
-//     server would refuse it too, so offering the button would be a lie.
+//   - Approval is PARTIAL. A person with a blocker is held — kept on the
+//     run, outside its totals, with no payslip — and everyone cleared is
+//     approved without waiting for them. Approve is only disabled when
+//     NOBODY is cleared (the server would refuse that too). Once a held
+//     person's blocker is fixed, "Approve held" adds them to the run. Mark
+//     paid is not offered while anyone is held: paid is terminal, and the
+//     server refuses it.
 
 const PAYMENT_MODE_OPTIONS = [
   { value: 'cash', label: 'Cash' },
@@ -62,6 +67,10 @@ const ADVANCE_RECOVERY_MODE_OPTIONS = [
   { value: 'capped_percent', label: 'Capped percent' },
 ];
 
+// What a pay line is called when its person's login has been deleted and no
+// name could be recovered. Mirrors server/src/utils/formerStaff.js.
+const FORMER_STAFF_LABEL = 'Former staff member';
+
 const BLOCKER_REASON_LABEL = {
   no_wage: 'No wage set for this month',
   no_attendance: 'No attendance recorded',
@@ -69,6 +78,28 @@ const BLOCKER_REASON_LABEL = {
   incomplete_attendance: 'Attendance incomplete',
   missing_hours: 'Hours worked not recorded',
 };
+
+const isHeld = (line) => line?.held === true;
+const isBlocked = (line) => line?.payable === false;
+
+/**
+ * A blocker's person, by NAME. Never the raw staff id (BUG-022): a person
+ * with no line, or no name on it, is somebody removed from the team, and a
+ * 24-char hex string tells an owner nothing they can act on.
+ */
+const personName = (run, staffId) =>
+  run.lines?.find((l) => String(l.staffId) === String(staffId))?.name || FORMER_STAFF_LABEL;
+
+/** The run's blockers, one entry per person, in the order they appear. */
+function blockersByPerson(run) {
+  const byStaff = new Map();
+  for (const b of run.blockers || []) {
+    const key = String(b.staffId);
+    if (!byStaff.has(key)) byStaff.set(key, { staffId: b.staffId, name: personName(run, b.staffId), items: [] });
+    byStaff.get(key).items.push(b);
+  }
+  return [...byStaff.values()];
+}
 
 const inputClass =
   'mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500';
@@ -205,18 +236,32 @@ function SelectField({ id, label, value, onChange, options }) {
  * click this".
  */
 function ConfirmView({ kind, run, paymentMode, onPaymentModeChange, busy, error, onConfirm, onCancel }) {
-  const totalLabel = formatMoney(run.totals?.netPay);
-  const headcount = run.totals?.headcount ?? run.lines?.length ?? 0;
+  // A draft's totals count everybody, blocked included; approval commits only
+  // the cleared people, so the figure named here is theirs alone.
+  const approving = kind === 'approve' && run.status === 'draft'
+    ? (run.lines || []).filter((l) => !isBlocked(l))
+    : null;
+  const totalLabel = formatMoney(approving ? approving.reduce((s, l) => s + (l.netPay || 0), 0) : run.totals?.netPay);
+  const headcount = approving ? approving.length : (run.totals?.headcount ?? run.lines?.length ?? 0);
+  const blockedCount = (run.lines || []).filter(isBlocked).length;
+  const supplementary = kind === 'approve' && run.status === 'approved' && run.approval?.ledgerApplied;
   return (
     <Card className="mx-auto max-w-lg">
       <h2 className="text-base font-semibold text-gray-900">
         {kind === 'approve' ? 'Confirm approval' : 'Confirm payment'}
       </h2>
       <p className="mt-2 text-sm text-gray-600">
-        {kind === 'approve'
-          ? `Approving will commit a net pay of ${totalLabel} across ${headcount} ${headcount === 1 ? 'person' : 'people'}, recalculated against current advance balances.`
-          : `Marking this run paid will post an expense of ${totalLabel} under Salary / Wages.`}
+        {supplementary
+          ? 'Approving again adds everyone held whose blockers have now been fixed, recalculated against current advance balances. Anyone still blocked stays held; everyone already approved is unchanged.'
+          : kind === 'approve'
+            ? `Approving will commit a net pay of ${totalLabel} across ${headcount} ${headcount === 1 ? 'person' : 'people'}, recalculated against current advance balances.`
+            : `Marking this run paid will post an expense of ${totalLabel} under Salary / Wages.`}
       </p>
+      {kind === 'approve' && !supplementary && run.status === 'draft' && blockedCount > 0 && (
+        <p className="mt-2 text-sm text-gray-600">
+          {`${blockedCount} blocked ${blockedCount === 1 ? 'person is' : 'people are'} held out of this approval. Fix their blockers, then approve again to add them.`}
+        </p>
+      )}
       {kind === 'pay' && (
         <div className="mt-4">
           <label htmlFor="pay-mode" className={labelClass}>Payment mode</label>
@@ -265,9 +310,11 @@ function PayrollLineRow({ line, expanded, onToggle, showDownloads, onPayslip }) 
           className="grid flex-1 grid-cols-[2fr_1fr_1fr_1fr_1fr_1fr] items-center gap-2 text-left text-sm focus:outline-none focus:ring-2 focus:ring-inset focus:ring-primary-500"
         >
           <span className="min-w-0">
-            <span className="block truncate font-medium text-gray-900">{line.name}</span>
+            <span className="block truncate font-medium text-gray-900">{line.name || FORMER_STAFF_LABEL}</span>
             <span className="block truncate text-xs text-gray-500">{line.designation || '—'}</span>
-            {line.payable === false && <Badge variant="danger" className="mt-1">Blocked</Badge>}
+            {isHeld(line)
+              ? <Badge variant="warning" className="mt-1">Held</Badge>
+              : isBlocked(line) && <Badge variant="danger" className="mt-1">Blocked</Badge>}
           </span>
           <span className="capitalize text-gray-600">{line.wageBasis}</span>
           <span className="text-gray-700">{formatMoney(grossOf(line))}</span>
@@ -275,9 +322,15 @@ function PayrollLineRow({ line, expanded, onToggle, showDownloads, onPayslip }) 
           <span className="text-gray-700">{formatMoney(line.advanceRecovered)}</span>
           <span className="font-semibold text-gray-900">{formatMoney(line.netPay)}</span>
         </button>
-        {showDownloads && (
+        {showDownloads && (isHeld(line) ? (
+          // A held line has no payslip, but keeps the button's width so its
+          // columns line up with the rows that do.
+          <span aria-hidden="true" className="invisible">
+            <Button size="sm" variant="secondary" tabIndex={-1}>Payslip</Button>
+          </span>
+        ) : (
           <Button size="sm" variant="secondary" onClick={() => onPayslip(line)}>Payslip</Button>
-        )}
+        ))}
       </div>
 
       {expanded && (
@@ -312,7 +365,9 @@ function PayrollLineRow({ line, expanded, onToggle, showDownloads, onPayslip }) 
 
           {line.payable === false && line.blockers?.length > 0 && (
             <div>
-              <p className="mb-1 font-semibold text-danger-600">Why this person is blocked</p>
+              <p className="mb-1 font-semibold text-danger-600">
+                {isHeld(line) ? 'Why this person is held' : 'Why this person is blocked'}
+              </p>
               <ul className="space-y-1">
                 {line.blockers.map((b, i) => (
                   <li key={i}>
@@ -518,7 +573,7 @@ export default function PayrollPage() {
     if (!run) return;
     setError('');
     try {
-      const filename = `payslip-${slug(line.name)}-${periodSuffix(run.period)}.pdf`;
+      const filename = `payslip-${slug(line.name || FORMER_STAFF_LABEL)}-${periodSuffix(run.period)}.pdf`;
       await downloadPayslip(restaurantId, run._id, line.staffId, filename);
     } catch (err) {
       setError(err?.response?.data?.error || 'Could not download this payslip.');
@@ -553,6 +608,11 @@ export default function PayrollPage() {
   };
 
   const setRuleField = (key) => (value) => setRuleForm((f) => ({ ...f, [key]: value }));
+
+  const runLines = run?.lines || [];
+  const blockedCount = runLines.filter(isBlocked).length;
+  const clearedCount = runLines.length - blockedCount;
+  const heldCount = runLines.filter(isHeld).length;
 
   return (
     <div className="mx-auto max-w-5xl">
@@ -669,18 +729,26 @@ export default function PayrollPage() {
 
           {run.blockers?.length > 0 && (
             <Alert variant="warning" className="mb-4">
-              <p className="mb-2 font-semibold">This month can&apos;t be approved yet.</p>
+              <p className="mb-1 font-semibold">
+                {run.status === 'draft'
+                  ? `${blockedCount} ${blockedCount === 1 ? 'person is' : 'people are'} blocked and will be held out of approval.`
+                  : `${heldCount} ${heldCount === 1 ? 'person is' : 'people are'} held — not approved with this run.`}
+              </p>
+              <p className="mb-2">
+                {run.status === 'draft'
+                  ? (clearedCount > 0
+                    ? 'Everyone else can be approved now. Fix these, then approve again to add them.'
+                    : 'Nobody is cleared yet — fix these before approving.')
+                  : 'Fix these, then click Approve held to add them. The run can be marked paid once nobody is held.'}
+              </p>
               <ul className="space-y-1">
-                {run.blockers.map((b, i) => {
-                  const person = run.lines?.find((l) => String(l.staffId) === String(b.staffId));
-                  const name = person?.name || b.staffId || 'Someone';
-                  return (
-                    <li key={i}>
-                      {name} — {BLOCKER_REASON_LABEL[b.reason] || b.reason}
-                      {b.date ? ` — ${formatIsoDate(b.date)}` : ' — the whole month'}
-                    </li>
-                  );
-                })}
+                {blockersByPerson(run).map((p) => (
+                  <li key={String(p.staffId)}>
+                    <span className="font-medium">{p.name}</span> — {p.items.map((b) => (
+                      `${BLOCKER_REASON_LABEL[b.reason] || b.reason}${b.date ? ` (${formatIsoDate(b.date)})` : ' (the whole month)'}`
+                    )).join('; ')}
+                  </li>
+                ))}
               </ul>
             </Alert>
           )}
@@ -722,10 +790,10 @@ export default function PayrollPage() {
                     <Button
                       variant="primary"
                       size="sm"
-                      disabled={(run.blockers?.length ?? 0) > 0 || actionBusy}
+                      disabled={(clearedCount === 0 && blockedCount > 0) || actionBusy}
                       onClick={() => setPendingConfirm('approve')}
                     >
-                      Approve
+                      {blockedCount > 0 && clearedCount > 0 ? `Approve ${clearedCount} cleared` : 'Approve'}
                     </Button>
                   </>
                 )}
@@ -743,7 +811,13 @@ export default function PayrollPage() {
                     </Button>
                   ) : (
                     <>
-                      <Button variant="primary" size="sm" onClick={() => setPendingConfirm('pay')}>Mark paid</Button>
+                      {heldCount > 0 ? (
+                        <Button variant="primary" size="sm" onClick={() => setPendingConfirm('approve')}>
+                          {`Approve held (${heldCount})`}
+                        </Button>
+                      ) : (
+                        <Button variant="primary" size="sm" onClick={() => setPendingConfirm('pay')}>Mark paid</Button>
+                      )}
                       <Button variant="secondary" size="sm" onClick={handlePayoutSheet}>Payout sheet</Button>
                     </>
                   )

@@ -54,6 +54,7 @@ import {
   IconIdBadge,
   IconAdjustments,
   IconPayroll,
+  IconWaitlist,
 } from '../icons/index.jsx';
 
 export const ICON_MAP = {
@@ -68,6 +69,7 @@ export const ICON_MAP = {
   '/marketing': IconNotifications,
   '/payments': IconCreditCard,
   '/orders': IconOrders,
+  '/waitlist': IconWaitlist,
   '/take-order': IconOrders,
   '/tables': IconTable,
   '/table-map': IconTable,

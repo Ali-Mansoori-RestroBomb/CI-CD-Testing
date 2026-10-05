@@ -33,7 +33,7 @@ export function waLink(number, text) {
   return `https://wa.me/${number}?text=${encodeURIComponent(text)}`;
 }
 
-function apiBase() {
+export function apiBase() {
   if (typeof process !== 'undefined' && process.env?.NEXT_PUBLIC_API_URL) {
     return process.env.NEXT_PUBLIC_API_URL.replace(/\/$/, '');
   }

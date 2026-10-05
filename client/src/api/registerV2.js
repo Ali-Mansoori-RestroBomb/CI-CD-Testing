@@ -12,5 +12,5 @@ const base = (rid, date) => `/restaurants/${rid}/inventory/v2/register/${date}`;
 
 export const getRegister = (rid, date) => axios.get(base(rid, date));
 export const patchRegister = (rid, date, body) => axios.patch(base(rid, date), body);
-export const submitRegister = (rid, date) => axios.post(`${base(rid, date)}/submit`);
+export const submitRegister = (rid, date, body) => axios.post(`${base(rid, date)}/submit`, body || {});
 export const reopenRegister = (rid, date) => axios.post(`${base(rid, date)}/reopen`);

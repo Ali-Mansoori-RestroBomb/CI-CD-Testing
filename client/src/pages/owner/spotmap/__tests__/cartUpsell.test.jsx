@@ -132,6 +132,20 @@ describe('Cart upsell strip', () => {
     });
   });
 
+  // Regression: the POS sent impression/conversion, which the server refuses
+  // (shown|accepted|dismissed), so no POS upsell ever reached analytics.
+  it('tracks with event types the server accepts — shown on display, accepted on add', async () => {
+    renderOS();
+    fireEvent.click(screen.getByText('Cappuccino'));
+    await waitFor(() => expect(screen.getByTestId('upsell-strip-desktop')).toBeTruthy());
+    await waitFor(() => expect(trackUpsell).toHaveBeenCalled());
+    fireEvent.click(within(getStrip()).getByLabelText('Add Croissant'));
+    const types = trackUpsell.mock.calls.map(([, payload]) => payload.type);
+    expect(types).toContain('shown');
+    expect(types).toContain('accepted');
+    for (const t of types) expect(['shown', 'accepted', 'dismissed']).toContain(t);
+  });
+
   // 4. Item already in the cart is excluded from suggestions
   it('excludes items already in the cart from the suggestion list', async () => {
     // m1 ('Cappuccino' with _id 'm1') will be in the cart;

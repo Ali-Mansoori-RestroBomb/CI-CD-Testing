@@ -555,11 +555,25 @@ async function rolloverSession(restaurantId, sessionId, tz, offset, io) {
   }
 }
 
+/**
+ * A kiosk / customer-QR / online order the kitchen has already marked served is
+ * a finished sale whose payment simply wasn't recorded yet — not a running tab.
+ * Carrying it handed yesterday's forgotten-to-settle orders the new day's
+ * lowest numbers: Benne Podi Ahmedabad's 4 Oct opened at #40 because 39 such
+ * kiosk orders from 2-3 Oct took #1-#39, and their revenue moved to 4 Oct with
+ * them. They now keep their own day's number (and day). Staff POS tabs
+ * (intake 'pos': Flash / Fast POS) still roll over — that is what the feature
+ * is for. Orders the kitchen never finished still roll over too.
+ */
+const NOT_A_RUNNING_TAB = {
+  $nor: [{ status: { $in: ['served', 'delivered'] }, intake: { $in: ['kiosk', 'self_qr', 'qr_dinein', 'online'] } }],
+};
+
 async function rolloverCounterOrder(restaurantId, orderId, tz, offset, io) {
   const newToken = await getNextToken(restaurantId, tz, offset);
   const now = new Date();
   const updated = await Order.findOneAndUpdate(
-    { _id: orderId, status: { $nin: ['cancelled', 'rejected'] }, 'payment.status': { $ne: 'paid' } },
+    { _id: orderId, status: { $nin: ['cancelled', 'rejected'] }, 'payment.status': { $ne: 'paid' }, ...NOT_A_RUNNING_TAB },
     { $set: { tokenNumber: newToken, tokenMintedAt: now } },
     { new: true }
   );
@@ -578,6 +592,7 @@ export async function runTokenRolloverSweep(io) {
     $or: [{ sessionId: { $exists: false } }, { sessionId: null }],
     status: { $nin: ['cancelled', 'rejected'] },
     'payment.status': { $ne: 'paid' },
+    ...NOT_A_RUNNING_TAB,
   };
   const [sessionRestaurantIds, counterRestaurantIds] = await Promise.all([
     TableSession.distinct('restaurantId', openSessionFilter),
@@ -1174,18 +1189,22 @@ export function startMrrSnapshotCron() {
 }
 
 /**
- * Close v2 registers nobody counted. Hourly, not nightly: the grace hour is
- * local to each outlet, so a single fixed UTC run would hit some zones before
- * their window opened and others long after. The sweep itself is idempotent —
- * it claims on `status: 'draft'` — so running it twelve times more often than
- * strictly needed costs a query and changes nothing.
+ * End of day for the v2 Daily register (closeMissedRegisters.js). Each draft
+ * left open past its outlet's close time — 03:00 local, or businessDayStart +
+ * 1h when that is later — is closed automatically: counted rows are applied
+ * as corrections through the same routine a person's "Close the day" uses,
+ * uncounted rows keep their stock, and a day with nothing counted is marked
+ * missed with no stock written. Days an owner reopened are left as drafts.
+ * Hourly, not nightly: the close time is local to each outlet, so one fixed
+ * UTC run would hit some zones early and others late. Idempotent — every
+ * close claims on `status: 'draft'`.
  */
 export function startMissedRegisterCron() {
   cron.schedule('15 * * * *', async () => {
     try {
-      const { closed, checked } = await closeMissedRegisters({ now: new Date() });
-      if (closed > 0) {
-        console.log(`[cron] Missed registers: closed ${closed} of ${checked} open draft(s)`);
+      const { closed, checked, autoClosed, missed, failed } = await closeMissedRegisters({ now: new Date() });
+      if (closed > 0 || failed > 0) {
+        console.log(`[cron] Registers: auto-closed ${autoClosed}, missed ${missed}, failed ${failed} of ${checked} open draft(s)`);
       }
     } catch (err) {
       console.error('[cron] Missed register sweep error:', err);

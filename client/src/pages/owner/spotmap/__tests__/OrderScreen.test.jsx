@@ -3,7 +3,8 @@ import { render, screen, fireEvent, waitFor, within } from '@testing-library/rea
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 vi.mock('../../../../api/axiosInstance.js', () => ({
-  default: { post: vi.fn(() => Promise.resolve({ data: { _id: 'ord1', tokenNumber: 3 } })) },
+  // get: SettleSheet's customer lookups (by-phone / search) run on counter bills too.
+  default: { post: vi.fn(() => Promise.resolve({ data: { _id: 'ord1', tokenNumber: 3 } })), get: vi.fn(() => Promise.resolve({ data: {} })) },
 }));
 
 // SettleSheet uses qrcode.react — provide a simple stub so it renders without error
@@ -369,6 +370,82 @@ describe('OrderScreen — counter Pay-&-punch footer', () => {
     const payload = axios.post.mock.calls.at(-1)[1];
     expect(payload.tableId).toBe('t1');
     expect(payload.skipKot).toBeFalsy();
+  });
+});
+
+// ─── Counter Pay & punch — e-bill (SettleSheet's "Settle & e-bill") ─────────
+//
+// SettleSheet only shows "Settle & e-bill" when its `ebillEnabled` prop is true,
+// but OrderScreen's counter SettleSheet (~2841-2865) never passed that prop, so
+// the button never rendered here. And even when it did (mode="cart"), punchWithPayload
+// forwarded only paymentMethod/paymentSplits from the sheet's onConfirm body —
+// sendEbill, print, and the sheet's own customerName/customerPhone were dropped,
+// so the e-bill never actually sent and "Settle" (no print) still printed.
+describe('OrderScreen — counter Pay & punch e-bill', () => {
+  const ebillRestaurant = { settings: { whatsapp: { ebillEnabled: true } } };
+
+  beforeEach(() => axios.post.mockClear());
+
+  it('shows "Settle & e-bill" only when restaurant.settings.whatsapp.ebillEnabled is true', async () => {
+    renderCounter({ restaurant: ebillRestaurant });
+    fireEvent.click(screen.getByText('Cappuccino'));
+    fireEvent.click(screen.getAllByRole('button', { name: /pay now/i })[0]);
+    await waitFor(() => screen.getByRole('dialog'));
+    expect(screen.getByRole('button', { name: /settle and send e-bill/i })).toBeTruthy();
+  });
+
+  it('does not show "Settle & e-bill" when the setting is off (or absent)', async () => {
+    renderCounter();
+    fireEvent.click(screen.getByText('Cappuccino'));
+    fireEvent.click(screen.getAllByRole('button', { name: /pay now/i })[0]);
+    await waitFor(() => screen.getByRole('dialog'));
+    expect(screen.queryByRole('button', { name: /settle and send e-bill/i })).toBeNull();
+  });
+
+  it('"Settle & e-bill" forwards sendEbill:true, print:false, and the customer details to the punch payload', async () => {
+    const onPunched = vi.fn();
+    renderCounter({ restaurant: ebillRestaurant, onPunched });
+    // CustomerAutocomplete's header variant (OrderScreen's top-bar inputs) uses
+    // aria-label "Customer name"/"Mobile number" — its placeholder text is just
+    // "Name"/"Phone" (too ambiguous to query by placeholder here).
+    fireEvent.change(screen.getByLabelText('Customer name'), { target: { value: 'Rahul' } });
+    fireEvent.change(screen.getByLabelText('Mobile number'), { target: { value: '9876543210' } });
+    fireEvent.click(screen.getByText('Cappuccino'));
+    fireEvent.click(screen.getAllByRole('button', { name: /pay now/i })[0]);
+    await waitFor(() => screen.getByRole('dialog'));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: /settle and send e-bill/i }));
+
+    await waitFor(() =>
+      expect(axios.post).toHaveBeenCalledWith(
+        `/restaurants/${RESTAURANT_ID}/orders/manual`,
+        expect.objectContaining({
+          sendEbill: true,
+          print: false,
+          customerName: 'Rahul',
+          customerPhone: '9876543210',
+        })
+      )
+    );
+    await waitFor(() => expect(onPunched).toHaveBeenCalled());
+  });
+
+  it('plain "Settle" (no print) forwards print:false without sendEbill', async () => {
+    renderCounter({ restaurant: ebillRestaurant });
+    fireEvent.click(screen.getByText('Cappuccino'));
+    fireEvent.click(screen.getAllByRole('button', { name: /pay now/i })[0]);
+    await waitFor(() => screen.getByRole('dialog'));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: /settle without printing/i }));
+
+    await waitFor(() =>
+      expect(axios.post).toHaveBeenCalledWith(
+        `/restaurants/${RESTAURANT_ID}/orders/manual`,
+        expect.objectContaining({ print: false })
+      )
+    );
+    const payload = axios.post.mock.calls.at(-1)[1];
+    expect(payload).not.toHaveProperty('sendEbill');
   });
 });
 

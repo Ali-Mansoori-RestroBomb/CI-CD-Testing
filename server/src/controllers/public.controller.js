@@ -17,6 +17,7 @@ import UpsellEvent from '../models/UpsellEvent.js';
 import PushEvent from '../models/PushEvent.js';
 import Customer, { normalizePhoneForLookup } from '../models/Customer.js';
 import { getLearnedAvgDiningMinutes, upsertOpenSession } from './order.controller.js';
+import { attributeOrderToCustomer } from '../services/customerContact.service.js';
 import { computeWaitEstimatesSmart, getSmartAvgDining } from '../services/waitlistEngine.js';
 import { waitRange } from '../utils/waitRange.js';
 import { emitWaitlistUpdate, emitWaitlistEntryStatus } from '../sockets/order.socket.js';
@@ -67,6 +68,7 @@ import { getActivePriceOverrides } from '../services/offerPrice.service.js';
 import { isOfferLiveNow } from '../services/offerTiming.js';
 import { getActiveComboOffers } from '../services/comboCache.service.js';
 import { buildMenuOffers, APPLYABLE_OFFER_TYPES } from '../services/menuOffers.service.js';
+import { getSiteStats as getSiteStatsCached } from '../services/siteStats.service.js';
 
 const moodRateLimit = new Map();
 const MOOD_RATE_LIMIT_WINDOW_MS = 60 * 1000;
@@ -2762,11 +2764,17 @@ export async function geocodePincode(req, res, next) {
   }
 }
 
+const UPSELL_TYPE_ALIASES = { impression: 'shown', conversion: 'accepted' };
+
 /** Fire-and-forget upsell tracking for analytics. */
 export async function trackUpsell(req, res, next) {
   try {
     const { restaurantId } = req.params;
-    const { type, triggerItemId, suggestedItemId, source } = req.body || {};
+    const { triggerItemId, suggestedItemId, source } = req.body || {};
+    // The Fast POS used to send impression/conversion, which this refused with a
+    // 400 on every event — so POS upsells never reached analytics. The client is
+    // fixed; the aliases keep already-loaded/cached bundles counting too.
+    const type = UPSELL_TYPE_ALIASES[req.body?.type] || req.body?.type;
     if (!type || !['shown', 'accepted', 'dismissed'].includes(type)) {
       return res.status(400).json({ error: 'type must be one of: shown, accepted, dismissed' });
     }
@@ -3010,6 +3018,13 @@ export async function attachOrderContact(req, res, next) {
       order.customerName = String(name).trim().slice(0, 100);
     }
     await order.save();
+    // Save the customer too (Customers page), counting the order unless it is
+    // still awaiting approval / prepayment or was cancelled.
+    if (!order.customerId) {
+      await attributeOrderToCustomer(order, {
+        countOrder: !['pending_approval', 'payment_pending', 'cancelled', 'rejected'].includes(order.status),
+      });
+    }
     return res.json({ ok: true });
   } catch (err) {
     next(err);
@@ -3092,6 +3107,21 @@ export async function verifyKioskExitPin(req, res, next) {
     // Async: compareSync held the one event loop for the whole hash.
     const ok = !!hash && typeof pin === 'string' && await bcrypt.compare(pin, hash);
     res.json({ ok });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * GET /public/site-stats — the marketing site's live "orders processed" and
+ * "bills generated". Totals only; cached server-side (siteStats.service.js) and
+ * for a minute at the edge/browser, which matches how often the site polls.
+ */
+export async function getSiteStats(req, res, next) {
+  try {
+    const stats = await getSiteStatsCached();
+    res.set('Cache-Control', 'public, max-age=60');
+    res.json(stats);
   } catch (err) {
     next(err);
   }

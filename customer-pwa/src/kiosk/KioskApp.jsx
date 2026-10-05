@@ -53,6 +53,8 @@ const STAGES = ['attract', 'orderType', 'menu', 'cart', 'details', 'payment', 't
 const SELF_PAY_TIMEOUT_SECONDS = 180;
 const SELF_PAY_POLL_MS = 3000;
 const EXIT_LONG_PRESS_MS = 3000;
+/** Size of the top-left corner (px) whose 3s hold opens the exit PIN pad. */
+const EXIT_CORNER_PX = 64;
 const IDLE_RESET_MS = 60000;
 
 function CloseIcon() {
@@ -212,6 +214,36 @@ export default function KioskApp({ mode = 'tablet' }) {
   }, []);
   useEffect(() => () => cancelExitLongPress(), [cancelExitLongPress]);
 
+  // The corner hold is watched on the WINDOW (capture phase), not on an overlay
+  // div. The div sat at z-30 under every in-flow screen's sticky header (z-40),
+  // so the hold only ever worked on the attract screen — staff on the menu or
+  // order-type screen could not exit (Benne Podi Ahmedabad, 2026-10-02). Raising
+  // the div would instead swallow taps on the header's Back arrow, which lives
+  // in the same corner. Listening on the window lets a tap reach Back while a
+  // 3s hold anywhere in the corner opens the pad, on every screen.
+  useEffect(() => {
+    if (!showExitHotspot(mode)) return undefined;
+    const inCorner = (e) => (e.clientX ?? 0) <= EXIT_CORNER_PX && (e.clientY ?? 0) <= EXIT_CORNER_PX;
+    const onDown = (e) => { if (inCorner(e)) startExitLongPress(); };
+    const onMove = (e) => { if (exitLongPressTimerRef.current && !inCorner(e)) cancelExitLongPress(); };
+    // A touch long-press would otherwise open the browser's callout/selection
+    // menu, which cancels the pointer and with it the 3s hold. A locked kiosk
+    // has no use for that menu anywhere.
+    const onContextMenu = (e) => e.preventDefault();
+    window.addEventListener('pointerdown', onDown, true);
+    window.addEventListener('pointermove', onMove, true);
+    window.addEventListener('pointerup', cancelExitLongPress, true);
+    window.addEventListener('pointercancel', cancelExitLongPress, true);
+    window.addEventListener('contextmenu', onContextMenu, true);
+    return () => {
+      window.removeEventListener('pointerdown', onDown, true);
+      window.removeEventListener('pointermove', onMove, true);
+      window.removeEventListener('pointerup', cancelExitLongPress, true);
+      window.removeEventListener('pointercancel', cancelExitLongPress, true);
+      window.removeEventListener('contextmenu', onContextMenu, true);
+    };
+  }, [mode, startExitLongPress, cancelExitLongPress]);
+
   const closeExitPin = useCallback(() => setExitPinOpen(false), []);
   // Correct PIN: clear the (legacy) kiosk sessionStorage flag and hand the
   // tablet back a normal, non-kiosk page — full navigation rather than a
@@ -221,6 +253,12 @@ export default function KioskApp({ mode = 'tablet' }) {
     setExitPinOpen(false);
     window.location.href = '/';
   }, []);
+
+  // Both Dine-in and Takeaway on offer → the customer can go back and switch.
+  const canChangeOrderType = Boolean(config?.orderTypes?.dineIn && config?.orderTypes?.takeaway);
+  const orderTypeLabel = orderType === 'takeaway'
+    ? 'Takeaway'
+    : orderType === 'dine_in' ? (config?.dineInLabel || 'Dine-in') : undefined;
 
   const goTo = useCallback((nextStage) => {
     if (!STAGES.includes(nextStage)) return;
@@ -337,7 +375,7 @@ export default function KioskApp({ mode = 'tablet' }) {
   const onAddUpsell = useCallback((menuItemId) => {
     const item = menuItemsById[menuItemId];
     if (item) cart.add(item, { qty: 1 });
-    trackUpsell(restaurantId, { suggestedItemId: menuItemId, source: 'checkout_upsell' });
+    trackUpsell(restaurantId, { type: 'accepted', suggestedItemId: menuItemId, source: 'checkout_upsell' });
   }, [menuItemsById, cart, restaurantId]);
 
   const addMoodItem = useCallback((menuItemId) => {
@@ -696,6 +734,10 @@ export default function KioskApp({ mode = 'tablet' }) {
             restaurant={config?.restaurant}
             orderTypes={config?.orderTypes}
             dineInLabel={config?.dineInLabel}
+            current={orderType}
+            // Came back from the menu to change the type: Back returns there with
+            // the cart and the type untouched.
+            onBack={orderType ? () => goTo('menu') : undefined}
             onPick={(type) => {
               setOrderType(type);
               goTo('menu');
@@ -723,6 +765,11 @@ export default function KioskApp({ mode = 'tablet' }) {
             onMyOrders={mode === 'phone' ? (() => { refreshMyOrders(); setShowMyOrders(true); }) : undefined}
             curatedItems={mode === 'phone' ? curated : []}
             curatedLabel={curatedLabel}
+            // Back to "How would you like to enjoy your meal?" — the cart is kept,
+            // so a wrong Dine-in/Takeaway tap is a one-tap fix. Only offered when
+            // there is a choice to change.
+            onBack={canChangeOrderType ? () => goTo('orderType') : undefined}
+            orderTypeLabel={canChangeOrderType ? orderTypeLabel : undefined}
           />
           {showMoodSheet && (
             <MoodSheet
@@ -883,8 +930,12 @@ export default function KioskApp({ mode = 'tablet' }) {
 
   return (
     <div
-      className={config?.brandColor ? 'kiosk-themed' : undefined}
-      style={config?.brandColor ? { '--kiosk-accent': config.brandColor } : undefined}
+      className={[config?.brandColor ? 'kiosk-themed' : '', showExitHotspot(mode) ? 'select-none' : ''].filter(Boolean).join(' ') || undefined}
+      style={{
+        ...(config?.brandColor ? { '--kiosk-accent': config.brandColor } : {}),
+        // No iOS long-press callout on the locked tablet (it cancels the exit hold).
+        ...(showExitHotspot(mode) ? { WebkitTouchCallout: 'none' } : {}),
+      }}
     >
       {orderError && (
         <div
@@ -909,14 +960,12 @@ export default function KioskApp({ mode = 'tablet' }) {
       )}
       {showExitHotspot(mode) && (
         <>
+          {/* Marks the corner only — the hold itself is watched on the window
+              (see the effect above), so this never blocks the Back arrow. */}
           <div
             data-testid="kiosk-exit-hotspot"
             aria-hidden="true"
-            className="fixed left-0 top-0 z-30 h-14 w-14"
-            onPointerDown={startExitLongPress}
-            onPointerUp={cancelExitLongPress}
-            onPointerLeave={cancelExitLongPress}
-            onPointerCancel={cancelExitLongPress}
+            className="pointer-events-none fixed left-0 top-0 z-30 h-16 w-16"
           />
           {exitPinOpen && (
             <ExitPinOverlay restaurantId={restaurantId} onExit={handleExit} onClose={closeExitPin} />

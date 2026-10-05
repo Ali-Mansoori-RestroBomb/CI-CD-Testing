@@ -385,3 +385,12 @@ export function IconPayroll() {
     </svg>
   );
 }
+
+// Queue of people — standalone guest waitlist.
+export function IconWaitlist() {
+  return (
+    <svg className={iconClass} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+      <path strokeLinecap="round" strokeLinejoin="round" d="M9 11a3 3 0 100-6 3 3 0 000 6zM3 20v-1a5 5 0 0110 0v1M16 8h5M16 12h5M16 16h5" />
+    </svg>
+  );
+}

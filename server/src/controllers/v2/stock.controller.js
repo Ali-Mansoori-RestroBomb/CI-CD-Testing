@@ -78,7 +78,9 @@ export async function listStock(req, res, next) {
         suggestedPar: d.suggestedPar != null ? round3(d.suggestedPar) : null,
         suggestedParAt: d.suggestedParAt || null,
         suggestedParBasis: d.suggestedParBasis || null,
-        status: stockStatus(d.stock, d.par),
+        // The rounded figure the page shows, not the raw float: delta writes leave
+        // noise (3.0000000000000004), which put an item shown "2 kg · par 2" in OK.
+        status: stockStatus(stock, round3(d.par)),
         value: round2(stock * (Number(d.cost) || 0)),
       };
     });

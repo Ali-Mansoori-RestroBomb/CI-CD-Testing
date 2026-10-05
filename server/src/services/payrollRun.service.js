@@ -4,9 +4,12 @@ import Staff from '../models/Staff.js';
 import StaffEmployment from '../models/StaffEmployment.js';
 import DailyAttendance from '../models/DailyAttendance.js';
 import StaffAdjustment from '../models/StaffAdjustment.js';
+import PayRun from '../models/PayRun.js';
+import { displayNameFor } from './staffDisplayName.service.js';
 import { computePayLine, resolvePayrollRules, toPaise } from './payrollRules.service.js';
 import { computeBalances } from './adjustmentBalance.service.js';
 import { monthBounds, daysInMonth, entitlementWindowStart } from './payrollPeriod.service.js';
+import { businessDateIST } from './drawerClose.service.js';
 
 /**
  * Turning a gross figure plus two ledger balances into what actually gets paid.
@@ -30,6 +33,28 @@ export function recoveryFor({ grossBeforeRecovery, advanceOutstanding, overRecov
   const overRecoveryReturned = toPaise(Math.max(0, overRecovered || 0));
   const netPay = toPaise(Math.max(0, gross - advanceRecovered) + overRecoveryReturned);
   return { advanceRecovered, overRecoveryReturned, netPay };
+}
+
+/**
+ * A run's totals, over the lines it COMMITS — a held line (blocked at
+ * approval, waiting for its blocker to be fixed) is a preview, not money the
+ * run has agreed to move, so it is left out. On a draft no line is held and
+ * this is every line.
+ */
+export function totalsFor(lines) {
+  const counted = (lines || []).filter((l) => !l.held);
+  const sum = (fn) => toPaise(counted.reduce((total, l) => total + fn(l), 0));
+  return {
+    // Earnings BEFORE deductions. NOT a sum of `grossBeforeRecovery`, which
+    // is already net of them — adding the two meanings together is the trap
+    // the spec names explicitly.
+    gross: sum((l) => l.earnings.base + l.earnings.overtime + l.earnings.incentives),
+    deductions: sum((l) => l.deductions.reduce((s, d) => s + d.amount, 0)),
+    incentives: sum((l) => l.earnings.incentives),
+    advanceRecovered: sum((l) => l.advanceRecovered),
+    netPay: sum((l) => l.netPay),
+    headcount: counted.length,
+  };
 }
 
 /** The restaurant's stored rules, resolved over the defaults. */
@@ -58,6 +83,71 @@ function overlapsPeriod(employment, from, to) {
   if (joined !== null && joined > atMidnightUTC(to)) return false;
   if (exited !== null && exited < atMidnightUTC(from)) return false;
   return true;
+}
+
+const ymdUTC = (ms) => new Date(ms).toISOString().slice(0, 10);
+
+/**
+ * Who payroll still has to answer for, and until when.
+ *
+ * DELETING a team member (`staff.controller.js:remove`) hard-deletes the
+ * `Staff` document but keeps them on the payroll: what they worked is still
+ * owed (BUG-022/023), and removal stamps `exitedOn` with that day so the
+ * register and this run both stop there. Someone removed BEFORE that stamp
+ * existed has no `exitedOn` at all, and their register rows simply stop —
+ * left alone they read as partial attendance for ever, a blocker nobody can
+ * clear because the People page cannot show them. With no date to go on, the
+ * last locked day carrying them this month is taken as their exit; nothing
+ * this month means they had already gone, and they are not a line.
+ *
+ * DEACTIVATING is the soft delete, and it is different: somebody deactivated
+ * on the 12th worked the 1st-12th and is owed that. The prefill
+ * (`liveEmployments`) stops carrying them from deactivation onwards, so the
+ * deactivation date is treated as an exit date — the earlier of it and any
+ * `exitedOn` already recorded. Deactivated before the month began means not
+ * a line at all, exactly like an `exitedOn` before the month. If the
+ * deactivation day's register is locked WITHOUT them on it (deactivated before
+ * that day's register opened), they last worked the day before.
+ *
+ * A legacy deactivation with no `deactivatedAt` has no date to cap at; such a
+ * person is kept only if the month's locked registers carry them at all.
+ */
+function payableEmployments({ employments, staffById, entriesByStaff, lockedDates }) {
+  const out = [];
+  for (const employment of employments) {
+    const key = String(employment.staffId);
+    const staff = staffById.get(key);
+    if (!staff) {
+      if (employment.exitedOn) { out.push(employment); continue; }
+      const worked = (entriesByStaff.get(key) || []).map((e) => new Date(e.date).getTime());
+      if (!worked.length) continue;
+      out.push({ ...employment, exitedOn: new Date(Math.max(...worked)) });
+      continue;
+    }
+    if (staff.isActive !== false) { out.push(employment); continue; }
+
+    if (!staff.deactivatedAt) {
+      if ((entriesByStaff.get(key) || []).length) out.push(employment);
+      continue;
+    }
+
+    let capYmd = businessDateIST(new Date(staff.deactivatedAt));
+    const workedThatDay = (entriesByStaff.get(key) || []).some((e) => ymdUTC(e.date) === capYmd);
+    if (!workedThatDay && lockedDates.has(capYmd)) {
+      const d = new Date(`${capYmd}T00:00:00.000Z`);
+      d.setUTCDate(d.getUTCDate() - 1);
+      capYmd = ymdUTC(d);
+    }
+    const cap = new Date(`${capYmd}T00:00:00.000Z`);
+    const exitedOn = employment.exitedOn && atMidnightUTC(employment.exitedOn) < cap.getTime()
+      ? employment.exitedOn
+      : cap;
+    // A cap BEFORE their own joining date (deactivated, then the record was
+    // edited) leaves no window at all — not a line.
+    if (employment.joinedOn && atMidnightUTC(employment.joinedOn) > atMidnightUTC(exitedOn)) continue;
+    out.push({ ...employment, exitedOn });
+  }
+  return out;
 }
 
 /**
@@ -117,7 +207,7 @@ export async function buildDraft({ restaurantId, period, rules: rawRules }) {
 
   const [allEmployments, staff, lockedDays, ledgerRows] = await Promise.all([
     StaffEmployment.find({ restaurantId }).lean(),
-    Staff.find({ restaurantId }).select('name').lean(),
+    Staff.find({ restaurantId }).select('name isActive deactivatedAt').lean(),
     DailyAttendance.find({ restaurantId, status: 'locked', date: { $gte: from, $lte: to } })
       .select('date entries').lean(),
     // Unpaginated, like C1's own list: a balance derived from a PAGE of the
@@ -126,8 +216,7 @@ export async function buildDraft({ restaurantId, period, rules: rawRules }) {
     StaffAdjustment.find({ restaurantId }).lean(),
   ]);
 
-  const employments = allEmployments.filter((e) => overlapsPeriod(e, from, to));
-  const nameById = new Map(staff.map((s) => [String(s._id), s.name || '']));
+  const staffById = new Map(staff.map((s) => [String(s._id), s]));
 
   // Attendance entries, per person, each carrying the date of the day it came
   // from — the engine classifies by date and cannot see the parent document.
@@ -139,6 +228,37 @@ export async function buildDraft({ restaurantId, period, rules: rawRules }) {
       entriesByStaff.get(key).push({ ...entry, date: new Date(day.date) });
     }
   }
+  const lockedDates = new Set(lockedDays.map((d) => new Date(d.date).toISOString().slice(0, 10)));
+
+  const employments = payableEmployments({
+    employments: allEmployments, staffById, entriesByStaff, lockedDates,
+  }).filter((e) => overlapsPeriod(e, from, to));
+
+  // A person whose Staff login was deleted is still on the payroll (their
+  // employment and attendance outlive it), but a name looked up through Staff
+  // alone came back '' — and the payroll page fell back to the raw ObjectId
+  // (BUG-022). Recover it: the snapshot taken at removal (formerName), else
+  // the name an earlier pay run copied while they still existed, else a
+  // plain label. Only the orphans pay for the extra read.
+  const orphanIds = employments.map((e) => String(e.staffId)).filter((id) => !staffById.has(id));
+  const priorNameById = new Map();
+  if (orphanIds.length) {
+    const priorRuns = await PayRun.find({ restaurantId, 'lines.staffId': { $in: orphanIds } })
+      .sort({ 'period.year': -1, 'period.month': -1 }).select('lines.staffId lines.name').lean();
+    for (const run of priorRuns) {
+      for (const l of run.lines || []) {
+        const id = String(l.staffId);
+        if (orphanIds.includes(id) && l.name && !priorNameById.has(id)) priorNameById.set(id, l.name);
+      }
+    }
+  }
+  const nameFor = (employment) => {
+    const key = String(employment.staffId);
+    return displayNameFor({
+      staff: staffById.get(key), employment, snapshot: priorNameById.get(key),
+    }).name;
+  };
+
 
   const rowsByStaff = new Map();
   for (const row of ledgerRows) {
@@ -181,7 +301,7 @@ export async function buildDraft({ restaurantId, period, rules: rawRules }) {
 
     lines.push({
       staffId: employment.staffId,
-      name: nameById.get(key) || '',
+      name: nameFor(employment),
       designation: employment.designation || '',
       wageBasis: employment.wageBasis ?? null,
       wageAmount: Number.isFinite(employment.wageAmount) ? employment.wageAmount : null,
@@ -202,22 +322,10 @@ export async function buildDraft({ restaurantId, period, rules: rawRules }) {
     }
   }
 
-  const sum = (fn) => toPaise(lines.reduce((total, l) => total + fn(l), 0));
-
   return {
     rulesSnapshot: rules,
     lines,
-    totals: {
-      // Earnings BEFORE deductions. NOT a sum of `grossBeforeRecovery`, which
-      // is already net of them — adding the two meanings together is the trap
-      // the spec names explicitly.
-      gross: sum((l) => l.earnings.base + l.earnings.overtime + l.earnings.incentives),
-      deductions: sum((l) => l.deductions.reduce((s, d) => s + d.amount, 0)),
-      incentives: sum((l) => l.earnings.incentives),
-      advanceRecovered: sum((l) => l.advanceRecovered),
-      netPay: sum((l) => l.netPay),
-      headcount: lines.length,
-    },
+    totals: totalsFor(lines),
     blockers,
   };
 }

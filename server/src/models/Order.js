@@ -473,6 +473,14 @@ const OrderSchema = new Schema(
      * because counter orders are not wrapped in a session.
      */
     manualDiscount: { type: ManualDiscountSchema, default: undefined },
+    // Changed after it was punched — an Edit-panel reconcile (items, qty,
+    // discount, charges, payment method) or an item removed/voided. Stamped by
+    // recordOrderAudit (services/orderAudit.service.js), the one place every such
+    // change is logged, so no edit path can forget it. Drives the Orders page
+    // "Edited" flag and filter; the full before/after stays in OrderAudit.
+    editCount: { type: Number, default: 0 },
+    editedAt: { type: Date, default: null },
+    editKinds: { type: [String], default: undefined }, // 'edited' | 'item_removed'
     // Bogus / internal punch — food that hit the kitchen but is NOT a sale
     // (staff meals, complimentary, tasting, owner, remake). Excluded from all revenue.
     internal: {
@@ -677,6 +685,8 @@ OrderSchema.index({ restaurantId: 1, status: 1, tableType: 1 });
 // pipeline-counts, the orders list, the shift/drawer widget and analytics — all of which
 // previously seeked on the restaurantId prefix and sorted createdAt in memory.
 OrderSchema.index({ restaurantId: 1, createdAt: -1 });
+// Orders page "Edited" filter — only edited orders carry the field.
+OrderSchema.index({ restaurantId: 1, editedAt: -1 }, { partialFilterExpression: { editedAt: { $type: 'date' } } });
 OrderSchema.index({ restaurantId: 1, status: 1, createdAt: -1 });
 // Backs the ETA historical queries (filter by restaurant+status+createdAt window,
 // sort by readyAt) so they use an index instead of an in-memory sort.

@@ -1,5 +1,6 @@
 import PDFDocument from 'pdfkit';
 import { periodLabel } from './payrollPeriod.service.js';
+import { FORMER_STAFF_LABEL } from '../utils/formerStaff.js';
 
 /**
  * One person, one month, on one page.
@@ -51,7 +52,7 @@ export function generatePayslipPdf({ restaurant, period, line }) {
   y += 14;
 
   // Who
-  doc.font('Helvetica-Bold').fontSize(12).fillColor(INK).text(line.name || '—', M, y);
+  doc.font('Helvetica-Bold').fontSize(12).fillColor(INK).text(line.name || FORMER_STAFF_LABEL, M, y);
   doc.font('Helvetica').fontSize(9.5).fillColor(MUTED)
     .text([line.designation, line.wageBasis ? BASIS_LABEL[line.wageBasis] || line.wageBasis : 'No wage set']
       .filter(Boolean).join(' · '), M, y + 15);

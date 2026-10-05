@@ -51,6 +51,7 @@ import { hasPlanFeature } from '../../../config/plans.js';
 import { getUpsellPairings, trackUpsell } from '../../../api/upsell.js';
 import { channelFor, splitByChannel, hiddenHint, itemAllowedIn } from '../../../utils/serviceTypes.js';
 import { useIsNarrow } from '../../../hooks/useIsNarrow.js';
+import { parseDeliveryFee } from '../../../utils/deliveryFee.js';
 
 /* ── inline SVG helpers ──────────────────────────────────────────────── */
 function BackIcon({ className = 'w-4 h-4' }) {
@@ -661,7 +662,7 @@ export default function OrderScreen({
     impressionKeyRef.current = key;
     upsellSuggestions.forEach((s) => {
       trackUpsell(restaurantId, {
-        type: 'impression',
+        type: 'shown',
         triggerItemId: lastCartItemId,
         suggestedItemId: String(s.menuItemId),
         source: 'pairing',
@@ -881,7 +882,9 @@ export default function OrderScreen({
   }, [offers, evaluatedOffers, cart, selectedOfferId]);
   const comboDiscount = autoCombo.totalDiscount || 0;
 
-  const netTotal = Math.max(0, total - offerDiscount - comboDiscount) + (isDelivery ? (Number(deliveryFee) || 0) : 0);
+  // BUG-025: one validated fee for the total, the GST base and the punch.
+  const feeCheck = parseDeliveryFee(deliveryFee);
+  const netTotal = Math.max(0, total - offerDiscount - comboDiscount) + (isDelivery ? feeCheck.fee : 0);
   // The punch stores a GST-inclusive total, so the cart has to quote one. Mirrors the
   // server: tax on (items − discounts + charges), nearest-rupee round, delivery on top.
   const cartGst = gstOnBase({
@@ -889,7 +892,7 @@ export default function OrderScreen({
     exemptSubtotal: exemptItemsTotal,
     discount: offerDiscount + comboDiscount,
     chargesTotal,
-    deliveryCharge: isDelivery ? (Number(deliveryFee) || 0) : 0,
+    deliveryCharge: isDelivery ? feeCheck.fee : 0,
     gstRatePercent: restaurant?.settings?.gstRatePercent,
   });
   const payableTotal = cartGst ? cartGst.grandTotal : netTotal;
@@ -924,6 +927,7 @@ export default function OrderScreen({
    */
   async function punchWithPayload({ paymentFields = {}, manualDiscount = null, overrideOfferId = null, internal = null } = {}) {
     if (placingRef.current || placing || cart.length === 0) return;
+    if (isDelivery && feeCheck.error) { alert(feeCheck.error); return; }
     // Validate captured contact when present (format must be a real mobile / name).
     // Bogus/internal punches never capture a customer — skip the gate entirely.
     if (captureCustomer && !internal) {
@@ -1002,12 +1006,15 @@ export default function OrderScreen({
           pinCode: delivery.pinCode.trim(),
           phone: delivery.phone.trim() || undefined,
         };
-        const fee = Number(deliveryFee);
-        if (Number.isFinite(fee) && fee >= 0) payload.deliveryCharge = fee;
+        payload.deliveryCharge = feeCheck.fee;
         if (skipKot) payload.skipKot = true;
         if (paymentFields.paymentMethod) payload.paymentMethod = paymentFields.paymentMethod;
         if (paymentFields.paymentSplits) payload.paymentSplits = paymentFields.paymentSplits;
         if (manualDiscount) payload.manualDiscount = manualDiscount;
+        // SettleSheet's "Settle" (no print) / "Settle & e-bill" choices — see the
+        // counter branch below for the full story.
+        if (paymentFields.print === false) payload.print = false;
+        if (paymentFields.sendEbill) payload.sendEbill = true;
       } else if (target.tableId && !isTakeaway) {
         payload.tableId = target.tableId;
         // The checkbox was added to the dine-in footer (desktop + mobile) so a
@@ -1024,6 +1031,12 @@ export default function OrderScreen({
         if (paymentFields.paymentMethod) payload.paymentMethod = paymentFields.paymentMethod;
         if (paymentFields.paymentSplits) payload.paymentSplits = paymentFields.paymentSplits;
         if (manualDiscount) payload.manualDiscount = manualDiscount;
+        // SettleSheet's onConfirm body (SettleSheet.jsx:620-752) carries `print: false`
+        // for its plain "Settle" button and `sendEbill: true` for "Settle & e-bill" —
+        // both were silently dropped here, so "Settle" (no print) always printed
+        // anyway and the e-bill never sent.
+        if (paymentFields.print === false) payload.print = false;
+        if (paymentFields.sendEbill) payload.sendEbill = true;
       }
       // Offer selection (both spot + counter). OrderScreen has no manual-discount
       // UI, so this punch only carries offerId; the SettleSheet enforces XOR with
@@ -1033,9 +1046,21 @@ export default function OrderScreen({
       const effectiveOfferId = overrideOfferId || selectedOfferId;
       if (effectiveOfferId) payload.offerId = effectiveOfferId;
       // Bogus/internal punches carry no customer (staff meal / comp — not a customer visit).
-      if (captureCustomer && !internal && customerName.trim())
+      // SettleSheet's own body (mode="cart"'s onConfirm) can carry a customerName/Phone
+      // it captured/validated itself (required for "Settle & e-bill") — prefer that over
+      // this screen's own name/phone fields when the sheet sent one, so the customer the
+      // cashier just typed into the sheet's e-bill form actually reaches the order.
+      // Only trusted when the setting is on or the cashier asked for an e-bill — in
+      // cart mode the sheet echoes this screen's own (possibly hidden, restored)
+      // name/phone back, which must not bypass the captureCustomer gate.
+      const useSheetCustomer = captureCustomer || Boolean(paymentFields.sendEbill);
+      const settleCustomerName = useSheetCustomer ? paymentFields.customerName?.trim() : undefined;
+      const settleCustomerPhone = useSheetCustomer ? paymentFields.customerPhone?.trim() : undefined;
+      if (!internal && settleCustomerName) payload.customerName = settleCustomerName;
+      else if (captureCustomer && !internal && customerName.trim())
         payload.customerName = customerName.trim();
-      if (captureCustomer && !internal && customerPhone.trim())
+      if (!internal && settleCustomerPhone) payload.customerPhone = settleCustomerPhone;
+      else if (captureCustomer && !internal && customerPhone.trim())
         payload.customerPhone = customerPhone.trim();
       if (charges.length)
         payload.charges = charges.map((c) => ({ name: c.name, amount: c.amount }));
@@ -1190,6 +1215,7 @@ export default function OrderScreen({
     if (!delivery.address.trim()) { alert('Enter a delivery address'); return; }
     if (!/^\d{6}$/.test(delivery.pinCode.trim())) { alert('Enter a valid 6-digit pincode'); return; }
     if (delivery.phone.trim() && !isValidPhone(delivery.phone)) { alert('Enter a valid 10-digit phone'); return; }
+    if (feeCheck.error) { alert(feeCheck.error); return; }
     setShowDeliveryModal(false);
   };
 
@@ -1206,7 +1232,7 @@ export default function OrderScreen({
       ) : (
         <div className="text-[13px] font-semibold text-amber-600">Tap to add delivery address</div>
       )}
-      <div className="text-[12px] text-slate-500 tabular-nums">Fee ₹{Number(deliveryFee) || 0}{deliveryEta != null ? ` · ~${deliveryEta} min` : ''}</div>
+      <div className="text-[12px] text-slate-500 tabular-nums">Fee ₹{feeCheck.fee}{deliveryEta != null ? ` · ~${deliveryEta} min` : ''}</div>
     </button>
   );
 
@@ -1231,12 +1257,15 @@ export default function OrderScreen({
       </div>
       <div className="flex items-center gap-2">
         <span className="text-[13px] font-medium text-slate-600">Delivery fee ₹</span>
-        <input type="number" min="0" placeholder="0" value={deliveryFee}
+        <input type="number" min="0" max="5000" placeholder="0" value={deliveryFee}
           onChange={(e) => setDeliveryFee(e.target.value)}
-          className="w-24 rounded-lg border border-slate-200 px-3 py-2 text-[13px]" />
+          aria-invalid={feeCheck.error ? 'true' : undefined}
+          aria-describedby={feeCheck.error ? 'delivery-fee-error' : undefined}
+          className={`w-24 rounded-lg border px-3 py-2 text-[13px] ${feeCheck.error ? 'border-red-400' : 'border-slate-200'}`} />
         {checkingDelivery && <span className="text-xs text-slate-400">checking…</span>}
         {deliveryEta != null && <span className="text-xs text-slate-500">~{deliveryEta} min</span>}
       </div>
+      {feeCheck.error && <p id="delivery-fee-error" role="alert" className="text-xs text-red-600">{feeCheck.error}</p>}
       {deliveryNote && <p className="text-xs text-amber-600">{deliveryNote}</p>}
     </div>
   );
@@ -1967,7 +1996,8 @@ export default function OrderScreen({
                           only) and the veg dot / qty badge (top-right). Without this the badge
                           sits on the text and "Americano" reads as "mericano". */}
                       <div
-                        className={`text-[13px] font-extrabold text-slate-900 leading-tight line-clamp-1${
+                        title={m.name}
+                        className={`text-[13px] font-extrabold text-slate-900 leading-tight line-clamp-2 break-words${
                           showImages ? '' : ` pr-5${idx < 9 ? ' md:pl-7' : ''}`
                         }`}
                       >
@@ -2275,7 +2305,7 @@ export default function OrderScreen({
                   </div>
                   {/* Name + price */}
                   <div className="flex-1 min-w-0">
-                    <div className="text-[12px] font-bold text-slate-900 truncate leading-tight">
+                    <div className="text-[12px] font-bold text-slate-900 line-clamp-2 break-words leading-tight" title={s.name}>
                       {s.name}
                     </div>
                     <div className="text-[11px] font-black text-amber-700 leading-tight">
@@ -2289,7 +2319,7 @@ export default function OrderScreen({
                       const menuItem = menuById.get(String(s.menuItemId));
                       add(menuItem || { _id: s.menuItemId, name: s.name, price: s.price });
                       trackUpsell(restaurantId, {
-                        type: 'conversion',
+                        type: 'accepted',
                         triggerItemId: lastCartItemId,
                         suggestedItemId: String(s.menuItemId),
                         source: 'pairing',
@@ -2656,7 +2686,7 @@ export default function OrderScreen({
                       )}
                     </div>
                     <div className="flex-1 min-w-0">
-                      <div className="text-[12px] font-bold text-slate-900 truncate leading-tight">
+                      <div className="text-[12px] font-bold text-slate-900 line-clamp-2 break-words leading-tight" title={s.name}>
                         {s.name}
                       </div>
                       <div className="text-[11px] font-black tabular-nums text-amber-700 leading-tight">
@@ -2669,7 +2699,7 @@ export default function OrderScreen({
                         const menuItem = menuById.get(String(s.menuItemId));
                         add(menuItem || { _id: s.menuItemId, name: s.name, price: s.price });
                         trackUpsell(restaurantId, {
-                          type: 'conversion',
+                          type: 'accepted',
                           triggerItemId: lastCartItemId,
                           suggestedItemId: String(s.menuItemId),
                           source: 'pairing',
@@ -2858,6 +2888,7 @@ export default function OrderScreen({
           offerId={selectedOfferId}
           customerName={customerName || undefined}
           customerPhone={customerPhone || undefined}
+          ebillEnabled={restaurant?.settings?.whatsapp?.ebillEnabled ?? false}
           primaryLabel="Pay & punch"
           onConfirm={payAndPunch}
           onClose={() => setShowSettleSheet(false)}

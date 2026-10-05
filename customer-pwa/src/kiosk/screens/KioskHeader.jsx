@@ -23,7 +23,12 @@ function BagIcon() {
   );
 }
 
-export default function KioskHeader({ restaurant, onBack, cartCount = 0, onCart, myOrdersCount = 0, onMyOrders }) {
+/**
+ * `orderTypeLabel` + `onChangeOrderType`: a "Dine-in · Change" pill, so a
+ * customer who tapped the wrong one at the start can see it and fix it without
+ * losing the cart (Benne Podi Ahmedabad, 2026-10-02).
+ */
+export default function KioskHeader({ restaurant, onBack, cartCount = 0, onCart, myOrdersCount = 0, onMyOrders, orderTypeLabel, onChangeOrderType }) {
   return (
     <header className="sticky top-0 z-40 flex h-16 shrink-0 items-center justify-between gap-3 border-b border-stone-200 bg-white/95 px-4 backdrop-blur-sm sm:px-6">
       <div className="flex min-w-0 items-center gap-2.5">
@@ -48,6 +53,18 @@ export default function KioskHeader({ restaurant, onBack, cartCount = 0, onCart,
       </div>
 
       <div className="flex shrink-0 items-center gap-2">
+        {orderTypeLabel && onChangeOrderType && (
+          <button
+            type="button"
+            data-testid="kiosk-header-order-type"
+            onClick={onChangeOrderType}
+            aria-label={`${orderTypeLabel} — change`}
+            className="flex items-center gap-1.5 rounded-full border border-stone-200 bg-white px-3 py-2 text-sm transition-transform active:scale-95"
+          >
+            <span className="font-semibold text-stone-900">{orderTypeLabel}</span>
+            <span className="font-semibold text-primary-600">Change</span>
+          </button>
+        )}
         {onMyOrders && myOrdersCount > 0 && (
           <button
             type="button"

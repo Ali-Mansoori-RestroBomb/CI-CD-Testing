@@ -139,6 +139,31 @@ describe('order summaries — bill-level count + cancelled exclusion', () => {
     assert.equal(res.body.countsByAction.to_settle, 1, 'still surfaced as needing settlement');
   });
 
+  test('ordersSummary: list counts include unsettled bills, a table\'s rounds once — header/tabs basis', async () => {
+    const { default: supertest } = await import('supertest');
+    const rid = restaurant._id;
+    const S = new mongoose.Types.ObjectId();
+    const now = new Date();
+    await Order.create([
+      // A running dine-in table punched twice (Fast POS re-punch): 2 rounds, 1 bill, unpaid.
+      { restaurantId: rid, source: 'direct', orderType: 'dine_in', tableType: 'dine_in', sessionId: S, status: 'received', total: 126, createdAt: now, items: [{ name: 'A', quantity: 1, price: 120 }] },
+      { restaurantId: rid, source: 'direct', orderType: 'dine_in', tableType: 'dine_in', sessionId: S, status: 'received', total: 189, createdAt: now, items: [{ name: 'B', quantity: 1, price: 180 }] },
+      // Two settled counter bills.
+      { restaurantId: rid, source: 'direct', orderType: 'counter', tableType: 'counter', status: 'served', total: 231, createdAt: now, payment: { status: 'paid', paidAt: now }, items: [{ name: 'C', quantity: 1, price: 220 }] },
+      { restaurantId: rid, source: 'direct', orderType: 'counter', tableType: 'counter', status: 'served', total: 189, createdAt: now, payment: { status: 'paid', paidAt: now }, items: [{ name: 'D', quantity: 1, price: 180 }] },
+    ]);
+    const res = await supertest(app).get(`/test/${rid}/summary`);
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    // Revenue basis unchanged: only the 2 settled bills.
+    assert.equal(res.body.totalOrders, 2);
+    assert.equal(res.body.countsByTab.dine_in, 0);
+    // What the list shows: 3 bills, the table once.
+    assert.equal(res.body.listTotal, 3);
+    assert.equal(res.body.listCountsByTab.all, 3);
+    assert.equal(res.body.listCountsByTab.dine_in, 1);
+    assert.equal(res.body.listCountsByTab.counter, 2);
+  });
+
   /**
    * A bill straddling midnight counts on the day its TOKEN belongs to, so the
    * revenue always lands on the same day as the number printed on the bill.

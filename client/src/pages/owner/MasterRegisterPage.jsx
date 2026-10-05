@@ -69,7 +69,7 @@ export default function MasterRegisterPage() {
     if (!data) return;
     const st = (d) => (STATUS[d.status] || STATUS.off).label + (d.flags.floatBreak ? ` FLOAT ${d.flags.floatGap}` : '');
     const lines = [
-      ['Date', 'Status', 'Sales', 'Cash', 'UPI', 'Card/Online', 'Expected', 'Counted', 'Short cash', 'Exp cash', 'Exp digital', 'Personal', 'Deposits in', 'Banked', 'Discounts', 'Internal', 'Cancelled', 'Closed by'].join(','),
+      ['Date', 'Status', 'Sales', 'Cash', 'UPI', 'Card/Online', 'Expected', 'Counted', 'Short cash', 'Exp cash', 'Exp digital', 'Personal', 'Deposits in', 'Banked', 'Discounts', 'Bogus punch', 'Cancelled', 'Closed by'].join(','),
       ...data.days.map((d) => [
         d.date, st(d), d.sales ?? '', d.byMethod?.cash ?? '', d.byMethod?.upi ?? '',
         d.byMethod ? d.byMethod.card + d.byMethod.online : '', d.cashExpected ?? '', d.cashCounted ?? '', d.variance ?? '',
@@ -122,8 +122,8 @@ export default function MasterRegisterPage() {
                 sub={`Cash ${money(s.in.byMethod.cash)} · UPI ${money(s.in.byMethod.upi)} · Card ${money(s.in.byMethod.card)} · Online ${money(s.in.byMethod.online)}`} />
               <StatCard label="Money out" value={money(s.out.expCash + s.out.expDigital + s.out.personalUse)}
                 sub={`Cash exp ${money(s.out.expCash)} · Digital exp ${money(s.out.expDigital)} · Personal ${money(s.out.personalUse)} · Banked ${money(s.out.bankOut)}`} />
-              <StatCard label="Give-aways" value={money(s.giveaways.discounts + s.giveaways.internalMenu)}
-                sub={`Discounts ${money(s.giveaways.discounts)} · Internal ${money(s.giveaways.internalMenu)} · Cancelled ${money(s.giveaways.cancelledAmount)}`} />
+              <StatCard label="Discounts & bogus punch" value={money(s.giveaways.discounts + s.giveaways.internalMenu)}
+                sub={`Discounts ${money(s.giveaways.discounts)} · Bogus punch ${money(s.giveaways.internalMenu)} · Cancelled ${money(s.giveaways.cancelledAmount)}`} />
               <StatCard label="Short cash (month)" value={<span className={s.cashAudit.variance < 0 ? 'text-red-600' : ''}>{signed(s.cashAudit.variance)}</span>}
                 sub={`Expected ${money(s.cashAudit.expected)} · Counted ${money(s.cashAudit.counted)}`}
                 chips={[
@@ -200,7 +200,7 @@ export default function MasterRegisterPage() {
                   ...(data.leaks.internalByReason.length ? [{ key: 'sec-reason', section: 'By reason' }] : []),
                   ...data.leaks.internalByReason.map((r) => ({ key: `r-${r.reason}`, left: r.reason.replace(/_/g, ' '), mid: `${r.count}×`, right: money(r.menu), muted: true })),
                 ]} />
-              <LeakPanel title="Given away — by dish" empty="No dishes given away"
+              <LeakPanel title="Bogus punch — by dish" empty="No bogus punches"
                 total={money((data.leaks.internalByDish || []).reduce((s, d) => s + d.menu, 0))}
                 rows={(data.leaks.internalByDish || []).map((d) => ({ key: d.name, left: d.name, mid: `×${d.qty}`, right: money(d.menu) }))} />
               <LeakPanel title="Credit purchases" empty="No unpaid credit purchases"

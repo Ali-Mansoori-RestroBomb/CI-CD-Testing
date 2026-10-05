@@ -20,6 +20,8 @@ const kioskExitPinLimiter = rateLimit({
 });
 
 router.post('/restaurants/:restaurantId/check-delivery', publicController.checkDelivery);
+// Marketing site's live counters (orders processed / bills generated). Totals only.
+router.get('/site-stats', publicController.getSiteStats);
 router.get('/geocode-pincode/:pincode', publicController.geocodePincode);
 router.get('/resolve-slug/:slug', publicController.resolveSlug);
 router.get('/tables/resolve', publicController.resolveTable);

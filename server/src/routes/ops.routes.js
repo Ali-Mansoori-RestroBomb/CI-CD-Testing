@@ -162,6 +162,14 @@ router.post(
   ...buildAccessGate('restaurantId', 'runId', 'taskId'),
   run.tickEntry,
 );
+// Undo a tick (9T-23). POST, not DELETE, so it sits under exactly the same
+// module-permission verb as ticking — whoever may tick may ask to undo; the
+// controller's `undoProblem` then narrows it to the doer or a manager, today only.
+router.post(
+  '/:restaurantId/ops/runs/:runId/entries/:taskId/undo',
+  ...buildAccessGate('restaurantId', 'runId', 'taskId'),
+  run.undoEntry,
+);
 router.post(
   '/:restaurantId/ops/photo',
   ...buildAccessGate('restaurantId'),

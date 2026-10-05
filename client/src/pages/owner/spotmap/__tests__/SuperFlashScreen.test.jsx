@@ -2,7 +2,8 @@ import { render, screen, fireEvent, waitFor, within } from '@testing-library/rea
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 vi.mock('../../../../api/axiosInstance.js', () => ({
-  default: { post: vi.fn(() => Promise.resolve({ data: { order: { _id: 'o1' } } })) },
+  // get: SettleSheet's customer lookups (by-phone / search) run on counter bills too.
+  default: { post: vi.fn(() => Promise.resolve({ data: { order: { _id: 'o1' } } })), get: vi.fn(() => Promise.resolve({ data: {} })) },
 }));
 
 import axios from '../../../../api/axiosInstance.js';
@@ -346,6 +347,63 @@ describe('SuperFlashScreen', () => {
       expect(screen.getAllByRole('button', { name: /Decrease Cold Coffee/i }).length).toBe(2);
       fireEvent.click(screen.getByRole('button', { name: /^close cart$/i }));
       expect(screen.getAllByRole('button', { name: /Decrease Cold Coffee/i }).length).toBe(1);
+    });
+  });
+
+  // Super Flash's SettleSheet (mode="cart") never passed `ebillEnabled`, so
+  // "Settle & e-bill" never rendered here — and `punch` forwarded only
+  // paymentMethod/paymentSplits from SettleSheet's onConfirm body, dropping
+  // sendEbill/print/customerName/customerPhone. "Settle" (no print) also still
+  // printed, since `print: false` was never forwarded either.
+  describe('Settle & e-bill (Item 3)', () => {
+    const ebillRestaurant = {
+      _id: 'r1',
+      settings: { fastPos: { captureCustomer: true }, whatsapp: { ebillEnabled: true } },
+    };
+
+    it('shows "Settle & e-bill" only when restaurant.settings.whatsapp.ebillEnabled is true', () => {
+      render(<SuperFlashScreen {...props({ restaurant: ebillRestaurant })} />);
+      fireEvent.click(screen.getByRole('button', { name: /Cold Coffee/ }));
+      fireEvent.click(screen.getAllByRole('button', { name: /^pay$/i })[0]);
+      expect(screen.getByRole('button', { name: /settle and send e-bill/i })).toBeInTheDocument();
+    });
+
+    it('does not show "Settle & e-bill" when the setting is off (default props)', () => {
+      render(<SuperFlashScreen {...props()} />);
+      fireEvent.click(screen.getByRole('button', { name: /Cold Coffee/ }));
+      fireEvent.click(screen.getAllByRole('button', { name: /^pay$/i })[0]);
+      expect(screen.queryByRole('button', { name: /settle and send e-bill/i })).not.toBeInTheDocument();
+    });
+
+    it('confirming "Settle & e-bill" forwards sendEbill:true, print:false, and customerPhone to the punch payload', async () => {
+      render(<SuperFlashScreen {...props({ restaurant: ebillRestaurant })} />);
+      fireEvent.change(screen.getByPlaceholderText(/customer name/i), { target: { value: 'Asha' } });
+      fireEvent.change(screen.getByPlaceholderText(/phone/i), { target: { value: '9876543210' } });
+      fireEvent.click(screen.getByRole('button', { name: /Cold Coffee/ }));
+      fireEvent.click(screen.getAllByRole('button', { name: /^pay$/i })[0]);
+      fireEvent.click(screen.getByRole('button', { name: /settle and send e-bill/i }));
+      await waitFor(() => expect(axios.post).toHaveBeenCalledWith(
+        '/restaurants/r1/orders/manual',
+        expect.objectContaining({
+          sendEbill: true,
+          print: false,
+          customerName: 'Asha',
+          customerPhone: '9876543210',
+        }),
+      ));
+    });
+
+    it('plain "Settle" (no print) forwards print:false without sendEbill', async () => {
+      render(<SuperFlashScreen {...props({ restaurant: ebillRestaurant })} />);
+      fireEvent.click(screen.getByRole('button', { name: /Cold Coffee/ }));
+      fireEvent.click(screen.getAllByRole('button', { name: /^pay$/i })[0]);
+      fireEvent.click(screen.getByRole('button', { name: /settle without printing/i }));
+      await waitFor(() => expect(axios.post).toHaveBeenCalledWith(
+        '/restaurants/r1/orders/manual',
+        expect.objectContaining({ print: false }),
+      ));
+      const calls = axios.post.mock.calls;
+      expect(calls[calls.length - 1][1]).not.toHaveProperty('sendEbill');
     });
   });
 });
