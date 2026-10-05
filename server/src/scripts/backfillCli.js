@@ -13,18 +13,30 @@ import Restaurant from '../models/Restaurant.js';
 export const DEFAULT_SNAPSHOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../backfill-snapshots');
 
 /**
- * `[--apply] [--restaurant <id>]`. Throws (the CLI prints it and exits 1) when
- * --restaurant has no value, a value that is another flag, or not an ObjectId —
- * a typo must never widen a run to every restaurant.
+ * `[--apply] [--dry-run] [--restaurant <id> | --restaurant=<id>]`. Throws (the
+ * CLI prints it and exits 1) on any other argument, on a --restaurant with no
+ * value / another flag as its value / a non-ObjectId, and on --restaurant given
+ * twice — a typo must never widen a run to every restaurant.
  */
 export function parseArgs(argv) {
-  const apply = argv.includes('--apply');
-  const i = argv.indexOf('--restaurant');
-  if (i === -1) return { apply, restaurantId: null };
-  const v = argv[i + 1];
-  if (v === undefined || v === '' || v.startsWith('--')) throw new Error('--restaurant needs a restaurant id');
-  if (!/^[0-9a-fA-F]{24}$/.test(v)) throw new Error(`"${v}" is not a valid restaurant id`);
-  return { apply, restaurantId: v };
+  let apply = false;
+  let restaurantId = null;
+  let seen = false;
+  for (let i = 0; i < argv.length; i += 1) {
+    const a = argv[i];
+    if (a === '--apply') { apply = true; continue; }
+    if (a === '--dry-run') continue; // the default; accepted so a cautious operator can say it
+    let v;
+    if (a === '--restaurant') { v = argv[i + 1]; i += 1; }
+    else if (a.startsWith('--restaurant=')) v = a.slice('--restaurant='.length);
+    else throw new Error(`Unknown argument "${a}" — expected [--apply] [--restaurant <id>]`);
+    if (seen) throw new Error('--restaurant given more than once');
+    seen = true;
+    if (v === undefined || v === '' || v.startsWith('--')) throw new Error('--restaurant needs a restaurant id');
+    if (!/^[0-9a-fA-F]{24}$/.test(v)) throw new Error(`"${v}" is not a valid restaurant id`);
+    restaurantId = v;
+  }
+  return { apply, restaurantId };
 }
 
 /** Map of restaurantId → count, turned into [{ restaurantId, name, count }] with names from one query. */

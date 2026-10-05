@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   normaliseGstin, isValidGstin, stateCodeFromGstin, taxModeFor,
   computeLine, computeTotals, landedCostPerStockUnit,
+  resolveTaxMode, RESTAURANT_GSTIN_INVALID, RESTAURANT_STATE_UNKNOWN,
 } from './purchaseTax.js';
 
 const MH = '27AAACZ1234A1Z5';
@@ -170,4 +171,24 @@ test('an unknown tax mode or a rate outside GST_RATES is refused', () => {
   for (const r of [0, 0.25, 3, 5, 12, 18, 28, 40]) {
     assert.doesNotThrow(() => computeLine({ qty: 1, unitPrice: 10, gstRatePercent: r }, 'unregistered'));
   }
+});
+
+test('computeLine refuses precision it would silently round away', () => {
+  assert.throws(() => computeLine({ qty: 1.0005, unitPrice: 10 }, 'intra'), /Quantity can have at most 3 decimals/);
+  assert.throws(() => computeLine({ qty: 1, unitPrice: 10.005 }, 'intra'), /at most 2 decimals/);
+  assert.throws(() => computeLine({ qty: 1, unitPrice: 10, discount: 0.001 }, 'intra'), /at most 2 decimals/);
+  assert.throws(() => computeLine({ qty: 1, unitPrice: 10, cess: 0.125 }, 'intra'), /at most 2 decimals/);
+  assert.throws(() => computeLine({ qty: 1e-7, unitPrice: 10 }, 'intra'), /Quantity can have at most 3 decimals/);
+  // Exactly at the limit is fine.
+  assert.equal(computeLine({ qty: 2.125, unitPrice: 33.33 }, 'unregistered').taxableValue, 70.83);
+});
+
+test('resolveTaxMode surfaces an outlet GSTIN or state problem instead of guessing quietly', () => {
+  const supplierGstin = '27AAACZ1234A1Z5';
+  assert.deepEqual(resolveTaxMode({ supplierGstin, restaurantGstin: '27AAACR5055K1Z7' }), { taxMode: 'intra', warnings: [] });
+  assert.deepEqual(resolveTaxMode({ supplierGstin, restaurantGstin: '29AAACR5055K1Z7' }), { taxMode: 'inter', warnings: [] });
+  assert.deepEqual(resolveTaxMode({ supplierGstin, restaurantGstin: 'NOT-A-GSTIN', restaurantStateCode: '27' }),
+    { taxMode: 'intra', warnings: [RESTAURANT_GSTIN_INVALID] });
+  assert.deepEqual(resolveTaxMode({ supplierGstin }), { taxMode: 'intra', warnings: [RESTAURANT_STATE_UNKNOWN] });
+  assert.deepEqual(resolveTaxMode({ supplierGstin: '', restaurantGstin: 'junk' }), { taxMode: 'unregistered', warnings: [] });
 });

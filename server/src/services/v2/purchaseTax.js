@@ -38,6 +38,15 @@ export function taxModeFor({ supplierGstin, supplierStateCode, restaurantGstin, 
 
 const TAX_MODES = new Set(['intra', 'inter', 'unregistered']);
 
+// Decimal places as the caller wrote the number. Exponent forms (1e-7) are
+// treated as "too many" — no bill prints them.
+function decimals(n) {
+  const s = String(n);
+  if (/e/i.test(s)) return Infinity;
+  const i = s.indexOf('.');
+  return i === -1 ? 0 : s.length - i - 1;
+}
+
 export function computeLine({ qty, unitPrice, discount = 0, gstRatePercent = 0, cess = 0 }, taxMode) {
   if (!TAX_MODES.has(taxMode)) throw new Error(`Unknown tax mode: ${taxMode}`);
   const q = Number(qty);
@@ -50,10 +59,14 @@ export function computeLine({ qty, unitPrice, discount = 0, gstRatePercent = 0, 
   }
   if (!GST_RATES.includes(rate)) throw new Error('GST rate must be one of 0, 0.25, 3, 5, 12, 18, 28 or 40');
 
+  // The paise arithmetic below assumes these limits; refuse rather than round
+  // a typed or extracted value away without anyone seeing it.
+  if (decimals(q) > 3) throw new Error('Quantity can have at most 3 decimals');
+  if ([p, d, c].some((n) => decimals(n) > 2)) throw new Error('Price, discount and cess can have at most 2 decimals');
+
   // Whole-number arithmetic, so a half paisa rounds UP the way the bill prints
   // it (2.5 × 33.33 = 83.325 → 83.33; the float product 83.32499… would not).
-  // Quantities carry at most 3 decimals and prices at most 2, so these
-  // Math.round calls only undo float representation error.
+  // The precision guard above means these Math.round calls only undo float representation error.
   const qtyMilli = Math.round(q * 1000);
   const pricePaise = Math.round(p * 100);
   const grossMilliPaise = qtyMilli * pricePaise;
@@ -107,4 +120,20 @@ export function landedCostPerStockUnit(line, { gstInCost }) {
   if (!(qty > 0)) throw new Error('A line needs a stock quantity above 0 to cost it');
   const tax = gstInCost ? (Number(line.cgst) || 0) + (Number(line.sgst) || 0) + (Number(line.igst) || 0) + (Number(line.cess) || 0) : 0;
   return r6(((Number(line.taxableValue) || 0) + tax) / qty);
+}
+
+export const RESTAURANT_GSTIN_INVALID = "Your outlet's GSTIN is not valid — check it in Settings. Tax is split using your outlet's state.";
+export const RESTAURANT_STATE_UNKNOWN = 'Your outlet has no GSTIN or state set, so tax is split as CGST + SGST. Set it in Settings if this supplier is in another state.';
+
+/** taxModeFor plus the reasons a person should double-check its answer. */
+export function resolveTaxMode(args = {}) {
+  const taxMode = taxModeFor(args);
+  const warnings = [];
+  if (taxMode !== 'unregistered') {
+    const { restaurantGstin, restaurantStateCode } = args;
+    const gstinState = stateCodeFromGstin(restaurantGstin);
+    if (!gstinState && !restaurantStateCode) warnings.push(RESTAURANT_STATE_UNKNOWN);
+    else if (normaliseGstin(restaurantGstin) && !gstinState) warnings.push(RESTAURANT_GSTIN_INVALID);
+  }
+  return { taxMode, warnings };
 }

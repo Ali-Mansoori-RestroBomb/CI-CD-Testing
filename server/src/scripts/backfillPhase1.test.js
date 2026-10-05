@@ -132,3 +132,22 @@ test('parseArgs: --apply and --restaurant, refusing a missing, flag-like or inva
   assert.throws(() => parseArgs(['--restaurant', 'abc']), /not a valid restaurant id/);
   assert.throws(() => parseArgs(['--restaurant', 'aaaaaaaaaaaa']), /not a valid restaurant id/);
 });
+
+test('parseArgs: --restaurant=<id> is the same as --restaurant <id>', () => {
+  const id = String(new mongoose.Types.ObjectId());
+  assert.deepEqual(parseArgs(['--restaurant=' + id]), { apply: false, restaurantId: id });
+  assert.deepEqual(parseArgs(['--apply', `--restaurant=${id}`]), { apply: true, restaurantId: id });
+  assert.deepEqual(parseArgs(['--restaurant', id, '--apply']), { apply: true, restaurantId: id });
+});
+
+test('parseArgs: a typo or bad value never widens the run to every outlet', () => {
+  const id = String(new mongoose.Types.ObjectId());
+  assert.throws(() => parseArgs(['--restaurant=']), /needs a restaurant id/);
+  assert.throws(() => parseArgs(['--restaurant=abc']), /not a valid restaurant id/);
+  assert.throws(() => parseArgs([`--resturant=${id}`]), /Unknown argument "--resturant=/);
+  assert.throws(() => parseArgs(['--resturant', id]), /Unknown argument "--resturant"/);
+  assert.throws(() => parseArgs(['--restaurant', '--apply']), /needs a restaurant id/);
+  assert.throws(() => parseArgs([`--restaurant=${id}`, `--restaurant=${id}`]), /more than once/);
+  assert.deepEqual(parseArgs(['--dry-run']), { apply: false, restaurantId: null });
+  assert.deepEqual(parseArgs([]), { apply: false, restaurantId: null });
+});
