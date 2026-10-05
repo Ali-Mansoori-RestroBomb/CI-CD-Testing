@@ -117,3 +117,13 @@ test('warnings: buyer GSTIN not ours, future date, tax type contradicts the bill
   assert.equal(bad.invoiceDate, null);
   assert.ok(bad.warnings.includes('The bill date could not be read'));
 });
+
+test('no silent guesses: a missing unit on a counted item, a replaced GST rate', () => {
+  const r = normaliseExtraction(bill({ lines: [
+    line({ description: 'Eggs 30 pcs', qty: 30, unit: null, rate: 6, gstRate: 0 }),
+    line({ description: 'Onion', qty: 1, unit: 'kg', rate: 100, gstRate: 7, cgst: 2.5, sgst: 2.5, taxable: 100 }),
+  ] }), ctx());
+  assert.ok(r.warnings.includes('Line 1: check how much stock one unit is'));
+  assert.equal(r.lines[1].gstRatePercent, 5);
+  assert.ok(r.warnings.includes('Line 2: GST 7% is not a valid rate — used 5% from the tax amounts, check it'));
+});

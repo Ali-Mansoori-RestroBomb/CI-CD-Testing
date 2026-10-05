@@ -65,7 +65,9 @@ export function packSizeFor({ unit, description }, ing, { memory = null, byAlias
     const v = toIngredientUnit(pack.qty, pack.unit, ing.unit);
     if (v !== null) {
       const differs = mem !== null && Math.abs(mem - v) > 1e-6;
-      return { packSize: v, warning: differs ? `last time one ${unit || 'unit'} was ${mem} ${ing.unit} — check it` : null };
+      const warning = differs ? `last time one ${unit || 'unit'} was ${mem} ${ing.unit} — check it`
+        : (!unit ? 'check how much stock one unit is' : null);
+      return { packSize: v, warning };
     }
   }
   if (mem) return { packSize: mem, warning: 'pack size taken from the last bill — check it' };
@@ -122,7 +124,10 @@ export function normaliseExtraction(raw, ctx) {
       gstRatePercent: gstRateOf(l),
       ingredientId: null, supplierItemId: null, packSize: null,
     };
-    if (common.gstRatePercent === null && isNum(l.gstRate)) warn(`GST ${l.gstRate}% is not a valid rate — check it`);
+    if (isNum(l.gstRate) && !GST_RATES.includes(l.gstRate)) {
+      if (common.gstRatePercent === null) warn(`GST ${l.gstRate}% is not a valid rate — check it`);
+      else warn(`GST ${l.gstRate}% is not a valid rate — used ${common.gstRatePercent}% from the tax amounts, check it`);
+    }
     const ignored = { status: 'ignored', confidence: null, by: null };
 
     if (kind === 'discount') {
