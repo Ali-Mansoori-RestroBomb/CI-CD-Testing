@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 vi.mock('../../../../../../api/purchasingV2.js', () => ({
   listSuggestions: vi.fn(), listOrders: vi.fn(), createOrder: vi.fn(), getOrder: vi.fn(),
   updateOrder: vi.fn(), cancelOrder: vi.fn(), closeOrder: vi.fn(), sendOrder: vi.fn(), markSent: vi.fn(), confirmOrder: vi.fn(), receiveOrder: vi.fn(),
+  getOrderTimeline: vi.fn().mockResolvedValue({ data: { events: [], invoiceStatus: 'none', bills: [] } }),
 }));
 // A plain function, not a fixed return value, so test (h) can override what the
 // hook reports (the flag off) without a second vi.mock for the same module.

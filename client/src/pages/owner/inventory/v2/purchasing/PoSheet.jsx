@@ -4,6 +4,7 @@ import axiosInstance from '../../../../../api/axiosInstance.js';
 import { updateOrder, sendOrder, markSent, confirmOrder, cancelOrder, closeOrder } from '../../../../../api/purchasingV2.js';
 import { toStockQty, toPacks } from './packMath.js';
 import { fmt } from '../format.js';
+import PoTimeline from './PoTimeline.jsx';
 import ReceiveSheet from './ReceiveSheet.jsx';
 import AddItemPicker from './AddItemPicker.jsx';
 
@@ -509,6 +510,8 @@ export default function PoSheet({ po, rid, onClose, onChanged }) {
           </div>
         </div>
       )}
+
+      {!isDraft && <PoTimeline rid={rid} poId={localPo._id} />}
 
       {isSentLike && (
         <div className="mt-4 rounded-lg border border-slate-200 p-3">
