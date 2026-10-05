@@ -5,6 +5,7 @@ import { createIngredient, updateIngredient, deleteIngredient } from '../../../.
 import { listSuppliers } from '../../../../api/inventory.js';
 import { gstSuggest } from '../../../../api/suppliersV2.js';
 import GstFields from './GstFields.jsx';
+import IngredientHistory from './IngredientHistory.jsx';
 
 const LOCATIONS = ['unassigned', 'walk-in', 'dry-store', 'bar', 'counter', 'prep-line'];
 const CADENCES = [
@@ -250,6 +251,8 @@ export default function IngredientDetailsSheet({ row, restaurantId, onClose, onC
         <input id="ing-pack-label" value={form.packLabel} onChange={set('packLabel')} placeholder="e.g. 9.6 kg sack"
                className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-200 px-3 text-sm outline-none focus:border-slate-400" />
       </div>
+
+      {editing && <IngredientHistory restaurantId={restaurantId} ingredientId={row._id} unit={row.unit} />}
 
       {!editing && (
         <>
