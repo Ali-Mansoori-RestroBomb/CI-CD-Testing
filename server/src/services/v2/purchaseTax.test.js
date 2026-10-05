@@ -73,3 +73,54 @@ test('landed cost per stock unit includes GST only when gstInCost', () => {
   assert.equal(landedCostPerStockUnit(line, { gstInCost: false }), 50);
   assert.throws(() => landedCostPerStockUnit({ ...line, stockQty: 0 }, { gstInCost: true }), /stock quantity/);
 });
+
+test('half-paise rounding: ₹72.50 at 3% IGST = 2.18 (not 2.17)', () => {
+  // 72.50 * 3% = 2.175 → rounds to 2.18 with half-up
+  const l = computeLine({ qty: 1, unitPrice: 72.5, gstRatePercent: 3 }, 'inter');
+  assert.equal(l.igst, 2.18);
+});
+
+test('half-paise rounding: ₹42.70 at 5% = 2.14 IGST, 1.07 CGST + 1.07 SGST', () => {
+  // 42.70 * 5% = 2.135 → rounds to 2.14 with half-up
+  const inter = computeLine({ qty: 1, unitPrice: 42.7, gstRatePercent: 5 }, 'inter');
+  assert.equal(inter.igst, 2.14);
+  // 42.70 * 2.5% = 1.0675 → rounds to 1.07 each
+  const intra = computeLine({ qty: 1, unitPrice: 42.7, gstRatePercent: 5 }, 'intra');
+  assert.equal(intra.cgst, 1.07);
+  assert.equal(intra.sgst, 1.07);
+});
+
+test('sweep: IGST half-up rounding holds for all taxable amounts and valid rates', () => {
+  const rates = [3, 5, 18];
+  const refFn = (taxablePaise, rate100) => Math.floor((taxablePaise * rate100 + 5000) / 10000) / 100;
+  for (let paise = 1; paise <= 20000; paise += 1) {
+    const taxableValue = paise / 100;
+    for (const rate of rates) {
+      const computed = computeLine({ qty: 1, unitPrice: taxableValue, gstRatePercent: rate }, 'inter');
+      const reference = refFn(paise, Math.round(rate * 100));
+      assert.equal(
+        computed.igst,
+        reference,
+        `taxable ₹${taxableValue} at ${rate}%: got ${computed.igst}, expected ${reference}`,
+      );
+    }
+  }
+});
+
+test('sweep: CGST + SGST half-up rounding within 0.01 of IGST for all taxable amounts and rates', () => {
+  const rates = [3, 5, 18];
+  const refFn = (taxablePaise, rate100) => Math.floor((taxablePaise * rate100 + 5000) / 10000) / 100;
+  for (let paise = 1; paise <= 20000; paise += 1) {
+    const taxableValue = paise / 100;
+    for (const rate of rates) {
+      const intra = computeLine({ qty: 1, unitPrice: taxableValue, gstRatePercent: rate }, 'intra');
+      const inter = computeLine({ qty: 1, unitPrice: taxableValue, gstRatePercent: rate }, 'inter');
+      const reference = refFn(paise, Math.round(rate * 100));
+      const difference = Math.abs((intra.cgst + intra.sgst) - reference);
+      assert.ok(
+        difference <= 0.01 + 1e-9,
+        `taxable ₹${taxableValue} at ${rate}%: CGST+SGST=${intra.cgst + intra.sgst}, IGST=${inter.igst}, ref=${reference}, diff=${difference}`,
+      );
+    }
+  }
+});

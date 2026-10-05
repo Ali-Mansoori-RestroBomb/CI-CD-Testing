@@ -45,16 +45,35 @@ export function computeLine({ qty, unitPrice, discount = 0, gstRatePercent = 0, 
   const gross = q * p;
   if (d > gross + 1e-9) throw new Error('A discount cannot be larger than the line amount');
   const taxableValue = r2(gross - d);
-  let cgst = 0; let sgst = 0; let igst = 0;
+
+  // Compute in integer paise with half-up rounding for accuracy.
+  // taxableValue is already r2'd (paise-rounded), so * 100 gives integer paise.
+  const taxablePaise = Math.round(taxableValue * 100);
+  // rate is a percentage; rate100 is rate in units of 0.01% (e.g., 3% → 300, 5% → 500, 0.25% → 25).
+  const rate100 = Math.round(rate * 100);
+
+  let cgstPaise = 0; let sgstPaise = 0; let igstPaise = 0;
   if (taxMode === 'intra') {
-    cgst = r2((taxableValue * rate) / 200);
-    sgst = cgst;
+    // Each of CGST and SGST is half of the full GST (rate/2). In paise: (taxablePaise * rate100) / 20000, half-up.
+    const halfPaise = Math.floor((taxablePaise * rate100 + 10000) / 20000);
+    cgstPaise = halfPaise;
+    sgstPaise = halfPaise;
   } else if (taxMode === 'inter') {
-    igst = r2((taxableValue * rate) / 100);
+    // IGST is the full rate. In paise: (taxablePaise * rate100) / 10000, half-up.
+    igstPaise = Math.floor((taxablePaise * rate100 + 5000) / 10000);
   }
-  const cessAmt = taxMode === 'unregistered' ? 0 : r2(c);
-  const lineTotal = r2(taxableValue + cgst + sgst + igst + cessAmt);
-  return { taxableValue, cgst, sgst, igst, cess: cessAmt, lineTotal };
+
+  const cessPaise = taxMode === 'unregistered' ? 0 : Math.round(c * 100);
+  const lineTotalPaise = taxablePaise + cgstPaise + sgstPaise + igstPaise + cessPaise;
+
+  return {
+    taxableValue,
+    cgst: cgstPaise / 100,
+    sgst: sgstPaise / 100,
+    igst: igstPaise / 100,
+    cess: cessPaise / 100,
+    lineTotal: r2(lineTotalPaise / 100),
+  };
 }
 
 export function computeTotals(lines = []) {
