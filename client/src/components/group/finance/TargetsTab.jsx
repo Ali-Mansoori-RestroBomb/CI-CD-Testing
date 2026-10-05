@@ -36,6 +36,7 @@ function displayValue(metric, value) {
 export default function TargetsTab() {
   const [rows, setRows] = useState([]);
   const [branches, setBranches] = useState([]);
+  const [tier, setTier] = useState(undefined);
   const [member, setMember] = useState(undefined);
   const [drafts, setDrafts] = useState({});
   // Per-metric input unit for money targets. The STORED value is always
@@ -55,6 +56,7 @@ export default function TargetsTab() {
     setLoading(true); setError('');
     try {
       const [me, data] = await Promise.all([getGroupMe(), getGroupTargets()]);
+      setTier(me?.tier);
       setMember(me?.member ?? null);
       setBranches(me?.branches || []);
       setRows(data?.targets || []);
@@ -64,9 +66,10 @@ export default function TargetsTab() {
   }, []);
   useEffect(() => { load(); }, [load]);
 
-  // `member` is null for the chain owner. Only the owner decides proposals —
+  // Ownership is determined by the tier returned from /group/me, not by the
+  // absence of a member profile. Only the owner decides proposals —
   // deliberately not `finance:approve`, which the CFO holds for expenses.
-  const isOwner = member === null;
+  const isOwner = tier === 'owner';
   const canPropose = isOwner || (member?.permissions || []).includes('finance');
 
   const chainRowFor = (key) => rows.find((r) => r.metric === key && r.scope === 'chain') || null;

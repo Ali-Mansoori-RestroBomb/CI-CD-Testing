@@ -13,8 +13,8 @@ vi.mock('../../../../api/group.js', () => ({
 import { getGroupTargets, putGroupTarget, decideGroupTarget, deleteGroupTarget, getGroupMe } from '../../../../api/group.js';
 import TargetsTab from '../TargetsTab.jsx';
 
-const OWNER = { member: null, branches: [{ restaurantId: 'r1', name: 'Andheri' }] };
-const CFO = { member: { title: 'CFO', permissions: ['finance'], branches: [] }, branches: [{ restaurantId: 'r1', name: 'Andheri' }] };
+const OWNER = { tier: 'owner', member: null, branches: [{ restaurantId: 'r1', name: 'Andheri' }] };
+const CFO = { tier: 'member', member: { title: 'CFO', permissions: ['finance'], branches: [] }, branches: [{ restaurantId: 'r1', name: 'Andheri' }] };
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -124,5 +124,19 @@ describe('TargetsTab', () => {
     await userEvent.type(input, '150');
     await userEvent.click(screen.getByRole('button', { name: /save food cost/i }));
     expect(await screen.findByText(/cannot exceed 100/i)).toBeInTheDocument();
+  });
+
+  it('an executive with missing profile (tier: member, member: null) gets no owner-only controls', async () => {
+    getGroupMe.mockResolvedValue({ tier: 'member', member: null, branches: [{ restaurantId: 'r1', name: 'Andheri' }] });
+    getGroupTargets.mockResolvedValue({
+      targets: [{ id: 't1', metric: 'foodCostPct', scope: 'chain', restaurantId: null, value: 30,
+        pending: { value: 27, proposedByName: 'Priya', note: '' } }],
+      metrics: [],
+    });
+    render(<TargetsTab />);
+    // The approve/reject buttons are owner-only. This executive should not see them.
+    expect(await screen.findByText(/waiting for the owner/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /approve/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /reject/i })).toBeNull();
   });
 });
