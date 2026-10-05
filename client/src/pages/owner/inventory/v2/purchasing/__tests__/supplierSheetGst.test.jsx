@@ -4,8 +4,9 @@ import { describe, test, expect, vi, beforeEach } from 'vitest';
 const mockGet = vi.fn();
 const mockPost = vi.fn();
 const mockPatch = vi.fn();
+const mockDelete = vi.fn();
 vi.mock('../../../../../../api/axiosInstance.js', () => ({
-  default: { get: (...a) => mockGet(...a), post: (...a) => mockPost(...a), patch: (...a) => mockPatch(...a), delete: vi.fn() },
+  default: { get: (...a) => mockGet(...a), post: (...a) => mockPost(...a), patch: (...a) => mockPatch(...a), delete: (...a) => mockDelete(...a) },
 }));
 
 import { SupplierSheet } from '../OrderSuppliesV2.jsx';
@@ -46,5 +47,15 @@ describe('SupplierSheet GST fields', () => {
     fireEvent.click(screen.getByRole('button', { name: /save/i }));
     await waitFor(() => expect(mockPatch).toHaveBeenCalled());
     expect(mockPatch.mock.calls[0][0]).toBe('/restaurants/r1/inventory/v2/suppliers/s9');
+  });
+
+  test('Delete goes to the v2 soft-delete path, not the legacy one', async () => {
+    mockDelete.mockResolvedValue({ data: {} });
+    const onSaved = vi.fn();
+    render(<SupplierSheet rid="r1" supplier={{ _id: 's9', name: 'Old' }} onClose={() => {}} onSaved={onSaved} />);
+    fireEvent.click(screen.getByRole('button', { name: /delete/i }));
+    await waitFor(() => expect(mockDelete).toHaveBeenCalledTimes(1));
+    expect(mockDelete.mock.calls[0][0]).toBe('/restaurants/r1/inventory/v2/suppliers/s9');
+    expect(onSaved).toHaveBeenCalled();
   });
 });

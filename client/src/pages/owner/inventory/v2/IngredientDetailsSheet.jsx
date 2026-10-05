@@ -205,7 +205,11 @@ export default function IngredientDetailsSheet({ row, restaurantId, onClose, onC
         <select id="ing-supplier" value={form.supplierId} onChange={set('supplierId')}
                 className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-200 px-2 text-sm">
           <option value="">None</option>
-          {suppliers.map((s) => <option key={s._id} value={String(s._id)}>{s.name}</option>)}
+          {suppliers
+            .filter((s) => s.isActive !== false || String(s._id) === String(row?.supplierId || ''))
+            .map((s) => (
+              <option key={s._id} value={String(s._id)}>{s.isActive === false ? `${s.name} (inactive)` : s.name}</option>
+            ))}
         </select>
 
         <GstFields value={gst} onChange={setGst} suggestion={gstSuggestion} />

@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { useRestaurant } from '../../../../../context/RestaurantContext.jsx';
 import axiosInstance from '../../../../../api/axiosInstance.js';
 import { listSuggestions, listOrders, createOrder } from '../../../../../api/purchasingV2.js';
-import { listSuppliersV2, createSupplierV2, updateSupplierV2 } from '../../../../../api/suppliersV2.js';
+import { listSuppliersV2, createSupplierV2, updateSupplierV2, deleteSupplierV2 } from '../../../../../api/suppliersV2.js';
 import { toStockQty } from './packMath.js';
 import { fmt } from '../format.js';
 import SheetShell from '../SheetShell.jsx';
@@ -300,7 +300,7 @@ export function SupplierSheet({ rid, supplier, onClose, onSaved }) {
     setBusy(true);
     setError('');
     try {
-      await axiosInstance.delete(`/restaurants/${rid}/inventory/suppliers/${supplier._id}`);
+      await deleteSupplierV2(rid, supplier._id);
       onSaved?.();
     } catch (err) {
       setError(err?.response?.data?.error || 'Could not delete this supplier');
