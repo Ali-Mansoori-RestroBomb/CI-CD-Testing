@@ -48,7 +48,8 @@ export async function listStock(req, res, next) {
 
     const docs = await Ingredient.find({ restaurantId, isActive: true })
       .select('name unit kind isPackaging stock par cost location countCadence yieldPercent '
-        + 'purchaseUnit packSize packLabel supplierId suggestedPar suggestedParAt suggestedParBasis')
+        + 'purchaseUnit packSize packLabel supplierId suggestedPar suggestedParAt suggestedParBasis '
+        + 'hsnCode gstRatePercent gstRateSource')
       .lean();
 
     const rows = docs.map((d) => {
@@ -73,6 +74,11 @@ export async function listStock(req, res, next) {
         packSize: d.packSize != null ? d.packSize : '',
         packLabel: d.packLabel || '',
         supplierId: d.supplierId ? String(d.supplierId) : null,
+        // GST (spec 2026-10-05 §5.2) — carried through for the same reason as
+        // the buying details above: the details sheet sends its whole form.
+        hsnCode: d.hsnCode || '',
+        gstRatePercent: d.gstRatePercent ?? null,
+        gstRateSource: d.gstRateSource ?? null,
         // The Brain's nightly par suggestion (par_suggester.py, Growth+). The
         // client decides whether to show it; the server just reports it.
         suggestedPar: d.suggestedPar != null ? round3(d.suggestedPar) : null,
