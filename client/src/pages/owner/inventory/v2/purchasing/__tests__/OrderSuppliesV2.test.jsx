@@ -251,7 +251,10 @@ describe('PoSheet — share link (I7)', () => {
     api.listSuggestions.mockResolvedValue({ data: { groups: [] } });
     api.listOrders.mockResolvedValue({ data: { orders: [
       { _id: 'poM', poNumber: 'PO-EM', status: 'draft', receiveSeq: 0, supplierId: 's1', lines: [] } ] } });
-    axiosInstance.get.mockResolvedValueOnce({ data: [{ _id: 's1', name: 'Acme', phone: null, email: 'a@b.c' }] });
+    // Route by URL: the draft sheet's Add-item picker also GETs (stock), so "first call wins" no longer holds.
+    axiosInstance.get.mockImplementation((url) => Promise.resolve({
+      data: url.endsWith('/inventory/suppliers') ? [{ _id: 's1', name: 'Acme', phone: null, email: 'a@b.c' }] : [],
+    }));
     api.sendOrder.mockResolvedValue({ data: { delivered: false, text: 'Order PO-EM', waLink: null, mailto: 'mailto:a@b.c?subject=x' } });
     vi.spyOn(window, 'open').mockImplementation(() => null);
     wrap(<OrderSuppliesV2 initialTab="orders" />);

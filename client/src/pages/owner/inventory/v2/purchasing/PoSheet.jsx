@@ -5,6 +5,7 @@ import { updateOrder, sendOrder, markSent, confirmOrder, cancelOrder, closeOrder
 import { toStockQty, toPacks } from './packMath.js';
 import { fmt } from '../format.js';
 import ReceiveSheet from './ReceiveSheet.jsx';
+import AddItemPicker from './AddItemPicker.jsx';
 
 const STATUS_LABEL = {
   draft: 'Draft', sent: 'Sent', partial: 'Partially received', received: 'Received', cancelled: 'Cancelled',
@@ -213,6 +214,24 @@ export default function PoSheet({ po, rid, onClose, onChanged }) {
   // side effect, so it happens here, once, after the state update is queued.
   function onQtyChange(key, value) {
     editGenRef.current += 1;
+    setLineQty((prev) => ({ ...prev, [key]: value }));
+    scheduleSave();
+  }
+
+  // #3: a new line goes through the same debounced save path as a quantity
+  // edit, so it cannot race a save already in flight (see doRunSave).
+  function addLine(item) {
+    const line = {
+      ingredientId: item.ingredientId, name: item.name, unit: item.unit,
+      packSize: item.packSize || null, purchaseUnit: item.purchaseUnit || null,
+      orderedQty: item.packSize || 1, unitCost: item.unitCost, suggestedQty: null,
+    };
+    linesRef.current = [...linesRef.current, line];
+    setLocalPo((p) => ({ ...p, lines: [...(p.lines || []), line] }));
+    editGenRef.current += 1;
+    const key = lineKey(line);
+    const value = String(lineDisplayMode(line) === 'packs' ? 1 : line.orderedQty);
+    lineQtyRef.current = { ...lineQtyRef.current, [key]: value };
     setLineQty((prev) => ({ ...prev, [key]: value }));
     scheduleSave();
   }
@@ -426,6 +445,10 @@ export default function PoSheet({ po, rid, onClose, onChanged }) {
           );
         })}
       </ul>
+      {isDraft && (
+        <AddItemPicker rid={rid} supplierId={localPo.supplierId || null}
+          excludeIds={(localPo.lines || []).map((l) => String(l.ingredientId))} onPick={addLine} />
+      )}
       {savingLines && <p className="mt-1 text-xs text-slate-400">Saving…</p>}
 
       {isDraft && (

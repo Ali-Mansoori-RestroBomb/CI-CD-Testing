@@ -227,3 +227,8 @@ Add `referenceType` values `'supplier_invoice'` and `'supplier_invoice_void'`.
 | **2 Bills** | #5, #7, #12 | `SupplierInvoice`; manual bill entry + post + void; history endpoint + UI; PO receipts[], attach bill, timeline |
 | **3 Upload** | #6 | upload, `sharp`, extractor, presets, `packParse`, `invoiceMatch`, review screen, dedupe, go/no-go harness |
 | **4 Ledger** | #13 | Expense allocations, payments, `supplierLedger`, summary, CSV, UI |
+
+## 13. Phase 1 release checklist (before any outlet sees GST defaults)
+1. Owner verifies every row of `server/src/data/hsnPurchaseRates.js` against the current CBIC goods rate schedule and sets `HSN_TABLE_META.ownerReviewed = true` in a reviewed commit.
+2. Run `node src/scripts/backfill-ingredient-gst.js` (dry run), review the count per outlet, then `--apply`.
+3. Run `node src/scripts/backfill-supplier-items.js` (dry run), then `--apply`.

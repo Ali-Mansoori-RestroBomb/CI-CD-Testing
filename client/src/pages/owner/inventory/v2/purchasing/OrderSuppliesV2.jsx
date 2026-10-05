@@ -8,6 +8,7 @@ import { toStockQty } from './packMath.js';
 import { fmt } from '../format.js';
 import SheetShell from '../SheetShell.jsx';
 import PoSheet from './PoSheet.jsx';
+import NewOrderSheet from './NewOrderSheet.jsx';
 
 const TABS = [
   ['toOrder', 'To order'],
@@ -163,6 +164,7 @@ function OrdersTab({ rid, onOpen }) {
   const [showPast, setShowPast] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [creating, setCreating] = useState(false);
 
   const load = useCallback(async (past) => {
     if (!rid) return;
@@ -184,10 +186,16 @@ function OrdersTab({ rid, onOpen }) {
 
   return (
     <div>
-      <label className="mt-3 flex items-center gap-2 text-xs text-slate-600">
-        <input type="checkbox" checked={showPast} onChange={(e) => setShowPast(e.target.checked)} className="h-4 w-4" />
-        Past
-      </label>
+      <div className="mt-3 flex items-center justify-between">
+        <label className="flex items-center gap-2 text-xs text-slate-600">
+          <input type="checkbox" checked={showPast} onChange={(e) => setShowPast(e.target.checked)} className="h-4 w-4" />
+          Past
+        </label>
+        <button type="button" onClick={() => setCreating(true)}
+                className="min-h-[44px] rounded-lg border border-slate-200 px-3 text-sm font-medium text-slate-700">
+          New order
+        </button>
+      </div>
 
       {error && <p role="alert" className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
       {loading && <p className="mt-3 text-sm text-slate-500">Loading…</p>}
@@ -212,6 +220,14 @@ function OrdersTab({ rid, onOpen }) {
           </li>
         ))}
       </ul>
+
+      {creating && (
+        <NewOrderSheet
+          rid={rid}
+          onClose={() => setCreating(false)}
+          onCreated={(po) => { setCreating(false); load(showPast); onOpen(po); }}
+        />
+      )}
     </div>
   );
 }
