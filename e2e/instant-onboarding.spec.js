@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { dashboardBaseURL, superadminUsername, superadminPassword } from './helpers/env.js';
+import { dashboardBaseURL, pwaBaseURL, apiBaseURL, superadminUsername, superadminPassword } from './helpers/env.js';
 
 test('admin quick-creates a store and the owner signs in on day zero', async ({ browser }) => {
   // Superadmin auth is an httpOnly cookie set by the login response (no token in
@@ -38,6 +38,21 @@ test('admin quick-creates a store and the owner signs in on day zero', async ({ 
   await expect(owner).toHaveURL(/\/onboarding\/menu/);
 
   await expect(admin.getByText(/owner signed in/i)).toBeVisible({ timeout: 20000 });
+
+  // A diner scanning a table QR on day zero sees "Menu coming soon", not an
+  // empty menu shell. The owner's cookie session reads the tables' QR tokens.
+  const headers = { Origin: dashboardBaseURL };
+  const me = await (await ownerCtx.request.get(`${apiBaseURL}/api/v1/auth/me`, { headers })).json();
+  const restaurantId = me.user?.restaurantId;
+  expect(restaurantId).toBeTruthy();
+  const tablesRes = await ownerCtx.request.get(`${apiBaseURL}/api/v1/restaurants/${restaurantId}/tables`, { headers });
+  expect(tablesRes.ok()).toBeTruthy();
+  const tablesBody = await tablesRes.json();
+  const table = (Array.isArray(tablesBody) ? tablesBody : tablesBody.tables)[0];
+  const diner = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  await diner.goto(`${pwaBaseURL}/r/${restaurantId}/t/${table.qrToken}`);
+  await expect(diner.getByText(/menu coming soon/i)).toBeVisible({ timeout: 20000 });
+  await diner.close();
 
   await ownerCtx.close();
   await admin.close();

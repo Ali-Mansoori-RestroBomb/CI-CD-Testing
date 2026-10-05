@@ -67,7 +67,6 @@ import {
 } from './components/menu/index.js';
 import { getCartCategories } from './hooks/useWaiterNudge.js';
 import ReturningCustomerView from './components/returning/ReturningCustomerView.jsx';
-import MenuComingSoon from './components/MenuComingSoon.jsx';
 
 /** A valid mobile = at least 10 digits (ignores spaces / +country prefix punctuation). */
 function isValidMobile(phone) {
@@ -970,13 +969,6 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
         </div>
       </div>
     );
-  }
-
-  // Day-zero store: nothing to order yet. Ahead of the whoDining / mood /
-  // suggestions views so a diner is not walked through them to an empty menu.
-  // Must stay after every hook above.
-  if (menu?.menuPending) {
-    return <MenuComingSoon restaurantName={menu.restaurantName} />;
   }
 
   if (view === 'goodbye') {

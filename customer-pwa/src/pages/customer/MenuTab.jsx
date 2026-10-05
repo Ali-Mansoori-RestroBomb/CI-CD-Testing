@@ -50,6 +50,7 @@ import MenuItemCard from '../../components/menu/MenuItemCard.jsx';
 import CategoryIconGrid from '../../components/menu/CategoryIconGrid.jsx';
 import CuratedSection from '../../components/menu/CuratedSection.jsx';
 import OffersStrip from '../../components/menu/OffersStrip.jsx';
+import MenuComingSoon from '../../components/MenuComingSoon.jsx';
 
 export default function MenuTab() {
   const navigate = useNavigate();
@@ -463,6 +464,12 @@ export default function MenuTab() {
     },
     [setActiveCategory]
   );
+
+  // Day-zero store (instant onboarding): live before its menu exists.
+  // Must stay after every hook above.
+  if (menu?.menuPending) {
+    return <MenuComingSoon restaurantName={menu.restaurantName || restaurantName} />;
+  }
 
   return (
     <div data-testid="menu-tab">
