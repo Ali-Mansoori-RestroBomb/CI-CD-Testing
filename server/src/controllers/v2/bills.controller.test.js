@@ -104,7 +104,6 @@ describe('bills controller', () => {
     const poMod = await import('../../models/v2/PurchaseOrder.js');
     const PO = poMod.default;
     await PO.deleteMany({});
-    const day = 24 * 3600 * 1000;
     const line = { ingredientId: milk._id, name: 'Milk', unit: 'litre', orderedQty: 10, unitCost: 50 };
     const recent = await poMod.createWithNumber({ restaurantId: RID, supplierId: local._id, status: 'received', lines: [line],
       receipts: [{ seq: 0, at: new Date('2026-10-03T06:00:00Z'), lines: [], invoiceId: null }] });
@@ -112,7 +111,8 @@ describe('bills controller', () => {
     await poMod.createWithNumber({ restaurantId: RID, supplierId: local._id, status: 'received', lines: [line],
       receipts: [{ seq: 0, at: new Date(), lines: [], invoiceId: new mongoose.Types.ObjectId() }] });
     await poMod.createWithNumber({ restaurantId: RID, supplierId: local._id, status: 'received', lines: [line],
-      receipts: [{ seq: 0, at: new Date(Date.now() - 20 * day), lines: [], invoiceId: null }] });
+      // 20 days before the pinned "now" below — a real-clock offset would drift into the 14-day window.
+      receipts: [{ seq: 0, at: new Date('2026-09-15T10:00:00Z'), lines: [], invoiceId: null }] });
     await poMod.createWithNumber({ restaurantId: RID, supplierId: outOfState._id, status: 'received', lines: [line],
       receipts: [{ seq: 0, at: new Date(), lines: [], invoiceId: null }] });
     await poMod.createWithNumber({ restaurantId: new mongoose.Types.ObjectId(), supplierId: local._id, status: 'received', lines: [line],
