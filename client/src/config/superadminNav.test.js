@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { SUPERADMIN_NAV, navGroupsForUser, mobileTabsForUser, canAccess } from './superadminNav.js';
+import { SUPERADMIN_NAV, navGroupsForUser, mobileTabsForUser, canAccess, homePathForUser } from './superadminNav.js';
 
 const root = { role: 'root', permissions: [] };
 const support = { role: 'support', permissions: ['dashboard', 'restaurants', 'complaints', 'alerts', 'support_queue'] };
@@ -162,5 +162,22 @@ describe('any-of permission (Quick create)', () => {
 
   it('is denied with neither', () => {
     expect(canAccess(neither, '/superadmin/restaurants/quick')).toBe(false);
+  });
+});
+
+describe('homePathForUser (route guard fallback)', () => {
+  it('is the Command Center for anyone holding dashboard', () => {
+    expect(homePathForUser(root)).toBe('/superadmin');
+    expect(homePathForUser(support)).toBe('/superadmin');
+  });
+
+  it('is the first visible destination when dashboard is not held', () => {
+    expect(homePathForUser({ role: 'sales', permissions: ['onboarding'] })).toBe('/superadmin/restaurants/quick');
+    expect(homePathForUser({ role: 'sales', permissions: ['support_chat', 'leads'] })).toBe('/superadmin/support-chat');
+  });
+
+  it('is null when nothing is reachable, so the guard cannot loop', () => {
+    expect(homePathForUser({ role: 'support', permissions: [] })).toBeNull();
+    expect(homePathForUser(null)).toBeNull();
   });
 });

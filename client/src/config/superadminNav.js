@@ -143,3 +143,14 @@ export function canAccess(user, path) {
   const entry = matches.sort((a, b) => b.to.length - a.to.length)[0];
   return hasPermission(user, entry.permission);
 }
+
+/**
+ * Where the route guard sends an admin who typed a path they cannot reach:
+ * the first visible destination they hold, in registry order — the Command
+ * Center for anyone with `dashboard`. Null when nothing is reachable, so the
+ * guard renders a notice instead of redirecting in a loop.
+ */
+export function homePathForUser(user) {
+  const first = visibleEntriesForUser(user)[0];
+  return first ? first.to : null;
+}
