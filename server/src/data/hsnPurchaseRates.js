@@ -12,6 +12,10 @@
  * Several goods are taxed differently loose vs pre-packaged-and-labelled; the
  * row's default is the common restaurant case and `note` says when it differs.
  * Keywords are lowercase whole words/phrases matched against the item name.
+ * Optional `excludeIf` (lowercase whole words): a row is not offered when the
+ * name contains any of them ("baking soda" is not a soft drink). Separately,
+ * gstDefaults.js never offers a 0% row for a name with a processed-goods word
+ * (paste, frozen, powder…) — fresh-produce exemptions do not cover those.
  */
 export const GST_RATES = [0, 0.25, 3, 5, 12, 18, 28, 40];
 
@@ -33,7 +37,7 @@ export const HSN_PURCHASE_RATES = [
   { hsn: '0803', description: 'Bananas, fresh', ratePercent: 0, keywords: ['banana', 'bananas', 'kela'], note: '' },
   { hsn: '0810', description: 'Other fruit, fresh', ratePercent: 0, keywords: ['apple', 'mango', 'papaya', 'pineapple', 'watermelon', 'pomegranate', 'grapes', 'strawberry'], note: 'Dried fruit and nuts are taxed differently.' },
   // Dairy and eggs
-  { hsn: '0401', description: 'Milk, fresh or UHT, not concentrated', ratePercent: 0, keywords: ['milk', 'doodh', 'toned milk', 'full cream milk'], note: 'Condensed or powdered milk is taxed differently.' },
+  { hsn: '0401', description: 'Milk, fresh or UHT, not concentrated', ratePercent: 0, keywords: ['milk', 'doodh', 'toned milk', 'full cream milk'], excludeIf: ['coconut', 'soya', 'soy', 'almond', 'oat'], note: 'Condensed or powdered milk is taxed differently.' },
   { hsn: '0402', description: 'Milk powder, condensed milk', ratePercent: 5, keywords: ['milk powder', 'skimmed milk powder', 'condensed milk', 'milkmaid'], note: '' },
   { hsn: '0403', description: 'Curd, dahi, lassi, buttermilk', ratePercent: 5, keywords: ['curd', 'dahi', 'lassi', 'butter milk', 'buttermilk', 'chaas', 'yogurt', 'yoghurt'], note: 'Loose (not pre-packaged) is 0%.' },
   { hsn: '0405', description: 'Butter, ghee', ratePercent: 5, keywords: ['butter', 'ghee'], note: '' },
@@ -54,12 +58,12 @@ export const HSN_PURCHASE_RATES = [
   { hsn: '1512', description: 'Edible vegetable oils', ratePercent: 5, keywords: ['oil', 'refined oil', 'sunflower oil', 'mustard oil', 'groundnut oil', 'olive oil', 'palm oil'], note: '' },
   { hsn: '1701', description: 'Sugar', ratePercent: 5, keywords: ['sugar', 'cheeni'], note: '' },
   { hsn: '2501', description: 'Salt', ratePercent: 0, keywords: ['salt', 'namak'], note: '' },
-  { hsn: '0902', description: 'Tea', ratePercent: 5, keywords: ['tea', 'chai patti', 'tea leaves'], note: '' },
+  { hsn: '0902', description: 'Tea', ratePercent: 5, keywords: ['tea', 'chai patti', 'tea leaves'], excludeIf: ['cup', 'cups'], note: '' },
   { hsn: '0901', description: 'Coffee, beans or ground', ratePercent: 5, keywords: ['coffee', 'coffee beans'], note: '' },
   { hsn: '0910', description: 'Spices (turmeric, dried chilli, cumin, pepper, masalas)', ratePercent: 5, keywords: ['turmeric', 'haldi', 'jeera', 'cumin', 'pepper', 'masala', 'garam masala', 'red chilli powder', 'coriander powder'], note: 'Fresh ginger, garlic and green chilli are vegetables (0%).' },
   { hsn: '2103', description: 'Sauces, ketchup, mayonnaise', ratePercent: 5, keywords: ['sauce', 'tomato sauce', 'chilli sauce', 'soya sauce', 'ketchup', 'mayonnaise', 'mayo'], note: '' },
   { hsn: '2201', description: 'Packaged drinking water', ratePercent: 5, keywords: ['water bottle', 'packaged water', 'mineral water'], note: '' },
-  { hsn: '2202', description: 'Aerated / carbonated soft drinks', ratePercent: 40, keywords: ['coke', 'pepsi', 'soft drink', 'aerated', 'soda', 'sprite', 'thums up'], note: '' },
+  { hsn: '2202', description: 'Aerated / carbonated soft drinks', ratePercent: 40, keywords: ['coke', 'pepsi', 'soft drink', 'aerated', 'soda', 'sprite', 'thums up'], excludeIf: ['baking', 'bicarbonate'], note: '' },
   { hsn: '2105', description: 'Ice cream', ratePercent: 5, keywords: ['ice cream'], note: '' },
   { hsn: '1806', description: 'Chocolate', ratePercent: 5, keywords: ['chocolate', 'cocoa'], note: '' },
   // Packaging and consumables

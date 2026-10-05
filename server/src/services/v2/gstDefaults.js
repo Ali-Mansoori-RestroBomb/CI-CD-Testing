@@ -17,7 +17,25 @@ export function gstDefaultsEnabled() {
   return HSN_TABLE_META.ownerReviewed === true || process.env.HSN_DEFAULTS_ENABLED === 'true';
 }
 
-const norm = (s) => ` ${String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()} `;
+// Diacritics folded first so "purée" reads as "puree".
+const norm = (s) => ` ${String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()} `;
+
+// A name with any of these (whole words) is processed, not fresh: the 0%
+// fresh-produce / fresh-milk rows never apply ("ginger garlic paste" is not 0%).
+export const PROCESSED_WORDS = ['paste', 'puree', 'purée', 'powder', 'flakes', 'dried', 'dry', 'frozen',
+  'sauce', 'masala', 'juice', 'soup', 'mayo', 'pickle', 'ketchup', 'syrup', 'jam', 'canned', 'tinned',
+  'roasted', 'fried'];
+const PROCESSED = PROCESSED_WORDS.map((w) => norm(w));
+
+const hasWord = (n, words) => words.some((w) => n.includes(norm(w)));
+
+/** Whether `row` may be suggested for the normalised name `n`. */
+function eligible(row, n) {
+  if (row.ratePercent === 0 && PROCESSED.some((w) => n.includes(w))) return false;
+  if (row.excludeIf?.length && hasWord(n, row.excludeIf)) return false;
+  return true;
+}
 
 // Longest keyword first, so "butter milk" is tried before "butter" and "milk".
 const KEYWORDS = HSN_PURCHASE_RATES
@@ -42,14 +60,15 @@ function toSuggestion(row, matchedKeyword) {
 
 export function suggestHsn(name, category) {
   const n = norm(name);
+  // Longest keyword first; an ineligible row is skipped and the next candidate tried.
   for (const { k, row } of KEYWORDS) {
-    if (n.includes(k)) return toSuggestion(row, k.trim());
+    if (n.includes(k) && eligible(row, n)) return toSuggestion(row, k.trim());
   }
   const c = norm(category).trim();
   const hsn = CATEGORY_DEFAULTS[c];
   if (hsn) {
     const row = HSN_PURCHASE_RATES.find((r) => r.hsn === hsn);
-    if (row) return toSuggestion(row, null);
+    if (row && eligible(row, n)) return toSuggestion(row, null);
   }
   return null;
 }

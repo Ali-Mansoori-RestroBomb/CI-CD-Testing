@@ -68,3 +68,33 @@ test('gstDefaultsEnabled: off while the table is unreviewed, unless HSN_DEFAULTS
     if (prev === undefined) delete process.env.HSN_DEFAULTS_ENABLED; else process.env.HSN_DEFAULTS_ENABLED = prev;
   }
 });
+
+test('processed goods never default to 0% (final-review probes)', () => {
+  const probes = ['Ginger garlic paste', 'Tomato puree', 'Tomato purée', 'Chilli flakes', 'Dry red chilli',
+    'Frozen green peas', 'Frozen chicken nuggets', 'Coconut milk', 'Paneer tikka masala', 'Mint mayo',
+    'Mushroom soup powder', 'Baking soda', 'Tea cup'];
+  for (const name of probes) {
+    const s = suggestHsn(name);
+    assert.ok(s === null || s.ratePercent !== 0, `${name} → ${s && `${s.hsnCode} ${s.ratePercent}%`}`);
+  }
+  // A processed word also blocks the 0% category fallback.
+  assert.equal(suggestHsn('Frozen lauki', 'Vegetables'), null);
+});
+
+test('excludeIf words: baking soda is not a soft drink, a tea cup is not tea, coconut milk is not milk', () => {
+  assert.notEqual(suggestHsn('Baking soda')?.hsnCode, '2202');
+  assert.notEqual(suggestHsn('Bicarbonate of soda')?.hsnCode, '2202');
+  assert.notEqual(suggestHsn('Tea cup')?.hsnCode, '0902');
+  assert.notEqual(suggestHsn('Paper tea cups')?.hsnCode, '0902');
+  assert.notEqual(suggestHsn('Coconut milk')?.hsnCode, '0401');
+  assert.notEqual(suggestHsn('Soya milk')?.hsnCode, '0401');
+  // Still matched when the exclusion word is absent.
+  assert.equal(suggestHsn('Soda 750ml')?.hsnCode, '2202');
+  assert.equal(suggestHsn('Assam tea')?.hsnCode, '0902');
+});
+
+test('ineligible rows are skipped and the next candidate is used', () => {
+  assert.deepEqual([suggestHsn('Paneer tikka masala')?.hsnCode, suggestHsn('Paneer tikka masala')?.ratePercent], ['0910', 5]);
+  assert.deepEqual([suggestHsn('Mint mayo')?.hsnCode, suggestHsn('Mint mayo')?.ratePercent], ['2103', 5]);
+  assert.equal(suggestHsn('Milk Powder').hsnCode, '0402');
+});
