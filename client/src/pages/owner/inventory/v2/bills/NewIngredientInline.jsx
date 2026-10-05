@@ -15,13 +15,12 @@ export default function NewIngredientInline({ rid, line, onCreated, onCancel }) 
     setBusy(true);
     setError('');
     try {
-      // The bill printed the HSN with its rate - keep both instead of a name-based guess.
-      // A rate with no HSN is just the line's default, so it is not sent.
-      const printed = line.hsnCode && line.gstRatePercent !== null && line.gstRatePercent !== undefined;
+      // The bill printed the HSN and rate - keep them instead of a name-based guess.
+      // A printed 0% is real information (GST-exempt), so only null/undefined is skipped.
       const { data } = await createIngredient(rid, {
         name: name.trim(), unit,
         ...(line.hsnCode ? { hsnCode: line.hsnCode } : {}),
-        ...(printed ? { gstRatePercent: line.gstRatePercent } : {}),
+        ...(line.gstRatePercent !== null && line.gstRatePercent !== undefined ? { gstRatePercent: line.gstRatePercent } : {}),
       });
       const ing = data?.ingredient || data;
       onCreated({ ingredientId: ing._id, ingredientName: ing.name, ingredientUnit: ing.unit });

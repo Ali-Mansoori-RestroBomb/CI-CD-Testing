@@ -78,7 +78,7 @@ describe('bill review', () => {
     expect(screen.getByLabelText('New item name')).toHaveValue('Mozzarella');
     fireEvent.change(screen.getByLabelText('New item unit'), { target: { value: 'kg' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create and use' }));
-    await waitFor(() => expect(stock.createIngredient).toHaveBeenCalledWith('r1', { name: 'Mozzarella', unit: 'kg' }));
+    await waitFor(() => expect(stock.createIngredient).toHaveBeenCalledWith('r1', { name: 'Mozzarella', unit: 'kg', gstRatePercent: 0 }));
     expect(await screen.findByText('Matched')).toBeInTheDocument();
   });
 
@@ -99,5 +99,26 @@ describe('bill review', () => {
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Enter by hand' }));
     await waitFor(() => expect(api.updateBill).toHaveBeenCalledWith('r1', 'b1', expect.any(Object)));
+  });
+
+  it('(f) a new item keeps the HSN and GST rate printed on the bill', async () => {
+    api.getBill.mockResolvedValue({ data: { bill: { ...base, status: 'review', lines: [line({ description: 'Cheese 1kg', hsnCode: '0406', gstRatePercent: 5, match: { status: 'unmatched' } })] }, ingredients: [] } });
+    stock.createIngredient.mockResolvedValue({ data: { _id: 'i8', name: 'Cheese', unit: 'kg' } });
+    sheet();
+    fireEvent.click(await screen.findByRole('button', { name: 'New item' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create and use' }));
+    await waitFor(() => expect(stock.createIngredient).toHaveBeenCalledWith('r1', { name: 'Cheese', unit: 'kg', hsnCode: '0406', gstRatePercent: 5 }));
+  });
+
+  it('(g) polling stops after 100 polls and says it is still reading', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    api.getBill.mockResolvedValue({ data: { bill: { ...base, status: 'extracting', lines: [] }, ingredients: [] } });
+    sheet();
+    await screen.findByText(/Reading the bill/);
+    for (let i = 0; i < 101; i += 1) { await act(async () => { vi.advanceTimersByTime(3100); }); }
+    expect(await screen.findByText('Still reading — check back in a minute.')).toBeInTheDocument();
+    const calls = api.getBill.mock.calls.length;
+    await act(async () => { vi.advanceTimersByTime(6200); });
+    expect(api.getBill.mock.calls.length).toBe(calls);
   });
 });
