@@ -7,6 +7,7 @@ import { requirePurchasingV2 } from '../../middleware/requirePurchasingV2.js';
 import * as stock from '../../controllers/v2/stock.controller.js';
 import * as actions from '../../controllers/v2/stockActions.controller.js';
 import * as ingredients from '../../controllers/v2/ingredient.controller.js';
+import * as suppliers from '../../controllers/v2/suppliers.controller.js';
 import * as register from '../../controllers/v2/register.controller.js';
 import * as recipes from '../../controllers/v2/recipe.controller.js';
 import * as purchasing from '../../controllers/v2/purchasing.controller.js';
@@ -43,6 +44,16 @@ router.post('/stock/:ingredientId/produce', ...guards, actions.produceStock);
 router.post('/ingredients', ...guards, ingredients.createIngredientHandler);
 router.patch('/ingredients/:ingredientId', ...guards, ingredients.updateIngredient);
 router.delete('/ingredients/:ingredientId', ...guards, ingredients.deleteIngredient);
+
+// Suppliers, their item memory and GST defaults (spec 2026-10-05 §6.1).
+router.get('/suppliers', ...guards, suppliers.listSuppliers);
+router.post('/suppliers', ...guards, suppliers.createSupplier);
+router.patch('/suppliers/:supplierId', ...guards, suppliers.updateSupplier);
+router.delete('/suppliers/:supplierId', ...guards, suppliers.deleteSupplier);
+router.get('/suppliers/:supplierId/items', ...guards, suppliers.listSupplierItems);
+router.get('/prefill', ...guards, suppliers.getPrefill);
+router.get('/gst/suggest', ...guards, suppliers.gstSuggest);
+router.get('/gst/rates', ...guards, suppliers.gstRates);
 
 // Suggested par (S13) — the Brain's par_suggester is Growth+ (brainSuggestedPar),
 // the same gate the legacy accept endpoints use.
