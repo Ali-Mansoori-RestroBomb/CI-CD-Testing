@@ -46,14 +46,14 @@ describe('resolveActor names the right human', () => {
   });
 
   test('chain owner in the console — resolved from the group document', async () => {
-    const a = await resolveActor(req({ role: 'group_owner', id: String(group._id), groupId: String(group._id) }));
+    const a = await resolveActor(req({ role: 'group_owner', chainTier: 'owner', id: String(group._id), groupId: String(group._id) }));
     assert.equal(a.kind, 'owner');
     assert.equal(a.name, 'Owner Name');
   });
 
   test('chain owner INSIDE a branch is still the owner', async () => {
     // role is 'owner' and actingAs 'group', with NO groupMemberId.
-    const a = await resolveActor(req({ role: 'owner', actingAs: 'group', groupId: String(group._id), restaurantId: 'r1' }));
+    const a = await resolveActor(req({ role: 'owner', actingAs: 'group', groupId: String(group._id), restaurantId: 'r1', chainTier: 'owner' }));
     assert.equal(a.kind, 'owner');
     assert.equal(a.name, 'Owner Name');
   });

@@ -197,6 +197,7 @@ export function buildGroupMemberToken(member) {
     role: GROUP_MEMBER_ROLE,
     groupId: String(member.groupId),
     restaurantId: null,
+    chainTier: 'member',
     groupPerms: member.permissions || [],
     email: member.email,
   };
@@ -288,6 +289,7 @@ export async function login(req, res, next) {
           role: 'group_owner',
           groupId: group._id.toString(),
           restaurantId: null,
+          chainTier: 'owner',
           email: group.owner.email,
         });
         RestaurantGroup.updateOne({ _id: group._id }, { $set: { ownerLastLoginAt: new Date() } }).catch(() => {});

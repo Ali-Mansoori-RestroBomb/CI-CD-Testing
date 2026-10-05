@@ -46,7 +46,7 @@ test('the CHAIN OWNER changes their own password', async () => {
   });
   const res = mkRes();
   await changeMyPassword(
-    { user: { id: String(g._id), role: 'group_owner', groupId: String(g._id) }, body: { currentPassword: 'ownerpass1', newPassword: 'ownerpass2' } },
+    { user: { id: String(g._id), role: 'group_owner', chainTier: 'owner', groupId: String(g._id) }, body: { currentPassword: 'ownerpass1', newPassword: 'ownerpass2' } },
     res, (e) => { throw e; }
   );
   assert.equal(res.code, 200, `owner was refused: ${JSON.stringify(res.body)}`);
@@ -85,7 +85,7 @@ test('the wrong current password is refused, for both identities', async () => {
   });
   const r2 = mkRes();
   await changeMyPassword(
-    { user: { id: String(g._id), role: 'group_owner', groupId: String(g._id) }, body: { currentPassword: 'nope', newPassword: 'newpass123' } },
+    { user: { id: String(g._id), role: 'group_owner', chainTier: 'owner', groupId: String(g._id) }, body: { currentPassword: 'nope', newPassword: 'newpass123' } },
     r2, (e) => { throw e; }
   );
   assert.equal(r2.code, 401);

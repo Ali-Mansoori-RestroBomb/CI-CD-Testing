@@ -14,18 +14,27 @@ export const GROUP_MEMBER_ROLE = 'group_member';
  * The group OWNER bypasses this entirely and behaves exactly as before this
  * feature existed. Only `group_member` tokens are filtered.
  */
+export const CHAIN_TIER_OWNER = 'owner';
+export const CHAIN_TIER_MEMBER = 'member';
+
 /**
- * Is this token a chain executive, in either of the two states they can hold?
+ * Is this token a chain OWNER? The ONLY owner test (spec 2026-10-04 §4.2).
  *
- * `role === 'group_member'` is the console session. Once they enter a branch,
- * `buildBranchToken` swaps `role` to the BRANCH role ('custom', or 'owner' for
- * a CEO) — so a role check alone stops recognising them mid-session, and the
- * chain gate silently switches off. `groupMemberId` is stamped on exactly
- * those branch tokens and on nothing else, which is what makes it the reliable
- * signal. Checking only the role let an R&D exec approve chain expenses.
+ * Positive and explicit: the token must say chainTier 'owner'. Never decide it
+ * from `role` (an executive inside a branch can carry the branch role 'owner')
+ * or from a missing groupMemberId (owner branch tokens carry one now). A token
+ * minted before this field existed has no tier and is therefore NOT an owner.
+ */
+export function isChainOwner(user) {
+  return Boolean(user?.groupId) && user?.chainTier === CHAIN_TIER_OWNER;
+}
+
+/**
+ * Anything in a chain that is not provably an owner is an executive, so an
+ * unknown or missing tier fails CLOSED onto the tick layer below.
  */
 export function isChainMember(user) {
-  return user?.role === GROUP_MEMBER_ROLE || Boolean(user?.groupMemberId);
+  return Boolean(user?.groupId) && !isChainOwner(user);
 }
 
 /**
@@ -36,21 +45,14 @@ export function isChainMember(user) {
  * the CFO seat is the one power where a single gate is not enough: getting it
  * wrong lets an executive promote themselves.
  *
- * Rejects on `groupMemberId` as well as `role`, because an executive inside a
- * branch carries their BRANCH role — checking only the role is exactly how a
- * branch token escaped the chain gate earlier on this branch.
+ * Delegates to `isChainOwner`: a positive check on `chainTier`, never on `role`
+ * or `groupMemberId` — an executive inside a branch carries their BRANCH role.
  */
 export function requireChainOwner(req, res, next) {
-  const u = req.user;
-  // Calls isChainMember rather than repeating its two clauses. A second literal
-  // copy of the classifier is how the role-only check survived here once
-  // already: fixing one copy would not fix the other.
-  if (u?.groupId && !isChainMember(u)) return next();
+  if (isChainOwner(req.user)) return next();
   return res.status(403).json({
-    // Generic on purpose: this gate gets reused for target decisions as well as
-    // member management, and "manage chain members" was a wrong answer to give
-    // a CFO blocked on approving a target. Name no specific area here — say the
-    // same thing for whichever owner-only path tripped it.
+    // Generic on purpose: this gate covers member management, history and
+    // target decisions alike.
     error: 'Only the chain owner can do this.',
     code: 'CHAIN_OWNER_ONLY',
   });

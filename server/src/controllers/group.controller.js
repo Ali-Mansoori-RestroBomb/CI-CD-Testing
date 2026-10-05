@@ -97,6 +97,7 @@ export function buildBranchToken(member, scope, link, groupId) {
     actingAs: 'group',
     groupId: String(groupId),
     groupMemberId: String(member._id),
+    chainTier: 'member',
     access: effectiveAccess(link.access, scope.access),
     modulePerms: scope.permissions || [],
     // Carried into the branch so the CHAIN gate keeps enforcing while the
@@ -157,6 +158,7 @@ export async function enterBranch(req, res, next) {
       restaurantId: rid,
       actingAs: 'group',
       groupId: group._id.toString(),
+      chainTier: 'owner',
       access: link.access,
       email: group.owner.email,
     });
@@ -202,6 +204,7 @@ export async function resumeGroup(req, res, next) {
       role: 'group_owner',
       groupId: group._id.toString(),
       restaurantId: null,
+      chainTier: 'owner',
       email: group.owner.email,
     });
     await createLoginSession(token, group._id, 'RestaurantGroup', null, req);
