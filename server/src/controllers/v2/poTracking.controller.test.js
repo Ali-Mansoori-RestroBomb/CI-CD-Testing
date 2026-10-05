@@ -50,8 +50,12 @@ describe('PO tracking', () => {
     const { po, lineId } = await setup();
     await call(receive.receiveOrder, { params: { poId: String(po._id) }, body: { receiveSeq: 0, lines: [{ lineId, arrived: 8, damaged: 2 }] } });
     const r = await call(receive.receiveOrder, { params: { poId: String(po._id) }, body: { receiveSeq: 1, lines: [{ lineId, arrived: 10, unitCost: 52 }] } });
-    assert.deepEqual(r.body.receipts.map((x) => [x.seq, x.lines[0].arrived, x.lines[0].damaged, x.lines[0].unitCost]), [[0, 8, 2, null], [1, 10, 0, 52]]);
+    assert.deepEqual(r.body.receipts.map((x) => [x.seq, x.lines[0].arrived, x.lines[0].damaged, x.lines[0].unitCost]), [[0, 8, 2, 50], [1, 10, 0, 52]]);
     assert.equal(String(r.body.receipts[1].by), String(USER));
+    // Receipt 0 keeps the price it was received at, even after receipt 1 repriced the line.
+    const { invoiceStatusOf } = await import('../../services/v2/poTimeline.js');
+    const reloaded = await PO.findById(po._id).lean();
+    assert.equal(invoiceStatusOf(reloaded, [{ status: 'posted', totals: { taxable: 920 } }]), 'invoiced'); // 8×50 + 10×52
   });
 
   it('a stock failure removes the receipt it added', async () => {

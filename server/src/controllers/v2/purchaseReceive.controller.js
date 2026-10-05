@@ -132,10 +132,11 @@ export async function receiveOrder(req, res, next) {
       if (r?.flags?.supplierBillsV2 !== true) return res.status(403).json({ error: 'Supplier bills are not switched on for this outlet' });
     }
     // This delivery as it arrived (spec §5.5) — pushed by the claim, pulled by
-    // the compensation, so receipts never show stock that did not move.
+    // the compensation, so receipts never show stock that did not move. Each
+    // line keeps the price the ledger used: a later receive reprices the PO line.
     const receiptEntry = {
       seq, at: nextReceivedAt, by: req.user?.id || null, invoiceId: null,
-      lines: receipt.map((r) => ({ lineId: r.line._id, arrived: r.arrived, damaged: r.damaged, unitCost: r.unitCost ?? null })),
+      lines: receipt.map((r) => ({ lineId: r.line._id, arrived: r.arrived, damaged: r.damaged, unitCost: r.unitCost ?? r.line.unitCost ?? null })),
     };
 
     if (preClaimHook) await preClaimHook(po);
