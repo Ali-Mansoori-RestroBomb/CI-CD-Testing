@@ -98,3 +98,21 @@ describe('WhatsappSection — customizable e-bill message wording', () => {
     await waitFor(() => expect(notify).toHaveBeenCalledWith('error', 'nope'));
   });
 });
+
+describe('WhatsappSection — linking that never reaches a QR', () => {
+  it('stops "Starting…" and says so when the server gives up (status back to logged_out)', async () => {
+    getWhatsappStatus.mockResolvedValue({ status: 'logged_out' });
+    linkWhatsapp.mockResolvedValue({ status: 'connecting' });
+    getWhatsappQr.mockResolvedValue({ qr: null, status: 'logged_out' });
+    const notify = vi.fn();
+    const user = userEvent.setup();
+    render(<WhatsappSection restaurant={baseRestaurant()} refetch={vi.fn()} notify={notify} />);
+    await waitFor(() => expect(getWhatsappStatus).toHaveBeenCalled());
+
+    await user.click(screen.getByRole('button', { name: /link whatsapp/i }));
+    expect(screen.getByRole('button', { name: /starting/i })).toBeDisabled();
+
+    await waitFor(() => expect(notify).toHaveBeenCalledWith('error', expect.stringMatching(/try again/i)), { timeout: 4000 });
+    expect(screen.getByRole('button', { name: /link whatsapp/i })).toBeEnabled();
+  });
+});

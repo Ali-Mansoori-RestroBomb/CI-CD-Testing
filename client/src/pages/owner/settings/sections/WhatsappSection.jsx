@@ -84,12 +84,23 @@ export default function WhatsappSection({ restaurant, refetch, notify }) {
 
   const startPolling = () => {
     stopPolling();
+    const startedAt = Date.now();
     pollRef.current = setInterval(async () => {
       try {
         const d = await getWhatsappQr(rid);
         setStatus(d.status);
         setQr(d.qr);
-        if (d.status === 'connected') { stopPolling(); setQr(null); setLinking(false); notify('success', 'WhatsApp connected.'); }
+        if (d.status === 'connected') { stopPolling(); setQr(null); setLinking(false); notify('success', 'WhatsApp connected.'); return; }
+        // The server gave up (session refused, paused or blocked), or nothing has
+        // happened for a minute: stop "Starting…" and let the owner press Link again,
+        // instead of spinning forever.
+        const gaveUp = ['logged_out', 'cooling', 'banned'].includes(d.status);
+        if (!d.qr && (gaveUp || Date.now() - startedAt > 60_000)) {
+          stopPolling(); setLinking(false);
+          notify('error', d.status === 'banned'
+            ? 'WhatsApp has blocked this number.'
+            : 'Could not get a QR code. Press Link WhatsApp to try again.');
+        }
       } catch { /* transient — keep polling */ }
     }, 2500);
   };
