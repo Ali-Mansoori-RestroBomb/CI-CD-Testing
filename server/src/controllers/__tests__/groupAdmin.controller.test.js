@@ -16,8 +16,10 @@ test('createGroup rejects an email already used by a branch owner', async () => 
   await Restaurant.create({ name: 'X', owner: { name:'o', email:'dup@x.com', phone:'1', passwordHash:'h' } });
   const req = { body: { name: 'C', ownerName: 'G', ownerEmail: 'DUP@x.com', ownerPhone: '9', password: 'secret12' }, user: { id: new mongoose.Types.ObjectId() } };
   const res = mkRes();
-  await createGroup(req, res, (e) => { throw e; });
-  assert.equal(res.code, 409);
+  let err;
+  await createGroup(req, res, (e) => { err = e; });
+  // assertIdentityFree reports the clash through next(err), status 409.
+  assert.equal(err?.status, 409);
 });
 
 test('attach then detach keeps Restaurant.groupId in sync', async () => {

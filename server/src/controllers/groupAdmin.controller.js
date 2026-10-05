@@ -8,6 +8,7 @@ import { sanitizePermissions } from '../config/modules.js';
 import { GROUP_ROLE_PRESETS } from '../config/groupRoles.js';
 import { hashPassword } from '../services/auth.service.js';
 import { record, diffPermissions, diffBranchGrants } from '../services/chainAudit.service.js';
+import { createOwnerRow, listOwners, ownerLabel } from '../services/groupOwner.service.js';
 
 function emailRegexExact(raw) {
   const escaped = String(raw).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -16,18 +17,28 @@ function emailRegexExact(raw) {
 
 async function emailTaken(email) {
   const rx = emailRegexExact(email);
-  const [r, s, g] = await Promise.all([
+  const [r, s] = await Promise.all([
     Restaurant.findOne({ 'owner.email': rx }).select('_id').lean(),
     Staff.findOne({ email: rx }).select('_id').lean(),
-    RestaurantGroup.findOne({ 'owner.email': rx }).select('_id').lean(),
   ]);
-  return Boolean(r || s || g);
+  return Boolean(r || s);
 }
 
 export async function listGroups(req, res, next) {
   try {
-    const groups = await RestaurantGroup.find().select('name owner.email owner.name branches isActive createdAt').lean();
-    res.json({ groups: groups.map((g) => ({ id: String(g._id), name: g.name, ownerEmail: g.owner?.email, ownerName: g.owner?.name, branchCount: g.branches?.length || 0, isActive: g.isActive, createdAt: g.createdAt })) });
+    const groups = await RestaurantGroup.find().select('name branches isActive createdAt').lean();
+    const owners = await GroupMember.find({ groupId: { $in: groups.map((g) => g._id) }, isOwner: true, isActive: true })
+      .select('groupId email phone name').sort({ createdAt: 1, _id: 1 }).lean();
+    const byGroup = new Map();
+    for (const o of owners) {
+      const k = String(o.groupId);
+      if (!byGroup.has(k)) byGroup.set(k, []);
+      byGroup.get(k).push(o);
+    }
+    res.json({ groups: groups.map((g) => {
+      const own = byGroup.get(String(g._id)) || [];
+      return { id: String(g._id), name: g.name, ownerEmail: own[0]?.email || own[0]?.phone || null, ownerName: own[0]?.name || null, ownerCount: own.length, branchCount: g.branches?.length || 0, isActive: g.isActive, createdAt: g.createdAt };
+    }) });
   } catch (err) { next(err); }
 }
 
@@ -36,11 +47,19 @@ export async function createGroup(req, res, next) {
     const { name, ownerName, ownerEmail, ownerPhone, password } = req.body;
     if (!name || !ownerName || !ownerEmail || !ownerPhone || !password) return res.status(400).json({ error: 'Missing required fields' });
     if (String(password).length < 8) return res.status(400).json({ error: 'Password must be at least 8 characters' });
-    if (await emailTaken(ownerEmail)) return res.status(409).json({ error: 'Email already in use by another account' });
-    const group = await RestaurantGroup.create({
-      name, createdBy: req.user?.id,
-      owner: { name: ownerName, email: String(ownerEmail).trim().toLowerCase(), phone: ownerPhone, passwordHash: await hashPassword(password) },
-    });
+    const email = String(ownerEmail).trim().toLowerCase();
+    const phone = normalizeStaffPhone(ownerPhone) || undefined;
+    await assertIdentityFree(email, phone);
+    const group = await RestaurantGroup.create({ name, createdBy: req.user?.id });
+    let owner;
+    try {
+      owner = await createOwnerRow({ groupId: group._id, name: ownerName, email, phone, passwordHash: await hashPassword(password), createdBy: req.user?.id });
+    } catch (err) {
+      // No ownerless chain left behind by a failed first owner.
+      await RestaurantGroup.deleteOne({ _id: group._id });
+      throw err;
+    }
+    await record(req, { groupId: group._id, action: 'owner.created', target: { type: 'owner', id: owner._id, label: ownerLabel(owner) } });
     res.status(201).json({ id: String(group._id), name: group.name });
   } catch (err) { next(err); }
 }
@@ -53,7 +72,7 @@ export async function getGroup(req, res, next) {
     const restos = await Restaurant.find({ _id: { $in: ids } }).select('name city').lean();
     const byId = Object.fromEntries(restos.map((r) => [String(r._id), r]));
     res.json({ id: String(group._id), name: group.name, isActive: group.isActive,
-      owner: { name: group.owner?.name, email: group.owner?.email, phone: group.owner?.phone },
+      owners: await listOwners(group._id),
       branches: group.branches.map((b) => ({ restaurantId: String(b.restaurantId), name: byId[String(b.restaurantId)]?.name || 'Unknown', city: byId[String(b.restaurantId)]?.city || null, access: b.access })) });
   } catch (err) { next(err); }
 }
@@ -108,18 +127,6 @@ export async function detachBranch(req, res, next) {
     await group.save();
     await Restaurant.updateOne({ _id: req.params.rid, groupId: group._id }, { $set: { groupId: null } });
     res.json({ ok: true, branchCount: group.branches.length });
-  } catch (err) { next(err); }
-}
-
-export async function resetGroupPassword(req, res, next) {
-  try {
-    const { password } = req.body;
-    if (!password || String(password).length < 8) return res.status(400).json({ error: 'Password must be at least 8 characters' });
-    const group = await RestaurantGroup.findById(req.params.id);
-    if (!group) return res.status(404).json({ error: 'Group not found' });
-    group.owner.passwordHash = await hashPassword(password);
-    await group.save();
-    res.json({ ok: true });
   } catch (err) { next(err); }
 }
 
@@ -220,9 +227,8 @@ export function pickProvided(body, payload) {
  * Chain logins must not collide with branch logins, or the resolver in
  * auth.controller.js becomes ambiguous about who is signing in.
  *
- * Reuses this file's existing `emailTaken`, which already checks Restaurant
- * owners, Staff and group owners — do not write a second copy of that query.
- * Only the GroupMember check and the phone check are new here.
+ * Reuses this file's `emailTaken` (restaurant owners and staff) and checks every
+ * GroupMember, owners included — do not write a second copy of that query.
  */
 export async function assertIdentityFree(email, phone, excludeId = null) {
   if (email && (await emailTaken(email))) {
