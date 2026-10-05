@@ -259,6 +259,11 @@ Finance and target writes that store `req.user.id` (`approval.by`, `ChainTarget.
 4. **Rollback:** the previous release still reads the untouched `RestaurantGroup.owner`, so it keeps working. A password changed through the new code after deploy does not flow back to it, and the owner would need the old password or a superadmin reset.
 5. Scripts that look up chains by `'owner.email'` move to the owner rows: `provision-9teas-chain.js`, `seed-chain-demo.js`, `verify-chain.js`, `inspect-source.js`, `create-group-executive.js` and `seed-ops-test-coo.js`.
 
+**Implementation notes (2026-10-04 plan):**
+- The legacy `owner.email` unique index is **dropped**, not made partial — nothing writes `owner.email` after deploy, and the migration drops it.
+- The "no active owner" check is `node src/scripts/migrate-group-owners.js --check` (exit 1 when any active chain lacks one), not `npm run preflight`, which has no database connection.
+- `enterBranch` now routes on `isChainOwner`, which also fixes an executive switching branches from inside a branch being sent down the owner path.
+
 ## 8. CLAUDE.md
 
 Add a short section covering:
