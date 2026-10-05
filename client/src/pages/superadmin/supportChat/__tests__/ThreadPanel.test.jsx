@@ -212,3 +212,27 @@ describe('ThreadPanel', () => {
     await waitFor(() => expect(socket.emitWithAck).toHaveBeenCalledTimes(2));
   });
 });
+
+describe('ThreadPanel restaurant link', () => {
+  beforeEach(() => {
+    vi.clearAllMocks(); socket = makeSocket(); onClosed = vi.fn(); onChanged = vi.fn();
+    api.getThread.mockResolvedValue({ ticket: ticket(), messages: [msg()] });
+    api.markAdminRead.mockResolvedValue({});
+  });
+
+  it('links to restaurant detail for an admin holding restaurants', async () => {
+    ui({ me: { id: 'me1', role: 'support', permissions: ['support_chat', 'restaurants'] } }); await ready();
+    expect(screen.getByRole('link', { name: 'Spice Hub' })).toHaveAttribute('href', '/superadmin/restaurants/r9');
+  });
+
+  it('links for root', async () => {
+    ui({ me: { id: 'me1', role: 'root', permissions: [] } }); await ready();
+    expect(screen.getByRole('link', { name: 'Spice Hub' })).toBeInTheDocument();
+  });
+
+  it('shows the name as plain text, not a link, without restaurants (the guard would bounce them)', async () => {
+    ui({ me: { id: 'me1', role: 'sales', permissions: ['support_chat', 'onboarding'] } }); await ready();
+    expect(screen.queryByRole('link', { name: 'Spice Hub' })).toBeNull();
+    expect(screen.getByText('Spice Hub')).toBeInTheDocument();
+  });
+});

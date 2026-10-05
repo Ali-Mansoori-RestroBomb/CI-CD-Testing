@@ -5,6 +5,7 @@ import ChatThread from '../../../components/support/ChatThread.jsx';
 import { mergeMessage } from '../../../components/support/mergeMessage.js';
 import useTrailingThrottle from '../../../hooks/useTrailingThrottle.js';
 import ContactReveal from './ContactReveal.jsx';
+import { canAccess } from '../../../config/superadminNav.js';
 
 const MAX_BODY = 2000;
 const MAX_ATTACH = 3;
@@ -271,6 +272,10 @@ export default function ThreadPanel({ ticketId, socket, me, summary, onClosed, o
   const mine = me?.role === 'root' || ticket.claimedBy === me?.id;
   const canWrite = status === 'claimed' && mine && !locked;
   const r = ticket.restaurant || {};
+  // Same check as the route guard: a chat-only admin (no `restaurants`) would
+  // be bounced to the Command Center, so they get the name without a link.
+  const detailPath = r._id ? `/superadmin/restaurants/${r._id}` : null;
+  const canOpenDetail = detailPath && canAccess(me, detailPath);
   const notes = ticket.internalNotes || [];
 
   return (
@@ -278,7 +283,7 @@ export default function ThreadPanel({ ticketId, socket, me, summary, onClosed, o
       <header className="space-y-2 border-b p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            {r._id ? <Link to={`/superadmin/restaurants/${r._id}`} className="font-medium text-indigo-700 underline">{r.name}</Link> : <span className="font-medium">{ticket.restaurantName}</span>}
+            {canOpenDetail ? <Link to={detailPath} className="font-medium text-indigo-700 underline">{r.name}</Link> : <span className="font-medium">{r.name || ticket.restaurantName}</span>}
             <p className="text-xs text-gray-500">{[r.plan?.tier, r.segment, status].filter(Boolean).join(' · ')}</p>
           </div>
           <div className="flex gap-2">
