@@ -12,6 +12,8 @@ import * as register from '../../controllers/v2/register.controller.js';
 import * as recipes from '../../controllers/v2/recipe.controller.js';
 import * as purchasing from '../../controllers/v2/purchasing.controller.js';
 import * as purchaseReceive from '../../controllers/v2/purchaseReceive.controller.js';
+import { requireSupplierBillsV2 } from '../../middleware/requireSupplierBillsV2.js';
+import * as bills from '../../controllers/v2/bills.controller.js';
 import * as reports from '../../controllers/v2/reports.controller.js';
 
 /**
@@ -96,5 +98,16 @@ router.post('/purchasing/orders/:poId/send', ...purchasingGuards, purchasing.sen
 router.post('/purchasing/orders/:poId/mark-sent', ...purchasingGuards, purchasing.markSent);
 router.post('/purchasing/orders/:poId/confirm', ...purchasingGuards, purchasing.confirmOrder);
 router.post('/purchasing/orders/:poId/receive', ...purchasingGuards, purchaseReceive.receiveOrder);
+
+// Supplier bills ship DARK (spec 2026-10-05 §9). `/bills/config` is declared
+// before `/bills/:billId` so "config" is never read as a bill id.
+const billGuards = [...guards, requireSupplierBillsV2];
+router.get('/bills/config', ...billGuards, bills.billsConfig);
+router.get('/bills', ...billGuards, bills.listBills);
+router.post('/bills', ...billGuards, bills.createBill);
+router.get('/bills/:billId', ...billGuards, bills.getBill);
+router.patch('/bills/:billId', ...billGuards, bills.updateBill);
+router.post('/bills/:billId/post', ...billGuards, bills.postBill);
+router.post('/bills/:billId/void', ...billGuards, bills.voidBill);
 
 export default router;
