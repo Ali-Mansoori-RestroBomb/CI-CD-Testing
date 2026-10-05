@@ -142,11 +142,19 @@ export default function PoSheet({ po, rid, onClose, onChanged }) {
           suggestedQty: l.suggestedQty ?? null,
         };
       });
+      const sentIds = new Set(lines.map((l) => String(l.ingredientId)));
       const { data } = await updateOrder(rid, localPo._id, { lines });
-      setLocalPo(data);
+      // A line added (addLine) while this save was in flight is in neither the
+      // payload nor the response — keep it, or the response would erase it and
+      // the queued follow-up save would never send it.
+      const savedLines = data.lines || [];
+      const extra = linesRef.current.filter((l) => !sentIds.has(String(l.ingredientId))
+        && !savedLines.some((d) => String(d.ingredientId) === String(l.ingredientId)));
+      const merged = [...savedLines, ...extra];
+      setLocalPo({ ...data, lines: merged });
       // Set now, not on the next render: a save chained right behind this one
       // builds its payload before React has re-rendered.
-      linesRef.current = data.lines || [];
+      linesRef.current = merged;
       // I1: re-seed from the SAVED lines, keyed by ingredientId — the server just
       // minted new `_id`s, but ingredientId (unique per PO) survives, so the
       // inputs keep showing what was just saved instead of going blank.
@@ -154,7 +162,7 @@ export default function PoSheet({ po, rid, onClose, onChanged }) {
       // If something was, the inputs already hold the newer values and a
       // debounced save for them is armed or queued behind this one.
       if (editGenRef.current === startGen) {
-        const seeded = seedLineQty(data.lines);
+        const seeded = seedLineQty(merged);
         lineQtyRef.current = seeded;
         setLineQty(seeded);
       }

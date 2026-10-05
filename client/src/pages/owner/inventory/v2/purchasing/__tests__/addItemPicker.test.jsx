@@ -86,4 +86,22 @@ describe('PoSheet — Add item on a draft', () => {
       { ingredientId: 'i1', orderedQty: 10, unitCost: 30, suggestedQty: null },
     ]);
   });
+
+  test('an item added while a save is in flight is kept and sent by the next save', async () => {
+    let resolveA;
+    mockPatch.mockImplementationOnce(() => new Promise((res) => { resolveA = res; }));
+    mockPatch.mockResolvedValue({ data: { _id: 'po1', poNumber: 'PO-1', status: 'draft', supplierId: 's1', lines: [] } });
+    const paneer = { ingredientId: 'i4', name: 'Paneer', unit: 'kg', packSize: null, purchaseUnit: null, orderedQty: 2, unitCost: 280, suggestedQty: null };
+    const po = { _id: 'po1', poNumber: 'PO-1', status: 'draft', supplierId: 's1', lines: [paneer] };
+    render(<PoSheet po={po} rid="r1" onClose={() => {}} onChanged={() => {}} />);
+    fireEvent.change(await screen.findByLabelText(/Quantity for Paneer/), { target: { value: '3' } });
+    await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(1), { timeout: 3000 }); // save A is out
+    fireEvent.click(await screen.findByRole('button', { name: /add item/i }));
+    fireEvent.click(await screen.findByRole('option', { name: /Onion/ }));
+    // A answers with the server copy that predates the add.
+    resolveA({ data: { _id: 'po1', poNumber: 'PO-1', status: 'draft', supplierId: 's1', lines: [{ ...paneer, orderedQty: 3 }] } });
+    expect(await screen.findByText('Onion')).toBeTruthy();
+    await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(2), { timeout: 3000 });
+    expect(mockPatch.mock.calls[1][1].lines.map((l) => l.ingredientId)).toEqual(['i4', 'i1']);
+  });
 });
