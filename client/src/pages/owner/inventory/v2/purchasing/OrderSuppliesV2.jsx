@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { useRestaurant } from '../../../../../context/RestaurantContext.jsx';
 import axiosInstance from '../../../../../api/axiosInstance.js';
 import { listSuggestions, listOrders, createOrder } from '../../../../../api/purchasingV2.js';
+import { listSuppliersV2, createSupplierV2, updateSupplierV2 } from '../../../../../api/suppliersV2.js';
 import { toStockQty } from './packMath.js';
 import { fmt } from '../format.js';
 import SheetShell from '../SheetShell.jsx';
@@ -247,33 +248,45 @@ function leadTimeOf(value) {
  * no supplier CRUD of its own, and the ingredient ↔ supplier link is set on
  * the ingredient (Task 13), not from a picker here.
  */
-function SupplierSheet({ rid, supplier, onClose, onSaved }) {
+const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
+
+export function SupplierSheet({ rid, supplier, onClose, onSaved }) {
   const editing = !!supplier?._id;
   const [form, setForm] = useState({
     name: supplier?.name || '',
     phone: supplier?.phone || '',
     email: supplier?.email || '',
     leadTimeDays: supplier?.leadTimeDays ?? 1,
+    gstin: supplier?.gstin || '',
+    address: supplier?.address || '',
+    openingBalance: supplier?.openingBalance ?? '',
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
 
+  const gstinNorm = form.gstin.trim().toUpperCase();
+  const gstinOk = GSTIN_RE.test(gstinNorm);
+
   async function save() {
-    setBusy(true);
     setError('');
+    if (gstinNorm && !gstinOk) { setError('That GSTIN is not valid'); return; }
+    setBusy(true);
     try {
       const body = {
+        gstin: gstinNorm,
+        address: form.address.trim(),
+        openingBalance: form.openingBalance === '' ? 0 : Number(form.openingBalance),
         name: form.name.trim(),
         phone: form.phone.trim(),
         email: form.email.trim(),
         leadTimeDays: leadTimeOf(form.leadTimeDays),
       };
       if (editing) {
-        await axiosInstance.patch(`/restaurants/${rid}/inventory/suppliers/${supplier._id}`, body);
+        await updateSupplierV2(rid, supplier._id, body);
       } else {
-        await axiosInstance.post(`/restaurants/${rid}/inventory/suppliers`, body);
+        await createSupplierV2(rid, body);
       }
       onSaved?.();
     } catch (err) {
@@ -321,6 +334,25 @@ function SupplierSheet({ rid, supplier, onClose, onSaved }) {
         </div>
       </div>
 
+      <label className="mt-3 block text-xs font-medium text-slate-600" htmlFor="sup-gstin">GSTIN</label>
+      <input
+        id="sup-gstin" value={form.gstin} onChange={set('gstin')} maxLength={20} autoCapitalize="characters"
+        className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-200 px-3 text-sm uppercase outline-none focus:border-slate-400"
+      />
+      {gstinOk && <p className="mt-1 text-xs text-slate-500">State code {gstinNorm.slice(0, 2)}</p>}
+
+      <label className="mt-3 block text-xs font-medium text-slate-600" htmlFor="sup-address">Address</label>
+      <input
+        id="sup-address" value={form.address} onChange={set('address')}
+        className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-200 px-3 text-sm outline-none focus:border-slate-400"
+      />
+
+      <label className="mt-3 block text-xs font-medium text-slate-600" htmlFor="sup-opening">Opening balance (₹ owed)</label>
+      <input
+        id="sup-opening" type="number" inputMode="decimal" min="0" step="any" value={form.openingBalance} onChange={set('openingBalance')}
+        className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-200 px-3 text-sm outline-none focus:border-slate-400"
+      />
+
       <label className="mt-3 block text-xs font-medium text-slate-600" htmlFor="sup-lead">Lead time (days)</label>
       <input
         id="sup-lead" type="number" inputMode="numeric" min="0" value={form.leadTimeDays} onChange={set('leadTimeDays')}
@@ -362,10 +394,8 @@ function SuppliersTab({ rid }) {
     setLoading(true);
     setError('');
     try {
-      const { data } = await axiosInstance.get(`/restaurants/${rid}/inventory/suppliers`);
-      // The legacy controller returns a bare array; handle a `{ suppliers }`
-      // shape too rather than assume which one is live.
-      setSuppliers(Array.isArray(data) ? data : (data?.suppliers || []));
+      const { data } = await listSuppliersV2(rid);
+      setSuppliers(data?.suppliers || []);
     } catch (err) {
       setError(err?.response?.data?.error || 'Could not load suppliers');
     } finally {

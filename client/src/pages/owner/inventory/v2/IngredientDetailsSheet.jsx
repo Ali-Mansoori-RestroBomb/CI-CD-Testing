@@ -3,6 +3,8 @@ import SheetShell from './SheetShell.jsx';
 import UnitPicker from './UnitPicker.jsx';
 import { createIngredient, updateIngredient, deleteIngredient } from '../../../../api/stockV2.js';
 import { listSuppliers } from '../../../../api/inventory.js';
+import { gstSuggest } from '../../../../api/suppliersV2.js';
+import GstFields from './GstFields.jsx';
 
 const LOCATIONS = ['unassigned', 'walk-in', 'dry-store', 'bar', 'counter', 'prep-line'];
 const CADENCES = [
@@ -49,6 +51,20 @@ export default function IngredientDetailsSheet({ row, restaurantId, onClose, onC
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [suppliers, setSuppliers] = useState([]);
+  const [gst, setGst] = useState({ hsnCode: row?.hsnCode || '', gstRatePercent: row?.gstRatePercent ?? null });
+  const [gstSuggestion, setGstSuggestion] = useState(null);
+
+  // One-tap HSN/rate suggestion from the name (debounced; never blocks saving).
+  useEffect(() => {
+    const name = form.name?.trim();
+    if (!name) { setGstSuggestion(null); return undefined; }
+    const t = setTimeout(() => {
+      gstSuggest(restaurantId, { name })
+        .then(({ data }) => setGstSuggestion(data?.suggestion || null))
+        .catch(() => setGstSuggestion(null));
+    }, 400);
+    return () => clearTimeout(t);
+  }, [restaurantId, form.name]);
 
   // Suppliers keep the legacy collection and CRUD endpoints (D8) — v2 only
   // links an ingredient to one via `supplierId`, so this reads the same
@@ -99,8 +115,15 @@ export default function IngredientDetailsSheet({ row, restaurantId, onClose, onC
         ...(form.packSize !== '' ? { packSize: Number(form.packSize) } : {}),
       };
       if (editing) {
+        // Send GST fields only when changed: any rate sent on edit is stored as
+        // the owner's choice, so an untouched hsn_default must not be promoted.
+        if (gst.gstRatePercent !== (row.gstRatePercent ?? null)) body.gstRatePercent = gst.gstRatePercent;
+        if (gst.hsnCode !== (row.hsnCode || '')) body.hsnCode = gst.hsnCode || null;
         await updateIngredient(restaurantId, row._id, body);
       } else {
+        // Null rate is omitted so the server applies its HSN default.
+        if (gst.gstRatePercent !== null) body.gstRatePercent = gst.gstRatePercent;
+        if (gst.hsnCode) body.hsnCode = gst.hsnCode;
         if (form.stock !== '') body.stock = Number(form.stock);
         await createIngredient(restaurantId, body);
       }
@@ -184,6 +207,8 @@ export default function IngredientDetailsSheet({ row, restaurantId, onClose, onC
           <option value="">None</option>
           {suppliers.map((s) => <option key={s._id} value={String(s._id)}>{s.name}</option>)}
         </select>
+
+        <GstFields value={gst} onChange={setGst} suggestion={gstSuggestion} />
 
         <div className="mt-3 grid grid-cols-2 gap-2">
           <div>

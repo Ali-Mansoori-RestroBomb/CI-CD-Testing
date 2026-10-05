@@ -624,7 +624,7 @@ describe('Suppliers — lead time (M3)', () => {
 
   it('a 0-day supplier is listed as 0d lead, not 1d', async () => {
     api.listSuggestions.mockResolvedValue({ data: { groups: [] } });
-    axiosInstance.get.mockResolvedValueOnce({ data: [{ _id: 's0', name: 'Same-day veg', leadTimeDays: 0 }] });
+    axiosInstance.get.mockResolvedValueOnce({ data: { suppliers: [{ _id: 's0', name: 'Same-day veg', leadTimeDays: 0 }] } });
     wrap(<OrderSuppliesV2 initialTab="suppliers" />);
     expect(await screen.findByText('0d lead')).toBeInTheDocument();
   });
