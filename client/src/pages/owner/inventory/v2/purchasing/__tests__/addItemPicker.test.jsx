@@ -14,10 +14,10 @@ const STOCK = { rows: [
   { _id: 'i1', name: 'Onion', unit: 'kg', kind: 'bought', cost: 30, packSize: 10, purchaseUnit: 'bag' },
   { _id: 'i2', name: 'Tomato', unit: 'kg', kind: 'bought', cost: 40 },
   { _id: 'i3', name: 'Gravy', unit: 'kg', kind: 'made', cost: 90 },
-  { _id: 'i4', name: 'Paneer', unit: 'kg', kind: 'bought', cost: 300 },
+  { _id: 'i4', name: 'Paneer', unit: 'kg', kind: 'bought', cost: 300, packSize: 2, purchaseUnit: 'block' },
 ] };
 const ITEMS = { items: [
-  { ingredientId: 'i4', ingredientName: 'Paneer', ingredientUnit: 'kg', lastPricePerStockUnit: 280, packSize: 1, purchaseUnit: 'kg' },
+  { ingredientId: 'i4', ingredientName: 'Paneer', ingredientUnit: 'kg', lastPricePerStockUnit: 280, packSize: 5, purchaseUnit: 'tin' },
 ] };
 
 function routeGet(url) {
@@ -49,12 +49,15 @@ describe('AddItemPicker', () => {
     expect(options[0]).toMatch(/Onion/);
   });
 
-  test('picking reports the item with the supplier\'s last price, else the ingredient cost', async () => {
+  // The pack is the ingredient's own (what the server's buildLines snapshots on
+  // save), never the SupplierItem's — else the line's pack count changes after
+  // save. The supplier's last price still wins as the unit cost.
+  test('picking reports the supplier\'s last price (else the ingredient cost) and the ingredient\'s own pack', async () => {
     const onPick = vi.fn();
     render(<AddItemPicker rid="r1" supplierId="s1" excludeIds={[]} onPick={onPick} />);
     fireEvent.click(await screen.findByRole('button', { name: /add item/i }));
     fireEvent.click(screen.getByRole('option', { name: /Paneer/ }));
-    await waitFor(() => expect(onPick).toHaveBeenCalledWith(expect.objectContaining({ ingredientId: 'i4', unitCost: 280 })));
+    await waitFor(() => expect(onPick).toHaveBeenCalledWith(expect.objectContaining({ ingredientId: 'i4', unitCost: 280, packSize: 2, purchaseUnit: 'block' })));
     fireEvent.click(await screen.findByRole('button', { name: /add item/i }));
     fireEvent.click(screen.getByRole('option', { name: /Onion/ }));
     await waitFor(() => expect(onPick).toHaveBeenLastCalledWith(expect.objectContaining({ ingredientId: 'i1', unitCost: 30, packSize: 10, purchaseUnit: 'bag' })));

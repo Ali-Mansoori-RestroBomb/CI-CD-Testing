@@ -96,7 +96,7 @@ Add: `hsnCode` (string, 4–8 digits, optional), `gstRatePercent` (Number, one o
 unique (restaurantId, supplierId, ingredientId); index (restaurantId, supplierId), (restaurantId, aliases)
 ```
 
-Prefill order for a line (#8): this supplier's SupplierItem → any SupplierItem for the ingredient (most recent) → IngredientV2 `gstRatePercent` → HSN default → 0. Backfill: one SupplierItem per IngredientV2 with a `supplierId`, `lastPrice = cost × packSize`.
+Prefill order for a line (#8): this supplier's SupplierItem → any SupplierItem for the ingredient (most recent) → IngredientV2 `gstRatePercent` → HSN default (only when defaults are enabled) → none (null, never 0). Backfill: one SupplierItem per IngredientV2 with a `supplierId`, `lastPrice = cost × packSize`.
 
 ### 5.4 SupplierInvoice (new, `supplierinvoices_v2`)
 
@@ -232,3 +232,5 @@ Add `referenceType` values `'supplier_invoice'` and `'supplier_invoice_void'`.
 1. Owner verifies every row of `server/src/data/hsnPurchaseRates.js` against the current CBIC goods rate schedule and sets `HSN_TABLE_META.ownerReviewed = true` in a reviewed commit.
 2. Run `node src/scripts/backfill-ingredient-gst.js` (dry run), review the count per outlet, then `--apply`.
 3. Run `node src/scripts/backfill-supplier-items.js` (dry run), then `--apply`.
+4. HSN defaults are gated in code by `gstDefaultsEnabled()` (`server/src/services/v2/gstDefaults.js`): while `ownerReviewed` is false no outlet gets a default — ingredient create writes none, gst-suggest answers `{ suggestion: null, enabled: false }`, prefill falls to none, and the GST backfill refuses `--apply`. Set `ownerReviewed: true` after the review in step 1; `HSN_DEFAULTS_ENABLED=true` is for staging only, never production.
+5. Both backfills print counts per outlet and refuse a missing or invalid `--restaurant`; each `--apply` first writes a rollback snapshot to `server/backfill-snapshots/` (git-ignored) — keep it until the run is verified.

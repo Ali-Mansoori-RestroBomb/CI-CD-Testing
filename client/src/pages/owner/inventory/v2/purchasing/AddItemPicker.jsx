@@ -41,9 +41,12 @@ export default function AddItemPicker({ rid, supplierId, excludeIds = [], onPick
       const row = byId.get(id);
       if (!row || excluded.has(id) || seen.has(id)) continue;
       seen.add(id);
+      // Pack from the ingredient itself — what the server's buildLines snapshots
+      // on save — so the line's pack count does not change once saved. Only the
+      // price comes from this supplier's memory.
       out.push({
         ingredientId: id, name: row.name, unit: row.unit,
-        packSize: si.packSize ?? row.packSize ?? null, purchaseUnit: si.purchaseUnit || row.purchaseUnit || null,
+        packSize: row.packSize || null, purchaseUnit: row.purchaseUnit || null,
         unitCost: si.lastPricePerStockUnit ?? row.cost ?? 0, fromSupplier: true,
       });
     }

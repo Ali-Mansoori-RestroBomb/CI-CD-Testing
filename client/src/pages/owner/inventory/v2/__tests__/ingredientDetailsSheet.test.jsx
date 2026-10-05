@@ -197,3 +197,37 @@ describe('GST suggestion while HSN defaults are disabled', () => {
     expect(screen.getByLabelText('GST rate')).toHaveValue('');
   });
 });
+
+describe('Create mode shows the GST default it will get', () => {
+  const ONION = { hsnCode: '0703', ratePercent: 0, description: 'Onions, garlic, leeks, fresh', note: '' };
+  beforeEach(() => {
+    mockGet.mockImplementation((url) => {
+      if (String(url).includes('/gst/suggest')) return Promise.resolve({ data: { enabled: true, suggestion: ONION } });
+      if (String(url).includes('/suppliers')) return Promise.resolve({ data: SUPPLIERS });
+      return Promise.resolve({ data: {} });
+    });
+  });
+
+  it('pre-selects the suggestion and, untouched, omits it so the server stores hsn_default', async () => {
+    render(<IngredientDetailsSheet restaurantId="rest-1" onClose={noop} onChanged={noop} onBack={noop} />);
+    fireEvent.change(screen.getByLabelText(/^name$/i), { target: { value: 'Onion' } });
+    await waitFor(() => expect(screen.getByLabelText('GST rate')).toHaveValue('0'), { timeout: 2000 });
+    expect(screen.getByLabelText('HSN code')).toHaveValue('0703');
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    await waitFor(() => expect(mockPost).toHaveBeenCalled());
+    const [, body] = mockPost.mock.calls[0];
+    expect(body).not.toHaveProperty('gstRatePercent');
+    expect(body).not.toHaveProperty('hsnCode');
+  });
+
+  it('a rate the owner changed is sent', async () => {
+    render(<IngredientDetailsSheet restaurantId="rest-1" onClose={noop} onChanged={noop} onBack={noop} />);
+    fireEvent.change(screen.getByLabelText(/^name$/i), { target: { value: 'Onion' } });
+    await waitFor(() => expect(screen.getByLabelText('GST rate')).toHaveValue('0'), { timeout: 2000 });
+    fireEvent.change(screen.getByLabelText('GST rate'), { target: { value: '5' } });
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    await waitFor(() => expect(mockPost).toHaveBeenCalled());
+    const [, body] = mockPost.mock.calls[0];
+    expect(body).toMatchObject({ gstRatePercent: 5, hsnCode: '0703' });
+  });
+});

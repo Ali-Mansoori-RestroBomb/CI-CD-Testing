@@ -53,6 +53,9 @@ export default function IngredientDetailsSheet({ row, restaurantId, onClose, onC
   const [suppliers, setSuppliers] = useState([]);
   const [gst, setGst] = useState({ hsnCode: row?.hsnCode || '', gstRatePercent: row?.gstRatePercent ?? null });
   const [gstSuggestion, setGstSuggestion] = useState(null);
+  // Create mode: until the owner touches GST, the fields mirror the suggestion —
+  // what is shown is what the server will store (as 'hsn_default').
+  const [gstTouched, setGstTouched] = useState(false);
 
   // One-tap HSN/rate suggestion from the name (debounced; never blocks saving).
   useEffect(() => {
@@ -67,6 +70,13 @@ export default function IngredientDetailsSheet({ row, restaurantId, onClose, onC
     }, 400);
     return () => clearTimeout(t);
   }, [restaurantId, form.name]);
+
+  useEffect(() => {
+    if (editing || gstTouched) return;
+    setGst(gstSuggestion
+      ? { hsnCode: gstSuggestion.hsnCode || '', gstRatePercent: gstSuggestion.ratePercent }
+      : { hsnCode: '', gstRatePercent: null });
+  }, [editing, gstTouched, gstSuggestion]);
 
   // Suppliers keep the legacy collection and CRUD endpoints (D8) — v2 only
   // links an ingredient to one via `supplierId`, so this reads the same
@@ -123,9 +133,13 @@ export default function IngredientDetailsSheet({ row, restaurantId, onClose, onC
         if (gst.hsnCode !== (row.hsnCode || '')) body.hsnCode = gst.hsnCode || null;
         await updateIngredient(restaurantId, row._id, body);
       } else {
-        // Null rate is omitted so the server applies its HSN default.
-        if (gst.gstRatePercent !== null) body.gstRatePercent = gst.gstRatePercent;
-        if (gst.hsnCode) body.hsnCode = gst.hsnCode;
+        // Untouched, the fields only mirror the suggestion: omit them so the
+        // server applies the same HSN default and marks it 'hsn_default'. A
+        // touched value is the owner's and is sent (null rate still omitted).
+        if (gstTouched) {
+          if (gst.gstRatePercent !== null) body.gstRatePercent = gst.gstRatePercent;
+          if (gst.hsnCode) body.hsnCode = gst.hsnCode;
+        }
         if (form.stock !== '') body.stock = Number(form.stock);
         await createIngredient(restaurantId, body);
       }
@@ -214,7 +228,7 @@ export default function IngredientDetailsSheet({ row, restaurantId, onClose, onC
             ))}
         </select>
 
-        <GstFields value={gst} onChange={setGst} suggestion={gstSuggestion} />
+        <GstFields value={gst} onChange={(v) => { setGstTouched(true); setGst(v); }} suggestion={gstSuggestion} />
 
         <div className="mt-3 grid grid-cols-2 gap-2">
           <div>
