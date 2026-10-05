@@ -52,4 +52,27 @@ describe('GroupOwnersPanel', () => {
     await waitFor(() => expect(api.resetGroupOwnerPassword).toHaveBeenCalledWith('g1', 'o1', 'brand-new-1'));
     expect(screen.getByText('Password reset. Their other sessions were signed out.')).toBeTruthy();
   });
+
+  test('edits an owner and refreshes', async () => {
+    api.updateGroupOwner.mockResolvedValue({ owner: {} });
+    const onChanged = vi.fn();
+    render(<GroupOwnersPanel groupId="g1" owners={[owners[0]]} onChanged={onChanged} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Asha' }));
+    expect(screen.getByLabelText('Email for Asha').value).toBe('asha@x.com');
+    fireEvent.change(screen.getByLabelText('Title for Asha'), { target: { value: 'Founder' } });
+    fireEvent.change(screen.getByLabelText('Phone for Asha'), { target: { value: '9876500022' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes for Asha' }));
+    await waitFor(() => expect(api.updateGroupOwner).toHaveBeenCalledWith('g1', 'o1', { name: 'Asha', title: 'Founder', email: 'asha@x.com', phone: '9876500022' }));
+    expect(onChanged).toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByLabelText('Email for Asha')).toBeNull());
+  });
+
+  test('shows the server error when an edit is refused', async () => {
+    api.updateGroupOwner.mockRejectedValue({ response: { status: 409, data: { error: 'That email is already used by another account.' } } });
+    render(<GroupOwnersPanel groupId="g1" owners={[owners[0]]} onChanged={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Asha' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes for Asha' }));
+    await waitFor(() => expect(screen.getByText('That email is already used by another account.')).toBeTruthy());
+    expect(screen.getByLabelText('Email for Asha')).toBeTruthy();
+  });
 });

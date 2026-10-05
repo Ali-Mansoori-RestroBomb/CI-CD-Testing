@@ -263,6 +263,7 @@ Finance and target writes that store `req.user.id` (`approval.by`, `ChainTarget.
 - The legacy `owner.email` unique index is **dropped**, not made partial — nothing writes `owner.email` after deploy, and the migration drops it.
 - The "no active owner" check is `node src/scripts/migrate-group-owners.js --check` (exit 1 when any active chain lacks one), not `npm run preflight`, which has no database connection.
 - `enterBranch` now routes on `isChainOwner`, which also fixes an executive switching branches from inside a branch being sent down the owner path.
+- Rolling back to the previous release is only safe for chains and owners that existed before deploy: a chain created after deploy has no embedded owner (nobody can sign in under the old release, and the old schema's required owner fields make group saves fail), and a co-owner added after deploy would sign in as a tickless executive whose password the legacy owner could reset.
 
 ## 8. CLAUDE.md
 

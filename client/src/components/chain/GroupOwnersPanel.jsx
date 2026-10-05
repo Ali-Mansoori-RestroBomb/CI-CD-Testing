@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import {
-  createGroupOwner, deactivateGroupOwner, reactivateGroupOwner, resetGroupOwnerPassword,
+  createGroupOwner, updateGroupOwner, deactivateGroupOwner, reactivateGroupOwner, resetGroupOwnerPassword,
 } from '../../api/group.js';
 
 const LAST_OWNER = 'A chain needs at least one active owner. Add another owner first, or deactivate the chain.';
@@ -20,6 +20,8 @@ export default function GroupOwnersPanel({ groupId, owners, onChanged }) {
   const [resetFor, setResetFor] = useState(null);
   const [resetValue, setResetValue] = useState('');
   const [notice, setNotice] = useState('');
+  const [editFor, setEditFor] = useState(null);
+  const [editForm, setEditForm] = useState(EMPTY);
 
   const act = async (fn, fallback) => {
     setError(''); setNotice(''); setBusy(true);
@@ -35,6 +37,16 @@ export default function GroupOwnersPanel({ groupId, owners, onChanged }) {
     if (await act(() => resetGroupOwnerPassword(groupId, o._id, resetValue), 'Could not reset the password')) {
       setResetFor(null); setResetValue(''); setNotice('Password reset. Their other sessions were signed out.');
     }
+  };
+
+  const openEdit = (o) => {
+    setEditFor(o._id); setResetFor(null);
+    setEditForm({ name: o.name || '', title: o.title || '', email: o.email || '', phone: o.phone || '' });
+  };
+
+  const saveEdit = async (o) => {
+    const { name, title, email, phone } = editForm;
+    if (await act(() => updateGroupOwner(groupId, o._id, { name, title, email, phone }), 'Could not save the changes')) setEditFor(null);
   };
 
   const field = (key, label, type = 'text') => (
@@ -74,7 +86,8 @@ export default function GroupOwnersPanel({ groupId, owners, onChanged }) {
                 <p className="text-xs text-neutral-500">{o.title || 'Owner'} · {o.email || o.phone}</p>
               </div>
               <div className="flex gap-3 text-xs">
-                <button type="button" aria-label={`Reset password for ${labelOf(o)}`} onClick={() => { setResetFor(o._id); setResetValue(''); }} className="text-neutral-600 hover:text-neutral-900">Reset password</button>
+                <button type="button" aria-label={`Edit ${labelOf(o)}`} onClick={() => openEdit(o)} className="text-neutral-600 hover:text-neutral-900">Edit</button>
+                <button type="button" aria-label={`Reset password for ${labelOf(o)}`} onClick={() => { setResetFor(o._id); setResetValue(''); setEditFor(null); }} className="text-neutral-600 hover:text-neutral-900">Reset password</button>
                 {o.isActive ? (
                   <button type="button" aria-label={`Deactivate ${labelOf(o)}`} disabled={busy}
                     onClick={() => act(() => deactivateGroupOwner(groupId, o._id), 'Could not deactivate the owner')} className="text-red-600 hover:text-red-700">Deactivate</button>
@@ -84,6 +97,23 @@ export default function GroupOwnersPanel({ groupId, owners, onChanged }) {
                 )}
               </div>
             </div>
+            {editFor === o._id && (
+              <div className="mt-2 grid grid-cols-2 gap-2">
+                {[['name', 'Name'], ['title', 'Title'], ['email', 'Email'], ['phone', 'Phone']].map(([key, label]) => (
+                  <label key={key} className="block text-xs text-neutral-600">
+                    {label}
+                    <input aria-label={`${label} for ${labelOf(o)}`} value={editForm[key]}
+                      onChange={(e) => setEditForm({ ...editForm, [key]: e.target.value })}
+                      className="mt-1 w-full rounded-md border border-neutral-300 bg-transparent px-2 py-1.5 text-sm" />
+                  </label>
+                ))}
+                <div className="col-span-2 flex justify-end gap-2">
+                  <button type="button" onClick={() => setEditFor(null)} className="text-xs text-neutral-600">Cancel</button>
+                  <button type="button" aria-label={`Save changes for ${labelOf(o)}`} disabled={busy} onClick={() => saveEdit(o)}
+                    className="rounded-md bg-orange-500 px-3 py-1 text-xs text-white disabled:opacity-50">Save changes</button>
+                </div>
+              </div>
+            )}
             {resetFor === o._id && (
               <div className="mt-2 flex items-center gap-2">
                 <input aria-label={`New password for ${labelOf(o)}`} type="password" minLength={8} value={resetValue}
