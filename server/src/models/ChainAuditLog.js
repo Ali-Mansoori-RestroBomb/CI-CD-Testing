@@ -41,6 +41,8 @@ const ChainAuditLogSchema = new Schema({
     enum: [
       'member.created', 'member.updated', 'member.deactivated',
       'member.reactivated', 'member.password_reset',
+      // Chain owners — written only by superadmin (spec 2026-10-04 §4.4).
+      'owner.created', 'owner.updated', 'owner.deactivated', 'owner.reactivated', 'owner.password_reset',
       'finance.approved', 'finance.rejected',
       'offer.published', 'offer.updated',
       // Finance targets. `target.set` is the owner writing one directly;
@@ -53,7 +55,7 @@ const ChainAuditLogSchema = new Schema({
   },
 
   target: {
-    type: { type: String, enum: ['member', 'expense', 'offer', 'target'], required: true },
+    type: { type: String, enum: ['member', 'owner', 'expense', 'offer', 'target'], required: true },
     id: { type: Schema.Types.ObjectId, default: null },
     label: { type: String, default: '' },
   },
