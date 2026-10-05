@@ -143,13 +143,26 @@ async function resolveSources(rows) {
   const ids = (types) => [...new Set(rows.filter((r) => types.includes(r.referenceType) && r.referenceId).map((r) => String(r.referenceId)))];
   const billIds = ids(['supplier_invoice', 'supplier_invoice_void']);
   const poIds = ids(['purchase_order']);
-  const [bills, pos, poBills] = await Promise.all([
+  const [bills, pos] = await Promise.all([
     billIds.length ? SupplierInvoice.find({ _id: { $in: billIds } }).select('invoiceNumber supplierId supplierNameRaw files.url').lean() : [],
-    poIds.length ? PurchaseOrderV2.find({ _id: { $in: poIds } }).select('poNumber').lean() : [],
-    poIds.length ? SupplierInvoice.find({ poId: { $in: poIds }, status: { $ne: 'voided' } }).sort({ createdAt: 1 }).select('poId invoiceNumber files.url').lean() : [],
+    poIds.length ? PurchaseOrderV2.find({ _id: { $in: poIds } }).select('poNumber receipts.at receipts.invoiceId').lean() : [],
   ]);
-  const billByPo = new Map();
-  for (const b of poBills) if (!billByPo.has(String(b.poId))) billByPo.set(String(b.poId), b);
+  // Each delivery of a PO has its own receipt and maybe its own bill (F4).
+  const receiptBillIds = [...new Set(pos.flatMap((p) => (p.receipts || []).map((rc) => rc.invoiceId && String(rc.invoiceId)).filter(Boolean)))];
+  const receiptBills = receiptBillIds.length
+    ? await SupplierInvoice.find({ _id: { $in: receiptBillIds }, status: { $ne: 'voided' } }).select('invoiceNumber files.url').lean()
+    : [];
+  const receiptBillById = new Map(receiptBills.map((b) => [String(b._id), b]));
+  /** The bill of the receipt that produced this row: the latest receipt at or before it. */
+  const billForPoRow = (po, row) => {
+    const at = new Date(row.createdAt).getTime();
+    let best = null;
+    for (const rc of po.receipts || []) {
+      const t = new Date(rc.at).getTime();
+      if (t <= at && (!best || t >= new Date(best.at).getTime())) best = rc;
+    }
+    return best?.invoiceId ? receiptBillById.get(String(best.invoiceId)) || null : null;
+  };
   const supplierIds = [...new Set(bills.map((b) => b.supplierId && String(b.supplierId)).filter(Boolean))];
   const suppliers = supplierIds.length ? await Supplier.find({ _id: { $in: supplierIds } }).select('name').lean() : [];
   const supplierName = new Map(suppliers.map((s) => [String(s._id), s.name]));
@@ -170,7 +183,7 @@ async function resolveSources(rows) {
         fileUrl: b.files?.[0]?.url ?? null,
       };
     } else if (r.referenceType === 'purchase_order' && poById.has(ref)) {
-      const pb = billByPo.get(ref);
+      const pb = billForPoRow(poById.get(ref), r);
       source = {
         kind: 'po', poId: ref,
         label: `PO ${poById.get(ref).poNumber}${pb ? ` · Bill ${pb.invoiceNumber || '(no number)'}` : ''}`,

@@ -33,6 +33,7 @@ test('purchase rows name the bill and supplier, with the file', async () => {
   const po = await PO.create({ restaurantId: RID, poNumber: 'PO-0007' });
   const poBill = await Bill.create({ restaurantId: RID, poId: po._id, invoiceNumber: 'AD-77', status: 'draft', stockPosted: false, files: [{ url: 'https://cdn/po.jpg', key: 'k2', contentType: 'image/jpeg' }] });
   const t = (m) => new Date(Date.UTC(2026, 9, 1, 10, m));
+  await PO.updateOne({ _id: po._id }, { $set: { receipts: [{ seq: 0, at: t(2), lines: [], invoiceId: poBill._id }] } });
   await log({ type: 'purchase', quantity: 24, unitCost: 52.5, referenceType: 'supplier_invoice', referenceId: bill._id, createdAt: t(1) });
   await log({ type: 'purchase', quantity: 5, referenceType: 'purchase_order', referenceId: po._id, createdAt: t(2) });
   await log({ type: 'purchase', quantity: -3, referenceType: 'supplier_invoice_void', referenceId: noNumber._id, createdAt: t(3) });
@@ -46,6 +47,32 @@ test('purchase rows name the bill and supplier, with the file', async () => {
   assert.deepEqual([billRow.source.kind, billRow.source.billId, billRow.source.fileUrl, billRow.unitCost], ['bill', String(bill._id), 'https://cdn/x.jpg', 52.5]);
   assert.deepEqual([body.rows[3].source.poId, body.rows[3].source.billId, body.rows[3].source.fileUrl], [String(po._id), String(poBill._id), 'https://cdn/po.jpg']);
   assert.equal(body.nextCursor, null);
+});
+
+test('each delivery of a PO links to its own bill; a bill-less or voided-bill delivery is plain PO', async () => {
+  const po = await PO.create({ restaurantId: RID, poNumber: 'PO-0009' });
+  const b1 = await Bill.create({ restaurantId: RID, poId: po._id, invoiceNumber: 'B-1', status: 'posted', stockPosted: false, files: [{ url: 'https://cdn/b1.jpg', key: 'k1', contentType: 'image/jpeg' }] });
+  const b2 = await Bill.create({ restaurantId: RID, poId: po._id, invoiceNumber: 'B-2', status: 'draft', stockPosted: false, files: [{ url: 'https://cdn/b2.jpg', key: 'k2', contentType: 'image/jpeg' }] });
+  const b4 = await Bill.create({ restaurantId: RID, poId: po._id, invoiceNumber: 'B-4', status: 'voided', stockPosted: false });
+  const t = (m) => new Date(Date.UTC(2026, 9, 1, 10, m));
+  await PO.updateOne({ _id: po._id }, { $set: { receipts: [
+    { seq: 0, at: t(1), lines: [], invoiceId: b1._id },
+    { seq: 1, at: t(10), lines: [], invoiceId: b2._id },
+    { seq: 2, at: t(20), lines: [], invoiceId: null },
+    { seq: 3, at: t(30), lines: [], invoiceId: b4._id },
+  ] } });
+  await log({ type: 'purchase', quantity: 1, referenceType: 'purchase_order', referenceId: po._id, createdAt: t(0) });  // before any receipt
+  await log({ type: 'purchase', quantity: 2, referenceType: 'purchase_order', referenceId: po._id, createdAt: t(1) });
+  await log({ type: 'purchase', quantity: 3, referenceType: 'purchase_order', referenceId: po._id, createdAt: t(11) });
+  await log({ type: 'purchase', quantity: 4, referenceType: 'purchase_order', referenceId: po._id, createdAt: t(21) });
+  await log({ type: 'purchase', quantity: 5, referenceType: 'purchase_order', referenceId: po._id, createdAt: t(31) });
+  const { body } = await history();
+  const byQty = new Map(body.rows.map((r) => [r.quantity, r.source]));
+  assert.deepEqual([1, 2, 3, 4, 5].map((q) => byQty.get(q).label), ['PO PO-0009', 'PO PO-0009 · Bill B-1', 'PO PO-0009 · Bill B-2', 'PO PO-0009', 'PO PO-0009']);
+  assert.deepEqual([byQty.get(2).billId, byQty.get(2).fileUrl], [String(b1._id), 'https://cdn/b1.jpg']);
+  assert.deepEqual([byQty.get(3).billId, byQty.get(3).fileUrl], [String(b2._id), 'https://cdn/b2.jpg']);
+  assert.equal(byQty.get(4).billId, undefined);
+  assert.equal(byQty.get(5).billId, undefined);
 });
 
 test('type and date filters; cursor paging never repeats or skips a row', async () => {
