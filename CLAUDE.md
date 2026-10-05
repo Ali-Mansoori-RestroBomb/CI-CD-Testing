@@ -204,6 +204,10 @@ Single-mental-model inventory (spec: `docs/superpowers/specs/2026-04-18-unified-
 
 Menu-availability endpoints: `POST /menu/items/:id/availability` (manual override, optional `until`), `POST /menu/items/:id/availability/reset` (back to auto). Controller: `menuAvailability.controller.js`. Internal brain write-back: `PATCH /internal/restaurants/:rid/menu-items/:id/availability` (used by LangGraph owner tools).
 
+### Supplier bills (inventory v2)
+
+Spec `docs/superpowers/specs/2026-10-05-inventory-sales-upgrades-design.md`; gated by `Restaurant.flags.supplierBillsV2`, AI reading additionally by `INVOICE_EXTRACTION_ENABLED=true`. `SupplierInvoice` (`supplierinvoices_v2`) is the only bill document; `services/v2/invoicePost.js` is the only code that turns a bill into stock (`referenceType: 'supplier_invoice' | 'supplier_invoice_void'` through `applyStockChange`) and learns `SupplierItem` memory. A bill attached on PO receive is `stockPosted: false` — the receipt already moved stock. Upload is create draft → `POST /bills/:id/files` (one file per request, nginx ~1 MB) → `POST /bills/:id/extract` (202; runner in `billExtraction.service.js`, stale sweep every 5 min). All bill I/O goes through the mutable `billDeps` object so tests can stub it.
+
 ### Dashboard Today's Report
 
 `GET /restaurants/:rid/orders/today-summary` (`todayReport.controller.js`) — one `$facet` aggregation returns totals / pipeline / byChannel (dine-in/delivery/counter/room) / byPayment (`manual` folds into `cash`, `null` → `unpaid`) / byTimeSlot / hourly[24] / topItems[5] / deliveryAvgMinutes. Auth `requireOwnerOrManager`, no plan gate (operational). Timezone-aware via `dateRangeInTZ` (also used in `inventory.controller.js`). Rendered on `/dashboard` by `TodayReportCard.jsx` with segment-aware sub-layouts (restro MVP shipped; cafe/qsr/cloud_kitchen variants are Phase 2).

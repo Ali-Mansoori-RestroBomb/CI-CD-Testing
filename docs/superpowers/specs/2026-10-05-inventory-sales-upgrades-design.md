@@ -234,3 +234,15 @@ Add `referenceType` values `'supplier_invoice'` and `'supplier_invoice_void'`.
 3. Run `node src/scripts/backfill-supplier-items.js` (dry run), then `--apply`.
 4. HSN defaults are gated in code by `gstDefaultsEnabled()` (`server/src/services/v2/gstDefaults.js`): while `ownerReviewed` is false no outlet gets a default — ingredient create writes none, gst-suggest answers `{ suggestion: null, enabled: false }`, prefill falls to none, and the GST backfill refuses `--apply`. Set `ownerReviewed: true` after the review in step 1; `HSN_DEFAULTS_ENABLED=true` is for staging only, never production.
 5. Both backfills print counts per outlet and refuse a missing or invalid `--restaurant`; each `--apply` first writes a rollback snapshot to `server/backfill-snapshots/` (git-ignored) — keep it until the run is verified.
+
+## 14. Phase 2 release checklist (bills, history, PO tracking, upload)
+
+Plan: `docs/superpowers/plans/2026-10-05-inventory-sales-upgrades-phase-2.md` (its "Deviations" table records where the build differs from §6.2 and §7: one-file-per-request uploads, client-side image shrinking instead of `sharp`, structured outputs instead of a forced tool, `claude-opus-5-5` via `CLAUDE_MODEL_VISION`, containment matching).
+
+1. No migration. New collection `supplierinvoices_v2`; indexes build on first use (`SupplierInvoice.init()` at boot through Mongoose autoIndex) — confirm the partial unique index exists in production after deploy.
+2. Turn on per outlet: `flags.supplierBillsV2 = true` (requires `inventoryV2`; PO attach-bill also needs `purchasingV2`). Manual bills work with the env flag off.
+3. Before `INVOICE_EXTRACTION_ENABLED=true` anywhere: run `BILL_EXTRACTION_LIVE=1 node src/scripts/bill-extraction-check.js <dir>` on ≥ 20 real bills (≥ 5 each Hyperpure / Blinkit / Zepto / handwritten). Go = ≥ 90 % lines right overall and no vendor under 80 %.
+4. nginx: prod refuses bodies over ~1 MB. Photos are shrunk on the phone and fit; a PDF bill over 1 MB is refused in the app with a message. To accept larger PDFs, raise `client_max_body_size` to 10m for `location ~ /inventory/v2/bills/.+/files$` on the API server — server-side config, not in this repo.
+5. Bill files sit on the public bucket under unguessable keys, like expense receipts (§11). Private bucket + signed URLs remains a follow-up.
+6. Claude cost: one call per bill attempt (max 3), counted in the restaurant's daily Claude budget and `CLAUDE_DAILY_MAX_CALLS`.
+7. Known limits: PDF page count is not checked (the API accepts up to 100 pages per request on 200k-context models, far beyond a bill); files over 20 MB in total are refused for reading.
