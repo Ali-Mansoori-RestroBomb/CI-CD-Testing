@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { GST_RATES } from '../../data/hsnPurchaseRates.js';
 
 const { Schema } = mongoose;
 
@@ -40,6 +41,18 @@ const IngredientSchema = new Schema(
     packLabel: { type: String, trim: true }, // "9.6 kg sack"
     cost: { type: Number, default: 0 },      // per stock unit
     costHistory: { type: [CostHistorySchema], default: [] },
+    // GST on purchases (spec 2026-10-05 §5.2). A default the owner can change;
+    // the rate printed on a supplier's bill always wins on that bill.
+    hsnCode: { type: String, trim: true, match: [/^\d{4,8}$/, 'HSN code must be 4 to 8 digits'] },
+    gstRatePercent: {
+      type: Number,
+      default: null,
+      validate: {
+        validator: (v) => v === null || GST_RATES.includes(v),
+        message: 'GST rate must be one of 0, 0.25, 3, 5, 12, 18, 28 or 40',
+      },
+    },
+    gstRateSource: { type: String, enum: ['hsn_default', 'owner', 'invoice', null], default: null },
 
     // control
     par: { type: Number, default: 0 },

@@ -281,6 +281,10 @@ const RestaurantSchema = new Schema(
         // recipe (or its stock-link) hits zero, and flips back when restocked. OFF by
         // default — availability stays manual unless the owner opts in from Settings.
         autoDisableOnZeroStock: { type: Boolean, default: false },
+        // Whether GST paid on purchases is part of an ingredient's cost (spec
+        // 2026-10-05 §5.4). True by default: most restaurants pay 5% GST on
+        // sales without input tax credit, so GST on purchases is a real cost.
+        purchaseGstInCost: { type: Boolean, default: true },
       },
       // Lucky bill: when enabled, every Nth settled bill is auto-discounted 100% (free).
       // `count` is a monotonic running tally; the Nth, 2Nth, … settle is the free one.
