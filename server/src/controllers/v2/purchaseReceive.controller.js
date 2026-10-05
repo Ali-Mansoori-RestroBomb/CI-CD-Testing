@@ -5,9 +5,9 @@ import PurchaseOrderV2 from '../../models/v2/PurchaseOrder.js';
 import { applyStockChange as defaultApplyStockChange } from '../../services/v2/stockLedger.service.js';
 import { assertRestaurantMatch } from './stock.controller.js';
 import { totalOf } from './purchasing.controller.js';
+import { COST_HISTORY_LIMIT, COST_EPSILON } from '../../services/v2/costHistory.js';
+export { COST_HISTORY_LIMIT, COST_EPSILON };
 
-export const COST_HISTORY_LIMIT = 50;
-export const COST_EPSILON = 1e-6;
 const OPEN_STATUSES = ['draft', 'sent', 'partial'];
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const round3 = (n) => Math.round((Number(n) || 0) * 1000) / 1000;
