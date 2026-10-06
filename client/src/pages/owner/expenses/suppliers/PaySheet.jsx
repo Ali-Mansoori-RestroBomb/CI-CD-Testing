@@ -11,7 +11,7 @@ const inr = (n) => `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`;
 const day = (d) => new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
 const todayYmd = () => new Date().toLocaleDateString('en-CA');
 
-export default function PaySheet({ open, title, base, preview, submit, allowReserve = false, onClose, onPaid }) {
+export default function PaySheet({ open, title, base, preview, submit, uploadReceipt, allowReserve = false, onClose, onPaid }) {
   const [amount, setAmount] = useState('');
   const [mode, setMode] = useState('cash');
   const [cashSource, setCashSource] = useState('drawer');
@@ -21,6 +21,10 @@ export default function PaySheet({ open, title, base, preview, submit, allowRese
   const [unticked, setUnticked] = useState(new Set());
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [receiptFile, setReceiptFile] = useState(null);
+  const [receiptUrl, setReceiptUrl] = useState('');
+  const [receiptUploading, setReceiptUploading] = useState(false);
+  const [receiptError, setReceiptError] = useState('');
 
   const amt = Number(amount);
   const explicit = useMemo(() => {
@@ -49,12 +53,35 @@ export default function PaySheet({ open, title, base, preview, submit, allowRese
   if (!open) return null;
   const allocated = new Map((plan?.allocations || []).map((a) => [a.expenseId, a.amount]));
 
+  async function pickReceipt(e) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setReceiptFile(file);
+    setReceiptUrl('');
+    setReceiptError('');
+    setReceiptUploading(true);
+    try {
+      const url = await uploadReceipt(file);
+      setReceiptUrl(url || '');
+    } catch (err) {
+      setReceiptError(err?.response?.data?.error || 'Could not upload the receipt');
+    } finally {
+      setReceiptUploading(false);
+    }
+  }
+
+  function removeReceipt() {
+    setReceiptFile(null);
+    setReceiptUrl('');
+    setReceiptError('');
+  }
+
   async function pay() {
     if (!(amt > 0)) { setError('Enter the amount paid'); return; }
     setSaving(true); setError('');
     try {
       const paidAt = date === todayYmd() ? undefined : new Date(`${date}T12:00:00`).toISOString();
-      await submit({ ...base, amount: amt, mode, ...(mode === 'cash' && allowReserve ? { cashSource } : {}), ...(paidAt ? { paidAt } : {}), note: note.trim(), ...(explicit ? { allocations: explicit } : {}) });
+      await submit({ ...base, amount: amt, mode, ...(mode === 'cash' && allowReserve ? { cashSource } : {}), ...(paidAt ? { paidAt } : {}), note: note.trim(), ...(explicit ? { allocations: explicit } : {}), ...(receiptUrl ? { receiptUrl } : {}) });
       onPaid?.();
     } catch (e) {
       setError(e?.response?.data?.error || 'Could not record the payment');
@@ -97,6 +124,27 @@ export default function PaySheet({ open, title, base, preview, submit, allowRese
             <span className="mb-1 block font-medium text-gray-800">Note</span>
             <input aria-label="Note" value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} className="w-full rounded-lg border border-gray-300 px-3 py-2" />
           </label>
+          {uploadReceipt && (
+            <div className="block text-sm sm:col-span-2">
+              <span className="mb-1 block font-medium text-gray-800">Receipt photo</span>
+              {!receiptFile ? (
+                <input aria-label="Receipt photo" type="file" accept="image/*" capture="environment" onChange={pickReceipt}
+                  className="block w-full text-sm" />
+              ) : (
+                <div className="flex items-center gap-2 rounded-lg border border-gray-300 px-3 py-2">
+                  <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true" className="shrink-0 text-gray-500">
+                    <path d="M4 4h8l4 4v8a1 1 0 01-1 1H4a1 1 0 01-1-1V5a1 1 0 011-1z" />
+                  </svg>
+                  <span className="flex-1 truncate text-gray-700">{receiptFile.name}</span>
+                  {receiptUploading && <span className="text-xs text-gray-500">Uploading…</span>}
+                  <button type="button" onClick={removeReceipt} aria-label="Remove receipt" className="shrink-0 rounded p-0.5 text-gray-400 hover:text-red-600">
+                    <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" /></svg>
+                  </button>
+                </div>
+              )}
+              {receiptError && <p className="mt-1 text-xs text-red-600">{receiptError} — you can still pay without it.</p>}
+            </div>
+          )}
         </div>
 
         {plan && (
@@ -126,7 +174,7 @@ export default function PaySheet({ open, title, base, preview, submit, allowRese
         {error && <p role="alert" className="mt-3 text-sm text-red-600">{error}</p>}
         <div className="mt-5 flex justify-end gap-2">
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button onClick={pay} disabled={saving || !(amt > 0)}>{saving ? 'Saving...' : `Pay ${inr(amt)}`}</Button>
+          <Button onClick={pay} disabled={saving || receiptUploading || !(amt > 0)}>{saving ? 'Saving...' : `Pay ${inr(amt)}`}</Button>
         </div>
       </div>
     </div>

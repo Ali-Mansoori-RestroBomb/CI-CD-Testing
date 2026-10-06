@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import Button from '../../../../components/ui/Button.jsx';
 import PaySheet from './PaySheet.jsx';
 import { getSupplierStatement, previewSupplierPayment, createSupplierPayment, voidSupplierPayment } from '../../../../api/supplierCredit.js';
+import { uploadReceipt as uploadExpenseReceipt } from '../../../../api/expenses.js';
 import { downloadStatementPdf, downloadStatementXlsx } from '../purchases/purchaseExport.js';
 
 const inr = (n) => `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`;
@@ -23,6 +24,16 @@ export default function SupplierAccount({ restaurantId, supplier, canVoid, onBac
     try { await voidSupplierPayment(restaurantId, id, 'voided from supplier account'); load(); }
     catch (e) { setError(e?.response?.data?.error || 'Could not void'); }
   };
+
+  // Stable identities so PaySheet's preview effect (keyed on base/preview) doesn't
+  // re-fire on every SupplierAccount render.
+  const payBase = useMemo(() => ({ supplierId: supplier.supplierId }), [supplier.supplierId]);
+  const previewPayment = useCallback((b) => previewSupplierPayment(restaurantId, b), [restaurantId]);
+  const submitPayment = useCallback((b) => createSupplierPayment(restaurantId, b), [restaurantId]);
+  const uploadPaymentReceipt = useCallback(
+    (file) => uploadExpenseReceipt(restaurantId, file).then((r) => r.data?.url),
+    [restaurantId],
+  );
 
   return (
     <div className="space-y-4">
@@ -71,8 +82,8 @@ export default function SupplierAccount({ restaurantId, supplier, canVoid, onBac
           </table>
         </div>
       )}
-      <PaySheet open={paying} title={`Pay ${supplier.name}`} base={{ supplierId: supplier.supplierId }} allowReserve
-        preview={(b) => previewSupplierPayment(restaurantId, b)} submit={(b) => createSupplierPayment(restaurantId, b)}
+      <PaySheet open={paying} title={`Pay ${supplier.name}`} base={payBase} allowReserve
+        preview={previewPayment} submit={submitPayment} uploadReceipt={uploadPaymentReceipt}
         onClose={() => setPaying(false)} onPaid={() => { setPaying(false); load(); }} />
     </div>
   );

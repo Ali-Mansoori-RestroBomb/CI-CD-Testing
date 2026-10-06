@@ -45,4 +45,67 @@ describe('PaySheet', () => {
     await user.click(screen.getByRole('button', { name: /^Pay ₹50$/ }));
     expect(await screen.findByText(/drawer is closed/)).toBeInTheDocument();
   });
+
+  it('uploads a receipt photo on pick and sends its URL on pay', async () => {
+    const user = userEvent.setup();
+    const preview = vi.fn(async () => ({ bills: [], allocations: [], unallocated: 0 }));
+    const submit = vi.fn(async () => ({ _id: 'p1' }));
+    const uploadReceipt = vi.fn(async (file) => `https://cdn.example/${file.name}`);
+    render(<PaySheet open title="Pay" base={{ supplierId: 's1' }} preview={preview} submit={submit} uploadReceipt={uploadReceipt} allowReserve onClose={() => {}} onPaid={() => {}} />);
+
+    const file = new File(['x'], 'bill.jpg', { type: 'image/jpeg' });
+    await user.upload(screen.getByLabelText('Receipt photo'), file);
+    await waitFor(() => expect(uploadReceipt).toHaveBeenCalledWith(file));
+    await waitFor(() => expect(screen.getByText('bill.jpg')).toBeInTheDocument());
+
+    await user.type(screen.getByLabelText('Amount'), '100');
+    await user.click(screen.getByRole('button', { name: /^Pay ₹100$/ }));
+    await waitFor(() => expect(submit).toHaveBeenCalled());
+    expect(submit.mock.calls[0][0].receiptUrl).toBe('https://cdn.example/bill.jpg');
+  });
+
+  it('disables Pay while the receipt photo is uploading, and re-enables once it settles', async () => {
+    const user = userEvent.setup();
+    const preview = vi.fn(async () => ({ bills: [], allocations: [], unallocated: 0 }));
+    const submit = vi.fn(async () => ({ _id: 'p1' }));
+    let resolveUpload;
+    const uploadReceipt = vi.fn(() => new Promise((res) => { resolveUpload = res; }));
+    render(<PaySheet open title="Pay" base={{ supplierId: 's1' }} preview={preview} submit={submit} uploadReceipt={uploadReceipt} allowReserve onClose={() => {}} onPaid={() => {}} />);
+
+    await user.type(screen.getByLabelText('Amount'), '100');
+    const file = new File(['x'], 'bill.jpg', { type: 'image/jpeg' });
+    await user.upload(screen.getByLabelText('Receipt photo'), file);
+
+    await waitFor(() => expect(screen.getByText('Uploading…')).toBeInTheDocument());
+    expect(screen.getByRole('button', { name: /^Pay ₹100$/ })).toBeDisabled();
+
+    resolveUpload('https://cdn.example/r.jpg');
+    await waitFor(() => expect(screen.queryByText('Uploading…')).not.toBeInTheDocument());
+    expect(screen.getByRole('button', { name: /^Pay ₹100$/ })).not.toBeDisabled();
+  });
+
+  it('shows an upload error but still lets you pay without the receipt', async () => {
+    const user = userEvent.setup();
+    const preview = vi.fn(async () => ({ bills: [], allocations: [], unallocated: 0 }));
+    const submit = vi.fn(async () => ({ _id: 'p1' }));
+    const uploadReceipt = vi.fn(async () => { const e = new Error('x'); e.response = { data: { error: 'Receipt storage is not configured' } }; throw e; });
+    render(<PaySheet open title="Pay" base={{ supplierId: 's1' }} preview={preview} submit={submit} uploadReceipt={uploadReceipt} allowReserve onClose={() => {}} onPaid={() => {}} />);
+
+    await user.type(screen.getByLabelText('Amount'), '100');
+    const file = new File(['x'], 'bill.jpg', { type: 'image/jpeg' });
+    await user.upload(screen.getByLabelText('Receipt photo'), file);
+    expect(await screen.findByText(/Receipt storage is not configured/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /^Pay ₹100$/ }));
+    await waitFor(() => expect(submit).toHaveBeenCalled());
+    expect(submit.mock.calls[0][0].receiptUrl).toBeUndefined();
+  });
+
+  it('renders no receipt control when uploadReceipt is not supplied', () => {
+    const preview = vi.fn(async () => ({ bills: [], allocations: [], unallocated: 0 }));
+    const submit = vi.fn(async () => ({ _id: 'p1' }));
+    render(<PaySheet open title="Pay" base={{ supplierId: 's1' }} preview={preview} submit={submit} allowReserve onClose={() => {}} onPaid={() => {}} />);
+    expect(screen.queryByLabelText(/Receipt photo/i)).not.toBeInTheDocument();
+    expect(screen.queryByText('Receipt photo')).not.toBeInTheDocument();
+  });
 });
