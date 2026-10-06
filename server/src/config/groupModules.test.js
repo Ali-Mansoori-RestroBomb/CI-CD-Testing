@@ -68,6 +68,12 @@ describe('groupModules', () => {
     );
   });
 
+  test('applying a head-office advance needs finance:approve', () => {
+    const path = '/group/finance/supplier-payments/abc123/apply-advance';
+    assert.equal(canAccessGroupPath(['finance:chain-suppliers'], path, 'POST'), false);
+    assert.equal(canAccessGroupPath(['finance:chain-suppliers', 'finance:approve'], path, 'POST'), true);
+  });
+
   test('offers:publish alone reaches the match preview it needs', () => {
     assert.equal(canAccessGroupPath(['offers:publish'], '/group/offers/resolve-preview', 'POST'), true);
   });

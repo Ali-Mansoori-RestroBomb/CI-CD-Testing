@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Button from '../../../../components/ui/Button.jsx';
 import PaySheet from './PaySheet.jsx';
-import { getSupplierStatement, previewSupplierPayment, createSupplierPayment, voidSupplierPayment } from '../../../../api/supplierCredit.js';
+import { getSupplierStatement, previewSupplierPayment, createSupplierPayment, voidSupplierPayment, applySupplierAdvance } from '../../../../api/supplierCredit.js';
 import { uploadReceipt as uploadExpenseReceipt } from '../../../../api/expenses.js';
 import { downloadStatementPdf, downloadStatementXlsx } from '../purchases/purchaseExport.js';
 
@@ -13,6 +13,7 @@ export default function SupplierAccount({ restaurantId, supplier, canVoid, onBac
   const [st, setSt] = useState(null);
   const [paying, setPaying] = useState(false);
   const [error, setError] = useState('');
+  const [applying, setApplying] = useState(false);
   const load = useCallback(() => {
     getSupplierStatement(restaurantId, supplier.supplierId).then(setSt).catch((e) => setError(e?.response?.data?.error || 'Could not load the statement'));
   }, [restaurantId, supplier.supplierId]);
@@ -24,6 +25,22 @@ export default function SupplierAccount({ restaurantId, supplier, canVoid, onBac
     try { await voidSupplierPayment(restaurantId, id, 'voided from supplier account'); load(); }
     catch (e) { setError(e?.response?.data?.error || 'Could not void'); }
   };
+
+  // Spend the advance on open bills, oldest payment first (same as the automatic
+  // spend when a credit bill is approved). Stops at the first failure.
+  const spendAdvance = async () => {
+    setApplying(true); setError('');
+    try {
+      for (const p of st?.advancePayments || []) await applySupplierAdvance(restaurantId, p.id);
+    } catch (e) {
+      setError(e?.response?.data?.error || 'Could not use the advance');
+    } finally {
+      setApplying(false);
+      load();
+    }
+  };
+  // closing = what's owed net of advance, so closing + advance = the open dues.
+  const canUseAdvance = !!st && st.advance > 0 && (st.advancePayments || []).length > 0 && st.closing + st.advance > 0.004;
 
   // Stable identities so PaySheet's preview effect (keyed on base/preview) doesn't
   // re-fire on every SupplierAccount render.
@@ -44,6 +61,7 @@ export default function SupplierAccount({ restaurantId, supplier, canVoid, onBac
         <div className="flex gap-2">
           {st && <Button variant="secondary" size="sm" onClick={() => downloadStatementXlsx(supplier.name, st)}>Excel</Button>}
           {st && <Button variant="secondary" size="sm" onClick={() => downloadStatementPdf(supplier.name, st)}>PDF</Button>}
+          {canUseAdvance && <Button variant="secondary" size="sm" disabled={applying} onClick={spendAdvance}>{applying ? 'Applying...' : `Use advance ${inr(st.advance)}`}</Button>}
           <Button size="sm" onClick={() => setPaying(true)}>Pay</Button>
         </div>
       </div>

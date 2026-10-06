@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { getChainSuppliers, getChainSupplierSuggestions, createChainSupplier, getChainSupplierStatement, previewChainPayment, createChainPayment } from '../../../api/supplierCredit.js';
+import { getChainSuppliers, getChainSupplierSuggestions, createChainSupplier, getChainSupplierStatement, previewChainPayment, createChainPayment, applyChainAdvance } from '../../../api/supplierCredit.js';
 import { getGroupMe } from '../../../api/group.js';
 import PaySheet from '../../../pages/owner/expenses/suppliers/PaySheet.jsx';
 import { downloadStatementPdf, downloadStatementXlsx } from '../../../pages/owner/expenses/purchases/purchaseExport.js';
@@ -34,6 +34,20 @@ export default function SuppliersTab() {
     try { setStatement({ c, st: await getChainSupplierStatement(c.id) }); } catch (e) { setError(e?.response?.data?.error || 'Could not load the statement'); }
   };
 
+  const [applying, setApplying] = useState(null);
+  // Apply each payment still holding advance (head office and linked outlets), oldest first.
+  const spendAdvance = async (c) => {
+    setApplying(c.id);
+    try {
+      for (const p of c.advancePayments || []) await applyChainAdvance(p.id);
+    } catch (e) {
+      setError(e?.response?.data?.error || 'Could not use the advance');
+    } finally {
+      setApplying(null);
+      load();
+    }
+  };
+
   // Memoized so PaySheet's preview effect (which depends on `base`) doesn't re-fire every render.
   const payBase = useMemo(() => (paying ? { chainSupplierId: paying.id } : {}), [paying?.id]);
 
@@ -59,6 +73,11 @@ export default function SuppliersTab() {
             <div className="flex items-center gap-3">
               <span className="font-semibold text-ledger-ink">{inr(c.due)}</span>
               <button type="button" onClick={() => openStatement(c)} className="text-sm text-ledger-muted hover:text-ledger-ink">Statement</button>
+              {canAct && c.advance > 0 && c.due > 0 && (c.advancePayments || []).length > 0 && (
+                <button type="button" disabled={applying === c.id} onClick={() => spendAdvance(c)} className="rounded-lg border border-ledger-line px-3 py-1.5 text-sm font-medium disabled:opacity-50">
+                  {applying === c.id ? 'Applying...' : `Use advance ${inr(c.advance)}`}
+                </button>
+              )}
               {canAct && <button type="button" onClick={() => setPaying(c)} className="rounded-lg bg-ledger-ink px-3 py-1.5 text-sm font-medium text-white">Pay</button>}
             </div>
           </li>

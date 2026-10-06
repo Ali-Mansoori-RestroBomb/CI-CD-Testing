@@ -64,7 +64,7 @@ export const GROUP_MODULES = [
           ['POST', /^\/group\/finance\/approvals\/[^/]+\/[^/]+$/],
           ['POST', /^\/group\/finance\/chain-suppliers$/],
           ['PATCH', /^\/group\/finance\/chain-suppliers\/[^/]+$/],
-          ['POST', /^\/group\/finance\/supplier-payments(\/preview|\/[^/]+\/void)?$/],
+          ['POST', /^\/group\/finance\/supplier-payments(\/preview|\/[^/]+\/(void|apply-advance))?$/],
         ],
       },
     ],

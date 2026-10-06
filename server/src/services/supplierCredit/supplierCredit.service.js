@@ -302,6 +302,50 @@ export async function applyAdvance({ paymentId, scope }) {
   return updated;
 }
 
+/** The bills this payment's advance WOULD go to right now (oldest first). Writes nothing. */
+export async function previewAdvance({ paymentId, scope }) {
+  const pay = await SupplierPayment.findOne({ _id: oid(paymentId), ...scopeFilter(scope), 'voided.isVoided': { $ne: true } }).lean();
+  if (!pay) throw new ServiceError(404, 'Payment not found');
+  if (!(pay.unallocated > 0)) return { payment: pay, allocations: [] };
+  const input = pay.restaurantId
+    ? { scope: { restaurantId: String(pay.restaurantId) }, supplierId: String(pay.supplierId) }
+    : { scope: { groupId: String(pay.groupId), chainSupplierId: String(pay.chainSupplierId) } };
+  const p = plan({}, await scopeBills(input), pay.unallocated);
+  return { payment: pay, allocations: p.allocations.map((a) => ({ expenseId: a.expenseId, restaurantId: a.restaurantId, amount: toRupees(a.amountPaise) })) };
+}
+
+/**
+ * Spec §4.2 "advance use", the automatic half: when a credit bill becomes payable
+ * (created approved, or approved later) spend this outlet supplier's open OUTLET
+ * advances on its open bills, oldest payment first, via applyAdvance (so every
+ * rule — rev lock, conditional bump, rollback — is the same as the manual action).
+ * Best-effort: never throws; a failure is logged and the money simply stays as
+ * advance for the manual "Use advance" button. Returns how many payments moved.
+ */
+export async function applyOutletAdvances({ restaurantId, supplierId }) {
+  if (!restaurantId || !supplierId) return 0;
+  let moved = 0;
+  try {
+    const pays = await SupplierPayment.find({
+      restaurantId: oid(restaurantId), supplierId: oid(supplierId), 'voided.isVoided': { $ne: true }, unallocated: { $gt: 0.004 },
+    }).sort({ paidAt: 1, _id: 1 }).select('_id').lean();
+    for (const p of pays) {
+      const open = await openBills({ restaurantIds: [String(restaurantId)], supplierIds: [String(supplierId)] });
+      if (!open.length) break;
+      try {
+        const before = await SupplierPayment.findById(p._id).select('unallocated').lean();
+        const after = await applyAdvance({ paymentId: String(p._id), scope: { restaurantId: String(restaurantId) } });
+        if (toPaise(after?.unallocated) !== toPaise(before?.unallocated)) moved += 1;
+      } catch (err) {
+        console.error('[supplierCredit] auto-apply advance failed:', err.message);
+      }
+    }
+  } catch (err) {
+    console.error('[supplierCredit] auto-apply advances failed:', err.message);
+  }
+  return moved;
+}
+
 /**
  * Bill voided / rejected / no longer credit: every allocation to it becomes advance.
  * Processed oldest-payment-first for a deterministic order. The bill-side $inc (and
@@ -471,6 +515,11 @@ export async function supplierStatement({ restaurantIds, supplierIds, from, to, 
     if (to && new Date(e.at) >= to) continue;
     rows.push({ ...e, balance: toRupees(bal) });
   }
-  const advance = toRupees((chainSupplierId ? chainPays : outletPays).reduce((s, p) => s + toPaise(p.unallocated), 0));
-  return { opening: toRupees(opening), rows, closing: rows.length ? rows[rows.length - 1].balance : toRupees(opening), advance };
+  const advPays = chainSupplierId ? chainPays : outletPays;
+  const advance = toRupees(advPays.reduce((s, p) => s + toPaise(p.unallocated), 0));
+  // The payments still holding advance — what a "Use advance" action applies.
+  const advancePayments = advPays.filter((p) => toPaise(p.unallocated) > 0)
+    .sort((a, b) => new Date(a.paidAt) - new Date(b.paidAt) || String(a._id).localeCompare(String(b._id)))
+    .map((p) => ({ id: String(p._id), unallocated: toRupees(toPaise(p.unallocated)) }));
+  return { opening: toRupees(opening), rows, closing: rows.length ? rows[rows.length - 1].balance : toRupees(opening), advance, advancePayments };
 }

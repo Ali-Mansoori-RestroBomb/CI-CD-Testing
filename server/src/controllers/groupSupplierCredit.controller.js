@@ -3,9 +3,11 @@ import RestaurantGroup from '../models/RestaurantGroup.js';
 import Restaurant from '../models/Restaurant.js';
 import Supplier from '../models/Supplier.js';
 import ChainSupplier from '../models/ChainSupplier.js';
+import SupplierPayment from '../models/SupplierPayment.js';
 import { record, resolveActor } from '../services/chainAudit.service.js';
 import {
   ServiceError, supplierDues, supplierStatement, previewPayment, createPayment, voidPayment, resolveChainScope,
+  previewAdvance, applyAdvance,
 } from '../services/supplierCredit/supplierCredit.service.js';
 import { purchaseLedger } from '../services/supplierCredit/purchaseLedger.service.js';
 import { dateRangeInTZ } from '../utils/dateRange.js';
@@ -55,19 +57,37 @@ export async function listChainSuppliers(req, res, next) {
       supplierDues({ restaurantIds: ctx.branchIds }),
       Supplier.find({ restaurantId: { $in: ctx.branchIds.map(oid) } }).select('name restaurantId').lean(),
     ]);
+    // Every payment still holding advance for these chain suppliers: head-office ones
+    // (by chainSupplierId) and outlet ones on a linked, flag-on branch. Their ids are
+    // what the console's "Use advance" applies, one by one.
+    const inScope = new Set(ctx.branchIds);
+    const linkPairs = chain.flatMap((c) => c.links.filter((l) => inScope.has(String(l.restaurantId))));
+    const advPays = chain.length ? await SupplierPayment.find({
+      'voided.isVoided': { $ne: true }, unallocated: { $gt: 0.004 },
+      $or: [
+        { groupId: ctx.group._id, chainSupplierId: { $in: chain.map((c) => c._id) } },
+        ...(linkPairs.length ? [{ $or: linkPairs.map((l) => ({ restaurantId: l.restaurantId, supplierId: l.supplierId })) }] : []),
+      ],
+    }).sort({ paidAt: 1, _id: 1 }).select('chainSupplierId restaurantId supplierId unallocated').lean() : [];
     const supName = new Map(sups.map((s) => [String(s._id), s.name]));
     const dueBy = new Map(dues.map((d) => [`${d.restaurantId}|${d.supplierId}`, d]));
     const linked = new Set();
     const chainSuppliers = chain.map((c) => {
       const byBranch = [];
-      let due = 0; let advance = 0;
+      let due = 0;
+      const pairKeys = new Set();
       const links = c.links.map((l) => {
-        const k = `${l.restaurantId}|${l.supplierId}`; linked.add(k);
+        const k = `${l.restaurantId}|${l.supplierId}`; linked.add(k); pairKeys.add(k);
         const d = dueBy.get(k);
-        if (d) { due += d.due; advance += d.advance; byBranch.push({ restaurantId: String(l.restaurantId), due: d.due }); }
+        if (d) { due += d.due; byBranch.push({ restaurantId: String(l.restaurantId), due: d.due }); }
         return { restaurantId: String(l.restaurantId), supplierId: String(l.supplierId), branchName: ctx.nameOf.get(String(l.restaurantId)) || '', supplierName: supName.get(String(l.supplierId)) || '' };
       });
-      return { id: String(c._id), name: c.name, links, due: Math.round(due * 100) / 100, advance: Math.round(advance * 100) / 100, byBranch };
+      const advancePayments = advPays
+        .filter((p) => (p.chainSupplierId && String(p.chainSupplierId) === String(c._id))
+          || (p.restaurantId && inScope.has(String(p.restaurantId)) && pairKeys.has(`${p.restaurantId}|${p.supplierId}`)))
+        .map((p) => ({ id: String(p._id), unallocated: Math.round(p.unallocated * 100) / 100, headOffice: !p.restaurantId }));
+      const advance = advancePayments.reduce((s, p) => s + Math.round(p.unallocated * 100), 0) / 100;
+      return { id: String(c._id), name: c.name, isActive: c.isActive !== false, links, due: Math.round(due * 100) / 100, advance, advancePayments, byBranch };
     }).sort((a, b) => b.due - a.due);
     const unlinked = dues
       .filter((d) => d.due > 0 && !linked.has(`${d.restaurantId}|${d.supplierId}`))
@@ -201,6 +221,32 @@ export async function voidChainPayment(req, res, next) {
     const userId = req.user?.id && mongoose.Types.ObjectId.isValid(req.user.id) ? oid(req.user.id) : null;
     const doc = await voidPayment({ paymentId: req.params.id, scope: { groupId: String(req.user.groupId) }, actor: { userId, name: actor.name }, reason: req.body?.reason });
     await record(req, { groupId: req.user.groupId, action: 'finance.supplier_payment_voided', target: { type: 'supplier_payment', id: doc._id, label: 'Supplier payment' }, amount: doc.amount });
+    res.json(doc);
+  } catch (err) { fail(res, next, err); }
+}
+
+/**
+ * Apply a payment's advance to open bills from the chain console. A head-office
+ * payment (this group's) applies across its chain supplier's linked outlets; an
+ * outlet payment applies at its own outlet, which must be a flag-on branch with
+ * full access. Either way it is refused (nothing written) if the advance would
+ * land on a branch that is flag-off or view-only for this chain account.
+ */
+export async function applyChainAdvance(req, res, next) {
+  try {
+    const ctx = await loadContext(req);
+    if (!mongoose.Types.ObjectId.isValid(String(req.params.id))) throw new ServiceError(400, 'Invalid id');
+    const pay = await SupplierPayment.findById(req.params.id).select('groupId restaurantId').lean();
+    let scope;
+    if (pay?.groupId && String(pay.groupId) === String(ctx.group._id)) scope = { groupId: String(ctx.group._id) };
+    else if (pay?.restaurantId && ctx.branchIds.includes(String(pay.restaurantId))) scope = { restaurantId: String(pay.restaurantId) };
+    else throw new ServiceError(404, 'Payment not found');
+    if (scope.restaurantId && !ctx.fullAccess.has(scope.restaurantId)) throw new ServiceError(403, 'That outlet is view-only for your chain account');
+    const pv = await previewAdvance({ paymentId: req.params.id, scope });
+    refuseFlagOffAllocations(ctx, pv);
+    if (pv.allocations.some((a) => !ctx.fullAccess.has(a.restaurantId))) throw new ServiceError(403, 'One of those outlets is view-only for your chain account');
+    const doc = await applyAdvance({ paymentId: req.params.id, scope });
+    await record(req, { groupId: req.user.groupId, action: 'finance.supplier_advance_applied', target: { type: 'supplier_payment', id: doc._id, label: 'Supplier payment' }, amount: doc.amount });
     res.json(doc);
   } catch (err) { fail(res, next, err); }
 }

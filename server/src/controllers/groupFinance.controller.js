@@ -10,7 +10,8 @@ import ExpenseCategory from '../models/ExpenseCategory.js';
 import { record, resolveActor } from '../services/chainAudit.service.js';
 import ChainTarget from '../models/ChainTarget.js';
 import { daysInRange, resolveTargets, targetsForRow, combinedTargets } from '../services/chainTarget.service.js';
-import { releaseBill } from '../services/supplierCredit/supplierCredit.service.js';
+import { releaseBill, applyOutletAdvances } from '../services/supplierCredit/supplierCredit.service.js';
+import { isSupplierCredit } from '../services/supplierCredit/flag.js';
 import { headOfficeSupplierOut } from '../services/supplierCredit/supplierCashOut.js';
 
 async function loadGroup(req) {
@@ -275,6 +276,11 @@ export async function actGroupApproval(req, res, next) {
 
     if (action === 'reject' && expense.type === 'expense' && expense.paymentMode === 'credit') {
       try { await releaseBill(String(expense._id)); } catch (e) { console.error('[supplierCredit] release on chain reject failed:', e.message); }
+    }
+    if (action === 'approve' && expense.type === 'expense' && expense.paymentMode === 'credit' && expense.supplierId
+      && await isSupplierCredit(rid)) {
+      // The bill just became payable — spend this outlet supplier's open advance on it (best-effort).
+      await applyOutletAdvances({ restaurantId: rid, supplierId: String(expense.supplierId) });
     }
 
     await record(req, {

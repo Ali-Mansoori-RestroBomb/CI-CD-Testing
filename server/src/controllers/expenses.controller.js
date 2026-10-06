@@ -14,7 +14,7 @@ import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
 import { isInventoryV2 } from '../services/v2/inventoryFlag.js';
 import { COST_HISTORY_LIMIT, COST_EPSILON } from './v2/purchaseReceive.controller.js';
 import { isSupplierCredit } from '../services/supplierCredit/flag.js';
-import { releaseBill, trimBill, refreshStatuses } from '../services/supplierCredit/supplierCredit.service.js';
+import { releaseBill, trimBill, refreshStatuses, applyOutletAdvances } from '../services/supplierCredit/supplierCredit.service.js';
 
 const VALID_TYPES = ['expense', 'withdrawal', 'deposit'];
 const VALID_MODES = ['cash', 'upi', 'card', 'bank', 'credit'];
@@ -200,7 +200,14 @@ export async function createExpense(req, res, next) {
       ...(creditOn ? { credit: { paidAmount: 0, status: 'unpaid' } } : {}),
     };
 
-    const created = await Expense.create(doc);
+    let created = await Expense.create(doc);
+
+    // Supplier credit: a bill that is payable now (approved at once) soaks up this
+    // supplier's open advance, oldest payment first. Best-effort — never blocks the save.
+    if (creditOn && approval.status === 'approved' && b.supplierId) {
+      const moved = await applyOutletAdvances({ restaurantId, supplierId: String(b.supplierId) });
+      if (moved > 0) created = (await Expense.findById(created._id)) || created;
+    }
 
     // Tick the ops checklist's expense task — only for an actual, already-approved
     // expense: `type` here also covers 'withdrawal' and 'deposit' (neither is "an
@@ -662,7 +669,14 @@ async function decide(req, res, next, status) {
       markAutoSatisfied(restaurantId, 'expense_recorded');
     }
     if (status === 'rejected') await settleCreditAfterChange({ ...updated, approval: { status: 'pending' } }, updated);
-    res.json(updated);
+    let out = updated;
+    if (status === 'approved' && updated.type === 'expense' && updated.paymentMode === 'credit' && updated.supplierId
+      && await isSupplierCredit(restaurantId)) {
+      // The bill just became payable — spend this supplier's open advance on it.
+      const moved = await applyOutletAdvances({ restaurantId, supplierId: String(updated.supplierId) });
+      if (moved > 0) out = (await Expense.findById(updated._id).lean()) || updated;
+    }
+    res.json(out);
   } catch (err) { next(err); }
 }
 export function approveExpense(req, res, next) { return decide(req, res, next, 'approved'); }

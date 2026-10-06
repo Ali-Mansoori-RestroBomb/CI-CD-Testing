@@ -21,4 +21,5 @@ export const getChainSupplierStatement = (id, params = {}) => d(axios.get(`/grou
 export const previewChainPayment = (body) => d(axios.post('/group/finance/supplier-payments/preview', body));
 export const createChainPayment = (body) => d(axios.post('/group/finance/supplier-payments', body));
 export const voidChainPayment = (id, reason) => d(axios.post(`/group/finance/supplier-payments/${id}/void`, { reason }));
+export const applyChainAdvance = (id) => d(axios.post(`/group/finance/supplier-payments/${id}/apply-advance`));
 export const getChainPurchases = (params = {}) => d(axios.get('/group/finance/purchases', { params }));

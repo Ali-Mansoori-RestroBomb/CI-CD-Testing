@@ -52,7 +52,7 @@ const ChainAuditLogSchema = new Schema({
       // Chain supplier credit — linking a supplier across branches, and paying
       // it once from head office. See groupSupplierCredit.controller.js.
       'finance.chain_supplier_created', 'finance.chain_supplier_updated',
-      'finance.supplier_paid', 'finance.supplier_payment_voided',
+      'finance.supplier_paid', 'finance.supplier_payment_voided', 'finance.supplier_advance_applied',
     ],
   },
 
