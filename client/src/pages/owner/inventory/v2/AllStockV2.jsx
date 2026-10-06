@@ -66,6 +66,7 @@ export default function AllStockV2() {
   const restaurant = useRestaurant();
   const rid = restaurant?._id;
   const dailyRegisterV2 = restaurant?.flags?.dailyRegisterV2 === true;
+  const supplierBillsV2 = restaurant?.flags?.supplierBillsV2 === true;
   const parEnabled = !!restaurant && hasPlanFeature(restaurant, 'brainSuggestedPar');
 
   const [rows, setRows] = useState([]);
@@ -161,6 +162,14 @@ export default function AllStockV2() {
             className="inline-flex min-h-[44px] items-center rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700"
           >
             Daily register
+          </Link>
+        )}
+        {supplierBillsV2 && (
+          <Link
+            to="/inventory/bills"
+            className="inline-flex min-h-[44px] items-center rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700"
+          >
+            Bills
           </Link>
         )}
         {NAV_LINKS.map((link) => (

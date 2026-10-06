@@ -35,6 +35,7 @@ const StockLogSchema = new Schema(
         'order', 'order_cancel', 'reconcile', 'purchase_order', 'preparation',
         'waste_log', 'stock_take', 'manual', 'daily_stock', 'expense',
         'expense_void', 'opening_balance', 'migration',
+        'supplier_invoice', 'supplier_invoice_void',
       ],
     },
     referenceId: { type: Schema.Types.ObjectId },

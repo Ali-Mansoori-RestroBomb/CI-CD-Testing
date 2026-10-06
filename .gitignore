@@ -37,3 +37,6 @@ sdd/
 
 # Hypothesis test cache
 sling-agentic-module/.hypothesis/
+
+# Rollback snapshots written by the inventory backfills before --apply
+server/backfill-snapshots/

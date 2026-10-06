@@ -3,10 +3,15 @@ import { Link } from 'react-router-dom';
 import { useRestaurant } from '../../../../../context/RestaurantContext.jsx';
 import axiosInstance from '../../../../../api/axiosInstance.js';
 import { listSuggestions, listOrders, createOrder } from '../../../../../api/purchasingV2.js';
+import { listSuppliersV2, createSupplierV2, updateSupplierV2, deleteSupplierV2, suppliersSummary } from '../../../../../api/suppliersV2.js';
 import { toStockQty } from './packMath.js';
 import { fmt } from '../format.js';
 import SheetShell from '../SheetShell.jsx';
 import PoSheet from './PoSheet.jsx';
+import SupplierLedgerSheet from './SupplierLedgerSheet.jsx';
+import RecordPaymentSheet from './RecordPaymentSheet.jsx';
+import { money } from './money.js';
+import NewOrderSheet from './NewOrderSheet.jsx';
 
 const TABS = [
   ['toOrder', 'To order'],
@@ -162,6 +167,7 @@ function OrdersTab({ rid, onOpen }) {
   const [showPast, setShowPast] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [creating, setCreating] = useState(false);
 
   const load = useCallback(async (past) => {
     if (!rid) return;
@@ -183,10 +189,16 @@ function OrdersTab({ rid, onOpen }) {
 
   return (
     <div>
-      <label className="mt-3 flex items-center gap-2 text-xs text-slate-600">
-        <input type="checkbox" checked={showPast} onChange={(e) => setShowPast(e.target.checked)} className="h-4 w-4" />
-        Past
-      </label>
+      <div className="mt-3 flex items-center justify-between">
+        <label className="flex items-center gap-2 text-xs text-slate-600">
+          <input type="checkbox" checked={showPast} onChange={(e) => setShowPast(e.target.checked)} className="h-4 w-4" />
+          Past
+        </label>
+        <button type="button" onClick={() => setCreating(true)}
+                className="min-h-[44px] rounded-lg border border-slate-200 px-3 text-sm font-medium text-slate-700">
+          New order
+        </button>
+      </div>
 
       {error && <p role="alert" className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
       {loading && <p className="mt-3 text-sm text-slate-500">Loading…</p>}
@@ -211,17 +223,25 @@ function OrdersTab({ rid, onOpen }) {
           </li>
         ))}
       </ul>
+
+      {creating && (
+        <NewOrderSheet
+          rid={rid}
+          onClose={() => setCreating(false)}
+          onCreated={(po) => { setCreating(false); load(showPast); onOpen(po); }}
+        />
+      )}
     </div>
   );
 }
 
-function SupplierRow({ s, onEdit }) {
+function SupplierRow({ s, onEdit, summary, onLedger }) {
   return (
-    <li>
+    <li className="flex gap-2">
       <button
         type="button"
         onClick={() => onEdit(s)}
-        className="flex min-h-[56px] w-full items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-2 text-left"
+        className="flex min-h-[56px] min-w-0 flex-1 items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-2 text-left"
       >
         <span className="min-w-0">
           <span className="block truncate text-sm font-medium text-slate-900">{s.name}</span>
@@ -229,8 +249,20 @@ function SupplierRow({ s, onEdit }) {
             {s.phone || 'No phone'}{s.email ? ` · ${s.email}` : ''}
           </span>
         </span>
-        <span className="shrink-0 text-xs text-slate-500">{s.leadTimeDays ?? 1}d lead</span>
+        {summary ? (
+          <span className="shrink-0 text-right text-xs">
+            <span className="block font-medium text-slate-900">{summary.balance >= 0 ? `Owe ${money(summary.balance)}` : `Advance ${money(-summary.balance)}`}</span>
+            {summary.overdue > 0 && <span className="block text-red-700">{money(summary.overdue)} overdue</span>}
+            {summary.purchases > 0 && <span className="block text-slate-500">Bought {money(summary.purchases)} this month</span>}
+          </span>
+        ) : (
+          <span className="shrink-0 text-xs text-slate-500">{s.leadTimeDays ?? 1}d lead</span>
+        )}
       </button>
+      {onLedger && (
+        <button type="button" onClick={() => onLedger(s)} aria-label={`Ledger for ${s.name}`}
+                className="min-h-[56px] shrink-0 rounded-xl border border-slate-200 px-3 text-xs font-medium text-slate-700">Ledger</button>
+      )}
     </li>
   );
 }
@@ -247,33 +279,47 @@ function leadTimeOf(value) {
  * no supplier CRUD of its own, and the ingredient ↔ supplier link is set on
  * the ingredient (Task 13), not from a picker here.
  */
-function SupplierSheet({ rid, supplier, onClose, onSaved }) {
+const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
+
+export function SupplierSheet({ rid, supplier, onClose, onSaved }) {
   const editing = !!supplier?._id;
   const [form, setForm] = useState({
     name: supplier?.name || '',
     phone: supplier?.phone || '',
     email: supplier?.email || '',
     leadTimeDays: supplier?.leadTimeDays ?? 1,
+    gstin: supplier?.gstin || '',
+    address: supplier?.address || '',
+    openingBalance: supplier?.openingBalance ?? '',
+    paymentTermsDays: supplier?.paymentTermsDays ?? '',
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
 
+  const gstinNorm = form.gstin.trim().toUpperCase();
+  const gstinOk = GSTIN_RE.test(gstinNorm);
+
   async function save() {
-    setBusy(true);
     setError('');
+    if (gstinNorm && !gstinOk) { setError('That GSTIN is not valid'); return; }
+    setBusy(true);
     try {
       const body = {
+        gstin: gstinNorm,
+        address: form.address.trim(),
+        openingBalance: form.openingBalance === '' ? 0 : Number(form.openingBalance),
         name: form.name.trim(),
         phone: form.phone.trim(),
         email: form.email.trim(),
         leadTimeDays: leadTimeOf(form.leadTimeDays),
+        paymentTermsDays: form.paymentTermsDays === '' ? null : Number(form.paymentTermsDays),
       };
       if (editing) {
-        await axiosInstance.patch(`/restaurants/${rid}/inventory/suppliers/${supplier._id}`, body);
+        await updateSupplierV2(rid, supplier._id, body);
       } else {
-        await axiosInstance.post(`/restaurants/${rid}/inventory/suppliers`, body);
+        await createSupplierV2(rid, body);
       }
       onSaved?.();
     } catch (err) {
@@ -287,7 +333,7 @@ function SupplierSheet({ rid, supplier, onClose, onSaved }) {
     setBusy(true);
     setError('');
     try {
-      await axiosInstance.delete(`/restaurants/${rid}/inventory/suppliers/${supplier._id}`);
+      await deleteSupplierV2(rid, supplier._id);
       onSaved?.();
     } catch (err) {
       setError(err?.response?.data?.error || 'Could not delete this supplier');
@@ -321,9 +367,35 @@ function SupplierSheet({ rid, supplier, onClose, onSaved }) {
         </div>
       </div>
 
+      <label className="mt-3 block text-xs font-medium text-slate-600" htmlFor="sup-gstin">GSTIN</label>
+      <input
+        id="sup-gstin" value={form.gstin} onChange={set('gstin')} maxLength={20} autoCapitalize="characters"
+        className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-200 px-3 text-sm uppercase outline-none focus:border-slate-400"
+      />
+      {gstinOk && <p className="mt-1 text-xs text-slate-500">State code {gstinNorm.slice(0, 2)}</p>}
+
+      <label className="mt-3 block text-xs font-medium text-slate-600" htmlFor="sup-address">Address</label>
+      <input
+        id="sup-address" value={form.address} onChange={set('address')}
+        className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-200 px-3 text-sm outline-none focus:border-slate-400"
+      />
+
+      <label className="mt-3 block text-xs font-medium text-slate-600" htmlFor="sup-opening">Opening balance (₹ owed)</label>
+      <input
+        id="sup-opening" type="number" inputMode="decimal" min="0" step="any" value={form.openingBalance} onChange={set('openingBalance')}
+        className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-200 px-3 text-sm outline-none focus:border-slate-400"
+      />
+
       <label className="mt-3 block text-xs font-medium text-slate-600" htmlFor="sup-lead">Lead time (days)</label>
       <input
         id="sup-lead" type="number" inputMode="numeric" min="0" value={form.leadTimeDays} onChange={set('leadTimeDays')}
+        className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-200 px-3 text-sm outline-none focus:border-slate-400"
+      />
+
+      <label className="mt-3 block text-xs font-medium text-slate-600" htmlFor="sup-terms">Payment terms (days)</label>
+      <input
+        id="sup-terms" type="number" inputMode="numeric" min="0" max="365" step="1" value={form.paymentTermsDays} onChange={set('paymentTermsDays')}
+        placeholder="None"
         className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-200 px-3 text-sm outline-none focus:border-slate-400"
       />
 
@@ -351,29 +423,45 @@ function SupplierSheet({ rid, supplier, onClose, onSaved }) {
 }
 
 function SuppliersTab({ rid }) {
+  const restaurant = useRestaurant();
+  const ledgerOn = restaurant?.flags?.supplierBillsV2 === true;
   const [suppliers, setSuppliers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [editing, setEditing] = useState(null);
   const [creating, setCreating] = useState(false);
+  const [summary, setSummary] = useState(new Map());
+  const [ledgerFor, setLedgerFor] = useState(null);
+  // ledgerKey is bumped after a payment so the open ledger remounts and reloads.
+  const [ledgerKey, setLedgerKey] = useState(0);
+  const [paying, setPaying] = useState(null);
 
   const load = useCallback(async () => {
     if (!rid) return;
     setLoading(true);
     setError('');
     try {
-      const { data } = await axiosInstance.get(`/restaurants/${rid}/inventory/suppliers`);
-      // The legacy controller returns a bare array; handle a `{ suppliers }`
-      // shape too rather than assume which one is live.
-      setSuppliers(Array.isArray(data) ? data : (data?.suppliers || []));
+      const { data } = await listSuppliersV2(rid);
+      setSuppliers(data?.suppliers || []);
+      if (ledgerOn) {
+        try {
+          const { data: sum } = await suppliersSummary(rid);
+          setSummary(new Map((sum?.suppliers || []).map((r) => [r.supplierId, r])));
+        } catch { setSummary(new Map()); }
+      }
     } catch (err) {
       setError(err?.response?.data?.error || 'Could not load suppliers');
     } finally {
       setLoading(false);
     }
-  }, [rid]);
+  }, [rid, ledgerOn]);
 
   useEffect(() => { load(); }, [load]);
+
+  // The summary keeps archived suppliers that still carry a balance (spec §15.3);
+  // they are not in the active list, so list them apart (ledger only, no edit).
+  const activeIds = new Set(suppliers.map((s) => s._id));
+  const archivedOwed = ledgerOn ? [...summary.values()].filter((r) => !activeIds.has(r.supplierId) && r.balance !== 0) : [];
 
   return (
     <div>
@@ -390,8 +478,29 @@ function SuppliersTab({ rid }) {
       {!loading && !error && suppliers.length === 0 && <p className="mt-6 text-sm text-slate-500">No suppliers yet.</p>}
 
       <ul className="mt-3 space-y-2">
-        {suppliers.map((s) => <SupplierRow key={s._id} s={s} onEdit={setEditing} />)}
+        {suppliers.map((s) => <SupplierRow key={s._id} s={s} onEdit={setEditing} summary={ledgerOn ? summary.get(s._id) : null} onLedger={ledgerOn ? setLedgerFor : null} />)}
       </ul>
+
+      {archivedOwed.length > 0 && (
+        <>
+          <h3 className="mt-5 text-sm font-medium text-slate-900">Archived with a balance</h3>
+          <ul className="mt-2 space-y-2">
+            {archivedOwed.map((r) => (
+              <li key={r.supplierId} className="flex gap-2">
+                <div className="flex min-h-[56px] min-w-0 flex-1 items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2">
+                  <span className="truncate text-sm font-medium text-slate-700">{r.name}</span>
+                  <span className="shrink-0 text-right text-xs">
+                    <span className="block font-medium text-slate-900">{r.balance >= 0 ? `Owe ${money(r.balance)}` : `Advance ${money(-r.balance)}`}</span>
+                    {r.overdue > 0 && <span className="block text-red-700">{money(r.overdue)} overdue</span>}
+                  </span>
+                </div>
+                <button type="button" onClick={() => setLedgerFor({ _id: r.supplierId, name: r.name })} aria-label={`Ledger for ${r.name}`}
+                        className="min-h-[56px] shrink-0 rounded-xl border border-slate-200 px-3 text-xs font-medium text-slate-700">Ledger</button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
 
       {(creating || editing) && (
         <SupplierSheet
@@ -399,6 +508,28 @@ function SuppliersTab({ rid }) {
           supplier={editing}
           onClose={() => { setCreating(false); setEditing(null); }}
           onSaved={() => { setCreating(false); setEditing(null); load(); }}
+        />
+      )}
+
+      {/* Hidden while paying: SheetShell closes on Esc per mounted sheet, so stacking would close both. */}
+      {ledgerFor && !paying && (
+        <SupplierLedgerSheet
+          key={ledgerKey}
+          rid={rid}
+          supplierId={ledgerFor._id}
+          supplierName={ledgerFor.name}
+          onClose={() => { setLedgerFor(null); load(); }}
+          onPay={() => setPaying(ledgerFor)}
+        />
+      )}
+
+      {paying && (
+        <RecordPaymentSheet
+          rid={rid}
+          supplierId={paying._id}
+          supplierName={paying.name}
+          onClose={() => setPaying(null)}
+          onSaved={() => { setPaying(null); setLedgerKey((k) => k + 1); load(); }}
         />
       )}
     </div>

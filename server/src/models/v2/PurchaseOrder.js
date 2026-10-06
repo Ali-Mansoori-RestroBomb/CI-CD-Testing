@@ -29,6 +29,23 @@ const LineSchema = new Schema(
   { _id: true },
 );
 
+// One entry per receive call (spec §5.5), appended inside receiveOrder's claim.
+const ReceiptSchema = new Schema({
+  seq: { type: Number, required: true },               // the receiveSeq the receive claimed
+  at: { type: Date, required: true },
+  by: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+  lines: {
+    type: [new Schema({
+      lineId: { type: Schema.Types.ObjectId, required: true },
+      arrived: { type: Number, default: 0, min: 0 },
+      damaged: { type: Number, default: 0, min: 0 },
+      unitCost: { type: Number, default: null, min: 0 },
+    }, { _id: false })],
+    default: [],
+  },
+  invoiceId: { type: Schema.Types.ObjectId, ref: 'SupplierInvoice', default: null },
+}, { _id: false });
+
 const PurchaseOrderSchema = new Schema(
   {
     restaurantId: { type: Schema.Types.ObjectId, ref: 'Restaurant', required: true },
@@ -45,6 +62,7 @@ const PurchaseOrderSchema = new Schema(
     receivedAt: { type: Date, default: null },
     /** Bumped by every receive. A receive must quote the value it read (D6). */
     receiveSeq: { type: Number, default: 0 },
+    receipts: { type: [ReceiptSchema], default: [] },
     paymentStatus: { type: String, enum: ['unpaid', 'paid'], default: 'unpaid' },
     paidExpenseId: { type: Schema.Types.ObjectId, ref: 'Expense', default: null },
     notes: { type: String, maxlength: 1000 },

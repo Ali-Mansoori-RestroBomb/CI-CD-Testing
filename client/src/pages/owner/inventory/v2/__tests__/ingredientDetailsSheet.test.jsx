@@ -155,3 +155,79 @@ describe('IngredientDetailsSheet — create mode', () => {
     expect(container.textContent).not.toMatch(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u);
   });
 });
+
+describe('Supplier options hide deactivated suppliers', () => {
+  const MIXED = [{ _id: 's1', name: 'Live Co', isActive: true }, { _id: 's2', name: 'Gone Co', isActive: false }];
+  const labels = () => Array.from(document.querySelectorAll('#ing-supplier option')).map((o) => o.textContent);
+
+  it('a new ingredient is offered only active suppliers', async () => {
+    mockGet.mockImplementation((url) => String(url).includes('/suppliers')
+      ? Promise.resolve({ data: MIXED }) : Promise.resolve({ data: {} }));
+    render(<IngredientDetailsSheet row={null} restaurantId="r1" onClose={() => {}} onChanged={() => {}} />);
+    await waitFor(() => expect(labels()).toContain('Live Co'));
+    expect(labels()).not.toContain('Gone Co');
+    expect(labels().some((l) => /inactive/.test(l))).toBe(false);
+  });
+
+  it('an ingredient on an inactive supplier keeps it, labelled and selected', async () => {
+    mockGet.mockImplementation((url) => String(url).includes('/suppliers')
+      ? Promise.resolve({ data: MIXED }) : Promise.resolve({ data: {} }));
+    render(<IngredientDetailsSheet row={{ _id: 'i1', name: 'Rice', unit: 'kg', supplierId: 's2' }}
+      restaurantId="r1" onClose={() => {}} onChanged={() => {}} />);
+    await waitFor(() => expect(labels()).toContain('Gone Co (inactive)'));
+    expect(labels()).toContain('Live Co');
+    expect(document.querySelector('#ing-supplier').value).toBe('s2');
+  });
+});
+
+describe('GST suggestion while HSN defaults are disabled', () => {
+  it('shows nothing extra when the suggest response says enabled: false', async () => {
+    mockGet.mockImplementation((url) => {
+      if (String(url).includes('/gst/suggest')) {
+        return Promise.resolve({ data: { enabled: false, suggestion: { hsnCode: '0703', ratePercent: 0, description: 'Onions', note: '' } } });
+      }
+      if (String(url).includes('/suppliers')) return Promise.resolve({ data: SUPPLIERS });
+      return Promise.resolve({ data: {} });
+    });
+    render(<IngredientDetailsSheet restaurantId="rest-1" onClose={noop} onChanged={noop} onBack={noop} />);
+    fireEvent.change(screen.getByLabelText(/^name$/i), { target: { value: 'Onion' } });
+    await waitFor(() => expect(mockGet.mock.calls.some(([u]) => String(u).includes('/gst/suggest'))).toBe(true), { timeout: 2000 });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.queryByText(/Suggested:/)).not.toBeInTheDocument();
+    expect(screen.getByLabelText('GST rate')).toHaveValue('');
+  });
+});
+
+describe('Create mode shows the GST default it will get', () => {
+  const ONION = { hsnCode: '0703', ratePercent: 0, description: 'Onions, garlic, leeks, fresh', note: '' };
+  beforeEach(() => {
+    mockGet.mockImplementation((url) => {
+      if (String(url).includes('/gst/suggest')) return Promise.resolve({ data: { enabled: true, suggestion: ONION } });
+      if (String(url).includes('/suppliers')) return Promise.resolve({ data: SUPPLIERS });
+      return Promise.resolve({ data: {} });
+    });
+  });
+
+  it('pre-selects the suggestion and, untouched, omits it so the server stores hsn_default', async () => {
+    render(<IngredientDetailsSheet restaurantId="rest-1" onClose={noop} onChanged={noop} onBack={noop} />);
+    fireEvent.change(screen.getByLabelText(/^name$/i), { target: { value: 'Onion' } });
+    await waitFor(() => expect(screen.getByLabelText('GST rate')).toHaveValue('0'), { timeout: 2000 });
+    expect(screen.getByLabelText('HSN code')).toHaveValue('0703');
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    await waitFor(() => expect(mockPost).toHaveBeenCalled());
+    const [, body] = mockPost.mock.calls[0];
+    expect(body).not.toHaveProperty('gstRatePercent');
+    expect(body).not.toHaveProperty('hsnCode');
+  });
+
+  it('a rate the owner changed is sent', async () => {
+    render(<IngredientDetailsSheet restaurantId="rest-1" onClose={noop} onChanged={noop} onBack={noop} />);
+    fireEvent.change(screen.getByLabelText(/^name$/i), { target: { value: 'Onion' } });
+    await waitFor(() => expect(screen.getByLabelText('GST rate')).toHaveValue('0'), { timeout: 2000 });
+    fireEvent.change(screen.getByLabelText('GST rate'), { target: { value: '5' } });
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    await waitFor(() => expect(mockPost).toHaveBeenCalled());
+    const [, body] = mockPost.mock.calls[0];
+    expect(body).toMatchObject({ gstRatePercent: 5, hsnCode: '0703' });
+  });
+});

@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 
 vi.mock('../../../../../../api/purchasingV2.js', () => ({ receiveOrder: vi.fn(), getOrder: vi.fn() }));
+const mockUseRestaurant = vi.fn(() => null);
+vi.mock('../../../../../../context/RestaurantContext.jsx', () => ({ useRestaurant: () => mockUseRestaurant() }));
 import * as api from '../../../../../../api/purchasingV2.js';
 import ReceiveSheet from '../ReceiveSheet.jsx';
 
@@ -173,5 +175,29 @@ describe('ReceiveSheet', () => {
     fireEvent.click(screen.getByRole('button', { name: /^receive$/i }));
     await waitFor(() => expect(api.receiveOrder).toHaveBeenCalled());
     expect(api.receiveOrder.mock.calls[0][2].lines[0]).not.toHaveProperty('unitCost');
+  });
+});
+
+describe('ReceiveSheet — attach bill', () => {
+  it('sends the bill number and date when bills are on', async () => {
+    mockUseRestaurant.mockReturnValue({ _id: 'r1', flags: { supplierBillsV2: true } });
+    api.receiveOrder.mockResolvedValue({ data: { ...po, status: 'received' } });
+    render(<ReceiveSheet rid="r1" po={po} onDone={() => {}} onClose={() => {}} />);
+    fireEvent.change(screen.getByLabelText('Bill number (optional)'), { target: { value: 'AD-77' } });
+    fireEvent.change(screen.getByLabelText('Bill date'), { target: { value: '2026-10-02' } });
+    fireEvent.click(screen.getByRole('button', { name: /receive/i }));
+    await waitFor(() => expect(api.receiveOrder).toHaveBeenCalledWith('r1', 'po1', expect.objectContaining({
+      bill: { invoiceNumber: 'AD-77', invoiceDate: '2026-10-02' },
+    })));
+  });
+
+  it('no bill fields and no bill key when bills are off or left blank', async () => {
+    mockUseRestaurant.mockReturnValue({ _id: 'r1', flags: {} });
+    api.receiveOrder.mockResolvedValue({ data: { ...po, status: 'received' } });
+    render(<ReceiveSheet rid="r1" po={po} onDone={() => {}} onClose={() => {}} />);
+    expect(screen.queryByLabelText('Bill number (optional)')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /receive/i }));
+    await waitFor(() => expect(api.receiveOrder).toHaveBeenCalled());
+    expect(api.receiveOrder.mock.calls[0][2].bill).toBeUndefined();
   });
 });

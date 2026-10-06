@@ -1,4 +1,5 @@
 import express from 'express';
+import multer from 'multer';
 import { requireInventoryAccess } from '../../middleware/auth.middleware.js';
 import { requireActivePlan, requirePlanFeature } from '../../middleware/planFeatures.js';
 import { requireInventoryV2 } from '../../middleware/requireInventoryV2.js';
@@ -7,10 +8,14 @@ import { requirePurchasingV2 } from '../../middleware/requirePurchasingV2.js';
 import * as stock from '../../controllers/v2/stock.controller.js';
 import * as actions from '../../controllers/v2/stockActions.controller.js';
 import * as ingredients from '../../controllers/v2/ingredient.controller.js';
+import * as suppliers from '../../controllers/v2/suppliers.controller.js';
 import * as register from '../../controllers/v2/register.controller.js';
 import * as recipes from '../../controllers/v2/recipe.controller.js';
 import * as purchasing from '../../controllers/v2/purchasing.controller.js';
 import * as purchaseReceive from '../../controllers/v2/purchaseReceive.controller.js';
+import { requireSupplierBillsV2 } from '../../middleware/requireSupplierBillsV2.js';
+import * as bills from '../../controllers/v2/bills.controller.js';
+import * as supplierLedger from '../../controllers/v2/supplierLedger.controller.js';
 import * as reports from '../../controllers/v2/reports.controller.js';
 
 /**
@@ -43,6 +48,16 @@ router.post('/stock/:ingredientId/produce', ...guards, actions.produceStock);
 router.post('/ingredients', ...guards, ingredients.createIngredientHandler);
 router.patch('/ingredients/:ingredientId', ...guards, ingredients.updateIngredient);
 router.delete('/ingredients/:ingredientId', ...guards, ingredients.deleteIngredient);
+
+// Suppliers, their item memory and GST defaults (spec 2026-10-05 §6.1).
+router.get('/suppliers', ...guards, suppliers.listSuppliers);
+router.post('/suppliers', ...guards, suppliers.createSupplier);
+router.patch('/suppliers/:supplierId', ...guards, suppliers.updateSupplier);
+router.delete('/suppliers/:supplierId', ...guards, suppliers.deleteSupplier);
+router.get('/suppliers/:supplierId/items', ...guards, suppliers.listSupplierItems);
+router.get('/prefill', ...guards, suppliers.getPrefill);
+router.get('/gst/suggest', ...guards, suppliers.gstSuggest);
+router.get('/gst/rates', ...guards, suppliers.gstRates);
 
 // Suggested par (S13) — the Brain's par_suggester is Growth+ (brainSuggestedPar),
 // the same gate the legacy accept endpoints use.
@@ -85,5 +100,34 @@ router.post('/purchasing/orders/:poId/send', ...purchasingGuards, purchasing.sen
 router.post('/purchasing/orders/:poId/mark-sent', ...purchasingGuards, purchasing.markSent);
 router.post('/purchasing/orders/:poId/confirm', ...purchasingGuards, purchasing.confirmOrder);
 router.post('/purchasing/orders/:poId/receive', ...purchasingGuards, purchaseReceive.receiveOrder);
+router.get('/purchasing/orders/:poId/timeline', ...purchasingGuards, purchasing.getTimeline);
+
+// Supplier bills ship DARK (spec 2026-10-05 §9). `/bills/config` is declared
+// before `/bills/:billId` so "config" is never read as a bill id.
+const billGuards = [...guards, requireSupplierBillsV2];
+// Supplier ledger (spec §15.3). Static `/suppliers/summary` sits beside
+// `/suppliers/:supplierId/*` safely: no GET `/suppliers/:supplierId` exists.
+router.get('/suppliers/summary', ...billGuards, supplierLedger.suppliersSummary);
+router.get('/suppliers/:supplierId/ledger', ...billGuards, supplierLedger.supplierLedger);
+router.post('/suppliers/:supplierId/payments', ...billGuards, supplierLedger.recordSupplierPayment);
+router.get('/bills/config', ...billGuards, bills.billsConfig);
+router.get('/bills', ...billGuards, bills.listBills);
+router.post('/bills', ...billGuards, bills.createBill);
+router.get('/bills/:billId', ...billGuards, bills.getBill);
+router.patch('/bills/:billId', ...billGuards, bills.updateBill);
+router.post('/bills/:billId/post', ...billGuards, bills.postBill);
+router.post('/bills/:billId/void', ...billGuards, bills.voidBill);
+router.post('/bills/:billId/extract', ...billGuards, bills.startBillExtraction);
+const billUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024, files: 1 } });
+function handleBillFile(req, res, next) {
+  billUpload.single('file')(req, res, (err) => {
+    if (!err) return next();
+    if (err.code === 'LIMIT_FILE_SIZE') return res.status(400).json({ error: 'Each file must be 10 MB or less' });
+    if (err.code === 'LIMIT_FILE_COUNT' || err.code === 'LIMIT_UNEXPECTED_FILE') return res.status(400).json({ error: 'Upload one file at a time' });
+    return res.status(400).json({ error: 'Add a photo or PDF of the bill first' });
+  });
+}
+router.post('/bills/:billId/files', ...billGuards, handleBillFile, bills.addBillFile);
+router.delete('/bills/:billId/files/:index', ...billGuards, bills.removeBillFile);
 
 export default router;

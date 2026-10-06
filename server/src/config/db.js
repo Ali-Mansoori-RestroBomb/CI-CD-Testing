@@ -1,5 +1,7 @@
 import mongoose from 'mongoose';
 import LedgerLock from '../models/LedgerLock.js';
+import SupplierInvoice from '../models/v2/SupplierInvoice.js';
+import SupplierItem from '../models/v2/SupplierItem.js';
 
 /** Driver compression options from MONGODB_COMPRESSORS (default: zlib). */
 export function mongoCompressionOptions(raw) {
@@ -68,6 +70,16 @@ const connectDB = async () => {
       await LedgerLock.createIndexes();
     } catch (err) {
       console.error('Pay-ledger lock index could not be built — refusing to start:', err.message);
+      process.exit(1);
+    }
+
+    // The duplicate-bill guard (partial unique index on SupplierInvoice) and the
+    // SupplierItem upsert both depend on unique indexes. Production runs with
+    // autoIndex off, so build them explicitly. Idempotent, deliberately fatal.
+    try {
+      await Promise.all([SupplierInvoice.createIndexes(), SupplierItem.createIndexes()]);
+    } catch (err) {
+      console.error('Supplier bill indexes could not be built — refusing to start:', err.message);
       process.exit(1);
     }
   } catch (err) {
