@@ -1,0 +1,175 @@
+import mongoose from 'mongoose';
+import RestaurantGroup from '../models/RestaurantGroup.js';
+import Restaurant from '../models/Restaurant.js';
+import Supplier from '../models/Supplier.js';
+import ChainSupplier from '../models/ChainSupplier.js';
+import { record, resolveActor } from '../services/chainAudit.service.js';
+import {
+  ServiceError, supplierDues, supplierStatement, previewPayment, createPayment, voidPayment, resolveChainScope,
+} from '../services/supplierCredit/supplierCredit.service.js';
+import { dateRangeInTZ } from '../utils/dateRange.js';
+
+const oid = (v) => new mongoose.Types.ObjectId(String(v));
+const norm = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
+const fail = (res, next, err) => (err instanceof ServiceError ? res.status(err.status).json({ error: err.message }) : next(err));
+
+/**
+ * Head-office supplier-credit console. Scoped to the branches that have
+ * `flags.supplierCredit` on AND are in `group.branches` — a branch missing
+ * either is invisible here, same as the outlet-level feature would be for it.
+ */
+async function loadContext(req) {
+  const group = req.user?.groupId ? await RestaurantGroup.findById(req.user.groupId).lean() : null;
+  if (!group) throw new ServiceError(404, 'Group not found');
+  const ids = group.branches.map((b) => b.restaurantId);
+  const branches = await Restaurant.find({ _id: { $in: ids }, 'flags.supplierCredit': true }).select('name settings.timezone').lean();
+  const fullAccess = new Set(group.branches.filter((b) => b.access !== 'view').map((b) => String(b.restaurantId)));
+  return { group, branches, branchIds: branches.map((b) => String(b._id)), nameOf: new Map(branches.map((b) => [String(b._id), b.name])), fullAccess };
+}
+
+/** Validate + normalise `links` against the caller's chain, never against the whole DB. */
+async function cleanLinks(ctx, links) {
+  if (!Array.isArray(links) || !links.length) throw new ServiceError(400, 'Pick at least one outlet supplier');
+  const out = [];
+  for (const l of links) {
+    if (!mongoose.Types.ObjectId.isValid(String(l.restaurantId)) || !mongoose.Types.ObjectId.isValid(String(l.supplierId))) throw new ServiceError(400, 'Invalid supplier link');
+    if (!ctx.branchIds.includes(String(l.restaurantId))) throw new ServiceError(400, 'That outlet is not in your chain or has supplier credit off');
+    const ok = await Supplier.exists({ _id: l.supplierId, restaurantId: l.restaurantId });
+    if (!ok) throw new ServiceError(400, 'That supplier does not belong to that outlet');
+    out.push({ restaurantId: oid(l.restaurantId), supplierId: oid(l.supplierId) });
+  }
+  return out;
+}
+
+export async function listChainSuppliers(req, res, next) {
+  try {
+    const ctx = await loadContext(req);
+    const [chain, dues, sups] = await Promise.all([
+      ChainSupplier.find({ groupId: ctx.group._id, isActive: true }).lean(),
+      supplierDues({ restaurantIds: ctx.branchIds }),
+      Supplier.find({ restaurantId: { $in: ctx.branchIds.map(oid) } }).select('name restaurantId').lean(),
+    ]);
+    const supName = new Map(sups.map((s) => [String(s._id), s.name]));
+    const dueBy = new Map(dues.map((d) => [`${d.restaurantId}|${d.supplierId}`, d]));
+    const linked = new Set();
+    const chainSuppliers = chain.map((c) => {
+      const byBranch = [];
+      let due = 0; let advance = 0;
+      const links = c.links.map((l) => {
+        const k = `${l.restaurantId}|${l.supplierId}`; linked.add(k);
+        const d = dueBy.get(k);
+        if (d) { due += d.due; advance += d.advance; byBranch.push({ restaurantId: String(l.restaurantId), due: d.due }); }
+        return { restaurantId: String(l.restaurantId), supplierId: String(l.supplierId), branchName: ctx.nameOf.get(String(l.restaurantId)) || '', supplierName: supName.get(String(l.supplierId)) || '' };
+      });
+      return { id: String(c._id), name: c.name, links, due: Math.round(due * 100) / 100, advance: Math.round(advance * 100) / 100, byBranch };
+    }).sort((a, b) => b.due - a.due);
+    const unlinked = dues
+      .filter((d) => d.due > 0 && !linked.has(`${d.restaurantId}|${d.supplierId}`))
+      .map((d) => ({ restaurantId: d.restaurantId, branchName: ctx.nameOf.get(d.restaurantId) || '', supplierId: d.supplierId, name: d.supplierId ? (supName.get(d.supplierId) || 'Supplier') : 'No supplier', due: d.due }));
+    res.json({ chainSuppliers, unlinked });
+  } catch (err) { fail(res, next, err); }
+}
+
+/** Same normalised name at >= 2 branches, none of which are already linked. Never auto-links. */
+export async function getSuggestions(req, res, next) {
+  try {
+    const ctx = await loadContext(req);
+    const [sups, chain] = await Promise.all([
+      Supplier.find({ restaurantId: { $in: ctx.branchIds.map(oid) }, isActive: { $ne: false } }).select('name restaurantId').lean(),
+      ChainSupplier.find({ groupId: ctx.group._id }).select('links').lean(),
+    ]);
+    const taken = new Set(chain.flatMap((c) => c.links.map((l) => String(l.supplierId))));
+    const groups = new Map();
+    for (const s of sups) {
+      if (taken.has(String(s._id))) continue;
+      const k = norm(s.name); if (!k) continue;
+      if (!groups.has(k)) groups.set(k, { name: s.name.trim(), links: [] });
+      groups.get(k).links.push({ restaurantId: String(s.restaurantId), supplierId: String(s._id), branchName: ctx.nameOf.get(String(s.restaurantId)) || '' });
+    }
+    const suggestions = [...groups.values()].filter((g) => new Set(g.links.map((l) => l.restaurantId)).size >= 2);
+    res.json({ suggestions });
+  } catch (err) { fail(res, next, err); }
+}
+
+export async function createChainSupplier(req, res, next) {
+  try {
+    const ctx = await loadContext(req);
+    const name = String(req.body?.name || '').trim();
+    if (!name) throw new ServiceError(400, 'Name the supplier');
+    const links = await cleanLinks(ctx, req.body?.links);
+    try {
+      const doc = await ChainSupplier.create({ groupId: ctx.group._id, name, links, createdBy: req.user?.id && mongoose.Types.ObjectId.isValid(req.user.id) ? oid(req.user.id) : null });
+      await record(req, { groupId: req.user.groupId, action: 'finance.chain_supplier_created', target: { type: 'chain_supplier', id: doc._id, label: name } });
+      res.status(201).json(doc);
+    } catch (e) {
+      if (e.code === 11000) throw new ServiceError(409, 'One of those suppliers is already linked to another chain supplier');
+      throw e;
+    }
+  } catch (err) { fail(res, next, err); }
+}
+
+export async function updateChainSupplier(req, res, next) {
+  try {
+    const ctx = await loadContext(req);
+    const set = {};
+    if (req.body?.name != null) { const n = String(req.body.name).trim(); if (!n) throw new ServiceError(400, 'Name the supplier'); set.name = n; }
+    if (req.body?.links != null) set.links = await cleanLinks(ctx, req.body.links);
+    if (typeof req.body?.isActive === 'boolean') set.isActive = req.body.isActive;
+    try {
+      const doc = await ChainSupplier.findOneAndUpdate({ _id: req.params.id, groupId: ctx.group._id }, { $set: set }, { new: true }).lean();
+      if (!doc) throw new ServiceError(404, 'Supplier not found');
+      res.json(doc);
+    } catch (e) {
+      if (e.code === 11000) throw new ServiceError(409, 'One of those suppliers is already linked to another chain supplier');
+      throw e;
+    }
+  } catch (err) { fail(res, next, err); }
+}
+
+export async function getChainStatement(req, res, next) {
+  try {
+    const ctx = await loadContext(req);
+    const s = await resolveChainScope({ groupId: ctx.group._id, chainSupplierId: req.params.id });
+    const tz = ctx.branches[0]?.settings?.timezone || 'Asia/Kolkata';
+    const from = req.query.from ? dateRangeInTZ(String(req.query.from), tz).start : null;
+    const to = req.query.to ? dateRangeInTZ(String(req.query.to), tz).end : null;
+    const st = await supplierStatement({ ...s, from, to, chainSupplierId: req.params.id });
+    res.json({ ...st, rows: st.rows.map((r) => ({ ...r, branchName: r.restaurantId ? ctx.nameOf.get(r.restaurantId) || '' : 'Head office' })) });
+  } catch (err) { fail(res, next, err); }
+}
+
+async function chainInput(req) {
+  const actor = await resolveActor(req);
+  return {
+    scope: { groupId: String(req.user.groupId), chainSupplierId: String(req.body?.chainSupplierId || '') },
+    amount: req.body?.amount, paidAt: req.body?.paidAt, mode: req.body?.mode, allocations: req.body?.allocations,
+    note: req.body?.note, receiptUrl: req.body?.receiptUrl,
+    recordedBy: { userId: req.user?.id && mongoose.Types.ObjectId.isValid(req.user.id) ? oid(req.user.id) : null, name: actor.title ? `${actor.name} (${actor.title})` : actor.name, role: 'chain', via: 'chain' },
+  };
+}
+
+export async function previewChainPayment(req, res, next) {
+  try { await loadContext(req); res.json(await previewPayment(await chainInput(req))); }
+  catch (err) { fail(res, next, err); }
+}
+
+export async function createChainPayment(req, res, next) {
+  try {
+    const ctx = await loadContext(req);
+    if (!mongoose.Types.ObjectId.isValid(String(req.body?.chainSupplierId))) throw new ServiceError(400, 'Pick the supplier');
+    const input = await chainInput(req);
+    const preview = await previewPayment(input);
+    if (preview.allocations.some((a) => !ctx.fullAccess.has(a.restaurantId))) throw new ServiceError(403, 'One of those outlets is view-only for your chain account');
+    const doc = await createPayment(input);
+    await record(req, { groupId: req.user.groupId, action: 'finance.supplier_paid', target: { type: 'supplier_payment', id: doc._id, label: 'Supplier payment' }, amount: doc.amount });
+    res.status(201).json(doc);
+  } catch (err) { fail(res, next, err); }
+}
+
+export async function voidChainPayment(req, res, next) {
+  try {
+    await loadContext(req);
+    const actor = await resolveActor(req);
+    res.json(await voidPayment({ paymentId: req.params.id, scope: { groupId: String(req.user.groupId) }, actor: { userId: null, name: actor.name }, reason: req.body?.reason }));
+  } catch (err) { fail(res, next, err); }
+}

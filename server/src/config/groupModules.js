@@ -49,12 +49,26 @@ export const GROUP_MODULES = [
       { key: 'cash', label: 'Cash position' },
       { key: 'approvals', label: 'Expense approvals' },
       { key: 'targets', label: 'Targets' },
+      // Segment key equals the literal path segment after /group/finance/ —
+      // see groupFeatureForPath below — so `chain-suppliers`, not `suppliers`,
+      // is what lets this tick cover GET .../chain-suppliers, .../suggestions
+      // and .../:id/statement in one grant.
+      { key: 'chain-suppliers', label: 'Suppliers & dues' },
+      // No route governs this yet (the chain purchase ledger is a later
+      // slice) — comingSoon so the drift guards see it as grantable-in-shape
+      // but intentionally hollow, not an oversight.
+      { key: 'purchases', label: 'Purchases', comingSoon: true },
     ],
     actions: [
       {
         key: 'approve',
-        label: 'Approve or reject expenses',
-        match: [['POST', /^\/group\/finance\/approvals\/[^/]+\/[^/]+$/]],
+        label: 'Approve or reject expenses; pay and link suppliers',
+        match: [
+          ['POST', /^\/group\/finance\/approvals\/[^/]+\/[^/]+$/],
+          ['POST', /^\/group\/finance\/chain-suppliers$/],
+          ['PATCH', /^\/group\/finance\/chain-suppliers\/[^/]+$/],
+          ['POST', /^\/group\/finance\/supplier-payments(\/preview|\/[^/]+\/void)?$/],
+        ],
       },
     ],
   },

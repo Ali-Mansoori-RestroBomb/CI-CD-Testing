@@ -56,6 +56,18 @@ describe('groupModules', () => {
     );
   });
 
+  test('paying a chain supplier needs finance:approve, not just the read-only chain-suppliers tick', () => {
+    // Deliberately NOT bare 'finance': holding the module key wholesale is
+    // already a blanket write grant (same as approvals above), so that
+    // permission set can never show this distinction. 'finance:chain-suppliers'
+    // is the narrow read grant this action sits on top of.
+    assert.equal(canAccessGroupPath(['finance:chain-suppliers'], '/group/finance/supplier-payments', 'POST'), false);
+    assert.equal(
+      canAccessGroupPath(['finance:chain-suppliers', 'finance:approve'], '/group/finance/supplier-payments', 'POST'),
+      true
+    );
+  });
+
   test('offers:publish alone reaches the match preview it needs', () => {
     assert.equal(canAccessGroupPath(['offers:publish'], '/group/offers/resolve-preview', 'POST'), true);
   });
