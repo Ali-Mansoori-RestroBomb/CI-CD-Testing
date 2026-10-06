@@ -27,8 +27,9 @@ const byAge = (a, b) => {
 };
 
 /**
- * Split `amountPaise` across `bills`. With `explicit`, use exactly those lines;
- * otherwise fill the oldest bill first. Whatever is left is unallocated (advance).
+ * Split `amountPaise` across `bills`. With `explicit` (any array, even an empty
+ * one — every bill unticked), use exactly those lines; otherwise (undefined) fill
+ * the oldest bill first. Whatever is left is unallocated (advance).
  */
 export function planAllocation({ amountPaise, bills = [], explicit } = {}) {
   if (!Number.isInteger(amountPaise) || amountPaise <= 0) throw new AllocationError('BAD_AMOUNT', 'Amount must be greater than 0');
@@ -36,7 +37,7 @@ export function planAllocation({ amountPaise, bills = [], explicit } = {}) {
   const allocations = [];
   let left = amountPaise;
 
-  if (Array.isArray(explicit) && explicit.length) {
+  if (Array.isArray(explicit)) {
     // Track remaining due for each bill across multiple explicit allocations
     const remainingDue = new Map(bills.map((b) => [String(b.expenseId), b.duePaise]));
 

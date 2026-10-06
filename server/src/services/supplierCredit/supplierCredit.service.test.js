@@ -57,6 +57,17 @@ describe('supplierCredit.service', () => {
     assert.equal((await state(b._id)).status, 'paid');
   });
 
+  it('allocations: [] means every bill was unticked — the whole payment is advance', async () => {
+    const a = await bill(R1, S1, 500, 1);
+    const pv = await svc.previewPayment(outlet(200, { allocations: [] }));
+    assert.deepEqual(pv.allocations, []);
+    assert.equal(pv.unallocated, 200);
+    const p = await svc.createPayment(outlet(200, { allocations: [] }));
+    assert.equal(p.allocations.length, 0);
+    assert.equal(p.unallocated, 200);
+    assert.deepEqual(await state(a._id), { paidAmount: 0, status: 'unpaid' });
+  });
+
   it('an outlet payment cannot touch another outlet or supplier', async () => {
     const other = await bill(R2, S1, 100, 1);
     await assert.rejects(svc.createPayment(outlet(100, { allocations: [{ expenseId: String(other._id), amount: 100 }] })), (e) => e.status === 400);

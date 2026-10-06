@@ -66,3 +66,9 @@ test('duplicate explicit allocations within due amount succeed', () => {
   ]);
   assert.equal(r.unallocatedPaise, 0);
 });
+
+test('an empty explicit list is explicit: nothing goes on a bill, all of it is advance', () => {
+  const r = planAllocation({ amountPaise: 25000, bills, explicit: [] });
+  assert.deepEqual(r.allocations, []);
+  assert.equal(r.unallocatedPaise, 25000);
+});

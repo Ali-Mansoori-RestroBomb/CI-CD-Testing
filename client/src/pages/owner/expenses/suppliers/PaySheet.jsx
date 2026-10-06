@@ -10,6 +10,7 @@ import Button from '../../../../components/ui/Button.jsx';
 const inr = (n) => `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`;
 const day = (d) => new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
 const todayYmd = () => new Date().toLocaleDateString('en-CA');
+const billsKey = (list) => list.map((b) => `${b.expenseId}:${b.due}`).join('|');
 
 export default function PaySheet({ open, title, base, preview, submit, uploadReceipt, allowReserve = false, onClose, onPaid }) {
   const [amount, setAmount] = useState('');
@@ -18,6 +19,11 @@ export default function PaySheet({ open, title, base, preview, submit, uploadRec
   const [date, setDate] = useState(todayYmd());
   const [note, setNote] = useState('');
   const [plan, setPlan] = useState(null);
+  // The open bills, kept separately from `plan` and replaced only when the set of
+  // bills (ids + dues) actually changes. The explicit split below is derived from
+  // THIS, never from the preview response itself — otherwise every preview would
+  // produce a "new" explicit list and trigger the next preview, forever.
+  const [bills, setBills] = useState([]);
   const [unticked, setUnticked] = useState(new Set());
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -27,24 +33,31 @@ export default function PaySheet({ open, title, base, preview, submit, uploadRec
   const [receiptError, setReceiptError] = useState('');
 
   const amt = Number(amount);
+  // undefined = let the server split oldest-first; an array (even [] when every
+  // bill is unticked) = exactly these lines, the rest stays as advance.
   const explicit = useMemo(() => {
-    if (!plan || unticked.size === 0) return undefined;
+    if (unticked.size === 0) return undefined;
     let left = Math.round(amt * 100);
     const out = [];
-    for (const b of [...plan.bills].sort((x, y) => new Date(x.occurredAt) - new Date(y.occurredAt))) {
+    for (const b of [...bills].sort((x, y) => new Date(x.occurredAt) - new Date(y.occurredAt))) {
       if (unticked.has(b.expenseId) || left <= 0) continue;
       const take = Math.min(Math.round(b.due * 100), left);
       out.push({ expenseId: b.expenseId, amount: take / 100 });
       left -= take;
     }
     return out;
-  }, [plan, unticked, amt]);
+  }, [bills, unticked, amt]);
 
   useEffect(() => {
     if (!open || !(amt > 0)) { setPlan(null); return undefined; }
     const t = setTimeout(() => {
       preview({ ...base, amount: amt, mode, ...(explicit ? { allocations: explicit } : {}) })
-        .then((p) => { setPlan(p); setError(''); })
+        .then((p) => {
+          setPlan(p);
+          setError('');
+          const next = p?.bills || [];
+          setBills((prev) => (billsKey(prev) === billsKey(next) ? prev : next));
+        })
         .catch((e) => setError(e?.response?.data?.error || 'Could not work out the bills'));
     }, 250);
     return () => clearTimeout(t);

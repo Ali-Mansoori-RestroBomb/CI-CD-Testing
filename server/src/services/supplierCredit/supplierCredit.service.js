@@ -94,7 +94,9 @@ function validate(input) {
 
 function plan(input, bills, amount) {
   try {
-    const explicit = Array.isArray(input.allocations) && input.allocations.length
+    // An array — even [] (every bill unticked) — is an explicit choice; only a
+    // missing list means "oldest first".
+    const explicit = Array.isArray(input.allocations)
       ? input.allocations.map((a) => ({ expenseId: String(a.expenseId), amountPaise: toPaise(a.amount) }))
       : undefined;
     return planAllocation({ amountPaise: toPaise(amount), bills, explicit });
