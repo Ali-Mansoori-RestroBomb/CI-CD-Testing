@@ -96,7 +96,8 @@ export default function CartPage() {
       return;
     }
     Promise.all([
-      getUpsellCheckoutSuggestions(restaurantId, ids).catch(() => []),
+      // No upsellConfig = upsell is off for the customer app (server would answer [] anyway).
+      upsellConfig ? getUpsellCheckoutSuggestions(restaurantId, ids).catch(() => []) : Promise.resolve([]),
       getComboProgress(restaurantId, ids).catch(() => ({ combos: [] })),
     ]).then(([upsellList, comboData]) => {
       const items = Array.isArray(upsellList) ? upsellList : [];
@@ -104,7 +105,7 @@ export default function CartPage() {
       if (items.length > 0 && setLastCheckoutSuggestions) setLastCheckoutSuggestions(items);
       setComboProgress(comboData?.combos || []);
     });
-  }, [restaurantId, cartItemIdsKey, cart.length]);
+  }, [restaurantId, cartItemIdsKey, cart.length, !!upsellConfig]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!restaurantId || checkoutSuggestions.length === 0 || cart.length === 0 || checkoutShownTrackedRef.current) return;

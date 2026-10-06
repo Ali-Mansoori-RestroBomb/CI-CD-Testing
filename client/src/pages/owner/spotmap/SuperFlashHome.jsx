@@ -18,6 +18,7 @@ import ItemPickerSheet from './ItemPickerSheet.jsx';
 import { needsPicker as needsPickerBase, hasOptions as hasOptionsBase } from '../../../utils/menuItemPicker.js';
 import { channelPrice, isChannelItem } from '../../../utils/channelPrice.js';
 import { orderCategories } from '../../../utils/categoryOrder.js';
+import { upsellOn } from '../../../utils/upsellSurface.js';
 
 const rupee = (n) => `₹${Number(n || 0)}`;
 
@@ -49,7 +50,9 @@ export default function SuperFlashHome({ restaurantId, restaurant, menu, categor
   // colour tile + first-letter mark rather than blank white.
   const showImages = restaurant?.settings?.fastPos?.showImages === true;
 
-  const needsPicker = (item) => needsPickerBase(item, isChannelItem);
+  // Super Flash is a Flash POS screen — it follows Settings → Upsell → Flash POS.
+  const upsellEnabled = upsellOn(restaurant, 'flashPos');
+  const needsPicker = (item) => needsPickerBase(item, isChannelItem, { upsell: upsellEnabled });
   const hasOptions = (item) => hasOptionsBase(item);
 
   // price-override offers (type: 'price_override') are baked into item.offerPrice
@@ -283,7 +286,7 @@ export default function SuperFlashHome({ restaurantId, restaurant, menu, categor
           channel="takeaway"
           spotZone={null}
           globalZoneCfg={null}
-          upsellItems={(pickerItem.upsellItemIds || [])
+          upsellItems={(upsellEnabled ? pickerItem.upsellItemIds || [] : [])
             .map((id) => (menu || []).find((m) => String(m._id) === String(id)))
             .filter((u) => u && u.isAvailable !== false)
             .map((u) => ({ _id: u._id, name: u.name, price: effectivePrice(u) }))}

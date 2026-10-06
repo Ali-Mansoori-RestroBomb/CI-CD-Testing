@@ -153,7 +153,15 @@ const RestaurantSchema = new Schema(
       avgPrepMinutes: { type: Number, default: 8 },
       upsell: {
         priorityItemIds: { type: [Schema.Types.ObjectId], default: undefined },
+        /** Main switch — off = no upsell anywhere. See utils/upsellSurface.js. */
         enabled: { type: Boolean, default: false },
+        /** Per-place switches under the main one; each only counts while `enabled` is on. */
+        surfaces: {
+          pwa: { type: Boolean, default: true },
+          kiosk: { type: Boolean, default: true },
+          fastPos: { type: Boolean, default: true },
+          flashPos: { type: Boolean, default: true },
+        },
         maxSuggestionsPerOrder: { type: Number, default: 2 },
         aggressiveness: { type: String, enum: ['subtle', 'moderate', 'active'], default: 'moderate' },
         excludedItemIds: { type: [Schema.Types.ObjectId], default: undefined },

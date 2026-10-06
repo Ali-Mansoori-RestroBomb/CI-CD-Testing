@@ -445,8 +445,9 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
           (c.variantKey ?? null) === (resolvedVariantKey ?? null) &&
           (c._modsKey ?? '') === modsKey
       );
+      // No `menu.upsell` = Settings → Upsell is off for the customer app: no pairing card.
       const aggressiveness = menu?.upsell?.aggressiveness ?? 'moderate';
-      const maxUpsellShows = aggressiveness === 'subtle' ? 0 : aggressiveness === 'active' ? 3 : 2;
+      const maxUpsellShows = !menu?.upsell ? 0 : aggressiveness === 'subtle' ? 0 : aggressiveness === 'active' ? 3 : 2;
       if (
         !isCounterRoute &&
         !hadItem &&
@@ -588,6 +589,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   useEffect(() => {
     if (!['served', 'delivered'].includes(orderStatus)) return;
     if (postServeNudgeFiredRef.current) return;
+    if (!menu?.upsell) return; // upsell off for the customer app
     const aggressiveness = menu?.upsell?.aggressiveness ?? 'moderate';
     if (aggressiveness === 'subtle') return;
     const t = setTimeout(() => {
@@ -597,7 +599,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
       }
     }, 3 * 60 * 1000);
     return () => clearTimeout(t);
-  }, [orderStatus, menu?.upsell?.aggressiveness, quickAddItems.length]);
+  }, [orderStatus, menu?.upsell, quickAddItems.length]);
 
   // --- Data loading ---
   useEffect(() => {

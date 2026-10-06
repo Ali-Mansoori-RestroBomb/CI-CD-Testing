@@ -14,12 +14,13 @@ import axios from './axiosInstance.js';
  *
  * @param {string} restaurantId
  * @param {string} itemId  — menuItemId of the trigger item
+ * @param {'fastPos'|'flashPos'} [surface] — which POS is asking; the server answers [] when upsell is off there
  * @returns {Promise<Array<{ menuItemId: string, name: string, price: number, imageUrl?: string }>>}
  */
-export async function getUpsellPairings(restaurantId, itemId) {
+export async function getUpsellPairings(restaurantId, itemId, surface) {
   const { data } = await axios.get(
     `/public/restaurants/${restaurantId}/upsell/pairings`,
-    { params: { itemId } }
+    { params: { itemId, surface } }
   );
   return Array.isArray(data) ? data : [];
 }

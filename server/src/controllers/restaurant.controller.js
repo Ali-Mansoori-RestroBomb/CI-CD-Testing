@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto';
+import { UPSELL_SURFACES } from '../utils/upsellSurface.js';
 import mongoose from 'mongoose';
 import Restaurant from '../models/Restaurant.js';
 import MenuItem from '../models/MenuItem.js';
@@ -344,6 +345,14 @@ export async function patchMe(req, res, next) {
             ? [...new Set(arr.map(String))].filter((id) => mongoose.Types.ObjectId.isValid(id))
             : undefined;
           if (typeof u.enabled === 'boolean') validUpsell.enabled = u.enabled;
+          if (u.surfaces && typeof u.surfaces === 'object' && !Array.isArray(u.surfaces)) {
+            const cur = current?.settings?.upsell?.surfaces || {};
+            const surfaces = {};
+            for (const k of UPSELL_SURFACES) {
+              surfaces[k] = typeof u.surfaces[k] === 'boolean' ? u.surfaces[k] : cur[k] !== false;
+            }
+            validUpsell.surfaces = surfaces;
+          }
           if (['subtle', 'moderate', 'active'].includes(u.aggressiveness)) validUpsell.aggressiveness = u.aggressiveness;
           if (u.maxSuggestionsPerOrder !== undefined) {
             const n = Number(u.maxSuggestionsPerOrder);

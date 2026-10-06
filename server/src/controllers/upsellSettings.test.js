@@ -135,4 +135,16 @@ describe('settings.upsell round-trips to Mongo without clobbering sibling fields
     const after = await patch(r._id.toString(), { settings: { upsell: 'nope' } });
     assert.equal(after.settings.upsell.enabled, true, 'existing settings survived junk input');
   });
+
+  test('per-place switches save; a partial save keeps the places it did not mention', async () => {
+    const r = await seed({ upsell: { enabled: true } });
+    let after = await patch(r._id.toString(), { settings: { upsell: { surfaces: { flashPos: false, kiosk: 'yes' } } } });
+    assert.equal(after.settings.upsell.surfaces.flashPos, false);
+    assert.equal(after.settings.upsell.surfaces.kiosk, true, 'junk value ignored, stays on');
+    assert.equal(after.settings.upsell.surfaces.pwa, true);
+    after = await patch(r._id.toString(), { settings: { upsell: { surfaces: { pwa: false } } } });
+    assert.equal(after.settings.upsell.surfaces.flashPos, false, 'earlier switch kept');
+    assert.equal(after.settings.upsell.surfaces.pwa, false);
+    assert.equal(after.settings.upsell.enabled, true);
+  });
 });
