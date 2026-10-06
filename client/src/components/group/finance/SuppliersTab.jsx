@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { getChainSuppliers, getChainSupplierSuggestions, createChainSupplier, getChainSupplierStatement, previewChainPayment, createChainPayment } from '../../../api/supplierCredit.js';
+import { getGroupMe } from '../../../api/group.js';
 import PaySheet from '../../../pages/owner/expenses/suppliers/PaySheet.jsx';
 import { downloadStatementPdf, downloadStatementXlsx } from '../../../pages/owner/expenses/purchases/purchaseExport.js';
 
@@ -12,8 +13,21 @@ export default function SuppliersTab() {
   const [linking, setLinking] = useState(false);
   const [paying, setPaying] = useState(null);
   const [statement, setStatement] = useState(null);
+  // Fail closed: until we know who's asking, nobody gets Pay / Link. The
+  // server enforces this too (finance:approve or the bare `finance` grant),
+  // but a view-only member should never see a button that 403s.
+  const [canAct, setCanAct] = useState(false);
 
-  const load = useCallback(() => { getChainSuppliers().then(setData).catch((e) => setError(e?.response?.data?.error || 'Could not load suppliers')); }, []);
+  const load = useCallback(() => {
+    Promise.all([getGroupMe().catch(() => null), getChainSuppliers()])
+      .then(([me, suppliers]) => {
+        const isOwner = !!me && me.member === null;
+        const perms = me?.member?.permissions || [];
+        setCanAct(isOwner || perms.includes('finance') || perms.includes('finance:approve'));
+        setData(suppliers);
+      })
+      .catch((e) => setError(e?.response?.data?.error || 'Could not load suppliers'));
+  }, []);
   useEffect(() => { load(); }, [load]);
 
   const openStatement = async (c) => {
@@ -30,8 +44,9 @@ export default function SuppliersTab() {
     <div className="space-y-5">
       <div className="flex items-center justify-between">
         <p className="text-sm text-ledger-muted">Owed across outlets: <span className="font-semibold text-ledger-ink">{inr(data.chainSuppliers.reduce((s, c) => s + c.due, 0) + data.unlinked.reduce((s, u) => s + u.due, 0))}</span></p>
-        <button type="button" onClick={() => setLinking(true)} className="rounded-lg border border-ledger-line bg-ledger-card px-3 py-1.5 text-sm font-medium">Link suppliers</button>
+        {canAct && <button type="button" onClick={() => setLinking(true)} className="rounded-lg border border-ledger-line bg-ledger-card px-3 py-1.5 text-sm font-medium">Link suppliers</button>}
       </div>
+      {!canAct && <p className="text-sm text-ledger-faint">View only — you can see dues but not pay or link suppliers.</p>}
 
       <ul className="divide-y divide-ledger-line overflow-hidden rounded-xl border border-ledger-line bg-ledger-card">
         {data.chainSuppliers.length === 0 && <li className="px-4 py-4 text-sm text-ledger-faint">No chain suppliers yet. Link the same supplier across outlets to pay them from head office.</li>}
@@ -44,7 +59,7 @@ export default function SuppliersTab() {
             <div className="flex items-center gap-3">
               <span className="font-semibold text-ledger-ink">{inr(c.due)}</span>
               <button type="button" onClick={() => openStatement(c)} className="text-sm text-ledger-muted hover:text-ledger-ink">Statement</button>
-              <button type="button" onClick={() => setPaying(c)} className="rounded-lg bg-ledger-ink px-3 py-1.5 text-sm font-medium text-white">Pay</button>
+              {canAct && <button type="button" onClick={() => setPaying(c)} className="rounded-lg bg-ledger-ink px-3 py-1.5 text-sm font-medium text-white">Pay</button>}
             </div>
           </li>
         ))}

@@ -8,6 +8,7 @@ vi.mock('../../api/group.js', () => ({
   getGroupCash: vi.fn().mockResolvedValue({}),
   getGroupApprovals: vi.fn().mockResolvedValue({}),
   actGroupApproval: vi.fn().mockResolvedValue({}),
+  getGroupMe: vi.fn().mockResolvedValue({ member: null, branches: [] }),
 }));
 
 vi.mock('../../api/supplierCredit.js', () => ({
