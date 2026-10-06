@@ -15,7 +15,20 @@ import { planAllocation, toPaise, toRupees, AllocationError } from './pure.js';
  * and bump(). Every hot-path write to a SupplierPayment's allocations/unallocated
  * is either an atomic $pull/$push/$inc, or (when the exact amount being moved
  * depends on a prior read, i.e. release/trim/apply-advance) conditioned on the
- * `updatedAt` last read, retried from a fresh read on conflict.
+ * monotonic `rev` counter last read (see revFilter()), retried from a fresh read
+ * on conflict — never blindly resent, since a stale retry could re-apply money
+ * that was already applied by the write that won the race.
+ *
+ * Crash windows: a crash between a bill-side bump and the write that records it
+ * (SupplierPayment.create in createPayment; the payment-doc $push in
+ * applyAdvance) leaves a bill bumped with no payment reflecting it. A crash
+ * between the payment-doc edit and the bill-side $inc in voidPayment/
+ * releaseBill/trimBill (the payment-doc write always happens first, the bill
+ * $inc immediately after) leaves the bill one deduction behind its payments.
+ * `recomputeBills()` is the repair tool for exactly this — it rebuilds a bill's
+ * credit.paidAmount from every live SupplierPayment allocation — but it is a
+ * repair tool, not a hot-path call: run it only when nothing is concurrently
+ * writing against the same bills.
  */
 export class ServiceError extends Error {
   constructor(status, message) { super(message); this.status = status; }
@@ -27,6 +40,8 @@ const MODES = ['cash', 'upi', 'bank', 'card'];
 const OPEN_BILL = { type: 'expense', paymentMode: 'credit', 'voided.isVoided': { $ne: true }, 'approval.status': { $ne: 'rejected' } };
 const MAX_RETRY = 5;
 const RETRY_MSG = 'This payment changed — please try again';
+/** A doc written before `rev` existed reads back as rev === undefined; treat that as 0. */
+const revFilter = (r) => (r == null ? { $or: [{ rev: 0 }, { rev: { $exists: false } }] } : { rev: r });
 
 export async function resolveChainScope({ groupId, chainSupplierId }) {
   const cs = await ChainSupplier.findOne({ _id: oid(chainSupplierId), groupId: oid(groupId), isActive: true }).lean();
@@ -225,7 +240,10 @@ function scopeFilter(scope) {
 export async function voidPayment({ paymentId, scope, actor, reason }) {
   const doc = await SupplierPayment.findOneAndUpdate(
     { _id: oid(paymentId), ...scopeFilter(scope), 'voided.isVoided': { $ne: true } },
-    { $set: { voided: { isVoided: true, by: actor?.userId || null, byName: actor?.name || '', at: new Date(), reason: String(reason || '').slice(0, 500) } } },
+    {
+      $set: { voided: { isVoided: true, by: actor?.userId || null, byName: actor?.name || '', at: new Date(), reason: String(reason || '').slice(0, 500) } },
+      $inc: { rev: 1 },
+    },
     { new: true },
   ).lean();
   if (!doc) throw new ServiceError(404, 'Payment not found or already voided');
@@ -240,36 +258,39 @@ export async function voidPayment({ paymentId, scope, actor, reason }) {
   return doc;
 }
 
+/**
+ * Apply a payment's unallocated advance to whatever bills are open now. A SINGLE
+ * attempt, never a blind retry: the conditional write both re-checks `rev` (nothing
+ * else touched this payment since we read it) AND requires `unallocated` still
+ * covers what we are about to deduct. If either fails, two concurrent calls could
+ * otherwise both pass the bill-side bump (the bill may have room for both) and then
+ * both believe they consumed the same advance — so on failure we roll back OUR OWN
+ * bumps and throw; we do not re-read and resend the same push.
+ */
 export async function applyAdvance({ paymentId, scope }) {
-  const pay0 = await SupplierPayment.findOne({ _id: oid(paymentId), ...scopeFilter(scope), 'voided.isVoided': { $ne: true } }).lean();
-  if (!pay0) throw new ServiceError(404, 'Payment not found');
-  if (!(pay0.unallocated > 0)) throw new ServiceError(400, 'Nothing left to apply');
-  const input = pay0.restaurantId
-    ? { scope: { restaurantId: String(pay0.restaurantId) }, supplierId: String(pay0.supplierId) }
-    : { scope: { groupId: String(pay0.groupId), chainSupplierId: String(pay0.chainSupplierId) } };
+  const pay = await SupplierPayment.findOne({ _id: oid(paymentId), ...scopeFilter(scope), 'voided.isVoided': { $ne: true } }).lean();
+  if (!pay) throw new ServiceError(404, 'Payment not found');
+  if (!(pay.unallocated > 0)) throw new ServiceError(400, 'Nothing left to apply');
+  const input = pay.restaurantId
+    ? { scope: { restaurantId: String(pay.restaurantId) }, supplierId: String(pay.supplierId) }
+    : { scope: { groupId: String(pay.groupId), chainSupplierId: String(pay.chainSupplierId) } };
   const bills = await scopeBills(input);
-  const p = plan({}, bills, pay0.unallocated); // wrap AllocationError like every other planning call
+  const p = plan({}, bills, pay.unallocated); // wrap AllocationError like every other planning call
   const done = [];
   for (const a of p.allocations) {
     if (!(await bump(a.expenseId, toRupees(a.amountPaise)))) break;
     done.push(a);
   }
-  if (!done.length) return pay0;
+  if (!done.length) return pay;
   const usedRupees = toRupees(done.reduce((s, a) => s + a.amountPaise, 0));
   const pushDocs = done.map((a) => ({ restaurantId: oid(a.restaurantId), expenseId: oid(a.expenseId), amount: toRupees(a.amountPaise) }));
 
-  let pay = pay0;
-  let updated = null;
-  for (let attempt = 0; attempt < MAX_RETRY && !updated; attempt++) {
-    updated = await SupplierPayment.findOneAndUpdate(
-      { _id: pay._id, updatedAt: pay.updatedAt, 'voided.isVoided': { $ne: true } },
-      { $push: { allocations: { $each: pushDocs } }, $inc: { unallocated: -usedRupees } },
-      { new: true },
-    ).lean();
-    if (updated) break;
-    pay = await SupplierPayment.findById(paymentId).lean();
-    if (!pay || pay.voided?.isVoided) break; // retrying can't help — payment is gone/voided
-  }
+  const updated = await SupplierPayment.findOneAndUpdate(
+    { _id: pay._id, ...revFilter(pay.rev), 'voided.isVoided': { $ne: true }, unallocated: { $gte: usedRupees - 0.004 } },
+    { $push: { allocations: { $each: pushDocs } }, $inc: { unallocated: -usedRupees, rev: 1 } },
+    { new: true },
+  ).lean();
+
   if (!updated) {
     await Promise.all(done.map((d) => Expense.updateOne({ _id: oid(d.expenseId) }, { $inc: { 'credit.paidAmount': -toRupees(d.amountPaise) } })));
     await refreshStatuses(done.map((d) => d.expenseId));
@@ -279,33 +300,52 @@ export async function applyAdvance({ paymentId, scope }) {
   return updated;
 }
 
-/** Bill voided / rejected / no longer credit: every allocation to it becomes advance. */
+/**
+ * Bill voided / rejected / no longer credit: every allocation to it becomes advance.
+ * Processed oldest-payment-first for a deterministic order. The bill-side $inc (and
+ * status refresh) happens right after EACH payment's write succeeds — never batched
+ * to the end of the loop — so a later payment's write exhausting its retries can
+ * never leave an earlier, already-freed payment's money stuck on the bill.
+ */
 export async function releaseBill(expenseId) {
   const id = oid(expenseId);
-  const paymentIds = (await SupplierPayment.find({ 'voided.isVoided': { $ne: true }, 'allocations.expenseId': id }).select('_id').lean()).map((p) => p._id);
-  let totalFreedPaise = 0;
+  const paymentIds = (await SupplierPayment.find({ 'voided.isVoided': { $ne: true }, 'allocations.expenseId': id })
+    .sort({ paidAt: 1, _id: 1 }).select('_id').lean()).map((p) => p._id);
   for (const pid of paymentIds) {
     let pay = await SupplierPayment.findById(pid).lean();
+    let freedPaise = 0;
+    let ok = false;
     for (let attempt = 0; pay && attempt < MAX_RETRY; attempt++) {
-      if (pay.voided?.isVoided) break; // voided meanwhile — its own decrement already covered this bill
+      if (pay.voided?.isVoided) { ok = true; break; } // voided meanwhile — its own decrement already covered this bill
       const matching = pay.allocations.filter((a) => String(a.expenseId) === String(id));
-      if (!matching.length) break; // already released on this payment by someone else
+      if (!matching.length) { ok = true; break; } // already released on this payment by someone else
       const amt = matching.reduce((s, a) => s + toPaise(a.amount), 0);
       const updated = await SupplierPayment.findOneAndUpdate(
-        { _id: pid, updatedAt: pay.updatedAt, 'voided.isVoided': { $ne: true } },
-        { $pull: { allocations: { expenseId: id } }, $inc: { unallocated: toRupees(amt) } },
+        { _id: pid, ...revFilter(pay.rev), 'voided.isVoided': { $ne: true } },
+        { $pull: { allocations: { expenseId: id } }, $inc: { unallocated: toRupees(amt), rev: 1 } },
         { new: true },
       ).lean();
-      if (updated) { totalFreedPaise += amt; break; }
-      if (attempt === MAX_RETRY - 1) throw new ServiceError(409, RETRY_MSG);
+      if (updated) { freedPaise = amt; ok = true; break; }
+      if (attempt === MAX_RETRY - 1) break; // exhausted — ok stays false, we throw below
       pay = await SupplierPayment.findById(pid).lean();
     }
+    if (freedPaise > 0) {
+      await Expense.updateOne({ _id: id }, { $inc: { 'credit.paidAmount': -toRupees(freedPaise) } });
+      await refreshStatuses([String(id)]);
+    }
+    if (!ok) throw new ServiceError(409, RETRY_MSG);
   }
-  if (totalFreedPaise > 0) await Expense.updateOne({ _id: id }, { $inc: { 'credit.paidAmount': -toRupees(totalFreedPaise) } });
-  await refreshStatuses([String(id)]);
 }
 
-/** Bill amount edited down: release the excess, newest payment first. */
+/**
+ * Bill amount edited down: release the excess, newest payment first. A payment can
+ * hold MULTIPLE allocation lines to the same bill (duplicate explicit lines, or a
+ * later applyAdvance topping up an already part-paid bill) — every line for this
+ * bill in a payment is read and rewritten together, under the same rev lock, so a
+ * stale per-line edit can never clobber a concurrently-changed sibling line or undo
+ * a concurrent $pull/$push to the array. Like releaseBill, the bill-side $inc (and
+ * status refresh) happens right after EACH payment's write succeeds.
+ */
 export async function trimBill(expenseId, newAmountRupees) {
   const id = oid(expenseId);
   const bill = await Expense.findById(id).select('credit').lean();
@@ -316,32 +356,43 @@ export async function trimBill(expenseId, newAmountRupees) {
   const paymentIds = (await SupplierPayment.find({ 'voided.isVoided': { $ne: true }, 'allocations.expenseId': id })
     .sort({ paidAt: -1, _id: -1 }).select('_id').lean()).map((p) => p._id);
 
-  let totalCutPaise = 0;
   for (const pid of paymentIds) {
     if (excessPaise <= 0) break;
     let pay = await SupplierPayment.findById(pid).lean();
+    let cutPaise = 0;
+    let ok = false;
     for (let attempt = 0; pay && excessPaise > 0 && attempt < MAX_RETRY; attempt++) {
-      if (pay.voided?.isVoided) break; // voided meanwhile — its own decrement already covered this bill
-      const alloc = pay.allocations.find((a) => String(a.expenseId) === String(id));
-      if (!alloc) break; // nothing left here (already pulled/trimmed away by someone else)
-      const allocPaise = toPaise(alloc.amount);
-      const cut = Math.min(allocPaise, excessPaise);
-      const remainPaise = allocPaise - cut;
-      const update = remainPaise > 0
-        ? { $set: { 'allocations.$[a].amount': toRupees(remainPaise) }, $inc: { unallocated: toRupees(cut) } }
-        : { $pull: { allocations: { expenseId: id } }, $inc: { unallocated: toRupees(cut) } };
+      if (pay.voided?.isVoided) { ok = true; break; } // voided meanwhile — its own decrement already covered this bill
+      const matchingIdx = [];
+      pay.allocations.forEach((a, idx) => { if (String(a.expenseId) === String(id)) matchingIdx.push(idx); });
+      if (!matchingIdx.length) { ok = true; break; } // nothing left here (already pulled/trimmed away by someone else)
+      const availablePaise = matchingIdx.reduce((s, idx) => s + toPaise(pay.allocations[idx].amount), 0);
+      const toCut = Math.min(availablePaise, excessPaise);
+      if (toCut <= 0) { ok = true; break; }
+      const newAllocations = pay.allocations.map((a) => ({ ...a }));
+      let remaining = toCut;
+      for (const idx of matchingIdx) {
+        if (remaining <= 0) break;
+        const linePaise = toPaise(newAllocations[idx].amount);
+        const take = Math.min(linePaise, remaining);
+        newAllocations[idx].amount = toRupees(linePaise - take);
+        remaining -= take;
+      }
       const updated = await SupplierPayment.findOneAndUpdate(
-        { _id: pid, updatedAt: pay.updatedAt, 'voided.isVoided': { $ne: true } },
-        update,
-        remainPaise > 0 ? { new: true, arrayFilters: [{ 'a.expenseId': id }] } : { new: true },
+        { _id: pid, ...revFilter(pay.rev), 'voided.isVoided': { $ne: true } },
+        { $set: { allocations: newAllocations.filter((a) => a.amount > 0), unallocated: toRupees(toPaise(pay.unallocated) + toCut) }, $inc: { rev: 1 } },
+        { new: true },
       ).lean();
-      if (updated) { totalCutPaise += cut; excessPaise -= cut; break; }
-      if (attempt === MAX_RETRY - 1) throw new ServiceError(409, RETRY_MSG);
+      if (updated) { cutPaise = toCut; excessPaise -= toCut; ok = true; break; }
+      if (attempt === MAX_RETRY - 1) break; // exhausted — ok stays false, we throw below
       pay = await SupplierPayment.findById(pid).lean();
     }
+    if (cutPaise > 0) {
+      await Expense.updateOne({ _id: id }, { $inc: { 'credit.paidAmount': -toRupees(cutPaise) } });
+      await refreshStatuses([String(id)]);
+    }
+    if (!ok) throw new ServiceError(409, RETRY_MSG);
   }
-  if (totalCutPaise > 0) await Expense.updateOne({ _id: id }, { $inc: { 'credit.paidAmount': -toRupees(totalCutPaise) } });
-  await refreshStatuses([String(id)]);
 }
 
 export async function supplierDues({ restaurantIds }) {

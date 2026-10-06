@@ -192,4 +192,107 @@ describe('supplierCredit.service', () => {
     await bill(R1, S1, 100, 1);
     await assert.rejects(svc.createPayment(outlet(50, { supplierId: 'not-an-id' })), (e) => e.status === 400);
   });
+
+  // --- Fix round 2: applyAdvance double-apply, trimBill duplicate lines, mid-loop leak, legacy rev ---
+
+  it('two concurrent applyAdvance calls on one payment never double-apply the advance', async () => {
+    const p = await svc.createPayment(outlet(100));
+    assert.equal(p.unallocated, 100);
+    const a = await bill(R1, S1, 200, 5); // room for both 100-rupee contributions
+    const results = await Promise.allSettled([
+      svc.applyAdvance({ paymentId: String(p._id), scope: { restaurantId: String(R1) } }),
+      svc.applyAdvance({ paymentId: String(p._id), scope: { restaurantId: String(R1) } }),
+    ]);
+    for (const r of results) assert.ok(r.status === 'fulfilled' || r.reason?.status === 409);
+    const fresh = await SupplierPayment.findById(p._id).lean();
+    assert.ok(fresh.unallocated >= -0.005, `unallocated went negative: ${fresh.unallocated}`);
+    const totalApplied = fresh.allocations.reduce((s, al) => s + al.amount, 0);
+    assert.ok(totalApplied <= 100.005, `applied ${totalApplied} > the 100-rupee advance`);
+    const liveAgg = await SupplierPayment.aggregate([
+      { $match: { 'voided.isVoided': { $ne: true }, 'allocations.expenseId': a._id } },
+      { $unwind: '$allocations' },
+      { $match: { 'allocations.expenseId': a._id } },
+      { $group: { _id: null, sum: { $sum: '$allocations.amount' } } },
+    ]);
+    const liveSum = liveAgg[0]?.sum || 0;
+    const billFresh = await Expense.findById(a._id).select('credit').lean();
+    assert.ok(Math.abs(billFresh.credit.paidAmount - liveSum) <= 0.005, `bill paidAmount ${billFresh.credit.paidAmount} != live allocations ${liveSum}`);
+  });
+
+  it('trimBill handles a payment with two allocation lines to the same bill', async () => {
+    const x = await bill(R1, S1, 150, 1);
+    const p = await svc.createPayment(outlet(150, { allocations: [{ expenseId: String(x._id), amount: 100 }, { expenseId: String(x._id), amount: 50 }] }));
+    assert.equal(p.allocations.length, 2);
+    await svc.trimBill(String(x._id), 120);
+    const fresh = await SupplierPayment.findById(p._id).lean();
+    const sumToX = fresh.allocations.filter((al) => String(al.expenseId) === String(x._id)).reduce((s, al) => s + al.amount, 0);
+    assert.equal(sumToX, 120);
+    assert.equal(fresh.unallocated, 30);
+    const billFresh = await Expense.findById(x._id).select('credit').lean();
+    assert.equal(billFresh.credit.paidAmount, 120);
+    const liveAgg = await SupplierPayment.aggregate([
+      { $match: { 'voided.isVoided': { $ne: true }, 'allocations.expenseId': x._id } },
+      { $unwind: '$allocations' },
+      { $match: { 'allocations.expenseId': x._id } },
+      { $group: { _id: null, sum: { $sum: '$allocations.amount' } } },
+    ]);
+    assert.equal(liveAgg[0]?.sum, 120);
+  });
+
+  it('releaseBill applies each payment\'s freed amount immediately, even if a later payment keeps conflicting', async () => {
+    const a = await bill(R1, S1, 100, 1);
+    const p1 = await svc.createPayment(outlet(60, { allocations: [{ expenseId: String(a._id), amount: 60 }], paidAt: new Date('2026-09-20T06:00:00Z') }));
+    const p2 = await svc.createPayment(outlet(40, { allocations: [{ expenseId: String(a._id), amount: 40 }], paidAt: new Date('2026-09-20T07:00:00Z') }));
+
+    const origFindOneAndUpdate = SupplierPayment.findOneAndUpdate.bind(SupplierPayment);
+    SupplierPayment.findOneAndUpdate = function forceFailOnP2(filter, update, opts) {
+      if (filter && filter._id && String(filter._id) === String(p2._id)) {
+        return { lean: async () => null }; // simulate this one payment's conditional write always losing the race
+      }
+      return origFindOneAndUpdate(filter, update, opts);
+    };
+    try {
+      await assert.rejects(svc.releaseBill(String(a._id)), (e) => e.status === 409);
+    } finally {
+      SupplierPayment.findOneAndUpdate = origFindOneAndUpdate;
+    }
+
+    const billFresh = await Expense.findById(a._id).select('credit').lean();
+    const liveAgg = await SupplierPayment.aggregate([
+      { $match: { 'voided.isVoided': { $ne: true }, 'allocations.expenseId': a._id } },
+      { $unwind: '$allocations' },
+      { $match: { 'allocations.expenseId': a._id } },
+      { $group: { _id: null, sum: { $sum: '$allocations.amount' } } },
+    ]);
+    const liveSum = liveAgg[0]?.sum || 0;
+    assert.equal(liveSum, 40, 'only p2 (which kept conflicting) should still be allocated to the bill');
+    assert.ok(Math.abs(billFresh.credit.paidAmount - liveSum) <= 0.005, `bill paidAmount ${billFresh.credit.paidAmount} != live allocations ${liveSum} — p1's freed amount leaked`);
+  });
+
+  it('a payment created before rev existed can still be voided or released', async () => {
+    const a = await bill(R1, S1, 100, 1);
+    const b = await bill(R1, S1, 50, 2);
+    const legacyInsert = (id, expenseId, amount) => SupplierPayment.collection.insertOne({
+      _id: id, restaurantId: R1, supplierId: S1, amount, paidAt: new Date('2026-09-20T06:00:00Z'), mode: 'upi', cashSource: 'drawer',
+      allocations: [{ restaurantId: R1, expenseId, amount }], unallocated: 0, note: '', receiptUrl: '',
+      recordedBy: { userId: actor.userId, name: actor.name, role: actor.role, via: actor.via },
+      voided: { isVoided: false, by: null, byName: '', at: null, reason: '' },
+      createdAt: new Date(), updatedAt: new Date(),
+      // deliberately no `rev` field — simulates a doc written before it existed
+    });
+    const legacyVoidId = oid(); const legacyReleaseId = oid();
+    await legacyInsert(legacyVoidId, a._id, 100);
+    await legacyInsert(legacyReleaseId, b._id, 50);
+    await Expense.updateOne({ _id: a._id }, { $set: { 'credit.paidAmount': 100, 'credit.status': 'paid' } });
+    await Expense.updateOne({ _id: b._id }, { $set: { 'credit.paidAmount': 50, 'credit.status': 'paid' } });
+
+    await svc.voidPayment({ paymentId: String(legacyVoidId), scope: { restaurantId: String(R1) }, actor, reason: 'legacy void' });
+    assert.deepEqual(await state(a._id), { paidAmount: 0, status: 'unpaid' });
+
+    await svc.releaseBill(String(b._id));
+    assert.deepEqual(await state(b._id), { paidAmount: 0, status: 'unpaid' });
+    const freshLegacy = await SupplierPayment.findById(legacyReleaseId).lean();
+    assert.equal(freshLegacy.allocations.length, 0);
+    assert.equal(freshLegacy.unallocated, 50);
+  });
 });

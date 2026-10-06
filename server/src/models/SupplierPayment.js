@@ -29,6 +29,12 @@ const SupplierPaymentSchema = new Schema(
       default: [],
     },
     unallocated: { type: Number, default: 0, min: 0 },
+    // Optimistic-concurrency version for releaseBill/trimBill/applyAdvance: every
+    // service write to this doc's allocations/unallocated does $inc: { rev: 1 }, and a
+    // conditional edit filters on the rev it read. A doc written before this field
+    // existed reads back with rev === undefined — services treat that the same as 0
+    // (missing or 0 both match), so an old row is never stuck unrevisable.
+    rev: { type: Number, default: 0 },
     note: { type: String, default: '' },
     receiptUrl: { type: String, default: '' },
     recordedBy: {
