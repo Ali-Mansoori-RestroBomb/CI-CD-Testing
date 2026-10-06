@@ -634,6 +634,23 @@ describe('Suppliers — lead time (M3)', () => {
   });
 });
 
+describe('Suppliers — ledger (#13)', () => {
+  it('suppliers tab shows balance and overdue from the summary when supplier bills are on, and opens the ledger', async () => {
+    mockUseRestaurant.mockReturnValue({ _id: 'r1', flags: { inventoryV2: true, purchasingV2: true, supplierBillsV2: true } });
+    axiosInstance.get.mockImplementation((url) => {
+      if (url.endsWith('/suppliers/summary')) return Promise.resolve({ data: { suppliers: [{ supplierId: 's1', name: 'Anand', balance: 750, overdue: 400, purchases: 1050, paid: 500 }] } });
+      if (url.endsWith('/suppliers')) return Promise.resolve({ data: { suppliers: [{ _id: 's1', name: 'Anand', leadTimeDays: 1 }] } });
+      if (url.endsWith('/suppliers/s1/ledger')) return Promise.resolve({ data: { entries: [], bills: [], pending: [], openingBalance: 0, closingBalance: 0, balance: 0, overdue: 0, ageing: {}, totals: { debit: 0, credit: 0 } } });
+      return Promise.resolve({ data: {} });
+    });
+    wrap(<OrderSuppliesV2 initialTab="suppliers" />);
+    expect(await screen.findByText('Owe ₹750')).toBeTruthy();
+    expect(screen.getByText('₹400 overdue')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Ledger for Anand' }));
+    expect(await screen.findByText('Closing balance')).toBeTruthy();
+  });
+});
+
 describe('PurchasingGate', () => {
   it('(h) shows the off-message and a link to All stock when purchasingV2 is off', async () => {
     mockUseRestaurant.mockReturnValue({ _id: 'r1', flags: { inventoryV2: true, purchasingV2: false } });

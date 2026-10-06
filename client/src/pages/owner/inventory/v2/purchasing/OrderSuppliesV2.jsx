@@ -3,11 +3,13 @@ import { Link } from 'react-router-dom';
 import { useRestaurant } from '../../../../../context/RestaurantContext.jsx';
 import axiosInstance from '../../../../../api/axiosInstance.js';
 import { listSuggestions, listOrders, createOrder } from '../../../../../api/purchasingV2.js';
-import { listSuppliersV2, createSupplierV2, updateSupplierV2, deleteSupplierV2 } from '../../../../../api/suppliersV2.js';
+import { listSuppliersV2, createSupplierV2, updateSupplierV2, deleteSupplierV2, suppliersSummary } from '../../../../../api/suppliersV2.js';
 import { toStockQty } from './packMath.js';
 import { fmt } from '../format.js';
 import SheetShell from '../SheetShell.jsx';
 import PoSheet from './PoSheet.jsx';
+import SupplierLedgerSheet from './SupplierLedgerSheet.jsx';
+import { money } from './money.js';
 import NewOrderSheet from './NewOrderSheet.jsx';
 
 const TABS = [
@@ -232,13 +234,13 @@ function OrdersTab({ rid, onOpen }) {
   );
 }
 
-function SupplierRow({ s, onEdit }) {
+function SupplierRow({ s, onEdit, summary, onLedger }) {
   return (
-    <li>
+    <li className="flex gap-2">
       <button
         type="button"
         onClick={() => onEdit(s)}
-        className="flex min-h-[56px] w-full items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-2 text-left"
+        className="flex min-h-[56px] min-w-0 flex-1 items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-2 text-left"
       >
         <span className="min-w-0">
           <span className="block truncate text-sm font-medium text-slate-900">{s.name}</span>
@@ -246,8 +248,19 @@ function SupplierRow({ s, onEdit }) {
             {s.phone || 'No phone'}{s.email ? ` · ${s.email}` : ''}
           </span>
         </span>
-        <span className="shrink-0 text-xs text-slate-500">{s.leadTimeDays ?? 1}d lead</span>
+        {summary ? (
+          <span className="shrink-0 text-right text-xs">
+            <span className="block font-medium text-slate-900">{summary.balance >= 0 ? `Owe ${money(summary.balance)}` : `Advance ${money(-summary.balance)}`}</span>
+            {summary.overdue > 0 && <span className="block text-red-700">{money(summary.overdue)} overdue</span>}
+          </span>
+        ) : (
+          <span className="shrink-0 text-xs text-slate-500">{s.leadTimeDays ?? 1}d lead</span>
+        )}
       </button>
+      {onLedger && (
+        <button type="button" onClick={() => onLedger(s)} aria-label={`Ledger for ${s.name}`}
+                className="min-h-[56px] shrink-0 rounded-xl border border-slate-200 px-3 text-xs font-medium text-slate-700">Ledger</button>
+      )}
     </li>
   );
 }
@@ -276,6 +289,7 @@ export function SupplierSheet({ rid, supplier, onClose, onSaved }) {
     gstin: supplier?.gstin || '',
     address: supplier?.address || '',
     openingBalance: supplier?.openingBalance ?? '',
+    paymentTermsDays: supplier?.paymentTermsDays ?? '',
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -298,6 +312,7 @@ export function SupplierSheet({ rid, supplier, onClose, onSaved }) {
         phone: form.phone.trim(),
         email: form.email.trim(),
         leadTimeDays: leadTimeOf(form.leadTimeDays),
+        paymentTermsDays: form.paymentTermsDays === '' ? null : Number(form.paymentTermsDays),
       };
       if (editing) {
         await updateSupplierV2(rid, supplier._id, body);
@@ -375,6 +390,13 @@ export function SupplierSheet({ rid, supplier, onClose, onSaved }) {
         className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-200 px-3 text-sm outline-none focus:border-slate-400"
       />
 
+      <label className="mt-3 block text-xs font-medium text-slate-600" htmlFor="sup-terms">Payment terms (days)</label>
+      <input
+        id="sup-terms" type="number" inputMode="numeric" min="0" max="365" step="1" value={form.paymentTermsDays} onChange={set('paymentTermsDays')}
+        placeholder="None"
+        className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-200 px-3 text-sm outline-none focus:border-slate-400"
+      />
+
       {error && <p role="alert" className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
 
       <div className="mt-4 flex gap-2">
@@ -399,11 +421,17 @@ export function SupplierSheet({ rid, supplier, onClose, onSaved }) {
 }
 
 function SuppliersTab({ rid }) {
+  const restaurant = useRestaurant();
+  const ledgerOn = restaurant?.flags?.supplierBillsV2 === true;
   const [suppliers, setSuppliers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [editing, setEditing] = useState(null);
   const [creating, setCreating] = useState(false);
+  const [summary, setSummary] = useState(new Map());
+  const [ledgerFor, setLedgerFor] = useState(null);
+  // Task 6 bumps ledgerKey after a payment so the open ledger remounts and reloads.
+  const [ledgerKey] = useState(0);
 
   const load = useCallback(async () => {
     if (!rid) return;
@@ -412,12 +440,18 @@ function SuppliersTab({ rid }) {
     try {
       const { data } = await listSuppliersV2(rid);
       setSuppliers(data?.suppliers || []);
+      if (ledgerOn) {
+        try {
+          const { data: sum } = await suppliersSummary(rid);
+          setSummary(new Map((sum?.suppliers || []).map((r) => [r.supplierId, r])));
+        } catch { setSummary(new Map()); }
+      }
     } catch (err) {
       setError(err?.response?.data?.error || 'Could not load suppliers');
     } finally {
       setLoading(false);
     }
-  }, [rid]);
+  }, [rid, ledgerOn]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -436,7 +470,7 @@ function SuppliersTab({ rid }) {
       {!loading && !error && suppliers.length === 0 && <p className="mt-6 text-sm text-slate-500">No suppliers yet.</p>}
 
       <ul className="mt-3 space-y-2">
-        {suppliers.map((s) => <SupplierRow key={s._id} s={s} onEdit={setEditing} />)}
+        {suppliers.map((s) => <SupplierRow key={s._id} s={s} onEdit={setEditing} summary={ledgerOn ? summary.get(s._id) : null} onLedger={ledgerOn ? setLedgerFor : null} />)}
       </ul>
 
       {(creating || editing) && (
@@ -445,6 +479,17 @@ function SuppliersTab({ rid }) {
           supplier={editing}
           onClose={() => { setCreating(false); setEditing(null); }}
           onSaved={() => { setCreating(false); setEditing(null); load(); }}
+        />
+      )}
+
+      {ledgerFor && (
+        <SupplierLedgerSheet
+          key={ledgerKey}
+          rid={rid}
+          supplierId={ledgerFor._id}
+          supplierName={ledgerFor.name}
+          onClose={() => { setLedgerFor(null); load(); }}
+          onPay={() => { /* Task 6 */ }}
         />
       )}
     </div>

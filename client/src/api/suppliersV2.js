@@ -13,3 +13,10 @@ export const prefillLine = (rid, { supplierId, ingredientId }) =>
 export const gstSuggest = (rid, { name, category }) =>
   axios.get(`${base(rid)}/gst/suggest`, { params: { name, category } });
 export const gstRates = (rid) => axios.get(`${base(rid)}/gst/rates`);
+
+/** Supplier ledger and payments (spec §15.3) — behind flags.supplierBillsV2. */
+export const suppliersSummary = (rid, params = {}) => axios.get(`${base(rid)}/suppliers/summary`, { params });
+export const supplierLedger = (rid, id, params = {}) => axios.get(`${base(rid)}/suppliers/${id}/ledger`, { params });
+export const supplierLedgerCsv = (rid, id, params = {}) =>
+  axios.get(`${base(rid)}/suppliers/${id}/ledger`, { params: { ...params, format: 'csv' }, responseType: 'blob' });
+export const recordSupplierPayment = (rid, id, body) => axios.post(`${base(rid)}/suppliers/${id}/payments`, body);

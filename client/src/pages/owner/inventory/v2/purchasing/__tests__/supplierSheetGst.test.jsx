@@ -58,4 +58,14 @@ describe('SupplierSheet GST fields', () => {
     expect(mockDelete.mock.calls[0][0]).toBe('/restaurants/r1/inventory/v2/suppliers/s9');
     expect(onSaved).toHaveBeenCalled();
   });
+
+  test('sends payment terms in days, blank as null', async () => {
+    mockPatch.mockResolvedValue({ data: {} });
+    render(<SupplierSheet rid="r1" supplier={{ _id: 's1', name: 'A', paymentTermsDays: 7 }} onClose={() => {}} onSaved={() => {}} />);
+    expect(screen.getByLabelText('Payment terms (days)').value).toBe('7');
+    fireEvent.change(screen.getByLabelText('Payment terms (days)'), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    await waitFor(() => expect(mockPatch).toHaveBeenCalled());
+    expect(mockPatch.mock.calls[0][1].paymentTermsDays).toBeNull();
+  });
 });
