@@ -48,6 +48,7 @@ import { rupees2 } from '../../../utils/money.js';
 import CategoryArranger from './CategoryArranger.jsx';
 import { useRefetchRestaurant } from '../../../context/RestaurantContext.jsx';
 import { hasPlanFeature } from '../../../config/plans.js';
+import { upsellOn } from '../../../utils/upsellSurface.js';
 import { getUpsellPairings, trackUpsell } from '../../../api/upsell.js';
 import { channelFor, splitByChannel, hiddenHint, itemAllowedIn } from '../../../utils/serviceTypes.js';
 import { useIsNarrow } from '../../../hooks/useIsNarrow.js';
@@ -165,6 +166,8 @@ export default function OrderScreen({
   initialCart = [],
   fullscreen = false,
   user = null,
+  /** Which Settings → Upsell switch this screen obeys: 'fastPos', or 'flashPos' when opened from Flash POS. */
+  upsellSurface = 'fastPos',
 }) {
   /* ── state ─────────────────────────────────────────────── */
   const [q, setQ] = useState('');
@@ -296,8 +299,8 @@ export default function OrderScreen({
   const openItemsOn = restaurant?.flags?.openItems === true;
   const deliveryAvailable = (restaurant?.settings?.deliveryEnabled === true || restaurant?.segment === 'cloud_kitchen') && hasPlanFeature(restaurant, 'delivery');
 
-  /** True when the restaurant plan includes the upsell feature. */
-  const upsellEnabled = hasPlanFeature(restaurant, 'upsell');
+  /** Settings → Upsell main switch AND this POS's own switch (and the plan). */
+  const upsellEnabled = upsellOn(restaurant, upsellSurface);
 
   /** menuItemId of the most-recently-added cart item — drives the pairing seed. */
   const lastCartItemId = cart.length > 0 ? cart[cart.length - 1].menuItemId : null;
@@ -644,7 +647,7 @@ export default function OrderScreen({
     upsellTriggerRef.current = lastCartItemId;
 
     let cancelled = false;
-    getUpsellPairings(restaurantId, lastCartItemId)
+    getUpsellPairings(restaurantId, lastCartItemId, upsellSurface)
       .then((data) => {
         if (cancelled) return;
         setRawPairings(Array.isArray(data) ? data : []);
@@ -652,7 +655,7 @@ export default function OrderScreen({
       .catch(() => { if (!cancelled) setRawPairings([]); });
 
     return () => { cancelled = true; };
-  }, [lastCartItemId, upsellEnabled, restaurantId]);
+  }, [lastCartItemId, upsellEnabled, restaurantId, upsellSurface]);
 
   /* ── upsell impression tracking ────────────────────────── */
   useEffect(() => {
@@ -766,7 +769,7 @@ export default function OrderScreen({
    * Zone variants (AC/non-AC) are auto-picked from spot.isAc — no picker shown.
    * (Pure logic lives in utils/menuItemPicker.js — shared with SuperFlashHome.)
    */
-  const needsPicker = (item) => needsPickerBase(fullItem(item), isChannelItem);
+  const needsPicker = (item) => needsPickerBase(fullItem(item), isChannelItem, { upsell: upsellEnabled });
 
   /** True only when the item has a real size or add-on group (needsPicker minus the
       upsell-only case). Drives the on-card control: options → qty badge (tap re-opens
@@ -2904,7 +2907,7 @@ export default function OrderScreen({
           channel={orderChannel}
           spotZone={spotZone}
           globalZoneCfg={globalZoneCfg}
-          upsellItems={(pickerItem.upsellItemIds || [])
+          upsellItems={(upsellEnabled ? pickerItem.upsellItemIds || [] : [])
             .map((id) => menuById.get(String(id)))
             .filter((u) => u && u.isAvailable !== false)
             .map((u) => ({ _id: u._id, name: u.name, price: effectivePrice(u) }))}

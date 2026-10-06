@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto';
+import { UPSELL_SURFACES } from '../utils/upsellSurface.js';
 import mongoose from 'mongoose';
 import Restaurant from '../models/Restaurant.js';
 import MenuItem from '../models/MenuItem.js';
@@ -344,6 +345,14 @@ export async function patchMe(req, res, next) {
             ? [...new Set(arr.map(String))].filter((id) => mongoose.Types.ObjectId.isValid(id))
             : undefined;
           if (typeof u.enabled === 'boolean') validUpsell.enabled = u.enabled;
+          if (u.surfaces && typeof u.surfaces === 'object' && !Array.isArray(u.surfaces)) {
+            const cur = current?.settings?.upsell?.surfaces || {};
+            const surfaces = {};
+            for (const k of UPSELL_SURFACES) {
+              surfaces[k] = typeof u.surfaces[k] === 'boolean' ? u.surfaces[k] : cur[k] !== false;
+            }
+            validUpsell.surfaces = surfaces;
+          }
           if (['subtle', 'moderate', 'active'].includes(u.aggressiveness)) validUpsell.aggressiveness = u.aggressiveness;
           if (u.maxSuggestionsPerOrder !== undefined) {
             const n = Number(u.maxSuggestionsPerOrder);
@@ -361,6 +370,24 @@ export async function patchMe(req, res, next) {
           incoming.upsell = { ...(current?.settings?.upsell || {}), ...validUpsell };
         } else {
           delete incoming.upsell;
+        }
+      }
+      if (incoming.businessPage !== undefined) {
+        // Field-level merge (same reason as kitchen/upsell above). Strings only,
+        // trimmed and capped — this text is published on a public page.
+        const b = incoming.businessPage;
+        if (b && typeof b === 'object' && !Array.isArray(b)) {
+          const valid = {};
+          const caps = { contactPhone: 20, contactEmail: 120, terms: 20000, privacy: 20000, refund: 20000, delivery: 20000 };
+          for (const [k, max] of Object.entries(caps)) {
+            if (typeof b[k] === 'string') valid[k] = b[k].trim().slice(0, max);
+          }
+          if (valid.contactEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(valid.contactEmail)) {
+            return res.status(400).json({ error: 'Contact email does not look right' });
+          }
+          incoming.businessPage = { ...(current?.settings?.businessPage || {}), ...valid };
+        } else {
+          delete incoming.businessPage;
         }
       }
       if (incoming.smartFeatures !== undefined) {

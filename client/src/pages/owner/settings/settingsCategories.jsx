@@ -56,6 +56,7 @@ import WhatsappSection from './sections/WhatsappSection.jsx';
 import OfflineSection from './sections/OfflineSection.jsx';
 import KioskSettingsSection from './sections/KioskSettingsSection.jsx';
 import WebAddressSection from './sections/WebAddressSection.jsx';
+import BusinessPageSection from './sections/BusinessPageSection.jsx';
 import KdsScreensSection from './sections/KdsScreensSection.jsx';
 import HrSelfMarkingSection from './sections/HrSelfMarkingSection.jsx';
 
@@ -285,6 +286,13 @@ export const SETTINGS_CATEGORIES = [
         label: 'Your link (web address)',
         render: ({ restaurant, refetch, notify }) => (
           <WebAddressSection restaurant={restaurant} refetch={refetch} notify={notify} />
+        ),
+      },
+      {
+        id: 'business-page',
+        label: 'Business page & policies',
+        render: ({ restaurant, refetch, notify }) => (
+          <BusinessPageSection restaurant={restaurant} refetch={refetch} notify={notify} />
         ),
       },
       {

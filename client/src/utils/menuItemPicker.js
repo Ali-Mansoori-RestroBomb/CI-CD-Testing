@@ -20,10 +20,11 @@ export function isZoneMenuItem(item) {
  * `isChannelItem` is passed in rather than imported to avoid a circular
  * dependency with channelPrice.js (already imported by both call sites).
  */
-export function needsPicker(item, isChannelItem) {
+export function needsPicker(item, isChannelItem, { upsell = true } = {}) {
   const pv = Array.isArray(item?.priceVariants) ? item.priceVariants : [];
   const mg = Array.isArray(item?.modifierGroups) ? item.modifierGroups : [];
-  const up = Array.isArray(item?.upsellItemIds) ? item.upsellItemIds : [];
+  // With upsell off for this POS, "Goes well with" items alone must not open the picker.
+  const up = upsell && Array.isArray(item?.upsellItemIds) ? item.upsellItemIds : [];
   return mg.length > 0 || up.length > 0 || (pv.length > 1 && !isZoneMenuItem(item) && !isChannelItem(item));
 }
 

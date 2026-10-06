@@ -366,7 +366,7 @@ export default function KioskApp({ mode = 'tablet' }) {
   useEffect(() => {
     if (stage !== 'cart' || !restaurantId || cartIds.length === 0) { setUpsell([]); return; }
     let cancelled = false;
-    getUpsellCheckoutSuggestions(restaurantId, cartIds)
+    getUpsellCheckoutSuggestions(restaurantId, cartIds, 'kiosk')
       .then((list) => { if (!cancelled) setUpsell(Array.isArray(list) ? list : []); })
       .catch(() => { if (!cancelled) setUpsell([]); });
     return () => { cancelled = true; };

@@ -153,7 +153,15 @@ const RestaurantSchema = new Schema(
       avgPrepMinutes: { type: Number, default: 8 },
       upsell: {
         priorityItemIds: { type: [Schema.Types.ObjectId], default: undefined },
+        /** Main switch — off = no upsell anywhere. See utils/upsellSurface.js. */
         enabled: { type: Boolean, default: false },
+        /** Per-place switches under the main one; each only counts while `enabled` is on. */
+        surfaces: {
+          pwa: { type: Boolean, default: true },
+          kiosk: { type: Boolean, default: true },
+          fastPos: { type: Boolean, default: true },
+          flashPos: { type: Boolean, default: true },
+        },
         maxSuggestionsPerOrder: { type: Number, default: 2 },
         aggressiveness: { type: String, enum: ['subtle', 'moderate', 'active'], default: 'moderate' },
         excludedItemIds: { type: [Schema.Types.ObjectId], default: undefined },
@@ -183,6 +191,22 @@ const RestaurantSchema = new Schema(
         default: undefined,
       },
       businessDayStart: { type: String, default: '00:00' },
+      /**
+       * Public business page (<slug>.restrobomb.com) — what a payment gateway's
+       * reviewer (Razorpay) checks before approving the store: contact details and
+       * Terms / Privacy / Refund & Cancellation / Delivery policies. Every policy
+       * left blank shows the standard wording (customer-pwa/src/pages/business/
+       * policyTemplates.js), filled from the store's own name, address and GSTIN.
+       * contactPhone blank = the owner phone already printed on every bill.
+       */
+      businessPage: {
+        contactPhone: { type: String, default: '' },
+        contactEmail: { type: String, default: '' },
+        terms: { type: String, default: '' },
+        privacy: { type: String, default: '' },
+        refund: { type: String, default: '' },
+        delivery: { type: String, default: '' },
+      },
       whatsappOrderAlerts: { type: Boolean, default: false },
       whatsapp: {
         ebillEnabled: { type: Boolean, default: false },

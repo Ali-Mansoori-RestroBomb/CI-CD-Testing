@@ -32,7 +32,7 @@ export const FEATURE_GROUPS = [
     title: 'Selling',
     blurb: 'Suggestions shown while an order is being taken.',
     features: [
-      { key: 'upsell', label: 'Upsell prompts', hint: 'Suggests a side or a drink to go with what is in the cart' },
+      // Upsell is switched on/off in Settings → Upsell (main switch + one per place), not here.
       { key: 'sizeNudge', label: 'Size nudge', hint: 'Offers the larger size when the margin is better' },
       { key: 'comboSuggester', label: 'Combo suggestions', hint: 'Spots when the cart is one item away from a combo' },
       { key: 'frequentItems', label: 'Frequent items', hint: 'Puts a returning customer’s usual order within one tap' },
