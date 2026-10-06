@@ -281,21 +281,23 @@ Integer paise. Credits in date order: (1) explicit `Expense.invoiceAllocations` 
 
 - `GET /suppliers/summary?from=YYYY-MM-DD&to=YYYY-MM-DD` (default: current month in the restaurant's timezone) → per supplier (active, plus inactive with a non-zero balance): `purchases` and `paid` in range, all-time `balance`, `advance`, `overdue`, `lastBillAt`, `ageing`.
 - `GET /suppliers/:supplierId/ledger?from=&to=` (default all-time to today) → `openingBalance` (before `from`), `entries[]` with running `balance`, `closingBalance`, period totals, `bills[]` with paid/outstanding/status/due, `pending[]`, `overdue`, `ageing`. `&format=csv` → `text/csv` (formula-injection safe).
-- `POST /suppliers/:supplierId/payments` `{ amount, paymentMode: cash|upi|card|bank, cashSource?, paidAt?, expenseCategoryId?, reference?, allocations?: [{ invoiceId, amount }] }` → creates the payment Expense (approved). Owner/manager only (deviation: no cashier approval flow — a cashier still records via the Expenses screen, which feeds the ledger). `allocations` omitted → oldest-due posted bills first; `[]` → on account.
+- `POST /suppliers/:supplierId/payments` `{ amount, paymentMode: cash|upi|card|bank, cashSource?, paidAt?, expenseCategoryId?, reference?, allocations?: [{ invoiceId, amount }] }` → creates the payment Expense. An owner's payment is approved; a manager's payment at or above `settings.expenses.approvalThreshold` (default 2000, the same gate as the Expenses screen) is created `approval.status: 'pending'` and the ledger lists it as awaiting approval until the owner approves it. Response `{ payment, balance, pending }`. Owner/manager only (deviation: no cashier approval flow — a cashier still records via the Expenses screen, which feeds the ledger). `allocations` omitted → oldest-due posted bills first; `[]` → on account.
 - Bills list and bill read return a computed `payment: { status, paid, outstanding }` for posted bills.
-- Voiding a payment uses the existing `POST /expenses/:id/void` (owner/manager).
+- Voiding a payment uses the existing `POST /expenses/:id/void` (owner/manager). Ledger rows carry `voidable`: only a plain payment (settles, no `poId`) can be voided from the ledger; a spot-purchase payment (voiding reverses stock) or a PO cash-on-receipt payment (the PO stays marked paid) shows "Void from Expenses".
 
 ### 15.4 Known limits
 
 - A manual bill for goods that arrived on a PO but was not linked to that PO counts twice (bill + "no bill yet" delivery). Phase 2 already warns at bill entry; the ledger shows both lines so it can be spotted and fixed by linking or voiding.
 - Two payments recorded at the same moment can both allocate to one bill; settlement caps each bill at its total, so the balance stays right and the excess goes to the pool.
 - Legacy purchase orders are not in the ledger (v2 only, §2).
+- A PO paid in cash on receipt records the pre-tax receipt value; when its bill carries GST, the GST part stays owed until a payment for it is recorded. Follow-up: offer cash at the bill total when a bill is attached on receive.
+- The P&L counts expenses on a cash basis: a purchase logged as 'credit' (udhaar) and its later payment are both expenses, so the P&L counts that purchase twice. Pre-existing; follow-up.
 
 ### 15.5 Phase 4 release checklist
 
 1. No migration. `Supplier.paymentTermsDays` and `Expense.invoiceAllocations` default empty; `Expense.poId` now refs `PurchaseOrderV2` (only `populate` is affected; nothing populates it).
 2. The ledger and payments appear wherever `flags.supplierBillsV2` is on.
-3. For an outlet that has been paying suppliers outside RestroBomb, set each supplier's opening balance **and** its as-of date before switching on, or older bills will show as owed.
+3. For an outlet that has been paying suppliers outside RestroBomb, set each supplier's opening balance **and** its as-of date before switching on, or older bills will show as owed; past supplier expenses (including legacy PO cash) will otherwise show as an advance.
 
 ### 15.6 Build notes
 
