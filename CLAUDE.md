@@ -200,9 +200,12 @@ Spec: `docs/superpowers/specs/2026-10-07-supplier-credit-and-purchase-ledger-des
 - A **credit bill** is an `Expense { type:'expense', paymentMode:'credit' }`; `Expense.credit { paidAmount, status }` is **server-maintained only** by `services/supplierCredit/supplierCredit.service.js` — never set it from a request.
 - **`SupplierPayment`** is money paid (outlet: `restaurantId+supplierId`; head office: `groupId+chainSupplierId`) with `allocations[]` to bills and `unallocated` = advance. Void, never delete. A payment is a money movement, **never an expense** — it must not appear in P&L or expense totals.
 - **Every cash computation** (drawer close, current shift, daily report, cash position, `computeCashFlow`, chain cash) subtracts supplier payments via `supplierCashOut` — add a new cash computation and it must too. Not flag-gated on purpose.
+- `SupplierPayment` writes are guarded by a monotonic `rev` counter (every service write `$inc`s it; conditional writes filter on the read `rev`) — never write a payment doc outside `supplierCredit.service.js`.
 - Non-owner credit entries are always `pending`; managers may approve credit bills only.
 - Outlet routes live under `/:rid/expenses/...` so the cash module permission covers them.
+- Chain: viewing suppliers/purchases needs the `finance` module; pay / link / void need `finance:approve` (or the bare `finance` Full grant). Head-office payments may only touch branches with `flags.supplierCredit` on.
 - `recomputeBills` is a repair-only helper — not safe to run concurrently with payments.
+- `set-store-flag.js` matches store names by substring — on a DB with similar names (e.g. "Sip & Kush — Test Branch B") flip by exact `_id` instead.
 
 ### Unified Inventory Architecture
 
