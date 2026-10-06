@@ -4,7 +4,9 @@ import { assertRestaurantMatch } from './stock.controller.js';
 import { sendError } from './bills.controller.js';
 import { dateRangeInTZ } from '../../utils/dateRange.js';
 import { loadBooks } from '../../services/v2/supplierBooks.js';
-import { ledgerView, summaryRow } from '../../services/v2/supplierLedger.js';
+import Expense from '../../models/Expense.js';
+import ExpenseCategory from '../../models/ExpenseCategory.js';
+import { ledgerView, summaryRow, defaultAllocations, billPaymentMap, buildEntries, toPaise } from '../../services/v2/supplierLedger.js';
 
 /** Supplier ledger and payments (spec 2026-10-05 §15.3). Routes: billGuards in stock.routes.js. */
 
@@ -109,5 +111,87 @@ export async function supplierLedger(req, res, next) {
       return res.send(toCsv(view, tz));
     }
     res.json({ ...view, range: range.label });
+  } catch (err) { sendError(res, err, next); }
+}
+
+const PAY_MODES = new Set(['cash', 'upi', 'card', 'bank']);
+const MAX_AMOUNT = 10000000;
+const twoDp = (n) => Math.abs(n * 100 - Math.round(n * 100)) < 1e-6;
+const rupeesText = (n) => Number(n).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+
+export async function recordSupplierPayment(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    if (!['owner', 'manager'].includes(req.user?.role)) throw fail(403, 'Only an owner or manager can record a supplier payment');
+    const books = await oneSupplierBooks(restaurantId, req.params.supplierId);
+    const b = req.body || {};
+
+    const amount = Number(b.amount);
+    if (!Number.isFinite(amount) || amount <= 0 || amount > MAX_AMOUNT) throw fail(400, 'Enter the amount paid');
+    if (!twoDp(amount)) throw fail(400, 'Amount can have at most 2 decimals');
+    if (!PAY_MODES.has(b.paymentMode)) throw fail(400, 'Pick how it was paid');
+    const cashSource = b.paymentMode === 'cash' && b.cashSource === 'reserve' ? 'reserve' : 'drawer';
+
+    let occurredAt = new Date();
+    if (b.paidAt) {
+      const tz = await restaurantTz(restaurantId);
+      if (YMD.test(String(b.paidAt)) && !isRealYmd(b.paidAt)) throw fail(400, 'That date is not valid');
+      occurredAt = isRealYmd(b.paidAt) ? dateRangeInTZ(String(b.paidAt), tz).start : new Date(b.paidAt);
+      if (Number.isNaN(occurredAt.getTime())) throw fail(400, 'That date is not valid');
+      if (occurredAt.getTime() > Date.now() + 60 * 1000) throw fail(400, 'Payment date cannot be in the future');
+    }
+
+    let category = null;
+    if (b.expenseCategoryId) {
+      const ok = mongoose.isValidObjectId(b.expenseCategoryId) && await ExpenseCategory.exists({
+        _id: b.expenseCategoryId, archived: { $ne: true }, $or: [{ restaurantId: null }, { restaurantId }],
+      });
+      if (!ok) throw fail(400, 'Pick a valid expense category');
+      category = b.expenseCategoryId;
+    }
+
+    let allocations;
+    if (b.allocations === undefined || b.allocations === null) {
+      allocations = defaultAllocations(books, amount);
+    } else {
+      if (!Array.isArray(b.allocations)) throw fail(400, 'Pick a posted bill from this supplier');
+      const open = billPaymentMap(books);
+      const numbers = new Map(buildEntries(books).entries.filter((e) => e.kind === 'bill').map((e) => [e.ref.billId, e.ref.invoiceNumber || '(no number)']));
+      const seen = new Set();
+      let sum = 0;
+      allocations = b.allocations.map((a) => {
+        const id = String(a?.invoiceId || '');
+        if (!open.has(id)) throw fail(400, 'Pick a posted bill from this supplier');
+        if (seen.has(id)) throw fail(400, 'Each bill can appear once');
+        seen.add(id);
+        const amt = Number(a.amount);
+        if (!Number.isFinite(amt) || amt <= 0) throw fail(400, 'Enter the amount paid');
+        if (!twoDp(amt)) throw fail(400, 'Amount can have at most 2 decimals');
+        sum += toPaise(amt);
+        return { invoiceId: id, amount: amt };
+      });
+      if (sum > toPaise(amount)) throw fail(400, 'Allocated more than the amount paid');
+      for (const a of allocations) {
+        const left = open.get(a.invoiceId).outstanding;
+        if (toPaise(a.amount) > toPaise(left)) throw fail(400, `Bill ${numbers.get(a.invoiceId)} has only ₹${rupeesText(left)} left to pay`);
+      }
+    }
+
+    const name = req.user?.name || req.user?.email || '';
+    const exp = await Expense.create({
+      restaurantId, type: 'expense', amount, occurredAt, category, paymentMode: b.paymentMode, cashSource,
+      paidTo: books.supplier.name, supplierId: books.supplier._id, poId: null,
+      spentBy: { staffId: null, name },
+      recordedBy: { userId: req.user?.id || null, name, role: req.user?.role || '' },
+      approval: { status: 'approved', by: req.user?.id || null, byName: name, at: new Date(), note: '' },
+      notes: String(b.reference || '').trim().slice(0, 500) || `Payment to ${books.supplier.name}`,
+      invoiceAllocations: allocations,
+    });
+    const after = await oneSupplierBooks(restaurantId, req.params.supplierId);
+    const view = ledgerView({ ...after, now: new Date() });
+    res.status(201).json({
+      payment: { _id: exp._id, amount: exp.amount, occurredAt: exp.occurredAt, paymentMode: exp.paymentMode, invoiceAllocations: exp.invoiceAllocations },
+      balance: view.balance,
+    });
   } catch (err) { sendError(res, err, next); }
 }

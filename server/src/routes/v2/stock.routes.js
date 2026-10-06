@@ -109,6 +109,7 @@ const billGuards = [...guards, requireSupplierBillsV2];
 // `/suppliers/:supplierId/*` safely: no GET `/suppliers/:supplierId` exists.
 router.get('/suppliers/summary', ...billGuards, supplierLedger.suppliersSummary);
 router.get('/suppliers/:supplierId/ledger', ...billGuards, supplierLedger.supplierLedger);
+router.post('/suppliers/:supplierId/payments', ...billGuards, supplierLedger.recordSupplierPayment);
 router.get('/bills/config', ...billGuards, bills.billsConfig);
 router.get('/bills', ...billGuards, bills.listBills);
 router.post('/bills', ...billGuards, bills.createBill);

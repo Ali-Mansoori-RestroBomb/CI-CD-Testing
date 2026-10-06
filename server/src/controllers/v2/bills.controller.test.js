@@ -181,4 +181,21 @@ describe('bills controller', () => {
     const post = router.stack.find((l) => l.route?.path === '/bills' && l.route.methods.post);
     assert.ok(post.route.stack.some((s) => s.handle.name === 'requireSupplierBillsV2'));
   });
+
+  it('list and read carry the computed payment status of a posted bill', async () => {
+    const { local, milk } = await fixtures();
+    const line = { ingredientId: String(milk._id), description: 'Milk', billedQty: 10, packSize: 1, unitPrice: 50, gstRatePercent: 5 };
+    const a = await run(ctrl.createBill, { body: { supplierId: String(local._id), invoiceNumber: 'P-1', invoiceDate: '2026-09-01', lines: [line] } });
+    const draft = await run(ctrl.createBill, { body: { supplierId: String(local._id), lines: [] } });
+    await run(ctrl.postBill, { params: { billId: String(a.body.bill._id) } });
+    const Expense = (await import('../../models/Expense.js')).default;
+    await Expense.create({ restaurantId: RID, type: 'expense', amount: 200, paymentMode: 'upi', supplierId: local._id, approval: { status: 'approved' } });
+    const list = await run(ctrl.listBills, {});
+    const byId = new Map(list.body.bills.map((b) => [String(b._id), b]));
+    assert.deepEqual(byId.get(String(a.body.bill._id)).payment, { status: 'partial', paid: 200, outstanding: 325 });
+    assert.equal(byId.get(String(draft.body.bill._id)).payment, null);
+    const one = await run(ctrl.getBill, { params: { billId: String(a.body.bill._id) } });
+    assert.equal(one.body.bill.payment.status, 'partial');
+    await Expense.deleteMany({});
+  });
 });

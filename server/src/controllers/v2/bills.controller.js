@@ -9,6 +9,7 @@ import { assertRestaurantMatch } from './stock.controller.js';
 import { buildBill } from '../../services/v2/billCompute.js';
 import { postInvoice, voidInvoice } from '../../services/v2/invoicePost.js';
 import { taxModeFor } from '../../services/v2/billTax.js';
+import { billPayments } from '../../services/v2/supplierBooks.js';
 import { billDeps } from '../../services/v2/billDeps.js';
 import { packSizeFor } from '../../services/v2/normaliseExtraction.js';
 import { runExtraction, MAX_ATTEMPTS } from '../../services/v2/billExtraction.service.js';
@@ -147,9 +148,11 @@ export async function listBills(req, res, next) {
       .lean();
     const supplierIds = [...new Set(rows.map((r) => r.supplierId && String(r.supplierId)).filter(Boolean))];
     const names = new Map((await Supplier.find({ _id: { $in: supplierIds } }).select('name').lean()).map((s) => [String(s._id), s.name]));
+    const postedSuppliers = [...new Set(rows.filter((r) => r.status === 'posted' && r.supplierId).map((r) => String(r.supplierId)))];
+    const payments = await billPayments(restaurantId, postedSuppliers);
     res.json({
       bills: rows.map(({ lines, files, ...r }) => ({
-        ...r, supplierName: r.supplierId ? names.get(String(r.supplierId)) ?? null : null, lineCount: lines.length, fileCount: files.length,
+        ...r, payment: r.status === 'posted' ? payments.get(String(r._id)) ?? null : null, supplierName: r.supplierId ? names.get(String(r.supplierId)) ?? null : null, lineCount: lines.length, fileCount: files.length,
       })),
     });
   } catch (err) { sendError(res, err, next); }
@@ -171,7 +174,10 @@ export async function getBill(req, res, next) {
       bill.supplierId ? Supplier.findById(bill.supplierId).select('name').lean() : null,
       ingIds.length ? Ingredient.find({ _id: { $in: ingIds }, restaurantId }).select('name unit').lean() : [],
     ]);
-    res.json({ bill, supplierName: supplier?.name ?? null, ingredients });
+    const payment = bill.status === 'posted' && bill.supplierId
+      ? (await billPayments(restaurantId, [String(bill.supplierId)])).get(String(bill._id)) ?? null
+      : null;
+    res.json({ bill: { ...bill, payment }, supplierName: supplier?.name ?? null, ingredients });
   } catch (err) { sendError(res, err, next); }
 }
 

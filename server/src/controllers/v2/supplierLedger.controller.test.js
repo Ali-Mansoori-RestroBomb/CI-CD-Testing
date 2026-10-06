@@ -138,3 +138,64 @@ describe('supplier ledger endpoints', () => {
     assert.deepEqual(r.body.bills, []);
   });
 });
+
+describe('record supplier payment', () => {
+  async function owed() {
+    const s = await Supplier.create({ restaurantId: RID, name: 'Anand' });
+    const b1 = (await postedBill(s._id, { invoiceNumber: 'A-1', invoiceDate: new Date('2026-09-01T00:00:00Z'), totals: { taxable: 300, grandTotal: 300 } })).insertedId;
+    const b2 = (await postedBill(s._id, { invoiceNumber: 'A-2', invoiceDate: new Date('2026-09-02T00:00:00Z'), totals: { taxable: 300, grandTotal: 300 } })).insertedId;
+    return { s, b1, b2 };
+  }
+  const pay = (s, body, role) => run(ctrl.recordSupplierPayment, { params: { supplierId: String(s._id) }, body, role });
+
+  it('creates an approved expense, oldest bill first by default, and the ledger reflects it', async () => {
+    const { s, b1, b2 } = await owed();
+    const r = await pay(s, { amount: 450, paymentMode: 'bank', reference: 'NEFT 123' });
+    assert.equal(r.statusCode, 201);
+    assert.deepEqual(r.body.payment.invoiceAllocations.map((a) => [String(a.invoiceId), a.amount]), [[String(b1), 300], [String(b2), 150]]);
+    assert.equal(r.body.balance, 150);
+    const e = await Expense.findById(r.body.payment._id).lean();
+    assert.deepEqual([e.type, e.paymentMode, e.approval.status, String(e.supplierId), e.notes, e.paidTo, e.cashSource],
+      ['expense', 'bank', 'approved', String(s._id), 'NEFT 123', 'Anand', 'drawer']);
+  });
+
+  it('explicit allocations are kept; [] means on account', async () => {
+    const { s, b2 } = await owed();
+    const r = await pay(s, { amount: 100, paymentMode: 'upi', allocations: [{ invoiceId: String(b2), amount: 100 }] });
+    assert.deepEqual(r.body.payment.invoiceAllocations.map((a) => String(a.invoiceId)), [String(b2)]);
+    const none = await pay(s, { amount: 50, paymentMode: 'cash', cashSource: 'reserve', allocations: [] });
+    assert.deepEqual(none.body.payment.invoiceAllocations, []);
+    assert.equal((await Expense.findById(none.body.payment._id).lean()).cashSource, 'reserve');
+  });
+
+  it('refuses bad input with the exact message', async () => {
+    const { s, b1 } = await owed();
+    const cases = [
+      [{ amount: 0, paymentMode: 'upi' }, 400, 'Enter the amount paid'],
+      [{ amount: 10.005, paymentMode: 'upi' }, 400, 'Amount can have at most 2 decimals'],
+      [{ amount: 10, paymentMode: 'credit' }, 400, 'Pick how it was paid'],
+      [{ amount: 10, paymentMode: 'upi', paidAt: '2099-01-01' }, 400, 'Payment date cannot be in the future'],
+      [{ amount: 10, paymentMode: 'upi', expenseCategoryId: String(new mongoose.Types.ObjectId()) }, 400, 'Pick a valid expense category'],
+      [{ amount: 10, paymentMode: 'upi', allocations: [{ invoiceId: String(new mongoose.Types.ObjectId()), amount: 5 }] }, 400, 'Pick a posted bill from this supplier'],
+      [{ amount: 10, paymentMode: 'upi', allocations: [{ invoiceId: String(b1), amount: 5 }, { invoiceId: String(b1), amount: 5 }] }, 400, 'Each bill can appear once'],
+      [{ amount: 10, paymentMode: 'upi', allocations: [{ invoiceId: String(b1), amount: 20 }] }, 400, 'Allocated more than the amount paid'],
+      [{ amount: 500, paymentMode: 'upi', allocations: [{ invoiceId: String(b1), amount: 301 }] }, 400, 'Bill A-1 has only ₹300 left to pay'],
+    ];
+    for (const [body, code, msg] of cases) {
+      const r = await pay(s, body);
+      assert.deepEqual([r.statusCode, r.body.error], [code, msg], JSON.stringify(body));
+    }
+    const cashier = await pay(s, { amount: 10, paymentMode: 'upi' }, 'cashier');
+    assert.deepEqual([cashier.statusCode, cashier.body.error], [403, 'Only an owner or manager can record a supplier payment']);
+    assert.equal(await Expense.countDocuments({}), 0);
+  });
+
+  it('accepts a global or own expense category, and an inactive supplier can still be paid', async () => {
+    const ExpenseCategory = (await import('../../models/ExpenseCategory.js')).default;
+    const cat = await ExpenseCategory.collection.insertOne({ restaurantId: null, name: 'Raw Material / Purchase', kind: 'expense', archived: false });
+    const s = await Supplier.create({ restaurantId: RID, name: 'Old', isActive: false, openingBalance: 100 });
+    const r = await pay(s, { amount: 100, paymentMode: 'upi', expenseCategoryId: String(cat.insertedId), paidAt: '2026-09-15' });
+    assert.equal(r.statusCode, 201);
+    assert.equal(r.body.balance, 0);
+  });
+});
