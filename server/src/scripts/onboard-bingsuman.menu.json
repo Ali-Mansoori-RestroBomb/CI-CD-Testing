@@ -1,0 +1,36 @@
+[
+  { "category": "Bingsu", "name": "Mango Malai Bingsu", "price": 130, "sortOrder": 1, "course": 4, "card": "bingsu-001-000.jpg" },
+  { "category": "Bingsu", "name": "Strawberry Bingsu", "price": 130, "sortOrder": 2, "course": 4, "card": "bingsu-002-001.jpg" },
+  { "category": "Bingsu", "name": "Sitaphal Bingsu", "price": 130, "sortOrder": 3, "course": 4, "card": "bingsu-003-002.jpg" },
+  { "category": "Bingsu", "name": "Lotus Biscoff Bingsu", "price": 130, "sortOrder": 4, "course": 4, "card": "bingsu-004-003.jpg" },
+
+  { "category": "Bobas", "name": "Blueberry Boba", "price": 120, "sortOrder": 1, "course": 5, "description": "Sparkling drink with popping blueberry boba", "card": "bobas-001-000.jpg" },
+  { "category": "Bobas", "name": "Litchi Boba", "price": 120, "sortOrder": 2, "course": 5, "description": "Sparkling drink with popping litchi boba", "card": "bobas-002-001.jpg" },
+  { "category": "Bobas", "name": "Green Apple Boba", "price": 120, "sortOrder": 3, "course": 5, "description": "Sparkling drink with popping green apple boba", "card": "bobas-003-002.jpg" },
+  { "category": "Bobas", "name": "Watermelon Boba", "price": 120, "sortOrder": 4, "course": 5, "description": "Sparkling drink with popping watermelon boba", "card": "bobas-004-003.jpg" },
+  { "category": "Bobas", "name": "Taro Boba", "price": 170, "sortOrder": 5, "course": 5, "card": "bobas-005-004.jpg" },
+  { "category": "Bobas", "name": "Bubblegum Boba", "price": 170, "sortOrder": 6, "course": 5, "card": "bobas-006-005.jpg" },
+  { "category": "Bobas", "name": "Matcha Boba", "price": 170, "sortOrder": 7, "course": 5, "card": "bobas-007-006.jpg" },
+  { "category": "Bobas", "name": "Chocolate Boba", "price": 170, "sortOrder": 8, "course": 5, "card": "bobas-008-007.jpg" },
+
+  { "category": "Ice Cream Bowls", "name": "Brownie Sundae", "price": 120, "sortOrder": 1, "course": 4, "card": "bowls-006-005.jpg" },
+  { "category": "Ice Cream Bowls", "name": "Cookie Dough", "price": 160, "sortOrder": 2, "course": 4, "card": "bowls-001-000.jpg" },
+  { "category": "Ice Cream Bowls", "name": "Triple Chocolate Brownie", "price": 160, "sortOrder": 3, "course": 4, "card": "bowls-002-001.jpg" },
+  { "category": "Ice Cream Bowls", "name": "KitKat Bowl", "price": 160, "sortOrder": 4, "course": 4, "card": "bowls-003-002.jpg" },
+  { "category": "Ice Cream Bowls", "name": "Oreo Bowl", "price": 160, "sortOrder": 5, "course": 4, "card": "bowls-004-003.jpg" },
+  { "category": "Ice Cream Bowls", "name": "Brownie Biscoff Nutella", "price": 180, "sortOrder": 6, "course": 4, "card": "bowls-005-004.jpg" },
+
+  { "category": "Shakes", "name": "Cold Coffee", "price": 130, "sortOrder": 1, "course": 5, "card": "shakes-001-000.jpg" },
+  { "category": "Shakes", "name": "KitKat Shake", "price": 130, "sortOrder": 2, "course": 5, "card": "shakes-002-001.jpg" },
+  { "category": "Shakes", "name": "Oreo Shake", "price": 130, "sortOrder": 3, "course": 5, "card": "shakes-003-002.jpg" },
+  { "category": "Shakes", "name": "Lotus Biscoff Shake", "price": 130, "sortOrder": 4, "course": 5, "card": "shakes-004-003.jpg" },
+  { "category": "Shakes", "name": "Brownie Milkshake", "price": 130, "sortOrder": 5, "course": 5, "card": "shakes-005-004.jpg" },
+  { "category": "Shakes", "name": "Mango Milkshake", "price": 130, "sortOrder": 6, "course": 5, "card": "shakes-006-005.jpg" },
+  { "category": "Shakes", "name": "Strawberry Milkshake", "price": 130, "sortOrder": 7, "course": 5, "card": "shakes-007-006.jpg" },
+  { "category": "Shakes", "name": "Sitaphal Milkshake", "price": 130, "sortOrder": 8, "course": 5, "card": "shakes-008-007.jpg" },
+
+  { "category": "Tiramisu", "name": "Italian Tiramisu", "price": 249, "sortOrder": 1, "course": 4, "card": "Tiramisu-001-000.jpg" },
+  { "category": "Tiramisu", "name": "Trio Tiramisu", "price": 249, "sortOrder": 2, "course": 4, "description": "Pistachio | Biscoff | Nutella", "card": "Tiramisu-002-001.jpg" },
+  { "category": "Tiramisu", "name": "Pistachio Kunafa Tiramisu", "price": 249, "sortOrder": 3, "course": 4, "card": "Tiramisu-003-002.jpg" },
+  { "category": "Tiramisu", "name": "Nutella Tiramisu", "price": 249, "sortOrder": 4, "course": 4, "card": "Tiramisu-004-003.jpg" }
+]
