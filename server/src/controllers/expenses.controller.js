@@ -160,6 +160,10 @@ export async function createExpense(req, res, next) {
     if (creditOn && !b.supplierId) {
       return res.status(400).json({ error: 'Pick the supplier for a credit purchase' });
     }
+    // The dues belong to that supplier — it must be one of THIS outlet's.
+    if (creditOn && !(await Supplier.exists({ _id: b.supplierId, restaurantId }))) {
+      return res.status(400).json({ error: "That supplier is not one of this outlet's suppliers" });
+    }
 
     let occurredAt = new Date();
     if (b.occurredAt) {

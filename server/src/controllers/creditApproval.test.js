@@ -45,6 +45,13 @@ describe('credit approval', () => {
     assert.match(r.body.error, /supplier/i);
   });
 
+  it("refuses another outlet's supplier on a credit purchase", async () => {
+    const foreign = await Supplier.create({ restaurantId: new mongoose.Types.ObjectId(), name: 'Elsewhere' });
+    const r = res(); await ctrl.createExpense(req(credit({ supplierId: String(foreign._id) })), r, next);
+    assert.equal(r.statusCode, 400);
+    assert.equal(await Expense.countDocuments({}), 0);
+  });
+
   it('flag off: credit follows the old threshold rule and needs no supplier', async () => {
     await Restaurant.updateOne({ _id: rest._id }, { $set: { 'flags.supplierCredit': false } });
     const r = res(); await ctrl.createExpense(req(credit({ supplierId: undefined })), r, next);

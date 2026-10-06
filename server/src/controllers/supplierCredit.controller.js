@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import Supplier from '../models/Supplier.js';
 import Restaurant from '../models/Restaurant.js';
+import Expense from '../models/Expense.js';
 import SupplierPayment from '../models/SupplierPayment.js';
 import { dateRangeInTZ } from '../utils/dateRange.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
@@ -35,7 +36,8 @@ export async function getDues(req, res, next) {
     const restaurantId = assertAccess(req);
     const rows = await supplierDues({ restaurantIds: [restaurantId] });
     const ids = rows.map((r) => r.supplierId).filter(Boolean);
-    const names = new Map((await Supplier.find({ _id: { $in: ids } }).select('name').lean()).map((s) => [String(s._id), s.name]));
+    // Names only from THIS outlet's suppliers — a bill carrying another outlet's id must not leak its name.
+    const names = new Map((await Supplier.find({ _id: { $in: ids }, restaurantId }).select('name').lean()).map((s) => [String(s._id), s.name]));
     res.json({ suppliers: rows.map((r) => ({ ...r, name: r.supplierId ? (names.get(r.supplierId) || 'Supplier') : 'No supplier' })) });
   } catch (err) { fail(res, next, err); }
 }
@@ -46,9 +48,13 @@ export async function getStatement(req, res, next) {
     const { supplierId } = req.params;
     const { from, to } = await businessRange(restaurantId, req.query.from, req.query.to);
     const sup = await Supplier.findOne({ _id: supplierId, restaurantId }).select('name').lean();
-    if (!sup) throw new ServiceError(404, 'Supplier not found');
+    // A supplier deleted outright still has its bills (and dues) here — show those
+    // under a placeholder name rather than losing the account. No bills at all → 404.
+    if (!sup && !(await Expense.exists({ restaurantId, supplierId, type: 'expense', paymentMode: 'credit' }))) {
+      throw new ServiceError(404, 'Supplier not found');
+    }
     const st = await supplierStatement({ restaurantIds: [restaurantId], supplierIds: [supplierId], from, to });
-    res.json({ supplier: { id: supplierId, name: sup.name }, ...st });
+    res.json({ supplier: { id: supplierId, name: sup ? sup.name : 'Deleted supplier' }, ...st });
   } catch (err) { fail(res, next, err); }
 }
 
@@ -58,14 +64,27 @@ const paymentInput = (req, restaurantId) => ({
   note: req.body?.note, receiptUrl: req.body?.receiptUrl, recordedBy: actor(req),
 });
 
+/** The supplier being paid must be one of THIS outlet's suppliers (the service only scopes the bills). */
+async function assertOwnSupplier(restaurantId, supplierId) {
+  if (!supplierId) throw new ServiceError(400, 'Pick the supplier');
+  if (!mongoose.Types.ObjectId.isValid(String(supplierId))) throw new ServiceError(400, 'Invalid supplierId');
+  if (!(await Supplier.exists({ _id: supplierId, restaurantId }))) throw new ServiceError(400, "That supplier is not one of this outlet's suppliers");
+}
+
 export async function previewPaymentHandler(req, res, next) {
-  try { const restaurantId = assertAccess(req); res.json(await previewPayment(paymentInput(req, restaurantId))); }
-  catch (err) { fail(res, next, err); }
+  try {
+    const restaurantId = assertAccess(req);
+    await assertOwnSupplier(restaurantId, req.body?.supplierId);
+    res.json(await previewPayment(paymentInput(req, restaurantId)));
+  } catch (err) { fail(res, next, err); }
 }
 
 export async function createPaymentHandler(req, res, next) {
-  try { const restaurantId = assertAccess(req); res.status(201).json(await createPayment(paymentInput(req, restaurantId))); }
-  catch (err) { fail(res, next, err); }
+  try {
+    const restaurantId = assertAccess(req);
+    await assertOwnSupplier(restaurantId, req.body?.supplierId);
+    res.status(201).json(await createPayment(paymentInput(req, restaurantId)));
+  } catch (err) { fail(res, next, err); }
 }
 
 export async function listPayments(req, res, next) {
@@ -74,7 +93,7 @@ export async function listPayments(req, res, next) {
     const { from, to } = await businessRange(restaurantId, req.query.from, req.query.to);
     const match = { restaurantId: new mongoose.Types.ObjectId(restaurantId), 'voided.isVoided': { $ne: true } };
     if (from) match.paidAt = { $gte: from, $lt: to };
-    const rows = await SupplierPayment.find(match).sort({ paidAt: -1 }).limit(500).populate('supplierId', 'name').lean();
+    const rows = await SupplierPayment.find(match).sort({ paidAt: -1 }).limit(500).populate({ path: 'supplierId', select: 'name', match: { restaurantId: new mongoose.Types.ObjectId(restaurantId) } }).lean();
     res.json({ payments: rows });
   } catch (err) { fail(res, next, err); }
 }
