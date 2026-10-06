@@ -6,6 +6,7 @@ import {
 import { getGroupMe } from '../../../api/group.js';
 import PaySheet from '../../../pages/owner/expenses/suppliers/PaySheet.jsx';
 import { downloadStatementPdf, downloadStatementXlsx } from '../../../pages/owner/expenses/purchases/purchaseExport.js';
+import { balanceLabel } from '../../../pages/owner/expenses/suppliers/balance.js';
 
 const inr = (n) => `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`;
 
@@ -117,7 +118,7 @@ export default function SuppliersTab() {
       {statement && (
         <div className="rounded-xl border border-ledger-line bg-ledger-card p-4">
           <div className="mb-2 flex items-center justify-between">
-            <p className="font-medium">{statement.c.name} — statement</p>
+            <p className="font-medium">{statement.c.name} — statement · {Math.round(statement.st.closing) < 0 ? balanceLabel(statement.st.closing) : `owed ${balanceLabel(statement.st.closing)}`}</p>
             <div className="flex gap-2 text-sm">
               <button type="button" onClick={() => downloadStatementXlsx(statement.c.name, statement.st)}>Excel</button>
               <button type="button" onClick={() => downloadStatementPdf(statement.c.name, statement.st)}>PDF</button>
@@ -129,7 +130,7 @@ export default function SuppliersTab() {
               <li key={`${r.kind}-${r.id}`} className="flex justify-between border-t border-ledger-line py-1">
                 <span>{new Date(r.at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })} · {r.branchName} · {r.kind === 'bill' ? 'Credit bill' : `Payment (${r.mode})`}</span>
                 <span className="inline-flex items-center gap-2">
-                  {r.kind === 'bill' ? '+' : '−'}{inr(r.amount)} · bal {inr(r.balance)}
+                  {r.kind === 'bill' ? '+' : '−'}{inr(r.amount)} · bal {balanceLabel(r.balance)}
                   {canAct && r.kind === 'payment' && r.headOffice && (
                     <button type="button" onClick={() => voidPayment(r)} className="text-xs text-ledger-faint hover:text-red-600">Void</button>
                   )}

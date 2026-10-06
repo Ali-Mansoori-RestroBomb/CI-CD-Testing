@@ -85,4 +85,11 @@ describe('chain SuppliersTab — undo and edit', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Link 2 suppliers' }));
     await waitFor(() => expect(api.createChainSupplier).toHaveBeenCalledWith({ name: 'Local veg', links: [{ restaurantId: 'r1', supplierId: 'a1' }, { restaurantId: 'r2', supplierId: 'b1' }] }));
   });
+  it('a negative balance in the chain statement reads as advance', async () => {
+    const user = userEvent.setup();
+    render(<SuppliersTab />);
+    await user.click(await screen.findByRole('button', { name: 'Statement' }));
+    expect((await screen.findAllByText(/bal ₹20 advance/)).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/₹-20/)).toBeNull();
+  });
 });

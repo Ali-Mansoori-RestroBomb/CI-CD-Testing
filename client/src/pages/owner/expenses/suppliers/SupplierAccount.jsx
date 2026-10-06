@@ -4,6 +4,7 @@ import PaySheet from './PaySheet.jsx';
 import { getSupplierStatement, previewSupplierPayment, createSupplierPayment, voidSupplierPayment, applySupplierAdvance } from '../../../../api/supplierCredit.js';
 import { uploadReceipt as uploadExpenseReceipt } from '../../../../api/expenses.js';
 import { downloadStatementPdf, downloadStatementXlsx } from '../purchases/purchaseExport.js';
+import { balanceLabel } from './balance.js';
 
 const inr = (n) => `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`;
 const STATUS = { unpaid: ['Unpaid', 'bg-red-50 text-red-700'], part_paid: ['Part paid', 'bg-amber-50 text-amber-700'], paid: ['Paid', 'bg-green-50 text-green-700'] };
@@ -67,7 +68,13 @@ export default function SupplierAccount({ restaurantId, supplier, canVoid, onBac
       </div>
       <div className="rounded-xl bg-white p-4 shadow-sm">
         <p className="text-lg font-semibold text-gray-900">{supplier.name}</p>
-        <p className="text-sm text-gray-600">Owed {inr(supplier.due)}{supplier.advance > 0 ? ` · advance ${inr(supplier.advance)}` : ''}</p>
+        {/* From the statement just loaded (it reloads after every pay/void/advance), not
+            the list row this account was opened from — that goes stale on the first payment. */}
+        <p className="text-sm text-gray-600">
+          {st
+            ? (Math.round(st.closing) < 0 ? balanceLabel(st.closing) : `Owed ${balanceLabel(st.closing)}`)
+            : `Owed ${inr(supplier.due)}${supplier.advance > 0 ? ` · advance ${inr(supplier.advance)}` : ''}`}
+        </p>
       </div>
       {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
       {st && (
@@ -90,7 +97,7 @@ export default function SupplierAccount({ restaurantId, supplier, canVoid, onBac
                   </td>
                   <td className="px-3 py-2 text-right">{r.kind === 'bill' ? inr(r.amount) : ''}</td>
                   <td className="px-3 py-2 text-right">{r.kind === 'payment' ? inr(r.amount) : ''}</td>
-                  <td className="px-3 py-2 text-right font-medium">{inr(r.balance)}</td>
+                  <td className="px-3 py-2 text-right font-medium">{balanceLabel(r.balance)}</td>
                   <td className="px-3 py-2 text-right">{r.kind === 'payment' && !r.headOffice && canVoid && (
                     <button type="button" onClick={() => doVoid(r.id)} className="text-xs text-gray-500 hover:text-red-600">Void</button>
                   )}</td>

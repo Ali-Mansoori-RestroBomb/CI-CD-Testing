@@ -42,4 +42,21 @@ describe('SupplierAccount', () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(screen.queryByRole('button', { name: /Use advance/ })).toBeNull();
   });
+  it('header follows the freshly loaded statement, not the list it was opened from', async () => {
+    getSupplierStatement.mockResolvedValue({ opening: 0, closing: 40, advance: 0, advancePayments: [], rows: [] });
+    render(<SupplierAccount restaurantId="r1" supplier={SUP} canVoid onBack={() => {}} />);
+    expect(await screen.findByText('Owed ₹40')).toBeInTheDocument();
+    expect(screen.queryByText(/₹120/)).toBeNull();
+  });
+
+  it('a negative balance reads as advance, in the header and the rows', async () => {
+    getSupplierStatement.mockResolvedValue({ opening: 0, closing: -30, advance: 30, advancePayments: [{ id: 'p1', unallocated: 30 }], rows: [
+      row('bill', 'b1', 120, 120, { status: 'paid' }),
+      row('payment', 'p1', 150, -30, { mode: 'upi' }),
+    ] });
+    render(<SupplierAccount restaurantId="r1" supplier={SUP} canVoid onBack={() => {}} />);
+    expect(await screen.findByText('₹30 advance', { selector: 'p' })).toBeInTheDocument();
+    expect(screen.getByText('₹30 advance', { selector: 'td' })).toBeInTheDocument();
+    expect(screen.queryByText(/₹-30/)).toBeNull();
+  });
 });

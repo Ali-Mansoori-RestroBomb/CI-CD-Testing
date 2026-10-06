@@ -37,6 +37,8 @@ export function buildPurchaseWorkbook(payload) {
 export function downloadPurchasesXlsx(payload, name) { XLSX.writeFile(buildPurchaseWorkbook(payload), `${name}.xlsx`); }
 
 const rs = (n) => (n == null ? '' : `Rs. ${Number(n).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`);
+/** A balance below zero is money paid ahead: "Rs. 30 advance", never "Rs. -30". */
+const rsBal = (n) => (Number(n) < 0 ? `${rs(Math.abs(Number(n)))} advance` : rs(n));
 
 export function downloadPurchasesPdf(payload, name) {
   const doc = new jsPDF({ orientation: 'landscape' });
@@ -67,10 +69,10 @@ export function downloadStatementXlsx(name, st) {
 export function downloadStatementPdf(name, st) {
   const doc = new jsPDF();
   doc.setFontSize(14); doc.text(`${name} — statement`, 14, 14);
-  doc.setFontSize(10); doc.text(`Balance owed: ${rs(st.closing)}${st.advance > 0 ? `   Advance: ${rs(st.advance)}` : ''}`, 14, 21);
+  doc.setFontSize(10); doc.text(`${Number(st.closing) < 0 ? `Balance: ${rsBal(st.closing)}` : `Balance owed: ${rs(st.closing)}`}${Number(st.closing) >= 0 && st.advance > 0 ? `   Advance: ${rs(st.advance)}` : ''}`, 14, 21);
   autoTable(doc, {
     startY: 26, head: [['Date', 'Entry', 'Bill', 'Paid', 'Balance']],
-    body: (st.rows || []).map((r) => [day(r.at), r.kind === 'bill' ? `Credit bill (${STATUS[r.status] || r.status})` : `Payment (${r.mode})`, r.kind === 'bill' ? rs(r.amount) : '', r.kind === 'payment' ? rs(r.amount) : '', rs(r.balance)]),
+    body: (st.rows || []).map((r) => [day(r.at), r.kind === 'bill' ? `Credit bill (${STATUS[r.status] || r.status})` : `Payment (${r.mode})`, r.kind === 'bill' ? rs(r.amount) : '', r.kind === 'payment' ? rs(r.amount) : '', rsBal(r.balance)]),
   });
   doc.save(`${name} statement.pdf`);
 }
