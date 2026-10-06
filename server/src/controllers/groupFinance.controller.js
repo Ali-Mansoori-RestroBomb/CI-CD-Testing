@@ -4,6 +4,7 @@ import { buildPnlReport } from '../services/pnl.service.js';
 import { buildGstReportData } from '../services/gstReport.service.js';
 import { computeCashFlow } from '../utils/cashFlow.js';
 import { resolveBranchWindow } from '../utils/branchWindow.js';
+import { dateRangeInTZ } from '../utils/dateRange.js';
 import Expense from '../models/Expense.js';
 import ExpenseCategory from '../models/ExpenseCategory.js';
 import { record, resolveActor } from '../services/chainAudit.service.js';
@@ -140,6 +141,18 @@ export async function getGroupGst(req, res, next) {
 export async function buildCashData(group, { from, to } = {}) {
   from = from ? String(from).trim() : null;
   to = to ? String(to).trim() : null;
+
+  // Head-office window: defaults BOTH ends to today (Asia/Kolkata) when omitted — the
+  // same "today" default resolveBranchWindow applies per branch — so the client's
+  // default call (no from/to) doesn't compare a today-scoped branch total against an
+  // all-time head-office figure. dateRangeInTZ also validates the format (throws a 400
+  // RangeError for anything that isn't YYYY-MM-DD) BEFORE any branch is queried, so a
+  // malformed date 400s the whole request the same way for head office and branches
+  // alike — never an Invalid Date silently reaching headOfficeSupplierOut's $match.
+  const todayYmd = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  const hoStart = dateRangeInTZ(from || todayYmd, 'Asia/Kolkata').start;
+  const hoEnd = dateRangeInTZ(to || todayYmd, 'Asia/Kolkata').end;
+
   const rows = await forEachBranch(group, async (r) => {
     const { start, end } = resolveBranchWindow(r, from, to);
     return computeCashFlow(r._id, { start, end });
@@ -161,10 +174,7 @@ export async function buildCashData(group, { from, to } = {}) {
   combined.netCash = r2(combined.cashSales + combined.cashInDeposit - combined.cashOutExpense - combined.cashOutWithdrawal - combined.cashOutSupplier);
 
   // Head-office supplier payments (groupId-scoped) are not part of any branch's netCash.
-  const headOffice = await headOfficeSupplierOut(group._id, {
-    from: from ? new Date(`${from}T00:00:00+05:30`) : null,
-    to: to ? new Date(new Date(`${to}T00:00:00+05:30`).getTime() + 86400000) : null,
-  });
+  const headOffice = await headOfficeSupplierOut(group._id, { from: hoStart, to: hoEnd });
   return { range: { from, to }, combined, branches, headOffice };
 }
 

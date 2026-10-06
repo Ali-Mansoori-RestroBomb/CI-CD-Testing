@@ -1,5 +1,11 @@
 import mongoose from 'mongoose';
 import SupplierPayment from '../../models/SupplierPayment.js';
+// Registered here (not just imported wherever a caller happens to also need it) because
+// .populate('supplierId', 'name') below needs the Supplier schema on this connection —
+// a standalone caller like scripts/rebase-drawer-boundary.js (imports only ShiftReport,
+// Restaurant, buildCloseReportFields) never imports Supplier itself, and would throw
+// MissingSchemaError the first time a SupplierPayment falls inside its window.
+import '../../models/Supplier.js';
 
 /**
  * Supplier payments as money movements, for every cash computation. Deliberately

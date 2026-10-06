@@ -6,7 +6,8 @@ import RestaurantGroup from '../../models/RestaurantGroup.js';
 import Restaurant from '../../models/Restaurant.js';
 import Order from '../../models/Order.js';
 import Expense from '../../models/Expense.js';
-import { getGroupCash } from '../groupFinance.controller.js';
+import SupplierPayment from '../../models/SupplierPayment.js';
+import { getGroupCash, buildCashData } from '../groupFinance.controller.js';
 
 let mongod;
 before(async () => { mongod = await MongoMemoryServer.create(); await mongoose.connect(mongod.getUri()); });
@@ -30,4 +31,28 @@ test('group cash-flow endpoint returns combined + per-branch for a 1-branch grou
   assert.equal(res.body.combined.cashSales, 500);
   assert.equal(res.body.branches.length, 1);
   assert.equal(res.body.branches[0].netCash, 350);
+});
+
+test('headOffice defaults to TODAY when from/to are omitted, but counts a wider explicit range', async () => {
+  const g = await RestaurantGroup.create({ name: 'HO', owner: { name: 'G', email: `ho${Date.now()}${Math.random()}@x.com`, phone: '9', passwordHash: 'h' }, branches: [] });
+  const now = new Date();
+  const threeDaysAgo = new Date(Date.now() - 3 * 24 * 3600_000);
+  // chainSupplierId-less head-office rows are fine here — only groupId/mode/amount matter.
+  await SupplierPayment.create({ groupId: g._id, chainSupplierId: new mongoose.Types.ObjectId(), amount: 500, mode: 'cash', paidAt: now });
+  await SupplierPayment.create({ groupId: g._id, chainSupplierId: new mongoose.Types.ObjectId(), amount: 300, mode: 'cash', paidAt: threeDaysAgo });
+
+  const todayOnly = await buildCashData(g, {});
+  assert.equal(todayOnly.headOffice.cash, 500, 'no from/to -> head office defaults to today only');
+
+  const ymd = (d) => d.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  const wide = await buildCashData(g, { from: ymd(threeDaysAgo), to: ymd(now) });
+  assert.equal(wide.headOffice.cash, 800, 'an explicit range spanning both days counts both payments');
+});
+
+test('a malformed date 400s the whole request — never reaches headOfficeSupplierOut as Invalid Date', async () => {
+  const g = await RestaurantGroup.create({ name: 'BadDate', owner: { name: 'G', email: `bd${Date.now()}${Math.random()}@x.com`, phone: '9', passwordHash: 'h' }, branches: [] });
+  await assert.rejects(
+    () => buildCashData(g, { from: 'not-a-date', to: 'not-a-date' }),
+    (err) => { assert.equal(err.status, 400); return true; },
+  );
 });

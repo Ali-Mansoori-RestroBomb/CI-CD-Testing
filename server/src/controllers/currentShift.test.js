@@ -12,7 +12,6 @@ before(async () => {
   ({ default: Order } = await import('../models/Order.js'));
   ({ default: Expense } = await import('../models/Expense.js'));
   ({ default: SupplierPayment } = await import('../models/SupplierPayment.js'));
-  await import('../models/Supplier.js'); // registered for supplierCashOut's populate('supplierId')
   await import('../models/ExpenseCategory.js'); // registered for entries[].category populate
   await import('../models/PurchaseOrder.js');   // registered for creditPOs populate
   ({ openShift, getCurrentShift, getDailyReport } = await import('./shift.controller.js'));
