@@ -8,6 +8,14 @@ const MODES = ['cash', 'upi', 'card', 'bank', 'credit'];
 const formatINR = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
 const fmtDate = (d) => { try { return new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }); } catch { return ''; } };
 
+const CREDIT_PILLS = { unpaid: ['Unpaid', 'bg-red-50 text-red-700 border-red-200'], part_paid: ['Part paid', 'bg-amber-50 text-amber-700 border-amber-200'], paid: ['Paid', 'bg-green-50 text-green-700 border-green-200'] };
+/** Credit bill status pill, or null for a non-credit row. */
+export function creditPill(e) {
+  if (e?.paymentMode !== 'credit' || (e?.type !== undefined && e.type !== 'expense')) return null;
+  const [label, cls] = CREDIT_PILLS[e.credit?.status || 'unpaid'];
+  return { label, cls };
+}
+
 export default function ExpenseLedger({ restaurantId, refreshKey, canManage = false }) {
   const [filters, setFilters] = useState({ from: '', to: '', type: '', paymentMode: '' });
   const [rows, setRows] = useState([]);
@@ -121,7 +129,10 @@ export default function ExpenseLedger({ restaurantId, refreshKey, canManage = fa
                     <td>{r.category?.name || '—'}</td>
                     <td>{r.paidTo || '—'}</td>
                     <td>{r.spentBy?.name || '—'}</td>
-                    <td className="uppercase">{r.paymentMode}</td>
+                    <td className="uppercase">
+                      {r.paymentMode}
+                      {(() => { const p = creditPill(r); return p ? <span className={`ml-1 rounded-full border px-2 py-0.5 text-[11px] font-medium ${p.cls}`}>{p.label}</span> : null; })()}
+                    </td>
                     <td className="text-right font-medium">{formatINR(r.amount)}</td>
                     <td className="text-right">
                       {canManage && (

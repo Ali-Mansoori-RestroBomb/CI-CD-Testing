@@ -71,6 +71,8 @@ export default function RecordExpenseForm({ restaurantId, categories, staff, def
   // (below) is unchanged when the flag is off.
   const restaurant = useRestaurant();
   const isV2 = restaurant?.flags?.inventoryV2 === true;
+  const creditOn = restaurant?.flags?.supplierCredit === true;
+  const [notice, setNotice] = useState('');
 
   useEffect(() => {
     if (!stockMode || !canStock || ingredients.length) return;
@@ -145,6 +147,14 @@ export default function RecordExpenseForm({ restaurantId, categories, staff, def
   const submit = async (e) => {
     if (e && e.preventDefault) e.preventDefault();
     setError('');
+    setNotice('');
+
+    // A credit purchase needs a saved supplier — the amount owed has to belong to someone.
+    // The server refuses this too (400), but catching it here avoids a round-trip.
+    if (creditOn && paymentMode === 'credit' && !supplierId) {
+      setError('Pick the supplier for a credit purchase');
+      return;
+    }
 
     // A date-only "today" string parses as UTC midnight (05:30 IST) — before the cash
     // drawer's open time — which would hide the entry from the live Cash Register and the
@@ -170,11 +180,12 @@ export default function RecordExpenseForm({ restaurantId, categories, staff, def
         if (!catId) { setError('Choose or type a category'); setSaving(false); return; }
         let receiptUrl = '';
         if (file) { const up = await uploadReceipt(restaurantId, file); receiptUrl = up.data?.url || ''; }
-        await createExpense(restaurantId, {
+        const { data: created } = await createExpense(restaurantId, {
           type: 'expense', occurredAt: occAt, paymentMode, notes: notes.trim(), receiptUrl,
           category: catId, subCategory: subCategory.trim(), paidTo: paidTo.trim(), spentBy: resolveSpentBy(), inventoryItems: items,
           ...(supplierId ? { supplierId } : {}),
         });
+        if (created?.approval?.status === 'pending') setNotice('Saved — waiting for approval');
         reset(); setStockMode(false);
         onCreated?.();
       } catch (err) {
@@ -215,7 +226,8 @@ export default function RecordExpenseForm({ restaurantId, categories, staff, def
         if (cashSource === null) { setSaving(false); return; } // owner declined
         body.cashSource = cashSource;
       }
-      await createExpense(restaurantId, body);
+      const { data: created } = await createExpense(restaurantId, body);
+      if (created?.approval?.status === 'pending') setNotice('Saved — waiting for approval');
       reset();
       onCreated?.();
     } catch (err) {
@@ -329,14 +341,19 @@ export default function RecordExpenseForm({ restaurantId, categories, staff, def
         </label>
 
         {!isDeposit && (
-          <VendorPicker
-            restaurantId={restaurantId}
-            label={stockMode ? 'Bought from' : 'Paid to'}
-            placeholder={stockMode ? 'Local market / shop' : 'Vendor / party'}
-            value={paidTo}
-            supplierId={supplierId}
-            onChange={({ name, supplierId: sid }) => { setPaidTo(name); setSupplierId(sid || null); }}
-          />
+          <div>
+            <VendorPicker
+              restaurantId={restaurantId}
+              label={stockMode ? 'Bought from' : 'Paid to'}
+              placeholder={stockMode ? 'Local market / shop' : 'Vendor / party'}
+              value={paidTo}
+              supplierId={supplierId}
+              onChange={({ name, supplierId: sid }) => { setPaidTo(name); setSupplierId(sid || null); }}
+            />
+            {creditOn && paymentMode === 'credit' && (
+              <p className="mt-1 text-xs text-gray-500">Credit purchases need a saved supplier, so the amount owed has someone to belong to.</p>
+            )}
+          </div>
         )}
 
         {!isDeposit && (
@@ -368,6 +385,7 @@ export default function RecordExpenseForm({ restaurantId, categories, staff, def
 
         <div className="sm:col-span-2">
           <Button type="submit" disabled={saving}>{saving ? 'Saving…' : (stockMode ? 'Save & add to stock' : 'Save entry')}</Button>
+          {notice && <p className="mt-2 text-sm text-amber-700">{notice}</p>}
         </div>
       </form>
     </Card>
