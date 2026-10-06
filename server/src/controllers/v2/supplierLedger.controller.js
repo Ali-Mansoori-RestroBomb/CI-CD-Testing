@@ -11,6 +11,14 @@ import { ledgerView, summaryRow } from '../../services/v2/supplierLedger.js';
 export const fail = (status, message) => Object.assign(new Error(message), { status });
 const YMD = /^\d{4}-\d{2}-\d{2}$/;
 
+/** True only for a real calendar date written YYYY-MM-DD (rejects 2026-02-31, 2026-13-45). */
+export function isRealYmd(s) {
+  if (!YMD.test(String(s))) return false;
+  const [y, m, d] = String(s).split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
 export async function restaurantTz(restaurantId) {
   const r = await Restaurant.findById(restaurantId).select('settings.timezone').lean();
   return r?.settings?.timezone || 'Asia/Kolkata';
@@ -26,7 +34,7 @@ function rangeOf(q, tz, { defaultMonth }) {
     from = `${today.slice(0, 8)}01`;
     to = today;
   }
-  for (const v of [from, to]) if (v && !YMD.test(String(v))) throw fail(400, 'That date is not valid');
+  for (const v of [from, to]) if (v && !isRealYmd(v)) throw fail(400, 'That date is not valid');
   if (from && to && from > to) throw fail(400, 'From date must be on or before to date');
   return {
     from: from ? dateRangeInTZ(String(from), tz).start : null,

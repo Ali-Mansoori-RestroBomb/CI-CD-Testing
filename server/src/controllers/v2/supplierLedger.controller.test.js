@@ -72,6 +72,10 @@ describe('supplier ledger endpoints', () => {
     assert.deepEqual([bad.statusCode, bad.body.error], [400, 'From date must be on or before to date']);
     const junk = await run(ctrl.supplierLedger, { params: { supplierId: String(s._id) }, query: { from: 'yesterday' } });
     assert.equal(junk.statusCode, 400);
+    for (const from of ['2026-02-31', '2026-13-45']) {
+      const impossible = await run(ctrl.supplierLedger, { params: { supplierId: String(s._id) }, query: { from } });
+      assert.deepEqual([impossible.statusCode, impossible.body.error], [400, 'That date is not valid']);
+    }
     const missing = await run(ctrl.supplierLedger, { params: { supplierId: String(new mongoose.Types.ObjectId()) } });
     assert.deepEqual([missing.statusCode, missing.body.error], [404, 'Supplier not found']);
   });
@@ -118,5 +122,19 @@ describe('supplier ledger endpoints', () => {
     await expense(s._id, { amount: 1000, paymentMode: 'cash', poId: po.insertedId, occurredAt: new Date('2026-09-02T06:00:00Z') });
     const after = await run(ctrl.supplierLedger, { params: { supplierId: String(s._id) } });
     assert.deepEqual([after.body.balance, after.body.advance, after.body.overdue], [0, 0, 0]);
+  });
+
+  it('loader leaves out voided, rejected and non-expense Expenses and unposted bills', async () => {
+    const s = await Supplier.create({ restaurantId: RID, name: 'A' });
+    await expense(s._id, { amount: 100 });
+    await expense(s._id, { amount: 200, voided: { isVoided: true } });
+    await expense(s._id, { amount: 300, approval: { status: 'rejected' } });
+    await expense(s._id, { amount: 400, type: 'withdrawal' });
+    await expense(s._id, { amount: 500, type: 'deposit' });
+    await postedBill(s._id, { invoiceNumber: 'D-1', status: 'draft', postedAt: null });
+    const r = await run(ctrl.supplierLedger, { params: { supplierId: String(s._id) } });
+    assert.deepEqual(r.body.entries.map((e) => [e.kind, e.credit]), [['payment', 100]]);
+    assert.equal(r.body.closingBalance, -100);
+    assert.deepEqual(r.body.bills, []);
   });
 });
