@@ -121,4 +121,51 @@ describe('chain supplier credit', () => {
     const full = res(); await ctrl.listChainSuppliers(req(), full, next);
     assert.equal(full.body.enabled, false);
   });
+  const link2 = () => ({ name: 'Hyperpure', links: [{ restaurantId: String(r1._id), supplierId: String(s1._id) }, { restaurantId: String(r2._id), supplierId: String(s2._id) }] });
+
+  it('refuses to void a head-office payment that reached a view-only branch', async () => {
+    const c = res(); await ctrl.createChainSupplier(req({ body: link2() }), c, next);
+    const p = res(); await ctrl.createChainPayment(req({ body: { chainSupplierId: String(c.body._id), amount: 150, mode: 'bank' } }), p, next);
+    assert.equal(p.statusCode, 201);
+    await RestaurantGroup.updateOne({ _id: g._id, 'branches.restaurantId': r2._id }, { $set: { 'branches.$.access': 'view' } });
+    const v = res(); await ctrl.voidChainPayment(req({ params: { id: String(p.body._id) }, body: { reason: 'x' } }), v, next);
+    assert.equal(v.statusCode, 403);
+    assert.equal((await SupplierPayment.findById(p.body._id).lean()).voided?.isVoided, false);
+  });
+
+  it('edit: unlink one outlet, rename; links not re-validated against the flag when kept', async () => {
+    const c = res(); await ctrl.createChainSupplier(req({ body: link2() }), c, next);
+    const id = String(c.body._id);
+    await Restaurant.updateOne({ _id: r2._id }, { $set: { 'flags.supplierCredit': false } });
+    // Keep r2's existing link (flag now off), drop r1's: allowed, it's not a new link.
+    const u = res(); await ctrl.updateChainSupplier(req({ params: { id }, body: { name: 'HP', links: [{ restaurantId: String(r2._id), supplierId: String(s2._id) }] } }), u, next);
+    assert.equal(u.statusCode, 200);
+    assert.equal(u.body.name, 'HP');
+    assert.deepEqual(u.body.links.map((l) => String(l.supplierId)), [String(s2._id)]);
+    // Unlinking everything without deactivating is refused.
+    const e = res(); await ctrl.updateChainSupplier(req({ params: { id }, body: { links: [] } }), e, next);
+    assert.equal(e.statusCode, 400);
+  });
+
+  it('deactivating clears its links so the same outlet supplier can be linked again', async () => {
+    const c = res(); await ctrl.createChainSupplier(req({ body: link2() }), c, next);
+    const d = res(); await ctrl.updateChainSupplier(req({ params: { id: String(c.body._id) }, body: { isActive: false } }), d, next);
+    assert.equal(d.statusCode, 200);
+    assert.equal(d.body.isActive, false);
+    assert.deepEqual(d.body.links, []);
+    const again = res(); await ctrl.createChainSupplier(req({ body: link2() }), again, next);
+    assert.equal(again.statusCode, 201);
+    const l = res(); await ctrl.listChainSuppliers(req(), l, next);
+    assert.equal(l.body.chainSuppliers.length, 1);
+  });
+
+  it('suggestions also list every unlinked outlet supplier per branch, for linking by hand', async () => {
+    const c = res(); await ctrl.createChainSupplier(req({ body: { name: 'Hyperpure', links: [{ restaurantId: String(r1._id), supplierId: String(s1._id) }] } }), c, next);
+    const r = res(); await ctrl.getSuggestions(req(), r, next);
+    const byBranch = Object.fromEntries(r.body.available.map((b) => [b.branchName, b.suppliers.map((x) => x.name.trim().toLowerCase()).sort()]));
+    assert.deepEqual(byBranch, { Virar: ['local vendor'], Evershine: ['hyperpure', 'local vendor'] });
+    // A hand-picked link of differently-named suppliers is accepted.
+    const m = res(); await ctrl.createChainSupplier(req({ body: { name: 'Locals', links: [{ restaurantId: String(r1._id), supplierId: String(local1._id) }, { restaurantId: String(r2._id), supplierId: String(s2._id) }] } }), m, next);
+    assert.equal(m.statusCode, 201);
+  });
 });

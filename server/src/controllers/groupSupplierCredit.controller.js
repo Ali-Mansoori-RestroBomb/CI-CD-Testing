@@ -30,13 +30,21 @@ async function loadContext(req) {
   return { group, branches, branchIds: branches.map((b) => String(b._id)), nameOf: new Map(branches.map((b) => [String(b._id), b.name])), fullAccess };
 }
 
-/** Validate + normalise `links` against the caller's chain, never against the whole DB. */
-async function cleanLinks(ctx, links) {
+/**
+ * Validate + normalise `links` against the caller's chain, never against the whole DB.
+ * `keep` = links this chain supplier already has: keeping one (i.e. unlinking its
+ * siblings) is not a new link, so it is not re-checked against today's flag — a
+ * branch switched off after linking must not make the rest impossible to unlink.
+ */
+async function cleanLinks(ctx, links, keep = []) {
   if (!Array.isArray(links) || !links.length) throw new ServiceError(400, 'Pick at least one outlet supplier');
+  const kept = new Set(keep.map((l) => `${l.restaurantId}|${l.supplierId}`));
+  const groupBranches = new Set(ctx.group.branches.map((b) => String(b.restaurantId)));
   const out = [];
   for (const l of links) {
     if (!mongoose.Types.ObjectId.isValid(String(l.restaurantId)) || !mongoose.Types.ObjectId.isValid(String(l.supplierId))) throw new ServiceError(400, 'Invalid supplier link');
-    if (!ctx.branchIds.includes(String(l.restaurantId))) throw new ServiceError(400, 'That outlet is not in your chain or has supplier credit off');
+    const isKept = kept.has(`${l.restaurantId}|${l.supplierId}`) && groupBranches.has(String(l.restaurantId));
+    if (!isKept && !ctx.branchIds.includes(String(l.restaurantId))) throw new ServiceError(400, 'That outlet is not in your chain or has supplier credit off');
     const ok = await Supplier.exists({ _id: l.supplierId, restaurantId: l.restaurantId });
     if (!ok) throw new ServiceError(400, 'That supplier does not belong to that outlet');
     out.push({ restaurantId: oid(l.restaurantId), supplierId: oid(l.supplierId) });
@@ -113,7 +121,16 @@ export async function getSuggestions(req, res, next) {
       groups.get(k).links.push({ restaurantId: String(s.restaurantId), supplierId: String(s._id), branchName: ctx.nameOf.get(String(s.restaurantId)) || '' });
     }
     const suggestions = [...groups.values()].filter((g) => new Set(g.links.map((l) => l.restaurantId)).size >= 2);
-    res.json({ suggestions });
+    // Every unlinked outlet supplier, by branch — for linking by hand when the
+    // names don't match ("Hyperpure" at one outlet, "HP Foods" at another).
+    const available = ctx.branches.map((b) => ({
+      restaurantId: String(b._id),
+      branchName: b.name || '',
+      suppliers: sups.filter((x) => String(x.restaurantId) === String(b._id) && !taken.has(String(x._id)))
+        .map((x) => ({ supplierId: String(x._id), name: x.name }))
+        .sort((a, z) => a.name.localeCompare(z.name)),
+    })).filter((b) => b.suppliers.length);
+    res.json({ suggestions, available });
   } catch (err) { fail(res, next, err); }
 }
 
@@ -137,10 +154,20 @@ export async function createChainSupplier(req, res, next) {
 export async function updateChainSupplier(req, res, next) {
   try {
     const ctx = await loadContext(req);
+    if (!mongoose.Types.ObjectId.isValid(String(req.params.id))) throw new ServiceError(400, 'Invalid id');
+    const current = await ChainSupplier.findOne({ _id: req.params.id, groupId: ctx.group._id }).lean();
+    if (!current) throw new ServiceError(404, 'Supplier not found');
     const set = {};
     if (req.body?.name != null) { const n = String(req.body.name).trim(); if (!n) throw new ServiceError(400, 'Name the supplier'); set.name = n; }
-    if (req.body?.links != null) set.links = await cleanLinks(ctx, req.body.links);
     if (typeof req.body?.isActive === 'boolean') set.isActive = req.body.isActive;
+    if (set.isActive === false) {
+      // Deactivated: drop its links so the unique (group, links.supplierId) index
+      // never blocks linking those outlet suppliers again. Past head-office
+      // payments keep their allocations (spec §4.3).
+      set.links = [];
+    } else if (req.body?.links != null) {
+      set.links = await cleanLinks(ctx, req.body.links, current.links.map((l) => ({ restaurantId: String(l.restaurantId), supplierId: String(l.supplierId) })));
+    }
     try {
       const doc = await ChainSupplier.findOneAndUpdate({ _id: req.params.id, groupId: ctx.group._id }, { $set: set }, { new: true }).lean();
       if (!doc) throw new ServiceError(404, 'Supplier not found');
@@ -216,7 +243,14 @@ export async function createChainPayment(req, res, next) {
 
 export async function voidChainPayment(req, res, next) {
   try {
-    await loadContext(req);
+    const ctx = await loadContext(req);
+    if (!mongoose.Types.ObjectId.isValid(String(req.params.id))) throw new ServiceError(400, 'Invalid id');
+    // Voiding puts money back on every bill it paid — a view-only branch's bills
+    // included — so it needs the same full access paying it did.
+    const target = await SupplierPayment.findOne({ _id: req.params.id, groupId: ctx.group._id }).select('allocations').lean();
+    if (target && target.allocations.some((a) => !ctx.fullAccess.has(String(a.restaurantId)))) {
+      throw new ServiceError(403, 'This payment paid bills at an outlet that is view-only for your chain account');
+    }
     const actor = await resolveActor(req);
     const userId = req.user?.id && mongoose.Types.ObjectId.isValid(req.user.id) ? oid(req.user.id) : null;
     const doc = await voidPayment({ paymentId: req.params.id, scope: { groupId: String(req.user.groupId) }, actor: { userId, name: actor.name }, reason: req.body?.reason });
