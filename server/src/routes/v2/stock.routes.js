@@ -15,6 +15,7 @@ import * as purchasing from '../../controllers/v2/purchasing.controller.js';
 import * as purchaseReceive from '../../controllers/v2/purchaseReceive.controller.js';
 import { requireSupplierBillsV2 } from '../../middleware/requireSupplierBillsV2.js';
 import * as bills from '../../controllers/v2/bills.controller.js';
+import * as supplierLedger from '../../controllers/v2/supplierLedger.controller.js';
 import * as reports from '../../controllers/v2/reports.controller.js';
 
 /**
@@ -104,6 +105,10 @@ router.get('/purchasing/orders/:poId/timeline', ...purchasingGuards, purchasing.
 // Supplier bills ship DARK (spec 2026-10-05 §9). `/bills/config` is declared
 // before `/bills/:billId` so "config" is never read as a bill id.
 const billGuards = [...guards, requireSupplierBillsV2];
+// Supplier ledger (spec §15.3). Static `/suppliers/summary` sits beside
+// `/suppliers/:supplierId/*` safely: no GET `/suppliers/:supplierId` exists.
+router.get('/suppliers/summary', ...billGuards, supplierLedger.suppliersSummary);
+router.get('/suppliers/:supplierId/ledger', ...billGuards, supplierLedger.supplierLedger);
 router.get('/bills/config', ...billGuards, bills.billsConfig);
 router.get('/bills', ...billGuards, bills.listBills);
 router.post('/bills', ...billGuards, bills.createBill);
