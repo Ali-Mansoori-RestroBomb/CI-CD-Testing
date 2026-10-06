@@ -76,6 +76,22 @@ describe('supplier payments on the daily report screen', () => {
     await waitFor(() => expect(screen.getByText(/Total Dining Sale/)).toBeTruthy());
     expect(screen.queryByText('− Paid to suppliers')).not.toBeInTheDocument();
   });
+
+  it('shows the Digital block for a cash-only day whose only digital activity is a supplier payment', async () => {
+    getDailyReport.mockResolvedValue({
+      data: {
+        ...base,
+        cash: { ...base.cash, supplierPayments: 0 },
+        supplierPayments: [],
+        digital: { upiSales: 0, cardSales: 0, onlineSales: 0, salesIn: 0, expenses: 0, withdrawals: 0, supplierPayments: 650, netToBank: -650 },
+      },
+    });
+    render(<DailyReport rid="r1" onClose={() => {}} />);
+    await waitFor(() => expect(screen.getByText(/Total Dining Sale/)).toBeTruthy());
+    expect(screen.getByText(/Digital \(UPI \/ Card\)/)).toBeInTheDocument();
+    expect(screen.getByText('− Paid to suppliers (digital)')).toBeInTheDocument();
+    expect(screen.getByText('₹650')).toBeInTheDocument();
+  });
 });
 
 describe('supplier payments in the daily report PDF sections', () => {
@@ -107,5 +123,22 @@ describe('supplier payments in the daily report PDF sections', () => {
     const cash = dailyReportSections(noPayments).find((s) => s.title === 'Cash');
     expect(cash.rows.map((r) => r[0])).not.toContain('- Paid to suppliers');
     expect(dailyReportSections(noPayments).find((s) => s.title === 'Supplier payments')).toBeUndefined();
+  });
+
+  it('includes the Digital section for a cash-only day whose only digital activity is a supplier payment', () => {
+    const cashOnlyWithDigitalSupplierPayment = {
+      ...base,
+      cash: { ...base.cash, supplierPayments: 0 },
+      supplierPayments: [],
+      digital: { upiSales: 0, cardSales: 0, onlineSales: 0, salesIn: 0, expenses: 0, withdrawals: 0, supplierPayments: 650, netToBank: -650 },
+    };
+    const digital = dailyReportSections(cashOnlyWithDigitalSupplierPayment).find((s) => s.title === 'Digital (UPI / Card)');
+    expect(digital).toBeTruthy();
+    expect(digital.rows).toContainEqual(['- Paid to suppliers (digital)', 'Rs. 650']);
+  });
+
+  it('places the Supplier payments section right after Cash, matching the on-screen order', () => {
+    const titles = dailyReportSections(base).map((s) => s.title);
+    expect(titles.indexOf('Supplier payments')).toBe(titles.indexOf('Cash') + 1);
   });
 });

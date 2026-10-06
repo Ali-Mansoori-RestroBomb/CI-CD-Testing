@@ -118,7 +118,7 @@ function reportHtml(r) {
           <thead><tr><th colspan="2">Supplier payments</th></tr></thead>
           <tbody>${spRows}</tbody>
         </table>` : ''}
-        ${(d.salesIn || d.expenses || d.withdrawals) ? `<table>
+        ${(d.salesIn || d.expenses || d.withdrawals || d.supplierPayments) ? `<table>
           <thead><tr><th colspan="2">Digital (UPI / Card)</th></tr></thead>
           <tbody>
             ${row('UPI collected', money(d.upiSales))}

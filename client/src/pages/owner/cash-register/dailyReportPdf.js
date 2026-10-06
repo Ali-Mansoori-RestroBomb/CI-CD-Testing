@@ -80,6 +80,15 @@ export function dailyReportSections(report) {
   }
   out.push({ title: 'Cash', rows: cash });
 
+  if ((r.supplierPayments || []).length) {
+    const rows = r.supplierPayments.map((p) => {
+      const mode = p.mode && p.mode !== 'cash' ? ` [${String(p.mode).toUpperCase()}]` : '';
+      const reserve = p.fromReserve ? ' (from reserve)' : '';
+      return [`   ${p.name}${mode}${reserve}`, rs(p.amount)];
+    });
+    out.push({ title: 'Supplier payments', rows });
+  }
+
   const expRows = [];
   for (const g of r.expenses?.groups || []) {
     expRows.push([g.category, '']);
@@ -99,15 +108,6 @@ export function dailyReportSections(report) {
     out.push({ title: 'Personal use', rows });
   }
 
-  if ((r.supplierPayments || []).length) {
-    const rows = r.supplierPayments.map((p) => {
-      const mode = p.mode && p.mode !== 'cash' ? ` [${String(p.mode).toUpperCase()}]` : '';
-      const reserve = p.fromReserve ? ' (from reserve)' : '';
-      return [`   ${p.name}${mode}${reserve}`, rs(p.amount)];
-    });
-    out.push({ title: 'Supplier payments', rows });
-  }
-
   if ((inc.total?.count || 0) > 0) {
     const rows = [];
     for (const l of inc.lines || []) {
@@ -118,7 +118,7 @@ export function dailyReportSections(report) {
     out.push({ title: 'Bogus punch (not sales)', rows });
   }
 
-  if (d.salesIn || d.expenses || d.withdrawals) {
+  if (d.salesIn || d.expenses || d.withdrawals || d.supplierPayments) {
     const rows = [['UPI collected', rs(d.upiSales)], ['Card collected', rs(d.cardSales)]];
     if (d.onlineSales > 0) rows.push(['Online collected', rs(d.onlineSales)]);
     rows.push(['Digital collected', rs(d.salesIn)]);
