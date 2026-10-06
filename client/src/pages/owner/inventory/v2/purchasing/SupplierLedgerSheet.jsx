@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import SheetShell from '../SheetShell.jsx';
 import { supplierLedger, supplierLedgerCsv } from '../../../../../api/suppliersV2.js';
@@ -16,14 +16,23 @@ export default function SupplierLedgerSheet({ rid, supplierId, supplierName, onC
   const [voiding, setVoiding] = useState(null);
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const seq = useRef(0); // only the latest request may write state
 
   const load = useCallback(async () => {
+    const id = ++seq.current;
     setError('');
+    setLoading(true);
     try {
       const { data } = await supplierLedger(rid, supplierId, range);
+      if (id !== seq.current) return;
       setView(data);
     } catch (err) {
+      if (id !== seq.current) return;
+      setView(null);
       setError(err?.response?.data?.error || 'Could not load the ledger');
+    } finally {
+      if (id === seq.current) setLoading(false);
     }
   }, [rid, supplierId, range]);
 
@@ -82,9 +91,9 @@ export default function SupplierLedgerSheet({ rid, supplierId, supplierName, onC
       </div>
 
       {error && <p role="alert" className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
-      {!view && !error && <p className="mt-3 text-sm text-slate-500">Loading…</p>}
+      {loading && <p className="mt-3 text-sm text-slate-500">Loading…</p>}
 
-      {view && (
+      {view && !loading && (
         <>
           <p className="mt-3 text-sm text-slate-700">
             <span className="font-medium">{view.balance >= 0 ? `Owe ${money(view.balance)}` : `Advance ${money(-view.balance)}`}</span>
@@ -123,7 +132,9 @@ export default function SupplierLedgerSheet({ rid, supplierId, supplierName, onC
                     <td className="py-2 text-right tabular-nums">{money(e.balance)}</td>
                     <td className="py-2 pl-2 text-right">
                       {e.kind === 'payment' && e.ref?.expenseId && !e.voided && (
-                        <button type="button" onClick={() => setVoiding(e.ref.expenseId)} className="text-xs text-red-700 underline">Void payment</button>
+                        <button type="button" onClick={() => setVoiding(e.ref.expenseId)}
+                                aria-label={`Void payment of ${money(e.credit)} on ${day(e.at)}`}
+                                className="min-h-[44px] px-2 text-xs text-red-700 underline">Void payment</button>
                       )}
                     </td>
                   </tr>

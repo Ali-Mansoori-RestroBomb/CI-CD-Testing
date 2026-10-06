@@ -24,6 +24,8 @@ const wrap = (ui) => render(<MemoryRouter>{ui}</MemoryRouter>);
 
 beforeEach(() => {
   vi.clearAllMocks();
+  axiosInstance.get.mockReset();
+  axiosInstance.get.mockResolvedValue({ data: [] });
   mockUseRestaurant.mockReturnValue({ _id: 'r1', flags: { inventoryV2: true, purchasingV2: true } });
   api.listOrders.mockResolvedValue({ data: { orders: [] } });
 });
@@ -648,6 +650,19 @@ describe('Suppliers — ledger (#13)', () => {
     expect(screen.getByText('₹400 overdue')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Ledger for Anand' }));
     expect(await screen.findByText('Closing balance')).toBeTruthy();
+  });
+});
+
+describe('Suppliers — ledger off', () => {
+  it('without supplierBillsV2 no summary request is made and no Ledger button renders', async () => {
+    mockUseRestaurant.mockReturnValue({ _id: 'r1', flags: { inventoryV2: true, purchasingV2: true } });
+    axiosInstance.get.mockImplementation((url) => Promise.resolve({
+      data: url.endsWith('/suppliers') ? { suppliers: [{ _id: 's1', name: 'Anand', leadTimeDays: 1 }] } : {},
+    }));
+    wrap(<OrderSuppliesV2 initialTab="suppliers" />);
+    expect(await screen.findByText('Anand')).toBeTruthy();
+    expect(axiosInstance.get.mock.calls.some(([u]) => String(u).endsWith('/suppliers/summary'))).toBe(false);
+    expect(screen.queryByRole('button', { name: /^Ledger for/ })).toBeNull();
   });
 });
 
