@@ -45,6 +45,11 @@ async function cleanLinks(ctx, links) {
 export async function listChainSuppliers(req, res, next) {
   try {
     const ctx = await loadContext(req);
+    // `enabled` = some branch has flags.supplierCredit on (spec §9: the chain's
+    // Suppliers/Purchases tabs show only then). `?enabledOnly=1` is the cheap probe
+    // the finance page makes on mount — no dues aggregation.
+    const enabled = ctx.branchIds.length > 0;
+    if (req.query?.enabledOnly === '1' || req.query?.enabledOnly === 1) return res.json({ enabled });
     const [chain, dues, sups] = await Promise.all([
       ChainSupplier.find({ groupId: ctx.group._id, isActive: true }).lean(),
       supplierDues({ restaurantIds: ctx.branchIds }),
@@ -67,7 +72,7 @@ export async function listChainSuppliers(req, res, next) {
     const unlinked = dues
       .filter((d) => d.due > 0 && !linked.has(`${d.restaurantId}|${d.supplierId}`))
       .map((d) => ({ restaurantId: d.restaurantId, branchName: ctx.nameOf.get(d.restaurantId) || '', supplierId: d.supplierId, name: d.supplierId ? (supName.get(d.supplierId) || 'Supplier') : 'No supplier', due: d.due }));
-    res.json({ chainSuppliers, unlinked });
+    res.json({ enabled, chainSuppliers, unlinked });
   } catch (err) { fail(res, next, err); }
 }
 

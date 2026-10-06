@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { getChainSuppliers } from '../../api/supplierCredit.js';
 import PnlTab from '../../components/group/finance/PnlTab.jsx';
 import GstTab from '../../components/group/finance/GstTab.jsx';
 import CashTab from '../../components/group/finance/CashTab.jsx';
@@ -54,14 +55,15 @@ function CalendarIcon() {
   );
 }
 
-// Tabs are listed here so later tasks can restyle/extend entries.
+// Tabs are listed here so later tasks can restyle/extend entries. `creditOnly`
+// tabs show only when some branch has flags.supplierCredit on (spec §9).
 const TABS = [
   { key: 'pnl', label: 'P&L', Component: PnlTab },
   { key: 'gst', label: 'GST', Component: GstTab },
   { key: 'cash', label: 'Cash', Component: CashTab },
   { key: 'approvals', label: 'Approvals', Component: ApprovalsTab },
-  { key: 'suppliers', label: 'Suppliers', Component: SuppliersTab },
-  { key: 'purchases', label: 'Purchases', Component: PurchasesTab },
+  { key: 'suppliers', label: 'Suppliers', Component: SuppliersTab, creditOnly: true },
+  { key: 'purchases', label: 'Purchases', Component: PurchasesTab, creditOnly: true },
   { key: 'targets', label: 'Targets', Component: TargetsTab },
 ];
 
@@ -76,6 +78,16 @@ export default function GroupFinance() {
   const [preset, setPreset] = useState('today');
   const [custom, setCustom] = useState({ from: '', to: '' });
   const [customOpen, setCustomOpen] = useState(false);
+  const [creditOn, setCreditOn] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    getChainSuppliers({ enabledOnly: 1 })
+      .then((r) => { if (live) setCreditOn(r?.enabled === true); })
+      .catch(() => { if (live) setCreditOn(false); });
+    return () => { live = false; };
+  }, []);
+  const tabs = TABS.filter((t) => !t.creditOnly || creditOn);
 
   const usingCustom = customOpen && custom.from && custom.to;
   const range = usingCustom ? custom : presetRange(preset);
@@ -85,7 +97,7 @@ export default function GroupFinance() {
   const seg = (on) =>
     `rounded-md px-3 py-1.5 text-xs font-medium transition ${on ? 'bg-ledger-ink text-white shadow-sm' : 'text-ledger-muted hover:text-ledger-ink'}`;
 
-  const activeTabDef = TABS.find((t) => t.key === tab) || TABS[0];
+  const activeTabDef = tabs.find((t) => t.key === tab) || tabs[0];
   const ActiveTab = activeTabDef.Component;
 
   return (
@@ -124,8 +136,8 @@ export default function GroupFinance() {
         {/* ledger tab strip */}
         <div className="mt-5 border-b border-ledger-line">
           <div className="-mb-px flex flex-wrap gap-x-1 gap-y-0">
-            {TABS.map(({ key, label }) => {
-              const on = tab === key;
+            {tabs.map(({ key, label }) => {
+              const on = activeTabDef.key === key;
               return (
                 <button key={key} type="button" onClick={() => setTab(key)}
                   className={`relative inline-flex items-center gap-1.5 border-b-2 px-3 py-2.5 text-sm font-medium transition ${on ? 'border-ledger-brand text-ledger-ink' : 'border-transparent text-ledger-faint hover:text-ledger-muted'}`}>
@@ -137,7 +149,7 @@ export default function GroupFinance() {
         </div>
 
         {/* active tab */}
-        <div className="mt-5" key={`${tab}-${range.from}-${range.to}`}>
+        <div className="mt-5" key={`${activeTabDef.key}-${range.from}-${range.to}`}>
           <ActiveTab range={range} />
         </div>
 

@@ -13,7 +13,7 @@ export const applySupplierAdvance = (rid, id) => d(axios.post(`/restaurants/${ri
 export const getPurchases = (rid, params = {}) => d(axios.get(`/restaurants/${rid}/expenses/purchases`, { params }));
 
 // Chain console
-export const getChainSuppliers = () => d(axios.get('/group/finance/chain-suppliers'));
+export const getChainSuppliers = (params = {}) => d(axios.get('/group/finance/chain-suppliers', { params }));
 export const getChainSupplierSuggestions = () => d(axios.get('/group/finance/chain-suppliers/suggestions'));
 export const createChainSupplier = (body) => d(axios.post('/group/finance/chain-suppliers', body));
 export const updateChainSupplier = (id, body) => d(axios.patch(`/group/finance/chain-suppliers/${id}`, body));

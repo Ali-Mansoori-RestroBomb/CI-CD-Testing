@@ -112,4 +112,13 @@ describe('chain supplier credit', () => {
     assert.ok(row, 'expected an audit row for the update');
     assert.equal(row.target.type, 'chain_supplier');
   });
+  it('says whether any branch has supplier credit on (enabledOnly probe)', async () => {
+    const r = res(); await ctrl.listChainSuppliers(req({ query: { enabledOnly: '1' } }), r, next);
+    assert.deepEqual(r.body, { enabled: true });
+    await Restaurant.updateMany({}, { $set: { 'flags.supplierCredit': false } });
+    const off = res(); await ctrl.listChainSuppliers(req({ query: { enabledOnly: '1' } }), off, next);
+    assert.deepEqual(off.body, { enabled: false });
+    const full = res(); await ctrl.listChainSuppliers(req(), full, next);
+    assert.equal(full.body.enabled, false);
+  });
 });
