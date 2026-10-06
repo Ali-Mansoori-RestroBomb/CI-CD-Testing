@@ -66,4 +66,27 @@ describe('credit approval', () => {
     const b = res(); await ctrl.approveExpense({ ...req({}), params: { restaurantId: String(rest._id), id: String(n._id) } }, b, next);
     assert.equal(b.statusCode, 403);
   });
+  it('flag off: a manager may not approve, reject or list credit entries (owner-only, as before)', async () => {
+    await Restaurant.updateOne({ _id: rest._id }, { $set: { 'flags.supplierCredit': false } });
+    const c = await Expense.create({ restaurantId: rest._id, type: 'expense', amount: 10, paymentMode: 'credit', approval: { status: 'pending' } });
+    const a = res(); await ctrl.approveExpense({ ...req({}), params: { restaurantId: String(rest._id), id: String(c._id) } }, a, next);
+    assert.equal(a.statusCode, 403);
+    const j = res(); await ctrl.rejectExpense({ ...req({}), params: { restaurantId: String(rest._id), id: String(c._id) } }, j, next);
+    assert.equal(j.statusCode, 403);
+    const l = res(); await ctrl.listPending(req({}), l, next);
+    assert.equal(l.statusCode, 403);
+    assert.equal((await Expense.findById(c._id).lean()).approval.status, 'pending');
+    // The owner is unaffected.
+    const o = res(); await ctrl.listPending(req({}, 'owner'), o, next);
+    assert.equal(o.statusCode, 200);
+    assert.equal(o.body.expenses.length, 1);
+  });
+
+  it('flag on: a manager lists only credit entries', async () => {
+    await Expense.create({ restaurantId: rest._id, type: 'expense', amount: 10, paymentMode: 'credit', approval: { status: 'pending' } });
+    await Expense.create({ restaurantId: rest._id, type: 'expense', amount: 5000, paymentMode: 'cash', approval: { status: 'pending' } });
+    const l = res(); await ctrl.listPending(req({}), l, next);
+    assert.equal(l.statusCode, 200);
+    assert.deepEqual(l.body.expenses.map((e) => e.paymentMode), ['credit']);
+  });
 });

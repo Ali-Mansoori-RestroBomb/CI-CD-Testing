@@ -635,12 +635,15 @@ export async function archiveCategory(req, res, next) {
 async function decide(req, res, next, status) {
   try {
     const restaurantId = assertAccess(req);
-    // Owner decides anything; a manager decides CREDIT bills only (supplier credit).
+    // Owner decides anything; a manager decides CREDIT bills only, and only where
+    // supplier credit is on — a flag-off outlet keeps the old owner-only rule.
     const role = req.user?.role || '';
     if (role !== 'owner') {
       const target = await Expense.findOne({ _id: req.params.id, restaurantId }).select('paymentMode type').lean();
       const isCreditBill = target?.paymentMode === 'credit' && target?.type === 'expense';
-      if (!(role === 'manager' && isCreditBill)) return res.status(403).json({ error: 'Only the owner can decide this entry' });
+      if (!(role === 'manager' && isCreditBill && await isSupplierCredit(restaurantId))) {
+        return res.status(403).json({ error: 'Only the owner can decide this entry' });
+      }
     }
     const updated = await Expense.findOneAndUpdate(
       { _id: req.params.id, restaurantId, 'approval.status': 'pending', 'voided.isVoided': { $ne: true } },
@@ -668,6 +671,11 @@ export function rejectExpense(req, res, next) { return decide(req, res, next, 'r
 export async function listPending(req, res, next) {
   try {
     const restaurantId = assertAccess(req);
+    // A manager reaches this route only for supplier credit; with the flag off the
+    // queue is owner-only, exactly as it was before the feature.
+    if (req.user?.role !== 'owner' && !(await isSupplierCredit(restaurantId))) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
     const managerOnlyCredit = req.user?.role !== 'owner' ? { paymentMode: 'credit', type: 'expense' } : {};
     const rows = await Expense.find({ restaurantId, 'approval.status': 'pending', 'voided.isVoided': { $ne: true }, ...managerOnlyCredit })
       .sort({ occurredAt: -1 }).limit(500) // pending queues are small; cap defensively

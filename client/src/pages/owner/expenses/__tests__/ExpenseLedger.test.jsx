@@ -8,6 +8,7 @@ vi.mock('../../../../api/expenses.js', () => ({
 }));
 import { listExpenses, expensesSummary, voidExpense } from '../../../../api/expenses.js';
 import ExpenseLedger from '../ExpenseLedger.jsx';
+import { RestaurantProvider } from '../../../../context/RestaurantContext.jsx';
 
 const LIST = {
   data: {
@@ -67,5 +68,22 @@ describe('ExpenseLedger', () => {
     render(<ExpenseLedger restaurantId="r1" refreshKey={0} />);
     expect(await screen.findByText('Gas')).toBeInTheDocument();
     expect(screen.getByText(/pending/i)).toBeInTheDocument();
+  });
+  const CREDIT_ROW = { data: { expenses: [
+    { _id: 'e3', type: 'expense', amount: 300, occurredAt: '2026-06-08T05:00:00.000Z', category: { name: 'Dairy' }, paymentMode: 'credit', paidTo: 'Vasundhra', spentBy: { name: 'Sam' }, approval: { status: 'approved' }, voided: { isVoided: false } },
+  ], total: 1, page: 1, pages: 1 } };
+
+  it('flag off: a credit row shows no Unpaid pill', async () => {
+    listExpenses.mockResolvedValue(CREDIT_ROW);
+    render(<RestaurantProvider restaurant={{ flags: {} }}><ExpenseLedger restaurantId="r1" refreshKey={0} /></RestaurantProvider>);
+    expect(await screen.findByText('Dairy')).toBeInTheDocument();
+    expect(screen.queryByText('Unpaid')).not.toBeInTheDocument();
+  });
+
+  it('flag on: a credit row shows its Unpaid pill', async () => {
+    listExpenses.mockResolvedValue(CREDIT_ROW);
+    render(<RestaurantProvider restaurant={{ flags: { supplierCredit: true } }}><ExpenseLedger restaurantId="r1" refreshKey={0} /></RestaurantProvider>);
+    expect(await screen.findByText('Dairy')).toBeInTheDocument();
+    expect(screen.getByText('Unpaid')).toBeInTheDocument();
   });
 });

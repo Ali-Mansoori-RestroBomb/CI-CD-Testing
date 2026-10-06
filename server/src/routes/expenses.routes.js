@@ -42,7 +42,8 @@ router.get('/:restaurantId/expenses/summary', requireExpenseAccess, expensesSumm
 
 // Approvals — must appear before /:id routes. Settings stay owner-only; pending/approve/reject
 // let a manager through at the route layer too, since a manager may decide a supplier-credit
-// bill (controller-level `decide()` still refuses a manager on anything that isn't a credit bill).
+// bill. The controllers refuse a manager on anything that isn't a credit bill, and refuse a
+// manager outright (403, as the old owner-only route did) when flags.supplierCredit is off.
 router.get('/:restaurantId/expenses/pending', requireOwnerOrManager, listPending);
 router.get('/:restaurantId/expenses/settings', requireRestaurantOwner, getExpenseSettings);
 router.put('/:restaurantId/expenses/settings', requireRestaurantOwner, updateExpenseSettings);
