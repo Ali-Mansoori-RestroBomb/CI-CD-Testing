@@ -89,10 +89,16 @@ function csvGst(data) {
 }
 
 function csvCash(data) {
-  const rows = [csvRow(['Branch', 'Cash sales', 'Expenses', 'Withdrawals', 'Deposits', 'Net'])];
+  // "Paid to suppliers" is part of every branch's Net (buildCashData), so it needs
+  // its own column for a row to add up. Head-office supplier payments belong to no
+  // branch; their CASH gets its own line. (Head-office bank/UPI payments are not
+  // cash and stay out of this report, as they do on the Cash tab's Net.)
+  const rows = [csvRow(['Branch', 'Cash sales', 'Expenses', 'Withdrawals', 'Deposits', 'Paid to suppliers', 'Net'])];
   for (const b of data?.branches || []) {
-    rows.push(csvRow([b.name, b.cashSales ?? 0, b.cashOutExpense ?? 0, b.cashOutWithdrawal ?? 0, b.cashInDeposit ?? 0, b.netCash ?? 0]));
+    rows.push(csvRow([b.name, b.cashSales ?? 0, b.cashOutExpense ?? 0, b.cashOutWithdrawal ?? 0, b.cashInDeposit ?? 0, b.cashOutSupplier ?? 0, b.netCash ?? 0]));
   }
+  const hoCash = Number(data?.headOffice?.cash) || 0;
+  if (hoCash > 0) rows.push(csvRow(['Head office', 0, 0, 0, 0, hoCash, -hoCash]));
   return rows.join('\n') + '\n';
 }
 
