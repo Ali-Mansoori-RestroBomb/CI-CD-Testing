@@ -67,4 +67,29 @@ describe('RecordPaymentSheet', () => {
     fireEvent.change(screen.getByLabelText('Paid by'), { target: { value: 'cash' } });
     expect(screen.getByLabelText('Cash from').value).toBe('drawer');
   });
+  test('amount and Save stay disabled until the bills have loaded', async () => {
+    let resolveLedger;
+    mockGet.mockImplementation((url) => (url.includes('/expenses/categories')
+      ? Promise.resolve({ data: cats })
+      : new Promise((res) => { resolveLedger = res; })));
+    render(<RecordPaymentSheet rid="r1" supplierId="s1" supplierName="Anand" onClose={() => {}} onSaved={() => {}} />);
+    expect(screen.getByText('Loading bills…')).toBeTruthy();
+    expect(screen.getByLabelText('Amount paid').disabled).toBe(true);
+    expect(screen.getByRole('button', { name: 'Save payment' }).disabled).toBe(true);
+    resolveLedger({ data: ledger });
+    await screen.findByText(/A-1/);
+    expect(screen.getByLabelText('Amount paid').disabled).toBe(false);
+    expect(screen.getByRole('button', { name: 'Save payment' }).disabled).toBe(false);
+    expect(screen.queryByText('Loading bills…')).toBeNull();
+  });
+
+  test('when the bills fail to load the error shows and Save stays disabled', async () => {
+    mockGet.mockImplementation((url) => (url.includes('/expenses/categories')
+      ? Promise.resolve({ data: cats })
+      : Promise.reject({ response: { data: { error: 'Supplier not found' } } })));
+    render(<RecordPaymentSheet rid="r1" supplierId="s1" supplierName="Anand" onClose={() => {}} onSaved={() => {}} />);
+    expect(await screen.findByText('Supplier not found')).toBeTruthy();
+    expect(screen.getByLabelText('Amount paid').disabled).toBe(true);
+    expect(screen.getByRole('button', { name: 'Save payment' }).disabled).toBe(true);
+  });
 });

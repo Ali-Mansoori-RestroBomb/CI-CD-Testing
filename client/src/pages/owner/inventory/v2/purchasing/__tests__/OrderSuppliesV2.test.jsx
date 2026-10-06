@@ -653,6 +653,28 @@ describe('Suppliers — ledger (#13)', () => {
   });
 });
 
+describe('Suppliers — paying from the ledger', () => {
+  it('the ledger sheet steps aside while the payment sheet is open, and Esc returns to the ledger', async () => {
+    mockUseRestaurant.mockReturnValue({ _id: 'r1', flags: { inventoryV2: true, purchasingV2: true, supplierBillsV2: true } });
+    axiosInstance.get.mockImplementation((url) => {
+      if (url.endsWith('/suppliers/summary')) return Promise.resolve({ data: { suppliers: [{ supplierId: 's1', name: 'Anand', balance: 750, overdue: 0, purchases: 750, paid: 0 }] } });
+      if (url.endsWith('/suppliers')) return Promise.resolve({ data: { suppliers: [{ _id: 's1', name: 'Anand', leadTimeDays: 1 }] } });
+      if (url.includes('/expenses/categories')) return Promise.resolve({ data: { categories: [] } });
+      if (url.endsWith('/suppliers/s1/ledger')) return Promise.resolve({ data: { entries: [], bills: [], pending: [], openingBalance: 0, closingBalance: 0, balance: 0, overdue: 0, ageing: {}, totals: { debit: 0, credit: 0 } } });
+      return Promise.resolve({ data: {} });
+    });
+    wrap(<OrderSuppliesV2 initialTab="suppliers" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Ledger for Anand' }));
+    expect(await screen.findByText('Closing balance')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Record payment' }));
+    expect(await screen.findByRole('button', { name: 'Save payment' })).toBeTruthy();
+    expect(screen.queryByText('Closing balance')).toBeNull();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(await screen.findByText('Closing balance')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Save payment' })).toBeNull();
+  });
+});
+
 describe('Suppliers — ledger off', () => {
   it('without supplierBillsV2 no summary request is made and no Ledger button renders', async () => {
     mockUseRestaurant.mockReturnValue({ _id: 'r1', flags: { inventoryV2: true, purchasingV2: true } });

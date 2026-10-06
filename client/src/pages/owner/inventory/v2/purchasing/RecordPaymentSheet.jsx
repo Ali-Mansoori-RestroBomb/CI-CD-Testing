@@ -29,6 +29,7 @@ export default function RecordPaymentSheet({ rid, supplierId, supplierName, onCl
   const [alloc, setAlloc] = useState({});
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     let live = true;
@@ -37,6 +38,7 @@ export default function RecordPaymentSheet({ rid, supplierId, supplierName, onCl
       const open = (l.data?.bills || []).filter((b) => b.outstanding > 0)
         .sort((a, b) => new Date(a.dueAt || a.invoiceDate) - new Date(b.dueAt || b.invoiceDate) || new Date(a.invoiceDate) - new Date(b.invoiceDate));
       setBills(open);
+      setLoaded(true);
       const cats = c.data?.categories || [];
       setCategories(cats);
       const pick = cats.find((x) => PURCHASE_CAT.test(x.name));
@@ -55,6 +57,7 @@ export default function RecordPaymentSheet({ rid, supplierId, supplierName, onCl
 
   async function save() {
     setError('');
+    if (!loaded) return;
     if (!(Number(form.amount) > 0)) { setError('Enter the amount paid'); return; }
     if (allocated > toPaise(form.amount)) { setError('Allocated more than the amount paid'); return; }
     setBusy(true);
@@ -80,7 +83,8 @@ export default function RecordPaymentSheet({ rid, supplierId, supplierName, onCl
   return (
     <SheetShell title={`Pay ${supplierName}`} onClose={onClose}>
       <label htmlFor="pay-amount" className="block text-xs font-medium text-slate-600">Amount paid</label>
-      <input id="pay-amount" type="number" inputMode="decimal" min="0" step="0.01" value={form.amount} onChange={setAmount} className={input} />
+      <input id="pay-amount" type="number" inputMode="decimal" min="0" step="0.01" value={form.amount} onChange={setAmount} disabled={!loaded} className={input} />
+      {!loaded && !error && <p className="mt-1 text-xs text-slate-500">Loading bills…</p>}
 
       <label htmlFor="pay-mode" className="mt-3 block text-xs font-medium text-slate-600">Paid by</label>
       <select id="pay-mode" value={form.paymentMode} onChange={set('paymentMode')} className={input}>
@@ -132,7 +136,7 @@ export default function RecordPaymentSheet({ rid, supplierId, supplierName, onCl
 
       <div className="mt-4 flex gap-2">
         <button type="button" onClick={onClose} className="min-h-[44px] flex-1 rounded-lg border border-slate-200 text-sm font-medium text-slate-700">Back</button>
-        <button type="button" onClick={save} disabled={busy}
+        <button type="button" onClick={save} disabled={busy || !loaded}
                 className="min-h-[44px] flex-1 rounded-lg bg-slate-900 text-sm font-medium text-white disabled:opacity-40">
           {busy ? 'Saving…' : 'Save payment'}
         </button>

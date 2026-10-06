@@ -484,7 +484,8 @@ function SuppliersTab({ rid }) {
         />
       )}
 
-      {ledgerFor && (
+      {/* Hidden while paying: SheetShell closes on Esc per mounted sheet, so stacking would close both. */}
+      {ledgerFor && !paying && (
         <SupplierLedgerSheet
           key={ledgerKey}
           rid={rid}
