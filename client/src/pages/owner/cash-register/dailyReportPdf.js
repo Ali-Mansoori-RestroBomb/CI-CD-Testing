@@ -68,6 +68,7 @@ export function dailyReportSections(report) {
     ['- Expenses', rs(c.expenses)],
     ['- Personal use', rs(c.personalUse)],
   ];
+  if (c.supplierPayments > 0) cash.push(['- Paid to suppliers', rs(c.supplierPayments)]);
   if (c.discounts) cash.push(['Discounts given (in sales, not deducted)', rs(c.discounts)]);
   cash.push(['Total', rs(c.cashInHand)]);
   cash.push(['Cash in hand', c.cashInDrawer != null ? rs(c.cashInDrawer) : '-']);
@@ -98,6 +99,15 @@ export function dailyReportSections(report) {
     out.push({ title: 'Personal use', rows });
   }
 
+  if ((r.supplierPayments || []).length) {
+    const rows = r.supplierPayments.map((p) => {
+      const mode = p.mode && p.mode !== 'cash' ? ` [${String(p.mode).toUpperCase()}]` : '';
+      const reserve = p.fromReserve ? ' (from reserve)' : '';
+      return [`   ${p.name}${mode}${reserve}`, rs(p.amount)];
+    });
+    out.push({ title: 'Supplier payments', rows });
+  }
+
   if ((inc.total?.count || 0) > 0) {
     const rows = [];
     for (const l of inc.lines || []) {
@@ -114,6 +124,7 @@ export function dailyReportSections(report) {
     rows.push(['Digital collected', rs(d.salesIn)]);
     rows.push(['- Digital expenses', rs(d.expenses)]);
     rows.push(['- Digital withdrawals', rs(d.withdrawals)]);
+    if (d.supplierPayments > 0) rows.push(['- Paid to suppliers (digital)', rs(d.supplierPayments)]);
     rows.push(['Net to bank', rs(d.netToBank)]);
     out.push({ title: 'Digital (UPI / Card)', rows });
   }

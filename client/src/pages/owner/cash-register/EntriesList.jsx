@@ -10,6 +10,7 @@ const KIND = {
   expense: { tag: 'Expense', dot: 'bg-amber-500' },
   withdrawal: { tag: 'Personal', dot: 'bg-purple-500' },
   deposit: { tag: 'Deposit', dot: 'bg-emerald-500' },
+  supplier_payment: { tag: 'Supplier', dot: 'bg-indigo-500' },
 };
 // Channel (which drawer) — matches the amount buckets.
 const CHANNELS = [{ k: 'all', label: 'All' }, { k: 'cash', label: 'Cash' }, { k: 'online', label: 'Online' }];
@@ -22,6 +23,7 @@ const TYPES = [
   { k: 'stock', label: 'Stock purchase' },
   { k: 'withdrawal', label: 'Personal use' },
   { k: 'deposit', label: 'Deposit' },
+  { k: 'supplier', label: 'Supplier payments' },
 ];
 const PAGE_SIZE = 12;
 
@@ -29,6 +31,7 @@ const matchType = (e, type) => {
   if (type === 'all') return true;
   if (type === 'stock') return e.kind === 'expense' && !!e.item;
   if (type === 'expense') return e.kind === 'expense' && !e.item;
+  if (type === 'supplier') return e.kind === 'supplier_payment';
   return e.kind === type;
 };
 
@@ -84,6 +87,7 @@ export default function EntriesList({ entries = [], creditPOs = [], rid, canOper
           const k = KIND[e.kind] || KIND.expense;
           const isStock = !!e.item;
           const isIncome = e.kind === 'sale' || e.kind === 'deposit';
+          const isSupplierPayment = e.kind === 'supplier_payment';
           const sub = e.kind === 'sale'
             ? `${(e.method || e.channel || '').toUpperCase()}`
             : [
@@ -116,7 +120,7 @@ export default function EntriesList({ entries = [], creditPOs = [], rid, canOper
                 </div>
                 <div className="text-[11px] text-gray-400">{timeOf(e.at)}</div>
               </div>
-              {canOperate && e.kind !== 'sale' && (
+              {canOperate && e.kind !== 'sale' && !isSupplierPayment && (
                 <button type="button" aria-label="Void entry" onClick={() => doVoid(e.id)}
                   className="-mr-1 shrink-0 rounded-lg p-2 text-gray-300 opacity-0 transition hover:bg-red-50 hover:text-red-500 focus:opacity-100 group-hover:opacity-100">
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M3 6h18M8 6V4h8v2m-9 0 1 14h8l1-14" /></svg>

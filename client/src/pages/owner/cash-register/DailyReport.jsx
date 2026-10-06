@@ -29,6 +29,10 @@ function reportHtml(r) {
     g.items.map((i) => `<tr><td>${esc(i.name)}${i.qty ? ` <span class="q">${esc(i.qty)} ${esc(i.unit || '')}</span>` : ''}${modeTag(i.mode)}</td><td class="amt">${money(i.amount)}</td></tr>`).join('')
   )).join('');
   const puRows = (r.personalUse?.items || []).map((i) => row(`${esc(i.name)}${modeTag(i.mode)}`, money(i.amount))).join('');
+  const spRows = (r.supplierPayments || []).map((p) => row(
+    `${esc(p.name)}${modeTag(p.mode)}${p.fromReserve ? ' <span class="q">(from reserve)</span>' : ''}`,
+    money(p.amount),
+  )).join('');
   const c = r.cash || {};
   const d = r.digital || {};
   const inc = r.internal || { total: { count: 0, cost: 0, menu: 0 }, byReason: [], byStaff: [], byDish: [], lines: [] };
@@ -98,6 +102,7 @@ function reportHtml(r) {
             ${row('+ Deposits', money(c.deposits))}
             ${row('− Expenses', money(c.expenses))}
             ${row('− Personal use', money(c.personalUse))}
+            ${c.supplierPayments > 0 ? row('− Paid to suppliers', money(c.supplierPayments)) : ''}
             ${c.discounts ? row('<span class="q">Discounts given (in sales, not deducted)</span>', `<span class="q">${money(c.discounts)}</span>`) : ''}
             ${row('<b>Total</b>', `<b>${money(c.cashInHand)}</b>`, 'tot')}
             ${row('Cash in hand', c.cashInDrawer != null ? money(c.cashInDrawer) : '—')}
@@ -109,6 +114,10 @@ function reportHtml(r) {
             ) : ''}
           </tbody>
         </table>
+        ${spRows ? `<table>
+          <thead><tr><th colspan="2">Supplier payments</th></tr></thead>
+          <tbody>${spRows}</tbody>
+        </table>` : ''}
         ${(d.salesIn || d.expenses || d.withdrawals) ? `<table>
           <thead><tr><th colspan="2">Digital (UPI / Card)</th></tr></thead>
           <tbody>
@@ -118,6 +127,7 @@ function reportHtml(r) {
             ${row('<b>Digital collected</b>', `<b>${money(d.salesIn)}</b>`)}
             ${row('− Digital expenses', money(d.expenses))}
             ${row('− Digital withdrawals', money(d.withdrawals))}
+            ${d.supplierPayments > 0 ? row('− Paid to suppliers (digital)', money(d.supplierPayments)) : ''}
             ${row('<b>Net to bank</b>', `<b>${money(d.netToBank)}</b>`, 'tot')}
           </tbody>
         </table>` : ''}
