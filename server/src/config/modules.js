@@ -124,9 +124,13 @@ export const MODULES = [
       { key: 'shifts', label: 'Cash register & shifts' },
     ],
     actions: [
-      { key: 'expense', label: 'Record expenses', match: [['POST', /^\/[^/]+\/expenses$/]] },
+      { key: 'expense', label: 'Record expenses', match: [
+        ['POST', /^\/[^/]+\/expenses$/],
+        ['POST', /^\/[^/]+\/expenses\/supplier-payments(\/preview|\/[^/]+\/apply-advance)?$/],
+      ] },
       { key: 'approve', label: 'Approve / reject / void expenses', match: [
         ['POST', /^\/[^/]+\/expenses\/[^/]+\/(approve|reject|void)$/],
+        ['POST', /^\/[^/]+\/expenses\/supplier-payments\/[^/]+\/void$/],
       ] },
     ],
   },

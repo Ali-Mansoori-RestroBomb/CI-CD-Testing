@@ -7,6 +7,10 @@ import {
   listCategories, createCategory, archiveCategory, uploadReceipt,
   approveExpense, rejectExpense, listPending, getExpenseSettings, updateExpenseSettings,
 } from '../controllers/expenses.controller.js';
+import { requireSupplierCredit } from '../services/supplierCredit/flag.js';
+import {
+  getDues, getStatement, previewPaymentHandler, createPaymentHandler, listPayments, voidPaymentHandler, applyAdvanceHandler,
+} from '../controllers/supplierCredit.controller.js';
 
 const router = express.Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
@@ -48,6 +52,17 @@ router.post('/:restaurantId/expenses/:id/reject', requireOwnerOrManager, validat
 // Ledger
 router.post('/:restaurantId/expenses', requireExpenseAccess, createExpense);
 router.get('/:restaurantId/expenses', requireExpenseAccess, listExpenses);
+
+// Supplier credit (flags.supplierCredit). Under /expenses so the cash module's
+// permission tick covers them (moduleForPath keys off the first segment).
+router.get('/:restaurantId/expenses/suppliers/dues', requireExpenseAccess, requireSupplierCredit, getDues);
+router.get('/:restaurantId/expenses/suppliers/:supplierId/statement', requireExpenseAccess, requireSupplierCredit, validateObjectId('supplierId'), getStatement);
+router.post('/:restaurantId/expenses/supplier-payments/preview', requireExpenseAccess, requireSupplierCredit, previewPaymentHandler);
+router.post('/:restaurantId/expenses/supplier-payments', requireExpenseAccess, requireSupplierCredit, createPaymentHandler);
+router.get('/:restaurantId/expenses/supplier-payments', requireExpenseAccess, requireSupplierCredit, listPayments);
+router.post('/:restaurantId/expenses/supplier-payments/:id/void', requireOwnerOrManager, requireSupplierCredit, validateObjectId('id'), voidPaymentHandler);
+router.post('/:restaurantId/expenses/supplier-payments/:id/apply-advance', requireExpenseAccess, requireSupplierCredit, validateObjectId('id'), applyAdvanceHandler);
+
 router.get('/:restaurantId/expenses/:id', requireExpenseAccess, validateObjectId('id'), getExpense);
 router.post('/:restaurantId/expenses/:id/void', requireOwnerOrManager, validateObjectId('id'), voidExpense);
 // Fix a mistaken date/amount/mode in place — owner/manager, audit-trailed (editHistory).
