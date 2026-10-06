@@ -187,7 +187,7 @@ export default function RecordExpenseForm({ restaurantId, categories, staff, def
         });
         if (created?.approval?.status === 'pending') setNotice('Saved — waiting for approval');
         reset(); setStockMode(false);
-        onCreated?.();
+        onCreated?.(created);
       } catch (err) {
         setError(err?.response?.data?.error || 'Could not save the entry');
       } finally { setSaving(false); }
@@ -229,7 +229,7 @@ export default function RecordExpenseForm({ restaurantId, categories, staff, def
       const { data: created } = await createExpense(restaurantId, body);
       if (created?.approval?.status === 'pending') setNotice('Saved — waiting for approval');
       reset();
-      onCreated?.();
+      onCreated?.(created);
     } catch (err) {
       setError(err?.response?.data?.error || 'Could not save the entry');
     } finally {
