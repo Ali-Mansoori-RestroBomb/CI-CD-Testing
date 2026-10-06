@@ -202,3 +202,54 @@ describe('summaryRow / billPaymentMap / defaultAllocations', () => {
     assert.equal(toPaise(0.1 + 0.2), 30);
   });
 });
+
+describe('phase 4 final review fixes', () => {
+  it('F1: only a plain settling payment with no PO is voidable from the ledger', () => {
+    const p = po();
+    const v = ledgerView({
+      ...books({
+        pos: [p],
+        expenses: [
+          pay({ _id: 'PLAIN', amount: 100 }),
+          pay({ _id: 'SPOT', amount: 250, inventoryItems: [{ ingredientId: 'I1', quantity: 1, amount: 250 }] }),
+          pay({ _id: 'POCASH', amount: 1000, poId: p._id, paymentMode: 'cash' }),
+        ],
+      }),
+      now: NOW,
+    });
+    const byId = Object.fromEntries(v.entries.map((e) => [e.id, e.voidable]));
+    assert.equal(byId['exp:PLAIN'], true);
+    assert.equal(byId['exp:SPOT'], false);
+    assert.equal(byId['exp:POCASH'], false);
+    assert.equal(byId['spot:SPOT'], false);
+    assert.ok(v.entries.filter((e) => e.kind !== 'payment').every((e) => e.voidable === false));
+  });
+
+  it('F2: PO cash on receipt at the pre-tax value leaves the GST part of its bill owed', () => {
+    const p = po({ receipts: [{ seq: 1, at: D('2026-09-02'), lines: [{ lineId: 'L1', arrived: 10, unitCost: null }], invoiceId: 'RB' }] });
+    const receiptBill = bill({ _id: 'RB', poId: p._id, receiptSeq: 1, invoiceDate: D('2026-09-02'), totals: { grandTotal: 1050, taxable: 1000 } });
+    const cash = pay({ amount: 1000, poId: p._id, occurredAt: D('2026-09-02'), paymentMode: 'cash' });
+    const v = ledgerView({ ...books({ pos: [p], bills: [receiptBill], expenses: [cash] }), now: NOW });
+    assert.deepEqual(v.bills.map((b) => [b.billId, b.status, b.outstanding]), [['RB', 'partial', 50]]);
+    assert.equal(v.balance, 50);
+  });
+
+  it('M1: a negative allocation can never inflate the pool', () => {
+    const b = bill({ totals: { grandTotal: 1050, taxable: 1000 } });
+    const p = pay({ amount: 500, invoiceAllocations: [{ invoiceId: b._id, amount: -100 }] });
+    const { entries } = buildEntries(books({ bills: [b], expenses: [p] }));
+    const { outstanding, advance } = settle(entries);
+    assert.equal(outstanding.get(`bill:${b._id}`), 55000);
+    assert.equal(advance, 0);
+  });
+
+  it('M5: a delivery is billed when a posted bill names its PO and receipt, even if the receipt lost the invoiceId', () => {
+    const p = po(); // receipt seq 1 with invoiceId null
+    const b = bill({ poId: p._id, receiptSeq: 1, totals: { grandTotal: 1050, taxable: 1000 } });
+    const { entries } = buildEntries(books({ pos: [p], bills: [b] }));
+    assert.deepEqual(entries.map((e) => e.kind), ['bill']);
+    // a voided bill for that receipt does not count
+    const gone = { ...b, status: 'voided', voidedAt: D('2026-09-04') };
+    assert.ok(buildEntries(books({ pos: [p], bills: [gone] })).entries.some((e) => e.kind === 'delivery'));
+  });
+});

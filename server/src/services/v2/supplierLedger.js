@@ -52,6 +52,9 @@ export function buildEntries({ supplier, bills = [], pos = [], expenses = [] }) 
       .reduce((s, b) => s + (Number(b.totals?.taxable) || 0), 0));
     for (const d of deliveriesOf(p)) {
       if (d.invoiceId && postedIds.has(String(d.invoiceId))) continue;
+      // A posted bill naming this PO and receipt bills it even if the
+      // receipt's invoiceId write never landed.
+      if (bills.some((b) => b.status === 'posted' && str(b.poId) === String(p._id) && b.receiptSeq === d.seq)) continue;
       let amount = toPaise(d.value);
       const covered = Math.min(cover, amount);
       cover -= covered;
@@ -120,7 +123,7 @@ export function settle(entries) {
   const left = new Map(debits.map((d) => [d.id, d.amount]));
   const take = (id, want) => {
     const have = left.get(id) || 0;
-    const t = Math.min(have, want);
+    const t = Math.min(have, Math.max(0, want));
     if (t > 0) left.set(id, have - t);
     return t;
   };
@@ -193,6 +196,9 @@ export function ledgerView({ supplier, bills, pos, expenses, from = null, to = n
       id: e.id, kind: e.kind, at: e.at, label: e.label, ref: e.ref, dueAt: e.dueAt,
       debit: e.side === 'debit' ? toRupees(e.amount) : 0, credit: e.side === 'credit' ? toRupees(e.amount) : 0,
       balance: toRupees(running), ...(e.voided ? { voided: true } : {}),
+      // Spot-purchase payments reverse stock and PO cash-on-receipt payments
+      // mark the PO paid when voided, so those are voided from Expenses only.
+      voidable: e.kind === 'payment' && e.settles && !e.poId,
     });
   }
   const balance = entries.reduce((s, e) => s + signed(e), 0);

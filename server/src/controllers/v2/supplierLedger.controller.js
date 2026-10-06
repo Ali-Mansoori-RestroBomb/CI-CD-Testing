@@ -117,7 +117,7 @@ export async function supplierLedger(req, res, next) {
 const PAY_MODES = new Set(['cash', 'upi', 'card', 'bank']);
 const MAX_AMOUNT = 10000000;
 const twoDp = (n) => Math.abs(n * 100 - Math.round(n * 100)) < 1e-6;
-const rupeesText = (n) => Number(n).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+const rupeesText = (n) => Number(n).toLocaleString('en-IN', { maximumFractionDigits: 2, minimumFractionDigits: Number.isInteger(Number(n)) ? 0 : 2 });
 
 export async function recordSupplierPayment(req, res, next) {
   try {
@@ -178,12 +178,20 @@ export async function recordSupplierPayment(req, res, next) {
     }
 
     const name = req.user?.name || req.user?.email || '';
+    // Same gate as the Expenses screen (expenses.controller createExpense):
+    // a non-owner entry at or above the threshold waits for the owner.
+    let approval = { status: 'approved', by: req.user?.id || null, byName: name, at: new Date(), note: '' };
+    if (req.user?.role !== 'owner') {
+      const rest = await Restaurant.findById(restaurantId).select('settings.expenses.approvalThreshold').lean();
+      const threshold = rest?.settings?.expenses?.approvalThreshold ?? 2000;
+      if (amount >= threshold) approval = { status: 'pending', by: null, byName: '', at: null, note: '' };
+    }
     const exp = await Expense.create({
       restaurantId, type: 'expense', amount, occurredAt, category, paymentMode: b.paymentMode, cashSource,
       paidTo: books.supplier.name, supplierId: books.supplier._id, poId: null,
       spentBy: { staffId: null, name },
       recordedBy: { userId: req.user?.id || null, name, role: req.user?.role || '' },
-      approval: { status: 'approved', by: req.user?.id || null, byName: name, at: new Date(), note: '' },
+      approval,
       notes: String(b.reference || '').trim().slice(0, 500) || `Payment to ${books.supplier.name}`,
       invoiceAllocations: allocations,
     });
@@ -192,6 +200,7 @@ export async function recordSupplierPayment(req, res, next) {
     res.status(201).json({
       payment: { _id: exp._id, amount: exp.amount, occurredAt: exp.occurredAt, paymentMode: exp.paymentMode, invoiceAllocations: exp.invoiceAllocations },
       balance: view.balance,
+      pending: approval.status === 'pending',
     });
   } catch (err) { sendError(res, err, next); }
 }

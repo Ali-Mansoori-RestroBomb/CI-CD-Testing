@@ -198,4 +198,34 @@ describe('record supplier payment', () => {
     assert.equal(r.statusCode, 201);
     assert.equal(r.body.balance, 0);
   });
+
+  it('F4: a manager payment at or above the expense approval threshold waits for approval; owners never wait', async () => {
+    const s = await Supplier.create({ restaurantId: RID, name: 'Anand', openingBalance: 100000 });
+    const big = await pay(s, { amount: 2000, paymentMode: 'upi' }, 'manager');
+    assert.equal(big.statusCode, 201);
+    assert.equal(big.body.pending, true);
+    const e1 = await Expense.findById(big.body.payment._id).lean();
+    assert.deepEqual([e1.approval.status, e1.approval.by ?? null, e1.approval.at ?? null], ['pending', null, null]);
+    assert.equal(big.body.balance, 100000); // a pending payment does not settle anything yet
+    const small = await pay(s, { amount: 1999, paymentMode: 'upi' }, 'manager');
+    assert.equal(small.body.pending, false);
+    assert.equal((await Expense.findById(small.body.payment._id).lean()).approval.status, 'approved');
+    const owner = await pay(s, { amount: 50000, paymentMode: 'upi' }, 'owner');
+    assert.equal(owner.body.pending, false);
+    assert.equal((await Expense.findById(owner.body.payment._id).lean()).approval.status, 'approved');
+  });
+
+  it('F4: the threshold comes from the restaurant expense settings', async () => {
+    await Restaurant.collection.updateOne({ _id: RID }, { $set: { 'settings.expenses.approvalThreshold': 500 } });
+    const s = await Supplier.create({ restaurantId: RID, name: 'Anand', openingBalance: 10000 });
+    const r = await pay(s, { amount: 600, paymentMode: 'upi' }, 'manager');
+    assert.equal(r.body.pending, true);
+  });
+
+  it('M2: the over-bill message shows paise with two decimals', async () => {
+    const s = await Supplier.create({ restaurantId: RID, name: 'Anand' });
+    const b = (await postedBill(s._id, { invoiceNumber: 'P-1', totals: { taxable: 1234.5, grandTotal: 1234.5 } })).insertedId;
+    const r = await pay(s, { amount: 2000, paymentMode: 'upi', allocations: [{ invoiceId: String(b), amount: 1500 }] });
+    assert.deepEqual([r.statusCode, r.body.error], [400, 'Bill P-1 has only ₹1,234.50 left to pay']);
+  });
 });
