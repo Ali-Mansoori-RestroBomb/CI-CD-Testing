@@ -648,8 +648,32 @@ describe('Suppliers — ledger (#13)', () => {
     wrap(<OrderSuppliesV2 initialTab="suppliers" />);
     expect(await screen.findByText('Owe ₹750')).toBeTruthy();
     expect(screen.getByText('₹400 overdue')).toBeTruthy();
+    expect(screen.getByText('Bought ₹1,050 this month')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Ledger for Anand' }));
     expect(await screen.findByText('Closing balance')).toBeTruthy();
+  });
+
+  it('an archived supplier still owed money is listed apart with its balance and a ledger button, but no edit', async () => {
+    mockUseRestaurant.mockReturnValue({ _id: 'r1', flags: { inventoryV2: true, purchasingV2: true, supplierBillsV2: true } });
+    axiosInstance.get.mockImplementation((url) => {
+      if (url.endsWith('/suppliers/summary')) {
+        return Promise.resolve({ data: { suppliers: [
+          { supplierId: 's1', name: 'Anand', balance: 0, overdue: 0, purchases: 0, paid: 0, isActive: true },
+          { supplierId: 's9', name: 'Old Dairy', balance: 320, overdue: 120, purchases: 0, paid: 0, isActive: false },
+        ] } });
+      }
+      if (url.endsWith('/suppliers')) return Promise.resolve({ data: { suppliers: [{ _id: 's1', name: 'Anand', leadTimeDays: 1 }] } });
+      if (url.endsWith('/suppliers/s9/ledger')) return Promise.resolve({ data: { entries: [], bills: [], pending: [], openingBalance: 0, closingBalance: 0, balance: 320, overdue: 0, ageing: {}, totals: { debit: 0, credit: 0 } } });
+      return Promise.resolve({ data: {} });
+    });
+    wrap(<OrderSuppliesV2 initialTab="suppliers" />);
+    expect(await screen.findByText('Archived with a balance')).toBeTruthy();
+    expect(screen.getByText('Old Dairy')).toBeTruthy();
+    expect(screen.getByText('Owe ₹320')).toBeTruthy();
+    expect(screen.getByText('₹120 overdue')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Old Dairy.*Owe/ })).toBeNull(); // no edit button for it
+    fireEvent.click(screen.getByRole('button', { name: 'Ledger for Old Dairy' }));
+    expect(await screen.findByText('Old Dairy — ledger')).toBeTruthy();
   });
 });
 

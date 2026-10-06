@@ -253,6 +253,7 @@ function SupplierRow({ s, onEdit, summary, onLedger }) {
           <span className="shrink-0 text-right text-xs">
             <span className="block font-medium text-slate-900">{summary.balance >= 0 ? `Owe ${money(summary.balance)}` : `Advance ${money(-summary.balance)}`}</span>
             {summary.overdue > 0 && <span className="block text-red-700">{money(summary.overdue)} overdue</span>}
+            {summary.purchases > 0 && <span className="block text-slate-500">Bought {money(summary.purchases)} this month</span>}
           </span>
         ) : (
           <span className="shrink-0 text-xs text-slate-500">{s.leadTimeDays ?? 1}d lead</span>
@@ -457,6 +458,11 @@ function SuppliersTab({ rid }) {
 
   useEffect(() => { load(); }, [load]);
 
+  // The summary keeps archived suppliers that still carry a balance (spec §15.3);
+  // they are not in the active list, so list them apart (ledger only, no edit).
+  const activeIds = new Set(suppliers.map((s) => s._id));
+  const archivedOwed = ledgerOn ? [...summary.values()].filter((r) => !activeIds.has(r.supplierId) && r.balance !== 0) : [];
+
   return (
     <div>
       <div className="mt-3 flex items-center justify-between">
@@ -474,6 +480,27 @@ function SuppliersTab({ rid }) {
       <ul className="mt-3 space-y-2">
         {suppliers.map((s) => <SupplierRow key={s._id} s={s} onEdit={setEditing} summary={ledgerOn ? summary.get(s._id) : null} onLedger={ledgerOn ? setLedgerFor : null} />)}
       </ul>
+
+      {archivedOwed.length > 0 && (
+        <>
+          <h3 className="mt-5 text-sm font-medium text-slate-900">Archived with a balance</h3>
+          <ul className="mt-2 space-y-2">
+            {archivedOwed.map((r) => (
+              <li key={r.supplierId} className="flex gap-2">
+                <div className="flex min-h-[56px] min-w-0 flex-1 items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2">
+                  <span className="truncate text-sm font-medium text-slate-700">{r.name}</span>
+                  <span className="shrink-0 text-right text-xs">
+                    <span className="block font-medium text-slate-900">{r.balance >= 0 ? `Owe ${money(r.balance)}` : `Advance ${money(-r.balance)}`}</span>
+                    {r.overdue > 0 && <span className="block text-red-700">{money(r.overdue)} overdue</span>}
+                  </span>
+                </div>
+                <button type="button" onClick={() => setLedgerFor({ _id: r.supplierId, name: r.name })} aria-label={`Ledger for ${r.name}`}
+                        className="min-h-[56px] shrink-0 rounded-xl border border-slate-200 px-3 text-xs font-medium text-slate-700">Ledger</button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
 
       {(creating || editing) && (
         <SupplierSheet

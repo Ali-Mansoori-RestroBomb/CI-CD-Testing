@@ -21,7 +21,7 @@ const view = {
   ageing: { d0_30: 350, d31_60: 0, d61_90: 0, d90p: 400 }, totals: { debit: 1050, credit: 500 },
   entries: [
     { id: 'bill:b1', kind: 'bill', at: '2026-09-01T00:00:00Z', label: 'Bill A-1', ref: { billId: 'b1' }, debit: 1050, credit: 0, balance: 1250 },
-    { id: 'exp:e1', kind: 'payment', at: '2026-09-10T06:00:00Z', label: 'Payment · UPI', ref: { expenseId: 'e1' }, debit: 0, credit: 500, balance: 750 },
+    { id: 'exp:e1', kind: 'payment', at: '2026-09-10T06:00:00Z', label: 'Payment · UPI', ref: { expenseId: 'e1' }, debit: 0, credit: 500, balance: 750, voidable: true },
   ],
   bills: [{ billId: 'b1', invoiceNumber: 'A-1', amount: 1050, paid: 500, outstanding: 550, status: 'partial', dueAt: null }],
   pending: [{ expenseId: 'e9', amount: 999, label: 'Awaiting' }],
@@ -46,6 +46,8 @@ describe('SupplierLedgerSheet', () => {
   test('date range refetches; CSV downloads a blob with the same range', async () => {
     global.URL.createObjectURL = vi.fn(() => 'blob:x');
     global.URL.revokeObjectURL = vi.fn();
+    const clicked = [];
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function click() { clicked.push(this.isConnected); });
     mount();
     await screen.findByText('Bill A-1');
     fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-09-01' } });
@@ -55,6 +57,9 @@ describe('SupplierLedgerSheet', () => {
     await waitFor(() => expect(mockGet).toHaveBeenLastCalledWith('/restaurants/r1/inventory/v2/suppliers/s1/ledger',
       { params: { from: '2026-09-01', format: 'csv' }, responseType: 'blob' }));
     await waitFor(() => expect(global.URL.revokeObjectURL).toHaveBeenCalledWith('blob:x'));
+    expect(clicked).toEqual([true]); // the anchor was in the document when clicked (Firefox needs it)
+    expect(document.querySelectorAll('a[download]').length).toBe(0); // and removed after
+    clickSpy.mockRestore();
     expect(global.URL.createObjectURL).toHaveBeenCalledTimes(1);
     expect(global.URL.createObjectURL.mock.calls[0][0]).toBeInstanceOf(Blob);
   });
@@ -109,5 +114,24 @@ describe('SupplierLedgerSheet', () => {
     fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'typo' } });
     fireEvent.click(screen.getByRole('button', { name: 'Confirm void' }));
     expect(await screen.findByText('Payment already voided')).toBeTruthy();
+  });
+
+  test('F1: a payment the ledger marks not voidable has no Void button, and says to void it from Expenses', async () => {
+    mockGet.mockResolvedValue({ data: { ...view, entries: [
+      view.entries[0],
+      { id: 'exp:e2', kind: 'payment', at: '2026-09-12T06:00:00Z', label: 'Payment · Cash', ref: { expenseId: 'e2' }, debit: 0, credit: 250, balance: 1000, voidable: false },
+    ] } });
+    mount();
+    await screen.findByText('Payment · Cash');
+    expect(screen.queryByRole('button', { name: /^Void payment/ })).toBeNull();
+    expect(screen.getByText('Void from Expenses')).toBeTruthy();
+  });
+
+  test('M4: the void reason panel opens right under the payment being voided', async () => {
+    mount();
+    await screen.findByText('Payment · UPI');
+    fireEvent.click(screen.getByRole('button', { name: /^Void payment of ₹500 on/ }));
+    const paymentRow = screen.getByText('Payment · UPI').closest('tr');
+    expect(paymentRow.nextElementSibling.contains(screen.getByLabelText('Reason'))).toBe(true);
   });
 });

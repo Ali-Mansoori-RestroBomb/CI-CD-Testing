@@ -62,7 +62,7 @@ export default function RecordPaymentSheet({ rid, supplierId, supplierName, onCl
     if (allocated > toPaise(form.amount)) { setError('Allocated more than the amount paid'); return; }
     setBusy(true);
     try {
-      await recordSupplierPayment(rid, supplierId, {
+      const { data } = await recordSupplierPayment(rid, supplierId, {
         amount: Number(form.amount),
         paymentMode: form.paymentMode,
         ...(form.paymentMode === 'cash' ? { cashSource: form.cashSource } : {}),
@@ -71,7 +71,9 @@ export default function RecordPaymentSheet({ rid, supplierId, supplierName, onCl
         ...(form.expenseCategoryId ? { expenseCategoryId: form.expenseCategoryId } : {}),
         allocations: bills.filter((b) => toPaise(alloc[b.billId]) > 0).map((b) => ({ invoiceId: b.billId, amount: Number(alloc[b.billId]) })),
       });
-      onSaved();
+      // A manager payment over the approval threshold is saved pending; the
+      // ledger lists it as awaiting approval, so it still counts as saved.
+      onSaved({ pending: data?.pending === true });
     } catch (err) {
       setError(err?.response?.data?.error || 'Could not save the payment');
     } finally {

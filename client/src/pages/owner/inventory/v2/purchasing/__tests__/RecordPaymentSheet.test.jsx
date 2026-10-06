@@ -92,4 +92,14 @@ describe('RecordPaymentSheet', () => {
     expect(screen.getByLabelText('Amount paid').disabled).toBe(true);
     expect(screen.getByRole('button', { name: 'Save payment' }).disabled).toBe(true);
   });
+
+  test('F4: a payment that waits for owner approval still saves and tells the caller it is pending', async () => {
+    mockPost.mockResolvedValue({ data: { balance: 300, pending: true } });
+    const onSaved = vi.fn();
+    render(<RecordPaymentSheet rid="r1" supplierId="s1" supplierName="Anand" onClose={() => {}} onSaved={onSaved} />);
+    await screen.findByText(/A-1/);
+    fireEvent.change(screen.getByLabelText('Amount paid'), { target: { value: '2500' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save payment' }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledWith({ pending: true }));
+  });
 });

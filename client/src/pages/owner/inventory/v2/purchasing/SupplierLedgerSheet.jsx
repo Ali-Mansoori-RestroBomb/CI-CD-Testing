@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import SheetShell from '../SheetShell.jsx';
 import { supplierLedger, supplierLedgerCsv } from '../../../../../api/suppliersV2.js';
@@ -51,8 +51,12 @@ export default function SupplierLedgerSheet({ rid, supplierId, supplierName, onC
       const a = document.createElement('a');
       a.href = url;
       a.download = `ledger-${supplierName}.csv`;
+      // In the document for the click (Firefox ignores a detached anchor);
+      // revoke after the click has handed the URL to the download.
+      document.body.appendChild(a);
       a.click();
-      URL.revokeObjectURL(url);
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 0);
     } catch {
       setError('Could not download the ledger');
     }
@@ -72,6 +76,21 @@ export default function SupplierLedgerSheet({ rid, supplierId, supplierName, onC
       setBusy(false);
     }
   }
+
+  // Rendered in a row directly under the payment being voided, so it is on screen on a phone.
+  const voidPanel = (
+    <div className="rounded-lg border border-red-200 p-3">
+      <label htmlFor="void-reason" className="block text-xs font-medium text-slate-600">Reason</label>
+      <input id="void-reason" autoFocus value={reason} onChange={(e) => setReason(e.target.value)}
+             className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-200 px-3 text-sm" />
+      <div className="mt-2 flex gap-2">
+        <button type="button" onClick={() => { setVoiding(null); setReason(''); }}
+                className="min-h-[44px] flex-1 rounded-lg border border-slate-200 text-sm">Back</button>
+        <button type="button" onClick={confirmVoid} disabled={busy || !reason.trim()}
+                className="min-h-[44px] flex-1 rounded-lg bg-red-700 text-sm font-medium text-white disabled:opacity-40">Confirm void</button>
+      </div>
+    </div>
+  );
 
   return (
     <SheetShell title={`${supplierName} — ledger`} onClose={onClose} wide>
@@ -120,7 +139,8 @@ export default function SupplierLedgerSheet({ rid, supplierId, supplierName, onC
                   <td className="py-2 text-right tabular-nums">{money(view.openingBalance)}</td><td />
                 </tr>
                 {view.entries.map((e) => (
-                  <tr key={e.id} className={`border-t border-slate-100 ${e.voided ? 'text-slate-400 line-through' : ''}`}>
+                  <Fragment key={e.id}>
+                  <tr className={`border-t border-slate-100 ${e.voided ? 'text-slate-400 line-through' : ''}`}>
                     <td className="py-2 pr-2 whitespace-nowrap">{day(e.at)}</td>
                     <td className="py-2 pr-2">
                       {e.ref?.billId && e.kind === 'bill'
@@ -131,13 +151,22 @@ export default function SupplierLedgerSheet({ rid, supplierId, supplierName, onC
                     <td className="py-2 pr-2 text-right tabular-nums">{e.credit ? money(e.credit) : ''}</td>
                     <td className="py-2 text-right tabular-nums">{money(e.balance)}</td>
                     <td className="py-2 pl-2 text-right">
-                      {e.kind === 'payment' && e.ref?.expenseId && !e.voided && (
-                        <button type="button" onClick={() => setVoiding(e.ref.expenseId)}
+                      {/* Spot-purchase and PO cash payments undo stock / PO state when voided — Expenses handles those. */}
+                      {e.kind === 'payment' && e.ref?.expenseId && !e.voided && (e.voidable ? (
+                        <button type="button" onClick={() => { setVoiding(e.ref.expenseId); setReason(''); }}
                                 aria-label={`Void payment of ${money(e.credit)} on ${day(e.at)}`}
                                 className="min-h-[44px] px-2 text-xs text-red-700 underline">Void payment</button>
-                      )}
+                      ) : (
+                        <span className="px-2 text-xs text-slate-500">Void from Expenses</span>
+                      ))}
                     </td>
                   </tr>
+                  {voiding && voiding === e.ref?.expenseId && (
+                    <tr>
+                      <td colSpan={6} className="pb-2">{voidPanel}</td>
+                    </tr>
+                  )}
+                  </Fragment>
                 ))}
                 <tr className="border-t border-slate-200 font-medium">
                   <td /><td className="py-2 pr-2">Closing balance</td>
@@ -165,19 +194,6 @@ export default function SupplierLedgerSheet({ rid, supplierId, supplierName, onC
         </>
       )}
 
-      {voiding && (
-        <div className="mt-4 rounded-lg border border-red-200 p-3">
-          <label htmlFor="void-reason" className="block text-xs font-medium text-slate-600">Reason</label>
-          <input id="void-reason" value={reason} onChange={(e) => setReason(e.target.value)}
-                 className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-200 px-3 text-sm" />
-          <div className="mt-2 flex gap-2">
-            <button type="button" onClick={() => { setVoiding(null); setReason(''); }}
-                    className="min-h-[44px] flex-1 rounded-lg border border-slate-200 text-sm">Back</button>
-            <button type="button" onClick={confirmVoid} disabled={busy || !reason.trim()}
-                    className="min-h-[44px] flex-1 rounded-lg bg-red-700 text-sm font-medium text-white disabled:opacity-40">Confirm void</button>
-          </div>
-        </div>
-      )}
     </SheetShell>
   );
 }
