@@ -9,6 +9,7 @@ import { fmt } from '../format.js';
 import SheetShell from '../SheetShell.jsx';
 import PoSheet from './PoSheet.jsx';
 import SupplierLedgerSheet from './SupplierLedgerSheet.jsx';
+import RecordPaymentSheet from './RecordPaymentSheet.jsx';
 import { money } from './money.js';
 import NewOrderSheet from './NewOrderSheet.jsx';
 
@@ -430,8 +431,9 @@ function SuppliersTab({ rid }) {
   const [creating, setCreating] = useState(false);
   const [summary, setSummary] = useState(new Map());
   const [ledgerFor, setLedgerFor] = useState(null);
-  // Task 6 bumps ledgerKey after a payment so the open ledger remounts and reloads.
-  const [ledgerKey] = useState(0);
+  // ledgerKey is bumped after a payment so the open ledger remounts and reloads.
+  const [ledgerKey, setLedgerKey] = useState(0);
+  const [paying, setPaying] = useState(null);
 
   const load = useCallback(async () => {
     if (!rid) return;
@@ -489,7 +491,17 @@ function SuppliersTab({ rid }) {
           supplierId={ledgerFor._id}
           supplierName={ledgerFor.name}
           onClose={() => { setLedgerFor(null); load(); }}
-          onPay={() => { /* Task 6 */ }}
+          onPay={() => setPaying(ledgerFor)}
+        />
+      )}
+
+      {paying && (
+        <RecordPaymentSheet
+          rid={rid}
+          supplierId={paying._id}
+          supplierName={paying.name}
+          onClose={() => setPaying(null)}
+          onSaved={() => { setPaying(null); setLedgerKey((k) => k + 1); load(); }}
         />
       )}
     </div>

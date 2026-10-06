@@ -77,7 +77,10 @@ export default function BillsPage() {
               </span>
               <span className="text-right">
                 <span className="block text-sm tabular-nums">{money(b.totals?.grandTotal)}</span>
-                <span className="block text-xs text-slate-500">{STATUS_LABEL[b.status] || b.status}</span>
+                <span className="block text-xs text-slate-500">
+                  {STATUS_LABEL[b.status] || b.status}
+                  {b.status === 'posted' && b.payment && (b.payment.outstanding > 0 ? ` · ${money(b.payment.outstanding)} to pay` : ' · Paid')}
+                </span>
               </span>
             </button>
           </li>

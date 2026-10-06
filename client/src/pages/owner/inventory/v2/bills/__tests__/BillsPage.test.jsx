@@ -65,4 +65,13 @@ describe('Bills screen', () => {
     await waitFor(() => expect(api.createBill).toHaveBeenCalledWith('r1', { source: 'upload' }));
     expect(await screen.findByText('Sheet for b5')).toBeInTheDocument();
   });
+  it('a posted bill shows whether it is paid', async () => {
+    api.listBills.mockResolvedValue({ data: { bills: [
+      { _id: 'p1', status: 'posted', totals: { grandTotal: 500 }, payment: { status: 'partial', paid: 200, outstanding: 300 }, invoiceNumber: 'P-1', supplierName: 'A', lineCount: 1, fileCount: 0 },
+      { _id: 'p2', status: 'posted', totals: { grandTotal: 100 }, payment: { status: 'paid', paid: 100, outstanding: 0 }, invoiceNumber: 'P-2', supplierName: 'A', lineCount: 1, fileCount: 0 },
+    ] } });
+    wrap();
+    expect(await screen.findByText('Posted · ₹300 to pay')).toBeTruthy();
+    expect(screen.getByText('Posted · Paid')).toBeTruthy();
+  });
 });
