@@ -296,3 +296,10 @@ Integer paise. Credits in date order: (1) explicit `Expense.invoiceAllocations` 
 1. No migration. `Supplier.paymentTermsDays` and `Expense.invoiceAllocations` default empty; `Expense.poId` now refs `PurchaseOrderV2` (only `populate` is affected; nothing populates it).
 2. The ledger and payments appear wherever `flags.supplierBillsV2` is on.
 3. For an outlet that has been paying suppliers outside RestroBomb, set each supplier's opening balance **and** its as-of date before switching on, or older bills will show as owed.
+
+### 15.6 Build notes
+
+- Ledger and payment dates (`from`, `to`, `paidAt`) must be real calendar dates (`isRealYmd` in `supplierLedger.controller.js`); `2026-02-31` answers 400 `That date is not valid`.
+- On the Suppliers tab, the ledger sheet steps aside while the Record payment sheet is open (only one sheet mounted, so Esc closes one) and comes back after.
+- The payment sheet keeps amount and Save disabled until the supplier's bills have loaded, so a payment cannot silently go on account.
+- The ledger sheet ignores late responses from an older date range.
