@@ -246,3 +246,53 @@ Plan: `docs/superpowers/plans/2026-10-05-inventory-sales-upgrades-phase-2.md` (i
 5. Bill files sit on the public bucket under unguessable keys, like expense receipts (§11). Private bucket + signed URLs remains a follow-up.
 6. Claude cost: one call per bill attempt (max 3), counted in the restaurant's daily Claude budget and `CLAUDE_DAILY_MAX_CALLS`; the go/no-go harness calls Claude directly and is not counted in those budgets.
 7. Known limits: PDF page count is not checked (the API accepts up to 100 pages per request on 200k-context models, far beyond a bill); files over 20 MB in total are refused for reading.
+
+## 15. Phase 4 detailed design — supplier ledger (#13)
+
+Plan: `docs/superpowers/plans/2026-10-06-inventory-sales-upgrades-phase-4.md`. This section refines §5.6 and §6.5 now that Phases 1–2 exist; where it differs, this section wins.
+
+### 15.1 What counts, per supplier (v2 data only)
+
+| Source | Ledger entry | Side | Date | Takes part in settlement |
+|---|---|---|---|---|
+| `Supplier.openingBalance` ≠ 0 | Opening balance (> 0) / Opening advance (< 0) | debit / credit | `openingBalanceAt`, else supplier `createdAt` | yes |
+| SupplierInvoice `posted` | Bill `<no>` — `totals.grandTotal` | debit | `invoiceDate`, else `postedAt` | yes |
+| SupplierInvoice `voided` (was posted) | Bill `<no>` **and** "Bill `<no>` voided" | debit + credit | `invoiceDate` / `voidedAt` | no (the pair nets to zero) |
+| PurchaseOrderV2 delivery (each `receipts[]` entry, plus quantity received before receipts existed) whose `invoiceId` is not a currently posted bill | "`PO-12` delivery 2 — no bill yet", value = Σ arrived × unit cost (pre-tax, as §5.5's received value) | debit | receipt `at` | yes |
+| — reduced oldest-first by Σ `totals.taxable` of posted bills linked to that PO without a `receiptSeq` (a manual bill for the PO) | | | | |
+| Expense `type:'expense'`, `supplierId`, approved, not voided, `paymentMode:'credit'` | Bought on credit | debit | `occurredAt` | yes |
+| Expense as above, any other mode | Payment · `<mode>` | credit | `occurredAt` | yes |
+| Expense as above with `inventoryItems` (quick purchase paid on the spot) | Bought and paid on the spot **and** the payment | debit + credit | `occurredAt` | no (pair) |
+| Expense `approval.status: 'pending'` | not in the balance; listed under "Awaiting approval" | — | — | — |
+
+- **Cut-off:** when `openingBalanceAt` is set, everything dated before it is left out (the opening balance stands for it). A voided bill is kept or dropped as a pair by its bill date.
+- **Balance** = Σ debits − Σ credits. Positive = we owe the supplier; negative = advance with the supplier.
+- **Any expense with a `supplierId` is a supplier payment** (§5.6): an owner who already logs supplier payments on the Expenses screen sees them in the ledger without re-entering anything.
+
+### 15.2 Settlement (which bills are paid)
+
+Integer paise. Credits in date order: (1) explicit `Expense.invoiceAllocations` to the named bills, each capped at what that bill still owes; (2) a payment carrying `poId` (PO cash on receipt) settles that PO's bills and deliveries oldest first; (3) whatever is left joins a pool. After all credits, the pool settles every remaining debit oldest first; what the pool still holds is the advance. So `balance = Σ outstanding − advance` always (tested invariant). Allocations are a preference, never a second balance: an allocation to a bill later voided simply returns to the pool. Allocations are **computed on read**, not cached on `SupplierInvoice.payment` (deviation from §5.4: a cache goes stale when a payment is edited or voided on the Expenses screen).
+
+- **Bill payment status**: outstanding 0 → `paid`; less than the bill → `partial`; else `unpaid`.
+- **Due date**: `SupplierInvoice.dueDate`, else bill date + `Supplier.paymentTermsDays` (new integer 0–365, null = no terms). Deliveries and credit purchases: date + terms. No terms and no `dueDate` → never overdue.
+- **Overdue** = Σ outstanding of debits whose due date is before now. **Ageing** buckets of outstanding by age since the debit date: 0–30, 31–60, 61–90, 90+ days.
+
+### 15.3 API (under `billGuards` — `flags.supplierBillsV2`)
+
+- `GET /suppliers/summary?from=YYYY-MM-DD&to=YYYY-MM-DD` (default: current month in the restaurant's timezone) → per supplier (active, plus inactive with a non-zero balance): `purchases` and `paid` in range, all-time `balance`, `advance`, `overdue`, `lastBillAt`, `ageing`.
+- `GET /suppliers/:supplierId/ledger?from=&to=` (default all-time to today) → `openingBalance` (before `from`), `entries[]` with running `balance`, `closingBalance`, period totals, `bills[]` with paid/outstanding/status/due, `pending[]`, `overdue`, `ageing`. `&format=csv` → `text/csv` (formula-injection safe).
+- `POST /suppliers/:supplierId/payments` `{ amount, paymentMode: cash|upi|card|bank, cashSource?, paidAt?, expenseCategoryId?, reference?, allocations?: [{ invoiceId, amount }] }` → creates the payment Expense (approved). Owner/manager only (deviation: no cashier approval flow — a cashier still records via the Expenses screen, which feeds the ledger). `allocations` omitted → oldest-due posted bills first; `[]` → on account.
+- Bills list and bill read return a computed `payment: { status, paid, outstanding }` for posted bills.
+- Voiding a payment uses the existing `POST /expenses/:id/void` (owner/manager).
+
+### 15.4 Known limits
+
+- A manual bill for goods that arrived on a PO but was not linked to that PO counts twice (bill + "no bill yet" delivery). Phase 2 already warns at bill entry; the ledger shows both lines so it can be spotted and fixed by linking or voiding.
+- Two payments recorded at the same moment can both allocate to one bill; settlement caps each bill at its total, so the balance stays right and the excess goes to the pool.
+- Legacy purchase orders are not in the ledger (v2 only, §2).
+
+### 15.5 Phase 4 release checklist
+
+1. No migration. `Supplier.paymentTermsDays` and `Expense.invoiceAllocations` default empty; `Expense.poId` now refs `PurchaseOrderV2` (only `populate` is affected; nothing populates it).
+2. The ledger and payments appear wherever `flags.supplierBillsV2` is on.
+3. For an outlet that has been paying suppliers outside RestroBomb, set each supplier's opening balance **and** its as-of date before switching on, or older bills will show as owed.
