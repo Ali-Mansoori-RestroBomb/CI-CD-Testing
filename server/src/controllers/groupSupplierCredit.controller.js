@@ -7,6 +7,7 @@ import { record, resolveActor } from '../services/chainAudit.service.js';
 import {
   ServiceError, supplierDues, supplierStatement, previewPayment, createPayment, voidPayment, resolveChainScope,
 } from '../services/supplierCredit/supplierCredit.service.js';
+import { purchaseLedger } from '../services/supplierCredit/purchaseLedger.service.js';
 import { dateRangeInTZ } from '../utils/dateRange.js';
 
 const oid = (v) => new mongoose.Types.ObjectId(String(v));
@@ -196,5 +197,20 @@ export async function voidChainPayment(req, res, next) {
     const doc = await voidPayment({ paymentId: req.params.id, scope: { groupId: String(req.user.groupId) }, actor: { userId, name: actor.name }, reason: req.body?.reason });
     await record(req, { groupId: req.user.groupId, action: 'finance.supplier_payment_voided', target: { type: 'supplier_payment', id: doc._id, label: 'Supplier payment' }, amount: doc.amount });
     res.json(doc);
+  } catch (err) { fail(res, next, err); }
+}
+
+export async function getChainPurchases(req, res, next) {
+  try {
+    const ctx = await loadContext(req);
+    const q = req.query || {};
+    if (!q.from || !q.to) throw new ServiceError(400, 'Pick a date range');
+    const ids = q.restaurantId ? ctx.branchIds.filter((id) => id === String(q.restaurantId)) : ctx.branchIds;
+    const tz = ctx.branches[0]?.settings?.timezone || 'Asia/Kolkata';
+    const out = await purchaseLedger({
+      restaurantIds: ids, from: dateRangeInTZ(String(q.from), tz).start, to: dateRangeInTZ(String(q.to), tz).end,
+      supplierId: q.supplierId, item: q.item, mode: q.mode, page: q.page, all: q.all === '1',
+    });
+    res.json({ ...out, matchedBy: 'name', rows: out.rows.map((r) => ({ ...r, branchName: ctx.nameOf.get(r.restaurantId) || '' })) });
   } catch (err) { fail(res, next, err); }
 }

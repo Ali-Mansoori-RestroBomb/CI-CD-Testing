@@ -54,10 +54,7 @@ export const GROUP_MODULES = [
       // is what lets this tick cover GET .../chain-suppliers, .../suggestions
       // and .../:id/statement in one grant.
       { key: 'chain-suppliers', label: 'Suppliers & dues' },
-      // No route governs this yet (the chain purchase ledger is a later
-      // slice) — comingSoon so the drift guards see it as grantable-in-shape
-      // but intentionally hollow, not an oversight.
-      { key: 'purchases', label: 'Purchases', comingSoon: true },
+      { key: 'purchases', label: 'Purchases' },
     ],
     actions: [
       {

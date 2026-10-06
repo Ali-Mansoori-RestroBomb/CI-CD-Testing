@@ -7,6 +7,7 @@ import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
 import {
   ServiceError, supplierDues, supplierStatement, previewPayment, createPayment, voidPayment, applyAdvance,
 } from '../services/supplierCredit/supplierCredit.service.js';
+import { purchaseLedger } from '../services/supplierCredit/purchaseLedger.service.js';
 
 function assertAccess(req) {
   const restaurantId = req.params.restaurantId;
@@ -89,5 +90,15 @@ export async function applyAdvanceHandler(req, res, next) {
   try {
     const restaurantId = assertAccess(req);
     res.json(await applyAdvance({ paymentId: req.params.id, scope: { restaurantId } }));
+  } catch (err) { fail(res, next, err); }
+}
+
+export async function getPurchases(req, res, next) {
+  try {
+    const restaurantId = assertAccess(req);
+    const q = req.query || {};
+    if (!q.from || !q.to) throw new ServiceError(400, 'Pick a date range');
+    const { from, to } = await businessRange(restaurantId, q.from, q.to);
+    res.json(await purchaseLedger({ restaurantIds: [restaurantId], from, to, supplierId: q.supplierId, item: q.item, mode: q.mode, page: q.page, all: q.all === '1' }));
   } catch (err) { fail(res, next, err); }
 }

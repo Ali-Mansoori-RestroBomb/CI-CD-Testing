@@ -12,12 +12,10 @@ import {
  * files have to agree independently rather than sharing one derivation that
  * could be wrong in both.
  *
- * `finance:purchases` joined this list with the chain supplier-credit slice:
- * the chain purchase ledger view it will govern is a later slice, so for now
- * it is grantable-in-shape and backed by nothing, same as the marketing four.
+ * `finance:purchases` left this list once `GET /group/finance/purchases`
+ * (the chain purchase ledger) was mounted — the key now governs a real route.
  */
 const HOLLOW = [
-  'finance:purchases',
   'marketing:broadcast',
   'marketing:campaigns',
   'marketing:content',

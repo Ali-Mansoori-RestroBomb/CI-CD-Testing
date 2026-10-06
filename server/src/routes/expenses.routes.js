@@ -9,7 +9,7 @@ import {
 } from '../controllers/expenses.controller.js';
 import { requireSupplierCredit } from '../services/supplierCredit/flag.js';
 import {
-  getDues, getStatement, previewPaymentHandler, createPaymentHandler, listPayments, voidPaymentHandler, applyAdvanceHandler,
+  getDues, getStatement, previewPaymentHandler, createPaymentHandler, listPayments, voidPaymentHandler, applyAdvanceHandler, getPurchases,
 } from '../controllers/supplierCredit.controller.js';
 
 const router = express.Router();
@@ -62,6 +62,7 @@ router.post('/:restaurantId/expenses/supplier-payments', requireExpenseAccess, r
 router.get('/:restaurantId/expenses/supplier-payments', requireExpenseAccess, requireSupplierCredit, listPayments);
 router.post('/:restaurantId/expenses/supplier-payments/:id/void', requireOwnerOrManager, requireSupplierCredit, validateObjectId('id'), voidPaymentHandler);
 router.post('/:restaurantId/expenses/supplier-payments/:id/apply-advance', requireExpenseAccess, requireSupplierCredit, validateObjectId('id'), applyAdvanceHandler);
+router.get('/:restaurantId/expenses/purchases', requireExpenseAccess, requireSupplierCredit, getPurchases);
 
 router.get('/:restaurantId/expenses/:id', requireExpenseAccess, validateObjectId('id'), getExpense);
 router.post('/:restaurantId/expenses/:id/void', requireOwnerOrManager, validateObjectId('id'), voidExpense);

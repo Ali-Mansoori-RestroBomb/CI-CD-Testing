@@ -41,7 +41,7 @@ export const GROUP_MODULES = [
       { key: 'approvals', label: 'Expense approvals' },
       { key: 'targets', label: 'Targets' },
       { key: 'chain-suppliers', label: 'Suppliers & dues' },
-      { key: 'purchases', label: 'Purchases', comingSoon: true },
+      { key: 'purchases', label: 'Purchases' },
     ],
     actions: [
       { key: 'approve', label: 'Approve or reject expenses; pay and link suppliers' },

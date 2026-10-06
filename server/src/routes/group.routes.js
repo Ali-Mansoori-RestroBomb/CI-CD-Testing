@@ -6,7 +6,7 @@ import { getGroupMe, enterBranch, getGroupSummary, resumeGroup, getGroupSalesRep
 import { getGroupPnl, getGroupGst, getGroupCash, getGroupApprovals, actGroupApproval } from '../controllers/groupFinance.controller.js';
 import {
   listChainSuppliers, getSuggestions, createChainSupplier, updateChainSupplier, getChainStatement,
-  previewChainPayment, createChainPayment, voidChainPayment,
+  previewChainPayment, createChainPayment, voidChainPayment, getChainPurchases,
 } from '../controllers/groupSupplierCredit.controller.js';
 import * as groupTarget from '../controllers/groupTarget.controller.js';
 import * as groupTeam from '../controllers/groupTeam.controller.js';
@@ -119,6 +119,7 @@ router.get('/group/finance/chain-suppliers/:id/statement', ...chainGate, getChai
 router.post('/group/finance/supplier-payments/preview', ...chainGate, previewChainPayment);
 router.post('/group/finance/supplier-payments', ...chainGate, createChainPayment);
 router.post('/group/finance/supplier-payments/:id/void', ...chainGate, voidChainPayment);
+router.get('/group/finance/purchases', ...chainGate, getChainPurchases);
 
 // Owner-only, two independent gates: OWNER_ONLY in groupModules refuses
 // executives by path, requireChainOwner refuses them by identity.
