@@ -372,6 +372,24 @@ export async function patchMe(req, res, next) {
           delete incoming.upsell;
         }
       }
+      if (incoming.businessPage !== undefined) {
+        // Field-level merge (same reason as kitchen/upsell above). Strings only,
+        // trimmed and capped — this text is published on a public page.
+        const b = incoming.businessPage;
+        if (b && typeof b === 'object' && !Array.isArray(b)) {
+          const valid = {};
+          const caps = { contactPhone: 20, contactEmail: 120, terms: 20000, privacy: 20000, refund: 20000, delivery: 20000 };
+          for (const [k, max] of Object.entries(caps)) {
+            if (typeof b[k] === 'string') valid[k] = b[k].trim().slice(0, max);
+          }
+          if (valid.contactEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(valid.contactEmail)) {
+            return res.status(400).json({ error: 'Contact email does not look right' });
+          }
+          incoming.businessPage = { ...(current?.settings?.businessPage || {}), ...valid };
+        } else {
+          delete incoming.businessPage;
+        }
+      }
       if (incoming.smartFeatures !== undefined) {
         // Owner opt-outs, merged onto what is stored so switching one feature off
         // does not wipe the rest. Only known feature keys, only booleans, and never

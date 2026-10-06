@@ -3,6 +3,7 @@ import rateLimit from 'express-rate-limit';
 import { validateObjectId } from '../middleware/validateObjectId.js';
 import * as publicController from '../controllers/public.controller.js';
 import * as uploadController from '../controllers/upload.controller.js';
+import { getBusinessPage } from '../controllers/businessPage.controller.js';
 import { submitTreeAnalytics } from '../controllers/qsrAi.controller.js';
 
 const router = express.Router();
@@ -24,6 +25,7 @@ router.post('/restaurants/:restaurantId/check-delivery', publicController.checkD
 router.get('/site-stats', publicController.getSiteStats);
 router.get('/geocode-pincode/:pincode', publicController.geocodePincode);
 router.get('/resolve-slug/:slug', publicController.resolveSlug);
+router.get('/business/:slug', getBusinessPage);
 router.get('/tables/resolve', publicController.resolveTable);
 router.post('/tables/start-session', publicController.startTableSession);
 router.post('/tables/session-ping', publicController.pingTableSession);

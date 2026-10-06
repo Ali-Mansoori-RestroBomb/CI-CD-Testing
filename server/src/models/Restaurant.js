@@ -191,6 +191,22 @@ const RestaurantSchema = new Schema(
         default: undefined,
       },
       businessDayStart: { type: String, default: '00:00' },
+      /**
+       * Public business page (<slug>.restrobomb.com) — what a payment gateway's
+       * reviewer (Razorpay) checks before approving the store: contact details and
+       * Terms / Privacy / Refund & Cancellation / Delivery policies. Every policy
+       * left blank shows the standard wording (customer-pwa/src/pages/business/
+       * policyTemplates.js), filled from the store's own name, address and GSTIN.
+       * contactPhone blank = the owner phone already printed on every bill.
+       */
+      businessPage: {
+        contactPhone: { type: String, default: '' },
+        contactEmail: { type: String, default: '' },
+        terms: { type: String, default: '' },
+        privacy: { type: String, default: '' },
+        refund: { type: String, default: '' },
+        delivery: { type: String, default: '' },
+      },
       whatsappOrderAlerts: { type: Boolean, default: false },
       whatsapp: {
         ebillEnabled: { type: Boolean, default: false },

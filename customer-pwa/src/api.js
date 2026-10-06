@@ -12,6 +12,11 @@ export function resolveSlug(slug) {
   return api.get(`/public/resolve-slug/${encodeURIComponent(slug)}`).then((r) => r.data);
 }
 
+/** Public business page data for <slug>.restrobomb.com (contact, menu + prices, policies). */
+export function getBusinessPage(slug) {
+  return api.get(`/public/business/${encodeURIComponent(slug)}`).then((r) => r.data);
+}
+
 export function resolveTable(token) {
   return api.get('/public/tables/resolve', { params: { token } }).then((r) => r.data);
 }

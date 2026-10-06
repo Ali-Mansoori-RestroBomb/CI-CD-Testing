@@ -11,9 +11,24 @@ import { isStandalone } from './utils/device.js';
 import ScanPage from './pages/ScanPage.jsx';
 import PaymentCallback from './components/menu/PaymentCallback.jsx';
 import SlugResolverPage from './pages/SlugResolverPage.jsx';
+import { hostSlug } from './utils/hostSlug.js';
+
+const BusinessPage = lazy(() => import('./pages/business/BusinessPage.jsx'));
 
 function HomeOrLanding() {
-  return isStandalone() ? <PWAHomePage /> : <LandingPage />;
+  if (isStandalone()) return <PWAHomePage />;
+  // <slug>.restrobomb.com opens that restaurant's business page (contact, menu
+  // and prices, policies) — the link a payment gateway reviews. Unknown slug →
+  // the generic landing page, as before.
+  const slug = typeof window !== 'undefined' ? hostSlug(window.location.hostname) : null;
+  if (slug) {
+    return (
+      <Suspense fallback={<SessionFallback />}>
+        <BusinessPage slug={slug} fallback={<LandingPage />} />
+      </Suspense>
+    );
+  }
+  return <LandingPage />;
 }
 
 const MarketingMenuPage = lazy(() => import('./pages/marketing/MarketingMenuPage.jsx'));
@@ -160,6 +175,8 @@ function AppRoutes() {
           </RouteErrorBoundary>
         }
       />
+      <Route path="/b/:slug" element={<Suspense fallback={<SessionFallback />}><BusinessPage /></Suspense>} />
+      <Route path="/b/:slug/:page" element={<Suspense fallback={<SessionFallback />}><BusinessPage /></Suspense>} />
       <Route path="/" element={<HomeOrLanding />} />
       <Route path="*" element={<HomeOrLanding />} />
     </Routes>
