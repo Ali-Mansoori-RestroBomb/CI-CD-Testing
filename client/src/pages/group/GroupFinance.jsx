@@ -4,6 +4,8 @@ import GstTab from '../../components/group/finance/GstTab.jsx';
 import CashTab from '../../components/group/finance/CashTab.jsx';
 import ApprovalsTab from '../../components/group/finance/ApprovalsTab.jsx';
 import TargetsTab from '../../components/group/finance/TargetsTab.jsx';
+import SuppliersTab from '../../components/group/finance/SuppliersTab.jsx';
+import PurchasesTab from '../../components/group/finance/PurchasesTab.jsx';
 
 function pad2(n) { return String(n).padStart(2, '0'); }
 function ymd(d) { return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; }
@@ -39,6 +41,8 @@ function TabIcon({ tab }) {
   if (tab === 'cash') return <svg {...common}><rect x="3" y="5" width="14" height="10" rx="2" /><circle cx="10" cy="10" r="2" /><path d="M5 8v0M15 12v0" /></svg>;
   if (tab === 'approvals') return <svg {...common}><path d="M8 4H5a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1h-3" /><rect x="7" y="3" width="6" height="3" rx="1" /><path d="M7 11l2 2 4-4" /></svg>;
   if (tab === 'targets') return <svg {...common}><circle cx="10" cy="10" r="7" /><circle cx="10" cy="10" r="3" /><path d="M10 3v2M10 15v2M3 10h2M15 10h2" /></svg>;
+  if (tab === 'suppliers') return <svg {...common}><path d="M3 7h14v9H3z" /><path d="M7 7V4h6v3" /><path d="M7 11h6" /></svg>;
+  if (tab === 'purchases') return <svg {...common}><path d="M4 4h2l2 9h7l2-6H7" /><circle cx="9" cy="16" r="1" /><circle cx="15" cy="16" r="1" /></svg>;
   return <svg {...common}><rect x="3" y="5" width="14" height="10" rx="2" /></svg>;
 }
 
@@ -56,6 +60,8 @@ const TABS = [
   { key: 'gst', label: 'GST', Component: GstTab },
   { key: 'cash', label: 'Cash', Component: CashTab },
   { key: 'approvals', label: 'Approvals', Component: ApprovalsTab },
+  { key: 'suppliers', label: 'Suppliers', Component: SuppliersTab },
+  { key: 'purchases', label: 'Purchases', Component: PurchasesTab },
   { key: 'targets', label: 'Targets', Component: TargetsTab },
 ];
 
@@ -135,7 +141,7 @@ export default function GroupFinance() {
           <ActiveTab range={range} />
         </div>
 
-        {activeTabDef.key !== 'approvals' && activeTabDef.key !== 'targets' && (
+        {activeTabDef.key !== 'approvals' && activeTabDef.key !== 'targets' && activeTabDef.key !== 'suppliers' && activeTabDef.key !== 'purchases' && (
           <p className="mt-8 text-center font-mono text-[11px] text-ledger-faint">Consolidated across all branches{tab === 'approvals' ? '' : ` · ${prettyRange(range)}`}</p>
         )}
       </div>

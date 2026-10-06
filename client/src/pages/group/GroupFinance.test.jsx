@@ -10,17 +10,31 @@ vi.mock('../../api/group.js', () => ({
   actGroupApproval: vi.fn().mockResolvedValue({}),
 }));
 
+vi.mock('../../api/supplierCredit.js', () => ({
+  getChainSuppliers: vi.fn().mockResolvedValue({ chainSuppliers: [], unlinked: [] }),
+  getChainSupplierSuggestions: vi.fn().mockResolvedValue({ suggestions: [] }),
+  createChainSupplier: vi.fn(),
+  updateChainSupplier: vi.fn(),
+  getChainSupplierStatement: vi.fn(),
+  previewChainPayment: vi.fn(),
+  createChainPayment: vi.fn(),
+  voidChainPayment: vi.fn(),
+  getChainPurchases: vi.fn().mockResolvedValue({ summary: [], rows: [], total: 0, page: 1, pages: 1 }),
+}));
+
 import GroupFinance from './GroupFinance.jsx';
 
 describe('GroupFinance', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it('renders the four finance tabs', () => {
+  it('renders the finance tabs', () => {
     render(<MemoryRouter><GroupFinance/></MemoryRouter>);
     expect(screen.getByRole('button', { name: /P&L/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /GST/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Cash/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Approvals/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Suppliers/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Purchases/i })).toBeInTheDocument();
   });
 
   it('defaults to the P&L tab as active', () => {

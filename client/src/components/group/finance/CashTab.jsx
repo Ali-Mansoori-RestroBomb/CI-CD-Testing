@@ -54,6 +54,9 @@ export default function CashTab({ range }) {
               { label: 'Withdrawals', value: inr(c.cashOutWithdrawal) },
             ]}
           />
+          {payload?.headOffice && (payload.headOffice.cash > 0 || payload.headOffice.bank > 0) && (
+            <p className="text-sm text-ledger-muted">Paid to suppliers (head office): {inr(payload.headOffice.cash + payload.headOffice.bank)}{payload.headOffice.cash > 0 ? ` · ${inr(payload.headOffice.cash)} cash` : ''}</p>
+          )}
           <Panel>
             <SectionTitle hint="Net cash per branch — the taller the bar, the more cash it's holding.">By branch</SectionTitle>
             <CompareBars rows={compareRows} onOpen={(r) => openBranch(r._b)} />
@@ -61,12 +64,13 @@ export default function CashTab({ range }) {
           <Panel>
             <SectionTitle>Detail</SectionTitle>
             <LedgerTable
-              head={['Branch', 'Cash sales', 'Expenses', 'Withdrawals', 'Deposits', 'Net', '']}
-              right={[1, 2, 3, 4, 5]} mono={[1, 2, 3, 4, 5]}
+              head={['Branch', 'Cash sales', 'Expenses', 'Supplier payments', 'Withdrawals', 'Deposits', 'Net', '']}
+              right={[1, 2, 3, 4, 5, 6]} mono={[1, 2, 3, 4, 5, 6]}
               rows={branches.map((b) => [
                 b.name,
                 inr(b.cashSales),
                 inr(b.cashOutExpense),
+                inr(b.cashOutSupplier),
                 inr(b.cashOutWithdrawal),
                 inr(b.cashInDeposit),
                 inr(b.netCash),
