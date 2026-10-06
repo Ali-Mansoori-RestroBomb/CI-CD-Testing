@@ -22,6 +22,34 @@ function receivedValue(po) {
   return r2(fromReceipts + fromBefore);
 }
 
+/**
+ * Each delivery on a PO with its pre-tax value, oldest first (spec §15.1).
+ * seq 0 = quantity received before receipts were tracked, dated at the first
+ * receipt (or the PO's last update). Zero-value deliveries are dropped.
+ */
+export function deliveriesOf(po) {
+  const lineCost = new Map((po.lines || []).map((l) => [String(l._id), Number(l.unitCost) || 0]));
+  const out = [];
+  const before = untracked(po);
+  if (before.length) {
+    out.push({
+      seq: 0,
+      at: po.receipts?.[0]?.at || po.updatedAt || po.createdAt,
+      value: r2(before.reduce((s, u) => s + u.qty * (Number(u.line.unitCost) || 0), 0)),
+      invoiceId: null,
+    });
+  }
+  for (const rc of po.receipts || []) {
+    out.push({
+      seq: rc.seq,
+      at: rc.at,
+      value: r2(rc.lines.reduce((t, l) => t + (Number(l.arrived) || 0) * (l.unitCost ?? lineCost.get(String(l.lineId)) ?? 0), 0)),
+      invoiceId: rc.invoiceId || null,
+    });
+  }
+  return out.filter((d) => d.value > 0);
+}
+
 export function invoiceStatusOf(po, bills = []) {
   const billed = r2(bills.filter((b) => b.status === 'posted').reduce((s, b) => s + (Number(b.totals?.taxable) || 0), 0));
   if (billed <= 0) return 'none';
