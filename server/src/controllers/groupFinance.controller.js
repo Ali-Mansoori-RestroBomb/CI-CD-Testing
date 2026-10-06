@@ -10,6 +10,7 @@ import { record, resolveActor } from '../services/chainAudit.service.js';
 import ChainTarget from '../models/ChainTarget.js';
 import { daysInRange, resolveTargets, targetsForRow, combinedTargets } from '../services/chainTarget.service.js';
 import { releaseBill } from '../services/supplierCredit/supplierCredit.service.js';
+import { headOfficeSupplierOut } from '../services/supplierCredit/supplierCashOut.js';
 
 async function loadGroup(req) {
   const groupId = req.user?.groupId;
@@ -143,7 +144,7 @@ export async function buildCashData(group, { from, to } = {}) {
     const { start, end } = resolveBranchWindow(r, from, to);
     return computeCashFlow(r._id, { start, end });
   });
-  const combined = { cashSales: 0, cashOutExpense: 0, cashOutWithdrawal: 0, cashInDeposit: 0, netCash: 0 };
+  const combined = { cashSales: 0, cashOutExpense: 0, cashOutWithdrawal: 0, cashInDeposit: 0, cashOutSupplier: 0, netCash: 0 };
   const branches = rows.map((row) => {
     const c = row.value;
     const live = !row.error && !!c;
@@ -152,12 +153,19 @@ export async function buildCashData(group, { from, to } = {}) {
       combined.cashOutExpense += c.cashOutExpense || 0;
       combined.cashOutWithdrawal += c.cashOutWithdrawal || 0;
       combined.cashInDeposit += c.cashInDeposit || 0;
+      combined.cashOutSupplier += c.cashOutSupplier || 0;
     }
-    return { restaurantId: row.restaurantId, name: row.name, access: row.access, live, cashSales: r2(c?.cashSales), cashOutExpense: r2(c?.cashOutExpense), cashOutWithdrawal: r2(c?.cashOutWithdrawal), cashInDeposit: r2(c?.cashInDeposit), netCash: r2(c?.netCash) };
+    return { restaurantId: row.restaurantId, name: row.name, access: row.access, live, cashSales: r2(c?.cashSales), cashOutExpense: r2(c?.cashOutExpense), cashOutWithdrawal: r2(c?.cashOutWithdrawal), cashInDeposit: r2(c?.cashInDeposit), cashOutSupplier: r2(c?.cashOutSupplier), netCash: r2(c?.netCash) };
   });
   for (const k of Object.keys(combined)) combined[k] = r2(combined[k]);
-  combined.netCash = r2(combined.cashSales + combined.cashInDeposit - combined.cashOutExpense - combined.cashOutWithdrawal);
-  return { range: { from, to }, combined, branches };
+  combined.netCash = r2(combined.cashSales + combined.cashInDeposit - combined.cashOutExpense - combined.cashOutWithdrawal - combined.cashOutSupplier);
+
+  // Head-office supplier payments (groupId-scoped) are not part of any branch's netCash.
+  const headOffice = await headOfficeSupplierOut(group._id, {
+    from: from ? new Date(`${from}T00:00:00+05:30`) : null,
+    to: to ? new Date(new Date(`${to}T00:00:00+05:30`).getTime() + 86400000) : null,
+  });
+  return { range: { from, to }, combined, branches, headOffice };
 }
 
 export async function getGroupCash(req, res, next) {

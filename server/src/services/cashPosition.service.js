@@ -5,6 +5,7 @@ import Restaurant from '../models/Restaurant.js';
 import { tenderProjectStages } from '../utils/paymentTender.js';
 import { businessDayStartFor } from './drawerClose.service.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
+import { supplierCashOut } from './supplierCredit/supplierCashOut.js';
 
 const LIVE_STATUSES = ['received', 'preparing', 'ready', 'served', 'delivered', 'out_for_delivery'];
 const r2 = (n) => Math.round((n || 0) * 100) / 100;
@@ -73,13 +74,19 @@ export async function computeCashPosition(restaurantId) {
     side[key].total += row.total; side[key].today += row.today;
   }
 
+  // Supplier payments move money out of hand (cash, drawer or reserve) or out of the bank.
+  const [supAll, supToday] = await Promise.all([
+    supplierCashOut(rid, {}),
+    supplierCashOut(rid, { from: dayStart }),
+  ]);
+
   const cashInHand = {
-    total: r2(sales.cash.total + out.cash.dep.total - out.cash.exp.total - out.cash.wd.total),
-    today: r2(sales.cash.today + out.cash.dep.today - out.cash.exp.today - out.cash.wd.today),
+    total: r2(sales.cash.total + out.cash.dep.total - out.cash.exp.total - out.cash.wd.total - (supAll.drawer + supAll.reserve)),
+    today: r2(sales.cash.today + out.cash.dep.today - out.cash.exp.today - out.cash.wd.today - (supToday.drawer + supToday.reserve)),
   };
   const cashInBank = {
-    total: r2(sales.bank.total - out.bank.exp.total - out.bank.wd.total),
-    today: r2(sales.bank.today - out.bank.exp.today - out.bank.wd.today),
+    total: r2(sales.bank.total - out.bank.exp.total - out.bank.wd.total - supAll.bank),
+    today: r2(sales.bank.today - out.bank.exp.today - out.bank.wd.today - supToday.bank),
   };
   return { cashInHand, cashInBank, float: r2(rest?.settings?.cashRegister?.fixedFloat) };
 }

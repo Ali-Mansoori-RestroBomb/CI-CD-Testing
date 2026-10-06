@@ -14,6 +14,7 @@ import { sumGstCollected } from '../services/gstCollected.service.js';
 import { resolveWindow } from './todayReport.controller.js';
 import { buildGiveawayBreakdown } from '../services/giveawayReport.service.js';
 import { findCreditPOs } from '../services/creditPOs.service.js';
+import { supplierCashOut } from '../services/supplierCredit/supplierCashOut.js';
 
 function assertRestaurantMatch(req) {
   const restaurantId = req.params.restaurantId;
@@ -308,7 +309,7 @@ export async function getCurrentShift(req, res, next) {
 
     // All four window reads plus the restaurant's GST rate are independent —
     // fetch in one round trip, then tally in memory.
-    const [orders, expenses, discSessions, creditPOsRaw, restaurantDoc] = await Promise.all([
+    const [orders, expenses, discSessions, creditPOsRaw, restaurantDoc, supplierOut] = await Promise.all([
       Order.find({ restaurantId: rid, createdAt: { $gte: from, $lte: to }, 'internal.isInternal': { $ne: true } })
         .select('total paymentMethod payment.split payment.status orderType status orderNumber createdAt tableNumber items discountAmount sessionId charges appliedOffer appliedCombos manualDiscount').lean(),
       Expense.find({
@@ -322,6 +323,7 @@ export async function getCurrentShift(req, res, next) {
       }).select('discountAmount').lean(),
       findCreditPOs(rid, { from, to, toInclusive: true, receivedOnly: true }),
       Restaurant.findById(rid).select('settings.gstRatePercent').lean(),
+      supplierCashOut(rid, { from, to, inclusiveEnd: true }),
     ]);
     const gstRatePercent = restaurantDoc?.settings?.gstRatePercent;
     let cashSales = 0, upi = 0, card = 0, online = 0, unpaid = 0, revenue = 0, count = 0;
@@ -397,6 +399,18 @@ export async function getCurrentShift(req, res, next) {
         amount: amt, at: e.occurredAt, poId: e.poId ? String(e.poId) : null,
       });
     }
+
+    // Supplier payments — money movements, never expenses — paid in this window.
+    const supplierPaymentTotal = supplierOut.drawer;
+    for (const p of supplierOut.list) {
+      entries.push({
+        id: p.id, kind: 'supplier_payment', channel: p.mode === 'cash' ? 'cash' : 'online', mode: p.mode,
+        label: `Paid ${p.supplierName}`, title: `Paid ${p.supplierName}`, category: 'Supplier payment',
+        vendor: p.supplierName, note: p.cashSource === 'reserve' ? 'From reserve' : '', item: null,
+        amount: p.amount, at: p.at, poId: null,
+      });
+    }
+
     // Unified feed: sales (cash/online) + cash ledger movements, newest first.
     const allEntries = [...saleEntries, ...entries].sort((a, b) => new Date(b.at) - new Date(a.at));
 
@@ -408,7 +422,7 @@ export async function getCurrentShift(req, res, next) {
     // Discounts are NOT subtracted: settle writes the NET total onto each order
     // (distributeSessionTotals), so cashSales is already post-discount money.
     // `discounts` stays in the payload purely as give-away information.
-    const expected = openingFloat + cashSales + depositTotal - expenseTotal - withdrawalTotal;
+    const expected = openingFloat + cashSales + depositTotal - expenseTotal - withdrawalTotal - supplierPaymentTotal;
 
     // Credit POs received (unpaid) in window (fetched above) → non-cash notes.
     const creditPOs = creditPOsRaw.map((p) => ({
@@ -440,21 +454,22 @@ export async function getCurrentShift(req, res, next) {
       shiftId: String(shift._id),
       openedAt: shift.openedAt, openedByName: shift.openedByName || '',
       openingFloat,
-      cash: { sales: cashSales, discounts, deposits: depositTotal, expenses: expenseTotal, withdrawals: withdrawalTotal, expected },
+      cash: { sales: cashSales, discounts, deposits: depositTotal, expenses: expenseTotal, withdrawals: withdrawalTotal, supplierPayments: supplierPaymentTotal, expected },
       // `unpaid` = orders not yet settled (still cooking / open table) — money not collected,
       // so it's excluded from the online total and the "in all" collected total below.
       digital: {
         upi, card, online, unpaid,
         total: Math.round((upi + card + online) * 100) / 100,
-        // Net that should land in the bank = digital collected − digital paid out (UPI/card/bank).
-        netToBank: Math.round((upi + card + online - digitalExpenseTotal - digitalWithdrawalTotal) * 100) / 100,
+        // Net that should land in the bank = digital collected − digital paid out (UPI/card/bank/supplier).
+        netToBank: Math.round((upi + card + online - digitalExpenseTotal - digitalWithdrawalTotal - supplierOut.bank) * 100) / 100,
       },
       // Money paid OUT digitally (UPI/card/bank) in this shift window — recorded
       // for visibility; does not change cash `expected` or the collected totals.
       digitalOut: {
         expenses: Math.round(digitalExpenseTotal * 100) / 100,
         withdrawals: Math.round(digitalWithdrawalTotal * 100) / 100,
-        total: Math.round((digitalExpenseTotal + digitalWithdrawalTotal) * 100) / 100,
+        supplierPayments: supplierOut.bank,
+        total: Math.round((digitalExpenseTotal + digitalWithdrawalTotal + supplierOut.bank) * 100) / 100,
       },
       inAllTotal: Math.round((expected + upi + card + online) * 100) / 100,
       gstCollected: await sumGstCollected(orders, gstRatePercent),
@@ -570,6 +585,9 @@ export async function getDailyReport(req, res, next) {
       .map(([category, items]) => ({ category, items, subtotal: items.reduce((s, i) => s + i.amount, 0) }))
       .sort((a, b) => b.subtotal - a.subtotal);
 
+    // Supplier payments — money movements, never expenses — paid in this window.
+    const supplierOut = await supplierCashOut(rid, { from, to, inclusiveEnd: true });
+
     // Discounts / give-aways (incl. lucky free bills) on cash-settled bills in the window.
     // dining.cash counts orders at their FULL total, so the discount must be netted out —
     // otherwise a free bill would show as cash never collected and cause a false shortage.
@@ -584,7 +602,7 @@ export async function getDailyReport(req, res, next) {
     // Only CASH movements affect the physical drawer — UPI/card/bank expenses are shown in
     // the report but never reduce cash-in-hand.
     // No `- discounts`: order totals are already net of the bill's discount.
-    const cashInHand = Math.round((openingFloat + cashSales + cashDepositTotal - cashExpenseTotal - cashPersonalTotal) * 100) / 100;
+    const cashInHand = Math.round((openingFloat + cashSales + cashDepositTotal - cashExpenseTotal - cashPersonalTotal - supplierOut.drawer) * 100) / 100;
     const counted = shift.status === 'closed' ? (shift.paymentSummary?.cash?.actual ?? null) : null;
 
     // Internal / given-away (bogus punches) in the window — by dish, staff, reason.
@@ -593,6 +611,7 @@ export async function getDailyReport(req, res, next) {
     const cashBlock = {
       // CASH block reflects the physical-drawer math → cash-only movements.
       openingFloat, cashSales, discounts, deposits: cashDepositTotal, expenses: cashExpenseTotal, personalUse: cashPersonalTotal,
+      supplierPayments: supplierOut.drawer,
       cashInHand, cashInDrawer: counted, variance: counted != null ? Math.round((counted - cashInHand) * 100) / 100 : null,
     };
 
@@ -621,8 +640,9 @@ export async function getDailyReport(req, res, next) {
       const salesIn = Math.round((dining.upi + dining.card + dining.online) * 100) / 100;
       const expenses = Math.round(digitalExpenseTotal * 100) / 100;
       const withdrawals = Math.round(digitalPersonalTotal * 100) / 100;
-      const netToBank = Math.round((salesIn - digitalExpenseTotal - digitalPersonalTotal) * 100) / 100;
-      return { upiSales, cardSales, onlineSales, salesIn, expenses, withdrawals, netToBank };
+      const supplierPayments = Math.round(supplierOut.bank * 100) / 100;
+      const netToBank = Math.round((salesIn - digitalExpenseTotal - digitalPersonalTotal - supplierOut.bank) * 100) / 100;
+      return { upiSales, cardSales, onlineSales, salesIn, expenses, withdrawals, supplierPayments, netToBank };
     })();
 
     res.json({
@@ -644,6 +664,7 @@ export async function getDailyReport(req, res, next) {
       internal,
       cash: cashBlock,
       digital,
+      supplierPayments: supplierOut.list.map((p) => ({ name: p.supplierName, amount: p.amount, mode: p.mode, fromReserve: p.cashSource === 'reserve' })),
     });
   } catch (err) { next(err); }
 }

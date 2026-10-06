@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 
-let mem, ShiftReport, Order, Expense, openShift, getCurrentShift;
+let mem, ShiftReport, Order, Expense, SupplierPayment, openShift, getCurrentShift, getDailyReport;
 before(async () => {
   mem = await MongoMemoryServer.create();
   await mongoose.connect(mem.getUri());
@@ -11,12 +11,14 @@ before(async () => {
   await ShiftReport.syncIndexes();
   ({ default: Order } = await import('../models/Order.js'));
   ({ default: Expense } = await import('../models/Expense.js'));
+  ({ default: SupplierPayment } = await import('../models/SupplierPayment.js'));
+  await import('../models/Supplier.js'); // registered for supplierCashOut's populate('supplierId')
   await import('../models/ExpenseCategory.js'); // registered for entries[].category populate
   await import('../models/PurchaseOrder.js');   // registered for creditPOs populate
-  ({ openShift, getCurrentShift } = await import('./shift.controller.js'));
+  ({ openShift, getCurrentShift, getDailyReport } = await import('./shift.controller.js'));
 });
 after(async () => { await mongoose.disconnect(); await mem.stop(); });
-beforeEach(async () => { await Promise.all([ShiftReport.deleteMany({}), Order.deleteMany({}), Expense.deleteMany({})]); });
+beforeEach(async () => { await Promise.all([ShiftReport.deleteMany({}), Order.deleteMany({}), Expense.deleteMany({}), SupplierPayment.deleteMany({})]); });
 
 function mockRes() { return { statusCode: 200, body: null, status(c){this.statusCode=c;return this;}, json(b){this.body=b;return this;} }; }
 const uid = () => String(new mongoose.Types.ObjectId());
@@ -78,5 +80,47 @@ describe('getCurrentShift', () => {
     const sales = res.body.entries.filter((e) => e.kind === 'sale');
     assert.equal(sales.length, 2);
     assert.equal(sales.filter((s) => s.channel === 'online').length, 1); // the UPI order
+  });
+
+  it('subtracts a drawer-cash supplier payment from expected and lists it as an entry', async () => {
+    const rid = new mongoose.Types.ObjectId();
+    const ridStr = String(rid);
+    const user = { restaurantId: ridStr, id: uid(), name: 'R' };
+    await openShift({ params: { restaurantId: ridStr }, user, body: { openingFloat: 2000 } }, mockRes(), (e) => { if (e) throw e; });
+
+    // Outlet cash-drawer supplier payment — money out of the drawer, never an expense.
+    await SupplierPayment.create({
+      restaurantId: rid, supplierId: new mongoose.Types.ObjectId(),
+      amount: 100, mode: 'cash', cashSource: 'drawer', paidAt: new Date(),
+    });
+
+    const res = mockRes();
+    await getCurrentShift({ params: { restaurantId: ridStr }, user }, res, (e) => { if (e) throw e; });
+    assert.equal(res.body.open, true);
+    assert.equal(res.body.cash.supplierPayments, 100);
+    assert.equal(res.body.cash.expected, 2000 - 100);
+    const supplierEntry = res.body.entries.find((e) => e.kind === 'supplier_payment');
+    assert.ok(supplierEntry, 'supplier payment appears in the entries feed');
+    assert.equal(supplierEntry.amount, 100);
+  });
+});
+
+describe('getDailyReport', () => {
+  it('subtracts a drawer-cash supplier payment from cashInHand and surfaces the total', async () => {
+    const rid = new mongoose.Types.ObjectId();
+    const ridStr = String(rid);
+    const user = { restaurantId: ridStr, id: uid(), name: 'R' };
+    await openShift({ params: { restaurantId: ridStr }, user, body: { openingFloat: 2000 } }, mockRes(), (e) => { if (e) throw e; });
+
+    await SupplierPayment.create({
+      restaurantId: rid, supplierId: new mongoose.Types.ObjectId(),
+      amount: 100, mode: 'cash', cashSource: 'drawer', paidAt: new Date(),
+    });
+
+    const res = mockRes();
+    await getDailyReport({ params: { restaurantId: ridStr }, query: {}, user }, res, (e) => { if (e) throw e; });
+    assert.equal(res.body.hasData, true);
+    assert.equal(res.body.cash.supplierPayments, 100);
+    assert.equal(res.body.cash.cashInHand, 2000 - 100);
   });
 });
