@@ -201,6 +201,7 @@ export async function buildMasterRegister(restaurantId, restaurant, month) {
         byMethod: sale ? mapRound(sale.byMethod) : emptyByMethod(),
         orderCount: sale?.orderCount || 0,
         cashExpected: null, cashCounted: null, variance: null,
+        supplierPayments: null,
         ...outCols,
       });
       continue;
@@ -225,6 +226,9 @@ export async function buildMasterRegister(restaurantId, restaurant, month) {
         // autoClosed mirrors expected into actual — that is NOT a real count
         cashCounted: autoClosed ? null : round2(cash.actual || 0),
         variance,
+        // Cash paid to suppliers from THIS drawer, as saved at its close — per close
+        // (not first-row-only like the out columns): each close is its own drawer.
+        supplierPayments: round2(cash.supplierPayments || 0),
         ...(i === 0 ? outCols : nullOutCols),
         closedAtForCheck: s.closedAt, openedAtForCheck: s.openedAt,
       });
@@ -252,7 +256,7 @@ export async function buildMasterRegister(restaurantId, restaurant, month) {
   // ---- statement totals + leak panels -----------------------------------
   const statement = {
     in: { sales: 0, byMethod: emptyByMethod(), depositsIn: 0 },
-    out: { expCash: 0, expDigital: 0, personalUse: 0, bankOut: 0 },
+    out: { expCash: 0, expDigital: 0, personalUse: 0, bankOut: 0, supplierPayments: 0 },
     giveaways: { discounts: 0, internalMenu: 0, internalCount: 0, cancelledAmount: 0, cancelledCount: 0 },
     cashAudit: { expected: 0, counted: 0, variance: 0, daysNotCounted: 0, daysNeverOpened: 0, floatBreaks: 0 },
   };
@@ -269,6 +273,7 @@ export async function buildMasterRegister(restaurantId, restaurant, month) {
       statement.giveaways.internalCount += d.internalCount;
       statement.giveaways.cancelledAmount += d.cancelledAmount; statement.giveaways.cancelledCount += d.cancelledCount;
     }
+    if (d.supplierPayments != null) statement.out.supplierPayments += d.supplierPayments;
     if (d.cashExpected != null) statement.cashAudit.expected += d.cashExpected;
     if (d.cashCounted != null) { statement.cashAudit.counted += d.cashCounted; statement.cashAudit.variance += d.variance || 0; }
     if (d.status === 'not_counted') statement.cashAudit.daysNotCounted += 1;

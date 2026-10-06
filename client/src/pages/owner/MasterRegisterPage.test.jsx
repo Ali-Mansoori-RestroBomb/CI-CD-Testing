@@ -99,4 +99,22 @@ describe('MasterRegisterPage', () => {
     expect(csv).toContain('2026-07-01');
     expect(csv).toContain('NOT COUNTED');
   });
+  it('shows "Paid to suppliers" per close, in the Money out total and the CSV', async () => {
+    const data = JSON.parse(JSON.stringify(DATA));
+    data.statement.out.supplierPayments = 1234;
+    data.days[0].supplierPayments = 1234;
+    fetchMock.mockResolvedValue(data);
+    renderPage();
+    expect(await screen.findByRole('columnheader', { name: 'Paid to suppliers' })).toBeInTheDocument();
+    expect(screen.getAllByText('₹1,234').length).toBeGreaterThan(0);
+    // Money out = 400 + 250 + 300 + 1234
+    expect(screen.getByText('₹2,184')).toBeInTheDocument();
+    expect(screen.getByText(/Paid to suppliers ₹1,234/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /export csv/i }));
+    const csv = downloadCsvMock.mock.calls.at(-1)[1];
+    const [header, day1] = csv.split('\n');
+    const cols = header.split(',');
+    expect(cols).toContain('Paid to suppliers');
+    expect(day1.split(',')[cols.indexOf('Paid to suppliers')]).toBe('1234');
+  });
 });
