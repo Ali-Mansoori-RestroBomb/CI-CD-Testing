@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import Expense from '../models/Expense.js';
 import ExpenseCategory from '../models/ExpenseCategory.js';
 import Restaurant from '../models/Restaurant.js';
+import Supplier from '../models/Supplier.js';
 import Ingredient from '../models/Ingredient.js';
 import IngredientV2 from '../models/v2/Ingredient.js';
 import { updateIngredientStock } from '../services/stockMutator.service.js';
@@ -78,6 +79,12 @@ async function settleCreditAfterChange(before, after) {
     }
     if (!wasCredit && isCredit) {
       await Expense.updateOne({ _id: after._id }, { $set: { credit: { paidAmount: 0, status: 'unpaid' } } });
+      return;
+    }
+    if (wasCredit && isCredit && String(before.supplierId || '') !== String(after.supplierId || '')) {
+      // Moved to another supplier: what the old supplier's payments put on it goes
+      // back to them as advance; it starts afresh as the new supplier's bill.
+      await releaseBill(String(after._id));
       return;
     }
     if (wasCredit && isCredit && Number(after.amount) !== Number(before.amount)) {
@@ -480,6 +487,28 @@ export async function editExpense(req, res, next) {
       }
     }
 
+    if (b.supplierId != null && b.supplierId !== '') {
+      if (!mongoose.Types.ObjectId.isValid(String(b.supplierId))) return res.status(400).json({ error: 'Invalid supplierId' });
+      if (String(b.supplierId) !== String(expense.supplierId || '')) {
+        if (!(await Supplier.exists({ _id: b.supplierId, restaurantId }))) return res.status(400).json({ error: 'That supplier is not one of this outlet\'s suppliers' });
+        changes.push({ field: 'supplierId', from: String(expense.supplierId || ''), to: String(b.supplierId) });
+        set.supplierId = new mongoose.Types.ObjectId(String(b.supplierId));
+      }
+    }
+
+    // Supplier credit: editing an entry INTO credit is the same as recording a
+    // credit purchase — it must name its supplier, and a non-owner's goes back to
+    // pending (otherwise edit-to-credit would skip the approval a new one needs).
+    const becomesCredit = expense.type === 'expense' && expense.paymentMode !== 'credit' && set.paymentMode === 'credit';
+    const creditOn = (becomesCredit || (expense.paymentMode === 'credit' && set.supplierId)) ? await isSupplierCredit(restaurantId) : false;
+    if (becomesCredit && creditOn) {
+      if (!(set.supplierId || expense.supplierId)) return res.status(400).json({ error: 'Pick the supplier for a credit purchase' });
+      if ((req.user?.role || '') !== 'owner' && expense.approval?.status !== 'pending') {
+        changes.push({ field: 'approval', from: expense.approval?.status || '', to: 'pending' });
+        set.approval = { status: 'pending', by: null, byName: '', at: null, note: '' };
+      }
+    }
+
     for (const field of ['paidTo', 'notes', 'subCategory']) {
       if (b[field] != null && String(b[field]) !== (expense[field] || '')) {
         changes.push({ field, from: expense[field] || '', to: String(b[field]) });
@@ -514,7 +543,15 @@ export async function editExpense(req, res, next) {
     ).lean();
     if (!updated) return res.status(404).json({ error: 'Expense not found or already voided' });
     await settleCreditAfterChange(expense.toObject(), updated);
-    res.json(updated);
+    let out = updated;
+    // A bill that just became a payable credit bill (or moved to another supplier)
+    // soaks up that supplier's open advance, same as a newly recorded one.
+    if (creditOn && updated.paymentMode === 'credit' && updated.type === 'expense' && updated.supplierId
+      && updated.approval?.status === 'approved' && (becomesCredit || set.supplierId)) {
+      const moved = await applyOutletAdvances({ restaurantId, supplierId: String(updated.supplierId) });
+      if (moved > 0) out = (await Expense.findById(updated._id).lean()) || updated;
+    }
+    res.json(out);
   } catch (err) { next(err); }
 }
 
@@ -646,10 +683,14 @@ async function decide(req, res, next, status) {
     // supplier credit is on — a flag-off outlet keeps the old owner-only rule.
     const role = req.user?.role || '';
     if (role !== 'owner') {
-      const target = await Expense.findOne({ _id: req.params.id, restaurantId }).select('paymentMode type').lean();
+      const target = await Expense.findOne({ _id: req.params.id, restaurantId }).select('paymentMode type recordedBy').lean();
       const isCreditBill = target?.paymentMode === 'credit' && target?.type === 'expense';
       if (!(role === 'manager' && isCreditBill && await isSupplierCredit(restaurantId))) {
         return res.status(403).json({ error: 'Only the owner can decide this entry' });
+      }
+      // Four eyes: a manager never decides their own credit entry.
+      if (target?.recordedBy?.userId && req.user?.id && String(target.recordedBy.userId) === String(req.user.id)) {
+        return res.status(403).json({ error: "You can't approve your own entry" });
       }
     }
     const updated = await Expense.findOneAndUpdate(
