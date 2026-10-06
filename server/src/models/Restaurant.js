@@ -207,6 +207,13 @@ const RestaurantSchema = new Schema(
         refund: { type: String, default: '' },
         delivery: { type: String, default: '' },
       },
+      /** Cash envelope (flags.cashEnvelope): where the count starts. See services/cashEnvelope. */
+      cashEnvelope: {
+        startedAt: { type: Date, default: null },
+        openingBalance: { type: Number, default: 0 },
+        /** Bumped on every deposit/void so concurrent deposits serialize (see envelope.service). */
+        rev: { type: Number, default: 0 },
+      },
       whatsappOrderAlerts: { type: Boolean, default: false },
       whatsapp: {
         ebillEnabled: { type: Boolean, default: false },
@@ -1129,6 +1136,9 @@ const RestaurantSchema = new Schema(
       /** Supplier credit (udhaar) dues, supplier payments and the purchase ledger.
        *  Spec: docs/superpowers/specs/2026-10-07-supplier-credit-and-purchase-ledger-design.md */
       supplierCredit: { type: Boolean, default: false },
+      /** Cash envelope: cash moved out of the drawer at close waits here until
+       *  deposited at the bank. Spec: docs/superpowers/specs/2026-10-07-cash-envelope-design.md */
+      cashEnvelope: { type: Boolean, default: false },
       /** Cutover marker for the v2 inventory rewrite (Slice 2+). Set manually by a human after
        *  reading migrate-inventory-v2.js's report — the migration script itself never sets this.
        *  Its presence is also what migrate-inventory-v2.js's runMigration refuses to re-run against. */

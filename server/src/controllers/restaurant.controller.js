@@ -202,6 +202,12 @@ export async function patchMe(req, res, next) {
        * 403 on an unrelated save would be a bug of its own.
        */
       delete incoming.payroll;
+      // Cash envelope's startedAt/openingBalance/rev are written only by
+      // envelope.service (startEnvelope/createDeposit/voidDeposit) — several
+      // settings screens resend the whole settings object, so a stray/stale
+      // cashEnvelope block in the payload must not be allowed to silently
+      // reset the envelope's start or rev and desync it from its deposits.
+      delete incoming.cashEnvelope;
       if (Array.isArray(incoming.charges)) {
         incoming.charges = incoming.charges
           .filter((c) => c && typeof c.name === 'string' && c.name.trim()
