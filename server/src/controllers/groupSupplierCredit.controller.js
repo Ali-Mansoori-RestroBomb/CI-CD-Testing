@@ -118,6 +118,7 @@ export async function updateChainSupplier(req, res, next) {
     try {
       const doc = await ChainSupplier.findOneAndUpdate({ _id: req.params.id, groupId: ctx.group._id }, { $set: set }, { new: true }).lean();
       if (!doc) throw new ServiceError(404, 'Supplier not found');
+      await record(req, { groupId: req.user.groupId, action: 'finance.chain_supplier_updated', target: { type: 'chain_supplier', id: doc._id, label: doc.name } });
       res.json(doc);
     } catch (e) {
       if (e.code === 11000) throw new ServiceError(409, 'One of those suppliers is already linked to another chain supplier');
@@ -148,9 +149,29 @@ async function chainInput(req) {
   };
 }
 
+/**
+ * A chain supplier's links are set at link time, against the branches that
+ * had `flags.supplierCredit` on THEN. A branch can have the flag flipped off
+ * afterwards without the link being edited, so a bill on that branch can
+ * still show up in `previewPayment`'s allocations today even though
+ * `loadContext` no longer counts that branch as in scope. Refusing here
+ * (rather than silently paying it, or silently dropping the line) is the
+ * same "fail closed" posture the rest of this console takes.
+ */
+function refuseFlagOffAllocations(ctx, preview) {
+  if (preview.allocations.some((a) => !ctx.branchIds.includes(a.restaurantId))) {
+    throw new ServiceError(400, 'One of those outlets has supplier credit switched off — unlink it or turn the flag back on before paying');
+  }
+}
+
 export async function previewChainPayment(req, res, next) {
-  try { await loadContext(req); res.json(await previewPayment(await chainInput(req))); }
-  catch (err) { fail(res, next, err); }
+  try {
+    const ctx = await loadContext(req);
+    if (!mongoose.Types.ObjectId.isValid(String(req.body?.chainSupplierId))) throw new ServiceError(400, 'Pick the supplier');
+    const preview = await previewPayment(await chainInput(req));
+    refuseFlagOffAllocations(ctx, preview);
+    res.json(preview);
+  } catch (err) { fail(res, next, err); }
 }
 
 export async function createChainPayment(req, res, next) {
@@ -159,6 +180,7 @@ export async function createChainPayment(req, res, next) {
     if (!mongoose.Types.ObjectId.isValid(String(req.body?.chainSupplierId))) throw new ServiceError(400, 'Pick the supplier');
     const input = await chainInput(req);
     const preview = await previewPayment(input);
+    refuseFlagOffAllocations(ctx, preview);
     if (preview.allocations.some((a) => !ctx.fullAccess.has(a.restaurantId))) throw new ServiceError(403, 'One of those outlets is view-only for your chain account');
     const doc = await createPayment(input);
     await record(req, { groupId: req.user.groupId, action: 'finance.supplier_paid', target: { type: 'supplier_payment', id: doc._id, label: 'Supplier payment' }, amount: doc.amount });
@@ -170,6 +192,9 @@ export async function voidChainPayment(req, res, next) {
   try {
     await loadContext(req);
     const actor = await resolveActor(req);
-    res.json(await voidPayment({ paymentId: req.params.id, scope: { groupId: String(req.user.groupId) }, actor: { userId: null, name: actor.name }, reason: req.body?.reason }));
+    const userId = req.user?.id && mongoose.Types.ObjectId.isValid(req.user.id) ? oid(req.user.id) : null;
+    const doc = await voidPayment({ paymentId: req.params.id, scope: { groupId: String(req.user.groupId) }, actor: { userId, name: actor.name }, reason: req.body?.reason });
+    await record(req, { groupId: req.user.groupId, action: 'finance.supplier_payment_voided', target: { type: 'supplier_payment', id: doc._id, label: 'Supplier payment' }, amount: doc.amount });
+    res.json(doc);
   } catch (err) { fail(res, next, err); }
 }

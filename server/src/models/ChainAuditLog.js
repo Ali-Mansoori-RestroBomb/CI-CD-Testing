@@ -51,7 +51,8 @@ const ChainAuditLogSchema = new Schema({
       'target.set', 'target.proposed', 'target.approved', 'target.rejected', 'target.cleared',
       // Chain supplier credit — linking a supplier across branches, and paying
       // it once from head office. See groupSupplierCredit.controller.js.
-      'finance.chain_supplier_created', 'finance.supplier_paid',
+      'finance.chain_supplier_created', 'finance.chain_supplier_updated',
+      'finance.supplier_paid', 'finance.supplier_payment_voided',
     ],
   },
 

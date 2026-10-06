@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 
-let mongod, Restaurant, RestaurantGroup, Supplier, Expense, ChainSupplier, ctrl;
+let mongod, Restaurant, RestaurantGroup, Supplier, Expense, ChainSupplier, ChainAuditLog, SupplierPayment, ctrl;
 const res = () => ({ statusCode: 200, body: null, status(c) { this.statusCode = c; return this; }, json(d) { this.body = d; return this; } });
 const next = (e) => { throw e; };
 
@@ -16,11 +16,13 @@ describe('chain supplier credit', () => {
     Supplier = (await import('../models/Supplier.js')).default;
     Expense = (await import('../models/Expense.js')).default;
     ChainSupplier = (await import('../models/ChainSupplier.js')).default;
+    ChainAuditLog = (await import('../models/ChainAuditLog.js')).default;
+    SupplierPayment = (await import('../models/SupplierPayment.js')).default;
     ctrl = await import('./groupSupplierCredit.controller.js');
   });
   after(async () => { await mongoose.disconnect(); await mongod.stop(); });
   beforeEach(async () => {
-    await Promise.all([Restaurant, RestaurantGroup, Supplier, Expense, ChainSupplier].map((M) => M.deleteMany({})));
+    await Promise.all([Restaurant, RestaurantGroup, Supplier, Expense, ChainSupplier, ChainAuditLog, SupplierPayment].map((M) => M.deleteMany({})));
     const mk = (n) => Restaurant.create({ name: n, owner: { name: 'O', email: `${n}${Date.now()}@t.com`, phone: '9', passwordHash: 'h' }, flags: { supplierCredit: true } });
     r1 = await mk('Virar'); r2 = await mk('Evershine');
     g = await RestaurantGroup.create({ name: '9T', owner: { name: 'O', email: `g${Date.now()}@t.com`, phone: '9', passwordHash: 'h' }, branches: [{ restaurantId: r1._id }, { restaurantId: r2._id }] });
@@ -58,5 +60,56 @@ describe('chain supplier credit', () => {
     assert.equal(c.statusCode, 400);
     const d = res(); await ctrl.createChainSupplier(req({ body: { name: 'Bad', links: [{ restaurantId: String(r2._id), supplierId: String(s1._id) }] } }), d, next);
     assert.equal(d.statusCode, 400);
+  });
+
+  it('refuses a head-office payment whose bills include a branch that has supplier credit switched off', async () => {
+    const c = res(); await ctrl.createChainSupplier(req({ body: { name: 'Hyperpure', links: [{ restaurantId: String(r1._id), supplierId: String(s1._id) }, { restaurantId: String(r2._id), supplierId: String(s2._id) }] } }), c, next);
+    const chainSupplierId = c.body._id ? String(c.body._id) : String(c.body.id);
+    // The link was made while r2 had the flag on; flip it off afterwards without
+    // touching the link — exactly the drift the controller must catch.
+    await Restaurant.updateOne({ _id: r2._id }, { $set: { 'flags.supplierCredit': false } });
+
+    const pv = res(); await ctrl.previewChainPayment(req({ body: { chainSupplierId, amount: 150, mode: 'bank' } }), pv, next);
+    assert.equal(pv.statusCode, 400);
+
+    const p = res(); await ctrl.createChainPayment(req({ body: { chainSupplierId, amount: 150, mode: 'bank' } }), p, next);
+    assert.equal(p.statusCode, 400);
+    assert.equal(await SupplierPayment.countDocuments({}), 0); // refused before anything was written
+  });
+
+  it('previewChainPayment refuses a malformed or missing chainSupplierId, same as createChainPayment', async () => {
+    const pv = res(); await ctrl.previewChainPayment(req({ body: { amount: 10, mode: 'cash' } }), pv, next);
+    assert.equal(pv.statusCode, 400);
+  });
+
+  it('voiding a head-office payment records an audit row and credits a real actor', async () => {
+    const c = res(); await ctrl.createChainSupplier(req({ body: { name: 'Hyperpure', links: [{ restaurantId: String(r1._id), supplierId: String(s1._id) }, { restaurantId: String(r2._id), supplierId: String(s2._id) }] } }), c, next);
+    const l = res(); await ctrl.listChainSuppliers(req(), l, next);
+    const hp = l.body.chainSuppliers[0];
+    const p = res(); await ctrl.createChainPayment(req({ body: { chainSupplierId: hp.id, amount: 150, mode: 'bank' } }), p, next);
+    assert.equal(p.statusCode, 201);
+
+    const voidReq = req({ params: { id: p.body._id }, body: { reason: 'wrong amount' } });
+    const v = res(); await ctrl.voidChainPayment(voidReq, v, next);
+    assert.equal(v.body.voided.isVoided, true);
+    assert.equal(String(v.body.voided.by), voidReq.user.id);
+
+    const row = await ChainAuditLog.findOne({ action: 'finance.supplier_payment_voided' }).lean();
+    assert.ok(row, 'expected an audit row for the void');
+    assert.equal(row.target.type, 'supplier_payment');
+    assert.equal(String(row.target.id), String(p.body._id));
+
+    // Undoing the payment returns both bills to unpaid.
+    assert.equal(await Expense.countDocuments({ 'credit.status': 'paid' }), 0);
+  });
+
+  it('updating a chain supplier records an audit row', async () => {
+    const c = res(); await ctrl.createChainSupplier(req({ body: { name: 'Hyperpure', links: [{ restaurantId: String(r1._id), supplierId: String(s1._id) }] } }), c, next);
+    const id = String(c.body._id);
+    const u = res(); await ctrl.updateChainSupplier(req({ params: { id }, body: { name: 'Hyperpure Foods' } }), u, next);
+    assert.equal(u.body.name, 'Hyperpure Foods');
+    const row = await ChainAuditLog.findOne({ action: 'finance.chain_supplier_updated' }).lean();
+    assert.ok(row, 'expected an audit row for the update');
+    assert.equal(row.target.type, 'chain_supplier');
   });
 });

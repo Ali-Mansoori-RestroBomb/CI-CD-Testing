@@ -23,7 +23,7 @@ const router = Router();
  * customer is looking at. `:rid` covers branch entry, `:mid` the Team routes.
  * The superadmin router has carried the same guard since it was written.
  */
-router.use(validateObjectId('rid', 'mid', 'tid'));
+router.use(validateObjectId('rid', 'mid', 'tid', 'id'));
 
 /**
  * Every chain-console route runs the same three gates, in this order:
