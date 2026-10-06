@@ -36,12 +36,14 @@ router.post(
 // Summary (before :id so 'summary' is not captured as an id)
 router.get('/:restaurantId/expenses/summary', requireExpenseAccess, expensesSummary);
 
-// Approvals (owner only) — must appear before /:id routes
-router.get('/:restaurantId/expenses/pending', requireRestaurantOwner, listPending);
+// Approvals — must appear before /:id routes. Settings stay owner-only; pending/approve/reject
+// let a manager through at the route layer too, since a manager may decide a supplier-credit
+// bill (controller-level `decide()` still refuses a manager on anything that isn't a credit bill).
+router.get('/:restaurantId/expenses/pending', requireOwnerOrManager, listPending);
 router.get('/:restaurantId/expenses/settings', requireRestaurantOwner, getExpenseSettings);
 router.put('/:restaurantId/expenses/settings', requireRestaurantOwner, updateExpenseSettings);
-router.post('/:restaurantId/expenses/:id/approve', requireRestaurantOwner, validateObjectId('id'), approveExpense);
-router.post('/:restaurantId/expenses/:id/reject', requireRestaurantOwner, validateObjectId('id'), rejectExpense);
+router.post('/:restaurantId/expenses/:id/approve', requireOwnerOrManager, validateObjectId('id'), approveExpense);
+router.post('/:restaurantId/expenses/:id/reject', requireOwnerOrManager, validateObjectId('id'), rejectExpense);
 
 // Ledger
 router.post('/:restaurantId/expenses', requireExpenseAccess, createExpense);

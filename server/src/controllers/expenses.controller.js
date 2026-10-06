@@ -13,6 +13,7 @@ import { dateRangeInTZ } from '../utils/dateRange.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
 import { isInventoryV2 } from '../services/v2/inventoryFlag.js';
 import { COST_HISTORY_LIMIT, COST_EPSILON } from './v2/purchaseReceive.controller.js';
+import { isSupplierCredit } from '../services/supplierCredit/flag.js';
 
 const VALID_TYPES = ['expense', 'withdrawal', 'deposit'];
 const VALID_MODES = ['cash', 'upi', 'card', 'bank', 'credit'];
@@ -120,6 +121,14 @@ export async function createExpense(req, res, next) {
       return res.status(400).json({ error: 'Invalid spentBy.staffId' });
     }
 
+    // Supplier credit (flags.supplierCredit): a credit purchase must name its supplier
+    // (dues belong to someone), and any non-owner credit entry waits for approval.
+    const isCreditBill = type === 'expense' && paymentMode === 'credit';
+    const creditOn = isCreditBill ? await isSupplierCredit(restaurantId) : false;
+    if (creditOn && !b.supplierId) {
+      return res.status(400).json({ error: 'Pick the supplier for a credit purchase' });
+    }
+
     let occurredAt = new Date();
     if (b.occurredAt) {
       occurredAt = new Date(b.occurredAt);
@@ -130,14 +139,17 @@ export async function createExpense(req, res, next) {
     const now = new Date();
 
     // M2: owner-entered = auto-approved; a non-owner entry >= the restaurant threshold needs approval.
+    // Supplier credit: a non-owner CREDIT entry needs approval at any amount.
     const role = req.user?.role || '';
     let approval = { status: 'approved', by: toObjectIdOrNull(req.user?.id), byName: recorderName, at: now, note: '' };
     if (role !== 'owner') {
-      const rest = await Restaurant.findById(restaurantId).select('settings.expenses.approvalThreshold').lean();
-      const threshold = rest?.settings?.expenses?.approvalThreshold ?? 2000;
-      if (amount >= threshold) {
-        approval = { status: 'pending', by: null, byName: '', at: null, note: '' };
+      let needsApproval = creditOn;
+      if (!needsApproval) {
+        const rest = await Restaurant.findById(restaurantId).select('settings.expenses.approvalThreshold').lean();
+        const threshold = rest?.settings?.expenses?.approvalThreshold ?? 2000;
+        needsApproval = amount >= threshold;
       }
+      if (needsApproval) approval = { status: 'pending', by: null, byName: '', at: null, note: '' };
     }
 
     const doc = {
@@ -160,6 +172,7 @@ export async function createExpense(req, res, next) {
       notes: b.notes || '',
       receiptUrl: b.receiptUrl || '',
       ...(inventoryItems ? { inventoryItems } : {}),
+      ...(creditOn ? { credit: { paidAmount: 0, status: 'unpaid' } } : {}),
     };
 
     const created = await Expense.create(doc);
@@ -235,7 +248,12 @@ export async function createExpense(req, res, next) {
       }
     }
 
-    res.status(201).json(created);
+    // .toObject() so a caller reading the response (over real HTTP, res.json() would
+    // already call this through Document#toJSON) gets a plain object, not the live
+    // Mongoose (sub)document — matters for `credit`, a single-nested subdoc whose own
+    // enumerable keys otherwise leak Mongoose internals. Guarded: some unit tests mock
+    // `Expense.create` to resolve a plain object with no `.toObject`.
+    res.status(201).json(typeof created.toObject === 'function' ? created.toObject() : created);
   } catch (err) { next(err); }
 }
 
@@ -590,6 +608,13 @@ export async function archiveCategory(req, res, next) {
 async function decide(req, res, next, status) {
   try {
     const restaurantId = assertAccess(req);
+    // Owner decides anything; a manager decides CREDIT bills only (supplier credit).
+    const role = req.user?.role || '';
+    if (role !== 'owner') {
+      const target = await Expense.findOne({ _id: req.params.id, restaurantId }).select('paymentMode type').lean();
+      const isCreditBill = target?.paymentMode === 'credit' && target?.type === 'expense';
+      if (!(role === 'manager' && isCreditBill)) return res.status(403).json({ error: 'Only the owner can decide this entry' });
+    }
     const updated = await Expense.findOneAndUpdate(
       { _id: req.params.id, restaurantId, 'approval.status': 'pending', 'voided.isVoided': { $ne: true } },
       { $set: { approval: { status, by: toObjectIdOrNull(req.user?.id), byName: req.user?.name || req.user?.email || '', at: new Date(), note: String(req.body?.note || '').slice(0, 500) } } },
@@ -615,7 +640,8 @@ export function rejectExpense(req, res, next) { return decide(req, res, next, 'r
 export async function listPending(req, res, next) {
   try {
     const restaurantId = assertAccess(req);
-    const rows = await Expense.find({ restaurantId, 'approval.status': 'pending', 'voided.isVoided': { $ne: true } })
+    const managerOnlyCredit = req.user?.role !== 'owner' ? { paymentMode: 'credit', type: 'expense' } : {};
+    const rows = await Expense.find({ restaurantId, 'approval.status': 'pending', 'voided.isVoided': { $ne: true }, ...managerOnlyCredit })
       .sort({ occurredAt: -1 }).limit(500) // pending queues are small; cap defensively
       .populate('category', 'name kind').lean();
     res.json({ expenses: rows });

@@ -186,6 +186,7 @@ export async function getGroupApprovals(req, res, next) {
         id: String(e._id),
         amount: e.amount,
         type: e.type,
+        isCredit: e.type === 'expense' && e.paymentMode === 'credit',
         subCategory: e.subCategory || '',
         categoryName: e.category ? (catById.get(String(e.category)) || null) : null,
         paidTo: e.paidTo || '',
