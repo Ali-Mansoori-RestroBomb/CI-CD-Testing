@@ -2,6 +2,7 @@ import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
+import { billStatus } from './pure.js';
 
 let mongod, Expense, SupplierPayment, ChainSupplier, ShiftReport, svc;
 const oid = () => new mongoose.Types.ObjectId();
@@ -115,5 +116,80 @@ describe('supplierCredit.service', () => {
     const st = await svc.supplierStatement({ restaurantIds: [String(R1)], supplierIds: [String(S1)] });
     assert.deepEqual(st.rows.map((r) => [r.kind, r.balance]), [['bill', 500], ['bill', 800], ['payment', 200]]);
     assert.equal(st.closing, 200);
+  });
+
+  // --- Fix round 1: concurrency + head-office statement coverage ---
+
+  it('ten concurrent ten-rupee explicit payments against one hundred-rupee bill never overpay', async () => {
+    const a = await bill(R1, S1, 100, 1);
+    const explicit10 = () => outlet(10, { allocations: [{ expenseId: String(a._id), amount: 10 }] });
+    const results = await Promise.allSettled(Array.from({ length: 10 }, () => svc.createPayment(explicit10())));
+    for (const r of results) assert.ok(r.status === 'fulfilled' || r.reason?.status === 409);
+    const agg = await SupplierPayment.aggregate([
+      { $match: { 'voided.isVoided': { $ne: true }, 'allocations.expenseId': a._id } },
+      { $unwind: '$allocations' },
+      { $match: { 'allocations.expenseId': a._id } },
+      { $group: { _id: null, sum: { $sum: '$allocations.amount' } } },
+    ]);
+    const sumAllocated = agg[0]?.sum || 0;
+    const fresh = await state(a._id);
+    assert.ok(fresh.paidAmount <= 100.005, `paidAmount ${fresh.paidAmount} overpaid a 100-rupee bill`);
+    assert.ok(Math.abs(fresh.paidAmount - sumAllocated) <= 0.005, `paidAmount ${fresh.paidAmount} != live allocations ${sumAllocated}`);
+  });
+
+  it('paidAmount tracks live allocations through a mixed create/void/apply/release/trim sequence', async () => {
+    const a = await bill(R1, S1, 500, 1);
+    const b = await bill(R1, S1, 300, 2);
+    const p1 = await svc.createPayment(outlet(500));
+    const p2 = await svc.createPayment(outlet(400));
+    await svc.voidPayment({ paymentId: String(p1._id), scope: { restaurantId: String(R1) }, actor, reason: 'wrong' });
+    await svc.applyAdvance({ paymentId: String(p2._id), scope: { restaurantId: String(R1) } });
+    await svc.releaseBill(String(a._id));
+    await svc.trimBill(String(b._id), 200);
+
+    for (const billDoc of [a, b]) {
+      const agg = await SupplierPayment.aggregate([
+        { $match: { 'voided.isVoided': { $ne: true }, 'allocations.expenseId': billDoc._id } },
+        { $unwind: '$allocations' },
+        { $match: { 'allocations.expenseId': billDoc._id } },
+        { $group: { _id: null, sum: { $sum: '$allocations.amount' } } },
+      ]);
+      const sumAllocated = agg[0]?.sum || 0;
+      const fresh = await Expense.findById(billDoc._id).select('amount credit').lean();
+      assert.ok(Math.abs(fresh.credit.paidAmount - sumAllocated) <= 0.005, `bill ${billDoc._id}: paidAmount ${fresh.credit.paidAmount} != live allocations ${sumAllocated}`);
+      assert.equal(fresh.credit.status, billStatus(fresh.amount, fresh.credit.paidAmount));
+    }
+  });
+
+  it('outlet statement folds in the portion of a head-office payment, matching supplierDues', async () => {
+    const a = await bill(R1, S1, 500, 1);
+    const cs = await ChainSupplier.create({ groupId: G, name: 'HQ', links: [{ restaurantId: R1, supplierId: S1 }] });
+    await svc.createPayment({ scope: { groupId: String(G), chainSupplierId: String(cs._id) }, amount: 300, paidAt: new Date('2026-09-15T06:00:00Z'), mode: 'bank', recordedBy: { ...actor, via: 'chain' } });
+    const st = await svc.supplierStatement({ restaurantIds: [String(R1)], supplierIds: [String(S1)] });
+    assert.deepEqual(st.rows.map((r) => [r.kind, r.amount, r.balance, !!r.headOffice]), [['bill', 500, 500, false], ['payment', 300, 200, true]]);
+    const dues = await svc.supplierDues({ restaurantIds: [String(R1)] });
+    const row = dues.find((d) => d.supplierId === String(S1));
+    assert.equal(st.closing, row.due);
+  });
+
+  it('supplierDues reports a non-zero advance after an overpayment', async () => {
+    await bill(R1, S1, 100, 1);
+    await svc.createPayment(outlet(250));
+    const dues = await svc.supplierDues({ restaurantIds: [String(R1)] });
+    const row = dues.find((d) => d.supplierId === String(S1));
+    assert.equal(row.advance, 150);
+  });
+
+  it('a fractional amount is rounded to the nearest paise and allocations still balance', async () => {
+    const a = await bill(R1, S1, 50, 1);
+    const p = await svc.createPayment(outlet(100.555));
+    assert.equal(p.amount, 100.56);
+    const sumAllocations = p.allocations.reduce((s, al) => s + al.amount, 0);
+    assert.ok(Math.abs(sumAllocations + p.unallocated - p.amount) <= 0.005);
+  });
+
+  it('a malformed supplier id is refused as a 400, not a raw cast error', async () => {
+    await bill(R1, S1, 100, 1);
+    await assert.rejects(svc.createPayment(outlet(50, { supplierId: 'not-an-id' })), (e) => e.status === 400);
   });
 });

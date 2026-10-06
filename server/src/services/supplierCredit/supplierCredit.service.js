@@ -3,22 +3,33 @@ import Expense from '../../models/Expense.js';
 import SupplierPayment from '../../models/SupplierPayment.js';
 import ChainSupplier from '../../models/ChainSupplier.js';
 import ShiftReport from '../../models/ShiftReport.js';
-import { planAllocation, toPaise, toRupees, billStatus, AllocationError } from './pure.js';
+import { planAllocation, toPaise, toRupees, AllocationError } from './pure.js';
 
 /**
  * The ONLY writer of SupplierPayment and of Expense.credit. A credit bill is an
  * Expense { type:'expense', paymentMode:'credit' }. Spec:
  * docs/superpowers/specs/2026-10-07-supplier-credit-and-purchase-ledger-design.md
+ *
+ * Concurrency rule: every hot-path write to a bill's credit.paidAmount is a DELTA
+ * ($inc), never a $set computed from a value read earlier — see refreshStatuses()
+ * and bump(). Every hot-path write to a SupplierPayment's allocations/unallocated
+ * is either an atomic $pull/$push/$inc, or (when the exact amount being moved
+ * depends on a prior read, i.e. release/trim/apply-advance) conditioned on the
+ * `updatedAt` last read, retried from a fresh read on conflict.
  */
 export class ServiceError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
-const oid = (v) => new mongoose.Types.ObjectId(String(v));
+function oid(v) {
+  try { return new mongoose.Types.ObjectId(String(v)); } catch { throw new ServiceError(400, 'Invalid id'); }
+}
 const MODES = ['cash', 'upi', 'bank', 'card'];
 const OPEN_BILL = { type: 'expense', paymentMode: 'credit', 'voided.isVoided': { $ne: true }, 'approval.status': { $ne: 'rejected' } };
+const MAX_RETRY = 5;
+const RETRY_MSG = 'This payment changed — please try again';
 
 export async function resolveChainScope({ groupId, chainSupplierId }) {
-  const cs = await ChainSupplier.findOne({ _id: chainSupplierId, groupId, isActive: true }).lean();
+  const cs = await ChainSupplier.findOne({ _id: oid(chainSupplierId), groupId: oid(groupId), isActive: true }).lean();
   if (!cs) throw new ServiceError(404, 'Supplier not found');
   return { restaurantIds: cs.links.map((l) => String(l.restaurantId)), supplierIds: cs.links.map((l) => String(l.supplierId)), pairs: cs.links };
 }
@@ -53,8 +64,11 @@ async function scopeBills(input) {
 }
 
 function validate(input) {
-  const amount = Number(input.amount);
+  let amount = Number(input.amount);
   if (!Number.isFinite(amount) || amount <= 0) throw new ServiceError(400, 'Amount must be greater than 0');
+  // Round to the nearest paise up front so amount === sum(allocations) + unallocated exactly.
+  amount = toRupees(toPaise(amount));
+  if (amount <= 0) throw new ServiceError(400, 'Amount must be greater than 0');
   if (amount > 10_000_000) throw new ServiceError(400, 'Amount is too large');
   if (!MODES.includes(input.mode)) throw new ServiceError(400, 'Pick how it was paid');
   const paidAt = input.paidAt ? new Date(input.paidAt) : new Date();
@@ -106,15 +120,47 @@ async function bump(expenseId, amountRupees) {
   return r.modifiedCount === 1;
 }
 
-async function setStatuses(expenseIds) {
-  const rows = await Expense.find({ _id: { $in: expenseIds.map(oid) } }).select('amount credit').lean();
-  await Promise.all(rows.map((e) => {
-    const paid = toRupees(toPaise(e.credit?.paidAmount || 0));
-    return Expense.updateOne({ _id: e._id }, { $set: { 'credit.paidAmount': paid, 'credit.status': billStatus(e.amount, paid) } });
-  }));
+/**
+ * Derive each bill's own `credit.status` from ITS OWN current `amount` /
+ * `credit.paidAmount` via a per-document aggregation-pipeline update — never
+ * reads paidAmount into JS and $sets it back (that lost-update window is what
+ * let a concurrent bump get silently erased). Does NOT touch paidAmount.
+ */
+async function refreshStatuses(expenseIds) {
+  const ids = [...new Set(expenseIds.map(String))].filter(Boolean).map(oid);
+  if (!ids.length) return;
+  await Expense.updateMany({ _id: { $in: ids } }, [
+    {
+      $set: {
+        'credit.status': {
+          $let: {
+            vars: {
+              paidP: { $round: [{ $multiply: [{ $ifNull: ['$credit.paidAmount', 0] }, 100] }, 0] },
+              amtP: { $round: [{ $multiply: ['$amount', 100] }, 0] },
+            },
+            in: {
+              $switch: {
+                branches: [
+                  { case: { $lte: ['$$paidP', 0] }, then: 'unpaid' },
+                  { case: { $gte: ['$$paidP', '$$amtP'] }, then: 'paid' },
+                ],
+                default: 'part_paid',
+              },
+            },
+          },
+        },
+      },
+    },
+  ]);
 }
 
-/** Authoritative: rebuild paidAmount/status of these bills from live payment allocations. */
+/**
+ * Authoritative REPAIR helper: rebuilds paidAmount/status of these bills from
+ * every live payment allocation. NOT safe to run concurrently with a payment
+ * mutation on the same bills (it $sets paidAmount from an aggregate snapshot,
+ * so an in-flight bump/allocation it didn't see would be erased) — no hot path
+ * calls this; it exists for ops/migration repair only.
+ */
 export async function recomputeBills(expenseIds) {
   const ids = [...new Set(expenseIds.map(String))];
   if (!ids.length) return;
@@ -125,11 +171,8 @@ export async function recomputeBills(expenseIds) {
     { $group: { _id: '$allocations.expenseId', paid: { $sum: '$allocations.amount' } } },
   ]);
   const paidById = new Map(agg.map((a) => [String(a._id), a.paid]));
-  const bills = await Expense.find({ _id: { $in: ids.map(oid) } }).select('amount').lean();
-  await Promise.all(bills.map((e) => {
-    const paid = toRupees(toPaise(paidById.get(String(e._id)) || 0));
-    return Expense.updateOne({ _id: e._id }, { $set: { 'credit.paidAmount': paid, 'credit.status': billStatus(e.amount, paid) } });
-  }));
+  await Promise.all(ids.map((id) => Expense.updateOne({ _id: oid(id) }, { $set: { 'credit.paidAmount': toRupees(toPaise(paidById.get(id) || 0)) } })));
+  await refreshStatuses(ids);
 }
 
 export async function createPayment(input) {
@@ -146,7 +189,7 @@ export async function createPayment(input) {
     const ok = await bump(a.expenseId, toRupees(a.amountPaise));
     if (!ok) {
       await Promise.all(done.map((d) => Expense.updateOne({ _id: oid(d.expenseId) }, { $inc: { 'credit.paidAmount': -toRupees(d.amountPaise) } })));
-      await setStatuses(done.map((d) => d.expenseId));
+      await refreshStatuses(done.map((d) => d.expenseId));
       throw new ServiceError(409, 'A bill changed while you were paying — please check and try again');
     }
     done.push(a);
@@ -166,10 +209,10 @@ export async function createPayment(input) {
     });
   } catch (err) {
     await Promise.all(done.map((d) => Expense.updateOne({ _id: oid(d.expenseId) }, { $inc: { 'credit.paidAmount': -toRupees(d.amountPaise) } })));
-    await setStatuses(done.map((d) => d.expenseId));
+    await refreshStatuses(done.map((d) => d.expenseId));
     throw err;
   }
-  await setStatuses(done.map((d) => d.expenseId));
+  await refreshStatuses(done.map((d) => d.expenseId));
   return doc.toObject();
 }
 
@@ -186,77 +229,119 @@ export async function voidPayment({ paymentId, scope, actor, reason }) {
     { new: true },
   ).lean();
   if (!doc) throw new ServiceError(404, 'Payment not found or already voided');
-  await recomputeBills(doc.allocations.map((a) => a.expenseId));
+  // Decrement exactly what THIS doc's allocations were at the moment of voiding — the
+  // findOneAndUpdate above is atomic, so this is never a stale read of the allocations.
+  const byExpense = new Map();
+  for (const a of doc.allocations) byExpense.set(String(a.expenseId), (byExpense.get(String(a.expenseId)) || 0) + toPaise(a.amount));
+  await Promise.all([...byExpense.entries()].map(([expId, paise]) =>
+    Expense.updateOne({ _id: oid(expId) }, { $inc: { 'credit.paidAmount': -toRupees(paise) } }),
+  ));
+  await refreshStatuses([...byExpense.keys()]);
   return doc;
 }
 
 export async function applyAdvance({ paymentId, scope }) {
-  const pay = await SupplierPayment.findOne({ _id: oid(paymentId), ...scopeFilter(scope), 'voided.isVoided': { $ne: true } }).lean();
-  if (!pay) throw new ServiceError(404, 'Payment not found');
-  if (!(pay.unallocated > 0)) throw new ServiceError(400, 'Nothing left to apply');
-  const input = pay.restaurantId
-    ? { scope: { restaurantId: String(pay.restaurantId) }, supplierId: String(pay.supplierId) }
-    : { scope: { groupId: String(pay.groupId), chainSupplierId: String(pay.chainSupplierId) } };
+  const pay0 = await SupplierPayment.findOne({ _id: oid(paymentId), ...scopeFilter(scope), 'voided.isVoided': { $ne: true } }).lean();
+  if (!pay0) throw new ServiceError(404, 'Payment not found');
+  if (!(pay0.unallocated > 0)) throw new ServiceError(400, 'Nothing left to apply');
+  const input = pay0.restaurantId
+    ? { scope: { restaurantId: String(pay0.restaurantId) }, supplierId: String(pay0.supplierId) }
+    : { scope: { groupId: String(pay0.groupId), chainSupplierId: String(pay0.chainSupplierId) } };
   const bills = await scopeBills(input);
-  const p = planAllocation({ amountPaise: toPaise(pay.unallocated), bills });
+  const p = plan({}, bills, pay0.unallocated); // wrap AllocationError like every other planning call
   const done = [];
   for (const a of p.allocations) {
     if (!(await bump(a.expenseId, toRupees(a.amountPaise)))) break;
     done.push(a);
   }
-  const used = done.reduce((s, a) => s + a.amountPaise, 0);
-  const updated = await SupplierPayment.findOneAndUpdate(
-    { _id: pay._id, unallocated: pay.unallocated },
-    {
-      $push: { allocations: { $each: done.map((a) => ({ restaurantId: oid(a.restaurantId), expenseId: oid(a.expenseId), amount: toRupees(a.amountPaise) })) } },
-      $set: { unallocated: toRupees(toPaise(pay.unallocated) - used) },
-    },
-    { new: true },
-  ).lean();
+  if (!done.length) return pay0;
+  const usedRupees = toRupees(done.reduce((s, a) => s + a.amountPaise, 0));
+  const pushDocs = done.map((a) => ({ restaurantId: oid(a.restaurantId), expenseId: oid(a.expenseId), amount: toRupees(a.amountPaise) }));
+
+  let pay = pay0;
+  let updated = null;
+  for (let attempt = 0; attempt < MAX_RETRY && !updated; attempt++) {
+    updated = await SupplierPayment.findOneAndUpdate(
+      { _id: pay._id, updatedAt: pay.updatedAt, 'voided.isVoided': { $ne: true } },
+      { $push: { allocations: { $each: pushDocs } }, $inc: { unallocated: -usedRupees } },
+      { new: true },
+    ).lean();
+    if (updated) break;
+    pay = await SupplierPayment.findById(paymentId).lean();
+    if (!pay || pay.voided?.isVoided) break; // retrying can't help — payment is gone/voided
+  }
   if (!updated) {
     await Promise.all(done.map((d) => Expense.updateOne({ _id: oid(d.expenseId) }, { $inc: { 'credit.paidAmount': -toRupees(d.amountPaise) } })));
-    await setStatuses(done.map((d) => d.expenseId));
-    throw new ServiceError(409, 'This payment changed — please try again');
+    await refreshStatuses(done.map((d) => d.expenseId));
+    throw new ServiceError(409, RETRY_MSG);
   }
-  await setStatuses(done.map((d) => d.expenseId));
+  await refreshStatuses(done.map((d) => d.expenseId));
   return updated;
 }
 
 /** Bill voided / rejected / no longer credit: every allocation to it becomes advance. */
 export async function releaseBill(expenseId) {
   const id = oid(expenseId);
-  const pays = await SupplierPayment.find({ 'voided.isVoided': { $ne: true }, 'allocations.expenseId': id }).lean();
-  for (const p of pays) {
-    const freed = p.allocations.filter((a) => String(a.expenseId) === String(id)).reduce((s, a) => s + toPaise(a.amount), 0);
-    await SupplierPayment.updateOne(
-      { _id: p._id },
-      { $pull: { allocations: { expenseId: id } }, $set: { unallocated: toRupees(toPaise(p.unallocated) + freed) } },
-    );
+  const paymentIds = (await SupplierPayment.find({ 'voided.isVoided': { $ne: true }, 'allocations.expenseId': id }).select('_id').lean()).map((p) => p._id);
+  let totalFreedPaise = 0;
+  for (const pid of paymentIds) {
+    let pay = await SupplierPayment.findById(pid).lean();
+    for (let attempt = 0; pay && attempt < MAX_RETRY; attempt++) {
+      if (pay.voided?.isVoided) break; // voided meanwhile — its own decrement already covered this bill
+      const matching = pay.allocations.filter((a) => String(a.expenseId) === String(id));
+      if (!matching.length) break; // already released on this payment by someone else
+      const amt = matching.reduce((s, a) => s + toPaise(a.amount), 0);
+      const updated = await SupplierPayment.findOneAndUpdate(
+        { _id: pid, updatedAt: pay.updatedAt, 'voided.isVoided': { $ne: true } },
+        { $pull: { allocations: { expenseId: id } }, $inc: { unallocated: toRupees(amt) } },
+        { new: true },
+      ).lean();
+      if (updated) { totalFreedPaise += amt; break; }
+      if (attempt === MAX_RETRY - 1) throw new ServiceError(409, RETRY_MSG);
+      pay = await SupplierPayment.findById(pid).lean();
+    }
   }
-  await recomputeBills([String(id)]);
+  if (totalFreedPaise > 0) await Expense.updateOne({ _id: id }, { $inc: { 'credit.paidAmount': -toRupees(totalFreedPaise) } });
+  await refreshStatuses([String(id)]);
 }
 
 /** Bill amount edited down: release the excess, newest payment first. */
 export async function trimBill(expenseId, newAmountRupees) {
   const id = oid(expenseId);
-  const pays = await SupplierPayment.find({ 'voided.isVoided': { $ne: true }, 'allocations.expenseId': id }).sort({ paidAt: -1, _id: -1 }).lean();
-  let paid = pays.reduce((s, p) => s + p.allocations.filter((a) => String(a.expenseId) === String(id)).reduce((t, a) => t + toPaise(a.amount), 0), 0);
-  let excess = paid - toPaise(newAmountRupees);
-  for (const p of pays) {
-    if (excess <= 0) break;
-    const allocs = p.allocations.map((a) => ({ ...a }));
-    let freed = 0;
-    for (const a of allocs) {
-      if (excess <= 0 || String(a.expenseId) !== String(id)) continue;
-      const cut = Math.min(toPaise(a.amount), excess);
-      a.amount = toRupees(toPaise(a.amount) - cut);
-      freed += cut; excess -= cut;
+  const bill = await Expense.findById(id).select('credit').lean();
+  if (!bill) return;
+  let excessPaise = toPaise(bill.credit?.paidAmount || 0) - toPaise(newAmountRupees);
+  if (excessPaise <= 0) { await refreshStatuses([String(id)]); return; }
+
+  const paymentIds = (await SupplierPayment.find({ 'voided.isVoided': { $ne: true }, 'allocations.expenseId': id })
+    .sort({ paidAt: -1, _id: -1 }).select('_id').lean()).map((p) => p._id);
+
+  let totalCutPaise = 0;
+  for (const pid of paymentIds) {
+    if (excessPaise <= 0) break;
+    let pay = await SupplierPayment.findById(pid).lean();
+    for (let attempt = 0; pay && excessPaise > 0 && attempt < MAX_RETRY; attempt++) {
+      if (pay.voided?.isVoided) break; // voided meanwhile — its own decrement already covered this bill
+      const alloc = pay.allocations.find((a) => String(a.expenseId) === String(id));
+      if (!alloc) break; // nothing left here (already pulled/trimmed away by someone else)
+      const allocPaise = toPaise(alloc.amount);
+      const cut = Math.min(allocPaise, excessPaise);
+      const remainPaise = allocPaise - cut;
+      const update = remainPaise > 0
+        ? { $set: { 'allocations.$[a].amount': toRupees(remainPaise) }, $inc: { unallocated: toRupees(cut) } }
+        : { $pull: { allocations: { expenseId: id } }, $inc: { unallocated: toRupees(cut) } };
+      const updated = await SupplierPayment.findOneAndUpdate(
+        { _id: pid, updatedAt: pay.updatedAt, 'voided.isVoided': { $ne: true } },
+        update,
+        remainPaise > 0 ? { new: true, arrayFilters: [{ 'a.expenseId': id }] } : { new: true },
+      ).lean();
+      if (updated) { totalCutPaise += cut; excessPaise -= cut; break; }
+      if (attempt === MAX_RETRY - 1) throw new ServiceError(409, RETRY_MSG);
+      pay = await SupplierPayment.findById(pid).lean();
     }
-    await SupplierPayment.updateOne({ _id: p._id }, {
-      $set: { allocations: allocs.filter((a) => a.amount > 0), unallocated: toRupees(toPaise(p.unallocated) + freed) },
-    });
   }
-  await recomputeBills([String(id)]);
+  if (totalCutPaise > 0) await Expense.updateOne({ _id: id }, { $inc: { 'credit.paidAmount': -toRupees(totalCutPaise) } });
+  await refreshStatuses([String(id)]);
 }
 
 export async function supplierDues({ restaurantIds }) {
@@ -286,17 +371,45 @@ export async function supplierDues({ restaurantIds }) {
   return [...out.values()].sort((x, y) => y.due - x.due);
 }
 
+/**
+ * `from`/`to` bound which rows are returned (running balance still accrues
+ * everything before `from` into `opening`). Head-office (chain) payments are
+ * folded in two ways: an outlet-scoped statement (no `chainSupplierId`) shows
+ * only the PORTION of a head-office payment that was actually allocated to
+ * THIS outlet-supplier's bills (`headOffice: true`, `amount` = that portion —
+ * the rest of that payment, and any of its advance, belongs to other outlets
+ * or to head office, not to this statement's closing balance). A chain-wide
+ * statement (`chainSupplierId` given) shows the FULL amount of every
+ * head-office payment for that chain supplier, matching `resolveChainScope`.
+ */
 export async function supplierStatement({ restaurantIds, supplierIds, from, to, chainSupplierId }) {
   const rids = restaurantIds.map(oid); const sids = supplierIds.map(oid);
   const billMatch = { type: 'expense', paymentMode: 'credit', 'voided.isVoided': { $ne: true }, 'approval.status': { $ne: 'rejected' }, restaurantId: { $in: rids }, supplierId: { $in: sids } };
-  const payMatch = { 'voided.isVoided': { $ne: true }, $or: [{ restaurantId: { $in: rids }, supplierId: { $in: sids } }, ...(chainSupplierId ? [{ chainSupplierId: oid(chainSupplierId) }] : [])] };
-  const [bills, pays] = await Promise.all([
-    Expense.find(billMatch).select('restaurantId amount occurredAt credit approval paidTo').lean(),
-    SupplierPayment.find(payMatch).select('restaurantId groupId amount paidAt mode unallocated note').lean(),
+  const bills = await Expense.find(billMatch).select('restaurantId amount occurredAt credit approval').lean();
+  const billIds = bills.map((b) => b._id);
+
+  const outletPayMatch = { 'voided.isVoided': { $ne: true }, restaurantId: { $in: rids }, supplierId: { $in: sids } };
+  const chainPayMatch = chainSupplierId
+    ? { 'voided.isVoided': { $ne: true }, chainSupplierId: oid(chainSupplierId) }
+    : { 'voided.isVoided': { $ne: true }, restaurantId: null, 'allocations.expenseId': { $in: billIds } };
+
+  const [outletPays, chainPays] = await Promise.all([
+    SupplierPayment.find(outletPayMatch).select('restaurantId amount paidAt mode unallocated note').lean(),
+    SupplierPayment.find(chainPayMatch).select('restaurantId groupId amount paidAt mode unallocated note allocations').lean(),
   ]);
+
+  const billIdSet = new Set(billIds.map(String));
+  const payEvents = [
+    ...outletPays.map((p) => ({ kind: 'payment', id: String(p._id), at: p.paidAt, restaurantId: String(p.restaurantId), amount: p.amount, mode: p.mode, note: p.note || '', headOffice: false })),
+    ...chainPays.map((p) => ({
+      kind: 'payment', id: String(p._id), at: p.paidAt, restaurantId: null, mode: p.mode, note: p.note || '', headOffice: true,
+      amount: chainSupplierId ? p.amount : toRupees(p.allocations.filter((a) => billIdSet.has(String(a.expenseId))).reduce((s, a) => s + toPaise(a.amount), 0)),
+    })),
+  ];
+
   const events = [
     ...bills.map((b) => ({ kind: 'bill', id: String(b._id), at: b.occurredAt, restaurantId: String(b.restaurantId), amount: b.amount, status: b.credit?.status || 'unpaid', pending: b.approval?.status === 'pending' })),
-    ...pays.map((p) => ({ kind: 'payment', id: String(p._id), at: p.paidAt, restaurantId: p.restaurantId ? String(p.restaurantId) : null, amount: p.amount, mode: p.mode, note: p.note || '', headOffice: !!p.groupId })),
+    ...payEvents,
   ].sort((a, b) => new Date(a.at) - new Date(b.at) || (a.kind === 'bill' ? -1 : 1));
   let bal = 0; let opening = 0; const rows = [];
   for (const e of events) {
@@ -305,6 +418,6 @@ export async function supplierStatement({ restaurantIds, supplierIds, from, to, 
     if (to && new Date(e.at) >= to) continue;
     rows.push({ ...e, balance: toRupees(bal) });
   }
-  const advance = toRupees(pays.reduce((s, p) => s + toPaise(p.unallocated), 0));
+  const advance = toRupees((chainSupplierId ? chainPays : outletPays).reduce((s, p) => s + toPaise(p.unallocated), 0));
   return { opening: toRupees(opening), rows, closing: rows.length ? rows[rows.length - 1].balance : toRupees(opening), advance };
 }
