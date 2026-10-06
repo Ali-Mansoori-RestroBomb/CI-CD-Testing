@@ -193,6 +193,17 @@ All Mongoose models in `server/src/models/`. Key relationships:
 - `AggregatorAlert` — operator attention queue (`unmapped_item | parse_failed | duplicate_order | outbound_failed | sync_failed | reject_unconfirmed | dyno_error`)
 - `Group` — shared cart for group orders; `joinCode` (6-digit) + `joinLink`
 
+### Supplier credit (udhaar) and purchase ledger
+
+Spec: `docs/superpowers/specs/2026-10-07-supplier-credit-and-purchase-ledger-design.md`. Behind `Restaurant.flags.supplierCredit` (default off).
+
+- A **credit bill** is an `Expense { type:'expense', paymentMode:'credit' }`; `Expense.credit { paidAmount, status }` is **server-maintained only** by `services/supplierCredit/supplierCredit.service.js` — never set it from a request.
+- **`SupplierPayment`** is money paid (outlet: `restaurantId+supplierId`; head office: `groupId+chainSupplierId`) with `allocations[]` to bills and `unallocated` = advance. Void, never delete. A payment is a money movement, **never an expense** — it must not appear in P&L or expense totals.
+- **Every cash computation** (drawer close, current shift, daily report, cash position, `computeCashFlow`, chain cash) subtracts supplier payments via `supplierCashOut` — add a new cash computation and it must too. Not flag-gated on purpose.
+- Non-owner credit entries are always `pending`; managers may approve credit bills only.
+- Outlet routes live under `/:rid/expenses/...` so the cash module permission covers them.
+- `recomputeBills` is a repair-only helper — not safe to run concurrently with payments.
+
 ### Unified Inventory Architecture
 
 Single-mental-model inventory (spec: `docs/superpowers/specs/2026-04-18-unified-inventory-architecture-design.md`). All 4 phases merged:
