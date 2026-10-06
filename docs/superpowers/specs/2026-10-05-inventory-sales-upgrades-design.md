@@ -255,7 +255,7 @@ Plan: `docs/superpowers/plans/2026-10-06-inventory-sales-upgrades-phase-4.md`. T
 
 | Source | Ledger entry | Side | Date | Takes part in settlement |
 |---|---|---|---|---|
-| `Supplier.openingBalance` ≠ 0 | Opening balance (> 0) / Opening advance (< 0) | debit / credit | `openingBalanceAt`, else supplier `createdAt` | yes |
+| `Supplier.openingBalance` ≠ 0 | Opening balance (> 0) / Opening advance (< 0) | debit / credit | `openingBalanceAt`, else the earlier of supplier `createdAt` and its first entry | yes |
 | SupplierInvoice `posted` | Bill `<no>` — `totals.grandTotal` | debit | `invoiceDate`, else `postedAt` | yes |
 | SupplierInvoice `voided` (was posted) | Bill `<no>` **and** "Bill `<no>` voided" | debit + credit | `invoiceDate` / `voidedAt` | no (the pair nets to zero) |
 | PurchaseOrderV2 delivery (each `receipts[]` entry, plus quantity received before receipts existed) whose `invoiceId` is not a currently posted bill | "`PO-12` delivery 2 — no bill yet", value = Σ arrived × unit cost (pre-tax, as §5.5's received value) | debit | receipt `at` | yes |
