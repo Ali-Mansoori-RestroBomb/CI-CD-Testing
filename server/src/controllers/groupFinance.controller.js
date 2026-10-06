@@ -9,6 +9,7 @@ import ExpenseCategory from '../models/ExpenseCategory.js';
 import { record, resolveActor } from '../services/chainAudit.service.js';
 import ChainTarget from '../models/ChainTarget.js';
 import { daysInRange, resolveTargets, targetsForRow, combinedTargets } from '../services/chainTarget.service.js';
+import { releaseBill } from '../services/supplierCredit/supplierCredit.service.js';
 
 async function loadGroup(req) {
   const groupId = req.user?.groupId;
@@ -253,6 +254,10 @@ export async function actGroupApproval(req, res, next) {
       { new: true }
     );
     if (!expense) return res.status(404).json({ error: 'Pending expense not found.' });
+
+    if (action === 'reject' && expense.type === 'expense' && expense.paymentMode === 'credit') {
+      try { await releaseBill(String(expense._id)); } catch (e) { console.error('[supplierCredit] release on chain reject failed:', e.message); }
+    }
 
     await record(req, {
       groupId: req.user.groupId,

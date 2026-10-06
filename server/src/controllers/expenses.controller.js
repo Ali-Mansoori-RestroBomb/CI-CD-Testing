@@ -14,6 +14,7 @@ import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
 import { isInventoryV2 } from '../services/v2/inventoryFlag.js';
 import { COST_HISTORY_LIMIT, COST_EPSILON } from './v2/purchaseReceive.controller.js';
 import { isSupplierCredit } from '../services/supplierCredit/flag.js';
+import { releaseBill, trimBill, refreshStatuses } from '../services/supplierCredit/supplierCredit.service.js';
 
 const VALID_TYPES = ['expense', 'withdrawal', 'deposit'];
 const VALID_MODES = ['cash', 'upi', 'card', 'bank', 'credit'];
@@ -62,6 +63,30 @@ async function resolveV2IngredientIds(restaurantId, items) {
 function toObjectIdOrNull(val) {
   if (!val) return null;
   return mongoose.Types.ObjectId.isValid(String(val)) ? new mongoose.Types.ObjectId(String(val)) : null;
+}
+
+/** Keep supplier payments honest after a credit bill changes. Best-effort logged, never throws. */
+async function settleCreditAfterChange(before, after) {
+  try {
+    const wasCredit = before?.type === 'expense' && before?.paymentMode === 'credit';
+    const isCredit = after && !after.voided?.isVoided && after.approval?.status !== 'rejected'
+      && after.type === 'expense' && after.paymentMode === 'credit';
+    if (wasCredit && !isCredit) {
+      await releaseBill(String(before._id));
+      if (after && after.paymentMode !== 'credit') await Expense.updateOne({ _id: before._id }, { $unset: { credit: '' } });
+      return;
+    }
+    if (!wasCredit && isCredit) {
+      await Expense.updateOne({ _id: after._id }, { $set: { credit: { paidAmount: 0, status: 'unpaid' } } });
+      return;
+    }
+    if (wasCredit && isCredit && Number(after.amount) !== Number(before.amount)) {
+      if (Number(after.amount) < Number(before.credit?.paidAmount || 0)) await trimBill(String(after._id), Number(after.amount));
+      else await refreshStatuses([String(after._id)]);
+    }
+  } catch (err) {
+    console.error('[supplierCredit] settle after bill change failed:', err.message);
+  }
 }
 
 export async function createExpense(req, res, next) {
@@ -324,7 +349,7 @@ export async function voidExpense(req, res, next) {
     // reverses it" — never re-checked mid-request.
     const target = await Expense.findOne(
       { _id: req.params.id, restaurantId, 'voided.isVoided': { $ne: true } },
-      { inventoryItems: 1 },
+      { inventoryItems: 1, type: 1, paymentMode: 1, credit: 1 },
     ).lean();
     if (!target) return res.status(404).json({ error: 'Expense not found or already voided' });
     const onV2 = await isInventoryV2(restaurantId);
@@ -389,6 +414,7 @@ export async function voidExpense(req, res, next) {
         console.error('[voidExpense] stock reversal failed (expense voided):', stockErr.message);
       }
     }
+    await settleCreditAfterChange(target, updated);
     res.json(updated);
   } catch (err) { next(err); }
 }
@@ -480,6 +506,7 @@ export async function editExpense(req, res, next) {
       { new: true, runValidators: true },
     ).lean();
     if (!updated) return res.status(404).json({ error: 'Expense not found or already voided' });
+    await settleCreditAfterChange(expense.toObject(), updated);
     res.json(updated);
   } catch (err) { next(err); }
 }
@@ -631,6 +658,7 @@ async function decide(req, res, next, status) {
     if (status === 'approved' && updated.type === 'expense') {
       markAutoSatisfied(restaurantId, 'expense_recorded');
     }
+    if (status === 'rejected') await settleCreditAfterChange({ ...updated, approval: { status: 'pending' } }, updated);
     res.json(updated);
   } catch (err) { next(err); }
 }

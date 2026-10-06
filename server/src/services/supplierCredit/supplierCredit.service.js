@@ -141,7 +141,7 @@ async function bump(expenseId, amountRupees) {
  * reads paidAmount into JS and $sets it back (that lost-update window is what
  * let a concurrent bump get silently erased). Does NOT touch paidAmount.
  */
-async function refreshStatuses(expenseIds) {
+export async function refreshStatuses(expenseIds) {
   const ids = [...new Set(expenseIds.map(String))].filter(Boolean).map(oid);
   if (!ids.length) return;
   await Expense.updateMany({ _id: { $in: ids } }, [
