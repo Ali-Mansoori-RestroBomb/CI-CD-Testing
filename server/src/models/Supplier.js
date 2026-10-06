@@ -13,6 +13,11 @@ const SupplierSchema = new Schema(
     items: [{ type: Schema.Types.ObjectId, ref: 'Ingredient' }],
     paymentTerms: { type: String },
     leadTimeDays: { type: Number, default: 1 },
+    /** Days after the bill date a bill falls due (spec §15.2). null = no terms → never overdue. */
+    paymentTermsDays: {
+      type: Number, default: null, min: 0, max: 365,
+      validate: { validator: (v) => v === null || Number.isInteger(v), message: 'Payment terms must be whole days from 0 to 365' },
+    },
     notes: { type: String },
     isActive: { type: Boolean, default: true },
 

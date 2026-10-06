@@ -19,6 +19,9 @@ function pick(body = {}) {
   const out = {};
   for (const k of EDITABLE) if (body[k] !== undefined) out[k] = typeof body[k] === 'string' ? body[k].trim() : body[k];
   for (const k of NUMERIC) if (body[k] !== undefined && body[k] !== '') out[k] = Number(body[k]);
+  if (body.paymentTermsDays !== undefined) {
+    out.paymentTermsDays = body.paymentTermsDays === '' || body.paymentTermsDays === null ? null : Number(body.paymentTermsDays);
+  }
   if (body.openingBalanceAt !== undefined) out.openingBalanceAt = body.openingBalanceAt ? new Date(body.openingBalanceAt) : null;
   return out;
 }
@@ -45,6 +48,10 @@ export async function createSupplier(req, res, next) {
     const restaurantId = assertRestaurantMatch(req);
     const fields = pick(req.body);
     if (!fields.name) return res.status(400).json({ error: 'Supplier name is required' });
+    if (fields.paymentTermsDays !== undefined && fields.paymentTermsDays !== null
+        && !(Number.isInteger(fields.paymentTermsDays) && fields.paymentTermsDays >= 0 && fields.paymentTermsDays <= 365)) {
+      return res.status(400).json({ error: 'Payment terms must be whole days from 0 to 365' });
+    }
     try {
       const s = await Supplier.create({ ...fields, restaurantId });
       res.status(201).json(s.toObject());
@@ -64,6 +71,10 @@ export async function updateSupplier(req, res, next) {
     if (!s) return notFound(res);
     const fields = pick(req.body);
     if (fields.name !== undefined && !fields.name) return res.status(400).json({ error: 'Supplier name is required' });
+    if (fields.paymentTermsDays !== undefined && fields.paymentTermsDays !== null
+        && !(Number.isInteger(fields.paymentTermsDays) && fields.paymentTermsDays >= 0 && fields.paymentTermsDays <= 365)) {
+      return res.status(400).json({ error: 'Payment terms must be whole days from 0 to 365' });
+    }
     s.set(fields);
     try {
       await s.save();

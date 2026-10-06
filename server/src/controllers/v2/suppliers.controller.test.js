@@ -136,3 +136,17 @@ test('defaults disabled: suggest answers null + enabled:false, rates says enable
     assert.deepEqual([p.source, p.gstRatePercent, p.hsnCode], ['none', null, null]);
   });
 });
+
+test('payment terms: stores whole days 0–365, blank clears, anything else is refused', async () => {
+  const created = await run(ctrl.createSupplier, { body: { name: 'Terms Co', paymentTermsDays: '15' } });
+  assert.equal(created.code, 201);
+  assert.equal(created.body.paymentTermsDays, 15);
+  const id = String(created.body._id);
+  const cleared = await run(ctrl.updateSupplier, { params: { supplierId: id }, body: { paymentTermsDays: '' } });
+  assert.equal(cleared.body.paymentTermsDays, null);
+  for (const bad of [-1, 366, 2.5, 'abc']) {
+    const r = await run(ctrl.updateSupplier, { params: { supplierId: id }, body: { paymentTermsDays: bad } });
+    assert.equal(r.code, 400, `value ${bad}`);
+    assert.equal(r.body.error, 'Payment terms must be whole days from 0 to 365');
+  }
+});
