@@ -37,13 +37,18 @@ export function planAllocation({ amountPaise, bills = [], explicit } = {}) {
   let left = amountPaise;
 
   if (Array.isArray(explicit) && explicit.length) {
+    // Track remaining due for each bill across multiple explicit allocations
+    const remainingDue = new Map(bills.map((b) => [String(b.expenseId), b.duePaise]));
+
     for (const line of explicit) {
       const bill = byId.get(String(line.expenseId));
       if (!bill) throw new AllocationError('UNKNOWN_BILL', 'A chosen bill is not open for this supplier');
       if (!Number.isInteger(line.amountPaise) || line.amountPaise <= 0) throw new AllocationError('BAD_AMOUNT', 'Each bill amount must be greater than 0');
-      if (line.amountPaise > bill.duePaise) throw new AllocationError('OVER_BILL', 'A bill was given more than it still owes');
+      const remaining = remainingDue.get(String(line.expenseId));
+      if (line.amountPaise > remaining) throw new AllocationError('OVER_BILL', 'A bill was given more than it still owes');
       if (line.amountPaise > left) throw new AllocationError('OVER_PAYMENT', 'Bills chosen add up to more than the payment');
       allocations.push({ expenseId: String(bill.expenseId), restaurantId: String(bill.restaurantId), amountPaise: line.amountPaise });
+      remainingDue.set(String(line.expenseId), remaining - line.amountPaise);
       left -= line.amountPaise;
     }
     return { allocations, unallocatedPaise: left };

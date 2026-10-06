@@ -51,3 +51,18 @@ test('bills with nothing due are skipped', () => {
   assert.deepEqual(r.allocations, []);
   assert.equal(r.unallocatedPaise, 100);
 });
+
+test('duplicate explicit allocations track remaining due per bill', () => {
+  // Overpayment to same bill via duplicate lines (30k + 30k = 60k on b1 which owes 50k)
+  assert.throws(() => planAllocation({ amountPaise: 70000, bills, explicit: [{ expenseId: 'b1', amountPaise: 30000 }, { expenseId: 'b1', amountPaise: 30000 }] }), (e) => e.code === 'OVER_BILL');
+});
+
+test('duplicate explicit allocations within due amount succeed', () => {
+  // Two allocations to b1 (20k + 20k = 40k, within b1's 50k due)
+  const r = planAllocation({ amountPaise: 40000, bills, explicit: [{ expenseId: 'b1', amountPaise: 20000 }, { expenseId: 'b1', amountPaise: 20000 }] });
+  assert.deepEqual(r.allocations, [
+    { expenseId: 'b1', restaurantId: 'r1', amountPaise: 20000 },
+    { expenseId: 'b1', restaurantId: 'r1', amountPaise: 20000 },
+  ]);
+  assert.equal(r.unallocatedPaise, 0);
+});
