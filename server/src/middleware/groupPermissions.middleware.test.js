@@ -22,7 +22,7 @@ const run = (user, originalUrl, method = 'GET') => {
 
 describe('enforceGroupPermissions', () => {
   test('the group owner is untouched', () => {
-    const { passed } = run({ role: 'group_owner', groupId: 'g1' }, '/api/v1/group/finance/pnl');
+    const { passed } = run({ role: 'group_owner', groupId: 'g1', chainTier: 'owner' }, '/api/v1/group/finance/pnl');
     assert.equal(passed, true);
   });
 
@@ -95,7 +95,7 @@ describe('a member inside a branch is still a member', () => {
   test('the chain OWNER acting in a branch is still untouched', () => {
     // No groupMemberId — this is the pre-existing owner flow and must not
     // start getting filtered.
-    const owner = { role: 'owner', actingAs: 'group', groupId: 'g1', restaurantId: 'r1' };
+    const owner = { role: 'owner', actingAs: 'group', groupId: 'g1', restaurantId: 'r1', chainTier: 'owner' };
     assert.equal(run(owner, '/api/v1/group/finance/pnl').passed, true);
   });
 });

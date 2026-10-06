@@ -144,6 +144,17 @@ export function visibleNavFor(member) {
   });
 }
 
+/**
+ * What visibleNavFor should get for a /group/me answer (spec 2026-10-04).
+ * The tier decides — not the absence of a member profile, which used to mean
+ * "owner". An executive whose profile is missing fails closed to no tabs.
+ */
+export function navMemberFrom(me) {
+  if (!me) return undefined;
+  if (me.tier === 'owner') return null;
+  return me.member ?? {};
+}
+
 export default function GroupLayout() {
   const navigate = useNavigate();
   const [groupName, setGroupName] = useState('Your group');
@@ -159,8 +170,7 @@ export default function GroupLayout() {
       .then((me) => {
         if (cancelled) return;
         if (me?.group?.name) setGroupName(me.group.name);
-        // null for the group owner, which is what keeps their nav whole.
-        setMember(me?.member ?? null);
+        setMember(navMemberFrom(me));
       })
       .catch(() => {});
     return () => { cancelled = true; };

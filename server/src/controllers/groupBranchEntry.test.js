@@ -62,3 +62,9 @@ describe('resume does not escalate', () => {
     assert.equal(t.actingAs, 'group');
   });
 });
+
+test('a member branch token says chainTier member', () => {
+  const t = buildBranchToken({ _id: 'm1', permissions: [], email: 'e@x.com' },
+    { restaurantId: 'r1', role: 'custom', access: 'full', permissions: [] }, { access: 'full' }, 'g1');
+  assert.equal(t.chainTier, 'member');
+});

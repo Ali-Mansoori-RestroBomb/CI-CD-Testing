@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 
 import GroupMembersPanel from '../../components/chain/GroupMembersPanel.jsx';
 import ChangePasswordCard from '../../components/group/ChangePasswordCard.jsx';
+import ChainOwnersList from '../../components/group/ChainOwnersList.jsx';
 import { getGroupTeamMeta } from '../../api/group.js';
 
 /**
@@ -18,11 +19,12 @@ export default function GroupTeamPage() {
   // editor's own fallback is a superadmin-only endpoint that 403s for an owner,
   // and the failure was swallowed — picking "CFO" simply did nothing.
   const [presets, setPresets] = useState(null);
+  const [owners, setOwners] = useState(null);
   const [error, setError] = useState('');
 
   useEffect(() => {
     getGroupTeamMeta()
-      .then((d) => { setBranches(d.branches || []); setPresets(d.presets || null); })
+      .then((d) => { setBranches(d.branches || []); setPresets(d.presets || null); setOwners(d.owners || []); })
       .catch(() => setError('Could not load your chain details.'));
   }, []);
 
@@ -31,10 +33,11 @@ export default function GroupTeamPage() {
       <header className="mb-4">
         <h1 className="text-lg font-semibold text-gray-900">Team</h1>
         <p className="text-sm text-gray-500">
-          The people who can sign in to your chain console. Only you can add or remove them.
+          The people who can sign in to your chain console. Owners can add or remove them.
         </p>
       </header>
       {error && <p className="mb-3 rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+      <ChainOwnersList owners={owners} />
       <GroupMembersPanel basePath="/group" branches={branches} presets={presets} />
       <div className="mt-6">
         <ChangePasswordCard />

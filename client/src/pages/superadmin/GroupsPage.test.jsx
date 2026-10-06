@@ -8,7 +8,11 @@ vi.mock('../../api/group.js', () => ({
   attachBranch: vi.fn(),
   updateBranchAccess: vi.fn(),
   detachBranch: vi.fn(),
-  resetGroupPassword: vi.fn(),
+  createGroupOwner: vi.fn(),
+  updateGroupOwner: vi.fn(),
+  deactivateGroupOwner: vi.fn(),
+  reactivateGroupOwner: vi.fn(),
+  resetGroupOwnerPassword: vi.fn(),
 }));
 
 vi.mock('../../api/axiosInstance.js', () => ({

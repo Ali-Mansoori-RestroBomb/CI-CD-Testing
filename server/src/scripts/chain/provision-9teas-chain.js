@@ -33,6 +33,8 @@ import Offer from '../../models/Offer.js';
 import Table from '../../models/Table.js';
 import ComboTemplate from '../../models/ComboTemplate.js';
 import RestaurantGroup from '../../models/RestaurantGroup.js';
+import GroupMember from '../../models/GroupMember.js';
+import { createOwnerRow } from '../../services/groupOwner.service.js';
 import { hashPassword } from '../../services/auth.service.js';
 import { generateTableToken, getQrUrlForToken } from '../../services/qr.service.js';
 
@@ -279,13 +281,14 @@ async function main() {
   console.log(`\n• Group "${GROUP.name}"  owner=${GROUP.ownerEmail}`);
   console.log(`    branches (${allBranchIds.length}): Bhayander + ${BRANCHES.map((b) => b.key).join(', ')}`);
   if (APPLY) {
-    let group = await RestaurantGroup.findOne({ 'owner.email': GROUP.ownerEmail });
+    const ownerRow = await GroupMember.findOne({ email: GROUP.ownerEmail, isOwner: true });
+    let group = ownerRow ? await RestaurantGroup.findById(ownerRow.groupId) : null;
     if (!group) {
       group = await RestaurantGroup.create({
         name: GROUP.name, slug: '9teas-group',
-        owner: { name: GROUP.ownerName, email: GROUP.ownerEmail, phone: GROUP.ownerPhone, passwordHash: await hashPassword(GROUP.password) },
         branches: allBranchIds.map((id) => ({ restaurantId: id, access: 'full' })),
       });
+      await createOwnerRow({ groupId: group._id, name: GROUP.ownerName, email: GROUP.ownerEmail, phone: GROUP.ownerPhone, passwordHash: await hashPassword(GROUP.password) });
       console.log(`    → group created (${group._id}).`);
     } else {
       const have = new Set(group.branches.map((b) => String(b.restaurantId)));
