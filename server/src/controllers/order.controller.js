@@ -78,6 +78,7 @@ import { recordRedemption } from '../services/offerRedemption.service.js';
 import { resolveZonePrice, resolveModifierPriceAdjust } from '../utils/zonePrice.js';
 import { createNotification, orderNotificationType } from '../services/notification.service.js';
 import { emitToBoards } from '../sockets/rooms.js';
+import { isUnifiedKds, unifiedKitchenOrders } from '../services/kds/kdsBoard.js';
 
 const VALID_STATUSES = [
   'payment_pending',
@@ -1923,6 +1924,11 @@ function computeRailScore(order, now, activeTableNumbers) {
 
 const CAFE_MAKE_NEXT_SINGLES_CAP = 8;
 
+// The unified-KDS client never sends `limit`/`skip` — there is no pager on that board,
+// only a server-side ready-clear. Without this, the default page size (25) would drop
+// tickets past #25 off a busy store's board, silently, with no symptom but a missing card.
+const UNIFIED_KDS_BOARD_CAP = 200;
+
 /**
  * Build cafe "Make Next" view: batch identical items across orders, then single-order cards, then queued.
  * Only includes items where preparedQty < quantity. Used when segment === 'cafe' or settings.kitchen.cafeMode.
@@ -2125,8 +2131,22 @@ export async function listOrders(req, res, next) {
       ];
     }
 
-    const parsedLimit = Math.min(Number(limit) || 25, 100);
-    const parsedSkip = Math.max(Number(skip) || 0, 0);
+    // Read once, early, for the kitchen view: isUnifiedKds decides the page size below
+    // (before the orders query runs), and the same doc is reused further down instead
+    // of a second lookup for cafe/segment/stations.
+    let kitchenRestaurant = null;
+    if (view === 'kitchen') {
+      kitchenRestaurant = await Restaurant.findById(restaurantId)
+        // batchItems has to be in the projection or it reads undefined here and the
+        // owner's switch silently does nothing — the same shape of bug that dropped
+        // the UPI QR off printed bills.
+        .select('segment flags.unifiedKds settings.kitchen.cafeMode settings.kitchen.batchItems settings.kitchen.kds settings.kitchen.stations')
+        .lean();
+    }
+    const isUnifiedBoard = isUnifiedKds(kitchenRestaurant);
+
+    const parsedLimit = isUnifiedBoard ? UNIFIED_KDS_BOARD_CAP : Math.min(Number(limit) || 25, 100);
+    const parsedSkip = isUnifiedBoard ? 0 : Math.max(Number(skip) || 0, 0);
 
     const sortOrderRaw = String(req.query.sortOrder || '').toLowerCase();
     const sortDir = sortOrderRaw === 'asc' || sortOrderRaw === '1' ? 1 : -1;
@@ -2306,24 +2326,23 @@ export async function listOrders(req, res, next) {
       orders = orders.filter((o) => orderMatchesStation(o, station, stations));
     }
 
-    if (view === 'kitchen' && orders.length > 0) {
-      const hasRail = orders.some((o) => o.waveProgress?.length);
-      orders = hasRail ? sortOrdersByRailPriority(orders) : sortOrdersByKitchenPriority(orders);
-      orders = orders.map(enrichOrderForKitchen);
-
-      const restaurant = await Restaurant.findById(restaurantId)
-        // batchItems has to be in the projection or it reads undefined here and the
-        // owner's switch silently does nothing — the same shape of bug that dropped
-        // the UPI QR off printed bills.
-        .select('segment settings.kitchen.cafeMode settings.kitchen.batchItems')
-        .lean();
-      const isCafe =
-        restaurant?.segment === 'cafe' || restaurant?.segment === 'qsr' || restaurant?.settings?.kitchen?.cafeMode === true;
-      if (isCafe && !hasRail) {
-        const cafeMakeNext = buildCafeMakeNext(orders, {
-          batchItems: restaurant?.settings?.kitchen?.batchItems,
-        });
-        return res.json({ orders, total, ...cafeMakeNext });
+    if (view === 'kitchen') {
+      if (isUnifiedBoard) {
+        // Unified board (spec 2026-10-07): stable oldest-first cards, server-side
+        // ready clear, line stations — no priority re-sort, no cafe batches.
+        const board = unifiedKitchenOrders(orders, kitchenRestaurant).map(enrichOrderForKitchen);
+        return res.json({ orders: board, total: board.length });
+      }
+      if (orders.length > 0) {
+        const hasRail = orders.some((o) => o.waveProgress?.length);
+        orders = hasRail ? sortOrdersByRailPriority(orders) : sortOrdersByKitchenPriority(orders);
+        orders = orders.map(enrichOrderForKitchen);
+        const isCafe =
+          kitchenRestaurant?.segment === 'cafe' || kitchenRestaurant?.segment === 'qsr' || kitchenRestaurant?.settings?.kitchen?.cafeMode === true;
+        if (isCafe && !hasRail) {
+          const cafeMakeNext = buildCafeMakeNext(orders, { batchItems: kitchenRestaurant?.settings?.kitchen?.batchItems });
+          return res.json({ orders, total, ...cafeMakeNext });
+        }
       }
     }
     // Takeaway + delivery tiles show a prep-aware timer — attach each order's prep estimate.

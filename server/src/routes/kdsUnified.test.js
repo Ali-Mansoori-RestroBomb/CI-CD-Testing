@@ -199,4 +199,42 @@ describe('Unified KDS tap routes', () => {
     assert.equal(res.status, 404);
     assert.equal(res.body.code, 'unified_kds_off');
   });
+
+  test('board list is oldest first, has stations, and no cafe batches', async () => {
+    await Restaurant.updateOne({ _id: restaurant._id }, { $set: { segment: 'cafe', 'settings.kitchen.stations': [{ name: 'Bar', courseOrders: [5] }] } });
+    const newer = await Order.create({ restaurantId: restaurant._id, orderType: 'counter', status: 'received', items: [{ name: 'Chai', quantity: 1, price: 1, courseOrder: 5 }] });
+    const older = await Order.create({ restaurantId: restaurant._id, orderType: 'counter', status: 'received', items: [{ name: 'Chai', quantity: 1, price: 1, courseOrder: 5 }], createdAt: new Date(Date.now() - 600000) });
+    const res = await screen(request(app).get(`/api/v1/restaurants/${restaurant._id}/orders`).query({ status: 'received,preparing,ready,out_for_delivery', view: 'kitchen' }));
+    assert.equal(res.status, 200);
+    assert.equal(res.body.batches, undefined);
+    assert.deepEqual(res.body.orders.map((o) => String(o._id)), [String(older._id), String(newer._id)]);
+    assert.equal(res.body.orders[0].items[0].kdsStation, 'Bar');
+  });
+
+  test('a ready order older than readyClearMinutes is not on the board', async () => {
+    await Order.create({ restaurantId: restaurant._id, orderType: 'counter', status: 'ready', readyAt: new Date(Date.now() - 4 * 60000), items: [{ name: 'A', quantity: 1, price: 1, preparedQty: 1 }] });
+    const res = await screen(request(app).get(`/api/v1/restaurants/${restaurant._id}/orders`).query({ status: 'received,preparing,ready', view: 'kitchen' }));
+    assert.equal(res.body.orders.length, 0);
+  });
+
+  test('flag off: the cafe board payload is unchanged', async () => {
+    await Restaurant.updateOne({ _id: restaurant._id }, { $set: { segment: 'cafe', 'flags.unifiedKds': false } });
+    await Order.create({ restaurantId: restaurant._id, orderType: 'counter', status: 'received', items: [{ name: 'A', quantity: 1, price: 1 }] });
+    const res = await screen(request(app).get(`/api/v1/restaurants/${restaurant._id}/orders`).query({ status: 'received,preparing,ready', view: 'kitchen' }));
+    assert.ok(Array.isArray(res.body.batches));
+  });
+
+  test('a busy unified board with 30 open tickets loses none to the default page limit', async () => {
+    // The kitchen client sends no `limit` — listOrders' default (25) must not apply
+    // to a flagged store, or tickets past #25 would silently vanish from the board.
+    for (let i = 0; i < 30; i++) {
+      // Sequential, not insertMany: orderNumber is assigned by a pre-save hook that
+      // insertMany bypasses, which would otherwise collide every row on null.
+      await Order.create({ restaurantId: restaurant._id, orderType: 'counter', status: 'received', items: [{ name: 'Chai', quantity: 1, price: 1 }] });
+    }
+    const res = await screen(request(app).get(`/api/v1/restaurants/${restaurant._id}/orders`).query({ status: 'received,preparing,ready,out_for_delivery', view: 'kitchen' }));
+    assert.equal(res.status, 200);
+    assert.equal(res.body.orders.length, 30);
+    assert.equal(res.body.total, 30);
+  });
 });
