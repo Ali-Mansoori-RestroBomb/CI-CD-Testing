@@ -305,6 +305,10 @@ const RestaurantSchema = new Schema(
         // recipe (or its stock-link) hits zero, and flips back when restocked. OFF by
         // default — availability stays manual unless the owner opts in from Settings.
         autoDisableOnZeroStock: { type: Boolean, default: false },
+        // Whether GST paid on purchases is part of an ingredient's cost (spec
+        // 2026-10-05 §5.4). True by default: most restaurants pay 5% GST on
+        // sales without input tax credit, so GST on purchases is a real cost.
+        purchaseGstInCost: { type: Boolean, default: true },
       },
       // Lucky bill: when enabled, every Nth settled bill is auto-discounted 100% (free).
       // `count` is a monotonic running tally; the Nth, 2Nth, … settle is the free one.
@@ -1236,6 +1240,12 @@ const RestaurantSchema = new Schema(
        * requireInventoryV2 for that reason, and it is not enforced here.
        */
       purchasingV2: { type: Boolean, default: false },
+      /**
+       * Supplier bills on inventory v2 (spec 2026-10-05 §9): add/upload/post/void
+       * bills, attach a bill on PO receive. Ships DARK. Requires inventoryV2;
+       * requireSupplierBillsV2 is mounted after requireInventoryV2 for that reason.
+       */
+      supplierBillsV2: { type: Boolean, default: false },
       /** Operations processes: the Ops tab, its builder and daily runs. Per-store opt-in. */
       ops: { type: Boolean, default: false },
       /** The LAN hub (offline Phase 2). Off everywhere until switched on per outlet —

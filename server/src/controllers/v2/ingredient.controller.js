@@ -3,12 +3,41 @@ import StockLog from '../../models/v2/StockLog.js';
 import Recipe from '../../models/v2/Recipe.js';
 import { createIngredient } from '../../services/v2/stockLedger.service.js';
 import { assertRestaurantMatch } from './stock.controller.js';
+import { suggestHsn, isValidGstRate, isValidHsn, gstDefaultsEnabled } from '../../services/v2/gstDefaults.js';
 
 const CADENCES = new Set(['daily', 'weekly', 'monthly', 'never']);
 const COST_HISTORY_LIMIT = 50;
 
 function bad(res, message) {
   return res.status(400).json({ error: message });
+}
+
+const GST_RATE_MSG = 'GST rate must be one of 0, 0.25, 3, 5, 12, 18, 28 or 40';
+const HSN_MSG = 'HSN code must be 4 to 8 digits';
+
+/**
+ * GST fields from a request body (spec 2026-10-05 §5.2). Returns { error } or
+ * { fields } where fields contains only what the body actually sent. A sent
+ * rate is the owner's choice; `null` clears both rate and source.
+ */
+function gstFieldsFrom(b) {
+  const fields = {};
+  if (b.hsnCode !== undefined) {
+    const h = b.hsnCode === null ? '' : String(b.hsnCode).trim();
+    if (h && !isValidHsn(h)) return { error: HSN_MSG };
+    fields.hsnCode = h || undefined;
+  }
+  if (b.gstRatePercent !== undefined) {
+    if (b.gstRatePercent === null || b.gstRatePercent === '') {
+      fields.gstRatePercent = null;
+      fields.gstRateSource = null;
+    } else {
+      if (!isValidGstRate(b.gstRatePercent)) return { error: GST_RATE_MSG };
+      fields.gstRatePercent = Number(b.gstRatePercent);
+      fields.gstRateSource = 'owner';
+    }
+  }
+  return { fields };
 }
 
 /**
@@ -44,6 +73,20 @@ export async function createIngredientHandler(req, res, next) {
       if (Number.isFinite(parsedCost) && parsedCost < 0) return bad(res, 'Cost cannot be negative');
     }
 
+    const gst = gstFieldsFrom(req.body || {});
+    if (gst.error) return bad(res, gst.error);
+    // No rate sent → the HSN table's default for this name/category, marked as
+    // such — only once defaults are enabled (gstDefaultsEnabled); otherwise none.
+    if (gst.fields.gstRatePercent === undefined && gstDefaultsEnabled()) {
+      const s = suggestHsn(name, req.body?.category);
+      if (s) {
+        gst.fields.gstRatePercent = s.ratePercent;
+        gst.fields.gstRateSource = 'hsn_default';
+        if (gst.fields.hsnCode === undefined) gst.fields.hsnCode = s.hsnCode;
+      }
+    }
+    if (gst.fields.hsnCode === undefined) delete gst.fields.hsnCode;
+
     // Whitelisted, not spread: `restaurantId` from a request body must never be
     // able to redirect the write, and `stock` is an opening balance the service
     // turns into a ledger row, never a field written directly.
@@ -63,6 +106,7 @@ export async function createIngredientHandler(req, res, next) {
       category: req.body?.category || 'Other',
       categoryId: req.body?.categoryId || null,
       supplierId: req.body?.supplierId || undefined,
+      ...gst.fields,
       stock: Number(req.body?.stock) || 0,
     });
 
@@ -99,6 +143,9 @@ export async function updateIngredient(req, res, next) {
       if (Number.isFinite(parsedCost) && parsedCost < 0) return bad(res, 'Cost cannot be negative');
     }
 
+    const gst = gstFieldsFrom(b);
+    if (gst.error) return bad(res, gst.error);
+
     const existing = await Ingredient.findOne({ _id: req.params.ingredientId, restaurantId })
       .select('cost')
       .lean();
@@ -116,7 +163,14 @@ export async function updateIngredient(req, res, next) {
     }
     if (b.isPackaging !== undefined) set.isPackaging = !!b.isPackaging;
 
+    const unset = {};
+    for (const [k, v] of Object.entries(gst.fields)) {
+      if (v === undefined) unset[k] = '';
+      else set[k] = v;
+    }
+
     const update = { $set: set };
+    if (Object.keys(unset).length) update.$unset = unset;
 
     const newCost = Number(b.cost);
     if (b.cost !== undefined && Number.isFinite(newCost) && newCost >= 0

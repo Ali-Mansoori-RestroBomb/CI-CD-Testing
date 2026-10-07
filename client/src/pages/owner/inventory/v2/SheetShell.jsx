@@ -25,7 +25,7 @@ const FOCUSABLE_SELECTOR = [
  * whatever had it before the dialog opened — normally the row button the
  * operator just tapped.
  */
-export default function SheetShell({ title, subtitle, onClose, children }) {
+export default function SheetShell({ title, subtitle, onClose, wide = false, children }) {
   const dialogRef = useRef(null);
   const previouslyFocusedRef = useRef(null);
 
@@ -89,8 +89,8 @@ export default function SheetShell({ title, subtitle, onClose, children }) {
         aria-modal="true"
         aria-label={title}
         tabIndex={-1}
-        className="fixed inset-x-0 bottom-0 z-50 max-h-[85vh] overflow-y-auto rounded-t-2xl bg-white p-4 shadow-xl
-                   sm:inset-0 sm:m-auto sm:h-fit sm:max-w-sm sm:rounded-2xl"
+        className={`fixed inset-x-0 bottom-0 z-50 max-h-[85vh] overflow-y-auto rounded-t-2xl bg-white p-4 shadow-xl
+                   sm:inset-0 sm:m-auto sm:h-fit ${wide ? 'sm:max-w-2xl' : 'sm:max-w-sm'} sm:rounded-2xl`}
       >
         <div className="mb-3">
           <h2 className="text-base font-semibold text-slate-900">{title}</h2>

@@ -3,7 +3,7 @@ import ChainTarget from '../models/ChainTarget.js';
 import RestaurantGroup from '../models/RestaurantGroup.js';
 import { financeMetric } from '../config/financeMetrics.js';
 import { record, resolveActor } from '../services/chainAudit.service.js';
-import { isChainMember } from '../middleware/groupPermissions.middleware.js';
+import { isChainOwner } from '../middleware/groupPermissions.middleware.js';
 
 /** The wire shape. Ids as strings so the client never handles a BSON type. */
 export function targetPayload(doc) {
@@ -78,9 +78,8 @@ export async function upsertTarget(req, res, next) {
     }
 
     const actor = await resolveActor(req);
-    // The chain owner is anyone in group context who is NOT an executive.
-    // requireChainOwner uses the same test; this is the read-only half of it.
-    const isOwner = !isChainMember(req.user);
+    // Owners write directly; anyone else in the chain proposes.
+    const isOwner = isChainOwner(req.user);
     const filter = { groupId: group._id, metric, scope, restaurantId: rid };
 
     const update = isOwner

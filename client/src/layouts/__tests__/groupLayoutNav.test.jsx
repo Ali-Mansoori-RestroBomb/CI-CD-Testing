@@ -2,7 +2,7 @@
 // behaviour; showing-and-failing teaches people the app is broken.
 
 import { describe, test, expect } from 'vitest';
-import { visibleNavFor } from '../GroupLayout.jsx';
+import { visibleNavFor, navMemberFrom } from '../GroupLayout.jsx';
 
 describe('chain console nav', () => {
   test('the owner sees everything', () => {
@@ -111,4 +111,20 @@ test('a CMO sees Marketing; a CFO does not', () => {
 
   const cfo = ['overview', 'finance', 'finance:approve', 'reports:expenses'];
   expect(visibleNavFor({ permissions: cfo }).map((i) => i.label)).not.toContain('Marketing');
+});
+
+describe('navMemberFrom', () => {
+  test('an owner gets the whole nav', () => {
+    expect(navMemberFrom({ tier: 'owner', member: null })).toBeNull();
+  });
+  test('an executive gets their grant', () => {
+    const m = { permissions: ['overview'] };
+    expect(navMemberFrom({ tier: 'member', member: m })).toBe(m);
+  });
+  test('an executive whose profile is missing gets no tabs, not the owner nav', () => {
+    expect(visibleNavFor(navMemberFrom({ tier: 'member', member: null }))).toEqual([]);
+  });
+  test('no answer yet stays undefined', () => {
+    expect(navMemberFrom(undefined)).toBeUndefined();
+  });
 });

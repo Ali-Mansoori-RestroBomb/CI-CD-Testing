@@ -72,6 +72,15 @@ const GroupMemberSchema = new Schema(
     title: { type: String, trim: true, maxlength: 60 },
     permissions: { type: [String], default: [] },
     branches: { type: [BranchGrantSchema], default: [] },
+    /**
+     * Chain tier — true for an OWNER of this chain (spec 2026-10-04 §4.1).
+     *
+     * immutable: set once at creation. Mongoose strips it from every later
+     * update and ignores it on save(), so no controller bug can promote an
+     * executive or demote an owner. Owners are created only through
+     * services/groupOwner.service.js (superadmin and the migration).
+     */
+    isOwner: { type: Boolean, default: false, immutable: true },
     isActive: { type: Boolean, default: true },
     deactivatedAt: { type: Date, default: null },
     createdBy: { type: Schema.Types.ObjectId, ref: 'Admin' },
@@ -108,5 +117,7 @@ GroupMemberSchema.index(
   { phone: 1 },
   { unique: true, partialFilterExpression: { phone: { $type: 'string' } } }
 );
+// Owner listing and the last-owner count.
+GroupMemberSchema.index({ groupId: 1, isOwner: 1, isActive: 1 });
 
 export default mongoose.model('GroupMember', GroupMemberSchema);

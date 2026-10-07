@@ -5,6 +5,8 @@ import 'dotenv/config';
 import mongoose from 'mongoose';
 import Restaurant from '../models/Restaurant.js';
 import RestaurantGroup from '../models/RestaurantGroup.js';
+import GroupMember from '../models/GroupMember.js';
+import { createOwnerRow } from '../services/groupOwner.service.js';
 import Order from '../models/Order.js';
 import { hashPassword } from '../services/auth.service.js';
 
@@ -75,13 +77,14 @@ async function main() {
   for (const b of BRANCHES) restos.push({ b, r: await upsertBranch(b, pwHash) });
 
   // Group
-  let group = await RestaurantGroup.findOne({ 'owner.email': 'group@demo.test' });
+  const ownerRow = await GroupMember.findOne({ email: 'group@demo.test', isOwner: true });
+  let group = ownerRow ? await RestaurantGroup.findById(ownerRow.groupId) : null;
   if (!group) {
     group = await RestaurantGroup.create({
       name: 'Chai Junction (Demo)',
-      owner: { name: 'Chai Junction HQ', email: 'group@demo.test', phone: '9000000000', passwordHash: pwHash },
       branches: [],
     });
+    await createOwnerRow({ groupId: group._id, name: 'Chai Junction HQ', email: 'group@demo.test', phone: '9000000000', passwordHash: pwHash });
     console.log('Created group', String(group._id));
   } else {
     console.log('Reuse group  ', String(group._id));

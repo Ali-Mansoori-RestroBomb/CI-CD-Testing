@@ -90,7 +90,7 @@ async function main() {
   console.log('  ', cats.join(' | '));
 
   // Any existing group?
-  const grp = await RestaurantGroup.findOne({ 'branches.restaurantId': rid }).select('name owner.email branches').lean();
+  const grp = await RestaurantGroup.findOne({ 'branches.restaurantId': rid }).select('name branches').lean();
   console.log('\n=== Group membership ===');
   console.log('  ', grp ? `In group "${grp.name}" (${grp.branches.length} branches)` : '(not in any group)');
 

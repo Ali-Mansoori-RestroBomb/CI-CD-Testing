@@ -10,7 +10,7 @@ import axios from './axiosInstance.js';
 const base = (rid) => `/restaurants/${rid}/inventory/v2`;
 
 export const listStock = (rid) => axios.get(`${base(rid)}/stock`);
-export const ingredientHistory = (rid, id) => axios.get(`${base(rid)}/stock/${id}/history`);
+export const ingredientHistory = (rid, id, params = {}) => axios.get(`${base(rid)}/stock/${id}/history`, { params });
 
 export const countStock = (rid, id, body) => axios.post(`${base(rid)}/stock/${id}/count`, body);
 export const addStock = (rid, id, body) => axios.post(`${base(rid)}/stock/${id}/add`, body);

@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 vi.mock('../../../../../../api/purchasingV2.js', () => ({
   listSuggestions: vi.fn(), listOrders: vi.fn(), createOrder: vi.fn(), getOrder: vi.fn(),
   updateOrder: vi.fn(), cancelOrder: vi.fn(), closeOrder: vi.fn(), sendOrder: vi.fn(), markSent: vi.fn(), confirmOrder: vi.fn(), receiveOrder: vi.fn(),
+  getOrderTimeline: vi.fn().mockResolvedValue({ data: { events: [], invoiceStatus: 'none', bills: [] } }),
 }));
 // A plain function, not a fixed return value, so test (h) can override what the
 // hook reports (the flag off) without a second vi.mock for the same module.
@@ -23,6 +24,8 @@ const wrap = (ui) => render(<MemoryRouter>{ui}</MemoryRouter>);
 
 beforeEach(() => {
   vi.clearAllMocks();
+  axiosInstance.get.mockReset();
+  axiosInstance.get.mockResolvedValue({ data: [] });
   mockUseRestaurant.mockReturnValue({ _id: 'r1', flags: { inventoryV2: true, purchasingV2: true } });
   api.listOrders.mockResolvedValue({ data: { orders: [] } });
 });
@@ -251,7 +254,10 @@ describe('PoSheet — share link (I7)', () => {
     api.listSuggestions.mockResolvedValue({ data: { groups: [] } });
     api.listOrders.mockResolvedValue({ data: { orders: [
       { _id: 'poM', poNumber: 'PO-EM', status: 'draft', receiveSeq: 0, supplierId: 's1', lines: [] } ] } });
-    axiosInstance.get.mockResolvedValueOnce({ data: [{ _id: 's1', name: 'Acme', phone: null, email: 'a@b.c' }] });
+    // Route by URL: the draft sheet's Add-item picker also GETs (stock), so "first call wins" no longer holds.
+    axiosInstance.get.mockImplementation((url) => Promise.resolve({
+      data: url.endsWith('/inventory/suppliers') ? [{ _id: 's1', name: 'Acme', phone: null, email: 'a@b.c' }] : [],
+    }));
     api.sendOrder.mockResolvedValue({ data: { delivered: false, text: 'Order PO-EM', waLink: null, mailto: 'mailto:a@b.c?subject=x' } });
     vi.spyOn(window, 'open').mockImplementation(() => null);
     wrap(<OrderSuppliesV2 initialTab="orders" />);
@@ -624,9 +630,85 @@ describe('Suppliers — lead time (M3)', () => {
 
   it('a 0-day supplier is listed as 0d lead, not 1d', async () => {
     api.listSuggestions.mockResolvedValue({ data: { groups: [] } });
-    axiosInstance.get.mockResolvedValueOnce({ data: [{ _id: 's0', name: 'Same-day veg', leadTimeDays: 0 }] });
+    axiosInstance.get.mockResolvedValueOnce({ data: { suppliers: [{ _id: 's0', name: 'Same-day veg', leadTimeDays: 0 }] } });
     wrap(<OrderSuppliesV2 initialTab="suppliers" />);
     expect(await screen.findByText('0d lead')).toBeInTheDocument();
+  });
+});
+
+describe('Suppliers — ledger (#13)', () => {
+  it('suppliers tab shows balance and overdue from the summary when supplier bills are on, and opens the ledger', async () => {
+    mockUseRestaurant.mockReturnValue({ _id: 'r1', flags: { inventoryV2: true, purchasingV2: true, supplierBillsV2: true } });
+    axiosInstance.get.mockImplementation((url) => {
+      if (url.endsWith('/suppliers/summary')) return Promise.resolve({ data: { suppliers: [{ supplierId: 's1', name: 'Anand', balance: 750, overdue: 400, purchases: 1050, paid: 500 }] } });
+      if (url.endsWith('/suppliers')) return Promise.resolve({ data: { suppliers: [{ _id: 's1', name: 'Anand', leadTimeDays: 1 }] } });
+      if (url.endsWith('/suppliers/s1/ledger')) return Promise.resolve({ data: { entries: [], bills: [], pending: [], openingBalance: 0, closingBalance: 0, balance: 0, overdue: 0, ageing: {}, totals: { debit: 0, credit: 0 } } });
+      return Promise.resolve({ data: {} });
+    });
+    wrap(<OrderSuppliesV2 initialTab="suppliers" />);
+    expect(await screen.findByText('Owe ₹750')).toBeTruthy();
+    expect(screen.getByText('₹400 overdue')).toBeTruthy();
+    expect(screen.getByText('Bought ₹1,050 this month')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Ledger for Anand' }));
+    expect(await screen.findByText('Closing balance')).toBeTruthy();
+  });
+
+  it('an archived supplier still owed money is listed apart with its balance and a ledger button, but no edit', async () => {
+    mockUseRestaurant.mockReturnValue({ _id: 'r1', flags: { inventoryV2: true, purchasingV2: true, supplierBillsV2: true } });
+    axiosInstance.get.mockImplementation((url) => {
+      if (url.endsWith('/suppliers/summary')) {
+        return Promise.resolve({ data: { suppliers: [
+          { supplierId: 's1', name: 'Anand', balance: 0, overdue: 0, purchases: 0, paid: 0, isActive: true },
+          { supplierId: 's9', name: 'Old Dairy', balance: 320, overdue: 120, purchases: 0, paid: 0, isActive: false },
+        ] } });
+      }
+      if (url.endsWith('/suppliers')) return Promise.resolve({ data: { suppliers: [{ _id: 's1', name: 'Anand', leadTimeDays: 1 }] } });
+      if (url.endsWith('/suppliers/s9/ledger')) return Promise.resolve({ data: { entries: [], bills: [], pending: [], openingBalance: 0, closingBalance: 0, balance: 320, overdue: 0, ageing: {}, totals: { debit: 0, credit: 0 } } });
+      return Promise.resolve({ data: {} });
+    });
+    wrap(<OrderSuppliesV2 initialTab="suppliers" />);
+    expect(await screen.findByText('Archived with a balance')).toBeTruthy();
+    expect(screen.getByText('Old Dairy')).toBeTruthy();
+    expect(screen.getByText('Owe ₹320')).toBeTruthy();
+    expect(screen.getByText('₹120 overdue')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Old Dairy.*Owe/ })).toBeNull(); // no edit button for it
+    fireEvent.click(screen.getByRole('button', { name: 'Ledger for Old Dairy' }));
+    expect(await screen.findByText('Old Dairy — ledger')).toBeTruthy();
+  });
+});
+
+describe('Suppliers — paying from the ledger', () => {
+  it('the ledger sheet steps aside while the payment sheet is open, and Esc returns to the ledger', async () => {
+    mockUseRestaurant.mockReturnValue({ _id: 'r1', flags: { inventoryV2: true, purchasingV2: true, supplierBillsV2: true } });
+    axiosInstance.get.mockImplementation((url) => {
+      if (url.endsWith('/suppliers/summary')) return Promise.resolve({ data: { suppliers: [{ supplierId: 's1', name: 'Anand', balance: 750, overdue: 0, purchases: 750, paid: 0 }] } });
+      if (url.endsWith('/suppliers')) return Promise.resolve({ data: { suppliers: [{ _id: 's1', name: 'Anand', leadTimeDays: 1 }] } });
+      if (url.includes('/expenses/categories')) return Promise.resolve({ data: { categories: [] } });
+      if (url.endsWith('/suppliers/s1/ledger')) return Promise.resolve({ data: { entries: [], bills: [], pending: [], openingBalance: 0, closingBalance: 0, balance: 0, overdue: 0, ageing: {}, totals: { debit: 0, credit: 0 } } });
+      return Promise.resolve({ data: {} });
+    });
+    wrap(<OrderSuppliesV2 initialTab="suppliers" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Ledger for Anand' }));
+    expect(await screen.findByText('Closing balance')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Record payment' }));
+    expect(await screen.findByRole('button', { name: 'Save payment' })).toBeTruthy();
+    expect(screen.queryByText('Closing balance')).toBeNull();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(await screen.findByText('Closing balance')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Save payment' })).toBeNull();
+  });
+});
+
+describe('Suppliers — ledger off', () => {
+  it('without supplierBillsV2 no summary request is made and no Ledger button renders', async () => {
+    mockUseRestaurant.mockReturnValue({ _id: 'r1', flags: { inventoryV2: true, purchasingV2: true } });
+    axiosInstance.get.mockImplementation((url) => Promise.resolve({
+      data: url.endsWith('/suppliers') ? { suppliers: [{ _id: 's1', name: 'Anand', leadTimeDays: 1 }] } : {},
+    }));
+    wrap(<OrderSuppliesV2 initialTab="suppliers" />);
+    expect(await screen.findByText('Anand')).toBeTruthy();
+    expect(axiosInstance.get.mock.calls.some(([u]) => String(u).endsWith('/suppliers/summary'))).toBe(false);
+    expect(screen.queryByRole('button', { name: /^Ledger for/ })).toBeNull();
   });
 });
 

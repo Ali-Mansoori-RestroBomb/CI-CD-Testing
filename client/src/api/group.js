@@ -76,8 +76,14 @@ export const attachBranch = (id, body) => axiosInstance.post(`/superadmin/groups
 export const updateBranchAccess = (id, rid, access) =>
   axiosInstance.patch(`/superadmin/groups/${id}/branches/${rid}`, { access }).then((r) => r.data);
 export const detachBranch = (id, rid) => axiosInstance.delete(`/superadmin/groups/${id}/branches/${rid}`).then((r) => r.data);
-export const resetGroupPassword = (id, password) =>
-  axiosInstance.post(`/superadmin/groups/${id}/reset-password`, { password }).then((r) => r.data);
+
+// Chain owners — superadmin only (spec 2026-10-04).
+export const createGroupOwner = (id, body) => axiosInstance.post(`/superadmin/groups/${id}/owners`, body).then((r) => r.data);
+export const updateGroupOwner = (id, oid, body) => axiosInstance.patch(`/superadmin/groups/${id}/owners/${oid}`, body).then((r) => r.data);
+export const deactivateGroupOwner = (id, oid) => axiosInstance.delete(`/superadmin/groups/${id}/owners/${oid}`).then((r) => r.data);
+export const reactivateGroupOwner = (id, oid) => axiosInstance.post(`/superadmin/groups/${id}/owners/${oid}/reactivate`).then((r) => r.data);
+export const resetGroupOwnerPassword = (id, oid, password) =>
+  axiosInstance.post(`/superadmin/groups/${id}/owners/${oid}/reset-password`, { password }).then((r) => r.data);
 
 // ── Operations ─────────────────────────────────────────────────────────────
 // Assign a job into a branch and see what came back across all of them. The

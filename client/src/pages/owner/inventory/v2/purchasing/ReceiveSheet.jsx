@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import SheetShell from '../SheetShell.jsx';
 import { receiveOrder, getOrder } from '../../../../../api/purchasingV2.js';
 import { toStockQty, toPacks, perUnitCost, perPackCost } from './packMath.js';
+import { useRestaurant } from '../../../../../context/RestaurantContext.jsx';
 import { fmt } from '../format.js';
 
 const STALE_MESSAGE = 'This order changed on another screen.';
@@ -74,6 +75,10 @@ export default function ReceiveSheet({ rid, po, onDone, onClose }) {
   const [localPo, setLocalPo] = useState(po);
   const [lineState, setLineState] = useState(() => seedLineState(po.lines));
   const [paidCash, setPaidCash] = useState(false);
+  const restaurant = useRestaurant();
+  const billsOn = restaurant?.flags?.supplierBillsV2 === true;
+  const [billNo, setBillNo] = useState('');
+  const [billDate, setBillDate] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [stale, setStale] = useState(false);
   const [reloading, setReloading] = useState(false);
@@ -120,6 +125,7 @@ export default function ReceiveSheet({ rid, po, onDone, onClose }) {
       }
 
       const body = { receiveSeq: localPo.receiveSeq, lines };
+      if (billsOn && (billNo.trim() || billDate)) body.bill = { invoiceNumber: billNo.trim(), invoiceDate: billDate || null };
       if (paidCash) body.paymentMode = 'cash';
 
       const { data } = await receiveOrder(rid, localPo._id, body);
@@ -231,6 +237,18 @@ export default function ReceiveSheet({ rid, po, onDone, onClose }) {
           );
         })}
       </ul>
+
+      {billsOn && (
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          <label className="text-xs">Bill number (optional)
+            <input aria-label="Bill number (optional)" value={billNo} onChange={(e) => setBillNo(e.target.value)} className="mt-1 w-full rounded border px-2 py-2 text-sm" />
+          </label>
+          <label className="text-xs">Bill date
+            <input aria-label="Bill date" type="date" value={billDate} onChange={(e) => setBillDate(e.target.value)} className="mt-1 w-full rounded border px-2 py-2 text-sm" />
+          </label>
+          <p className="col-span-2 text-xs text-slate-500">Creates a draft bill for this delivery. Open it from the timeline to add GST and a photo.</p>
+        </div>
+      )}
 
       <label className="mt-4 flex items-center gap-2 text-sm text-slate-700">
         <input type="checkbox" checked={paidCash} onChange={(e) => setPaidCash(e.target.checked)} className="h-4 w-4" />

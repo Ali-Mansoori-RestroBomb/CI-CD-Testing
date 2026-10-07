@@ -16,6 +16,8 @@ import Ingredient from '../../models/Ingredient.js';
 import Preparation from '../../models/Preparation.js';
 import Table from '../../models/Table.js';
 import RestaurantGroup from '../../models/RestaurantGroup.js';
+import GroupMember from '../../models/GroupMember.js';
+import { listOwners } from '../../services/groupOwner.service.js';
 
 const USE_DEV = process.env.USE_DEV_DB === '1';
 const TARGET_URI = USE_DEV ? process.env.MONGODB_URI_DEV : process.env.MONGODB_URI;
@@ -84,8 +86,10 @@ async function main() {
   }
 
   // group
-  const grp = await RestaurantGroup.findOne({ 'owner.email': 'superuser@restrobomb.com' }).lean();
-  console.log(`\nGroup: ${grp ? `"${grp.name}" owner=${grp.owner.email} branches=${grp.branches.length} access=${[...new Set(grp.branches.map((b) => b.access))].join(',')}` : 'NOT FOUND'}`);
+  const ownerRow = await GroupMember.findOne({ email: 'superuser@restrobomb.com', isOwner: true }).lean();
+  const grp = ownerRow ? await RestaurantGroup.findById(ownerRow.groupId).lean() : null;
+  const owners = grp ? await listOwners(grp._id) : [];
+  console.log(`\nGroup: ${grp ? `"${grp.name}" owners=${owners.map((o) => o.email || o.phone).join(',')} branches=${grp.branches.length} access=${[...new Set(grp.branches.map((b) => b.access))].join(',')}` : 'NOT FOUND'}`);
 
   await mongoose.disconnect();
   console.log(`\n${allOk ? 'ALL CHECKS PASSED ✓' : 'CHECKS FAILED ✗'}`);

@@ -19,7 +19,7 @@ test('authenticate copies actingAs/groupId/access onto req.user', async () => {
   // For a pure unit test we bypass Session by using role 'superadmin' is wrong. Instead assert on a
   // group_owner token by mocking Session via env: authenticate requires a Session for non-admin roles.
   // We validate the claim-copy for an admin role that skips Session.
-  const req = mkReq({ id: 'g1', role: 'superadmin', groupId: 'g1', actingAs: 'group', access: 'view' });
+  const req = mkReq({ id: 'g1', role: 'superadmin', groupId: 'g1', actingAs: 'group', access: 'view', chainTier: 'owner' });
   const res = mkRes();
   let called = false;
   await authenticate(req, res, () => { called = true; });
@@ -27,6 +27,7 @@ test('authenticate copies actingAs/groupId/access onto req.user', async () => {
   assert.equal(req.user.actingAs, 'group');
   assert.equal(req.user.groupId, 'g1');
   assert.equal(req.user.access, 'view');
+  assert.equal(req.user.chainTier, 'owner');
 });
 
 test('requireGroupOwner is an array ending in an authorize guard', () => {
