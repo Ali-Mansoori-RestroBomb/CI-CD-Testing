@@ -21,14 +21,28 @@ function railInfo(order, railMode, bufferMin) {
   return { active: null, waiting: null };
 }
 
-export function buildBoard(orders, { settings, station = 'All', railMode = false, autoFireBufferMinutes = 3 } = {}) {
+/**
+ * Ready orders leave the strip readyClearMinutes after readyAt — the same rule
+ * the server applies to the board read (services/kds/kdsBoard.js), applied here
+ * too so the strip clears on the board's own clock instead of waiting for the
+ * next fetch. `now` is injected so the board can re-run this on a timer.
+ */
+function stillReady(order, s, now) {
+  if (s.serveStep === true) return true;
+  const at = Date.parse(order.readyAt || order.updatedAt || order.createdAt || '');
+  if (!Number.isFinite(at)) return true;
+  const clearMin = Number(s.readyClearMinutes) > 0 ? Number(s.readyClearMinutes) : 3;
+  return at + clearMin * 60000 > now;
+}
+
+export function buildBoard(orders, { settings, station = 'All', railMode = false, autoFireBufferMinutes = 3, now = Date.now() } = {}) {
   const s = settings || {};
   const stationSet = new Set();
   const cards = [];
   const ready = [];
 
   for (const order of orders || []) {
-    if (order.status === 'ready') { ready.push(order); continue; }
+    if (order.status === 'ready') { if (stillReady(order, s, now)) ready.push(order); continue; }
     if (!KITCHEN.has(order.status)) continue;
     const { active, waiting } = railInfo(order, railMode, autoFireBufferMinutes);
     const rows = [];
@@ -44,7 +58,17 @@ export function buildBoard(orders, { settings, station = 'All', railMode = false
       });
     });
     if (rows.length === 0) continue;
-    cards.push({ order, rows, waitingCourse: waiting });
+    // canFinish: "All done" has something to do. Either a row is tappable, or
+    // nothing is left to tick but the order / active course is still open (its
+    // last un-ticked line was voided) — the server's 'all' then moves it on to
+    // ready or the next course. Without this the card froze with no button.
+    // Judged over the WHOLE order (every station), because a station tab's
+    // 'all' only finishes the order when every station is done.
+    const anyTappable = rows.some((r) => r.tappable);
+    const scopeDone = (order.items || []).every((it) => isVoided(it) || isDone(it)
+      || (active && it.courseOrder && it.courseOrder !== active.courseOrder));
+    const canFinish = !waiting && (anyTappable || scopeDone);
+    cards.push({ order, rows, waitingCourse: waiting, canFinish });
   }
 
   let batch = [];

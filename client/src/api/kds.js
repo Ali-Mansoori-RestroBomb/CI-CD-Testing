@@ -22,9 +22,9 @@ export async function kdsUndo(restaurantId, orderId, itemIndexes) {
 // has no per-order pending state (so a double-tap can fire the PATCH twice).
 // Routing it through the same board hook as every other tap gives it the same
 // per-card pending/error treatment.
-export async function kdsServe(restaurantId, orderId, version) {
-  const body = { status: 'served' };
-  if (version != null) body.version = version;
-  const { data } = await axios.patch(`${base(restaurantId)}/${orderId}/status`, body);
+// No `version`: Order has no such field (an earlier draft sent order.version,
+// which was always undefined).
+export async function kdsServe(restaurantId, orderId) {
+  const { data } = await axios.patch(`${base(restaurantId)}/${orderId}/status`, { status: 'served' });
   return data;
 }

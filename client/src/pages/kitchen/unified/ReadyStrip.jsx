@@ -10,17 +10,28 @@ import KdsOrderHeadline from '../components/KdsOrderHeadline.jsx';
  * `error(id)` / `servePending(id)` are lookup functions (not maps) so the
  * caller can hand over the raw state object without reshaping it per render.
  */
+/**
+ * Always rendered — empty shows a quiet placeholder — and a FIXED-height single
+ * row that scrolls sideways (never wraps), so the card grid below never moves
+ * as orders enter or leave the strip. A card shifting under an air-mouse
+ * pointer is how a tap lands on the wrong ticket.
+ *
+ * Served is never offered on a delivery order: a delivery leaves through
+ * dispatch (out_for_delivery → delivered), not the pass.
+ */
 export default function ReadyStrip({ orders, serveStep, onServed, undoable, onUndo, error, servePending }) {
-  if (!orders.length) return null;
   return (
     <section data-testid="kds-ready-strip" className="mb-4 rounded-xl border-2 border-green-300 bg-green-50 p-3">
       <h2 className="mb-2 text-sm font-bold uppercase tracking-wider text-green-800">Ready ({orders.length})</h2>
-      <div className="flex flex-wrap gap-2">
+      <div data-testid="kds-ready-row" className="flex h-24 flex-nowrap items-stretch gap-2 overflow-x-auto overflow-y-hidden">
+        {orders.length === 0 && (
+          <p className="self-center px-1 text-base text-green-700/70">No orders ready</p>
+        )}
         {orders.map((o) => {
           const busy = !!servePending?.(o._id);
           const msg = error?.(o._id);
           return (
-            <div key={o._id} className="flex flex-col gap-1 rounded-lg bg-white px-3 py-2 shadow-sm">
+            <div key={o._id} className="flex shrink-0 flex-col justify-center gap-1 rounded-lg bg-white px-3 py-1 shadow-sm">
               <div className="flex items-center gap-2">
                 <KdsOrderHeadline order={o} primaryClassName="font-mono text-xl font-bold text-green-800" />
                 {undoable?.(o._id) && (
@@ -29,7 +40,7 @@ export default function ReadyStrip({ orders, serveStep, onServed, undoable, onUn
                     Undo
                   </button>
                 )}
-                {serveStep && (
+                {serveStep && o.orderType !== 'delivery' && (
                   // Fix round 1 item 8: aria-disabled, not native disabled, while
                   // a request for this order is in flight — the control stays
                   // keyboard/D-pad focusable, the click handler itself no-ops.
@@ -40,7 +51,7 @@ export default function ReadyStrip({ orders, serveStep, onServed, undoable, onUn
                   </button>
                 )}
               </div>
-              {msg && <p role="alert" className="text-sm font-medium text-red-700">{msg}</p>}
+              {msg && <p role="alert" title={msg} className="max-w-[18rem] truncate text-sm font-medium text-red-700">{msg}</p>}
             </div>
           );
         })}

@@ -169,4 +169,55 @@ describe('UnifiedBoard', () => {
     expect(unmountedWarning).toBe(false);
     consoleError.mockRestore();
   });
+
+  // ------------------------------------------------------ final fix wave
+
+  it('the Ready strip clears itself after readyClearMinutes with no refetch', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const fetchOrders = vi.fn();
+    const ready = order('o9', [line('Dosa', { preparedQty: 1 })], { status: 'ready', readyAt: new Date().toISOString() });
+    renderBoard({ orders: [ready], fetchOrders });
+    expect(screen.getByTestId('kds-ready-strip')).toHaveTextContent('#9');
+    await act(async () => { vi.advanceTimersByTime(3 * 60000 + 30000); });
+    expect(screen.getByTestId('kds-ready-strip')).not.toHaveTextContent('#9');
+    expect(screen.getByTestId('kds-ready-strip')).toHaveTextContent('No orders ready');
+    expect(fetchOrders).not.toHaveBeenCalled();
+  });
+
+  it('a card whose last un-ticked line was voided still offers All done', async () => {
+    const o1 = order('o1', [line('Dosa', { preparedQty: 1 }), line('Vada', { billAdjustment: { voided: true } })], { status: 'preparing' });
+    renderBoard({ orders: [o1] });
+    fireEvent.click(screen.getByRole('button', { name: /all done/i }));
+    await waitFor(() => expect(kdsDone).toHaveBeenCalledWith('r1', 'o1', { itemIndexes: 'all', station: null }));
+  });
+
+  it('the Ready strip is always there, with a placeholder when empty', () => {
+    renderBoard({ orders: [order('o1', [line('Dosa')])] });
+    const strip = screen.getByTestId('kds-ready-strip');
+    expect(strip).toHaveTextContent('No orders ready');
+    expect(strip.querySelector('[data-testid="kds-ready-row"]').className).toMatch(/overflow-x-auto/);
+    expect(strip.querySelector('[data-testid="kds-ready-row"]').className).not.toMatch(/flex-wrap/);
+  });
+
+  it('the Make-together strip is always there when batchSameItems is on, with a placeholder; absent when off', () => {
+    const { unmount } = renderBoard({ settings: { ...S, batchSameItems: true }, orders: [order('o1', [line('Dosa')])] });
+    expect(screen.getByTestId('kds-batch-strip')).toHaveTextContent('Nothing to make together');
+    unmount();
+    renderBoard({ orders: [order('o1', [line('Dosa')])] });
+    expect(screen.queryByTestId('kds-batch-strip')).toBeNull();
+  });
+
+  it('Served is not offered on a delivery order (dispatch owns it)', () => {
+    const del = order('o8', [line('Dosa', { preparedQty: 1 })], { status: 'ready', readyAt: new Date().toISOString(), orderType: 'delivery' });
+    const counter = order('o9', [line('Dosa', { preparedQty: 1 })], { status: 'ready', readyAt: new Date().toISOString() });
+    renderBoard({ settings: { ...S, serveStep: true }, orders: [del, counter] });
+    expect(screen.getAllByRole('button', { name: /served/i })).toHaveLength(1);
+  });
+
+  it('Served sends no version (Order has none)', async () => {
+    const ready = order('o9', [line('Dosa', { preparedQty: 1 })], { status: 'ready', readyAt: new Date().toISOString(), version: 7 });
+    renderBoard({ settings: { ...S, serveStep: true }, orders: [ready] });
+    fireEvent.click(screen.getByRole('button', { name: /served/i }));
+    await waitFor(() => expect(kdsServe).toHaveBeenCalledWith('r1', 'o9'));
+  });
 });

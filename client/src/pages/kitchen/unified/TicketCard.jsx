@@ -13,7 +13,9 @@ const TYPE = { dine_in: 'Dine-in', counter: 'Counter', delivery: 'Delivery' };
 
 export default function TicketCard({ card, pending, error, undoable, onTapRow, onAllDone, onUndo }) {
   const { order, rows, waitingCourse } = card;
-  const anyTappable = rows.some((r) => r.tappable);
+  // canFinish (boardModel) also covers a card with nothing left to tap whose
+  // order/course is still open — e.g. its last un-ticked line was voided.
+  const showAllDone = card.canFinish ?? rows.some((r) => r.tappable);
   return (
     <div data-testid={`kds-card-${order._id}`} className="flex flex-col rounded-xl border-2 border-gray-200 bg-white p-3 shadow-sm">
       <div className="mb-2 flex items-start justify-between gap-2">
@@ -54,7 +56,7 @@ export default function TicketCard({ card, pending, error, undoable, onTapRow, o
       {waitingCourse && <CourseCountdown firesAt={waitingCourse.firesAt} />}
       {error && <p role="alert" className="mt-2 rounded-lg bg-red-50 px-3 py-2 text-sm font-medium text-red-700">{error}</p>}
       <div className="mt-2 flex gap-2">
-        {anyTappable && (
+        {showAllDone && (
           <button type="button" aria-disabled={pending ? 'true' : undefined} onClick={() => { if (pending) return; onAllDone(); }}
             className={`${BTN} w-full flex-1 bg-green-600 text-center text-lg font-bold text-white hover:bg-green-700 aria-disabled:opacity-60`}>
             {pending ? 'Saving…' : 'All done'}

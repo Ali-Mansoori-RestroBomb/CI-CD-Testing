@@ -107,7 +107,7 @@ export default function useUnifiedKds({ restaurantId, fetchOrders, station, orde
     setFor(setErrors, id, undefined);
     setFor(setPending, id, true);
     try {
-      await kdsServe(restaurantId, id, order.version);
+      await kdsServe(restaurantId, id);
       if (mountedRef.current) await fetchOrders();
     } catch (err) {
       if (mountedRef.current) setFor(setErrors, id, messageOf(err, 'Could not mark served — try again'));

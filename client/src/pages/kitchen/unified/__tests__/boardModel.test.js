@@ -7,7 +7,7 @@ const S = { readyClearMinutes: 3, batchSameItems: false, stationSplit: true, ser
 
 describe('buildBoard', () => {
   it('one card per kitchen order, ready orders in the ready strip, input order kept', () => {
-    const b = buildBoard([o('a', [it_('Dosa')]), o('b', [it_('Chai')]), o('c', [it_('Vada', { preparedQty: 1 })], { status: 'ready' })], { settings: S });
+    const b = buildBoard([o('a', [it_('Dosa')]), o('b', [it_('Chai')]), o('c', [it_('Vada', { preparedQty: 1 })], { status: 'ready' })], { settings: S, now: Date.parse('2026-10-07T10:01:00Z') });
     expect(b.cards.map((c) => c.order._id)).toEqual(['a', 'b']);
     expect(b.ready.map((r) => r._id)).toEqual(['c']);
   });
@@ -54,5 +54,41 @@ describe('buildBoard', () => {
     const wp = [{ courseOrder: 2, status: 'active' }];
     const b = buildBoard([o('a', [it_('Water'), it_('Curry', { courseOrder: 2 })], { status: 'preparing', waveProgress: wp })], { settings: S, railMode: true });
     expect(b.cards[0].rows.every((r) => r.tappable)).toBe(true);
+  });
+  // ------------------------------------------------------ final fix wave
+  it('a ready order past readyClearMinutes is dropped from the strip; a fresh one stays', () => {
+    const now = Date.parse('2026-10-07T10:10:00Z');
+    const stale = o('s', [it_('A', { preparedQty: 1 })], { status: 'ready', readyAt: '2026-10-07T10:06:00Z' });
+    const fresh = o('f', [it_('B', { preparedQty: 1 })], { status: 'ready', readyAt: '2026-10-07T10:08:00Z' });
+    const b = buildBoard([stale, fresh], { settings: S, now });
+    expect(b.ready.map((r) => r._id)).toEqual(['f']);
+  });
+  it('with serveStep every ready order stays however old', () => {
+    const now = Date.parse('2026-10-07T11:00:00Z');
+    const stale = o('s', [it_('A', { preparedQty: 1 })], { status: 'ready', readyAt: '2026-10-07T10:06:00Z' });
+    expect(buildBoard([stale], { settings: { ...S, serveStep: true }, now }).ready).toHaveLength(1);
+  });
+  it('a card with no tappable rows and no waiting course can still be finished (last line voided)', () => {
+    const b = buildBoard([o('a', [it_('Dosa', { preparedQty: 1 }), it_('Vada', { billAdjustment: { voided: true } })], { status: 'preparing' })], { settings: S });
+    expect(b.cards[0].rows.some((r) => r.tappable)).toBe(false);
+    expect(b.cards[0].canFinish).toBe(true);
+  });
+  it('rail: an active course with only done/voided lines can be finished', () => {
+    const wp = [{ courseOrder: 1, status: 'active' }, { courseOrder: 2, status: 'queued' }];
+    const b = buildBoard([o('a', [it_('Soup', { courseOrder: 1, preparedQty: 1 }), it_('Salad', { courseOrder: 1, billAdjustment: { voided: true } }), it_('Curry', { courseOrder: 2 })],
+      { status: 'preparing', waveProgress: wp })], { settings: S, railMode: true });
+    expect(b.cards[0].rows.some((r) => r.tappable)).toBe(false);
+    expect(b.cards[0].canFinish).toBe(true);
+  });
+  it('a waiting course is never finishable from the card (countdown instead)', () => {
+    const wp = [{ courseOrder: 1, status: 'done_cooking', completedAt: '2026-10-07T10:00:00Z' }, { courseOrder: 2, status: 'queued' }];
+    const b = buildBoard([o('a', [it_('Soup', { courseOrder: 1, preparedQty: 1 }), it_('Curry', { courseOrder: 2 })], { status: 'preparing', waveProgress: wp })],
+      { settings: S, railMode: true });
+    expect(b.cards[0].canFinish).toBe(false);
+  });
+  it("station view: a card whose station lines are done but another station's are not is not finishable", () => {
+    const b = buildBoard([o('a', [it_('Chai', { kdsStation: 'Bar', preparedQty: 1 }), it_('Dosa', { kdsStation: 'Main' })], { status: 'preparing' })],
+      { settings: S, station: 'Bar' });
+    expect(b.cards[0].canFinish).toBe(false);
   });
 });

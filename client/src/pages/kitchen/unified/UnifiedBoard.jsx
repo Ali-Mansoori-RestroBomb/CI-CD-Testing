@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Alert from '../../../components/ui/Alert.jsx';
 import { buildBoard } from './boardModel.js';
 import useUnifiedKds from './useUnifiedKds.js';
@@ -6,14 +6,24 @@ import TicketCard from './TicketCard.jsx';
 import ReadyStrip from './ReadyStrip.jsx';
 import BatchStrip from './BatchStrip.jsx';
 
+export const CLOCK_MS = 15000;
+
 export default function UnifiedBoard({
   orders, restaurantId, settings, railMode = false, autoFireBufferMinutes = 3,
   fetchOrders, updateStatus, readOnly = false, onReadOnlyTap, loading, error,
 }) {
   const [station, setStation] = useState('All');
+  // The board's own clock: re-runs buildBoard every CLOCK_MS so a ready order
+  // leaves the strip readyClearMinutes after readyAt without waiting for a
+  // fetch (sockets only fire on change — a quiet kitchen never refetches).
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), CLOCK_MS);
+    return () => clearInterval(id);
+  }, []);
   const board = useMemo(
-    () => buildBoard(orders, { settings, station, railMode, autoFireBufferMinutes }),
-    [orders, settings, station, railMode, autoFireBufferMinutes],
+    () => buildBoard(orders, { settings, station, railMode, autoFireBufferMinutes, now }),
+    [orders, settings, station, railMode, autoFireBufferMinutes, now],
   );
   // `orders` is handed to the hook only so it can prune stale errors/undo
   // offers for ids that have left the board (fix round 1 item 6) — it never
@@ -43,8 +53,13 @@ export default function UnifiedBoard({
         onUndo={guard((id) => kds.undoTap(id))}
         error={(id) => kds.errors[id]}
         servePending={(id) => !!kds.pending[id]} />
-      <BatchStrip rows={board.batch} onMake={guard((entries, key) => kds.doneMany(entries, key))}
-        pending={(key) => !!kds.batchPending[key]} />
+      {/* Both strips are always rendered (Make together whenever batching is
+          on), each a fixed-height single row, so cards never shift down or up
+          under an air-mouse pointer as orders enter and leave the strips. */}
+      {settings?.batchSameItems === true && (
+        <BatchStrip rows={board.batch} onMake={guard((entries, key) => kds.doneMany(entries, key))}
+          pending={(key) => !!kds.batchPending[key]} />
+      )}
       {!loading && board.cards.length === 0 && (
         <p className="py-16 text-center text-lg text-gray-400">Nothing to make</p>
       )}
