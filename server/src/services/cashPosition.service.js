@@ -5,6 +5,8 @@ import Restaurant from '../models/Restaurant.js';
 import { tenderProjectStages } from '../utils/paymentTender.js';
 import { businessDayStartFor } from './drawerClose.service.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
+import { supplierCashOut } from './supplierCredit/supplierCashOut.js';
+import { envelopeDepositsTotal } from './cashEnvelope/envelope.service.js';
 
 const LIVE_STATUSES = ['received', 'preparing', 'ready', 'served', 'delivered', 'out_for_delivery'];
 const r2 = (n) => Math.round((n || 0) * 100) / 100;
@@ -13,7 +15,9 @@ const r2 = (n) => Math.round((n || 0) * 100) / 100;
  * Two running cash pools for a restaurant, all-time and for today's business day.
  *
  *   cashInHand = cash sales + cash deposits − ALL cash expenses − cash withdrawals
+ *                − cash supplier payments − envelope deposits
  *   cashInBank = (upi + card + online) sales − {upi,card,bank} expenses/withdrawals
+ *                − {upi,card,bank} supplier payments + envelope deposits
  *
  * Both are independent of the daily drawer's float chain (so they never double-count);
  * `float` is the fixed change money shown separately. Split-tender-aware (only the cash
@@ -73,13 +77,23 @@ export async function computeCashPosition(restaurantId) {
     side[key].total += row.total; side[key].today += row.today;
   }
 
+  // Supplier payments move money out of hand (cash, drawer or reserve) or out of the bank.
+  // Envelope deposits move money OUT of hand and INTO the bank — never an expense. Not
+  // flag-gated: once a deposit exists the money has already moved, flag or no flag.
+  const [supAll, supToday, envAll, envToday] = await Promise.all([
+    supplierCashOut(rid, {}),
+    supplierCashOut(rid, { from: dayStart }),
+    envelopeDepositsTotal(rid, {}),
+    envelopeDepositsTotal(rid, { from: dayStart }),
+  ]);
+
   const cashInHand = {
-    total: r2(sales.cash.total + out.cash.dep.total - out.cash.exp.total - out.cash.wd.total),
-    today: r2(sales.cash.today + out.cash.dep.today - out.cash.exp.today - out.cash.wd.today),
+    total: r2(sales.cash.total + out.cash.dep.total - out.cash.exp.total - out.cash.wd.total - (supAll.drawer + supAll.reserve) - envAll),
+    today: r2(sales.cash.today + out.cash.dep.today - out.cash.exp.today - out.cash.wd.today - (supToday.drawer + supToday.reserve) - envToday),
   };
   const cashInBank = {
-    total: r2(sales.bank.total - out.bank.exp.total - out.bank.wd.total),
-    today: r2(sales.bank.today - out.bank.exp.today - out.bank.wd.today),
+    total: r2(sales.bank.total - out.bank.exp.total - out.bank.wd.total - supAll.bank + envAll),
+    today: r2(sales.bank.today - out.bank.exp.today - out.bank.wd.today - supToday.bank + envToday),
   };
   return { cashInHand, cashInBank, float: r2(rest?.settings?.cashRegister?.fixedFloat) };
 }

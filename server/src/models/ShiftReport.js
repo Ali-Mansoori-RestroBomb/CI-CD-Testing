@@ -30,6 +30,7 @@ const ShiftReportSchema = new Schema(
         payIns: { type: Number, default: 0 },
         expenses: { type: Number, default: 0 },
         withdrawals: { type: Number, default: 0 },
+        supplierPayments: { type: Number, default: 0 },
       },
       card: { total: { type: Number, default: 0 } },
       upi: { total: { type: Number, default: 0 } },

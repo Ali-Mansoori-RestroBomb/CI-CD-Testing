@@ -33,6 +33,12 @@ export default function OnlineDrawer({ digital = {}, digitalOut = {}, byMethod }
               <span className="tabular-nums text-sm font-semibold text-rose-600">−{money(digitalOut.withdrawals)}</span>
             </div>
           )}
+          {digitalOut.supplierPayments > 0 && (
+            <div className="flex items-center justify-between px-0.5 py-1.5">
+              <span className="text-sm text-gray-600">Digital out · supplier payments</span>
+              <span className="tabular-nums text-sm font-semibold text-rose-600">−{money(digitalOut.supplierPayments)}</span>
+            </div>
+          )}
           <p className="px-0.5 text-[11px] text-gray-400">Paid by UPI/card/bank — doesn't change cash in drawer.</p>
         </div>
       )}

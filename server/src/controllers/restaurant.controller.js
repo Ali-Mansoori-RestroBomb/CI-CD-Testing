@@ -202,6 +202,13 @@ export async function patchMe(req, res, next) {
        * 403 on an unrelated save would be a bug of its own.
        */
       delete incoming.payroll;
+      // Cash envelope's start/opening-balance/deposited-total now live on their
+      // own CashEnvelope collection (see services/cashEnvelope), not here — so
+      // this is defensive rather than load-bearing: the schema no longer has a
+      // settings.cashEnvelope field for a stray/stale block to clobber, but a
+      // settings screen resending the whole settings object should still never
+      // see a field it posted silently reappear in the response as if saved.
+      delete incoming.cashEnvelope;
       if (Array.isArray(incoming.charges)) {
         incoming.charges = incoming.charges
           .filter((c) => c && typeof c.name === 'string' && c.name.trim()

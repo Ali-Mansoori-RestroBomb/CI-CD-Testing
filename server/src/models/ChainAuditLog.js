@@ -51,11 +51,15 @@ const ChainAuditLogSchema = new Schema({
       // { action: 'target.approved', target: { type: 'target', ... } } —
       // repetitive, but unambiguous.
       'target.set', 'target.proposed', 'target.approved', 'target.rejected', 'target.cleared',
+      // Chain supplier credit — linking a supplier across branches, and paying
+      // it once from head office. See groupSupplierCredit.controller.js.
+      'finance.chain_supplier_created', 'finance.chain_supplier_updated',
+      'finance.supplier_paid', 'finance.supplier_payment_voided', 'finance.supplier_advance_applied',
     ],
   },
 
   target: {
-    type: { type: String, enum: ['member', 'owner', 'expense', 'offer', 'target'], required: true },
+    type: { type: String, enum: ['member', 'owner', 'expense', 'offer', 'target', 'chain_supplier', 'supplier_payment'], required: true },
     id: { type: Schema.Types.ObjectId, default: null },
     label: { type: String, default: '' },
   },

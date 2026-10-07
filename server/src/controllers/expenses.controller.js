@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import Expense from '../models/Expense.js';
 import ExpenseCategory from '../models/ExpenseCategory.js';
 import Restaurant from '../models/Restaurant.js';
+import Supplier from '../models/Supplier.js';
 import Ingredient from '../models/Ingredient.js';
 import IngredientV2 from '../models/v2/Ingredient.js';
 import { updateIngredientStock } from '../services/stockMutator.service.js';
@@ -13,6 +14,8 @@ import { dateRangeInTZ } from '../utils/dateRange.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
 import { isInventoryV2 } from '../services/v2/inventoryFlag.js';
 import { COST_HISTORY_LIMIT, COST_EPSILON } from './v2/purchaseReceive.controller.js';
+import { isSupplierCredit } from '../services/supplierCredit/flag.js';
+import { releaseBill, trimBill, refreshStatuses, applyOutletAdvances } from '../services/supplierCredit/supplierCredit.service.js';
 
 const VALID_TYPES = ['expense', 'withdrawal', 'deposit'];
 const VALID_MODES = ['cash', 'upi', 'card', 'bank', 'credit'];
@@ -61,6 +64,36 @@ async function resolveV2IngredientIds(restaurantId, items) {
 function toObjectIdOrNull(val) {
   if (!val) return null;
   return mongoose.Types.ObjectId.isValid(String(val)) ? new mongoose.Types.ObjectId(String(val)) : null;
+}
+
+/** Keep supplier payments honest after a credit bill changes. Best-effort logged, never throws. */
+async function settleCreditAfterChange(before, after) {
+  try {
+    const wasCredit = before?.type === 'expense' && before?.paymentMode === 'credit';
+    const isCredit = after && !after.voided?.isVoided && after.approval?.status !== 'rejected'
+      && after.type === 'expense' && after.paymentMode === 'credit';
+    if (wasCredit && !isCredit) {
+      await releaseBill(String(before._id));
+      if (after && after.paymentMode !== 'credit') await Expense.updateOne({ _id: before._id }, { $unset: { credit: '' } });
+      return;
+    }
+    if (!wasCredit && isCredit) {
+      await Expense.updateOne({ _id: after._id }, { $set: { credit: { paidAmount: 0, status: 'unpaid' } } });
+      return;
+    }
+    if (wasCredit && isCredit && String(before.supplierId || '') !== String(after.supplierId || '')) {
+      // Moved to another supplier: what the old supplier's payments put on it goes
+      // back to them as advance; it starts afresh as the new supplier's bill.
+      await releaseBill(String(after._id));
+      return;
+    }
+    if (wasCredit && isCredit && Number(after.amount) !== Number(before.amount)) {
+      if (Number(after.amount) < Number(before.credit?.paidAmount || 0)) await trimBill(String(after._id), Number(after.amount));
+      else await refreshStatuses([String(after._id)]);
+    }
+  } catch (err) {
+    console.error('[supplierCredit] settle after bill change failed:', err.message);
+  }
 }
 
 export async function createExpense(req, res, next) {
@@ -120,6 +153,18 @@ export async function createExpense(req, res, next) {
       return res.status(400).json({ error: 'Invalid spentBy.staffId' });
     }
 
+    // Supplier credit (flags.supplierCredit): a credit purchase must name its supplier
+    // (dues belong to someone), and any non-owner credit entry waits for approval.
+    const isCreditBill = type === 'expense' && paymentMode === 'credit';
+    const creditOn = isCreditBill ? await isSupplierCredit(restaurantId) : false;
+    if (creditOn && !b.supplierId) {
+      return res.status(400).json({ error: 'Pick the supplier for a credit purchase' });
+    }
+    // The dues belong to that supplier — it must be one of THIS outlet's.
+    if (creditOn && !(await Supplier.exists({ _id: b.supplierId, restaurantId }))) {
+      return res.status(400).json({ error: "That supplier is not one of this outlet's suppliers" });
+    }
+
     let occurredAt = new Date();
     if (b.occurredAt) {
       occurredAt = new Date(b.occurredAt);
@@ -130,14 +175,17 @@ export async function createExpense(req, res, next) {
     const now = new Date();
 
     // M2: owner-entered = auto-approved; a non-owner entry >= the restaurant threshold needs approval.
+    // Supplier credit: a non-owner CREDIT entry needs approval at any amount.
     const role = req.user?.role || '';
     let approval = { status: 'approved', by: toObjectIdOrNull(req.user?.id), byName: recorderName, at: now, note: '' };
     if (role !== 'owner') {
-      const rest = await Restaurant.findById(restaurantId).select('settings.expenses.approvalThreshold').lean();
-      const threshold = rest?.settings?.expenses?.approvalThreshold ?? 2000;
-      if (amount >= threshold) {
-        approval = { status: 'pending', by: null, byName: '', at: null, note: '' };
+      let needsApproval = creditOn;
+      if (!needsApproval) {
+        const rest = await Restaurant.findById(restaurantId).select('settings.expenses.approvalThreshold').lean();
+        const threshold = rest?.settings?.expenses?.approvalThreshold ?? 2000;
+        needsApproval = amount >= threshold;
       }
+      if (needsApproval) approval = { status: 'pending', by: null, byName: '', at: null, note: '' };
     }
 
     const doc = {
@@ -160,9 +208,17 @@ export async function createExpense(req, res, next) {
       notes: b.notes || '',
       receiptUrl: b.receiptUrl || '',
       ...(inventoryItems ? { inventoryItems } : {}),
+      ...(creditOn ? { credit: { paidAmount: 0, status: 'unpaid' } } : {}),
     };
 
-    const created = await Expense.create(doc);
+    let created = await Expense.create(doc);
+
+    // Supplier credit: a bill that is payable now (approved at once) soaks up this
+    // supplier's open advance, oldest payment first. Best-effort — never blocks the save.
+    if (creditOn && approval.status === 'approved' && b.supplierId) {
+      const moved = await applyOutletAdvances({ restaurantId, supplierId: String(b.supplierId) });
+      if (moved > 0) created = (await Expense.findById(created._id)) || created;
+    }
 
     // Tick the ops checklist's expense task — only for an actual, already-approved
     // expense: `type` here also covers 'withdrawal' and 'deposit' (neither is "an
@@ -235,7 +291,12 @@ export async function createExpense(req, res, next) {
       }
     }
 
-    res.status(201).json(created);
+    // .toObject() so a caller reading the response (over real HTTP, res.json() would
+    // already call this through Document#toJSON) gets a plain object, not the live
+    // Mongoose (sub)document — matters for `credit`, a single-nested subdoc whose own
+    // enumerable keys otherwise leak Mongoose internals. Guarded: some unit tests mock
+    // `Expense.create` to resolve a plain object with no `.toObject`.
+    res.status(201).json(typeof created.toObject === 'function' ? created.toObject() : created);
   } catch (err) { next(err); }
 }
 
@@ -306,7 +367,7 @@ export async function voidExpense(req, res, next) {
     // reverses it" — never re-checked mid-request.
     const target = await Expense.findOne(
       { _id: req.params.id, restaurantId, 'voided.isVoided': { $ne: true } },
-      { inventoryItems: 1 },
+      { inventoryItems: 1, type: 1, paymentMode: 1, credit: 1 },
     ).lean();
     if (!target) return res.status(404).json({ error: 'Expense not found or already voided' });
     const onV2 = await isInventoryV2(restaurantId);
@@ -371,6 +432,7 @@ export async function voidExpense(req, res, next) {
         console.error('[voidExpense] stock reversal failed (expense voided):', stockErr.message);
       }
     }
+    await settleCreditAfterChange(target, updated);
     res.json(updated);
   } catch (err) { next(err); }
 }
@@ -429,6 +491,28 @@ export async function editExpense(req, res, next) {
       }
     }
 
+    if (b.supplierId != null && b.supplierId !== '') {
+      if (!mongoose.Types.ObjectId.isValid(String(b.supplierId))) return res.status(400).json({ error: 'Invalid supplierId' });
+      if (String(b.supplierId) !== String(expense.supplierId || '')) {
+        if (!(await Supplier.exists({ _id: b.supplierId, restaurantId }))) return res.status(400).json({ error: 'That supplier is not one of this outlet\'s suppliers' });
+        changes.push({ field: 'supplierId', from: String(expense.supplierId || ''), to: String(b.supplierId) });
+        set.supplierId = new mongoose.Types.ObjectId(String(b.supplierId));
+      }
+    }
+
+    // Supplier credit: editing an entry INTO credit is the same as recording a
+    // credit purchase — it must name its supplier, and a non-owner's goes back to
+    // pending (otherwise edit-to-credit would skip the approval a new one needs).
+    const becomesCredit = expense.type === 'expense' && expense.paymentMode !== 'credit' && set.paymentMode === 'credit';
+    const creditOn = (becomesCredit || (expense.paymentMode === 'credit' && set.supplierId)) ? await isSupplierCredit(restaurantId) : false;
+    if (becomesCredit && creditOn) {
+      if (!(set.supplierId || expense.supplierId)) return res.status(400).json({ error: 'Pick the supplier for a credit purchase' });
+      if ((req.user?.role || '') !== 'owner' && expense.approval?.status !== 'pending') {
+        changes.push({ field: 'approval', from: expense.approval?.status || '', to: 'pending' });
+        set.approval = { status: 'pending', by: null, byName: '', at: null, note: '' };
+      }
+    }
+
     for (const field of ['paidTo', 'notes', 'subCategory']) {
       if (b[field] != null && String(b[field]) !== (expense[field] || '')) {
         changes.push({ field, from: expense[field] || '', to: String(b[field]) });
@@ -462,7 +546,16 @@ export async function editExpense(req, res, next) {
       { new: true, runValidators: true },
     ).lean();
     if (!updated) return res.status(404).json({ error: 'Expense not found or already voided' });
-    res.json(updated);
+    await settleCreditAfterChange(expense.toObject(), updated);
+    let out = updated;
+    // A bill that just became a payable credit bill (or moved to another supplier)
+    // soaks up that supplier's open advance, same as a newly recorded one.
+    if (creditOn && updated.paymentMode === 'credit' && updated.type === 'expense' && updated.supplierId
+      && updated.approval?.status === 'approved' && (becomesCredit || set.supplierId)) {
+      const moved = await applyOutletAdvances({ restaurantId, supplierId: String(updated.supplierId) });
+      if (moved > 0) out = (await Expense.findById(updated._id).lean()) || updated;
+    }
+    res.json(out);
   } catch (err) { next(err); }
 }
 
@@ -590,6 +683,20 @@ export async function archiveCategory(req, res, next) {
 async function decide(req, res, next, status) {
   try {
     const restaurantId = assertAccess(req);
+    // Owner decides anything; a manager decides CREDIT bills only, and only where
+    // supplier credit is on — a flag-off outlet keeps the old owner-only rule.
+    const role = req.user?.role || '';
+    if (role !== 'owner') {
+      const target = await Expense.findOne({ _id: req.params.id, restaurantId }).select('paymentMode type recordedBy').lean();
+      const isCreditBill = target?.paymentMode === 'credit' && target?.type === 'expense';
+      if (!(role === 'manager' && isCreditBill && await isSupplierCredit(restaurantId))) {
+        return res.status(403).json({ error: 'Only the owner can decide this entry' });
+      }
+      // Four eyes: a manager never decides their own credit entry.
+      if (target?.recordedBy?.userId && req.user?.id && String(target.recordedBy.userId) === String(req.user.id)) {
+        return res.status(403).json({ error: "You can't approve your own entry" });
+      }
+    }
     const updated = await Expense.findOneAndUpdate(
       { _id: req.params.id, restaurantId, 'approval.status': 'pending', 'voided.isVoided': { $ne: true } },
       { $set: { approval: { status, by: toObjectIdOrNull(req.user?.id), byName: req.user?.name || req.user?.email || '', at: new Date(), note: String(req.body?.note || '').slice(0, 500) } } },
@@ -606,7 +713,15 @@ async function decide(req, res, next, status) {
     if (status === 'approved' && updated.type === 'expense') {
       markAutoSatisfied(restaurantId, 'expense_recorded');
     }
-    res.json(updated);
+    if (status === 'rejected') await settleCreditAfterChange({ ...updated, approval: { status: 'pending' } }, updated);
+    let out = updated;
+    if (status === 'approved' && updated.type === 'expense' && updated.paymentMode === 'credit' && updated.supplierId
+      && await isSupplierCredit(restaurantId)) {
+      // The bill just became payable — spend this supplier's open advance on it.
+      const moved = await applyOutletAdvances({ restaurantId, supplierId: String(updated.supplierId) });
+      if (moved > 0) out = (await Expense.findById(updated._id).lean()) || updated;
+    }
+    res.json(out);
   } catch (err) { next(err); }
 }
 export function approveExpense(req, res, next) { return decide(req, res, next, 'approved'); }
@@ -615,7 +730,13 @@ export function rejectExpense(req, res, next) { return decide(req, res, next, 'r
 export async function listPending(req, res, next) {
   try {
     const restaurantId = assertAccess(req);
-    const rows = await Expense.find({ restaurantId, 'approval.status': 'pending', 'voided.isVoided': { $ne: true } })
+    // A manager reaches this route only for supplier credit; with the flag off the
+    // queue is owner-only, exactly as it was before the feature.
+    if (req.user?.role !== 'owner' && !(await isSupplierCredit(restaurantId))) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    const managerOnlyCredit = req.user?.role !== 'owner' ? { paymentMode: 'credit', type: 'expense' } : {};
+    const rows = await Expense.find({ restaurantId, 'approval.status': 'pending', 'voided.isVoided': { $ne: true }, ...managerOnlyCredit })
       .sort({ occurredAt: -1 }).limit(500) // pending queues are small; cap defensively
       .populate('category', 'name kind').lean();
     res.json({ expenses: rows });

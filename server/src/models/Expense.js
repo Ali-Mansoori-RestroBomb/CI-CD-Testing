@@ -57,6 +57,18 @@ const ExpenseSchema = new Schema(
       default: undefined,
     },
 
+    // Credit bill state (paymentMode 'credit', type 'expense'). SERVER-MAINTAINED ONLY by
+    // services/supplierCredit/supplierCredit.service.js from live SupplierPayment
+    // allocations — never accepted from a request. Absent = unpaid.
+    credit: {
+      type: {
+        _id: false,
+        paidAmount: { type: Number, default: 0 },
+        status: { type: String, enum: ['unpaid', 'part_paid', 'paid'], default: 'unpaid' },
+      },
+      default: undefined,
+    },
+
     /**
      * Which supplier bills this payment is meant for (spec §15.2). A
      * preference, not a balance: the ledger caps each at what the bill still
@@ -97,5 +109,6 @@ const ExpenseSchema = new Schema(
 ExpenseSchema.index({ restaurantId: 1, occurredAt: -1 });
 ExpenseSchema.index({ restaurantId: 1, 'approval.status': 1 });
 ExpenseSchema.index({ restaurantId: 1, type: 1, paymentMode: 1 });
+ExpenseSchema.index({ restaurantId: 1, paymentMode: 1, supplierId: 1, occurredAt: 1 });
 
 export default mongoose.model('Expense', ExpenseSchema);

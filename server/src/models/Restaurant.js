@@ -1130,6 +1130,12 @@ const RestaurantSchema = new Schema(
       pickupBoard: { type: Boolean, default: false },
       /** Extended "9 Teas-style" daily cash report: GRAND TOTAL SALE + Float-kept/Cash-to-bank. Per-store opt-in. */
       dailyReportBankOut: { type: Boolean, default: false },
+      /** Supplier credit (udhaar) dues, supplier payments and the purchase ledger.
+       *  Spec: docs/superpowers/specs/2026-10-07-supplier-credit-and-purchase-ledger-design.md */
+      supplierCredit: { type: Boolean, default: false },
+      /** Cash envelope: cash moved out of the drawer at close waits here until
+       *  deposited at the bank. Spec: docs/superpowers/specs/2026-10-07-cash-envelope-design.md */
+      cashEnvelope: { type: Boolean, default: false },
       /** Cutover marker for the v2 inventory rewrite (Slice 2+). Set manually by a human after
        *  reading migrate-inventory-v2.js's report — the migration script itself never sets this.
        *  Its presence is also what migrate-inventory-v2.js's runMigration refuses to re-run against. */

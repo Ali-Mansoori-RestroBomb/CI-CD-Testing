@@ -68,16 +68,31 @@ export function dailyReportSections(report) {
     ['- Expenses', rs(c.expenses)],
     ['- Personal use', rs(c.personalUse)],
   ];
+  if (c.supplierPayments > 0) cash.push(['- Paid to suppliers', rs(c.supplierPayments)]);
   if (c.discounts) cash.push(['Discounts given (in sales, not deducted)', rs(c.discounts)]);
   cash.push(['Total', rs(c.cashInHand)]);
   cash.push(['Cash in hand', c.cashInDrawer != null ? rs(c.cashInDrawer) : '-']);
   cash.push(['Short cash', c.variance != null ? rs(c.variance < 0 ? -c.variance : 0) : '-']);
   cash.push(['Excess cash', c.variance != null ? rs(c.variance > 0 ? c.variance : 0) : '-']);
+  // Envelope on (the server sends envelopeDeposited/envelopeBalance only then): the
+  // counted-minus-float amount goes into the envelope, not straight to the bank.
+  const envelopeOn = c.envelopeBalance != null || c.envelopeDeposited != null;
   if (r.extendedReport) {
     cash.push(['Drawer (float kept for tomorrow)', c.retainedFloat != null ? rs(c.retainedFloat) : '-']);
-    cash.push(['Cash to bank', c.cashToBank != null ? rs(c.cashToBank) : '-']);
+    cash.push([envelopeOn ? 'Cash to envelope (this close)' : 'Cash to bank', c.cashToBank != null ? rs(c.cashToBank) : '-']);
   }
+  if (c.envelopeDeposited > 0) cash.push(['Deposited to bank', rs(c.envelopeDeposited)]);
+  if (c.envelopeBalance != null) cash.push(['Envelope balance (now)', rs(c.envelopeBalance)]);
   out.push({ title: 'Cash', rows: cash });
+
+  if ((r.supplierPayments || []).length) {
+    const rows = r.supplierPayments.map((p) => {
+      const mode = p.mode && p.mode !== 'cash' ? ` [${String(p.mode).toUpperCase()}]` : '';
+      const reserve = p.fromReserve ? ' (from reserve)' : '';
+      return [`   ${p.name}${mode}${reserve}`, rs(p.amount)];
+    });
+    out.push({ title: 'Supplier payments', rows });
+  }
 
   const expRows = [];
   for (const g of r.expenses?.groups || []) {
@@ -108,12 +123,13 @@ export function dailyReportSections(report) {
     out.push({ title: 'Bogus punch (not sales)', rows });
   }
 
-  if (d.salesIn || d.expenses || d.withdrawals) {
+  if (d.salesIn || d.expenses || d.withdrawals || d.supplierPayments) {
     const rows = [['UPI collected', rs(d.upiSales)], ['Card collected', rs(d.cardSales)]];
     if (d.onlineSales > 0) rows.push(['Online collected', rs(d.onlineSales)]);
     rows.push(['Digital collected', rs(d.salesIn)]);
     rows.push(['- Digital expenses', rs(d.expenses)]);
     rows.push(['- Digital withdrawals', rs(d.withdrawals)]);
+    if (d.supplierPayments > 0) rows.push(['- Paid to suppliers (digital)', rs(d.supplierPayments)]);
     rows.push(['Net to bank', rs(d.netToBank)]);
     out.push({ title: 'Digital (UPI / Card)', rows });
   }
