@@ -86,6 +86,20 @@ describe('dailyReportSections', () => {
     expect(() => dailyReportSections({})).not.toThrow();
     expect(dailyReportSections({}).length).toBeGreaterThan(0);
   });
+
+  it('adds "Deposited to bank" only when envelopeDeposited > 0', () => {
+    expect(flat(base).join()).not.toMatch(/Deposited to bank/);
+    const withDeposit = { ...base, cash: { ...base.cash, envelopeDeposited: 710 } };
+    const rows = section(withDeposit, 'Cash').rows;
+    expect(rows).toContainEqual(['Deposited to bank', 'Rs. 710']);
+  });
+
+  it('adds "Envelope balance" only when envelopeBalance is not null/undefined', () => {
+    expect(flat(base).join()).not.toMatch(/Envelope balance/);
+    const withBalance = { ...base, cash: { ...base.cash, envelopeBalance: 0 } };
+    const rows = section(withBalance, 'Cash').rows;
+    expect(rows).toContainEqual(['Envelope balance', 'Rs. 0']);
+  });
 });
 
 describe('caption + filename', () => {

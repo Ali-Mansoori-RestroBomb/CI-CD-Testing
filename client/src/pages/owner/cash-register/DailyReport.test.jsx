@@ -157,3 +157,38 @@ describe('DailyReport — digital (UPI/Card) reconciliation', () => {
     expect(screen.queryByText(/Digital \(UPI \/ Card\)/)).toBeNull();
   });
 });
+
+describe('DailyReport — cash envelope lines', () => {
+  it('shows "Deposited to bank" when envelopeDeposited > 0', async () => {
+    getDailyReport.mockResolvedValue({
+      data: { ...base, cash: { ...base.cash, envelopeDeposited: 710 } },
+    });
+    render(<DailyReport rid="r1" onClose={() => {}} />);
+    await waitFor(() => expect(screen.getByText(/Total Dining Sale/)).toBeTruthy());
+    expect(screen.getByText(/Deposited to bank/)).toBeTruthy();
+    expect(screen.getByText((t) => t.includes('710'))).toBeTruthy();
+  });
+
+  it('hides "Deposited to bank" when envelopeDeposited is 0 or absent', async () => {
+    getDailyReport.mockResolvedValue({ data: base });
+    render(<DailyReport rid="r1" onClose={() => {}} />);
+    await waitFor(() => expect(screen.getByText(/Total Dining Sale/)).toBeTruthy());
+    expect(screen.queryByText(/Deposited to bank/)).toBeNull();
+  });
+
+  it('shows "Envelope balance" when envelopeBalance is set (including zero)', async () => {
+    getDailyReport.mockResolvedValue({
+      data: { ...base, cash: { ...base.cash, envelopeBalance: 0 } },
+    });
+    render(<DailyReport rid="r1" onClose={() => {}} />);
+    await waitFor(() => expect(screen.getByText(/Total Dining Sale/)).toBeTruthy());
+    expect(screen.getByText(/Envelope balance/)).toBeTruthy();
+  });
+
+  it('hides "Envelope balance" when it is not present', async () => {
+    getDailyReport.mockResolvedValue({ data: base });
+    render(<DailyReport rid="r1" onClose={() => {}} />);
+    await waitFor(() => expect(screen.getByText(/Total Dining Sale/)).toBeTruthy());
+    expect(screen.queryByText(/Envelope balance/)).toBeNull();
+  });
+});

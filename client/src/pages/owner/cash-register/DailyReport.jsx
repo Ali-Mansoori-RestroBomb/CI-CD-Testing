@@ -108,6 +108,8 @@ function reportHtml(r) {
             ${row('Cash in hand', c.cashInDrawer != null ? money(c.cashInDrawer) : '—')}
             ${row('Short cash', c.variance != null ? money(c.variance < 0 ? -c.variance : 0) : '—')}
             ${row('Excess cash', c.variance != null ? money(c.variance > 0 ? c.variance : 0) : '—')}
+            ${c.envelopeDeposited > 0 ? row('Deposited to bank', money(c.envelopeDeposited)) : ''}
+            ${c.envelopeBalance != null ? row('Envelope balance', money(c.envelopeBalance)) : ''}
             ${r.extendedReport ? (
               row('Drawer (float kept for tomorrow)', c.retainedFloat != null ? money(c.retainedFloat) : '—')
               + row('<b>Cash to bank</b>', c.cashToBank != null ? `<b>${money(c.cashToBank)}</b>` : '—', 'tot')

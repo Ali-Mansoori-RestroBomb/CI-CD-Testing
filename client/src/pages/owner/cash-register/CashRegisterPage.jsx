@@ -16,6 +16,7 @@ import OnlineDrawer from './OnlineDrawer.jsx';
 import EntriesList from './EntriesList.jsx';
 import QuickAdd from './QuickAdd.jsx';
 import CloseDrawerSheet from './CloseDrawerSheet.jsx';
+import EnvelopeCard from './EnvelopeCard.jsx';
 
 const money = (n) => `₹${(Number(n) || 0).toLocaleString('en-IN')}`;
 
@@ -24,6 +25,7 @@ export default function CashRegisterPage() {
   const restaurant = useRestaurant();
   const rid = user?.restaurantId;
   const canOperate = ['owner', 'manager'].includes(user?.role);
+  const isOwner = user?.role === 'owner';
 
   const [loading, setLoading] = useState(true);
   const [current, setCurrent] = useState(null);
@@ -189,6 +191,11 @@ export default function CashRegisterPage() {
             <OnlineDrawer digital={current.digital} digitalOut={current.digitalOut} byMethod={current.byMethod} />
             <QuickAdd rid={rid} onAdded={refresh} pettyBalance={current?.pettyCash?.balance ?? null} drawerExpected={current?.open ? (current.cash?.expected ?? null) : null} />
           </div>
+
+          {/* Cash kept out of the drawer at close, waiting for a bank deposit */}
+          {restaurant?.flags?.cashEnvelope && restaurant?.flags?.dailyReportBankOut && (
+            <EnvelopeCard rid={rid} canStart={isOwner} canVoid={canOperate} />
+          )}
 
           {/* Cash + Online = in-all total */}
           <div className="flex items-center justify-between rounded-2xl bg-gray-900 px-5 py-4">
