@@ -286,79 +286,104 @@ export function startMoodPresetsCron() {
 const COURSE_LABELS = { 1: 'Starters', 2: 'Main Course', 3: 'Rice/Bread', 4: 'Desserts', 5: 'Beverages' };
 
 /**
- * Wave auto-fire: every 30s, find done_cooking waves past their buffer and advance them.
+ * One wave auto-fire pass: find done_cooking waves past their buffer and advance them.
+ *
+ * Each order is processed and saved inside its OWN try/catch. The save is a
+ * Mongoose document save, which filters on `__v` — and a unified-board tap
+ * (kds.controller.js) bumps `__v` on every write, so a tap landing between this
+ * read and this save throws a VersionError. That is expected and harmless (the
+ * wave is still done_cooking and is picked up on the next 30s pass), but it must
+ * not abort the loop: one throw used to skip every remaining order in every
+ * store for that pass.
+ */
+export async function runWaveFire(io, now = new Date()) {
+  const railRestaurants = await Restaurant.find({
+    'settings.kitchen.railModeEnabled': true,
+    isSuspended: { $ne: true },
+  }).select('_id settings.kitchen.autoFireBufferMinutes').lean();
+  if (!railRestaurants.length) return;
+
+  const restaurantIds = railRestaurants.map((r) => r._id);
+  const bufferByRestaurant = Object.fromEntries(
+    railRestaurants.map((r) => [r._id.toString(), (r.settings?.kitchen?.autoFireBufferMinutes ?? 3) * 60 * 1000])
+  );
+
+  const orders = await Order.find({
+    restaurantId: { $in: restaurantIds },
+    status: 'preparing',
+    'waveProgress.status': 'done_cooking',
+  });
+
+  for (const order of orders) {
+    try {
+      await fireDueWavesForOrder(io, order, bufferByRestaurant, now);
+    } catch (err) {
+      console.error('[wave-fire] order', order._id?.toString(), 'skipped this pass —', err.message);
+    }
+  }
+}
+
+async function fireDueWavesForOrder(io, order, bufferByRestaurant, now) {
+  const buffer = bufferByRestaurant[order.restaurantId.toString()] ?? 3 * 60 * 1000;
+  let changed = false;
+  const pushes = [];
+  for (const wave of order.waveProgress) {
+    if (wave.status !== 'done_cooking' || !wave.completedAt) continue;
+    if (now.getTime() - new Date(wave.completedAt).getTime() < buffer) continue;
+
+    wave.status = 'served';
+    wave.servedAt = now;
+    changed = true;
+
+    const nextWave = order.waveProgress.find((w) => w.status === 'queued');
+    if (nextWave) {
+      nextWave.status = 'active';
+      nextWave.firedAt = now;
+      const nextLabel = COURSE_LABELS[nextWave.courseOrder] || 'Next course';
+      const prevLabel = COURSE_LABELS[wave.courseOrder] || 'course';
+      pushes.push([`Enjoy your ${prevLabel.toLowerCase()}!`, `${nextLabel} is now being prepared.`]);
+    } else {
+      order.status = 'ready';
+      order.readyAt = now;
+      pushes.push(['Enjoy your meal!', 'All courses are ready.']);
+    }
+  }
+  if (!changed) return;
+  order.markModified('waveProgress');
+  await order.save();
+  // Pushes only after the save landed — a failed save must not tell the guest
+  // their next course is cooking when it is not.
+  for (const [title, body] of pushes) {
+    const pushCtx = await getOrderPushContext(order);
+    sendPushForOrder(order._id, title, body, pushCtx)
+      .catch((err) => console.error('[push]', err.message));
+  }
+  if (io) {
+    const payload = await enrichOrderPayloadWithQueuePosition(order);
+    emitToBoards(io, order.restaurantId, 'order:updated', payload);
+    io.of('/customer').to(`order:${order._id}`).emit('order:updated', payload);
+    if (order.status === 'ready') {
+      io.to(`restaurant:${order.restaurantId}`).emit('order:ready', payload);
+      if (order.sessionId) {
+        io.of('/customer').to(`session:${order.sessionId}`).emit('order:ready_at_table', {
+          orderNumber: order.orderNumber,
+          tableNumber: order.tableNumber,
+          status: 'ready',
+        });
+      }
+    }
+  }
+}
+
+/**
+ * Wave auto-fire: every 30s, run `runWaveFire`.
  * Uses setInterval since node-cron doesn't support sub-minute scheduling.
  */
 export function startWaveFireInterval(io) {
   const INTERVAL_MS = 30_000;
   setInterval(async () => {
     try {
-      const railRestaurants = await Restaurant.find({
-        'settings.kitchen.railModeEnabled': true,
-        isSuspended: { $ne: true },
-      }).select('_id settings.kitchen.autoFireBufferMinutes').lean();
-      if (!railRestaurants.length) return;
-
-      const restaurantIds = railRestaurants.map((r) => r._id);
-      const bufferByRestaurant = Object.fromEntries(
-        railRestaurants.map((r) => [r._id.toString(), (r.settings?.kitchen?.autoFireBufferMinutes ?? 3) * 60 * 1000])
-      );
-
-      const orders = await Order.find({
-        restaurantId: { $in: restaurantIds },
-        status: 'preparing',
-        'waveProgress.status': 'done_cooking',
-      });
-
-      const now = new Date();
-      for (const order of orders) {
-        const buffer = bufferByRestaurant[order.restaurantId.toString()] ?? 3 * 60 * 1000;
-        let changed = false;
-        for (const wave of order.waveProgress) {
-          if (wave.status !== 'done_cooking' || !wave.completedAt) continue;
-          if (now.getTime() - new Date(wave.completedAt).getTime() < buffer) continue;
-
-          wave.status = 'served';
-          wave.servedAt = now;
-          changed = true;
-
-          const nextWave = order.waveProgress.find((w) => w.status === 'queued');
-          if (nextWave) {
-            nextWave.status = 'active';
-            nextWave.firedAt = now;
-            const nextLabel = COURSE_LABELS[nextWave.courseOrder] || 'Next course';
-            const prevLabel = COURSE_LABELS[wave.courseOrder] || 'course';
-            const pushCtx = await getOrderPushContext(order);
-            sendPushForOrder(order._id, `Enjoy your ${prevLabel.toLowerCase()}!`, `${nextLabel} is now being prepared.`, pushCtx)
-              .catch((err) => console.error('[push]', err.message));
-          } else {
-            order.status = 'ready';
-            order.readyAt = now;
-            const pushCtx = await getOrderPushContext(order);
-            sendPushForOrder(order._id, 'Enjoy your meal!', 'All courses are ready.', pushCtx)
-              .catch((err) => console.error('[push]', err.message));
-          }
-        }
-        if (changed) {
-          order.markModified('waveProgress');
-          await order.save();
-          if (io) {
-            const payload = await enrichOrderPayloadWithQueuePosition(order);
-            emitToBoards(io, order.restaurantId, 'order:updated', payload);
-            io.of('/customer').to(`order:${order._id}`).emit('order:updated', payload);
-            if (order.status === 'ready') {
-              io.to(`restaurant:${order.restaurantId}`).emit('order:ready', payload);
-              if (order.sessionId) {
-                io.of('/customer').to(`session:${order.sessionId}`).emit('order:ready_at_table', {
-                  orderNumber: order.orderNumber,
-                  tableNumber: order.tableNumber,
-                  status: 'ready',
-                });
-              }
-            }
-          }
-        }
-      }
+      await runWaveFire(io);
     } catch (err) {
       console.error('[wave-fire] Auto-fire interval error:', err);
     }

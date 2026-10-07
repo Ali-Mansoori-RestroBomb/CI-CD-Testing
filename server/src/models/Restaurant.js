@@ -233,6 +233,18 @@ const RestaurantSchema = new Schema(
         batchItems: { type: Boolean, default: true },
         autoFireBufferMinutes: { type: Number, default: 3 },
         mode: { type: String, enum: ['kds', 'kot_only'], default: 'kds' },
+        /**
+         * Unified kitchen board (flags.unifiedKds) — spec 2026-10-07-unified-kds-design.
+         * batchSameItems is a NEW field on purpose: the old batchItems defaults true
+         * and is stored true on most stores, so reusing it would switch batching on
+         * for everyone the day they move to the new board.
+         */
+        kds: {
+          readyClearMinutes: { type: Number, default: 3, min: 1, max: 60 },
+          batchSameItems: { type: Boolean, default: false },
+          stationSplit: { type: Boolean, default: true },
+          serveStep: { type: Boolean, default: false },
+        },
         stations: {
           type: [{
             name: { type: String, required: true },
@@ -1223,6 +1235,12 @@ const RestaurantSchema = new Schema(
        * paired before the flag was turned off stays revocable.
        */
       tvKds: { type: Boolean, default: false },
+      /**
+       * One kitchen board for every store (spec 2026-10-07-unified-kds-design):
+       * card per order, item taps, self-clearing Ready strip, options in
+       * settings.kitchen.kds. OFF everywhere by default — Sip & Kush first.
+       */
+      unifiedKds: { type: Boolean, default: false },
       /**
        * The daily register (Slice 4 of the inventory v2 rewrite) ships DARK —
        * spec §5.3. A second gate on top of `inventoryV2`: purchase orders,

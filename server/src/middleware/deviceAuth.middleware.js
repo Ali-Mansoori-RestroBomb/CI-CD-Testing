@@ -17,7 +17,7 @@ const HEARTBEAT_THROTTLE_MS = 60 * 1000;
  * the request falls through to normal user auth — so mounting it in front of a
  * route cannot break that route for staff.
  *
- * Scope is enforced by WHERE this is mounted: only the nine routes the KDS calls.
+ * Scope is enforced by WHERE this is mounted: only the twelve routes the KDS calls.
  * Nothing here grants access to settings, menus, reports or the cash register.
  */
 export async function allowKdsDevice(req, _res, next) {
@@ -51,7 +51,7 @@ export async function allowKdsDevice(req, _res, next) {
     // Fire-and-forget liveness stamp, throttled to ~once per HEARTBEAT_THROTTLE_MS
     // per device. Unlike the print agent, which stamps lastSeenAt once per socket
     // *connection*, a TV hits this middleware on every HTTP request across the
-    // nine allowlisted routes — writing unconditionally would mean continuous writes to
+    // twelve allowlisted routes — writing unconditionally would mean continuous writes to
     // Restaurant, the largest and most-read document per tenant, for the whole
     // service. The "connected = lastSeenAt within 90s" rule (print-agent status)
     // already tolerates staleness well past this throttle window.

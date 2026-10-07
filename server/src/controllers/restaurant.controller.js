@@ -332,6 +332,21 @@ export async function patchMe(req, res, next) {
         if (k.autoFireBufferMinutes !== undefined) validKitchen.autoFireBufferMinutes = k.autoFireBufferMinutes;
         if (Array.isArray(k.stations)) validKitchen.stations = k.stations;
         if (typeof k.batchItems === 'boolean') validKitchen.batchItems = k.batchItems;
+        if (k.kds && typeof k.kds === 'object') {
+          const cur = current?.settings?.kitchen?.kds || {};
+          const kds = { ...cur };
+          if (k.kds.readyClearMinutes !== undefined) {
+            const n = Math.round(Number(k.kds.readyClearMinutes));
+            if (!Number.isFinite(n) || n < 1 || n > 60) {
+              return res.status(400).json({ error: 'Ready clears after must be 1 to 60 minutes' });
+            }
+            kds.readyClearMinutes = n;
+          }
+          for (const key of ['batchSameItems', 'stationSplit', 'serveStep']) {
+            if (typeof k.kds[key] === 'boolean') kds[key] = k.kds[key];
+          }
+          validKitchen.kds = kds;
+        }
         incoming.kitchen = { ...(current?.settings?.kitchen || {}), ...validKitchen };
       }
       if (incoming.upsell !== undefined) {

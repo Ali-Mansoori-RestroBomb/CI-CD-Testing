@@ -29,20 +29,32 @@ import Restaurant from '../models/Restaurant.js';
  *   settings.kitchen.stations.courseOrders station filtering, client-side
  *   settings.kitchen.stations.chefCount    how many tickets are "on the fire"
  *
- * Note what is NOT here. `settings.kitchen.autoFireBufferMinutes` is a server-side
- * concern the board never reads. `stations[].printerKey` routes KOTs to a physical
+ * Note what is NOT here. `stations[].printerKey` routes KOTs to a physical
  * printer — a screen has nothing to print. `flags.spotMapOrdering` would turn on
  * CafeView's per-item Serve buttons, and POST /orders/mark-items-served is not one
  * of the eight routes a device may call, so the buttons would 401 on a wall screen;
  * widening the allowlist for it is a separate decision with its own review.
+ *
+ *   flags.unifiedKds                   which board a paired TV renders — the
+ *                                      new one or one of the legacy three
+ *   settings.kitchen.kds               the unified board's own options
+ *                                      (readyClearMinutes, batchSameItems,
+ *                                      stationSplit, serveStep)
+ *   settings.kitchen.autoFireBufferMinutes the rail countdown ("Next course
+ *                                      fires in m:ss") the unified board shows
+ *                                      for later courses — no longer purely
+ *                                      server-side once that countdown reads it
  */
 const BOARD_FIELDS = [
   '_id',
   'name',
   'segment',
+  'flags.unifiedKds',
   'settings.kitchen.mode',
   'settings.kitchen.railModeEnabled',
   'settings.kitchen.cafeMode',
+  'settings.kitchen.kds',
+  'settings.kitchen.autoFireBufferMinutes',
   'settings.kitchen.stations.name',
   'settings.kitchen.stations.courseOrders',
   'settings.kitchen.stations.chefCount',
