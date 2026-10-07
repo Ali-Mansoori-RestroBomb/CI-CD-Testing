@@ -92,6 +92,7 @@ export default function CartScreen({
   onToggleRedeem,
   onIdentify,
   gstRatePercent = 0,
+  charges = [],
 }) {
   const items = cart?.items || [];
   const subtotal = cart?.total ?? 0;
@@ -99,7 +100,7 @@ export default function CartScreen({
   const redeem = loyalty ? redeemPreview(loyalty.points, subtotal, loyalty.perPoint, loyalty.min) : { points: 0, amount: 0 };
   const redeemAmount = redeemOn ? redeem.amount : 0;
   const { rate, cgstAmount: cgst, roundOff, grandTotal } = kioskBillTotals({
-    subtotal, redeemAmount, tip, gstRatePercent,
+    subtotal, redeemAmount, tip, gstRatePercent, charges,
   });
   const [openNotes, setOpenNotes] = useState(() => new Set());
 
@@ -276,6 +277,12 @@ export default function CartScreen({
                 <span className="tabular-nums">−₹{redeemAmount}</span>
               </div>
             )}
+            {charges.map((c) => (
+              <div key={c.name} data-testid={`kiosk-cart-charge-${c.name}`} className="flex items-center justify-between text-sm text-stone-500">
+                <span>{c.name}</span>
+                <span className="tabular-nums">₹{Number(c.amount).toFixed(2)}</span>
+              </div>
+            ))}
             {rate > 0 && (
               <>
                 <div className="flex items-center justify-between text-sm text-stone-500">

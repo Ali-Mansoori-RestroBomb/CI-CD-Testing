@@ -29,6 +29,7 @@ import {
 import { TENDER_METHODS } from '../utils/paymentTender.js';
 import { isValidPhone, isValidCustomerName } from '../utils/phone.js';
 import { resolveIntake } from '../utils/intake.js';
+import { autoPresetCharges } from '../utils/presetCharges.js';
 import { printOrderKOT, buildEscPosKOT } from '../services/kot.service.js';
 import { BILL_KEY } from '../utils/printerRoles.js';
 import { sendPushForOrder, getOrderPushContext } from '../services/push.service.js';
@@ -691,12 +692,22 @@ export async function createOrder(req, res, next) {
     // only chance to apply tax — a kiosk order used to be charged, and reported, net.
     // Loyalty redemption rides in as a flat manual discount so it reduces the taxable
     // base exactly as it does at settle. Delivery fee stays outside the taxable base.
+    // Auto-applied preset charges ("Packaging 10%" on takeaway). Kiosk only for now:
+    // the kiosk cart quotes them (kioskTotals.js), so the order matches what the
+    // customer was shown. The phone app (self-order QR, online) adds its own totals
+    // without them, so adding them there first needs that cart updated too.
+    const intake = resolveIntake(req.body?.intake, { isCounter, isDelivery });
+    const orderCharges = intake === 'kiosk' && isCounter
+      ? autoPresetCharges(settings.charges, isTakeawayBody === true ? 'takeaway' : 'dine_in', subtotal)
+      : [];
+
     const creationBill = computeSessionBill(
       loyaltyRedeemAmount > 0
         ? { manualDiscount: { discountType: 'fixed', value: loyaltyRedeemAmount } }
         : {},
       [{
         items: orderItems,
+        ...(orderCharges.length ? { charges: orderCharges } : {}),
         ...(appliedOffer ? { appliedOffer } : {}),
         ...(appliedCombos?.length ? { appliedCombos } : {}),
       }],
@@ -728,7 +739,7 @@ export async function createOrder(req, res, next) {
     const orderData = {
       restaurantId,
       orderType: isCounter ? 'counter' : isDelivery ? 'delivery' : 'dine_in',
-      intake: resolveIntake(req.body?.intake, { isCounter, isDelivery }),
+      intake,
       source: orderSource,
       tableId: table?._id,
       tableNumber: table?.tableNumber,
@@ -743,6 +754,7 @@ export async function createOrder(req, res, next) {
       deliveryCharge,
       total,
       discountAmount: creationDiscount,
+      ...(orderCharges.length ? { charges: orderCharges, roundOff: creationBill.roundOff } : {}),
       ...(appliedOffer && { appliedOffer }),
       ...(appliedCombos && appliedCombos.length > 0 && { appliedCombos }),
       status: initialStatus,
@@ -1179,13 +1191,7 @@ export async function createManualOrder(req, res, next) {
 
     // Phase 3: assemble extra charges (auto-applied presets + ad-hoc), compute round-off.
     const orderTypeForCharge = isDelivery ? 'delivery' : (isCounter ? 'takeaway' : 'dine_in');
-    const presetCharges = (restaurant.settings?.charges || [])
-      .filter((c) => c.enabled !== false && (c.autoApplyTo === 'all' || c.autoApplyTo === orderTypeForCharge))
-      .map((c) => ({
-        name: c.name,
-        amount: c.type === 'percent' ? Math.round(subtotal * (Number(c.value) || 0)) / 100 : (Number(c.value) || 0),
-        source: 'preset',
-      }));
+    const presetCharges = autoPresetCharges(restaurant.settings?.charges, orderTypeForCharge, subtotal);
     const adhocCharges = Array.isArray(req.body?.charges)
       ? req.body.charges
           .filter((c) => c && typeof c.name === 'string' && c.name.trim() && Number(c.amount) > 0)
