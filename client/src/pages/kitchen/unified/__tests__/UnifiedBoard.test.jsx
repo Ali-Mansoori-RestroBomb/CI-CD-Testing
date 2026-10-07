@@ -1,3 +1,4 @@
+import { StrictMode } from 'react';
 import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 // Fix round 1 item 4: the server now answers every kds/done with `kdsTouched`
@@ -20,6 +21,27 @@ const order = (id, items, extra = {}) => ({ _id: id, orderNumber: `ORD-${id}`, t
   createdAt: new Date().toISOString(), orderType: 'counter', items, ...extra });
 const line = (name, extra = {}) => ({ name, quantity: 1, preparedQty: 0, menuItemId: name, kdsStation: null, ...extra });
 const renderBoard = (props) => render(<UnifiedBoard restaurantId="r1" settings={S} fetchOrders={vi.fn()} updateStatus={vi.fn()} labels={{}} {...props} />);
+
+// The dashboard renders inside <React.StrictMode> (client/src/main.jsx), which in
+// development mounts every component, unmounts it and mounts it again. A
+// mounted-ref that is only ever set false in a cleanup stays false after that, so
+// the hook thought the board was gone: no Undo was ever offered and "Saving…"
+// never cleared (seen on the dev board, 2026-10-08).
+describe('UnifiedBoard under StrictMode', () => {
+  it('a tap offers Undo and clears Saving when the board was double-mounted', async () => {
+    const fetchOrders = vi.fn(() => Promise.resolve());
+    render(
+      <StrictMode>
+        <UnifiedBoard restaurantId="r1" settings={S} fetchOrders={fetchOrders} updateStatus={vi.fn()} labels={{}}
+          orders={[order('o1', [line('Dosa'), line('Chai')])]} />
+      </StrictMode>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Dosa/ }));
+    expect(await screen.findByRole('button', { name: /undo/i })).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText(/saving/i)).toBeNull());
+    expect(fetchOrders).toHaveBeenCalled();
+  });
+});
 
 describe('UnifiedBoard', () => {
   beforeEach(() => vi.clearAllMocks());

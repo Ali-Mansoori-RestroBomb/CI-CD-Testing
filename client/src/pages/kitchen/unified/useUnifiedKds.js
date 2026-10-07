@@ -21,9 +21,16 @@ export default function useUnifiedKds({ restaurantId, fetchOrders, station, orde
   const [undo, setUndo] = useState({});             // orderId -> itemIndexes[]
   const timers = useRef({});
   const mountedRef = useRef(true);
-  useEffect(() => () => {
-    mountedRef.current = false;
-    Object.values(timers.current).forEach(clearTimeout);
+  // Set true in the effect body, not only by useRef's initial value: StrictMode
+  // (on in client/src/main.jsx) mounts, unmounts and mounts again in development,
+  // and a ref left false by that first cleanup made every tap skip its Undo and
+  // never clear "Saving…".
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      Object.values(timers.current).forEach(clearTimeout);
+    };
   }, []);
 
   // Fix round 1 item 6: once an order leaves the board (served, cancelled, or
