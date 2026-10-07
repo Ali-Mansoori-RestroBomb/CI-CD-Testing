@@ -15,7 +15,10 @@ export default function UnifiedBoard({
     () => buildBoard(orders, { settings, station, railMode, autoFireBufferMinutes }),
     [orders, settings, station, railMode, autoFireBufferMinutes],
   );
-  const kds = useUnifiedKds({ restaurantId, fetchOrders, station });
+  // `orders` is handed to the hook only so it can prune stale errors/undo
+  // offers for ids that have left the board (fix round 1 item 6) — it never
+  // drives a fetch itself.
+  const kds = useUnifiedKds({ restaurantId, fetchOrders, station, orders });
   const guard = (fn) => (...args) => (readOnly ? onReadOnlyTap?.() : fn(...args));
 
   return (
@@ -31,11 +34,17 @@ export default function UnifiedBoard({
           ))}
         </div>
       )}
+      {/* Fix round 1 item 2: Served now runs through the board hook's own
+          `serve`, which carries per-order pending + error, instead of
+          `updateStatus` (whose errors land on the page banner). */}
       <ReadyStrip orders={board.ready} serveStep={settings?.serveStep === true}
-        onServed={guard((o) => updateStatus(o._id, 'served', o.version))}
+        onServed={guard((o) => kds.serve(o))}
         undoable={(id) => !!kds.undo[id]}
-        onUndo={guard((id) => kds.undoTap(id))} />
-      <BatchStrip rows={board.batch} onMake={guard((entries) => kds.doneMany(entries))} />
+        onUndo={guard((id) => kds.undoTap(id))}
+        error={(id) => kds.errors[id]}
+        servePending={(id) => !!kds.pending[id]} />
+      <BatchStrip rows={board.batch} onMake={guard((entries, key) => kds.doneMany(entries, key))}
+        pending={(key) => !!kds.batchPending[key]} />
       {!loading && board.cards.length === 0 && (
         <p className="py-16 text-center text-lg text-gray-400">Nothing to make</p>
       )}

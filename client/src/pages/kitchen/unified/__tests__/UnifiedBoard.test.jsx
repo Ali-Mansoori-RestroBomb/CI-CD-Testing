@@ -1,11 +1,18 @@
-import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+// Fix round 1 item 4: the server now answers every kds/done with `kdsTouched`
+// (what it actually ticked) — the default mock echoes back the requested
+// indexes, the same thing a single, unfiltered tap really gets back. Tests
+// that need a different answer (a station-scoped tap, an order that became
+// ready, an aggregator order) override with mockResolvedValueOnce.
 vi.mock('../../../../api/kds.js', () => ({
-  kdsDone: vi.fn(() => Promise.resolve({})),
+  kdsDone: vi.fn((rid, orderId, { itemIndexes } = {}) =>
+    Promise.resolve({ _id: orderId, status: 'preparing', kdsTouched: Array.isArray(itemIndexes) ? itemIndexes : [] })),
   kdsDoneMany: vi.fn(() => Promise.resolve({ orders: [], failed: [] })),
   kdsUndo: vi.fn(() => Promise.resolve({})),
+  kdsServe: vi.fn(() => Promise.resolve({})),
 }));
-import { kdsDone, kdsDoneMany, kdsUndo } from '../../../../api/kds.js';
+import { kdsDone, kdsDoneMany, kdsUndo, kdsServe } from '../../../../api/kds.js';
 import UnifiedBoard from '../UnifiedBoard.jsx';
 
 const S = { readyClearMinutes: 3, batchSameItems: false, stationSplit: true, serveStep: false };
@@ -82,5 +89,84 @@ describe('UnifiedBoard', () => {
   it('every control is at least 56px tall (pointer / remote friendly)', () => {
     renderBoard({ orders: [order('o1', [line('Dosa')])] });
     for (const b of screen.getAllByRole('button')) expect(b.className).toMatch(/min-h-\[56px\]/);
+  });
+
+  // ---------------------------------------------------------- fix round 1
+  //
+  // These three simulate the real round trip (tap → server → refetch) that
+  // the component-level tests above skip: `fetchOrders` here actually
+  // re-renders the board with the post-tap order shape, the way KitchenDisplay's
+  // real `fetchOrders` would after the order moved to `ready`. Without that,
+  // `orders` stays the static prop handed to `renderBoard` and the card never
+  // leaves the grid for the Ready strip.
+  const renderRoundTrip = (initialOrders, nextOrders, extraProps = {}) => {
+    let rerender;
+    const fetchOrders = vi.fn(() => {
+      rerender(<UnifiedBoard restaurantId="r1" settings={S} fetchOrders={fetchOrders} updateStatus={vi.fn()} labels={{}} orders={nextOrders} {...extraProps} />);
+      return Promise.resolve();
+    });
+    ({ rerender } = render(
+      <UnifiedBoard restaurantId="r1" settings={S} fetchOrders={fetchOrders} updateStatus={vi.fn()} labels={{}} orders={initialOrders} {...extraProps} />
+    ));
+    return { fetchOrders };
+  };
+
+  it('Undo in the Ready strip: a tap that makes the order ready offers Undo there, and clicking it calls undo', async () => {
+    kdsDone.mockResolvedValueOnce({ _id: 'o1', status: 'ready', kdsTouched: [0] });
+    const initial = [order('o1', [line('Dosa')])];
+    const becameReady = [order('o1', [line('Dosa', { preparedQty: 1 })], { status: 'ready', readyAt: new Date().toISOString() })];
+    renderRoundTrip(initial, becameReady);
+    fireEvent.click(screen.getByRole('button', { name: /Dosa/ }));
+    const strip = await screen.findByTestId('kds-ready-strip');
+    const undo = await within(strip).findByRole('button', { name: /undo/i });
+    fireEvent.click(undo);
+    await waitFor(() => expect(kdsUndo).toHaveBeenCalledWith('r1', 'o1', [0]));
+  });
+
+  it('a failed undo shows its error in the Ready strip, not a page banner', async () => {
+    kdsDone.mockResolvedValueOnce({ _id: 'o1', status: 'ready', kdsTouched: [0] });
+    kdsUndo.mockRejectedValueOnce({ response: { data: { error: 'This order was just changed on another screen' } } });
+    const initial = [order('o1', [line('Dosa')])];
+    const becameReady = [order('o1', [line('Dosa', { preparedQty: 1 })], { status: 'ready', readyAt: new Date().toISOString() })];
+    renderRoundTrip(initial, becameReady);
+    fireEvent.click(screen.getByRole('button', { name: /Dosa/ }));
+    const strip = await screen.findByTestId('kds-ready-strip');
+    const undo = await within(strip).findByRole('button', { name: /undo/i });
+    fireEvent.click(undo);
+    await waitFor(() => expect(strip).toHaveTextContent('just changed on another screen'));
+  });
+
+  it('a Served failure shows on that order in the Ready strip, not the banner', async () => {
+    kdsServe.mockRejectedValueOnce({ response: { data: { error: 'Order was already updated by another user' } } });
+    const ready = order('o9', [line('Dosa', { preparedQty: 1 })], { status: 'ready', readyAt: new Date().toISOString() });
+    renderBoard({ settings: { ...S, serveStep: true }, orders: [ready] });
+    fireEvent.click(screen.getByRole('button', { name: /served/i }));
+    const strip = await screen.findByTestId('kds-ready-strip');
+    await waitFor(() => expect(strip).toHaveTextContent('already updated by another user'));
+    expect(screen.queryByRole('alert')).not.toBeNull();
+  });
+
+  it('no Undo is offered for a swiggy order that became ready — the server would only refuse it', async () => {
+    kdsDone.mockResolvedValueOnce({ _id: 'o1', status: 'ready', source: 'swiggy', kdsTouched: [0] });
+    const initial = [order('o1', [line('Dosa')], { source: 'swiggy' })];
+    const becameReady = [order('o1', [line('Dosa', { preparedQty: 1 })], { status: 'ready', readyAt: new Date().toISOString(), source: 'swiggy' })];
+    renderRoundTrip(initial, becameReady);
+    fireEvent.click(screen.getByRole('button', { name: /Dosa/ }));
+    await screen.findByTestId('kds-ready-strip');
+    expect(screen.queryByRole('button', { name: /undo/i })).toBeNull();
+  });
+
+  it('a tap in flight when the board unmounts never updates state or starts an Undo timer afterward', async () => {
+    let resolveDone;
+    kdsDone.mockImplementationOnce(() => new Promise((resolve) => { resolveDone = resolve; }));
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { unmount } = renderBoard({ orders: [order('o1', [line('Dosa')])] });
+    fireEvent.click(screen.getByRole('button', { name: /Dosa/ }));
+    unmount();
+    resolveDone({ _id: 'o1', status: 'ready', kdsTouched: [0] });
+    await act(async () => { await Promise.resolve(); });
+    const unmountedWarning = consoleError.mock.calls.some((c) => /unmounted component/i.test(String(c[0])));
+    expect(unmountedWarning).toBe(false);
+    consoleError.mockRestore();
   });
 });

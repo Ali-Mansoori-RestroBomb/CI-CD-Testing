@@ -47,7 +47,31 @@ const renderBoard = () => render(<MemoryRouter><KitchenDisplay /></MemoryRouter>
 beforeEach(() => vi.clearAllMocks());
 
 describe('KitchenDisplay — flags.unifiedKds', () => {
-  it('flag on: renders the unified board, not the cafe "MAKE NOW" board', async () => {
+  // Fix round 1 item 9: an empty board can't tell "the unified board rendered"
+  // apart from "nothing rendered at all" — a real order with a real card is
+  // the only way to prove the swap actually happened, not just its empty state.
+  const UNIFIED_ORDER = {
+    _id: 'o1', orderNumber: 'ORD-1', tokenNumber: 1, status: 'received', orderType: 'counter',
+    createdAt: new Date().toISOString(),
+    items: [{ name: 'Cappuccino', quantity: 1, preparedQty: 0, menuItemId: 'mi-1' }],
+  };
+
+  it('flag on: renders the unified board with a real ticket, not the cafe "MAKE NOW" board', async () => {
+    restaurantValue = { _id: 'r1', segment: 'cafe', flags: { unifiedKds: true }, settings: {} };
+    axios.get.mockImplementation((url) => {
+      if (String(url).includes('/orders')) {
+        return Promise.resolve({ data: { orders: [UNIFIED_ORDER], batches: [], singles: [CAFE_SINGLE], queued: [], doneToday: 0 } });
+      }
+      return Promise.resolve({ data: [] });
+    });
+    renderBoard();
+    await waitFor(() => expect(screen.getByTestId('kds-card-o1')).toBeInTheDocument());
+    expect(screen.getByText('Cappuccino')).toBeInTheDocument();
+    expect(screen.queryByText(/nothing to make/i)).toBeNull();
+    expect(screen.queryByRole('heading', { name: /make now/i })).toBeNull();
+  });
+
+  it('flag on, no open orders: shows the unified board\'s own empty state, not the cafe board', async () => {
     restaurantValue = { _id: 'r1', segment: 'cafe', flags: { unifiedKds: true }, settings: {} };
     axios.get.mockImplementation((url) => {
       if (String(url).includes('/orders')) {
@@ -56,9 +80,6 @@ describe('KitchenDisplay — flags.unifiedKds', () => {
       return Promise.resolve({ data: [] });
     });
     renderBoard();
-    await waitFor(() => expect(axios.get).toHaveBeenCalled());
-    // Nothing to tick (orders list is empty for the unified board) — the unified
-    // board's own empty state, not the cafe board's own layout.
     await waitFor(() => expect(screen.getByText(/nothing to make/i)).toBeInTheDocument());
     expect(screen.queryByRole('heading', { name: /make now/i })).toBeNull();
   });

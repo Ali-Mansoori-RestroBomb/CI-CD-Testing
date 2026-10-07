@@ -145,7 +145,12 @@ export async function kdsDone(req, res, next) {
     const stations = r.settings?.kitchen?.stations || [];
     const out = await tap(restaurantId, req.params.orderId, (o) => applyDone(o, { itemIndexes, station, stations }));
     await afterWrite(req, restaurantId, out);
-    res.json(out.order);
+    // Fix round 1 item 4: the client used to recompute "what did this tap touch"
+    // itself from the pre-tap order, blind to the station filter, the rail course
+    // filter and any staleness — then offered Undo for that guess. The server
+    // already knows exactly what landed (`applyDone`'s own `targets`); hand it
+    // back verbatim so Undo can never wipe a tick this tap did not make.
+    res.json({ ...out.order.toObject(), kdsTouched: out.result.touched });
   } catch (err) { sendError(res, next, err); }
 }
 
@@ -181,7 +186,7 @@ export async function kdsDoneMany(req, res, next) {
       try {
         const out = await tap(restaurantId, orderId, (o) => applyDone(o, { itemIndexes, station, stations }));
         await afterWrite(req, restaurantId, out);
-        orders.push(out.order);
+        orders.push({ ...out.order.toObject(), kdsTouched: out.result.touched });
       } catch (err) {
         if (!(err instanceof KdsTapError)) throw err;
         failed.push({ orderId, error: err.message, code: err.code });

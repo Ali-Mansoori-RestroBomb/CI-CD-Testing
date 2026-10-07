@@ -16,3 +16,15 @@ export async function kdsUndo(restaurantId, orderId, itemIndexes) {
   const { data } = await axios.post(`${base(restaurantId)}/${orderId}/kds/undo`, { itemIndexes });
   return data;
 }
+
+// Fix round 1 item 2: Served used to go through useKitchenActions.updateStatus,
+// whose errors land on the page banner (invisible on a scrolled TV) and which
+// has no per-order pending state (so a double-tap can fire the PATCH twice).
+// Routing it through the same board hook as every other tap gives it the same
+// per-card pending/error treatment.
+export async function kdsServe(restaurantId, orderId, version) {
+  const body = { status: 'served' };
+  if (version != null) body.version = version;
+  const { data } = await axios.patch(`${base(restaurantId)}/${orderId}/status`, body);
+  return data;
+}

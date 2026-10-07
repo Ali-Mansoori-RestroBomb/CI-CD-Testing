@@ -2,7 +2,13 @@ import KdsOrderHeadline from '../components/KdsOrderHeadline.jsx';
 import OrderAge from '../components/OrderAge.jsx';
 import CourseCountdown from './CourseCountdown.jsx';
 
-const BTN = 'min-h-[56px] w-full rounded-lg text-left focus:outline-none focus-visible:ring-4 focus-visible:ring-primary-400';
+// Fix round 1 item 3: BTN used to carry `w-full`, which Tailwind 3.4 resolves
+// ahead of a later `w-auto` on the same element (both are in the `width`
+// property group, and `w-full` wins the specificity tie by source order here)
+// — so the Undo button took the whole row's width and "All done" collapsed to
+// nothing for the 10s an Undo was offered. Width is now opted into per use:
+// the item row and "All done" want full width, Undo deliberately does not.
+const BTN = 'min-h-[56px] rounded-lg text-left focus:outline-none focus-visible:ring-4 focus-visible:ring-primary-400';
 const TYPE = { dine_in: 'Dine-in', counter: 'Counter', delivery: 'Delivery' };
 
 export default function TicketCard({ card, pending, error, undoable, onTapRow, onAllDone, onUndo }) {
@@ -20,11 +26,18 @@ export default function TicketCard({ card, pending, error, undoable, onTapRow, o
       <ul className="flex-1 space-y-1">
         {rows.map((r) => (
           <li key={r.index}>
+            {/* Fix round 1 item 8: a row that is genuinely not tappable (already
+                done, or in a later course) keeps native `disabled` — it can never
+                be tapped. A row that's merely tappable-but-busy (a request for
+                this same order is in flight) uses `aria-disabled` instead and the
+                click handler itself ignores the tap: a native `disabled` here
+                drops D-pad/keyboard focus to <body> mid-interaction on a TV. */}
             <button
               type="button"
-              disabled={!r.tappable || pending}
-              onClick={() => onTapRow(r.index)}
-              className={`${BTN} flex items-center justify-between gap-3 px-3 py-2 text-lg ${r.done ? 'bg-gray-50 text-gray-400 line-through' : r.tappable ? 'bg-gray-100 hover:bg-green-100 active:bg-green-200' : 'bg-gray-50 text-gray-400'}`}
+              disabled={!r.tappable}
+              aria-disabled={!r.tappable || pending ? 'true' : undefined}
+              onClick={() => { if (!r.tappable || pending) return; onTapRow(r.index); }}
+              className={`${BTN} w-full flex items-center justify-between gap-3 px-3 py-2 text-lg ${r.done ? 'bg-gray-50 text-gray-400 line-through' : r.tappable ? 'bg-gray-100 hover:bg-green-100 active:bg-green-200' : 'bg-gray-50 text-gray-400'}`}
             >
               <span className="min-w-0">
                 <span className="font-bold">{r.quantity}×</span> {r.name}
@@ -42,8 +55,8 @@ export default function TicketCard({ card, pending, error, undoable, onTapRow, o
       {error && <p role="alert" className="mt-2 rounded-lg bg-red-50 px-3 py-2 text-sm font-medium text-red-700">{error}</p>}
       <div className="mt-2 flex gap-2">
         {anyTappable && (
-          <button type="button" disabled={pending} onClick={onAllDone}
-            className={`${BTN} flex-1 bg-green-600 text-center text-lg font-bold text-white hover:bg-green-700 disabled:opacity-60`}>
+          <button type="button" aria-disabled={pending ? 'true' : undefined} onClick={() => { if (pending) return; onAllDone(); }}
+            className={`${BTN} w-full flex-1 bg-green-600 text-center text-lg font-bold text-white hover:bg-green-700 aria-disabled:opacity-60`}>
             {pending ? 'Saving…' : 'All done'}
           </button>
         )}

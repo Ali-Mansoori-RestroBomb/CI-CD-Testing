@@ -224,6 +224,49 @@ describe('Unified KDS tap routes', () => {
     assert.ok(Array.isArray(res.body.batches));
   });
 
+  // Fix round 1 item 4: the client used to recompute "what did this tap touch"
+  // itself, blind to station/course filtering — the server now hands back
+  // exactly what it touched so the client's Undo can never over-reach.
+
+  test('kds/done responds with kdsTouched = the indices actually ticked', async () => {
+    const o = await Order.create({ restaurantId: restaurant._id, orderType: 'counter', status: 'received',
+      items: [{ name: 'Dosa', quantity: 1, price: 100 }, { name: 'Chai', quantity: 2, price: 20 }] });
+    const res = await screen(request(app).post(`/api/v1/restaurants/${restaurant._id}/orders/${o._id}/kds/done`).send({ itemIndexes: [0] }));
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.deepEqual(res.body.kdsTouched, [0]);
+  });
+
+  test("a station-scoped 'all' tap reports kdsTouched = only that station's lines, not the whole order", async () => {
+    await Restaurant.updateOne({ _id: restaurant._id }, { $set: {
+      'settings.kitchen.stations': [{ name: 'Bar', courseOrders: [5] }, { name: 'Grill', courseOrders: [1] }],
+    } });
+    const o = await Order.create({ restaurantId: restaurant._id, orderType: 'counter', status: 'received',
+      items: [
+        { name: 'Mojito', quantity: 1, price: 10, courseOrder: 5 },
+        { name: 'Kebab', quantity: 1, price: 10, courseOrder: 1 },
+        { name: 'Cola', quantity: 1, price: 10, courseOrder: 5 },
+      ] });
+    const res = await screen(request(app).post(`/api/v1/restaurants/${restaurant._id}/orders/${o._id}/kds/done`)
+      .send({ itemIndexes: 'all', station: 'Bar' }));
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.deepEqual(res.body.kdsTouched, [0, 2], 'only the Bar lines should be reported as touched');
+    const after = await Order.findById(o._id).lean();
+    assert.equal(after.items[0].preparedQty, 1);
+    assert.equal(after.items[1].preparedQty, 0, "Grill's line must be untouched by a Bar-scoped tap");
+    assert.equal(after.items[2].preparedQty, 1);
+    // The Grill line is still outstanding, so the order itself cannot be ready.
+    assert.equal(after.status, 'preparing');
+  });
+
+  test('kds/done-many responds with kdsTouched on each successful order', async () => {
+    const a = await Order.create({ restaurantId: restaurant._id, orderType: 'counter', status: 'received', items: [{ name: 'Chai', quantity: 1, price: 1 }] });
+    const res = await screen(request(app).post(`/api/v1/restaurants/${restaurant._id}/orders/kds/done-many`)
+      .send({ entries: [{ orderId: String(a._id), itemIndex: 0 }] }));
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(res.body.orders.length, 1);
+    assert.deepEqual(res.body.orders[0].kdsTouched, [0]);
+  });
+
   test('a busy unified board with 30 open tickets loses none to the default page limit', async () => {
     // The kitchen client sends no `limit` — listOrders' default (25) must not apply
     // to a flagged store, or tickets past #25 would silently vanish from the board.
