@@ -162,6 +162,25 @@ describe('KDS device route scope', () => {
     assert.equal(after.waveProgress[0].status, 'done_cooking');
   });
 
+  /**
+   * The cafe board's Call Pickup column (spotServe) puts a Serve button on every
+   * item and DONE ALL on every order. Both call mark-items-served; when that route
+   * took only a user session, every tap on a paired TV was refused and the
+   * buttons looked dead (Benne Podi, Oct 2026). A screen can already PATCH an
+   * order to served, so this opens nothing new.
+   */
+  test('the board can serve made items from the Call Pickup column', async () => {
+    const order = await makeOrder('ready', { items: [{ name: 'Chai', quantity: 2, price: 20, preparedQty: 2 }] });
+    const res = await auth(
+      request(app).post(`/api/v1/restaurants/${restaurant._id}/orders/mark-items-served`)
+        .send({ entries: [{ orderId: String(order._id), itemIndex: 0 }] })
+    );
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const after = await Order.findById(order._id).lean();
+    assert.equal(after.items[0].served, true);
+    assert.equal(after.status, 'served');
+  });
+
   test('the board can move a ticket along', async () => {
     const order = await makeOrder('received');
     const res = await auth(

@@ -147,7 +147,9 @@ router.post(
 );
 router.post(
   '/:restaurantId/orders/mark-items-served',
-  requireKitchen,
+  // The cafe board's Serve / DONE ALL buttons — a paired screen must reach this
+  // like the other board routes, or every tap on a TV 401s and looks dead.
+  kdsScreenOr(requireKitchen),
   requireActivePlan,
   orderController.markItemsServed
 );
