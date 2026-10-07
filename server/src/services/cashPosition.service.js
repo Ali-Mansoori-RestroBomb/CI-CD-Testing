@@ -15,7 +15,9 @@ const r2 = (n) => Math.round((n || 0) * 100) / 100;
  * Two running cash pools for a restaurant, all-time and for today's business day.
  *
  *   cashInHand = cash sales + cash deposits − ALL cash expenses − cash withdrawals
+ *                − cash supplier payments − envelope deposits
  *   cashInBank = (upi + card + online) sales − {upi,card,bank} expenses/withdrawals
+ *                − {upi,card,bank} supplier payments + envelope deposits
  *
  * Both are independent of the daily drawer's float chain (so they never double-count);
  * `float` is the fixed change money shown separately. Split-tender-aware (only the cash

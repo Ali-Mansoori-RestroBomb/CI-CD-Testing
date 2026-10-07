@@ -88,10 +88,38 @@ describe('cash envelope — cash position + daily report', () => {
     assert.equal(res.body.cash.envelopeBalance, svcBalance);
   });
 
-  it('daily report: flag-off restaurant has neither envelope key', async () => {
+  // Final review #2: envelopeBalance is a live "now" figure — only on the open
+  // shift or the outlet's most recent closed shift, never on an older report.
+  it('daily report: latest closed shift carries envelopeBalance; an older closed shift does not', async () => {
+    const t0 = Date.now();
+    const older = await ShiftReport.create({
+      restaurantId: rest._id, status: 'closed', shiftDate: new Date(t0 - 3 * 86400e3),
+      openedAt: new Date(t0 - 3 * 86400e3), windowFrom: new Date(t0 - 3 * 86400e3), closedAt: new Date(t0 - 3 * 86400e3 + 3600e3),
+      openingFloat: 500, openedByName: 'R', retainedFloat: 100, paymentSummary: { cash: { actual: 600, expected: 600 } },
+    });
+    const latest = await ShiftReport.create({
+      restaurantId: rest._id, status: 'closed', shiftDate: new Date(t0 - 86400e3),
+      openedAt: new Date(t0 - 86400e3), windowFrom: new Date(t0 - 86400e3), closedAt: new Date(t0 - 86400e3 + 3600e3),
+      openingFloat: 500, openedByName: 'R', retainedFloat: 100, paymentSummary: { cash: { actual: 600, expected: 600 } },
+    });
+    await envelopeSvc.startEnvelope(rest._id, { openingBalance: 1000, startedAt: new Date(t0 - 4 * 86400e3) });
+    const user = { restaurantId: String(rest._id), id: String(new mongoose.Types.ObjectId()), name: 'R' };
+
+    const resLatest = mockRes();
+    await getDailyReport({ params: { restaurantId: String(rest._id) }, query: { shiftId: String(latest._id) }, user }, resLatest, (e) => { if (e) throw e; });
+    assert.equal(resLatest.body.cash.envelopeBalance, (await envelopeSvc.getEnvelope(rest._id)).balance);
+
+    const resOld = mockRes();
+    await getDailyReport({ params: { restaurantId: String(rest._id) }, query: { shiftId: String(older._id) }, user }, resOld, (e) => { if (e) throw e; });
+    assert.equal('envelopeBalance' in resOld.body.cash, false);
+    assert.equal(resOld.body.cash.envelopeDeposited, 0);
+  });
+
+  // The real 9 Teas state: extended daily report ON, envelope OFF → neither key.
+  it('daily report: dailyReportBankOut on + cashEnvelope off has neither envelope key', async () => {
     const restOff = await Restaurant.create({
       name: 'R2', owner: { name: 'O', email: `o2${Date.now()}@t.com`, phone: '9', passwordHash: 'h' },
-      flags: { cashEnvelope: false, dailyReportBankOut: false },
+      flags: { cashEnvelope: false, dailyReportBankOut: true },
     });
     const windowFrom = new Date(Date.now() - 3600_000);
     await ShiftReport.create({ restaurantId: restOff._id, status: 'open', shiftDate: windowFrom, openedAt: windowFrom, windowFrom, openingFloat: 500, openedByName: 'R' });
@@ -101,6 +129,7 @@ describe('cash envelope — cash position + daily report', () => {
     await getDailyReport({ params: { restaurantId: String(restOff._id) }, query: {}, user }, res, (e) => { if (e) throw e; });
 
     assert.equal(res.body.hasData, true);
+    assert.equal(res.body.extendedReport, true);
     assert.equal('envelopeDeposited' in res.body.cash, false);
     assert.equal('envelopeBalance' in res.body.cash, false);
   });

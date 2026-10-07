@@ -629,13 +629,25 @@ export async function getDailyReport(req, res, next) {
         cashBlock.cashToBank = null;
       }
 
-      // Envelope deposits in this shift's window — not flag-gated (money already moved,
-      // same reasoning as supplierCashOut). The current balance is only meaningful (and
-      // only shown) once the envelope itself is on and started.
-      cashBlock.envelopeDeposited = await envelopeDepositsTotal(rid, { from, to, inclusiveEnd: true });
+      // Envelope lines only when the envelope is enabled (cashEnvelope AND
+      // dailyReportBankOut — the latter is `extendedReport` here). Off → neither key,
+      // and no extra query for outlets that never turned it on.
       if (restaurant?.flags?.cashEnvelope === true) {
-        const envelope = await getEnvelope(rid);
-        if (envelope.started) cashBlock.envelopeBalance = envelope.balance;
+        cashBlock.envelopeDeposited = await envelopeDepositsTotal(rid, { from, to, inclusiveEnd: true });
+        // The balance is a LIVE figure (now), not a snapshot at this shift's close —
+        // so it is only attached to the open shift or the outlet's most recent
+        // closed shift. A past report omits it rather than printing today's
+        // balance under an old date.
+        let isCurrentShift = shift.status === 'open';
+        if (!isCurrentShift && shift.status === 'closed') {
+          const latestClosed = await ShiftReport.findOne({ restaurantId, status: 'closed' })
+            .sort({ closedAt: -1 }).select('_id').lean();
+          isCurrentShift = !!latestClosed && String(latestClosed._id) === String(shift._id);
+        }
+        if (isCurrentShift) {
+          const envelope = await getEnvelope(rid);
+          if (envelope.started) cashBlock.envelopeBalance = envelope.balance;
+        }
       }
     }
 
