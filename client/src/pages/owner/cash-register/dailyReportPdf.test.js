@@ -98,7 +98,33 @@ describe('dailyReportSections', () => {
     expect(flat(base).join()).not.toMatch(/Envelope balance/);
     const withBalance = { ...base, cash: { ...base.cash, envelopeBalance: 0 } };
     const rows = section(withBalance, 'Cash').rows;
-    expect(rows).toContainEqual(['Envelope balance', 'Rs. 0']);
+    expect(rows).toContainEqual(['Envelope balance (now)', 'Rs. 0']);
+  });
+});
+
+describe('envelope on — labels and order', () => {
+  it('relabels Cash to bank and puts the envelope lines after the float/cash-to-envelope lines', () => {
+    const r = {
+      ...base, extendedReport: true, grandTotalSale: 7180,
+      cash: { ...base.cash, retainedFloat: 500, cashToBank: 4920, envelopeDeposited: 710, envelopeBalance: 1200 },
+    };
+    const labels = section(r, 'Cash').rows.map((x) => x[0]);
+    expect(labels).not.toContain('Cash to bank');
+    const iFloat = labels.indexOf('Drawer (float kept for tomorrow)');
+    const iEnv = labels.indexOf('Cash to envelope (this close)');
+    const iDep = labels.indexOf('Deposited to bank');
+    const iBal = labels.indexOf('Envelope balance (now)');
+    expect(iFloat).toBeGreaterThan(-1);
+    expect(iEnv).toBe(iFloat + 1);
+    expect(iDep).toBeGreaterThan(iEnv);
+    expect(iBal).toBeGreaterThan(iDep);
+  });
+
+  it('relabels when only envelopeDeposited is present (past report, no balance)', () => {
+    const r = { ...base, extendedReport: true, cash: { ...base.cash, retainedFloat: 500, cashToBank: 4920, envelopeDeposited: 0 } };
+    const labels = section(r, 'Cash').rows.map((x) => x[0]);
+    expect(labels).toContain('Cash to envelope (this close)');
+    expect(labels).not.toContain('Cash to bank');
   });
 });
 

@@ -35,6 +35,9 @@ function reportHtml(r) {
   )).join('');
   const c = r.cash || {};
   const d = r.digital || {};
+  // Envelope on (the server sends envelopeDeposited/envelopeBalance only then): the
+  // counted-minus-float amount goes into the envelope, not straight to the bank.
+  const envelopeOn = c.envelopeBalance != null || c.envelopeDeposited != null;
   const inc = r.internal || { total: { count: 0, cost: 0, menu: 0 }, byReason: [], byStaff: [], byDish: [], lines: [] };
   // One ledger grouped by give-away ticket: the header row says WHO gave it away and WHY, the
   // rows beneath say WHAT. The old by-dish / by-staff / by-reason tables each answered one axis
@@ -108,12 +111,12 @@ function reportHtml(r) {
             ${row('Cash in hand', c.cashInDrawer != null ? money(c.cashInDrawer) : '—')}
             ${row('Short cash', c.variance != null ? money(c.variance < 0 ? -c.variance : 0) : '—')}
             ${row('Excess cash', c.variance != null ? money(c.variance > 0 ? c.variance : 0) : '—')}
-            ${c.envelopeDeposited > 0 ? row('Deposited to bank', money(c.envelopeDeposited)) : ''}
-            ${c.envelopeBalance != null ? row('Envelope balance', money(c.envelopeBalance)) : ''}
             ${r.extendedReport ? (
               row('Drawer (float kept for tomorrow)', c.retainedFloat != null ? money(c.retainedFloat) : '—')
-              + row('<b>Cash to bank</b>', c.cashToBank != null ? `<b>${money(c.cashToBank)}</b>` : '—', 'tot')
+              + row(`<b>${envelopeOn ? 'Cash to envelope (this close)' : 'Cash to bank'}</b>`, c.cashToBank != null ? `<b>${money(c.cashToBank)}</b>` : '—', 'tot')
             ) : ''}
+            ${c.envelopeDeposited > 0 ? row('Deposited to bank', money(c.envelopeDeposited)) : ''}
+            ${c.envelopeBalance != null ? row('Envelope balance (now)', money(c.envelopeBalance)) : ''}
           </tbody>
         </table>
         ${spRows ? `<table>
