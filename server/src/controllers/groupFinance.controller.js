@@ -13,6 +13,7 @@ import { daysInRange, resolveTargets, targetsForRow, combinedTargets } from '../
 import { releaseBill, applyOutletAdvances } from '../services/supplierCredit/supplierCredit.service.js';
 import { isSupplierCredit } from '../services/supplierCredit/flag.js';
 import { headOfficeSupplierOut } from '../services/supplierCredit/supplierCashOut.js';
+import { getEnvelope } from '../services/cashEnvelope/envelope.service.js';
 
 async function loadGroup(req) {
   const groupId = req.user?.groupId;
@@ -156,9 +157,21 @@ export async function buildCashData(group, { from, to } = {}) {
 
   const rows = await forEachBranch(group, async (r) => {
     const { start, end } = resolveBranchWindow(r, from, to);
-    return computeCashFlow(r._id, { start, end });
+    const flow = await computeCashFlow(r._id, { start, end });
+    // Only call into the envelope service when this branch actually has both
+    // flags on (the same pair envelope.service's own isEnabled() requires) —
+    // calling it for a flag-off branch would waste a query and, per the
+    // service's own gate, always come back enabled: false anyway.
+    let envelopeBalance = null;
+    if (r.flags?.cashEnvelope && r.flags?.dailyReportBankOut) {
+      const env = await getEnvelope(r._id);
+      envelopeBalance = env.started ? env.balance : null;
+    }
+    return { ...flow, envelopeBalance };
   });
   const combined = { cashSales: 0, cashOutExpense: 0, cashOutWithdrawal: 0, cashInDeposit: 0, cashOutSupplier: 0, netCash: 0 };
+  let envelopeSum = 0;
+  let anyEnvelope = false;
   const branches = rows.map((row) => {
     const c = row.value;
     const live = !row.error && !!c;
@@ -169,10 +182,16 @@ export async function buildCashData(group, { from, to } = {}) {
       combined.cashInDeposit += c.cashInDeposit || 0;
       combined.cashOutSupplier += c.cashOutSupplier || 0;
     }
-    return { restaurantId: row.restaurantId, name: row.name, access: row.access, live, cashSales: r2(c?.cashSales), cashOutExpense: r2(c?.cashOutExpense), cashOutWithdrawal: r2(c?.cashOutWithdrawal), cashInDeposit: r2(c?.cashInDeposit), cashOutSupplier: r2(c?.cashOutSupplier), netCash: r2(c?.netCash) };
+    const envelopeBalance = (live && c?.envelopeBalance != null) ? r2(c.envelopeBalance) : null;
+    if (envelopeBalance != null) { anyEnvelope = true; envelopeSum += envelopeBalance; }
+    return { restaurantId: row.restaurantId, name: row.name, access: row.access, live, cashSales: r2(c?.cashSales), cashOutExpense: r2(c?.cashOutExpense), cashOutWithdrawal: r2(c?.cashOutWithdrawal), cashInDeposit: r2(c?.cashInDeposit), cashOutSupplier: r2(c?.cashOutSupplier), netCash: r2(c?.netCash), envelopeBalance };
   });
   for (const k of Object.keys(combined)) combined[k] = r2(combined[k]);
   combined.netCash = r2(combined.cashSales + combined.cashInDeposit - combined.cashOutExpense - combined.cashOutWithdrawal - combined.cashOutSupplier);
+  // Sum of non-null branch envelope balances, or null when every branch is null
+  // (flag off everywhere, or on but never started) — same "present vs. not"
+  // shape the client uses to decide whether to show the column at all.
+  combined.envelopeBalance = anyEnvelope ? r2(envelopeSum) : null;
 
   // Head-office supplier payments (groupId-scoped) are not part of any branch's netCash.
   const headOffice = await headOfficeSupplierOut(group._id, { from: hoStart, to: hoEnd });

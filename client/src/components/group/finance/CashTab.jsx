@@ -34,6 +34,10 @@ export default function CashTab({ range }) {
 
   const c = payload?.combined || {};
   const branches = payload?.branches || [];
+  // Envelope is flag-gated per branch (cash-envelope + extended daily report both
+  // on) — most chains will never have it, so the column only appears once at
+  // least one branch actually reports a balance; the rest show "—".
+  const hasEnvelope = branches.some((b) => b.envelopeBalance != null);
   const compareRows = branches.map((b) => ({
     id: b.restaurantId, name: b.name, value: b.netCash || 0, valueLabel: inr(b.netCash),
     secondary: `${inr(b.cashSales)} sales`, access: b.access, live: b.live, _b: b,
@@ -64,8 +68,9 @@ export default function CashTab({ range }) {
           <Panel>
             <SectionTitle>Detail</SectionTitle>
             <LedgerTable
-              head={['Branch', 'Cash sales', 'Expenses', 'Supplier payments', 'Withdrawals', 'Deposits', 'Net', '']}
-              right={[1, 2, 3, 4, 5, 6]} mono={[1, 2, 3, 4, 5, 6]}
+              head={['Branch', 'Cash sales', 'Expenses', 'Supplier payments', 'Withdrawals', 'Deposits', 'Net', ...(hasEnvelope ? ['Envelope'] : []), '']}
+              right={hasEnvelope ? [1, 2, 3, 4, 5, 6, 7] : [1, 2, 3, 4, 5, 6]}
+              mono={hasEnvelope ? [1, 2, 3, 4, 5, 6, 7] : [1, 2, 3, 4, 5, 6]}
               rows={branches.map((b) => [
                 b.name,
                 inr(b.cashSales),
@@ -74,6 +79,7 @@ export default function CashTab({ range }) {
                 inr(b.cashOutWithdrawal),
                 inr(b.cashInDeposit),
                 inr(b.netCash),
+                ...(hasEnvelope ? [b.envelopeBalance != null ? inr(b.envelopeBalance) : '—'] : []),
                 <DrillButton key={b.restaurantId} onClick={() => openBranch(b)} />,
               ])}
               empty="No cash data for this window." />

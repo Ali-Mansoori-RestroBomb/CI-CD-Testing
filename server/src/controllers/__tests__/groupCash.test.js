@@ -7,6 +7,7 @@ import Restaurant from '../../models/Restaurant.js';
 import Order from '../../models/Order.js';
 import Expense from '../../models/Expense.js';
 import SupplierPayment from '../../models/SupplierPayment.js';
+import CashEnvelope from '../../models/CashEnvelope.js';
 import { getGroupCash, buildCashData } from '../groupFinance.controller.js';
 
 let mongod;
@@ -55,4 +56,50 @@ test('a malformed date 400s the whole request — never reaches headOfficeSuppli
     () => buildCashData(g, { from: 'not-a-date', to: 'not-a-date' }),
     (err) => { assert.equal(err.status, 400); return true; },
   );
+});
+
+test('buildCashData: envelope balance is per-branch flag-gated, null for the flag-off branch, summed into combined', async () => {
+  const rOn = await Restaurant.create({
+    name: 'EnvelopeOn',
+    owner: { name: 'o', email: `eon${Date.now()}${Math.random()}@x.com`, phone: '1', passwordHash: 'h' },
+    settings: { timezone: 'Asia/Kolkata' },
+    flags: { cashEnvelope: true, dailyReportBankOut: true },
+  });
+  const rOff = await Restaurant.create({
+    name: 'EnvelopeOff',
+    owner: { name: 'o', email: `eoff${Date.now()}${Math.random()}@x.com`, phone: '1', passwordHash: 'h' },
+    settings: { timezone: 'Asia/Kolkata' },
+    flags: { cashEnvelope: false, dailyReportBankOut: false },
+  });
+  await CashEnvelope.create({ restaurantId: rOn._id, startedAt: new Date(Date.now() - 86400e3), openingBalance: 500 });
+
+  const g = await RestaurantGroup.create({
+    name: 'EnvGroup',
+    owner: { name: 'G', email: `eg${Date.now()}${Math.random()}@x.com`, phone: '9', passwordHash: 'h' },
+    branches: [{ restaurantId: rOn._id, access: 'full' }, { restaurantId: rOff._id, access: 'full' }],
+  });
+
+  const data = await buildCashData(g, {});
+  const onRow = data.branches.find((b) => b.restaurantId === String(rOn._id));
+  const offRow = data.branches.find((b) => b.restaurantId === String(rOff._id));
+
+  assert.equal(onRow.envelopeBalance, 500, 'flag-on started branch reports its opening balance as the envelope balance');
+  assert.equal(offRow.envelopeBalance, null, 'flag-off branch never calls getEnvelope and reports null');
+  assert.equal(data.combined.envelopeBalance, 500, 'combined is the sum of the non-null branch values');
+});
+
+test('buildCashData: combined.envelopeBalance is null when every branch is null', async () => {
+  const r = await Restaurant.create({
+    name: 'NoEnvelope',
+    owner: { name: 'o', email: `ne${Date.now()}${Math.random()}@x.com`, phone: '1', passwordHash: 'h' },
+    settings: { timezone: 'Asia/Kolkata' },
+  });
+  const g = await RestaurantGroup.create({
+    name: 'NoEnvGroup',
+    owner: { name: 'G', email: `neg${Date.now()}${Math.random()}@x.com`, phone: '9', passwordHash: 'h' },
+    branches: [{ restaurantId: r._id, access: 'full' }],
+  });
+  const data = await buildCashData(g, {});
+  assert.equal(data.branches[0].envelopeBalance, null);
+  assert.equal(data.combined.envelopeBalance, null);
 });

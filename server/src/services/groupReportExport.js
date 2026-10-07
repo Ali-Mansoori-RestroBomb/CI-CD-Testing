@@ -93,12 +93,25 @@ function csvCash(data) {
   // its own column for a row to add up. Head-office supplier payments belong to no
   // branch; their CASH gets its own line. (Head-office bank/UPI payments are not
   // cash and stay out of this report, as they do on the Cash tab's Net.)
-  const rows = [csvRow(['Branch', 'Cash sales', 'Expenses', 'Withdrawals', 'Deposits', 'Paid to suppliers', 'Net'])];
-  for (const b of data?.branches || []) {
-    rows.push(csvRow([b.name, b.cashSales ?? 0, b.cashOutExpense ?? 0, b.cashOutWithdrawal ?? 0, b.cashInDeposit ?? 0, b.cashOutSupplier ?? 0, b.netCash ?? 0]));
+  const branches = data?.branches || [];
+  // Envelope balance is a point-in-time status, not part of the cash-flow sum —
+  // same reason it sits after Net on the screen — so it's shown only when at
+  // least one branch actually has it (flag-gated; most chains never see it).
+  const hasEnvelope = branches.some((b) => b.envelopeBalance != null);
+  const head = ['Branch', 'Cash sales', 'Expenses', 'Withdrawals', 'Deposits', 'Paid to suppliers', 'Net'];
+  if (hasEnvelope) head.push('Envelope');
+  const rows = [csvRow(head)];
+  for (const b of branches) {
+    const row = [b.name, b.cashSales ?? 0, b.cashOutExpense ?? 0, b.cashOutWithdrawal ?? 0, b.cashInDeposit ?? 0, b.cashOutSupplier ?? 0, b.netCash ?? 0];
+    if (hasEnvelope) row.push(b.envelopeBalance ?? '');
+    rows.push(csvRow(row));
   }
   const hoCash = Number(data?.headOffice?.cash) || 0;
-  if (hoCash > 0) rows.push(csvRow(['Head office', 0, 0, 0, 0, hoCash, -hoCash]));
+  if (hoCash > 0) {
+    const hoRow = ['Head office', 0, 0, 0, 0, hoCash, -hoCash];
+    if (hasEnvelope) hoRow.push('');
+    rows.push(csvRow(hoRow));
+  }
   return rows.join('\n') + '\n';
 }
 
