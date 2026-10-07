@@ -15,6 +15,7 @@ import { resolveWindow } from './todayReport.controller.js';
 import { buildGiveawayBreakdown } from '../services/giveawayReport.service.js';
 import { findCreditPOs } from '../services/creditPOs.service.js';
 import { supplierCashOut } from '../services/supplierCredit/supplierCashOut.js';
+import { envelopeDepositsTotal, getEnvelope } from '../services/cashEnvelope/envelope.service.js';
 
 function assertRestaurantMatch(req) {
   const restaurantId = req.params.restaurantId;
@@ -626,6 +627,15 @@ export async function getDailyReport(req, res, next) {
         cashBlock.cashToBank = Math.round((base - retainedFloat) * 100) / 100;
       } else {
         cashBlock.cashToBank = null;
+      }
+
+      // Envelope deposits in this shift's window — not flag-gated (money already moved,
+      // same reasoning as supplierCashOut). The current balance is only meaningful (and
+      // only shown) once the envelope itself is on and started.
+      cashBlock.envelopeDeposited = await envelopeDepositsTotal(rid, { from, to, inclusiveEnd: true });
+      if (restaurant?.flags?.cashEnvelope === true) {
+        const envelope = await getEnvelope(rid);
+        if (envelope.started) cashBlock.envelopeBalance = envelope.balance;
       }
     }
 
