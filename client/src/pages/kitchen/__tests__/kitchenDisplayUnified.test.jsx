@@ -1,0 +1,77 @@
+import { render, screen, waitFor } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { MemoryRouter } from 'react-router-dom';
+
+/**
+ * flags.unifiedKds swaps in the one unified board for every store, replacing
+ * the rail / cafe / plain boards below. Copies the mocking setup
+ * `kitchenDisplayOff.test.jsx`'s siblings use (axiosInstance / useSocket /
+ * authStore / RestaurantContext), but drives the real cloud path (hub off) so
+ * both the flag-on and flag-off branches of KitchenDisplay get exercised.
+ */
+vi.mock('../../../hooks/useSocket.js', () => ({ useSocket: () => null }));
+vi.mock('../../../store/authStore.js', () => ({
+  useAuthStore: (sel) => sel({ user: { restaurantId: 'r1', role: 'owner' } }),
+}));
+
+let restaurantValue = {};
+vi.mock('../../../context/RestaurantContext.jsx', () => ({
+  useRestaurant: () => restaurantValue,
+}));
+
+const CAFE_SINGLE = {
+  orderId: 'o1',
+  order: { _id: 'o1', orderNumber: 'ORD-1', status: 'received', createdAt: new Date().toISOString(), items: [] },
+  items: [{ name: 'Cappuccino', quantity: 1, menuItemId: 'mi-1' }],
+  madeItems: [],
+};
+
+vi.mock('../../../api/axiosInstance.js', () => ({
+  default: {
+    get: vi.fn((url) => {
+      if (String(url).includes('/orders')) {
+        return Promise.resolve({ data: { orders: [], batches: [], singles: [CAFE_SINGLE], queued: [], doneToday: 0 } });
+      }
+      return Promise.resolve({ data: [] }); // riders
+    }),
+    patch: vi.fn(),
+    post: vi.fn(),
+  },
+}));
+
+import axios from '../../../api/axiosInstance.js';
+import KitchenDisplay from '../KitchenDisplay.jsx';
+
+const renderBoard = () => render(<MemoryRouter><KitchenDisplay /></MemoryRouter>);
+
+beforeEach(() => vi.clearAllMocks());
+
+describe('KitchenDisplay — flags.unifiedKds', () => {
+  it('flag on: renders the unified board, not the cafe "MAKE NOW" board', async () => {
+    restaurantValue = { _id: 'r1', segment: 'cafe', flags: { unifiedKds: true }, settings: {} };
+    axios.get.mockImplementation((url) => {
+      if (String(url).includes('/orders')) {
+        return Promise.resolve({ data: { orders: [], batches: [], singles: [CAFE_SINGLE], queued: [], doneToday: 0 } });
+      }
+      return Promise.resolve({ data: [] });
+    });
+    renderBoard();
+    await waitFor(() => expect(axios.get).toHaveBeenCalled());
+    // Nothing to tick (orders list is empty for the unified board) — the unified
+    // board's own empty state, not the cafe board's own layout.
+    await waitFor(() => expect(screen.getByText(/nothing to make/i)).toBeInTheDocument());
+    expect(screen.queryByRole('heading', { name: /make now/i })).toBeNull();
+  });
+
+  it('flag off: the cafe board still renders exactly as before', async () => {
+    restaurantValue = { _id: 'r1', segment: 'cafe', flags: { unifiedKds: false }, settings: {} };
+    axios.get.mockImplementation((url) => {
+      if (String(url).includes('/orders')) {
+        return Promise.resolve({ data: { orders: [], batches: [], singles: [CAFE_SINGLE], queued: [], doneToday: 0 } });
+      }
+      return Promise.resolve({ data: [] });
+    });
+    renderBoard();
+    await waitFor(() => expect(screen.getByRole('heading', { name: /make now/i })).toBeInTheDocument());
+  });
+});

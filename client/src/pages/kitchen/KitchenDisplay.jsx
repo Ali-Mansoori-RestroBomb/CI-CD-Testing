@@ -16,6 +16,7 @@ import { isHubOrigin } from '../../services/hubOrigin.js';
 import { useHubOrders } from '../../services/hubOrders.js';
 import RailView from './RailView.jsx';
 import CafeView from './CafeView.jsx';
+import UnifiedBoard from './unified/UnifiedBoard.jsx';
 import KdsOrderHeadline from './components/KdsOrderHeadline.jsx';
 import OrderAge from './components/OrderAge.jsx';
 import { getLabels } from '../../utils/labels.js';
@@ -41,6 +42,9 @@ export default function KitchenDisplay() {
   // Gates the board changes that are visible without anyone opting in — see
   // flags.kitchenBoardV2 in the Restaurant schema for what is and is not behind it.
   const boardV2 = restaurant?.flags?.kitchenBoardV2 === true;
+  // One board for every store, replacing the rail / cafe / plain boards below
+  // for flagged outlets only — see Restaurant.flags.unifiedKds.
+  const unified = restaurant?.flags?.unifiedKds === true;
 
   // All useState hooks declared unconditionally (React rules of hooks)
   const [activeStation, setActiveStation] = useState('All');
@@ -171,6 +175,26 @@ export default function KitchenDisplay() {
       Menu updated — {availabilityToast.count} item{availabilityToast.count > 1 ? 's' : ''} changed availability
     </div>
   ) : null;
+
+  // Unified board (flags.unifiedKds) — one board for every store; replaces the
+  // rail / cafe / plain boards below for flagged outlets only.
+  if (unified) {
+    return (
+      <>
+        <PullIndicator state={pull.state} distance={pull.distance} />
+        <UnifiedBoard
+          orders={orders} restaurantId={restaurantId}
+          settings={{ readyClearMinutes: 3, batchSameItems: false, stationSplit: true, serveStep: false, ...(kitchenSettings?.kds || {}) }}
+          railMode={railMode} autoFireBufferMinutes={kitchenSettings?.autoFireBufferMinutes ?? 3}
+          fetchOrders={fetchOrders} updateStatus={updateStatus}
+          readOnly={hubMode} onReadOnlyTap={hubActionBlocked}
+          loading={loading} error={error} labels={labels}
+        />
+        {ringOverlay}
+        {availabilityToastEl}
+      </>
+    );
+  }
 
   // Rail mode
   if (railMode) {
