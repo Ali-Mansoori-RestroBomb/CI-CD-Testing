@@ -20,16 +20,22 @@ export default function EnvelopeCard({ rid, canStart = false, canVoid = false })
   const [loading, setLoading] = useState(true);
   const [envelope, setEnvelope] = useState(null);
   const [error, setError] = useState('');
+  // A failed GET is NOT "not started": showing the Start form then invites an
+  // accidental restart (startedAt moves to now, every close since the real start
+  // silently drops out). A load failure gets its own view with Retry.
+  const [loadError, setLoadError] = useState('');
 
   const refresh = useCallback(() => {
     if (!rid) return;
     return getEnvelope(rid, {})
-      .then(({ data }) => setEnvelope(data))
-      .catch((e) => setError(e.response?.data?.error || 'Could not load the envelope'))
+      .then(({ data }) => { setEnvelope(data); setLoadError(''); })
+      .catch((e) => setLoadError(e.response?.data?.error || 'Could not load the envelope'))
       .finally(() => setLoading(false));
   }, [rid]);
 
   useEffect(() => { refresh(); }, [refresh]);
+
+  const retry = () => { setLoading(true); setLoadError(''); refresh(); };
 
   const [startAmount, setStartAmount] = useState('');
   const [starting, setStarting] = useState(false);
@@ -41,6 +47,21 @@ export default function EnvelopeCard({ rid, canStart = false, canVoid = false })
       .then(refresh)
       .catch((e) => setError(e.response?.data?.error || 'Could not start the envelope'))
       .finally(() => setStarting(false));
+  };
+
+  // Owner-only: change the starting amount while no live deposit exists (the
+  // server's conditional upsert is the real guard). Keeps the existing startedAt.
+  const [editingStart, setEditingStart] = useState(false);
+  const [newOpening, setNewOpening] = useState('');
+  const [savingStart, setSavingStart] = useState(false);
+  const handleChangeStart = () => {
+    const amt = Number(newOpening);
+    if (newOpening === '' || !Number.isFinite(amt) || amt < 0) { setError('Enter a valid amount'); return; }
+    setSavingStart(true); setError('');
+    startEnvelope(rid, { openingBalance: amt, startedAt: envelope.startedAt })
+      .then(() => { setEditingStart(false); return refresh(); })
+      .catch((e) => setError(e.response?.data?.error || 'Could not change the starting amount'))
+      .finally(() => setSavingStart(false));
   };
 
   const [depositOpen, setDepositOpen] = useState(false);
@@ -58,7 +79,16 @@ export default function EnvelopeCard({ rid, canStart = false, canVoid = false })
     return <Card title="Envelope"><p className="text-sm text-gray-400">Loading…</p></Card>;
   }
 
-  if (!envelope?.started) {
+  if (loadError || !envelope) {
+    return (
+      <Card title="Envelope">
+        <p className="mb-2 text-sm text-red-600">{loadError || 'Could not load the envelope'}</p>
+        <Button variant="secondary" className="w-full" onClick={retry}>Retry</Button>
+      </Card>
+    );
+  }
+
+  if (envelope.started !== true) {
     return (
       <Card title="Envelope">
         {error && <p className="mb-2 text-sm text-red-600">{error}</p>}
@@ -78,6 +108,8 @@ export default function EnvelopeCard({ rid, canStart = false, canVoid = false })
 
   const latestAddition = (envelope.additions || [])[0];
   const recent = buildRecent(envelope);
+  const hasLiveDeposit = (envelope.deposits || []).some((d) => !d.voided);
+  const canChangeStart = canStart && !hasLiveDeposit;
 
   return (
     <Card title="Envelope">
@@ -89,6 +121,28 @@ export default function EnvelopeCard({ rid, canStart = false, canVoid = false })
         </p>
       )}
       <Button className="mt-3 w-full" onClick={() => setDepositOpen(true)}>Deposit to bank</Button>
+
+      {canChangeStart && !editingStart && (
+        <button
+          type="button"
+          onClick={() => { setNewOpening(String(envelope.openingBalance ?? '')); setEditingStart(true); setError(''); }}
+          className="mt-2 text-xs font-medium text-gray-600 hover:underline"
+        >
+          Change starting amount
+        </button>
+      )}
+      {canChangeStart && editingStart && (
+        <div className="mt-3 rounded-lg border border-gray-200 p-3">
+          <label htmlFor="envelope-opening" className="mb-1 block text-sm font-medium text-gray-700">Starting amount (₹)</label>
+          <input id="envelope-opening" type="number" min={0} inputMode="decimal" value={newOpening}
+            onChange={(e) => setNewOpening(e.target.value)}
+            className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm" />
+          <div className="mt-2 flex justify-end gap-2">
+            <Button variant="secondary" onClick={() => setEditingStart(false)} disabled={savingStart}>Cancel</Button>
+            <Button onClick={handleChangeStart} loading={savingStart}>Save starting amount</Button>
+          </div>
+        </div>
+      )}
 
       {recent.length > 0 && (
         <div className="mt-4 divide-y divide-gray-50 border-t border-gray-100 pt-2">
@@ -168,9 +222,10 @@ function DepositSheet({ rid, balance, onClose, onDeposited }) {
   const submit = () => {
     setSaving(true); setError('');
     const body = { amount: Number(amount), note: note.trim(), receiptUrl };
-    // Only send depositedAt when it was changed from today — matches the server's
-    // optional field and avoids a date-only string parsing before the drawer's open time.
-    if (depositedAt && depositedAt !== todayStr()) body.depositedAt = depositedAt;
+    // Only send depositedAt when it was changed from today. A bare "YYYY-MM-DD"
+    // parses as UTC midnight (05:30 IST) — before most shifts open and possibly
+    // before the envelope's start that day — so send business noon IST instead.
+    if (depositedAt && depositedAt !== todayStr()) body.depositedAt = `${depositedAt}T12:00:00+05:30`;
     createEnvelopeDeposit(rid, body)
       .then(() => onDeposited?.())
       .catch((e) => setError(e.response?.data?.error || 'Could not save the deposit'))

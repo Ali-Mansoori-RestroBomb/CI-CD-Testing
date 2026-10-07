@@ -138,3 +138,68 @@ describe('EnvelopeCard — started', () => {
     expect(screen.queryByRole('button', { name: /^void$/i })).toBeNull();
   });
 });
+
+describe('EnvelopeCard — load failure (final review #1)', () => {
+  it('a failed GET shows the error and Retry, never the Start form', async () => {
+    getEnvelope.mockRejectedValueOnce({ response: { data: { error: 'Server down' } } });
+    getEnvelope.mockResolvedValueOnce({ data: started });
+
+    render(<EnvelopeCard rid="r1" canStart canVoid />);
+    await screen.findByText(/server down/i);
+    expect(screen.queryByText(/how much cash is in it right now/i)).toBeNull();
+    expect(screen.queryByRole('button', { name: /^start$/i })).toBeNull();
+    expect(screen.queryByText(/ask the owner to start/i)).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: /retry/i }));
+    await screen.findByText(/1,210/);
+    expect(getEnvelope).toHaveBeenCalledTimes(2);
+    expect(startEnvelope).not.toHaveBeenCalled();
+  });
+});
+
+describe('EnvelopeCard — back-dated deposit (final review #6)', () => {
+  it('sends a changed date as business noon IST, not a bare YYYY-MM-DD', async () => {
+    getEnvelope.mockResolvedValue({ data: started });
+    createEnvelopeDeposit.mockResolvedValue({ data: {} });
+
+    render(<EnvelopeCard rid="r1" canStart canVoid />);
+    fireEvent.click(await screen.findByRole('button', { name: /deposit to bank/i }));
+    fireEvent.change(screen.getByLabelText(/^date$/i), { target: { value: '2026-10-03' } });
+    fireEvent.click(screen.getByRole('button', { name: /^save$/i }));
+
+    await waitFor(() => expect(createEnvelopeDeposit).toHaveBeenCalled());
+    expect(createEnvelopeDeposit.mock.calls[0][1].depositedAt).toBe('2026-10-03T12:00:00+05:30');
+  });
+});
+
+describe('EnvelopeCard — change starting amount (final review #11)', () => {
+  const noLiveDeposits = { ...started, deposits: [{ ...started.deposits[0], voided: true }] };
+
+  it('owner with no live deposits can change the starting amount, keeping startedAt', async () => {
+    getEnvelope.mockResolvedValue({ data: noLiveDeposits });
+    startEnvelope.mockResolvedValue({ data: {} });
+
+    render(<EnvelopeCard rid="r1" canStart canVoid />);
+    fireEvent.click(await screen.findByRole('button', { name: /change starting amount/i }));
+    fireEvent.change(screen.getByLabelText(/starting amount/i), { target: { value: '750' } });
+    fireEvent.click(screen.getByRole('button', { name: /save starting amount/i }));
+
+    await waitFor(() => expect(startEnvelope).toHaveBeenCalledWith('r1', {
+      openingBalance: 750, startedAt: noLiveDeposits.startedAt,
+    }));
+  });
+
+  it('is hidden while a live deposit exists', async () => {
+    getEnvelope.mockResolvedValue({ data: started });
+    render(<EnvelopeCard rid="r1" canStart canVoid />);
+    await screen.findByText(/1,210/);
+    expect(screen.queryByRole('button', { name: /change starting amount/i })).toBeNull();
+  });
+
+  it('is hidden for a non-owner', async () => {
+    getEnvelope.mockResolvedValue({ data: noLiveDeposits });
+    render(<EnvelopeCard rid="r1" canStart={false} canVoid />);
+    await screen.findByText(/1,210/);
+    expect(screen.queryByRole('button', { name: /change starting amount/i })).toBeNull();
+  });
+});
