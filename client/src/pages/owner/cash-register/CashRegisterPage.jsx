@@ -108,6 +108,11 @@ export default function CashRegisterPage() {
     ? Math.floor((Date.now() - new Date(current.openedAt).getTime()) / 86400000)
     : 0;
 
+  // Same gating as the server (envelope.service isEnabled): both flags.
+  const envelopeCard = restaurant?.flags?.cashEnvelope && restaurant?.flags?.dailyReportBankOut
+    ? <EnvelopeCard rid={rid} canStart={isOwner} canVoid={canOperate} />
+    : null;
+
   return (
     <div>
       <PageHeader
@@ -119,6 +124,7 @@ export default function CashRegisterPage() {
       {showReport && <DailyReport rid={rid} onClose={() => setShowReport(false)} />}
 
       {!current?.open ? (
+        <>
         <Card title="Drawer is closed" className="mx-auto max-w-md text-center">
           <label className="mb-1 block text-sm font-medium text-gray-700">Opening float (₹)</label>
           <Input type="number" min={0} inputMode="decimal" value={openingFloat}
@@ -138,6 +144,10 @@ export default function CashRegisterPage() {
             </div>
           )}
         </Card>
+        {/* The envelope outlives the drawer — staff deposit the cash to the bank
+            the morning after a close, often before the drawer is opened again. */}
+        {envelopeCard && <div className="mx-auto mt-4 max-w-md">{envelopeCard}</div>}
+        </>
       ) : (
         <div className="space-y-4">
           <div className="flex items-center justify-between">
@@ -193,9 +203,7 @@ export default function CashRegisterPage() {
           </div>
 
           {/* Cash kept out of the drawer at close, waiting for a bank deposit */}
-          {restaurant?.flags?.cashEnvelope && restaurant?.flags?.dailyReportBankOut && (
-            <EnvelopeCard rid={rid} canStart={isOwner} canVoid={canOperate} />
-          )}
+          {envelopeCard}
 
           {/* Cash + Online = in-all total */}
           <div className="flex items-center justify-between rounded-2xl bg-gray-900 px-5 py-4">
