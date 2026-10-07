@@ -33,6 +33,7 @@ import { printOrderKOT, buildEscPosKOT } from '../services/kot.service.js';
 import { BILL_KEY } from '../utils/printerRoles.js';
 import { sendPushForOrder, getOrderPushContext } from '../services/push.service.js';
 import { sendOrderWhatsApp } from '../services/whatsapp.service.js';
+import { computePreparingEta, sendStatusTransitionAlerts } from '../services/orderStatusEffects.js';
 import { buildOrderInvoiceBuffer } from '../services/whatsapp/orderInvoice.js';
 import { sendEbillWhatsApp } from '../services/whatsapp/ebillDelivery.js';
 import { dispatchDeliveryOrder } from '../services/deliveryDispatch.service.js';
@@ -2860,19 +2861,8 @@ export async function updateOrderStatus(req, res, next) {
     const prevStatus = preUpdateOrder?.status ?? null;
     if (status === 'preparing') {
       update.preparingAt = new Date();
-      if (preUpdateOrder?.items?.length) {
-        const menuItemIds = [...new Set((preUpdateOrder.items || []).map((i) => i.menuItemId).filter(Boolean))];
-        const menuItems = await MenuItem.find({ _id: { $in: menuItemIds }, restaurantId })
-          .select('_id prepTime')
-          .lean();
-        const prepTimeByItem = Object.fromEntries(menuItems.map((m) => [m._id.toString(), m.prepTime ?? 10]));
-        const orderItemsWithPrepTime = (preUpdateOrder.items || []).map((i) => ({
-          menuItemId: i.menuItemId,
-          prepTime: prepTimeByItem[i.menuItemId?.toString()] ?? 10,
-        }));
-        const newEta = await calculateETA(restaurantId, orderItemsWithPrepTime);
-        update.estimatedTime = newEta;
-      }
+      const newEta = await computePreparingEta(restaurantId, preUpdateOrder?.items);
+      if (newEta !== undefined) update.estimatedTime = newEta;
     }
     if (status === 'ready') update.readyAt = new Date();
     if (status === 'served' && req.body.paymentMethod) {
@@ -2962,31 +2952,9 @@ export async function updateOrderStatus(req, res, next) {
     // it needs to block the tap. Exposed so tests can `await res.statusSideEffects`.
     res.statusSideEffects = (async () => {
       try {
-        if (order.status === 'preparing') {
-          const etaMin = order.estimatedTime != null ? Number(order.estimatedTime) : 15;
-          const pushCtxPreparing = await getOrderPushContext(order);
-          sendPushForOrder(order._id, 'Order preparing', `Your order is being prepared. Ready in ~${etaMin} min.`, pushCtxPreparing)
-            .catch((err) => console.error('[push]', err.message));
-          const restaurant = await Restaurant.findById(restaurantId).select('name settings.whatsappOrderAlerts').lean();
-          if (restaurant?.settings?.whatsappOrderAlerts && order.customerPhone) {
-            sendOrderWhatsApp(order.customerPhone, restaurant.name, order.orderNumber, 'preparing', etaMin, order.checkNumber, order.tokenNumber)
-              .catch((err) => console.error('[whatsapp] order alert failed:', err.message));
-          }
-        }
-        if (order.status === 'ready') {
-          const pushCtxReady = await getOrderPushContext(order);
-          const readyTitle = order.tokenNumber ? `Token #${order.tokenNumber} ready!` : 'Order ready';
-          const readyBody = order.orderType === 'counter'
-            ? `Token #${order.tokenNumber || order.orderNumber} is ready! Pick up at counter.`
-            : 'Your order is ready and being prepared to serve.';
-          sendPushForOrder(order._id, readyTitle, readyBody, pushCtxReady)
-            .catch((err) => console.error('[push]', err.message));
-          const restaurant = await Restaurant.findById(restaurantId).select('name settings.whatsappOrderAlerts').lean();
-          if (restaurant?.settings?.whatsappOrderAlerts && order.customerPhone) {
-            sendOrderWhatsApp(order.customerPhone, restaurant.name, order.orderNumber, 'ready', undefined, order.checkNumber, order.tokenNumber)
-              .catch((err) => console.error('[whatsapp] order alert failed:', err.message));
-          }
-        }
+        // Shared with the unified KDS tap routes (kds.controller.js) so the two
+        // can never drift — see services/orderStatusEffects.js.
+        await sendStatusTransitionAlerts(restaurantId, order);
         if (order.status === 'served') {
           let serveBody = 'Tap to see what to try next.';
           try {

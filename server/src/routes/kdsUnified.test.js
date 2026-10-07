@@ -72,6 +72,20 @@ describe('Unified KDS tap routes', () => {
     assert.equal(after.status, 'preparing');
   });
 
+  test('the first received->preparing tap persists an ETA, not just emits one', async () => {
+    // Fix round 1 item 3: updateOrderStatus computes and WRITES estimatedTime
+    // in the same update as the status flip. The unified tap must do the same
+    // — a response-only ETA would be lost the moment anyone re-reads the order.
+    const o = await Order.create({ restaurantId: restaurant._id, orderType: 'counter', status: 'received',
+      items: [{ name: 'Dosa', quantity: 1, price: 100 }, { name: 'Chai', quantity: 2, price: 20 }] });
+    const res = await screen(request(app).post(`/api/v1/restaurants/${restaurant._id}/orders/${o._id}/kds/done`).send({ itemIndexes: [0] }));
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.ok(res.body.estimatedTime != null, 'estimatedTime should be in the response');
+    const after = await Order.findById(o._id).lean();
+    assert.ok(after.estimatedTime != null, 'estimatedTime must be persisted, not just emitted');
+    assert.equal(after.estimatedTime, res.body.estimatedTime);
+  });
+
   test("'all' makes it ready with readyAt and an order:ready-equivalent emit does not throw", async () => {
     const o = await Order.create({ restaurantId: restaurant._id, orderType: 'counter', status: 'preparing',
       items: [{ name: 'Dosa', quantity: 1, price: 100 }] });
@@ -90,11 +104,41 @@ describe('Unified KDS tap routes', () => {
       screen(request(app).post(url).send({ itemIndexes: [0] })),
       screen(request(app).post(url).send({ itemIndexes: [1] })),
     ]);
-    assert.ok([r1.status, r2.status].every((s) => s === 200 || s === 409), `${r1.status} ${r2.status}`);
+    // With up to 3 retries each, both taps must land — a 409 here would mean
+    // the retry loop gave up, not that the conflict was resolved correctly.
+    assert.equal(r1.status, 200, JSON.stringify(r1.body));
+    assert.equal(r2.status, 200, JSON.stringify(r2.body));
     const after = await Order.findById(o._id).lean();
-    const landed = [r1, r2].filter((r) => r.status === 200).length;
-    assert.equal(after.items.filter((i) => i.preparedQty === 1).length, landed, 'every 200 is a tick that stuck');
+    assert.equal(after.items.filter((i) => i.preparedQty === 1).length, 2, 'both ticks stuck');
     assert.equal(after.items[2].preparedQty, 0);
+  });
+
+  test('a writer holding a stale Mongoose doc cannot overwrite a tick that landed after it loaded', async () => {
+    // Several services (orderRound.service.js, orderReconcile.service.js,
+    // order.controller.js's reconcile/dispatch/move-to-table, table.controller.js's
+    // bill/merge paths) load an Order as a full Mongoose document, mutate
+    // `items` via markModified('items'), and `.save()` it some time later.
+    // `.save()`'s own optimistic concurrency filters on `__v` — the tap's
+    // conditional write must bump `__v` too, or a stale `.save()` started
+    // before the tap can still land after it and silently erase the tick.
+    const o = await Order.create({ restaurantId: restaurant._id, orderType: 'counter', status: 'received',
+      items: [{ name: 'Dosa', quantity: 1, price: 100 }, { name: 'Chai', quantity: 2, price: 20 }] });
+    const staleDoc = await Order.findById(o._id);
+    const res = await screen(request(app).post(`/api/v1/restaurants/${restaurant._id}/orders/${o._id}/kds/done`).send({ itemIndexes: [0] }));
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+
+    staleDoc.markModified('items');
+    let threw = null;
+    try {
+      await staleDoc.save();
+    } catch (err) {
+      threw = err;
+    }
+    assert.ok(threw, 'a stale save must be refused, not silently overwrite the tick');
+    assert.equal(threw.name, 'VersionError');
+
+    const after = await Order.findById(o._id).lean();
+    assert.equal(after.items[0].preparedQty, 1, 'the tick must survive the stale writer');
   });
 
   test('done on a served order is 409 with a code', async () => {

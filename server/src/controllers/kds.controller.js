@@ -7,7 +7,7 @@ import { enrichOrderPayloadWithQueuePosition } from '../services/queuePosition.s
 import { emitToBoards } from '../sockets/rooms.js';
 import { recordOrderAudit } from '../services/orderAudit.service.js';
 import { setDynoTargetStatus } from '../services/dynoStatusTransition.service.js';
-import { sendPushForOrder, getOrderPushContext } from '../services/push.service.js';
+import { computePreparingEta, sendStatusTransitionAlerts } from '../services/orderStatusEffects.js';
 
 /**
  * Unified kitchen board taps (spec 2026-10-07-unified-kds-design §2.4). Every
@@ -35,12 +35,30 @@ async function loadGate(restaurantId) {
 /**
  * Read → apply → conditional write, retried on conflict.
  *
- * The filter pins `updatedAt` to the value we just read, so a write only lands
- * if nobody else moved the order in between. The `$set.updatedAt` is forced
- * strictly later than both `Date.now()` and the read `updatedAt` (mongoose
- * timestamps disabled for this one write) — two taps landing in the same
- * millisecond must not produce an identical `updatedAt` a later stale write
- * could still match.
+ * The filter pins BOTH `updatedAt` and `__v` to the values we just read, so a
+ * write only lands if nobody else moved the order in between — and we bump
+ * `__v` ourselves (`$inc`), because a plain `findOneAndUpdate` never touches
+ * it. That second filter matters for a writer this tap never races on
+ * `updatedAt`: several services (`orderRound.service.js`, `orderReconcile
+ * .service.js`, `order.controller.js`'s reconcile/dispatch/move-to-table
+ * paths, `table.controller.js`'s bill/merge paths) load an Order as a
+ * Mongoose DOCUMENT, mutate `items` via `markModified('items')`, and `.save()`
+ * it later — and Mongoose's own optimistic-concurrency save ALSO filters on
+ * `__v`. If we never bump it, a writer that loaded the order before this tap
+ * can still `.save()` successfully after the tap returns 200, overwriting
+ * `items` (including the tick this tap just wrote) with its own stale copy.
+ * Bumping `__v` here makes that stale `.save()` throw Mongoose's own
+ * `VersionError` instead of silently winning.
+ *
+ * `$set.updatedAt` is forced strictly later than both `Date.now()` and the
+ * read `updatedAt` (mongoose timestamps disabled for this one write) — two
+ * taps landing in the same millisecond must not produce an identical
+ * `updatedAt` a later stale write could still match.
+ *
+ * When this tap is the order's FIRST `received → preparing` transition, the
+ * ETA is computed and included in the SAME `$set` as the status flip, so it
+ * is persisted (not merely emitted) and cannot race a concurrent tap for the
+ * write that actually lands.
  *
  * @returns {Promise<{ order: object, result: object, prevStatus: string }>}
  */
@@ -54,9 +72,13 @@ async function tap(restaurantId, orderId, apply) {
     const $set = { items: result.items, status: result.status, readyAt: result.readyAt, updatedAt: nextUpdatedAt };
     if (result.preparingAt !== undefined) $set.preparingAt = result.preparingAt;
     if (current.waveProgress?.length) $set.waveProgress = result.waveProgress;
+    if (current.status === 'received' && result.status === 'preparing') {
+      const newEta = await computePreparingEta(restaurantId, current.items);
+      if (newEta !== undefined) $set.estimatedTime = newEta;
+    }
     const order = await Order.findOneAndUpdate(
-      { _id: orderId, restaurantId, updatedAt: current.updatedAt },
-      { $set },
+      { _id: orderId, restaurantId, updatedAt: current.updatedAt, __v: current.__v },
+      { $set, $inc: { __v: 1 } },
       { new: true, timestamps: false },
     );
     if (order) return { order, result, prevStatus: current.status };
@@ -64,31 +86,49 @@ async function tap(restaurantId, orderId, apply) {
   throw new KdsTapError(409, 'updated_elsewhere', 'This order was just changed on another screen — try again');
 }
 
+/**
+ * Post-commit side effects for a landed tap: audit row, Dyno ready hook,
+ * socket emits, and the shared preparing/ready push + WhatsApp alerts
+ * (`orderStatusEffects.js` — same copy `updateOrderStatus` sends, so the two
+ * paths cannot drift). The write already committed by the time this runs, so
+ * NOTHING here may turn a successful tap into an error response (fix round 1
+ * item 6) — every failure is caught and logged, never rethrown. For
+ * `kdsDoneMany` this also means one order's broken side effect can never
+ * abort the rest of the batch.
+ */
 async function afterWrite(req, restaurantId, { order, result, prevStatus }) {
-  const io = req.app.get('io');
-  if (order.status !== prevStatus) {
-    await recordOrderAudit({ req, order, action: 'status_change', changes: [{ field: 'status', from: prevStatus, to: order.status }] });
-  }
-  if (result.becameReady && (order.source === 'swiggy' || order.source === 'zomato')) {
-    try { await setDynoTargetStatus(order._id, 3); } catch (err) { console.error('[kds] dyno ready hook failed:', err.message); }
-  }
-  if (io) {
-    const payload = await enrichOrderPayloadWithQueuePosition(order);
-    emitToBoards(io, restaurantId, 'order:updated', payload);
-    io.of('/customer').to(`order:${order._id}`).emit('order:updated', payload);
-    if (result.becameReady) {
-      io.to(`restaurant:${restaurantId}`).emit('order:ready', payload);
-      if (order.sessionId) {
-        io.of('/customer').to(`session:${order.sessionId}`).emit('order:ready_at_table', {
-          orderNumber: order.orderNumber, tableNumber: order.tableNumber, status: 'ready',
-        });
+  try {
+    const io = req.app.get('io');
+    if (order.status !== prevStatus) {
+      await recordOrderAudit({ req, order, action: 'status_change', changes: [{ field: 'status', from: prevStatus, to: order.status }] });
+    }
+    if (result.becameReady && (order.source === 'swiggy' || order.source === 'zomato')) {
+      try { await setDynoTargetStatus(order._id, 3); } catch (err) { console.error('[kds] dyno ready hook failed:', err.message); }
+    }
+    if (io) {
+      const payload = await enrichOrderPayloadWithQueuePosition(order);
+      emitToBoards(io, restaurantId, 'order:updated', payload);
+      io.of('/customer').to(`order:${order._id}`).emit('order:updated', payload);
+      if (result.becameReady) {
+        io.to(`restaurant:${restaurantId}`).emit('order:ready', payload);
+        if (order.sessionId) {
+          io.of('/customer').to(`session:${order.sessionId}`).emit('order:ready_at_table', {
+            orderNumber: order.orderNumber, tableNumber: order.tableNumber, status: 'ready',
+          });
+        }
       }
     }
-  }
-  if (result.becameReady) {
-    getOrderPushContext(order)
-      .then((ctx) => sendPushForOrder(order._id, 'Order ready!', 'Your order is ready for pickup.', ctx))
-      .catch((err) => console.error('[push]', err.message));
+    // Only on the actual transition — not on every later partial tick of an
+    // order that is already 'preparing', and not on a tap that merely leaves
+    // an order 'ready' (undo's counterpart never re-fires this: applyUndo
+    // only ever LEAVES 'ready', never enters it).
+    const justBecamePreparing = prevStatus === 'received' && order.status === 'preparing';
+    if (justBecamePreparing || result.becameReady) {
+      sendStatusTransitionAlerts(restaurantId, order)
+        .catch((err) => console.error('[kds] status transition alerts failed for', order._id?.toString(), '—', err.message));
+    }
+  } catch (err) {
+    console.error('[kds] afterWrite failed for', order?._id?.toString(), '—', err.message);
   }
 }
 

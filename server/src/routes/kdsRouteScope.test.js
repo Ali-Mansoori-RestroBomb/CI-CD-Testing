@@ -367,6 +367,49 @@ describe('KDS device route scope', () => {
     assert.equal(res.body.code, 'PLAN_EXPIRED');
   });
 
+  // ------------------------------------- unified KDS tap routes: same refusals
+  //
+  // Fix round 1 item 5: the three new tap routes sit behind the identical
+  // kdsScreenOr(requireOrdersOps) door as every other board route, so they
+  // must refuse exactly the same four ways. A fake orderId is fine for all
+  // four cases below — each refusal happens in the auth/device/plan layer,
+  // before the request ever reaches the kds controller or touches an order.
+
+  const dummyOrderId = () => new mongoose.Types.ObjectId();
+  const kdsTapRoutes = [
+    { label: 'kds/done', url: (rid) => `/api/v1/restaurants/${rid}/orders/${dummyOrderId()}/kds/done`, body: { itemIndexes: [0] } },
+    { label: 'kds/done-many', url: (rid) => `/api/v1/restaurants/${rid}/orders/kds/done-many`, body: { entries: [] } },
+    { label: 'kds/undo', url: (rid) => `/api/v1/restaurants/${rid}/orders/${dummyOrderId()}/kds/undo`, body: { itemIndexes: [0] } },
+  ];
+
+  for (const { label, url, body } of kdsTapRoutes) {
+    test(`${label}: no Authorization header at all is still refused`, async () => {
+      const res = await request(app).post(url(restaurant._id)).send(body);
+      assertRefused(res, `anonymous POST .../${label}`);
+    });
+
+    test(`${label}: a revoked screen loses the board immediately`, async () => {
+      await Restaurant.updateOne({ _id: restaurant._id }, { $pull: { kdsDevices: { deviceId: 'tv-1' } } });
+      const res = await auth(request(app).post(url(restaurant._id)).send(body));
+      assertRefused(res, `revoked device POST .../${label}`);
+    });
+
+    test(`${label}: a screen paired to one outlet cannot act on another outlet's orders`, async () => {
+      const res = await auth(request(app).post(url(otherRestaurant._id)).send(body));
+      assertRefused(res, `device A acting on restaurant B's orders via ${label}`);
+    });
+
+    test(`${label}: an expired plan stops the screen exactly as it stops a person`, async () => {
+      await Restaurant.updateOne(
+        { _id: restaurant._id },
+        { $set: { 'plan.isActive': false, 'plan.currentPeriodEndsAt': new Date(Date.now() - 86400000) } },
+      );
+      const res = await auth(request(app).post(url(restaurant._id)).send(body));
+      assert.equal(res.status, 403);
+      assert.equal(res.body.code, 'PLAN_EXPIRED');
+    });
+  }
+
   // ------------------------------------------------------------ humans unaffected
 
   test('a logged-in owner still reads the board', async () => {
