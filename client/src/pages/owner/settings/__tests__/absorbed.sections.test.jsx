@@ -111,6 +111,29 @@ describe('KitchenAbsorbedSection', () => {
     expect(screen.queryByRole('switch', { name: /smart kot rail/i })).not.toBeInTheDocument();
     expect(screen.queryByText(/auto-fire delay/i)).not.toBeInTheDocument();
   });
+
+  it('renders the "How the kitchen works" radio when flags.unifiedKds is not on', () => {
+    render(
+      <MemoryRouter>
+        <KitchenAbsorbedSection {...baseProps} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText(/how the kitchen works/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/^kitchen display$/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/printed tickets only/i)).toBeInTheDocument();
+  });
+
+  it('hides the "How the kitchen works" radio once flags.unifiedKds is on — it moved to Kitchen display\'s own switch', () => {
+    const unifiedKdsRestaurant = { ...baseRestaurant, flags: { unifiedKds: true } };
+    render(
+      <MemoryRouter>
+        <KitchenAbsorbedSection {...baseProps} restaurant={unifiedKdsRestaurant} />
+      </MemoryRouter>,
+    );
+    expect(screen.queryByText(/how the kitchen works/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/^kitchen display$/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/printed tickets only/i)).not.toBeInTheDocument();
+  });
 });
 
 // ---------------------------------------------------------------------------

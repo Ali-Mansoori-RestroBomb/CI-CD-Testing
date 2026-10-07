@@ -194,47 +194,52 @@ export default function KitchenAbsorbedSection({ restaurant, refetch, notify }) 
 
   return (
     <div className="space-y-4">
-      {/* How the kitchen works — screen, or printed tickets only */}
-      <Card className="mb-0">
-        <h3 className="text-base font-semibold text-gray-900">How the kitchen works</h3>
-        <p className="mt-1 text-sm text-gray-500">
-          Some kitchens work from a screen; others work from the printed ticket.
-        </p>
-        <div className="mt-3 space-y-2">
-          <label className="flex items-start gap-3 text-sm text-gray-700">
-            <input
-              type="radio"
-              name="kitchenMode"
-              value="kds"
-              checked={kitchenMode === 'kds'}
-              onChange={() => setKitchenMode('kds')}
-              aria-label="Kitchen display"
-              className="mt-0.5"
-            />
-            <span>
-              <span className="font-medium">Kitchen display</span>
-              <span className="block text-xs text-gray-500">The kitchen works from a screen.</span>
-            </span>
-          </label>
-          <label className="flex items-start gap-3 text-sm text-gray-700">
-            <input
-              type="radio"
-              name="kitchenMode"
-              value="kot_only"
-              checked={kitchenMode === 'kot_only'}
-              onChange={() => setKitchenMode('kot_only')}
-              aria-label="Printed tickets only"
-              className="mt-0.5"
-            />
-            <span>
-              <span className="font-medium">Printed tickets only</span>
-              <span className="block text-xs text-gray-500">
-                No kitchen screen anywhere in the app. Tickets print exactly as they do now.
+      {/* How the kitchen works — screen, or printed tickets only. Moved to the
+          "Kitchen display" section's own on/off switch once flags.unifiedKds
+          is on — that section is the one place every kitchen-screen behaviour
+          lives now, and this radio wrote the same settings.kitchen.mode. */}
+      {restaurant?.flags?.unifiedKds !== true && (
+        <Card className="mb-0">
+          <h3 className="text-base font-semibold text-gray-900">How the kitchen works</h3>
+          <p className="mt-1 text-sm text-gray-500">
+            Some kitchens work from a screen; others work from the printed ticket.
+          </p>
+          <div className="mt-3 space-y-2">
+            <label className="flex items-start gap-3 text-sm text-gray-700">
+              <input
+                type="radio"
+                name="kitchenMode"
+                value="kds"
+                checked={kitchenMode === 'kds'}
+                onChange={() => setKitchenMode('kds')}
+                aria-label="Kitchen display"
+                className="mt-0.5"
+              />
+              <span>
+                <span className="font-medium">Kitchen display</span>
+                <span className="block text-xs text-gray-500">The kitchen works from a screen.</span>
               </span>
-            </span>
-          </label>
-        </div>
-      </Card>
+            </label>
+            <label className="flex items-start gap-3 text-sm text-gray-700">
+              <input
+                type="radio"
+                name="kitchenMode"
+                value="kot_only"
+                checked={kitchenMode === 'kot_only'}
+                onChange={() => setKitchenMode('kot_only')}
+                aria-label="Printed tickets only"
+                className="mt-0.5"
+              />
+              <span>
+                <span className="font-medium">Printed tickets only</span>
+                <span className="block text-xs text-gray-500">
+                  No kitchen screen anywhere in the app. Tickets print exactly as they do now.
+                </span>
+              </span>
+            </label>
+          </div>
+        </Card>
+      )}
 
       {/* Enable takeaway */}
       <Card className="mb-0">

@@ -65,10 +65,16 @@ export default function KitchenDisplaySection({ restaurant, refetch, notify }) {
   const initial = readFromRestaurant(restaurant);
   const [mode, setMode] = useState(initial.mode);
   const [readyClearMinutes, setReadyClearMinutes] = useState(initial.readyClearMinutes);
+  // Last value the server actually has — what a numeric input reverts to on a
+  // failed save, same intent as the switches' own `prev` capture. Not the same
+  // as the typed value: the input can hold an edit-in-progress the server has
+  // never seen.
+  const [savedReadyClearMinutes, setSavedReadyClearMinutes] = useState(initial.readyClearMinutes);
   const [readyMinutesError, setReadyMinutesError] = useState('');
   const [batchSameItems, setBatchSameItems] = useState(initial.batchSameItems);
   const [railEnabled, setRailEnabled] = useState(initial.railEnabled);
   const [autoFireBuffer, setAutoFireBuffer] = useState(initial.autoFireBuffer);
+  const [savedAutoFireBuffer, setSavedAutoFireBuffer] = useState(initial.autoFireBuffer);
   const [stationSplit, setStationSplit] = useState(initial.stationSplit);
   const [serveStep, setServeStep] = useState(initial.serveStep);
   const [stations, setStations] = useState(initial.stations);
@@ -78,18 +84,21 @@ export default function KitchenDisplaySection({ restaurant, refetch, notify }) {
     const next = readFromRestaurant(restaurant);
     setMode(next.mode);
     setReadyClearMinutes(next.readyClearMinutes);
+    setSavedReadyClearMinutes(next.readyClearMinutes);
     setBatchSameItems(next.batchSameItems);
     setRailEnabled(next.railEnabled);
     setAutoFireBuffer(next.autoFireBuffer);
+    setSavedAutoFireBuffer(next.autoFireBuffer);
     setStationSplit(next.stationSplit);
     setServeStep(next.serveStep);
     setStations(next.stations);
   }, [restaurant]);
 
   // Sends ONLY the kitchen key(s) that changed — see file header.
-  const save = async (kitchenPatch, revert) => {
+  const save = async (kitchenPatch, revert, onSuccess) => {
     try {
       await axios.patch('/restaurants/me', { settings: { kitchen: kitchenPatch } });
+      onSuccess?.();
       refetch();
       notify('success', 'Saved');
     } catch (err) {
@@ -136,13 +145,21 @@ export default function KitchenDisplaySection({ restaurant, refetch, notify }) {
       return;
     }
     setReadyMinutesError('');
-    save({ kds: { readyClearMinutes: n } });
+    save(
+      { kds: { readyClearMinutes: n } },
+      () => setReadyClearMinutes(savedReadyClearMinutes),
+      () => setSavedReadyClearMinutes(n),
+    );
   };
 
   const commitAutoFireBuffer = () => {
     const n = Number(autoFireBuffer) || 3;
     setAutoFireBuffer(n);
-    save({ autoFireBufferMinutes: n });
+    save(
+      { autoFireBufferMinutes: n },
+      () => setAutoFireBuffer(savedAutoFireBuffer),
+      () => setSavedAutoFireBuffer(n),
+    );
   };
 
   return (
@@ -184,7 +201,7 @@ export default function KitchenDisplaySection({ restaurant, refetch, notify }) {
 
         <Row
           title="Batch same items"
-          explanation={'Show a "Make together" strip when several orders have the same item. Each order keeps its own card.'}
+          explanation="Show a 'Make together' strip when several orders have the same item. Each order keeps its own card."
         >
           <Toggle checked={batchSameItems} onChange={handleBatchToggle} label="Batch same items" />
         </Row>

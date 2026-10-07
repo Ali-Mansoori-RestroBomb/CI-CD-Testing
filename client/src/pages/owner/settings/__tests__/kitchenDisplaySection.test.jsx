@@ -111,6 +111,18 @@ describe('KitchenDisplaySection', () => {
     expect(screen.queryByLabelText(/ready disappears after/i)).not.toBeInTheDocument();
   });
 
+  it('reverts ready-minutes to the stored value when the save fails', async () => {
+    patch.mockRejectedValueOnce({ response: { data: { error: 'Save failed' } } });
+    const notify = vi.fn();
+    render(<KitchenDisplaySection restaurant={withEverything} refetch={vi.fn()} notify={notify} />);
+    const input = screen.getByLabelText(/ready disappears after/i);
+    fireEvent.change(input, { target: { value: '45' } });
+    fireEvent.blur(input);
+    await waitFor(() => expect(patch).toHaveBeenCalled());
+    await waitFor(() => expect(notify).toHaveBeenCalledWith('error', 'Save failed'));
+    expect(input).toHaveValue(3);
+  });
+
   it('KDS off saves mode kot_only', async () => {
     render(<KitchenDisplaySection restaurant={withEverything} refetch={vi.fn()} notify={vi.fn()} />);
     await userEvent.click(screen.getByRole('switch', { name: /kitchen display/i }));
