@@ -26,10 +26,17 @@ function restaurantIdOf(req) {
   return rid;
 }
 
+/**
+ * `rail` mirrors what the board shows: course rules apply only while the
+ * store's rail is on. An order still carrying `waveProgress` after the owner
+ * switched the rail off mid-service is a plain ticket on the board, so the tap
+ * rules must treat it as one too — otherwise its later-course lines could
+ * never be tapped and the order would be stranded.
+ */
 async function loadGate(restaurantId) {
-  const r = await Restaurant.findById(restaurantId).select('flags.unifiedKds settings.kitchen.stations').lean();
+  const r = await Restaurant.findById(restaurantId).select('flags.unifiedKds settings.kitchen.stations settings.kitchen.railModeEnabled').lean();
   if (!isUnifiedKds(r)) throw new KdsTapError(404, 'unified_kds_off', 'The unified kitchen board is not on for this store');
-  return r;
+  return { ...r, rail: r.settings?.kitchen?.railModeEnabled === true };
 }
 
 /**
@@ -143,13 +150,15 @@ export async function kdsDone(req, res, next) {
     const r = await loadGate(restaurantId);
     const { itemIndexes, station = null } = req.body || {};
     const stations = r.settings?.kitchen?.stations || [];
-    const out = await tap(restaurantId, req.params.orderId, (o) => applyDone(o, { itemIndexes, station, stations }));
+    const out = await tap(restaurantId, req.params.orderId, (o) => applyDone(o, { itemIndexes, station, stations, rail: r.rail }));
     await afterWrite(req, restaurantId, out);
     // Fix round 1 item 4: the client used to recompute "what did this tap touch"
     // itself from the pre-tap order, blind to the station filter, the rail course
     // filter and any staleness — then offered Undo for that guess. The server
-    // already knows exactly what landed (`applyDone`'s own `targets`); hand it
-    // back verbatim so Undo can never wipe a tick this tap did not make.
+    // already knows exactly what landed (`applyDone`'s `touched`: the in-scope
+    // lines that were NOT done before this tap — a line already ticked by an
+    // earlier tap or another screen is excluded); hand it back verbatim so Undo
+    // can never wipe a tick this tap did not make.
     res.json({ ...out.order.toObject(), kdsTouched: out.result.touched });
   } catch (err) { sendError(res, next, err); }
 }
@@ -157,9 +166,9 @@ export async function kdsDone(req, res, next) {
 export async function kdsUndo(req, res, next) {
   try {
     const restaurantId = restaurantIdOf(req);
-    await loadGate(restaurantId);
+    const r = await loadGate(restaurantId);
     const { itemIndexes } = req.body || {};
-    const out = await tap(restaurantId, req.params.orderId, (o) => applyUndo(o, { itemIndexes }));
+    const out = await tap(restaurantId, req.params.orderId, (o) => applyUndo(o, { itemIndexes, rail: r.rail }));
     await afterWrite(req, restaurantId, out);
     res.json(out.order);
   } catch (err) { sendError(res, next, err); }
@@ -184,7 +193,7 @@ export async function kdsDoneMany(req, res, next) {
     const failed = [];
     for (const [orderId, itemIndexes] of byOrder) {
       try {
-        const out = await tap(restaurantId, orderId, (o) => applyDone(o, { itemIndexes, station, stations }));
+        const out = await tap(restaurantId, orderId, (o) => applyDone(o, { itemIndexes, station, stations, rail: r.rail }));
         await afterWrite(req, restaurantId, out);
         orders.push({ ...out.order.toObject(), kdsTouched: out.result.touched });
       } catch (err) {

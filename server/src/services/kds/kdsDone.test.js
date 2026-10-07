@@ -121,3 +121,69 @@ test('inputs are not mutated', () => {
   applyDone(o, { itemIndexes: [0], now });
   assert.equal(JSON.stringify(o), snapshot);
 });
+
+// ------------------------------------------------------------ final fix wave
+
+test("touched excludes lines that were already done before the tap — Undo cannot wipe them", () => {
+  const o = order([line('Dosa', 1, { preparedQty: 1 }), line('Chai')], { status: 'preparing' });
+  const r = applyDone(o, { itemIndexes: 'all', now });
+  assert.deepEqual(r.touched, [1]);
+  const u = applyUndo({ ...o, items: r.items, status: r.status, readyAt: r.readyAt }, { itemIndexes: r.touched, now });
+  assert.equal(u.items[0].preparedQty, 1, 'A stays done');
+  assert.equal(u.items[1].preparedQty, 0);
+});
+
+test("'all' on an order whose live lines are all done (last un-ticked line voided) makes it ready", () => {
+  const o = order([line('Dosa', 1, { preparedQty: 1 }), line('Vada', 1, { billAdjustment: { voided: true } })], { status: 'preparing' });
+  const r = applyDone(o, { itemIndexes: 'all', now });
+  assert.equal(r.status, 'ready');
+  assert.equal(r.becameReady, true);
+  assert.deepEqual(r.touched, []);
+});
+
+test("rail: 'all' on an active wave with only done/voided lines finishes the wave instead of 400", () => {
+  const o = order(
+    [line('Soup', 1, { courseOrder: 1, preparedQty: 1 }), line('Salad', 1, { courseOrder: 1, billAdjustment: { voided: true } }), line('Curry', 1, { courseOrder: 2 })],
+    { status: 'preparing', waveProgress: [{ courseOrder: 1, status: 'active' }, { courseOrder: 2, status: 'queued' }] },
+  );
+  const r = applyDone(o, { itemIndexes: 'all', now, rail: true });
+  assert.equal(r.waveProgress[0].status, 'done_cooking');
+  assert.equal(r.status, 'preparing');
+  assert.deepEqual(r.touched, []);
+  // an active wave whose every line is VOIDED (no live target at all) also finishes
+  const allVoided = order(
+    [line('Salad', 1, { courseOrder: 1, billAdjustment: { voided: true } }), line('Curry', 1, { courseOrder: 2 })],
+    { status: 'preparing', waveProgress: [{ courseOrder: 1, status: 'active' }, { courseOrder: 2, status: 'queued' }] },
+  );
+  assert.equal(applyDone(allVoided, { itemIndexes: 'all', now, rail: true }).waveProgress[0].status, 'done_cooking');
+});
+
+test("'all' that would change nothing is still a 400", () => {
+  const stations = [{ name: 'Bar', courseOrders: [5] }];
+  const o = order([line('Dosa', 1, { courseOrder: 2 }), line('Chai', 1, { courseOrder: 5, preparedQty: 1 })], { status: 'preparing' });
+  assert.throws(() => applyDone(o, { itemIndexes: 'all', station: 'Bar', stations, now }), (e) => e.status === 400);
+});
+
+test('rail off: an order carrying waveProgress is treated as one ticket (no course rules)', () => {
+  const o = order(
+    [line('Soup', 1, { courseOrder: 1 }), line('Curry', 1, { courseOrder: 2 })],
+    { status: 'preparing', waveProgress: [{ courseOrder: 1, status: 'active' }, { courseOrder: 2, status: 'queued' }] },
+  );
+  const tapLater = applyDone(o, { itemIndexes: [1], now, rail: false });
+  assert.deepEqual(tapLater.items.map((i) => i.preparedQty), [0, 1]);
+  const r = applyDone(o, { itemIndexes: 'all', now, rail: false });
+  assert.equal(r.status, 'ready');
+  assert.deepEqual(r.waveProgress.map((w) => w.status), ['active', 'queued'], 'waves untouched');
+  // no wave at all is active — still tappable when rail is off
+  const noActive = { ...o, waveProgress: [{ courseOrder: 1, status: 'done_cooking' }, { courseOrder: 2, status: 'queued' }] };
+  assert.equal(applyDone(noActive, { itemIndexes: [1], now, rail: false }).items[1].preparedQty, 1);
+});
+
+test('rail off: undo ignores course state (no course_already_fired, waves untouched)', () => {
+  const fired = order([line('Soup', 1, { courseOrder: 1, preparedQty: 1 })],
+    { status: 'preparing', waveProgress: [{ courseOrder: 1, status: 'served' }, { courseOrder: 2, status: 'active' }] });
+  const r = applyUndo(fired, { itemIndexes: [0], now, rail: false });
+  assert.equal(r.items[0].preparedQty, 0);
+  assert.equal(r.waveProgress[0].status, 'served');
+  assert.throws(() => applyUndo(fired, { itemIndexes: [0], now, rail: true }), (e) => e.code === 'course_already_fired');
+});
