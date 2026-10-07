@@ -195,6 +195,68 @@ describe('cash envelope service', () => {
     assert.equal(after, before, 'depositedPaise must be untouched by voiding a deposit dated before the current startedAt');
   });
 
+  // Final review #3: voidDeposit voids the row first, then decrements. If the
+  // decrement throws, the row must be un-voided (so the void can be retried) and
+  // depositedPaise left untouched — otherwise the money is stranded for good.
+  it('void whose decrement fails leaves the deposit live and depositedPaise unchanged', async () => {
+    await svc.startEnvelope(r._id, { openingBalance: 300, startedAt: D('2026-10-01T00:00:00Z') });
+    const d = await svc.createDeposit(r._id, { amount: 120, recordedBy: {} });
+    const before = (await CashEnvelope.findOne({ restaurantId: r._id }).lean()).depositedPaise;
+    const originalUpdateOne = CashEnvelope.updateOne.bind(CashEnvelope);
+    CashEnvelope.updateOne = function (filter, update, options) {
+      if (update?.$inc?.depositedPaise < 0) return Promise.reject(new Error('write failed'));
+      return originalUpdateOne(filter, update, options);
+    };
+    try {
+      await assert.rejects(
+        svc.voidDeposit(r._id, String(d._id), { byName: 'O', reason: 'x' }),
+        (err) => err.status === 503 && /could not void/i.test(err.message),
+      );
+    } finally {
+      CashEnvelope.updateOne = originalUpdateOne;
+    }
+    const row = await EnvelopeDeposit.findById(d._id).lean();
+    assert.equal(row.voided.isVoided, false, 'the row must be live again');
+    assert.equal(row.voided.at, null);
+    assert.equal((await CashEnvelope.findOne({ restaurantId: r._id }).lean()).depositedPaise, before);
+    // ...and the retry now works.
+    await svc.voidDeposit(r._id, String(d._id), { byName: 'O', reason: 'retry' });
+    assert.equal((await svc.getEnvelope(r._id)).balance, 300);
+  });
+
+  // Final review #8: a duplicate-key on start means either live deposits exist
+  // (locked) or a concurrent FIRST start won — the messages must differ.
+  it('start losing to a concurrent first start says "just started", not "already has deposits"', async () => {
+    const originalUpdateOne = CashEnvelope.updateOne.bind(CashEnvelope);
+    let intercepted = false;
+    CashEnvelope.updateOne = async function (filter, update, options) {
+      if (!intercepted && options?.upsert) {
+        intercepted = true;
+        // The concurrent winner inserts first; our upsert then hits the unique index.
+        await CashEnvelope.create({ restaurantId: r._id, startedAt: D('2026-10-01T00:00:00Z'), openingBalance: 50, depositedPaise: 0 });
+        const e = new Error('E11000 duplicate key'); e.code = 11000; throw e;
+      }
+      return originalUpdateOne(filter, update, options);
+    };
+    try {
+      await assert.rejects(
+        svc.startEnvelope(r._id, { openingBalance: 100, startedAt: D('2026-10-01T00:00:00Z') }),
+        (err) => err.status === 409 && /just started/i.test(err.message),
+      );
+    } finally {
+      CashEnvelope.updateOne = originalUpdateOne;
+    }
+  });
+
+  it('start with live deposits still says "already has deposits"', async () => {
+    await svc.startEnvelope(r._id, { openingBalance: 300, startedAt: D('2026-10-01T00:00:00Z') });
+    await svc.createDeposit(r._id, { amount: 10, recordedBy: {} });
+    await assert.rejects(
+      svc.startEnvelope(r._id, { openingBalance: 999, startedAt: D('2026-10-01T00:00:00Z') }),
+      (err) => err.status === 409 && /already has deposits/i.test(err.message),
+    );
+  });
+
   it('future startedAt is refused', async () => {
     await assert.rejects(
       svc.startEnvelope(r._id, { openingBalance: 100, startedAt: D(Date.now() + 3600e3) }),

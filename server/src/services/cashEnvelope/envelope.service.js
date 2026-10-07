@@ -67,7 +67,11 @@ import CashEnvelope from '../../models/CashEnvelope.js';
  * is recoverable (not corrupting): `depositedPaise` should always equal the sum of
  * live `EnvelopeDeposit` rows dated `>= startedAt`, so a reconciliation pass can
  * recompute and correct it from that ground truth; it is not attempted
- * automatically here.
+ * automatically here. `voidDeposit` has the mirror-image window: it voids the row
+ * first, then decrements `depositedPaise`. A thrown error there is reversed (the
+ * row is un-voided so the void can be retried), but a crash between the two
+ * leaves `depositedPaise` too HIGH for a row that is already voided — the same
+ * reconciliation recomputes it.
  */
 export class EnvelopeError extends Error { constructor(status, message) { super(message); this.status = status; } }
 const P = (r) => Math.round((Number(r) || 0) * 100);
@@ -174,6 +178,15 @@ export async function startEnvelope(restaurantId, { openingBalance, startedAt } 
     );
   } catch (err) {
     if (err?.code === 11000) {
+      // The upsert inserted because the `depositedPaise: 0` filter missed, and the
+      // unique restaurantId index refused the insert. Two different causes: a live
+      // deposit exists (the real "locked" case), or a concurrent FIRST start
+      // inserted the doc a moment ago (depositedPaise still 0). Re-read to tell them
+      // apart so the second owner isn't told about deposits that don't exist.
+      const now = await loadEnvelope(restaurantId);
+      if (!(now.depositedPaise > 0)) {
+        throw new EnvelopeError(409, 'The envelope was just started — please refresh');
+      }
       throw new EnvelopeError(409, 'The envelope already has deposits — its starting amount can no longer change');
     }
     throw err;
@@ -254,13 +267,26 @@ export async function voidDeposit(restaurantId, id, { by, byName, reason } = {})
     { new: true },
   ).lean();
   if (!doc) throw new EnvelopeError(404, 'Deposit not found or already voided');
-  const env = await loadEnvelope(restaurantId);
-  // A deposit dated before the envelope's CURRENT startedAt belongs to a cycle
-  // that has since been reset (a restart only ever succeeds once every live
-  // deposit has already been voided back to zero) — it was never counted in
-  // the current depositedPaise total, so voiding it again must not touch it.
-  if (env.startedAt && new Date(doc.depositedAt) >= new Date(env.startedAt)) {
-    await CashEnvelope.updateOne({ restaurantId: rid }, { $inc: { depositedPaise: -P(doc.amount) } });
+  try {
+    const env = await loadEnvelope(restaurantId);
+    // A deposit dated before the envelope's CURRENT startedAt belongs to a cycle
+    // that has since been reset (a restart only ever succeeds once every live
+    // deposit has already been voided back to zero) — it was never counted in
+    // the current depositedPaise total, so voiding it again must not touch it.
+    if (env.startedAt && new Date(doc.depositedAt) >= new Date(env.startedAt)) {
+      await CashEnvelope.updateOne({ restaurantId: rid }, { $inc: { depositedPaise: -P(doc.amount) } });
+    }
+  } catch (err) {
+    // The row is already voided but its money was not given back. Leaving it that
+    // way strands depositedPaise for good: the row can't be voided again (it is
+    // already voided), so nothing would ever return the amount. Un-void the row
+    // (only if it is still the void WE wrote) so the owner can simply retry.
+    await EnvelopeDeposit.updateOne(
+      { _id: doc._id, restaurantId: rid, 'voided.isVoided': true, 'voided.at': doc.voided.at },
+      { $set: { voided: { isVoided: false, by: null, byName: '', at: null, reason: '' } } },
+    ).catch(() => {});
+    console.error('[cashEnvelope] void decrement failed, deposit un-voided:', err?.message || err);
+    throw new EnvelopeError(503, 'Could not void — please try again');
   }
   return doc;
 }
