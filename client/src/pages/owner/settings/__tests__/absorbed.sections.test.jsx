@@ -100,6 +100,17 @@ describe('KitchenAbsorbedSection', () => {
     );
     expect(screen.getByRole('button', { name: /save/i })).toBeInTheDocument();
   });
+
+  it('hides Smart KOT Rail and the auto-fire buffer input once flags.unifiedKds is on — they moved to Kitchen display', () => {
+    const unifiedKdsRestaurant = { ...baseRestaurant, flags: { unifiedKds: true } };
+    render(
+      <MemoryRouter>
+        <KitchenAbsorbedSection {...baseProps} restaurant={unifiedKdsRestaurant} />
+      </MemoryRouter>,
+    );
+    expect(screen.queryByRole('switch', { name: /smart kot rail/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/auto-fire delay/i)).not.toBeInTheDocument();
+  });
 });
 
 // ---------------------------------------------------------------------------

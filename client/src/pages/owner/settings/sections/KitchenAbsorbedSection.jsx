@@ -261,55 +261,61 @@ export default function KitchenAbsorbedSection({ restaurant, refetch, notify }) 
         </div>
       </Card>
 
-      {/* Smart KOT Rail */}
-      <Card className="mb-0">
-        <div className="flex items-center justify-between">
-          <div>
-            <h3 className="text-base font-semibold text-gray-900">Smart KOT Rail</h3>
-            <p className="mt-1 text-sm text-gray-500">
-              Orders auto-advance to preparing. Items grouped by course. Kitchen does one tap per
-              wave.
-            </p>
-          </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={railEnabled}
-            aria-label="Smart KOT Rail"
-            onClick={() => setRailEnabled((v) => !v)}
-            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 ${railEnabled ? 'bg-primary-600' : 'bg-gray-200'}`}
-          >
-            <span
-              className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${railEnabled ? 'translate-x-5' : 'translate-x-0'}`}
-            />
-          </button>
-        </div>
-      </Card>
+      {/* Smart KOT Rail + auto-fire delay moved to the "Kitchen display" section
+          (Course rail / Gap between courses) once flags.unifiedKds is on — that
+          section is the one place every kitchen-screen behaviour lives now. */}
+      {restaurant?.flags?.unifiedKds !== true && (
+        <>
+          <Card className="mb-0">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-semibold text-gray-900">Smart KOT Rail</h3>
+                <p className="mt-1 text-sm text-gray-500">
+                  Orders auto-advance to preparing. Items grouped by course. Kitchen does one tap per
+                  wave.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={railEnabled}
+                aria-label="Smart KOT Rail"
+                onClick={() => setRailEnabled((v) => !v)}
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 ${railEnabled ? 'bg-primary-600' : 'bg-gray-200'}`}
+              >
+                <span
+                  className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${railEnabled ? 'translate-x-5' : 'translate-x-0'}`}
+                />
+              </button>
+            </div>
+          </Card>
 
-      {/* Auto-fire delay is genuinely rail-only: it is the wait before firing the
-          next WAVE, and waves exist only on the rail. Stations are NOT — they drive
-          KOT printer routing and the station picker on every board — so the editor
-          below sits outside this gate. It used to be inside, which meant an owner
-          who had not turned the rail on could not define a station at all, with
-          nothing on screen to say that the rail toggle was what was hiding it. */}
-      {railEnabled && (
-        <Card title="Auto-fire delay" className="mb-0">
-          <p className="mb-3 text-sm text-gray-500">
-            After kitchen taps &quot;Done&quot; on a wave, how many minutes to wait before firing
-            the next course. This gives runners time to walk food to the table.
-          </p>
-          <div className="flex items-center gap-3">
-            <Input
-              type="number"
-              min="1"
-              max="15"
-              value={autoFireBuffer}
-              onChange={(e) => setAutoFireBuffer(e.target.value)}
-              className="w-24"
-            />
-            <span className="text-sm text-gray-600">minutes</span>
-          </div>
-        </Card>
+          {/* Auto-fire delay is genuinely rail-only: it is the wait before firing the
+              next WAVE, and waves exist only on the rail. Stations are NOT — they drive
+              KOT printer routing and the station picker on every board — so the editor
+              below sits outside this gate. It used to be inside, which meant an owner
+              who had not turned the rail on could not define a station at all, with
+              nothing on screen to say that the rail toggle was what was hiding it. */}
+          {railEnabled && (
+            <Card title="Auto-fire delay" className="mb-0">
+              <p className="mb-3 text-sm text-gray-500">
+                After kitchen taps &quot;Done&quot; on a wave, how many minutes to wait before firing
+                the next course. This gives runners time to walk food to the table.
+              </p>
+              <div className="flex items-center gap-3">
+                <Input
+                  type="number"
+                  min="1"
+                  max="15"
+                  value={autoFireBuffer}
+                  onChange={(e) => setAutoFireBuffer(e.target.value)}
+                  className="w-24"
+                />
+                <span className="text-sm text-gray-600">minutes</span>
+              </div>
+            </Card>
+          )}
+        </>
       )}
 
       {/* Outside the rail gate only where flags.kitchenBoardV2 is on. The editor

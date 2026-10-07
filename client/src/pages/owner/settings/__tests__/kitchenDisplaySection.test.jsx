@@ -1,0 +1,120 @@
+// The one "Kitchen display" settings page — every KDS board option in one place.
+// Spec: docs/superpowers/specs/2026-10-07-unified-kds-design.md §2.3
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+
+const patch = vi.fn(() => Promise.resolve({ data: {} }));
+vi.mock('../../../../api/axiosInstance.js', () => ({
+  default: {
+    patch: (...a) => patch(...a),
+    get: () => Promise.resolve({ data: {} }),
+    post: () => Promise.resolve({ data: {} }),
+  },
+}));
+
+import KitchenDisplaySection from '../sections/KitchenDisplaySection.jsx';
+
+beforeEach(() => patch.mockClear());
+
+function kitchenPayload() {
+  return patch.mock.calls[0][1].settings.kitchen;
+}
+
+const withEverything = {
+  settings: {
+    kitchen: {
+      mode: 'kds',
+      railModeEnabled: false,
+      autoFireBufferMinutes: 3,
+      stations: [{ name: 'Tandoor', courseOrders: [1], chefCount: 2 }],
+      kds: {
+        readyClearMinutes: 3,
+        batchSameItems: false,
+        stationSplit: true,
+        serveStep: false,
+      },
+    },
+  },
+};
+
+describe('KitchenDisplaySection', () => {
+  it('shows every KDS setting with current values', () => {
+    render(<KitchenDisplaySection restaurant={withEverything} refetch={vi.fn()} notify={vi.fn()} />);
+
+    expect(screen.getByRole('switch', { name: /kitchen display/i })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByLabelText(/ready disappears after/i)).toHaveValue(3);
+    expect(screen.getByRole('switch', { name: /batch same items/i })).toHaveAttribute('aria-checked', 'false');
+    expect(screen.getByRole('switch', { name: /course rail/i })).toHaveAttribute('aria-checked', 'false');
+    expect(screen.getByRole('switch', { name: /serve step/i })).toHaveAttribute('aria-checked', 'false');
+  });
+
+  it('turning batching on saves settings.kitchen.kds.batchSameItems only', async () => {
+    render(<KitchenDisplaySection restaurant={withEverything} refetch={vi.fn()} notify={vi.fn()} />);
+    await userEvent.click(screen.getByRole('switch', { name: /batch same items/i }));
+    await waitFor(() => expect(patch).toHaveBeenCalled());
+    expect(patch).toHaveBeenCalledWith('/restaurants/me', {
+      settings: { kitchen: { kds: { batchSameItems: true } } },
+    });
+  });
+
+  it('rail toggle saves railModeEnabled and shows the gap input when on', async () => {
+    render(<KitchenDisplaySection restaurant={withEverything} refetch={vi.fn()} notify={vi.fn()} />);
+    expect(screen.queryByLabelText(/gap between courses/i)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('switch', { name: /course rail/i }));
+    await waitFor(() => expect(patch).toHaveBeenCalled());
+    expect(patch).toHaveBeenCalledWith('/restaurants/me', {
+      settings: { kitchen: { railModeEnabled: true } },
+    });
+    expect(screen.getByLabelText(/gap between courses/i)).toBeInTheDocument();
+  });
+
+  it('Split by station is hidden when the store has no stations', () => {
+    const noStations = {
+      settings: {
+        kitchen: {
+          mode: 'kds',
+          stations: [],
+          kds: { readyClearMinutes: 3, batchSameItems: false, stationSplit: true, serveStep: false },
+        },
+      },
+    };
+    render(<KitchenDisplaySection restaurant={noStations} refetch={vi.fn()} notify={vi.fn()} />);
+    expect(screen.queryByRole('switch', { name: /split by station/i })).not.toBeInTheDocument();
+  });
+
+  it('shows Split by station when the store has stations', () => {
+    render(<KitchenDisplaySection restaurant={withEverything} refetch={vi.fn()} notify={vi.fn()} />);
+    expect(screen.getByRole('switch', { name: /split by station/i })).toBeInTheDocument();
+  });
+
+  it('ready minutes outside 1-60 is not sent and shows a message', async () => {
+    render(<KitchenDisplaySection restaurant={withEverything} refetch={vi.fn()} notify={vi.fn()} />);
+    const input = screen.getByLabelText(/ready disappears after/i);
+    fireEvent.change(input, { target: { value: '65' } });
+    fireEvent.blur(input);
+    await waitFor(() => expect(screen.getByText(/between 1 and 60/i)).toBeInTheDocument());
+    expect(patch).not.toHaveBeenCalled();
+  });
+
+  it('hides the ready-minutes row when Serve step is on', () => {
+    const serveStepOn = {
+      settings: {
+        kitchen: {
+          mode: 'kds',
+          stations: [],
+          kds: { readyClearMinutes: 3, batchSameItems: false, stationSplit: true, serveStep: true },
+        },
+      },
+    };
+    render(<KitchenDisplaySection restaurant={serveStepOn} refetch={vi.fn()} notify={vi.fn()} />);
+    expect(screen.queryByLabelText(/ready disappears after/i)).not.toBeInTheDocument();
+  });
+
+  it('KDS off saves mode kot_only', async () => {
+    render(<KitchenDisplaySection restaurant={withEverything} refetch={vi.fn()} notify={vi.fn()} />);
+    await userEvent.click(screen.getByRole('switch', { name: /kitchen display/i }));
+    await waitFor(() => expect(patch).toHaveBeenCalled());
+    expect(kitchenPayload().mode).toBe('kot_only');
+  });
+});

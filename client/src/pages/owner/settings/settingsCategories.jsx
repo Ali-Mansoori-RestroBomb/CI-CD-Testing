@@ -58,6 +58,7 @@ import KioskSettingsSection from './sections/KioskSettingsSection.jsx';
 import WebAddressSection from './sections/WebAddressSection.jsx';
 import BusinessPageSection from './sections/BusinessPageSection.jsx';
 import KdsScreensSection from './sections/KdsScreensSection.jsx';
+import KitchenDisplaySection from './sections/KitchenDisplaySection.jsx';
 import HrSelfMarkingSection from './sections/HrSelfMarkingSection.jsx';
 
 // ---------------------------------------------------------------------------
@@ -574,6 +575,16 @@ export const SETTINGS_CATEGORIES = [
         gate: (r) => r?.flags?.tvKds === true,
         render: ({ restaurant, notify }) => (
           <KdsScreensSection restaurant={restaurant} notify={notify} />
+        ),
+      },
+      {
+        // The ONE place every kitchen-screen behaviour lives (spec 2026-10-07-unified-kds).
+        // Gated like every new section: flags.unifiedKds, Sip & Kush first.
+        id: 'kitchen-display',
+        label: 'Kitchen display',
+        gate: (r) => r?.flags?.unifiedKds === true,
+        render: ({ restaurant, refetch, notify }) => (
+          <KitchenDisplaySection restaurant={restaurant} refetch={refetch} notify={notify} />
         ),
       },
     ],
