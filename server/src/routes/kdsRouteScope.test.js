@@ -113,6 +113,32 @@ describe('KDS device route scope', () => {
     assertAllowed(res, 'POST /orders/mark-cafe-items-done');
   });
 
+  // Unified kitchen board (flags.unifiedKds) tap routes. The flag is off on this
+  // restaurant, so the handler itself answers 404 `unified_kds_off` — that is
+  // still "the door opened": device auth never 401/403'd a paired screen.
+  test('the board can tap done on a ticket', async () => {
+    const order = await makeOrder('received');
+    const res = await auth(
+      request(app).post(`/api/v1/restaurants/${restaurant._id}/orders/${order._id}/kds/done`).send({ itemIndexes: [0] })
+    );
+    assertAllowed(res, 'POST /orders/:orderId/kds/done');
+  });
+
+  test('the board can tap done-many', async () => {
+    const res = await auth(
+      request(app).post(`/api/v1/restaurants/${restaurant._id}/orders/kds/done-many`).send({ entries: [] })
+    );
+    assertAllowed(res, 'POST /orders/kds/done-many');
+  });
+
+  test('the board can tap undo', async () => {
+    const order = await makeOrder('ready', { readyAt: new Date() });
+    const res = await auth(
+      request(app).post(`/api/v1/restaurants/${restaurant._id}/orders/${order._id}/kds/undo`).send({ itemIndexes: [0] })
+    );
+    assertAllowed(res, 'POST /orders/:orderId/kds/undo');
+  });
+
   test('the board can mark a wave done for a batch', async () => {
     const res = await auth(
       request(app).post(`/api/v1/restaurants/${restaurant._id}/orders/wave-done-batch`).send({ orderIds: [], courseOrder: 1 })

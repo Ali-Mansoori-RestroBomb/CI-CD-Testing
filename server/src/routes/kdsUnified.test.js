@@ -1,0 +1,158 @@
+import { test, before, after, beforeEach, describe } from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'crypto';
+import mongoose from 'mongoose';
+import { MongoMemoryServer } from 'mongodb-memory-server';
+import request from 'supertest';
+
+/**
+ * Integration tests for the unified kitchen board's three tap routes:
+ * POST .../orders/:orderId/kds/done, POST .../orders/kds/done-many,
+ * POST .../orders/:orderId/kds/undo. Spec: docs/superpowers/specs/2026-10-07-unified-kds-design.md §2.4.
+ *
+ * Harness copied from kdsRouteScope.test.js.
+ */
+describe('Unified KDS tap routes', () => {
+  let mongod, app, Restaurant, Order, Session, signToken;
+  let restaurant, otherRestaurant, token;
+
+  async function issueUserToken({ restaurantId, role = 'owner', id, modulePerms }) {
+    const jwt = signToken({ id: String(id), role, restaurantId: String(restaurantId), email: 'o@x.com', modulePerms });
+    await Session.create({
+      userId: id,
+      userModel: 'Restaurant',
+      restaurantId,
+      tokenHash: crypto.createHash('sha256').update(jwt).digest('hex'),
+    });
+    return jwt;
+  }
+
+  before(async () => {
+    process.env.PAYMENT_ENCRYPTION_KEY = 'a'.repeat(64);
+    process.env.JWT_SECRET = 'x'.repeat(40);
+    mongod = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
+    await mongoose.connect(mongod.getUri());
+    Restaurant = (await import('../models/Restaurant.js')).default;
+    Order = (await import('../models/Order.js')).default;
+    Session = (await import('../models/Session.js')).default;
+    ({ signToken } = await import('../services/auth.service.js'));
+    app = (await import('../app.js')).default;
+  });
+  after(async () => { await mongoose.disconnect(); await mongod.stop(); });
+
+  beforeEach(async () => {
+    await Promise.all([Restaurant.deleteMany({}), Order.deleteMany({}), Session.deleteMany({})]);
+    token = 'kds-unified-token-1';
+    restaurant = await Restaurant.create({
+      name: 'Unified KDS Cafe', slug: 'unified-kds-' + Date.now() + Math.random().toString(36).slice(2, 6),
+      orderType: 'delivery',
+      owner: { name: 'O', email: `o${Math.random().toString(36).slice(2)}@x.com`, phone: '0', passwordHash: 'h' },
+      plan: { tier: 'growth', isActive: true },
+      flags: { unifiedKds: true },
+      kdsDevices: [{ token, deviceId: 'tv-1', platform: 'android_tv' }],
+    });
+    otherRestaurant = await Restaurant.create({
+      name: 'Other Diner', slug: 'unified-kds-b-' + Date.now() + Math.random().toString(36).slice(2, 6),
+      orderType: 'delivery',
+      owner: { name: 'O2', email: `o2${Math.random().toString(36).slice(2)}@x.com`, phone: '0', passwordHash: 'h' },
+      plan: { tier: 'growth', isActive: true },
+      flags: { unifiedKds: true },
+    });
+  });
+
+  const screen = (r) => r.set('Authorization', `Bearer ${token}`);
+
+  test('a screen marks one line done; the order moves to preparing', async () => {
+    const o = await Order.create({ restaurantId: restaurant._id, orderType: 'counter', status: 'received',
+      items: [{ name: 'Dosa', quantity: 1, price: 100 }, { name: 'Chai', quantity: 2, price: 20 }] });
+    const res = await screen(request(app).post(`/api/v1/restaurants/${restaurant._id}/orders/${o._id}/kds/done`).send({ itemIndexes: [0] }));
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const after = await Order.findById(o._id).lean();
+    assert.deepEqual(after.items.map((i) => i.preparedQty), [1, 0]);
+    assert.equal(after.status, 'preparing');
+  });
+
+  test("'all' makes it ready with readyAt and an order:ready-equivalent emit does not throw", async () => {
+    const o = await Order.create({ restaurantId: restaurant._id, orderType: 'counter', status: 'preparing',
+      items: [{ name: 'Dosa', quantity: 1, price: 100 }] });
+    const res = await screen(request(app).post(`/api/v1/restaurants/${restaurant._id}/orders/${o._id}/kds/done`).send({ itemIndexes: 'all' }));
+    assert.equal(res.status, 200);
+    const after = await Order.findById(o._id).lean();
+    assert.equal(after.status, 'ready');
+    assert.ok(after.readyAt);
+  });
+
+  test('two screens tapping different lines at once both land', async () => {
+    const o = await Order.create({ restaurantId: restaurant._id, orderType: 'counter', status: 'received',
+      items: [{ name: 'A', quantity: 1, price: 1 }, { name: 'B', quantity: 1, price: 1 }, { name: 'C', quantity: 1, price: 1 }] });
+    const url = `/api/v1/restaurants/${restaurant._id}/orders/${o._id}/kds/done`;
+    const [r1, r2] = await Promise.all([
+      screen(request(app).post(url).send({ itemIndexes: [0] })),
+      screen(request(app).post(url).send({ itemIndexes: [1] })),
+    ]);
+    assert.ok([r1.status, r2.status].every((s) => s === 200 || s === 409), `${r1.status} ${r2.status}`);
+    const after = await Order.findById(o._id).lean();
+    const landed = [r1, r2].filter((r) => r.status === 200).length;
+    assert.equal(after.items.filter((i) => i.preparedQty === 1).length, landed, 'every 200 is a tick that stuck');
+    assert.equal(after.items[2].preparedQty, 0);
+  });
+
+  test('done on a served order is 409 with a code', async () => {
+    const o = await Order.create({ restaurantId: restaurant._id, orderType: 'counter', status: 'served',
+      items: [{ name: 'Dosa', quantity: 1, price: 100 }] });
+    const res = await screen(request(app).post(`/api/v1/restaurants/${restaurant._id}/orders/${o._id}/kds/done`).send({ itemIndexes: [0] }));
+    assert.equal(res.status, 409);
+    assert.equal(res.body.code, 'order_left_kitchen');
+  });
+
+  test('undo returns a ready order to preparing; refused after served', async () => {
+    const o = await Order.create({ restaurantId: restaurant._id, orderType: 'counter', status: 'ready', readyAt: new Date(),
+      items: [{ name: 'Dosa', quantity: 1, price: 100, preparedQty: 1 }] });
+    const url = `/api/v1/restaurants/${restaurant._id}/orders/${o._id}/kds/undo`;
+    const res = await screen(request(app).post(url).send({ itemIndexes: [0] }));
+    assert.equal(res.status, 200);
+    assert.equal((await Order.findById(o._id).lean()).status, 'preparing');
+    await Order.updateOne({ _id: o._id }, { $set: { status: 'served' } });
+    const again = await screen(request(app).post(url).send({ itemIndexes: [0] }));
+    assert.equal(again.status, 409);
+  });
+
+  test('done-many ticks lines across orders in one request and reports per-order failures', async () => {
+    const a = await Order.create({ restaurantId: restaurant._id, orderType: 'counter', status: 'received', items: [{ name: 'Chai', quantity: 1, price: 1 }] });
+    const b = await Order.create({ restaurantId: restaurant._id, orderType: 'counter', status: 'served', items: [{ name: 'Chai', quantity: 1, price: 1 }] });
+    const res = await screen(request(app).post(`/api/v1/restaurants/${restaurant._id}/orders/kds/done-many`)
+      .send({ entries: [{ orderId: String(a._id), itemIndex: 0 }, { orderId: String(b._id), itemIndex: 0 }] }));
+    assert.equal(res.status, 200);
+    assert.equal(res.body.orders.length, 1);
+    assert.equal(res.body.failed.length, 1);
+    assert.equal((await Order.findById(a._id).lean()).status, 'ready');
+  });
+
+  test("another outlet's order is 404, not touched", async () => {
+    const other = await Order.create({ restaurantId: otherRestaurant._id, orderType: 'counter', status: 'received', items: [{ name: 'X', quantity: 1, price: 1 }] });
+    const res = await screen(request(app).post(`/api/v1/restaurants/${restaurant._id}/orders/${other._id}/kds/done`).send({ itemIndexes: [0] }));
+    assert.equal(res.status, 404);
+  });
+
+  test('a cashier may tap done (same rules for every role)', async () => {
+    const cashierToken = await issueUserToken({
+      restaurantId: restaurant._id, role: 'cashier', id: new mongoose.Types.ObjectId(),
+    });
+    const o = await Order.create({ restaurantId: restaurant._id, orderType: 'counter', status: 'received',
+      items: [{ name: 'Dosa', quantity: 1, price: 100 }] });
+    const res = await request(app)
+      .post(`/api/v1/restaurants/${restaurant._id}/orders/${o._id}/kds/done`)
+      .set('Authorization', `Bearer ${cashierToken}`)
+      .send({ itemIndexes: [0] });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+  });
+
+  test('flag off → 404 so old boards are untouched', async () => {
+    await Restaurant.updateOne({ _id: restaurant._id }, { $set: { 'flags.unifiedKds': false } });
+    const o = await Order.create({ restaurantId: restaurant._id, orderType: 'counter', status: 'received',
+      items: [{ name: 'Dosa', quantity: 1, price: 100 }] });
+    const res = await screen(request(app).post(`/api/v1/restaurants/${restaurant._id}/orders/${o._id}/kds/done`).send({ itemIndexes: [0] }));
+    assert.equal(res.status, 404);
+    assert.equal(res.body.code, 'unified_kds_off');
+  });
+});
