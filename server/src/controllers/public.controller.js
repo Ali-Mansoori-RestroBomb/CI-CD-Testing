@@ -872,7 +872,7 @@ export async function getPublicMenu(req, res, next) {
       // disabled presets are not the customer's business.
       autoCharges: (restaurant.settings?.charges || [])
         .filter((c) => c && c.enabled !== false && c.autoApplyTo && c.autoApplyTo !== 'none')
-        .map((c) => ({ name: c.name, type: c.type, value: c.value, autoApplyTo: c.autoApplyTo })),
+        .map((c) => ({ name: c.name, type: c.type, value: c.value, autoApplyTo: c.autoApplyTo, ...(c.type === 'slab' ? { slabs: c.slabs || [] } : {}) })),
       takeawayEnabled: restaurant.settings?.takeawayEnabled ?? false,
       segment: restaurant.segment ?? null,
       rush,

@@ -210,11 +210,19 @@ export async function patchMe(req, res, next) {
       // see a field it posted silently reappear in the response as if saved.
       delete incoming.cashEnvelope;
       if (Array.isArray(incoming.charges)) {
+        // A slab preset carries its own amounts; keep only numeric rows, sorted.
+        const cleanSlabs = (rows) => (Array.isArray(rows) ? rows : [])
+          .map((x) => ({ upTo: Number(x?.upTo), amount: Number(x?.amount) }))
+          .filter((x) => Number.isFinite(x.upTo) && x.upTo > 0 && Number.isFinite(x.amount) && x.amount >= 0)
+          .sort((a, b) => a.upTo - b.upTo);
         incoming.charges = incoming.charges
           .filter((c) => c && typeof c.name === 'string' && c.name.trim()
-            && ['flat', 'percent'].includes(c.type) && Number.isFinite(Number(c.value)))
+            && (['flat', 'percent'].includes(c.type) ? Number.isFinite(Number(c.value))
+              : c.type === 'slab' && cleanSlabs(c.slabs).length > 0))
           .map((c) => ({
-            name: c.name.trim(), type: c.type, value: Number(c.value),
+            name: c.name.trim(), type: c.type,
+            value: c.type === 'slab' ? 0 : Number(c.value),
+            ...(c.type === 'slab' ? { slabs: cleanSlabs(c.slabs) } : {}),
             autoApplyTo: ['none', 'takeaway', 'delivery', 'dine_in', 'all'].includes(c.autoApplyTo) ? c.autoApplyTo : 'none',
             enabled: c.enabled !== false,
           }));

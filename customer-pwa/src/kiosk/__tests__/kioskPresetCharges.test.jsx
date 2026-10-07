@@ -18,6 +18,15 @@ describe('kioskPresetCharges', () => {
     expect(kioskPresetCharges([PACKAGING], true, 333)).toEqual([{ name: 'Packaging', amount: 33.3 }]);
   });
 
+  it('slab presets pick the amount by subtotal, like the server (utils/presetCharges.js)', () => {
+    const slabs = [{ upTo: 100, amount: 10 }, { upTo: 150, amount: 15 }, { upTo: 2000, amount: 100 }];
+    const auto = [{ name: 'Packaging', type: 'slab', value: 0, slabs, autoApplyTo: 'takeaway' }];
+    expect(kioskPresetCharges(auto, true, 100)).toEqual([{ name: 'Packaging', amount: 10 }]);
+    expect(kioskPresetCharges(auto, true, 101)).toEqual([{ name: 'Packaging', amount: 15 }]);
+    expect(kioskPresetCharges(auto, true, 3000)).toEqual([{ name: 'Packaging', amount: 100 }]);
+    expect(kioskPresetCharges(auto, false, 120)).toEqual([]);
+  });
+
   it('nothing configured → no charges', () => {
     expect(kioskPresetCharges(undefined, true, 200)).toEqual([]);
   });

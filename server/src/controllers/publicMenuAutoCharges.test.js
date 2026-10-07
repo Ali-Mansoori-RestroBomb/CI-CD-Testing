@@ -54,6 +54,12 @@ describe('getPublicMenu — autoCharges', () => {
     assert.deepEqual(body.autoCharges, [{ name: 'Packaging', type: 'percent', value: 10, autoApplyTo: 'takeaway' }]);
   });
 
+  it('a slab preset carries its slabs so the kiosk can price it', async () => {
+    const slabs = [{ upTo: 100, amount: 10 }, { upTo: 2000, amount: 100 }];
+    const body = await menuFor([{ name: 'Packaging', type: 'slab', value: 0, slabs, autoApplyTo: 'takeaway', enabled: true }]);
+    assert.deepEqual(body.autoCharges, [{ name: 'Packaging', type: 'slab', value: 0, autoApplyTo: 'takeaway', slabs }]);
+  });
+
   it('is an empty list when the outlet has none', async () => {
     const body = await menuFor([]);
     assert.deepEqual(body.autoCharges, []);

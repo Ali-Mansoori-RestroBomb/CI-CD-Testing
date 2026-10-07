@@ -570,8 +570,17 @@ const RestaurantSchema = new Schema(
         type: [{
           _id: false,
           name: { type: String, required: true },
-          type: { type: String, enum: ['flat', 'percent'], default: 'flat' },
+          type: { type: String, enum: ['flat', 'percent', 'slab'], default: 'flat' },
           value: { type: Number, required: true },
+          /**
+           * type 'slab': a fixed amount picked by the item subtotal (Benne Podi's
+           * packaging card, "1–100 → ₹10 … 901–2000 → ₹100"). Sorted by upTo;
+           * see utils/presetCharges.js slabAmount. `value` is 0 for a slab.
+           */
+          slabs: {
+            type: [{ _id: false, upTo: { type: Number, required: true }, amount: { type: Number, required: true } }],
+            default: undefined,
+          },
           autoApplyTo: { type: String, enum: ['none', 'takeaway', 'delivery', 'dine_in', 'all'], default: 'none' },
           enabled: { type: Boolean, default: true },
         }],

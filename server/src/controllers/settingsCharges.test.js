@@ -27,4 +27,22 @@ describe('patchMe charges + billLayout', () => {
     const fresh = await Restaurant.findById(r._id).lean();
     assert.equal((fresh.settings.charges || []).length, 0);
   });
+  test('saves a slab preset with its slabs sorted, numbers only', async () => {
+    const r = await Restaurant.create({ name: 'R3', owner: { name: 'O', email: 'o3@x.c', phone: '3', passwordHash: 'h' }, segment: 'cafe' });
+    const req = { user: { restaurantId: r._id.toString() }, body: { settings: { charges: [{
+      name: 'Packaging', type: 'slab', autoApplyTo: 'takeaway',
+      slabs: [{ upTo: '150', amount: 15 }, { upTo: 100, amount: '10' }, { upTo: 'x', amount: 5 }],
+    }] } } };
+    await patchMe(req, res(), (e) => { if (e) throw e; });
+    const c = (await Restaurant.findById(r._id).lean()).settings.charges[0];
+    assert.equal(c.type, 'slab');
+    assert.equal(c.value, 0);
+    assert.deepEqual(c.slabs, [{ upTo: 100, amount: 10 }, { upTo: 150, amount: 15 }]);
+  });
+  test('a slab preset with no usable slabs is dropped', async () => {
+    const r = await Restaurant.create({ name: 'R4', owner: { name: 'O', email: 'o4@x.c', phone: '4', passwordHash: 'h' }, segment: 'cafe' });
+    const req = { user: { restaurantId: r._id.toString() }, body: { settings: { charges: [{ name: 'Packaging', type: 'slab', slabs: [] }] } } };
+    await patchMe(req, res(), (e) => { if (e) throw e; });
+    assert.equal(((await Restaurant.findById(r._id).lean()).settings.charges || []).length, 0);
+  });
 });
