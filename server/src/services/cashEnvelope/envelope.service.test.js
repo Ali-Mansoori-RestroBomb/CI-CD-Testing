@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 
-let mongod, Restaurant, ShiftReport, EnvelopeDeposit, svc;
+let mongod, Restaurant, ShiftReport, EnvelopeDeposit, CashEnvelope, svc;
 const D = (s) => new Date(s);
 
 describe('cash envelope service', () => {
@@ -13,11 +13,16 @@ describe('cash envelope service', () => {
     Restaurant = (await import('../../models/Restaurant.js')).default;
     ShiftReport = (await import('../../models/ShiftReport.js')).default;
     EnvelopeDeposit = (await import('../../models/EnvelopeDeposit.js')).default;
+    CashEnvelope = (await import('../../models/CashEnvelope.js')).default;
     svc = await import('./envelope.service.js');
+    // The unique restaurantId index backs the 409-on-restart-with-live-deposits
+    // guarantee and the three-concurrent-deposits test below — build it up front
+    // rather than relying on Mongoose's lazy background index build.
+    await CashEnvelope.init();
   });
   after(async () => { await mongoose.disconnect(); await mongod.stop(); });
   beforeEach(async () => {
-    await Promise.all([Restaurant, ShiftReport, EnvelopeDeposit].map((M) => M.deleteMany({})));
+    await Promise.all([Restaurant, ShiftReport, EnvelopeDeposit, CashEnvelope].map((M) => M.deleteMany({})));
     r = await Restaurant.create({ name: 'R', owner: { name: 'O', email: `o${Date.now()}@t.com`, phone: '9', passwordHash: 'h' }, flags: { cashEnvelope: true } });
   });
   const close = (closedAt, actual, expected, retainedFloat) => ShiftReport.create({
@@ -62,5 +67,78 @@ describe('cash envelope service', () => {
 
   it('not started → deposit refused', async () => {
     await assert.rejects(svc.createDeposit(r._id, { amount: 1, recordedBy: {} }), (err) => err.status === 400 && /start/i.test(err.message));
+  });
+
+  // Fix round 1 — hole 1: a claim→create window let a THIRD racer slip through
+  // the old rev scheme. Three deposits of 40 against a balance of 100 can fit
+  // at most two (40+40=80<=100, +40=120>100); the live-depositedPaise claim
+  // must stop exactly one of the three, however they interleave.
+  it('three concurrent deposits: at most two of three fit, balance never negative', async () => {
+    await svc.startEnvelope(r._id, { openingBalance: 100, startedAt: D('2026-10-01T00:00:00Z') });
+    const res = await Promise.allSettled([
+      svc.createDeposit(r._id, { amount: 40, recordedBy: {} }),
+      svc.createDeposit(r._id, { amount: 40, recordedBy: {} }),
+      svc.createDeposit(r._id, { amount: 40, recordedBy: {} }),
+    ]);
+    const fulfilled = res.filter((x) => x.status === 'fulfilled').length;
+    assert.ok(fulfilled <= 2, `at most two of three 40s fit in 100, got ${fulfilled}`);
+    const rejected = res.filter((x) => x.status === 'rejected');
+    for (const x of rejected) assert.equal(x.reason.status, 400);
+    const e = await svc.getEnvelope(r._id);
+    assert.ok(e.balance >= 0, 'balance must never go negative');
+    assert.equal(e.balance, 100 - fulfilled * 40);
+  });
+
+  // Fix round 1 — hole 3: startEnvelope used to do exists() then an
+  // unconditional update, so a deposit landing in between left the start
+  // changed after a live deposit. Racing a deposit against a same-opening-
+  // balance restart: whichever wins, the other must consistently fail/refuse,
+  // and the live balance must never go negative.
+  it('deposit and startEnvelope racing: never both a live deposit and a changed start left inconsistent', async () => {
+    await svc.startEnvelope(r._id, { openingBalance: 1000, startedAt: D('2026-10-01T00:00:00Z') });
+    const newStart = D('2026-10-05T00:00:00Z');
+    const [depositRes, startRes] = await Promise.allSettled([
+      svc.createDeposit(r._id, { amount: 800, recordedBy: {} }),
+      svc.startEnvelope(r._id, { openingBalance: 1000, startedAt: newStart }),
+    ]);
+    const e = await svc.getEnvelope(r._id);
+    assert.ok(e.balance >= 0, 'balance must never go negative');
+    if (startRes.status === 'fulfilled') {
+      assert.equal(new Date(e.startedAt).getTime(), newStart.getTime(), 'start really took effect');
+    } else {
+      assert.equal(startRes.reason.status, 409, 'a losing restart must be refused, not silently ignored');
+    }
+    if (depositRes.status === 'fulfilled') {
+      assert.equal(e.balance, 1000 - 800);
+    }
+  });
+
+  // Fix round 1 — voidDeposit must not decrement depositedPaise for a deposit
+  // that belongs to a cycle a restart has since reset (a restart only ever
+  // succeeds once every live deposit has already been voided to zero, so by
+  // the time startedAt moves forward past an old deposit's date, that deposit
+  // is either already voided or was never counted toward the NEW cycle).
+  it('void of a deposit dated before a restart does not touch depositedPaise', async () => {
+    await svc.startEnvelope(r._id, { openingBalance: 100, startedAt: D('2026-09-01T00:00:00Z') });
+    const d1 = await svc.createDeposit(r._id, { amount: 40, depositedAt: D('2026-09-02T00:00:00Z'), recordedBy: {} });
+    // Simulate a later restart directly (svc.startEnvelope would correctly
+    // refuse this with 409 while d1 is still live) to exercise the guard.
+    await CashEnvelope.updateOne({ restaurantId: r._id }, { $set: { startedAt: D('2026-10-01T00:00:00Z'), openingBalance: 500 } });
+    const before = (await CashEnvelope.findOne({ restaurantId: r._id }).lean()).depositedPaise;
+    await svc.voidDeposit(r._id, String(d1._id), { byName: 'O', reason: 'old cycle' });
+    const after = (await CashEnvelope.findOne({ restaurantId: r._id }).lean()).depositedPaise;
+    assert.equal(after, before, 'depositedPaise must be untouched by voiding a deposit dated before the current startedAt');
+  });
+
+  it('future startedAt is refused', async () => {
+    await assert.rejects(
+      svc.startEnvelope(r._id, { openingBalance: 100, startedAt: D(Date.now() + 3600e3) }),
+      (err) => err.status === 400,
+    );
+  });
+
+  it('getEnvelope with an invalid `from` is refused', async () => {
+    await svc.startEnvelope(r._id, { openingBalance: 100, startedAt: D('2026-10-01T00:00:00Z') });
+    await assert.rejects(svc.getEnvelope(r._id, { from: 'not-a-date' }), (err) => err.status === 400);
   });
 });

@@ -207,13 +207,6 @@ const RestaurantSchema = new Schema(
         refund: { type: String, default: '' },
         delivery: { type: String, default: '' },
       },
-      /** Cash envelope (flags.cashEnvelope): where the count starts. See services/cashEnvelope. */
-      cashEnvelope: {
-        startedAt: { type: Date, default: null },
-        openingBalance: { type: Number, default: 0 },
-        /** Bumped on every deposit/void so concurrent deposits serialize (see envelope.service). */
-        rev: { type: Number, default: 0 },
-      },
       whatsappOrderAlerts: { type: Boolean, default: false },
       whatsapp: {
         ebillEnabled: { type: Boolean, default: false },

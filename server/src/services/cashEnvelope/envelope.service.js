@@ -2,13 +2,47 @@ import mongoose from 'mongoose';
 import Restaurant from '../../models/Restaurant.js';
 import ShiftReport from '../../models/ShiftReport.js';
 import EnvelopeDeposit from '../../models/EnvelopeDeposit.js';
+import CashEnvelope from '../../models/CashEnvelope.js';
 
 /**
  * Cash envelope: cash moved out of the drawer at close (counted − float kept) waits
  * here until it is deposited at the bank. Additions are DERIVED from closed shifts;
  * deposits are EnvelopeDeposit rows. Spec: docs/superpowers/specs/2026-10-07-cash-envelope-design.md
- * Concurrency: every deposit/void bumps settings.cashEnvelope.rev with a conditional
- * update, so two deposits racing for the last rupees serialize (one gets 409).
+ *
+ * Concurrency (fix round 1 — the original design kept `startedAt`/`openingBalance`/
+ * a `rev` counter on `Restaurant.settings.cashEnvelope` and had createDeposit do a
+ * separate "claim the rev" updateOne before `EnvelopeDeposit.create`. That had three
+ * holes: (1) a third deposit could read the claimed rev in the window between the
+ * claim and the create and still land, overdrawing the envelope; (2) `patchMe` sets
+ * the WHOLE `settings` subdocument from an earlier read, so any unrelated settings
+ * save racing a deposit/void/start could write back a stale rev/startedAt/
+ * openingBalance; (3) `startEnvelope` did an `exists()` check then an unconditional
+ * update, so a deposit landing in between left the start changed after a live
+ * deposit. All three are fixed by moving the counter OFF Restaurant entirely into
+ * `CashEnvelope`, a one-doc-per-outlet collection with a unique `restaurantId`:
+ *   - `createDeposit` claims its money with a SINGLE atomic `updateOne` whose
+ *     filter checks `depositedPaise <= openingBalance + additions − amount` against
+ *     the LIVE document at the instant MongoDB applies the update (not a value read
+ *     earlier) — so N deposits racing each see the PREVIOUS one's live effect,
+ *     closing the claim→create window that hole (1) exploited. `openingBalance`/
+ *     `additions` are read once up front; that's fine for `depositedPaise` (the only
+ *     field being raced over with itself) and conservative for `additions` (closed
+ *     shifts only ever add to it), but see `startEnvelope` below for the one case
+ *     this snapshot doesn't cover.
+ *   - There is no `Restaurant.settings` involvement at all any more, so hole (2) is
+ *     moot — nothing outside this file ever writes `CashEnvelope`.
+ *   - `startEnvelope` upserts with filter `{ restaurantId, depositedPaise: 0 }`: a
+ *     restart can only succeed while NO live deposit exists (every deposit must be
+ *     voided back to zero first), and the collection's unique index on
+ *     `restaurantId` turns a losing concurrent attempt into a duplicate-key error
+ *     this module reports as 409. Residual edge case, by design rather than
+ *     oversight: `createDeposit`'s `openingBalance` snapshot is read before its
+ *     atomic claim, so a `startEnvelope` call that changes `openingBalance` (not
+ *     just `startedAt`) in the narrow window between that read and the claim is not
+ *     reflected in the claim's threshold. Restarting the envelope is a rare,
+ *     deliberate, owner-only action — not a routine op expected to race with a
+ *     teller's deposit — and `getEnvelope`/a retry always reports the true, live
+ *     balance afterwards.
  */
 export class EnvelopeError extends Error { constructor(status, message) { super(message); this.status = status; } }
 const P = (r) => Math.round((Number(r) || 0) * 100);
@@ -16,6 +50,17 @@ const R = (p) => Math.round(p) / 100;
 const oid = (v) => {
   if (!mongoose.Types.ObjectId.isValid(String(v))) throw new EnvelopeError(400, 'Invalid id');
   return new mongoose.Types.ObjectId(String(v));
+};
+/** ₹300 / ₹300.01 — no trailing ".00" for whole rupees. */
+const money = (paise) => {
+  const amount = R(paise);
+  return amount.toLocaleString('en-IN', { minimumFractionDigits: amount % 1 ? 2 : 0, maximumFractionDigits: 2 });
+};
+const asDate = (v, label) => {
+  if (v === undefined || v === null || v === '') return undefined;
+  const d = v instanceof Date ? v : new Date(v);
+  if (Number.isNaN(d.getTime())) throw new EnvelopeError(400, `Invalid ${label} date`);
+  return d;
 };
 
 export function envelopeAddition(shift) {
@@ -25,44 +70,54 @@ export function envelopeAddition(shift) {
   return R(Math.max(0, P(base) - P(shift.retainedFloat)));
 }
 
-async function loadSettings(restaurantId) {
-  const r = await Restaurant.findById(oid(restaurantId)).select('flags.cashEnvelope settings.cashEnvelope').lean();
+async function isEnabled(restaurantId) {
+  const r = await Restaurant.findById(oid(restaurantId)).select('flags.cashEnvelope').lean();
   if (!r) throw new EnvelopeError(404, 'Restaurant not found');
-  return { enabled: r.flags?.cashEnvelope === true, s: r.settings?.cashEnvelope || {} };
+  return r.flags?.cashEnvelope === true;
 }
 
-async function balancePaise(restaurantId, s) {
-  if (!s.startedAt) return 0;
-  const rid = oid(restaurantId);
-  const [closes, deps] = await Promise.all([
-    ShiftReport.find({ restaurantId: rid, status: 'closed', closedAt: { $gte: s.startedAt }, retainedFloat: { $ne: null } })
-      .select('retainedFloat paymentSummary.cash').lean(),
-    EnvelopeDeposit.aggregate([
-      { $match: { restaurantId: rid, 'voided.isVoided': { $ne: true }, depositedAt: { $gte: new Date(s.startedAt) } } },
-      { $group: { _id: null, t: { $sum: '$amount' } } },
-    ]),
-  ]);
-  const added = closes.reduce((sum, c) => sum + P(envelopeAddition(c)), 0);
-  return P(s.openingBalance) + added - P(deps[0]?.t || 0);
+async function loadEnvelope(restaurantId) {
+  const doc = await CashEnvelope.findOne({ restaurantId: oid(restaurantId) }).lean();
+  return doc || { startedAt: null, openingBalance: 0, depositedPaise: 0 };
+}
+
+/** Sum of envelopeAddition() over closed shifts since `startedAt` (paise). Only grows forward in time. */
+async function additionsPaise(restaurantId, startedAt) {
+  if (!startedAt) return 0;
+  const closes = await ShiftReport.find({
+    restaurantId: oid(restaurantId), status: 'closed', closedAt: { $gte: startedAt }, retainedFloat: { $ne: null },
+  }).select('retainedFloat paymentSummary.cash').lean();
+  return closes.reduce((sum, c) => sum + P(envelopeAddition(c)), 0);
+}
+
+async function freshBalancePaise(restaurantId) {
+  const env = await loadEnvelope(restaurantId);
+  if (!env.startedAt) return 0;
+  const added = await additionsPaise(restaurantId, env.startedAt);
+  return P(env.openingBalance) + added - (env.depositedPaise || 0);
 }
 
 export async function getEnvelope(restaurantId, { from, to } = {}) {
-  const { enabled, s } = await loadSettings(restaurantId);
+  const fromD = asDate(from, 'from');
+  const toD = asDate(to, 'to');
+  const enabled = await isEnabled(restaurantId);
   const rid = oid(restaurantId);
-  const lo = from || new Date(Date.now() - 30 * 86400e3);
-  const hi = to || new Date(Date.now() + 60e3);
-  const startLo = s.startedAt && new Date(s.startedAt) > lo ? new Date(s.startedAt) : lo;
-  const [closes, deposits, bal] = await Promise.all([
-    s.startedAt ? ShiftReport.find({ restaurantId: rid, status: 'closed', retainedFloat: { $ne: null }, closedAt: { $gte: startLo, $lt: hi } })
+  const env = await loadEnvelope(restaurantId);
+  const lo = fromD || new Date(Date.now() - 30 * 86400e3);
+  const hi = toD || new Date(Date.now() + 60e3);
+  const startLo = env.startedAt && new Date(env.startedAt) > lo ? new Date(env.startedAt) : lo;
+  const [closes, deposits, added] = await Promise.all([
+    env.startedAt ? ShiftReport.find({ restaurantId: rid, status: 'closed', retainedFloat: { $ne: null }, closedAt: { $gte: startLo, $lt: hi } })
       .select('closedAt retainedFloat paymentSummary.cash').sort({ closedAt: -1 }).lean() : [],
     EnvelopeDeposit.find({ restaurantId: rid, depositedAt: { $gte: lo, $lt: hi } }).sort({ depositedAt: -1 }).lean(),
-    balancePaise(restaurantId, s),
+    additionsPaise(restaurantId, env.startedAt),
   ]);
+  const bal = env.startedAt ? P(env.openingBalance) + added - (env.depositedPaise || 0) : 0;
   return {
     enabled,
-    started: !!s.startedAt,
-    startedAt: s.startedAt || null,
-    openingBalance: s.openingBalance || 0,
+    started: !!env.startedAt,
+    startedAt: env.startedAt || null,
+    openingBalance: env.openingBalance || 0,
     balance: R(bal),
     additions: closes.map((c) => ({ shiftId: String(c._id), closedAt: c.closedAt, amount: envelopeAddition(c) })).filter((a) => a.amount > 0),
     deposits: deposits.map((d) => ({
@@ -76,54 +131,90 @@ export async function startEnvelope(restaurantId, { openingBalance, startedAt } 
   const amt = Number(openingBalance);
   if (!Number.isFinite(amt) || amt < 0 || amt > 10_000_000) throw new EnvelopeError(400, 'Enter how much is in the envelope now');
   const rid = oid(restaurantId);
-  if (await EnvelopeDeposit.exists({ restaurantId: rid, 'voided.isVoided': { $ne: true } })) {
-    throw new EnvelopeError(409, 'The envelope already has deposits — its starting amount can no longer change');
+  const at = startedAt ? asDate(startedAt, 'start') : new Date();
+  if (at.getTime() > Date.now() + 5 * 60e3) throw new EnvelopeError(400, 'Start date cannot be in the future');
+  try {
+    await CashEnvelope.updateOne(
+      { restaurantId: rid, depositedPaise: 0 },
+      { $set: { startedAt: at, openingBalance: R(P(amt)) }, $setOnInsert: { restaurantId: rid } },
+      { upsert: true },
+    );
+  } catch (err) {
+    if (err?.code === 11000) {
+      throw new EnvelopeError(409, 'The envelope already has deposits — its starting amount can no longer change');
+    }
+    throw err;
   }
-  const at = startedAt ? new Date(startedAt) : new Date();
-  if (Number.isNaN(at.getTime())) throw new EnvelopeError(400, 'Invalid start date');
-  await Restaurant.updateOne({ _id: rid }, { $set: { 'settings.cashEnvelope.startedAt': at, 'settings.cashEnvelope.openingBalance': R(P(amt)) }, $inc: { 'settings.cashEnvelope.rev': 1 } });
-  return (await loadSettings(restaurantId)).s;
+  const env = await loadEnvelope(restaurantId);
+  return { startedAt: env.startedAt, openingBalance: env.openingBalance };
 }
 
 export async function createDeposit(restaurantId, { amount, depositedAt, note, receiptUrl, recordedBy } = {}) {
   const amt = R(P(amount));
   if (!(amt > 0)) throw new EnvelopeError(400, 'Amount must be greater than 0');
-  const at = depositedAt ? new Date(depositedAt) : new Date();
-  if (Number.isNaN(at.getTime())) throw new EnvelopeError(400, 'Invalid date');
+  const at = depositedAt ? asDate(depositedAt, 'deposit') : new Date();
   if (at.getTime() > Date.now() + 5 * 60e3) throw new EnvelopeError(400, 'Date cannot be in the future');
-  const { s } = await loadSettings(restaurantId);
-  if (!s.startedAt) throw new EnvelopeError(400, 'Start the envelope first');
-  if (at < new Date(s.startedAt)) throw new EnvelopeError(400, 'Date is before the envelope was started');
-  const bal = await balancePaise(restaurantId, s);
-  if (P(amt) > bal) throw new EnvelopeError(400, `The envelope only has ₹${R(bal).toLocaleString('en-IN')}`);
-  // Serialize: claim the rev we read; a concurrent deposit that bumped it first makes this 409.
-  const claimed = await Restaurant.updateOne(
-    { _id: oid(restaurantId), 'settings.cashEnvelope.rev': s.rev || 0 },
-    { $inc: { 'settings.cashEnvelope.rev': 1 } },
+  const rid = oid(restaurantId);
+  const env = await loadEnvelope(restaurantId);
+  if (!env.startedAt) throw new EnvelopeError(400, 'Start the envelope first');
+  if (at < new Date(env.startedAt)) throw new EnvelopeError(400, 'Date is before the envelope was started');
+
+  const amtP = P(amt);
+  const openingP = P(env.openingBalance);
+  const addP = await additionsPaise(restaurantId, env.startedAt);
+  // Live claim: `depositedPaise` on the RHS of this filter is read by MongoDB at
+  // the instant it applies the update, atomically with the $inc below — so two
+  // (or three, or N) deposits racing each see the PREVIOUS one's already-landed
+  // effect, not a value snapshotted before either ran. That's what closes the
+  // claim→create window the old rev scheme left open.
+  const claim = await CashEnvelope.updateOne(
+    { restaurantId: rid, startedAt: { $ne: null }, depositedPaise: { $lte: openingP + addP - amtP } },
+    { $inc: { depositedPaise: amtP } },
   );
-  if (claimed.modifiedCount !== 1) throw new EnvelopeError(409, 'Someone else just changed the envelope — please try again');
-  const doc = await EnvelopeDeposit.create({
-    restaurantId: oid(restaurantId), amount: amt, depositedAt: at,
-    note: String(note || '').slice(0, 500), receiptUrl: String(receiptUrl || ''), recordedBy: recordedBy || {},
-  });
-  return doc.toObject();
+  if (claim.modifiedCount !== 1) {
+    const freshP = await freshBalancePaise(restaurantId);
+    throw new EnvelopeError(400, `The envelope only has ₹${money(freshP)}`);
+  }
+  try {
+    const doc = await EnvelopeDeposit.create({
+      restaurantId: rid, amount: amt, depositedAt: at,
+      note: String(note || '').slice(0, 500), receiptUrl: String(receiptUrl || ''), recordedBy: recordedBy || {},
+    });
+    return doc.toObject();
+  } catch (err) {
+    // The claim succeeded but the audit row didn't (validation error, write
+    // error, ...) — give the claimed money back rather than leaving it stuck
+    // against a deposit that doesn't exist.
+    await CashEnvelope.updateOne({ restaurantId: rid }, { $inc: { depositedPaise: -amtP } });
+    throw err;
+  }
 }
 
 export async function voidDeposit(restaurantId, id, { by, byName, reason } = {}) {
+  const rid = oid(restaurantId);
   const doc = await EnvelopeDeposit.findOneAndUpdate(
-    { _id: oid(id), restaurantId: oid(restaurantId), 'voided.isVoided': { $ne: true } },
+    { _id: oid(id), restaurantId: rid, 'voided.isVoided': { $ne: true } },
     { $set: { voided: { isVoided: true, by: by || null, byName: byName || '', at: new Date(), reason: String(reason || '').slice(0, 500) } } },
     { new: true },
   ).lean();
   if (!doc) throw new EnvelopeError(404, 'Deposit not found or already voided');
-  await Restaurant.updateOne({ _id: oid(restaurantId) }, { $inc: { 'settings.cashEnvelope.rev': 1 } });
+  const env = await loadEnvelope(restaurantId);
+  // A deposit dated before the envelope's CURRENT startedAt belongs to a cycle
+  // that has since been reset (a restart only ever succeeds once every live
+  // deposit has already been voided back to zero) — it was never counted in
+  // the current depositedPaise total, so voiding it again must not touch it.
+  if (env.startedAt && new Date(doc.depositedAt) >= new Date(env.startedAt)) {
+    await CashEnvelope.updateOne({ restaurantId: rid }, { $inc: { depositedPaise: -P(doc.amount) } });
+  }
   return doc;
 }
 
 /** Live deposits in [from, to) — for cash position / daily report. Not flag-gated (money already moved). */
 export async function envelopeDepositsTotal(restaurantId, { from, to, inclusiveEnd = false } = {}) {
+  const fromD = asDate(from, 'from');
+  const toD = asDate(to, 'to');
   const match = { restaurantId: oid(restaurantId), 'voided.isVoided': { $ne: true } };
-  if (from || to) { match.depositedAt = {}; if (from) match.depositedAt.$gte = from; if (to) match.depositedAt[inclusiveEnd ? '$lte' : '$lt'] = to; }
+  if (fromD || toD) { match.depositedAt = {}; if (fromD) match.depositedAt.$gte = fromD; if (toD) match.depositedAt[inclusiveEnd ? '$lte' : '$lt'] = toD; }
   const [a] = await EnvelopeDeposit.aggregate([{ $match: match }, { $group: { _id: null, t: { $sum: '$amount' } } }]);
   return R(P(a?.t || 0));
 }
