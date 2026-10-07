@@ -327,8 +327,9 @@ export default function KitchenAbsorbedSection({ restaurant, refetch, notify }) 
           being rail-only was a bug — stations drive printer routing and every
           board — but un-hiding it makes a card appear in every outlet's settings
           on deploy, which is a change nobody asked for. Rail stores keep seeing it
-          exactly as before either way. */}
-      {(railEnabled || boardV2) && (
+          exactly as before either way. A unified-KDS store edits its stations
+          here too (spec 2026-10-07 — station tabs on the board come from them). */}
+      {(railEnabled || boardV2 || restaurant?.flags?.unifiedKds === true) && (
       <Card title="Kitchen Stations" className="mb-0">
         <p className="mb-4 text-sm text-gray-500">
           Define your kitchen stations. Each station handles specific courses and has a set
