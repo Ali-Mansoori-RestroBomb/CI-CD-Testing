@@ -1,6 +1,7 @@
 # Chotu — the operating model
 
-Date: 2026-10-07 · Branch: `voice-engine` · Status: vision captured, decisions open
+Date: 2026-10-07 (decisions 1 and 3 taken 2026-10-08) · Branch: `voice-engine`
+Status: vision captured; guest-listening and acknowledgement decided; recipe content open
 
 Supersedes nothing. This sits **above** `2026-08-12-chotu-person-centric-voice-spine-design.md`
 (S0, the spine) and gives S1/S2/S3 the shape they were missing. S0 remains correct and is the
@@ -171,36 +172,78 @@ a per-person hardware and battery cost. The shared-phone work already built cove
 case (several people on one phone) and stays useful for a counter, but the default assumption
 here is one phone per person.
 
-## Three decisions needed before building
+## Decisions taken (2026-10-08)
 
-**Decision 1 — how Chotu hears the guest.** Step 2 requires Chotu to act on speech that was not
-addressed to him and carried no wake word. Today the wake gate *is* the cost boundary: only
-wake-gated utterances reach STT (`UtteranceFlow`). Continuously transcribing every captain's
-conversation for a whole shift is a different order of cost, and a bigger privacy claim than
-S0's "guest audio is transcribe-and-discard" — which stays true, but needs a notice at the table
-and a decision recorded under DPDP.
+**Decision 1 — how Chotu hears the guest: window-scoped listening.** Chotu listens continuously
+only between "table char chalu kar do" and the punch, and falls back to captain-triggered
+("Chotu, spicy mein kya accha hai?") outside that window.
 
-Options, cheapest first:
-  a. **Captain-triggered.** The captain asks: "Chotu, spicy mein kya accha hai?" One wake, no
-     continuous listening, nothing new in the cost model. Loses the magic of Chotu answering a
-     question the guest asked.
-  b. **Window-scoped listening.** Continuous only between "table char chalu kar do" and the
-     punch — bounded to the minutes a captain is actually at a table, roughly 10x cheaper than
-     all-shift, and it degrades to (a) outside the window.
-  c. **Always on.** Full vision, full cost, needs an on-device first pass to be affordable.
+This matters because today the wake gate **is** the cost boundary: only wake-gated utterances
+reach STT (`UtteranceFlow`). Step 2 of the scene removes that boundary by design — the guest
+asked the captain, not Chotu, and said no wake word. Scoping it to the minutes a captain is
+actually at a table keeps the scene intact at roughly a tenth of all-shift cost, and the
+boundary is one the captain already declares out loud, so nothing new has to be learned.
 
-Recommendation: **(b)**. It delivers the scene almost exactly as described, the boundary is one
-the captain already declares out loud, and it can be measured before committing to (c).
+Consequences to honour: S0's "guest audio is transcribe-and-discard, never stored" still holds
+and must stay true; the window needs a hard timeout so a captain who walks away without punching
+does not leave a mic open; and a table-side notice is needed under DPDP.
 
-**Decision 2 — recipe method content.** Either someone authors a method per dish (real work, and
-it is the kitchen's own IP, which is the point), or Chotu generates one (fast, and wrong in a way
-a chef will catch immediately). This needs an answer before the chef-assist slice is planned;
-answering with the BOM alone is honest and may be enough for stock-facing questions.
+**Decision 2 — recipe method content.** Still open. `Recipe` carries a BOM only.
 
-**Decision 3 — how much Chotu says.** "Confirm every time" and "stay quiet until the punch" pull
-against each other during order taking. Proposed reading: silent while items accumulate, one
-read-back at the punch, and the only unprompted speech during the conversation is an upsell
-suggestion. Needs confirming — it sets the tone of the entire product.
+**Decision 3 — Chotu acknowledges every line, conversationally.** Not silent-until-punch. Every
+accepted line gets a short spoken confirmation in the captain's ear:
+
+> "Paneer tikka punch kar diya hai, aage bolo."
+
+The register is a **walkie-talkie with a colleague**, not a terminal reading back a form. Stated
+plainly by the user: *"it should not feel robotic, it should feel conversational — I am walking,
+talking to some person sitting out there somewhere."* That rules out one fixed template repeated
+two hundred times a shift.
+
+Three things follow, and they are design constraints, not polish:
+
+- **Compose the ack from two clips, not one string.** A dynamic item-name clip plus a bundled
+  device clip for the tail ("aage bolo" / "aur?" / "theek hai, bolo"). `Player` already queues
+  clips strictly in order, so rotating the tail costs nothing and gives the variation that stops
+  it sounding mechanical. Building the whole sentence dynamically instead would multiply the
+  cache by the number of tail variants for no benefit.
+- **Pre-render the menu.** The ack names a dish, so it is dynamic TTS — but a restaurant has a
+  finite menu. Render every item's ack clip once when a store is switched on, and even the first
+  "paneer tikka punch kar diya" is instant rather than a round trip mid-conversation. Latency is
+  what makes this feel conversational or not.
+- **The TTS cache must be persisted.** `synthesizeCached` is an in-memory LRU keyed by exact
+  text, capped at 500 entries, and it is per-process — so under PM2 cluster each worker holds its
+  own, and every restart is cold. That is fine for two lines per ticket and wrong for an ack on
+  every line. Pre-rendered clips belong on disk or in object storage.
+
+### The add-vs-punch collision (found 2026-10-08, live today)
+
+The user's own example sentence exposed a real defect. `phraseInTokens` matches a grammar phrase
+as a contiguous run **anywhere** in the utterance, and the fixed-command pass runs before the
+`add_item` fallback. Several of `punch`'s phrases are also the natural way to ask for an item.
+Measured against the shipped grammar:
+
+| utterance | intent today | intended |
+|---|---|---|
+| `paneer tikka punch kar do` | `punch` | add paneer tikka |
+| `table number char pe paneer tikka punch kar do` | `punch` | add paneer tikka |
+| `do manchurian punch kar do` | `punch` | add 2 manchurian |
+| `paneer tikka laga do` | `punch` | add paneer tikka |
+| `char naan daal do` | `punch` | add 4 naan |
+| `paneer tikka add karo` | `add_item` | add paneer tikka |
+| `punch kar do` | `punch` | punch |
+
+So four natural phrasings commit the order instead of adding the dish. It is not silent
+corruption — `QsrPosPage.jsx` arms a confirmation first ("N items, punch kar doon?"), or says
+"Cart khaali hai" on an empty cart — but the dish is dropped and the captain is answered with a
+question about something they did not ask for. That is exactly the robotic failure Decision 3
+exists to prevent, and it is reachable on Fast POS today.
+
+**The rule to apply:** a commit phrase counts only when it is the *entire* utterance (after
+fillers are stripped). With an item phrase present, the intent is add. `PUNCH_HOMOPHONES` already
+takes exactly this whole-utterance approach for mis-hearings of "punch", so the fix is to extend
+that discipline to the real phrases rather than invent a new mechanism. Needs a test per row of
+the table above.
 
 ## Build order
 
@@ -209,16 +252,18 @@ everything after them.
 
 1. **Role as the surface** + the `voice:speaking` wire at both ends. Small, and 2 protects
    everything built after it.
-2. **Server-side order draft**, with `open_table` → add/qty/remove/note → read-back → `punch`,
-   all working with the phone locked. This is the slice that proves "from the pocket".
+2. **Server-side order draft**, with `open_table` → add/qty/remove/note → per-line
+   conversational ack → `punch`, all working with the phone locked. This is the slice that proves
+   "from the pocket". Includes the add-vs-punch fix above, the composed two-clip ack, and the
+   menu pre-render.
 3. **Bill and settle by voice**, behind the strict gate with a confirm.
 4. **Chotu dictates the ticket** (`new_ticket`) with course sequencing, and a per-chef queue so
    "after your current dish" is real.
 5. **Rich kitchen replies**: per-dish `OpenQuestion`, partial completion, delay with minutes,
    `delay_notice` to the captain.
 6. **Waste by voice** through `stockMutator`.
-7. **Guest-assist menu answers**, per Decision 1.
-8. **Chef recipe Q&A**, per Decision 2.
+7. **Guest-assist menu answers**, window-scoped per Decision 1.
+8. **Chef recipe Q&A**, blocked on Decision 2 (content).
 
 Then inventory, then the owner/manager brain layer — both already have orchestrators to build on
 (`cart_upsell.py`, `floor_signals.py`, and the ~22 brain endpoints).
