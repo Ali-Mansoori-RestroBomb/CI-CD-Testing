@@ -10,6 +10,27 @@ export function kdsSettings(restaurant) {
 }
 
 /**
+ * The board's status clause, pushed into the Mongo query itself so a busy day's
+ * pile of long-cleared ready orders is never read at all (and can never crowd a
+ * live ticket out of the 200-order cap). Same rule as the in-memory clear in
+ * `unifiedKitchenOrders` below: ready orders stay only while younger than
+ * readyClearMinutes — measured from readyAt, or updatedAt for a ready order
+ * that predates readyAt — and every ready order stays when serveStep is on.
+ */
+export function unifiedBoardStatusClause(restaurant, now = new Date()) {
+  const s = kdsSettings(restaurant);
+  if (s.serveStep) return { status: { $in: ['received', 'preparing', 'ready'] } };
+  const cutoff = new Date(now.getTime() - s.readyClearMinutes * 60000);
+  return {
+    $or: [
+      { status: { $in: ['received', 'preparing'] } },
+      { status: 'ready', readyAt: { $gt: cutoff } },
+      { status: 'ready', readyAt: null, updatedAt: { $gt: cutoff } },
+    ],
+  };
+}
+
+/**
  * The unified board's list: kitchen statuses only, OLDEST FIRST (cards must not
  * move under a pointer — no priority re-sort), ready orders gone once they have
  * sat readyClearMinutes (every screen clears at the same moment because the

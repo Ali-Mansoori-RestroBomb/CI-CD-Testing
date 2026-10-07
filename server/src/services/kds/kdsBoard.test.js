@@ -41,3 +41,16 @@ test('each line carries its station name', () => {
     items: [{ name: 'Chai', courseOrder: 5 }, { name: 'Dosa', courseOrder: 2 }] }], r, now);
   assert.deepEqual(o.items.map((i) => i.kdsStation), ['Bar', null]);
 });
+
+test('unifiedBoardStatusClause: ready orders past readyClearMinutes are excluded in the query; serveStep keeps all ready', async () => {
+  const { unifiedBoardStatusClause } = await import('./kdsBoard.js');
+  const now = new Date('2026-10-07T10:00:00Z');
+  const r = { settings: { kitchen: { kds: { readyClearMinutes: 5 } } } };
+  const c = unifiedBoardStatusClause(r, now);
+  const cutoff = new Date('2026-10-07T09:55:00Z');
+  assert.deepEqual(c.$or[0], { status: { $in: ['received', 'preparing'] } });
+  assert.deepEqual(c.$or[1], { status: 'ready', readyAt: { $gt: cutoff } });
+  assert.deepEqual(c.$or[2], { status: 'ready', readyAt: null, updatedAt: { $gt: cutoff } });
+  const serve = unifiedBoardStatusClause({ settings: { kitchen: { kds: { serveStep: true } } } }, now);
+  assert.deepEqual(serve, { status: { $in: ['received', 'preparing', 'ready'] } });
+});

@@ -78,7 +78,7 @@ import { recordRedemption } from '../services/offerRedemption.service.js';
 import { resolveZonePrice, resolveModifierPriceAdjust } from '../utils/zonePrice.js';
 import { createNotification, orderNotificationType } from '../services/notification.service.js';
 import { emitToBoards } from '../sockets/rooms.js';
-import { isUnifiedKds, unifiedKitchenOrders } from '../services/kds/kdsBoard.js';
+import { isUnifiedKds, unifiedKitchenOrders, unifiedBoardStatusClause } from '../services/kds/kdsBoard.js';
 
 const VALID_STATUSES = [
   'payment_pending',
@@ -2144,6 +2144,14 @@ export async function listOrders(req, res, next) {
         .lean();
     }
     const isUnifiedBoard = isUnifiedKds(kitchenRestaurant);
+    if (isUnifiedBoard) {
+      // The board's own statuses + the ready clear go into the query (not just the
+      // post-filter below), so cleared ready orders are never read and can never
+      // fill the 200-order cap ahead of a live ticket. $and, not a top-level $or:
+      // `filter` may already own an $or (search) or $and (tender).
+      delete filter.status;
+      filter.$and = (filter.$and || []).concat([unifiedBoardStatusClause(kitchenRestaurant)]);
+    }
 
     const parsedLimit = isUnifiedBoard ? UNIFIED_KDS_BOARD_CAP : Math.min(Number(limit) || 25, 100);
     const parsedSkip = isUnifiedBoard ? 0 : Math.max(Number(skip) || 0, 0);
@@ -2300,6 +2308,12 @@ export async function listOrders(req, res, next) {
           .sort({ createdAt: sortDir })
           .lean()
         : [];
+    } else if (isUnifiedBoard) {
+      // No countDocuments: the unified board answers `total = board.length` below.
+      orders = await Order.find(filter)
+        .sort({ createdAt: sortDir })
+        .limit(parsedLimit)
+        .lean();
     } else {
       [orders, total] = await Promise.all([
         Order.find(filter)
@@ -2317,9 +2331,10 @@ export async function listOrders(req, res, next) {
       // a station got every order back unfiltered — and those kitchens have
       // stations too (coffee counter, food counter, dessert station).
       //
-      // Loaded here rather than up top: only a board that actually picked a station
-      // pays for the lookup, and 'All' is the default on every screen.
-      const stationDoc = await Restaurant.findById(restaurantId)
+      // The kitchen view already loaded the restaurant (with settings.kitchen.stations
+      // in its projection) up top — reuse it; only fall back to a lookup if that
+      // read came back empty.
+      const stationDoc = kitchenRestaurant || await Restaurant.findById(restaurantId)
         .select('settings.kitchen.stations')
         .lean();
       const stations = stationDoc?.settings?.kitchen?.stations || [];

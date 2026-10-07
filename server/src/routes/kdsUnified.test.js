@@ -280,4 +280,100 @@ describe('Unified KDS tap routes', () => {
     assert.equal(res.body.orders.length, 30);
     assert.equal(res.body.total, 30);
   });
+  // ---------------------------------------------------------- final fix wave
+
+  test("kdsTouched excludes a line that was already done, so undoing the tap leaves it done", async () => {
+    const o = await Order.create({ restaurantId: restaurant._id, orderType: 'counter', status: 'preparing',
+      items: [{ name: 'Dosa', quantity: 1, price: 100, preparedQty: 1 }, { name: 'Chai', quantity: 1, price: 20 }] });
+    const done = await screen(request(app).post(`/api/v1/restaurants/${restaurant._id}/orders/${o._id}/kds/done`).send({ itemIndexes: 'all' }));
+    assert.equal(done.status, 200, JSON.stringify(done.body));
+    assert.deepEqual(done.body.kdsTouched, [1]);
+    const undo = await screen(request(app).post(`/api/v1/restaurants/${restaurant._id}/orders/${o._id}/kds/undo`).send({ itemIndexes: done.body.kdsTouched }));
+    assert.equal(undo.status, 200, JSON.stringify(undo.body));
+    const after = await Order.findById(o._id).lean();
+    assert.deepEqual(after.items.map((i) => i.preparedQty), [1, 0]);
+  });
+
+  test("'all' on a preparing order whose live lines are all done (last line voided) makes it ready", async () => {
+    const o = await Order.create({ restaurantId: restaurant._id, orderType: 'counter', status: 'preparing',
+      items: [{ name: 'Dosa', quantity: 1, price: 100, preparedQty: 1 }, { name: 'Vada', quantity: 1, price: 40, billAdjustment: { voided: true } }] });
+    const res = await screen(request(app).post(`/api/v1/restaurants/${restaurant._id}/orders/${o._id}/kds/done`).send({ itemIndexes: 'all' }));
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const after = await Order.findById(o._id).lean();
+    assert.equal(after.status, 'ready');
+    assert.ok(after.readyAt);
+  });
+
+  test("rail on: 'all' on an active course with only done/voided lines finishes that course", async () => {
+    await Restaurant.updateOne({ _id: restaurant._id }, { $set: { 'settings.kitchen.railModeEnabled': true } });
+    const o = await Order.create({ restaurantId: restaurant._id, orderType: 'dine_in', status: 'preparing',
+      items: [
+        { name: 'Soup', quantity: 1, price: 10, courseOrder: 1, preparedQty: 1 },
+        { name: 'Salad', quantity: 1, price: 10, courseOrder: 1, billAdjustment: { voided: true } },
+        { name: 'Curry', quantity: 1, price: 10, courseOrder: 2 },
+      ],
+      waveProgress: [{ courseOrder: 1, status: 'active' }, { courseOrder: 2, status: 'queued' }] });
+    const res = await screen(request(app).post(`/api/v1/restaurants/${restaurant._id}/orders/${o._id}/kds/done`).send({ itemIndexes: 'all' }));
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const after = await Order.findById(o._id).lean();
+    assert.equal(after.waveProgress[0].status, 'done_cooking');
+    assert.equal(after.items[2].preparedQty || 0, 0);
+  });
+
+  test('rail off: an order still carrying waveProgress is one plain ticket (later course tappable)', async () => {
+    await Restaurant.updateOne({ _id: restaurant._id }, { $set: { 'settings.kitchen.railModeEnabled': false } });
+    const o = await Order.create({ restaurantId: restaurant._id, orderType: 'dine_in', status: 'preparing',
+      items: [{ name: 'Soup', quantity: 1, price: 10, courseOrder: 1 }, { name: 'Curry', quantity: 1, price: 10, courseOrder: 2 }],
+      waveProgress: [{ courseOrder: 1, status: 'active' }, { courseOrder: 2, status: 'queued' }] });
+    const tap = await screen(request(app).post(`/api/v1/restaurants/${restaurant._id}/orders/${o._id}/kds/done`).send({ itemIndexes: [1] }));
+    assert.equal(tap.status, 200, JSON.stringify(tap.body));
+    const all = await screen(request(app).post(`/api/v1/restaurants/${restaurant._id}/orders/${o._id}/kds/done`).send({ itemIndexes: 'all' }));
+    assert.equal(all.status, 200, JSON.stringify(all.body));
+    const after = await Order.findById(o._id).lean();
+    assert.equal(after.status, 'ready');
+  });
+
+  test('rail on: the same later-course tap is refused', async () => {
+    await Restaurant.updateOne({ _id: restaurant._id }, { $set: { 'settings.kitchen.railModeEnabled': true } });
+    const o = await Order.create({ restaurantId: restaurant._id, orderType: 'dine_in', status: 'preparing',
+      items: [{ name: 'Soup', quantity: 1, price: 10, courseOrder: 1 }, { name: 'Curry', quantity: 1, price: 10, courseOrder: 2 }],
+      waveProgress: [{ courseOrder: 1, status: 'active' }, { courseOrder: 2, status: 'queued' }] });
+    const tap = await screen(request(app).post(`/api/v1/restaurants/${restaurant._id}/orders/${o._id}/kds/done`).send({ itemIndexes: [1] }));
+    assert.equal(tap.status, 409);
+    assert.equal(tap.body.code, 'not_current_course');
+  });
+
+  test('stale ready orders are cleared by the QUERY — more than the 200 cap of them cannot push a live ticket off', async () => {
+    const live = await Order.create({ restaurantId: restaurant._id, orderType: 'counter', status: 'received',
+      items: [{ name: 'Dosa', quantity: 1, price: 1 }], createdAt: new Date(Date.now() - 3600000) });
+    const fresh = await Order.create({ restaurantId: restaurant._id, orderType: 'counter', status: 'ready', readyAt: new Date(),
+      items: [{ name: 'Chai', quantity: 1, price: 1, preparedQty: 1 }], createdAt: new Date(Date.now() - 1800000) });
+    const staleAt = new Date(Date.now() - 30 * 60000);
+    // Newer than the live ticket, so the newest-first 200 window would be all
+    // stale ready orders if the clear ran only after the query.
+    await Order.insertMany(Array.from({ length: 205 }, (_, i) => ({
+      restaurantId: restaurant._id, orderNumber: `ORD-S${i}`, orderType: 'counter', status: 'ready', readyAt: staleAt,
+      items: [{ name: 'A', quantity: 1, price: 1, preparedQty: 1 }], createdAt: new Date(Date.now() - 60000 + i),
+    })));
+    const res = await screen(request(app).get(`/api/v1/restaurants/${restaurant._id}/orders`).query({ status: 'received,preparing,ready,out_for_delivery', view: 'kitchen' }));
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.body.orders.map((o) => String(o._id)), [String(live._id), String(fresh._id)]);
+    assert.equal(res.body.total, 2);
+  });
+
+  test('serveStep on: ready orders stay on the board however old', async () => {
+    await Restaurant.updateOne({ _id: restaurant._id }, { $set: { 'settings.kitchen.kds.serveStep': true } });
+    const old = await Order.create({ restaurantId: restaurant._id, orderType: 'counter', status: 'ready', readyAt: new Date(Date.now() - 60 * 60000),
+      items: [{ name: 'A', quantity: 1, price: 1, preparedQty: 1 }] });
+    const res = await screen(request(app).get(`/api/v1/restaurants/${restaurant._id}/orders`).query({ status: 'received,preparing,ready', view: 'kitchen' }));
+    assert.deepEqual(res.body.orders.map((o) => String(o._id)), [String(old._id)]);
+  });
+
+  test('station filter on the unified board still works (reuses the kitchen lookup)', async () => {
+    await Restaurant.updateOne({ _id: restaurant._id }, { $set: { 'settings.kitchen.stations': [{ name: 'Bar', courseOrders: [5] }, { name: 'Grill', courseOrders: [1] }] } });
+    const bar = await Order.create({ restaurantId: restaurant._id, orderType: 'counter', status: 'received', items: [{ name: 'Mojito', quantity: 1, price: 1, courseOrder: 5 }] });
+    await Order.create({ restaurantId: restaurant._id, orderType: 'counter', status: 'received', items: [{ name: 'Kebab', quantity: 1, price: 1, courseOrder: 1 }] });
+    const res = await screen(request(app).get(`/api/v1/restaurants/${restaurant._id}/orders`).query({ status: 'received,preparing,ready', view: 'kitchen', station: 'Bar' }));
+    assert.deepEqual(res.body.orders.map((o) => String(o._id)), [String(bar._id)]);
+  });
 });
