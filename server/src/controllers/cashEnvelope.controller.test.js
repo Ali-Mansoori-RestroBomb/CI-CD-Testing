@@ -23,7 +23,7 @@ describe('cashEnvelope.controller', () => {
     await Promise.all([Restaurant, CashEnvelope, EnvelopeDeposit].map((M) => M.deleteMany({})));
     rest = await Restaurant.create({
       name: 'R', owner: { name: 'O', email: `o${Date.now()}@t.com`, phone: '9', passwordHash: 'h' },
-      flags: { cashEnvelope: true }, settings: { timezone: 'Asia/Kolkata' },
+      flags: { cashEnvelope: true, dailyReportBankOut: true }, settings: { timezone: 'Asia/Kolkata' },
     });
   });
   const req = (extra = {}) => ({
@@ -118,6 +118,53 @@ describe('cashEnvelope.controller', () => {
     let called = false;
     await flag.requireCashEnvelope({ params: { restaurantId: String(rest._id) } }, res(), () => { called = true; });
     assert.equal(called, true);
+  });
+
+  // Fix round 1, finding 2: the envelope's additions are derived from the
+  // retained-float close, which only exists when flags.dailyReportBankOut is
+  // also on. cashEnvelope alone must not be enough — either flag off alone
+  // must 404, and getEnvelope() must report `enabled: false`.
+  it('cashEnvelope on + dailyReportBankOut off → requireCashEnvelope 404 and getEnvelope().enabled is false', async () => {
+    await Restaurant.updateOne({ _id: rest._id }, { $set: { 'flags.cashEnvelope': true, 'flags.dailyReportBankOut': false } });
+    const r = res();
+    let called = false;
+    await flag.requireCashEnvelope({ params: { restaurantId: String(rest._id) } }, r, () => { called = true; });
+    assert.equal(called, false);
+    assert.equal(r.statusCode, 404);
+
+    const g = res(); await ctrl.getEnvelopeHandler(req(), g, next);
+    assert.equal(g.body.enabled, false);
+  });
+
+  it('both flags on → requireCashEnvelope passes and getEnvelope().enabled is true', async () => {
+    await Restaurant.updateOne({ _id: rest._id }, { $set: { 'flags.cashEnvelope': true, 'flags.dailyReportBankOut': true } });
+    let called = false;
+    await flag.requireCashEnvelope({ params: { restaurantId: String(rest._id) } }, res(), () => { called = true; });
+    assert.equal(called, true);
+
+    const g = res(); await ctrl.getEnvelopeHandler(req(), g, next);
+    assert.equal(g.body.enabled, true);
+  });
+
+  // Fix round 1, finding 1: businessRange() (reused from supplierCredit.controller.js)
+  // throws ServiceError on a bad from/to — before the fix this fell through to
+  // `next(err)` and, under the global error handler, lost its specific message
+  // behind a generic 500 in production.
+  //
+  // NOTE: businessRange()'s own guard is a literal `/^\d{4}-\d{2}-\d{2}$/` shape
+  // check, and dateRangeInTZ() (server/src/utils/dateRange.js) builds the Date
+  // via Date.UTC(y, m - 1, d), which SILENTLY ROLLS OVER an out-of-range month
+  // or day rather than throwing — so a calendar-invalid-but-well-shaped string
+  // like "2026-13-99" does NOT reach the ServiceError path (confirmed by
+  // running it: it returns 200). A string that fails the shape check itself
+  // (used here, and the same value envelope.service.test.js's
+  // "getEnvelope with an invalid `from`" test already uses) is what actually
+  // exercises this branch.
+  it('GET with an invalid date (from=not-a-date) → 400 with the specific message', async () => {
+    const r = res();
+    await ctrl.getEnvelopeHandler(req({ query: { from: 'not-a-date' } }), r, next);
+    assert.equal(r.statusCode, 400);
+    assert.match(r.body.error, /YYYY-MM-DD/);
   });
 });
 

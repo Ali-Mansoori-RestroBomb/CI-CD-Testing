@@ -95,10 +95,15 @@ export function envelopeAddition(shift) {
   return R(Math.max(0, P(base) - P(shift.retainedFloat)));
 }
 
+// The envelope's `additions` are derived from each shift's retained-float close
+// (`envelopeAddition`), which is only computed when the extended daily report
+// (flags.dailyReportBankOut) is on — without it there is no float-kept figure to
+// sum, so the envelope reads as enabled with numbers nobody actually produced.
+// Both flags are required, here and in `flag.js`'s `requireCashEnvelope`.
 async function isEnabled(restaurantId) {
-  const r = await Restaurant.findById(oid(restaurantId)).select('flags.cashEnvelope').lean();
+  const r = await Restaurant.findById(oid(restaurantId)).select('flags.cashEnvelope flags.dailyReportBankOut').lean();
   if (!r) throw new EnvelopeError(404, 'Restaurant not found');
-  return r.flags?.cashEnvelope === true;
+  return r.flags?.cashEnvelope === true && r.flags?.dailyReportBankOut === true;
 }
 
 async function loadEnvelope(restaurantId) {

@@ -3,6 +3,7 @@ import {
   EnvelopeError, getEnvelope, startEnvelope, createDeposit, voidDeposit,
 } from '../services/cashEnvelope/envelope.service.js';
 import { businessRange } from './supplierCredit.controller.js';
+import { ServiceError } from '../services/supplierCredit/supplierCredit.service.js';
 
 function assertAccess(req) {
   const restaurantId = req.params.restaurantId;
@@ -11,7 +12,12 @@ function assertAccess(req) {
   }
   return restaurantId;
 }
-const fail = (res, next, err) => (err instanceof EnvelopeError ? res.status(err.status).json({ error: err.message }) : next(err));
+// businessRange() (reused from supplierCredit.controller.js) throws ServiceError
+// on a bad from/to — without this branch that fell through to the global error
+// handler and, in production, lost its message behind a generic 500.
+const fail = (res, next, err) => (
+  (err instanceof EnvelopeError || err instanceof ServiceError) ? res.status(err.status).json({ error: err.message }) : next(err)
+);
 const actor = (req) => ({
   userId: req.user?.id && mongoose.Types.ObjectId.isValid(String(req.user.id)) ? new mongoose.Types.ObjectId(String(req.user.id)) : null,
   name: req.user?.name || req.user?.email || '',

@@ -23,7 +23,7 @@ describe('cash envelope service', () => {
   after(async () => { await mongoose.disconnect(); await mongod.stop(); });
   beforeEach(async () => {
     await Promise.all([Restaurant, ShiftReport, EnvelopeDeposit, CashEnvelope].map((M) => M.deleteMany({})));
-    r = await Restaurant.create({ name: 'R', owner: { name: 'O', email: `o${Date.now()}@t.com`, phone: '9', passwordHash: 'h' }, flags: { cashEnvelope: true } });
+    r = await Restaurant.create({ name: 'R', owner: { name: 'O', email: `o${Date.now()}@t.com`, phone: '9', passwordHash: 'h' }, flags: { cashEnvelope: true, dailyReportBankOut: true } });
   });
   const close = (closedAt, actual, expected, retainedFloat) => ShiftReport.create({
     restaurantId: r._id, status: 'closed', openedAt: new Date(closedAt.getTime() - 3600e3), closedAt, shiftDate: closedAt,
@@ -205,5 +205,16 @@ describe('cash envelope service', () => {
   it('getEnvelope with an invalid `from` is refused', async () => {
     await svc.startEnvelope(r._id, { openingBalance: 100, startedAt: D('2026-10-01T00:00:00Z') });
     await assert.rejects(svc.getEnvelope(r._id, { from: 'not-a-date' }), (err) => err.status === 400);
+  });
+
+  // Fix round 1: `enabled` must require BOTH flags.cashEnvelope AND
+  // flags.dailyReportBankOut — the envelope's additions are derived from each
+  // shift's retained-float close, which only exists when the extended daily
+  // report is on. cashEnvelope alone must not read as enabled.
+  it('enabled requires both flags.cashEnvelope AND flags.dailyReportBankOut', async () => {
+    await Restaurant.updateOne({ _id: r._id }, { $set: { 'flags.dailyReportBankOut': false } });
+    assert.equal((await svc.getEnvelope(r._id)).enabled, false);
+    await Restaurant.updateOne({ _id: r._id }, { $set: { 'flags.dailyReportBankOut': true } });
+    assert.equal((await svc.getEnvelope(r._id)).enabled, true);
   });
 });
