@@ -35,14 +35,39 @@ import CashEnvelope from '../../models/CashEnvelope.js';
  *     restart can only succeed while NO live deposit exists (every deposit must be
  *     voided back to zero first), and the collection's unique index on
  *     `restaurantId` turns a losing concurrent attempt into a duplicate-key error
- *     this module reports as 409. Residual edge case, by design rather than
- *     oversight: `createDeposit`'s `openingBalance` snapshot is read before its
- *     atomic claim, so a `startEnvelope` call that changes `openingBalance` (not
- *     just `startedAt`) in the narrow window between that read and the claim is not
- *     reflected in the claim's threshold. Restarting the envelope is a rare,
- *     deliberate, owner-only action — not a routine op expected to race with a
- *     teller's deposit — and `getEnvelope`/a retry always reports the true, live
- *     balance afterwards.
+ *     this module reports as 409.
+ *
+ * Concurrency (fix round 2 — round 1 left one hole: `createDeposit`'s claim filter
+ * only pinned `depositedPaise`, not `startedAt`/`openingBalance`. A restart is
+ * allowed through WHILE `depositedPaise` is 0 (that's its own guard), so a deposit
+ * that read the envelope BEFORE a restart and claims AFTER it would still match
+ * `depositedPaise <= 0` against the post-restart document, using a threshold
+ * computed from the pre-restart `openingBalance`/`additions`. Two concrete harms:
+ * (a) overdraft — opening 1000 restarts to 0 mid-flight, an 800 deposit still
+ * claims against the stale 1000-based threshold, landing the balance at -800; (b)
+ * permanent drift — a deposit dated in [oldStartedAt, newStartedAt) claims and
+ * bumps `depositedPaise`, but `voidDeposit` skips the decrement for any deposit
+ * dated before the CURRENT `startedAt` (by design — see below), so that claim can
+ * never be returned and `depositedPaise` can never reach 0 again, locking out every
+ * future restart with a permanent 409. Fixed by pinning `startedAt` AND
+ * `openingBalance` — the exact values read alongside `depositedPaise` — into the
+ * claim filter itself: MongoDB matches all three atomically against the live
+ * document, so a restart that changes either one makes the claim miss instead of
+ * silently using stale numbers. On a miss, a fresh read distinguishes WHY: if
+ * `startedAt`/`openingBalance` no longer match what was read, a restart raced this
+ * deposit (`EnvelopeError(409, 'The envelope was just restarted — please try again')`);
+ * otherwise it's genuinely insufficient funds under the unchanged start
+ * (`EnvelopeError(400, 'The envelope only has ₹X')` with a freshly computed balance).
+ *
+ * One window remains, inherent to "claim, then create a separate audit row" rather
+ * than a single multi-document transaction: if the process crashes between the
+ * successful claim (`$inc depositedPaise`) and `EnvelopeDeposit.create` — not a
+ * thrown JS error, which the `catch` below already reverses, but the process dying
+ * outright — `depositedPaise` is left inflated with no matching deposit row. This
+ * is recoverable (not corrupting): `depositedPaise` should always equal the sum of
+ * live `EnvelopeDeposit` rows dated `>= startedAt`, so a reconciliation pass can
+ * recompute and correct it from that ground truth; it is not attempted
+ * automatically here.
  */
 export class EnvelopeError extends Error { constructor(status, message) { super(message); this.status = status; } }
 const P = (r) => Math.round((Number(r) || 0) * 100);
@@ -90,11 +115,14 @@ async function additionsPaise(restaurantId, startedAt) {
   return closes.reduce((sum, c) => sum + P(envelopeAddition(c)), 0);
 }
 
-async function freshBalancePaise(restaurantId) {
+/** Re-reads the envelope and its balance from scratch. Used after a claim misses,
+ *  both to report an accurate "only has ₹X" and to detect WHETHER the miss was a
+ *  concurrent restart (see fix round 2 comment above) rather than simple shortage. */
+async function freshEnvelopeAndBalance(restaurantId) {
   const env = await loadEnvelope(restaurantId);
-  if (!env.startedAt) return 0;
+  if (!env.startedAt) return { env, balancePaise: 0 };
   const added = await additionsPaise(restaurantId, env.startedAt);
-  return P(env.openingBalance) + added - (env.depositedPaise || 0);
+  return { env, balancePaise: P(env.openingBalance) + added - (env.depositedPaise || 0) };
 }
 
 export async function getEnvelope(restaurantId, { from, to } = {}) {
@@ -167,12 +195,30 @@ export async function createDeposit(restaurantId, { amount, depositedAt, note, r
   // (or three, or N) deposits racing each see the PREVIOUS one's already-landed
   // effect, not a value snapshotted before either ran. That's what closes the
   // claim→create window the old rev scheme left open.
+  //
+  // Fix round 2: `startedAt`/`openingBalance` are ALSO pinned to the exact
+  // values just read, not only `depositedPaise`. Without this, a restart that
+  // slips in between this read and the claim (allowed while depositedPaise is
+  // 0) would still let the claim match — using a threshold computed from the
+  // PRE-restart openingBalance/additions against the POST-restart document,
+  // which can overdraft the new envelope and permanently strands depositedPaise
+  // above zero (see the module comment above). Pinning both means ANY restart
+  // racing this deposit makes the whole filter miss, atomically, every time.
   const claim = await CashEnvelope.updateOne(
-    { restaurantId: rid, startedAt: { $ne: null }, depositedPaise: { $lte: openingP + addP - amtP } },
+    {
+      restaurantId: rid, startedAt: env.startedAt, openingBalance: env.openingBalance,
+      depositedPaise: { $lte: openingP + addP - amtP },
+    },
     { $inc: { depositedPaise: amtP } },
   );
   if (claim.modifiedCount !== 1) {
-    const freshP = await freshBalancePaise(restaurantId);
+    const { env: fresh, balancePaise: freshP } = await freshEnvelopeAndBalance(restaurantId);
+    const restarted = !fresh.startedAt
+      || new Date(fresh.startedAt).getTime() !== new Date(env.startedAt).getTime()
+      || Number(fresh.openingBalance) !== Number(env.openingBalance);
+    if (restarted) {
+      throw new EnvelopeError(409, 'The envelope was just restarted — please try again');
+    }
     throw new EnvelopeError(400, `The envelope only has ₹${money(freshP)}`);
   }
   try {
@@ -184,7 +230,12 @@ export async function createDeposit(restaurantId, { amount, depositedAt, note, r
   } catch (err) {
     // The claim succeeded but the audit row didn't (validation error, write
     // error, ...) — give the claimed money back rather than leaving it stuck
-    // against a deposit that doesn't exist.
+    // against a deposit that doesn't exist. If the PROCESS itself dies here
+    // (rather than this catch running), depositedPaise stays inflated with no
+    // matching row — recoverable, not corrupting: depositedPaise should always
+    // equal the sum of live EnvelopeDeposit rows dated >= startedAt, so a
+    // reconciliation pass can recompute it from that ground truth. Not
+    // attempted automatically here.
     await CashEnvelope.updateOne({ restaurantId: rid }, { $inc: { depositedPaise: -amtP } });
     throw err;
   }

@@ -91,26 +91,91 @@ describe('cash envelope service', () => {
 
   // Fix round 1 — hole 3: startEnvelope used to do exists() then an
   // unconditional update, so a deposit landing in between left the start
-  // changed after a live deposit. Racing a deposit against a same-opening-
-  // balance restart: whichever wins, the other must consistently fail/refuse,
-  // and the live balance must never go negative.
-  it('deposit and startEnvelope racing: never both a live deposit and a changed start left inconsistent', async () => {
+  // changed after a live deposit. Fix round 2 tightened createDeposit's claim
+  // to also pin startedAt/openingBalance (not just depositedPaise), so a
+  // restart racing a deposit is now ALWAYS mutually exclusive with it landing
+  // — never both, never neither.
+  it('deposit and startEnvelope racing: exactly one of the two lands, never both', async () => {
     await svc.startEnvelope(r._id, { openingBalance: 1000, startedAt: D('2026-10-01T00:00:00Z') });
     const newStart = D('2026-10-05T00:00:00Z');
     const [depositRes, startRes] = await Promise.allSettled([
       svc.createDeposit(r._id, { amount: 800, recordedBy: {} }),
       svc.startEnvelope(r._id, { openingBalance: 1000, startedAt: newStart }),
     ]);
+    const fulfilledCount = [depositRes, startRes].filter((x) => x.status === 'fulfilled').length;
+    assert.equal(fulfilledCount, 1, 'exactly one of deposit/restart must land when they race');
     const e = await svc.getEnvelope(r._id);
     assert.ok(e.balance >= 0, 'balance must never go negative');
     if (startRes.status === 'fulfilled') {
       assert.equal(new Date(e.startedAt).getTime(), newStart.getTime(), 'start really took effect');
+      assert.equal(depositRes.reason.status, 409, 'the losing deposit must be refused, not silently dropped or landed stale');
     } else {
       assert.equal(startRes.reason.status, 409, 'a losing restart must be refused, not silently ignored');
+      assert.equal(e.balance, 200);
     }
-    if (depositRes.status === 'fulfilled') {
-      assert.equal(e.balance, 1000 - 800);
+  });
+
+  // Fix round 2 — the finding that triggered this round: createDeposit's claim
+  // filter only pinned `depositedPaise`, not `startedAt`/`openingBalance`. A
+  // restart is allowed through WHILE depositedPaise is 0 (that's its own
+  // guard), so a deposit that read the envelope BEFORE a restart and claimed
+  // AFTER it would still match on stale numbers. Deterministic repro: patch
+  // CashEnvelope.updateOne to run a competing restart in the exact window
+  // between createDeposit's read and its atomic claim (recognised by its
+  // distinctive `depositedPaise: { $lte: ... }` filter shape), restoring the
+  // real implementation once triggered.
+  it('restart changes openingBalance 1000→0 while an 800 deposit is in flight: deposit does not land', async () => {
+    await svc.startEnvelope(r._id, { openingBalance: 1000, startedAt: D('2026-10-01T00:00:00Z') });
+    const originalUpdateOne = CashEnvelope.updateOne.bind(CashEnvelope);
+    let intercepted = false;
+    CashEnvelope.updateOne = function (filter, update, options) {
+      if (!intercepted && filter?.depositedPaise && typeof filter.depositedPaise === 'object' && '$lte' in filter.depositedPaise) {
+        intercepted = true;
+        return svc.startEnvelope(r._id, { openingBalance: 0, startedAt: D('2026-10-01T00:00:00Z') })
+          .then(() => originalUpdateOne(filter, update, options));
+      }
+      return originalUpdateOne(filter, update, options);
+    };
+    try {
+      await assert.rejects(
+        svc.createDeposit(r._id, { amount: 800, recordedBy: {} }),
+        (err) => err.status === 409 && /restart/i.test(err.message),
+      );
+    } finally {
+      CashEnvelope.updateOne = originalUpdateOne;
     }
+    const env = await CashEnvelope.findOne({ restaurantId: r._id }).lean();
+    assert.equal(env.depositedPaise, 0, 'depositedPaise must stay 0 — the deposit must not have landed');
+    assert.equal(env.openingBalance, 0, 'the restart that raced it did take effect');
+    const e = await svc.getEnvelope(r._id);
+    assert.ok(e.balance >= 0);
+  });
+
+  it('restart moves startedAt past the deposit\'s date while in flight: deposit does not land', async () => {
+    await svc.startEnvelope(r._id, { openingBalance: 1000, startedAt: D('2026-10-01T00:00:00Z') });
+    const originalUpdateOne = CashEnvelope.updateOne.bind(CashEnvelope);
+    let intercepted = false;
+    CashEnvelope.updateOne = function (filter, update, options) {
+      if (!intercepted && filter?.depositedPaise && typeof filter.depositedPaise === 'object' && '$lte' in filter.depositedPaise) {
+        intercepted = true;
+        return svc.startEnvelope(r._id, { openingBalance: 1000, startedAt: D('2026-10-03T00:00:00Z') })
+          .then(() => originalUpdateOne(filter, update, options));
+      }
+      return originalUpdateOne(filter, update, options);
+    };
+    try {
+      // Dated 10-02: valid against the ORIGINAL startedAt (10-01) at the point
+      // createDeposit validates it; the racing restart moves startedAt to
+      // 10-03, past this date, before the claim executes.
+      await assert.rejects(
+        svc.createDeposit(r._id, { amount: 800, depositedAt: D('2026-10-02T00:00:00Z'), recordedBy: {} }),
+        (err) => err.status === 409 && /restart/i.test(err.message),
+      );
+    } finally {
+      CashEnvelope.updateOne = originalUpdateOne;
+    }
+    const env = await CashEnvelope.findOne({ restaurantId: r._id }).lean();
+    assert.equal(env.depositedPaise, 0, 'depositedPaise must stay 0 — the deposit must not have landed');
   });
 
   // Fix round 1 — voidDeposit must not decrement depositedPaise for a deposit
