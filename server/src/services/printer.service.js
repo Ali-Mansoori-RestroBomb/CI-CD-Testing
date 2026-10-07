@@ -4,6 +4,8 @@ import { isItemVoided, computeSessionBill, mergeBillLines } from './sessionBill.
 import { billPaymentState } from '../utils/billPaymentState.js';
 import { agentRoom, agentKeyRoom } from '../sockets/rooms.js';
 import { areaPrintersFor } from '../utils/areaPrinters.js';
+import { notifyPrintFailed } from './printAlerts.service.js';
+import { resolvePrinterRedirect, withRerouteHeader, printerName } from './printRedirect.service.js';
 
 let _io = null;
 /** Injected from server.js — used to push print jobs to WebSocket print agents (PRINT_MODE=relay). */
@@ -319,6 +321,23 @@ function currencyLabel(restaurant) {
  * without bufInit/bufCut. Computes CGST/SGST from the order subtotal + gst rate.
  */
 /**
+ * The moment printed as a bill's date and time.
+ *
+ * A PAID bill is dated by when it was paid — stamped identically on the session and on
+ * every order it settled (`payment.paidAt`) — so the slip handed over at settle and any
+ * later reprint carry the same time. Before this the two builders disagreed: the settle
+ * path printed the instant it happened to print (`new Date()`) and the reprint path
+ * printed when the first round was punched (`createdAt`), so a duplicate never matched
+ * its original (Jalaram, bill 157: 21:21 vs 20:55). An unpaid bill has no payment to
+ * date it by, so it keeps its previous behaviour: punch time for a single order, the
+ * current time for a session bill being requested now.
+ */
+function billMoment(payment, fallback) {
+  const paidAt = payment?.status === 'paid' && payment?.paidAt ? new Date(payment.paidAt) : null;
+  return paidAt && !Number.isNaN(paidAt.getTime()) ? paidAt : fallback;
+}
+
+/**
  * @param {object} order      the order whose header the slip carries
  * @param {object} restaurant
  * @param {{ sessionOrders?: object[], session?: object }} [opts]
@@ -355,15 +374,12 @@ export function escPosOrderBody(order, restaurant, opts = {}) {
   if (layout.showGSTIN !== false && restaurant?.gstin) {
     parts.push(bufLine(classic ? `GST NO : ${restaurant.gstin}` : `GST No. ${restaurant.gstin}`));
   }
-  // Legally required on an Indian food bill, and there was nowhere to put it
-  // until now. Printed only when the outlet has actually supplied one.
-  if (restaurant?.fssai) parts.push(bufLine(`FSSAI NO : ${restaurant.fssai}`));
 
   // ── Meta (left) ──
   // Labelled BILL NO / TABLE NO / DATE block, matching the reference receipt the
   // clients asked us to reproduce. Bare values were ambiguous on a printed slip.
   parts.push(bufAlign(0), sepLine(cols));
-  const when = new Date(o.createdAt || Date.now());
+  const when = billMoment(o.payment, new Date(o.createdAt || Date.now()));
   const checkNo = o.checkNumber || o.orderNumber || o._id;
   const dateOnly = when.toLocaleDateString('en-IN', { timeZone: tz, day: '2-digit', month: '2-digit', year: '2-digit' });
 
@@ -499,6 +515,12 @@ export function escPosOrderBody(order, restaurant, opts = {}) {
   if (pay.methodLabel) parts.push(bufLine(`Paid via ${pay.methodLabel}`));
   if (pay.payAtCounter) parts.push(bufBold(true), bufLine('PAY AT COUNTER'), bufBold(false));
   parts.push(bufAlign(0));
+
+  // Legally required on an Indian food bill. Printed only when the outlet has
+  // actually supplied one, at the BOTTOM above the footer — matching the
+  // reference printed slip (Jalaram, bill 82), not under the GSTIN in the
+  // header where it used to sit.
+  if (restaurant?.fssai) parts.push(bufAlign(1), bufLine(`FSSAI Lic No. ${restaurant.fssai}`), bufAlign(0));
 
   // ── Footer ──
   parts.push(sepLine(cols), bufAlign(1), bufLine(
@@ -640,6 +662,36 @@ export function buildEscPosCalibration(restaurant) {
   ]);
 }
 
+/**
+ * The slip sent to a printer when staff stop rerouting its tickets elsewhere
+ * (failed-print alerts): proof it prints again, with no order content a busy
+ * kitchen could mistake for a ticket.
+ */
+export function buildEscPosRerouteStopped(restaurant, printerKey, at = new Date()) {
+  const cols = receiptCols(restaurant);
+  // Built from parts, not a locale string: some ICU builds put U+202F before
+  // am/pm, and no non-ASCII byte may reach the printer.
+  let when;
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      hour: 'numeric', minute: '2-digit', hour12: true, timeZone: restaurant?.settings?.timezone || 'Asia/Kolkata',
+    }).formatToParts(at);
+    const get = (t) => parts.find((p) => p.type === t)?.value || '';
+    when = `${get('hour')}:${get('minute')} ${get('dayPeriod').toUpperCase()}`.replace(/[^\x20-\x7E]/g, '');
+  } catch {
+    when = `${at.toISOString().slice(11, 16)} UTC`;
+  }
+  return Buffer.concat([
+    bufInit(),
+    bufAlign(1), bufBold(true), bufLine('REROUTING STOPPED'), bufBold(false), bufAlign(0),
+    bufLine(''),
+    bufLine(`${printerName(printerKey)} (${printerKey}) is back in use`),
+    bufLine(`New tickets print here again from ${when}.`),
+    sepLine(cols),
+    bufCut(),
+  ]);
+}
+
 export function buildEscPosOrderReceipt(order, restaurant) {
   return Buffer.concat([bufInit(), escPosOrderBody(order, restaurant), bufCut()]);
 }
@@ -695,13 +747,10 @@ export function buildEscPosSessionInvoice({
   if (layout.showGSTIN !== false && restaurant?.gstin) {
     parts.push(bufLine(classic ? `GST NO : ${restaurant.gstin}` : `GST No. ${restaurant.gstin}`));
   }
-  // Legally required on an Indian food bill; printed only when the outlet has
-  // actually supplied one. Same rule on both templates — see escPosOrderBody.
-  if (restaurant?.fssai) parts.push(bufLine(`FSSAI NO : ${restaurant.fssai}`));
 
   // ── Bill meta (left) ──
   parts.push(bufAlign(0), sepLine(cols));
-  const now = new Date();
+  const now = billMoment(paymentInfo, new Date());
   const checkNo = first.checkNumber || first.orderNumber || invoiceNumber;
   const dateOnly = now.toLocaleDateString('en-IN', { timeZone: tz, day: '2-digit', month: '2-digit', year: '2-digit' });
 
@@ -839,6 +888,11 @@ export function buildEscPosSessionInvoice({
     }
   }
 
+  // Legally required on an Indian food bill; printed only when the outlet has
+  // actually supplied one, at the BOTTOM above the footer — see escPosOrderBody's
+  // identical comment for the reference this matches.
+  if (restaurant?.fssai) parts.push(bufAlign(1), bufLine(`FSSAI Lic No. ${restaurant.fssai}`), bufAlign(0));
+
   // ── Footer ──
   parts.push(sepLine(cols), bufAlign(1));
   parts.push(bufLine(layout.customFooter || (classic ? 'Thank You! Visit Again!' : 'Thank You Visit Us Again!!!')));
@@ -900,15 +954,29 @@ export function sendEscPosToLan(host, port, buffer) {
  * print-agent (browser or Electron) can pick it up immediately without polling.
  * @param {string} restaurantId
  * @param {Buffer} buffer ESC/POS or PDF bytes
- * @param {object} opts { type: 'receipt'|'kot'|'invoice', printerKey: string, label: string }
+ * @param {object} opts { type: 'receipt'|'kot'|'invoice', printerKey: string, label: string, skipRedirect?: boolean }
  */
 export async function queuePrintJob(restaurantId, buffer, opts = {}) {
+  // Printer reroute (failed-print alerts, owner-approved 2026-09-19): while
+  // flags.printFailureAlerts is on and staff have redirected this key to a
+  // working printer, the job is created for that printer and remembers the key
+  // it was for. Otherwise — flag off, no redirect, expired, or the lookup
+  // failed — the job is exactly what it was before. Cached per restaurant
+  // (30 s), so this is not a DB read per job. `skipRedirect` is for an explicit
+  // choice of printer that must not be redirected (reroute, the stop-test slip).
+  const requestedKey = opts.printerKey || 'bill';
+  const route = opts.skipRedirect
+    ? { printerKey: requestedKey }
+    : await resolvePrinterRedirect(restaurantId, requestedKey);
   const job = await PrintJob.create({
     restaurantId,
     type: opts.type || 'receipt',
-    printerKey: opts.printerKey || 'bill',
-    payload: buffer.toString('base64'),
+    printerKey: route.printerKey,
+    // A redirected ticket says so on paper (bold "REROUTED FROM ..." on top).
+    // Every other job's payload is the caller's bytes, untouched.
+    payload: (route.redirectedFrom ? withRerouteHeader(buffer, route.redirectedFrom) : buffer).toString('base64'),
     label: opts.label || 'Print job',
+    ...(route.redirectedFrom ? { redirectedFrom: route.redirectedFrom } : {}),
   });
   if (_io && restaurantId) {
     // Agents only. `payload` is the whole bill as ESC/POS base64 — line items,
@@ -958,6 +1026,10 @@ export async function queuePrintJob(restaurantId, buffer, opts = {}) {
         // No agent connected at all. The job stays pending and is replayed by the
         // print-agent connect handler in the socket layer when one next appears.
         console.warn(`[printer] no print agent connected for ${job.printerKey}; job ${job._id} left pending`);
+        // Failed-print alerts: tell staff the ticket is WAITING (it still prints
+        // if an agent reconnects within the pending window). Not awaited, never
+        // throws, and a no-op unless flags.printFailureAlerts is on.
+        notifyPrintFailed(_io, restaurantId, job, { reason: 'no_agent', error: 'No print agent connected' });
       }
     } catch (err) {
       // Adapter hiccup (Redis in cluster mode) — a print must not depend on it.

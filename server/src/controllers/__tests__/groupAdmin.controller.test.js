@@ -16,8 +16,12 @@ test('createGroup rejects an email already used by a branch owner', async () => 
   await Restaurant.create({ name: 'X', owner: { name:'o', email:'dup@x.com', phone:'1', passwordHash:'h' } });
   const req = { body: { name: 'C', ownerName: 'G', ownerEmail: 'DUP@x.com', ownerPhone: '9', password: 'secret12' }, user: { id: new mongoose.Types.ObjectId() } };
   const res = mkRes();
-  await createGroup(req, res, (e) => { throw e; });
+  let err;
+  await createGroup(req, res, (e) => { err = e; });
+  // Answered inline: app.js masks next(err) messages in production.
+  assert.equal(err, undefined);
   assert.equal(res.code, 409);
+  assert.match(res.body.error, /already/i);
 });
 
 test('attach then detach keeps Restaurant.groupId in sync', async () => {

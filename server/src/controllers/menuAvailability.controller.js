@@ -1,6 +1,9 @@
 import MenuItem from '../models/MenuItem.js';
 import Recipe from '../models/Recipe.js';
+import RecipeV2 from '../models/v2/Recipe.js';
 import { recomputeAvailability, emitAvailabilityChange } from '../services/stockMutator.service.js';
+import { isInventoryV2 } from '../services/v2/inventoryFlag.js';
+import { recomputeAvailabilityV2 } from '../services/v2/recomputeAvailability.js';
 
 /**
  * POST /api/v1/restaurants/:restaurantId/menu/items/:itemId/availability
@@ -63,11 +66,23 @@ export async function resetAvailability(req, res) {
     );
     if (!mi) return res.status(404).json({ error: 'menu item not found' });
 
-    const recipe = await Recipe.findOne({ menuItemId: itemId, restaurantId })
-      .select('ingredients.ingredientId')
-      .lean();
-    const ids = recipe?.ingredients?.map((i) => String(i.ingredientId)) || [];
-    if (ids.length) await recomputeAvailability(restaurantId, ids);
+    // A cut-over outlet's menu is re-derived by the v2 engine — the legacy
+    // Recipe + recomputeAvailability below no-ops on it anyway (the flag gate
+    // inside recomputeAvailability), but never even reaches for it here so a
+    // dish with no v2 recipe correctly stays as the reset above left it.
+    if (await isInventoryV2(restaurantId)) {
+      const recipe = await RecipeV2.findOne({ restaurantId, scope: 'item', match: String(itemId) })
+        .select('lines.ingredientId')
+        .lean();
+      const ids = (recipe?.lines || []).map((l) => l.ingredientId);
+      if (ids.length) await recomputeAvailabilityV2(restaurantId, ids);
+    } else {
+      const recipe = await Recipe.findOne({ menuItemId: itemId, restaurantId })
+        .select('ingredients.ingredientId')
+        .lean();
+      const ids = recipe?.ingredients?.map((i) => String(i.ingredientId)) || [];
+      if (ids.length) await recomputeAvailability(restaurantId, ids);
+    }
 
     res.json({ success: true });
   } catch (err) {

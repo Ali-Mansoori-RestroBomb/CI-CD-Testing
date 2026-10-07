@@ -12,11 +12,11 @@ import ShiftReport from '../models/ShiftReport.js';
 import Order from '../models/Order.js';
 import Expense from '../models/Expense.js';
 import TableSession from '../models/TableSession.js';
-import PurchaseOrder from '../models/PurchaseOrder.js';
 import Staff from '../models/Staff.js';
 import { dateRangeInTZ } from '../utils/dateRange.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
 import { orderTenderBuckets } from '../utils/paymentTender.js';
+import { findCreditPOs } from './creditPOs.service.js';
 
 const LIVE_STATUSES = ['received', 'preparing', 'ready', 'served', 'out_for_delivery', 'delivered'];
 const round2 = (n) => Math.round((n || 0) * 100) / 100;
@@ -80,9 +80,7 @@ export async function buildMasterRegister(restaurantId, restaurant, month) {
       restaurantId, 'payment.status': 'paid', 'payment.paidAt': { $gte: start, $lt: end },
       discountAmount: { $gt: 0 },
     }).select('discountAmount closedBy payment.paidAt').lean(),
-    PurchaseOrder.find({
-      restaurantId, paymentStatus: 'unpaid', receivedAt: { $gte: start, $lt: end },
-    }).select('supplierId totalAmount receivedAt').populate('supplierId', 'name').lean(),
+    findCreditPOs(restaurantId, { from: start, to: end }),
   ]);
 
   // ---- group orders by business day -------------------------------------

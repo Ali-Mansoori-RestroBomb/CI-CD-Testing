@@ -46,5 +46,10 @@ router.post(
   validateObjectId('restaurantId'),
   brainInternal.createIngredient
 );
+router.get(
+  '/restaurants/:restaurantId/dish-costs',
+  validateObjectId('restaurantId'),
+  brainInternal.getDishCosts
+);
 
 export default router;

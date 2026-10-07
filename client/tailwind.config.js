@@ -1,21 +1,10 @@
+import plugin from 'tailwindcss/plugin';
+
 /** @type {import('tailwindcss').Config} */
 export default {
   content: ['./index.html', './src/**/*.{js,ts,jsx,tsx}'],
   theme: {
     extend: {
-      /* Height matters as much as width for the login rail: it needs vertical
-         room specifically, and a phone in landscape is wide and short.
-
-         The two rail screens are written as complete, MUTUALLY EXCLUSIVE
-         queries rather than as `tall:` stacked with `lg:`. Stacked variants
-         land wherever Tailwind's screen ordering puts them, and a custom
-         screen sorts after `lg` — so `tall:block` would have beaten
-         `lg:hidden` and shown both rails at once on a large display. Encoding
-         both constraints in one query removes the ordering question. */
-      screens: {
-        'rail-v': { raw: '(min-width: 1024px) and (min-height: 700px)' },
-        'rail-h': { raw: '(max-width: 1023.98px) and (min-height: 700px)' },
-      },
       fontFamily: {
         sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
         chat: ['"IBM Plex Sans"', 'system-ui', '-apple-system', 'sans-serif'],
@@ -164,5 +153,23 @@ export default {
       },
     },
   },
-  plugins: [],
+  plugins: [
+    /* Height matters as much as width for the login rail: it needs vertical
+       room specifically, and a phone in landscape is wide and short.
+
+       The two rail variants are complete, MUTUALLY EXCLUSIVE queries rather
+       than `tall:` stacked with `lg:` — encoding both constraints in one query
+       removes any question of which variant wins.
+
+       They are VARIANTS, not `theme.screens` entries, on purpose. A `raw`
+       screen makes Tailwind 3 silently drop every `max-*` variant
+       (`max-md:`, `max-sm:` …): those only exist while all screens are simple
+       min-width values. Declaring these as screens on 2026-08-07 switched off
+       ~230 `max-md:`/`max-sm:` utilities app-wide, which is what left the
+       Orders page wider than a phone (BUG-010). */
+    plugin(({ addVariant }) => {
+      addVariant('rail-v', '@media (min-width: 1024px) and (min-height: 700px)');
+      addVariant('rail-h', '@media (max-width: 1023.98px) and (min-height: 700px)');
+    }),
+  ],
 };

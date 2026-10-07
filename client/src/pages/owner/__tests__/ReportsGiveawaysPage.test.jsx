@@ -44,6 +44,6 @@ describe('ReportsGiveawaysPage', () => {
   it('shows an empty state when nothing was given away', async () => {
     fetchGiveawayReport.mockResolvedValue({ total: { count: 0, cost: 0, menu: 0 }, byDish: [], byStaff: [], byReason: [], lines: [], range: { from: '2026-07-01', to: '2026-07-21', label: 'Jul 2026' } });
     render(<ReportsGiveawaysPage />);
-    await waitFor(() => expect(screen.getByText(/nothing given away/i)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/no bogus punches/i)).toBeInTheDocument());
   });
 });

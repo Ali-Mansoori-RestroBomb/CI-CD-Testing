@@ -90,9 +90,9 @@ export function normaliseRunEntries(runs = [], today = todayYmd()) {
         auto: Boolean(e.auto),
         doerId: e.doneBy || null,
         doerName: e.doneByName || '',
-        // A checklist entry holds at most one photo; the report speaks in
-        // lists so both sources read the same downstream.
-        photoUrls: e.photoUrl ? [e.photoUrl] : [],
+        // `photoUrls` since 9T-24; a run ticked before that holds only the
+        // single `photoUrl`. The report speaks in lists either way.
+        photoUrls: Array.isArray(e.photoUrls) && e.photoUrls.length ? e.photoUrls : (e.photoUrl ? [e.photoUrl] : []),
       }));
     }
   }

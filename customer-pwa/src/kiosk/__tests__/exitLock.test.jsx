@@ -166,4 +166,44 @@ describe('KioskApp corner long-press exit gesture', () => {
 
     expect(screen.queryByTestId('kiosk-exitpin-overlay')).toBeNull();
   });
+
+  // Regression (Benne Podi Ahmedabad, 2026-10-02): the hold only worked on the
+  // attract screen — every later screen's sticky header sat on top of the
+  // corner. The hold is now watched on the window, so pressing whatever is in
+  // the corner (here: the header's Back arrow) for 3s opens the pad...
+  it('opens the pad from the order-type screen, holding the header corner (Back arrow) for 3s', async () => {
+    renderKioskApp();
+    fireEvent.click(await screen.findByTestId('kiosk-attract'));
+    fireEvent.click(await screen.findByTestId('order-type-dine-in'));
+    const back = await screen.findByTestId('kiosk-header-back');
+
+    fireEvent.pointerDown(back, { clientX: 20, clientY: 20 });
+    act(() => { vi.advanceTimersByTime(3000); });
+
+    expect(screen.getByTestId('kiosk-exitpin-overlay')).toBeInTheDocument();
+  });
+
+  // ...while an ordinary tap on Back still just goes back.
+  it('a quick tap on the corner Back arrow still navigates and opens nothing', async () => {
+    renderKioskApp();
+    fireEvent.click(await screen.findByTestId('kiosk-attract'));
+    fireEvent.click(await screen.findByTestId('order-type-takeaway'));
+    const back = await screen.findByTestId('kiosk-header-back');
+
+    fireEvent.pointerDown(back, { clientX: 20, clientY: 20 });
+    fireEvent.pointerUp(back, { clientX: 20, clientY: 20 });
+    fireEvent.click(back);
+    act(() => { vi.advanceTimersByTime(3500); });
+
+    expect(await screen.findByTestId('kiosk-order-type-screen')).toBeInTheDocument();
+    expect(screen.queryByTestId('kiosk-exitpin-overlay')).toBeNull();
+  });
+
+  it('a press that starts outside the corner never opens the pad', async () => {
+    renderKioskApp();
+    const attract = await screen.findByTestId('kiosk-attract');
+    fireEvent.pointerDown(attract, { clientX: 400, clientY: 300 });
+    act(() => { vi.advanceTimersByTime(3500); });
+    expect(screen.queryByTestId('kiosk-exitpin-overlay')).toBeNull();
+  });
 });

@@ -4,6 +4,7 @@ import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import RestaurantGroup from '../../models/RestaurantGroup.js';
 import { hashPassword } from '../../services/auth.service.js';
+import { createOwnerRow } from '../../services/groupOwner.service.js';
 import { login } from '../auth.controller.js';
 
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'x'.repeat(40);
@@ -20,10 +21,8 @@ function mkRes() {
 }
 
 test('group owner logs in and gets a group_owner token payload', async () => {
-  const g = await RestaurantGroup.create({
-    name: 'Kebab Co',
-    owner: { name: 'G', email: 'group@x.com', phone: '900', passwordHash: await hashPassword('secret12') },
-  });
+  const g = await RestaurantGroup.create({ name: 'Kebab Co' });
+  await createOwnerRow({ groupId: g._id, name: 'G', email: 'group@x.com', passwordHash: await hashPassword('secret12') });
   const req = { body: { email: 'group@x.com', password: 'secret12', role: 'owner' }, headers: {}, ip: '1.1.1.1' };
   const res = mkRes();
   await login(req, res, (e) => { throw e; });

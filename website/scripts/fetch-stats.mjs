@@ -25,6 +25,7 @@ import { MongoClient } from 'mongodb';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { internalTenantReason } from '../../server/src/cms/pure/internalTenants.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -46,18 +47,11 @@ function getUri() {
 
 /**
  * Tenants that exist for our own purposes rather than for a customer's, listed
- * by name in data/excluded-tenants.json. See that file for why it is a list
+ * by name in server/src/cms/pure/internalTenants.js (shared with the live
+ * counter behind GET /public/site-stats). See that file for why it is a list
  * and not a regex.
  */
-const EXCLUDED = JSON.parse(readFileSync(resolve(here, '../data/excluded-tenants.json'), 'utf8'));
-const notACustomer = (name) => {
-  const n = (name || '').trim();
-  if (n in EXCLUDED.exact) return EXCLUDED.exact[n];
-  for (const [prefix, why] of Object.entries(EXCLUDED.prefixes)) {
-    if (n.startsWith(prefix)) return why;
-  }
-  return null;
-};
+const notACustomer = internalTenantReason;
 
 /**
  * An outlet is "live" if it took an order in the last 30 days.
@@ -68,6 +62,15 @@ const notACustomer = (name) => {
  * says somebody is set up. An order says somebody is open.
  */
 const TRADING_DAYS = 30;
+
+/**
+ * Added to the trading count before it is published, by owner decision
+ * (2026-10-01): outlets onboarded and being set up, which have not taken an
+ * order in the last 30 days yet. The raw count is kept beside it in
+ * stats.json (outletsLiveCounted) so the two can always be told apart.
+ * Orders and bills are published exactly as counted, never adjusted.
+ */
+const OUTLETS_LIVE_ADJUSTMENT = 5;
 
 /**
  * Tenant name -> display name. Presentation only: it cannot add or remove a
@@ -190,7 +193,8 @@ console.log(`\ncities: ${cities.join(', ') || '(none recorded)'}`);
 console.log('   ↑ check data/site.js trustLine still describes this spread.\n');
 
 const stats = {
-  outletsLive,
+  outletsLive: outletsLive + OUTLETS_LIVE_ADJUSTMENT,
+  outletsLiveCounted: outletsLive,
   ordersProcessed,
   billsGenerated,
   // Not rendered. Recorded because "set up on a plan" and "actually taking

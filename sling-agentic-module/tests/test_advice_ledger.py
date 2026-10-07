@@ -1,7 +1,11 @@
 import asyncio
 from datetime import datetime, timezone, timedelta
 from unittest.mock import patch, MagicMock, AsyncMock
+
+from bson import ObjectId
+
 from src.orchestrator import advice_ledger as al
+from tests.conftest import FAKE_RID, FakeCollection, LoggingFakeDatabase
 
 def _fake_coll(open_docs):
     coll = MagicMock()
@@ -111,6 +115,7 @@ def test_legacy_row_without_label_resolves_ingredient_name():
                   "firstSeenAt": now - timedelta(days=2), "dailyLoss": 400, "resolvedAt": None}]
     async def go():
         with patch.object(al, "_coll", return_value=_fake_coll(open_docs)), \
+             patch.object(al, "_get_db", return_value=MagicMock()), \
              patch.object(al, "_ing_coll", return_value=_fake_ing_coll([{"_id": oid, "name": "Maida"}])):
             return await al.review_and_record("r1", [], now=now)
     out = asyncio.run(go())
@@ -127,10 +132,54 @@ def test_legacy_row_unresolvable_is_dropped_not_shown_raw():
                   "firstSeenAt": now - timedelta(days=2), "dailyLoss": 400, "resolvedAt": None}]
     async def go():
         with patch.object(al, "_coll", return_value=_fake_coll(open_docs)), \
+             patch.object(al, "_get_db", return_value=MagicMock()), \
              patch.object(al, "_ing_coll", return_value=_fake_ing_coll([])):
             return await al.review_and_record("r1", [], now=now)
     out = asyncio.run(go())
     assert out["acknowledgments"] == []
+
+
+def test_legacy_row_resolves_name_from_v2_ingredients_when_flag_set():
+    # Real inventory_source path (not mocked _ing_coll) — proves the v2 collection is used.
+    now = datetime(2026, 7, 7, tzinfo=timezone.utc)
+    oid = "6a34779c7461c4c3d8ece946"
+    open_docs = [{"_id": "d1", "itemId": f"stock:{oid}", "category": "stock",
+                  "firstSeenAt": now - timedelta(days=2), "dailyLoss": 400, "resolvedAt": None}]
+    db = LoggingFakeDatabase({
+        "restaurants": [{"_id": ObjectId(FAKE_RID), "flags": {"inventoryV2": True}}],
+        "ingredients_v2": [{"_id": ObjectId(oid), "name": "Maida"}],
+        "ingredients": [],
+    })
+    async def go():
+        with patch.object(al, "_coll", return_value=_fake_coll(open_docs)), \
+             patch.object(al, "_get_db", return_value=db):
+            return await al.review_and_record(FAKE_RID, [], now=now)
+    out = asyncio.run(go())
+    assert len(out["acknowledgments"]) == 1
+    assert "Maida" in out["acknowledgments"][0]
+    assert "ingredients" not in db.accessed
+    assert "ingredients_v2" in db.accessed
+
+
+def test_legacy_row_resolves_name_from_legacy_ingredients_when_flag_unset():
+    now = datetime(2026, 7, 7, tzinfo=timezone.utc)
+    oid = "6a34779c7461c4c3d8ece946"
+    open_docs = [{"_id": "d1", "itemId": f"stock:{oid}", "category": "stock",
+                  "firstSeenAt": now - timedelta(days=2), "dailyLoss": 400, "resolvedAt": None}]
+    db = LoggingFakeDatabase({
+        "restaurants": [{"_id": ObjectId(FAKE_RID)}],
+        "ingredients": [{"_id": ObjectId(oid), "name": "Besan"}],
+        "ingredients_v2": [],
+    })
+    async def go():
+        with patch.object(al, "_coll", return_value=_fake_coll(open_docs)), \
+             patch.object(al, "_get_db", return_value=db):
+            return await al.review_and_record(FAKE_RID, [], now=now)
+    out = asyncio.run(go())
+    assert len(out["acknowledgments"]) == 1
+    assert "Besan" in out["acknowledgments"][0]
+    assert "ingredients_v2" not in db.accessed
+    assert "ingredients" in db.accessed
 
 
 def test_same_ingredient_under_two_prefixes_acks_once():
@@ -167,6 +216,70 @@ def test_acknowledgments_capped_at_three():
     assert len(out["acknowledgments"]) == 3
     # ...but ALL six rows still get resolvedAt stamped in the ledger.
     assert coll.update_one.await_count == 6
+
+
+class _RaisingRestaurantsCollection(FakeCollection):
+    """Same shape as FakeCollection, but `find_one` raises — simulates the
+    `restaurants.find_one` lookup inside `inventory_source`/`is_inventory_v2`
+    failing (e.g. a transient Mongo error)."""
+
+    async def find_one(self, *args, **kwargs):
+        raise RuntimeError("mongo unavailable")
+
+
+class _RestaurantsLookupFailsDatabase(LoggingFakeDatabase):
+    """LoggingFakeDatabase whose `restaurants` collection raises on find_one,
+    every other collection behaves normally."""
+
+    def __getitem__(self, name: str):
+        self.accessed.append(name)
+        if name == "restaurants":
+            return _RaisingRestaurantsCollection(self._collections.get(name, []))
+        return FakeCollection(self._collections.get(name, []))
+
+
+def test_source_lookup_failure_keeps_best_effort_contract_and_does_not_abort():
+    # Fix round 1, Finding M1: `_lookup_ingredient_names` used to call
+    # `_ing_coll` (which triggers `restaurants.find_one` via
+    # `inventory_source`) OUTSIDE its own try/except. If that lookup raised,
+    # the exception propagated out of `review_and_record` *after* open rows
+    # had already been stamped `resolvedAt` but *before* escalation/upserts
+    # ran for the items still in this brief — breaking the documented
+    # "best-effort: failures return {}" contract and silently skipping that
+    # run's escalation (the caller in advisor.py swallows the exception).
+    # The fix moves the `_ing_coll` call inside the try.
+    #
+    # This proves, with the source lookup raising throughout: (1) the
+    # function returns cleanly (`{}`-shaped, no acknowledgments — the
+    # unresolved legacy row can't be named, so it is dropped rather than
+    # shown raw) instead of raising, and (2) execution reaches and completes
+    # the escalation/upsert pass for the CURRENT item — the pass that a
+    # pre-fix raise would have skipped entirely.
+    now = datetime(2026, 7, 7, tzinfo=timezone.utc)
+    oid = "6a34779c7461c4c3d8ece946"
+    open_docs = [{"_id": "d1", "itemId": f"stock:{oid}", "category": "stock",
+                  "firstSeenAt": now - timedelta(days=2), "dailyLoss": 400, "resolvedAt": None}]
+    current_items = [{"id": "stock:i9", "category": "stock", "impact_inr": 300,
+                       "urgency": 0.8, "title": "Maida kam hai",
+                       "action": {"params": {"ingredient_name": "Maida"}}}]
+    db = _RestaurantsLookupFailsDatabase({"restaurants": [{"_id": ObjectId(FAKE_RID)}]})
+
+    async def go():
+        coll = _fake_coll(open_docs)
+        with patch.object(al, "_coll", return_value=coll), \
+             patch.object(al, "_get_db", return_value=db):
+            res = await al.review_and_record(FAKE_RID, current_items, now=now)
+            return res, coll
+
+    out, coll = asyncio.run(go())
+    # Best-effort contract held: no exception escaped, and the unresolvable
+    # legacy row produced no acknowledgment rather than a raw-id one.
+    assert out == {"acknowledgments": []}
+    # Execution continued past the failed lookup: the current item's
+    # upsert ran too, not just the old row's resolvedAt stamp. Two calls —
+    # one to mark `d1` resolved, one to upsert `stock:i9` — proves the
+    # function did not abort at the raise.
+    assert coll.update_one.await_count == 2
 
 
 def test_record_stores_label_for_ack(monkeypatch):

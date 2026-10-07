@@ -24,6 +24,14 @@ const order = (items, minutesAgo = 0) => ({
   items: items.map(([name, quantity]) => ({ name, quantity, preparedQty: 0, menuItemId: `mi-${name}` })),
 });
 
+/** An open order whose single item carries a per-item kitchen note. */
+const orderWithNote = (name, quantity, instructions, minutesAgo = 0) => ({
+  _id: oid(),
+  status: 'received',
+  createdAt: new Date(Date.now() - minutesAgo * 60000),
+  items: [{ name, quantity, preparedQty: 0, menuItemId: `mi-${name}`, instructions }],
+});
+
 /** Every item name that appears anywhere in the result, with its quantity summed. */
 function itemsSeen({ batches, singles, queued }) {
   const tally = {};
@@ -101,5 +109,42 @@ describe('the singles cap still splits into a queue', () => {
     const res = buildCafeMakeNext(many, { batchItems: false });
     assert.equal(res.singles.length + res.queued.length, 12, 'no ticket may be dropped');
     assert.ok(res.queued.length > 0, 'the overflow has to be reachable');
+  });
+});
+
+// The staff Pickup Board (KitchenDisplay → CafeView for cafe/qsr) renders
+// item.instructions on its singles cards already (CafeView.jsx ~263, ~361), but
+// buildCafeMakeNext's `entry`/`madeEntry` objects never carried the field through
+// from the order — so a note typed at punch never reached the kitchen board.
+describe('per-item kitchen notes reach the board', () => {
+  test('an outstanding item carries its instructions through to a singles card', () => {
+    const res = buildCafeMakeNext([orderWithNote('Latte', 1, 'oat milk')]);
+    assert.equal(res.singles[0].items[0].instructions, 'oat milk');
+  });
+
+  test('a batched item carries its instructions through to the batch entry', () => {
+    const res = buildCafeMakeNext([orderWithNote('Latte', 1, 'oat milk'), orderWithNote('Latte', 1, 'extra hot')]);
+    assert.equal(res.batches.length, 1);
+    const notes = res.batches[0].entries.map((e) => e.instructions).sort();
+    assert.deepEqual(notes, ['extra hot', 'oat milk']);
+  });
+
+  test('an already-made (preparedQty > 0) item carries its instructions through to madeItems', () => {
+    const o = {
+      _id: oid(),
+      status: 'preparing',
+      createdAt: new Date(),
+      items: [{ name: 'Cappuccino', quantity: 2, preparedQty: 1, menuItemId: 'mi-cap', instructions: 'extra shot' }],
+    };
+    const res = buildCafeMakeNext([o]);
+    const single = res.singles.find((s) => s.orderId === o._id);
+    assert.ok(single, 'order should have a singles card (1 of 2 still outstanding)');
+    assert.equal(single.madeItems[0].instructions, 'extra shot');
+    assert.equal(single.items[0].instructions, 'extra shot');
+  });
+
+  test('no instructions on the item leaves the field undefined, not a crash', () => {
+    const res = buildCafeMakeNext([order([['Muffin', 1]])]);
+    assert.equal(res.singles[0].items[0].instructions, undefined);
   });
 });

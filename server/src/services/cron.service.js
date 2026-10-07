@@ -1,12 +1,19 @@
 import cron from 'node-cron';
 import Complaint from '../models/Complaint.js';
 import DailyStock from '../models/DailyStock.js';
+import DailyStockV2 from '../models/v2/DailyStock.js';
+import { closeMissedRegisters } from './v2/closeMissedRegisters.js';
+import { dueIngredients, ymdInTZ } from './v2/countDue.js';
+import { parseRegisterDate } from '../controllers/v2/register.controller.js';
 import Order from '../models/Order.js';
 import Restaurant from '../models/Restaurant.js';
 import TableSession from '../models/TableSession.js';
 import MenuItem from '../models/MenuItem.js';
 import Recipe from '../models/Recipe.js';
+import RecipeV2 from '../models/v2/Recipe.js';
 import { recomputeAvailability, emitAvailabilityChange } from './stockMutator.service.js';
+import { isInventoryV2 } from './v2/inventoryFlag.js';
+import { recomputeAvailabilityV2 } from './v2/recomputeAvailability.js';
 import { generateAndSaveDigest } from './digest.service.js';
 import { brain } from './brainClient.js';
 import {
@@ -30,6 +37,9 @@ import Session from '../models/Session.js';
 import { getNextToken } from './token.service.js';
 import { businessDayKey } from '../utils/analyticsPeriod.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
+import { lockYesterdayForAllRestaurants } from './attendanceDayLock.service.js';
+import { purgeExpiredSelfies } from './selfiePurge.service.js';
+import { sweepStaleExtractions } from './v2/billExtraction.service.js';
 
 const FORTY_EIGHT_HOURS_MS = 48 * 60 * 60 * 1000;
 const THIRTY_MIN_MS = 30 * 60 * 1000;
@@ -169,6 +179,61 @@ export function startDigestCron() {
     { timezone: 'Asia/Kolkata' }
   );
   console.log('[cron] Daily pulse cron started (6 AM Asia/Kolkata)');
+}
+
+/** 00:20 IST — safely past the business-day boundary and any late drawer close.
+ *  Deliberately NOT gated on any plan feature — see the doc comment on
+ *  `lockYesterdayForAllRestaurants` in attendanceDayLock.service.js. */
+export function startAttendanceLockCron() {
+  cron.schedule(
+    '20 0 * * *',
+    async () => {
+      try {
+        const { locked } = await lockYesterdayForAllRestaurants(new Date());
+        if (locked) console.log(`[attendance-lock] locked ${locked} day(s)`);
+      } catch (err) {
+        console.error('[attendance-lock] sweep failed:', err.message);
+      }
+    },
+    { timezone: 'Asia/Kolkata' }
+  );
+  console.log('[cron] Attendance lock cron started (00:20 Asia/Kolkata)');
+}
+
+/** 03:40 IST — off the 00:20 attendance lock and the other nightly jobs.
+ *  Deliberately NOT plan-gated, same reasoning as the attendance lock: this is
+ *  a data-retention obligation (DPDP Act 2023), not a paid feature, so it must
+ *  run for every store regardless of plan tier. */
+export function startSelfiePurgeCron() {
+  cron.schedule(
+    '40 3 * * *',
+    async () => {
+      try {
+        const r = await purgeExpiredSelfies();
+        if (r.purged || r.failed) {
+          console.log(`[selfie-purge] scanned=${r.scanned} purged=${r.purged} failed=${r.failed}`);
+        }
+      } catch (err) {
+        console.error('[selfie-purge] run failed:', err.message);
+      }
+    },
+    { timezone: 'Asia/Kolkata' }
+  );
+  console.log('[cron] Selfie purge cron started (03:40 Asia/Kolkata)');
+}
+
+/** Supplier bills: fail reads stuck >10 min (process restart mid-read), every 5 min. */
+export function startBillExtractionSweepCron() {
+  const run = async () => {
+    try {
+      const n = await sweepStaleExtractions();
+      if (n) console.log(`[cron] bill extraction sweep failed ${n} stuck read(s)`);
+    } catch (err) {
+      console.error('[cron] bill extraction sweep error:', err.message);
+    }
+  };
+  run(); // at boot: anything 'extracting' from before this process is dead
+  cron.schedule('*/5 * * * *', run);
 }
 
 export function startMoodPresetsCron() {
@@ -470,11 +535,25 @@ async function rolloverSession(restaurantId, sessionId, tz, offset, io) {
   }
 }
 
+/**
+ * A kiosk / customer-QR / online order the kitchen has already marked served is
+ * a finished sale whose payment simply wasn't recorded yet — not a running tab.
+ * Carrying it handed yesterday's forgotten-to-settle orders the new day's
+ * lowest numbers: Benne Podi Ahmedabad's 4 Oct opened at #40 because 39 such
+ * kiosk orders from 2-3 Oct took #1-#39, and their revenue moved to 4 Oct with
+ * them. They now keep their own day's number (and day). Staff POS tabs
+ * (intake 'pos': Flash / Fast POS) still roll over — that is what the feature
+ * is for. Orders the kitchen never finished still roll over too.
+ */
+const NOT_A_RUNNING_TAB = {
+  $nor: [{ status: { $in: ['served', 'delivered'] }, intake: { $in: ['kiosk', 'self_qr', 'qr_dinein', 'online'] } }],
+};
+
 async function rolloverCounterOrder(restaurantId, orderId, tz, offset, io) {
   const newToken = await getNextToken(restaurantId, tz, offset);
   const now = new Date();
   const updated = await Order.findOneAndUpdate(
-    { _id: orderId, status: { $nin: ['cancelled', 'rejected'] }, 'payment.status': { $ne: 'paid' } },
+    { _id: orderId, status: { $nin: ['cancelled', 'rejected'] }, 'payment.status': { $ne: 'paid' }, ...NOT_A_RUNNING_TAB },
     { $set: { tokenNumber: newToken, tokenMintedAt: now } },
     { new: true }
   );
@@ -493,6 +572,7 @@ export async function runTokenRolloverSweep(io) {
     $or: [{ sessionId: { $exists: false } }, { sessionId: null }],
     status: { $nin: ['cancelled', 'rejected'] },
     'payment.status': { $ne: 'paid' },
+    ...NOT_A_RUNNING_TAB,
   };
   const [sessionRestaurantIds, counterRestaurantIds] = await Promise.all([
     TableSession.distinct('restaurantId', openSessionFilter),
@@ -1100,42 +1180,119 @@ export function startMrrSnapshotCron() {
   console.log('[cron] MRR snapshot cron started (1st of month, 1 AM IST)');
 }
 
-export function startDailyStockReminderCron() {
-  // 10:30 PM IST = 17:00 UTC
-  cron.schedule('0 17 * * *', async () => {
+/**
+ * End of day for the v2 Daily register (closeMissedRegisters.js). Each draft
+ * left open past its outlet's close time — 03:00 local, or businessDayStart +
+ * 1h when that is later — is closed automatically: counted rows are applied
+ * as corrections through the same routine a person's "Close the day" uses,
+ * uncounted rows keep their stock, and a day with nothing counted is marked
+ * missed with no stock written. Days an owner reopened are left as drafts.
+ * Hourly, not nightly: the close time is local to each outlet, so one fixed
+ * UTC run would hit some zones early and others late. Idempotent — every
+ * close claims on `status: 'draft'`.
+ */
+export function startMissedRegisterCron() {
+  cron.schedule('15 * * * *', async () => {
     try {
-      const today = new Date();
-      today.setUTCHours(0, 0, 0, 0);
-
-      const restaurants = await Restaurant.find({
-        'plan.isActive': true,
-        'plan.tier': { $in: ['growth', 'pro', 'enterprise', 'custom'] },
-        'owner.phone': { $exists: true, $ne: '' },
-      }).select('_id owner.phone owner.name').lean();
-
-      for (const rest of restaurants) {
-        const existing = await DailyStock.findOne({
-          restaurantId: rest._id,
-          date: today,
-          status: 'submitted',
-        }).lean();
-
-        if (!existing && rest.owner?.phone) {
-          try {
-            await sendWhatsApp(
-              rest.owner.phone,
-              `Hi ${rest.owner.name || 'there'}, your daily stock register for today is pending. Log your closing stock to keep inventory accurate.`
-            );
-          } catch {
-            // WhatsApp not configured or failed — skip silently
-          }
-        }
+      const { closed, checked, autoClosed, missed, failed } = await closeMissedRegisters({ now: new Date() });
+      if (closed > 0 || failed > 0) {
+        console.log(`[cron] Registers: auto-closed ${autoClosed}, missed ${missed}, failed ${failed} of ${checked} open draft(s)`);
       }
-      console.log('[cron] Daily stock reminder check complete');
     } catch (err) {
-      console.error('[cron] Daily stock reminder error:', err);
+      console.error('[cron] Missed register sweep error:', err);
     }
   });
+  console.log('[cron] Missed register sweep started (hourly at :15)');
+}
+
+const REGISTER_REMINDER_TEXT = (name) =>
+  `Hi ${name || 'there'}, your daily stock register for today is pending. Log your closing stock to keep inventory accurate.`;
+
+/**
+ * Evening nudge for a still-open register. Legacy outlets keep the exact
+ * behaviour they always had — plan-gated, `DailyStock` (legacy), UTC-midnight
+ * `today` — with cutover outlets carved out of that query so a migration
+ * leftover `DailyStock` row can never mute or duplicate the nudge.
+ *
+ * v2 outlets read their own register instead: gated on `flags.dailyRegisterV2`
+ * (not on plan tier — that gate already lives in requireDailyRegisterV2, an
+ * outlet without it never gets the flag flipped on), skipped when nothing is
+ * due today (`dueIngredients`), and skipped when today's outlet-local register
+ * is already submitted (`DailyStockV2` keyed by `parseRegisterDate(ymdInTZ(...))`).
+ *
+ * Each outlet is wrapped in its own try/catch so one bad lookup (a malformed
+ * timezone, a missing register doc) can't take the rest of the fleet's
+ * reminders down with it.
+ */
+export async function sendRegisterReminders(now = new Date(), { send = sendWhatsApp } = {}) {
+  const v2Restaurants = await Restaurant.find({ 'flags.inventoryV2': true })
+    .select('_id owner.phone owner.name settings.timezone flags.dailyRegisterV2')
+    .lean();
+  const v2Ids = v2Restaurants.map((r) => r._id);
+
+  const today = new Date(now);
+  today.setUTCHours(0, 0, 0, 0);
+
+  const legacyFilter = {
+    'plan.isActive': true,
+    'plan.tier': { $in: ['growth', 'pro', 'enterprise', 'custom'] },
+    'owner.phone': { $exists: true, $ne: '' },
+  };
+  if (v2Ids.length) legacyFilter._id = { $nin: v2Ids };
+
+  const restaurants = await Restaurant.find(legacyFilter).select('_id owner.phone owner.name').lean();
+
+  for (const rest of restaurants) {
+    try {
+      const existing = await DailyStock.findOne({
+        restaurantId: rest._id,
+        date: today,
+        status: 'submitted',
+      }).lean();
+
+      if (!existing && rest.owner?.phone) {
+        try {
+          await send(rest.owner.phone, REGISTER_REMINDER_TEXT(rest.owner.name));
+        } catch {
+          // WhatsApp not configured or failed — skip silently
+        }
+      }
+    } catch (err) {
+      console.error(`[cron] Daily stock reminder (legacy) failed for ${rest._id}:`, err.message);
+    }
+  }
+
+  for (const rest of v2Restaurants) {
+    if (rest.flags?.dailyRegisterV2 !== true || !rest.owner?.phone) continue;
+    try {
+      const timeZone = rest.settings?.timezone || 'Asia/Kolkata';
+      const due = await dueIngredients(rest._id, { now, timeZone });
+      if (!due.length) continue;
+
+      const ymd = ymdInTZ(now, timeZone);
+      const submitted = await DailyStockV2.exists({
+        restaurantId: rest._id,
+        date: parseRegisterDate(ymd),
+        status: 'submitted',
+      });
+      if (submitted) continue;
+
+      try {
+        await send(rest.owner.phone, REGISTER_REMINDER_TEXT(rest.owner.name));
+      } catch {
+        // WhatsApp not configured or failed — skip silently
+      }
+    } catch (err) {
+      console.error(`[cron] Daily stock reminder (v2) failed for ${rest._id}:`, err.message);
+    }
+  }
+}
+
+export function startDailyStockReminderCron() {
+  // 10:30 PM IST = 17:00 UTC
+  cron.schedule('0 17 * * *', () =>
+    sendRegisterReminders().catch((e) => console.error('[cron] register reminder', e.message))
+  );
   console.log('[cron] Daily stock reminder cron started (10:30 PM IST / 17:00 UTC daily)');
 }
 
@@ -1243,42 +1400,71 @@ export function startDynoStalePendingCron() {
 }
 
 /**
- * Every 5 min: expire manual availability overrides where manualUnavailableUntil has passed.
- * Flips mode back to auto and triggers a per-restaurant recompute so stock-based availability resumes.
+ * Expire manual availability overrides where manualUnavailableUntil has passed.
+ * Flips mode back to auto and triggers a per-restaurant recompute so stock-based
+ * availability resumes — the v2 engine on a cut-over outlet, legacy everywhere else.
+ *
+ * Exported (not just scheduled inline) so it can be exercised directly in tests
+ * without waiting on node-cron.
+ *
+ * @param {Date} [now]
+ * @returns {Promise<{ count: number }>}
  */
-export function startManualAvailabilityExpiryCron() {
-  cron.schedule('*/5 * * * *', async () => {
+export async function expireManualAvailability(now = new Date()) {
+  const expired = await MenuItem.find({
+    availabilityMode: 'manual',
+    manualUnavailableUntil: { $ne: null, $lte: now },
+  })
+    .select('_id restaurantId')
+    .lean();
+  if (!expired.length) return { count: 0 };
+
+  const ids = expired.map((m) => m._id);
+  await MenuItem.updateMany(
+    { _id: { $in: ids } },
+    {
+      $set: {
+        availabilityMode: 'auto',
+        manualUnavailableUntil: null,
+        manualToggledBy: null,
+        manualToggledAt: null,
+      },
+    },
+  );
+
+  const byRestaurant = new Map();
+  for (const m of expired) {
+    const rid = String(m.restaurantId);
+    if (!byRestaurant.has(rid)) byRestaurant.set(rid, []);
+    byRestaurant.get(rid).push(String(m._id));
+  }
+
+  for (const [rid, menuItemIds] of byRestaurant.entries()) {
+    // Each outlet's recompute is independent of every other's, and the
+    // updateMany above already flipped every expired dish — across ALL
+    // outlets — to auto before this loop starts. A throw from one outlet
+    // (a bad isInventoryV2 lookup, a malformed RecipeV2/Recipe row, a
+    // bulkWrite failure inside the recompute) must not stop the rest of the
+    // outlets from being re-derived, and it must not be silently swallowed:
+    // those dishes are already 'auto' and no longer match the expiry query,
+    // so nothing else will ever retry them.
     try {
-      const now = new Date();
-      const expired = await MenuItem.find({
-        availabilityMode: 'manual',
-        manualUnavailableUntil: { $ne: null, $lte: now },
-      })
-        .select('_id restaurantId')
-        .lean();
-      if (!expired.length) return;
-
-      const ids = expired.map((m) => m._id);
-      await MenuItem.updateMany(
-        { _id: { $in: ids } },
-        {
-          $set: {
-            availabilityMode: 'auto',
-            manualUnavailableUntil: null,
-            manualToggledBy: null,
-            manualToggledAt: null,
-          },
-        },
-      );
-
-      const byRestaurant = new Map();
-      for (const m of expired) {
-        const rid = String(m.restaurantId);
-        if (!byRestaurant.has(rid)) byRestaurant.set(rid, []);
-        byRestaurant.get(rid).push(String(m._id));
-      }
-
-      for (const [rid, menuItemIds] of byRestaurant.entries()) {
+      // One isInventoryV2 call per outlet, branching which recipe collection +
+      // recompute engine re-derives isAvailable. A cut-over outlet's menu
+      // belongs to services/v2/recomputeAvailability.js and to nothing else —
+      // the legacy Recipe query below would no-op on it anyway (the flag gate
+      // inside recomputeAvailability), but must not even run.
+      if (await isInventoryV2(rid)) {
+        const rules = await RecipeV2.find({ restaurantId: rid, scope: 'item', match: { $in: menuItemIds } })
+          .select('lines.ingredientId')
+          .lean();
+        const ingIds = [
+          ...new Set(rules.flatMap((r) => (r.lines || []).map((l) => String(l.ingredientId)))),
+        ];
+        if (ingIds.length) {
+          await recomputeAvailabilityV2(rid, ingIds);
+        }
+      } else {
         const recipes = await Recipe.find({ restaurantId: rid, menuItemId: { $in: menuItemIds } })
           .select('ingredients.ingredientId')
           .lean();
@@ -1288,10 +1474,24 @@ export function startManualAvailabilityExpiryCron() {
         if (ingIds.length) {
           await recomputeAvailability(rid, ingIds);
         }
-        emitAvailabilityChange(rid, menuItemIds, 'manual-expired');
       }
+      emitAvailabilityChange(rid, menuItemIds, 'manual-expired');
+    } catch (err) {
+      console.error(`[cron] Manual availability expiry failed for ${rid}:`, err.message);
+    }
+  }
 
-      console.log(`[cron] Manual availability expiry: reset ${expired.length} item(s) to auto`);
+  return { count: expired.length };
+}
+
+/**
+ * Every 5 min: expire manual availability overrides where manualUnavailableUntil has passed.
+ */
+export function startManualAvailabilityExpiryCron() {
+  cron.schedule('*/5 * * * *', async () => {
+    try {
+      const { count } = await expireManualAvailability(new Date());
+      if (count) console.log(`[cron] Manual availability expiry: reset ${count} item(s) to auto`);
     } catch (err) {
       console.error('[cron] Manual availability expiry error:', err);
     }

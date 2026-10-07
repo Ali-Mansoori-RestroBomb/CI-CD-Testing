@@ -55,6 +55,12 @@ export const MODULES = [
       { key: 'print', label: 'Print bills and KOTs', match: [
         ['POST', /^\/[^/]+\/orders\/print$/],
         ['GET', /^\/[^/]+\/orders\/[^/]+\/receipt-escpos$/],
+        // Reprinting / dismissing a ticket that failed to print (see
+        // SEGMENT_ALIASES: /print-jobs/* is part of the Orders feature).
+        ['POST', /^\/[^/]+\/print-jobs\/(retry|dismiss|reroute)$/],
+        // Rerouting a dead printer's new tickets to a working one, and stopping it.
+        ['POST', /^\/[^/]+\/print-redirects$/],
+        ['DELETE', /^\/[^/]+\/print-redirects\/[^/]+$/],
       ] },
     ],
   },
@@ -169,6 +175,24 @@ export const MODULES = [
     actions: [],
   },
   {
+    key: 'hr',
+    label: 'HR & attendance',
+    hint: 'Employee records, duty timings, daily attendance register',
+    // ONE segment, named for the module — same as `ops` and `inventory`.
+    // `moduleForPath` keys off parts[1], the first path segment after the
+    // restaurant id, which for every /hr/* route is literally 'hr'. Declaring
+    // 'attendance' or 'people' here would repeat the bug documented on `ops`:
+    // they could never be looked up, so the tick-box would enforce nothing.
+    segments: [
+      { key: 'hr', label: 'HR & attendance' },
+    ],
+    actions: [
+      { key: 'mark', label: 'Mark attendance', match: [
+        ['PATCH', /^\/[^/]+\/hr\/attendance\/[^/]+$/],
+      ] },
+    ],
+  },
+  {
     key: 'settings',
     label: 'Settings',
     hint: 'Restaurant settings, printers, payments, data',
@@ -265,6 +289,17 @@ function marketingFeature(parts) {
   return MARKETING_FEATURE[sub] || 'home';
 }
 
+/**
+ * Route segments that belong to an existing feature rather than being one.
+ *
+ * `/print-jobs/*` and `/print-redirects/*` (failed-print alerts) list, reprint,
+ * dismiss and reroute tickets shown on the order screens. It is Orders work, and giving it its own
+ * segment would grow a new tick-box in every Access panel for a flag-gated
+ * banner. So it resolves as the Orders feature: `orders:view` reads the list,
+ * `orders:print` (the action above) reprints and dismisses.
+ */
+const SEGMENT_ALIASES = { 'print-jobs': 'orders', 'print-redirects': 'orders' };
+
 /** Which feature inside its module a path belongs to, e.g. "reviews". */
 export function featureForPath(pathname) {
   const parts = String(pathname || '').split('?')[0].split('/').filter(Boolean);
@@ -274,7 +309,8 @@ export function featureForPath(pathname) {
     return sub ? (ME_FEATURE[sub] || 'settings') : null;
   }
   if (parts[1] === 'marketing') return marketingFeature(parts);
-  return parts[1] || null;
+  const seg = parts[1] || null;
+  return (seg && SEGMENT_ALIASES[seg]) || seg;
 }
 
 /**
@@ -423,7 +459,7 @@ export function moduleForPath(pathname, method = 'GET') {
   if (!seg || ALWAYS_ALLOWED.has(seg)) return null;
   if (ALWAYS_ALLOWED_PATHS.some((rx) => rx.test(clean))) return null;
   if (seg === 'marketing') return 'marketing';
-  return SEGMENT_TO_MODULE.get(seg) || null;
+  return SEGMENT_TO_MODULE.get(SEGMENT_ALIASES[seg] || seg) || null;
 }
 
 /**

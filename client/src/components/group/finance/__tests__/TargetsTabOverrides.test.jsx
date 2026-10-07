@@ -14,6 +14,7 @@ import { getGroupTargets, putGroupTarget, deleteGroupTarget, getGroupMe } from '
 import TargetsTab from '../TargetsTab.jsx';
 
 const ME = {
+  tier: 'owner',
   member: null,
   branches: [
     { restaurantId: 'r1', name: 'Andheri', access: 'full', isActive: true },
@@ -78,7 +79,7 @@ describe('TargetsTab per-branch overrides', () => {
   });
 
   it('an executive can propose an override but never remove one', async () => {
-    getGroupMe.mockResolvedValue({ ...ME, member: { title: 'CFO', permissions: ['finance'], branches: [] } });
+    getGroupMe.mockResolvedValue({ ...ME, tier: 'member', member: { title: 'CFO', permissions: ['finance'], branches: [] } });
     getGroupTargets.mockResolvedValue({
       targets: [
         { id: 'c1', metric: 'foodCostPct', scope: 'chain', restaurantId: null, value: 30, pending: null },
@@ -97,7 +98,7 @@ describe('TargetsTab per-branch overrides', () => {
   // F3: `branches.length > 1` alone gated the disclosure — stranding a
   // single-branch chain's own override with no way to see or clear it.
   it('a one-branch chain can still see and clear its own branch override', async () => {
-    getGroupMe.mockResolvedValue({ member: null, branches: [{ restaurantId: 'r1', name: 'Andheri', access: 'full', isActive: true }] });
+    getGroupMe.mockResolvedValue({ tier: 'owner', member: null, branches: [{ restaurantId: 'r1', name: 'Andheri', access: 'full', isActive: true }] });
     getGroupTargets.mockResolvedValue({
       targets: [
         { id: 'c1', metric: 'foodCostPct', scope: 'chain', restaurantId: null, value: 30, pending: null },
@@ -138,7 +139,7 @@ describe('TargetsTab per-branch overrides', () => {
   });
 
   it('an executive sees the orphaned branch row but gets no clear control for it', async () => {
-    getGroupMe.mockResolvedValue({ ...ME, member: { title: 'CFO', permissions: ['finance'], branches: [] } });
+    getGroupMe.mockResolvedValue({ ...ME, tier: 'member', member: { title: 'CFO', permissions: ['finance'], branches: [] } });
     getGroupTargets.mockResolvedValue({
       targets: [
         { id: 'c1', metric: 'foodCostPct', scope: 'chain', restaurantId: null, value: 30, pending: null },

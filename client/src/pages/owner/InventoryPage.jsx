@@ -78,6 +78,7 @@ function InventoryFormDrawer({ open, onClose, title, subtitle, children }) {
 export function InventoryOfferSuggestions({ restaurantId }) {
   const [offers, setOffers] = useState([]);
   const [activatingKey, setActivatingKey] = useState(null);
+  const [error, setError] = useState('');
 
   const load = useCallback(() => {
     if (!restaurantId) return;
@@ -92,9 +93,14 @@ export function InventoryOfferSuggestions({ restaurantId }) {
 
   useEffect(() => { load(); }, [load]);
 
+  // BUG-020: this used to end `catch { /* silent */ }` — a failed activation
+  // (a validation error, a plan gate, anything the server said) reached no
+  // one. The button just went back to "Activate" with zero explanation,
+  // indistinguishable from having done nothing at all.
   const activate = async (s) => {
     const key = `${s.trigger}|${s.label}`;
     setActivatingKey(key);
+    setError('');
     try {
       await axios.post(`/restaurants/${restaurantId}/brain/offer-suggestions/activate`, {
         label: s.label,
@@ -105,8 +111,8 @@ export function InventoryOfferSuggestions({ restaurantId }) {
         trigger: s.trigger,
       });
       load();
-    } catch {
-      // silent
+    } catch (e) {
+      setError(e?.response?.data?.error || 'Could not activate this offer. Please try again.');
     } finally {
       setActivatingKey(null);
     }
@@ -119,6 +125,7 @@ export function InventoryOfferSuggestions({ restaurantId }) {
       <p className="text-sm font-semibold text-violet-900 mb-2">
         AI Offer Suggestions ({offers.length})
       </p>
+      {error && <p className="mb-2 text-sm text-red-600">{error}</p>}
       <div className="space-y-2">
         {offers.map((s) => {
           const key = `${s.trigger}|${s.label}`;
@@ -1464,7 +1471,8 @@ export function PurchaseOrdersTab({ restaurantId }) {
     const payload = {
       supplierId: form.supplierId || undefined,
       notes: form.notes,
-      items: form.items.filter((i) => i.ingredientId).map((i) => ({
+      // 9 Teas #22: a row with no quantity was not ordered.
+      items: form.items.filter((i) => i.ingredientId && Number(i.orderedQty) > 0).map((i) => ({
         ingredientId: i.ingredientId,
         ingredientName: i.ingredientName || '',
         orderedQty: Number(i.orderedQty) || 0,

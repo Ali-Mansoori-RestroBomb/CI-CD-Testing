@@ -58,8 +58,8 @@ import { recordOrderAudit } from '../services/orderAudit.service.js';
 import { restoreOrderStock } from './orderApproval.controller.js';
 import OrderAudit from '../models/OrderAudit.js';
 import Staff from '../models/Staff.js';
-import { touchSessionActivityById } from '../services/tableSessionActivity.service.js';
 import { scheduleBrainCustomerMemoryUpdate } from '../services/customerMemory.service.js';
+import { attributeOrderToCustomer } from '../services/customerContact.service.js';
 import { reserveRoundNumbering, finalizeFirstCheck } from '../services/checkNumber.service.js';
 import AggregatorAlert from '../models/AggregatorAlert.js';
 import { setDynoTargetStatus } from '../services/dynoStatusTransition.service.js';
@@ -93,6 +93,8 @@ const VALID_STATUSES = [
 
 const MAX_ITEMS = 30;
 const MAX_QTY = 20;
+// Upper bound on a fee typed at the POS (client/src/utils/deliveryFee.js mirrors it).
+const MAX_DELIVERY_FEE = 5000;
 const ORDER_RATE_WINDOW_MS = 60 * 1000;
 const ORDER_RATE_MAX = 3;
 /** In-memory rate limit: key (restaurantId or restaurantId:tableId) -> timestamps in current window */
@@ -248,6 +250,11 @@ async function emitOrderUpdatedWithQueuePosition(io, restaurantId, orderDoc) {
   }
   return payload;
 }
+
+export const CREATE_ORDER_RESTAURANT_FIELDS = [
+  ...PRINT_RESTAURANT_FIELDS.split(' ').filter((f) => f && !f.startsWith('paymentConfig.')),
+  'paymentConfig', 'plan', 'location',
+].join(' ');
 
 export async function createOrder(req, res, next) {
   try {
@@ -507,7 +514,14 @@ export async function createOrder(req, res, next) {
       ? String(customerNoteBody).trim().slice(0, 200) || undefined
       : undefined;
 
-    const restaurant = await Restaurant.findById(restaurantId).select('settings name paymentConfig plan location flags').lean();
+    // PRINT_RESTAURANT_FIELDS: this order's bill/KOT is printed below, and the
+    // receipt reads logo/logoPrint, owner.phone, address, GSTIN, FSSAI… — none of
+    // which this projection used to fetch. Every kiosk / QR / customer-app bill
+    // printed without its logo and mobile number while the same order settled at
+    // the POS printed both (Benne Podi Ahmedabad, ORD-0022, 2026-10-02).
+    // paymentConfig is needed whole (prepay), so its print sub-paths fold into it —
+    // a parent and its child together are a Mongoose path collision.
+    const restaurant = await Restaurant.findById(restaurantId).select(CREATE_ORDER_RESTAURANT_FIELDS).lean();
     const settings = restaurant?.settings || {};
     if (!isRestaurantOpen(restaurant)) {
       return res.status(403).json({ error: 'Restaurant is currently closed' });
@@ -868,6 +882,12 @@ export async function createOrder(req, res, next) {
             { _id: order.customerId },
             { $set: { lastOrderAt: order.createdAt, lastOrderId: order._id }, $inc: { orderCount: 1 } }
           );
+        } else if (order.customerPhone) {
+          // Kiosk / QR / customer-PWA: the name + number the customer typed now
+          // reaches the Customers page, same as a POS punch. An order still
+          // waiting for approval or prepayment saves the contact but is not
+          // counted — it may never happen.
+          await attributeOrderToCustomer(order, { countOrder: !isPending && order.status !== 'payment_pending' });
         }
         if (isPending) {
           await createNotification(io, {
@@ -1088,32 +1108,28 @@ export async function createManualOrder(req, res, next) {
     const custPhoneForSession = customerPhone ? String(customerPhone).trim().slice(0, 20) : undefined;
     let session = null;
     if (!isCounter && !isDelivery) {
-      session = await TableSession.findOne({
+      // Atomic findOneAndUpdate upsert — same helper createOrder (PWA punch) already
+      // uses, and the same one this table's own concurrency test proves converges to
+      // a single session. The plain find-then-create this replaced left a window
+      // between the read and the write with nothing atomic tying them together; the
+      // partial unique index caught most cases but not all, and let a genuine gap
+      // surface as a second open session instead of a joined one.
+      session = await upsertOpenSession({
         restaurantId,
         tableId: table._id,
-        endedAt: null,
+        customerName: custNameForSession,
+        customerPhone: custPhoneForSession,
       });
-      const now = new Date();
-      if (!session) {
-        session = await TableSession.create({
-          restaurantId,
-          tableId: table._id,
-          startedAt: now,
-          lastActivityAt: now,
-          ...(custNameForSession ? { customerName: custNameForSession } : {}),
-          ...(custPhoneForSession ? { customerPhone: custPhoneForSession } : {}),
-        });
-      } else {
-        await touchSessionActivityById(session._id, session.restaurantId);
-        // Fill the session customer from this punch only if it doesn't have one yet
-        // (first-punch-with-a-customer wins; never overwrite an existing session customer).
-        const custSet = {};
-        if (custNameForSession && !session.customerName) custSet.customerName = custNameForSession;
-        if (custPhoneForSession && !session.customerPhone) custSet.customerPhone = custPhoneForSession;
-        if (Object.keys(custSet).length) {
-          await TableSession.updateOne({ _id: session._id, restaurantId: session.restaurantId }, { $set: custSet });
-          Object.assign(session, custSet);
-        }
+      // Fill the session customer from this punch only if it doesn't have one yet
+      // (first-punch-with-a-customer wins; never overwrite an existing session customer).
+      // upsertOpenSession only stamps the customer on insert, so a session opened
+      // without one still needs this catch-up on a later punch.
+      const custSet = {};
+      if (custNameForSession && !session.customerName) custSet.customerName = custNameForSession;
+      if (custPhoneForSession && !session.customerPhone) custSet.customerPhone = custPhoneForSession;
+      if (Object.keys(custSet).length) {
+        await TableSession.updateOne({ _id: session._id, restaurantId: session.restaurantId }, { $set: custSet });
+        Object.assign(session, custSet);
       }
     }
 
@@ -1131,8 +1147,18 @@ export async function createManualOrder(req, res, next) {
       if (deliveryBody?.phone && !isValidPhone(deliveryBody.phone)) {
         return res.status(400).json({ error: 'Enter a valid 10-digit delivery phone.' });
       }
+      // A typed fee is used as typed — but only a sane one. It used to fall
+      // through to the computed fee on a negative, silently, while the POS had
+      // already shown the cashier `total − fee` (BUG-025). Refuse instead.
+      const feeGiven = deliveryChargeBody !== undefined && deliveryChargeBody !== null && deliveryChargeBody !== '';
       const provided = Number(deliveryChargeBody);
-      if (Number.isFinite(provided) && provided >= 0) {
+      if (feeGiven && (!Number.isFinite(provided) || provided < 0)) {
+        return res.status(400).json({ error: "Delivery fee can't be negative." });
+      }
+      if (feeGiven && provided > MAX_DELIVERY_FEE) {
+        return res.status(400).json({ error: `Delivery fee can't be more than ₹${MAX_DELIVERY_FEE}.` });
+      }
+      if (feeGiven) {
         deliveryFee = Math.round(provided * 100) / 100;
       } else {
         const dv = await validateDeliverability(restaurant, pin, null);
@@ -1331,44 +1357,10 @@ export async function createManualOrder(req, res, next) {
       if (fresh) { order.total = fresh.total; order.discountAmount = fresh.discountAmount; }
     }
 
-    // Customer attribution — store/enrich the Customer from this punch so a name + number
-    // entered in Fast POS actually lands on the Customers page (with order count + spend),
-    // independent of loyalty. Upsert by phone, fill a BLANK name without clobbering a real one,
-    // link the order, and bump counters. Best-effort: never fail the punch on this.
+    // Customer attribution — a name + number entered in Fast POS lands on the
+    // Customers page with order count + spend, independent of loyalty. Best-effort.
     if (!isInternalPunch && order.customerPhone) {
-      try {
-        const nm = (order.customerName || '').trim();
-        // NOTE: restaurantId + phone come from the (Mongoose-cast) filter on upsert — do NOT
-        // set them in the pipeline, or restaurantId would be stored as a raw string (aggregation
-        // $set does no schema casting) and break every ObjectId match afterwards.
-        const cust = await Customer.findOneAndUpdate(
-          { restaurantId, phone: order.customerPhone },
-          [
-            {
-              $set: {
-                // fill name only when the stored one is missing/blank (don't overwrite a real name)
-                name: { $cond: [{ $in: [{ $ifNull: ['$name', ''] }, ['', null]] }, nm, '$name'] },
-                orderCount: { $add: [{ $ifNull: ['$orderCount', 0] }, 1] },
-                totalSpend: { $add: [{ $ifNull: ['$totalSpend', 0] }, order.total || 0] },
-                lastOrderAt: order.createdAt,
-                lastOrderId: order._id,
-                // Pipeline upserts don't apply schema defaults, so set lastSeenAt explicitly —
-                // it's the "Last visit" the Customers page sorts by (default desc), so a newly
-                // added / just-punched customer sorts to the TOP as expected.
-                lastSeenAt: order.createdAt,
-                firstSeenAt: { $ifNull: ['$firstSeenAt', order.createdAt] },
-              },
-            },
-          ],
-          { new: true, upsert: true }
-        );
-        if (cust?._id) {
-          order.customerId = cust._id; // so the emit below + any later order.save() persist it
-          await Order.updateOne({ _id: order._id, restaurantId: order.restaurantId }, { $set: { customerId: cust._id } });
-        }
-      } catch (custErr) {
-        console.error('[punch] customer attribution failed for order', order?._id?.toString(), '—', custErr?.message);
-      }
+      await attributeOrderToCustomer(order);
     }
 
     notifyRegisterClosedOnOrder(req.app.get('io'), restaurantId).catch(() => {}); // nudge to open drawer if none is running
@@ -1631,7 +1623,7 @@ export async function createManualOrder(req, res, next) {
           console.error('[punch] manual stock deduction failed (order already placed):', stockErr?.message);
         }
         try {
-          const type = orderNotificationType(order);
+          const type = orderNotificationType(order, { staffPunch: true }); // POS punch — never a "PWA order"
           await createNotification(io, {
             restaurantId, type,
             title: type === 'pwa_order' ? 'New PWA order' : 'Order punched',
@@ -1989,6 +1981,7 @@ export function buildCafeMakeNext(orders, opts = {}) {
           variantLabel: item.variantLabel,
           variantKey: item.variantKey,
           menuItemId: item.menuItemId,
+          instructions: item.instructions,
         };
         if (!orderIdToMadeEntries.has(order._id)) orderIdToMadeEntries.set(order._id, []);
         orderIdToMadeEntries.get(order._id).push(madeEntry);
@@ -2006,6 +1999,7 @@ export function buildCafeMakeNext(orders, opts = {}) {
         variantLabel: item.variantLabel,
         variantKey: item.variantKey,
         menuItemId: item.menuItemId,
+        instructions: item.instructions,
       };
       if (!entriesByKey.has(key)) {
         entriesByKey.set(key, {
@@ -2063,7 +2057,7 @@ export function buildCafeMakeNext(orders, opts = {}) {
 export async function listOrders(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
-    const { status, limit = 25, skip = 0, search, view, tableType, station, scope: scopeFromQuery, orderType, startDate, endDate, source, paymentStatus, paymentMethod, discounted } =
+    const { status, limit = 25, skip = 0, search, view, tableType, station, scope: scopeFromQuery, orderType, startDate, endDate, source, paymentStatus, paymentMethod, discounted, edited } =
       req.query;
     /** `scope` is canonical; `orderType` is accepted as an alias for API/doc parity. */
     const scope = scopeFromQuery || orderType;
@@ -2111,6 +2105,8 @@ export async function listOrders(req, res, next) {
     }
     // Only bills that carried a discount / free-bill give-away.
     if (discounted === 'true') filter.discountAmount = { $gt: 0 };
+    // Changed after punching (Edit panel or an item removed) — see Order.editedAt.
+    if (edited === 'true') filter.editedAt = { $type: 'date' };
     // Bogus/internal punches are a separate section: shown only under the Internal tab, kept out
     // of the normal management tabs. The kitchen view (KDS) is exempt — internal punches still cook.
     if (scope === 'internal') {
@@ -2379,7 +2375,7 @@ export async function ordersSummary(req, res, next) {
     const { createdAt: dateRange, ...matchNoDate } = match;
     const salesMatch = settledMatch(matchNoDate, dateRange);
 
-    const [totals, byKind, topItem, internalCount, actionAgg] = await Promise.all([
+    const [totals, byKind, topItem, internalCount, actionAgg, listByKind] = await Promise.all([
       // Count DISTINCT bills (dine-in rounds sharing a session collapse to one order),
       // then sum their revenue — so multi-round bills count once, not once per round.
       Order.aggregate([
@@ -2433,6 +2429,17 @@ export async function ordersSummary(req, res, next) {
           },
         },
       ]),
+      // What the LIST shows: every bill punched in the window, any status or
+      // payment state, a table's rounds counted once. The header and type tabs
+      // read this — they sat beside the list saying "2 orders" / "Dine-in (0)"
+      // while it showed an unpaid dine-in table, because the settled-only
+      // figures above were all they had.
+      Order.aggregate([
+        { $match: actionMatch },
+        billKeyAddFields,
+        { $group: { _id: { kind: { $cond: [{ $eq: ['$tableType', 'room'] }, 'room', '$orderType'] }, bill: '$_billKey' } } },
+        { $group: { _id: '$_id.kind', count: { $sum: 1 } } },
+      ]),
     ]);
 
     const t = totals[0] || { count: 0, revenue: 0 };
@@ -2452,12 +2459,21 @@ export async function ordersSummary(req, res, next) {
       if (k && countsByTab[k] !== undefined) countsByTab[k] = b.count;
       if (k && revenueByTab[k] !== undefined) revenueByTab[k] = b.revenue;
     }
+    const listCountsByTab = { all: 0, dine_in: 0, delivery: 0, counter: 0, room: 0, internal: internalCount };
+    for (const b of listByKind) {
+      listCountsByTab.all += b.count;
+      if (b._id && listCountsByTab[b._id] !== undefined && b._id !== 'internal') listCountsByTab[b._id] = b.count;
+    }
 
     res.json({
       totalOrders: t.count,
       totalRevenue: t.revenue,
       avgOrderValue: t.count ? Math.round((t.revenue / t.count) * 100) / 100 : 0,
+      // Settled bills (revenue basis) — what totalOrders/AOV are counted on.
       countsByTab,
+      // Every bill in the window, any status — what the list and its tabs show.
+      listTotal: listCountsByTab.all,
+      listCountsByTab,
       revenueByTab,
       countsByAction,
       topItem: topItem[0] ? { name: topItem[0]._id, quantity: topItem[0].qty } : null,
@@ -2493,8 +2509,36 @@ const LEARNED_DINING_MIN_SESSIONS = 10;
 const LEARNED_DINING_OUTLIER_MIN = 5;
 const LEARNED_DINING_OUTLIER_MAX = 180;
 
+// Same story as waitlistEngine's getSmartAvgDining (cached 2026-09-19 after it
+// was 35% of API CPU): this one ALSO downloaded every closed session of the
+// last 30 days on every /orders/active-by-table poll from every till — ~40k
+// calls a day on prod, the endpoint's p95 at 383ms and a large share of the
+// Atlas data-transfer bill. A 30-day average moves by minutes per day, so a
+// 5-minute per-restaurant cache changes nothing visible. Concurrent callers
+// share one computation; failures are not cached.
+const LEARNED_AVG_TTL_MS = 5 * 60 * 1000;
+const learnedAvgCache = new Map(); // restaurantId -> { at, promise }
+
+/** Test hook. */
+export function _resetLearnedAvgCache() { learnedAvgCache.clear(); }
+
+/** Learned average dining minutes (cached 5 min per restaurant), or null if insufficient data. */
+export function getLearnedAvgDiningMinutes(restaurantId) {
+  const key = String(restaurantId);
+  const now = Date.now();
+  const hit = learnedAvgCache.get(key);
+  if (hit && now - hit.at < LEARNED_AVG_TTL_MS) return hit.promise;
+  const promise = computeLearnedAvgDiningMinutes(restaurantId);
+  learnedAvgCache.set(key, { at: now, promise });
+  promise.catch(() => { if (learnedAvgCache.get(key)?.promise === promise) learnedAvgCache.delete(key); });
+  if (learnedAvgCache.size > 5000) {
+    for (const [k, v] of learnedAvgCache) if (now - v.at >= LEARNED_AVG_TTL_MS) learnedAvgCache.delete(k);
+  }
+  return promise;
+}
+
 /** Returns learned average dining duration in minutes from closed sessions (last 30 days), or null if insufficient data. */
-export async function getLearnedAvgDiningMinutes(restaurantId) {
+async function computeLearnedAvgDiningMinutes(restaurantId) {
   const cutoff = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
   const sessions = await TableSession.find({
     restaurantId,
@@ -2543,17 +2587,45 @@ export function computeWaitEstimates(openSessions, waitlistEntries, avgDiningMin
   });
 }
 
+// Menu prep times for the spot-map timer change when the owner edits a dish,
+// not between two polls. Cached briefly per restaurant instead of reading the
+// whole menu on every /active-by-table call; a dish added in the last 2 minutes
+// just uses the 10-minute default meanwhile.
+const MENU_PREP_TTL_MS = 2 * 60 * 1000;
+const menuPrepCache = new Map(); // restaurantId -> { at, promise }
+function getMenuPrepTimes(restaurantId) {
+  const key = String(restaurantId);
+  const now = Date.now();
+  const hit = menuPrepCache.get(key);
+  if (hit && now - hit.at < MENU_PREP_TTL_MS) return hit.promise;
+  // .exec(): a Mongoose Query is a one-shot thenable — sharing it between callers
+  // re-runs it ("Query was already executed"). A real promise can be awaited by many.
+  const promise = MenuItem.find({ restaurantId }).select('_id prepTime').lean().exec();
+  menuPrepCache.set(key, { at: now, promise });
+  promise.catch(() => { if (menuPrepCache.get(key)?.promise === promise) menuPrepCache.delete(key); });
+  if (menuPrepCache.size > 5000) {
+    for (const [k, v] of menuPrepCache) if (now - v.at >= MENU_PREP_TTL_MS) menuPrepCache.delete(k);
+  }
+  return promise;
+}
+/** Test hook. */
+export function _resetMenuPrepCache() { menuPrepCache.clear(); }
+
 export async function getActiveOrdersByTable(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
     const [restaurant, tables, openSessions, waitlistEntries, learnedAvgDining, smartAvgDining, menuPrep] = await Promise.all([
-      Restaurant.findById(restaurantId).select('settings').lean(),
+      // Only the three settings this endpoint reads — `settings` whole is the
+      // biggest field on the restaurant and was shipped on every poll.
+      Restaurant.findById(restaurantId)
+        .select('settings.avgDiningDurationMinutes settings.turnoverBufferMinutes settings.requireTableOccupancy')
+        .lean(),
       Table.find({ restaurantId, isActive: true }).sort({ tableNumber: 1 }).select('_id tableNumber label capacity orderingEnabled tableType floorOrWing isAc').lean(),
       TableSession.find({ restaurantId, endedAt: null }).select('tableId startedAt billRequestedAt payment manualDiscount mergedTableIds').lean(),
       WaitlistEntry.find({ restaurantId, status: 'waiting' }).sort({ createdAt: 1 }).lean(),
       getLearnedAvgDiningMinutes(restaurantId),
       getSmartAvgDining(restaurantId),
-      MenuItem.find({ restaurantId }).select('_id prepTime').lean(),
+      getMenuPrepTimes(restaurantId),
     ]);
     const settings = restaurant?.settings || {};
     const avgDiningMin =
@@ -3998,6 +4070,57 @@ export async function settleCounterOrder(req, res, next) {
       }
     })();
     return;
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * POST /restaurants/:restaurantId/orders/:orderId/request-bill
+ *
+ * Fast POS "Send Bill": the cashier taps this once the diner asks for the bill —
+ * splits punch from paid. Prints the bill (same template + printer routing as
+ * settleCounterOrder's receipt) and stamps billRequestedAt so the order surfaces
+ * on the Fast POS "awaiting payment" list; Settle still does the actual payment
+ * recording, unchanged. Gated behind settings.fastPos.billOnRequest — a 404 (not
+ * a 403) when it's off, so a store that never asked for this sees no trace of it,
+ * the same way an unregistered route would 404.
+ *
+ * Idempotent on the timestamp (a re-tap does not move it — the sequence of who
+ * asked for the bill first must not reshuffle), but NOT idempotent on the print:
+ * every tap reprints, deliberately, so a cashier whose first copy got lost or
+ * whose paper ran out can just tap it again.
+ */
+export async function requestOrderBill(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { orderId } = req.params;
+
+    const restaurant = await Restaurant.findById(restaurantId);
+    if (!restaurant || restaurant.settings?.fastPos?.billOnRequest !== true) {
+      return res.status(404).json({ error: 'Not found' });
+    }
+
+    const order = await Order.findOne({ _id: orderId, restaurantId });
+    if (!order) {
+      return res.status(404).json({ error: 'Order not found' });
+    }
+    if (order.orderType !== 'counter' && order.orderType !== 'delivery') {
+      return res.status(409).json({ error: 'Only counter/takeaway/delivery orders use Send Bill' });
+    }
+    if (order.payment?.status === 'paid') {
+      return res.status(409).json({ error: 'Order already settled' });
+    }
+
+    order.billRequestedAt = order.billRequestedAt || new Date();
+    await order.save();
+
+    await printOrderReceipt(order, restaurant);
+
+    const io = req.app.get('io');
+    if (io) emitToBoards(io, restaurantId, 'order:updated', order.toObject());
+
+    res.json({ ok: true, billRequestedAt: order.billRequestedAt });
   } catch (err) {
     next(err);
   }

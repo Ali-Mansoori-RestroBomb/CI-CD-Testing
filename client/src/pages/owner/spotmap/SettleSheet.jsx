@@ -422,15 +422,20 @@ export default function SettleSheet({
   // Seed the editable customer inputs once from the existing customer, so opening the form or
   // hitting "Save customer" starts pre-filled with what Fast POS captured (without clobbering
   // anything the cashier types).
+  // Order mode (Flash / Super Flash / takeaway) seeds from the customer captured at
+  // punch too — the e-bill box used to open empty even though the bill was going to
+  // "blue shirt" (BUG-026 follow-up).
+  const seedName = isSession ? billCustName : (orderCust?.name || customerNameProp || '');
+  const seedPhone = isSession ? billCustPhone : (orderCust?.phone || customerPhoneProp || '');
   const seededCustRef = useRef(false);
   useEffect(() => {
     if (seededCustRef.current) return;
-    if (billCustName || billCustPhone) {
-      setCustName((p) => (p ? p : billCustName));
-      setCustPhone((p) => (p ? p : billCustPhone));
+    if (seedName || seedPhone) {
+      setCustName((p) => (p ? p : seedName));
+      setCustPhone((p) => (p ? p : seedPhone));
       seededCustRef.current = true;
     }
-  }, [billCustName, billCustPhone]);
+  }, [seedName, seedPhone]);
 
   // Loyalty redeem: session mode falls back to bill?.loyalty when no loyalty prop passed
   const effectiveLoyalty = loyalty || (isSession ? bill?.loyalty : null);
@@ -527,7 +532,8 @@ export default function SettleSheet({
   // ── Save customer details (open session) ────────────────────────────────────
   // Recognize a returning customer once a valid mobile is entered — prefill the name.
   useEffect(() => {
-    if (!restaurantId || !table?.tableId || !isValidPhone(custPhone)) { setRecognizedCust(null); return; }
+    // Not table-only: a Flash counter bill recognises a returning customer the same way.
+    if (!restaurantId || !isValidPhone(custPhone)) { setRecognizedCust(null); return; }
     let cancelled = false;
     axios
       .get(`/restaurants/${restaurantId}/customers/by-phone`, { params: { phone: custPhone.trim() } })
@@ -540,7 +546,7 @@ export default function SettleSheet({
       })
       .catch(() => { if (!cancelled) setRecognizedCust(null); });
     return () => { cancelled = true; };
-  }, [custPhone, restaurantId, table?.tableId]);
+  }, [custPhone, restaurantId]);
 
   // ── Type-ahead: search saved customers by name OR phone as the user types ────
   useEffect(() => {
@@ -617,14 +623,42 @@ export default function SettleSheet({
   const canSettle = payMode !== 'split' || splitBalanced;
   const [ebillWantPhone, setEbillWantPhone] = useState(false);
 
+  // BUG-026: e-bill asked for a number we may already have. When the box opens
+  // with a name but no number, look the name up among saved customers: one match
+  // with a number fills it in; several open the pick-list instead of guessing.
+  const autoPhoneTriedRef = useRef('');
+  useEffect(() => {
+    if (!ebillWantPhone || !restaurantId) return;
+    const name = custName.trim();
+    if (custPhone.trim() || name.length < 2 || autoPhoneTriedRef.current === name) return;
+    autoPhoneTriedRef.current = name;
+    let cancelled = false;
+    axios
+      .get(`/restaurants/${restaurantId}/customers/search`, { params: { q: name } })
+      .then(({ data }) => {
+        if (cancelled) return;
+        const withPhone = (data?.items || []).filter((c) => c.phone);
+        const exact = withPhone.filter((c) => (c.name || '').trim().toLowerCase() === name.toLowerCase());
+        if (exact.length === 1) {
+          setCustPhone((p) => (p.trim() ? p : exact[0].phone));
+          setError(''); // the "add the number" prompt is answered
+        }
+        else if (withPhone.length) { setCustMatches(withPhone); setShowCustDropdown(true); }
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [ebillWantPhone, restaurantId, custName, custPhone]);
+
   async function handleSettle(print = true, ebill = false) {
     if (!canSettle || settling) return;
     // An e-bill needs BOTH a name and a number: the number to send it to, the name so the
     // message and the customer record are not anonymous. Read what is currently TYPED in
     // the in-sheet form as well as what was already saved, so the cashier does not have to
     // press "Save customer" and then tap e-bill a second time.
-    const ebillName = (effectiveName || custName || '').trim();
-    const ebillPhone = (effectivePhone || custPhone || '').trim();
+    // The box is seeded from the captured customer, so what is typed there is the
+    // freshest value — an edit must win over the punch-time one.
+    const ebillName = (custName || effectiveName || '').trim();
+    const ebillPhone = (custPhone || effectivePhone || '').trim();
     if (ebill) {
       if (!ebillName || !ebillPhone) {
         setEbillWantPhone(true);

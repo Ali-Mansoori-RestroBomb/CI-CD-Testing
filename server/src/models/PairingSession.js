@@ -9,7 +9,7 @@ const PairingSessionSchema = new Schema(
      * What kind of device this code will pair. Defaults to print_agent so every
      * existing row and every already-shipped agent build keeps working.
      */
-    deviceKind: { type: String, enum: ['print_agent', 'kds'], default: 'print_agent', index: true },
+    deviceKind: { type: String, enum: ['print_agent', 'kds', 'hr_kiosk'], default: 'print_agent', index: true },
     /** 6-char Crockford-style code (no 0/O/1/I/L) shown in the dashboard */
     shortCode: { type: String, required: true },
     /** The long-lived agent token returned on successful /pair/claim.

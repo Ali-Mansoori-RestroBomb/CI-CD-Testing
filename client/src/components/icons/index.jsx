@@ -176,6 +176,18 @@ export function IconRoom() {
   );
 }
 
+// Daily register — a calendar with a tick. Deliberately NOT the clipboard:
+// Inventory already owns that shape, and two clipboards in one sidebar section
+// is how a nav stops being scannable.
+export function IconDailyRegister() {
+  return (
+    <svg className={iconClass} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+      <path strokeLinecap="round" strokeLinejoin="round" d="M8 3v3m8-3v3M4 9h16M5 5h14a1 1 0 011 1v13a1 1 0 01-1 1H5a1 1 0 01-1-1V6a1 1 0 011-1z" />
+      <path strokeLinecap="round" strokeLinejoin="round" d="M9 14l2 2 4-4" />
+    </svg>
+  );
+}
+
 export function IconClipboardList() {
   return (
     <svg className={iconClass} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -327,6 +339,58 @@ export function IconQr() {
       <rect x="14" y="4" width="6" height="6" rx="1" strokeLinecap="round" strokeLinejoin="round" />
       <rect x="4" y="14" width="6" height="6" rx="1" strokeLinecap="round" strokeLinejoin="round" />
       <path strokeLinecap="round" strokeLinejoin="round" d="M14 14h3v3h-3zM20 14v.01M14 20h.01M17.5 20H20v-2.5" />
+    </svg>
+  );
+}
+
+// Calendar with a check mark — daily attendance register.
+export function IconAttendance() {
+  return (
+    <svg className={iconClass} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+      <path strokeLinecap="round" strokeLinejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2zM9.5 15.5l1.5 1.5 3-3" />
+    </svg>
+  );
+}
+
+// ID badge — employment records / HR people directory.
+export function IconIdBadge() {
+  return (
+    <svg className={iconClass} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+      <rect x="4" y="4" width="16" height="16" rx="2" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="9.5" cy="10.5" r="1.75" strokeLinecap="round" strokeLinejoin="round" />
+      <path strokeLinecap="round" strokeLinejoin="round" d="M7 16c.4-1.6 1.5-2.5 2.5-2.5s2.1.9 2.5 2.5M14 9h3M14 12h3" />
+    </svg>
+  );
+}
+
+// Sliders — pay adjustments (advances, bonuses, deductions).
+export function IconAdjustments() {
+  return (
+    <svg className={iconClass} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+      <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h9m4 0h3M4 12h3m4 0h9M4 18h11m4 0h1" />
+      <circle cx="15" cy="6" r="2" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="9" cy="12" r="2" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="17" cy="18" r="2" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+// Banknote — monthly payroll run.
+export function IconPayroll() {
+  return (
+    <svg className={iconClass} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+      <rect x="3" y="6" width="18" height="12" rx="2" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="12" cy="12" r="2.5" strokeLinecap="round" strokeLinejoin="round" />
+      <path strokeLinecap="round" strokeLinejoin="round" d="M6.5 9.5v.01M17.5 14.5v.01" />
+    </svg>
+  );
+}
+
+// Queue of people — standalone guest waitlist.
+export function IconWaitlist() {
+  return (
+    <svg className={iconClass} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+      <path strokeLinecap="round" strokeLinejoin="round" d="M9 11a3 3 0 100-6 3 3 0 000 6zM3 20v-1a5 5 0 0110 0v1M16 8h5M16 12h5M16 16h5" />
     </svg>
   );
 }

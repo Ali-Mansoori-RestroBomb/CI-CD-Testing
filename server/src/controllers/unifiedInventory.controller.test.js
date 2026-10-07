@@ -5,7 +5,7 @@
  * Verifies response shape, linkedDishes + maxServable computation, DailyStock
  * passthrough, Growth+ brain-column gating, and the date default.
  */
-import { describe, it, before, mock } from 'node:test';
+import { describe, it, before, beforeEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 
 import Ingredient from '../models/Ingredient.js';
@@ -14,6 +14,7 @@ import DailyStock from '../models/DailyStock.js';
 import MenuItem from '../models/MenuItem.js';
 import Restaurant from '../models/Restaurant.js';
 import { brain } from '../services/brainClient.js';
+import { __clearFlagCache } from '../services/v2/inventoryFlag.js';
 
 function mockRes() {
   return {
@@ -49,6 +50,31 @@ describe('unifiedInventory.controller getUnifiedInventory', () => {
 
   before(async () => {
     ({ getUnifiedInventory } = await import('./unifiedInventory.controller.js'));
+  });
+
+  // isInventoryV2 caches its answer for 30s keyed by restaurantId; every test in
+  // this file uses rid 'r1', so a stale cache entry from one test would leak
+  // into the next. Clear it before each test the way the flag's own tests do.
+  beforeEach(() => { __clearFlagCache(); });
+
+  it('refuses a v2 outlet with 409 and never touches the legacy models', async () => {
+    const restaurant = { _id: 'r1', plan: { tier: 'growth', isActive: true }, flags: { inventoryV2: true } };
+    const restSpy = mock.method(Restaurant, 'findById', () => findByIdSelectLean(restaurant));
+    const ingSpy = mock.method(Ingredient, 'find', () => selectLean([]));
+    const recSpy = mock.method(Recipe, 'find', () => selectLean([]));
+
+    try {
+      const res = mockRes();
+      await getUnifiedInventory(mockReq(), res, (e) => { throw e; });
+      assert.equal(res.statusCode, 409);
+      assert.deepEqual(res.body, { error: 'This outlet is on the new inventory. Use All stock.' });
+      assert.equal(ingSpy.mock.callCount(), 0);
+      assert.equal(recSpy.mock.callCount(), 0);
+    } finally {
+      restSpy.mock.restore();
+      ingSpy.mock.restore();
+      recSpy.mock.restore();
+    }
   });
 
   it('returns composed shape with linkedDishes + maxServable + summary', async () => {
@@ -203,12 +229,17 @@ describe('unifiedInventory.controller getUnifiedInventory', () => {
   });
 
   it('400s on invalid date', async () => {
+    // isInventoryV2 now runs before the date check (Slice 8a), so a legacy
+    // restaurant lookup has to be mocked here too, or this would hit real Mongo.
+    const restaurant = { _id: 'r1', plan: { tier: 'starter', isActive: true } };
+    const restSpy = mock.method(Restaurant, 'findById', () => findByIdSelectLean(restaurant));
     const ingSpy = mock.method(Ingredient, 'find', () => selectLean([]));
     try {
       const res = mockRes();
       await getUnifiedInventory(mockReq({ query: { date: 'not-a-date' } }), res, (e) => { throw e; });
       assert.equal(res.statusCode, 400);
     } finally {
+      restSpy.mock.restore();
       ingSpy.mock.restore();
     }
   });

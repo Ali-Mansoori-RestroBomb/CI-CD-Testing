@@ -88,7 +88,7 @@ export default function ExitPinOverlay({ restaurantId, onExit, onClose }) {
       data-testid="kiosk-exitpin-overlay"
       role="dialog"
       aria-label="Staff PIN to exit kiosk"
-      className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/80 px-6"
+      className="fixed inset-0 z-[80] flex flex-col items-center justify-center bg-black/80 px-6"
     >
       <p className="text-sm font-semibold text-gray-200">Staff PIN to exit kiosk</p>
 

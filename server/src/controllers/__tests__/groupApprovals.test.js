@@ -36,7 +36,7 @@ test('group approvals: list + approve (full-access) + reject-write on view + non
     branches: [{ restaurantId: rA._id, access: 'full' }, { restaurantId: rB._id, access: 'view' }],
   });
 
-  const user = { role: 'group_owner', groupId: String(g._id), id: String(g._id) };
+  const user = { role: 'group_owner', chainTier: 'owner', groupId: String(g._id), id: String(g._id) };
 
   const listRes = mkRes();
   await getGroupApprovals({ user }, listRes, (e) => { throw e; });

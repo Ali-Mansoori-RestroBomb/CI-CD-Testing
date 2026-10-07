@@ -56,7 +56,9 @@ import WhatsappSection from './sections/WhatsappSection.jsx';
 import OfflineSection from './sections/OfflineSection.jsx';
 import KioskSettingsSection from './sections/KioskSettingsSection.jsx';
 import WebAddressSection from './sections/WebAddressSection.jsx';
+import BusinessPageSection from './sections/BusinessPageSection.jsx';
 import KdsScreensSection from './sections/KdsScreensSection.jsx';
+import HrSelfMarkingSection from './sections/HrSelfMarkingSection.jsx';
 
 // ---------------------------------------------------------------------------
 // Inline SVG icons — 20×20 viewBox, 1.5 stroke-width, currentColor, no fill.
@@ -255,6 +257,16 @@ const IconKiosk = (
   </svg>
 );
 
+const IconHr = (
+  <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" width="20" height="20" aria-hidden="true">
+    {/* Badge / id card with a check — self-marking attendance */}
+    <rect x="3" y="4" width="14" height="12" rx="2" />
+    <circle cx="7.5" cy="9" r="1.5" />
+    <path d="M5.5 13 c0.5-1.5 3-1.5 4-0.3" />
+    <path d="M12 8.5 l1 1 2-2" />
+  </svg>
+);
+
 export const SETTINGS_CATEGORIES = [
   // ── 1. General ────────────────────────────────────────────────────────────
   {
@@ -274,6 +286,13 @@ export const SETTINGS_CATEGORIES = [
         label: 'Your link (web address)',
         render: ({ restaurant, refetch, notify }) => (
           <WebAddressSection restaurant={restaurant} refetch={refetch} notify={notify} />
+        ),
+      },
+      {
+        id: 'business-page',
+        label: 'Business page & policies',
+        render: ({ restaurant, refetch, notify }) => (
+          <BusinessPageSection restaurant={restaurant} refetch={refetch} notify={notify} />
         ),
       },
       {
@@ -782,6 +801,24 @@ export const SETTINGS_CATEGORIES = [
         label: 'Kiosk mode',
         render: ({ restaurant, notify }) => (
           <KioskSettingsSection restaurant={restaurant} notify={notify} />
+        ),
+      },
+    ],
+  },
+  {
+    // HR self-marking (project B). Two gates, both required, same as the
+    // /hr/* nav links in OwnerLayout.jsx: the `hr` plan feature (Growth+) AND
+    // the per-outlet `hrms` flag — new feature, ships dark, Sip & Kush first.
+    id: 'hr',
+    label: 'HR self-marking',
+    icon: IconHr,
+    gate: (r) => hasPlanFeature(r, 'hr') && r?.flags?.hrms === true,
+    sections: [
+      {
+        id: 'hr-self-marking',
+        label: 'Self-marking',
+        render: ({ restaurant, save, notify }) => (
+          <HrSelfMarkingSection restaurant={restaurant} save={save} notify={notify} />
         ),
       },
     ],

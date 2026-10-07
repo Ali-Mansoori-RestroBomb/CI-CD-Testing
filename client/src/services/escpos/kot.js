@@ -1,4 +1,4 @@
-import { EscPos, rule } from './builder.js';
+import { EscPos, rule, WIDTH } from './builder.js';
 
 const fmtTime = (ts, tz) => {
   try { return new Date(ts || Date.now()).toLocaleString('en-IN', { timeZone: tz || 'Asia/Kolkata' }); }
@@ -23,11 +23,17 @@ export function buildKotBytes(order, restaurant, opts = {}) {
   if (order?.orderNumber) p.line(`Order: ${order.orderNumber}`);
   if (ref) p.bold(true).size(true, true).line(ref).size(false, false).bold(false);
   if (order?.tokenNumber != null) p.line(`Token: ${order.tokenNumber}`);
+  // TokenTabSheet's "Name or note (e.g. blue shirt)" field saves onto order.customerName —
+  // mirrors the server-side builder's "For:" header line (kot.service.js).
+  if (order?.customerName) {
+    const label = 'For: ';
+    p.line(`${label}${String(order.customerName).slice(0, Math.max(1, WIDTH - label.length))}`);
+  }
   p.line(fmtTime(order?.createdAt, tz));
   p.line(rule());
   for (const it of (order?.items || [])) {
     p.size(true, true).line(`${it.quantity || 1} x ${it.name || ''}`).size(false, false);
-    const notes = it.specialInstructions || it.notes;
+    const notes = it.instructions || it.specialInstructions || it.notes;
     if (notes) p.line(`   >> ${notes}`);
     (it.modifiers || it.addons || []).forEach((m) => p.line(`   + ${m?.name || m}`));
   }

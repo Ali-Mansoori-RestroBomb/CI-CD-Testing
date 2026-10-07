@@ -12,7 +12,8 @@ const toCsv = (header, rows) => [header, ...rows].map((r) => r.map(csvCell).join
 const stamp = (d) => { try { return new Date(d).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: 'numeric', minute: '2-digit' }); } catch { return ''; } };
 
 /**
- * One give-away ticket: who gave it away and why on the header, what they gave beneath.
+ * One bogus-punch ticket: who punched it and why on the header, what they punched beneath.
+ * (Labelled "Bogus punch" for users — 9T-16; route/API/field names stay `giveaway`.)
  * The date/time sits on the header because this page spans a range (default: this month).
  */
 function TicketRow({ line }) {
@@ -54,7 +55,7 @@ export default function ReportsGiveawaysPage() {
     setLoading(true); setError('');
     fetchGiveawayReport(restaurantId, range)
       .then(setData)
-      .catch((e) => setError(e?.response?.data?.error || 'Could not load give-aways'))
+      .catch((e) => setError(e?.response?.data?.error || 'Could not load bogus punches'))
       .finally(() => setLoading(false));
   }, [restaurantId, range]);
 
@@ -67,7 +68,7 @@ export default function ReportsGiveawaysPage() {
     const rows = (data.lines || []).flatMap((l) => (l.items || []).map((it) => [
       stamp(l.at), l.staffName || 'Unknown', REASON_LABELS[l.reason] || l.reason, it.name, it.qty, it.menu,
     ]));
-    downloadCsv(`giveaways-${data.range.from}-to-${data.range.to}.csv`, toCsv(['Date', 'Staff', 'Reason', 'Dish', 'Qty', 'Menu value'], rows));
+    downloadCsv(`bogus-punch-${data.range.from}-to-${data.range.to}.csv`, toCsv(['Date', 'Staff', 'Reason', 'Dish', 'Qty', 'Menu value'], rows));
   };
 
   const isEmpty = data && (data.total?.count || 0) === 0;
@@ -88,19 +89,19 @@ export default function ReportsGiveawaysPage() {
 
       {data && !loading && (
         isEmpty ? (
-          <p className="py-10 text-center text-sm text-gray-400">Nothing given away in this period.</p>
+          <p className="py-10 text-center text-sm text-gray-400">No bogus punches in this period.</p>
         ) : (
           <>
             <div className="mb-4 flex items-center justify-between rounded-2xl bg-gray-900 px-5 py-4">
               <div>
-                <p className="text-sm font-semibold text-gray-300">Total given away — {data.range.label}</p>
+                <p className="text-sm font-semibold text-gray-300">Total bogus punch — {data.range.label}</p>
                 <p className="text-xs text-gray-500">{data.total.count} punches · cost {money(data.total.cost)}</p>
               </div>
               <span className="text-2xl font-black tabular-nums text-white">{money(data.total.menu)}</span>
             </div>
             <div className="rounded-xl border border-gray-200 bg-white max-md:rounded-2xl max-md:border-0 max-md:shadow-[0_1px_2px_rgba(12,10,9,0.05),0_12px_26px_-16px_rgba(12,10,9,0.3)]">
               <p className="border-b border-gray-100 px-3 py-2 text-xs font-semibold uppercase tracking-wide text-gray-500">
-                Every give-away
+                Every bogus punch
               </p>
               <ul className="divide-y divide-gray-100">
                 {(data.lines || []).map((l) => <TicketRow key={l.orderId} line={l} />)}

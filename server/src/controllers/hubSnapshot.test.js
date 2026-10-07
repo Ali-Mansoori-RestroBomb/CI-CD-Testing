@@ -70,7 +70,7 @@ before(async () => {
     name: 'Snapshot Test', slug: 'snap-' + Date.now(),
     orderType: 'delivery',
     owner: { name: 'O', email: 'o@x.com', phone: '0000000000', passwordHash: 'owner-hash' },
-    plan: { tier: 'growth', isActive: true, notes: 'internal billing note', customMonthlyPrice: 999 },
+    plan: { tier: 'growth', isActive: true, notes: 'internal billing note', customMonthlyPrice: 999, featureOverrides: { fastPos: true, waitlist: true } },
     flags: { offlineHub: true },
     settings: {
       gstRatePercent: 5,
@@ -326,9 +326,31 @@ describe('hubSnapshot — buildSnapshot', () => {
     assert.equal(snap.restaurant.settings.timezone, 'Asia/Kolkata');
   });
 
-  test('narrows plan to tier and isActive — no billing notes or overrides', async () => {
+  test('narrows plan to tier, isActive and the feature grants — never billing notes or prices', async () => {
     const snap = await buildSnapshot(restaurant._id);
-    assert.deepEqual(Object.keys(snap.restaurant.plan).sort(), ['isActive', 'tier']);
+    assert.deepEqual(Object.keys(snap.restaurant.plan).sort(), ['featureOverrides', 'isActive', 'tier']);
+    assert.equal(snap.restaurant.plan.notes, undefined);
+    assert.equal(snap.restaurant.plan.customMonthlyPrice, undefined);
+  });
+
+  test('the hub resolves the same plan features the cloud does — a Custom-plan grant must not vanish on the hub', async () => {
+    // Jalaram Kathiyawadi is tier "custom" with fastPos granted through featureOverrides.
+    // The snapshot used to carry only tier + isActive, so on the hub hasPlanFeature(fastPos)
+    // was false and the nav fell back to the old "Take order" screen instead of the new POS.
+    const { getPlanFeatures } = await import('../config/plans.js');
+    const cloud = await Restaurant.findById(restaurant._id).lean();
+    const snap = await buildSnapshot(restaurant._id);
+    assert.deepEqual(getPlanFeatures(snap.restaurant), getPlanFeatures(cloud));
+    assert.equal(getPlanFeatures(snap.restaurant).fastPos, true);
+    assert.equal(getPlanFeatures(snap.restaurant).waitlist, true);
+  });
+
+  test("the owner's smart-feature opt-outs travel too, so the hub honours a switch the owner turned off", async () => {
+    await Restaurant.updateOne({ _id: restaurant._id }, { $set: { 'settings.smartFeatures': { waitlist: false } } });
+    const { getPlanFeatures } = await import('../config/plans.js');
+    const snap = await buildSnapshot(restaurant._id);
+    assert.equal(getPlanFeatures(snap.restaurant).waitlist, false);
+    await Restaurant.updateOne({ _id: restaurant._id }, { $unset: { 'settings.smartFeatures': '' } });
   });
 
   test('the version changes when the shop changes, so a stale hub is detectable', async () => {

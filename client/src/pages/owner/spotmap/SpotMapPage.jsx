@@ -840,6 +840,7 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange, onHeader
       return (
         <div ref={fillRef} style={fillH ? { height: fillH } : undefined} className="flex flex-col">
           <OrderScreen
+            upsellSurface="flashPos"
             fullscreen={fullscreen}
             user={user}
             restaurantId={restaurantId}

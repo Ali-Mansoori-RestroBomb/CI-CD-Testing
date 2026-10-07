@@ -105,7 +105,8 @@ function ItemDetailSheetInner({
 
   const aggressiveness = upsellConfig?.aggressiveness ?? 'moderate';
   const variantsArray = Array.isArray(item?.priceVariants) ? item.priceVariants : [];
-  const showSizeNudge = (aggressiveness === 'moderate' || aggressiveness === 'active') &&
+  // No upsellConfig = upsell is off for the customer app → no "go bigger" nudge.
+  const showSizeNudge = !!upsellConfig && (aggressiveness === 'moderate' || aggressiveness === 'active') &&
     variantsArray.length > 1 && showVariantSelector;
 
   const sizeNudgeInfo = useMemo(() => {

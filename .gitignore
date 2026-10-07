@@ -45,3 +45,9 @@ chotu-android/app/src/main/assets/speaker_encoder.onnx
 
 # Subagent-driven-development scratch (ledger, briefs, review packages)
 .superpowers/
+
+# Hypothesis test cache
+sling-agentic-module/.hypothesis/
+
+# Rollback snapshots written by the inventory backfills before --apply
+server/backfill-snapshots/

@@ -71,7 +71,7 @@ describe('DailyReport — merged give-away ledger', () => {
   it('renders one ticket-grouped table instead of the three breakdowns', async () => {
     getDailyReport.mockResolvedValue({ data: withLines });
     render(<DailyReport rid="r1" onClose={() => {}} />);
-    await waitFor(() => expect(screen.getByText(/Internal \/ given away/i)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/Bogus punch \(not sales\)/i)).toBeTruthy());
 
     // ticket headers carry staff + reason together — the thing the 3 tables could not say
     expect(screen.getByText(/Anita Patel · Staff meal/)).toBeTruthy();
@@ -79,10 +79,10 @@ describe('DailyReport — merged give-away ledger', () => {
     // dish rows sit under their ticket
     expect(screen.getByText(/Pasta in Pink Sauce/)).toBeTruthy();
     expect(screen.getAllByText(/Omelette/).length).toBe(2);
-    expect(screen.getByText(/Total given away/)).toBeTruthy();
+    expect(screen.getByText(/Total bogus punch/)).toBeTruthy();
 
     // the separate by-dish / by-staff tables are gone
-    expect(screen.queryByText(/Given away — by dish/i)).toBeNull();
+    expect(screen.queryByText(/Bogus punch — by dish/i)).toBeNull();
     expect(screen.queryByText(/^By staff$/i)).toBeNull();
   });
 
@@ -90,7 +90,7 @@ describe('DailyReport — merged give-away ledger', () => {
     getDailyReport.mockResolvedValue({ data: base });
     render(<DailyReport rid="r1" onClose={() => {}} />);
     await waitFor(() => expect(screen.getByText(/Total Dining Sale/)).toBeTruthy());
-    expect(screen.queryByText(/Internal \/ given away/i)).toBeNull();
+    expect(screen.queryByText(/Bogus punch \(not sales\)/i)).toBeNull();
   });
 });
 

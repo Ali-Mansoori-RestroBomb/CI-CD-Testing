@@ -1,7 +1,9 @@
 import { useState, useRef, useEffect } from 'react';
 import { createExpense, uploadReceipt, createExpenseCategory } from '../../../api/expenses.js';
 import axios from '../../../api/axiosInstance.js';
+import { listStock } from '../../../api/stockV2.js';
 import { useAuthStore } from '../../../store/authStore.js';
+import { useRestaurant } from '../../../context/RestaurantContext.jsx';
 import Card from '../../../components/ui/Card.jsx';
 import Button from '../../../components/ui/Button.jsx';
 import Input from '../../../components/ui/Input.jsx';
@@ -63,12 +65,25 @@ export default function RecordExpenseForm({ restaurantId, categories, staff, def
   const visibleCategories = allCategories.filter((c) => c.kind === categoryKind && !c.archived);
   const staffList = (staff || []).filter((s) => s.isActive !== false);
 
+  // Task 8 made a v2 outlet's expense stock purchases move IngredientV2 stock
+  // using the ids in `inventoryItems` — so on v2 the picker must offer
+  // IngredientV2 ids, or "add to stock" silently moves nothing. Legacy path
+  // (below) is unchanged when the flag is off.
+  const restaurant = useRestaurant();
+  const isV2 = restaurant?.flags?.inventoryV2 === true;
+
   useEffect(() => {
     if (!stockMode || !canStock || ingredients.length) return;
+    if (isV2) {
+      listStock(restaurantId)
+        .then(({ data }) => setIngredients((data?.rows || []).map((r) => ({ _id: r._id, name: r.name, unit: r.unit }))))
+        .catch(() => setIngredients([]));
+      return;
+    }
     axios.get(`/restaurants/${restaurantId}/inventory/ingredients`)
       .then(({ data }) => setIngredients(Array.isArray(data) ? data : (data.items || data.ingredients || [])))
       .catch(() => setIngredients([]));
-  }, [stockMode, canStock, restaurantId, ingredients.length]);
+  }, [stockMode, canStock, restaurantId, ingredients.length, isV2]);
 
   const ingById = (id) => ingredients.find((i) => String(i._id) === String(id));
   const rowsTotal = Math.round(rows.reduce((s, r) => s + (Number(r.amount) || 0), 0) * 100) / 100;

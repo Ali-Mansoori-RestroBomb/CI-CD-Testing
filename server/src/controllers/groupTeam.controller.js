@@ -14,7 +14,7 @@ import GroupMember from '../models/GroupMember.js';
 import Session from '../models/Session.js';
 import ChainAuditLog from '../models/ChainAuditLog.js';
 import { comparePassword, hashPassword } from '../services/auth.service.js';
-import { isChainMember } from '../middleware/groupPermissions.middleware.js';
+import { listOwners } from '../services/groupOwner.service.js';
 
 /**
  * The chain owner's own Team screen.
@@ -69,30 +69,19 @@ export async function changeMyPassword(req, res, next) {
     if (!newPassword || String(newPassword).length < 8) {
       return res.status(400).json({ error: 'A password of at least 8 characters is required.' });
     }
-    // Two identities reach this route and their credentials live in different
-    // places. An executive is a GroupMember row keyed by their own _id; the
-    // chain OWNER is the RestaurantGroup itself, whose token carries the group
-    // id as `id` and whose hash sits on `owner.passwordHash`. Looking only in
-    // GroupMember 404s the owner off their own account — which the spec
-    // explicitly promises them.
-    //
-    // The discriminator is isChainMember, not the bare role, because an
-    // executive inside a branch carries their BRANCH role. Same reason the
-    // chain gate uses it.
-    const isExecutive = isChainMember(req.user);
-    const account = isExecutive
-      ? await GroupMember.findOne({ _id: req.user.id, isActive: true })
-      : await RestaurantGroup.findById(req.user.groupId);
+    // Owners and executives are both GroupMember rows (spec 2026-10-04), and
+    // every chain token names its person — groupMemberId inside a branch, id
+    // in the console.
+    const account = await GroupMember.findOne({
+      _id: req.user.groupMemberId || req.user.id, groupId: req.user.groupId, isActive: true,
+    });
     if (!account) return res.status(404).json({ error: 'Account not found' });
 
-    const currentHash = isExecutive ? account.passwordHash : account.owner?.passwordHash;
-    if (!(await comparePassword(String(currentPassword || ''), String(currentHash || '')))) {
+    if (!(await comparePassword(String(currentPassword || ''), String(account.passwordHash || '')))) {
       return res.status(401).json({ error: 'That is not your current password.' });
     }
 
-    const nextHash = await hashPassword(newPassword);
-    if (isExecutive) account.passwordHash = nextHash;
-    else account.owner.passwordHash = nextHash;
+    account.passwordHash = await hashPassword(newPassword);
     await account.save();
 
     // Every OTHER session goes; this one stays, so the caller is not signed
@@ -125,6 +114,10 @@ export async function getTeamMeta(req, res, next) {
         restaurantId: String(b.restaurantId),
         name: byId[String(b.restaurantId)]?.name || 'Unknown branch',
         access: b.access,
+      })),
+      owners: (await listOwners(req.user.groupId)).map((o) => ({
+        _id: o._id, name: o.name || null, title: o.title || 'Owner', email: o.email || null,
+        phone: o.phone || null, lastLoginAt: o.lastLoginAt || null, isActive: o.isActive !== false,
       })),
     });
   } catch (err) { next(err); }

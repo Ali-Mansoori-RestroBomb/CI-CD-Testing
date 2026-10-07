@@ -16,11 +16,17 @@ const RestaurantGroupSchema = new Schema(
     name: { type: String, required: true },
     slug: { type: String, unique: true, sparse: true },
     logo: { type: String },
+    /**
+     * DEPRECATED — TODO(multi-owner-cleanup). Owners are GroupMember rows with
+     * isOwner: true (spec 2026-10-04). Kept only so a rollback to the previous
+     * release can still sign in, and as the migration's source. Nothing reads
+     * it after deploy; remove one release later together with ownerLastLoginAt.
+     */
     owner: {
-      name: { type: String, required: true },
-      email: { type: String, required: true, unique: true, lowercase: true, trim: true },
-      phone: { type: String, required: true },
-      passwordHash: { type: String, required: true },
+      name: { type: String },
+      email: { type: String, lowercase: true, trim: true },
+      phone: { type: String },
+      passwordHash: { type: String },
       otpCode: { type: String },
       otpExpiresAt: { type: Date },
       otpAttempts: { type: Number, default: 0 },

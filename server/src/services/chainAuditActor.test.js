@@ -14,6 +14,7 @@ import { MongoMemoryServer } from 'mongodb-memory-server';
 import GroupMember from '../models/GroupMember.js';
 import RestaurantGroup from '../models/RestaurantGroup.js';
 import { resolveActor } from './chainAudit.service.js';
+import { createOwnerRow } from './groupOwner.service.js';
 
 let mongod, group, cfo;
 before(async () => {
@@ -46,14 +47,14 @@ describe('resolveActor names the right human', () => {
   });
 
   test('chain owner in the console — resolved from the group document', async () => {
-    const a = await resolveActor(req({ role: 'group_owner', id: String(group._id), groupId: String(group._id) }));
+    const a = await resolveActor(req({ role: 'group_owner', chainTier: 'owner', id: String(group._id), groupId: String(group._id) }));
     assert.equal(a.kind, 'owner');
     assert.equal(a.name, 'Owner Name');
   });
 
   test('chain owner INSIDE a branch is still the owner', async () => {
     // role is 'owner' and actingAs 'group', with NO groupMemberId.
-    const a = await resolveActor(req({ role: 'owner', actingAs: 'group', groupId: String(group._id), restaurantId: 'r1' }));
+    const a = await resolveActor(req({ role: 'owner', actingAs: 'group', groupId: String(group._id), restaurantId: 'r1', chainTier: 'owner' }));
     assert.equal(a.kind, 'owner');
     assert.equal(a.name, 'Owner Name');
   });
@@ -97,5 +98,21 @@ describe('resolveActor names the right human', () => {
     const anon = await resolveActor(req(undefined));
     assert.equal(anon.name, 'Unknown');
     assert.equal(anon.id, null);
+  });
+
+  test('two owners of one chain resolve to themselves, console and branch alike', async () => {
+    const g = await RestaurantGroup.create({ name: 'Two owners' });
+    const a = await createOwnerRow({ groupId: g._id, name: 'Asha', email: `asha${Date.now()}@x.com`, passwordHash: 'h' });
+    const b = await createOwnerRow({ groupId: g._id, name: 'Bala', email: `bala${Date.now()}@x.com`, passwordHash: 'h', title: 'Co-founder' });
+    const console_ = await resolveActor(req({ id: String(a._id), role: 'group_owner', groupId: String(g._id), chainTier: 'owner' }));
+    assert.deepEqual([console_.kind, String(console_.id), console_.name, console_.title], ['owner', String(a._id), 'Asha', 'Owner']);
+    const branch = await resolveActor(req({ id: String(b._id), role: 'owner', groupId: String(g._id), actingAs: 'group', groupMemberId: String(b._id), chainTier: 'owner' }));
+    assert.deepEqual([branch.kind, String(branch.id), branch.name, branch.title], ['owner', String(b._id), 'Bala', 'Co-founder']);
+  });
+
+  test('an owner token whose row is missing falls back to the legacy group owner name', async () => {
+    const g = await RestaurantGroup.create({ name: 'Legacy', owner: { name: 'Old Owner', email: `old${Date.now()}@x.com`, phone: '1', passwordHash: 'h' } });
+    const actor = await resolveActor(req({ id: String(g._id), role: 'group_owner', groupId: String(g._id), chainTier: 'owner' }));
+    assert.deepEqual([actor.kind, String(actor.id), actor.name], ['owner', String(g._id), 'Old Owner']);
   });
 });

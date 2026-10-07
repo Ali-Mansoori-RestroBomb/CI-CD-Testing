@@ -17,6 +17,7 @@ import UpsellEvent from '../models/UpsellEvent.js';
 import PushEvent from '../models/PushEvent.js';
 import Customer, { normalizePhoneForLookup } from '../models/Customer.js';
 import { getLearnedAvgDiningMinutes, upsertOpenSession } from './order.controller.js';
+import { attributeOrderToCustomer } from '../services/customerContact.service.js';
 import { computeWaitEstimatesSmart, getSmartAvgDining } from '../services/waitlistEngine.js';
 import { waitRange } from '../utils/waitRange.js';
 import { emitWaitlistUpdate, emitWaitlistEntryStatus } from '../sockets/order.socket.js';
@@ -67,6 +68,8 @@ import { getActivePriceOverrides } from '../services/offerPrice.service.js';
 import { isOfferLiveNow } from '../services/offerTiming.js';
 import { getActiveComboOffers } from '../services/comboCache.service.js';
 import { buildMenuOffers, APPLYABLE_OFFER_TYPES } from '../services/menuOffers.service.js';
+import { getSiteStats as getSiteStatsCached } from '../services/siteStats.service.js';
+import { upsellOn } from '../utils/upsellSurface.js';
 
 const moodRateLimit = new Map();
 const MOOD_RATE_LIMIT_WINDOW_MS = 60 * 1000;
@@ -722,7 +725,7 @@ export async function getPublicMenu(req, res, next) {
   try {
     const { restaurantId } = req.params;
     const restaurant = await Restaurant.findById(restaurantId)
-      .select('name isSuspended plan.tier segment settings.deliveryEnabled settings.deliveryCharge settings.minOrderValue settings.gstRatePercent settings.timezone settings.serviceSlots settings.takeawayEnabled settings.avgPrepMinutes settings.upsell.aggressiveness settings.upsell.maxSuggestionsPerOrder settings.upsell.enabled settings.customerAnnouncement settings.operatingHours settings.zonePricing settings.pwaCustomerCapture settings.selfOrderQr banners paymentConfig flags.offersOnMenu flags.compactMenuRows flags.categoryJumpBar')
+      .select('name isSuspended plan.tier segment settings.deliveryEnabled settings.deliveryCharge settings.minOrderValue settings.gstRatePercent settings.timezone settings.serviceSlots settings.takeawayEnabled settings.avgPrepMinutes settings.upsell.aggressiveness settings.upsell.maxSuggestionsPerOrder settings.upsell.enabled settings.upsell.surfaces settings.smartFeatures.upsell plan.featureOverrides.upsell settings.customerAnnouncement settings.operatingHours settings.zonePricing settings.pwaCustomerCapture settings.selfOrderQr banners paymentConfig flags.offersOnMenu flags.compactMenuRows flags.categoryJumpBar')
       .lean();
     if (!restaurant) {
       return res.status(404).json({ error: 'Restaurant not found' });
@@ -868,7 +871,9 @@ export async function getPublicMenu(req, res, next) {
       rush,
       queueInfo: queueInfo ?? undefined,
       paymentConfig,
-      upsell: planFeatures.upsell ? {
+      // Only sent when upsell is on for the customer app — the PWA treats a missing
+      // `upsell` as "show no suggestions" (cart pairings, checkout, size nudge).
+      upsell: upsellOn(restaurant, 'pwa') ? {
         aggressiveness: restaurant.settings?.upsell?.aggressiveness ?? 'moderate',
         maxSuggestionsPerOrder: restaurant.settings?.upsell?.maxSuggestionsPerOrder ?? 2,
         enabled: restaurant.settings?.upsell?.enabled ?? false,
@@ -2382,7 +2387,10 @@ export async function getUpsellPairings(req, res, next) {
     const limit = Math.min(10, Math.max(1, parseInt(req.query.limit, 10) || 3));
     const itemIdStr = itemId?.toString?.() ?? itemId;
 
-    const restaurant = await Restaurant.findById(restaurantId).select('settings.upsell segment').lean();
+    const restaurant = await Restaurant.findById(restaurantId).select('settings.upsell settings.smartFeatures plan segment').lean();
+    // Switched off for this place (or everywhere) → no suggestions. `surface` is sent
+    // by every current caller; an old cached app without it still obeys the main switch.
+    if (!upsellOn(restaurant, req.query.surface)) return res.json([]);
     const upsellSettings = restaurant?.settings?.upsell || {};
     const excludedSet = new Set((upsellSettings.excludedItemIds || []).map((id) => id.toString()));
     const customPairings = upsellSettings.customPairings || [];
@@ -2496,7 +2504,10 @@ export async function getUpsellCheckout(req, res, next) {
     const limit = Math.min(12, Math.max(1, parseInt(req.query.limit, 10) || 6));
     const cartIdSet = new Set(ids);
 
-    const restaurant = await Restaurant.findById(restaurantId).select('settings.upsell segment').lean();
+    const restaurant = await Restaurant.findById(restaurantId).select('settings.upsell settings.smartFeatures plan segment').lean();
+    // Switched off for this place (or everywhere) → no suggestions. `surface` is sent
+    // by every current caller; an old cached app without it still obeys the main switch.
+    if (!upsellOn(restaurant, req.query.surface)) return res.json([]);
     const upsellSettings = restaurant?.settings?.upsell || {};
     const excludedSet = new Set((upsellSettings.excludedItemIds || []).map((id) => id.toString()));
     const customPairings = upsellSettings.customPairings || [];
@@ -2759,11 +2770,17 @@ export async function geocodePincode(req, res, next) {
   }
 }
 
+const UPSELL_TYPE_ALIASES = { impression: 'shown', conversion: 'accepted' };
+
 /** Fire-and-forget upsell tracking for analytics. */
 export async function trackUpsell(req, res, next) {
   try {
     const { restaurantId } = req.params;
-    const { type, triggerItemId, suggestedItemId, source } = req.body || {};
+    const { triggerItemId, suggestedItemId, source } = req.body || {};
+    // The Fast POS used to send impression/conversion, which this refused with a
+    // 400 on every event — so POS upsells never reached analytics. The client is
+    // fixed; the aliases keep already-loaded/cached bundles counting too.
+    const type = UPSELL_TYPE_ALIASES[req.body?.type] || req.body?.type;
     if (!type || !['shown', 'accepted', 'dismissed'].includes(type)) {
       return res.status(400).json({ error: 'type must be one of: shown, accepted, dismissed' });
     }
@@ -3007,6 +3024,13 @@ export async function attachOrderContact(req, res, next) {
       order.customerName = String(name).trim().slice(0, 100);
     }
     await order.save();
+    // Save the customer too (Customers page), counting the order unless it is
+    // still awaiting approval / prepayment or was cancelled.
+    if (!order.customerId) {
+      await attributeOrderToCustomer(order, {
+        countOrder: !['pending_approval', 'payment_pending', 'cancelled', 'rejected'].includes(order.status),
+      });
+    }
     return res.json({ ok: true });
   } catch (err) {
     next(err);
@@ -3089,6 +3113,21 @@ export async function verifyKioskExitPin(req, res, next) {
     // Async: compareSync held the one event loop for the whole hash.
     const ok = !!hash && typeof pin === 'string' && await bcrypt.compare(pin, hash);
     res.json({ ok });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * GET /public/site-stats — the marketing site's live "orders processed" and
+ * "bills generated". Totals only; cached server-side (siteStats.service.js) and
+ * for a minute at the edge/browser, which matches how often the site polls.
+ */
+export async function getSiteStats(req, res, next) {
+  try {
+    const stats = await getSiteStatsCached();
+    res.set('Cache-Control', 'public, max-age=60');
+    res.json(stats);
   } catch (err) {
     next(err);
   }

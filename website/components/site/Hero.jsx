@@ -2,6 +2,7 @@ import Button from './Button';
 import AdvisorEscalator from './AdvisorEscalator';
 import { BrainChip } from './StatusChips';
 import { IconArrowRight } from './icons';
+import LiveNumber from './LiveNumber';
 
 /** The homepage hero. Its copy is the page's CMS content (`hero`); the live numbers stay generated. */
 export default function Hero({ hero, stats }) {
@@ -41,7 +42,7 @@ export default function Hero({ hero, stats }) {
               <div key={s.label} className="flex flex-col-reverse">
                 <dt className="mt-1 text-[11.5px] text-low">{s.label}</dt>
                 <dd className="text-[30px] font-semibold tracking-[-.03em] tabular-nums text-hi">
-                  {s.value.toLocaleString('en-IN')}{s.suffix}
+                  <LiveNumber stat={s} />
                 </dd>
               </div>
             ))}

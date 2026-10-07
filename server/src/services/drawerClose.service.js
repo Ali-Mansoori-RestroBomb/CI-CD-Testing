@@ -163,6 +163,22 @@ export async function buildCloseReportFields(restaurantId, { shiftStart, shiftEn
   // subtracting the session discountAmount again read as a false shortage.
   const expectedCash = openingFloat + cashSales + cashDepositsTotal - cashExpensesTotal - cashWithdrawalsTotal;
 
+  // Ops-checklist signal only — NOT a ShiftReport field (callers must strip it
+  // before spreading this object onto a document to save; see
+  // shift.controller.js's closeShift). Falls back to `null`, which
+  // markAutoSatisfied's own isValidYmd treats the same as "no date given" and
+  // resolves to today.
+  //
+  // The attendance-lock accelerator that used to fire here, on this same
+  // business date, now lives in closeShift itself (shift.controller.js),
+  // beside markAutoSatisfied — AFTER the ShiftReport is actually saved, and
+  // with the closer's real identity (req.user) in hand for attribution. This
+  // function runs before the save and has no access to req.user, and it is
+  // also called from autoCloseOverdueDrawers below and from the DRY-RUN path
+  // of rebase-drawer-boundary.js — neither of which should be locking
+  // attendance as a side effect of a report recompute.
+  const opsBusinessDate = opsDateInstant ? businessDateIST(opsDateInstant, businessDayOffsetMinutes(restaurantDoc)) : null;
+
   return {
     restaurantId,
     status: 'closed',
@@ -191,12 +207,7 @@ export async function buildCloseReportFields(restaurantId, { shiftStart, shiftEn
     cancelledAmount,
     openTokenTabs,
     notes: notes || '',
-    // Ops-checklist signal only — NOT a ShiftReport field (callers must strip
-    // it before spreading this object onto a document to save; see
-    // shift.controller.js's closeShift). Falls back to `null`, which
-    // markAutoSatisfied's own isValidYmd treats the same as "no date given"
-    // and resolves to today.
-    opsBusinessDate: opsDateInstant ? businessDateIST(opsDateInstant, businessDayOffsetMinutes(restaurantDoc)) : null,
+    opsBusinessDate,
   };
 }
 

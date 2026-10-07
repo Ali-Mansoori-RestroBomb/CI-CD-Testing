@@ -5,7 +5,7 @@
  * the re-alert timer into a single hook.
  *
  * Returns:
- *   { items, unreadCount, settings, markRead, markAllRead, muted, setMuted }
+ *   { items, unreadCount, settings, markRead, markAllRead, muted, setMuted, error }
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -40,6 +40,10 @@ export function useNotifications(restaurantId) {
 
   // Local mirror of mute state so the UI re-renders when it changes.
   const [muted, setMutedState] = useState(() => isMuted());
+  // Surfaces the reason markAllRead couldn't apply (BUG-009) — most commonly a
+  // 403 for a staff member without the Settings tick (read-all is gated: it
+  // clears the whole shared team feed, not just the caller's own view).
+  const [error, setError] = useState('');
 
   // Tracks the last time a tone was played per notification _id.
   // Seeded when a notification:new event arrives (or when a re-alert fires).
@@ -165,11 +169,24 @@ export function useNotifications(restaurantId) {
     delete lastAlertRef.current[notifId];
   }, [markReadLocal, restaurantId]);
 
+  // BUG-009: this used to apply the "read" state optimistically and swallow
+  // any failure with `.catch(() => {})`. A restricted staff member (no
+  // Settings tick — read-all clears the shared team feed, not just their own
+  // view, see notificationsAccess.test.js) got a 403 that never reached them:
+  // the badge/list looked cleared for a moment, then reverted on the next
+  // reload because the server never actually wrote it, with no explanation
+  // either way. Now: roll back to what it actually was, and say why.
   const markAllRead = useCallback(() => {
+    const prevItems = useNotificationStore.getState().items;
     markAllReadLocal();
-    notifApi.markAllRead(restaurantId).catch(() => {});
-    lastAlertRef.current = {};
-  }, [markAllReadLocal, restaurantId]);
+    setError('');
+    notifApi.markAllRead(restaurantId)
+      .then(() => { lastAlertRef.current = {}; })
+      .catch((e) => {
+        hydrate(prevItems);
+        setError(e?.response?.data?.error || 'Could not mark all as read. Please try again.');
+      });
+  }, [markAllReadLocal, hydrate, restaurantId]);
 
   const handleSetMuted = useCallback((bool) => {
     setSoundMuted(bool);
@@ -184,5 +201,6 @@ export function useNotifications(restaurantId) {
     markAllRead,
     muted,
     setMuted: handleSetMuted,
+    error,
   };
 }

@@ -180,7 +180,7 @@ function TotalCell({ order }) {
   if (order?.internal?.isInternal) {
     const v = Number(order.internal?.menuValue) || 0;
     return (
-      <span title="Given away — menu value (not a sale)" className="whitespace-nowrap">
+      <span title="Bogus punch — menu value (not a sale)" className="whitespace-nowrap">
         <span className="text-sm font-semibold text-gray-500">₹{v.toLocaleString('en-IN')}</span>
         <span className="ml-1 text-[10px] font-bold uppercase tracking-wide text-amber-600">value</span>
       </span>
@@ -199,6 +199,30 @@ function pickGroupStatus(rounds) {
   const list = active.length ? active : rounds;
   return list.reduce((min, r) => ((STATUS_RANK[r.status] ?? 5) < (STATUS_RANK[min.status] ?? 5) ? r : min), list[0]).status;
 }
+/**
+ * The rounds a merged table row should move when it is advanced to `status`:
+ * only live rounds that are BEHIND it. Patching every round blindly re-stamped
+ * rounds already there and could move one backwards (a "ready" round dragged to
+ * "preparing" because a later round was still "received"). BUG-024.
+ */
+export function roundsToAdvance(rounds, status) {
+  const target = STATUS_RANK[status];
+  if (target === undefined) return [];
+  return (rounds || []).filter((r) => r.status !== 'cancelled' && r.status !== 'rejected'
+    && (STATUS_RANK[r.status] ?? 5) < target);
+}
+
+/** A merged table row's "Edited" flag, from its rounds. */
+export function mergeEditFlags(rounds) {
+  const edited = (rounds || []).filter((r) => r.editedAt);
+  if (!edited.length) return {};
+  return {
+    editCount: edited.reduce((s, r) => s + (Number(r.editCount) || 1), 0),
+    editedAt: edited.map((r) => r.editedAt).sort().at(-1),
+    editKinds: [...new Set(edited.flatMap((r) => r.editKinds || []))],
+  };
+}
+
 export function mergeDineInBySession(orders) {
   const groups = new Map();
   const out = [];
@@ -243,9 +267,41 @@ export function mergeDineInBySession(orders) {
           : (Number(r.appliedOffer?.discountAmount) || 0) + comboTotal;
       }),
       status: pickGroupStatus(rounds),
+      // Edited if ANY round was: counts add up, latest edit wins, kinds union.
+      ...mergeEditFlags(rounds),
     };
   });
 }
+const EDIT_KIND_LABEL = { edited: 'edited', item_removed: 'items removed' };
+const fmtEditedAt = (d) => new Date(d).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+
+/** "Edited 2× · items removed · last 4 Oct, 9:31 pm" — the badge's tooltip. */
+export function editSummary(order) {
+  if (!order?.editedAt) return '';
+  const n = Number(order.editCount) || 1;
+  const kinds = (order.editKinds || []).map((k) => EDIT_KIND_LABEL[k]).filter(Boolean);
+  return [`Edited ${n}×`, ...kinds, `last ${fmtEditedAt(order.editedAt)}`].join(' · ');
+}
+
+/** Changed after punching — Edit panel or an item removed (Order.editedAt). */
+function EditedBadge({ order }) {
+  if (!order?.editedAt) return null;
+  const summary = editSummary(order);
+  return (
+    <span
+      title={summary}
+      aria-label={summary}
+      data-testid="order-edited-badge"
+      className="ml-1.5 inline-flex items-center gap-1 rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 ring-1 ring-inset ring-amber-200"
+    >
+      <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true">
+        <path strokeLinecap="round" strokeLinejoin="round" d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+      </svg>
+      Edited
+    </span>
+  );
+}
+
 function RoundsTag({ order }) {
   if (!order?._isGroup) return null;
   return (
@@ -330,6 +386,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
   const [paymentFilter, setPaymentFilter] = useState(''); // '' | 'paid' | 'unpaid'
   const [methodFilter, setMethodFilter] = useState('');   // '' | 'cash' | 'upi' | 'card' | 'online'
   const [discountedOnly, setDiscountedOnly] = useState(false);
+  const [editedOnly, setEditedOnly] = useState(false);
   const [sourceFilter, setSourceFilter] = useState(''); // '' | 'direct' | 'swiggy' | 'zomato'
   const [typeTab, setTypeTab] = useState('all');
   const [datePreset, setDatePreset] = useState('today');
@@ -385,6 +442,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
       ...(paymentFilter ? { paymentStatus: paymentFilter } : {}),
       ...(methodFilter ? { paymentMethod: methodFilter } : {}),
       ...(discountedOnly ? { discounted: 'true' } : {}),
+      ...(editedOnly ? { edited: 'true' } : {}),
       ...(sourceFilter ? { source: sourceFilter } : {}),
       ...(isRoomOnlyPage ? { tableType: 'room' } : typeTab !== 'all' ? { scope: typeTab } : {}),
       ...(search ? { search } : {}),
@@ -403,7 +461,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
       // punches this device just took reads as data loss.
       .catch((err) => { if (!isOfflineError(err)) setError('Failed to load orders'); })
       .finally(() => { setLoading(false); refreshQueued(); });
-  }, [restaurantId, statusFilter, paymentFilter, methodFilter, discountedOnly, sourceFilter, isRoomOnlyPage, typeTab, startDate, endDate, search, page, sortOrder]);
+  }, [restaurantId, statusFilter, paymentFilter, methodFilter, discountedOnly, editedOnly, sourceFilter, isRoomOnlyPage, typeTab, startDate, endDate, search, page, sortOrder]);
 
   const pull = usePullToRefresh(fetchOrders);
 
@@ -456,11 +514,18 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
 
   useEffect(() => {
     if (!socket || !restaurantId) return;
-    const refresh = () => { fetchOrders(); fetchSummary(); };
+    // One trailing reload per burst: a 40-order bulk settle used to reload the
+    // list + summary 80 times back to back on every open Orders screen.
+    let timer = null;
+    const refresh = () => {
+      if (timer) return;
+      timer = setTimeout(() => { timer = null; fetchOrders(); fetchSummary(); }, 400);
+    };
     socket.on('order:new', refresh);
     socket.on('order:updated', refresh);
     socket.on('order:pending_approval', refresh);
     return () => {
+      if (timer) clearTimeout(timer);
       socket.off('order:new', refresh);
       socket.off('order:updated', refresh);
       socket.off('order:pending_approval', refresh);
@@ -468,7 +533,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
   }, [socket, restaurantId, fetchOrders, fetchSummary]);
 
   // Reset page when filters change
-  useEffect(() => { setPage(0); }, [statusFilter, paymentFilter, methodFilter, discountedOnly, sourceFilter, typeTab, datePreset, customStart, customEnd, search, sortOrder]);
+  useEffect(() => { setPage(0); }, [statusFilter, paymentFilter, methodFilter, discountedOnly, editedOnly, sourceFilter, typeTab, datePreset, customStart, customEnd, search, sortOrder]);
 
   const updateStatus = (orderId, status) => {
     axios.patch(`/restaurants/${restaurantId}/orders/${orderId}/status`, { status })
@@ -479,7 +544,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
   // Advance a row's status — for a merged dine-in table this advances every round it contains.
   const advanceOrder = (order, status) => {
     if (order?._isGroup) {
-      Promise.all(order._rounds.map((r) => axios.patch(`/restaurants/${restaurantId}/orders/${r._id}/status`, { status })))
+      Promise.all(roundsToAdvance(order._rounds, status).map((r) => axios.patch(`/restaurants/${restaurantId}/orders/${r._id}/status`, { status })))
         .then(() => { fetchOrders(); fetchSummary(); })
         .catch((err) => setError(err.response?.data?.error || 'Update failed'));
       return;
@@ -496,11 +561,11 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
    */
   const visibleQueued = useMemo(() => {
     const unfiltered = page === 0 && !statusFilter && !paymentFilter && !methodFilter
-      && !discountedOnly && !sourceFilter && !search && datePreset === 'today' && !isRoomOnlyPage;
+      && !discountedOnly && !editedOnly && !sourceFilter && !search && datePreset === 'today' && !isRoomOnlyPage;
     if (!unfiltered) return [];
     if (typeTab === 'all') return queued;
     return queued.filter((o) => (o.orderType || 'counter') === typeTab);
-  }, [queued, page, statusFilter, paymentFilter, methodFilter, discountedOnly,
+  }, [queued, page, statusFilter, paymentFilter, methodFilter, discountedOnly, editedOnly,
       sourceFilter, search, datePreset, isRoomOnlyPage, typeTab]);
 
   // Orders list with a dine-in table's rounds merged into one row.
@@ -651,6 +716,12 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
   // Active-filter chips — one per non-default filter, each with its own clear().
   const statusLabelFor = (v) => resolvedStatusOptions.find((o) => o.value === v)?.label || v;
   const DATE_LABEL = { yesterday: 'Yesterday', week: 'This week', month: 'This month', custom: 'Custom range' };
+  // Header / filter-sheet count: every bill the list can show in this window
+  // (listTotal), not just the settled ones — an unpaid table is still an order.
+  // With a list filter on (status, payment, Edited…), the window-wide summary
+  // count no longer describes the list — show the filtered list's own total.
+  const listFiltered = !!(statusFilter || paymentFilter || methodFilter || discountedOnly || editedOnly || sourceFilter || search);
+  const listCount = listFiltered || !summary ? total : (summary.listTotal ?? summary.totalOrders);
   const TYPE_LABEL = { dine_in: 'Dine-in', delivery: 'Delivery', counter: 'Counter', room: 'Room service', internal: 'Internal' };
   const filterChips = [];
   if (currentPreset) {
@@ -661,11 +732,12 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
   }
   if (methodFilter) filterChips.push({ key: 'method', label: METHOD_LABEL[methodFilter], clear: () => setMethodFilter('') });
   if (discountedOnly) filterChips.push({ key: 'discounted', label: 'Discounted', clear: () => setDiscountedOnly(false) });
+  if (editedOnly) filterChips.push({ key: 'edited', label: 'Edited', clear: () => setEditedOnly(false) });
   if (sourceFilter) filterChips.push({ key: 'source', label: SOURCE_LABEL[sourceFilter], clear: () => setSourceFilter('') });
   if (!isRoomOnlyPage && typeTab !== 'all') filterChips.push({ key: 'type', label: TYPE_LABEL[typeTab] || typeTab, clear: () => setTypeTab('all') });
   if (datePreset !== 'today') filterChips.push({ key: 'date', label: DATE_LABEL[datePreset] || datePreset, clear: () => setDatePreset('today') });
   const clearAllFilters = () => {
-    setStatusFilter(''); setPaymentFilter(''); setMethodFilter(''); setDiscountedOnly(false); setSourceFilter('');
+    setStatusFilter(''); setPaymentFilter(''); setMethodFilter(''); setDiscountedOnly(false); setEditedOnly(false); setSourceFilter('');
     if (!isRoomOnlyPage) setTypeTab('all');
     setDatePreset('today');
   };
@@ -681,7 +753,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
       <div className="flex flex-col items-stretch gap-3 md:flex-row md:items-end md:justify-between md:gap-0">
         <div className="max-md:hidden">
           <h1 className="text-[28px] font-semibold tracking-tight text-gray-900">{title}</h1>
-          <p className="mt-1 text-[15px] text-gray-400">{loading ? 'Loading…' : `${summary ? summary.totalOrders : total} order${(summary ? summary.totalOrders : total) !== 1 ? 's' : ''}`}</p>
+          <p className="mt-1 text-[15px] text-gray-400">{loading ? 'Loading…' : `${listCount} order${listCount !== 1 ? 's' : ''}`}</p>
         </div>
         <div className="flex items-center gap-3 max-md:flex-col max-md:items-stretch">
           {/* Search */}
@@ -699,7 +771,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
           </div>
           {/* Mobile-only order count (the <h1> column is hidden on mobile) */}
           <p className="md:hidden px-1 text-[13px] text-gray-400">
-            {loading ? 'Loading…' : `${summary ? summary.totalOrders : total} order${(summary ? summary.totalOrders : total) !== 1 ? 's' : ''}`}
+            {loading ? 'Loading…' : `${listCount} order${listCount !== 1 ? 's' : ''}`}
           </p>
           {/* View toggle — desktop/tablet only; mobile always uses cards (a 7-col table can't
               fit a phone). */}
@@ -731,14 +803,15 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
           {summaryOpen && summary && (
             <div className="mt-3 grid grid-cols-2 gap-4 lg:grid-cols-5">
               {[
-                { label: 'Total Orders', value: summary.totalOrders },
+                // Settled bills only — the basis Revenue and Avg Order are counted on.
+                { label: 'Settled bills', value: summary.totalOrders },
                 { label: 'Revenue', value: `₹${Number(summary.totalRevenue || 0).toLocaleString('en-IN')}` },
                 { label: 'Avg Order', value: `₹${Number(summary.avgOrderValue || 0).toFixed(0)}` },
                 { label: 'Top Item', value: summary.topItem ? `${summary.topItem.name} (${summary.topItem.quantity})` : '—' },
               ].map((m) => (
-                <div key={m.label} className="rounded-2xl bg-white p-4 shadow-sm">
+                <div key={m.label} className="min-w-0 rounded-2xl bg-white p-4 shadow-sm">
                   <p className="text-[11px] font-medium uppercase tracking-wider text-gray-400">{m.label}</p>
-                  <p className="mt-1 text-xl font-semibold text-gray-900">{m.value}</p>
+                  <p className="mt-1 break-words text-xl font-semibold text-gray-900">{m.value}</p>
                 </div>
               ))}
             </div>
@@ -775,9 +848,9 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
                   {order.tableNumber && (
                     <span className="ml-2 text-[12px] text-gray-400">· Table {order.tableNumber}</span>
                   )}
-                  <p className="text-[12px] text-gray-400 mt-0.5 truncate">{truncateItems(order.items)}</p>
+                  <p className="text-[12px] text-gray-400 mt-0.5 line-clamp-2 break-words" title={truncateItems(order.items, Infinity)}>{truncateItems(order.items)}</p>
                 </div>
-                <div className="flex items-center gap-2 shrink-0 max-md:flex-wrap max-md:justify-end" onClick={(e) => e.stopPropagation()}>
+                <div className="flex items-center gap-2 shrink-0 max-md:w-full max-md:flex-wrap max-md:justify-end" onClick={(e) => e.stopPropagation()}>
                   <TotalCell order={order} />
                   {/* Inline Accept */}
                   <button
@@ -818,13 +891,13 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
               </div>
               {/* Inline reject reason input */}
               {bannerRejectOrderId === order._id && (
-                <div className="flex items-center gap-2 pt-1" onClick={(e) => e.stopPropagation()}>
+                <div className="flex flex-wrap items-center gap-2 pt-1" onClick={(e) => e.stopPropagation()}>
                   <input
                     type="text"
                     value={bannerRejectReason}
                     onChange={(e) => setBannerRejectReason(e.target.value)}
                     placeholder="Reason for rejection"
-                    className="flex-1 rounded-lg border border-gray-200 bg-gray-50 px-3 py-1.5 text-[12px] text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-red-200"
+                    className="min-w-0 flex-1 basis-40 rounded-lg border border-gray-200 bg-gray-50 px-3 py-1.5 text-[12px] text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-red-200"
                     style={{ minHeight: 32 }}
                     autoFocus
                   />
@@ -878,7 +951,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
               }`}>
               {tab.label}
               <span className="ml-1.5 opacity-80">
-                ({tab.id === 'all' ? (summary?.countsByTab?.all ?? '—') : (summary?.countsByTab?.[tab.id] ?? '—')})
+                ({(summary?.listCountsByTab ?? summary?.countsByTab)?.[tab.id] ?? '—'})
               </span>
             </button>
           ))}
@@ -916,9 +989,9 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
       {datePreset === 'custom' && (
         <div className="mt-2 flex gap-2 md:hidden">
           <input type="date" value={customStart} onChange={(e) => setCustomStart(e.target.value)}
-            className="h-11 flex-1 rounded-2xl border border-gray-200 bg-white px-3 text-[13px] text-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-900/10" />
+            className="h-11 min-w-0 flex-1 rounded-2xl border border-gray-200 bg-white px-3 text-[13px] text-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-900/10" />
           <input type="date" value={customEnd} onChange={(e) => setCustomEnd(e.target.value)}
-            className="h-11 flex-1 rounded-2xl border border-gray-200 bg-white px-3 text-[13px] text-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-900/10" />
+            className="h-11 min-w-0 flex-1 rounded-2xl border border-gray-200 bg-white px-3 text-[13px] text-gray-700 focus:outline-none focus:ring-2 focus:ring-gray-900/10" />
         </div>
       )}
 
@@ -983,6 +1056,19 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
             <path strokeLinecap="round" strokeLinejoin="round" d="M9 5H7a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M15 3l-6 6m0-6 6 6" />
           </svg>
           Discounted
+        </button>
+
+        {/* Edited toggle — changed after punching (Edit panel or an item removed) */}
+        <button
+          type="button"
+          aria-pressed={editedOnly}
+          onClick={() => setEditedOnly((v) => !v)}
+          className={`inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[13px] font-medium transition ${editedOnly ? 'bg-gray-900 text-white' : 'bg-black/[0.04] text-gray-500 hover:bg-black/[0.06]'}`}
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+            <path strokeLinecap="round" strokeLinejoin="round" d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+          </svg>
+          Edited
         </button>
       </div>
 
@@ -1053,7 +1139,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
                         <p className="text-[12px] text-gray-400">{getOrderContext(order, labels)}</p>
                       </td>
                       <td className="max-w-[200px] px-4 py-3">
-                        <p className="truncate text-[12px] text-gray-500">{truncateItems(order.items)}</p>
+                        <p className="line-clamp-2 break-words text-[12px] text-gray-500" title={truncateItems(order.items, Infinity)}>{truncateItems(order.items)}</p>
                       </td>
                       <td className="px-4 py-3">
                         <TotalCell order={order} />
@@ -1062,7 +1148,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
                         <Badge variant={STATUS_COLORS[order.status] || 'neutral'}>
                           {order.status?.replace(/_/g, ' ')}
                         </Badge>
-                        <InternalBadge order={order} /><OfflineBadge order={order} /><RoundsTag order={order} />
+                        <InternalBadge order={order} /><OfflineBadge order={order} /><RoundsTag order={order} /><EditedBadge order={order} />
                         <DynoSyncStatus order={order} />
                       </td>
                       <td className="px-4 py-3">
@@ -1132,12 +1218,12 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
           )}
           {/* CARD VIEW — always shown on mobile; on desktop only when the card toggle is active */}
           <div className={viewMode === 'table' ? 'md:hidden' : ''}>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 max-sm:gap-3">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 max-sm:gap-3">
             {displayOrders.map((order) => {
               const action = getNextAction(order);
               return (
                 <div key={order._id} onClick={() => setSelectedOrder(order)}
-                  className="cursor-pointer rounded-2xl bg-white p-4 shadow-sm transition hover:shadow-md max-md:shadow-[0_1px_2px_rgba(12,10,9,0.05),0_12px_26px_-16px_rgba(12,10,9,0.3)] max-md:hover:shadow-[0_1px_2px_rgba(12,10,9,0.05),0_12px_26px_-16px_rgba(12,10,9,0.3)] max-md:active:scale-[0.99]">
+                  className="min-w-0 cursor-pointer rounded-2xl bg-white p-4 shadow-sm transition hover:shadow-md max-md:shadow-[0_1px_2px_rgba(12,10,9,0.05),0_12px_26px_-16px_rgba(12,10,9,0.3)] max-md:hover:shadow-[0_1px_2px_rgba(12,10,9,0.05),0_12px_26px_-16px_rgba(12,10,9,0.3)] max-md:active:scale-[0.99]">
                   <div className="flex items-center justify-between">
                     <span className="font-mono text-sm font-semibold tabular-nums text-gray-900">
                       {orderDisplayNo(order)}
@@ -1146,14 +1232,14 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
                       <Badge variant={STATUS_COLORS[order.status] || 'neutral'}>
                         {order.status?.replace(/_/g, ' ')}
                       </Badge>
-                      <InternalBadge order={order} /><OfflineBadge order={order} /><RoundsTag order={order} />
+                      <InternalBadge order={order} /><OfflineBadge order={order} /><RoundsTag order={order} /><EditedBadge order={order} />
                       <DynoSyncStatus order={order} />
                     </div>
                   </div>
                   <p className="mt-1 text-[11px] text-gray-400">{formatOrderDate(order.createdAt)}</p>
                   <p className="mt-2 text-sm font-medium text-gray-900">{order.customerName || '—'}</p>
                   <p className="text-[12px] text-gray-400">{getOrderContext(order, labels)}</p>
-                  <p className="mt-2 truncate text-[12px] text-gray-500">{truncateItems(order.items)}</p>
+                  <p className="mt-2 line-clamp-2 break-words text-[12px] text-gray-500" title={truncateItems(order.items, Infinity)}>{truncateItems(order.items)}</p>
                   <div className="mt-3 flex items-center justify-between max-md:mt-4">
                     <span className="max-md:tabular-nums max-md:tracking-tight"><TotalCell order={order} /></span>
                     <div className="flex gap-1 max-md:flex-wrap max-md:justify-end max-md:gap-2" onClick={(e) => e.stopPropagation()}>
@@ -1248,7 +1334,18 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
         <OrderDetailDrawer
           order={selectedOrder}
           onClose={() => setSelectedOrder(null)}
-          onStatusUpdate={(orderId, status) => { updateStatus(orderId, status); setSelectedOrder(null); }}
+          onStatusUpdate={(orderId, status) => {
+            // A merged table row's _id is only its FIRST round. Advancing it from the
+            // drawer used to move round 1 alone, so the row (which shows the slowest
+            // round) never left "received" — BUG-024. Advance the whole table instead.
+            if (selectedOrder?._isGroup && String(orderId) === String(selectedOrder._id)
+              && ['preparing', 'ready', 'served', 'out_for_delivery', 'delivered'].includes(status)) {
+              advanceOrder(selectedOrder, status);
+            } else {
+              updateStatus(orderId, status);
+            }
+            setSelectedOrder(null);
+          }}
           onAssignRider={(orderId, riderId) => { assignRider(orderId, riderId); setSelectedOrder(null); }}
           riders={riders}
           printerActions={(order) => renderPrintButtons(order)}
@@ -1353,6 +1450,22 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
               <span className={`h-5 w-5 rounded-full bg-white shadow transition ${discountedOnly ? 'translate-x-4' : ''}`} />
             </span>
           </button>
+          <button
+            type="button"
+            aria-pressed={editedOnly}
+            onClick={() => setEditedOnly((v) => !v)}
+            className={`flex w-full items-center justify-between rounded-2xl px-4 py-3 text-[14px] font-semibold transition ${editedOnly ? 'bg-gray-900 text-white' : 'bg-gray-50 text-gray-600'}`}
+          >
+            <span className="inline-flex items-center gap-2">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+              </svg>
+              Edited only
+            </span>
+            <span className={`inline-flex h-6 w-10 items-center rounded-full p-0.5 transition ${editedOnly ? 'bg-white/30' : 'bg-gray-300'}`}>
+              <span className={`h-5 w-5 rounded-full bg-white shadow transition ${editedOnly ? 'translate-x-4' : ''}`} />
+            </span>
+          </button>
           <div className="flex items-center gap-3 pt-1">
             <button
               type="button"
@@ -1366,7 +1479,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
               onClick={() => setFilterSheetOpen(false)}
               className="flex-1 rounded-2xl bg-gradient-to-b from-blue-600 to-blue-700 py-3 text-center text-[15px] font-bold text-white shadow-[0_6px_16px_-6px_rgba(37,99,235,0.6)] active:scale-[0.99]"
             >
-              Show {summary ? summary.totalOrders : total} order{(summary ? summary.totalOrders : total) !== 1 ? 's' : ''}
+              Show {listCount} order{listCount !== 1 ? 's' : ''}
             </button>
           </div>
         </div>

@@ -2,17 +2,18 @@ import ShiftReport from '../models/ShiftReport.js';
 import Order from '../models/Order.js';
 import mongoose from 'mongoose';
 import Expense from '../models/Expense.js';
-import PurchaseOrder from '../models/PurchaseOrder.js';
 import ExpenseCategory from '../models/ExpenseCategory.js';
 import Restaurant from '../models/Restaurant.js';
 import TableSession from '../models/TableSession.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
 import { buildCloseReportFields, businessDayStartFor } from '../services/drawerClose.service.js';
 import { markAutoSatisfied } from '../services/opsAutoSatisfy.service.js';
+import { lockDayForDrawerClose } from '../services/attendanceDayLock.service.js';
 import { orderTenderBuckets, isSplitTender } from '../utils/paymentTender.js';
 import { sumGstCollected } from '../services/gstCollected.service.js';
 import { resolveWindow } from './todayReport.controller.js';
 import { buildGiveawayBreakdown } from '../services/giveawayReport.service.js';
+import { findCreditPOs } from '../services/creditPOs.service.js';
 
 function assertRestaurantMatch(req) {
   const restaurantId = req.params.restaurantId;
@@ -90,6 +91,22 @@ export async function closeShift(req, res, next) {
     // A counter-money endpoint must not grow a second, avoidable DB
     // round-trip on its response path for the sake of a checklist tick.
     markAutoSatisfied(restaurantId, 'day_closed', { date: opsBusinessDate });
+
+    // Attendance-lock accelerator (fire-and-forget, same reasoning as
+    // markAutoSatisfied just above): lock the SAME business date, the moment
+    // the drawer is known to have actually closed — AFTER the save, so a
+    // close that later throws never leaves a day locked for a drawer that
+    // never closed — with the real closer's identity for attribution instead
+    // of a placeholder string. lockDayForDrawerClose catches everything
+    // internally and never rejects, and no-ops on a null date (which is what
+    // opsBusinessDate is for every auto-closed drawer — see
+    // autoCloseOverdueDrawers, which never passes opsDateInstant); the
+    // nightly boundary sweep (lockYesterdayForAllRestaurants) remains the
+    // primary mechanism regardless.
+    lockDayForDrawerClose(restaurantId, opsBusinessDate ? new Date(opsBusinessDate) : null, {
+      lockedBy: req.user.id,
+      lockedByName: req.user.name || req.user.email,
+    });
 
     res.status(201).json(report);
   } catch (err) {
@@ -303,10 +320,7 @@ export async function getCurrentShift(req, res, next) {
         restaurantId: rid, 'payment.status': 'paid', 'payment.method': { $in: ['cash', 'manual'] },
         'payment.paidAt': { $gte: from, $lte: to }, discountAmount: { $gt: 0 },
       }).select('discountAmount').lean(),
-      PurchaseOrder.find({
-        restaurantId: rid, paymentStatus: 'unpaid', status: 'received',
-        receivedAt: { $gte: from, $lte: to },
-      }).select('totalAmount supplierId receivedAt').populate('supplierId', 'name').lean(),
+      findCreditPOs(rid, { from, to, toInclusive: true, receivedOnly: true }),
       Restaurant.findById(rid).select('settings.gstRatePercent').lean(),
     ]);
     const gstRatePercent = restaurantDoc?.settings?.gstRatePercent;

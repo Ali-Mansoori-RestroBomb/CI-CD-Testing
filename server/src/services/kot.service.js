@@ -121,6 +121,16 @@ export function buildEscPosKOT(order, restaurant, opts = {}) {
   // (snapshotted at creation), the same field the classic bill's "Cashier:" line reads.
   if (o.billedByName) parts.push(bufLine(`Captain: ${o.billedByName}`));
 
+  // A Flash token can be opened with a name/note ("blue shirt") instead of a real
+  // customer name (TokenTabSheet.jsx's "Name or note" field, saved onto
+  // order.customerName) — the kitchen had no way to see it. Truncated to the slip
+  // width like every other free-text line on this ticket.
+  if (o.customerName) {
+    const label = 'For: ';
+    const maxLen = Math.max(1, cols - label.length);
+    parts.push(bufLine(`${label}${String(o.customerName).slice(0, maxLen)}`));
+  }
+
   parts.push(bufLine('-'.repeat(cols)));
 
   // Items

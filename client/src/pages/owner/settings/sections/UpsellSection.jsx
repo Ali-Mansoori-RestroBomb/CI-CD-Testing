@@ -12,6 +12,50 @@ import { Link } from 'react-router-dom';
 import axios from '../../../../api/axiosInstance.js';
 import Button from '../../../../components/ui/Button.jsx';
 
+/** One switch per place, under the main switch. Keys match server utils/upsellSurface.js. */
+const SURFACES = [
+  {
+    key: 'pwa',
+    label: 'Customer QR app',
+    desc: 'When a guest adds a dish, a card suggests a side or drink. The cart shows "You may also like", and the dish page offers the bigger size.',
+  },
+  {
+    key: 'kiosk',
+    label: 'Kiosk',
+    desc: 'The kiosk shows "You may also like" before the guest pays.',
+  },
+  {
+    key: 'fastPos',
+    label: 'Fast POS',
+    desc: 'Staff see a suggestion strip under the cart, and "Goes well with" items when they tap a dish.',
+  },
+  {
+    key: 'flashPos',
+    label: 'Flash and Super Flash POS',
+    desc: 'Same as Fast POS, on the token counter screens.',
+  },
+];
+const surfacesFrom = (u) => Object.fromEntries(SURFACES.map((s) => [s.key, u?.surfaces?.[s.key] !== false]));
+
+/** Plain on/off switch, same look as the rest of Settings. */
+function Switch({ checked, onChange, label, disabled = false }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className={`relative inline-flex h-6 w-11 shrink-0 rounded-full transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 ${checked ? 'bg-primary-600' : 'bg-gray-200'}`}
+    >
+      <span
+        className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${checked ? 'translate-x-5' : 'translate-x-1'}`}
+      />
+    </button>
+  );
+}
+
 const AGGRESSIVENESS_OPTIONS = [
   { value: 'subtle', label: 'Subtle', desc: 'Checkout suggestions only, max 1' },
   { value: 'moderate', label: 'Moderate', desc: 'Cart + checkout, max 2' },
@@ -23,6 +67,7 @@ export default function UpsellSection({ restaurant, refetch, notify }) {
   const upsell = restaurant?.settings?.upsell || {};
 
   const [enabled, setEnabled] = useState(upsell.enabled ?? false);
+  const [surfaces, setSurfaces] = useState(() => surfacesFrom(upsell));
   const [aggressiveness, setAggressiveness] = useState(upsell.aggressiveness ?? 'moderate');
   const [maxSuggestionsPerOrder, setMaxSuggestionsPerOrder] = useState(
     upsell.maxSuggestionsPerOrder ?? 2,
@@ -46,6 +91,7 @@ export default function UpsellSection({ restaurant, refetch, notify }) {
     if (!restaurant) return;
     const u = restaurant.settings?.upsell || {};
     setEnabled(u.enabled ?? false);
+    setSurfaces(surfacesFrom(u));
     setAggressiveness(u.aggressiveness ?? 'moderate');
     setMaxSuggestionsPerOrder(u.maxSuggestionsPerOrder ?? 2);
     setExcludedIds(
@@ -73,6 +119,7 @@ export default function UpsellSection({ restaurant, refetch, notify }) {
           upsell: {
             ...existingUpsell,
             enabled,
+            surfaces,
             aggressiveness,
             maxSuggestionsPerOrder: Math.max(1, Math.min(5, Number(maxSuggestionsPerOrder) || 2)),
             excludedItemIds: excludedIds.length ? excludedIds : undefined,
@@ -119,26 +166,42 @@ export default function UpsellSection({ restaurant, refetch, notify }) {
         </Link>
       </div>
 
-      {/* Enable upselling toggle */}
-      <div className="flex items-center justify-between">
+      {/* Main switch — the ONLY place upsell is switched off (Smart features no longer has one). */}
+      <div className="flex items-center justify-between gap-4">
         <div>
-          <p className="font-medium text-gray-900">Enable upselling</p>
+          <p className="font-medium text-gray-900">Show upsell suggestions</p>
           <p className="text-sm text-gray-500">
-            Show &quot;add this?&quot; suggestions in the customer app
+            Main switch. Off means no upsell anywhere: customer app, kiosk and every POS.
           </p>
         </div>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={enabled}
-          aria-label="Enable upselling"
-          onClick={() => setEnabled((e) => !e)}
-          className={`relative inline-flex h-6 w-11 shrink-0 rounded-full transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2 ${enabled ? 'bg-primary-600' : 'bg-gray-200'}`}
-        >
-          <span
-            className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${enabled ? 'translate-x-5' : 'translate-x-1'}`}
-          />
-        </button>
+        <Switch checked={enabled} onChange={setEnabled} label="Show upsell suggestions" />
+      </div>
+
+      {/* Per-place switches — only count while the main switch is on. */}
+      <div>
+        <p className="font-medium text-gray-900">Where to show them</p>
+        <p className="mb-2 text-sm text-gray-500">
+          {enabled ? 'Turn off any place you do not want suggestions.' : 'Turn on the main switch first.'}
+        </p>
+        <div className={`divide-y divide-gray-100 rounded-lg border border-gray-200 ${enabled ? '' : 'opacity-60'}`}>
+          {SURFACES.map((sf) => (
+            <div key={sf.key} className="flex items-start justify-between gap-4 p-3">
+              <div>
+                <p className="text-sm font-medium text-gray-900">{sf.label}</p>
+                <p className="text-sm text-gray-500">{sf.desc}</p>
+              </div>
+              <Switch
+                checked={enabled && surfaces[sf.key]}
+                onChange={(v) => setSurfaces((prev) => ({ ...prev, [sf.key]: v }))}
+                label={sf.label}
+                disabled={!enabled}
+              />
+            </div>
+          ))}
+        </div>
+        <p className="mt-2 text-xs text-gray-500">
+          Press Save upsell settings below for changes to apply. Screens that are already open pick them up when they next reload.
+        </p>
       </div>
 
       {/* Aggressiveness */}

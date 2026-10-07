@@ -33,10 +33,10 @@ const menu = [
 ];
 const favorites = [menu[0]];
 
-/** growth tier has upsell: true per client/src/config/plans.js */
+/** growth tier has upsell: true per client/src/config/plans.js; Settings → Upsell main switch on */
 const restaurantUpsellOn = {
   plan: { tier: 'growth', isActive: true },
-  settings: {},
+  settings: { upsell: { enabled: true } },
 };
 
 /** starter tier has upsell: false */
@@ -132,6 +132,20 @@ describe('Cart upsell strip', () => {
     });
   });
 
+  // Regression: the POS sent impression/conversion, which the server refuses
+  // (shown|accepted|dismissed), so no POS upsell ever reached analytics.
+  it('tracks with event types the server accepts — shown on display, accepted on add', async () => {
+    renderOS();
+    fireEvent.click(screen.getByText('Cappuccino'));
+    await waitFor(() => expect(screen.getByTestId('upsell-strip-desktop')).toBeTruthy());
+    await waitFor(() => expect(trackUpsell).toHaveBeenCalled());
+    fireEvent.click(within(getStrip()).getByLabelText('Add Croissant'));
+    const types = trackUpsell.mock.calls.map(([, payload]) => payload.type);
+    expect(types).toContain('shown');
+    expect(types).toContain('accepted');
+    for (const t of types) expect(['shown', 'accepted', 'dismissed']).toContain(t);
+  });
+
   // 4. Item already in the cart is excluded from suggestions
   it('excludes items already in the cart from the suggestion list', async () => {
     // m1 ('Cappuccino' with _id 'm1') will be in the cart;
@@ -183,5 +197,30 @@ describe('Cart upsell strip', () => {
 
     expect(screen.queryByTestId('upsell-strip-desktop')).toBeNull();
     expect(getUpsellPairings).not.toHaveBeenCalled();
+  });
+
+  // 8. Settings → Upsell main switch off — the plan includes upsell, but the owner switched it off
+  it('does not render the strip or call the API when the main upsell switch is off', async () => {
+    renderOS({ restaurant: { plan: { tier: 'growth', isActive: true }, settings: { upsell: { enabled: false } } } });
+    fireEvent.click(screen.getByText('Cappuccino'));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByTestId('upsell-strip-desktop')).toBeNull();
+    expect(getUpsellPairings).not.toHaveBeenCalled();
+  });
+
+  // 9. Main on, but this POS (Flash) switched off; Fast POS still on
+  it('obeys its own place switch: off for Flash POS, still on for Fast POS', async () => {
+    const r = { plan: { tier: 'growth', isActive: true }, settings: { upsell: { enabled: true, surfaces: { flashPos: false } } } };
+    const { unmount } = renderOS({ restaurant: r, upsellSurface: 'flashPos' });
+    fireEvent.click(screen.getByText('Cappuccino'));
+    await new Promise((r2) => setTimeout(r2, 20));
+    expect(screen.queryByTestId('upsell-strip-desktop')).toBeNull();
+    expect(getUpsellPairings).not.toHaveBeenCalled();
+    unmount();
+
+    renderOS({ restaurant: r, upsellSurface: 'fastPos' });
+    fireEvent.click(screen.getByText('Cappuccino'));
+    await waitFor(() => expect(screen.getByTestId('upsell-strip-desktop')).toBeTruthy());
+    expect(getUpsellPairings).toHaveBeenCalledWith(RESTAURANT_ID, 'm1', 'fastPos');
   });
 });

@@ -1,4 +1,15 @@
 import mongoose from 'mongoose';
+import LedgerLock from '../models/LedgerLock.js';
+import SupplierInvoice from '../models/v2/SupplierInvoice.js';
+import SupplierItem from '../models/v2/SupplierItem.js';
+
+/** Driver compression options from MONGODB_COMPRESSORS (default: zlib). */
+export function mongoCompressionOptions(raw) {
+  const value = (raw ?? 'zlib').trim().toLowerCase();
+  if (!value || value === 'none') return {};
+  const compressors = value.split(',').map((c) => c.trim()).filter((c) => ['zstd', 'snappy', 'zlib'].includes(c));
+  return compressors.length ? { compressors } : {};
+}
 
 const connectDB = async () => {
   // Dev safety: opt in with USE_DEV_DB=1 to connect to MONGODB_URI_DEV (e.g. the
@@ -25,9 +36,52 @@ const connectDB = async () => {
       // without every in-flight request failing; short enough that a genuinely
       // dead cluster still surfaces as an error instead of Express hanging forever.
       serverSelectionTimeoutMS: 15000,
+      // Wire compression. The API runs outside AWS, so every byte Atlas sends it
+      // is billed as internet data transfer — and the dashboards poll order lists
+      // all day. zlib is built into the driver (zstd/snappy need native packages
+      // we don't ship). MONGODB_COMPRESSORS=none switches it off;
+      // MONGODB_COMPRESSORS=zstd,zlib once @mongodb-js/zstd is installed.
+      ...mongoCompressionOptions(process.env.MONGODB_COMPRESSORS),
     });
     const { host, port, name } = conn.connection;
-    console.log(`MongoDB connected: host=${host} port=${port} name=${name}${useDev ? '  [DEV DB — USE_DEV_DB=1]' : ''}`);
+    // What the server actually agreed to (empty = uncompressed) — the line to
+    // grep for in the PM2 log to confirm compression is live.
+    let wireCompression = 'none';
+    try {
+      const hello = await conn.connection.db.admin().command({ hello: 1 });
+      if (Array.isArray(hello?.compression) && hello.compression.length) wireCompression = hello.compression.join(',');
+    } catch { /* informational only */ }
+    console.log(`MongoDB connected: host=${host} port=${port} name=${name} compression=${wireCompression}${useDev ? '  [DEV DB — USE_DEV_DB=1]' : ''}`);
+
+    // Assert the pay-ledger lease's unique index on `key` — the entire basis of
+    // the concurrency guarantee in ledgerLock.service.js. If it is absent,
+    // `acquireOnce` upsert never sees a duplicate-key error; every caller
+    // believes it holds the lease; concurrent approvals of one person's
+    // repayments interleave silently; pay is over-recovered. No error surfaces
+    // anywhere, just wrong money.
+    //
+    // Use `createIndexes()` not `init()`: the latter honours the `autoIndex`
+    // connection option and skips the build silently if `autoIndex: false`
+    // (production hardening this repo already applies). The lease guard must
+    // survive that hardening or else not start.
+    //
+    // Idempotent, and deliberately fatal.
+    try {
+      await LedgerLock.createIndexes();
+    } catch (err) {
+      console.error('Pay-ledger lock index could not be built — refusing to start:', err.message);
+      process.exit(1);
+    }
+
+    // The duplicate-bill guard (partial unique index on SupplierInvoice) and the
+    // SupplierItem upsert both depend on unique indexes. Production runs with
+    // autoIndex off, so build them explicitly. Idempotent, deliberately fatal.
+    try {
+      await Promise.all([SupplierInvoice.createIndexes(), SupplierItem.createIndexes()]);
+    } catch (err) {
+      console.error('Supplier bill indexes could not be built — refusing to start:', err.message);
+      process.exit(1);
+    }
   } catch (err) {
     console.error('MongoDB connection error:', err.message);
     process.exit(1);

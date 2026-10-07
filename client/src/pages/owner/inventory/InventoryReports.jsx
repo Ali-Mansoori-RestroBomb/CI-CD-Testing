@@ -21,6 +21,19 @@ import Badge from '../../../components/ui/Badge.jsx';
 
 const todayYmd = () => new Date().toLocaleDateString('en-CA');
 
+/**
+ * BUG-016: the report silently showed today's data for a future date/month/
+ * year with no indication anything was wrong. YYYY-MM-DD / YYYY-MM strings
+ * compare correctly with plain string comparison (lexicographic == chronological
+ * for a fixed-width, zero-padded format), so no Date parsing is needed here.
+ */
+export function isFuturePeriod(period, date, today = todayYmd()) {
+  if (!date) return false;
+  if (period === 'yearly') return Number(date) > Number(today.slice(0, 4));
+  if (period === 'monthly') return String(date) > today.slice(0, 7);
+  return String(date) > today;
+}
+
 const stockReportDefault = (period) => {
   const ymd = todayYmd();
   if (period === 'monthly') return ymd.slice(0, 7);
@@ -132,7 +145,12 @@ function TableSkeleton() {
 
 export default function InventoryReports() {
   const navigate = useNavigate();
-  const { _id: restaurantId } = useRestaurant();
+  // useRestaurant() reads `null` on the render BEFORE the restaurant has
+  // loaded (context/RestaurantContext.jsx). A hard reload lands on exactly
+  // that render, so destructuring it directly crashed the whole page
+  // ("Cannot destructure property '_id' of 'null'") — BUG-018.
+  const restaurant = useRestaurant();
+  const restaurantId = restaurant?._id;
 
   const [period, setPeriod] = useState('daily');
   const [date, setDate] = useState(() => stockReportDefault('daily'));
@@ -148,6 +166,16 @@ export default function InventoryReports() {
   // EXACT endpoint reuse from StockReportTab
   const fetchReport = useCallback(() => {
     if (!restaurantId) return;
+    // BUG-016: a future date/month/year used to fetch and display TODAY's
+    // report with no indication the selection was invalid. Refuse it outright
+    // instead — the `max` on each picker below stops the native calendar
+    // getting here in most browsers, but a manually-typed value can still
+    // reach this point, so the real guard has to live here, not just in the
+    // input's `max` attribute.
+    if (isFuturePeriod(period, date)) {
+      setError(`That ${period === 'yearly' ? 'year' : period === 'monthly' ? 'month' : 'date'} hasn't happened yet — pick today or earlier.`);
+      return;
+    }
     setLoading(true);
     setError('');
     axios
@@ -260,7 +288,11 @@ export default function InventoryReports() {
                 id="report-date"
                 type="number"
                 min="2020"
-                max="2100"
+                // BUG-016: was a hardcoded 2100 — a report page has no business
+                // offering 70+ future years. This still only locks the spinner
+                // UI, not a typed value; fetchReport's isFuturePeriod check is
+                // the real guard (see its comment).
+                max={todayYmd().slice(0, 4)}
                 value={date}
                 onChange={(e) => setDate(e.target.value)}
                 className="w-28 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-800 shadow-sm transition focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
@@ -269,6 +301,9 @@ export default function InventoryReports() {
               <input
                 id="report-date"
                 type={period === 'monthly' ? 'month' : 'date'}
+                // BUG-016: caps the native calendar/month picker at today, in
+                // whichever browsers honour it for a manually-typed value too.
+                max={period === 'monthly' ? todayYmd().slice(0, 7) : todayYmd()}
                 value={date}
                 onChange={(e) => setDate(e.target.value)}
                 className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-800 shadow-sm transition focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"

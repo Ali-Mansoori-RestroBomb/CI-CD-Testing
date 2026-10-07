@@ -44,3 +44,28 @@ export async function isInventoryV2(restaurantId) {
   flagCache.set(key, { value, at: Date.now() });
   return value;
 }
+
+/**
+ * Refuse a legacy-inventory write with 409 when the outlet is on v2. Shared by
+ * every legacy controller that still writes `Ingredient.currentStock` or a
+ * collection v2 never reads (inventory, packaging rules, daily register) — one
+ * copy so the refusal behavior can't drift between them.
+ *
+ * Takes the already-validated restaurantId (post assertRestaurantMatch), never
+ * the raw req.params value, so an unauthorized caller can't use this to probe
+ * another outlet's flag.
+ *
+ * @param {string|ObjectId} restaurantId
+ * @param {import('express').Response} res
+ * @param {string} [message]
+ * @returns {Promise<boolean>} true if the request was refused (caller must return)
+ */
+export async function refuseIfInventoryV2(
+  restaurantId,
+  res,
+  message = 'This outlet is on the new inventory. Record deliveries from Order supplies, or with Add stock on All stock.',
+) {
+  if (!(await isInventoryV2(restaurantId))) return false;
+  res.status(409).json({ error: message });
+  return true;
+}

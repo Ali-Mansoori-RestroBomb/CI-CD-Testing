@@ -280,6 +280,16 @@ const OrderSchema = new Schema(
       ],
       default: 'received',
     },
+    /**
+     * Fast POS "Send Bill": the cashier stamped this when the diner asked for the
+     * bill, on a counter/takeaway/delivery order — same idiom as TableSession's
+     * own billRequestedAt for the dine-in flow, but staff-initiated rather than
+     * diner-initiated (there is no customer-facing session here to request from).
+     * Gated behind settings.fastPos.billOnRequest at the controller. Unset means
+     * the bill has not been sent yet; it does not itself mean the order is paid —
+     * see payment.status for that.
+     */
+    billRequestedAt: { type: Date },
     tableType: { type: String, enum: ['dine_in', 'room', 'counter'], default: 'dine_in' },
     /**
      * The hall or counter this order was taken in, snapshotted at punch. It picks
@@ -470,6 +480,14 @@ const OrderSchema = new Schema(
      * because counter orders are not wrapped in a session.
      */
     manualDiscount: { type: ManualDiscountSchema, default: undefined },
+    // Changed after it was punched — an Edit-panel reconcile (items, qty,
+    // discount, charges, payment method) or an item removed/voided. Stamped by
+    // recordOrderAudit (services/orderAudit.service.js), the one place every such
+    // change is logged, so no edit path can forget it. Drives the Orders page
+    // "Edited" flag and filter; the full before/after stays in OrderAudit.
+    editCount: { type: Number, default: 0 },
+    editedAt: { type: Date, default: null },
+    editKinds: { type: [String], default: undefined }, // 'edited' | 'item_removed'
     // Bogus / internal punch — food that hit the kitchen but is NOT a sale
     // (staff meals, complimentary, tasting, owner, remake). Excluded from all revenue.
     internal: {
@@ -608,7 +626,9 @@ OrderSchema.pre('save', async function (next) {
  * case is N-1 retries for the last one to land.
  */
 const _baseSave = mongoose.Model.prototype.save;
-OrderSchema.methods.save = async function (...args) {
+// Deliberately overrides save() (the retry above); suppressWarning silences
+// Mongoose's boot-time "method name save is used internally" warning.
+OrderSchema.method('save', async function saveWithOrderNumberRetry(...args) {
   const MAX_RETRIES = 5;
   for (let attempt = 0; ; attempt++) {
     try {
@@ -627,7 +647,7 @@ OrderSchema.methods.save = async function (...args) {
       throw err;
     }
   }
-};
+}, { suppressWarning: true });
 
 /**
  * Belt-and-suspenders override for the static `create()`.  Mongoose's
@@ -672,6 +692,8 @@ OrderSchema.index({ restaurantId: 1, status: 1, tableType: 1 });
 // pipeline-counts, the orders list, the shift/drawer widget and analytics — all of which
 // previously seeked on the restaurantId prefix and sorted createdAt in memory.
 OrderSchema.index({ restaurantId: 1, createdAt: -1 });
+// Orders page "Edited" filter — only edited orders carry the field.
+OrderSchema.index({ restaurantId: 1, editedAt: -1 }, { partialFilterExpression: { editedAt: { $type: 'date' } } });
 OrderSchema.index({ restaurantId: 1, status: 1, createdAt: -1 });
 // Backs the ETA historical queries (filter by restaurant+status+createdAt window,
 // sort by readyAt) so they use an index instead of an in-memory sort.

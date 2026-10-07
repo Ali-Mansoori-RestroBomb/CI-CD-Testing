@@ -77,7 +77,7 @@ describe('createManualOrder delivery mode', () => {
     assert.equal(sessions, 0, 'delivery order must not create a TableSession');
   });
 
-  test('missing/invalid deliveryCharge falls back to computed deliverability fee', async () => {
+  test('missing deliveryCharge falls back to computed deliverability fee', async () => {
     const { default: supertest } = await import('supertest');
     const { restaurant, menuItem } = await seed();
     const res = await supertest(app)
@@ -88,6 +88,21 @@ describe('createManualOrder delivery mode', () => {
     // No location set on restaurant → validateDeliverability Phase-1 fallback returns settings.deliveryCharge (30).
     assert.equal(o.deliveryCharge, 30, 'computed fallback fee = settings.deliveryCharge');
     assert.equal(o.total, 80, 'subtotal 50 + computed 30');
+  });
+
+  test('BUG-025: a negative, non-numeric or absurd typed fee is refused, not silently replaced', async () => {
+    const { default: supertest } = await import('supertest');
+    const { restaurant, menuItem } = await seed();
+    const base = { orderType: 'delivery', items: [{ menuItemId: menuItem._id.toString(), quantity: 1 }], delivery: validDelivery };
+    for (const deliveryCharge of [-20, 'abc', 5001]) {
+      const res = await supertest(app).post(`/test/${restaurant._id}/orders/manual`).send({ ...base, deliveryCharge });
+      assert.equal(res.status, 400, `fee ${deliveryCharge}: expected 400, got ${res.status}`);
+      assert.match(res.body.error, /Delivery fee/);
+    }
+    assert.equal(await Order.countDocuments({ restaurantId: restaurant._id }), 0, 'no order written for a refused fee');
+    const zero = await supertest(app).post(`/test/${restaurant._id}/orders/manual`).send({ ...base, deliveryCharge: 0 });
+    assert.equal(zero.status, 201, 'a typed 0 is a real fee (free delivery)');
+    assert.equal((await Order.findById(zero.body._id).lean()).deliveryCharge, 0);
   });
 
   test('403 when plan lacks the delivery feature', async () => {
