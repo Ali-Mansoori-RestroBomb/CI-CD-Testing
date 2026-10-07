@@ -59,7 +59,7 @@ describe('CashTab', () => {
       </MemoryRouter>
     );
     await screen.findAllByText('Bandra');
-    expect(screen.queryByText('Envelope')).not.toBeInTheDocument();
+    expect(screen.queryByText('Envelope (now)')).not.toBeInTheDocument();
   });
 
   it('renders an Envelope column only when at least one branch reports a balance, with "—" for branches that do not', async () => {
@@ -76,7 +76,7 @@ describe('CashTab', () => {
         <CashTab range={{ from: '2026-07-12', to: '2026-07-12' }} />
       </MemoryRouter>
     );
-    expect((await screen.findAllByText('Envelope')).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText('Envelope (now)')).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/1,200/).length).toBeGreaterThan(0);
     expect(screen.getAllByText('—').length).toBeGreaterThan(0);
   });

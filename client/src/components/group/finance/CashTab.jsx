@@ -68,7 +68,7 @@ export default function CashTab({ range }) {
           <Panel>
             <SectionTitle>Detail</SectionTitle>
             <LedgerTable
-              head={['Branch', 'Cash sales', 'Expenses', 'Supplier payments', 'Withdrawals', 'Deposits', 'Net', ...(hasEnvelope ? ['Envelope'] : []), '']}
+              head={['Branch', 'Cash sales', 'Expenses', 'Supplier payments', 'Withdrawals', 'Deposits', 'Net', ...(hasEnvelope ? ['Envelope (now)'] : []), '']}
               right={hasEnvelope ? [1, 2, 3, 4, 5, 6, 7] : [1, 2, 3, 4, 5, 6]}
               mono={hasEnvelope ? [1, 2, 3, 4, 5, 6, 7] : [1, 2, 3, 4, 5, 6]}
               rows={branches.map((b) => [

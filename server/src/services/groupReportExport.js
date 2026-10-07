@@ -99,7 +99,7 @@ function csvCash(data) {
   // least one branch actually has it (flag-gated; most chains never see it).
   const hasEnvelope = branches.some((b) => b.envelopeBalance != null);
   const head = ['Branch', 'Cash sales', 'Expenses', 'Withdrawals', 'Deposits', 'Paid to suppliers', 'Net'];
-  if (hasEnvelope) head.push('Envelope');
+  if (hasEnvelope) head.push('Envelope (now)');
   const rows = [csvRow(head)];
   for (const b of branches) {
     const row = [b.name, b.cashSales ?? 0, b.cashOutExpense ?? 0, b.cashOutWithdrawal ?? 0, b.cashInDeposit ?? 0, b.cashOutSupplier ?? 0, b.netCash ?? 0];

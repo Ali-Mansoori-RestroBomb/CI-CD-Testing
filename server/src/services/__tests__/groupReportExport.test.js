@@ -88,7 +88,7 @@ test('cash CSV adds an Envelope column when at least one branch reports a balanc
     headOffice: { cash: 40, bank: 0 },
   };
   const lines = groupReportToCsv('cash', data).trim().split('\n').map((l) => l.split(','));
-  assert.deepEqual(lines[0], ['Branch', 'Cash sales', 'Expenses', 'Withdrawals', 'Deposits', 'Paid to suppliers', 'Net', 'Envelope']);
+  assert.deepEqual(lines[0], ['Branch', 'Cash sales', 'Expenses', 'Withdrawals', 'Deposits', 'Paid to suppliers', 'Net', 'Envelope (now)']);
   assert.equal(lines[1][7], '1200');
   assert.equal(lines[2][7], '');
   assert.deepEqual(lines[3], ['Head office', '0', '0', '0', '0', '40', '-40', '']);
