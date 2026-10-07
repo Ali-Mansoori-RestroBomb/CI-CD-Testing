@@ -127,10 +127,12 @@ export const MODULES = [
       { key: 'expense', label: 'Record expenses', match: [
         ['POST', /^\/[^/]+\/expenses$/],
         ['POST', /^\/[^/]+\/expenses\/supplier-payments(\/preview|\/[^/]+\/apply-advance)?$/],
+        ['POST', /^\/[^/]+\/expenses\/envelope\/deposits$/],
       ] },
       { key: 'approve', label: 'Approve / reject / void expenses', match: [
         ['POST', /^\/[^/]+\/expenses\/[^/]+\/(approve|reject|void)$/],
         ['POST', /^\/[^/]+\/expenses\/supplier-payments\/[^/]+\/void$/],
+        ['POST', /^\/[^/]+\/expenses\/envelope\/deposits\/[^/]+\/void$/],
       ] },
     ],
   },

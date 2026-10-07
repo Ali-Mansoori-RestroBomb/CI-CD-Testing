@@ -11,6 +11,10 @@ import { requireSupplierCredit } from '../services/supplierCredit/flag.js';
 import {
   getDues, getStatement, previewPaymentHandler, createPaymentHandler, listPayments, voidPaymentHandler, applyAdvanceHandler, getPurchases,
 } from '../controllers/supplierCredit.controller.js';
+import { requireCashEnvelope } from '../services/cashEnvelope/flag.js';
+import {
+  getEnvelopeHandler, startEnvelopeHandler, createDepositHandler, voidDepositHandler,
+} from '../controllers/cashEnvelope.controller.js';
 
 const router = express.Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
@@ -64,6 +68,13 @@ router.get('/:restaurantId/expenses/supplier-payments', requireExpenseAccess, re
 router.post('/:restaurantId/expenses/supplier-payments/:id/void', requireOwnerOrManager, requireSupplierCredit, validateObjectId('id'), voidPaymentHandler);
 router.post('/:restaurantId/expenses/supplier-payments/:id/apply-advance', requireExpenseAccess, requireSupplierCredit, validateObjectId('id'), applyAdvanceHandler);
 router.get('/:restaurantId/expenses/purchases', requireExpenseAccess, requireSupplierCredit, getPurchases);
+
+// Cash envelope (flags.cashEnvelope). Same placement rule as supplier credit —
+// under /expenses so the cash module's permission tick covers them.
+router.get('/:restaurantId/expenses/envelope', requireExpenseAccess, requireCashEnvelope, getEnvelopeHandler);
+router.put('/:restaurantId/expenses/envelope/start', requireRestaurantOwner, requireCashEnvelope, startEnvelopeHandler);
+router.post('/:restaurantId/expenses/envelope/deposits', requireExpenseAccess, requireCashEnvelope, createDepositHandler);
+router.post('/:restaurantId/expenses/envelope/deposits/:id/void', requireOwnerOrManager, requireCashEnvelope, validateObjectId('id'), voidDepositHandler);
 
 router.get('/:restaurantId/expenses/:id', requireExpenseAccess, validateObjectId('id'), getExpense);
 router.post('/:restaurantId/expenses/:id/void', requireOwnerOrManager, validateObjectId('id'), voidExpense);
