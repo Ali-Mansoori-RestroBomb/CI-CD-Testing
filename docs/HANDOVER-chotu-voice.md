@@ -125,7 +125,9 @@ plain `main`**; it is pre-existing and unrelated.
    sound close, plus kitchen and street noise. Then retrain (`tools/wakeword/`,
    export with `--e2e`) and check: at most 2 false wakes/hour, at most 10%
    missed.
-2. **The device test of everything in section 3's second table.** Install, talk
+2. **The device test of everything in section 3's second table.** A browser
+   covers the commands and the writes (see "Testing in a browser" below), but
+   nothing you are meant to *hear* — install, talk
    for ~5 s (reads the measured band), punch a two-dish order, let the token age
    past 15 minutes and restart the server to prove the reconnect.
 3. **Voiceprint threshold is uncalibrated.** Accepting at 0.70 with a 0.05
@@ -198,6 +200,45 @@ the logs tell you which.
 Flags: `posVoiceSpine` (the agent), `posVoiceWakeWord`, `posVoiceBiometric`,
 `posVoiceRequireEnrollment` (fail closed when nobody is enrolled — meant for a
 one-person roadside counter). Plan feature: `posVoice`.
+
+### Testing in a browser, without a phone
+
+Most of this can be exercised on a laptop. The dashboard has its own microphone
+(the mic button in the header, `components/sling/GlobalVoiceMic.jsx`, shown when
+the `posVoice` plan feature is on), and it posts speech to the **same endpoint**
+the phone uses, `POST /restaurants/:rid/pos/voice/utterance`. So the server
+treats a browser exactly as it treats the app.
+
+What you **can** do in a browser:
+
+- Speak POS commands ("do cutting", "table 4 pe do cappuccino").
+- **Answer a question Chotu has asked you**, and see the order turn ready. Punch
+  an order, wait for the ask to fall due (~1 min with `VOICE_FIRST_ASK_SEC=60`),
+  then say "ho gaya" into the dashboard mic within the 90-second window. The ask
+  fires on the server's own schedule whether or not anyone is listening, so the
+  answer window opens even though you never heard the question.
+- The wake word ("Suno Chotu", flag `posVoiceWakeWord`, model under
+  `client/public/wake/`) and the voiceprint check (`posVoiceBiometric`), both of
+  which run in the browser — `pages/owner/voice/`.
+- Every dashboard half: the "Chotu voice" page, where Chotu speaks (auto /
+  earpiece / loudspeaker), recording your voiceprint.
+
+What you **cannot** do in a browser — know this before concluding something is
+broken:
+
+- **You will not hear anything Chotu says.** Questions, the "ready" notice and
+  names are whispered to a person's socket room, and the web client never joins
+  it: there is no `voice:register` or `voice:whisper` anywhere in `client/src`.
+  Hearing Chotu needs the Android app.
+- Nothing about the earpiece: the Bluetooth link, the 8 kHz vs 16 kHz
+  measurement, the loudspeaker fallback, identifying who spoke on a shared
+  phone. All of that lives in the app.
+
+So: use a browser for the grammar, the commands, the writes and the dashboard —
+it is much faster to iterate on. Use the phone for anything you are meant to
+*hear*. If you want the dashboard to receive whispers too, it is a small piece
+of work (register a voice session on the staff socket and play `voice:whisper`
+through the browser), and it would make testing considerably easier.
 
 ---
 
