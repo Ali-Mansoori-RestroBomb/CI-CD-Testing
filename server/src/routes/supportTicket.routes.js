@@ -10,7 +10,10 @@ import * as ctrl from '../controllers/supportTicket.controller.js';
 // (see ops.routes.js). Without requireOutletMatch the owner of store A could
 // reach /restaurants/<B>/support/tickets*.
 const router = express.Router();
-const gate = (...ids) => [validateObjectId('restaurantId', ...ids), ...requireOwnerOrManager, requireOutletMatch, requireActivePlan];
+// Function form, not an arrow: deriveRoleMatrix reads guards from `function x() { return [...] }`.
+function gate(...ids) {
+  return [validateObjectId('restaurantId', ...ids), ...requireOwnerOrManager, requireOutletMatch, requireActivePlan];
+}
 
 router.post('/:restaurantId/support/tickets', ...gate(), ctrl.createTicket);
 router.get('/:restaurantId/support/tickets', ...gate(), ctrl.listTickets);
