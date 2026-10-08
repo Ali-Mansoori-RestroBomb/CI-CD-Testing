@@ -243,3 +243,57 @@ describe('UnifiedBoard', () => {
     await waitFor(() => expect(kdsServe).toHaveBeenCalledWith('r1', 'o9'));
   });
 });
+
+// Benne Podi Ahmedabad, 2026-10-08: tap requests sat in flight for minutes and the
+// whole card ignored every other tap while showing "Saving…" — staff saw rows
+// light up and do nothing. A slow tap now locks only its own row, gives up after
+// KDS_TAP_TIMEOUT_MS with a message on the card, and never freezes the rest.
+describe('UnifiedBoard on a slow network', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('while one row is saving, the other rows of the same card still send', async () => {
+    let release;
+    kdsDone.mockImplementationOnce(() => new Promise((r) => { release = r; }));
+    renderBoard({ orders: [order('o1', [line('Dosa'), line('Chai'), line('Vada')])] });
+    fireEvent.click(screen.getByRole('button', { name: /Dosa/ }));
+    await waitFor(() => expect(kdsDone).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole('button', { name: /Chai/ }));
+    await waitFor(() => expect(kdsDone).toHaveBeenCalledTimes(2));
+    expect(kdsDone).toHaveBeenLastCalledWith('r1', 'o1', { itemIndexes: [1], station: null });
+    // the row in flight ignores a second tap on itself
+    fireEvent.click(screen.getByRole('button', { name: /Dosa/ }));
+    expect(kdsDone).toHaveBeenCalledTimes(2);
+    expect(within(screen.getByTestId('kds-card-o1')).getByText(/saving/i)).toBeInTheDocument();
+    release({ _id: 'o1', status: 'preparing', kdsTouched: [0] });
+  });
+
+  it('a single row saving does not turn All done into Saving', async () => {
+    kdsDone.mockImplementationOnce(() => new Promise(() => {}));
+    renderBoard({ orders: [order('o1', [line('Dosa'), line('Chai')])] });
+    fireEvent.click(screen.getByRole('button', { name: /Dosa/ }));
+    await waitFor(() => expect(kdsDone).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole('button', { name: /all done/i })).not.toHaveAttribute('aria-disabled');
+  });
+
+  it('a tap that times out says so on the card and the row can be tapped again', async () => {
+    kdsDone.mockRejectedValueOnce(Object.assign(new Error('timeout of 10000ms exceeded'), { code: 'ECONNABORTED' }));
+    renderBoard({ orders: [order('o1', [line('Dosa'), line('Chai')])] });
+    fireEvent.click(screen.getByRole('button', { name: /Dosa/ }));
+    const card = await screen.findByTestId('kds-card-o1');
+    await waitFor(() => expect(card).toHaveTextContent(/didn.t reach the kitchen server/i));
+    fireEvent.click(screen.getByRole('button', { name: /Dosa/ }));
+    await waitFor(() => expect(kdsDone).toHaveBeenCalledTimes(2));
+  });
+
+  it('a slow board refresh after a tap does not keep the row locked', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const fetchOrders = vi.fn(() => new Promise(() => {})); // refresh never answers
+    render(<UnifiedBoard restaurantId="r1" settings={S} fetchOrders={fetchOrders} updateStatus={vi.fn()} labels={{}}
+      orders={[order('o1', [line('Dosa'), line('Chai')])]} />);
+    fireEvent.click(screen.getByRole('button', { name: /Dosa/ }));
+    await waitFor(() => expect(fetchOrders).toHaveBeenCalled());
+    await act(async () => { vi.advanceTimersByTime(9000); });
+    expect(within(screen.getByTestId('kds-card-o1')).queryByText(/saving/i)).toBeNull();
+    vi.useRealTimers();
+  });
+});

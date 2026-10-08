@@ -2,7 +2,26 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { kdsDone, kdsDoneMany, kdsUndo, kdsServe } from '../../../api/kds.js';
 
 export const UNDO_MS = 10000;
-const messageOf = (err, fallback) => err?.response?.data?.error || err?.message || fallback;
+/** How long a tap keeps its row locked waiting for the board to refresh after it landed. */
+export const REFRESH_WAIT_MS = 8000;
+const isTimeout = (err) => err?.code === 'ECONNABORTED' || /timeout/i.test(err?.message || '');
+const messageOf = (err, fallback) => (isTimeout(err)
+  ? "Didn't reach the kitchen server — tap again"
+  : err?.response?.data?.error || err?.message || fallback);
+/** Resolve when `p` settles or after `ms`, whichever is first — never rejects. */
+const settleWithin = (p, ms) => Promise.race([
+  Promise.resolve(p).catch(() => {}),
+  new Promise((r) => setTimeout(r, ms)),
+]);
+
+// pending[orderId] is 'all' (All done / Served in flight — the whole card waits) or
+// an array of row indexes in flight (only those rows wait; the rest stay tappable).
+const addBusy = (cur, rows) => (rows === 'all' ? 'all' : cur === 'all' ? 'all' : [...new Set([...(cur || []), ...rows])]);
+const removeBusy = (cur, rows) => {
+  if (rows === 'all' || cur === 'all' || !cur) return undefined;
+  const left = cur.filter((i) => !rows.includes(i));
+  return left.length ? left : undefined;
+};
 
 /**
  * Taps for the unified board. State is per card so an error or an Undo shows on
@@ -66,10 +85,19 @@ export default function useUnifiedKds({ restaurantId, fetchOrders, station, orde
     }, UNDO_MS);
   }, []);
 
+  const busyKey = (itemIndexes) => (itemIndexes === 'all' ? 'all' : itemIndexes);
+  const markBusy = (id, rows) => setPending((m) => ({ ...m, [id]: addBusy(m[id], rows) }));
+  const clearBusy = (id, rows) => setPending((m) => {
+    const next = { ...m }; const v = removeBusy(m[id], rows);
+    if (v === undefined) delete next[id]; else next[id] = v;
+    return next;
+  });
+
   const done = useCallback(async (order, itemIndexes) => {
     const id = order._id;
+    const rows = busyKey(itemIndexes);
     setFor(setErrors, id, undefined);
-    setFor(setPending, id, true);
+    markBusy(id, rows);
     try {
       const res = await kdsDone(restaurantId, id, { itemIndexes, station: station === 'All' ? null : station });
       // Fix round 1 item 4: trust the server's own account of what landed
@@ -82,11 +110,13 @@ export default function useUnifiedKds({ restaurantId, fetchOrders, station, orde
       // order is ready — don't dangle a button that can only ever 409.
       const aggregatorReady = res?.status === 'ready' && (res?.source === 'swiggy' || res?.source === 'zomato');
       if (touched.length && !aggregatorReady) offerUndo(id, touched);
-      if (mountedRef.current) await fetchOrders();
+      // Wait for the board to show the tick — but not forever: a slow refresh
+      // must not keep the row locked (the tap itself has already landed).
+      if (mountedRef.current) await settleWithin(fetchOrders(), REFRESH_WAIT_MS);
     } catch (err) {
       if (mountedRef.current) setFor(setErrors, id, messageOf(err, 'Could not mark done — try again'));
     } finally {
-      if (mountedRef.current) setFor(setPending, id, undefined);
+      if (mountedRef.current) clearBusy(id, rows);
     }
   }, [restaurantId, fetchOrders, station, offerUndo]);
 
@@ -99,7 +129,7 @@ export default function useUnifiedKds({ restaurantId, fetchOrders, station, orde
     setFor(setErrors, orderId, undefined);
     try {
       await kdsUndo(restaurantId, orderId, itemIndexes);
-      if (mountedRef.current) await fetchOrders();
+      if (mountedRef.current) await settleWithin(fetchOrders(), REFRESH_WAIT_MS);
     } catch (err) {
       if (mountedRef.current) setFor(setErrors, orderId, messageOf(err, 'Could not undo'));
     }
@@ -112,14 +142,14 @@ export default function useUnifiedKds({ restaurantId, fetchOrders, station, orde
   const serve = useCallback(async (order) => {
     const id = order._id;
     setFor(setErrors, id, undefined);
-    setFor(setPending, id, true);
+    markBusy(id, 'all');
     try {
       await kdsServe(restaurantId, id);
-      if (mountedRef.current) await fetchOrders();
+      if (mountedRef.current) await settleWithin(fetchOrders(), REFRESH_WAIT_MS);
     } catch (err) {
       if (mountedRef.current) setFor(setErrors, id, messageOf(err, 'Could not mark served — try again'));
     } finally {
-      if (mountedRef.current) setFor(setPending, id, undefined);
+      if (mountedRef.current) clearBusy(id, 'all');
     }
   }, [restaurantId, fetchOrders]);
 
@@ -129,7 +159,7 @@ export default function useUnifiedKds({ restaurantId, fetchOrders, station, orde
     try {
       const res = await kdsDoneMany(restaurantId, entries.map(({ orderId, itemIndex }) => ({ orderId, itemIndex })), station === 'All' ? null : station);
       for (const f of res?.failed || []) setFor(setErrors, f.orderId, f.error);
-      if (mountedRef.current) await fetchOrders();
+      if (mountedRef.current) await settleWithin(fetchOrders(), REFRESH_WAIT_MS);
     } catch (err) {
       for (const e of entries) setFor(setErrors, e.orderId, messageOf(err, 'Could not mark done — try again'));
     } finally {

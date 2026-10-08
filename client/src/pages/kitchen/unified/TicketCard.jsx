@@ -11,7 +11,15 @@ import CourseCountdown from './CourseCountdown.jsx';
 const BTN = 'min-h-[56px] rounded-lg text-left focus:outline-none focus-visible:ring-4 focus-visible:ring-primary-400';
 const TYPE = { dine_in: 'Dine-in', counter: 'Counter', delivery: 'Delivery' };
 
+/**
+ * `pending` is 'all' (All done in flight — the whole card waits) or an array of
+ * row indexes in flight (only those rows wait). A slow tap must never freeze the
+ * rest of the ticket: on Benne Podi's TV a stuck request made every row ignore
+ * taps while still lighting up on hover (2026-10-08).
+ */
 export default function TicketCard({ card, pending, error, undoable, onTapRow, onAllDone, onUndo }) {
+  const allBusy = pending === 'all';
+  const rowBusy = (i) => allBusy || (Array.isArray(pending) && pending.includes(i));
   const { order, rows, waitingCourse } = card;
   // canFinish (boardModel) also covers a card with nothing left to tap whose
   // order/course is still open — e.g. its last un-ticked line was voided.
@@ -37,15 +45,18 @@ export default function TicketCard({ card, pending, error, undoable, onTapRow, o
             <button
               type="button"
               disabled={!r.tappable}
-              aria-disabled={!r.tappable || pending ? 'true' : undefined}
-              onClick={() => { if (!r.tappable || pending) return; onTapRow(r.index); }}
-              className={`${BTN} w-full flex items-center justify-between gap-3 px-3 py-2 text-lg ${r.done ? 'bg-gray-50 text-gray-400 line-through' : r.tappable ? 'bg-gray-100 hover:bg-green-100 active:bg-green-200' : 'bg-gray-50 text-gray-400'}`}
+              aria-disabled={!r.tappable || rowBusy(r.index) ? 'true' : undefined}
+              onClick={() => { if (!r.tappable || rowBusy(r.index)) return; onTapRow(r.index); }}
+              className={`${BTN} w-full flex items-center justify-between gap-3 px-3 py-2 text-lg ${r.done ? 'bg-gray-50 text-gray-400 line-through' : rowBusy(r.index) ? 'bg-green-50 text-gray-500' : r.tappable ? 'bg-gray-100 hover:bg-green-100 active:bg-green-200' : 'bg-gray-50 text-gray-400'}`}
             >
               <span className="min-w-0">
                 <span className="font-bold">{r.quantity}×</span> {r.name}
                 {r.variantLabel && <span className="font-bold text-primary-700"> {r.variantLabel}</span>}
                 {r.instructions && <span className="block text-sm font-normal text-amber-700 no-underline">{r.instructions}</span>}
               </span>
+              {!r.done && rowBusy(r.index) && !allBusy && (
+                <span className="shrink-0 text-sm font-semibold text-green-700">Saving…</span>
+              )}
               {r.done && (
                 <svg aria-hidden="true" viewBox="0 0 20 20" className="h-6 w-6 shrink-0 text-green-600" fill="currentColor"><path d="M7.6 13.2 4.4 10l-1.4 1.4 4.6 4.6 9.4-9.4L15.6 5.2z" /></svg>
               )}
@@ -57,9 +68,9 @@ export default function TicketCard({ card, pending, error, undoable, onTapRow, o
       {error && <p role="alert" className="mt-2 rounded-lg bg-red-50 px-3 py-2 text-sm font-medium text-red-700">{error}</p>}
       <div className="mt-2 flex gap-2">
         {showAllDone && (
-          <button type="button" aria-disabled={pending ? 'true' : undefined} onClick={() => { if (pending) return; onAllDone(); }}
+          <button type="button" aria-disabled={allBusy ? 'true' : undefined} onClick={() => { if (allBusy) return; onAllDone(); }}
             className={`${BTN} w-full flex-1 bg-green-600 text-center text-lg font-bold text-white hover:bg-green-700 aria-disabled:opacity-60`}>
-            {pending ? 'Saving…' : 'All done'}
+            {allBusy ? 'Saving…' : 'All done'}
           </button>
         )}
         {undoable && (

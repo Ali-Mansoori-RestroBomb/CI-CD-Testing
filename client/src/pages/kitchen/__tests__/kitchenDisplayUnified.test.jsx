@@ -84,6 +84,17 @@ describe('KitchenDisplay — flags.unifiedKds', () => {
     expect(screen.queryByRole('heading', { name: /make now/i })).toBeNull();
   });
 
+  it('flag on: the sound-alert prompt sits in the page above the cards, never floating over a ticket', async () => {
+    try { localStorage.removeItem('rb_audio_unlocked'); } catch { /* ignore */ }
+    restaurantValue = { _id: 'r1', segment: 'cafe', flags: { unifiedKds: true }, settings: {} };
+    axios.get.mockImplementation((url) => (String(url).includes('/orders')
+      ? Promise.resolve({ data: { orders: [] } })
+      : Promise.resolve({ data: [] })));
+    const { container } = renderBoard();
+    await waitFor(() => expect(screen.getByTestId('audio-unlock-inline')).toBeInTheDocument());
+    expect(container.querySelector('.fixed.bottom-4.right-4')).toBeNull();
+  });
+
   it('flag off: the cafe board still renders exactly as before', async () => {
     restaurantValue = { _id: 'r1', segment: 'cafe', flags: { unifiedKds: false }, settings: {} };
     axios.get.mockImplementation((url) => {
