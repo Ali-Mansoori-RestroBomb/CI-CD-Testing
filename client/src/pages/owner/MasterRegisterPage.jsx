@@ -69,15 +69,15 @@ export default function MasterRegisterPage() {
     if (!data) return;
     const st = (d) => (STATUS[d.status] || STATUS.off).label + (d.flags.floatBreak ? ` FLOAT ${d.flags.floatGap}` : '');
     const lines = [
-      ['Date', 'Status', 'Sales', 'Cash', 'UPI', 'Card/Online', 'Expected', 'Counted', 'Short cash', 'Exp cash', 'Exp digital', 'Personal', 'Deposits in', 'Banked', 'Discounts', 'Bogus punch', 'Cancelled', 'Closed by'].join(','),
+      ['Date', 'Status', 'Sales', 'Cash', 'UPI', 'Card/Online', 'Expected', 'Counted', 'Short cash', 'Exp cash', 'Exp digital', 'Personal', 'Paid to suppliers', 'Deposits in', 'Banked', 'Discounts', 'Bogus punch', 'Cancelled', 'Closed by'].join(','),
       ...data.days.map((d) => [
         d.date, st(d), d.sales ?? '', d.byMethod?.cash ?? '', d.byMethod?.upi ?? '',
         d.byMethod ? d.byMethod.card + d.byMethod.online : '', d.cashExpected ?? '', d.cashCounted ?? '', d.variance ?? '',
-        d.expCash ?? '', d.expDigital ?? '', d.personalUse ?? '', d.depositsIn ?? '', d.bankOut ?? '',
+        d.expCash ?? '', d.expDigital ?? '', d.personalUse ?? '', d.supplierPayments ?? '', d.depositsIn ?? '', d.bankOut ?? '',
         d.discounts ?? '', d.internalMenu ?? '', d.cancelledAmount ?? '', `"${d.closedByName || ''}"`,
       ].join(',')),
       '',
-      `Month totals,,${data.statement.in.sales},${data.statement.in.byMethod.cash},${data.statement.in.byMethod.upi},${data.statement.in.byMethod.card + data.statement.in.byMethod.online},${data.statement.cashAudit.expected},${data.statement.cashAudit.counted},${data.statement.cashAudit.variance},${data.statement.out.expCash},${data.statement.out.expDigital},${data.statement.out.personalUse},${data.statement.in.depositsIn},${data.statement.out.bankOut},${data.statement.giveaways.discounts},${data.statement.giveaways.internalMenu},${data.statement.giveaways.cancelledAmount},`,
+      `Month totals,,${data.statement.in.sales},${data.statement.in.byMethod.cash},${data.statement.in.byMethod.upi},${data.statement.in.byMethod.card + data.statement.in.byMethod.online},${data.statement.cashAudit.expected},${data.statement.cashAudit.counted},${data.statement.cashAudit.variance},${data.statement.out.expCash},${data.statement.out.expDigital},${data.statement.out.personalUse},${data.statement.out.supplierPayments ?? 0},${data.statement.in.depositsIn},${data.statement.out.bankOut},${data.statement.giveaways.discounts},${data.statement.giveaways.internalMenu},${data.statement.giveaways.cancelledAmount},`,
     ];
     downloadCsv(`master-register-${month}.csv`, lines.join('\n'));
   };
@@ -120,8 +120,8 @@ export default function MasterRegisterPage() {
             <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
               <StatCard label="Money in (sales)" value={money(s.in.sales)}
                 sub={`Cash ${money(s.in.byMethod.cash)} · UPI ${money(s.in.byMethod.upi)} · Card ${money(s.in.byMethod.card)} · Online ${money(s.in.byMethod.online)}`} />
-              <StatCard label="Money out" value={money(s.out.expCash + s.out.expDigital + s.out.personalUse)}
-                sub={`Cash exp ${money(s.out.expCash)} · Digital exp ${money(s.out.expDigital)} · Personal ${money(s.out.personalUse)} · Banked ${money(s.out.bankOut)}`} />
+              <StatCard label="Money out" value={money(s.out.expCash + s.out.expDigital + s.out.personalUse + (s.out.supplierPayments || 0))}
+                sub={`Cash exp ${money(s.out.expCash)} · Digital exp ${money(s.out.expDigital)} · Personal ${money(s.out.personalUse)}${s.out.supplierPayments ? ` · Paid to suppliers ${money(s.out.supplierPayments)}` : ''} · Banked ${money(s.out.bankOut)}`} />
               <StatCard label="Discounts & bogus punch" value={money(s.giveaways.discounts + s.giveaways.internalMenu)}
                 sub={`Discounts ${money(s.giveaways.discounts)} · Bogus punch ${money(s.giveaways.internalMenu)} · Cancelled ${money(s.giveaways.cancelledAmount)}`} />
               <StatCard label="Short cash (month)" value={<span className={s.cashAudit.variance < 0 ? 'text-red-600' : ''}>{signed(s.cashAudit.variance)}</span>}
@@ -143,7 +143,8 @@ export default function MasterRegisterPage() {
                   <th className="px-3 py-2 text-right">UPI</th><th className="px-3 py-2 text-right">Card/Online</th>
                   <th className="px-3 py-2 text-right">Counted</th><th className="px-3 py-2 text-right">Short cash</th>
                   <th className="px-3 py-2 text-right">Exp cash</th><th className="px-3 py-2 text-right">Exp digital</th>
-                  <th className="px-3 py-2 text-right">Personal</th><th className="px-3 py-2 text-right">Discounts</th>
+                  <th className="px-3 py-2 text-right">Personal</th><th className="px-3 py-2 text-right">Paid to suppliers</th>
+                  <th className="px-3 py-2 text-right">Discounts</th>
                   <th className="px-3 py-2 text-right">Internal</th><th className="px-3 py-2 text-right">Cancelled</th>
                   <th className="px-3 py-2">Closed by</th>
                 </tr>
@@ -171,6 +172,7 @@ export default function MasterRegisterPage() {
                       <td className="px-3 py-2 text-right tabular-nums">{money(d.expCash)}</td>
                       <td className="px-3 py-2 text-right tabular-nums">{money(d.expDigital)}</td>
                       <td className="px-3 py-2 text-right tabular-nums">{money(d.personalUse)}</td>
+                      <td className="px-3 py-2 text-right tabular-nums">{money(d.supplierPayments)}</td>
                       <td className="px-3 py-2 text-right tabular-nums">{money(d.discounts)}</td>
                       <td className="px-3 py-2 text-right tabular-nums">{money(d.internalMenu)}</td>
                       <td className="px-3 py-2 text-right tabular-nums">{money(d.cancelledAmount)}</td>

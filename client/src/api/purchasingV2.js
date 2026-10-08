@@ -4,7 +4,8 @@ import axios from './axiosInstance.js';
 const base = (rid) => `/restaurants/${rid}/inventory/v2/purchasing`;
 
 export const listSuggestions = (rid) => axios.get(`${base(rid)}/suggestions`);
-export const listOrders = (rid, status) => axios.get(`${base(rid)}/orders`, { params: status ? { status } : {} });
+export const listOrders = (rid, status, supplierId) => axios.get(`${base(rid)}/orders`, { params: { ...(status ? { status } : {}), ...(supplierId ? { supplierId } : {}) } });
+export const getOrderTimeline = (rid, id) => axios.get(`${base(rid)}/orders/${id}/timeline`);
 export const getOrder = (rid, id) => axios.get(`${base(rid)}/orders/${id}`);
 export const createOrder = (rid, body) => axios.post(`${base(rid)}/orders`, body);
 export const updateOrder = (rid, id, body) => axios.patch(`${base(rid)}/orders/${id}`, body);

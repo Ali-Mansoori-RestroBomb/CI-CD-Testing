@@ -112,10 +112,14 @@ describe('KDS bootstrap', () => {
 
     for (const secret of [
       'plan', 'integrations', 'printAgents', 'kdsDevices', 'paymentGateway', 'paymentConfig',
-      'owner', 'flags', 'slug', 'tables', 'lastInvoiceNumber', '__v',
+      'owner', 'slug', 'tables', 'lastInvoiceNumber', '__v',
     ]) {
       assert.equal(res.body[secret], undefined, `${secret} must not reach a screen`);
     }
+    // `flags` is no longer entirely absent: the board needs `unifiedKds` to pick
+    // which of the four boards it renders. Everything else on flags is still
+    // withheld — only this one key is named in BOARD_FIELDS.
+    assert.deepEqual(Object.keys(res.body.flags), ['unifiedKds']);
     assert.equal(res.body.settings.paymentGateway, undefined, 'settings.paymentGateway must not reach a screen');
   });
 
@@ -130,12 +134,13 @@ describe('KDS bootstrap', () => {
     // `device` describes the CALLER, not the outlet — which board this screen was
     // told to render. It sits beside the projection precisely so that widening it
     // cannot widen what a screen learns about the restaurant.
-    assert.deepEqual(Object.keys(res.body).sort(), ['_id', 'device', 'name', 'segment', 'settings']);
+    assert.deepEqual(Object.keys(res.body).sort(), ['_id', 'device', 'flags', 'name', 'segment', 'settings']);
+    assert.deepEqual(Object.keys(res.body.flags), ['unifiedKds']);
     assert.deepEqual(Object.keys(res.body.device), ['screen']);
     assert.deepEqual(Object.keys(res.body.settings), ['kitchen']);
     assert.deepEqual(
       Object.keys(res.body.settings.kitchen).sort(),
-      ['cafeMode', 'mode', 'railModeEnabled', 'stations'],
+      ['autoFireBufferMinutes', 'cafeMode', 'kds', 'mode', 'railModeEnabled', 'stations'],
     );
   });
 

@@ -25,6 +25,7 @@ import { SETTINGS_CATEGORIES, getVisibleCategories } from '../settingsCategories
 const CANONICAL_SECTION_IDS = [
   'business-type',
   'web-address',
+  'business-page',
   'operating-hours',
   'qsr-counter',
   'table-sessions',
@@ -50,6 +51,9 @@ const CANONICAL_SECTION_IDS = [
   // Android TV KDS pairing (2026-08-10 spec, Task 5) — same devices section
   // as printer-mode, one section down.
   'kitchen-screens',
+  // The ONE place every kitchen-screen behaviour lives (unified-kds spec,
+  // 2026-10-07, Task 6). Gated on flags.unifiedKds, Sip & Kush first.
+  'kitchen-display',
   'charges',
   'zone-pricing',
   'payment-gateway',

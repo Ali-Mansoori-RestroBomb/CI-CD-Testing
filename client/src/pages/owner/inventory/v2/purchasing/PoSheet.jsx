@@ -4,7 +4,9 @@ import axiosInstance from '../../../../../api/axiosInstance.js';
 import { updateOrder, sendOrder, markSent, confirmOrder, cancelOrder, closeOrder } from '../../../../../api/purchasingV2.js';
 import { toStockQty, toPacks } from './packMath.js';
 import { fmt } from '../format.js';
+import PoTimeline from './PoTimeline.jsx';
 import ReceiveSheet from './ReceiveSheet.jsx';
+import AddItemPicker from './AddItemPicker.jsx';
 
 const STATUS_LABEL = {
   draft: 'Draft', sent: 'Sent', partial: 'Partially received', received: 'Received', cancelled: 'Cancelled',
@@ -141,11 +143,19 @@ export default function PoSheet({ po, rid, onClose, onChanged }) {
           suggestedQty: l.suggestedQty ?? null,
         };
       });
+      const sentIds = new Set(lines.map((l) => String(l.ingredientId)));
       const { data } = await updateOrder(rid, localPo._id, { lines });
-      setLocalPo(data);
+      // A line added (addLine) while this save was in flight is in neither the
+      // payload nor the response — keep it, or the response would erase it and
+      // the queued follow-up save would never send it.
+      const savedLines = data.lines || [];
+      const extra = linesRef.current.filter((l) => !sentIds.has(String(l.ingredientId))
+        && !savedLines.some((d) => String(d.ingredientId) === String(l.ingredientId)));
+      const merged = [...savedLines, ...extra];
+      setLocalPo({ ...data, lines: merged });
       // Set now, not on the next render: a save chained right behind this one
       // builds its payload before React has re-rendered.
-      linesRef.current = data.lines || [];
+      linesRef.current = merged;
       // I1: re-seed from the SAVED lines, keyed by ingredientId — the server just
       // minted new `_id`s, but ingredientId (unique per PO) survives, so the
       // inputs keep showing what was just saved instead of going blank.
@@ -153,7 +163,7 @@ export default function PoSheet({ po, rid, onClose, onChanged }) {
       // If something was, the inputs already hold the newer values and a
       // debounced save for them is armed or queued behind this one.
       if (editGenRef.current === startGen) {
-        const seeded = seedLineQty(data.lines);
+        const seeded = seedLineQty(merged);
         lineQtyRef.current = seeded;
         setLineQty(seeded);
       }
@@ -213,6 +223,24 @@ export default function PoSheet({ po, rid, onClose, onChanged }) {
   // side effect, so it happens here, once, after the state update is queued.
   function onQtyChange(key, value) {
     editGenRef.current += 1;
+    setLineQty((prev) => ({ ...prev, [key]: value }));
+    scheduleSave();
+  }
+
+  // #3: a new line goes through the same debounced save path as a quantity
+  // edit, so it cannot race a save already in flight (see doRunSave).
+  function addLine(item) {
+    const line = {
+      ingredientId: item.ingredientId, name: item.name, unit: item.unit,
+      packSize: item.packSize || null, purchaseUnit: item.purchaseUnit || null,
+      orderedQty: item.packSize || 1, unitCost: item.unitCost, suggestedQty: null,
+    };
+    linesRef.current = [...linesRef.current, line];
+    setLocalPo((p) => ({ ...p, lines: [...(p.lines || []), line] }));
+    editGenRef.current += 1;
+    const key = lineKey(line);
+    const value = String(lineDisplayMode(line) === 'packs' ? 1 : line.orderedQty);
+    lineQtyRef.current = { ...lineQtyRef.current, [key]: value };
     setLineQty((prev) => ({ ...prev, [key]: value }));
     scheduleSave();
   }
@@ -426,6 +454,10 @@ export default function PoSheet({ po, rid, onClose, onChanged }) {
           );
         })}
       </ul>
+      {isDraft && (
+        <AddItemPicker rid={rid} supplierId={localPo.supplierId || null}
+          excludeIds={(localPo.lines || []).map((l) => String(l.ingredientId))} onPick={addLine} />
+      )}
       {savingLines && <p className="mt-1 text-xs text-slate-400">Saving…</p>}
 
       {isDraft && (
@@ -478,6 +510,8 @@ export default function PoSheet({ po, rid, onClose, onChanged }) {
           </div>
         </div>
       )}
+
+      {!isDraft && <PoTimeline rid={rid} poId={localPo._id} />}
 
       {isSentLike && (
         <div className="mt-4 rounded-lg border border-slate-200 p-3">

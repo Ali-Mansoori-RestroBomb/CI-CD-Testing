@@ -98,6 +98,7 @@ const AllStockV2 = lazy(() => import('./pages/owner/inventory/v2/AllStockV2.jsx'
 const DailyRegisterV2 = lazy(() => import('./pages/owner/inventory/v2/DailyRegisterV2.jsx'));
 const RecipesV2 = lazy(() => import('./pages/owner/inventory/v2/RecipesV2.jsx'));
 const PurchasingGate = lazy(() => import('./pages/owner/inventory/v2/purchasing/PurchasingGate.jsx'));
+const BillsGate = lazy(() => import('./pages/owner/inventory/v2/bills/BillsGate.jsx'));
 const ReportsV2 = lazy(() => import('./pages/owner/inventory/v2/reports/ReportsV2.jsx'));
 const PrepToday = lazy(() => import('./pages/owner/PrepToday.jsx'));
 const ShiftReportsPage = lazy(() => import('./pages/owner/ShiftReportsPage.jsx'));
@@ -290,6 +291,7 @@ function App() {
           <Route path="inventory/restock"    element={<InventoryV2Gate v2={<Navigate to="/inventory/stock" replace />} legacy={<div className="inv-fade"><Restock /></div>} />} />
           <Route path="inventory/waste"      element={<InventoryV2Gate v2={<Navigate to="/inventory/stock" replace />} legacy={<div className="inv-fade"><LogWaste /></div>} />} />
           <Route path="inventory/order"      element={<InventoryV2Gate v2={<div className="inv-fade"><PurchasingGate /></div>} legacy={<div className="inv-fade"><OrderSupplies /></div>} />} />
+          <Route path="inventory/bills" element={<InventoryV2Gate v2={<div className="inv-fade"><BillsGate /></div>} legacy={<Navigate to="/inventory" replace />} />} />
           <Route path="inventory/recipes"    element={<InventoryV2Gate v2={<div className="inv-fade"><RecipesV2 /></div>}     legacy={<div className="inv-fade"><RecipesMixes /></div>} />} />
           {/* Retired in slice 5. A link item is not a separate concept in v2 — it is an
               `item` rule with one line — so it is edited in the recipe editor like

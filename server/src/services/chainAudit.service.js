@@ -1,8 +1,9 @@
+import mongoose from 'mongoose';
 import ChainAuditLog from '../models/ChainAuditLog.js';
 import RestaurantGroup from '../models/RestaurantGroup.js';
 import Restaurant from '../models/Restaurant.js';
 import GroupMember from '../models/GroupMember.js';
-import { isChainMember } from '../middleware/groupPermissions.middleware.js';
+import { isChainOwner, isChainMember } from '../middleware/groupPermissions.middleware.js';
 
 /** Platform roles. Anyone holding one is US, acting on a customer's chain. */
 const ADMIN_ROLES = new Set(['root', 'superadmin', 'support', 'sales']);
@@ -24,6 +25,20 @@ export async function resolveActor(req) {
     // neither until this feature needed it, which is why every platform audit
     // row historically showed an email address instead of a name.
     actor = { kind: 'superadmin', id: u.id || null, name: u.displayName || u.email || 'Platform admin', title: u.role || '' };
+  } else if (isChainOwner(u)) {
+    // kind stays 'owner' — the tier the actor acted as (spec 2026-10-04 §4.5);
+    // the id and name are now the PERSON, not the chain.
+    const oid = u.groupMemberId || u.id;
+    const o = mongoose.isValidObjectId(oid)
+      ? await GroupMember.findOne({ _id: oid, groupId: u.groupId, isOwner: true }).select('name email title').lean().catch(() => null)
+      : null;
+    if (o) {
+      actor = { kind: 'owner', id: o._id, name: o.name || o.email || 'Chain owner', title: o.title || 'Owner' };
+    } else {
+      // No owner row (an unmigrated chain): the legacy single owner.
+      const g = await RestaurantGroup.findById(u.groupId).select('owner.name owner.email').lean().catch(() => null);
+      actor = { kind: 'owner', id: u.groupId || null, name: g?.owner?.name || g?.owner?.email || u.email || 'Chain owner', title: 'Owner' };
+    }
   } else if (isChainMember(u)) {
     const m = await GroupMember.findById(u.groupMemberId || u.id).select('name title').lean().catch(() => null);
     actor = { kind: 'member', id: u.groupMemberId || u.id || null, name: m?.name || u.email || 'Chain member', title: m?.title || '' };

@@ -19,6 +19,7 @@ import Restaurant from '../models/Restaurant.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
 import { orderTenderBuckets } from '../utils/paymentTender.js';
 import { sumGstCollected } from './gstCollected.service.js';
+import { supplierCashOut } from './supplierCredit/supplierCashOut.js';
 
 /** Most recent business-day start at or before `now` (server-local, like openShift). */
 export function businessDayStartFor(now, offsetMin) {
@@ -158,10 +159,14 @@ export async function buildCloseReportFields(restaurantId, { shiftStart, shiftEn
     else if (row._id === 'withdrawal') cashWithdrawalsTotal = row.total || 0;
     else if (row._id === 'deposit') cashDepositsTotal = row.total || 0;
   }
+  // Supplier payments (money movements, never expenses) paid from today's drawer.
+  const supplierOut = await supplierCashOut(restaurantId, { from: shiftStart, to: shiftEnd, inclusiveEnd: true });
+  const cashSupplierPaymentsTotal = supplierOut.drawer;
+
   // Discounts are NOT netted out here: settle writes the NET total onto each
   // order (distributeSessionTotals), so cashSales is already post-discount —
   // subtracting the session discountAmount again read as a false shortage.
-  const expectedCash = openingFloat + cashSales + cashDepositsTotal - cashExpensesTotal - cashWithdrawalsTotal;
+  const expectedCash = openingFloat + cashSales + cashDepositsTotal - cashExpensesTotal - cashWithdrawalsTotal - cashSupplierPaymentsTotal;
 
   // Ops-checklist signal only — NOT a ShiftReport field (callers must strip it
   // before spreading this object onto a document to save; see
@@ -195,6 +200,7 @@ export async function buildCloseReportFields(restaurantId, { shiftStart, shiftEn
         payIns: cashDepositsTotal,
         expenses: cashExpensesTotal,
         withdrawals: cashWithdrawalsTotal,
+        supplierPayments: cashSupplierPaymentsTotal,
       },
       card: { total: cardTotal },
       upi: { total: upiTotal },

@@ -19,7 +19,7 @@ import { attachSupportSocket } from './src/sockets/support.socket.js';
 import { attachFinderSocket } from './src/sockets/finder.socket.js';
 import { setIO } from './src/sockets/io.js';
 import { setPrinterIo } from './src/services/printer.service.js';
-import { startComplaintEscalationCron, startWhatsAppReviewNudgeCron, startDigestCron, startMarketingWeeklyReportCron, startMarketingWinbackCron, startMoodPresetsCron, startPaymentTimeoutCron, startTableSessionIdleCron, startTokenRolloverCron, startAttendanceLockCron, startSelfiePurgeCron, startMenuExtractionSweepCron, startMenuExtractionPurgeCron, startWaveFireInterval, startDelayNotificationCron, startCooccurrenceCron, startStockResetCron, startFrequentItemsCron, startPeakHourPrepWhatsAppCron, startDailyPulseCron, startAwarenessProfileCron, startDeadHourOfferCron, startChurnScanCron, startPrepPredictorCron, startHealthScoreCron, startAlertCron, startOverdueCron, startMrrSnapshotCron, startDailyStockReminderCron, startCashRegisterReminderCron, startInventoryAlertScanCron, startSessionCleanupCron, startAggregatorPollingCron, startAggregatorReconcileCron, startDynoStalePendingCron, startManualAvailabilityExpiryCron, startOrphanRecipeCleanupCron, startMissedRegisterCron, startSupportChatCron } from './src/services/cron.service.js';
+import { startComplaintEscalationCron, startWhatsAppReviewNudgeCron, startDigestCron, startMarketingWeeklyReportCron, startMarketingWinbackCron, startMoodPresetsCron, startPaymentTimeoutCron, startTableSessionIdleCron, startTokenRolloverCron, startAttendanceLockCron, startSelfiePurgeCron, startMenuExtractionSweepCron, startMenuExtractionPurgeCron, startBillExtractionSweepCron, startWaveFireInterval, startDelayNotificationCron, startCooccurrenceCron, startStockResetCron, startFrequentItemsCron, startPeakHourPrepWhatsAppCron, startDailyPulseCron, startAwarenessProfileCron, startDeadHourOfferCron, startChurnScanCron, startPrepPredictorCron, startHealthScoreCron, startAlertCron, startOverdueCron, startMrrSnapshotCron, startDailyStockReminderCron, startCashRegisterReminderCron, startInventoryAlertScanCron, startSessionCleanupCron, startAggregatorPollingCron, startAggregatorReconcileCron, startDynoStalePendingCron, startManualAvailabilityExpiryCron, startOrphanRecipeCleanupCron, startMissedRegisterCron, startSupportChatCron } from './src/services/cron.service.js';
 import { attachRedirectInvalidation } from './src/services/printRedirect.service.js';
 import { startNotificationCron } from './src/services/notificationCron.service.js';
 
@@ -126,6 +126,7 @@ connectDB().then(() => {
     startSelfiePurgeCron();
     startMenuExtractionSweepCron();
     startMenuExtractionPurgeCron();
+    startBillExtractionSweepCron();
     startNotificationCron(io);
     startSupportChatCron();
     // Reconnect previously-linked WhatsApp numbers (staggered, non-blocking). Only the

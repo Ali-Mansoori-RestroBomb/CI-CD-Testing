@@ -31,3 +31,8 @@ describe('group member login', () => {
     assert.notEqual(payload.role, 'group_owner');
   });
 });
+
+test('an executive token says chainTier member', () => {
+  const t = buildGroupMemberToken({ _id: 'm1', groupId: 'g1', permissions: ['overview'], email: 'e@x.com' });
+  assert.equal(t.chainTier, 'member');
+});

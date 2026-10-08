@@ -4,6 +4,10 @@ import { enforceGroupPermissions, requireChainOwner } from '../middleware/groupP
 import { listGroupTasks, createGroupTask, getGroupCompliance, createGroupAward, listGroupAwards, listBranchStaff, reviewGroupTask, updateGroupTask } from '../controllers/groupOperations.controller.js';
 import { getGroupMe, enterBranch, getGroupSummary, resumeGroup, getGroupSalesReport, getGroupSalesReportByType, getGroupExpenseReport, getGroupDiscountsReport, getGroupOffers, getGroupOffersReport, createGroupOffers, toggleGroupOffers, getGroupOfferItems, previewGroupOfferMatch, getGroupLeaderboard, getGroupPaymentsReport, exportGroupReport } from '../controllers/group.controller.js';
 import { getGroupPnl, getGroupGst, getGroupCash, getGroupApprovals, actGroupApproval } from '../controllers/groupFinance.controller.js';
+import {
+  listChainSuppliers, getSuggestions, createChainSupplier, updateChainSupplier, getChainStatement,
+  previewChainPayment, createChainPayment, voidChainPayment, applyChainAdvance, getChainPurchases,
+} from '../controllers/groupSupplierCredit.controller.js';
 import * as groupTarget from '../controllers/groupTarget.controller.js';
 import * as groupTeam from '../controllers/groupTeam.controller.js';
 import * as groupMarketing from '../controllers/groupMarketing.controller.js';
@@ -19,7 +23,7 @@ const router = Router();
  * customer is looking at. `:rid` covers branch entry, `:mid` the Team routes.
  * The superadmin router has carried the same guard since it was written.
  */
-router.use(validateObjectId('rid', 'mid', 'tid'));
+router.use(validateObjectId('rid', 'mid', 'tid', 'id'));
 
 /**
  * Every chain-console route runs the same three gates, in this order:
@@ -105,6 +109,18 @@ router.post('/group/finance/approvals/:rid/:expenseId', ...chainGate, actGroupAp
 // exactly who should reach these. The owner-only half is mounted below.
 router.get('/group/finance/targets', ...chainGate, groupTarget.listTargets);
 router.put('/group/finance/targets', ...chainGate, groupTarget.upsertTarget);
+
+// Supplier credit — reads ride `finance`; writes need finance:approve (groupModules).
+router.get('/group/finance/chain-suppliers', ...chainGate, listChainSuppliers);
+router.get('/group/finance/chain-suppliers/suggestions', ...chainGate, getSuggestions);
+router.post('/group/finance/chain-suppliers', ...chainGate, createChainSupplier);
+router.patch('/group/finance/chain-suppliers/:id', ...chainGate, updateChainSupplier);
+router.get('/group/finance/chain-suppliers/:id/statement', ...chainGate, getChainStatement);
+router.post('/group/finance/supplier-payments/preview', ...chainGate, previewChainPayment);
+router.post('/group/finance/supplier-payments', ...chainGate, createChainPayment);
+router.post('/group/finance/supplier-payments/:id/void', ...chainGate, voidChainPayment);
+router.post('/group/finance/supplier-payments/:id/apply-advance', ...chainGate, applyChainAdvance);
+router.get('/group/finance/purchases', ...chainGate, getChainPurchases);
 
 // Owner-only, two independent gates: OWNER_ONLY in groupModules refuses
 // executives by path, requireChainOwner refuses them by identity.

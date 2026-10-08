@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto';
+import { UPSELL_SURFACES } from '../utils/upsellSurface.js';
 import mongoose from 'mongoose';
 import Restaurant from '../models/Restaurant.js';
 import MenuItem from '../models/MenuItem.js';
@@ -201,12 +202,27 @@ export async function patchMe(req, res, next) {
        * 403 on an unrelated save would be a bug of its own.
        */
       delete incoming.payroll;
+      // Cash envelope's start/opening-balance/deposited-total now live on their
+      // own CashEnvelope collection (see services/cashEnvelope), not here — so
+      // this is defensive rather than load-bearing: the schema no longer has a
+      // settings.cashEnvelope field for a stray/stale block to clobber, but a
+      // settings screen resending the whole settings object should still never
+      // see a field it posted silently reappear in the response as if saved.
+      delete incoming.cashEnvelope;
       if (Array.isArray(incoming.charges)) {
+        // A slab preset carries its own amounts; keep only numeric rows, sorted.
+        const cleanSlabs = (rows) => (Array.isArray(rows) ? rows : [])
+          .map((x) => ({ upTo: Number(x?.upTo), amount: Number(x?.amount) }))
+          .filter((x) => Number.isFinite(x.upTo) && x.upTo > 0 && Number.isFinite(x.amount) && x.amount >= 0)
+          .sort((a, b) => a.upTo - b.upTo);
         incoming.charges = incoming.charges
           .filter((c) => c && typeof c.name === 'string' && c.name.trim()
-            && ['flat', 'percent'].includes(c.type) && Number.isFinite(Number(c.value)))
+            && (['flat', 'percent'].includes(c.type) ? Number.isFinite(Number(c.value))
+              : c.type === 'slab' && cleanSlabs(c.slabs).length > 0))
           .map((c) => ({
-            name: c.name.trim(), type: c.type, value: Number(c.value),
+            name: c.name.trim(), type: c.type,
+            value: c.type === 'slab' ? 0 : Number(c.value),
+            ...(c.type === 'slab' ? { slabs: cleanSlabs(c.slabs) } : {}),
             autoApplyTo: ['none', 'takeaway', 'delivery', 'dine_in', 'all'].includes(c.autoApplyTo) ? c.autoApplyTo : 'none',
             enabled: c.enabled !== false,
           }));
@@ -324,6 +340,21 @@ export async function patchMe(req, res, next) {
         if (k.autoFireBufferMinutes !== undefined) validKitchen.autoFireBufferMinutes = k.autoFireBufferMinutes;
         if (Array.isArray(k.stations)) validKitchen.stations = k.stations;
         if (typeof k.batchItems === 'boolean') validKitchen.batchItems = k.batchItems;
+        if (k.kds && typeof k.kds === 'object') {
+          const cur = current?.settings?.kitchen?.kds || {};
+          const kds = { ...cur };
+          if (k.kds.readyClearMinutes !== undefined) {
+            const n = Math.round(Number(k.kds.readyClearMinutes));
+            if (!Number.isFinite(n) || n < 1 || n > 60) {
+              return res.status(400).json({ error: 'Ready clears after must be 1 to 60 minutes' });
+            }
+            kds.readyClearMinutes = n;
+          }
+          for (const key of ['batchSameItems', 'stationSplit', 'serveStep']) {
+            if (typeof k.kds[key] === 'boolean') kds[key] = k.kds[key];
+          }
+          validKitchen.kds = kds;
+        }
         incoming.kitchen = { ...(current?.settings?.kitchen || {}), ...validKitchen };
       }
       if (incoming.upsell !== undefined) {
@@ -344,6 +375,14 @@ export async function patchMe(req, res, next) {
             ? [...new Set(arr.map(String))].filter((id) => mongoose.Types.ObjectId.isValid(id))
             : undefined;
           if (typeof u.enabled === 'boolean') validUpsell.enabled = u.enabled;
+          if (u.surfaces && typeof u.surfaces === 'object' && !Array.isArray(u.surfaces)) {
+            const cur = current?.settings?.upsell?.surfaces || {};
+            const surfaces = {};
+            for (const k of UPSELL_SURFACES) {
+              surfaces[k] = typeof u.surfaces[k] === 'boolean' ? u.surfaces[k] : cur[k] !== false;
+            }
+            validUpsell.surfaces = surfaces;
+          }
           if (['subtle', 'moderate', 'active'].includes(u.aggressiveness)) validUpsell.aggressiveness = u.aggressiveness;
           if (u.maxSuggestionsPerOrder !== undefined) {
             const n = Number(u.maxSuggestionsPerOrder);
@@ -361,6 +400,24 @@ export async function patchMe(req, res, next) {
           incoming.upsell = { ...(current?.settings?.upsell || {}), ...validUpsell };
         } else {
           delete incoming.upsell;
+        }
+      }
+      if (incoming.businessPage !== undefined) {
+        // Field-level merge (same reason as kitchen/upsell above). Strings only,
+        // trimmed and capped — this text is published on a public page.
+        const b = incoming.businessPage;
+        if (b && typeof b === 'object' && !Array.isArray(b)) {
+          const valid = {};
+          const caps = { contactPhone: 20, contactEmail: 120, terms: 20000, privacy: 20000, refund: 20000, delivery: 20000 };
+          for (const [k, max] of Object.entries(caps)) {
+            if (typeof b[k] === 'string') valid[k] = b[k].trim().slice(0, max);
+          }
+          if (valid.contactEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(valid.contactEmail)) {
+            return res.status(400).json({ error: 'Contact email does not look right' });
+          }
+          incoming.businessPage = { ...(current?.settings?.businessPage || {}), ...valid };
+        } else {
+          delete incoming.businessPage;
         }
       }
       if (incoming.smartFeatures !== undefined) {

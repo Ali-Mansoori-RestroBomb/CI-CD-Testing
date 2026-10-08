@@ -20,7 +20,8 @@ const ExpenseSchema = new Schema(
     cashSource: { type: String, enum: ['drawer', 'reserve'], default: 'drawer' },
     paidTo: { type: String, trim: true, default: '' },
     supplierId: { type: Schema.Types.ObjectId, ref: 'Supplier', default: null },
-    poId: { type: Schema.Types.ObjectId, ref: 'PurchaseOrder', default: null },
+    // v2 receive writes v2 PO ids here; legacy receive writes legacy ids — nothing populates it.
+    poId: { type: Schema.Types.ObjectId, ref: 'PurchaseOrderV2', default: null },
 
     spentBy: {
       staffId: { type: Schema.Types.ObjectId, ref: 'Staff', default: null },
@@ -56,6 +57,32 @@ const ExpenseSchema = new Schema(
       default: undefined,
     },
 
+    // Credit bill state (paymentMode 'credit', type 'expense'). SERVER-MAINTAINED ONLY by
+    // services/supplierCredit/supplierCredit.service.js from live SupplierPayment
+    // allocations — never accepted from a request. Absent = unpaid.
+    credit: {
+      type: {
+        _id: false,
+        paidAmount: { type: Number, default: 0 },
+        status: { type: String, enum: ['unpaid', 'part_paid', 'paid'], default: 'unpaid' },
+      },
+      default: undefined,
+    },
+
+    /**
+     * Which supplier bills this payment is meant for (spec §15.2). A
+     * preference, not a balance: the ledger caps each at what the bill still
+     * owes and pools the rest.
+     */
+    invoiceAllocations: {
+      type: [{
+        _id: false,
+        invoiceId: { type: Schema.Types.ObjectId, ref: 'SupplierInvoice', required: true },
+        amount: { type: Number, required: true, min: [0.01, 'Allocation must be above 0'] },
+      }],
+      default: [],
+    },
+
     // In-place corrections (wrong date/amount at entry) — audit trail, newest last.
     editHistory: {
       type: [{
@@ -82,5 +109,6 @@ const ExpenseSchema = new Schema(
 ExpenseSchema.index({ restaurantId: 1, occurredAt: -1 });
 ExpenseSchema.index({ restaurantId: 1, 'approval.status': 1 });
 ExpenseSchema.index({ restaurantId: 1, type: 1, paymentMode: 1 });
+ExpenseSchema.index({ restaurantId: 1, paymentMode: 1, supplierId: 1, occurredAt: 1 });
 
 export default mongoose.model('Expense', ExpenseSchema);

@@ -19,6 +19,7 @@ import { getSystemHealth } from '../controllers/systemHealth.controller.js';
 import { globalSearch } from '../controllers/superadminSearch.controller.js';
 import * as finderInsights from '../controllers/finderInsights.controller.js';
 import * as groupAdmin from '../controllers/groupAdmin.controller.js';
+import * as groupOwners from '../controllers/groupOwners.controller.js';
 import * as marketingKitAdmin from '../controllers/marketingKit.superadmin.controller.js';
 import * as quickOnboarding from '../controllers/quickOnboarding.controller.js';
 
@@ -52,9 +53,7 @@ router.patch('/groups/:id', ...requirePermission('restaurants'), groupAdmin.upda
 router.post('/groups/:id/branches', ...requirePermission('restaurants'), groupAdmin.attachBranch);
 router.patch('/groups/:id/branches/:rid', ...requirePermission('restaurants'), groupAdmin.updateBranchAccess);
 router.delete('/groups/:id/branches/:rid', ...requirePermission('restaurants'), groupAdmin.detachBranch);
-router.post('/groups/:id/reset-password', ...requirePermission('restaurants'), groupAdmin.resetGroupPassword);
-// Chain executives (CEO/CFO/CMO/COO/R&D). Superadmin provisions them; the
-// group owner's own self-serve Team screen is a later slice.
+// Chain executives. Superadmin and the chain's owners (via /group/members) manage them.
 router.get('/groups/:id/members', ...requirePermission('restaurants'), groupAdmin.listMembers);
 router.post('/groups/:id/members', ...requirePermission('restaurants'), groupAdmin.createMember);
 router.patch('/groups/:id/members/:mid', ...requirePermission('restaurants'), groupAdmin.updateMember);
@@ -75,6 +74,14 @@ const quickCreateLimiter = rateLimit({
 });
 router.post('/restaurants/quick', ...requirePermission('onboarding', 'restaurants'), quickCreateLimiter, quickOnboarding.quickCreate);
 router.get('/restaurants/quick/:id/status', ...requirePermission('onboarding', 'restaurants'), quickOnboarding.quickStatus);
+
+// Chain OWNERS — superadmin only; there is no chain-side equivalent (spec 2026-10-04).
+router.get('/groups/:id/owners', ...requirePermission('restaurants'), groupOwners.listGroupOwners);
+router.post('/groups/:id/owners', ...requirePermission('restaurants'), groupOwners.createGroupOwner);
+router.patch('/groups/:id/owners/:oid', validateObjectId('oid'), ...requirePermission('restaurants'), groupOwners.updateGroupOwner);
+router.delete('/groups/:id/owners/:oid', validateObjectId('oid'), ...requirePermission('restaurants'), groupOwners.deactivateGroupOwner);
+router.post('/groups/:id/owners/:oid/reactivate', validateObjectId('oid'), ...requirePermission('restaurants'), groupOwners.reactivateGroupOwner);
+router.post('/groups/:id/owners/:oid/reset-password', validateObjectId('oid'), ...requirePermission('restaurants'), groupOwners.resetGroupOwnerPassword);
 router.post('/restaurants', ...requirePermission('restaurants'), superadminController.createRestaurant);
 router.post('/marketing-kits', ...requirePermission('restaurants'), marketingKitAdmin.createMarketingKit);
 router.get('/marketing-kits/hot-leads', ...requirePermission('restaurants'), marketingKitAdmin.getHotLeads);

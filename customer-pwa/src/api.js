@@ -12,6 +12,11 @@ export function resolveSlug(slug) {
   return api.get(`/public/resolve-slug/${encodeURIComponent(slug)}`).then((r) => r.data);
 }
 
+/** Public business page data for <slug>.restrobomb.com (contact, menu + prices, policies). */
+export function getBusinessPage(slug) {
+  return api.get(`/public/business/${encodeURIComponent(slug)}`).then((r) => r.data);
+}
+
 export function resolveTable(token) {
   return api.get('/public/tables/resolve', { params: { token } }).then((r) => r.data);
 }
@@ -273,9 +278,10 @@ export function getCustomerHistory(restaurantId, phone) {
     .then((r) => r.data);
 }
 
-export function getUpsellPairings(restaurantId, itemId) {
+/** `surface` = which Settings → Upsell switch applies ('pwa' or 'kiosk'); the server answers [] when it is off. */
+export function getUpsellPairings(restaurantId, itemId, surface = 'pwa') {
   return api
-    .get(`/public/restaurants/${restaurantId}/upsell/pairings`, { params: { itemId } })
+    .get(`/public/restaurants/${restaurantId}/upsell/pairings`, { params: { itemId, surface } })
     .then((r) => r.data);
 }
 
@@ -291,12 +297,12 @@ export function trackUpsell(restaurantId, { type, triggerItemId, suggestedItemId
     .catch(() => {});
 }
 
-export function getUpsellCheckoutSuggestions(restaurantId, cartItemIds) {
+export function getUpsellCheckoutSuggestions(restaurantId, cartItemIds, surface = 'pwa') {
   const ids = Array.isArray(cartItemIds) ? cartItemIds : [];
   const cartItemIdsParam = ids.map((id) => (id?.toString?.() ?? id)).filter(Boolean).join(',');
   if (!cartItemIdsParam) return Promise.resolve([]);
   return api
-    .get(`/public/restaurants/${restaurantId}/upsell/checkout`, { params: { cartItemIds: cartItemIdsParam } })
+    .get(`/public/restaurants/${restaurantId}/upsell/checkout`, { params: { cartItemIds: cartItemIdsParam, surface } })
     .then((r) => r.data);
 }
 

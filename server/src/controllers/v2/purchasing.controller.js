@@ -7,6 +7,9 @@ import { buildSuggestions } from '../../services/v2/reorder.js';
 import { sendWhatsAppTemplate } from '../../services/whatsapp.service.js';
 import { poMessageText, waLink, mailtoLink } from '../../services/v2/poMessage.js';
 import { assertRestaurantMatch } from './stock.controller.js';
+import SupplierInvoice from '../../models/v2/SupplierInvoice.js';
+import Expense from '../../models/Expense.js';
+import { invoiceStatusOf, buildTimeline } from '../../services/v2/poTimeline.js';
 
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const round3 = (n) => Math.round((Number(n) || 0) * 1000) / 1000;
@@ -87,6 +90,10 @@ export async function listOrders(req, res, next) {
     const filter = { restaurantId };
     if (req.query?.status === 'open') filter.status = { $in: OPEN_STATUSES };
     else if (req.query?.status) filter.status = String(req.query.status);
+    if (req.query?.supplierId) {
+      if (!mongoose.isValidObjectId(req.query.supplierId)) return res.status(400).json({ error: 'Supplier not found' });
+      filter.supplierId = req.query.supplierId;
+    }
     // _id breaks createdAt ties: two POs made in the same millisecond must still list in a stable order.
     const orders = await PurchaseOrderV2.find(filter).sort({ createdAt: -1, _id: -1 }).limit(200).lean();
     res.json({ orders });
@@ -291,5 +298,23 @@ export async function confirmOrder(req, res, next) {
     return exists
       ? res.status(409).json({ error: 'Send the order before confirming it' })
       : res.status(404).json({ error: 'Purchase order not found' });
+  } catch (err) { next(err); }
+}
+
+/** GET /purchasing/orders/:poId/timeline — PO tracking read model (spec §5.5, #12). */
+export async function getTimeline(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    if (!isId(req.params.poId)) return res.status(404).json({ error: 'Purchase order not found' });
+    const po = await PurchaseOrderV2.findOne({ _id: req.params.poId, restaurantId }).lean();
+    if (!po) return res.status(404).json({ error: 'Purchase order not found' });
+    // Every cash receipt books its own Expense (paidExpenseId keeps only the last), so list them all.
+    const [bills, payments] = await Promise.all([
+      SupplierInvoice.find({ restaurantId, poId: po._id }).sort({ createdAt: 1 })
+        .select('invoiceNumber invoiceDate status totals files.url createdAt postedAt').lean(),
+      Expense.find({ restaurantId, poId: po._id, type: 'expense', 'voided.isVoided': { $ne: true } })
+        .sort({ occurredAt: 1 }).select('occurredAt amount paymentMode').lean(),
+    ]);
+    res.json({ events: buildTimeline(po, { bills, payments }), invoiceStatus: invoiceStatusOf(po, bills), bills });
   } catch (err) { next(err); }
 }

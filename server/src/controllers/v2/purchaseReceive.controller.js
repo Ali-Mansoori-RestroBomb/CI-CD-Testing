@@ -2,12 +2,14 @@ import mongoose from 'mongoose';
 import Ingredient from '../../models/v2/Ingredient.js';
 import Expense from '../../models/Expense.js';
 import PurchaseOrderV2 from '../../models/v2/PurchaseOrder.js';
+import Restaurant from '../../models/Restaurant.js';
 import { applyStockChange as defaultApplyStockChange } from '../../services/v2/stockLedger.service.js';
 import { assertRestaurantMatch } from './stock.controller.js';
 import { totalOf } from './purchasing.controller.js';
+import { COST_HISTORY_LIMIT, COST_EPSILON } from '../../services/v2/costHistory.js';
+import { createReceiptBill } from '../../services/v2/poBills.js';
+export { COST_HISTORY_LIMIT, COST_EPSILON };
 
-export const COST_HISTORY_LIMIT = 50;
-export const COST_EPSILON = 1e-6;
 const OPEN_STATUSES = ['draft', 'sent', 'partial'];
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const round3 = (n) => Math.round((Number(n) || 0) * 1000) / 1000;
@@ -123,12 +125,30 @@ export async function receiveOrder(req, res, next) {
     const nextTotalAmount = totalOf(nextLines);
     const nextReceivedAt = new Date();
 
+    // Attaching a bill is refused before anything moves when bills are off.
+    const billReq = req.body?.bill && typeof req.body.bill === 'object' ? req.body.bill : null;
+    if (billReq) {
+      const r = await Restaurant.findById(restaurantId).select('flags.supplierBillsV2').lean();
+      if (r?.flags?.supplierBillsV2 !== true) return res.status(403).json({ error: 'Supplier bills are not switched on for this outlet' });
+    }
+    // This delivery as it arrived (spec §5.5) — pushed by the claim, pulled by
+    // the compensation, so receipts never show stock that did not move. Each
+    // line keeps the price the ledger used: a later receive reprices the PO line.
+    const receiptEntry = {
+      seq, at: nextReceivedAt, by: req.user?.id || null, invoiceId: null,
+      lines: receipt.map((r) => ({ lineId: r.line._id, arrived: r.arrived, damaged: r.damaged, unitCost: r.unitCost ?? r.line.unitCost ?? null })),
+    };
+
     if (preClaimHook) await preClaimHook(po);
 
     // 3. Claim AND record in one write.
     const claimed = await PurchaseOrderV2.findOneAndUpdate(
       { _id: po._id, restaurantId, receiveSeq: seq, status: { $in: OPEN_STATUSES } },
-      { $set: { lines: nextLines, status: nextStatus, totalAmount: nextTotalAmount, receivedAt: nextReceivedAt }, $inc: { receiveSeq: 1 } },
+      {
+        $set: { lines: nextLines, status: nextStatus, totalAmount: nextTotalAmount, receivedAt: nextReceivedAt },
+        $inc: { receiveSeq: 1 },
+        $push: { receipts: receiptEntry },
+      },
       { new: true },
     );
     if (!claimed) return res.status(409).json({ error: STALE });
@@ -151,7 +171,7 @@ export async function receiveOrder(req, res, next) {
         try {
           const restored = await PurchaseOrderV2.findOneAndUpdate(
             { _id: po._id, restaurantId, receiveSeq: seq + 1 },
-            { $set: { lines: po.lines, status: po.status, totalAmount: po.totalAmount, receivedAt: po.receivedAt } },
+            { $set: { lines: po.lines, status: po.status, totalAmount: po.totalAmount, receivedAt: po.receivedAt }, $pull: { receipts: { seq } } },
           );
           if (!restored) console.error(`[purchaseReceive] compensation found nothing to restore for PO ${po._id}: it moved on after receiveSeq ${seq + 1}; its lines/status may show stock that never arrived`);
         } catch (compErr) {
@@ -204,6 +224,20 @@ export async function receiveOrder(req, res, next) {
         { $set: { paymentStatus: 'paid', paidExpenseId: exp._id } },
         { new: true },
       );
+    }
+
+    // 7. Bill. Stock is already in, so a failed bill must not fail the receive.
+    if (billReq) {
+      try {
+        const created = await createReceiptBill({ restaurantId, po: updated, receipt: receiptEntry, bill: billReq, userId: req.user?.id });
+        updated = await PurchaseOrderV2.findOneAndUpdate(
+          { _id: po._id, restaurantId },
+          { $set: { 'receipts.$[r].invoiceId': created._id } },
+          { new: true, arrayFilters: [{ 'r.seq': seq }] },
+        );
+      } catch (err) {
+        console.error(`[purchaseReceive] bill attach failed for PO ${po._id}:`, err.message);
+      }
     }
 
     res.json(updated);

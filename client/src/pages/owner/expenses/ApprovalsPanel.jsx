@@ -8,7 +8,7 @@ import Alert from '../../../components/ui/Alert.jsx';
 const formatINR = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
 const fmtDate = (d) => { try { return new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }); } catch { return ''; } };
 
-export default function ApprovalsPanel({ restaurantId }) {
+export default function ApprovalsPanel({ restaurantId, canEditThreshold = true }) {
   const [rows, setRows] = useState([]);
   const [threshold, setThreshold] = useState('');
   const [savedThreshold, setSavedThreshold] = useState(null);
@@ -21,6 +21,14 @@ export default function ApprovalsPanel({ restaurantId }) {
     if (!restaurantId) return;
     setLoading(true);
     try {
+      // GET /expenses/settings is owner-only on the server (403 for managers) — a manager
+      // viewing credit approvals must not call it, or the whole panel fails to load.
+      if (!canEditThreshold) {
+        const pending = await listPending(restaurantId);
+        setRows(pending.data?.expenses || []);
+        setError('');
+        return;
+      }
       const [pending, settings] = await Promise.all([listPending(restaurantId), getExpenseSettings(restaurantId)]);
       setRows(pending.data?.expenses || []);
       const t = settings.data?.approvalThreshold ?? 2000;
@@ -32,7 +40,7 @@ export default function ApprovalsPanel({ restaurantId }) {
     } finally {
       setLoading(false);
     }
-  }, [restaurantId]);
+  }, [restaurantId, canEditThreshold]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -67,16 +75,18 @@ export default function ApprovalsPanel({ restaurantId }) {
 
   return (
     <div className="space-y-4">
-      <Card title="Approval threshold">
-        <p className="mb-2 text-sm text-gray-500">Manager/cashier entries at or above this amount need your approval. Owner entries are always auto-approved.</p>
-        <div className="flex items-end gap-2">
-          <div className="w-40">
-            <Input label="Threshold (₹)" name="threshold" type="number" min="0" value={threshold} onChange={(e) => setThreshold(e.target.value)} />
+      {canEditThreshold && (
+        <Card title="Approval threshold">
+          <p className="mb-2 text-sm text-gray-500">Manager/cashier entries at or above this amount need your approval. Owner entries are always auto-approved.</p>
+          <div className="flex items-end gap-2">
+            <div className="w-40">
+              <Input label="Threshold (₹)" name="threshold" type="number" min="0" value={threshold} onChange={(e) => setThreshold(e.target.value)} />
+            </div>
+            <Button type="button" onClick={saveThreshold} disabled={thresholdSaving}>{thresholdSaving ? 'Saving…' : 'Save'}</Button>
+            {savedThreshold != null && <span className="pb-2 text-xs text-gray-400">Current: {formatINR(savedThreshold)}</span>}
           </div>
-          <Button type="button" onClick={saveThreshold} disabled={thresholdSaving}>{thresholdSaving ? 'Saving…' : 'Save'}</Button>
-          {savedThreshold != null && <span className="pb-2 text-xs text-gray-400">Current: {formatINR(savedThreshold)}</span>}
-        </div>
-      </Card>
+        </Card>
+      )}
 
       <Card title="Pending approvals">
         {error && <Alert variant="error" className="mb-3">{error}</Alert>}
@@ -90,6 +100,7 @@ export default function ApprovalsPanel({ restaurantId }) {
               <li key={r._id} className="flex flex-wrap items-center justify-between gap-2 py-3">
                 <div className="text-sm">
                   <span className="font-semibold">{formatINR(r.amount)}</span>{' '}
+                  {r.paymentMode === 'credit' && <span className="ml-2 rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700">Credit</span>}{' '}
                   <span className="capitalize text-gray-600">{r.type}</span>{' · '}
                   <span className="text-gray-600">{r.category?.name || '—'}</span>{' · '}
                   <span className="text-gray-500">{r.paidTo || '—'} · by {r.spentBy?.name || '—'} · {fmtDate(r.occurredAt)}</span>

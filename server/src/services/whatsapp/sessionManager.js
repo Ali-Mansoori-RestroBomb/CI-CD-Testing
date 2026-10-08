@@ -122,6 +122,11 @@ export class SessionManager extends EventEmitter {
       try { prevSock.ev?.removeAllListeners?.(); prevSock.end?.(); } catch { /* ignore */ }
       this.sockets.delete(instanceKey);
     }
+    // A number sitting at logged_out holds no live session. Any keys still stored for
+    // it are dead (left by a 401 close before that path cleared them) and WhatsApp
+    // refuses them instantly — no QR ever appears. Start the owner's re-link fresh.
+    const current = await WhatsappInstance.findOne({ instanceKey }).select('status').lean();
+    if (current?.status === 'logged_out') await this._forgetSession(instanceKey);
     const { state, saveCreds } = await useMongoAuthState(instanceKey);
     const factory = this.socketFactory || (async (opts) => {
       let version;
@@ -163,6 +168,7 @@ export class SessionManager extends EventEmitter {
             await this._setStatus(instanceKey, 'logged_out', { qr: null });
             this.sockets.delete(instanceKey);
             this._clearReconnect(instanceKey);
+            await this._forgetSession(instanceKey);
             await releaseInstanceLease(instanceKey, this.ownerToken);
           } else if (code === 403) {
             await this._setStatus(instanceKey, 'banned', { qr: null });
@@ -182,6 +188,12 @@ export class SessionManager extends EventEmitter {
         ).catch(() => {});
       }
     });
+  }
+
+  /** Drop a dead session's keys and link date, so the next link shows a fresh QR and restarts warm-up. */
+  async _forgetSession(instanceKey) {
+    await clearMongoAuthState(instanceKey);
+    await WhatsappInstance.updateOne({ instanceKey }, { $set: { linkedAt: null } });
   }
 
   async getStatus(instanceKey) {

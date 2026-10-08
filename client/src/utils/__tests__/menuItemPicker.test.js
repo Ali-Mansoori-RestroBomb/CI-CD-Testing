@@ -35,3 +35,16 @@ describe('menuItemPicker', () => {
     expect(hasOptions(item)).toBe(false);
   });
 });
+
+describe('needsPicker — upsell switched off for this POS', () => {
+  it('a dish whose only option is "Goes well with" adds straight to the cart', () => {
+    const item = { _id: 'x', upsellItemIds: ['y'] };
+    expect(needsPicker(item, () => false)).toBe(true);
+    expect(needsPicker(item, () => false, { upsell: false })).toBe(false);
+  });
+  it('a dish with add-ons still opens the picker', () => {
+    const item = { _id: 'x', upsellItemIds: ['y'], modifierGroups: [{ name: 'Milk' }] };
+    expect(needsPicker(item, () => false, { upsell: false })).toBe(true);
+  });
+});
+

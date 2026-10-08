@@ -36,7 +36,7 @@ beforeEach(async () => {
 });
 
 const ownerReq = (tid, body = {}) => ({
-  user: { groupId: String(groupId), role: 'group_owner', id: String(groupId) },
+  user: { groupId: String(groupId), role: 'group_owner', chainTier: 'owner', id: String(groupId) },
   params: { tid: String(tid) }, body, headers: {},
 });
 function mockRes() {

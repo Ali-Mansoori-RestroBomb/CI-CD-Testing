@@ -7,9 +7,9 @@ import {
   attachBranch,
   updateBranchAccess,
   detachBranch,
-  resetGroupPassword,
 } from '../../api/group.js';
 import GroupMembersPanel from '../../components/chain/GroupMembersPanel.jsx';
+import GroupOwnersPanel from '../../components/chain/GroupOwnersPanel.jsx';
 
 /* ─── Icons (inline SVG, no emoji) ─────────────────────────────────── */
 
@@ -33,15 +33,6 @@ function IconBuilding(props) {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" {...props}>
       <path d="M3 21h18M6 21V5a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v16M9 8h1M9 12h1M9 16h1M14 8h1M14 12h1M14 16h1" />
-    </svg>
-  );
-}
-
-function IconKey(props) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" {...props}>
-      <circle cx="8" cy="15" r="4" />
-      <path d="M10.5 12.5 19 4M17 6l2 2M14.5 8.5l2 2" />
     </svg>
   );
 }
@@ -287,10 +278,6 @@ function AttachBranchControl({ groupId, onAttached }) {
 function GroupDetail({ groupId, onClose, onChanged }) {
   const [detail, setDetail] = useState(null);
   const [error, setError] = useState('');
-  const [resetPassword, setResetPassword] = useState('');
-  const [resetError, setResetError] = useState('');
-  const [resetting, setResetting] = useState(false);
-  const [resetOk, setResetOk] = useState(false);
 
   const refresh = useCallback(() => {
     getGroup(groupId)
@@ -324,22 +311,6 @@ function GroupDetail({ groupId, onClose, onChanged }) {
     }
   };
 
-  const handleResetPassword = async (e) => {
-    e.preventDefault();
-    setResetError('');
-    setResetOk(false);
-    setResetting(true);
-    try {
-      await resetGroupPassword(groupId, resetPassword);
-      setResetPassword('');
-      setResetOk(true);
-    } catch (err) {
-      setResetError(err?.response?.data?.error || 'Failed to reset password');
-    } finally {
-      setResetting(false);
-    }
-  };
-
   return (
     <div className="fixed inset-0 z-50 flex items-stretch justify-end bg-black/30 backdrop-blur-sm" onClick={onClose}>
       <div
@@ -359,12 +330,7 @@ function GroupDetail({ groupId, onClose, onChanged }) {
 
         {detail && (
           <>
-            <div className="mb-6 rounded-md border border-neutral-200 p-3 text-sm">
-              <p className="text-neutral-500">Owner</p>
-              <p className="font-medium">{detail.owner?.name}</p>
-              <p className="text-neutral-500">{detail.owner?.email}</p>
-              <p className="text-neutral-500">{detail.owner?.phone}</p>
-            </div>
+            <GroupOwnersPanel groupId={groupId} owners={detail.owners || []} onChanged={() => { refresh(); onChanged(); }} />
 
             <h3 className="text-sm font-semibold text-neutral-700 mb-2 flex items-center gap-1.5">
               <IconBuilding className="h-4 w-4" /> Branches ({detail.branches?.length || 0})
@@ -405,32 +371,6 @@ function GroupDetail({ groupId, onClose, onChanged }) {
             </ul>
 
             <AttachBranchControl groupId={groupId} onAttached={() => { refresh(); onChanged(); }} />
-
-            <div className="mt-6">
-              <h3 className="text-sm font-semibold text-neutral-700 mb-2 flex items-center gap-1.5">
-                <IconKey className="h-4 w-4" /> Reset owner password
-              </h3>
-              <form onSubmit={handleResetPassword} className="flex items-center gap-2">
-                <input
-                  type="password"
-                  minLength={8}
-                  required
-                  value={resetPassword}
-                  onChange={(e) => setResetPassword(e.target.value)}
-                  placeholder="New password"
-                  className="flex-1 rounded-md border border-neutral-300 bg-transparent px-3 py-2 text-sm"
-                />
-                <button
-                  type="submit"
-                  disabled={resetting}
-                  className="px-3 py-2 text-sm rounded-md bg-orange-500 text-white hover:bg-orange-600 disabled:opacity-50"
-                >
-                  {resetting ? 'Resetting…' : 'Reset'}
-                </button>
-              </form>
-              {resetError && <p className="text-sm text-red-600 mt-1">{resetError}</p>}
-              {resetOk && <p className="text-sm text-green-600 mt-1">Password reset.</p>}
-            </div>
 
             <GroupMembersPanel groupId={groupId} branches={detail.branches || []} />
           </>
@@ -487,7 +427,7 @@ export default function GroupsPage() {
             <thead className="bg-neutral-50">
               <tr>
                 <th className="px-4 py-2 text-left font-medium text-neutral-500">Name</th>
-                <th className="px-4 py-2 text-left font-medium text-neutral-500">Owner email</th>
+                <th className="px-4 py-2 text-left font-medium text-neutral-500">Owners</th>
                 <th className="px-4 py-2 text-left font-medium text-neutral-500">Branches</th>
                 <th className="px-4 py-2 text-left font-medium text-neutral-500">Status</th>
               </tr>
@@ -500,7 +440,7 @@ export default function GroupsPage() {
                   className="cursor-pointer hover:bg-neutral-50"
                 >
                   <td className="px-4 py-2 font-medium text-neutral-900">{g.name}</td>
-                  <td className="px-4 py-2 text-neutral-500">{g.ownerEmail}</td>
+                  <td className="px-4 py-2 text-neutral-500">{g.ownerEmail || '—'}{g.ownerCount > 1 ? ` +${g.ownerCount - 1}` : ''}</td>
                   <td className="px-4 py-2 text-neutral-500">{g.branchCount}</td>
                   <td className="px-4 py-2">
                     <span

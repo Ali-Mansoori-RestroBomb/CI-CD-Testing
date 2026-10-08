@@ -166,7 +166,15 @@ const RestaurantSchema = new Schema(
       avgPrepMinutes: { type: Number, default: 8 },
       upsell: {
         priorityItemIds: { type: [Schema.Types.ObjectId], default: undefined },
+        /** Main switch — off = no upsell anywhere. See utils/upsellSurface.js. */
         enabled: { type: Boolean, default: false },
+        /** Per-place switches under the main one; each only counts while `enabled` is on. */
+        surfaces: {
+          pwa: { type: Boolean, default: true },
+          kiosk: { type: Boolean, default: true },
+          fastPos: { type: Boolean, default: true },
+          flashPos: { type: Boolean, default: true },
+        },
         maxSuggestionsPerOrder: { type: Number, default: 2 },
         aggressiveness: { type: String, enum: ['subtle', 'moderate', 'active'], default: 'moderate' },
         excludedItemIds: { type: [Schema.Types.ObjectId], default: undefined },
@@ -196,6 +204,22 @@ const RestaurantSchema = new Schema(
         default: undefined,
       },
       businessDayStart: { type: String, default: '00:00' },
+      /**
+       * Public business page (<slug>.restrobomb.com) — what a payment gateway's
+       * reviewer (Razorpay) checks before approving the store: contact details and
+       * Terms / Privacy / Refund & Cancellation / Delivery policies. Every policy
+       * left blank shows the standard wording (customer-pwa/src/pages/business/
+       * policyTemplates.js), filled from the store's own name, address and GSTIN.
+       * contactPhone blank = the owner phone already printed on every bill.
+       */
+      businessPage: {
+        contactPhone: { type: String, default: '' },
+        contactEmail: { type: String, default: '' },
+        terms: { type: String, default: '' },
+        privacy: { type: String, default: '' },
+        refund: { type: String, default: '' },
+        delivery: { type: String, default: '' },
+      },
       whatsappOrderAlerts: { type: Boolean, default: false },
       whatsapp: {
         ebillEnabled: { type: Boolean, default: false },
@@ -222,6 +246,18 @@ const RestaurantSchema = new Schema(
         batchItems: { type: Boolean, default: true },
         autoFireBufferMinutes: { type: Number, default: 3 },
         mode: { type: String, enum: ['kds', 'kot_only'], default: 'kds' },
+        /**
+         * Unified kitchen board (flags.unifiedKds) — spec 2026-10-07-unified-kds-design.
+         * batchSameItems is a NEW field on purpose: the old batchItems defaults true
+         * and is stored true on most stores, so reusing it would switch batching on
+         * for everyone the day they move to the new board.
+         */
+        kds: {
+          readyClearMinutes: { type: Number, default: 3, min: 1, max: 60 },
+          batchSameItems: { type: Boolean, default: false },
+          stationSplit: { type: Boolean, default: true },
+          serveStep: { type: Boolean, default: false },
+        },
         stations: {
           type: [{
             name: { type: String, required: true },
@@ -294,6 +330,10 @@ const RestaurantSchema = new Schema(
         // recipe (or its stock-link) hits zero, and flips back when restocked. OFF by
         // default — availability stays manual unless the owner opts in from Settings.
         autoDisableOnZeroStock: { type: Boolean, default: false },
+        // Whether GST paid on purchases is part of an ingredient's cost (spec
+        // 2026-10-05 §5.4). True by default: most restaurants pay 5% GST on
+        // sales without input tax credit, so GST on purchases is a real cost.
+        purchaseGstInCost: { type: Boolean, default: true },
       },
       // Lucky bill: when enabled, every Nth settled bill is auto-discounted 100% (free).
       // `count` is a monotonic running tally; the Nth, 2Nth, … settle is the free one.
@@ -543,8 +583,17 @@ const RestaurantSchema = new Schema(
         type: [{
           _id: false,
           name: { type: String, required: true },
-          type: { type: String, enum: ['flat', 'percent'], default: 'flat' },
+          type: { type: String, enum: ['flat', 'percent', 'slab'], default: 'flat' },
           value: { type: Number, required: true },
+          /**
+           * type 'slab': a fixed amount picked by the item subtotal (Benne Podi's
+           * packaging card, "1–100 → ₹10 … 901–2000 → ₹100"). Sorted by upTo;
+           * see utils/presetCharges.js slabAmount. `value` is 0 for a slab.
+           */
+          slabs: {
+            type: [{ _id: false, upTo: { type: Number, required: true }, amount: { type: Number, required: true } }],
+            default: undefined,
+          },
           autoApplyTo: { type: String, enum: ['none', 'takeaway', 'delivery', 'dine_in', 'all'], default: 'none' },
           enabled: { type: Boolean, default: true },
         }],
@@ -1118,6 +1167,12 @@ const RestaurantSchema = new Schema(
       pickupBoard: { type: Boolean, default: false },
       /** Extended "9 Teas-style" daily cash report: GRAND TOTAL SALE + Float-kept/Cash-to-bank. Per-store opt-in. */
       dailyReportBankOut: { type: Boolean, default: false },
+      /** Supplier credit (udhaar) dues, supplier payments and the purchase ledger.
+       *  Spec: docs/superpowers/specs/2026-10-07-supplier-credit-and-purchase-ledger-design.md */
+      supplierCredit: { type: Boolean, default: false },
+      /** Cash envelope: cash moved out of the drawer at close waits here until
+       *  deposited at the bank. Spec: docs/superpowers/specs/2026-10-07-cash-envelope-design.md */
+      cashEnvelope: { type: Boolean, default: false },
       /** Cutover marker for the v2 inventory rewrite (Slice 2+). Set manually by a human after
        *  reading migrate-inventory-v2.js's report — the migration script itself never sets this.
        *  Its presence is also what migrate-inventory-v2.js's runMigration refuses to re-run against. */
@@ -1206,6 +1261,12 @@ const RestaurantSchema = new Schema(
        */
       tvKds: { type: Boolean, default: false },
       /**
+       * One kitchen board for every store (spec 2026-10-07-unified-kds-design):
+       * card per order, item taps, self-clearing Ready strip, options in
+       * settings.kitchen.kds. OFF everywhere by default — Sip & Kush first.
+       */
+      unifiedKds: { type: Boolean, default: false },
+      /**
        * The daily register (Slice 4 of the inventory v2 rewrite) ships DARK —
        * spec §5.3. A second gate on top of `inventoryV2`: purchase orders,
        * Suppliers and this register are enabled per outlet, because shipping
@@ -1222,6 +1283,12 @@ const RestaurantSchema = new Schema(
        * requireInventoryV2 for that reason, and it is not enforced here.
        */
       purchasingV2: { type: Boolean, default: false },
+      /**
+       * Supplier bills on inventory v2 (spec 2026-10-05 §9): add/upload/post/void
+       * bills, attach a bill on PO receive. Ships DARK. Requires inventoryV2;
+       * requireSupplierBillsV2 is mounted after requireInventoryV2 for that reason.
+       */
+      supplierBillsV2: { type: Boolean, default: false },
       /** Operations processes: the Ops tab, its builder and daily runs. Per-store opt-in. */
       ops: { type: Boolean, default: false },
       /** The LAN hub (offline Phase 2). Off everywhere until switched on per outlet —

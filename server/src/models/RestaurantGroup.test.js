@@ -3,12 +3,11 @@ import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import RestaurantGroup from './RestaurantGroup.js';
 
-test('RestaurantGroup requires name and owner fields', () => {
+test('name is required; the legacy owner is optional', () => {
   const g = new RestaurantGroup({});
   const err = g.validateSync();
-  assert.ok(err.errors.name, 'name required');
-  assert.ok(err.errors['owner.email'], 'owner.email required');
-  assert.ok(err.errors['owner.passwordHash'], 'owner.passwordHash required');
+  assert.ok(err.errors.name, 'name is required');
+  assert.equal(err.errors['owner.email'], undefined, 'the legacy owner is optional');
 });
 
 test('branches.access defaults to full and enforces enum', () => {

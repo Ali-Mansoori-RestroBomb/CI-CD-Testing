@@ -29,10 +29,12 @@ import {
 import { TENDER_METHODS } from '../utils/paymentTender.js';
 import { isValidPhone, isValidCustomerName } from '../utils/phone.js';
 import { resolveIntake } from '../utils/intake.js';
+import { autoPresetCharges } from '../utils/presetCharges.js';
 import { printOrderKOT, buildEscPosKOT } from '../services/kot.service.js';
 import { BILL_KEY } from '../utils/printerRoles.js';
 import { sendPushForOrder, getOrderPushContext } from '../services/push.service.js';
 import { sendOrderWhatsApp } from '../services/whatsapp.service.js';
+import { computePreparingEta, sendStatusTransitionAlerts } from '../services/orderStatusEffects.js';
 import { buildOrderInvoiceBuffer } from '../services/whatsapp/orderInvoice.js';
 import { sendEbillWhatsApp } from '../services/whatsapp/ebillDelivery.js';
 import { dispatchDeliveryOrder } from '../services/deliveryDispatch.service.js';
@@ -77,6 +79,7 @@ import { recordRedemption } from '../services/offerRedemption.service.js';
 import { resolveZonePrice, resolveModifierPriceAdjust } from '../utils/zonePrice.js';
 import { createNotification, orderNotificationType } from '../services/notification.service.js';
 import { emitToBoards } from '../sockets/rooms.js';
+import { isUnifiedKds, unifiedKitchenOrders, unifiedBoardStatusClause } from '../services/kds/kdsBoard.js';
 
 const VALID_STATUSES = [
   'payment_pending',
@@ -689,12 +692,22 @@ export async function createOrder(req, res, next) {
     // only chance to apply tax — a kiosk order used to be charged, and reported, net.
     // Loyalty redemption rides in as a flat manual discount so it reduces the taxable
     // base exactly as it does at settle. Delivery fee stays outside the taxable base.
+    // Auto-applied preset charges ("Packaging 10%" on takeaway). Kiosk only for now:
+    // the kiosk cart quotes them (kioskTotals.js), so the order matches what the
+    // customer was shown. The phone app (self-order QR, online) adds its own totals
+    // without them, so adding them there first needs that cart updated too.
+    const intake = resolveIntake(req.body?.intake, { isCounter, isDelivery });
+    const orderCharges = intake === 'kiosk' && isCounter
+      ? autoPresetCharges(settings.charges, isTakeawayBody === true ? 'takeaway' : 'dine_in', subtotal)
+      : [];
+
     const creationBill = computeSessionBill(
       loyaltyRedeemAmount > 0
         ? { manualDiscount: { discountType: 'fixed', value: loyaltyRedeemAmount } }
         : {},
       [{
         items: orderItems,
+        ...(orderCharges.length ? { charges: orderCharges } : {}),
         ...(appliedOffer ? { appliedOffer } : {}),
         ...(appliedCombos?.length ? { appliedCombos } : {}),
       }],
@@ -726,7 +739,7 @@ export async function createOrder(req, res, next) {
     const orderData = {
       restaurantId,
       orderType: isCounter ? 'counter' : isDelivery ? 'delivery' : 'dine_in',
-      intake: resolveIntake(req.body?.intake, { isCounter, isDelivery }),
+      intake,
       source: orderSource,
       tableId: table?._id,
       tableNumber: table?.tableNumber,
@@ -741,6 +754,7 @@ export async function createOrder(req, res, next) {
       deliveryCharge,
       total,
       discountAmount: creationDiscount,
+      ...(orderCharges.length ? { charges: orderCharges, roundOff: creationBill.roundOff } : {}),
       ...(appliedOffer && { appliedOffer }),
       ...(appliedCombos && appliedCombos.length > 0 && { appliedCombos }),
       status: initialStatus,
@@ -1177,13 +1191,7 @@ export async function createManualOrder(req, res, next) {
 
     // Phase 3: assemble extra charges (auto-applied presets + ad-hoc), compute round-off.
     const orderTypeForCharge = isDelivery ? 'delivery' : (isCounter ? 'takeaway' : 'dine_in');
-    const presetCharges = (restaurant.settings?.charges || [])
-      .filter((c) => c.enabled !== false && (c.autoApplyTo === 'all' || c.autoApplyTo === orderTypeForCharge))
-      .map((c) => ({
-        name: c.name,
-        amount: c.type === 'percent' ? Math.round(subtotal * (Number(c.value) || 0)) / 100 : (Number(c.value) || 0),
-        source: 'preset',
-      }));
+    const presetCharges = autoPresetCharges(restaurant.settings?.charges, orderTypeForCharge, subtotal);
     const adhocCharges = Array.isArray(req.body?.charges)
       ? req.body.charges
           .filter((c) => c && typeof c.name === 'string' && c.name.trim() && Number(c.amount) > 0)
@@ -1922,6 +1930,11 @@ function computeRailScore(order, now, activeTableNumbers) {
 
 const CAFE_MAKE_NEXT_SINGLES_CAP = 8;
 
+// The unified-KDS client never sends `limit`/`skip` — there is no pager on that board,
+// only a server-side ready-clear. Without this, the default page size (25) would drop
+// tickets past #25 off a busy store's board, silently, with no symptom but a missing card.
+const UNIFIED_KDS_BOARD_CAP = 200;
+
 /**
  * Build cafe "Make Next" view: batch identical items across orders, then single-order cards, then queued.
  * Only includes items where preparedQty < quantity. Used when segment === 'cafe' or settings.kitchen.cafeMode.
@@ -2124,8 +2137,30 @@ export async function listOrders(req, res, next) {
       ];
     }
 
-    const parsedLimit = Math.min(Number(limit) || 25, 100);
-    const parsedSkip = Math.max(Number(skip) || 0, 0);
+    // Read once, early, for the kitchen view: isUnifiedKds decides the page size below
+    // (before the orders query runs), and the same doc is reused further down instead
+    // of a second lookup for cafe/segment/stations.
+    let kitchenRestaurant = null;
+    if (view === 'kitchen') {
+      kitchenRestaurant = await Restaurant.findById(restaurantId)
+        // batchItems has to be in the projection or it reads undefined here and the
+        // owner's switch silently does nothing — the same shape of bug that dropped
+        // the UPI QR off printed bills.
+        .select('segment flags.unifiedKds settings.kitchen.cafeMode settings.kitchen.batchItems settings.kitchen.kds settings.kitchen.stations')
+        .lean();
+    }
+    const isUnifiedBoard = isUnifiedKds(kitchenRestaurant);
+    if (isUnifiedBoard) {
+      // The board's own statuses + the ready clear go into the query (not just the
+      // post-filter below), so cleared ready orders are never read and can never
+      // fill the 200-order cap ahead of a live ticket. $and, not a top-level $or:
+      // `filter` may already own an $or (search) or $and (tender).
+      delete filter.status;
+      filter.$and = (filter.$and || []).concat([unifiedBoardStatusClause(kitchenRestaurant)]);
+    }
+
+    const parsedLimit = isUnifiedBoard ? UNIFIED_KDS_BOARD_CAP : Math.min(Number(limit) || 25, 100);
+    const parsedSkip = isUnifiedBoard ? 0 : Math.max(Number(skip) || 0, 0);
 
     const sortOrderRaw = String(req.query.sortOrder || '').toLowerCase();
     const sortDir = sortOrderRaw === 'asc' || sortOrderRaw === '1' ? 1 : -1;
@@ -2279,6 +2314,12 @@ export async function listOrders(req, res, next) {
           .sort({ createdAt: sortDir })
           .lean()
         : [];
+    } else if (isUnifiedBoard) {
+      // No countDocuments: the unified board answers `total = board.length` below.
+      orders = await Order.find(filter)
+        .sort({ createdAt: sortDir })
+        .limit(parsedLimit)
+        .lean();
     } else {
       [orders, total] = await Promise.all([
         Order.find(filter)
@@ -2296,33 +2337,33 @@ export async function listOrders(req, res, next) {
       // a station got every order back unfiltered — and those kitchens have
       // stations too (coffee counter, food counter, dessert station).
       //
-      // Loaded here rather than up top: only a board that actually picked a station
-      // pays for the lookup, and 'All' is the default on every screen.
-      const stationDoc = await Restaurant.findById(restaurantId)
+      // The kitchen view already loaded the restaurant (with settings.kitchen.stations
+      // in its projection) up top — reuse it; only fall back to a lookup if that
+      // read came back empty.
+      const stationDoc = kitchenRestaurant || await Restaurant.findById(restaurantId)
         .select('settings.kitchen.stations')
         .lean();
       const stations = stationDoc?.settings?.kitchen?.stations || [];
       orders = orders.filter((o) => orderMatchesStation(o, station, stations));
     }
 
-    if (view === 'kitchen' && orders.length > 0) {
-      const hasRail = orders.some((o) => o.waveProgress?.length);
-      orders = hasRail ? sortOrdersByRailPriority(orders) : sortOrdersByKitchenPriority(orders);
-      orders = orders.map(enrichOrderForKitchen);
-
-      const restaurant = await Restaurant.findById(restaurantId)
-        // batchItems has to be in the projection or it reads undefined here and the
-        // owner's switch silently does nothing — the same shape of bug that dropped
-        // the UPI QR off printed bills.
-        .select('segment settings.kitchen.cafeMode settings.kitchen.batchItems')
-        .lean();
-      const isCafe =
-        restaurant?.segment === 'cafe' || restaurant?.segment === 'qsr' || restaurant?.settings?.kitchen?.cafeMode === true;
-      if (isCafe && !hasRail) {
-        const cafeMakeNext = buildCafeMakeNext(orders, {
-          batchItems: restaurant?.settings?.kitchen?.batchItems,
-        });
-        return res.json({ orders, total, ...cafeMakeNext });
+    if (view === 'kitchen') {
+      if (isUnifiedBoard) {
+        // Unified board (spec 2026-10-07): stable oldest-first cards, server-side
+        // ready clear, line stations — no priority re-sort, no cafe batches.
+        const board = unifiedKitchenOrders(orders, kitchenRestaurant).map(enrichOrderForKitchen);
+        return res.json({ orders: board, total: board.length });
+      }
+      if (orders.length > 0) {
+        const hasRail = orders.some((o) => o.waveProgress?.length);
+        orders = hasRail ? sortOrdersByRailPriority(orders) : sortOrdersByKitchenPriority(orders);
+        orders = orders.map(enrichOrderForKitchen);
+        const isCafe =
+          kitchenRestaurant?.segment === 'cafe' || kitchenRestaurant?.segment === 'qsr' || kitchenRestaurant?.settings?.kitchen?.cafeMode === true;
+        if (isCafe && !hasRail) {
+          const cafeMakeNext = buildCafeMakeNext(orders, { batchItems: kitchenRestaurant?.settings?.kitchen?.batchItems });
+          return res.json({ orders, total, ...cafeMakeNext });
+        }
       }
     }
     // Takeaway + delivery tiles show a prep-aware timer — attach each order's prep estimate.
@@ -2860,19 +2901,8 @@ export async function updateOrderStatus(req, res, next) {
     const prevStatus = preUpdateOrder?.status ?? null;
     if (status === 'preparing') {
       update.preparingAt = new Date();
-      if (preUpdateOrder?.items?.length) {
-        const menuItemIds = [...new Set((preUpdateOrder.items || []).map((i) => i.menuItemId).filter(Boolean))];
-        const menuItems = await MenuItem.find({ _id: { $in: menuItemIds }, restaurantId })
-          .select('_id prepTime')
-          .lean();
-        const prepTimeByItem = Object.fromEntries(menuItems.map((m) => [m._id.toString(), m.prepTime ?? 10]));
-        const orderItemsWithPrepTime = (preUpdateOrder.items || []).map((i) => ({
-          menuItemId: i.menuItemId,
-          prepTime: prepTimeByItem[i.menuItemId?.toString()] ?? 10,
-        }));
-        const newEta = await calculateETA(restaurantId, orderItemsWithPrepTime);
-        update.estimatedTime = newEta;
-      }
+      const newEta = await computePreparingEta(restaurantId, preUpdateOrder?.items);
+      if (newEta !== undefined) update.estimatedTime = newEta;
     }
     if (status === 'ready') update.readyAt = new Date();
     if (status === 'served' && req.body.paymentMethod) {
@@ -2962,31 +2992,9 @@ export async function updateOrderStatus(req, res, next) {
     // it needs to block the tap. Exposed so tests can `await res.statusSideEffects`.
     res.statusSideEffects = (async () => {
       try {
-        if (order.status === 'preparing') {
-          const etaMin = order.estimatedTime != null ? Number(order.estimatedTime) : 15;
-          const pushCtxPreparing = await getOrderPushContext(order);
-          sendPushForOrder(order._id, 'Order preparing', `Your order is being prepared. Ready in ~${etaMin} min.`, pushCtxPreparing)
-            .catch((err) => console.error('[push]', err.message));
-          const restaurant = await Restaurant.findById(restaurantId).select('name settings.whatsappOrderAlerts').lean();
-          if (restaurant?.settings?.whatsappOrderAlerts && order.customerPhone) {
-            sendOrderWhatsApp(order.customerPhone, restaurant.name, order.orderNumber, 'preparing', etaMin, order.checkNumber, order.tokenNumber)
-              .catch((err) => console.error('[whatsapp] order alert failed:', err.message));
-          }
-        }
-        if (order.status === 'ready') {
-          const pushCtxReady = await getOrderPushContext(order);
-          const readyTitle = order.tokenNumber ? `Token #${order.tokenNumber} ready!` : 'Order ready';
-          const readyBody = order.orderType === 'counter'
-            ? `Token #${order.tokenNumber || order.orderNumber} is ready! Pick up at counter.`
-            : 'Your order is ready and being prepared to serve.';
-          sendPushForOrder(order._id, readyTitle, readyBody, pushCtxReady)
-            .catch((err) => console.error('[push]', err.message));
-          const restaurant = await Restaurant.findById(restaurantId).select('name settings.whatsappOrderAlerts').lean();
-          if (restaurant?.settings?.whatsappOrderAlerts && order.customerPhone) {
-            sendOrderWhatsApp(order.customerPhone, restaurant.name, order.orderNumber, 'ready', undefined, order.checkNumber, order.tokenNumber)
-              .catch((err) => console.error('[whatsapp] order alert failed:', err.message));
-          }
-        }
+        // Shared with the unified KDS tap routes (kds.controller.js) so the two
+        // can never drift — see services/orderStatusEffects.js.
+        await sendStatusTransitionAlerts(restaurantId, order);
         if (order.status === 'served') {
           let serveBody = 'Tap to see what to try next.';
           try {

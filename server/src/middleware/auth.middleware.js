@@ -89,6 +89,9 @@ export async function authenticate(req, res, next) {
       // returning member — the exact escalation this feature exists to close.
       groupPerms: decoded.groupPerms || [],
       groupMemberId: decoded.groupMemberId || null,
+      // Chain tier (spec 2026-10-04). Without it every owner reads as an
+      // executive — this object is an allow-list, see groupPerms above.
+      chainTier: decoded.chainTier || null,
     };
     next();
   } catch (err) {

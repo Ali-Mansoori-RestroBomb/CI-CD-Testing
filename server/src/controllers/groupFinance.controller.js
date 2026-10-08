@@ -4,11 +4,16 @@ import { buildPnlReport } from '../services/pnl.service.js';
 import { buildGstReportData } from '../services/gstReport.service.js';
 import { computeCashFlow } from '../utils/cashFlow.js';
 import { resolveBranchWindow } from '../utils/branchWindow.js';
+import { dateRangeInTZ } from '../utils/dateRange.js';
 import Expense from '../models/Expense.js';
 import ExpenseCategory from '../models/ExpenseCategory.js';
 import { record, resolveActor } from '../services/chainAudit.service.js';
 import ChainTarget from '../models/ChainTarget.js';
 import { daysInRange, resolveTargets, targetsForRow, combinedTargets } from '../services/chainTarget.service.js';
+import { releaseBill, applyOutletAdvances } from '../services/supplierCredit/supplierCredit.service.js';
+import { isSupplierCredit } from '../services/supplierCredit/flag.js';
+import { headOfficeSupplierOut } from '../services/supplierCredit/supplierCashOut.js';
+import { getEnvelope } from '../services/cashEnvelope/envelope.service.js';
 
 async function loadGroup(req) {
   const groupId = req.user?.groupId;
@@ -138,11 +143,35 @@ export async function getGroupGst(req, res, next) {
 export async function buildCashData(group, { from, to } = {}) {
   from = from ? String(from).trim() : null;
   to = to ? String(to).trim() : null;
+
+  // Head-office window: defaults BOTH ends to today (Asia/Kolkata) when omitted — the
+  // same "today" default resolveBranchWindow applies per branch — so the client's
+  // default call (no from/to) doesn't compare a today-scoped branch total against an
+  // all-time head-office figure. dateRangeInTZ also validates the format (throws a 400
+  // RangeError for anything that isn't YYYY-MM-DD) BEFORE any branch is queried, so a
+  // malformed date 400s the whole request the same way for head office and branches
+  // alike — never an Invalid Date silently reaching headOfficeSupplierOut's $match.
+  const todayYmd = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  const hoStart = dateRangeInTZ(from || todayYmd, 'Asia/Kolkata').start;
+  const hoEnd = dateRangeInTZ(to || todayYmd, 'Asia/Kolkata').end;
+
   const rows = await forEachBranch(group, async (r) => {
     const { start, end } = resolveBranchWindow(r, from, to);
-    return computeCashFlow(r._id, { start, end });
+    const flow = await computeCashFlow(r._id, { start, end });
+    // Only call into the envelope service when this branch actually has both
+    // flags on (the same pair envelope.service's own isEnabled() requires) —
+    // calling it for a flag-off branch would waste a query and, per the
+    // service's own gate, always come back enabled: false anyway.
+    let envelopeBalance = null;
+    if (r.flags?.cashEnvelope && r.flags?.dailyReportBankOut) {
+      const env = await getEnvelope(r._id);
+      envelopeBalance = env.started ? env.balance : null;
+    }
+    return { ...flow, envelopeBalance };
   });
-  const combined = { cashSales: 0, cashOutExpense: 0, cashOutWithdrawal: 0, cashInDeposit: 0, netCash: 0 };
+  const combined = { cashSales: 0, cashOutExpense: 0, cashOutWithdrawal: 0, cashInDeposit: 0, cashOutSupplier: 0, netCash: 0 };
+  let envelopeSum = 0;
+  let anyEnvelope = false;
   const branches = rows.map((row) => {
     const c = row.value;
     const live = !row.error && !!c;
@@ -151,12 +180,22 @@ export async function buildCashData(group, { from, to } = {}) {
       combined.cashOutExpense += c.cashOutExpense || 0;
       combined.cashOutWithdrawal += c.cashOutWithdrawal || 0;
       combined.cashInDeposit += c.cashInDeposit || 0;
+      combined.cashOutSupplier += c.cashOutSupplier || 0;
     }
-    return { restaurantId: row.restaurantId, name: row.name, access: row.access, live, cashSales: r2(c?.cashSales), cashOutExpense: r2(c?.cashOutExpense), cashOutWithdrawal: r2(c?.cashOutWithdrawal), cashInDeposit: r2(c?.cashInDeposit), netCash: r2(c?.netCash) };
+    const envelopeBalance = (live && c?.envelopeBalance != null) ? r2(c.envelopeBalance) : null;
+    if (envelopeBalance != null) { anyEnvelope = true; envelopeSum += envelopeBalance; }
+    return { restaurantId: row.restaurantId, name: row.name, access: row.access, live, cashSales: r2(c?.cashSales), cashOutExpense: r2(c?.cashOutExpense), cashOutWithdrawal: r2(c?.cashOutWithdrawal), cashInDeposit: r2(c?.cashInDeposit), cashOutSupplier: r2(c?.cashOutSupplier), netCash: r2(c?.netCash), envelopeBalance };
   });
   for (const k of Object.keys(combined)) combined[k] = r2(combined[k]);
-  combined.netCash = r2(combined.cashSales + combined.cashInDeposit - combined.cashOutExpense - combined.cashOutWithdrawal);
-  return { range: { from, to }, combined, branches };
+  combined.netCash = r2(combined.cashSales + combined.cashInDeposit - combined.cashOutExpense - combined.cashOutWithdrawal - combined.cashOutSupplier);
+  // Sum of non-null branch envelope balances, or null when every branch is null
+  // (flag off everywhere, or on but never started) — same "present vs. not"
+  // shape the client uses to decide whether to show the column at all.
+  combined.envelopeBalance = anyEnvelope ? r2(envelopeSum) : null;
+
+  // Head-office supplier payments (groupId-scoped) are not part of any branch's netCash.
+  const headOffice = await headOfficeSupplierOut(group._id, { from: hoStart, to: hoEnd });
+  return { range: { from, to }, combined, branches, headOffice };
 }
 
 export async function getGroupCash(req, res, next) {
@@ -186,6 +225,7 @@ export async function getGroupApprovals(req, res, next) {
         id: String(e._id),
         amount: e.amount,
         type: e.type,
+        isCredit: e.type === 'expense' && e.paymentMode === 'credit',
         subCategory: e.subCategory || '',
         categoryName: e.category ? (catById.get(String(e.category)) || null) : null,
         paidTo: e.paidTo || '',
@@ -252,6 +292,15 @@ export async function actGroupApproval(req, res, next) {
       { new: true }
     );
     if (!expense) return res.status(404).json({ error: 'Pending expense not found.' });
+
+    if (action === 'reject' && expense.type === 'expense' && expense.paymentMode === 'credit') {
+      try { await releaseBill(String(expense._id)); } catch (e) { console.error('[supplierCredit] release on chain reject failed:', e.message); }
+    }
+    if (action === 'approve' && expense.type === 'expense' && expense.paymentMode === 'credit' && expense.supplierId
+      && await isSupplierCredit(rid)) {
+      // The bill just became payable — spend this outlet supplier's open advance on it (best-effort).
+      await applyOutletAdvances({ restaurantId: rid, supplierId: String(expense.supplierId) });
+    }
 
     await record(req, {
       groupId: req.user.groupId,

@@ -74,34 +74,54 @@ const runGate = (user) => {
 };
 
 describe('requireChainOwner', () => {
-  test('the chain owner passes', () => {
-    assert.equal(runGate({ role: 'group_owner', groupId: 'g1' }).passed, true);
+  test('an owner console token passes', () => {
+    assert.equal(runGate({ role: 'group_owner', groupId: 'g1', chainTier: 'owner' }).passed, true);
+  });
+
+  test('an owner inside a branch passes, even though it carries groupMemberId', () => {
+    assert.equal(runGate({
+      role: 'owner', groupId: 'g1', actingAs: 'group', restaurantId: 'r1', groupMemberId: 'o1', chainTier: 'owner',
+    }).passed, true);
+  });
+
+  test('a pre-deploy owner token with no chainTier is refused', () => {
+    const r = runGate({ role: 'group_owner', groupId: 'g1' });
+    assert.equal(r.passed, false);
+    assert.equal(r.code, 403);
+    assert.equal(runGate({ role: 'owner', groupId: 'g1', actingAs: 'group', restaurantId: 'r1' }).passed, false);
   });
 
   test('a console-session executive is refused', () => {
-    const r = runGate({ role: 'group_member', groupId: 'g1', groupPerms: ['overview', 'finance'] });
+    const r = runGate({ role: 'group_member', groupId: 'g1', chainTier: 'member', groupPerms: ['overview', 'finance'] });
     assert.equal(r.passed, false);
     assert.equal(r.code, 403);
   });
 
-  test('an executive INSIDE a branch is refused', () => {
-    // Their role is now 'custom' (or 'owner' for a CEO), not 'group_member' —
-    // a role-only check would wave this straight through.
-    assert.equal(runGate({ role: 'custom', groupId: 'g1', groupMemberId: 'm1', actingAs: 'group' }).passed, false);
-    assert.equal(runGate({ role: 'owner', groupId: 'g1', groupMemberId: 'm1', actingAs: 'group' }).passed, false);
+  test('an executive INSIDE a branch is refused, including the CEO preset whose branch role is owner', () => {
+    assert.equal(runGate({ role: 'custom', groupId: 'g1', groupMemberId: 'm1', actingAs: 'group', chainTier: 'member' }).passed, false);
+    assert.equal(runGate({ role: 'owner', groupId: 'g1', groupMemberId: 'm1', actingAs: 'group', chainTier: 'member' }).passed, false);
   });
 
-  test('the OWNER acting inside a branch still passes', () => {
-    // The mirror of the executive-in-branch case above, and the shape
-    // enterBranch actually mints for the chain owner: role 'owner',
-    // actingAs 'group', groupId set, and crucially NO groupMemberId. If the
-    // classifier ever widened to "anyone in a branch", the owner would lose
-    // their own Team screen the moment they visited a branch.
-    assert.equal(runGate({ role: 'owner', groupId: 'g1', actingAs: 'group', restaurantId: 'r1' }).passed, true);
+  test('chainTier owner without a groupId is refused', () => {
+    assert.equal(runGate({ role: 'owner', restaurantId: 'r1', chainTier: 'owner' }).passed, false);
   });
 
   test('a non-chain identity is refused', () => {
     assert.equal(runGate({ role: 'owner', restaurantId: 'r1' }).passed, false);
     assert.equal(runGate(undefined).passed, false);
+  });
+});
+
+describe('chain tier classifiers', () => {
+  test('isChainOwner and isChainMember partition every token with a groupId', async () => {
+    const { isChainOwner, isChainMember } = await import('../middleware/groupPermissions.middleware.js');
+    const owner = { groupId: 'g', chainTier: 'owner' };
+    const exec = { groupId: 'g', chainTier: 'member' };
+    const legacy = { groupId: 'g', role: 'group_owner' };
+    assert.deepEqual([isChainOwner(owner), isChainMember(owner)], [true, false]);
+    assert.deepEqual([isChainOwner(exec), isChainMember(exec)], [false, true]);
+    assert.deepEqual([isChainOwner(legacy), isChainMember(legacy)], [false, true], 'no tier fails closed onto the tick layer');
+    assert.deepEqual([isChainOwner({ role: 'owner' }), isChainMember({ role: 'owner' })], [false, false]);
+    assert.deepEqual([isChainOwner(undefined), isChainMember(undefined)], [false, false]);
   });
 });

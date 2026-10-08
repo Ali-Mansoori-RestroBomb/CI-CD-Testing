@@ -36,7 +36,7 @@ import UsualSheet from './screens/UsualSheet.jsx';
 import { useKioskCart } from './useKioskCart.js';
 import { useKioskConfig } from './useKioskConfig.js';
 import { useKioskMenu } from './useKioskMenu.js';
-import { kioskBillTotals } from './kioskTotals.js';
+import { kioskBillTotals, kioskPresetCharges } from './kioskTotals.js';
 import ExitPinOverlay from './ExitPinOverlay.jsx';
 import './kiosk-theme.css';
 import AttractScreen from './screens/AttractScreen.jsx';
@@ -170,14 +170,21 @@ export default function KioskApp({ mode = 'tablet' }) {
   // What the customer actually owes — GST-inclusive, matching the total the server
   // stores on the order. The payment screens used to quote cart.total (pre-tax), so
   // with GST configured they asked for less than the bill came to.
+  // Preset charges the server adds to this order by itself ("Packaging 10%" on
+  // takeaway) — quoted here so the customer pays what the bill will say.
+  const presetCharges = useMemo(
+    () => kioskPresetCharges(menu.autoCharges, orderType === 'takeaway', cart.total),
+    [menu.autoCharges, orderType, cart.total],
+  );
+
   const payableTotal = useMemo(() => {
     const redeemAmount = redeemOn && loyalty
       ? redeemPreview(loyalty.points, cart.total, loyalty.perPoint, loyalty.min).amount
       : 0;
     return kioskBillTotals({
-      subtotal: cart.total, redeemAmount, tip, gstRatePercent: menu.gstRatePercent,
+      subtotal: cart.total, redeemAmount, tip, gstRatePercent: menu.gstRatePercent, charges: presetCharges,
     }).grandTotal;
-  }, [cart.total, redeemOn, loyalty, tip, menu.gstRatePercent]);
+  }, [cart.total, redeemOn, loyalty, tip, menu.gstRatePercent, presetCharges]);
 
   // Guards PaymentScreen's auto-invoked onCounter/onSelfPay against firing
   // twice (e.g. React StrictMode's double effect-mount). Reset synchronously
@@ -366,7 +373,7 @@ export default function KioskApp({ mode = 'tablet' }) {
   useEffect(() => {
     if (stage !== 'cart' || !restaurantId || cartIds.length === 0) { setUpsell([]); return; }
     let cancelled = false;
-    getUpsellCheckoutSuggestions(restaurantId, cartIds)
+    getUpsellCheckoutSuggestions(restaurantId, cartIds, 'kiosk')
       .then((list) => { if (!cancelled) setUpsell(Array.isArray(list) ? list : []); })
       .catch(() => { if (!cancelled) setUpsell([]); });
     return () => { cancelled = true; };
@@ -854,6 +861,7 @@ export default function KioskApp({ mode = 'tablet' }) {
           onToggleRedeem={setRedeemOn}
           onIdentify={() => { setUsualMsg(''); setUsualPrompt(true); }}
           gstRatePercent={menu.gstRatePercent}
+          charges={presetCharges}
         />
       );
       break;

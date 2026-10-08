@@ -28,7 +28,7 @@ beforeEach(async () => {
 });
 
 const asOwner = (extra = {}) => ({
-  user: { id: String(group._id), role: 'group_owner', groupId: String(group._id) },
+  user: { id: String(group._id), role: 'group_owner', chainTier: 'owner', groupId: String(group._id) },
   params: { id: String(group._id) }, body: {}, ...extra,
 });
 

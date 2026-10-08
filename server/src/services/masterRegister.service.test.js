@@ -220,4 +220,15 @@ describe('masterRegister.service — core ledger', () => {
     assert.equal(d10.flags.floatGap, -2500);
     assert.equal(out.statement.cashAudit.floatBreaks, 1);
   });
+  test('paid to suppliers comes from each saved drawer close', async () => {
+    await ShiftReport.create({ restaurantId: rid, shiftDate: at(5), openedAt: at(5, 3), closedAt: at(5, 12), closedByName: 'R', openingFloat: 1000, status: 'closed', paymentSummary: { cash: { expected: 2000, actual: 2000, variance: 0, supplierPayments: 300 } } });
+    await ShiftReport.create({ restaurantId: rid, shiftDate: at(5), openedAt: at(5, 12), closedAt: at(5, 16), closedByName: 'R', openingFloat: 1000, status: 'closed', paymentSummary: { cash: { expected: 1500, actual: 1500, variance: 0, supplierPayments: 200 } } });
+    await ShiftReport.create({ restaurantId: rid, shiftDate: at(6), openedAt: at(6, 3), closedAt: at(6, 16), closedByName: 'R', openingFloat: 1000, status: 'closed', paymentSummary: { cash: { expected: 900, actual: 900, variance: 0 } } });
+    const out = await svc.buildMasterRegister(rid, restaurant, '2026-07');
+    const d5 = out.days.filter((d) => d.date === '2026-07-05');
+    assert.deepEqual(d5.map((d) => d.supplierPayments), [300, 200]); // per close — each is its own drawer
+    assert.equal(out.days.find((d) => d.date === '2026-07-06').supplierPayments, 0);
+    assert.equal(out.days.find((d) => d.date === '2026-07-04').supplierPayments, null); // no close
+    assert.equal(out.statement.out.supplierPayments, 500);
+  });
 });

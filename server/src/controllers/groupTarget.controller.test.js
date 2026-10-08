@@ -39,7 +39,7 @@ beforeEach(async () => {
   groupId = g._id;
 });
 
-const ownerReq = (body = {}) => ({ user: { groupId: String(groupId), role: 'group_owner', id: String(groupId) }, body, params: {}, headers: {} });
+const ownerReq = (body = {}) => ({ user: { groupId: String(groupId), role: 'group_owner', chainTier: 'owner', id: String(groupId) }, body, params: {}, headers: {} });
 // A real ObjectId, not the literal 'm1' — resolveActor's fallback (no matching
 // GroupMember doc) still writes this into ObjectId-typed fields on ChainTarget
 // (pending.proposedBy) and ChainAuditLog (actor.id); a non-ObjectId string

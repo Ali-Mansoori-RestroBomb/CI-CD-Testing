@@ -7,10 +7,13 @@ import {
 } from './groupModules.js';
 
 /**
- * The four chain permission keys that govern no mounted route. Computed from
+ * The chain permission keys that govern no mounted route. Computed from
  * the live router by groupModulesGovernance.test.js; hardcoded here so the two
  * files have to agree independently rather than sharing one derivation that
  * could be wrong in both.
+ *
+ * `finance:purchases` left this list once `GET /group/finance/purchases`
+ * (the chain purchase ledger) was mounted — the key now governs a real route.
  */
 const HOLLOW = [
   'marketing:broadcast',

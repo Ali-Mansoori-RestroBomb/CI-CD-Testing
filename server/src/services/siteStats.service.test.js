@@ -25,18 +25,21 @@ const OURS = new mongoose.Types.ObjectId();
 const FIXTURE = new mongoose.Types.ObjectId();
 
 // Raw inserts: these tests are about what gets counted, not Order's validation.
+let seq = 0;
 const orders = (restaurantId, statuses) => Order.collection.insertMany(
-  statuses.map((status) => ({ restaurantId, status, createdAt: new Date() })),
+  // orderNumber is unique per restaurant (an index on the model) — give each one.
+  statuses.map((status) => ({ restaurantId, status, orderNumber: `ORD-T${++seq}`, createdAt: new Date() })),
 );
 
 beforeEach(async () => {
   svc._resetSiteStatsCache();
   await Order.collection.deleteMany({});
   await Restaurant.collection.deleteMany({});
+  // owner.email is unique (an index on the model) — give each tenant one.
   await Restaurant.collection.insertMany([
-    { _id: CUSTOMER, name: 'Sip & Kush' },
-    { _id: OURS, name: 'RestroBomb' },
-    { _id: FIXTURE, name: 'E2E Restaurant 1712' },
+    { _id: CUSTOMER, name: 'Sip & Kush', owner: { email: 'sk@test.local' } },
+    { _id: OURS, name: 'RestroBomb', owner: { email: 'rb@test.local' } },
+    { _id: FIXTURE, name: 'E2E Restaurant 1712', owner: { email: 'e2e@test.local' } },
   ]);
 });
 
