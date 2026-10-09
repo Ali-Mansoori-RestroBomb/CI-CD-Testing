@@ -5,7 +5,7 @@ import ProtectedOwner from '../components/ProtectedOwner.jsx';
 import { RestaurantProvider } from '../context/RestaurantContext.jsx';
 import { PageLoader } from '../components/ui/BrandLoader.jsx';
 import { useWakeLock } from '../hooks/useWakeLock.js';
-import { takeLostPresses } from '../pages/kitchen/unified/kdsHealth.js';
+import { takeLostPresses, startAlivePings } from '../pages/kitchen/unified/kdsHealth.js';
 import { clearKdsDeviceToken } from '../utils/kdsDeviceToken.js';
 
 /** How long to wait before trying the bootstrap again after a network failure. */
@@ -45,6 +45,22 @@ export default function KdsDeviceLayout() {
   useWakeLock(); // a board that sleeps mid-service is the failure this feature exists to avoid
   const [restaurant, setRestaurant] = useState(null);
   const [removed, setRemoved] = useState(false);
+  const [offline, setOffline] = useState(typeof navigator !== 'undefined' && navigator.onLine === false);
+
+  // Runs from mount, before any bootstrap lands: the TV shell must keep getting
+  // pings while the page waits for wifi, or it would reload-loop a healthy board.
+  useEffect(() => {
+    const on = () => setOffline(false);
+    const off = () => setOffline(true);
+    window.addEventListener('online', on);
+    window.addEventListener('offline', off);
+    const stop = startAlivePings({ state: () => ({ online: navigator.onLine !== false }) });
+    return () => {
+      window.removeEventListener('online', on);
+      window.removeEventListener('offline', off);
+      stop();
+    };
+  }, []);
 
   useEffect(() => {
     let timer = null;
@@ -63,6 +79,7 @@ export default function KdsDeviceLayout() {
       axios.get('/kds/bootstrap', { params: lost ? { lost } : undefined })
         .then(({ data }) => {
           if (stopped) return;
+          setOffline(false);
           setRestaurant(data);
           timer = setTimeout(read, POLL_MS);
         })
@@ -86,6 +103,7 @@ export default function KdsDeviceLayout() {
             setRemoved(true);
             return;
           }
+          if (!err?.response) setOffline(true);
           // Otherwise the network — a TV routinely boots before the wifi comes up.
           timer = setTimeout(read, RETRY_MS);
         });
@@ -129,6 +147,12 @@ export default function KdsDeviceLayout() {
         <div className="px-[5vw] py-[5vh]">
           <Outlet />
         </div>
+        {offline && (
+          <div role="status" className="fixed inset-0 z-[60] flex flex-col items-center justify-center gap-3 bg-gray-900/90 text-center text-white">
+            <p className="text-4xl font-semibold">Offline — reconnecting</p>
+            <p className="text-lg text-gray-300">Taps will not save until the connection is back.</p>
+          </div>
+        )}
       </RestaurantProvider>
     </ProtectedOwner>
   );

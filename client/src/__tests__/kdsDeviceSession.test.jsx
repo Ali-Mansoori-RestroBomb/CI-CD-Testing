@@ -31,6 +31,7 @@ vi.mock('socket.io-client', () => ({
 import { io } from 'socket.io-client';
 import axiosInstance from '../api/axiosInstance.js';
 import { useAuthStore } from '../store/authStore.js';
+import { useConnectionStore } from '../store/connectionStore.js';
 import {
   KDS_DEVICE_TOKEN_KEY,
   captureKdsDeviceToken,
@@ -431,6 +432,44 @@ describe('KdsDeviceLayout', () => {
     renderDeviceLayout();
 
     await waitFor(() => expect(request).toHaveBeenCalledWith('screen'));
+  });
+
+  it('shows the offline overlay when the browser goes offline and hides it when back', async () => {
+    pairScreen();
+    reply = (config) => (config.url === '/kds/bootstrap'
+      ? { status: 200, data: BOOTSTRAP }
+      : { status: 200, data: {} });
+
+    renderDeviceLayout();
+    await waitFor(() => expect(screen.getByText('board:Test Kitchen/kds')).toBeInTheDocument());
+
+    try {
+      act(() => { window.dispatchEvent(new Event('offline')); });
+      expect(await screen.findByText('Offline — reconnecting')).toBeInTheDocument();
+      act(() => { window.dispatchEvent(new Event('online')); });
+      await waitFor(() => expect(screen.queryByText('Offline — reconnecting')).toBeNull());
+    } finally {
+      // The module-level connection store also listens for 'offline' and would make
+      // every later test's requests fail fast.
+      useConnectionStore.setState({ online: true });
+    }
+  });
+
+  it('pings the TV shell even while the first bootstrap has not landed', async () => {
+    pairScreen();
+    const alive = vi.fn();
+    window.RbKds = { alive };
+    reply = (config) => {
+      if (config.url !== '/kds/bootstrap') return { status: 200, data: {} };
+      const e = new Error('Network Error'); e.config = config; return e;
+    };
+    try {
+      renderDeviceLayout();
+      await waitFor(() => expect(alive).toHaveBeenCalled());
+      expect(screen.queryByText(/^board:/)).not.toBeInTheDocument();
+    } finally {
+      delete window.RbKds;
+    }
   });
 
   /**
