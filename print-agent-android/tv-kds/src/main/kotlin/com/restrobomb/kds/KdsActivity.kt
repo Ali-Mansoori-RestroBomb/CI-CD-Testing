@@ -19,6 +19,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import com.restrobomb.kds.databinding.ActivityKdsBinding
 import kotlinx.coroutines.launch
@@ -48,10 +49,16 @@ class KdsActivity : AppCompatActivity() {
     private var offline = false
     private var configLoaded = false
 
-    private val retry = Runnable { binding.webView.loadUrl(boardUrlOrBlank()) }
+    private val retry = Runnable { loadBoard() }
 
-    private fun boardUrlOrBlank(): String = boardUrlValue ?: "about:blank"
     private var boardUrlValue: String? = null
+
+    /** The one place the shell starts a board load (initial, retry, watchdog reload). */
+    private fun loadBoard() {
+        val url = boardUrlValue ?: return
+        mainFrameFailed = false
+        binding.webView.loadUrl(url)
+    }
 
     private val tick = object : Runnable {
         override fun run() {
@@ -59,7 +66,7 @@ class KdsActivity : AppCompatActivity() {
             // no page and no pings, and must not reload or restart in a loop.
             val action = if (offline) Watchdog.Action.NONE else watchdog.tick(SystemClock.elapsedRealtime())
             when (action) {
-                Watchdog.Action.RELOAD -> binding.webView.reload()
+                Watchdog.Action.RELOAD -> loadBoard()
                 Watchdog.Action.RESTART -> { recreate(); return }
                 Watchdog.Action.NONE -> Unit
             }
@@ -109,12 +116,13 @@ class KdsActivity : AppCompatActivity() {
             checkForUpdate(config.serverUrl)
             boardUrlValue = boardUrl(config.serverUrl, config.token)
             configLoaded = true
-            binding.webView.loadUrl(boardUrlValue!!)
+            loadBoard()
             startTick()
         }
     }
 
     private fun startTick() {
+        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
         handler.removeCallbacks(tick)
         watchdog.start(SystemClock.elapsedRealtime())
         handler.postDelayed(tick, 5_000)
@@ -124,11 +132,15 @@ class KdsActivity : AppCompatActivity() {
     // or the TV on another input, a background reload/recreate would be wrong.
     override fun onStart() {
         super.onStart()
-        if (configLoaded) startTick()
+        if (configLoaded) {
+            startTick()
+            if (offline) { handler.removeCallbacks(retry); handler.postDelayed(retry, retryMs) }
+        }
     }
 
     override fun onStop() {
         handler.removeCallbacks(tick)
+        handler.removeCallbacks(retry)
         super.onStop()
     }
 
@@ -157,10 +169,6 @@ class KdsActivity : AppCompatActivity() {
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
         binding.webView.addJavascriptInterface(Bridge(), "RbKds")
         binding.webView.webViewClient = object : WebViewClient() {
-            override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
-                if (url != "about:blank") mainFrameFailed = false
-            }
-
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val url = request?.url?.toString() ?: return true
                 // true = handled = blocked: nothing off the board's origin loads here.
@@ -170,7 +178,9 @@ class KdsActivity : AppCompatActivity() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 // Also fires after a failed load (and for our about:blank); only a clean
                 // finish of the board counts as recovery.
-                if (mainFrameFailed || url == "about:blank") return
+                val server = serverUrl
+                if (mainFrameFailed || url == null || server == null || !isBoardUrl(url, server)) return
+                handler.removeCallbacks(retry)
                 showOffline(false)
                 retryMs = 5_000L
                 watchdog.start(SystemClock.elapsedRealtime())
