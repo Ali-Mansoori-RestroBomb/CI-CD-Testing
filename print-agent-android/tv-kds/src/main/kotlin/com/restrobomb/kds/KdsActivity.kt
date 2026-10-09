@@ -30,7 +30,9 @@ import kotlinx.coroutines.launch
  * (it used to be a Trusted Web Activity, where Chrome owned the page and the app
  * could not see into it). The page feeds a watchdog: it calls RbKds.alive() every
  * 5 s from a timer, so 30 s of silence means its JavaScript has stopped and the
- * board is reloaded, then the activity restarted if that does not help.
+ * board is reloaded, then the activity restarted if that does not help. Before the
+ * first ping of a load (pings start only once the bundle and React have mounted)
+ * the watchdog allows 90 s instead, so a slow box is not reloaded mid-load.
  *
  * BACK opens a host panel — back to the board, unpair, install an update. It never
  * closes the app: the panel is the only route to maintenance from a wall screen,
