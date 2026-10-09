@@ -12,9 +12,13 @@ class WatchdogTest {
         assertEquals(Watchdog.Action.RELOAD, w.tick(30_000))
     }
     @Test fun aliveResetsTheClock() {
-        val w = Watchdog(); w.start(0)
+        // Past the startup grace (first ping at 0), so the 30 s silence rule is live:
+        // without the ping at 25 s this would reload at 30 s.
+        val w = Watchdog(); w.start(0); w.alive(0)
         w.alive(25_000)
-        assertEquals(Watchdog.Action.NONE, w.tick(50_000))
+        assertEquals(Watchdog.Action.NONE, w.tick(30_000))
+        assertEquals(Watchdog.Action.NONE, w.tick(54_999))
+        assertEquals(Watchdog.Action.RELOAD, w.tick(55_000))
     }
     @Test fun reloadOnlyOnceThenRestart() {
         // Round 4: RESTART now waits the startup grace (90 s) after the reload, not 30 s.

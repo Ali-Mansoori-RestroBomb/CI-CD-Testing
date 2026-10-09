@@ -2,6 +2,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- No Kotlin code reads this, but the WebView does: without it Chromium's
+         WebView never registers for network-change notifications, so the page's
+         navigator.onLine and window online/offline events stop tracking the real
+         network - and the board's offline band and early reconnect read
+         (KdsDeviceLayout.jsx) depend on exactly those events. Keep it. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Bring the board back after a power cut. Best-effort — see BootCompletedReceiver. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
