@@ -171,6 +171,47 @@ describe('KDS pairing', () => {
     assert.equal(r.kdsDevices.length, 1, 'one device, not two');
   });
 
+  test('re-pairing the same TV replaces its old row instead of adding a second', async () => {
+    // A TV keeps its deviceId across an unpair; the owner may never have revoked the
+    // old row. Another screen's row must survive untouched.
+    await Restaurant.updateOne({ _id: restaurant._id }, {
+      $push: { kdsDevices: { $each: [
+        { token: 'old-tok', deviceId: 'tv-1', platform: 'android_tv', deviceLabel: 'Old' },
+        { token: 'other-tok', deviceId: 'tv-2', platform: 'android_tv' },
+      ] } },
+    });
+    const started = await request(app).post('/start').send({ deviceLabel: 'Kitchen TV' });
+    const res = await request(app).post('/claim')
+      .send({ code: started.body.shortCode, deviceId: 'tv-1', platform: 'android_tv', appVersion: '1.1.0' });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+
+    const r = await Restaurant.findById(restaurant._id).lean();
+    const tv1 = r.kdsDevices.filter((d) => d.deviceId === 'tv-1');
+    assert.equal(tv1.length, 1, 'one row per deviceId');
+    assert.equal(tv1[0].token, res.body.token, 'the new token replaced the old one');
+    assert.equal(tv1[0].deviceLabel, 'Kitchen TV');
+    assert.equal(tv1[0].version, '1.1.0');
+    assert.equal(tv1[0].screen, 'kitchen');
+    assert.ok(r.kdsDevices.some((d) => d.token === 'other-tok'), 'a different screen is untouched');
+    assert.equal(r.kdsDevices.some((d) => d.token === 'old-tok'), false);
+
+    // The idempotent retry still answers with the same token and adds nothing.
+    const again = await request(app).post('/claim')
+      .send({ code: started.body.shortCode, deviceId: 'tv-1', platform: 'android_tv' });
+    assert.equal(again.body.token, res.body.token);
+    assert.equal((await Restaurant.findById(restaurant._id).lean()).kdsDevices.length, 2);
+  });
+
+  test('a deviceId shaped like a field path is stored literally', async () => {
+    const started = await request(app).post('/start').send({});
+    const res = await request(app).post('/claim')
+      .send({ code: started.body.shortCode, deviceId: '$name', platform: 'android_tv' });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const r = await Restaurant.findById(restaurant._id).lean();
+    assert.equal(r.kdsDevices.length, 1);
+    assert.equal(r.kdsDevices[0].deviceId, '$name');
+  });
+
   test('concurrent claims of one code with different deviceIds: exactly one wins, one device is pushed', async () => {
     const started = await request(app).post('/start').send({ deviceLabel: 'Kitchen TV' });
     const bodyA = { code: started.body.shortCode, deviceId: 'tv-A', platform: 'android_tv' };

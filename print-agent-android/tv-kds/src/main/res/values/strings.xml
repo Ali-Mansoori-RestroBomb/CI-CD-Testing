@@ -1,23 +1,6 @@
 <resources>
     <string name="app_name">RestroBomb KDS</string>
 
-    <!--
-      Digital Asset Links, app side. The site MUST be the origin the board is
-      served from — app.restrobomb.com, which nginx serves client/dist from and
-      proxies /api/ and /socket.io/ through (docs/nginx-restrobomb-example.conf).
-      Change this and you must change BuildConfig.DEFAULT_SERVER_URL and the
-      assetlinks.json hosted on that origin together, or the URL bar comes back.
-    -->
-    <string name="asset_statements" translatable="false">
-        [{
-        \"relation\": [\"delegate_permission/common.handle_all_urls\"],
-        \"target\": {
-        \"namespace\": \"web\",
-        \"site\": \"https://app.restrobomb.com\"
-        }
-        }]
-    </string>
-
     <string name="pairing_title">Pair this kitchen screen</string>
     <!-- The dashboard formats the code with a hyphen (formatShortCode: F2K9XQ -> F2K-9XQ),
          so it shows the operator seven characters. Saying "6-character" here disagrees
@@ -25,17 +8,7 @@
     <string name="pairing_steps">1.  On the dashboard, open Settings → Kitchen screens → Pair a kitchen screen.\n2.  Type the code it shows (like F2K-9XQ) here.</string>
     <string name="code_hint">Code</string>
     <string name="server_url_hint">Server address</string>
-    <!--
-      The field exists for staging and self-hosted outlets, and the honest cost of
-      using it has to be stated where it is used. Digital Asset Links verify this
-      app's signing certificate against .well-known/assetlinks.json on the origin
-      the board is opened from, and asset_statements below names exactly one:
-      https://app.restrobomb.com. Any other address fails verification, so Chrome
-      declines to run a Trusted Web Activity and degrades to a Custom Tab — which
-      means a URL bar across the top of a kitchen wall, permanently. Nothing warns
-      about this at runtime; it just looks like a broken app.
-    -->
-    <string name="server_url_help">Leave this alone unless you were told to change it. The board only runs full-screen on app.restrobomb.com — any other address shows a browser address bar across the top of this screen, permanently.</string>
+    <string name="server_url_help">Leave this alone unless you were told to change it. It is the address of the RestroBomb server this screen connects to.</string>
 
     <!-- %1$s = the published version, e.g. "1.1.0". -->
     <string name="update_available">Install KDS update (%1$s)</string>
@@ -60,9 +33,8 @@
     <string name="rejected_code">%1$s\n\nStart pairing again in the dashboard, then type the new code.</string>
     <string name="rejected_insecure_origin">The server address must start with https://. This app cannot use a plain http:// address — Android blocks it.</string>
 
-    <!-- True both while the board is opening and after someone backs out of it. -->
-    <string name="host_board_running">This screen is paired. The kitchen board runs in the browser.</string>
-    <string name="host_no_browser">This TV has no browser that can show the board. Install Google Chrome from the Play Store, then open this app again.</string>
+    <string name="host_board_running">This screen is paired and showing the kitchen board.</string>
+    <string name="offline_reconnecting">Offline — reconnecting</string>
     <string name="open_board_button">Back to the board</string>
     <string name="unpair_button">Unpair this screen</string>
 </resources>

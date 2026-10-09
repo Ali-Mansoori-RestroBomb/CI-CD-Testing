@@ -10,13 +10,10 @@ plugins {
  * android root — the same file and the same mechanism the print agent already
  * uses (see ../app/build.gradle.kts and ../keystore.properties.example).
  *
- * Unlike the print agent, this module NEEDS release signing to work at all:
- * Digital Asset Links match the APK's signing-certificate SHA-256 against
- * `.well-known/assetlinks.json` on the board's origin. A debug-signed build has
- * a different fingerprint, so the TWA falls back to showing a URL bar.
- *
- * Losing the keystore means a new fingerprint, a new assetlinks.json, and a
- * reinstall on every paired TV.
+ * Unlike the print agent, this module needs release signing: Android only
+ * installs an update over an installed app when the signing certificate
+ * matches, so 1.1 installs over the field 1.0 only with the same keystore.
+ * Losing the keystore means an uninstall and re-pair on every TV.
  */
 val keystorePropsFile = rootProject.file("keystore.properties")
 val keystoreProps = if (keystorePropsFile.exists()) {
@@ -32,8 +29,8 @@ android {
         applicationId = "com.restrobomb.kds"
         minSdk = 24
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
 
         /**
          * The origin the TV talks to, for BOTH the pairing claim
@@ -42,9 +39,7 @@ android {
          * One origin, not two, because that is how the deployment is actually
          * laid out: nginx serves client/dist at app.restrobomb.com and proxies
          * /api/ and /socket.io/ to the API from the same host
-         * (docs/nginx-restrobomb-example.conf). It is also what Digital Asset
-         * Links require — the fingerprint is checked against the origin the TWA
-         * opens, so board and asset-links must share a host.
+         * (docs/nginx-restrobomb-example.conf).
          *
          * Overridable on the pairing screen for staging / self-hosted outlets.
          */
@@ -99,14 +94,6 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.8.4")
     implementation("androidx.datastore:datastore-preferences:1.1.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
-
-    // Trusted Web Activity. androidbrowserhelper is Google's maintained wrapper over
-    // androidx.browser: it binds the CustomTabsService, waits for the session and only
-    // then launches — the sequence a hand-rolled TrustedWebActivityIntentBuilder call
-    // gets subtly wrong (launching before the session binds silently degrades to a
-    // plain Custom Tab, i.e. a URL bar on the wall).
-    implementation("androidx.browser:browser:1.8.0")
-    implementation("com.google.androidbrowserhelper:androidbrowserhelper:2.5.0")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.1")

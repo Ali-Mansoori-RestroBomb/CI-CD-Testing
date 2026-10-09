@@ -1,14 +1,33 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Outlet } from 'react-router-dom';
 import axios from '../api/axiosInstance.js';
 import ProtectedOwner from '../components/ProtectedOwner.jsx';
 import { RestaurantProvider } from '../context/RestaurantContext.jsx';
 import { PageLoader } from '../components/ui/BrandLoader.jsx';
 import { useWakeLock } from '../hooks/useWakeLock.js';
+import { takeLostPresses, startAlivePings } from '../pages/kitchen/unified/kdsHealth.js';
 import { clearKdsDeviceToken } from '../utils/kdsDeviceToken.js';
+import { useConnectionStore } from '../store/connectionStore.js';
 
 /** How long to wait before trying the bootstrap again after a network failure. */
-const RETRY_MS = 15_000;
+const RETRY_MS = 5_000;
+
+/**
+ * Consecutive bootstrap reads with no response before the overlay goes up. One
+ * dropped request (a reset connection, a server restart) says little about the
+ * network, and the board's socket and taps may be fine — showing "offline" on
+ * one miss is how a working board looked broken.
+ */
+const OFFLINE_AFTER_FAILS = 2;
+
+/** Lost-press counts as query params, only the non-zero ones. */
+function lostParams({ replaced = 0, moved = 0, cancel = 0 } = {}) {
+  const p = {};
+  if (replaced) p.lostReplaced = replaced;
+  if (moved) p.lostMoved = moved;
+  if (cancel) p.lostCancel = cancel;
+  return Object.keys(p).length ? p : undefined;
+}
 
 /**
  * How often a healthy screen re-reads its own bootstrap. Three jobs, one request:
@@ -44,10 +63,39 @@ export default function KdsDeviceLayout() {
   useWakeLock(); // a board that sleeps mid-service is the failure this feature exists to avoid
   const [restaurant, setRestaurant] = useState(null);
   const [removed, setRemoved] = useState(false);
+  const [browserOffline, setBrowserOffline] = useState(typeof navigator !== 'undefined' && navigator.onLine === false);
+  const [failStreak, setFailStreak] = useState(0);
+  const storeOnline = useConnectionStore((st) => st.online);
+  /**
+   * Offline when the browser says so, when the app's connection store (its own
+   * /health ping) says so, or after OFFLINE_AFTER_FAILS bootstrap reads in a row
+   * got no response — never on a single miss.
+   */
+  const offline = browserOffline || storeOnline === false || failStreak >= OFFLINE_AFTER_FAILS;
+  const pollNowRef = useRef(null); // set by the bootstrap effect: read again soon
+
+  // Runs from mount, before any bootstrap lands: the TV shell must keep getting
+  // pings while the page waits for wifi, or it would reload-loop a healthy board.
+  // Pings are unconditional — offline or not, the board itself is alive.
+  useEffect(() => {
+    // Either edge moves the next bootstrap read up, so recovery (or noticing the
+    // outage) does not wait for the 60 s cycle.
+    const on = () => { setBrowserOffline(false); setFailStreak(0); pollNowRef.current?.(); };
+    const off = () => { setBrowserOffline(true); pollNowRef.current?.(); };
+    window.addEventListener('online', on);
+    window.addEventListener('offline', off);
+    const stop = startAlivePings({ state: () => ({ online: navigator.onLine !== false }) });
+    return () => {
+      window.removeEventListener('online', on);
+      window.removeEventListener('offline', off);
+      stop();
+    };
+  }, []);
 
   useEffect(() => {
     let timer = null;
     let stopped = false;
+    let inFlight = false;
 
     /**
      * The board's own restaurant read — deliberately NOT `/restaurants/me`, which
@@ -56,13 +104,19 @@ export default function KdsDeviceLayout() {
      * field list and the justification for each field.
      */
     const read = () => {
-      axios.get('/kds/bootstrap')
+      // If this request fails the taken count is lost for the minute: health is a
+      // signal, not an audit.
+      inFlight = true;
+      axios.get('/kds/bootstrap', { params: lostParams(takeLostPresses()) })
         .then(({ data }) => {
+          inFlight = false;
           if (stopped) return;
+          setFailStreak(0);
           setRestaurant(data);
           timer = setTimeout(read, POLL_MS);
         })
         .catch((err) => {
+          inFlight = false;
           if (stopped) return;
           /**
            * This is the ONE 401 that means "this screen was revoked".
@@ -82,13 +136,22 @@ export default function KdsDeviceLayout() {
             setRemoved(true);
             return;
           }
-          // Otherwise the network — a TV routinely boots before the wifi comes up.
+          // No response: the network — a TV routinely boots before the wifi comes up.
+          if (!err?.response) setFailStreak((n) => n + 1);
           timer = setTimeout(read, RETRY_MS);
         });
     };
 
+    // An early read on the window's online/offline edge. A read already in flight
+    // schedules its own successor, so this never doubles up.
+    pollNowRef.current = () => {
+      if (stopped || inFlight) return;
+      clearTimeout(timer);
+      timer = setTimeout(read, 0);
+    };
+
     read();
-    return () => { stopped = true; clearTimeout(timer); };
+    return () => { stopped = true; clearTimeout(timer); pollNowRef.current = null; };
   }, []);
 
   // Unmounting the board takes its socket and its polling down with it, which is
@@ -125,6 +188,17 @@ export default function KdsDeviceLayout() {
         <div className="px-[5vw] py-[5vh]">
           <Outlet />
         </div>
+        {/*
+          A status band, not a blocker: pointer-events-none so every tap still
+          reaches the board. "Offline" here can be wrong (the socket and the tap
+          POSTs may be fine), and a failed tap already says so on its own ticket.
+        */}
+        {offline && (
+          <div role="status" className="pointer-events-none fixed inset-x-0 top-0 z-[60] flex flex-col items-center gap-1 bg-red-700/95 px-4 py-3 text-center text-white shadow-lg">
+            <p className="text-3xl font-semibold">Offline — reconnecting</p>
+            <p className="text-lg text-red-100">The board will catch up when the connection is back. A tap that fails shows on its ticket.</p>
+          </div>
+        )}
       </RestaurantProvider>
     </ProtectedOwner>
   );

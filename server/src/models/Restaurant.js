@@ -1036,6 +1036,26 @@ const RestaurantSchema = new Schema(
          */
         screen: { type: String, enum: ['kitchen', 'pickup'], default: 'kitchen' },
         lastSeenAt: { type: Date },
+        /**
+         * What the screen last reported about itself on /kds/bootstrap (once a
+         * minute). appVersion is null on the 1.0.0 Chrome-hosted app, which does
+         * not identify itself. lostTaps counts presses the board saw start but
+         * never complete (see client pressTracker.js) since lostTapsSince.
+         */
+        health: {
+          appVersion: { type: String, maxlength: 32 },
+          webView: { type: String, maxlength: 16 },
+          lostTaps: { type: Number, default: 0 },
+          // lostTaps split by why the press was lost (pressTracker.js). Their sum
+          // can be below lostTaps: a pre-1.1-web client reports only a total.
+          lostByReason: {
+            replaced: { type: Number, default: 0 },
+            moved: { type: Number, default: 0 },
+            cancel: { type: Number, default: 0 },
+          },
+          lostTapsSince: { type: Date },
+          reportedAt: { type: Date },
+        },
         createdAt: { type: Date, default: Date.now },
       }],
       default: undefined,

@@ -1,5 +1,8 @@
 # Deploying the TV KDS — start to finish
 
+>  **1.1 update (WebView shell, hardware pass PENDING):** 1.1.0 is a WebView shell, not a TWA. It needs no `assetlinks.json` and shows no URL bar by construction; the sections below that cover Digital Asset Links apply to 1.0.0 TVs only. Keep the hosted `assetlinks.json` until no 1.0.0 TV remains. Deploy the web client + server BEFORE publishing the 1.1 APK / setting `PRINT_AGENT_KDS_VERSION=1.1.0`. Release APK must be signed with `print-agent-android/restrobomb-kds.keystore`. The 1.1 pass on real hardware has not been done yet.
+
+
 From a merged `main` to a TV on a kitchen wall. Do the steps in order; several
 of them fail silently if done out of sequence.
 
@@ -84,11 +87,13 @@ put there disappears at the next deploy.
 
 ### 3b. Upload the APK
 
+Deploy order: web client + server first, then upload the APK and set `PRINT_AGENT_KDS_VERSION`/`_URL` (a 1.1 TV on an old client gets no pings and cycles reload/restart). Use `<version>` = `1.1.0` for the current build.
+
 From your Mac, with the version in the filename:
 
 ```bash
 scp print-agent-android/tv-kds/build/outputs/apk/release/tv-kds-release.apk \
-    <prod>:/var/www/restrobomb/downloads/restrobomb-kds-1.0.0.apk
+    <prod>:/var/www/restrobomb/downloads/restrobomb-kds-<version>.apk
 ```
 
 **Never overwrite an existing file.** A TV part-way through a download gets a
@@ -128,7 +133,7 @@ This is the URL a sales rep types into Downloader on the TV. It goes in the
     # Repoint this at each release. The URL itself must NEVER change — it is
     # printed in the install guide and people memorise it.
     location = /tv {
-        return 302 https://app.restrobomb.com/downloads/restrobomb-kds-1.0.0.apk;
+        return 302 https://app.restrobomb.com/downloads/restrobomb-kds-<version>.apk;
     }
 ```
 
@@ -137,7 +142,7 @@ This is the URL a sales rep types into Downloader on the TV. It goes in the
 ```bash
 nginx -t && systemctl reload nginx
 
-curl -sSI https://app.restrobomb.com/downloads/restrobomb-kds-1.0.0.apk | head -3
+curl -sSI https://app.restrobomb.com/downloads/restrobomb-kds-<version>.apk | head -3
 curl -sSI https://restrobomb.com/tv | head -3
 ```
 
@@ -149,8 +154,8 @@ first, and `302` with the right `Location:` on the second.
 On the Node server's env, then restart:
 
 ```
-PRINT_AGENT_KDS_VERSION=1.0.0
-PRINT_AGENT_KDS_URL=https://app.restrobomb.com/downloads/restrobomb-kds-1.0.0.apk
+PRINT_AGENT_KDS_VERSION=<version>   # 1.1.0 for the WebView shell
+PRINT_AGENT_KDS_URL=https://app.restrobomb.com/downloads/restrobomb-kds-<version>.apk
 ```
 
 Point it at the **versioned** file, not `/tv`. A TV must never be redirected to
@@ -218,3 +223,18 @@ No visits.
 makes Android treat it as a different app and refuse to update over the existing
 install — every TV then needs an uninstall, a reinstall, and a re-pair, because
 uninstalling clears the stored device token.
+
+## Rolling back — what you cannot undo once 1.1 TVs are in the field
+
+- **Never roll the web client back past the 1.1 merge (`feat/kds-proper`).** A
+  1.1 TV's watchdog reloads the board after 30 s without a `RbKds.alive()` ping,
+  and restarts it 90 s after a reload that never pings. Only the web client sends
+  those pings, so an older client turns every 1.1 TV into a reload / restart loop
+  for the whole service. Roll back the server alone if you must, or fix forward.
+- **An APK cannot be rolled back over the air.** Android refuses to install a
+  lower `versionCode` over a higher one, so pointing `PRINT_AGENT_KDS_URL` at an
+  older APK does nothing (or fails on the TV). To undo a bad 1.1.x, ship a new
+  1.1.(x+1) with a higher `versionCode` — signed with the same keystore — that
+  carries the fix or the old behaviour.
+- **Keep `client/public/.well-known/assetlinks.json` while any 1.0.0 TV remains.**
+  1.1 ignores it, but a 1.0.0 TV is a TWA: removing the file puts a URL bar on it.

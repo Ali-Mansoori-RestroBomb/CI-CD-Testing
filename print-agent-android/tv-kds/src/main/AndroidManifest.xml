@@ -2,6 +2,12 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- No Kotlin code reads this, but the WebView does: without it Chromium's
+         WebView never registers for network-change notifications, so the page's
+         navigator.onLine and window online/offline events stop tracking the real
+         network - and the board's offline band and early reconnect read
+         (KdsDeviceLayout.jsx) depend on exactly those events. Keep it. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Bring the board back after a power cut. Best-effort — see BootCompletedReceiver. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
@@ -10,32 +16,12 @@
     <!-- required="false" so the same APK also installs on a phone or tablet for QA. -->
     <uses-feature android:name="android.software.leanback" android:required="false" />
 
-    <!--
-      Package visibility (API 30+). Without this query, CustomTabsClient.getPackageName
-      cannot see Chrome, TwaLauncher finds no provider, and the board never opens.
-    -->
-    <queries>
-        <intent>
-            <action android:name="android.support.customtabs.action.CustomTabsService" />
-        </intent>
-    </queries>
-
     <application
         android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"
         android:banner="@drawable/tv_banner"
         android:allowBackup="false"
         android:theme="@style/Theme.RestroBombKds">
-
-        <!--
-          The app's half of Digital Asset Links. Chrome verifies BOTH directions:
-          this statement names the origin, and that origin's
-          /.well-known/assetlinks.json names this package + signing fingerprint.
-          Miss either and the TWA degrades to a Custom Tab with a URL bar.
-        -->
-        <meta-data
-            android:name="asset_statements"
-            android:resource="@string/asset_statements" />
 
         <activity android:name=".PairingActivity" android:exported="true"
             android:screenOrientation="landscape">

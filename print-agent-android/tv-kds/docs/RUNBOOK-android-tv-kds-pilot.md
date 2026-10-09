@@ -9,6 +9,8 @@ Design: `docs/superpowers/specs/2026-08-10-android-tv-kds-design.md` (read the
 The sibling runbook for the print agent is `docs/RUNBOOK-android-print-agent-pilot.md`;
 this one deliberately mirrors its shape.
 
+>  **1.1 update (WebView shell, hardware pass PENDING):** 1.1.0 is a WebView shell, not a TWA. It needs no `assetlinks.json` and shows no URL bar by construction; the sections below that cover Digital Asset Links apply to 1.0.0 TVs only. Keep the hosted `assetlinks.json` until no 1.0.0 TV remains. Deploy the web client + server BEFORE publishing the 1.1 APK / setting `PRINT_AGENT_KDS_VERSION=1.1.0`. Release APK must be signed with `print-agent-android/restrobomb-kds.keystore`. The 1.1 pass on real hardware has not been done yet.
+
 **Nothing here is optional in order.** Steps 1–4 are one-time and must all be
 done *before* the first APK reaches a TV. If you install first and set up asset
 links after, the TV caches a failed verification and you will chase a URL bar
@@ -50,6 +52,8 @@ Lose this keystore and you cannot sign an update that Android will accept over
 an existing install — every paired TV needs an uninstall, a reinstall, **and a
 re-pair**, because uninstalling clears the DataStore that holds the device token.
 For a fleet of wall-mounted screens that is a physical visit each.
+
+First-time setup only (done for 1.0.0). For 1.1 and later, reuse the existing keystore: an update installs in place only when signed with the same key.
 
 ```bash
 cd print-agent-android
@@ -214,9 +218,11 @@ permanent URL bar. The field's helper text says this. Believe it.
 
 ## 4. Upload the APK and wire the update channel
 
+Deploy order: web client + server first, then upload the APK and set `PRINT_AGENT_KDS_VERSION`/`_URL` (a 1.1 TV on an old client gets no pings and cycles reload/restart). Use `<version>` = `1.1.0` for the current build.
+
 ```bash
 aws s3 cp tv-kds/build/outputs/apk/release/tv-kds-release.apk \
-  s3://<your-bucket>/print-agent/restrobomb-kds-1.0.0.apk \
+  s3://<your-bucket>/print-agent/restrobomb-kds-<version>.apk \
   --acl public-read \
   --endpoint-url https://<region>.digitaloceanspaces.com
 ```
@@ -224,8 +230,8 @@ aws s3 cp tv-kds/build/outputs/apk/release/tv-kds-release.apk \
 Then set on the Node server and restart:
 
 ```
-PRINT_AGENT_KDS_VERSION=1.0.0
-PRINT_AGENT_KDS_URL=https://<your-bucket>.<region>.digitaloceanspaces.com/print-agent/restrobomb-kds-1.0.0.apk
+PRINT_AGENT_KDS_VERSION=<version>   # 1.1.0 for the WebView shell
+PRINT_AGENT_KDS_URL=https://<your-bucket>.<region>.digitaloceanspaces.com/print-agent/restrobomb-kds-<version>.apk
 ```
 
 Confirm:

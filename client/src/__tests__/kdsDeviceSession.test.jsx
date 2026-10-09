@@ -31,6 +31,7 @@ vi.mock('socket.io-client', () => ({
 import { io } from 'socket.io-client';
 import axiosInstance from '../api/axiosInstance.js';
 import { useAuthStore } from '../store/authStore.js';
+import { useConnectionStore } from '../store/connectionStore.js';
 import {
   KDS_DEVICE_TOKEN_KEY,
   captureKdsDeviceToken,
@@ -42,6 +43,7 @@ import KdsDeviceLayout from '../layouts/KdsDeviceLayout.jsx';
 import OwnerRoot from '../layouts/OwnerRoot.jsx';
 import { useSocket } from '../hooks/useSocket.js';
 import { useRestaurant } from '../context/RestaurantContext.jsx';
+import { boardTracker, takeLostPresses } from '../pages/kitchen/unified/kdsHealth.js';
 
 const DEVICE_TOKEN = 'kds-device-token-abc';
 const HUMAN = { id: 'u1', role: 'owner', restaurantId: 'r-9', email: 'o@x.com' };
@@ -431,6 +433,130 @@ describe('KdsDeviceLayout', () => {
     renderDeviceLayout();
 
     await waitFor(() => expect(request).toHaveBeenCalledWith('screen'));
+  });
+
+  it('shows the offline overlay when the browser goes offline and hides it when back', async () => {
+    pairScreen();
+    // /health answers like the real server, so the connection store's own ping
+    // (fired on 'online') brings it back online.
+    reply = (config) => {
+      if (config.url === '/kds/bootstrap') return { status: 200, data: BOOTSTRAP };
+      if (config.url === '/health') return { status: 200, data: { server: 'restrobomb' } };
+      return { status: 200, data: {} };
+    };
+
+    renderDeviceLayout();
+    await waitFor(() => expect(screen.getByText('board:Test Kitchen/kds')).toBeInTheDocument());
+
+    try {
+      act(() => { window.dispatchEvent(new Event('offline')); });
+      expect(await screen.findByText('Offline — reconnecting')).toBeInTheDocument();
+      act(() => { window.dispatchEvent(new Event('online')); });
+      await waitFor(() => expect(screen.queryByText('Offline — reconnecting')).toBeNull());
+    } finally {
+      // The module-level connection store also listens for 'offline' and would make
+      // every later test's requests fail fast.
+      useConnectionStore.setState({ online: true });
+    }
+  });
+
+  it('the overlay is a status band that never blocks a tap, and does not claim taps will not save', async () => {
+    pairScreen();
+    reply = (config) => (config.url === '/kds/bootstrap' ? { status: 200, data: BOOTSTRAP } : { status: 200, data: {} });
+    renderDeviceLayout();
+    await waitFor(() => expect(screen.getByText('board:Test Kitchen/kds')).toBeInTheDocument());
+    try {
+      act(() => { window.dispatchEvent(new Event('offline')); });
+      const band = (await screen.findByText('Offline — reconnecting')).closest('[role="status"]');
+      expect(band.className).toContain('pointer-events-none');
+      expect(band.className).not.toContain('inset-0');
+      expect(band.textContent).not.toMatch(/will not save/i);
+    } finally {
+      useConnectionStore.setState({ online: true });
+    }
+  });
+
+  it('window offline schedules an early bootstrap read instead of waiting for the 60 s cycle', async () => {
+    pairScreen();
+    reply = (config) => (config.url === '/kds/bootstrap' ? { status: 200, data: BOOTSTRAP } : { status: 200, data: {} });
+    renderDeviceLayout();
+    await waitFor(() => expect(screen.getByText('board:Test Kitchen/kds')).toBeInTheDocument());
+    // Counted at the request interceptor, not the transport: while the connection
+    // store is offline the app's own interceptor fails the read fast, and that
+    // attempt is exactly the early read being asserted. (Interceptors run
+    // last-registered first, so this one sees every attempt.)
+    let attempts = 0;
+    const id = axiosInstance.interceptors.request.use((config) => {
+      if (config.url === '/kds/bootstrap') attempts += 1;
+      return config;
+    });
+    try {
+      act(() => { window.dispatchEvent(new Event('offline')); });
+      expect(await screen.findByText('Offline — reconnecting')).toBeInTheDocument();
+      await waitFor(() => expect(attempts).toBeGreaterThan(0), { timeout: 2000 });
+    } finally {
+      axiosInstance.interceptors.request.eject(id);
+      useConnectionStore.setState({ online: true });
+    }
+  });
+
+  it('one bootstrap read with no response shows no overlay; two in a row do; a success clears it', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    useConnectionStore.setState({ online: true });
+    pairScreen();
+    let reachable = true;
+    reply = (config) => {
+      if (config.url === '/health') return { status: 200, data: { server: 'restrobomb' } };
+      if (config.url !== '/kds/bootstrap') return { status: 200, data: {} };
+      if (!reachable) { const e = new Error('Network Error'); e.config = config; return e; }
+      return { status: 200, data: BOOTSTRAP };
+    };
+
+    renderDeviceLayout();
+    await waitFor(() => expect(screen.getByText('board:Test Kitchen/kds')).toBeInTheDocument());
+
+    reachable = false;
+    await vi.advanceTimersByTimeAsync(61_000); // the next poll fails, once
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.queryByText('Offline — reconnecting')).toBeNull();
+
+    await vi.advanceTimersByTimeAsync(5_500); // the retry, ~5 s later, fails too
+    expect(await screen.findByText('Offline — reconnecting')).toBeInTheDocument();
+    expect(screen.getByText('board:Test Kitchen/kds')).toBeInTheDocument(); // the board stays
+
+    reachable = true;
+    await vi.advanceTimersByTimeAsync(5_500);
+    await waitFor(() => expect(screen.queryByText('Offline — reconnecting')).toBeNull());
+  });
+
+  it('sends lost presses by reason, only the non-zero ones', async () => {
+    pairScreen();
+    reply = (config) => (config.url === '/kds/bootstrap' ? { status: 200, data: BOOTSTRAP } : { status: 200, data: {} });
+    takeLostPresses();
+    boardTracker.down('a', 0, 0, 0);
+    boardTracker.down('b', 0, 0, 1); // a: replaced
+    boardTracker.cancel('b', 2);     // b: cancel
+    renderDeviceLayout();
+    await waitFor(() => expect(screen.getByText('board:Test Kitchen/kds')).toBeInTheDocument());
+    const first = requests.find((c) => c.url === '/kds/bootstrap');
+    expect(first.params).toEqual({ lostReplaced: 1, lostCancel: 1 });
+  });
+
+  it('pings the TV shell even while the first bootstrap has not landed', async () => {
+    pairScreen();
+    const alive = vi.fn();
+    window.RbKds = { alive };
+    reply = (config) => {
+      if (config.url !== '/kds/bootstrap') return { status: 200, data: {} };
+      const e = new Error('Network Error'); e.config = config; return e;
+    };
+    try {
+      renderDeviceLayout();
+      await waitFor(() => expect(alive).toHaveBeenCalled());
+      expect(screen.queryByText(/^board:/)).not.toBeInTheDocument();
+    } finally {
+      delete window.RbKds;
+    }
   });
 
   /**
