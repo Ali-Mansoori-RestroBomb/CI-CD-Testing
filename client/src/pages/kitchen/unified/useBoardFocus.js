@@ -28,19 +28,43 @@ export default function useBoardFocus(containerRef, cardIds) {
     const onKey = (e) => {
       const dir = DIRS[e.key]; if (!dir) return;
       const nav = e.target.closest?.('[data-kds-nav]'); if (!nav) return;
-      const cardEl = nav.closest('[data-kds-card]');
-      if (!cardEl) return; // e.g. the Ready strip: arrows do nothing there
-      const inCard = navIn(cardEl); const i = inCard.indexOf(nav);
-      e.preventDefault();
-      if (dir === 'down' && i < inCard.length - 1) { inCard[i + 1].focus(); return; }
-      if (dir === 'up' && i > 0) { inCard[i - 1].focus(); return; }
+      // preventDefault only when focus really moves, so a dead-end arrow is
+      // left to the browser (scrolling) rather than swallowed.
+      const go = (el) => {
+        if (!el || el === nav) return;
+        e.preventDefault();
+        el.focus();
+        el.scrollIntoView?.({ block: 'nearest' });
+      };
       const cards = [...root.querySelectorAll('[data-kds-card]')];
+      const topBar = [...root.querySelectorAll('[data-kds-nav]:not([disabled])')].filter((el) => !el.closest('[data-kds-card]'));
+      const cardEl = nav.closest('[data-kds-card]');
+      if (!cardEl) {
+        // Top bar: station tabs + Ready strip, one row of controls.
+        const t = topBar.indexOf(nav);
+        if (dir === 'left') go(topBar[t - 1]);
+        else if (dir === 'right') go(topBar[t + 1]);
+        else if (dir === 'down') go(cards.map(navIn).find((l) => l.length)?.[0]);
+        return;
+      }
+      const inCard = navIn(cardEl); const i = inCard.indexOf(nav);
+      if (dir === 'down' && i < inCard.length - 1) { go(inCard[i + 1]); return; }
+      if (dir === 'up' && i > 0) { go(inCard[i - 1]); return; }
       const rects = cards.map((el) => { const r = el.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; });
       const j = nextCardIndex(rects, cards.indexOf(cardEl), dir);
-      if (j == null) return;
-      const target = navIn(cards[j]); if (!target.length) return;
-      (dir === 'up' ? target[target.length - 1] : target[0]).focus();
-      target[0].scrollIntoView?.({ block: 'nearest' });
+      if (j != null) {
+        const target = navIn(cards[j]);
+        if (target.length) go(dir === 'up' ? target[target.length - 1] : target[0]);
+        return;
+      }
+      if (dir === 'up' && i === 0 && topBar.length) {
+        // Nearest top-bar control by horizontal centre; DOM-first when there is no layout.
+        const cx = (el) => { const r = el.getBoundingClientRect(); return r.left + r.width / 2; };
+        const mine = cx(cardEl);
+        let best = topBar[0]; let bestD = Infinity;
+        topBar.forEach((el) => { const d = Math.abs(cx(el) - mine); if (d < bestD) { bestD = d; best = el; } });
+        go(best);
+      }
     };
     root.addEventListener('focusin', onFocus);
     root.addEventListener('keydown', onKey);

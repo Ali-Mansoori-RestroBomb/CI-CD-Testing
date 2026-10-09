@@ -41,7 +41,7 @@ export default function UnifiedBoard({
       {board.stations.length > 0 && (
         <div className="mb-3 flex gap-2" role="tablist">
           {['All', ...board.stations].map((s) => (
-            <button key={s} type="button" role="tab" aria-selected={station === s} onClick={() => setStation(s)}
+            <button key={s} type="button" role="tab" data-kds-nav={`tab:${s}`} aria-selected={station === s} onClick={() => setStation(s)}
               className={`min-h-[56px] rounded-lg px-5 font-semibold focus:outline-none focus-visible:ring-4 focus-visible:ring-primary-400 ${station === s ? 'bg-gray-900 text-white' : 'bg-gray-100 text-gray-800'}`}>
               {s}
             </button>
