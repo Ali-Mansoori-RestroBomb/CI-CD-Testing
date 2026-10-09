@@ -1,0 +1,57 @@
+import { describe, it, expect, vi } from 'vitest';
+import { createPressTracker } from '../pressTracker.js';
+
+describe('pressTracker', () => {
+  it('a press and release on the same identity is a tap, even if the element was replaced', () => {
+    const t = createPressTracker();
+    t.down('o1:0', 100, 100, 0);
+    expect(t.up('o1:0', 110, 104, 300)).toBe(true);
+  });
+  it('release on a different identity is not a tap and counts as lost', () => {
+    const t = createPressTracker();
+    t.down('o1:0', 100, 100, 0);
+    expect(t.up('o1:1', 100, 160, 200)).toBe(false);
+    expect(t.lostCount()).toBe(1);
+  });
+  it('drift beyond the slop is not a tap and counts as lost', () => {
+    const t = createPressTracker({ slopPx: 30 });
+    t.down('o1:0', 100, 100, 0);
+    expect(t.up('o1:0', 140, 100, 200)).toBe(false);
+    expect(t.lostCount()).toBe(1);
+  });
+  it('drift within the slop on a long press is still a tap (no time limit)', () => {
+    const t = createPressTracker();
+    t.down('o1:0', 100, 100, 0);
+    expect(t.up('o1:0', 120, 115, 5000)).toBe(true);
+  });
+  it('one press fires once even with the trailing click', () => {
+    const t = createPressTracker();
+    t.down('o1:0', 0, 0, 0);
+    expect(t.up('o1:0', 0, 0, 100)).toBe(true);
+    expect(t.click('o1:0', 1, 120)).toBe(false);
+  });
+  it('keyboard click fires (detail 0), even right after a pointer tap on the same row', () => {
+    const t = createPressTracker();
+    t.down('o1:0', 0, 0, 0); t.up('o1:0', 0, 0, 100);
+    expect(t.click('o1:0', 0, 150)).toBe(true);
+  });
+  it('a mouse click no pointer press handled still fires', () => {
+    const t = createPressTracker();
+    expect(t.click('o1:0', 1, 1000)).toBe(true);
+  });
+  it('pointercancel counts as lost and calls onLost; a later up is not a tap', () => {
+    const onLost = vi.fn();
+    const t = createPressTracker({ onLost });
+    t.down('o1:0', 0, 0, 0);
+    t.cancel('o1:0', 50);
+    expect(onLost).toHaveBeenCalledWith('cancel');
+    expect(t.up('o1:0', 0, 0, 80)).toBe(false);
+    expect(t.lostCount()).toBe(1);
+  });
+  it('resetLost zeroes the counter', () => {
+    const t = createPressTracker();
+    t.down('a', 0, 0, 0); t.cancel('a', 1);
+    t.resetLost();
+    expect(t.lostCount()).toBe(0);
+  });
+});
