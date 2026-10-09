@@ -20,8 +20,11 @@ export default function PairedScreensList({ devices = [], onRevoke, revokingId, 
   }
   return (
     <ul className="divide-y divide-gray-100">
-      {devices.map((d) => (
-        <li key={d.deviceId} className="flex items-center justify-between gap-3 py-2.5">
+      {/* Index in the key: two rows can share a deviceId (a TV re-paired before
+          the claim replaced its old row), and a duplicate key would make React
+          drop or reuse the wrong row. */}
+      {devices.map((d, i) => (
+        <li key={`${d.deviceId}:${i}`} className="flex items-center justify-between gap-3 py-2.5">
           <span className="min-w-0">
             <span className="text-sm font-medium text-gray-900">{d.deviceLabel}</span>
             <span className="ml-2 text-[12px] text-gray-400">{d.version ? `v${d.version}` : ''}</span>
