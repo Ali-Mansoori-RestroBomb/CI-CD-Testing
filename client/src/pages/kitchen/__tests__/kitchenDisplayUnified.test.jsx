@@ -71,6 +71,21 @@ describe('KitchenDisplay — flags.unifiedKds', () => {
     expect(screen.queryByRole('heading', { name: /make now/i })).toBeNull();
   });
 
+  it('flag on: the board gets a definite height (window bottom minus its top) and hides overflow — the page never scrolls', async () => {
+    restaurantValue = { _id: 'r1', segment: 'cafe', flags: { unifiedKds: true }, settings: {} };
+    axios.get.mockImplementation((url) => {
+      if (String(url).includes('/orders')) {
+        return Promise.resolve({ data: { orders: [UNIFIED_ORDER], batches: [], singles: [], queued: [], doneToday: 0 } });
+      }
+      return Promise.resolve({ data: [] });
+    });
+    renderBoard();
+    await waitFor(() => expect(screen.getByTestId('kds-card-o1')).toBeInTheDocument());
+    const fit = screen.getByTestId('kds-unified-fit');
+    expect(fit.style.height).toBe(`${window.innerHeight}px`);
+    expect(fit.className).toMatch(/overflow-hidden/);
+  });
+
   it('flag on, no open orders: shows the unified board\'s own empty state, not the cafe board', async () => {
     restaurantValue = { _id: 'r1', segment: 'cafe', flags: { unifiedKds: true }, settings: {} };
     axios.get.mockImplementation((url) => {

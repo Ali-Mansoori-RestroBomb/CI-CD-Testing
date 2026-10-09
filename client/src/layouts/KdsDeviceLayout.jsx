@@ -179,13 +179,16 @@ export default function KdsDeviceLayout() {
           screen (`print-agent-android/tv-kds/.../layout/activity_pairing.xml`).
 
           Viewport units rather than Tailwind's fixed scale because overscan is a
-          fraction of the panel, not a number of pixels: 5vw/5vh is 96×54px on a
+          fraction of the panel, not a number of pixels. (Was 5vw/5vh; trimmed to
+          3vw/3vh on 2026-10-09 so the paged unified board's slots hold three item
+          rows on a 960×540 TV — 3% is still inside the action-safe area most
+          panels crop. The original reasoning:) 5vw/5vh is 96×54px on a
           1080p TV, which is Android's own leanback overscan margin (48dp × 27dp at
           xhdpi) expressed in the units the web has. On a desktop browser it lands
           near AppLayout's `p-8`, so a developer opening the board sees roughly
           what a TV does.
         */}
-        <div className="px-[5vw] py-[5vh]">
+        <div className="px-[3vw] py-[3vh]">
           <Outlet />
         </div>
         {/*

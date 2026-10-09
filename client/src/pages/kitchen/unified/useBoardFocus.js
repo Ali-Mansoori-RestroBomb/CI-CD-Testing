@@ -13,17 +13,22 @@ const navIn = (el) => [...el.querySelectorAll('[data-kds-nav]:not([disabled])')]
  * Controls outside cards (the Ready strip and the station tabs, `tab:<name>`) form a top bar:
  * left/right walk it, down enters the first card, up from a card's top row (no card above) jumps to the nearest control by horizontal centre.
  * preventDefault only when focus actually moves.
+ * `suspended` turns restoration off while an overlay holds focus.
+ * Left/Right with no card that way calls `onEdge(dir, cardId)`; the board flips
+ * the page (and focuses the new page itself) and returns true, or returns false
+ * when there is no page that way.
  *
  * Restoring focus is for a paired screen only (`isScreen`). In a desktop or
  * tablet browser a clicked row keeps focus, and putting focus back after it falls
  * to <body> would leave a row armed, so a later Space or Enter (typed for
  * something else) marks it done. Arrow keys work either way.
  */
-export default function useBoardFocus(containerRef, cardIds, { isScreen = false } = {}) {
+export default function useBoardFocus(containerRef, cardIds, { isScreen = false, onEdge, suspended = false } = {}) {
   const keyRef = useRef(null);      // last focused data-kds-nav
   const cardRef = useRef(null);     // its card id
   const orderRef = useRef(cardIds); // card order at the time of focus
-  useEffect(() => { orderRef.current = cardIds; });
+  const edgeRef = useRef(onEdge);
+  useEffect(() => { orderRef.current = cardIds; edgeRef.current = onEdge; });
 
   useEffect(() => {
     const root = containerRef.current; if (!root) return undefined;
@@ -64,6 +69,12 @@ export default function useBoardFocus(containerRef, cardIds, { isScreen = false 
         if (target.length) go(dir === 'up' ? target[target.length - 1] : target[0]);
         return;
       }
+      // Off the edge of the page sideways: the board may flip to the next or
+      // previous page (it moves focus itself). Only when it did is the key consumed.
+      if ((dir === 'left' || dir === 'right') && edgeRef.current?.(dir, cardEl.getAttribute('data-kds-card'))) {
+        e.preventDefault();
+        return;
+      }
       if (dir === 'up' && i === 0 && topBar.length) {
         // Nearest top-bar control by horizontal centre; DOM-first when there is no layout.
         const cx = (el) => { const r = el.getBoundingClientRect(); return r.left + r.width / 2; };
@@ -81,7 +92,10 @@ export default function useBoardFocus(containerRef, cardIds, { isScreen = false 
   // After every render: if focus fell to <body>, put it back by identity, else on
   // the nearest surviving card (by the order cards had when focus was taken).
   useLayoutEffect(() => {
-    if (!isScreen) return;
+    // `suspended`: something over the board (the full-ticket overlay) owns focus.
+    // Pulling it back onto a card behind the overlay would leave the D-pad driving
+    // a board nobody can see, with the overlay's Close unreachable.
+    if (!isScreen || suspended) return;
     const root = containerRef.current; if (!root || !keyRef.current) return;
     if (document.activeElement && document.activeElement !== document.body) return; // focus is somewhere on purpose
     // Attribute match by loop, not a selector: ids are Mongo ids today, but

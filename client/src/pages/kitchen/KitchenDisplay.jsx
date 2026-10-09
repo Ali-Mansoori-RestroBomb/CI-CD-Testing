@@ -1,5 +1,5 @@
 // client/src/pages/kitchen/KitchenDisplay.jsx
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import axios from '../../api/axiosInstance.js';
 import { useAuthStore } from '../../store/authStore.js';
 import { useSocket } from '../../hooks/useSocket.js';
@@ -17,6 +17,7 @@ import { useHubOrders } from '../../services/hubOrders.js';
 import RailView from './RailView.jsx';
 import CafeView from './CafeView.jsx';
 import UnifiedBoard from './unified/UnifiedBoard.jsx';
+import { useFillHeight } from './unified/useBoardViewport.js';
 import KdsOrderHeadline from './components/KdsOrderHeadline.jsx';
 import OrderAge from './components/OrderAge.jsx';
 import { kdsDeviceSession } from '../../utils/kdsDeviceToken.js';
@@ -112,6 +113,8 @@ export default function KitchenDisplay() {
   // Installed tills have no browser refresh; the board is also the screen most hurt
   // by a dropped socket event on mobile data.
   const pull = usePullToRefresh(fetchOrders);
+  const fitRef = useRef(null);
+  const fitHeight = useFillHeight(fitRef, { enabled: unified });
 
   const cloudActions = useKitchenActions({ restaurantId, fetchOrders, setError });
   const { updateStatus, markWaveDone, markBatchDone, markCafeItemsDone, assignRider, kitchenReject, bulkStart } = hubMode
@@ -183,8 +186,14 @@ export default function KitchenDisplay() {
     return (
       <>
         <PullIndicator state={pull.state} distance={pull.distance} />
+        {/* The unified board fits the screen and pages instead of scrolling: this
+            box runs from where it starts to the bottom of the window (less the
+            surrounding padding), and the board fills it. */}
+        <div ref={fitRef} data-testid="kds-unified-fit" className="flex min-h-0 flex-col overflow-hidden"
+          style={fitHeight ? { height: `${fitHeight}px` } : undefined}>
         {/* In the page flow, above the cards — floating, it covered the last ticket. */}
-        <AudioUnlockBanner inline />
+        <div className="shrink-0"><AudioUnlockBanner inline /></div>
+        <div className="min-h-0 flex-1">
         <UnifiedBoard
           orders={orders} restaurantId={restaurantId}
           settings={{ readyClearMinutes: 3, batchSameItems: false, stationSplit: true, serveStep: false, ...(kitchenSettings?.kds || {}) }}
@@ -194,6 +203,8 @@ export default function KitchenDisplay() {
           loading={loading} error={error} labels={labels}
           isScreen={!!kdsDeviceSession(user)}
         />
+        </div>
+        </div>
         <AggregatorRingModal order={pendingOrder} secondsRemaining={secondsRemaining} onResolved={dismiss} />
         {availabilityToastEl}
       </>
