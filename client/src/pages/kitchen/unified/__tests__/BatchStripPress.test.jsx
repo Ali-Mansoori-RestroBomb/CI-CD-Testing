@@ -39,3 +39,12 @@ describe('BatchStrip presses', () => {
     expect(fireEvent.keyDown(btn, { key: 'ArrowDown', repeat: true })).toBe(true);
   });
 });
+
+describe('BatchStrip size', () => {
+  it('is one 48px row (top-row style) with 44px buttons, so it does not halve a TV grid', () => {
+    render(<BatchStrip rows={rows} onMake={() => {}} tracker={createPressTracker()} />);
+    expect(screen.getByTestId('kds-batch-strip').className).toMatch(/\bh-12\b/);
+    expect(screen.getByRole('button', { name: /Make together Set Dose/ }).className).toMatch(/min-h-\[44px\]/);
+    expect(screen.getByTestId('kds-batch-strip')).toHaveTextContent('#541, #542');
+  });
+});
