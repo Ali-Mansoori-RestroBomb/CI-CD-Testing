@@ -223,3 +223,18 @@ No visits.
 makes Android treat it as a different app and refuse to update over the existing
 install — every TV then needs an uninstall, a reinstall, and a re-pair, because
 uninstalling clears the stored device token.
+
+## Rolling back — what you cannot undo once 1.1 TVs are in the field
+
+- **Never roll the web client back past the 1.1 merge (`feat/kds-proper`).** A
+  1.1 TV's watchdog reloads the board after 30 s without a `RbKds.alive()` ping,
+  and restarts it 90 s after a reload that never pings. Only the web client sends
+  those pings, so an older client turns every 1.1 TV into a reload / restart loop
+  for the whole service. Roll back the server alone if you must, or fix forward.
+- **An APK cannot be rolled back over the air.** Android refuses to install a
+  lower `versionCode` over a higher one, so pointing `PRINT_AGENT_KDS_URL` at an
+  older APK does nothing (or fails on the TV). To undo a bad 1.1.x, ship a new
+  1.1.(x+1) with a higher `versionCode` — signed with the same keystore — that
+  carries the fix or the old behaviour.
+- **Keep `client/public/.well-known/assetlinks.json` while any 1.0.0 TV remains.**
+  1.1 ignores it, but a 1.0.0 TV is a TWA: removing the file puts a URL bar on it.
