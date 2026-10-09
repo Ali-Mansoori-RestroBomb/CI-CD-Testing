@@ -121,3 +121,35 @@ export function computeBoardPages({ width, height, cards = [], ...opts } = {}) {
 export function pageOf(pages, id) {
   return pages.findIndex((p) => p.some((c) => c.id === id));
 }
+
+/**
+ * "+N new on page K": orders on a page other than the current one that were not
+ * on the board before and whose page has not been viewed since they arrived.
+ * `seen` is every id the board has shown on the current page (plus whatever was
+ * there when the board first loaded).
+ */
+export function newOnPages(pages, seen, current) {
+  const out = [];
+  pages.forEach((p, i) => {
+    if (i === current) return;
+    const count = p.filter((c) => !seen.has(c.id)).length;
+    if (count) out.push({ page: i, count });
+  });
+  return out;
+}
+
+/**
+ * D-pad Right off the last column lands on the next page's first card covering
+ * the same grid row (else its first card); Left off the first column lands on the
+ * previous page's last-column card covering that row (else its last card).
+ */
+export function edgeTarget(page, dir, row) {
+  if (!page?.length) return null;
+  const onRow = page.filter((c) => c.row === row || (c.span === 2 && c.row + 1 === row));
+  if (dir === 'right') {
+    const hit = onRow.reduce((best, c) => (!best || c.col < best.col ? c : best), null);
+    return (hit || page[0]).id;
+  }
+  const hit = onRow.reduce((best, c) => (!best || c.col > best.col ? c : best), null);
+  return (hit || page[page.length - 1]).id;
+}

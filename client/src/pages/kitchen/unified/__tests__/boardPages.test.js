@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { computeBoardPages, rowPx, BOARD_DEFAULTS } from '../boardPages.js';
+import { computeBoardPages, rowPx, BOARD_DEFAULTS, newOnPages, edgeTarget } from '../boardPages.js';
 
 // The 960×540 TV inside KdsDeviceLayout: 864×486 after 5vw/5vh, the board's own
 // padding and the top row leave a 848×398 grid region (see the report / UnifiedBoard).
@@ -103,5 +103,43 @@ describe('computeBoardPages', () => {
   it('extraPx (a course countdown) counts against the slot', () => {
     const r = computeBoardPages({ ...TV, cards: [{ id: 'a', rowCount: 1, extraPx: 44 }] });
     expect(r.pages[0][0].span).toBe(2);
+  });
+});
+
+describe('newOnPages', () => {
+  const pages = [[{ id: 'a' }, { id: 'b' }], [{ id: 'c' }, { id: 'd' }], [{ id: 'e' }]];
+  it('counts unseen orders on pages other than the current one', () => {
+    expect(newOnPages(pages, new Set(['a', 'b', 'c']), 0)).toEqual([{ page: 1, count: 1 }, { page: 2, count: 1 }]);
+  });
+  it('the current page is never reported', () => {
+    expect(newOnPages(pages, new Set(['a', 'b']), 1)).toEqual([{ page: 2, count: 1 }]);
+  });
+  it('nothing new → empty', () => {
+    expect(newOnPages(pages, new Set(['a', 'b', 'c', 'd', 'e']), 0)).toEqual([]);
+  });
+});
+
+describe('edgeTarget', () => {
+  // 3 cols × 2 rows: a(0,0) b(1,0 span 2) c(2,0) d(0,1) e(2,1)
+  const page = [
+    { id: 'a', col: 0, row: 0, span: 1 }, { id: 'b', col: 1, row: 0, span: 2 }, { id: 'c', col: 2, row: 0, span: 1 },
+    { id: 'd', col: 0, row: 1, span: 1 }, { id: 'e', col: 2, row: 1, span: 1 },
+  ];
+  it('Right onto the next page lands on the first card of the same row', () => {
+    expect(edgeTarget(page, 'right', 1)).toBe('d');
+    expect(edgeTarget(page, 'right', 0)).toBe('a');
+  });
+  it('Left onto the previous page lands on the last-column card of the same row', () => {
+    expect(edgeTarget(page, 'left', 1)).toBe('e');
+    expect(edgeTarget(page, 'left', 0)).toBe('c');
+  });
+  it('a span-2 card covers its lower row too', () => {
+    expect(edgeTarget([{ id: 'x', col: 0, row: 0, span: 2 }], 'right', 1)).toBe('x');
+  });
+  it('no card on that row → first card (right) / last card (left)', () => {
+    const short = [{ id: 'a', col: 0, row: 0, span: 1 }, { id: 'b', col: 1, row: 0, span: 1 }];
+    expect(edgeTarget(short, 'right', 1)).toBe('a');
+    expect(edgeTarget(short, 'left', 1)).toBe('b');
+    expect(edgeTarget([], 'left', 0)).toBeNull();
   });
 });
