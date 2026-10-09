@@ -1,13 +1,23 @@
 import { createPressTracker } from './pressTracker.js';
 
-/** One board per page, so one tracker. KdsDeviceLayout reports its lost-press count. */
-export const boardTracker = createPressTracker();
+const REASONS = ['replaced', 'moved', 'cancel'];
+const lostBy = { replaced: 0, moved: 0, cancel: 0 };
 
-/** Lost presses since the last call, then reset. */
+/**
+ * One board per page, so one tracker. Lost presses are counted per reason
+ * (pressTracker.js: `replaced`, `moved`, `cancel`) so the dashboard can tell an
+ * unmounting row from a wobbly air-mouse from the browser stealing the press.
+ */
+export const boardTracker = createPressTracker({
+  onLost: (why) => { if (REASONS.includes(why)) lostBy[why] += 1; },
+});
+
+/** Lost presses by reason since the last call, then reset. */
 export function takeLostPresses() {
-  const n = boardTracker.lostCount();
+  const out = { ...lostBy };
+  REASONS.forEach((r) => { lostBy[r] = 0; });
   boardTracker.resetLost();
-  return n;
+  return out;
 }
 
 /**

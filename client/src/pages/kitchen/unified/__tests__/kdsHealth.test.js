@@ -4,17 +4,19 @@ import { boardTracker, takeLostPresses, startAlivePings } from '../kdsHealth.js'
 afterEach(() => vi.useRealTimers());
 
 describe('takeLostPresses', () => {
-  it('returns the lost count, then 0 on the next call', () => {
-    boardTracker.resetLost();
-    expect(takeLostPresses()).toBe(0);
-    const orig = boardTracker.lostCount;
-    boardTracker.lostCount = () => 4;
-    try {
-      expect(takeLostPresses()).toBe(4);
-    } finally {
-      boardTracker.lostCount = orig;
-    }
-    expect(takeLostPresses()).toBe(0);
+  it('returns lost presses by reason, then zeroes on the next call', () => {
+    takeLostPresses();
+    expect(takeLostPresses()).toEqual({ replaced: 0, moved: 0, cancel: 0 });
+    boardTracker.down('a', 0, 0, 0);
+    boardTracker.down('b', 0, 0, 1);        // a replaced
+    boardTracker.up('c', 0, 0, 2);          // b moved
+    boardTracker.down('d', 0, 0, 3);
+    boardTracker.cancel('d', 4);            // d cancel
+    boardTracker.down('e', 0, 0, 5);
+    boardTracker.up('e', 100, 0, 6);        // e moved (past slop)
+    expect(takeLostPresses()).toEqual({ replaced: 1, moved: 2, cancel: 1 });
+    expect(boardTracker.lostCount()).toBe(0);
+    expect(takeLostPresses()).toEqual({ replaced: 0, moved: 0, cancel: 0 });
   });
 });
 
