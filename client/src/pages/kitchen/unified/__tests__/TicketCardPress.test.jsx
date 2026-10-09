@@ -1,0 +1,47 @@
+import { describe, it, expect, vi } from 'vitest';
+import { render, screen, fireEvent } from '@testing-library/react';
+import TicketCard from '../TicketCard.jsx';
+import { createPressTracker } from '../pressTracker.js';
+
+const card = {
+  order: { _id: 'o1', orderNumber: 'ORD-0541', createdAt: new Date().toISOString(), orderType: 'counter' },
+  rows: [{ index: 0, quantity: 1, name: 'Set Dose', tappable: true, done: false }],
+  canFinish: true,
+};
+const base = { pending: undefined, error: null, undoable: false, onAllDone: () => {}, onUndo: () => {} };
+
+describe('TicketCard presses', () => {
+  it('re-render between press and release still marks the row', () => {
+    const onTapRow = vi.fn();
+    const tracker = createPressTracker();
+    const { rerender } = render(<TicketCard {...base} card={card} tracker={tracker} onTapRow={onTapRow} />);
+    fireEvent.pointerDown(screen.getByText('Set Dose').closest('button'), { clientX: 10, clientY: 10, pointerType: 'touch' });
+    rerender(<TicketCard {...base} card={{ ...card, rows: card.rows.map((r) => ({ ...r })) }} tracker={tracker} onTapRow={onTapRow} />);
+    const btn = screen.getByText('Set Dose').closest('button');
+    fireEvent.pointerUp(btn, { clientX: 14, clientY: 12, pointerType: 'touch' });
+    fireEvent.click(btn, { detail: 1 });
+    expect(onTapRow).toHaveBeenCalledTimes(1);
+    expect(onTapRow).toHaveBeenCalledWith(0);
+  });
+
+  it('a busy row ignores the press', () => {
+    const onTapRow = vi.fn();
+    render(<TicketCard {...base} pending={[0]} card={card} tracker={createPressTracker()} onTapRow={onTapRow} />);
+    const btn = screen.getByText('Set Dose').closest('button');
+    fireEvent.pointerDown(btn, { clientX: 0, clientY: 0, pointerType: 'mouse', button: 0 });
+    fireEvent.pointerUp(btn, { clientX: 0, clientY: 0, pointerType: 'mouse' });
+    expect(onTapRow).not.toHaveBeenCalled();
+  });
+
+  it('touch press on a paired screen sets touch-action none on rows', () => {
+    render(<TicketCard {...base} card={card} tracker={createPressTracker()} onTapRow={() => {}} isScreen />);
+    expect(screen.getByText('Set Dose').closest('button').style.touchAction).toBe('none');
+  });
+
+  it('rows and the card carry navigation identities', () => {
+    const { container } = render(<TicketCard {...base} card={card} tracker={createPressTracker()} onTapRow={() => {}} />);
+    expect(container.querySelector('[data-kds-card="o1"]')).not.toBeNull();
+    expect(container.querySelector('[data-kds-nav="o1:0"]')).not.toBeNull();
+    expect(container.querySelector('[data-kds-nav="o1:all"]')).not.toBeNull();
+  });
+});

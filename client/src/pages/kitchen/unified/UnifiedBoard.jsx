@@ -5,12 +5,13 @@ import useUnifiedKds from './useUnifiedKds.js';
 import TicketCard from './TicketCard.jsx';
 import ReadyStrip from './ReadyStrip.jsx';
 import BatchStrip from './BatchStrip.jsx';
+import { boardTracker } from './kdsHealth.js';
 
 export const CLOCK_MS = 15000;
 
 export default function UnifiedBoard({
   orders, restaurantId, settings, railMode = false, autoFireBufferMinutes = 3,
-  fetchOrders, updateStatus, readOnly = false, onReadOnlyTap, loading, error,
+  fetchOrders, updateStatus, readOnly = false, onReadOnlyTap, loading, error, isScreen = false,
 }) {
   const [station, setStation] = useState('All');
   // The board's own clock: re-runs buildBoard every CLOCK_MS so a ready order
@@ -52,7 +53,8 @@ export default function UnifiedBoard({
         undoable={(id) => !!kds.undo[id]}
         onUndo={guard((id) => kds.undoTap(id))}
         error={(id) => kds.errors[id]}
-        servePending={(id) => !!kds.pending[id]} />
+        servePending={(id) => !!kds.pending[id]}
+        tracker={boardTracker} isScreen={isScreen} />
       {/* Both strips are always rendered (Make together whenever batching is
           on), each a fixed-height single row, so cards never shift down or up
           under an air-mouse pointer as orders enter and leave the strips. */}
@@ -68,6 +70,8 @@ export default function UnifiedBoard({
           <TicketCard
             key={card.order._id}
             card={card}
+            tracker={boardTracker}
+            isScreen={isScreen}
             pending={kds.pending[card.order._id]}
             error={kds.errors[card.order._id]}
             undoable={!!kds.undo[card.order._id]}

@@ -19,6 +19,7 @@ import CafeView from './CafeView.jsx';
 import UnifiedBoard from './unified/UnifiedBoard.jsx';
 import KdsOrderHeadline from './components/KdsOrderHeadline.jsx';
 import OrderAge from './components/OrderAge.jsx';
+import { kdsDeviceSession } from '../../utils/kdsDeviceToken.js';
 import { getLabels } from '../../utils/labels.js';
 import { sortByUrgency, getNextStatus, statusVariant } from './kitchenUtils.js';
 import useAggregatorRing from '../../hooks/useAggregatorRing.js';
@@ -191,6 +192,7 @@ export default function KitchenDisplay() {
           fetchOrders={fetchOrders} updateStatus={updateStatus}
           readOnly={hubMode} onReadOnlyTap={hubActionBlocked}
           loading={loading} error={error} labels={labels}
+          isScreen={!!kdsDeviceSession(user)}
         />
         <AggregatorRingModal order={pendingOrder} secondsRemaining={secondsRemaining} onResolved={dismiss} />
         {availabilityToastEl}
