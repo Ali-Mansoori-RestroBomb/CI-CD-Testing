@@ -73,8 +73,8 @@ Rebuild `print-agent-android/tv-kds` on the `pos-shell` pattern:
 - **Watchdog** (`Watchdog.kt`): 90 s startup grace until the first ping after start or after a reload. After the first ping, 30 s of silence -> in-place reload. A reload that never pings -> RESTART (recreate) 90 s after the reload. Suspended while the shell's offline overlay is up; runs only between `onStart`/`onStop`. The page pings from mount, even before its first bootstrap.
 - **Offline:** a main-frame `onReceivedError`, or `onReceivedHttpError` with status >= 500
   (`KdsActivity.kt`; there is no `ConnectivityManager`), shows a native full-screen opaque
-  "Offline — reconnecting" over the WebView (`about:blank` behind it) and retries once with
-  backoff 5/10/20/30 s. The page shows its own overlay on window `offline` or a bootstrap
+  "Offline — reconnecting" over the WebView (`about:blank` behind it) and retries with
+  backoff 5/10/20/30 s (capped at 30 s). The page shows its own overlay on window `offline` or a bootstrap
   failure with no response (`KdsDeviceLayout.jsx`).
 - Keep screen on (`FLAG_KEEP_SCREEN_ON`), boot autostart (existing receiver), self-update
   (existing `UpdateChecker`, `PRINT_AGENT_KDS_VERSION/URL`).
