@@ -1,53 +1,80 @@
 package com.restrobomb.kds
 
+import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Intent
-import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.view.View
 import android.view.WindowManager
+import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
-import androidx.browser.customtabs.CustomTabColorSchemeParams
-import androidx.browser.customtabs.CustomTabsClient
-import androidx.browser.trusted.TrustedWebActivityIntentBuilder
 import androidx.lifecycle.lifecycleScope
-import com.google.androidbrowserhelper.trusted.TwaLauncher
 import com.restrobomb.kds.databinding.ActivityKdsBinding
 import kotlinx.coroutines.launch
 
 /**
- * The board. Hosts the Trusted Web Activity that renders the existing /kitchen
- * route in Chrome, so KDS changes arrive with the normal web deploy and this APK
- * almost never needs updating.
+ * The board. Renders the existing /kitchen route in a WebView this app controls
+ * (it used to be a Trusted Web Activity, where Chrome owned the page and the app
+ * could not see into it). The page feeds a watchdog: it calls RbKds.alive() every
+ * 5 s from a timer, so 30 s of silence means its JavaScript has stopped and the
+ * board is reloaded, then the activity restarted if that does not help.
  *
- * Behind the TWA sits a small host screen. It is what the operator sees if they
- * back out of the board — two large D-pad targets, "Back to the board" and
- * "Unpair this screen". The second is the only way off a screen that was revoked
- * from the dashboard: the board runs inside Chrome and cannot report a 401 back
- * to us, and every device-scoped API route is under /restaurants/:restaurantId/,
- * an id the claim response never returns.
- *
- * The host screen is also where an APK update surfaces (see [UpdateChecker]).
- * A launch is the only checkpoint this app gets — it has no socket, unlike the
- * print agent — and the TWA covers the screen the moment the board opens, so the
- * update button is only visible to someone who has backed out. That is a real
- * limitation, and the pilot runbook says so rather than implying the wall
- * announces its own updates.
+ * BACK opens a host panel — back to the board, unpair, install an update. It never
+ * closes the app: the panel is the only route to maintenance from a wall screen,
+ * and unpairing is the only way off a screen that was revoked from the dashboard
+ * (every device-scoped API route is under /restaurants/:restaurantId/, an id the
+ * claim response never returns).
  */
 class KdsActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityKdsBinding
     private val store by lazy { DeviceStore(applicationContext) }
-    private var launcher: TwaLauncher? = null
+    private val handler = Handler(Looper.getMainLooper())
+    private val watchdog = Watchdog()
+    private var serverUrl: String? = null
+    private var retryMs = 5_000L
+
+    private val tick = object : Runnable {
+        override fun run() {
+            when (watchdog.tick(SystemClock.elapsedRealtime())) {
+                Watchdog.Action.RELOAD -> binding.webView.reload()
+                Watchdog.Action.RESTART -> { recreate(); return }
+                Watchdog.Action.NONE -> Unit
+            }
+            handler.postDelayed(this, 5_000)
+        }
+    }
+
+    /** Called by the page (client kdsHealth.js) on a JS thread. */
+    inner class Bridge {
+        @JavascriptInterface
+        fun alive(@Suppress("UNUSED_PARAMETER") state: String) {
+            handler.post { watchdog.alive(SystemClock.elapsedRealtime()) }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         binding = ActivityKdsBinding.inflate(layoutInflater)
         setContentView(binding.root)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        configureWebView()
 
-        binding.openBoardButton.setOnClickListener { openBoard() }
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() = showHostPanel(true)
+        })
+        binding.openBoardButton.setOnClickListener { showHostPanel(false) }
         binding.unpairButton.setOnClickListener {
             lifecycleScope.launch {
                 store.clear()
@@ -59,10 +86,6 @@ class KdsActivity : AppCompatActivity() {
             }
         }
 
-        openBoard()
-    }
-
-    private fun openBoard() {
         lifecycleScope.launch {
             val config = store.config()
             if (config == null) {
@@ -71,33 +94,75 @@ class KdsActivity : AppCompatActivity() {
                 finish()
                 return@launch
             }
+            serverUrl = config.serverUrl
+            checkForUpdate(config.serverUrl)
+            watchdog.start(SystemClock.elapsedRealtime())
+            binding.webView.loadUrl(boardUrl(config.serverUrl, config.token))
+            handler.postDelayed(tick, 5_000)
+        }
+    }
 
-            if (CustomTabsClient.getPackageName(this@KdsActivity, null) == null) {
-                // No browser on this TV supports Custom Tabs / TWA, so there is nothing
-                // to launch. Say so plainly — a blank screen on a wall is unbootable to
-                // anyone standing in the kitchen.
-                binding.hostMessage.text = getString(R.string.host_no_browser)
-                binding.openBoardButton.visibility = View.GONE
-                // The D-pad needs somewhere to land, or the remote appears dead.
-                binding.unpairButton.requestFocus()
-                return@launch
+    @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
+    private fun configureWebView() {
+        with(binding.webView.settings) {
+            javaScriptEnabled = true
+            // The board keeps its device token and state in localStorage.
+            domStorageEnabled = true
+            // The board plays a sound on a new order; a WebView refuses audio
+            // without a user gesture by default, which would silence it.
+            mediaPlaybackRequiresUserGesture = false
+            allowFileAccess = false
+            allowContentAccess = false
+            // No popups: a second WebView on a wall has no chrome and no way back.
+            setSupportMultipleWindows(false)
+            javaScriptCanOpenWindowsAutomatically = false
+            useWideViewPort = true
+            loadWithOverviewMode = false
+            builtInZoomControls = false
+            displayZoomControls = false
+            cacheMode = WebSettings.LOAD_DEFAULT
+            // The server reads this to show the app version on the dashboard (kdsScreenHealth.js).
+            userAgentString = "$userAgentString RestroBombKDS/${BuildConfig.VERSION_NAME}"
+        }
+        WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
+        binding.webView.addJavascriptInterface(Bridge(), "RbKds")
+        binding.webView.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                val url = request?.url?.toString() ?: return true
+                // true = handled = blocked: nothing off the board's origin loads here.
+                return !isBoardUrl(url, serverUrl ?: return true)
             }
 
-            binding.hostMessage.text = getString(R.string.host_board_running)
-            binding.openBoardButton.visibility = View.VISIBLE
-            binding.openBoardButton.requestFocus()
+            override fun onPageFinished(view: WebView?, url: String?) {
+                showOffline(false)
+                retryMs = 5_000L
+            }
 
-            checkForUpdate(config.serverUrl)
+            override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
+                if (request?.isForMainFrame != true) return
+                showOffline(true)
+                handler.postDelayed({ binding.webView.reload() }, retryMs)
+                retryMs = (retryMs * 2).coerceAtMost(30_000L)
+            }
 
-            val builder = TrustedWebActivityIntentBuilder(Uri.parse(boardUrl(config.serverUrl, config.token)))
-                .setDefaultColorSchemeParams(
-                    CustomTabColorSchemeParams.Builder()
-                        .setToolbarColor(Color.parseColor(TOOLBAR_COLOR))
-                        .build(),
-                )
-            val twaLauncher = launcher ?: TwaLauncher(this@KdsActivity).also { launcher = it }
-            twaLauncher.launch(builder, null, null, null)
+            // API 26+; below that the override is simply never called (minSdk is 24,
+            // and the method exists on WebViewClient from API 26 so no guard is needed).
+            override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+                // The renderer crashed or was killed for memory; this WebView is dead.
+                recreate()
+                return true
+            }
         }
+        binding.webView.requestFocus() // D-pad keys must reach the page
+    }
+
+    private fun showOffline(show: Boolean) {
+        binding.offlineOverlay.visibility = if (show) View.VISIBLE else View.GONE
+    }
+
+    private fun showHostPanel(show: Boolean) {
+        binding.hostPanel.visibility = if (show) View.VISIBLE else View.GONE
+        if (show) binding.openBoardButton.requestFocus() else binding.webView.requestFocus()
     }
 
     /**
@@ -107,9 +172,7 @@ class KdsActivity : AppCompatActivity() {
      * screen than one running last week's APK.
      *
      * Checked once per launch, which for a wall-mounted TV means roughly once per
-     * reboot. That is the correct cadence: there is nothing to poll for on a
-     * screen nobody is looking at, and the operator who backs out to this screen
-     * has just arrived to do maintenance.
+     * reboot. The button lives in the host panel the operator reaches with BACK.
      */
     private fun checkForUpdate(serverUrl: String) {
         lifecycleScope.launch {
@@ -130,14 +193,19 @@ class KdsActivity : AppCompatActivity() {
         }
     }
 
-    override fun onDestroy() {
-        launcher?.destroy()
-        launcher = null
-        super.onDestroy()
+    override fun onPause() {
+        binding.webView.onPause()
+        super.onPause()
     }
 
-    private companion object {
-        /** The dashboard's primary orange. Matches the KDS's own header. */
-        const val TOOLBAR_COLOR = "#ea580c"
+    override fun onResume() {
+        super.onResume()
+        binding.webView.onResume()
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
+        binding.webView.destroy()
+        super.onDestroy()
     }
 }
