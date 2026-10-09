@@ -14,7 +14,7 @@ import java.net.URL
  * the print agent. The board is web, so KDS changes arrive with the normal web
  * deploy and this APK should rarely need touching — but the handful of things it
  * CANNOT fix from the web are exactly the ones a first hardware test is most
- * likely to break: boot autostart, keep-screen-on, the Digital Asset Links host,
+ * likely to break: boot autostart, keep-screen-on, the watchdog/offline shell,
  * and the default origin. All four are APK-side. Shipping v1.0.0 onto a wall
  * without this would mean a physical visit to every TV for any of them.
  *

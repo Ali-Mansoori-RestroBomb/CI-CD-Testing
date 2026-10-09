@@ -1,5 +1,8 @@
 # Deploying the TV KDS — start to finish
 
+>  **1.1 update (WebView shell, hardware pass PENDING):** 1.1.0 is a WebView shell, not a TWA. It needs no `assetlinks.json` and shows no URL bar by construction; the sections below that cover Digital Asset Links apply to 1.0.0 TVs only. Keep the hosted `assetlinks.json` until no 1.0.0 TV remains. Deploy the web client + server BEFORE publishing the 1.1 APK / setting `PRINT_AGENT_KDS_VERSION=1.1.0`. Release APK must be signed with `print-agent-android/restrobomb-kds.keystore`. The 1.1 pass on real hardware has not been done yet.
+
+
 From a merged `main` to a TV on a kitchen wall. Do the steps in order; several
 of them fail silently if done out of sequence.
 

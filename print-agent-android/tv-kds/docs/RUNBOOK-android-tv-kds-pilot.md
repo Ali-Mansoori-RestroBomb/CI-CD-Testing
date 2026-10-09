@@ -9,6 +9,8 @@ Design: `docs/superpowers/specs/2026-08-10-android-tv-kds-design.md` (read the
 The sibling runbook for the print agent is `docs/RUNBOOK-android-print-agent-pilot.md`;
 this one deliberately mirrors its shape.
 
+>  **1.1 update (WebView shell, hardware pass PENDING):** 1.1.0 is a WebView shell, not a TWA. It needs no `assetlinks.json` and shows no URL bar by construction; the sections below that cover Digital Asset Links apply to 1.0.0 TVs only. Keep the hosted `assetlinks.json` until no 1.0.0 TV remains. Deploy the web client + server BEFORE publishing the 1.1 APK / setting `PRINT_AGENT_KDS_VERSION=1.1.0`. Release APK must be signed with `print-agent-android/restrobomb-kds.keystore`. The 1.1 pass on real hardware has not been done yet.
+
 **Nothing here is optional in order.** Steps 1–4 are one-time and must all be
 done *before* the first APK reaches a TV. If you install first and set up asset
 links after, the TV caches a failed verification and you will chase a URL bar

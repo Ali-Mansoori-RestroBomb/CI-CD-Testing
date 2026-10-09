@@ -47,11 +47,7 @@ first, then one board for every store, then the smart features, then optional ex
 
 ### 1a. Taps that never get lost (web, ships with a web deploy)
 
-**Hypothesis to prove first:** the board re-renders on every socket event / poll; if the row's
-DOM node is replaced between mousedown and mouseup, the browser fires no `click`. More orders →
-more re-renders → more lost taps. Write a failing test that re-renders between pointerdown and
-pointerup and shows the `onClick` never fires; only then fix. If the hypothesis is wrong, stop
-and re-investigate on hardware before changing anything.
+**Candidate causes:** element replaced mid-press, the browser taking a touch-type press for a scroll (`pointercancel`) on a board that scrolls past 4 orders, pointer drift. One mechanism handles all three (`pressTracker.js`); each screen reports lost presses (`lost` on `/kds/bootstrap`) so the field shows which one was real.
 
 **Fix:**
 - Item rows (and All done / Served / Undo) handle `pointerdown`/`pointerup` themselves. The
@@ -74,16 +70,16 @@ Rebuild `print-agent-android/tv-kds` on the `pos-shell` pattern:
   same `DeviceStore`, no re-pair). Same package id, so it installs over 1.0.0.
 - **JS bridge** `RbKds`: the board calls `RbKds.alive(stateJson)` every 5 s with
   `{ boardOk, lastFetchAt, socketConnected, failedTaps }`.
-- **Watchdog:** no `alive` for 30 s → `webView.reload()`; still none 30 s after that →
-  restart the activity; log each to the next heartbeat.
+- **Watchdog** (`Watchdog.kt`): 90 s startup grace until the first ping after start or after a reload. After the first ping, 30 s of silence -> in-place reload. A reload that never pings -> RESTART (recreate) 90 s after the reload. Suspended while the shell's offline overlay is up; runs only between `onStart`/`onStop`. The page pings from mount, even before its first bootstrap.
 - **Offline:** `onReceivedError` on the main frame / `ConnectivityManager` says no network →
   native full-screen "Offline — reconnecting" over the WebView; retry with backoff; hide on
   recovery. The page also shows its own offline overlay when the socket and fetch both fail.
 - Keep screen on (`FLAG_KEEP_SCREEN_ON`), boot autostart (existing receiver), self-update
   (existing `UpdateChecker`, `PRINT_AGENT_KDS_VERSION/URL`).
 - Key events reach the page untouched (the WebView must hold focus; the shell consumes only
-  BACK, which does nothing on the board).
-- Drop the TWA dependencies and the `assetlinks.json` requirement.
+  BACK, which opens the host panel: back to board / unpair / update).
+- Drop the TWA dependencies and the `assetlinks.json` requirement for 1.1. Keep `client/public/.well-known/assetlinks.json` until no 1.0.0 (TWA) TV remains, or the URL bar returns on them.
+- Deploy order: web client + server BEFORE publishing the 1.1 APK / setting `PRINT_AGENT_KDS_VERSION=1.1.0`; a 1.1 TV on an old client never pings and cycles reload/restart.
 - Signing: same keystore as the field 1.0.0 build (check which one before building — the
   print agent's field APKs are debug-key builds from this Mac).
 
