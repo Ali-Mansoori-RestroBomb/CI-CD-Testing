@@ -9,5 +9,14 @@ import java.net.URI
  */
 fun isBoardUrl(url: String, serverUrl: String): Boolean = try {
     val u = URI(url); val s = URI(serverUrl.trimEnd('/'))
-    u.scheme == s.scheme && u.host != null && u.host.equals(s.host, ignoreCase = true) && u.port == s.port
+    u.scheme == s.scheme && u.host != null && u.host.equals(s.host, ignoreCase = true) &&
+        effectivePort(u) == effectivePort(s)
 } catch (e: Exception) { false }
+
+/** -1 (no port written) means the scheme's default, so https://h and https://h:443 are one origin. */
+private fun effectivePort(u: URI): Int = when {
+    u.port != -1 -> u.port
+    u.scheme.equals("https", ignoreCase = true) -> 443
+    u.scheme.equals("http", ignoreCase = true) -> 80
+    else -> -1
+}

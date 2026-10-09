@@ -44,10 +44,21 @@ class KdsActivity : AppCompatActivity() {
     private val watchdog = Watchdog()
     private var serverUrl: String? = null
     private var retryMs = 5_000L
+    private var mainFrameFailed = false
+    private var offline = false
+    private var configLoaded = false
+
+    private val retry = Runnable { binding.webView.loadUrl(boardUrlOrBlank()) }
+
+    private fun boardUrlOrBlank(): String = boardUrlValue ?: "about:blank"
+    private var boardUrlValue: String? = null
 
     private val tick = object : Runnable {
         override fun run() {
-            when (watchdog.tick(SystemClock.elapsedRealtime())) {
+            // No watchdog actions while offline: a TV that boots before the network has
+            // no page and no pings, and must not reload or restart in a loop.
+            val action = if (offline) Watchdog.Action.NONE else watchdog.tick(SystemClock.elapsedRealtime())
+            when (action) {
                 Watchdog.Action.RELOAD -> binding.webView.reload()
                 Watchdog.Action.RESTART -> { recreate(); return }
                 Watchdog.Action.NONE -> Unit
@@ -96,10 +107,29 @@ class KdsActivity : AppCompatActivity() {
             }
             serverUrl = config.serverUrl
             checkForUpdate(config.serverUrl)
-            watchdog.start(SystemClock.elapsedRealtime())
-            binding.webView.loadUrl(boardUrl(config.serverUrl, config.token))
-            handler.postDelayed(tick, 5_000)
+            boardUrlValue = boardUrl(config.serverUrl, config.token)
+            configLoaded = true
+            binding.webView.loadUrl(boardUrlValue!!)
+            startTick()
         }
+    }
+
+    private fun startTick() {
+        handler.removeCallbacks(tick)
+        watchdog.start(SystemClock.elapsedRealtime())
+        handler.postDelayed(tick, 5_000)
+    }
+
+    // The watchdog only runs while the activity is visible: with an update browser open
+    // or the TV on another input, a background reload/recreate would be wrong.
+    override fun onStart() {
+        super.onStart()
+        if (configLoaded) startTick()
+    }
+
+    override fun onStop() {
+        handler.removeCallbacks(tick)
+        super.onStop()
     }
 
     @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
@@ -127,6 +157,10 @@ class KdsActivity : AppCompatActivity() {
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
         binding.webView.addJavascriptInterface(Bridge(), "RbKds")
         binding.webView.webViewClient = object : WebViewClient() {
+            override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                if (url != "about:blank") mainFrameFailed = false
+            }
+
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val url = request?.url?.toString() ?: return true
                 // true = handled = blocked: nothing off the board's origin loads here.
@@ -134,14 +168,22 @@ class KdsActivity : AppCompatActivity() {
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
+                // Also fires after a failed load (and for our about:blank); only a clean
+                // finish of the board counts as recovery.
+                if (mainFrameFailed || url == "about:blank") return
                 showOffline(false)
                 retryMs = 5_000L
+                watchdog.start(SystemClock.elapsedRealtime())
             }
 
             override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
                 if (request?.isForMainFrame != true) return
+                mainFrameFailed = true
                 showOffline(true)
-                handler.postDelayed({ binding.webView.reload() }, retryMs)
+                // Replace WebView's default error page, which can print the token URL.
+                view?.loadUrl("about:blank")
+                handler.removeCallbacks(retry)
+                handler.postDelayed(retry, retryMs)
                 retryMs = (retryMs * 2).coerceAtMost(30_000L)
             }
 
@@ -157,11 +199,15 @@ class KdsActivity : AppCompatActivity() {
     }
 
     private fun showOffline(show: Boolean) {
+        offline = show
         binding.offlineOverlay.visibility = if (show) View.VISIBLE else View.GONE
     }
 
     private fun showHostPanel(show: Boolean) {
         binding.hostPanel.visibility = if (show) View.VISIBLE else View.GONE
+        // The WebView sits behind the panel; keep D-pad focus from dropping onto it.
+        binding.webView.isFocusable = !show
+        binding.webView.isFocusableInTouchMode = !show
         if (show) binding.openBoardButton.requestFocus() else binding.webView.requestFocus()
     }
 
