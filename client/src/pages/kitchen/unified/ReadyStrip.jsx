@@ -24,7 +24,7 @@ export default function ReadyStrip({ orders, serveStep, onServed, undoable, onUn
   // One line in the board's top row (2026-10-09): the label sits beside the
   // orders instead of above them, so the strip is no taller than its buttons.
   return (
-    <section data-testid="kds-ready-strip" className="flex h-full min-w-[12rem] flex-1 items-center gap-2 rounded-xl border-2 border-green-300 bg-green-50 px-2">
+    <section data-testid="kds-ready-strip" className="flex h-16 min-w-[12rem] flex-1 basis-full items-center md:basis-auto gap-2 rounded-xl border-2 border-green-300 bg-green-50 px-2">
       <h2 className="shrink-0 text-sm font-bold uppercase tracking-wider text-green-800">Ready ({orders.length})</h2>
       <div data-testid="kds-ready-row" className="flex h-full min-w-0 flex-1 flex-nowrap items-center gap-2 overflow-x-auto overflow-y-hidden">
         {orders.length === 0 && (

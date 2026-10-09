@@ -10,6 +10,9 @@ import PressButton from './PressButton.jsx';
 // nothing for the 10s an Undo was offered. Width is now opted into per use:
 // the item row and "All done" want full width, Undo deliberately does not.
 const BTN = 'min-h-[56px] rounded-lg text-left focus:outline-none focus-visible:ring-[6px] focus-visible:ring-primary-400';
+// Rows sit in a list that clips (overflow-hidden, so a long ticket can never
+// grow its slot): their focus ring is drawn inside the button or it is cut off.
+const ROW_RING = 'focus-visible:ring-inset';
 const TYPE = { dine_in: 'Dine-in', counter: 'Counter', delivery: 'Delivery' };
 
 /**
@@ -39,10 +42,14 @@ export default function TicketCard({ card, pending, error, undoable, onTapRow, o
   return (
     <div data-testid={`kds-card-${order._id}`} data-kds-card={order._id} className={`flex flex-col rounded-xl border-2 border-gray-200 bg-white p-2 shadow-sm ${fill ? 'h-full min-h-0 overflow-hidden' : ''}`}>
       <div className="mb-1 flex shrink-0 items-start justify-between gap-2">
-        <KdsOrderHeadline order={order} primaryClassName="font-mono text-2xl font-bold leading-7 text-gray-900" />
-        <div className="text-right text-sm text-gray-600">
-          <div>{order.isTakeaway ? 'Takeaway' : (TYPE[order.orderType] || '')}{order.orderType === 'dine_in' && order.tableNumber ? ` · Table ${order.tableNumber}` : ''}</div>
-          <OrderAge createdAt={order.createdAt} />
+        {/* Two lines each side, never wrapped: the header's height is part of the
+            slot budget (BOARD_DEFAULTS.chrome), so it must not grow in a narrow slot. */}
+        <div className="shrink-0 whitespace-nowrap">
+          <KdsOrderHeadline order={order} primaryClassName="font-mono text-2xl font-bold leading-7 text-gray-900" />
+        </div>
+        <div className="min-w-0 text-right text-sm text-gray-600">
+          <div className="truncate">{order.isTakeaway ? 'Takeaway' : (TYPE[order.orderType] || '')}{order.orderType === 'dine_in' && order.tableNumber ? ` · Table ${order.tableNumber}` : ''}</div>
+          <OrderAge createdAt={order.createdAt} className="justify-end overflow-hidden whitespace-nowrap" />
         </div>
       </div>
       <ul className={`flex-1 space-y-1 ${fill ? 'min-h-0 overflow-hidden' : ''}`}>
@@ -60,7 +67,7 @@ export default function TicketCard({ card, pending, error, undoable, onTapRow, o
               ignore={rowBusy(r.index)}
               aria-disabled={!r.tappable || rowBusy(r.index) ? 'true' : undefined}
               onTap={() => onTapRow(r.index)}
-              className={`${BTN} w-full flex items-center justify-between gap-3 px-3 py-2 text-lg ${r.done ? 'bg-gray-50 text-gray-400 line-through' : rowBusy(r.index) ? 'bg-green-50 text-gray-500' : r.tappable ? 'bg-gray-100 hover:bg-green-100 active:bg-green-200' : 'bg-gray-50 text-gray-400'}`}
+              className={`${BTN} ${ROW_RING} w-full flex items-center justify-between gap-3 px-3 py-2 text-lg ${r.done ? 'bg-gray-50 text-gray-400 line-through' : rowBusy(r.index) ? 'bg-green-50 text-gray-500' : r.tappable ? 'bg-gray-100 hover:bg-green-100 active:bg-green-200' : 'bg-gray-50 text-gray-400'}`}
             >
               <span className="min-w-0">
                 <span className="font-bold">{r.quantity}×</span> {r.name}
@@ -79,7 +86,7 @@ export default function TicketCard({ card, pending, error, undoable, onTapRow, o
         {cut && (
           <li>
             <PressButton tracker={tracker} isScreen={isScreen} id={`${order._id}:more`} onTap={() => onMore?.()}
-              className={`${BTN} w-full border-2 border-dashed border-gray-400 bg-white px-3 py-2 text-center text-lg font-bold text-gray-800 hover:bg-gray-100`}>
+              className={`${BTN} ${ROW_RING} w-full border-2 border-dashed border-gray-400 bg-white px-3 py-2 text-center text-lg font-bold text-gray-800 hover:bg-gray-100`}>
               +{moreCount} more
             </PressButton>
           </li>

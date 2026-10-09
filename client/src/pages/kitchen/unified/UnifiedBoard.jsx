@@ -25,6 +25,7 @@ function pageCard(card) {
     rows: card.rows.map((r) => ({
       chars: `${r.quantity}× ${r.name}${r.variantLabel ? ` ${r.variantLabel}` : ''}`.length,
       noteChars: r.instructions ? r.instructions.length : 0,
+      done: r.done,
     })),
     extraPx: card.waitingCourse ? COUNTDOWN_PX : 0,
   };
@@ -146,9 +147,10 @@ export default function UnifiedBoard({
     <>
       <div className="flex h-full min-h-0 flex-col p-2" ref={boardRef}>
         {error && <Alert variant="error" className="mb-2 shrink-0">{error}</Alert>}
-        {/* The top row: one line, fixed height, every control a real button the
-            D-pad top bar reaches (they sit outside every card). */}
-        <div data-testid="kds-top-row" className="mb-2 flex h-16 shrink-0 items-stretch gap-2">
+        {/* The top row: one line, fixed height (md and up — a TV is 960 wide), every
+            control a real button the D-pad top bar reaches (they sit outside every
+            card). On a phone it wraps rather than pushing the pager off-screen. */}
+        <div data-testid="kds-top-row" className="mb-2 flex shrink-0 flex-wrap items-center gap-2 md:h-16 md:flex-nowrap md:items-stretch">
           {/* Fix round 1 item 2: Served runs through the board hook's own
               `serve`, which carries per-order pending + error. */}
           <ReadyStrip orders={board.ready} serveStep={settings?.serveStep === true}
@@ -184,7 +186,7 @@ export default function UnifiedBoard({
               ◀ Prev
             </PressButton>
             <span className="whitespace-nowrap text-base font-semibold text-gray-700">
-              Page {current + 1} of {layout.pages.length} · {total} {total === 1 ? 'order' : 'orders'}
+              Page {current + 1} of {layout.pages.length}<span className="hidden sm:inline"> · {total} {total === 1 ? 'order' : 'orders'}</span>
             </span>
             <PressButton tracker={boardTracker} isScreen={isScreen} id="page:next"
               ignore={current === lastPage} aria-disabled={current === lastPage ? 'true' : undefined}

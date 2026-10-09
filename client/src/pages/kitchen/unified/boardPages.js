@@ -29,18 +29,20 @@ export const BOARD_DEFAULTS = Object.freeze({
   chrome: 125,
   rowHeight: 60,   // one item row: min-h-[56px] + space-y-1 (4)
   rowGap: 4,       // the space-y-1 the last row does not have
-  // Text metrics for wrapping estimates (text-lg ≈ 9.5 px/char, text-sm ≈ 7.5).
-  rowPadY: 16, lineH: 28, charW: 9.5, noteLineH: 20, noteCharW: 7.5,
-  // Horizontal space a row's text loses: card border + padding (20), row px-3
-  // (24), the done tick / "Saving…" beside it (36).
-  rowInsetX: 80,
+  // Text metrics for wrapping estimates. Measured in Chrome at 960×540 (Inter,
+  // text-lg): menu lines run 7.4–9.2 px/char, so 9.5 errs long; text-sm ≈ 7.5.
+  // wrapSlack: a line breaks at a word, so it holds less than its full width.
+  rowPadY: 16, lineH: 28, charW: 9.5, noteLineH: 20, noteCharW: 7.5, wrapSlack: 0.95,
+  // Horizontal space a row's text loses: card border + p-2 (20) + row px-3 (24);
+  // a done row also loses its tick (24 + gap 12).
+  rowInsetX: 44, doneInsetX: 36,
   fallbackCols: 4,
 });
 
 /** Height one row costs (including its space-y gap), from its text length. */
 export function rowPx(row, textW, d = BOARD_DEFAULTS) {
   if (!row || row.chars == null) return d.rowHeight;
-  const w = Math.max(40, textW);
+  const w = Math.max(40, (textW - (row.done ? d.doneInsetX : 0)) * d.wrapSlack);
   const lines = Math.max(1, Math.ceil((row.chars * d.charW) / w));
   const noteLines = row.noteChars ? Math.ceil((row.noteChars * d.noteCharW) / w) : 0;
   const content = d.rowPadY + lines * d.lineH + noteLines * d.noteLineH;

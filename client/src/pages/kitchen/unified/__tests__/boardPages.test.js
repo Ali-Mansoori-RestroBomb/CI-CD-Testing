@@ -94,6 +94,10 @@ describe('computeBoardPages', () => {
     expect(rowPx({ chars: 8 }, 126)).toBe(BOARD_DEFAULTS.rowHeight);
   });
 
+  it('a done row loses the width of its tick, so it wraps sooner', () => {
+    expect(rowPx({ chars: 14, done: true }, 162)).toBeGreaterThan(rowPx({ chars: 14 }, 162));
+  });
+
   it('measured rows: a one-item card whose name wraps twice spans two slots', () => {
     const r = computeBoardPages({ ...TV, cards: [{ id: 'a', rows: [{ chars: 60 }] }, { id: 'b', rows: [{ chars: 10 }] }] });
     expect(r.pages[0][0].span).toBe(2);
