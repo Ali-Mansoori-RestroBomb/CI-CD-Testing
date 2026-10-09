@@ -32,7 +32,7 @@ export default function UnifiedBoard({
   // drives a fetch itself.
   const kds = useUnifiedKds({ restaurantId, fetchOrders, station, orders });
   const boardRef = useRef(null);
-  useBoardFocus(boardRef, board.cards.map((c) => String(c.order._id)));
+  useBoardFocus(boardRef, board.cards.map((c) => String(c.order._id)), { isScreen });
   const guard = (fn) => (...args) => (readOnly ? onReadOnlyTap?.() : fn(...args));
 
   return (
@@ -63,7 +63,8 @@ export default function UnifiedBoard({
           under an air-mouse pointer as orders enter and leave the strips. */}
       {settings?.batchSameItems === true && (
         <BatchStrip rows={board.batch} onMake={guard((entries, key) => kds.doneMany(entries, key))}
-          pending={(key) => !!kds.batchPending[key]} />
+          pending={(key) => !!kds.batchPending[key]}
+          tracker={boardTracker} isScreen={isScreen} />
       )}
       {!loading && board.cards.length === 0 && (
         <p className="py-16 text-center text-lg text-gray-400">Nothing to make</p>
