@@ -14,6 +14,7 @@ import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -56,8 +57,15 @@ class KdsActivity : AppCompatActivity() {
     /** The one place the shell starts a board load (initial, retry, watchdog reload). */
     private fun loadBoard() {
         val url = boardUrlValue ?: return
+        val server = serverUrl
+        val current = binding.webView.url
+        // The board strips #kdsToken from its URL once it has stored the token, so
+        // loadUrl(<board>#kdsToken=...) from the board page is a same-document fragment
+        // navigation that reloads nothing. Reload in place when healthy; load fresh
+        // (cross-document, e.g. from about:blank) otherwise.
+        val healthy = !offline && !mainFrameFailed && current != null && server != null && isBoardUrl(current, server)
         mainFrameFailed = false
-        binding.webView.loadUrl(url)
+        if (healthy) binding.webView.reload() else binding.webView.loadUrl(url)
     }
 
     private val tick = object : Runnable {
@@ -181,20 +189,24 @@ class KdsActivity : AppCompatActivity() {
                 val server = serverUrl
                 if (mainFrameFailed || url == null || server == null || !isBoardUrl(url, server)) return
                 handler.removeCallbacks(retry)
+                // Only coming back from offline re-arms the watchdog. Otherwise just alive()
+                // pings move it: a reload that finishes but never pings must escalate
+                // to RESTART, not loop on RELOAD.
+                val wasOffline = offline
                 showOffline(false)
                 retryMs = 5_000L
-                watchdog.start(SystemClock.elapsedRealtime())
+                if (wasOffline) watchdog.start(SystemClock.elapsedRealtime())
             }
 
             override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
                 if (request?.isForMainFrame != true) return
-                mainFrameFailed = true
-                showOffline(true)
-                // Replace WebView's default error page, which can print the token URL.
-                view?.loadUrl("about:blank")
-                handler.removeCallbacks(retry)
-                handler.postDelayed(retry, retryMs)
-                retryMs = (retryMs * 2).coerceAtMost(30_000L)
+                mainFrameFailed(view)
+            }
+
+            // A 502 from nginx renders as a normal page; treat a 5xx board document as down.
+            override fun onReceivedHttpError(view: WebView?, request: WebResourceRequest?, errorResponse: WebResourceResponse?) {
+                if (request?.isForMainFrame != true || (errorResponse?.statusCode ?: 0) < 500) return
+                mainFrameFailed(view)
             }
 
             // API 26+; below that the override is simply never called (minSdk is 24,
@@ -206,6 +218,17 @@ class KdsActivity : AppCompatActivity() {
             }
         }
         binding.webView.requestFocus() // D-pad keys must reach the page
+    }
+
+    private fun mainFrameFailed(view: WebView?) {
+        mainFrameFailed = true
+        showOffline(true)
+        // Replace WebView's default error page, which can print the token URL.
+        view?.loadUrl("about:blank")
+        handler.removeCallbacks(retry)
+        // Stopped activities don't load; onStart re-posts the retry while offline.
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) handler.postDelayed(retry, retryMs)
+        retryMs = (retryMs * 2).coerceAtMost(30_000L)
     }
 
     private fun showOffline(show: Boolean) {
