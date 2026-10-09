@@ -1046,6 +1046,13 @@ const RestaurantSchema = new Schema(
           appVersion: { type: String, maxlength: 32 },
           webView: { type: String, maxlength: 16 },
           lostTaps: { type: Number, default: 0 },
+          // lostTaps split by why the press was lost (pressTracker.js). Their sum
+          // can be below lostTaps: a pre-1.1-web client reports only a total.
+          lostByReason: {
+            replaced: { type: Number, default: 0 },
+            moved: { type: Number, default: 0 },
+            cancel: { type: Number, default: 0 },
+          },
           lostTapsSince: { type: Date },
           reportedAt: { type: Date },
         },

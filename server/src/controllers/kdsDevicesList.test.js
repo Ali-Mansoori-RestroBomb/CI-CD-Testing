@@ -22,7 +22,7 @@ describe('getKdsDevices health', () => {
       owner: { name: 'O', email: `l-${Date.now()}@t.com`, phone: '9000000003', passwordHash: 'h' },
       plan: { tier: 'starter', isActive: true },
       kdsDevices: [
-        { token: 'a', deviceId: 'fresh', platform: 'android_tv', lastSeenAt: new Date(), health: { appVersion: '1.1.0' } },
+        { token: 'a', deviceId: 'fresh', platform: 'android_tv', lastSeenAt: new Date(), health: { appVersion: '1.1.0', lostTaps: 4, lostByReason: { moved: 3, cancel: 1 } } },
         { token: 'b', deviceId: 'old', platform: 'android_tv', lastSeenAt: new Date(Date.now() - 10 * 60 * 1000), health: { appVersion: '1.0.0' } },
         { token: 'c', deviceId: 'never', platform: 'android_tv' },
       ],
@@ -36,6 +36,9 @@ describe('getKdsDevices health', () => {
     assert.equal(by.old.outdated, true);
     assert.equal(by.fresh.outdated, false);
     assert.equal(by.never.health, null);
+    assert.equal(by.fresh.health.lostTaps, 4);
+    assert.deepEqual(by.fresh.health.lostByReason, { replaced: 0, moved: 3, cancel: 1 });
+    assert.deepEqual(by.old.health.lostByReason, { replaced: 0, moved: 0, cancel: 0 });
     assert.equal(res.body.storeOpen, true); // no operating hours = always open
     assert.equal(res.body.latestVersion, '1.1.0');
     assert.equal(JSON.stringify(res.body).includes('"token"'), false);

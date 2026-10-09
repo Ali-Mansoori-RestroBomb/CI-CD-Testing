@@ -1273,10 +1273,18 @@ export async function getKdsDevices(req, res, next) {
       // A 1.0.0 (Chrome-hosted) screen reports no appVersion; fall back to the
       // version it paired with so it is still asked to update.
       outdated: isOutdated(d.health?.appVersion || d.version, latestVersion),
-      // Mongoose materialises an empty nested object; no report yet means null.
+      // The query is lean, so nothing is materialised here; the guard is for rows
+      // whose health subdoc is missing, empty, or partial (e.g. only lostTaps from a
+      // write that predates appVersion). No report yet means null.
       health: (d.health?.reportedAt || d.health?.appVersion) ? {
         appVersion: d.health.appVersion || null, webView: d.health.webView || null,
-        lostTaps: d.health.lostTaps || 0, reportedAt: d.health.reportedAt || null,
+        lostTaps: d.health.lostTaps || 0,
+        lostByReason: {
+          replaced: d.health.lostByReason?.replaced || 0,
+          moved: d.health.lostByReason?.moved || 0,
+          cancel: d.health.lostByReason?.cancel || 0,
+        },
+        reportedAt: d.health.reportedAt || null,
       } : null,
     }));
     res.json({ devices, total: devices.length, storeOpen: isRestaurantOpen(r), latestVersion });

@@ -68,30 +68,67 @@ const BOARD_FIELDS = [
  * The restaurant is taken from the token, never from the request — there is no
  * :restaurantId to tamper with, so a screen cannot address another outlet.
  */
+/** A lost-press count from the query: an integer 1..1000, else 0 (more than
+ *  1000 a minute is not a real kitchen). */
+function lostParam(v) {
+  if (typeof v !== 'string' || !/^\d+$/.test(v)) return 0;
+  const n = Number(v);
+  return n >= 1 && n <= 1000 ? n : 0;
+}
+
 export async function getKdsBootstrap(req, res, next) {
   try {
     const restaurant = await Restaurant.findById(req.device.restaurantId)
       .select(BOARD_FIELDS)
       .lean();
     if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
-    const lost = Number.parseInt(req.query?.lost, 10);
-    const okLost = Number.isInteger(lost) && lost > 0 && lost <= 1000 ? lost : 0;
+    /**
+     * Lost presses since the last report, by reason (client pressTracker.js):
+     * `replaced` (a new press began before this one ended — its element went away),
+     * `moved` (released off the control or past the slop) and `cancel` (the browser
+     * took the press over). Each is a separate query param and each is clamped on
+     * its own; an older client still sends one total as `lost`, which counts toward
+     * lostTaps but toward no reason.
+     */
+    const byReason = {
+      replaced: lostParam(req.query?.lostReplaced),
+      moved: lostParam(req.query?.lostMoved),
+      cancel: lostParam(req.query?.lostCancel),
+    };
+    const lostTotal = byReason.replaced + byReason.moved + byReason.cancel + lostParam(req.query?.lost);
     const { appVersion, webView } = parseScreenAgent(req.headers?.['user-agent']);
-    // Awaited (one indexed update, once a minute per screen) so the write is done
-    // before we answer; swallowed so a failed health write never costs the screen
-    // its board.
-    await Restaurant.updateOne(
-      { _id: restaurant._id, 'kdsDevices.deviceId': req.device.deviceId },
-      {
-        $set: {
-          'kdsDevices.$.health.appVersion': appVersion,
-          'kdsDevices.$.health.webView': webView,
-          'kdsDevices.$.health.reportedAt': new Date(),
+    /**
+     * Matched by the caller's own token, not by deviceId. A TV keeps its deviceId
+     * across an unpair, so a store can hold two rows with the same deviceId (one
+     * paired before the claim de-duplicated them); the token is unique (index on
+     * kdsDevices.token) and is exactly the row allowKdsDevice authenticated. Read
+     * from the header here so it never travels on req.device; never logged, never
+     * returned.
+     */
+    const auth = req.headers?.authorization;
+    const token = typeof auth === 'string' && auth.startsWith('Bearer ') ? auth.slice(7) : '';
+    if (token) {
+      // Awaited (one indexed update, once a minute per screen) so the write is done
+      // before we answer; swallowed so a failed health write never costs the screen
+      // its board.
+      await Restaurant.updateOne(
+        { _id: restaurant._id, 'kdsDevices.token': token },
+        {
+          $set: {
+            'kdsDevices.$.health.appVersion': appVersion,
+            'kdsDevices.$.health.webView': webView,
+            'kdsDevices.$.health.reportedAt': new Date(),
+          },
+          $inc: {
+            'kdsDevices.$.health.lostTaps': lostTotal,
+            'kdsDevices.$.health.lostByReason.replaced': byReason.replaced,
+            'kdsDevices.$.health.lostByReason.moved': byReason.moved,
+            'kdsDevices.$.health.lostByReason.cancel': byReason.cancel,
+          },
+          $min: { 'kdsDevices.$.health.lostTapsSince': new Date() },
         },
-        $inc: { 'kdsDevices.$.health.lostTaps': okLost },
-        $min: { 'kdsDevices.$.health.lostTapsSince': new Date() },
-      },
-    ).catch(() => {});
+      ).catch(() => {});
+    }
     // `device` is about the CALLER, not the restaurant — which is why it sits
     // beside the projection rather than inside it, and why widening it does not
     // widen what a screen learns about the outlet. It carries no secret: a screen
