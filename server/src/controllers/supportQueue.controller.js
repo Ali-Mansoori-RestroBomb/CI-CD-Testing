@@ -1,6 +1,26 @@
 import Complaint from '../models/Complaint.js';
 import SupportTicket from '../models/SupportTicket.js';
 import { computeSlaStatus } from '../services/sla.service.js';
+import * as svc from '../services/supportChat.service.js';
+
+// Ticket status, claiming and messages are owned by supportChat.service.js; this
+// controller only reads them, plus priority/category and internal notes.
+
+const adminOf = (req) => ({ id: String(req.user.id), name: req.user.displayName || req.user.email || 'Admin', role: req.user.role });
+const fail = (res, next, err) => (err instanceof svc.SupportChatError ? res.status(err.status).json({ error: err.message, ...(err.extra || {}) }) : next(err));
+const legacyMsg = (m) => ({ _id: m._id, sender: m.sender === 'system' ? 'admin' : m.sender, senderName: m.senderName, body: m.body, attachments: (m.attachments || []).map((a) => a.url), timestamp: m.createdAt });
+
+/**
+ * True when the conversation is not this admin's to read (root reads everything). A chat
+ * belongs to the support chat desk: without `support_chat` it is summary-only here even
+ * while unclaimed. A chat stays its claimant's after it resolves or closes; a legacy form
+ * ticket is only hidden while claimed.
+ */
+const hiddenFrom = (t, req) => {
+  if (req.user.role === 'root') return false;
+  if (t.channel === 'chat' && !(req.user.permissions || []).includes('support_chat')) return true;
+  return Boolean((t.channel === 'chat' || t.status === 'claimed') && t.claimedBy && String(t.claimedBy) !== String(req.user.id));
+};
 
 /** GET /superadmin/support-queue */
 export async function getSupportQueue(req, res, next) {
@@ -16,17 +36,17 @@ export async function getSupportQueue(req, res, next) {
         ticketFilter.status = 'open';
       } else if (status === 'in_progress') {
         complaintFilter.status = 'investigating';
-        ticketFilter.status = 'in_progress';
+        ticketFilter.status = 'claimed';
       } else if (status === 'escalated_or_awaiting') {
         complaintFilter.status = 'escalated';
-        ticketFilter.status = 'awaiting_reply';
+        ticketFilter.status = 'claimed';
       } else if (status === 'resolved') {
         complaintFilter.status = 'resolved';
         ticketFilter.status = { $in: ['resolved', 'closed'] };
       }
     } else {
       complaintFilter.status = { $ne: 'resolved' };
-      ticketFilter.status = { $nin: ['resolved', 'closed'] };
+      ticketFilter.status = { $in: ['open', 'claimed'] };
     }
 
     if (priority) {
@@ -81,7 +101,9 @@ export async function getSupportQueue(req, res, next) {
           ownerResponse: c.ownerResponse,
         },
       })),
-      ...tickets.map((t) => ({
+      ...tickets.map((t) => {
+        const hide = hiddenFrom(t, req);
+        return {
         _id: t._id,
         type: 'ticket',
         restaurantId: t.restaurantId?._id || t.restaurantId,
@@ -91,9 +113,10 @@ export async function getSupportQueue(req, res, next) {
         priority: t.priority,
         assignedTo: t.assignedTo,
         assignedToName: t.assignedToName,
+        claimedByName: t.claimedByName,
         category: t.category,
-        subject: t.subject,
-        description: t.description,
+        // Another admin's claimed conversation: summary only, no subject/body/preview.
+        ...(hide ? {} : { subject: t.subject, description: t.description }),
         createdAt: t.createdAt,
         firstResponseAt: t.firstResponseAt,
         resolvedAt: t.resolvedAt,
@@ -102,13 +125,12 @@ export async function getSupportQueue(req, res, next) {
           createdAt: t.createdAt, firstResponseAt: t.firstResponseAt, resolvedAt: t.resolvedAt,
         }),
         ticket: {
-          subject: t.subject,
-          screenshots: t.screenshots,
-          raisedByName: t.raisedByName,
-          messageCount: t.messages?.length || 0,
+          ...(hide ? {} : { subject: t.subject, screenshots: t.screenshots, raisedByName: t.raisedByName }),
+          messageCount: t.messageCount || 0,
           satisfaction: t.satisfaction,
         },
-      })),
+        };
+      }),
     ].sort((a, b) => {
       const slaOrder = { red: 0, yellow: 1, green: 2, done: 3 };
       const aWorst = Math.min(slaOrder[a.sla.firstResponse.status] ?? 3, slaOrder[a.sla.resolution.status] ?? 3);
@@ -166,7 +188,14 @@ export async function getTicketDetail(req, res, next) {
       createdAt: ticket.createdAt, firstResponseAt: ticket.firstResponseAt, resolvedAt: ticket.resolvedAt,
     });
 
-    res.json(ticket);
+    if (hiddenFrom(ticket, req)) {
+      // Claimed by someone else: summary only — no thread, subject, notes or contact.
+      const { _id, restaurantId, channel, status, priority, category, claimedByName, claimedAt, createdAt, messageCount, sla } = ticket;
+      return res.json({ _id, restaurantId, channel, status, priority, category, claimedByName, claimedAt, createdAt, messageCount, sla });
+    }
+
+    const rows = await svc.listMessages({ ticketId: ticket._id, limit: 100 });
+    res.json({ ...ticket, messages: rows.map(legacyMsg) });
   } catch (err) {
     next(err);
   }
@@ -240,79 +269,65 @@ export async function addComplaintNote(req, res, next) {
   }
 }
 
-/** PATCH /superadmin/support-queue/tickets/:id */
+/** PATCH /superadmin/support-queue/tickets/:id — priority only; status and assignment live in Support Chat */
 export async function updateTicket(req, res, next) {
   try {
-    const { status, priority, assignedTo, assignedToName } = req.body;
-    const update = {};
+    const { status, priority, assignedTo } = req.body;
 
-    if (status) update.status = status;
-    if (priority) update.priority = priority;
-    if (assignedTo !== undefined) {
-      update.assignedTo = assignedTo || null;
-      update.assignedToName = assignedToName || null;
+    if (status !== undefined || assignedTo !== undefined) {
+      return res.status(409).json({
+        error: 'Ticket status and assignment are managed in Support Chat',
+        supportChatUrl: `/superadmin/support-chat?ticket=${req.params.id}`,
+      });
     }
 
-    const ticket = await SupportTicket.findById(req.params.id);
+    const ticket = await SupportTicket.findById(req.params.id).select('_id');
     if (!ticket) return res.status(404).json({ error: 'Ticket not found' });
 
-    if (!ticket.firstResponseAt && (status || assignedTo)) {
-      update.firstResponseAt = new Date();
+    const update = {};
+    if (priority === 'normal' || priority === 'urgent') update.priority = priority;
+
+    const updated = Object.keys(update).length
+      ? await SupportTicket.findByIdAndUpdate(req.params.id, { $set: update }, { new: true }).populate('restaurantId', 'name').lean()
+      : await SupportTicket.findById(req.params.id).populate('restaurantId', 'name').lean();
+
+    if (Object.keys(update).length) {
+      await req.audit('ticket.update', 'support', 'ticket', req.params.id, updated.restaurantId?.name, { after: update });
     }
-    if (status === 'resolved' && !ticket.resolvedAt) {
-      update.resolvedAt = new Date();
+
+    if (hiddenFrom(updated, req)) {
+      const { _id, status: st, priority: pr, claimedByName } = updated;
+      return res.json({ _id, status: st, priority: pr, claimedByName });
     }
-
-    const updated = await SupportTicket.findByIdAndUpdate(req.params.id, { $set: update }, { new: true })
-      .populate('restaurantId', 'name')
-      .lean();
-
-    await req.audit('ticket.update', 'support', 'ticket', req.params.id, updated.restaurantId?.name, {
-      after: update,
-    });
-
     res.json(updated);
   } catch (err) {
     next(err);
   }
 }
 
-/** POST /superadmin/support-queue/tickets/:id/reply */
+/** POST /superadmin/support-queue/tickets/:id/reply — claims an open ticket, then sends via the chat service */
 export async function adminReplyToTicket(req, res, next) {
   try {
     const { body, attachments } = req.body;
     if (!body?.trim()) return res.status(400).json({ error: 'Message body is required' });
 
-    const message = {
-      sender: 'admin',
-      senderName: req.user.displayName || req.user.email || 'Admin',
-      body: String(body).trim().slice(0, 2000),
-      attachments: Array.isArray(attachments) ? attachments.slice(0, 3) : [],
-      timestamp: new Date(),
-    };
-
-    const ticket = await SupportTicket.findById(req.params.id);
-    if (!ticket) return res.status(404).json({ error: 'Ticket not found' });
-
-    const updateOp = {
-      $push: { messages: message },
-      $set: { status: 'awaiting_reply', updatedAt: new Date() },
-    };
-    if (!ticket.firstResponseAt) {
-      updateOp.$set.firstResponseAt = new Date();
-    }
-
-    const updated = await SupportTicket.findByIdAndUpdate(req.params.id, updateOp, { new: true })
-      .select('-internalNotes')
-      .lean();
+    const admin = adminOf(req);
+    const t = await SupportTicket.findById(req.params.id).select('status channel').lean();
+    if (!t) return res.status(404).json({ error: 'Ticket not found' });
+    // Chats are answered from the support chat desk (support_chat permission, claimant-only).
+    if (t.channel === 'chat') return res.status(409).json({ error: 'Chat tickets are answered from the support chat desk', supportChatUrl: `/superadmin/support-chat?ticket=${req.params.id}` });
+    if (t.status === 'open') await svc.claim({ ticketId: req.params.id, admin });
+    const { message } = await svc.adminSend({ ticketId: req.params.id, admin, body, attachments });
 
     await req.audit('ticket.reply', 'support', 'ticket', req.params.id, null, {
       after: { messagePreview: message.body.slice(0, 80) },
     });
 
-    res.json(updated);
+    const ticket = await SupportTicket.findById(req.params.id).select('-internalNotes -messages').lean();
+    const rows = await svc.listMessages({ ticketId: req.params.id, limit: 100 });
+    res.json({ ...ticket, messages: rows.map(legacyMsg) });
   } catch (err) {
-    next(err);
+    fail(res, next, err);
   }
 }
 

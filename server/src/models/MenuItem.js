@@ -191,7 +191,7 @@ const MenuItemSchema = new Schema(
     externalItemId: { type: String, index: true },
     /** Connect: origin of this row — 'native' (PWA/POS) or imported from a third-party POS. */
     dataOrigin: {
-      kind: { type: String, enum: ['native', 'petpooja', 'tmbill', 'dotpe', 'posist', 'ristro365', 'other'], default: 'native', index: true },
+      kind: { type: String, enum: ['native', 'petpooja', 'tmbill', 'dotpe', 'posist', 'ristro365', 'other', 'photo'], default: 'native', index: true },
       importId: { type: Schema.Types.ObjectId, ref: 'ConnectImport', index: true },
       importedAt: { type: Date },
     },

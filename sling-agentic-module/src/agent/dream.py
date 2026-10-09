@@ -192,7 +192,7 @@ async def dream(store: BaseStore, restaurant_id: str) -> dict:
                     from src.config.settings import settings
 
                     haiku = ChatAnthropic(
-                        model="claude-haiku-4-5-20251001",
+                        model=settings.primary_model,
                         api_key=settings.anthropic_api_key,
                         max_tokens=150,
                     )

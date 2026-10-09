@@ -77,6 +77,8 @@ Requires `.env.e2e` in `e2e/` with `E2E_BASE_URL_DASHBOARD`, `E2E_BASE_URL_PWA`,
 - `PRINT_AGENT_{WINDOWS|ANDROID}_{VERSION|URL}` — drives `GET /print-agent/version`
 - `PUBLIC_API_BASE_URL` / `API_BASE_URL` — embedded in pairing QR payload (falls back to `https://api.restrobomb.com`)
 - `DASHBOARD_BUNDLE_DIR` — where the built dashboard lives on this server (default `../client/dist`); the offline hub (print-agent-desktop) downloads it from `GET /print-agent/dashboard-bundle/*` while online and serves it from the counter PC's LAN during an outage
+- `MENU_EXTRACTION_ENABLED` — photo → menu extraction superadmin routes (default off → 404)
+- `SUPPORT_HOURS` — support chat hours shown to owners, `"HH:MM-HH:MM <IANA tz>"` (default `09:00-21:00 Asia/Kolkata`; informational, never blocks sending); `SUPPORT_STALE_MINUTES` — minutes an unclaimed chat waits before the stale flag (default 10); `SUPPORT_ALERT_EMAIL` — optional recipient of the stale-chat email (needs SMTP)
 
 **`sling-agentic-module/.env`**: `MONGODB_URI` (same as server), `DATABASE_URL` (Supabase PG), `ANTHROPIC_API_KEY`, `PRIMARY_MODEL` (e.g. `claude-haiku-4-5-20251001`).
 
@@ -370,6 +372,26 @@ Gated the same way as the rest of HR: the `hr` plan feature (Growth+) AND
 against'`) if `Restaurant.location.coordinates` isn't set — a kiosk paired without one would
 have every mark silently return `no_location`, enforcing nothing while looking like it works.
 
+### Support chat
+
+Spec: `docs/superpowers/specs/2026-10-02-support-chat-design.md`. Owners/managers chat from a pop-up (`SupportChatWidget`, owner/manager only, hidden on `/kitchen`, `/qsr-pos`, `/captain`, `/kds`); the first message creates a `SupportTicket` (`channel: 'chat'`) in one pool every `support_chat` admin sees on `/superadmin/support-chat`. **`supportChat.service.js` is the only writer of ticket status and `SupportMessage` rows** — claim is a conditional update on `{ status: 'open', claimedBy: null }`; `active` must mirror `status ∈ {open, claimed}` because the partial unique index `one_active_chat_per_restaurant` (`channel: 'chat', active: true`) keys on it. No admin may post before claiming (root excepted); any claimant may resolve. Internal notes live in `SupportTicket.internalNotes` and never reach an owner payload.
+
+**Owner routes are not plan-gated** (`supportChat.owner.routes.js`: `requireOwnerOrManager` + `requireOutletMatch`, deliberately no `requireActivePlan`) — a suspended store can still ask for help. Rating is `POST /restaurants/:rid/support/chat/satisfaction`; the legacy `.../support/tickets/:ticketId/satisfaction` keeps `requireActivePlan`. The legacy `/restaurants/:rid/support/tickets*` routes now carry `requireOutletMatch`, their tickets are `channel: 'form'`, and the legacy superadmin support-queue answers 409 `{ supportChatUrl }` to status/assignment changes (priority still patches there) and to a reply on a `channel: 'chat'` ticket; its ticket detail shows a claimed chat to its claimant (and root) only — summary for everyone else, even once resolved/closed — and any chat, even unclaimed, only to root or a `support_chat` holder (global search likewise drops chat tickets without `support_chat`). Legacy form-ticket `screenshots` follow the same own-upload rule as chat attachments. Attachment URLs are accepted only as our own upload under the caller's prefix (`support/<rid>/` for owners, `support/ticket-<id>/` for admins), else 400. Owner payloads (`ownerView`, `support:message`) carry `channel` so the widget can ignore legacy form-ticket events.
+
+**Owner payloads are whitelisted.** `ownerMessageView` / `ownerView` project everything an owner (or manager) receives — there is no admin `senderId` — and `support.socket.js` applies the same projection on the restaurant-room emit, so a socket never carries more than REST. Admin-only messages (`visibility: 'admin'`) are never emitted to the restaurant room.
+
+**Contact reveal** (`GET /superadmin/support-chat/:id/contact`) refuses once closed, answers `Cache-Control: no-store`, and is written with `AuditLog.create` directly (not `req.audit`, which swallows errors) so it fails closed: a failed audit is a 500 and nothing is revealed. Audit metadata holds field NAMES only, never the values. Never put phone/email in list or thread payloads.
+
+**Sockets are notify-only:** `support:${rid}` (owner/manager sessions only — never kitchen/cashier) and the `/admin` namespace (rb_auth cookie + `support_chat`), whose per-ticket room is joined by a server-checked `support:watch` and left on release/reassign. Presence = `fetchSockets()` on the pool room.
+
+**Cron** (`startSupportChatCron`, every minute, `supportCron.js`): flags tickets unclaimed past `SUPPORT_STALE_MINUTES` (default 10), looking back at most 24h (`STALE_LOOKBACK_MS`) so the first run after deploy never alerts on a legacy backlog — the sweep ALWAYS claims `staleAlertedAt` atomically per ticket and emits `pool:ticket_stale`; the email goes out only when `SUPPORT_ALERT_EMAIL` is set and SMTP is configured, carries no chat text or contact, and is not retried. Tickets flagged before email was enabled never get an email. It also closes resolved tickets after the 7-day reopen window. `SUPPORT_HOURS` (default `09:00-21:00 Asia/Kolkata`) only drives the owner's "we're online" notice.
+
+**Deploy:** run `cd server && node src/scripts/migrate-support-messages.js` once (embedded `messages[]` → `SupportMessage`, old status enum → `open|claimed|resolved|closed`, `channel: 'form'` on legacy tickets). Idempotent, safe to re-run after deploy. Until it runs, legacy tickets show no messages to owners.
+
+### Instant onboarding
+
+Spec: `docs/superpowers/specs/2026-10-02-instant-onboarding-design.md`. `POST /superadmin/restaurants/quick` (`onboarding` or `restaurants` permission, 20/h/admin) creates a 14-day `starter` trial, N tables with QR tokens, and an owner whose readable password (`services/readablePassword.js`) is returned **once** and never stored or logged. `owner.email` is optional (partial unique index — run `node src/scripts/migrate-owner-email-index.js` once on deploy). A phone that already owns a store needs an email (`OWNER_PHONE_TAKEN`) because login refuses ambiguous phones. Login returns `mustChangePassword` (skippable, re-asked every login) and `quickOnboardingPending`. `getPublicMenu` returns `menuPending` when a store has zero items; the PWA shows "Menu coming soon". `onboarding` admins reach QR PDFs and menu extraction only for stores they created (`middleware/creatorOrPermission.js`); the admin card downloads the QR PDFs via an authenticated request, and `onboarding` admins also get a `/superadmin/restaurants/quick/:id/menu` page that wraps the existing menu-import tab. That card's "Add menu from photos" needs `MENU_EXTRACTION_ENABLED=true` on the server (otherwise the extraction routes 404). Two creator-or-`restaurants` follow-ups: `GET /superadmin/restaurants/:restaurantId/table-qrs.pdf` (the per-table QR sheet, what the card's "QR PDFs" downloads — not the marketing kit) and `POST /superadmin/restaurants/:restaurantId/reset-owner-password` (recovery for phone-only owners: new one-time password in the quick-create response shape, `Cache-Control: no-store`, re-arms `mustChangePassword`, revokes the owner's sessions, audit `restaurant.owner_password_reset` without the password). `POST /auth/owner/set-password` takes no current password only while `mustChangePassword` is true; after that `currentPassword` is required. No credentials email is sent — the card and WhatsApp are the handoff.
+
 ### Print Agent System
 
 Spec: `docs/superpowers/specs/2026-05-06-print-agent-unification.md` + `2026-05-21-multi-device-pairing.md`.
@@ -405,6 +427,7 @@ Spec: `docs/superpowers/specs/2026-05-06-print-agent-unification.md` + `2026-05-
 - `cd server && node src/scripts/migrate-printer-types.js` — legacy enums (`lan/usb/local/network/browser`) → new (`agent/browser_print/bluetooth`)
 - `cd server && node src/scripts/migrate-print-agents.js` — populate `printAgents[]` from legacy `printAgentToken`
 - `cd server && node src/scripts/migrate-order-external-index.js` — rebuilds the orders `externalOrderId` compound index from `sparse:true` → `partialFilterExpression`; required for the duplicate-order-number fix to take effect on prod
+- `cd server && node src/scripts/migrate-owner-email-index.js` — owner.email unique → partial unique; required before any quick-create
 
 ### Website CMS — pages + SEO
 
@@ -447,7 +470,7 @@ Deploying this needs a **re-released Windows agent EXE** plus a bumped `PRINT_AG
 - **API error shape:** `{ error: 'message' }`; controllers throw or pass to global error handler.
 - **Image uploads:** Digital Ocean Spaces (S3-compatible). Local `uploads/` is fallback/static mount.
 - **CORS:** all `localhost:517x` auto-allowed in dev; prod controlled by `CLIENT_URL`, `PWA_URL`, `PWA_DOMAIN`.
-- **Auth:** httpOnly cookies (`rb_auth`) alongside `Authorization: Bearer` headers for brain endpoints. Superadmin login at `/superadmin/login` uses separate JWT with role `superadmin`.
+- **Auth:** httpOnly cookies (`rb_auth`) alongside `Authorization: Bearer` headers for brain endpoints. Superadmin login at `/superadmin/login` uses separate JWT with role `superadmin`. Admin tokens have no `Session` row, so `authenticate` re-reads `Admin.isActive` on every admin request (and the `/admin` socket handshake does too); deactivation also drops that admin's live `/admin` sockets. Tests that sign an admin token need a matching active `Admin` document.
 - **Stock-mutator rule:** any code mutating `Ingredient.currentStock` MUST call `updateIngredientStock` from `stockMutator.service.js`. Direct `$set`/`$inc` on `currentStock` outside the mutator breaks menu availability, `StockLog`, aggregator sync, and the brain forecast loop. Grep for `currentStock` outside `stockMutator.service.js` + `models/` should only match reads.
 - **Webhook middleware ordering:** raw-body routers (e.g. `aggregator.webhook.routes.js`) MUST mount in `app.js` **before** `express.json()` — otherwise JSON parsing consumes the buffer and HMAC verification fails.
 - **Secret-at-rest:** use `encryptSecret` / `decryptSecret` from `server/src/utils/encryption.js` for any third-party access token stored on a `Restaurant`. Requires `PAYMENT_ENCRYPTION_KEY` = exactly 64 hex chars (32 bytes).

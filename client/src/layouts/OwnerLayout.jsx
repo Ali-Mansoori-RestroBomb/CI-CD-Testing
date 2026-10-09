@@ -18,6 +18,7 @@ import AskPanel from '../components/owner/AskPanel.jsx';
 import AgentStatusPill from '../components/owner/AgentStatusPill.jsx';
 import PrinterModeMigrationBanner from '../components/owner/PrinterModeMigrationBanner.jsx';
 import PrintFailureBanner from '../components/PrintFailureBanner.jsx';
+import SupportChatWidget from '../components/support/SupportChatWidget.jsx';
 import { RestaurantProvider } from '../context/RestaurantContext.jsx';
 import ShortcutsPanel from '../components/owner/ShortcutsPanel.jsx';
 import useGoToShortcuts from '../hooks/useGoToShortcuts.js';
@@ -621,6 +622,8 @@ export default function OwnerLayout() {
           />
         </RestaurantProvider>
       )}
+      {/* Self-gates on role (owner/manager) and path; deliberately outside the plan-expiry branch. */}
+      <SupportChatWidget />
     </ProtectedOwner>
   );
 }

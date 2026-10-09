@@ -1,6 +1,9 @@
 import Admin from '../models/Admin.js';
+import { ADMIN_PERMISSIONS } from '../config/adminPermissions.js';
 import { hashPassword, generateSecurePassword } from '../services/auth.service.js';
 import { sendEmail } from '../services/email.service.js';
+import { releaseAllFor } from '../services/supportChat.service.js';
+import { disconnectAdmin } from '../sockets/support.socket.js';
 
 /** GET /superadmin/admins — root only */
 export async function listAdmins(req, res, next) {
@@ -22,9 +25,8 @@ export async function createAdmin(req, res, next) {
     if (!['support', 'sales'].includes(role)) {
       return res.status(400).json({ error: 'role must be support or sales' });
     }
-    const VALID_PERMISSIONS = ['dashboard', 'leads', 'restaurants', 'complaints', 'alerts', 'support_queue', 'payments', 'revenue', 'admin_management', 'finder_analytics', 'content', 'content_publish'];
     const validatedPermissions = Array.isArray(permissions)
-      ? permissions.filter((p) => VALID_PERMISSIONS.includes(p))
+      ? permissions.filter((p) => ADMIN_PERMISSIONS.includes(p))
       : [];
 
     const tempPassword = generateSecurePassword(14);
@@ -88,6 +90,19 @@ export async function deactivateAdmin(req, res, next) {
 
     admin.isActive = false;
     await admin.save();
+
+    // Their claimed chats go back to the pool instead of waiting on someone who has left.
+    // A failure here must not undo or fail the deactivation that already happened.
+    try {
+      disconnectAdmin(admin._id);
+    } catch (err) {
+      console.error('[adminMgmt] disconnecting admin sockets failed for', String(admin._id), err.message);
+    }
+    try {
+      await releaseAllFor(admin._id);
+    } catch (err) {
+      console.error('[adminMgmt] releasing support chats failed for', String(admin._id), err.message);
+    }
 
     await req.audit('admin.deactivate', 'admin', 'admin', admin._id, admin.displayName);
 

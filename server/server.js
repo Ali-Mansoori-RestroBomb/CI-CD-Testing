@@ -15,10 +15,11 @@ import { bootWhatsapp } from './src/services/whatsapp/boot.js';
 import { sessionManager } from './src/services/whatsapp/sessionManager.js';
 import app from './src/app.js';
 import { attachOrderSocket } from './src/sockets/order.socket.js';
+import { attachSupportSocket } from './src/sockets/support.socket.js';
 import { attachFinderSocket } from './src/sockets/finder.socket.js';
 import { setIO } from './src/sockets/io.js';
 import { setPrinterIo } from './src/services/printer.service.js';
-import { startComplaintEscalationCron, startWhatsAppReviewNudgeCron, startDigestCron, startMarketingWeeklyReportCron, startMarketingWinbackCron, startMoodPresetsCron, startPaymentTimeoutCron, startTableSessionIdleCron, startTokenRolloverCron, startAttendanceLockCron, startSelfiePurgeCron, startBillExtractionSweepCron, startWaveFireInterval, startDelayNotificationCron, startCooccurrenceCron, startStockResetCron, startFrequentItemsCron, startPeakHourPrepWhatsAppCron, startDailyPulseCron, startAwarenessProfileCron, startDeadHourOfferCron, startChurnScanCron, startPrepPredictorCron, startHealthScoreCron, startAlertCron, startOverdueCron, startMrrSnapshotCron, startDailyStockReminderCron, startCashRegisterReminderCron, startInventoryAlertScanCron, startSessionCleanupCron, startAggregatorPollingCron, startAggregatorReconcileCron, startDynoStalePendingCron, startManualAvailabilityExpiryCron, startOrphanRecipeCleanupCron, startMissedRegisterCron } from './src/services/cron.service.js';
+import { startComplaintEscalationCron, startWhatsAppReviewNudgeCron, startDigestCron, startMarketingWeeklyReportCron, startMarketingWinbackCron, startMoodPresetsCron, startPaymentTimeoutCron, startTableSessionIdleCron, startTokenRolloverCron, startAttendanceLockCron, startSelfiePurgeCron, startMenuExtractionSweepCron, startMenuExtractionPurgeCron, startBillExtractionSweepCron, startWaveFireInterval, startDelayNotificationCron, startCooccurrenceCron, startStockResetCron, startFrequentItemsCron, startPeakHourPrepWhatsAppCron, startDailyPulseCron, startAwarenessProfileCron, startDeadHourOfferCron, startChurnScanCron, startPrepPredictorCron, startHealthScoreCron, startAlertCron, startOverdueCron, startMrrSnapshotCron, startDailyStockReminderCron, startCashRegisterReminderCron, startInventoryAlertScanCron, startSessionCleanupCron, startAggregatorPollingCron, startAggregatorReconcileCron, startDynoStalePendingCron, startManualAvailabilityExpiryCron, startOrphanRecipeCleanupCron, startMissedRegisterCron, startSupportChatCron } from './src/services/cron.service.js';
 import { attachRedirectInvalidation } from './src/services/printRedirect.service.js';
 import { startNotificationCron } from './src/services/notificationCron.service.js';
 
@@ -49,6 +50,9 @@ const io = new Server(server, {
       }
       callback(null, false);
     },
+    // The /admin namespace authenticates by the rb_auth cookie (useAdminSocket sets
+    // withCredentials); without this the browser drops the cross-origin handshake.
+    credentials: true,
   },
 });
 app.set('io', io);
@@ -67,6 +71,7 @@ async function setupRedisAdapter() {
 await setupRedisAdapter();
 setIO(io);
 attachOrderSocket(io);
+attachSupportSocket(io);
 attachFinderSocket(io, { groupColl: () => mongoose.connection.db.collection('finder_groups') });
 setPrinterIo(io);
 // Failed-print reroutes: every process drops its cached redirects when any
@@ -119,8 +124,11 @@ connectDB().then(() => {
     startOrphanRecipeCleanupCron();
     startAttendanceLockCron();
     startSelfiePurgeCron();
+    startMenuExtractionSweepCron();
+    startMenuExtractionPurgeCron();
     startBillExtractionSweepCron();
     startNotificationCron(io);
+    startSupportChatCron();
     // Reconnect previously-linked WhatsApp numbers (staggered, non-blocking). Only the
     // primary worker owns the in-process Baileys sessions — same gating as the crons.
     // Dev opt-out: a local server sharing prod Mongo must NOT reconnect WhatsApp

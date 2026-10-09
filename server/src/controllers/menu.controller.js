@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import { orderCategories } from '../utils/categoryOrder.js';
 import MenuItem from '../models/MenuItem.js';
+import { buildMenuItemPayload, upsertMenuItemPayloads } from '../services/menuImport.service.js';
 import Order from '../models/Order.js';
 import Restaurant from '../models/Restaurant.js';
 import { deleteAICacheByPattern } from '../services/aiCache.service.js';
@@ -580,30 +581,6 @@ function parseCSV(csvString) {
   return { headers, rows };
 }
 
-function parseBool(val, defaultValue = false) {
-  if (val == null || val === '') return defaultValue;
-  const v = String(val).trim().toLowerCase();
-  if (v === 'yes' || v === 'true' || v === '1' || v === 'y') return true;
-  if (v === 'no' || v === 'false' || v === '0' || v === 'n') return false;
-  return defaultValue;
-}
-
-function parseIsVeg(val) {
-  if (val == null || val === '') return true;
-  const v = String(val).trim().toLowerCase();
-  if (v === 'yes' || v === 'true' || v === '1' || v === 'veg') return true;
-  if (v === 'no' || v === 'false' || v === '0' || v === 'non-veg' || v === 'nonveg') return false;
-  return true;
-}
-
-function getRowVal(row, ...keys) {
-  for (const k of keys) {
-    const v = row[k];
-    if (v !== undefined && v !== null && String(v).trim() !== '') return String(v).trim();
-  }
-  return '';
-}
-
 export async function importCsv(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
@@ -614,149 +591,16 @@ export async function importCsv(req, res, next) {
     }
     const { rows } = parseCSV(csvRaw);
     const errors = [];
-    let created = 0;
-    let updated = 0;
-
     if (mode === 'replace') {
       await MenuItem.deleteMany({ restaurantId });
     }
-
-    const spiceLevels = ['none', 'mild', 'medium', 'hot'];
-    for (let rowIndex = 0; rowIndex < rows.length; rowIndex++) {
-      const row = rows[rowIndex];
-      const rowNum = rowIndex + 2;
-      const name = getRowVal(row, 'name', 'item') || (row.name ?? row.item ?? '').trim();
-      const category = getRowVal(row, 'category') || (row.category ?? '').trim();
-      const priceVal = row.price ?? row.price_non_ac ?? '';
-      const price = Number(priceVal);
-      if (!name || !category) {
-        errors.push({ row: rowNum, message: 'name and category required' });
-        continue;
-      }
-      if (Number.isNaN(price) || price < 0) {
-        errors.push({ row: rowNum, message: 'valid price required' });
-        continue;
-      }
-      const description = getRowVal(row, 'description') || undefined;
-      const isVeg = parseIsVeg(row.isVeg ?? row.isveg ?? row.is_veg ?? row.veg);
-      const isJain = parseBool(row.isJain ?? row.is_jain ?? row.jain, false);
-      const isVegan = parseBool(row.isVegan ?? row.is_vegan ?? row.vegan, false);
-      const spiceLevel = spiceLevels.includes((row.spiceLevel ?? row.spicelevel ?? row.spice_level ?? '').toLowerCase())
-        ? (row.spiceLevel ?? row.spicelevel ?? row.spice_level).toLowerCase()
-        : 'none';
-      const prepTime = Math.max(0, Number(row.prepTime ?? row.preptime ?? row.prep_time ?? 10) || 10);
-      const sortOrder = Number(row.sortOrder ?? row.sortorder ?? row.sort_order ?? 0) || 0;
-      const courseOrder = Math.min(5, Math.max(1, Number(row.courseOrder ?? row.course_order ?? 3) || 3));
-
-      let priceVariants = undefined;
-      const priceAc = row.price_ac != null && row.price_ac !== '' ? Number(row.price_ac) : null;
-      const priceNonAc = row.price_non_ac != null && row.price_non_ac !== '' ? Number(row.price_non_ac) : null;
-      const priceSmall = row.price_small != null && row.price_small !== '' ? Number(row.price_small) : null;
-      const priceMedium = row.price_medium != null && row.price_medium !== '' ? Number(row.price_medium) : null;
-      const priceLarge = row.price_large != null && row.price_large !== '' ? Number(row.price_large) : null;
-
-      if (!Number.isNaN(priceAc) && priceAc >= 0 && !Number.isNaN(priceNonAc) && priceNonAc >= 0) {
-        priceVariants = [
-          { key: 'non_ac', label: 'Non-AC', price: priceNonAc },
-          { key: 'ac', label: 'AC', price: priceAc },
-        ];
-      } else if (!Number.isNaN(priceSmall) && priceSmall >= 0 && !Number.isNaN(priceMedium) && priceMedium >= 0 && !Number.isNaN(priceLarge) && priceLarge >= 0) {
-        priceVariants = [
-          { key: 'small', label: 'Small', price: priceSmall },
-          { key: 'medium', label: 'Medium', price: priceMedium },
-          { key: 'large', label: 'Large', price: priceLarge },
-        ];
-      } else if (!Number.isNaN(priceAc) && priceAc >= 0) {
-        priceVariants = [{ key: 'ac', label: 'AC', price: priceAc }];
-        if (price !== priceAc) priceVariants.unshift({ key: 'default', label: 'Default', price });
-      }
-
-      const ingredients = getRowVal(row, 'ingredients') || undefined;
-      const allergensRaw = getRowVal(row, 'allergens');
-      const allergens = allergensRaw ? allergensRaw.split(',').map((a) => a.trim()).filter(Boolean) : undefined;
-      const tasteProfile = getRowVal(row, 'tasteProfile', 'taste_profile') || undefined;
-      const isTodaysSpecial = parseBool(row.isTodaysSpecial ?? row.is_todays_special ?? row.todays_special, false);
-      const isChefSpecial = parseBool(row.isChefSpecial ?? row.is_chef_special ?? row.chef_special, false);
-      const isManualBestseller = parseBool(row.isManualBestseller ?? row.is_manual_bestseller ?? row.bestseller, false);
-      const isLimitedTime = parseBool(row.isLimitedTime ?? row.is_limited_time ?? row.limited_time, false);
-      const limitedUntilRaw = getRowVal(row, 'limitedUntil', 'limited_until');
-      const limitedUntil = limitedUntilRaw ? new Date(limitedUntilRaw) : undefined;
-      const stockTrackingEnabled = parseBool(row.stockTrackingEnabled ?? row.stock_tracking ?? row.track_stock, false);
-      const dailyStock = stockTrackingEnabled ? Math.max(0, Number(row.dailyStock ?? row.daily_stock ?? 0) || 0) : 0;
-      const stationName = getRowVal(row, 'stationName', 'station_name', 'station') || undefined;
-      const imageUrl = getRowVal(row, 'imageUrl', 'image_url', 'image') || undefined;
-
-      const payload = {
-        restaurantId,
-        category,
-        name,
-        description,
-        price: priceVariants?.length ? priceVariants[0].price : price,
-        priceVariants: priceVariants || undefined,
-        variantType: priceVariants?.length === 3 ? 'portion' : priceVariants?.length === 2 && priceVariants.some((v) => v.key === 'ac') ? 'zone' : undefined,
-        isVeg,
-        isJain,
-        isVegan,
-        spiceLevel,
-        prepTime,
-        sortOrder,
-        courseOrder,
-        ingredients,
-        allergens,
-        tasteProfile,
-        isTodaysSpecial,
-        isChefSpecial,
-        isManualBestseller,
-        isLimitedTime,
-        limitedUntil,
-        stockTrackingEnabled,
-        dailyStock: stockTrackingEnabled ? dailyStock : 0,
-        stockRemaining: stockTrackingEnabled ? dailyStock : 0,
-        stationName,
-        imageUrl,
-      };
-
-      if (mode === 'merge') {
-        const existing = await MenuItem.findOne({ restaurantId, name, category });
-        if (existing) {
-          const update = {
-            description: payload.description,
-            price: payload.price,
-            priceVariants: payload.priceVariants ?? existing.priceVariants ?? [],
-            variantType: payload.variantType ?? existing.variantType,
-            isVeg: payload.isVeg,
-            isJain: payload.isJain,
-            isVegan: payload.isVegan,
-            spiceLevel: payload.spiceLevel,
-            prepTime: payload.prepTime,
-            sortOrder: payload.sortOrder,
-            courseOrder: payload.courseOrder,
-            ingredients: payload.ingredients,
-            allergens: payload.allergens,
-            tasteProfile: payload.tasteProfile,
-            isTodaysSpecial: payload.isTodaysSpecial,
-            isChefSpecial: payload.isChefSpecial,
-            isManualBestseller: payload.isManualBestseller,
-            isLimitedTime: payload.isLimitedTime,
-            limitedUntil: payload.limitedUntil,
-            stockTrackingEnabled: payload.stockTrackingEnabled,
-            dailyStock: payload.dailyStock,
-            stockRemaining: payload.stockTrackingEnabled ? payload.dailyStock : existing.stockRemaining ?? 0,
-            stationName: payload.stationName,
-            imageUrl: payload.imageUrl ?? existing.imageUrl,
-          };
-          await MenuItem.updateOne({ _id: existing._id }, { $set: update });
-          updated++;
-        } else {
-          await MenuItem.create(payload);
-          created++;
-        }
-      } else {
-        await MenuItem.create(payload);
-        created++;
-      }
-    }
-
+    const entries = [];
+    rows.forEach((row, rowIndex) => {
+      const built = buildMenuItemPayload(row, restaurantId);
+      if (built.error) errors.push({ row: rowIndex + 2, message: built.error });
+      else entries.push({ payload: built.payload });
+    });
+    const { created, updated } = await upsertMenuItemPayloads(restaurantId, entries, { mode });
     res.json({ created, updated, errors });
   } catch (err) {
     next(err);

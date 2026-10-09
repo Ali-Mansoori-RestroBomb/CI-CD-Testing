@@ -99,3 +99,16 @@ export function emitToBoards(io, rid, event, payload) {
   io.to(restaurantRoom(rid)).emit(event, payload);
   if (BOARD_EVENTS.has(event)) io.to(kdsRoom(rid)).emit(event, payload);
 }
+
+/**
+ * Owner + manager sessions only. Support replies discuss billing and plans;
+ * staffRoom also reaches kitchen and cashier sessions.
+ * @param {string|import('mongoose').Types.ObjectId} rid
+ */
+export const supportRoom = (rid) => `support:${rid}`;
+/** Every admin with support_chat, on the /admin namespace. Summary rows only. */
+export const ADMIN_POOL_ROOM = 'admin:support:pool';
+/** Claimant (or root) of one ticket — joined by a server-checked `support:watch`, left on release/reassign. */
+export const adminTicketRoom = (ticketId) => `admin:support:ticket:${ticketId}`;
+/** One admin's sockets. */
+export const adminUserRoom = (adminId) => `admin:user:${adminId}`;

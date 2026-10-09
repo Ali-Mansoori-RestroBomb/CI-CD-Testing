@@ -1,6 +1,7 @@
 import Payment from '../models/Payment.js';
 import Restaurant from '../models/Restaurant.js';
 import MrrSnapshot from '../models/MrrSnapshot.js';
+import { parsePagination, paginated } from '../utils/pagination.js';
 
 export async function recordPayment(req, res, next) {
   try {
@@ -80,18 +81,27 @@ export async function listPayments(req, res, next) {
       if (endDate) filter.receivedDate.$lte = new Date(endDate);
     }
 
-    const limit = Math.min(Number(req.query.limit) || 500, 1000);
-    const skip = Number(req.query.skip) || 0;
+    const { page, limit, skip } = parsePagination(req.query);
 
-    const payments = await Payment.find(filter)
-      .populate('restaurantId', 'name')
-      .sort({ receivedDate: -1 })
-      .skip(skip)
-      .limit(limit)
-      .lean();
+    // receivedDate (not createdAt) is the meaningful "when" for a financial record — a
+    // backdated entry should still sort by the period it was received in, so this stays
+    // the explicit sort rather than the pagination contract's generic default.
+    const [total, sumAgg, payments] = await Promise.all([
+      Payment.countDocuments(filter),
+      Payment.aggregate([{ $match: filter }, { $group: { _id: null, sum: { $sum: '$amount' } } }]),
+      Payment.find(filter)
+        .populate('restaurantId', 'name')
+        .sort({ receivedDate: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+    ]);
 
-    const total = payments.reduce((sum, p) => sum + p.amount, 0);
-    res.json({ payments, total });
+    // sumAmount is the total ₹ across every matching payment (not just this page) — the old
+    // endpoint's `total` was actually this sum, computed only over whatever slice it fetched.
+    // `total` now means "matching document count" to match the shared pagination envelope;
+    // sumAmount keeps the ₹ figure the Payments page displays, computed over the full filter.
+    res.json({ ...paginated(payments, total, { page, limit }), sumAmount: sumAgg[0]?.sum || 0 });
   } catch (err) { next(err); }
 }
 

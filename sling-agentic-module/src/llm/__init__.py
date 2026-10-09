@@ -19,12 +19,26 @@ Quick start:
     await router.close()
 """
 
-from src.llm.base import LLMCostTracker, LLMProvider, LLMResponse
+from src.llm.base import (
+    Attachment,
+    AttachmentTooLargeError,
+    LLMCostTracker,
+    LLMProvider,
+    LLMResponse,
+    ProviderInputError,
+    ResponseIncompleteError,
+    UnsupportedParameterError,
+)
 from src.llm.router import LLMRouter
 
 __all__ = [
+    "Attachment",
+    "AttachmentTooLargeError",
     "LLMCostTracker",
     "LLMProvider",
     "LLMResponse",
+    "ProviderInputError",
+    "ResponseIncompleteError",
+    "UnsupportedParameterError",
     "LLMRouter",
 ]

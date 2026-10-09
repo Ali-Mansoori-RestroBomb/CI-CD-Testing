@@ -1,4 +1,5 @@
 import Alert from '../models/Alert.js';
+import { parsePagination, paginated } from '../utils/pagination.js';
 
 /** GET /superadmin/alerts */
 export async function listAlerts(req, res, next) {
@@ -6,18 +7,21 @@ export async function listAlerts(req, res, next) {
     const { includeDismissed } = req.query;
     const filter = includeDismissed === 'true' ? {} : { dismissedBy: null };
 
-    const alerts = await Alert.find(filter)
-      .sort({ createdAt: -1 })
-      .limit(200)
-      .lean();
+    const { page, limit, skip } = parsePagination(req.query);
 
-    // Sort: critical first, then warning
-    const sorted = alerts.sort((a, b) => {
-      if (a.severity !== b.severity) return a.severity === 'critical' ? -1 : 1;
-      return new Date(b.createdAt) - new Date(a.createdAt);
-    });
+    // Critical alerts must always surface above warnings for triage. The old code fetched
+    // up to 200 rows sorted by createdAt then re-sorted them in JS (critical first, then by
+    // createdAt within each severity). 'critical' < 'warning' lexicographically, so a plain
+    // ascending sort on severity reproduces that grouping directly in Mongo instead of
+    // pulling a whole page into memory to re-sort it.
+    const sort = { severity: 1, createdAt: -1 };
 
-    res.json(sorted);
+    const [total, items] = await Promise.all([
+      Alert.countDocuments(filter),
+      Alert.find(filter).sort(sort).skip(skip).limit(limit).lean(),
+    ]);
+
+    res.json(paginated(items, total, { page, limit }));
   } catch (err) {
     next(err);
   }

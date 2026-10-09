@@ -25,7 +25,7 @@ const ROLE_META = {
   },
 };
 
-const PERMISSIONS = [
+export const PERMISSIONS = [
   { key: 'dashboard', label: 'Dashboard', desc: 'View superadmin dashboard' },
   { key: 'leads', label: 'Leads & Pipeline', desc: 'Manage leads, pipeline, follow-ups' },
   { key: 'restaurants', label: 'Restaurants', desc: 'View and manage restaurants' },
@@ -34,15 +34,20 @@ const PERMISSIONS = [
   { key: 'support_queue', label: 'Support Queue', desc: 'Access support tickets' },
   { key: 'payments', label: 'Payments', desc: 'Record and manage payments' },
   { key: 'revenue', label: 'Revenue', desc: 'View revenue reports' },
+  { key: 'finder_analytics', label: 'Finder Insights', desc: 'View finder analytics and demand data' },
+  { key: 'platform_health', label: 'Platform Health', desc: 'System health, aggregator health, WhatsApp' },
+  { key: 'audit_log', label: 'Audit Log', desc: 'View the admin audit trail' },
+  { key: 'business_metrics', label: 'Business Metrics', desc: 'Platform-wide usage and revenue metrics' },
+  { key: 'onboarding', label: 'Quick onboarding', desc: 'Quick-create stores; QR PDFs and menu-from-photos for stores they created' },
+  { key: 'support_chat', label: 'Support chat', desc: 'Claim and answer restaurant support chats' },
   { key: 'admin_management', label: 'Admin Management', desc: 'Create and manage admins' },
-  { key: 'finder_analytics', label: 'Finder Analytics', desc: 'View finder analytics and reports' },
   { key: 'content', label: 'Website — write', desc: 'Edit blog posts and page SEO, and submit them for review' },
   { key: 'content_publish', label: 'Website — publish', desc: 'Approve, publish, unpublish and roll back the site' },
 ];
 
 const ROLE_PRESETS = {
   support: ['dashboard', 'restaurants', 'complaints', 'alerts', 'support_queue'],
-  sales: ['dashboard', 'leads', 'restaurants'],
+  sales: ['dashboard', 'leads', 'restaurants', 'onboarding'],
 };
 
 function AdminAvatar({ name, role, isActive }) {

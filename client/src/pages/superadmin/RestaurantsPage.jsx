@@ -51,6 +51,8 @@ const SEGMENT_OPTIONS = [
   ...Object.entries(SEGMENT_META).map(([value, { label }]) => ({ value, label })),
 ];
 
+const PAGE_SIZE = 50;
+
 const TIER_COLORS = {
   starter: 'text-gray-500',
   growth: 'text-blue-600',
@@ -253,6 +255,8 @@ function FilterPill({ label, value, options, onChange }) {
 
 export default function RestaurantsPage() {
   const [restaurants, setRestaurants] = useState([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [updatingId, setUpdatingId] = useState(null);
@@ -264,7 +268,7 @@ export default function RestaurantsPage() {
   const [searchInput, setSearchInput] = useState('');
 
   const fetchRestaurants = () => {
-    const params = {};
+    const params = { page, limit: PAGE_SIZE };
     if (filters.segment) params.segment = filters.segment;
     if (filters.status) params.status = filters.status;
     if (filters.tier) params.tier = filters.tier;
@@ -273,14 +277,33 @@ export default function RestaurantsPage() {
     if (filters.includeTestStores) params.includeTestStores = 'true';
     axios
       .get('/superadmin/restaurants', { params })
-      .then(({ data }) => setRestaurants(data))
+      .then(({ data }) => {
+        setRestaurants(data.items);
+        setTotal(data.total);
+      })
       .catch(() => setError('Failed to load restaurants'))
       .finally(() => setLoading(false));
   };
 
+  // A filter (or a committed search term, which lands in filters.search) can strand the
+  // user on a page number that no longer has any rows — snap back to page 1 whenever the
+  // filter set changes, and skip fetching with the about-to-be-stale page in that render
+  // (the follow-up render, once page settles at 1, fetches once with the right params).
+  const prevFiltersRef = useRef(filters);
   useEffect(() => {
+    if (prevFiltersRef.current !== filters) {
+      prevFiltersRef.current = filters;
+      if (page !== 1) {
+        setPage(1);
+        return;
+      }
+    }
     fetchRestaurants();
-  }, [filters]);
+  }, [filters, page]);
+
+  const lastPage = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const rangeStart = total === 0 ? 0 : (page - 1) * PAGE_SIZE + 1;
+  const rangeEnd = total === 0 ? 0 : Math.min(page * PAGE_SIZE, total);
 
   const handleSearchChange = (val) => {
     setSearchInput(val);
@@ -434,17 +457,25 @@ export default function RestaurantsPage() {
         <div>
           <h1 className="text-[28px] font-semibold tracking-tight text-gray-900">Restaurants</h1>
           <p className="mt-1 text-[15px] text-gray-400">
-            {loading ? 'Loading...' : `${restaurants.length} restaurant${restaurants.length !== 1 ? 's' : ''}`}
+            {loading ? 'Loading...' : `${total} restaurant${total !== 1 ? 's' : ''}`}
             {activeFilterCount > 0 && <span className="ml-1.5 text-primary-500">{activeFilterCount} filter{activeFilterCount > 1 ? 's' : ''}</span>}
           </p>
         </div>
-        <button
-          onClick={() => navigate('/superadmin/restaurants/new')}
-          className="flex h-9 items-center gap-2 rounded-full bg-gray-900 px-5 text-[13px] font-medium text-white transition-all hover:bg-gray-800 hover:shadow-lg hover:shadow-gray-900/20 active:scale-[0.97]"
-        >
-          <svg width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" d="M12 4.5v15m7.5-7.5h-15" /></svg>
-          Add Restaurant
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => navigate('/superadmin/restaurants/new')}
+            className="flex h-9 items-center rounded-full border border-gray-200 px-5 text-[13px] font-medium text-gray-700 transition hover:bg-gray-50"
+          >
+            Full setup
+          </button>
+          <button
+            onClick={() => navigate('/superadmin/restaurants/quick')}
+            className="flex h-9 items-center gap-2 rounded-full bg-gray-900 px-5 text-[13px] font-medium text-white transition-all hover:bg-gray-800 hover:shadow-lg hover:shadow-gray-900/20 active:scale-[0.97]"
+          >
+            <svg width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" d="M12 4.5v15m7.5-7.5h-15" /></svg>
+            Quick create
+          </button>
+        </div>
       </div>
 
       {/* Error */}
@@ -577,6 +608,9 @@ export default function RestaurantsPage() {
                               {r.owner?.email && <span className="truncate max-w-[180px]">{r.owner.email}</span>}
                               {r.city && <><span className="text-gray-200">·</span><span>{r.city}</span></>}
                               {r.segment && <SegmentChip segment={r.segment} />}
+                              {r.onboarding?.source === 'admin_quick' && !r.onboarding?.firstOwnerLoginAt && Date.now() - new Date(r.createdAt) > 86400000 && (
+                                <span className="rounded bg-amber-100 px-1.5 text-xs text-amber-800">Never logged in</span>
+                              )}
                             </div>
                           </div>
                         </div>
@@ -618,6 +652,36 @@ export default function RestaurantsPage() {
                 })}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {/* Pagination */}
+      {!loading && total > 0 && (
+        <div className="flex items-center justify-between px-1">
+          <p className="text-[13px] text-gray-400">
+            Showing {rangeStart}–{rangeEnd} of {total}
+          </p>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              disabled={page <= 1}
+              className="flex h-8 items-center rounded-full bg-black/[0.04] px-3.5 text-[13px] font-medium text-gray-600 transition hover:bg-black/[0.06] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-black/[0.04]"
+            >
+              Prev
+            </button>
+            <span className="text-[13px] text-gray-400">
+              Page {page} of {lastPage}
+            </span>
+            <button
+              type="button"
+              onClick={() => setPage((p) => Math.min(lastPage, p + 1))}
+              disabled={page >= lastPage}
+              className="flex h-8 items-center rounded-full bg-black/[0.04] px-3.5 text-[13px] font-medium text-gray-600 transition hover:bg-black/[0.06] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-black/[0.04]"
+            >
+              Next
+            </button>
           </div>
         </div>
       )}

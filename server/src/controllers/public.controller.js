@@ -855,6 +855,9 @@ export async function getPublicMenu(req, res, next) {
     res.json({
       restaurantName: restaurant.name,
       items: itemsOut,
+      // Zero-day stores (instant onboarding) go live before their menu exists.
+      // Derived, not stored: the first item ends it with nothing to remember.
+      menuPending: items.length === 0,
       banners: activeBanners,
       activeOffers: activeOffersSafe,
       ...(menuOffers ? { menuOffers } : {}),
