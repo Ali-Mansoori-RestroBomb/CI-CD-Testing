@@ -297,3 +297,104 @@ describe('UnifiedBoard on a slow network', () => {
     vi.useRealTimers();
   });
 });
+
+// The board fits one screen and pages instead of scrolling (2026-10-09). jsdom
+// has no layout, so these pass the grid region's size in (`boardSize`): 848×398
+// is what a 960×540 TV leaves for the grid — 4 columns × 2 rows.
+describe('UnifiedBoard pages', () => {
+  beforeEach(() => vi.clearAllMocks());
+  const TV = { width: 848, height: 398 };
+  const many = (n, from = 1) => Array.from({ length: n }, (_, i) => order(`o${i + from}`, [line(`Dish${i + from}`)]));
+  const cardIds = () => screen.queryAllByTestId(/^kds-card-/).map((el) => el.getAttribute('data-kds-card'));
+  const paged = (props) => render(<UnifiedBoard restaurantId="r1" settings={S} fetchOrders={vi.fn()} updateStatus={vi.fn()} labels={{}} boardSize={TV} {...props} />);
+
+  it('shows one page of the oldest orders, with a pager', () => {
+    paged({ orders: many(11) });
+    expect(cardIds()).toEqual(['o1', 'o2', 'o3', 'o4', 'o5', 'o6', 'o7', 'o8']);
+    expect(screen.getByTestId('kds-pager')).toHaveTextContent('Page 1 of 2');
+    expect(screen.getByTestId('kds-pager')).toHaveTextContent('11 orders');
+    expect(screen.getByRole('button', { name: /prev/i })).toHaveAttribute('aria-disabled', 'true');
+    for (const b of screen.getAllByRole('button')) expect(b.className).toMatch(/min-h-\[56px\]/);
+  });
+
+  it('cards are placed in explicit grid cells, row-major', () => {
+    paged({ orders: many(6) });
+    const slot = (id) => screen.getByTestId(`kds-card-${id}`).parentElement;
+    expect(slot('o1').style.gridColumn).toMatch(/^1/);
+    expect(slot('o1').style.gridRow).toMatch(/^1/);
+    expect(slot('o5').style.gridColumn).toMatch(/^1/);
+    expect(slot('o5').style.gridRow).toMatch(/^2/);
+  });
+
+  it('Next and Prev move between pages', () => {
+    paged({ orders: many(11) });
+    fireEvent.click(screen.getByRole('button', { name: /next/i }));
+    expect(cardIds()).toEqual(['o9', 'o10', 'o11']);
+    expect(screen.getByTestId('kds-pager')).toHaveTextContent('Page 2 of 2');
+    expect(screen.getByRole('button', { name: /next/i })).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(screen.getByRole('button', { name: /prev/i }));
+    expect(cardIds()[0]).toBe('o1');
+  });
+
+  it('a new order never moves the page; it is announced as +N new on page K', () => {
+    const { rerender } = paged({ orders: many(8) });
+    rerender(<UnifiedBoard restaurantId="r1" settings={S} fetchOrders={vi.fn()} updateStatus={vi.fn()} labels={{}} boardSize={TV} orders={many(9)} />);
+    expect(cardIds()[0]).toBe('o1');
+    const badge = screen.getByRole('button', { name: /\+1 new on page 2/i });
+    fireEvent.click(badge);
+    expect(cardIds()).toEqual(['o9']);
+    expect(screen.queryByRole('button', { name: /new on page/i })).toBeNull();
+  });
+
+  it('on page 2, a new order arriving keeps page 2', () => {
+    const { rerender } = paged({ orders: many(11) });
+    fireEvent.click(screen.getByRole('button', { name: /next/i }));
+    rerender(<UnifiedBoard restaurantId="r1" settings={S} fetchOrders={vi.fn()} updateStatus={vi.fn()} labels={{}} boardSize={TV} orders={many(12)} />);
+    expect(cardIds()).toEqual(['o9', 'o10', 'o11', 'o12']);
+  });
+
+  it('orders already on the board when it loads are not "new"', () => {
+    paged({ orders: many(11) });
+    expect(screen.queryByRole('button', { name: /new on page/i })).toBeNull();
+  });
+
+  it('when the current page empties out, the board goes to the last page', () => {
+    const { rerender } = paged({ orders: many(11) });
+    fireEvent.click(screen.getByRole('button', { name: /next/i }));
+    rerender(<UnifiedBoard restaurantId="r1" settings={S} fetchOrders={vi.fn()} updateStatus={vi.fn()} labels={{}} boardSize={TV} orders={many(5)} />);
+    expect(cardIds()).toEqual(['o1', 'o2', 'o3', 'o4', 'o5']);
+    expect(screen.getByTestId('kds-pager')).toHaveTextContent('Page 1 of 1');
+  });
+
+  it('a very long ticket shows +N more; the overlay lists every row, taps work, Close and Escape close it', async () => {
+    const big = order('o1', Array.from({ length: 12 }, (_, i) => line(`Item${i}`)));
+    paged({ orders: [big] });
+    expect(screen.queryByText('Item11')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /\+9 more/ }));
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText('Item11')).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: /Item11/ }));
+    await waitFor(() => expect(kdsDone).toHaveBeenCalledWith('r1', 'o1', { itemIndexes: [11], station: null }));
+    fireEvent.click(within(dialog).getByRole('button', { name: /close/i }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /\+9 more/ }));
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('D-pad Right off the last column flips to the next page and focuses a card there', () => {
+    paged({ orders: many(11) });
+    // jsdom has no layout, so no card is ever "to the right": any card is at the edge.
+    screen.getByRole('button', { name: /Dish4/ }).focus();
+    fireEvent.keyDown(document.activeElement, { key: 'ArrowRight' });
+    expect(cardIds()).toEqual(['o9', 'o10', 'o11']);
+    expect(document.activeElement.getAttribute('data-kds-nav')).toBe('o9:0');
+  });
+
+  it('D-pad Left on page 1 does nothing (no page before it)', () => {
+    paged({ orders: many(11) });
+    screen.getByRole('button', { name: /Dish1/ }).focus();
+    expect(fireEvent.keyDown(document.activeElement, { key: 'ArrowLeft' })).toBe(true);
+    expect(cardIds()[0]).toBe('o1');
+  });
+});

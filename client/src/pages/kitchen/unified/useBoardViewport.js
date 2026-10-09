@@ -1,0 +1,64 @@
+import { useLayoutEffect, useState } from 'react';
+
+/**
+ * The size of the board's grid region, kept current with a ResizeObserver
+ * (window resize where there is none). `{ width: 0, height: 0 }` until measured
+ * — boardPages treats that as "no layout yet" and puts every card on one page,
+ * which is also what jsdom (no layout at all) gets. Tests drive the real paging
+ * through UnifiedBoard's `boardSize` prop and the pure module instead.
+ */
+export default function useBoardViewport(ref) {
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  useLayoutEffect(() => {
+    const el = ref.current; if (!el) return undefined;
+    const read = () => {
+      const width = Math.floor(el.clientWidth || 0);
+      const height = Math.floor(el.clientHeight || 0);
+      setSize((s) => (s.width === width && s.height === height ? s : { width, height }));
+    };
+    read();
+    if (typeof ResizeObserver === 'function') {
+      const ro = new ResizeObserver(read);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    window.addEventListener('resize', read);
+    return () => window.removeEventListener('resize', read);
+  }, [ref]);
+  return size;
+}
+
+/**
+ * Gives the element a definite height: from its own top edge down to the bottom
+ * of the window, less every ancestor's bottom padding and border — so the board fills the
+ * screen under whatever sits above it (KdsDeviceLayout's overscan padding on a
+ * TV, the app shell's header and padding in a browser) and the page itself never
+ * scrolls. Re-measured on resize. Never below `min` (a very short window then
+ * scrolls the page rather than squashing the board to nothing).
+ */
+export function useFillHeight(ref, { min = 320, enabled = true } = {}) {
+  const [height, setHeight] = useState(null);
+  useLayoutEffect(() => {
+    const el = ref.current; if (!enabled || !el || typeof window === 'undefined') return undefined;
+    const read = () => {
+      const top = el.getBoundingClientRect().top + (window.scrollY || 0);
+      // Ancestors' bottom padding (KdsDeviceLayout's 5vh, AppLayout's pb-24 / md:pb-8)
+      // sits below this element inside the window.
+      let padBottom = 0;
+      for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+        const cs = window.getComputedStyle(p);
+        padBottom += (parseFloat(cs.paddingBottom) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
+      }
+      const h = Math.max(min, Math.floor(window.innerHeight - top - padBottom));
+      setHeight((prev) => (prev === h ? prev : h));
+    };
+    read();
+    window.addEventListener('resize', read);
+    window.addEventListener('orientationchange', read);
+    return () => {
+      window.removeEventListener('resize', read);
+      window.removeEventListener('orientationchange', read);
+    };
+  }, [ref, min, enabled]);
+  return height;
+}
