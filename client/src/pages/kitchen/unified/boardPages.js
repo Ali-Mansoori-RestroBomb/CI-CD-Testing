@@ -30,7 +30,11 @@ const ROW_GAP = 4; // the space-y-1 the last row does not have
 // − row px-2 16).
 const NOTE_ROW_BASE = 8 + 24;
 const NOTE_LINE_H = 20;
-const NOTE_CHAR_W = 7.5;
+// Deliberately generous: a clipped row is a dish nobody sees. 9 px/char covers
+// ALL-CAPS notes; anything past 70% of the width is budgeted as 2 lines to cover
+// word-wrap waste and the "Saving…" marker beside the text.
+const NOTE_CHAR_W = 9;
+const NOTE_ONE_LINE_FILL = 0.7;
 const NOTE_MAX_LINES = 2;
 const ROW_INSET_X = 36;
 /** A slot is never shorter than a card showing this many item rows. */
@@ -50,7 +54,7 @@ export const BOARD_DEFAULTS = Object.freeze({
 export function rowPx(row, slotW, d = BOARD_DEFAULTS) {
   if (!row?.noteChars) return d.rowHeight;
   const textW = Math.max(40, (slotW || 200) - ROW_INSET_X);
-  const lines = Math.min(NOTE_MAX_LINES, Math.max(1, Math.ceil((row.noteChars * NOTE_CHAR_W) / textW)));
+  const lines = row.noteChars * NOTE_CHAR_W > textW * NOTE_ONE_LINE_FILL ? NOTE_MAX_LINES : 1;
   return NOTE_ROW_BASE + lines * NOTE_LINE_H + d.rowGap;
 }
 

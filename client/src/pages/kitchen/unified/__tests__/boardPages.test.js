@@ -90,9 +90,16 @@ describe('computeBoardPages', () => {
 
   it('a row with a note costs more (1–2 note lines), capped at 2 lines', () => {
     expect(rowPx({ noteChars: 0 }, 220)).toBe(BOARD_DEFAULTS.rowHeight);
-    expect(rowPx({ noteChars: 20 }, 220)).toBeGreaterThan(BOARD_DEFAULTS.rowHeight);
-    expect(rowPx({ noteChars: 40 }, 220)).toBeGreaterThan(rowPx({ noteChars: 20 }, 220));
+    expect(rowPx({ noteChars: 10 }, 220)).toBeGreaterThan(BOARD_DEFAULTS.rowHeight);
+    expect(rowPx({ noteChars: 40 }, 220)).toBeGreaterThan(rowPx({ noteChars: 10 }, 220));
     expect(rowPx({ noteChars: 400 }, 220)).toBe(rowPx({ noteChars: 60 }, 220));
+  });
+
+  it('an ALL-CAPS note that wraps in a 4-column slot is budgeted 2 lines (a clipped row is a hidden dish)', () => {
+    const note = 'NO ONION, LESS SPICY, EXTRA CHEESE';
+    const twoLines = 8 + 24 + 2 * 20 + BOARD_DEFAULTS.rowGap;
+    expect(rowPx({ noteChars: note.length }, 274)).toBe(twoLines);
+    expect(rowPx({ noteChars: 'no onion'.length }, 274)).toBe(8 + 24 + 20 + BOARD_DEFAULTS.rowGap);
   });
 
   it('three rows fit a TV slot, but not when two of them carry long notes', () => {
