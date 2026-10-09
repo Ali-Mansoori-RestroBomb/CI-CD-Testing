@@ -13,8 +13,13 @@ const navIn = (el) => [...el.querySelectorAll('[data-kds-nav]:not([disabled])')]
  * Controls outside cards (the Ready strip and the station tabs, `tab:<name>`) form a top bar:
  * left/right walk it, down enters the first card, up from a card's top row (no card above) jumps to the nearest control by horizontal centre.
  * preventDefault only when focus actually moves.
+ *
+ * Restoring focus is for a paired screen only (`isScreen`). In a desktop or
+ * tablet browser a clicked row keeps focus, and putting focus back after it falls
+ * to <body> would leave a row armed, so a later Space or Enter (typed for
+ * something else) marks it done. Arrow keys work either way.
  */
-export default function useBoardFocus(containerRef, cardIds) {
+export default function useBoardFocus(containerRef, cardIds, { isScreen = false } = {}) {
   const keyRef = useRef(null);      // last focused data-kds-nav
   const cardRef = useRef(null);     // its card id
   const orderRef = useRef(cardIds); // card order at the time of focus
@@ -76,6 +81,7 @@ export default function useBoardFocus(containerRef, cardIds) {
   // After every render: if focus fell to <body>, put it back by identity, else on
   // the nearest surviving card (by the order cards had when focus was taken).
   useLayoutEffect(() => {
+    if (!isScreen) return;
     const root = containerRef.current; if (!root || !keyRef.current) return;
     if (document.activeElement && document.activeElement !== document.body) return; // focus is somewhere on purpose
     // Attribute match by loop, not a selector: ids are Mongo ids today, but

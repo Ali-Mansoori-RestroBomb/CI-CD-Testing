@@ -5,9 +5,9 @@ import TicketCard from '../TicketCard.jsx';
 import { createPressTracker } from '../pressTracker.js';
 import useBoardFocus from '../useBoardFocus.js';
 
-function Board({ cards, extra = false, top = [] }) {
+function Board({ cards, extra = false, top = [], isScreen = true }) {
   const ref = useRef(null);
-  useBoardFocus(ref, cards.map((c) => c.id));
+  useBoardFocus(ref, cards.map((c) => c.id), { isScreen });
   return (
     <div ref={ref}>
       {top.map((t) => <button key={t} data-kds-nav={t}>{t}</button>)}
@@ -46,6 +46,18 @@ describe('useBoardFocus', () => {
     getByText('b:0').focus();
     rerender(<Board cards={[two[0]]} />);
     expect(document.activeElement.getAttribute('data-kds-nav')).toBe('a:0');
+  });
+  it('off a paired screen, focus falling to body is NOT restored', () => {
+    const { getByText, rerender } = render(<Board cards={two} isScreen={false} />);
+    getByText('b:0').focus();
+    rerender(<Board cards={[two[0]]} isScreen={false} />);
+    expect(document.activeElement).toBe(document.body);
+  });
+  it('off a paired screen, arrows still move focus', () => {
+    const { getByText } = render(<Board cards={two} isScreen={false} />);
+    getByText('a:0').focus();
+    fireEvent.keyDown(document.activeElement, { key: 'ArrowDown' });
+    expect(document.activeElement.textContent).toBe('a:1');
   });
   it('arrows on a control outside any card do not throw', () => {
     const { getByText } = render(<Board cards={two} extra />);
