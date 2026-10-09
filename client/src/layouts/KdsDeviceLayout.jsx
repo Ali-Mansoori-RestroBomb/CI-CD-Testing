@@ -5,6 +5,7 @@ import ProtectedOwner from '../components/ProtectedOwner.jsx';
 import { RestaurantProvider } from '../context/RestaurantContext.jsx';
 import { PageLoader } from '../components/ui/BrandLoader.jsx';
 import { useWakeLock } from '../hooks/useWakeLock.js';
+import { takeLostPresses } from '../pages/kitchen/unified/kdsHealth.js';
 import { clearKdsDeviceToken } from '../utils/kdsDeviceToken.js';
 
 /** How long to wait before trying the bootstrap again after a network failure. */
@@ -56,7 +57,10 @@ export default function KdsDeviceLayout() {
      * field list and the justification for each field.
      */
     const read = () => {
-      axios.get('/kds/bootstrap')
+      // If this request fails the taken count is lost for the minute: health is a
+      // signal, not an audit.
+      const lost = takeLostPresses();
+      axios.get('/kds/bootstrap', { params: lost ? { lost } : undefined })
         .then(({ data }) => {
           if (stopped) return;
           setRestaurant(data);

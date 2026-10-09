@@ -1,4 +1,5 @@
 import Restaurant from '../models/Restaurant.js';
+import { parseScreenAgent } from '../utils/kdsScreenHealth.js';
 
 /**
  * Everything a kitchen screen is allowed to know about its own restaurant.
@@ -73,6 +74,24 @@ export async function getKdsBootstrap(req, res, next) {
       .select(BOARD_FIELDS)
       .lean();
     if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
+    const lost = Number.parseInt(req.query?.lost, 10);
+    const okLost = Number.isInteger(lost) && lost > 0 && lost <= 1000 ? lost : 0;
+    const { appVersion, webView } = parseScreenAgent(req.headers?.['user-agent']);
+    // Awaited (one indexed update, once a minute per screen) so the write is done
+    // before we answer; swallowed so a failed health write never costs the screen
+    // its board.
+    await Restaurant.updateOne(
+      { _id: restaurant._id, 'kdsDevices.deviceId': req.device.deviceId },
+      {
+        $set: {
+          'kdsDevices.$.health.appVersion': appVersion,
+          'kdsDevices.$.health.webView': webView,
+          'kdsDevices.$.health.reportedAt': new Date(),
+        },
+        $inc: { 'kdsDevices.$.health.lostTaps': okLost },
+        $min: { 'kdsDevices.$.health.lostTapsSince': new Date() },
+      },
+    ).catch(() => {});
     // `device` is about the CALLER, not the restaurant — which is why it sits
     // beside the projection rather than inside it, and why widening it does not
     // widen what a screen learns about the outlet. It carries no secret: a screen
