@@ -19,6 +19,7 @@ import AggregatorAlertBanner from '../../components/aggregator/AggregatorAlertBa
 import TodayReportCard from '../../components/owner/TodayReportCard.jsx';
 import NetTodayCard from '../../components/owner/NetTodayCard.jsx';
 import AdvisorCard from '../../components/owner/AdvisorCard.jsx';
+import KitchenScreensBanner from '../../components/owner/KitchenScreensBanner.jsx';
 
 const MAX_READY_ALERTS = 10;
 
@@ -147,6 +148,7 @@ export default function Dashboard() {
       </div>
 
       {restaurantId && <AdvisorCard restaurantId={restaurantId} />}
+      {restaurantId && <KitchenScreensBanner />}
 
       {aggregatorOn && (
         <div className="mb-6 space-y-2">

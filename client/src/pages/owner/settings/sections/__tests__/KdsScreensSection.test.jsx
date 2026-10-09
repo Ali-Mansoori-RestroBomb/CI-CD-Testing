@@ -36,6 +36,14 @@ describe('KdsScreensSection', () => {
     expect(screen.queryByText(/loading paired screens/i)).not.toBeInTheDocument();
   });
 
+  it('says Never connected for a screen that never checked in', async () => {
+    listKdsDevices.mockResolvedValue({ devices: [{ deviceId: 'tv-9', deviceLabel: 'Pass TV', stale: true, lastSeenAt: null }], total: 1 });
+
+    render(<KdsScreensSection restaurant={RESTAURANT} notify={vi.fn()} />);
+
+    await screen.findByText(/never connected/i);
+  });
+
   it('shows the empty state when nothing is paired yet', async () => {
     listKdsDevices.mockResolvedValue({ devices: [], total: 0 });
 

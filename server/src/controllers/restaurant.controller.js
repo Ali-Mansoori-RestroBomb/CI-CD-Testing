@@ -1,4 +1,6 @@
 import { randomUUID } from 'crypto';
+import { isStale, isOutdated } from '../utils/kdsScreenHealth.js';
+import { isRestaurantOpen } from '../utils/operatingHours.js';
 import { UPSELL_SURFACES } from '../utils/upsellSurface.js';
 import mongoose from 'mongoose';
 import Restaurant from '../models/Restaurant.js';
@@ -1255,9 +1257,10 @@ export async function getKdsDevices(req, res, next) {
   try {
     const restaurantId = req.user?.restaurantId;
     if (!restaurantId) return res.status(404).json({ error: 'Restaurant not found' });
-    const r = await Restaurant.findById(restaurantId).select('kdsDevices').lean();
+    const r = await Restaurant.findById(restaurantId).select('kdsDevices settings.operatingHours settings.timezone').lean();
     if (!r) return res.status(404).json({ error: 'Restaurant not found' });
     const now = Date.now();
+    const latestVersion = process.env.PRINT_AGENT_KDS_VERSION || '0.0.0';
     const devices = (r.kdsDevices ?? []).map((d) => ({
       deviceId: d.deviceId,
       deviceLabel: d.deviceLabel || 'Kitchen screen',
@@ -1266,8 +1269,17 @@ export async function getKdsDevices(req, res, next) {
       screen: d.screen === 'pickup' ? 'pickup' : 'kitchen',
       lastSeenAt: d.lastSeenAt || null,
       connected: !!d.lastSeenAt && now - new Date(d.lastSeenAt).getTime() < AGENT_STALE_MS,
+      stale: isStale(d.lastSeenAt, now),
+      // A 1.0.0 (Chrome-hosted) screen reports no appVersion; fall back to the
+      // version it paired with so it is still asked to update.
+      outdated: isOutdated(d.health?.appVersion || d.version, latestVersion),
+      // Mongoose materialises an empty nested object; no report yet means null.
+      health: (d.health?.reportedAt || d.health?.appVersion) ? {
+        appVersion: d.health.appVersion || null, webView: d.health.webView || null,
+        lostTaps: d.health.lostTaps || 0, reportedAt: d.health.reportedAt || null,
+      } : null,
     }));
-    res.json({ devices, total: devices.length });
+    res.json({ devices, total: devices.length, storeOpen: isRestaurantOpen(r), latestVersion });
   } catch (err) {
     next(err);
   }

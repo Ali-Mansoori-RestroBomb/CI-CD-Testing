@@ -39,6 +39,15 @@ export default function PairedScreensList({ devices = [], onRevoke, revokingId, 
               The label is the thing to read; this is the tie-breaker, so it sits
               on its own line in monospace rather than competing with it.
             */}
+            <span className="mt-0.5 block text-[12px] text-gray-500">
+              {d.stale
+                ? (d.lastSeenAt
+                  ? `Offline since ${new Date(d.lastSeenAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
+                  : 'Never connected')
+                : 'Online'}
+              {(d.health?.appVersion || d.version) ? ` · App ${d.health?.appVersion || d.version}` : ''}
+              {d.outdated ? ' · Update available' : ''}
+            </span>
             <span className="mt-0.5 block truncate font-mono text-[11px] text-gray-400">
               Screen id: {shortDeviceId(d.deviceId)}
             </span>
