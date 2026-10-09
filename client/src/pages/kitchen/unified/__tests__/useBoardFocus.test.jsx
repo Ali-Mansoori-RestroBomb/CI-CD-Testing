@@ -5,9 +5,9 @@ import TicketCard from '../TicketCard.jsx';
 import { createPressTracker } from '../pressTracker.js';
 import useBoardFocus from '../useBoardFocus.js';
 
-function Board({ cards, extra = false, top = [], isScreen = true }) {
+function Board({ cards, extra = false, top = [], isScreen = true, onEdge }) {
   const ref = useRef(null);
-  useBoardFocus(ref, cards.map((c) => c.id), { isScreen });
+  useBoardFocus(ref, cards.map((c) => c.id), { isScreen, onEdge });
   return (
     <div ref={ref}>
       {top.map((t) => <button key={t} data-kds-nav={t}>{t}</button>)}
@@ -89,6 +89,38 @@ describe('useBoardFocus', () => {
     const { getByText } = render(<Board cards={two} />);
     getByText('a:0').focus();
     expect(fireEvent.keyDown(document.activeElement, { key: 'ArrowUp' })).toBe(true);
+  });
+});
+
+describe('useBoardFocus page edges', () => {
+  // jsdom has no layout: every card sits at 0,0, so there is never a card to the
+  // left or right — exactly the edge-of-page case.
+  it('Right with no card to the right asks onEdge and prevents when it flips', () => {
+    const calls = [];
+    const { getByText } = render(<Board cards={two} onEdge={(dir, id) => { calls.push([dir, id]); return true; }} />);
+    getByText('b:0').focus();
+    expect(fireEvent.keyDown(document.activeElement, { key: 'ArrowRight' })).toBe(false);
+    expect(calls).toEqual([['right', 'b']]);
+  });
+  it('Left at the edge asks onEdge too', () => {
+    const calls = [];
+    const { getByText } = render(<Board cards={two} onEdge={(dir, id) => { calls.push([dir, id]); return true; }} />);
+    getByText('a:1').focus();
+    fireEvent.keyDown(document.activeElement, { key: 'ArrowLeft' });
+    expect(calls).toEqual([['left', 'a']]);
+  });
+  it('no page that way (onEdge false) → not prevented, focus stays', () => {
+    const { getByText } = render(<Board cards={two} onEdge={() => false} />);
+    getByText('a:0').focus();
+    expect(fireEvent.keyDown(document.activeElement, { key: 'ArrowRight' })).toBe(true);
+    expect(document.activeElement.textContent).toBe('a:0');
+  });
+  it('Up/Down never flip pages', () => {
+    const calls = [];
+    const { getByText } = render(<Board cards={two} onEdge={(...a) => { calls.push(a); return true; }} />);
+    getByText('b:all').focus();
+    fireEvent.keyDown(document.activeElement, { key: 'ArrowDown' });
+    expect(calls).toEqual([]);
   });
 });
 
