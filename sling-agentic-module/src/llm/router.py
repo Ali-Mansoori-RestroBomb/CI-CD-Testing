@@ -41,7 +41,14 @@ import time
 import structlog
 
 from src.agent.circuit_breaker import get_breaker, CircuitOpenError
-from src.llm.base import LLMCostTracker, LLMProvider, LLMResponse
+from src.llm.base import (
+    Attachment,
+    LLMCostTracker,
+    LLMProvider,
+    LLMResponse,
+    ProviderInputError,
+    ResponseIncompleteError,
+)
 
 log = structlog.get_logger()
 
@@ -79,6 +86,11 @@ TASK_ROUTING: dict[str, str] = {
     # Bulk / high-volume tasks -- route to cheapest available
     "rewriting": "openai_compatible",
     "conversation": "openai_compatible",
+
+    # Vision extraction (images / PDFs -> structured JSON). Gemini-only: it is
+    # the sole provider whose supports_vision is True. Deliberately a NEW key
+    # rather than rerouting "extraction", so no existing traffic changes path.
+    "vision_extraction": "gemini",
 }
 
 # Fallback order: if provider A fails, try provider B.
@@ -86,6 +98,10 @@ TASK_ROUTING: dict[str, str] = {
 _FALLBACK_ORDER: dict[str, str | None] = {
     "openai_compatible": "anthropic",
     "anthropic": "openai_compatible",
+
+    # No fallback by design. Vision extraction is async, human-reviewed, and
+    # retryable; falling back to a ~100x pricier provider is worse than failing.
+    "gemini": None,
 }
 
 # Default fallback provider name when a task_type isn't in TASK_ROUTING.
@@ -141,6 +157,14 @@ class LLMRouter:
             except Exception as e:
                 log.warning("anthropic_provider_init_failed", error=str(e))
 
+        # Google Gemini (vision extraction; first slice of the Gemini migration)
+        if os.getenv("GEMINI_API_KEY"):
+            from src.llm.gemini_provider import GeminiProvider
+            try:
+                self._providers["gemini"] = GeminiProvider()
+            except Exception as e:
+                log.warning("gemini_provider_init_failed", error=str(e))
+
         # Add more providers here:
         #
         # if os.getenv("MY_PROVIDER_API_KEY"):
@@ -180,6 +204,17 @@ class LLMRouter:
             recovery_timeout=60.0,
         )
 
+    def _record_partial_spend(self, e: Exception, provider_name: str, model: str | None) -> None:
+        """A carved-out call can still have spent real tokens (e.g. a Gemini
+        response truncated at MAX_TOKENS) -- keep that spend visible to the
+        session budget guard instead of losing it along with the exception."""
+        if isinstance(e, ResponseIncompleteError):
+            self._cost_tracker.record(LLMResponse(
+                text="", model=model or "", provider=provider_name,
+                tokens_in=e.tokens_in, tokens_out=e.tokens_out,
+                latency_ms=0, cost_usd=e.cost_usd,
+            ))
+
     # -- Core generate method -------------------------------------------------
 
     async def generate(
@@ -191,6 +226,8 @@ class LLMRouter:
         max_tokens: int = 1024,
         model: str | None = None,
         temperature: float = 0.3,
+        attachments: list[Attachment] | None = None,
+        response_schema: dict | None = None,
     ) -> LLMResponse:
         """Route a task to the appropriate provider, falling back if primary fails.
 
@@ -206,6 +243,8 @@ class LLMRouter:
             max_tokens: Maximum tokens to generate.
             model: Override the provider's default model.
             temperature: Sampling temperature.
+            attachments: Binary inputs (images/PDFs) for vision-capable providers.
+            response_schema: JSON schema for structured output, if supported.
 
         Returns:
             LLMResponse with text, cost, token counts, and latency.
@@ -260,6 +299,12 @@ class LLMRouter:
             primary_name = fallback_name
             breaker = self._get_breaker(primary_name)
 
+        if attachments and not provider.supports_vision:
+            raise RuntimeError(
+                f"Provider '{provider.provider_name()}' cannot accept attachments "
+                f"(task '{task_type}'). Route this task to a vision-capable provider."
+            )
+
         try:
             response = await provider.generate(
                 system,
@@ -267,9 +312,25 @@ class LLMRouter:
                 max_tokens=max_tokens,
                 model=model,
                 temperature=temperature,
+                attachments=attachments,
+                response_schema=response_schema,
             )
             breaker.record_success()
         except CircuitOpenError:
+            raise
+        except ProviderInputError as e:
+            # Caller/input error (e.g. an oversize attachment payload rejected
+            # before any network call, a provider rejecting response_schema
+            # / attachments it doesn't support, or a truncated/blocked Gemini
+            # response) -- not evidence the provider is down. Recording it as
+            # a breaker failure would let a handful of bad requests trip the
+            # circuit and lock out legitimate calls for the recovery window.
+            # A fallback attempt would also just hit the same rejection in the
+            # common case, so propagate immediately. Keyed on the marker type
+            # ProviderInputError, not built-in exception types -- a bare
+            # ValueError/RuntimeError (e.g. pydantic.ValidationError on real
+            # API/SDK drift) still falls through to the generic handler below.
+            self._record_partial_spend(e, primary_name, model)
             raise
         except Exception as e:
             breaker.record_failure(e)
@@ -277,6 +338,16 @@ class LLMRouter:
             # Try fallback on failure
             fallback_name = self._get_fallback(provider.provider_name())
             fallback = self._get_provider(fallback_name) if fallback_name else None
+            if fallback is not None and attachments and not fallback.supports_vision:
+                # Retrying a vision job as text-only would return confident
+                # nonsense. Surface the primary failure instead.
+                log.warning(
+                    "llm_vision_fallback_refused",
+                    task=task_type,
+                    primary=provider.provider_name(),
+                    fallback=fallback_name,
+                )
+                raise
             if fallback is None:
                 raise
 
@@ -298,8 +369,16 @@ class LLMRouter:
                     max_tokens=max_tokens,
                     model=model,
                     temperature=temperature,
+                    attachments=attachments,
+                    response_schema=response_schema,
                 )
                 fb_breaker.record_success()
+            except ProviderInputError as e:
+                # Same caller/input-error carve-out as the primary call site
+                # above -- the fallback rejecting response_schema/attachments
+                # it doesn't support is not the fallback provider being down.
+                self._record_partial_spend(e, fallback_name, model)
+                raise
             except Exception as fb_err:
                 fb_breaker.record_failure(fb_err)
                 raise

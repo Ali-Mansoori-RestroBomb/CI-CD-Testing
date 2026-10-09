@@ -89,12 +89,12 @@ async def compact_messages(
     if not old_text.strip():
         return messages
 
-    # Summarize via Haiku
+    # Summarize via the primary (cheap) model
     try:
         from langchain_anthropic import ChatAnthropic
 
         haiku = ChatAnthropic(
-            model="claude-haiku-4-5-20251001",
+            model=settings.primary_model,
             api_key=settings.anthropic_api_key,
             max_tokens=300,
         )

@@ -11,9 +11,22 @@ const RestaurantSchema = new Schema(
     groupId: { type: Schema.Types.ObjectId, ref: 'RestaurantGroup', default: null, index: true },
     owner: {
       name: { type: String, required: true },
-      email: { type: String, required: true, unique: true },
+      // Optional since instant onboarding (2026-10-02): many owners have no
+      // email to hand. Uniqueness is a partial index below — a field-level
+      // `unique` would collide on every absent value.
+      email: {
+        type: String,
+        set: (v) => {
+          if (v == null) return undefined;
+          const t = String(v).trim();
+          return t === '' ? undefined : t;
+        },
+      },
       phone: { type: String, required: true },
       passwordHash: { type: String, required: true },
+      // Set when an admin generated the password (they have seen it). Login
+      // reports it; the owner may skip, and is asked again next login.
+      mustChangePassword: { type: Boolean, default: false },
       otpCode: { type: String },
       otpExpiresAt: { type: Date },
       otpAttempts: { type: Number, default: 0 },
@@ -760,6 +773,9 @@ const RestaurantSchema = new Schema(
         enum: ['identity', 'menu', 'launchpad', 'live'],
         default: 'identity',
       },
+      source: { type: String, enum: ['self', 'admin_full', 'admin_quick'] },
+      createdByAdmin: { type: Schema.Types.ObjectId, ref: 'Admin' },
+      firstOwnerLoginAt: { type: Date },
       completedSteps: [{
         type: String,
         enum: ['restaurant', 'menu', 'tables', 'qr', 'address', 'printer', 'testOrder'],
@@ -1385,6 +1401,14 @@ const RestaurantSchema = new Schema(
     },
   },
   { timestamps: true }
+);
+
+/** owner.email is optional; unique only among stores that have one. */
+RestaurantSchema.index(
+  { 'owner.email': 1 },
+  // Named to match migrate-owner-email-index.js — Mongoose's default name
+  // ('owner.email_1') made boot autoIndex fail with code 85 on migrated DBs.
+  { unique: true, partialFilterExpression: { 'owner.email': { $type: 'string' } }, name: 'owner.email_partial_unique' }
 );
 
 /** Multikey index on printAgents[].token for fast socket-auth lookup.

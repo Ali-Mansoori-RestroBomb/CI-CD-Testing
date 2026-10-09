@@ -28,6 +28,8 @@ const BRAIN_CUSTOMER_MEMORY_TIMEOUT_MS = 8000;
 const BRAIN_PRICING_TIMEOUT_MS = 30000;
 /** Review response — LLM generation. */
 const BRAIN_REVIEW_TIMEOUT_MS = 15000;
+/** Photo → menu extraction: one file, Gemini vision + provider retries. */
+const BRAIN_MENU_EXTRACT_TIMEOUT_MS = 120000;
 
 /**
  * POST to brain (non-streaming). Returns parsed JSON or null on failure.
@@ -195,6 +197,7 @@ export async function postFinderAdmin(path, body, timeoutMs = BRAIN_TIMEOUT_MS) 
  * chat: streaming SSE for future use (data, req, res).
  */
 export const brain = {
+  extractMenu: (body) => post('/brain/menu/extract', body, BRAIN_MENU_EXTRACT_TIMEOUT_MS),
   chatSync: (data) => post('/brain/chat', data, BRAIN_REVIEW_TIMEOUT_MS),
   chat: (data, req, res) => streamPost('/brain/chat', data, req, res),
   mood: (data) => post('/brain/mood', data),

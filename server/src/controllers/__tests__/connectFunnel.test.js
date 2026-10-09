@@ -9,20 +9,19 @@ import { MongoMemoryServer } from 'mongodb-memory-server';
 import mongoose from 'mongoose';
 import ConnectAuditLog from '../../models/ConnectAuditLog.js';
 
-// ── Mock auth middleware so we can test with and without superadmin ───────────
+// ── Mock auth middleware so we can test with and without the business_metrics grant ────
+// The route (connectFunnel.routes.js) gates on ...requirePermission('business_metrics'),
+// not requireSuperadmin — Task 7 round 2 moved this off the last requireSuperadmin holdout
+// in the panel so it can be delegated to a support admin. The mock below simulates that
+// gate: x-test-superadmin: 1 stands in for "caller holds business_metrics (or is root)".
 vi.mock('../../middleware/auth.middleware.js', () => ({
-  requireSuperadmin: [(req, _res, next) => {
+  requirePermission: (..._perms) => [(req, _res, next) => {
     // Allow when x-test-superadmin: 1, reject otherwise
     if (req.headers['x-test-superadmin'] === '1') {
-      req.user = { id: '000000000000000000000001', role: 'superadmin' };
+      req.user = { id: '000000000000000000000001', role: 'root' };
       return next();
     }
     _res.status(403).json({ error: 'Forbidden' });
-  }],
-  // Other exports referenced by the superadmin router
-  requirePermission: (..._perms) => [(req, _res, next) => {
-    req.user = { id: '000000000000000000000001', role: 'root' };
-    next();
   }],
   authenticate: (req, _res, next) => next(),
 }));

@@ -179,7 +179,7 @@ function AttachBranchControl({ groupId, onAttached }) {
       axios
         .get('/superadmin/restaurants', { params: { search } })
         .then(({ data }) => {
-          if (!cancelled) setResults(Array.isArray(data) ? data : data?.restaurants || []);
+          if (!cancelled) setResults(Array.isArray(data) ? data : data?.items || []);
         })
         .catch(() => {
           if (!cancelled) setResults([]);

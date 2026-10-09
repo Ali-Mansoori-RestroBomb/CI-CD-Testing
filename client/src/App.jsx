@@ -20,6 +20,7 @@ import LandingPage from './pages/LandingPage.jsx';
 
 // Lazy: every page is its own chunk so the initial bundle stays small (fast first load).
 const ForgotPasswordPage = lazy(() => import('./pages/owner/ForgotPasswordPage.jsx'));
+const SetPasswordPage = lazy(() => import('./pages/owner/SetPasswordPage.jsx'));
 const OnboardingWizard = lazy(() => import('./pages/owner/OnboardingWizard.jsx'));
 const QuickIdentity = lazy(() => import('./pages/owner/onboarding/QuickIdentity.jsx'));
 const MenuFirst = lazy(() => import('./pages/owner/onboarding/MenuFirst.jsx'));
@@ -55,9 +56,12 @@ const RidersPage = lazy(() => import('./pages/owner/RidersPage.jsx'));
 const OrdersPage = lazy(() => import('./pages/owner/OrdersPage.jsx'));
 const ComplaintsQueue = lazy(() => import('./pages/superadmin/ComplaintsQueue.jsx'));
 const SupportQueuePage = lazy(() => import('./pages/superadmin/SupportQueuePage.jsx'));
+const SupportChatPage = lazy(() => import('./pages/superadmin/SupportChatPage.jsx'));
 const AlertsPage = lazy(() => import('./pages/superadmin/AlertsPage.jsx'));
 const LeadsPage = lazy(() => import('./pages/superadmin/LeadsPage.jsx'));
 const CreateRestaurantPage = lazy(() => import('./pages/superadmin/CreateRestaurantPage.jsx'));
+const QuickCreatePage = lazy(() => import('./pages/superadmin/QuickCreatePage.jsx'));
+const QuickMenuPage = lazy(() => import('./pages/superadmin/QuickMenuPage.jsx'));
 const CreateMarketingKitPage = lazy(() => import('./pages/superadmin/CreateMarketingKitPage.jsx'));
 const MarketingKitLeadsPage = lazy(() => import('./pages/superadmin/MarketingKitLeadsPage.jsx'));
 const RestaurantsPage = lazy(() => import('./pages/superadmin/RestaurantsPage.jsx'));
@@ -186,6 +190,7 @@ function App() {
       <Routes>
         <Route path="/landing" element={<LandingPage />} />
         <Route path="/login" element={<OwnerLogin />} />
+        <Route path="/set-password" element={<SetPasswordPage />} />
         <Route path="/forgot-password" element={<ForgotPasswordPage />} />
         {/* Self-serve signup is closed: restaurants are provisioned by
             RestroBomb, so this route only ever created accounts nobody
@@ -194,6 +199,12 @@ function App() {
         <Route path="/register" element={<Navigate to="/login" replace />} />
         <Route path="/superadmin/login" element={<SuperadminLogin />} />
         <Route path="/superadmin/change-password" element={<ChangePasswordPage />} />
+        {/* Deliberate redirect stub for an old bookmark: /superadmin/leads used to be a
+            real nav destination, now folded into Pipeline. Kept working but deliberately
+            NOT nested under SuperadminLayout, so it never needs a SUPERADMIN_NAV entry —
+            the nav registry↔router tests (superadminNav.routes.test.js) only require
+            routes inside the SuperadminLayout block to be registered. */}
+        <Route path="/superadmin/leads" element={<LeadsPage />} />
         {/* Chrome-free full-screen POS — outside OwnerLayout, provides its own auth + RestaurantProvider */}
         <Route path="/pos" element={<FullScreenPos />} />
         {/* HR self-marking kiosk — a paired counter tablet, no staff session, no
@@ -341,15 +352,17 @@ function App() {
         <Route path="/superadmin" element={<SuperadminLayout />}>
           <Route index element={<SuperadminDashboard />} />
           <Route path="restaurants/new" element={<CreateRestaurantPage />} />
+          <Route path="restaurants/quick" element={<QuickCreatePage />} />
+          <Route path="restaurants/quick/:id/menu" element={<QuickMenuPage />} />
           <Route path="marketing-kits/new" element={<CreateMarketingKitPage />} />
           <Route path="marketing-kits/leads" element={<MarketingKitLeadsPage />} />
           <Route path="restaurants" element={<RestaurantsPage />} />
           <Route path="restaurants/:id" element={<RestaurantDetailPage />} />
           <Route path="complaints" element={<ComplaintsQueue />} />
           <Route path="support" element={<SupportQueuePage />} />
+          <Route path="support-chat" element={<SupportChatPage />} />
           <Route path="alerts" element={<AlertsPage />} />
           <Route path="pipeline" element={<PipelinePage />} />
-          <Route path="leads" element={<LeadsPage />} />
           <Route path="payments" element={<PaymentsPage />} />
           <Route path="revenue" element={<RevenuePage />} />
           <Route path="admins" element={<AdminManagementPage />} />

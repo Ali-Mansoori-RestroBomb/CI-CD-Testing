@@ -1,8 +1,21 @@
 import { createHash } from 'crypto';
+import mongoose from 'mongoose';
+import Admin from '../models/Admin.js';
 import { verifyToken } from '../services/auth.service.js';
 import { getActiveSession, touchLastActive } from '../services/authCache.js';
 import { enforceModulePermissions, CUSTOM_ROLE } from './modulePermissions.middleware.js';
 import { clearAuthCookie, AUTH_COOKIE, CMS_AUTH_COOKIE, RIDER_COOKIE } from '../services/cookieAuth.js';
+
+/**
+ * Admin tokens have no Session row to revoke, so without this a deactivated admin
+ * keeps working until the token expires (8 h). One indexed _id read per admin
+ * request — admin traffic is small — so deactivation takes effect at once.
+ */
+export async function isActiveAdmin(id) {
+  if (!mongoose.isValidObjectId(id)) return false;
+  const admin = await Admin.findById(id).select('isActive').lean();
+  return admin?.isActive === true;
+}
 
 export async function authenticate(req, res, next) {
   try {
@@ -40,6 +53,9 @@ export async function authenticate(req, res, next) {
       }
       touchLastActive(tokenHash);
       req.tokenHash = tokenHash;
+    } else if (!(await isActiveAdmin(decoded.id))) {
+      clearAuthCookie(res, sessionCookie);
+      return res.status(401).json({ error: 'Account deactivated' });
     }
 
     req.user = {

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import axios from '../../api/axiosInstance.js';
 
 function daysUntil(dateStr) {
@@ -9,6 +10,7 @@ function daysUntil(dateStr) {
 export default function MarketingKitLeadsPage() {
   const [leads, setLeads] = useState(null);
   const [error, setError] = useState('');
+  const navigate = useNavigate();
 
   useEffect(() => {
     axios
@@ -21,10 +23,21 @@ export default function MarketingKitLeadsPage() {
 
   return (
     <div className="mx-auto max-w-5xl p-4">
-      <h1 className="text-2xl font-bold text-gray-900">Marketing Kit — upsell candidates</h1>
-      <p className="mt-1 text-sm text-gray-500">
-        Kit restaurants ranked by engagement. The top of the list are ripe for the full-plan pitch — active, capturing customers, redeeming rewards.
-      </p>
+      <div className="flex items-end justify-between">
+        <div>
+          <h1 className="text-2xl font-bold text-gray-900">Marketing Kit — upsell candidates</h1>
+          <p className="mt-1 text-sm text-gray-500">
+            Kit restaurants ranked by engagement. The top of the list are ripe for the full-plan pitch — active, capturing customers, redeeming rewards.
+          </p>
+        </div>
+        <button
+          onClick={() => navigate('/superadmin/marketing-kits/new')}
+          className="flex h-9 flex-shrink-0 items-center gap-2 rounded-full bg-gray-900 px-5 text-[13px] font-medium text-white transition-all hover:bg-gray-800 hover:shadow-lg hover:shadow-gray-900/20 active:scale-[0.97]"
+        >
+          <svg width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" d="M12 4.5v15m7.5-7.5h-15" /></svg>
+          New Marketing Kit
+        </button>
+      </div>
       {error ? <p className="mt-4 text-sm text-red-500">{error}</p> : null}
 
       {!leads ? (

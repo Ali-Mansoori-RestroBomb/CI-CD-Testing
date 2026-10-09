@@ -14,11 +14,15 @@ const CATEGORIES = [
 
 const STATUS_STYLES = {
   open: 'bg-blue-50 text-blue-600',
-  in_progress: 'bg-amber-50 text-amber-600',
-  awaiting_reply: 'bg-violet-50 text-violet-600',
+  claimed: 'bg-amber-50 text-amber-600',
   resolved: 'bg-emerald-50 text-emerald-600',
   closed: 'bg-gray-100 text-gray-500',
 };
+
+// Server statuses: open | claimed | resolved | closed. `claimed` reads as in progress to the restaurant.
+const STATUS_LABELS = { claimed: 'in progress' };
+const statusLabel = (s) => STATUS_LABELS[s] || s?.replace(/_/g, ' ');
+const isWebUrl = (u) => typeof u === 'string' && /^https?:\/\//i.test(u);
 
 function elapsed(d) {
   if (!d) return '';
@@ -84,7 +88,7 @@ function TicketList({ restaurantId, onSelect, onCreate }) {
                 </div>
               </div>
               <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${STATUS_STYLES[t.status] || STATUS_STYLES.open}`}>
-                {t.status?.replace(/_/g, ' ')}
+                {statusLabel(t.status)}
               </span>
               <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 24 24" className="flex-shrink-0 text-gray-300"><path strokeLinecap="round" d="m8.25 4.5 7.5 7.5-7.5 7.5" /></svg>
             </button>
@@ -252,7 +256,7 @@ function TicketDetail({ restaurantId, ticketId, onBack }) {
         <div className="flex items-start justify-between">
           <h2 className="text-lg font-semibold text-gray-900">{ticket.subject}</h2>
           <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${STATUS_STYLES[ticket.status] || ''}`}>
-            {ticket.status?.replace(/_/g, ' ')}
+            {statusLabel(ticket.status)}
           </span>
         </div>
         <div className="mt-1 flex items-center gap-2 text-xs text-gray-400">
@@ -267,9 +271,10 @@ function TicketDetail({ restaurantId, ticketId, onBack }) {
 
       <div className="mb-6 rounded-2xl bg-black/[0.02] p-5">
         <p className="whitespace-pre-wrap text-sm text-gray-700">{ticket.description}</p>
-        {ticket.screenshots?.length > 0 && (
+        {/* Tickets stored before the server validated screenshots may hold any string; link only http(s). */}
+        {ticket.screenshots?.some(isWebUrl) && (
           <div className="mt-3 flex gap-2">
-            {ticket.screenshots.map((url, i) => (
+            {ticket.screenshots.filter(isWebUrl).map((url, i) => (
               <a key={i} href={url} target="_blank" rel="noopener noreferrer" className="text-xs text-blue-500 underline">
                 Screenshot {i + 1}
               </a>

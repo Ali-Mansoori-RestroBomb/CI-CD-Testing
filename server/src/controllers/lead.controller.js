@@ -1,4 +1,5 @@
 import Lead from '../models/Lead.js';
+import { parsePagination, paginated } from '../utils/pagination.js';
 
 export async function listLeads(req, res, next) {
   try {
@@ -8,7 +9,25 @@ export async function listLeads(req, res, next) {
     if (assignedTo) filter.assignedTo = assignedTo;
     if (segment) filter.segment = segment;
     if (source) filter.source = source;
-    const leads = await Lead.find(filter).sort({ stageEnteredAt: -1, createdAt: -1 }).lean();
+
+    const { page, limit, skip, sort } = parsePagination(req.query);
+    // parsePagination always returns a sort (defaulting to { createdAt: -1 }), so its output
+    // alone can't distinguish "caller asked for createdAt" from "caller asked for nothing" —
+    // check req.query.sort directly. The default stays stage-entry-first: a lead that just
+    // moved into a Kanban column should outrank one that's been parked there for weeks, which
+    // is exactly the freshness signal a rep scans a column for. An explicit ?sort= still wins.
+    // `_id: -1` is a final tiebreaker: stageEnteredAt defaults to Date.now, so a bulk import
+    // (or several leads moved in the same request burst) creates exact ties on both fields.
+    // Skip-based paging over a non-unique sort can both repeat rows across pages (the client's
+    // seenIds guard papers over that) and silently *skip* rows between pages — a lead the
+    // Kanban never shows and nothing reports. _id is unique and monotonically ordered by
+    // insertion, so appending it makes the ordering total.
+    const effectiveSort = req.query.sort ? sort : { stageEnteredAt: -1, createdAt: -1, _id: -1 };
+
+    const [total, leads] = await Promise.all([
+      Lead.countDocuments(filter),
+      Lead.find(filter).sort(effectiveSort).skip(skip).limit(limit).lean(),
+    ]);
 
     // Enrich with computed fields
     const now = Date.now();
@@ -20,7 +39,7 @@ export async function listLeads(req, res, next) {
       nextFollowUp: (l.followUps || []).filter((f) => !f.completed).sort((a, b) => new Date(a.scheduledAt) - new Date(b.scheduledAt))[0] || null,
     }));
 
-    res.json(enriched);
+    res.json(paginated(enriched, total, { page, limit }));
   } catch (err) { next(err); }
 }
 

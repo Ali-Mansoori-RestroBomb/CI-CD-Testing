@@ -89,6 +89,28 @@ describe('where each role lands', () => {
   });
 });
 
+describe('first sign-in after an admin created the store', () => {
+  it('asks for a password first, then lands on the menu step', async () => {
+    axiosPostImpl = vi.fn().mockResolvedValue({
+      data: { user: { role: 'owner' }, mustChangePassword: true, quickOnboardingPending: true },
+    });
+    renderLogin();
+    fillAndSubmit();
+    await waitFor(() =>
+      expect(mockNavigate).toHaveBeenCalledWith('/set-password?next=%2Fonboarding%2Fmenu', { replace: true })
+    );
+  });
+
+  it('goes straight to the menu step once the password is set', async () => {
+    axiosPostImpl = vi.fn().mockResolvedValue({
+      data: { user: { role: 'owner' }, mustChangePassword: false, quickOnboardingPending: true },
+    });
+    renderLogin();
+    fillAndSubmit();
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/onboarding/menu', { replace: true }));
+  });
+});
+
 describe('the form itself', () => {
   it('takes a phone number, not just an email', async () => {
     // As type="email" the browser refused to submit anything without an "@",

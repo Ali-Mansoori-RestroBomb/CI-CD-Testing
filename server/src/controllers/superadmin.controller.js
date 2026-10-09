@@ -8,6 +8,7 @@ import { isEmailConfigured, sendRestaurantOwnerCredentials } from '../services/e
 import { PLAN_FEATURES, applySegmentTemplate, isPlanTemplateAllowedForSegment } from '../config/plans.js';
 import { generateDynoToken } from '../utils/dynoToken.js';
 import { deriveServiceModel, serviceModelForMode, SERVICE_MODEL_MODES } from '../utils/serviceModel.js';
+import { parsePagination, paginated } from '../utils/pagination.js';
 
 const ALLOWED_FEATURE_KEYS = Object.keys(PLAN_FEATURES.starter);
 const VALID_TIERS = ['starter', 'growth', 'pro', 'enterprise', 'custom', 'marketing'];
@@ -140,12 +141,26 @@ export async function listRestaurants(req, res, next) {
       ];
     }
 
-    const restaurants = await Restaurant.find(filter)
-      .select('name slug owner.name owner.email owner.phone city segment plan isTestStore isSuspended suspendedAt warningCount lastWarningAt healthScore paymentStatus ownerLastLoginAt createdAt')
-      .sort({ createdAt: -1 })
-      .lean();
+    // healthScore is a plain Number field (default null); $lt/$gte on it already exclude
+    // both null and missing values in MongoDB, matching the `!= null` guard the old
+    // post-query JS filter used to enforce — verified empirically against mongodb-memory-server.
+    if (healthRange === 'red') filter.healthScore = { $lt: 40 };
+    else if (healthRange === 'yellow') filter.healthScore = { $gte: 40, $lt: 70 };
+    else if (healthRange === 'green') filter.healthScore = { $gte: 70 };
 
-    // Complaint + order counts for complaint score
+    const { page, limit, skip, sort } = parsePagination(req.query);
+
+    const [total, restaurants] = await Promise.all([
+      Restaurant.countDocuments(filter),
+      Restaurant.find(filter)
+        .select('name slug owner.name owner.email owner.phone city segment plan isTestStore isSuspended suspendedAt warningCount lastWarningAt healthScore paymentStatus ownerLastLoginAt createdAt onboarding.source onboarding.firstOwnerLoginAt')
+        .sort(sort)
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+    ]);
+
+    // Complaint + order counts for complaint score — bounded to this page's ids
     const ids = restaurants.map((r) => r._id);
     const [complaintCounts, orderCounts, lastOrderDates] = await Promise.all([
       Complaint.aggregate([
@@ -167,7 +182,7 @@ export async function listRestaurants(req, res, next) {
     const orderByRest = Object.fromEntries(orderCounts.map((o) => [o._id.toString(), o.count]));
     const lastOrderByRest = Object.fromEntries(lastOrderDates.map((o) => [o._id.toString(), o.lastOrder]));
 
-    let out = restaurants.map((r) => {
+    const out = restaurants.map((r) => {
       const rid = r._id.toString();
       const orders = orderByRest[rid] || 0;
       const complaints = complaintByRest[rid] || 0;
@@ -181,12 +196,7 @@ export async function listRestaurants(req, res, next) {
       };
     });
 
-    // Health range filter (applied post-query since healthScore can be null)
-    if (healthRange === 'red') out = out.filter((r) => r.healthScore != null && r.healthScore < 40);
-    else if (healthRange === 'yellow') out = out.filter((r) => r.healthScore != null && r.healthScore >= 40 && r.healthScore < 70);
-    else if (healthRange === 'green') out = out.filter((r) => r.healthScore != null && r.healthScore >= 70);
-
-    res.json(out);
+    res.json(paginated(out, total, { page, limit }));
   } catch (err) {
     next(err);
   }
