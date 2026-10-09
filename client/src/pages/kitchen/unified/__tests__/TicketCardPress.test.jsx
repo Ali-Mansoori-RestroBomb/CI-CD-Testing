@@ -66,3 +66,33 @@ describe('TicketCard presses', () => {
     expect(tracker.lostCount()).toBe(1);
   });
 });
+
+describe('TicketCard in a board slot', () => {
+  const long = {
+    ...card,
+    rows: ['Dosa', 'Vada', 'Idli', 'Chai', 'Upma'].map((name, index) => ({ index, quantity: 1, name, tappable: true, done: false })),
+  };
+  it('cut to visibleRows, with a "+N more" button that opens the full ticket', () => {
+    const onMore = vi.fn();
+    render(<TicketCard {...base} card={long} tracker={createPressTracker()} onTapRow={() => {}} visibleRows={2} moreCount={3} onMore={onMore} />);
+    expect(screen.getByText('Dosa')).toBeInTheDocument();
+    expect(screen.getByText('Vada')).toBeInTheDocument();
+    expect(screen.queryByText('Idli')).toBeNull();
+    const more = screen.getByRole('button', { name: /\+3 more/ });
+    expect(more.className).toMatch(/min-h-\[56px\]/);
+    expect(more.getAttribute('data-kds-nav')).toBe('o1:more');
+    fireEvent.click(more);
+    expect(onMore).toHaveBeenCalledTimes(1);
+  });
+  it('without a cut every row shows and there is no more button', () => {
+    render(<TicketCard {...base} card={long} tracker={createPressTracker()} onTapRow={() => {}} />);
+    expect(screen.getByText('Upma')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /more/ })).toBeNull();
+  });
+  it('fills its slot and never grows past it', () => {
+    render(<TicketCard {...base} card={long} tracker={createPressTracker()} onTapRow={() => {}} fill />);
+    const el = screen.getByTestId('kds-card-o1');
+    expect(el.className).toMatch(/h-full/);
+    expect(el.className).toMatch(/overflow-hidden/);
+  });
+});

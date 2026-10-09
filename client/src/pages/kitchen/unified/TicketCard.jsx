@@ -18,23 +18,34 @@ const TYPE = { dine_in: 'Dine-in', counter: 'Counter', delivery: 'Delivery' };
  * rest of the ticket: on Benne Podi's TV a stuck request made every row ignore
  * taps while still lighting up on hover (2026-10-08).
  */
-export default function TicketCard({ card, pending, error, undoable, onTapRow, onAllDone, onUndo, tracker, isScreen }) {
+/**
+ * On the board a card sits in a fixed grid slot (`fill`): it takes the slot's
+ * height and never grows past it — the item list is the part that gives, and
+ * All done stays pinned to the bottom. `visibleRows` / `moreCount` come from
+ * boardPages.js: when the ticket is longer than its slot(s) only the first rows
+ * show, followed by a "+N more" row that opens the full ticket (`onMore`).
+ * The chrome here (p-2, header, mb-1/mt-1, All done) is what BOARD_DEFAULTS.chrome
+ * budgets — change one, change the other.
+ */
+export default function TicketCard({ card, pending, error, undoable, onTapRow, onAllDone, onUndo, tracker, isScreen, fill = false, visibleRows, moreCount = 0, onMore }) {
   const allBusy = pending === 'all';
   const rowBusy = (i) => allBusy || (Array.isArray(pending) && pending.includes(i));
-  const { order, rows, waitingCourse } = card;
+  const { order, waitingCourse } = card;
+  const cut = moreCount > 0 && Number.isInteger(visibleRows);
+  const rows = cut ? card.rows.slice(0, visibleRows) : card.rows;
   // canFinish (boardModel) also covers a card with nothing left to tap whose
   // order/course is still open — e.g. its last un-ticked line was voided.
-  const showAllDone = card.canFinish ?? rows.some((r) => r.tappable);
+  const showAllDone = card.canFinish ?? card.rows.some((r) => r.tappable);
   return (
-    <div data-testid={`kds-card-${order._id}`} data-kds-card={order._id} className="flex flex-col rounded-xl border-2 border-gray-200 bg-white p-3 shadow-sm">
-      <div className="mb-2 flex items-start justify-between gap-2">
-        <KdsOrderHeadline order={order} primaryClassName="font-mono text-2xl font-bold text-gray-900" />
+    <div data-testid={`kds-card-${order._id}`} data-kds-card={order._id} className={`flex flex-col rounded-xl border-2 border-gray-200 bg-white p-2 shadow-sm ${fill ? 'h-full min-h-0 overflow-hidden' : ''}`}>
+      <div className="mb-1 flex shrink-0 items-start justify-between gap-2">
+        <KdsOrderHeadline order={order} primaryClassName="font-mono text-2xl font-bold leading-7 text-gray-900" />
         <div className="text-right text-sm text-gray-600">
           <div>{order.isTakeaway ? 'Takeaway' : (TYPE[order.orderType] || '')}{order.orderType === 'dine_in' && order.tableNumber ? ` · Table ${order.tableNumber}` : ''}</div>
           <OrderAge createdAt={order.createdAt} />
         </div>
       </div>
-      <ul className="flex-1 space-y-1">
+      <ul className={`flex-1 space-y-1 ${fill ? 'min-h-0 overflow-hidden' : ''}`}>
         {rows.map((r) => (
           <li key={r.index}>
             {/* Fix round 1 item 8: a row that is genuinely not tappable (already
@@ -65,10 +76,18 @@ export default function TicketCard({ card, pending, error, undoable, onTapRow, o
             </PressButton>
           </li>
         ))}
+        {cut && (
+          <li>
+            <PressButton tracker={tracker} isScreen={isScreen} id={`${order._id}:more`} onTap={() => onMore?.()}
+              className={`${BTN} w-full border-2 border-dashed border-gray-400 bg-white px-3 py-2 text-center text-lg font-bold text-gray-800 hover:bg-gray-100`}>
+              +{moreCount} more
+            </PressButton>
+          </li>
+        )}
       </ul>
-      {waitingCourse && <CourseCountdown firesAt={waitingCourse.firesAt} />}
-      {error && <p role="alert" className="mt-2 rounded-lg bg-red-50 px-3 py-2 text-sm font-medium text-red-700">{error}</p>}
-      <div className="mt-2 flex gap-2">
+      {waitingCourse && <div className="shrink-0"><CourseCountdown firesAt={waitingCourse.firesAt} /></div>}
+      {error && <p role="alert" title={error} className="mt-1 shrink-0 rounded-lg bg-red-50 px-3 py-1 text-sm font-medium text-red-700 line-clamp-2">{error}</p>}
+      <div className="mt-1 flex shrink-0 gap-2">
         {showAllDone && (
           <PressButton tracker={tracker} isScreen={isScreen} id={`${order._id}:all`} ignore={allBusy}
             aria-disabled={allBusy ? 'true' : undefined} onTap={onAllDone}
