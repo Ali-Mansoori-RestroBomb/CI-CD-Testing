@@ -35,9 +35,26 @@ describe('pressTracker', () => {
     t.down('o1:0', 0, 0, 0); t.up('o1:0', 0, 0, 100);
     expect(t.click('o1:0', 0, 150)).toBe(true);
   });
-  it('a mouse click no pointer press handled still fires', () => {
+  it('a mouse click with no pointer press before it still fires', () => {
     const t = createPressTracker();
     expect(t.click('o1:0', 1, 1000)).toBe(true);
+  });
+  it('a press that never got its pointerup is lost as replaced when a new press starts', () => {
+    const onLost = vi.fn();
+    const t = createPressTracker({ onLost });
+    t.down('a', 0, 0, 0);
+    t.down('b', 5, 5, 10);
+    expect(t.lostCount()).toBe(1);
+    expect(onLost).toHaveBeenCalledWith('replaced');
+    expect(t.up('b', 5, 5, 50)).toBe(true);
+  });
+  it('a mouse click after the dedupe window on a tapped row fires (stale entries pruned)', () => {
+    const t = createPressTracker();
+    t.down('o1:0', 0, 0, 0);
+    expect(t.up('o1:0', 0, 0, 0)).toBe(true);
+    t.down('o1:1', 0, 0, 701);
+    expect(t.up('o1:1', 0, 0, 701)).toBe(true);
+    expect(t.click('o1:0', 1, 701)).toBe(true);
   });
   it('pointercancel counts as lost and calls onLost; a later up is not a tap', () => {
     const onLost = vi.fn();

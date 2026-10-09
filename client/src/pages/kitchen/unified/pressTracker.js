@@ -15,9 +15,15 @@ export function createPressTracker({ slopPx = 30, clickDedupeMs = 700, onLost } 
   const loseIt = (why) => { lost += 1; onLost?.(why); };
 
   return {
-    down(id, x, y) { active = { id, x, y }; },
+    down(id, x, y) {
+      // A press still active here lost its pointerup (its element unmounted): count it.
+      if (active) loseIt('replaced');
+      active = { id, x, y };
+    },
     up(id, x, y, t) {
       const a = active; active = null;
+      // Prune dedupe entries that can no longer match a click, so a long session stays bounded.
+      for (const [hid, h] of handledAt) if (t - h > clickDedupeMs) handledAt.delete(hid);
       if (!a) return false;
       if (a.id !== id || Math.hypot(x - a.x, y - a.y) > slopPx) { loseIt('moved'); return false; }
       handledAt.set(id, t);
