@@ -36,7 +36,7 @@ export default function ReadyStrip({ orders, serveStep, onServed, undoable, onUn
               <div className="flex items-center gap-2">
                 <KdsOrderHeadline order={o} primaryClassName="font-mono text-xl font-bold text-green-800" />
                 {undoable?.(o._id) && (
-                  <PressButton tracker={tracker} isScreen={isScreen} id={`${o._id}:undo`} onTap={() => onUndo?.(o._id)}
+                  <PressButton tracker={tracker} isScreen={isScreen} id={`${o._id}:strip-undo`} onTap={() => onUndo?.(o._id)}
                     className="min-h-[56px] rounded-lg border-2 border-gray-300 bg-white px-4 font-semibold text-gray-700 focus:outline-none focus-visible:ring-[6px] focus-visible:ring-primary-400">
                     Undo
                   </PressButton>

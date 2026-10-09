@@ -30,10 +30,24 @@ describe('pressTracker', () => {
     expect(t.up('o1:0', 0, 0, 100)).toBe(true);
     expect(t.click('o1:0', 1, 120)).toBe(false);
   });
-  it('keyboard click fires (detail 0), even right after a pointer tap on the same row', () => {
+  it('a synthetic trailing click with detail 0 right after a pointer tap is de-duped', () => {
     const t = createPressTracker();
     t.down('o1:0', 0, 0, 0); t.up('o1:0', 0, 0, 100);
-    expect(t.click('o1:0', 0, 150)).toBe(true);
+    expect(t.click('o1:0', 0, 150)).toBe(false);
+  });
+  it('a keyboard click (detail 0) with no recent pointer tap fires', () => {
+    const t = createPressTracker();
+    expect(t.click('o1:0', 0, 50)).toBe(true);
+    t.down('o1:0', 0, 0, 0); t.up('o1:0', 0, 0, 100);
+    expect(t.click('o1:1', 0, 150)).toBe(true); // another row
+    expect(t.click('o1:0', 0, 900)).toBe(true); // past the window
+  });
+  it('moved reports its reason', () => {
+    const onLost = vi.fn();
+    const t = createPressTracker({ onLost });
+    t.down('a', 0, 0, 0);
+    t.up('b', 0, 0, 10);
+    expect(onLost).toHaveBeenCalledWith('moved');
   });
   it('a mouse click with no pointer press before it still fires', () => {
     const t = createPressTracker();

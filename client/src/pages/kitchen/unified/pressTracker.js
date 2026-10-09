@@ -31,7 +31,10 @@ export function createPressTracker({ slopPx = 30, clickDedupeMs = 700, onLost } 
     },
     cancel() { if (active) { active = null; loseIt('cancel'); } },
     click(id, detail, t) {
-      if (detail === 0) return true; // keyboard / D-pad OK
+      // The pointer path already fired for this id moments ago: this click is its
+      // trailing echo. Some browsers synthesise that echo with detail 0, so the
+      // de-dupe does not look at `detail`. A keyboard / D-pad OK with no recent
+      // pointer tap on the id still fires.
       const h = handledAt.get(id);
       if (h != null && t - h <= clickDedupeMs) { handledAt.delete(id); return false; }
       return true;
