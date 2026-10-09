@@ -56,7 +56,24 @@ export function useFillHeight(ref, { min = 320, enabled = true } = {}) {
         const cs = window.getComputedStyle(p);
         padBottom += (parseFloat(cs.paddingBottom) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
       }
-      const h = Math.max(min, Math.floor(window.innerHeight - top - padBottom));
+      const base = Math.max(min, Math.floor(window.innerHeight - top - padBottom));
+      // Whatever else is on the page (content below the board, a banner the
+      // padding sum cannot see) must not turn into a page scroll because of the
+      // board. Try the board at `base`; if the document still overflows, shrink
+      // it by the overflow and keep only what that actually won back — an
+      // overflow the board does not cause (a shell with its own min-height) is
+      // left alone instead of being chased to `min`.
+      const docEl = document.documentElement;
+      const prevStyle = el.style.height;
+      el.style.height = `${base}px`;
+      let h = base;
+      const over = docEl.scrollHeight - window.innerHeight;
+      if (over > 0) {
+        el.style.height = `${Math.max(min, base - over)}px`;
+        const gained = over - (docEl.scrollHeight - window.innerHeight);
+        if (gained > 0) h = Math.max(min, base - gained);
+      }
+      el.style.height = prevStyle;
       setHeight((prev) => (prev === h ? prev : h));
     };
     readRef.current = read;
