@@ -10,7 +10,9 @@ const navIn = (el) => [...el.querySelectorAll('[data-kds-nav]:not([disabled])')]
  * is anchored to an IDENTITY (data-kds-nav), so a refetch, a new order, or the
  * focused order leaving never drops focus to <body> — which on a TV makes the
  * remote look dead. Pointer hover never moves it.
- * Controls outside a card (the Ready strip) are left to native focus handling.
+ * Controls outside cards (the Ready strip and the station tabs, `tab:<name>`) form a top bar:
+ * left/right walk it, down enters the first card, up from a card's top row returns to it.
+ * preventDefault only when focus actually moves.
  */
 export default function useBoardFocus(containerRef, cardIds) {
   const keyRef = useRef(null);      // last focused data-kds-nav

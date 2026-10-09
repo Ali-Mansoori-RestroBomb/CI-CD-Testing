@@ -87,11 +87,13 @@ put there disappears at the next deploy.
 
 ### 3b. Upload the APK
 
+Deploy order: web client + server first, then upload the APK and set `PRINT_AGENT_KDS_VERSION`/`_URL` (a 1.1 TV on an old client gets no pings and cycles reload/restart). Use `<version>` = `1.1.0` for the current build.
+
 From your Mac, with the version in the filename:
 
 ```bash
 scp print-agent-android/tv-kds/build/outputs/apk/release/tv-kds-release.apk \
-    <prod>:/var/www/restrobomb/downloads/restrobomb-kds-1.0.0.apk
+    <prod>:/var/www/restrobomb/downloads/restrobomb-kds-<version>.apk
 ```
 
 **Never overwrite an existing file.** A TV part-way through a download gets a
@@ -131,7 +133,7 @@ This is the URL a sales rep types into Downloader on the TV. It goes in the
     # Repoint this at each release. The URL itself must NEVER change — it is
     # printed in the install guide and people memorise it.
     location = /tv {
-        return 302 https://app.restrobomb.com/downloads/restrobomb-kds-1.0.0.apk;
+        return 302 https://app.restrobomb.com/downloads/restrobomb-kds-<version>.apk;
     }
 ```
 
@@ -140,7 +142,7 @@ This is the URL a sales rep types into Downloader on the TV. It goes in the
 ```bash
 nginx -t && systemctl reload nginx
 
-curl -sSI https://app.restrobomb.com/downloads/restrobomb-kds-1.0.0.apk | head -3
+curl -sSI https://app.restrobomb.com/downloads/restrobomb-kds-<version>.apk | head -3
 curl -sSI https://restrobomb.com/tv | head -3
 ```
 
@@ -152,8 +154,8 @@ first, and `302` with the right `Location:` on the second.
 On the Node server's env, then restart:
 
 ```
-PRINT_AGENT_KDS_VERSION=1.0.0
-PRINT_AGENT_KDS_URL=https://app.restrobomb.com/downloads/restrobomb-kds-1.0.0.apk
+PRINT_AGENT_KDS_VERSION=<version>   # 1.1.0 for the WebView shell
+PRINT_AGENT_KDS_URL=https://app.restrobomb.com/downloads/restrobomb-kds-<version>.apk
 ```
 
 Point it at the **versioned** file, not `/tv`. A TV must never be redirected to

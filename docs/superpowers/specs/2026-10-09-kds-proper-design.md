@@ -69,15 +69,17 @@ Rebuild `print-agent-android/tv-kds` on the `pos-shell` pattern:
 - `WebView` loads the same board URL with the stored device token (pairing carries over —
   same `DeviceStore`, no re-pair). Same package id, so it installs over 1.0.0.
 - **JS bridge** `RbKds`: the board calls `RbKds.alive(stateJson)` every 5 s with
-  `{ boardOk, lastFetchAt, socketConnected, failedTaps }`.
+  `{ t, online }` (`startAlivePings`, `kdsHealth.js`); the Kotlin side ignores the payload - the call itself is the heartbeat.
 - **Watchdog** (`Watchdog.kt`): 90 s startup grace until the first ping after start or after a reload. After the first ping, 30 s of silence -> in-place reload. A reload that never pings -> RESTART (recreate) 90 s after the reload. Suspended while the shell's offline overlay is up; runs only between `onStart`/`onStop`. The page pings from mount, even before its first bootstrap.
-- **Offline:** `onReceivedError` on the main frame / `ConnectivityManager` says no network →
-  native full-screen "Offline — reconnecting" over the WebView; retry with backoff; hide on
-  recovery. The page also shows its own offline overlay when the socket and fetch both fail.
+- **Offline:** a main-frame `onReceivedError`, or `onReceivedHttpError` with status >= 500
+  (`KdsActivity.kt`; there is no `ConnectivityManager`), shows a native full-screen opaque
+  "Offline — reconnecting" over the WebView (`about:blank` behind it) and retries once with
+  backoff 5/10/20/30 s. The page shows its own overlay on window `offline` or a bootstrap
+  failure with no response (`KdsDeviceLayout.jsx`).
 - Keep screen on (`FLAG_KEEP_SCREEN_ON`), boot autostart (existing receiver), self-update
   (existing `UpdateChecker`, `PRINT_AGENT_KDS_VERSION/URL`).
 - Key events reach the page untouched (the WebView must hold focus; the shell consumes only
-  BACK, which opens the host panel: back to board / unpair / update).
+  BACK, which opens the host panel: back to board / unpair / update.
 - Drop the TWA dependencies and the `assetlinks.json` requirement for 1.1. Keep `client/public/.well-known/assetlinks.json` until no 1.0.0 (TWA) TV remains, or the URL bar returns on them.
 - Deploy order: web client + server BEFORE publishing the 1.1 APK / setting `PRINT_AGENT_KDS_VERSION=1.1.0`; a 1.1 TV on an old client never pings and cycles reload/restart.
 - Signing: same keystore as the field 1.0.0 build (check which one before building — the
@@ -85,9 +87,12 @@ Rebuild `print-agent-android/tv-kds` on the `pos-shell` pattern:
 
 ### 1c. Owner warning
 
-- Each bootstrap poll (already once a minute) sends `appVersion`, `webViewVersion`,
-  `failedTaps` (since last poll) as headers/query; `allowKdsDevice` stores them on the
-  `kdsDevices[]` entry alongside `lastSeenAt`.
+- Each bootstrap poll (already once a minute) carries the app and WebView versions in the
+  User-Agent (`RestroBombKDS/<v>`, `Chrome/<major>`; `parseScreenAgent`,
+  `server/src/utils/kdsScreenHealth.js`); the only explicit param is `lost` (presses lost
+  since the last poll). `getKdsBootstrap` (`kdsBootstrap.controller.js`) writes them to
+  `kdsDevices[].health` (`appVersion`, `webView`, `lostTaps`, `lostTapsSince`, `reportedAt`)
+  alongside `lastSeenAt`.
 - Dashboard banner: a paired kitchen/pickup screen whose `lastSeenAt` is older than 3 min
   while the store is within opening hours → "Kitchen screen '<label>' offline since <time>".
   A screen that has never been seen shows "never connected". Old app version → "Update the

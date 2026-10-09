@@ -53,6 +53,8 @@ an existing install — every paired TV needs an uninstall, a reinstall, **and a
 re-pair**, because uninstalling clears the DataStore that holds the device token.
 For a fleet of wall-mounted screens that is a physical visit each.
 
+First-time setup only (done for 1.0.0). For 1.1 and later, reuse the existing keystore: an update installs in place only when signed with the same key.
+
 ```bash
 cd print-agent-android
 keytool -genkey -v \
@@ -216,9 +218,11 @@ permanent URL bar. The field's helper text says this. Believe it.
 
 ## 4. Upload the APK and wire the update channel
 
+Deploy order: web client + server first, then upload the APK and set `PRINT_AGENT_KDS_VERSION`/`_URL` (a 1.1 TV on an old client gets no pings and cycles reload/restart). Use `<version>` = `1.1.0` for the current build.
+
 ```bash
 aws s3 cp tv-kds/build/outputs/apk/release/tv-kds-release.apk \
-  s3://<your-bucket>/print-agent/restrobomb-kds-1.0.0.apk \
+  s3://<your-bucket>/print-agent/restrobomb-kds-<version>.apk \
   --acl public-read \
   --endpoint-url https://<region>.digitaloceanspaces.com
 ```
@@ -226,8 +230,8 @@ aws s3 cp tv-kds/build/outputs/apk/release/tv-kds-release.apk \
 Then set on the Node server and restart:
 
 ```
-PRINT_AGENT_KDS_VERSION=1.0.0
-PRINT_AGENT_KDS_URL=https://<your-bucket>.<region>.digitaloceanspaces.com/print-agent/restrobomb-kds-1.0.0.apk
+PRINT_AGENT_KDS_VERSION=<version>   # 1.1.0 for the WebView shell
+PRINT_AGENT_KDS_URL=https://<your-bucket>.<region>.digitaloceanspaces.com/print-agent/restrobomb-kds-<version>.apk
 ```
 
 Confirm:
