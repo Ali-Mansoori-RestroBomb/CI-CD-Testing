@@ -68,7 +68,7 @@ export default function UnifiedBoard({
           <TicketCard
             key={card.order._id}
             card={card}
-            pending={!!kds.pending[card.order._id]}
+            pending={kds.pending[card.order._id]}
             error={kds.errors[card.order._id]}
             undoable={!!kds.undo[card.order._id]}
             onTapRow={guard((index) => kds.done(card.order, [index]))}

@@ -182,6 +182,8 @@ export default function KitchenDisplay() {
     return (
       <>
         <PullIndicator state={pull.state} distance={pull.distance} />
+        {/* In the page flow, above the cards — floating, it covered the last ticket. */}
+        <AudioUnlockBanner inline />
         <UnifiedBoard
           orders={orders} restaurantId={restaurantId}
           settings={{ readyClearMinutes: 3, batchSameItems: false, stationSplit: true, serveStep: false, ...(kitchenSettings?.kds || {}) }}
@@ -190,7 +192,7 @@ export default function KitchenDisplay() {
           readOnly={hubMode} onReadOnlyTap={hubActionBlocked}
           loading={loading} error={error} labels={labels}
         />
-        {ringOverlay}
+        <AggregatorRingModal order={pendingOrder} secondsRemaining={secondsRemaining} onResolved={dismiss} />
         {availabilityToastEl}
       </>
     );
