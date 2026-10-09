@@ -37,7 +37,7 @@ export default function ReadyStrip({ orders, serveStep, onServed, undoable, onUn
                 <KdsOrderHeadline order={o} primaryClassName="font-mono text-xl font-bold text-green-800" />
                 {undoable?.(o._id) && (
                   <PressButton tracker={tracker} isScreen={isScreen} id={`${o._id}:undo`} onTap={() => onUndo?.(o._id)}
-                    className="min-h-[56px] rounded-lg border-2 border-gray-300 bg-white px-4 font-semibold text-gray-700 focus:outline-none focus-visible:ring-4 focus-visible:ring-primary-400">
+                    className="min-h-[56px] rounded-lg border-2 border-gray-300 bg-white px-4 font-semibold text-gray-700 focus:outline-none focus-visible:ring-[6px] focus-visible:ring-primary-400">
                     Undo
                   </PressButton>
                 )}
@@ -47,7 +47,7 @@ export default function ReadyStrip({ orders, serveStep, onServed, undoable, onUn
                   // keyboard/D-pad focusable, the click handler itself no-ops.
                   <PressButton tracker={tracker} isScreen={isScreen} id={`${o._id}:served`} ignore={busy}
                     aria-disabled={busy ? 'true' : undefined} onTap={() => onServed(o)}
-                    className="min-h-[56px] rounded-lg bg-green-600 px-4 font-bold text-white focus:outline-none focus-visible:ring-4 focus-visible:ring-primary-400 aria-disabled:opacity-60">
+                    className="min-h-[56px] rounded-lg bg-green-600 px-4 font-bold text-white focus:outline-none focus-visible:ring-[6px] focus-visible:ring-primary-400 aria-disabled:opacity-60">
                     {busy ? 'Saving…' : 'Served'}
                   </PressButton>
                 )}

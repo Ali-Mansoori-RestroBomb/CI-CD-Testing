@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Alert from '../../../components/ui/Alert.jsx';
 import { buildBoard } from './boardModel.js';
 import useUnifiedKds from './useUnifiedKds.js';
 import TicketCard from './TicketCard.jsx';
 import ReadyStrip from './ReadyStrip.jsx';
 import BatchStrip from './BatchStrip.jsx';
+import useBoardFocus from './useBoardFocus.js';
 import { boardTracker } from './kdsHealth.js';
 
 export const CLOCK_MS = 15000;
@@ -30,10 +31,12 @@ export default function UnifiedBoard({
   // offers for ids that have left the board (fix round 1 item 6) — it never
   // drives a fetch itself.
   const kds = useUnifiedKds({ restaurantId, fetchOrders, station, orders });
+  const boardRef = useRef(null);
+  useBoardFocus(boardRef, board.cards.map((c) => String(c.order._id)));
   const guard = (fn) => (...args) => (readOnly ? onReadOnlyTap?.() : fn(...args));
 
   return (
-    <div className="p-3">
+    <div className="p-3" ref={boardRef}>
       {error && <Alert variant="error" className="mb-3">{error}</Alert>}
       {board.stations.length > 0 && (
         <div className="mb-3 flex gap-2" role="tablist">

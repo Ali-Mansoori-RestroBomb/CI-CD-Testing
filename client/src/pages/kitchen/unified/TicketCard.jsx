@@ -9,7 +9,7 @@ import PressButton from './PressButton.jsx';
 // — so the Undo button took the whole row's width and "All done" collapsed to
 // nothing for the 10s an Undo was offered. Width is now opted into per use:
 // the item row and "All done" want full width, Undo deliberately does not.
-const BTN = 'min-h-[56px] rounded-lg text-left focus:outline-none focus-visible:ring-4 focus-visible:ring-primary-400';
+const BTN = 'min-h-[56px] rounded-lg text-left focus:outline-none focus-visible:ring-[6px] focus-visible:ring-primary-400';
 const TYPE = { dine_in: 'Dine-in', counter: 'Counter', delivery: 'Delivery' };
 
 /**
