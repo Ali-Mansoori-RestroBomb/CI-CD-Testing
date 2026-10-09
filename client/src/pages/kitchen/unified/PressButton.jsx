@@ -11,7 +11,7 @@ export default function PressButton({ tracker, id, onTap, disabled, ignore, isSc
   return (
     <button type="button" data-kds-nav={id} disabled={disabled}
       style={isScreen ? { touchAction: 'none' } : undefined}
-      className={className} {...press} {...rest}>
+      className={className} {...rest} {...press}>
       {children}
     </button>
   );

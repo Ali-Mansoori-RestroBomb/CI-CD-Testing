@@ -44,4 +44,25 @@ describe('TicketCard presses', () => {
     expect(container.querySelector('[data-kds-nav="o1:0"]')).not.toBeNull();
     expect(container.querySelector('[data-kds-nav="o1:all"]')).not.toBeNull();
   });
+
+  it('pointer down and up with no click marks the row once', () => {
+    const onTapRow = vi.fn();
+    render(<TicketCard {...base} card={card} tracker={createPressTracker()} onTapRow={onTapRow} />);
+    const btn = screen.getByText('Set Dose').closest('button');
+    fireEvent.pointerDown(btn, { clientX: 10, clientY: 10, pointerType: 'touch' });
+    fireEvent.pointerUp(btn, { clientX: 12, clientY: 11, pointerType: 'touch' });
+    expect(onTapRow).toHaveBeenCalledTimes(1);
+    expect(onTapRow).toHaveBeenCalledWith(0);
+  });
+
+  it('release on a different item is not a tap and counts as lost', () => {
+    const onTapRow = vi.fn();
+    const tracker = createPressTracker();
+    const two = { ...card, rows: [card.rows[0], { index: 1, quantity: 1, name: 'Vada', tappable: true, done: false }] };
+    render(<TicketCard {...base} card={two} tracker={tracker} onTapRow={onTapRow} />);
+    fireEvent.pointerDown(screen.getByText('Set Dose').closest('button'), { clientX: 10, clientY: 10, pointerType: 'touch' });
+    fireEvent.pointerUp(screen.getByText('Vada').closest('button'), { clientX: 10, clientY: 60, pointerType: 'touch' });
+    expect(onTapRow).not.toHaveBeenCalled();
+    expect(tracker.lostCount()).toBe(1);
+  });
 });
