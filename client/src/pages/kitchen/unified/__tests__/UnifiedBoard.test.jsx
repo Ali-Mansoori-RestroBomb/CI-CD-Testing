@@ -20,6 +20,7 @@ const S = { readyClearMinutes: 3, batchSameItems: false, stationSplit: true, ser
 const order = (id, items, extra = {}) => ({ _id: id, orderNumber: `ORD-${id}`, tokenNumber: Number(id.replace(/\D/g, '')) || 1, status: 'received',
   createdAt: new Date().toISOString(), orderType: 'counter', items, ...extra });
 const line = (name, extra = {}) => ({ name, quantity: 1, preparedQty: 0, menuItemId: name, kdsStation: null, ...extra });
+const minH = (el) => Number((el.className.match(/min-h-\[(\d+)px\]/) || [])[1] || 0);
 const renderBoard = (props) => render(<UnifiedBoard restaurantId="r1" settings={S} fetchOrders={vi.fn()} updateStatus={vi.fn()} labels={{}} {...props} />);
 
 // The dashboard renders inside <React.StrictMode> (client/src/main.jsx), which in
@@ -108,9 +109,11 @@ describe('UnifiedBoard', () => {
     expect(kdsDone).not.toHaveBeenCalled();
   });
 
-  it('every control is at least 56px tall (pointer / remote friendly)', () => {
+  // 2026-10-09: compact ops-board sizing (approved): item rows 38 px, All done
+  // 44 px, top row 48 px. Every control still declares a usable minimum height.
+  it('every control declares a usable minimum height (>= 38px)', () => {
     renderBoard({ orders: [order('o1', [line('Dosa')])] });
-    for (const b of screen.getAllByRole('button')) expect(b.className).toMatch(/min-h-\[56px\]/);
+    for (const b of screen.getAllByRole('button')) expect(minH(b)).toBeGreaterThanOrEqual(38);
   });
 
   // ---------------------------------------------------------- fix round 1
@@ -202,7 +205,7 @@ describe('UnifiedBoard', () => {
     expect(screen.getByTestId('kds-ready-strip')).toHaveTextContent('#9');
     await act(async () => { vi.advanceTimersByTime(3 * 60000 + 30000); });
     expect(screen.getByTestId('kds-ready-strip')).not.toHaveTextContent('#9');
-    expect(screen.getByTestId('kds-ready-strip')).toHaveTextContent('No orders ready');
+    expect(screen.getByTestId('kds-ready-strip')).toHaveTextContent(/Ready:\s*none/);
     expect(fetchOrders).not.toHaveBeenCalled();
   });
 
@@ -216,7 +219,7 @@ describe('UnifiedBoard', () => {
   it('the Ready strip is always there, with a placeholder when empty', () => {
     renderBoard({ orders: [order('o1', [line('Dosa')])] });
     const strip = screen.getByTestId('kds-ready-strip');
-    expect(strip).toHaveTextContent('No orders ready');
+    expect(strip).toHaveTextContent(/Ready:\s*none/);
     expect(strip.querySelector('[data-testid="kds-ready-row"]').className).toMatch(/overflow-x-auto/);
     expect(strip.querySelector('[data-testid="kds-ready-row"]').className).not.toMatch(/flex-wrap/);
   });
@@ -299,11 +302,11 @@ describe('UnifiedBoard on a slow network', () => {
 });
 
 // The board fits one screen and pages instead of scrolling (2026-10-09). jsdom
-// has no layout, so these pass the grid region's size in (`boardSize`): 848×398
+// has no layout, so these pass the grid region's size in (`boardSize`): 902×451
 // is what a 960×540 TV leaves for the grid — 4 columns × 2 rows.
 describe('UnifiedBoard pages', () => {
   beforeEach(() => vi.clearAllMocks());
-  const TV = { width: 848, height: 398 };
+  const TV = { width: 902, height: 451 };
   const many = (n, from = 1) => Array.from({ length: n }, (_, i) => order(`o${i + from}`, [line(`Dish${i + from}`)]));
   const cardIds = () => screen.queryAllByTestId(/^kds-card-/).map((el) => el.getAttribute('data-kds-card'));
   const paged = (props) => render(<UnifiedBoard restaurantId="r1" settings={S} fetchOrders={vi.fn()} updateStatus={vi.fn()} labels={{}} boardSize={TV} {...props} />);
@@ -314,7 +317,7 @@ describe('UnifiedBoard pages', () => {
     expect(screen.getByTestId('kds-pager')).toHaveTextContent('Page 1 of 2');
     expect(screen.getByTestId('kds-pager')).toHaveTextContent('11 orders');
     expect(screen.getByRole('button', { name: /prev/i })).toHaveAttribute('aria-disabled', 'true');
-    for (const b of screen.getAllByRole('button')) expect(b.className).toMatch(/min-h-\[56px\]/);
+    for (const b of screen.getAllByRole('button')) expect(minH(b)).toBeGreaterThanOrEqual(38);
   });
 
   it('cards are placed in explicit grid cells, row-major', () => {
@@ -370,14 +373,14 @@ describe('UnifiedBoard pages', () => {
     const big = order('o1', Array.from({ length: 12 }, (_, i) => line(`Item${i}`)));
     paged({ orders: [big] });
     expect(screen.queryByText('Item11')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: /\+9 more/ }));
+    fireEvent.click(screen.getByRole('button', { name: /\+10 more/ }));
     const dialog = screen.getByRole('dialog');
     expect(within(dialog).getByText('Item11')).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole('button', { name: /Item11/ }));
     await waitFor(() => expect(kdsDone).toHaveBeenCalledWith('r1', 'o1', { itemIndexes: [11], station: null }));
     fireEvent.click(within(dialog).getByRole('button', { name: /close/i }));
     expect(screen.queryByRole('dialog')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: /\+9 more/ }));
+    fireEvent.click(screen.getByRole('button', { name: /\+10 more/ }));
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
     expect(screen.queryByRole('dialog')).toBeNull();
   });

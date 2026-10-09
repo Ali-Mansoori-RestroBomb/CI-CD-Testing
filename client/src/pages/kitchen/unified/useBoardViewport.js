@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 
 /**
  * The size of the board's grid region, kept current with a ResizeObserver
@@ -33,16 +33,23 @@ export default function useBoardViewport(ref) {
  * of the window, less every ancestor's bottom padding and border — so the board fills the
  * screen under whatever sits above it (KdsDeviceLayout's overscan padding on a
  * TV, the app shell's header and padding in a browser) and the page itself never
- * scrolls. Re-measured on resize. Never below `min` (a very short window then
- * scrolls the page rather than squashing the board to nothing).
+ * scrolls. Re-measured on resize, when anything on the page changes size (a banner
+ * or the app shell's top bar appearing above it moves its top), and after every
+ * render — so it can never be left unmeasured because the element mounted after
+ * the hook first ran. Never below `min` (a very short window then scrolls the
+ * page rather than squashing the board to nothing).
  */
 export function useFillHeight(ref, { min = 320, enabled = true } = {}) {
   const [height, setHeight] = useState(null);
+  const readRef = useRef(null);
+  // Cheap (one rect + a few computed styles) and only sets state on a change.
+  useLayoutEffect(() => { readRef.current?.(); });
   useLayoutEffect(() => {
     const el = ref.current; if (!enabled || !el || typeof window === 'undefined') return undefined;
     const read = () => {
+      if (!el.isConnected) return;
       const top = el.getBoundingClientRect().top + (window.scrollY || 0);
-      // Ancestors' bottom padding (KdsDeviceLayout's 5vh, AppLayout's pb-24 / md:pb-8)
+      // Ancestors' bottom padding (KdsDeviceLayout's 3vh, AppLayout's pb-24 / md:pb-8)
       // sits below this element inside the window.
       let padBottom = 0;
       for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
@@ -52,10 +59,15 @@ export function useFillHeight(ref, { min = 320, enabled = true } = {}) {
       const h = Math.max(min, Math.floor(window.innerHeight - top - padBottom));
       setHeight((prev) => (prev === h ? prev : h));
     };
+    readRef.current = read;
     read();
     window.addEventListener('resize', read);
     window.addEventListener('orientationchange', read);
+    const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(read) : null;
+    ro?.observe(document.body);
     return () => {
+      readRef.current = null;
+      ro?.disconnect();
       window.removeEventListener('resize', read);
       window.removeEventListener('orientationchange', read);
     };

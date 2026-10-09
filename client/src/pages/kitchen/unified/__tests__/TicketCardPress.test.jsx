@@ -79,7 +79,7 @@ describe('TicketCard in a board slot', () => {
     expect(screen.getByText('Vada')).toBeInTheDocument();
     expect(screen.queryByText('Idli')).toBeNull();
     const more = screen.getByRole('button', { name: /\+3 more/ });
-    expect(more.className).toMatch(/min-h-\[56px\]/);
+    expect(more.className).toMatch(/min-h-\[38px\]/);
     expect(more.getAttribute('data-kds-nav')).toBe('o1:more');
     fireEvent.click(more);
     expect(onMore).toHaveBeenCalledTimes(1);
@@ -94,5 +94,29 @@ describe('TicketCard in a board slot', () => {
     const el = screen.getByTestId('kds-card-o1');
     expect(el.className).toMatch(/h-full/);
     expect(el.className).toMatch(/overflow-hidden/);
+  });
+});
+
+describe('TicketCard look (approved mockup, 2026-10-09)', () => {
+  const tokenCard = {
+    order: { _id: 'o2', orderNumber: 'ORD-0100', tokenNumber: 51, isTakeaway: true, createdAt: new Date(Date.now() - 6 * 60000).toISOString(), orderType: 'counter' },
+    rows: [{ index: 0, quantity: 2, name: 'Set Dose', instructions: 'extra chutney', tappable: true, done: false }],
+    canFinish: true,
+  };
+  it('one header line: "#51" and "Takeaway · 6m"; no ORD / clock sub-line', () => {
+    render(<TicketCard {...base} card={tokenCard} tracker={createPressTracker()} onTapRow={() => {}} fill />);
+    const el = screen.getByTestId('kds-card-o2');
+    expect(el).toHaveTextContent('#51');
+    expect(el).toHaveTextContent('Takeaway · 6m');
+    expect(el).not.toHaveTextContent('ORD');
+  });
+  it('on the board a row is one truncated line; the overlay (full) wraps it', () => {
+    const { unmount } = render(<TicketCard {...base} card={tokenCard} tracker={createPressTracker()} onTapRow={() => {}} fill />);
+    const row = screen.getByRole('button', { name: /Set Dose/ });
+    expect(row.className).toMatch(/h-\[38px\]/);
+    expect(row.querySelector('.truncate')).not.toBeNull();
+    unmount();
+    render(<TicketCard {...base} card={tokenCard} tracker={createPressTracker()} onTapRow={() => {}} full />);
+    expect(screen.getByRole('button', { name: /Set Dose/ }).querySelector('.truncate')).toBeNull();
   });
 });
