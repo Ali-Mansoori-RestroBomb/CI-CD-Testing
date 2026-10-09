@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { computeBoardPages, BOARD_DEFAULTS, MIN_SLOT_ROWS, newOnPages, edgeTarget, pageOf } from '../boardPages.js';
+import { computeBoardPages, BOARD_DEFAULTS, MIN_SLOT_ROWS, newOnPages, edgeTarget, pageOf, rowPx } from '../boardPages.js';
 
 // A 960×540 TV inside KdsDeviceLayout (3vw/3vh overscan): 902×507 for the board,
 // minus the 48 px top row and its 8 px gap → an 902×451 grid region.
@@ -86,6 +86,20 @@ describe('computeBoardPages', () => {
   it('a big monitor gets more columns and rows; a phone gets one column', () => {
     expect(computeBoardPages({ width: 1800, height: 900, cards: [] })).toMatchObject({ cols: 8, rows: 4 });
     expect(computeBoardPages({ width: 360, height: 600, cards: [] }).cols).toBe(1);
+  });
+
+  it('a row with a note costs more (1–2 note lines), capped at 2 lines', () => {
+    expect(rowPx({ noteChars: 0 }, 220)).toBe(BOARD_DEFAULTS.rowHeight);
+    expect(rowPx({ noteChars: 20 }, 220)).toBeGreaterThan(BOARD_DEFAULTS.rowHeight);
+    expect(rowPx({ noteChars: 40 }, 220)).toBeGreaterThan(rowPx({ noteChars: 20 }, 220));
+    expect(rowPx({ noteChars: 400 }, 220)).toBe(rowPx({ noteChars: 60 }, 220));
+  });
+
+  it('three rows fit a TV slot, but not when two of them carry long notes', () => {
+    const plain = computeBoardPages({ ...TV, cards: [{ id: 'a', rows: [{}, {}, {}] }] }).pages[0][0];
+    const notes = computeBoardPages({ ...TV, cards: [{ id: 'a', rows: [{ noteChars: 60 }, { noteChars: 60 }, {}] }] }).pages[0][0];
+    expect(plain.moreCount).toBe(0);
+    expect(notes.moreCount).toBeGreaterThanOrEqual(2);
   });
 
   it('pageOf finds a card', () => {

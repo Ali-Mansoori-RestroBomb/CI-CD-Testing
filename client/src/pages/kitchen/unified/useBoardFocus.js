@@ -13,6 +13,7 @@ const navIn = (el) => [...el.querySelectorAll('[data-kds-nav]:not([disabled])')]
  * Controls outside cards (the Ready strip and the station tabs, `tab:<name>`) form a top bar:
  * left/right walk it, down enters the first card, up from a card's top row (no card above) jumps to the nearest control by horizontal centre.
  * preventDefault only when focus actually moves.
+ * `suspended` turns restoration off while an overlay holds focus.
  * Left/Right with no card that way calls `onEdge(dir, cardId)`; the board flips
  * the page (and focuses the new page itself) and returns true, or returns false
  * when there is no page that way.
@@ -22,7 +23,7 @@ const navIn = (el) => [...el.querySelectorAll('[data-kds-nav]:not([disabled])')]
  * to <body> would leave a row armed, so a later Space or Enter (typed for
  * something else) marks it done. Arrow keys work either way.
  */
-export default function useBoardFocus(containerRef, cardIds, { isScreen = false, onEdge } = {}) {
+export default function useBoardFocus(containerRef, cardIds, { isScreen = false, onEdge, suspended = false } = {}) {
   const keyRef = useRef(null);      // last focused data-kds-nav
   const cardRef = useRef(null);     // its card id
   const orderRef = useRef(cardIds); // card order at the time of focus
@@ -91,7 +92,10 @@ export default function useBoardFocus(containerRef, cardIds, { isScreen = false,
   // After every render: if focus fell to <body>, put it back by identity, else on
   // the nearest surviving card (by the order cards had when focus was taken).
   useLayoutEffect(() => {
-    if (!isScreen) return;
+    // `suspended`: something over the board (the full-ticket overlay) owns focus.
+    // Pulling it back onto a card behind the overlay would leave the D-pad driving
+    // a board nobody can see, with the overlay's Close unreachable.
+    if (!isScreen || suspended) return;
     const root = containerRef.current; if (!root || !keyRef.current) return;
     if (document.activeElement && document.activeElement !== document.body) return; // focus is somewhere on purpose
     // Attribute match by loop, not a selector: ids are Mongo ids today, but

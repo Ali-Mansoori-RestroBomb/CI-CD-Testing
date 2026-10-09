@@ -226,7 +226,7 @@ describe('UnifiedBoard', () => {
 
   it('the Make-together strip is always there when batchSameItems is on, with a placeholder; absent when off', () => {
     const { unmount } = renderBoard({ settings: { ...S, batchSameItems: true }, orders: [order('o1', [line('Dosa')])] });
-    expect(screen.getByTestId('kds-batch-strip')).toHaveTextContent('Nothing to make together');
+    expect(screen.getByTestId('kds-batch-strip')).toHaveTextContent(/Make together:\s*none/);
     unmount();
     renderBoard({ orders: [order('o1', [line('Dosa')])] });
     expect(screen.queryByTestId('kds-batch-strip')).toBeNull();
@@ -343,10 +343,10 @@ describe('UnifiedBoard pages', () => {
     const { rerender } = paged({ orders: many(8) });
     rerender(<UnifiedBoard restaurantId="r1" settings={S} fetchOrders={vi.fn()} updateStatus={vi.fn()} labels={{}} boardSize={TV} orders={many(9)} />);
     expect(cardIds()[0]).toBe('o1');
-    const badge = screen.getByRole('button', { name: /\+1 new on page 2/i });
+    const badge = screen.getByRole('button', { name: /\+1 new · page 2/i });
     fireEvent.click(badge);
     expect(cardIds()).toEqual(['o9']);
-    expect(screen.queryByRole('button', { name: /new on page/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /new ·/i })).toBeNull();
   });
 
   it('on page 2, a new order arriving keeps page 2', () => {
@@ -358,7 +358,7 @@ describe('UnifiedBoard pages', () => {
 
   it('orders already on the board when it loads are not "new"', () => {
     paged({ orders: many(11) });
-    expect(screen.queryByRole('button', { name: /new on page/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /new ·/i })).toBeNull();
   });
 
   it('when the current page empties out, the board goes to the last page', () => {
@@ -383,6 +383,74 @@ describe('UnifiedBoard pages', () => {
     fireEvent.click(screen.getByRole('button', { name: /\+10 more/ }));
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('the overlay keeps D-pad focus when the ticked row turns disabled; Escape returns focus to the card', async () => {
+    const lines = (doneIdx) => Array.from({ length: 12 }, (_, i) => line(`Item${i}`, i === doneIdx ? { preparedQty: 1 } : {}));
+    const props = { restaurantId: 'r1', settings: S, fetchOrders: vi.fn(), updateStatus: vi.fn(), labels: {}, boardSize: TV, isScreen: true };
+    const { rerender } = render(<UnifiedBoard {...props} orders={[order('o1', lines(-1))]} />);
+    fireEvent.click(screen.getByRole('button', { name: /\+10 more/ }));
+    const dialog = screen.getByRole('dialog');
+    const row0 = within(dialog).getByRole('button', { name: /Item0/ });
+    expect(document.activeElement).toBe(row0);
+    // The tap lands: Item0 is done → native disabled, and the browser drops focus
+    // to <body>. Board-side restoration must NOT pull it onto the card behind.
+    row0.blur();
+    rerender(<UnifiedBoard {...props} orders={[order('o1', lines(0))]} />);
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement.getAttribute('data-kds-nav')).toBe('o1:1');
+    // Focus lost after the render: the next D-pad key brings it back inside.
+    document.activeElement.blur();
+    fireEvent.keyDown(document.body, { key: 'ArrowDown' });
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement.getAttribute('data-kds-nav')).toBe('o1:more');
+  });
+
+  it('the overlay moves focus off a row that just went disabled (Chrome drops it with no blur event)', () => {
+    const lines = (doneIdx) => Array.from({ length: 12 }, (_, i) => line(`Item${i}`, i === doneIdx ? { preparedQty: 1 } : {}));
+    const props = { restaurantId: 'r1', settings: S, fetchOrders: vi.fn(), updateStatus: vi.fn(), labels: {}, boardSize: TV, isScreen: true };
+    const { rerender } = render(<UnifiedBoard {...props} orders={[order('o1', lines(-1))]} />);
+    fireEvent.click(screen.getByRole('button', { name: /\+10 more/ }));
+    rerender(<UnifiedBoard {...props} orders={[order('o1', lines(0))]} />);
+    expect(document.activeElement.getAttribute('data-kds-nav')).toBe('o1:1');
+    expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true);
+  });
+
+  it('a card error is budgeted: the rows give way to "+N more" instead of being clipped', async () => {
+    kdsDone.mockRejectedValueOnce({ response: { data: { error: 'Server said no' } } });
+    paged({ orders: [order('o1', [line('A1'), line('A2'), line('A3')])] });
+    expect(screen.queryByRole('button', { name: /more/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /A1/ }));
+    const card = await screen.findByTestId('kds-card-o1');
+    await waitFor(() => expect(card).toHaveTextContent('Server said no'));
+    expect(within(card).getByRole('button', { name: /\+2 more/ })).toBeInTheDocument();
+  });
+
+  it('a note shows in full on its own line on the board', () => {
+    const note = 'less spicy, no onion';
+    paged({ orders: [order('o1', [line('Set Dose', { instructions: note }), line('Chai')])] });
+    const card = screen.getByTestId('kds-card-o1');
+    expect(within(card).getByText(note)).toBeInTheDocument();
+    expect(within(card).queryByRole('button', { name: /more/ })).toBeNull();
+  });
+
+  it('one new-orders badge for all pages, naming the earliest', () => {
+    const { rerender } = paged({ orders: many(8) });
+    rerender(<UnifiedBoard restaurantId="r1" settings={S} fetchOrders={vi.fn()} updateStatus={vi.fn()} labels={{}} boardSize={TV} orders={many(20)} />);
+    const badges = screen.getAllByRole('button', { name: /new/i });
+    expect(badges).toHaveLength(1);
+    expect(badges[0]).toHaveTextContent('+12 new · page 2');
+  });
+
+  it('a failed first fetch does not prime "seen": orders that arrive later are new', () => {
+    const { rerender } = paged({ orders: [], error: 'Network Error' });
+    rerender(<UnifiedBoard restaurantId="r1" settings={S} fetchOrders={vi.fn()} updateStatus={vi.fn()} labels={{}} boardSize={TV} orders={many(9)} />);
+    // first successful render primes with what is there: nothing is "new"
+    expect(screen.queryByRole('button', { name: /new/i })).toBeNull();
+    rerender(<UnifiedBoard restaurantId="r1" settings={S} fetchOrders={vi.fn()} updateStatus={vi.fn()} labels={{}} boardSize={TV} orders={many(10)} />);
+    expect(screen.getByRole('button', { name: /\+1 new · page 2/ })).toBeInTheDocument();
   });
 
   it('D-pad Right off the last column flips to the next page and focuses a card there', () => {

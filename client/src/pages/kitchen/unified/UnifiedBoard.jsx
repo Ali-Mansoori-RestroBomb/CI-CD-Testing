@@ -18,12 +18,17 @@ const PAGE_BTN = `${TOP_BTN} bg-gray-900 text-white aria-disabled:bg-gray-300 ar
 const navIn = (el) => [...el.querySelectorAll('[data-kds-nav]:not([disabled])')];
 const byAttr = (root, attr, v) => [...root.querySelectorAll(`[${attr}]`)].find((el) => el.getAttribute(attr) === v);
 
-/** What boardPages needs to size a card: its row count, and a course countdown. */
+/**
+ * What boardPages needs to size a card: each row's note length, a course
+ * countdown, and the card's error line while one shows (without it the error
+ * would push the last row out of the slot with no "+N more").
+ */
 const COUNTDOWN_PX = 44; // CourseCountdown: mt-2 + py-2 + one text-sm line
-const pageCard = (card) => ({
+const ERROR_PX = 28;     // TicketCard error: mt-1 + py-1 + one text-xs line
+const pageCard = (card, hasError) => ({
   id: String(card.order._id),
-  rowCount: card.rows.length,
-  extraPx: card.waitingCourse ? COUNTDOWN_PX : 0,
+  rows: card.rows.map((r) => ({ noteChars: r.instructions ? r.instructions.length : 0 })),
+  extraPx: (card.waitingCourse ? COUNTDOWN_PX : 0) + (hasError ? ERROR_PX : 0),
 });
 
 /**
@@ -67,9 +72,13 @@ export default function UnifiedBoard({
   const measured = useBoardViewport(gridRef);
   const size = boardSize || measured;
 
+  const errors = kds.errors;
   const layout = useMemo(
-    () => computeBoardPages({ width: size.width, height: size.height, cards: board.cards.map(pageCard) }),
-    [size.width, size.height, board.cards],
+    () => computeBoardPages({
+      width: size.width, height: size.height,
+      cards: board.cards.map((c) => pageCard(c, !!errors[c.order._id])),
+    }),
+    [size.width, size.height, board.cards, errors],
   );
   const lastPage = layout.pages.length - 1;
   const [page, setPage] = useState(0);
@@ -81,11 +90,14 @@ export default function UnifiedBoard({
   const onPage = layout.pages[current];
   const cardById = useMemo(() => new Map(board.cards.map((c) => [String(c.order._id), c])), [board.cards]);
 
-  // "+N new on page K": ids the board has shown on screen (plus everything that was
-  // there when it first loaded). An order is new until its page is viewed.
+  // "+N new": ids the board has shown on screen (plus everything that was there
+  // the first time it really showed the kitchen). An order is new until its page
+  // is viewed. Primed only on the first successful, measured render — a failed
+  // first fetch (empty board + error) or the one-page fallback before layout
+  // would otherwise mark the whole kitchen as "seen" or as "new".
   const [seen, setSeen] = useState(null);
   useEffect(() => {
-    if (loading) return;
+    if (loading || (!seen && (error || !layout.measured))) return;
     setSeen((prev) => {
       if (!prev) return new Set(layout.pages.flat().map((c) => c.id));
       const ids = onPage.map((c) => c.id);
@@ -93,8 +105,12 @@ export default function UnifiedBoard({
       const next = new Set(prev); ids.forEach((id) => next.add(id));
       return next;
     });
-  }, [loading, layout, onPage]);
-  const fresh = seen ? newOnPages(layout.pages, seen, current) : [];
+  }, [loading, error, layout, onPage, seen === null]); // eslint-disable-line react-hooks/exhaustive-deps
+  const freshPages = seen ? newOnPages(layout.pages, seen, current) : [];
+  // ONE badge, whatever the number of pages: the total, naming the earliest page.
+  const fresh = freshPages.length
+    ? { page: freshPages[0].page, count: freshPages.reduce((n, f) => n + f.count, 0) }
+    : null;
 
   // D-pad off the page edge: flip, then focus the matching card on the new page.
   const focusAfterFlip = useRef(null);
@@ -106,7 +122,12 @@ export default function UnifiedBoard({
     setPage(to);
     return true;
   }, [current, lastPage, onPage, layout.pages]);
-  useBoardFocus(boardRef, board.cards.map((c) => String(c.order._id)), { isScreen, onEdge });
+  // "+N more" overlay: the whole ticket over the board.
+  const [moreId, setMoreId] = useState(null);
+  const moreCard = moreId ? cardById.get(moreId) : null;
+  useEffect(() => { if (moreId && !moreCard) setMoreId(null); }, [moreId, moreCard]);
+
+  useBoardFocus(boardRef, board.cards.map((c) => String(c.order._id)), { isScreen, onEdge, suspended: !!moreCard });
   // Declared after useBoardFocus on purpose: its focus restoration runs first,
   // then this puts focus where the page flip meant it to go.
   useLayoutEffect(() => {
@@ -117,11 +138,6 @@ export default function UnifiedBoard({
     const target = el && navIn(el)[0];
     if (target) target.focus({ preventScroll: true });
   });
-
-  // "+N more" overlay: the whole ticket over the board.
-  const [moreId, setMoreId] = useState(null);
-  const moreCard = moreId ? cardById.get(moreId) : null;
-  useEffect(() => { if (moreId && !moreCard) setMoreId(null); }, [moreId, moreCard]);
 
   const guard = (fn) => (...args) => (readOnly ? onReadOnlyTap?.() : fn(...args));
   const goTo = (p) => setPage(Math.max(0, Math.min(lastPage, p)));
@@ -167,13 +183,13 @@ export default function UnifiedBoard({
               ))}
             </div>
           )}
-          {fresh.map((f) => (
-            <PressButton key={f.page} tracker={boardTracker} isScreen={isScreen} id={`page:new:${f.page}`}
-              onTap={() => goTo(f.page)}
+          {fresh && (
+            <PressButton tracker={boardTracker} isScreen={isScreen} id="page:new"
+              onTap={() => goTo(fresh.page)}
               className={`${TOP_BTN} bg-amber-500 text-gray-900`}>
-              +{f.count} new on page {f.page + 1}
+              +{fresh.count} new · page {fresh.page + 1}
             </PressButton>
-          ))}
+          )}
           <div data-testid="kds-pager" className="flex shrink-0 items-center gap-2">
             <PressButton tracker={boardTracker} isScreen={isScreen} id="page:prev"
               ignore={current === 0} aria-disabled={current === 0 ? 'true' : undefined}
@@ -227,6 +243,11 @@ export default function UnifiedBoard({
         </div>
       </div>
       {moreCard && (
+        // The overlay's TicketCard repeats the data-kds-nav ids of the cut card
+        // behind it. Harmless: the press tracker keys a tap by id, but a pointer
+        // can only press the overlay (it covers the board), and the board's D-pad
+        // and focus restoration query only inside the board root (boardRef) —
+        // the overlay renders outside it and walks its own controls.
         <FullTicket onClose={() => setMoreId(null)} boardRef={boardRef} id={moreId} isScreen={isScreen}>
           <TicketCard {...cardProps(moreCard)} full />
         </FullTicket>
@@ -239,33 +260,88 @@ const CLOSE_KEYS = new Set(['Escape', 'GoBack', 'BrowserBack']);
 const MOVE = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 };
 
 /**
- * The whole of a ticket too long for its slots, over the board. Rows tap exactly
- * as on the board (same handlers, same press tracker). It sits outside the
- * board's focus root, so it walks its own controls: arrows step through them,
- * Escape (or a BACK key that reaches the page) closes. Closing puts focus back on
- * the card's "+N more" row.
+ * The whole of a ticket too long for its slot, over the board. Rows tap exactly
+ * as on the board (same handlers, same press tracker).
+ *
+ * Focus never leaves it while it is open. On a TV the D-pad is the only way out
+ * (the 1.1 app takes BACK for its host panel), and ticking a row makes that row
+ * natively `disabled`, which drops focus to <body>: then the keys would land on
+ * the board hidden behind. So it (1) puts focus back inside after every render
+ * and on any focus loss — on the same control by data-kds-nav, else the control
+ * now at the same position, else Close; (2) handles Escape / BACK and arrows at
+ * the document (capture) while open, wherever focus is; and the board suspends
+ * its own focus restoration meanwhile (useBoardFocus `suspended`). Closing puts
+ * focus back on the card's "+N more" row, else the card's first control.
  */
 function FullTicket({ children, onClose, boardRef, id, isScreen }) {
   const ref = useRef(null);
+  const lastKey = useRef(null);
+  const lastIdx = useRef(0);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+
+  const reclaim = useCallback(() => {
+    const box = ref.current; if (!box) return;
+    const active = document.activeElement;
+    // A control that just went `disabled` still holds focus for a moment, then
+    // Chrome drops it to <body> WITHOUT a blur/focusout event — so treat it as
+    // lost now, while this render's layout effect can still act.
+    if (box.contains(active) && !active.disabled) return;
+    const list = navIn(box);
+    const same = lastKey.current && list.find((el) => el.getAttribute('data-kds-nav') === lastKey.current);
+    const target = same || list[Math.min(lastIdx.current, list.length - 1)] || byAttr(box, 'data-kds-nav', 'more:close');
+    target?.focus({ preventScroll: true });
+  }, []);
+
+  // Open: first control. Close: back to the card on the board.
   useLayoutEffect(() => {
     const first = ref.current && navIn(ref.current)[0];
     first?.focus({ preventScroll: true });
     const root = boardRef.current;
     return () => {
-      const back = root && byAttr(root, 'data-kds-nav', `${id}:more`);
+      if (!root) return;
+      const card = byAttr(root, 'data-kds-card', id);
+      const back = byAttr(root, 'data-kds-nav', `${id}:more`) || (card && navIn(card)[0]) || navIn(root)[0];
       back?.focus({ preventScroll: true });
     };
   }, [boardRef, id]);
-  const onKeyDown = (e) => {
-    if (CLOSE_KEYS.has(e.key)) { e.preventDefault(); onClose(); return; }
-    const step = MOVE[e.key]; if (!step || !ref.current) return;
-    const list = navIn(ref.current);
-    const i = list.indexOf(document.activeElement);
-    const to = list[i + step];
-    if (i >= 0 && to) { e.preventDefault(); to.focus(); to.scrollIntoView?.({ block: 'nearest' }); }
-  };
+  // After every render (a ticked row just went disabled under focus).
+  useLayoutEffect(() => { reclaim(); });
+
+  useEffect(() => {
+    const box = ref.current; if (!box) return undefined;
+    const onFocusIn = (e) => {
+      const nav = e.target.closest?.('[data-kds-nav]');
+      if (!nav || !box.contains(nav)) return;
+      lastKey.current = nav.getAttribute('data-kds-nav');
+      lastIdx.current = Math.max(0, navIn(box).indexOf(nav));
+    };
+    // A browser can drop focus after React's commit (a control disabled under
+    // focus): look again once the event loop turns.
+    let timer = null;
+    const onFocusOut = () => { clearTimeout(timer); timer = setTimeout(reclaim, 0); };
+    const onKey = (e) => {
+      if (CLOSE_KEYS.has(e.key)) { e.preventDefault(); e.stopPropagation(); closeRef.current(); return; }
+      const step = MOVE[e.key]; if (!step) return;
+      e.preventDefault(); e.stopPropagation();
+      if (!box.contains(document.activeElement)) { reclaim(); return; }
+      const list = navIn(box);
+      const to = list[list.indexOf(document.activeElement) + step];
+      if (to) { to.focus(); to.scrollIntoView?.({ block: 'nearest' }); }
+    };
+    box.addEventListener('focusin', onFocusIn);
+    box.addEventListener('focusout', onFocusOut);
+    document.addEventListener('keydown', onKey, true);
+    return () => {
+      clearTimeout(timer);
+      box.removeEventListener('focusin', onFocusIn);
+      box.removeEventListener('focusout', onFocusOut);
+      document.removeEventListener('keydown', onKey, true);
+    };
+  }, [reclaim]);
+
   return (
-    <div role="dialog" aria-modal="true" aria-label="Full ticket" onKeyDown={onKeyDown}
+    <div role="dialog" aria-modal="true" aria-label="Full ticket"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-[3vw] py-[3vh]">
       <div ref={ref} className="flex max-h-full w-full max-w-xl flex-col gap-2 overflow-y-auto">
         {children}

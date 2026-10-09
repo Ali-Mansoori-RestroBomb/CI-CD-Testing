@@ -15,13 +15,24 @@
  *  - A ticket with more rows than its slot holds shows the rows that fit and a
  *    final "+N more" row that opens the full ticket (visibleRows / moreCount).
  *
- * Item rows are one line each (ellipsis), so a row's height is a constant.
+ * An item row is one line (ellipsis) — 38 px. A row with instructions puts the
+ * note on its own line below (up to 2 lines, then ellipsis), so it costs more;
+ * `rows: [{ noteChars }]` lets this module count that (`rowCount` alone means
+ * plain rows).
  */
 // TicketCard chrome: border-2 (4) + p-2 (16) + header h-6 (24) + mb-1 (4)
 // + pt-1 (4) + All done h-11 (44). Change TicketCard, change this.
 const CHROME = 96;
 const ROW_H = 42;  // one item row: h-[38px] + space-y-1 (4)
 const ROW_GAP = 4; // the space-y-1 the last row does not have
+// A row with a note: py-1 (8) + the item line (24) + up to 2 note lines (20 each,
+// text-sm, ~7.5 px/char) across the row's text width (slot − border 4 − p-2 16
+// − row px-2 16).
+const NOTE_ROW_BASE = 8 + 24;
+const NOTE_LINE_H = 20;
+const NOTE_CHAR_W = 7.5;
+const NOTE_MAX_LINES = 2;
+const ROW_INSET_X = 36;
 /** A slot is never shorter than a card showing this many item rows. */
 export const MIN_SLOT_ROWS = 3;
 
@@ -35,13 +46,28 @@ export const BOARD_DEFAULTS = Object.freeze({
   fallbackCols: 4,
 });
 
+/** Height one row costs on the board, including its space-y gap. */
+export function rowPx(row, slotW, d = BOARD_DEFAULTS) {
+  if (!row?.noteChars) return d.rowHeight;
+  const textW = Math.max(40, (slotW || 200) - ROW_INSET_X);
+  const lines = Math.min(NOTE_MAX_LINES, Math.max(1, Math.ceil((row.noteChars * NOTE_CHAR_W) / textW)));
+  return NOTE_ROW_BASE + lines * NOTE_LINE_H + d.rowGap;
+}
+
+const heightsOf = (card, slotW, d) => (Array.isArray(card.rows)
+  ? card.rows.map((r) => rowPx(r, slotW, d))
+  : Array.from({ length: Math.max(0, card.rowCount || 0) }, () => d.rowHeight));
+
 /** How a card fits one slot: whole, or cut with a "+N more" row. */
-function fitIn(rowCount, extraPx, slotH, d) {
-  const cap = Math.max(1, Math.floor((slotH - d.chrome - (extraPx || 0) + d.rowGap) / d.rowHeight));
-  if (rowCount <= cap) return { visibleRows: rowCount, moreCount: 0 };
-  // The "+N more" row takes the last place, so it always hides at least 2 rows.
-  const visibleRows = cap - 1;
-  return { visibleRows, moreCount: rowCount - visibleRows };
+function fitIn(heights, extraPx, slotH, d) {
+  const base = d.chrome + (extraPx || 0) - d.rowGap;
+  if (base + heights.reduce((a, b) => a + b, 0) <= slotH) return { visibleRows: heights.length, moreCount: 0 };
+  let used = base + d.rowHeight; // the "+N more" row itself
+  let k = 0;
+  while (k < heights.length && used + heights[k] <= slotH) { used += heights[k]; k += 1; }
+  // Never "+1 more": a row of the same size as the one it hides says nothing.
+  if (heights.length - k === 1 && k > 0) k -= 1;
+  return { visibleRows: k, moreCount: heights.length - k };
 }
 
 export function computeBoardPages({ width, height, cards = [], ...opts } = {}) {
@@ -53,7 +79,7 @@ export function computeBoardPages({ width, height, cards = [], ...opts } = {}) {
     // board re-runs this as soon as it has a size.
     const cols = d.fallbackCols;
     const page = cards.map((c, i) => ({
-      id: c.id, col: i % cols, row: Math.floor(i / cols), visibleRows: c.rowCount || 0, moreCount: 0,
+      id: c.id, col: i % cols, row: Math.floor(i / cols), visibleRows: heightsOf(c, 0, d).length, moreCount: 0,
     }));
     return { measured, cols, rows: Math.max(1, Math.ceil(cards.length / cols)), slotCapacityRows: null, pages: [page] };
   }
@@ -71,7 +97,7 @@ export function computeBoardPages({ width, height, cards = [], ...opts } = {}) {
     if (at === 0) pages.push([]);
     pages[pages.length - 1].push({
       id: card.id, col: at % cols, row: Math.floor(at / cols),
-      ...fitIn(card.rowCount || 0, card.extraPx, slotH, d),
+      ...fitIn(heightsOf(card, slotW, d), card.extraPx, slotH, d),
     });
   });
   if (!pages.length) pages.push([]);

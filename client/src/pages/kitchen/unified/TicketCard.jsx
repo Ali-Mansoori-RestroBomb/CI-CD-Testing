@@ -35,7 +35,8 @@ const waitedMin = (createdAt) => Math.max(0, Math.floor((Date.now() - new Date(c
  * (h-6 header, h-[38px] rows, h-11 All done, p-2, border-2) are what
  * BOARD_DEFAULTS budgets — change one, change the other.
  *
- * `full` is the overlay's view: rows wrap and show their instructions in full.
+ * A row's note sits on its own line below the item (two lines at most on the
+ * board). `full` is the overlay's view: rows wrap and show notes in full.
  */
 export default function TicketCard({ card, pending, error, undoable, onTapRow, onAllDone, onUndo, tracker, isScreen, fill = false, full = false, visibleRows, moreCount = 0, onMore }) {
   const allBusy = pending === 'all';
@@ -71,14 +72,18 @@ export default function TicketCard({ card, pending, error, undoable, onTapRow, o
               ignore={rowBusy(r.index)}
               aria-disabled={!r.tappable || rowBusy(r.index) ? 'true' : undefined}
               onTap={() => onTapRow(r.index)}
-              title={full ? undefined : `${r.quantity}× ${r.name}${r.variantLabel ? ` ${r.variantLabel}` : ''}${r.instructions ? ` — ${r.instructions}` : ''}`}
-              className={`${FOCUS} flex w-full items-center gap-2 rounded-md px-2 text-left text-base ${full ? 'min-h-[38px] py-1' : 'h-[38px] min-h-[38px]'} ${r.done ? 'bg-gray-50 text-gray-400 line-through' : rowBusy(r.index) ? 'bg-green-50 text-gray-500' : r.tappable ? 'bg-gray-100 text-gray-900 hover:bg-green-100 active:bg-green-200' : 'bg-gray-50 text-gray-400'}`}
+              title={full ? undefined : `${r.quantity}× ${r.name}${r.variantLabel ? ` ${r.variantLabel}` : ''}`}
+              className={`${FOCUS} flex w-full items-center gap-2 rounded-md px-2 text-left text-base ${full || r.instructions ? 'min-h-[38px] py-1' : 'h-[38px] min-h-[38px]'} ${r.done ? 'bg-gray-50 text-gray-400 line-through' : rowBusy(r.index) ? 'bg-green-50 text-gray-500' : r.tappable ? 'bg-gray-100 text-gray-900 hover:bg-green-100 active:bg-green-200' : 'bg-gray-50 text-gray-400'}`}
             >
-              <span className={`min-w-0 flex-1 ${full ? '' : 'truncate'}`}>
-                <span className="font-bold">{r.quantity}×</span> {r.name}
-                {r.variantLabel && <span className="font-bold text-primary-700"> {r.variantLabel}</span>}
+              <span className="min-w-0 flex-1">
+                <span className={`block leading-6 ${full ? '' : 'truncate'}`}>
+                  <span className="font-bold">{r.quantity}×</span> {r.name}
+                  {r.variantLabel && <span className="font-bold text-primary-700"> {r.variantLabel}</span>}
+                </span>
+                {/* The note gets its own line (two at most on the board, then an
+                    ellipsis; in full in the overlay) — boardPages.rowPx budgets it. */}
                 {r.instructions && (
-                  <span className={`text-sm font-normal text-amber-700 no-underline ${full ? 'block' : ''}`}>{full ? r.instructions : ` · ${r.instructions}`}</span>
+                  <span className={`block text-sm font-normal leading-5 text-amber-700 no-underline ${full ? '' : 'line-clamp-2'}`}>{r.instructions}</span>
                 )}
               </span>
               {!r.done && rowBusy(r.index) && !allBusy && (
