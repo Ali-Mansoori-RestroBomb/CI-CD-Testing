@@ -60,6 +60,12 @@ export async function getMe(req, res, next) {
     // `staffEmployment.controller.js`'s `isOwner` check.
     const isOwner = req.user?.role === 'owner';
     if (!isOwner && out.settings) delete out.settings.payroll;
+    // Webhook secrets are write-only: the owner sees `webhookSecretSet` from
+    // GET /me/payment-config, and nobody gets the value back from this route.
+    if (out.paymentConfig?.razorpay) {
+      delete out.paymentConfig.razorpay.webhookSecret;
+      delete out.paymentConfig.razorpay.webhookSecretEncrypted;
+    }
     out.hasPrintAgentToken = !!out.printAgentToken;
     delete out.printAgentToken;
     // logoPrint is ~55 KB at stores with a receipt logo (base64 dataUrl + ESC/POS
@@ -733,6 +739,7 @@ export async function getPaymentConfigOwner(req, res, next) {
       razorpay: {
         keyId: pc.razorpay?.keyId || '',
         keySecretSet: !!pc.razorpay?.keySecretEncrypted,
+        webhookSecretSet: !!(pc.razorpay?.webhookSecretEncrypted || pc.razorpay?.webhookSecret),
       },
       cashfree: {
         appId: pc.cashfree?.appId || '',
@@ -792,6 +799,9 @@ export async function updatePaymentConfig(req, res, next) {
       if (body.razorpay.keySecret) {
         updates['paymentConfig.razorpay.keySecretEncrypted'] = encryptSecret(body.razorpay.keySecret);
       }
+      if (typeof body.razorpay.webhookSecret === 'string' && body.razorpay.webhookSecret.trim()) {
+        updates['paymentConfig.razorpay.webhookSecretEncrypted'] = encryptSecret(body.razorpay.webhookSecret.trim());
+      }
     }
 
     // Cashfree credentials
@@ -843,6 +853,7 @@ export async function updatePaymentConfig(req, res, next) {
       razorpay: {
         keyId: pc.razorpay?.keyId || '',
         keySecretSet: !!pc.razorpay?.keySecretEncrypted,
+        webhookSecretSet: !!(pc.razorpay?.webhookSecretEncrypted || pc.razorpay?.webhookSecret),
       },
       cashfree: {
         appId: pc.cashfree?.appId || '',

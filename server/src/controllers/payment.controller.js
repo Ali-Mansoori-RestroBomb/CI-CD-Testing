@@ -6,6 +6,7 @@ import crypto from 'crypto';
 import QRCode from 'qrcode';
 import Order from '../models/Order.js';
 import TableSession from '../models/TableSession.js';
+import { decryptSecret } from '../utils/encryption.js';
 import Restaurant from '../models/Restaurant.js';
 import {
   createPaymentOrder as createGatewayOrder,
@@ -389,6 +390,26 @@ export async function verifyPayment(req, res, next) {
   }
 }
 
+/** Razorpay events that mean "the customer paid". Both carry payload.payment.entity. */
+const RAZORPAY_PAID_EVENTS = new Set(['payment.captured', 'order.paid']);
+
+/**
+ * The Razorpay webhook secret for a restaurant doc: the encrypted field, falling
+ * back to the legacy plaintext one. Never logged or returned. A decrypt failure
+ * (wrong key / corrupt value) yields null so the webhook answers 400 rather than throwing.
+ */
+function resolveRazorpayWebhookSecret(restaurant) {
+  const rz = restaurant?.paymentConfig?.razorpay;
+  if (rz?.webhookSecretEncrypted) {
+    try {
+      return decryptSecret(rz.webhookSecretEncrypted);
+    } catch (_) {
+      return null;
+    }
+  }
+  return rz?.webhookSecret || null;
+}
+
 /**
  * POST /api/v1/webhooks/:gateway/:restaurantId
  * Webhook handler for payment gateways. Body is raw Buffer (middleware: express.raw).
@@ -405,14 +426,14 @@ export async function gatewayWebhook(req, res, next) {
     if (gateway === 'razorpay') {
       const signature = req.headers['x-razorpay-signature'];
       const restaurant = await Restaurant.findById(restaurantId)
-        .select('paymentConfig.razorpay.webhookSecret')
+        .select('paymentConfig.razorpay.webhookSecretEncrypted paymentConfig.razorpay.webhookSecret')
         .lean();
-      const webhookSecret = restaurant?.paymentConfig?.razorpay?.webhookSecret;
+      const webhookSecret = resolveRazorpayWebhookSecret(restaurant);
       if (!signature || !webhookSecret) {
         return res.status(400).json({ error: 'Missing signature or webhook secret' });
       }
       const expected = crypto.createHmac('sha256', webhookSecret).update(rawBody).digest('hex');
-      const sigBuf = Buffer.from(signature, 'utf8');
+      const sigBuf = Buffer.from(String(signature), 'utf8');
       const expectedBuf = Buffer.from(expected, 'utf8');
       if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
         return res.status(400).json({ error: 'Invalid webhook signature' });
@@ -426,55 +447,65 @@ export async function gatewayWebhook(req, res, next) {
       return res.status(400).json({ error: 'Invalid JSON' });
     }
 
-    // Razorpay webhook
-    if (gateway === 'razorpay' && payload?.event === 'payment.captured') {
+    if (gateway === 'razorpay') {
+      // Razorpay retries non-2xx, so anything we do not act on is a 200.
+      if (!RAZORPAY_PAID_EVENTS.has(payload?.event)) return res.json({ status: 'ignored' });
+
+      // payment.captured and order.paid both carry payload.payment.entity; order.paid
+      // also carries payload.order.entity, which is the fallback for the order id.
       const entity = payload.payload?.payment?.entity;
       if (!entity) return res.json({ status: 'ignored' });
 
-      const gatewayOrderId = entity.order_id;
+      const gatewayOrderId = entity.order_id || payload.payload?.order?.entity?.id;
       const gatewayPaymentId = entity.id;
+      if (!gatewayOrderId) return res.json({ status: 'ignored' });
 
-      if (wasProcessed(gatewayPaymentId)) {
+      if (gatewayPaymentId && wasProcessed(gatewayPaymentId)) {
         return res.json({ status: 'ok' });
       }
 
-      // Find order by gateway order ID
-      const order = await Order.findOne({
-        restaurantId,
-        'payment.gatewayOrderId': gatewayOrderId,
-      });
+      // The in-memory set above is only a fast path (it is per-process and capped).
+      // The real idempotency guard is this conditional claim: exactly one delivery
+      // flips payment.status to paid, and only that one punches the order.
+      const order = await Order.findOneAndUpdate(
+        { restaurantId, 'payment.gatewayOrderId': gatewayOrderId, 'payment.status': { $ne: 'paid' } },
+        {
+          $set: {
+            'payment.status': 'paid',
+            'payment.paidAt': new Date(),
+            'payment.gatewayPaymentId': gatewayPaymentId,
+          },
+        },
+        { new: true }
+      );
 
-      if (order && order.payment.status !== 'paid') {
-        order.payment.status = 'paid';
-        order.payment.paidAt = new Date();
-        order.payment.gatewayPaymentId = gatewayPaymentId;
-
-        if (order.status === 'payment_pending') {
-          order.status = 'received';
-          const io = req.app.get('io');
-          if (io) {
-            emitToBoards(io, restaurantId, 'order:new', order.toObject());
-          }
-          sendPushForNewOrder(restaurantId, order).catch((err) => console.error('[push] New-order notification failed:', err.message));
-          const restaurant = await Restaurant.findById(restaurantId).select(PRINT_RESTAURANT_FIELDS).lean();
-          await printOrderReceipt(order, restaurant);
-          await printOrderKOT(order, restaurant, { triggeredBy: 'auto-punch' });
+      if (order && order.status === 'payment_pending') {
+        order.status = 'received';
+        const io = req.app.get('io');
+        if (io) {
+          emitToBoards(io, restaurantId, 'order:new', order.toObject());
         }
+        sendPushForNewOrder(restaurantId, order).catch((err) => console.error('[push] New-order notification failed:', err.message));
+        const restaurant = await Restaurant.findById(restaurantId).select(PRINT_RESTAURANT_FIELDS).lean();
+        await printOrderReceipt(order, restaurant);
+        await printOrderKOT(order, restaurant, { triggeredBy: 'auto-punch' });
         await order.save();
       }
 
-      // Check session-level payment too
-      if (!order) {
-        const session = await TableSession.findOne({
-          restaurantId,
-          'payment.gatewayOrderId': gatewayOrderId,
-        });
-        if (session && session.payment?.status !== 'paid') {
-          session.payment.status = 'paid';
-          session.payment.paidAt = new Date();
-          session.payment.gatewayPaymentId = gatewayPaymentId;
-          await session.save();
-
+      // Session-level payment, only when no order carries this gateway order id.
+      if (!order && !(await Order.exists({ restaurantId, 'payment.gatewayOrderId': gatewayOrderId }))) {
+        const session = await TableSession.findOneAndUpdate(
+          { restaurantId, 'payment.gatewayOrderId': gatewayOrderId, 'payment.status': { $ne: 'paid' } },
+          {
+            $set: {
+              'payment.status': 'paid',
+              'payment.paidAt': new Date(),
+              'payment.gatewayPaymentId': gatewayPaymentId,
+            },
+          },
+          { new: true }
+        );
+        if (session) {
           await Order.updateMany(
             { sessionId: session._id, restaurantId, 'payment.status': { $ne: 'paid' } },
             {
