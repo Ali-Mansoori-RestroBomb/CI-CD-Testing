@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
-import { toBaseQuantity, subUnitFor, entryUnitOptions, canConvertUnit } from './unitConvert.js';
+import { toBaseQuantity, subUnitFor, entryUnitOptions, canConvertUnit, sameUnit } from './unitConvert.js';
 
 test('g → kg conversion', () => {
   assert.equal(toBaseQuantity(22, 'g', 'kg'), 0.022);
@@ -87,4 +87,21 @@ test('canConvertUnit agrees with toBaseQuantity on every accepted pair', () => {
   assert.equal(toBaseQuantity(2, 'G', 'g'), 2);
   // refused ⇒ toBaseQuantity is wrong (factor 1), which is why it is refused
   assert.equal(toBaseQuantity(1, 'kg', 'g'), 1);
+});
+
+test('prototype keys are not units', () => {
+  for (const en of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {
+    assert.equal(canConvertUnit(en, 'kg'), false, en);
+    assert.equal(Number.isFinite(toBaseQuantity(2, en, 'kg')), true, en);
+  }
+});
+
+test('sameUnit: spelling changes only', () => {
+  assert.equal(sameUnit('kg', 'Kgs'), true);
+  assert.equal(sameUnit('g', 'gram'), true);
+  assert.equal(sameUnit('dozen', 'Dozen'), true);
+  assert.equal(sameUnit('kg', 'g'), false);
+  assert.equal(sameUnit('g', 'kg'), false);
+  assert.equal(sameUnit('kg', 'piece'), false);
+  assert.equal(sameUnit('litre', 'ml'), false);
 });
