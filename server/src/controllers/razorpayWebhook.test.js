@@ -10,8 +10,10 @@ process.env.PAYMENT_ENCRYPTION_KEY = process.env.PAYMENT_ENCRYPTION_KEY?.length 
 
 describe('Razorpay webhook secret + events', () => {
   let mongoServer, Restaurant, Order, PrintJob, TableSession;
-  let gatewayWebhook, updatePaymentConfig, getPaymentConfigOwner, decryptSecret;
+  let gatewayWebhook, verifyPayment, createPaymentOrderEndpoint, updatePaymentConfig, getPaymentConfigOwner, patchMe, getMe, decryptSecret, encryptSecret;
+  let seq = 0;
   const SECRET = 'whsec_test_123';
+  const KEY_SECRET = 'key_secret_abc';
 
   before(async () => {
     mongoServer = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
@@ -20,9 +22,9 @@ describe('Razorpay webhook secret + events', () => {
     Order = (await import('../models/Order.js')).default;
     PrintJob = (await import('../models/PrintJob.js')).default;
     TableSession = (await import('../models/TableSession.js')).default;
-    ({ gatewayWebhook } = await import('./payment.controller.js'));
-    ({ updatePaymentConfig, getPaymentConfigOwner } = await import('./restaurant.controller.js'));
-    ({ decryptSecret } = await import('../utils/encryption.js'));
+    ({ gatewayWebhook, verifyPayment, createPaymentOrderEndpoint } = await import('./payment.controller.js'));
+    ({ updatePaymentConfig, getPaymentConfigOwner, patchMe, getMe } = await import('./restaurant.controller.js'));
+    ({ decryptSecret, encryptSecret } = await import('../utils/encryption.js'));
   });
   after(async () => { await mongoose.disconnect(); await mongoServer.stop(); });
   beforeEach(async () => {
@@ -34,30 +36,31 @@ describe('Razorpay webhook secret + events', () => {
 
   async function mkRestaurant(pcExtra = {}) {
     return Restaurant.create({
-      name: 'R', owner: { name: 'O', email: 'o@x.c', phone: '1', passwordHash: 'h' }, segment: 'cafe',
+      name: 'R', owner: { name: 'O', email: `o${++seq}@x.c`, phone: '1', passwordHash: 'h' }, segment: 'cafe',
       settings: { printerType: 'agent' },
-      paymentConfig: { razorpay: { keyId: 'rzp_test', ...pcExtra } },
+      plan: { tier: 'growth', isActive: true },
+      paymentConfig: { onlinePaymentsEnabled: true, activeGateway: 'razorpay', razorpay: { keyId: 'rzp_test', keySecretEncrypted: encryptSecret(KEY_SECRET), ...pcExtra } },
     });
   }
-  async function mkOrder(r, gwOrderId = 'order_AAA') {
+  async function mkOrder(r, gwOrderId = 'order_AAA', extra = {}) {
     return Order.create({
-      restaurantId: r._id, orderType: 'counter', status: 'payment_pending', orderNumber: 'ORD-1',
+      restaurantId: r._id, orderType: 'counter', status: 'payment_pending', orderNumber: `ORD-${++seq}`,
       items: [{ name: 'Tea', quantity: 1, price: 10 }], total: 10,
-      payment: { method: 'razorpay', status: 'created', gatewayOrderId: gwOrderId },
+      payment: { method: 'razorpay', status: 'created', gatewayOrderId: gwOrderId, amount: 1000, currency: 'INR' },
+      ...extra,
     });
   }
-  function hook(r, event, secret, { sign = true, sig } = {}) {
+  function hook(r, event, secret, { sign = true, sig, io = null } = {}) {
     const raw = Buffer.from(JSON.stringify(event));
     const headers = {};
     if (sig !== undefined) headers['x-razorpay-signature'] = sig;
     else if (sign) headers['x-razorpay-signature'] = crypto.createHmac('sha256', secret).update(raw).digest('hex');
-    return { req: { params: { gateway: 'razorpay', restaurantId: r._id.toString() }, headers, body: raw, app: { get: () => null } }, res: res() };
+    return { req: { params: { gateway: 'razorpay', restaurantId: r._id.toString() }, headers, body: raw, app: { get: () => io } }, res: res() };
   }
   // The controller's processed-id set is module-level, so each test needs its own payment id.
-  let seq = 0;
   const nextPay = () => `pay_${++seq}`;
-  const captured = (gw = 'order_AAA', pay = nextPay()) => ({ event: 'payment.captured', payload: { payment: { entity: { id: pay, order_id: gw } } } });
-  const orderPaid = (gw = 'order_AAA', pay = nextPay()) => ({ event: 'order.paid', payload: { payment: { entity: { id: pay, order_id: gw } }, order: { entity: { id: gw } } } });
+  const captured = (gw = 'order_AAA', pay = nextPay()) => ({ event: 'payment.captured', payload: { payment: { entity: { id: pay, order_id: gw, amount: 1000, currency: 'INR' } } } });
+  const orderPaid = (gw = 'order_AAA', pay = nextPay()) => ({ event: 'order.paid', payload: { payment: { entity: { id: pay, order_id: gw, amount: 1000, currency: 'INR' } }, order: { entity: { id: gw } } } });
 
   async function saveSecret(r, secret = SECRET) {
     const rs = res();
@@ -120,7 +123,7 @@ describe('Razorpay webhook secret + events', () => {
   test('order.paid falls back to payload.order.entity.id when payment entity lacks order_id', async () => {
     const r = await mkRestaurant(); await saveSecret(r);
     const o = await mkOrder(r);
-    const ev = { event: 'order.paid', payload: { payment: { entity: { id: 'pay_9' } }, order: { entity: { id: 'order_AAA' } } } };
+    const ev = { event: 'order.paid', payload: { payment: { entity: { id: 'pay_fallback', amount: 1000, currency: 'INR' } }, order: { entity: { id: 'order_AAA' } } } };
     const { req, res: rs } = hook(r, ev, SECRET);
     await gatewayWebhook(req, rs, next);
     assert.equal((await Order.findById(o._id).lean()).payment.status, 'paid');
@@ -206,5 +209,211 @@ describe('Razorpay webhook secret + events', () => {
     await gatewayWebhook(req, rs, next);
     assert.equal(rs.code, 200);
     assert.deepEqual(rs.body, { status: 'ignored' });
+  });
+
+  // ── shared paid path: verify / webhook race ───────────────────────────────────
+  const mkIo = ({ throws = false } = {}) => {
+    const events = [];
+    return {
+      events,
+      to(room) { return { emit: (ev) => { if (throws) throw new Error('io down'); events.push(`${room}|${ev}`); } }; },
+      of() { return { to() { return { emit() {} }; } }; },
+    };
+  };
+  const verifyReq = (r, o, pay, io, { gw = 'order_AAA', key = KEY_SECRET } = {}) => ({
+    req: {
+      params: { restaurantId: r._id.toString() },
+      body: {
+        orderId: o._id.toString(), gatewayOrderId: gw, gatewayPaymentId: pay,
+        gatewaySignature: crypto.createHmac('sha256', key).update(`${gw}|${pay}`).digest('hex'),
+      },
+      app: { get: () => io },
+    },
+    res: res(),
+  });
+
+  for (const order of ['verify-first', 'webhook-first', 'concurrent']) {
+    test(`verify + webhook (${order}) -> exactly one KOT and one order:new`, async () => {
+      const r = await mkRestaurant(); await saveSecret(r);
+      const o = await mkOrder(r);
+      const io = mkIo();
+      const v = verifyReq(r, o, nextPay(), io);
+      const w = hook(r, captured('order_AAA', nextPay()), SECRET, { io });
+      const runV = () => verifyPayment(v.req, v.res, next);
+      const runW = () => gatewayWebhook(w.req, w.res, next);
+      if (order === 'verify-first') { await runV(); await runW(); }
+      else if (order === 'webhook-first') { await runW(); await runV(); }
+      else await Promise.all([runV(), runW()]);
+      assert.equal(v.res.code, 200, JSON.stringify(v.res.body));
+      assert.equal(w.res.code, 200);
+      const fresh = await Order.findById(o._id).lean();
+      assert.equal(fresh.payment.status, 'paid');
+      assert.equal(fresh.status, 'received');
+      assert.equal(fresh.kotPrints.length, 1);
+      assert.equal(io.events.filter((e) => e.startsWith('restaurant:') && e.endsWith('|order:new')).length, 1);
+    });
+  }
+
+  test('verify refuses a valid payment for a DIFFERENT gateway order than the order it names', async () => {
+    const r = await mkRestaurant();
+    const o = await mkOrder(r, 'order_REAL');
+    const v = verifyReq(r, o, nextPay(), mkIo(), { gw: 'order_CHEAP' });
+    await verifyPayment(v.req, v.res, next);
+    assert.equal(v.res.code, 400);
+    assert.equal((await Order.findById(o._id).lean()).payment.status, 'created');
+  });
+
+  test('a failing side effect never un-pays or un-punches, and never skips the others', async () => {
+    const r = await mkRestaurant(); await saveSecret(r);
+    const o = await mkOrder(r);
+    const { req, res: rs } = hook(r, captured(), SECRET, { io: mkIo({ throws: true }) });
+    await gatewayWebhook(req, rs, next);
+    assert.equal(rs.code, 200);
+    const fresh = await Order.findById(o._id).lean();
+    assert.equal(fresh.status, 'received');
+    assert.equal(fresh.kotPrints.length, 1, 'KOT still printed although the board emit threw');
+  });
+
+  test('unexpected error -> 500 and the payment id is NOT recorded, so the retry succeeds', async () => {
+    const r = await mkRestaurant(); await saveSecret(r);
+    const o = await mkOrder(r);
+    const ev = captured('order_AAA', 'pay_retry');
+    const bad = hook(r, ev, SECRET);
+    bad.req.app = { get: () => { throw new Error('boom'); } };
+    const origErr = console.error; console.error = () => {};
+    try { await gatewayWebhook(bad.req, bad.res, next); } finally { console.error = origErr; }
+    assert.equal(bad.res.code, 500);
+    assert.equal((await Order.findById(o._id).lean()).payment.status, 'created');
+    const good = hook(r, ev, SECRET);
+    await gatewayWebhook(good.req, good.res, next);
+    assert.equal(good.res.code, 200);
+    assert.equal((await Order.findById(o._id).lean()).payment.status, 'paid');
+  });
+
+  // ── amount / currency ─────────────────────────────────────────────────────────
+  for (const [name, patch] of [['amount', { amount: 100 }], ['currency', { currency: 'USD' }]]) {
+    test(`${name} mismatch -> not paid, 200 ignored`, async () => {
+      const r = await mkRestaurant(); await saveSecret(r);
+      const o = await mkOrder(r);
+      const ev = captured('order_AAA', nextPay());
+      Object.assign(ev.payload.payment.entity, patch);
+      const { req, res: rs } = hook(r, ev, SECRET);
+      const origErr = console.error; console.error = () => {};
+      try { await gatewayWebhook(req, rs, next); } finally { console.error = origErr; }
+      assert.equal(rs.code, 200);
+      assert.equal(rs.body.reason, 'amount_mismatch');
+      const fresh = await Order.findById(o._id).lean();
+      assert.equal(fresh.payment.status, 'created');
+      assert.equal(fresh.status, 'payment_pending');
+    });
+  }
+
+  // ── sessions ──────────────────────────────────────────────────────────────────
+  async function mkSession(r, payment = {}) {
+    return TableSession.create({
+      restaurantId: r._id, tableId: new mongoose.Types.ObjectId(),
+      payment: { status: 'unpaid', gatewayOrderId: 'sess_AAA', amount: 5000, method: 'razorpay', gatewayOrderCreatedAt: new Date(), ...payment },
+    });
+  }
+  const mkSessOrder = (r, s, createdAt, n) => Order.create({
+    restaurantId: r._id, sessionId: s._id, orderType: 'dine_in', status: 'received', orderNumber: `ORD-S${n}`,
+    items: [{ name: 'Tea', quantity: 1, price: 10 }], total: 10, createdAt,
+  });
+
+  test('session payment marks session paid and only the orders that existed at gateway-order time', async () => {
+    const r = await mkRestaurant(); await saveSecret(r);
+    const s = await mkSession(r, { gatewayOrderCreatedAt: new Date(Date.now() - 1000) });
+    const early = await mkSessOrder(r, s, new Date(Date.now() - 5000), 1);
+    const late = await mkSessOrder(r, s, new Date(), 2);
+    const ev = { event: 'payment.captured', payload: { payment: { entity: { id: nextPay(), order_id: 'sess_AAA', amount: 5000, currency: 'INR' } } } };
+    const { req, res: rs } = hook(r, ev, SECRET);
+    await gatewayWebhook(req, rs, next);
+    assert.equal(rs.code, 200);
+    assert.equal((await TableSession.findById(s._id).lean()).payment.status, 'paid');
+    assert.equal((await Order.findById(early._id).lean()).payment.status, 'paid');
+    assert.notEqual((await Order.findById(late._id).lean()).payment.status, 'paid');
+  });
+
+  test('session amount mismatch -> not paid', async () => {
+    const r = await mkRestaurant(); await saveSecret(r);
+    const s = await mkSession(r);
+    const ev = { event: 'payment.captured', payload: { payment: { entity: { id: nextPay(), order_id: 'sess_AAA', amount: 100, currency: 'INR' } } } };
+    const { req, res: rs } = hook(r, ev, SECRET);
+    const origErr = console.error; console.error = () => {};
+    try { await gatewayWebhook(req, rs, next); } finally { console.error = origErr; }
+    assert.equal(rs.code, 200);
+    assert.equal((await TableSession.findById(s._id).lean()).payment.status, 'unpaid');
+  });
+
+  // ── tenancy ───────────────────────────────────────────────────────────────────
+  test("cross-tenant: A's URL + A's secret cannot pay B's order", async () => {
+    const a = await mkRestaurant(); await saveSecret(a);
+    const b = await mkRestaurant();
+    const ob = await mkOrder(b, 'order_BBB');
+    const sb = await mkSession(b, { gatewayOrderId: 'sess_BBB' });
+    for (const [gw, amt] of [['order_BBB', 1000], ['sess_BBB', 5000]]) {
+      const ev = { event: 'payment.captured', payload: { payment: { entity: { id: nextPay(), order_id: gw, amount: amt, currency: 'INR' } } } };
+      const { req, res: rs } = hook(a, ev, SECRET);
+      await gatewayWebhook(req, rs, next);
+      assert.equal(rs.code, 200);
+    }
+    assert.equal((await Order.findById(ob._id).lean()).payment.status, 'created');
+    assert.equal((await Order.findById(ob._id).lean()).status, 'payment_pending');
+    assert.equal((await TableSession.findById(sb._id).lean()).payment.status, 'unpaid');
+  });
+
+  // ── secret hygiene ────────────────────────────────────────────────────────────
+  test('saving the encrypted secret removes the legacy plaintext one', async () => {
+    const r = await mkRestaurant({ webhookSecret: 'legacy-secret' });
+    await saveSecret(r);
+    const fresh = await Restaurant.findById(r._id).lean();
+    assert.equal(fresh.paymentConfig.razorpay.webhookSecret, undefined);
+    assert.ok(fresh.paymentConfig.razorpay.webhookSecretEncrypted);
+  });
+
+  test('secret with leading/trailing whitespace is rejected (400), nothing saved', async () => {
+    const r = await mkRestaurant();
+    const rs = await saveSecret(r, ' padded ');
+    assert.equal(rs.code, 400);
+    const fresh = await Restaurant.findById(r._id).lean();
+    assert.equal(fresh.paymentConfig.razorpay.webhookSecretEncrypted, undefined);
+  });
+
+  test('getMe and patchMe responses carry no secret/encrypted field for any gateway', async () => {
+    const r = await mkRestaurant({ webhookSecret: 'legacy-secret', webhookSecretEncrypted: encryptSecret('x') });
+    await Restaurant.updateOne({ _id: r._id }, { $set: {
+      'paymentConfig.cashfree': { appId: 'cf', secretKeyEncrypted: 'enc-cf' },
+      'paymentConfig.phonepe': { clientId: 'pp', clientSecretEncrypted: 'enc-pp', clientVersion: '1' },
+      'paymentConfig.paytm': { mid: 'pt', merchantKeyEncrypted: 'enc-pt' },
+    } });
+    const g = res();
+    await getMe({ user: { restaurantId: r._id.toString(), role: 'manager' } }, g, next);
+    const p = res();
+    await patchMe({ user: { restaurantId: r._id.toString(), role: 'manager' }, body: { paymentConfig: { upiId: 'a@b' } } }, p, next);
+    for (const body of [g.body, p.body]) {
+      const text = JSON.stringify(body.paymentConfig);
+      assert.ok(!/enc-cf|enc-pp|enc-pt|legacy-secret/.test(text), text);
+      assert.ok(!/Encrypted|"webhookSecret"|"merchantKey"|salt/i.test(text), text);
+      assert.equal(body.paymentConfig.razorpay.keyId, 'rzp_test');
+      assert.equal(body.paymentConfig.razorpay.keySecretSet, true);
+      assert.equal(body.paymentConfig.razorpay.webhookSecretSet, true);
+      assert.equal(body.paymentConfig.cashfree.appId, 'cf');
+    }
+    assert.equal(p.body.paymentConfig.upiId, 'a@b');
+  });
+
+  // ── create-order reuse ────────────────────────────────────────────────────────
+  test('an unpaid gateway order is reused only while it still matches the current total', async () => {
+    const r = await mkRestaurant();
+    const same = await mkOrder(r, 'order_REUSE', { total: 10 });
+    const ok = res();
+    await createPaymentOrderEndpoint({ params: { restaurantId: r._id.toString() }, body: { orderId: same._id.toString(), amount: 1000 } }, ok, next);
+    assert.equal(ok.body.gatewayOrderId, 'order_REUSE');
+    // Bill grew to 20 but the stored gateway order is still for 10: must NOT be reused.
+    const grown = await mkOrder(r, 'order_STALE', { total: 20 });
+    const stale = res();
+    await createPaymentOrderEndpoint({ params: { restaurantId: r._id.toString() }, body: { orderId: grown._id.toString(), amount: 1000 } }, stale, next);
+    assert.equal(stale.code, 400);
+    assert.notEqual(stale.body?.gatewayOrderId, 'order_STALE');
   });
 });

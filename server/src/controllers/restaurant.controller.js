@@ -16,6 +16,7 @@ import { applyAutoAvailability, clearStockDisables } from '../services/stockMuta
 import { buildEscPosOrderReceipt, buildEscPosCalibration, queuePrintJob, PRINT_RESTAURANT_FIELDS } from '../services/printer.service.js';
 import { buildEscPosKOTSample } from '../services/kot.service.js';
 import { disconnectKdsDevice, disconnectPrintAgent } from '../sockets/order.socket.js';
+import { sanitizePaymentConfig } from '../utils/paymentConfigSanitize.js';
 
 const CATEGORY_COLOR_PALETTE = ['#ef4444','#3b82f6','#22c55e','#f59e0b','#8b5cf6','#ec4899','#14b8a6','#94a3b8'];
 
@@ -60,12 +61,8 @@ export async function getMe(req, res, next) {
     // `staffEmployment.controller.js`'s `isOwner` check.
     const isOwner = req.user?.role === 'owner';
     if (!isOwner && out.settings) delete out.settings.payroll;
-    // Webhook secrets are write-only: the owner sees `webhookSecretSet` from
-    // GET /me/payment-config, and nobody gets the value back from this route.
-    if (out.paymentConfig?.razorpay) {
-      delete out.paymentConfig.razorpay.webhookSecret;
-      delete out.paymentConfig.razorpay.webhookSecretEncrypted;
-    }
+    // Gateway credentials are write-only: see sanitizePaymentConfig.
+    if (out.paymentConfig) out.paymentConfig = sanitizePaymentConfig(out.paymentConfig);
     out.hasPrintAgentToken = !!out.printAgentToken;
     delete out.printAgentToken;
     // logoPrint is ~55 KB at stores with a receipt logo (base64 dataUrl + ESC/POS
@@ -626,7 +623,9 @@ export async function patchMe(req, res, next) {
         incomingPaymentConfig.upiQrImageUrl = req.body.paymentConfig.upiQrImageUrl.trim();
       }
       if (Object.keys(incomingPaymentConfig).length > 0) {
-        updates.paymentConfig = { ...(current?.paymentConfig || {}), ...incomingPaymentConfig };
+        // Dotted paths: never rewrite the whole subdocument from a stale read (that could
+        // clobber a gateway secret saved a moment earlier).
+        for (const [k, v] of Object.entries(incomingPaymentConfig)) updates[`paymentConfig.${k}`] = v;
       }
     }
     // Detect an auto-disable-on-zero-stock toggle so we can apply/clear it after saving.
@@ -643,6 +642,8 @@ export async function patchMe(req, res, next) {
     if (!restaurant) {
       return res.status(404).json({ error: 'Restaurant not found' });
     }
+    const patched = restaurant.toJSON();
+    if (patched.paymentConfig) patched.paymentConfig = sanitizePaymentConfig(patched.paymentConfig);
 
     // Toggled ON  → apply current stock levels (disable anything already at zero).
     // Toggled OFF → clear stock-driven disables so no dish is left stuck unavailable.
@@ -653,7 +654,7 @@ export async function patchMe(req, res, next) {
       );
     }
 
-    res.json(restaurant);
+    res.json(patched);
   } catch (err) {
     next(err);
   }
@@ -771,6 +772,7 @@ export async function updatePaymentConfig(req, res, next) {
 
     const body = req.body;
     const updates = {};
+    const unsets = {};
 
     if (body.onlinePaymentsEnabled !== undefined) {
       updates['paymentConfig.onlinePaymentsEnabled'] = !!body.onlinePaymentsEnabled;
@@ -799,8 +801,14 @@ export async function updatePaymentConfig(req, res, next) {
       if (body.razorpay.keySecret) {
         updates['paymentConfig.razorpay.keySecretEncrypted'] = encryptSecret(body.razorpay.keySecret);
       }
-      if (typeof body.razorpay.webhookSecret === 'string' && body.razorpay.webhookSecret.trim()) {
-        updates['paymentConfig.razorpay.webhookSecretEncrypted'] = encryptSecret(body.razorpay.webhookSecret.trim());
+      if (typeof body.razorpay.webhookSecret === 'string' && body.razorpay.webhookSecret !== '') {
+        // Not trimmed: whitespace would silently change the HMAC key and never match what the
+        // owner pasted into Razorpay. Refuse it so they re-enter it cleanly.
+        if (body.razorpay.webhookSecret !== body.razorpay.webhookSecret.trim()) {
+          return res.status(400).json({ error: 'Webhook secret must not start or end with spaces' });
+        }
+        updates['paymentConfig.razorpay.webhookSecretEncrypted'] = encryptSecret(body.razorpay.webhookSecret);
+        unsets['paymentConfig.razorpay.webhookSecret'] = '';
       }
     }
 
@@ -841,7 +849,7 @@ export async function updatePaymentConfig(req, res, next) {
       return res.status(400).json({ error: 'No valid fields to update' });
     }
 
-    await Restaurant.updateOne({ _id: restaurantId }, { $set: updates });
+    await Restaurant.updateOne({ _id: restaurantId }, { $set: updates, ...(Object.keys(unsets).length ? { $unset: unsets } : {}) });
     // Return updated config (call getPaymentConfigOwner logic)
     const restaurant = await Restaurant.findById(restaurantId).select('paymentConfig').lean();
     const pc = restaurant.paymentConfig || {};

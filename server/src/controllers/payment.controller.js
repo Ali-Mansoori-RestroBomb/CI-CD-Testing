@@ -20,27 +20,110 @@ import { sendPushForNewOrder } from '../services/push.service.js';
 import { hasPlanFeature } from '../config/plans.js';
 import { staffRoom, emitToBoards } from '../sockets/rooms.js';
 
+/** Wrap every value so a client-supplied "$foo" is never read as a field path in a pipeline update. */
+const lit = (obj) => Object.fromEntries(Object.entries(obj).map(([k, v]) => [k, { $literal: v }]));
+
+/**
+ * ONE paid path for every gateway flow (verify, webhook, PhonePe status confirm).
+ *
+ * A single atomic update flips payment.status to paid AND moves payment_pending ->
+ * received, guarded on payment.status != 'paid'. Exactly one caller wins the claim;
+ * only the winner (and only if the order really was payment_pending) runs the side
+ * effects, so concurrent/duplicate deliveries can never double-punch or double-print.
+ * The status flip is part of the claim, so a crash afterwards cannot leave an order
+ * paid-but-never-punched; side effects are best-effort and individually isolated.
+ *
+ * @param {object} filter extra match (e.g. { _id } or { 'payment.gatewayOrderId', 'payment.amount' })
+ * @param {object} set    extra fields to stamp, as dotted-path -> value
+ * @returns {{ claimed: boolean, punched: boolean, order: object|null }}
+ */
+export async function settleOrderPayment(restaurantId, filter, set, io) {
+  const now = new Date();
+  const before = await Order.findOneAndUpdate(
+    { restaurantId, 'payment.status': { $ne: 'paid' }, ...filter },
+    [
+      {
+        $set: {
+          ...lit({ 'payment.status': 'paid', 'payment.paidAt': now, ...set }),
+          status: { $cond: [{ $eq: ['$status', 'payment_pending'] }, 'received', '$status'] },
+        },
+      },
+    ],
+    { new: false }
+  ).select('_id status').lean();
+  if (!before) return { claimed: false, punched: false, order: null };
+
+  const order = await Order.findById(before._id);
+  const punched = before.status === 'payment_pending';
+  if (punched && order) await runPunchEffects(order, restaurantId, io);
+  return { claimed: true, punched, order };
+}
+
+/** Kitchen/board side effects of a freshly paid pre-pay order. Each step isolated: one failure never skips the rest. */
+async function runPunchEffects(order, restaurantId, io) {
+  const step = async (name, fn) => {
+    try { await fn(); } catch (err) { console.error(`[payment] ${name} failed for order ${order._id}:`, err?.message); }
+  };
+  let restaurant = null;
+  await step('load-restaurant', async () => {
+    restaurant = await Restaurant.findById(restaurantId).select(PRINT_RESTAURANT_FIELDS).lean();
+  });
+  await step('emit order:new', async () => { if (io) emitToBoards(io, restaurantId, 'order:new', order.toObject()); });
+  await step('push', async () => {
+    sendPushForNewOrder(restaurantId, order).catch((err) => console.error('[push] New-order notification failed:', err?.message));
+  });
+  if (restaurant) {
+    await step('receipt', () => printOrderReceipt(order, restaurant));
+    await step('kot', () => printOrderKOT(order, restaurant, { triggeredBy: 'auto-punch' }));
+    await step('save kotPrints', () => order.save());
+  }
+}
+
+/**
+ * Session counterpart of settleOrderPayment: atomically claim the session as paid, then mark
+ * ONLY the orders that existed when the gateway order was created (the amount paid covered
+ * exactly those). Orders added afterwards stay unpaid. A session with no creation stamp
+ * (created before the field existed) marks no orders and says so loudly.
+ */
+export async function settleSessionPayment(restaurantId, filter, set) {
+  const now = new Date();
+  const session = await TableSession.findOneAndUpdate(
+    { restaurantId, 'payment.status': { $ne: 'paid' }, ...filter },
+    { $set: { 'payment.status': 'paid', 'payment.paidAt': now, ...set } },
+    { new: true }
+  );
+  if (!session) return { claimed: false, session: null };
+  const cutoff = session.payment?.gatewayOrderCreatedAt;
+  if (!cutoff) {
+    console.error(`[payment] session ${session._id} paid but has no gatewayOrderCreatedAt; its orders were NOT marked paid`);
+  } else {
+    await Order.updateMany(
+      { sessionId: session._id, restaurantId, 'payment.status': { $ne: 'paid' }, createdAt: { $lte: cutoff } },
+      {
+        $set: {
+          'payment.status': 'paid',
+          'payment.paidAt': now,
+          'payment.gatewayPaymentId': set['payment.gatewayPaymentId'],
+          'payment.method': session.payment.method,
+        },
+      }
+    );
+  }
+  return { claimed: true, session };
+}
+
 /**
  * Mark a single order paid (idempotent) and, if it was awaiting payment, send it
  * to the kitchen (emit + push + print). Used by the redirect/QR status-confirm
- * flow (PhonePe v2). Kept standalone to avoid disturbing verifyPayment's live path.
+ * flow (PhonePe v2).
  */
 export async function markOrderPaid(order, restaurantId, io, { gatewayPaymentId } = {}) {
-  if (order.payment?.status === 'paid') return; // idempotent
-  order.payment.status = 'paid';
-  order.payment.paidAt = new Date();
-  if (gatewayPaymentId) order.payment.gatewayPaymentId = gatewayPaymentId;
-  order.paymentMethod = 'online';
-  const wasPending = order.status === 'payment_pending';
-  if (wasPending) order.status = 'received';
-  await order.save();
-  if (wasPending) {
-    if (io) emitToBoards(io, restaurantId, 'order:new', order.toObject());
-    sendPushForNewOrder(restaurantId, order).catch((err) => console.error('[push] New-order notification failed:', err?.message));
-    const restaurant = await Restaurant.findById(restaurantId).select(PRINT_RESTAURANT_FIELDS).lean();
-    await printOrderReceipt(order, restaurant);
-    await printOrderKOT(order, restaurant, { triggeredBy: 'auto-punch' });
-  }
+  await settleOrderPayment(
+    restaurantId,
+    { _id: order._id },
+    { paymentMethod: 'online', ...(gatewayPaymentId ? { 'payment.gatewayPaymentId': gatewayPaymentId } : {}) },
+    io
+  );
 }
 
 /**
@@ -76,14 +159,16 @@ export async function confirmPaymentStatus(req, res, next) {
 /** In-memory set of processed webhook payment IDs for idempotency (use Redis in production). */
 const processedWebhookPaymentIds = new Set();
 const MAX_PROCESSED_IDS = 10000;
-function wasProcessed(id) {
-  if (processedWebhookPaymentIds.has(id)) return true;
+function alreadyProcessed(id) {
+  return processedWebhookPaymentIds.has(id);
+}
+/** Record a payment id only AFTER it was handled, so a failed attempt is retried, not skipped. */
+function markProcessed(id) {
   if (processedWebhookPaymentIds.size >= MAX_PROCESSED_IDS) {
     const first = processedWebhookPaymentIds.values().next().value;
     processedWebhookPaymentIds.delete(first);
   }
   processedWebhookPaymentIds.add(id);
-  return false;
 }
 
 /**
@@ -152,8 +237,15 @@ export async function createPaymentOrderEndpoint(req, res, next) {
       const order = await Order.findOne({ _id: orderId, restaurantId }).lean();
       if (!order) return res.status(404).json({ error: 'Order not found' });
 
-      // Check for existing unpaid gateway order (prevent duplicates)
-      if (order.payment?.gatewayOrderId && order.payment?.status === 'created') {
+      const expectedAmount = Math.round(order.total * 100); // paise
+
+      // Reuse an existing unpaid gateway order only while it still covers the CURRENT total;
+      // otherwise a bill that changed would be charged (and later verified) at the old amount.
+      if (
+        order.payment?.gatewayOrderId &&
+        order.payment?.status === 'created' &&
+        order.payment.amount === expectedAmount
+      ) {
         return res.json({
           gatewayOrderId: order.payment.gatewayOrderId,
           amount: order.payment.amount,
@@ -163,7 +255,6 @@ export async function createPaymentOrderEndpoint(req, res, next) {
         });
       }
 
-      const expectedAmount = Math.round(order.total * 100); // paise
       if (amount !== expectedAmount) {
         return res.status(400).json({ error: `Amount mismatch. Expected ₹${order.total}` });
       }
@@ -173,7 +264,7 @@ export async function createPaymentOrderEndpoint(req, res, next) {
       if (!session) return res.status(404).json({ error: 'Session not found or already closed' });
 
       // Check for existing unpaid session payment
-      if (session.payment?.gatewayOrderId && session.payment?.status !== 'paid') {
+      if (session.payment?.gatewayOrderId && session.payment?.status !== 'paid' && session.payment.amount === amount) {
         return res.json({
           gatewayOrderId: session.payment.gatewayOrderId,
           amount: session.payment.amount,
@@ -215,6 +306,7 @@ export async function createPaymentOrderEndpoint(req, res, next) {
         {
           $set: {
             'payment.gatewayOrderId': result.gatewayOrderId,
+            'payment.gatewayOrderCreatedAt': new Date(),
             'payment.amount': amount,
             'payment.method': restaurant.paymentConfig.activeGateway,
           },
@@ -288,35 +380,24 @@ export async function verifyPayment(req, res, next) {
     }
 
     const io = req.app.get('io');
-    const now = new Date();
 
     if (orderId) {
-      // Pre-pay: update order payment + transition to received
-      const order = await Order.findOne({ _id: orderId, restaurantId });
-      if (!order) return res.status(404).json({ error: 'Order not found' });
-
-      order.payment.status = 'paid';
-      order.payment.paidAt = now;
-      order.payment.gatewayPaymentId = gatewayPaymentId;
-      order.payment.gatewaySignature = gatewaySignature;
-
-      // If order was waiting for payment, send it to kitchen now
-      if (order.status === 'payment_pending') {
-        order.status = 'received';
-        await order.save();
-
-        // Notify kitchen
-        if (io) {
-          emitToBoards(io, restaurantId, 'order:new', order.toObject());
+      // Pre-pay: one atomic claim shared with the webhook. Bound to the gateway order that
+      // was just signature-verified, so a valid payment for one order cannot settle another.
+      const { claimed, order: claimedOrder } = await settleOrderPayment(
+        restaurantId,
+        { _id: orderId, 'payment.gatewayOrderId': gatewayOrderId },
+        { 'payment.gatewayPaymentId': gatewayPaymentId, 'payment.gatewaySignature': gatewaySignature },
+        io
+      );
+      let order = claimedOrder;
+      if (!claimed) {
+        // Lost the race / duplicate: fine if it is already paid, otherwise it is the wrong order.
+        order = await Order.findOne({ _id: orderId, restaurantId });
+        if (!order) return res.status(404).json({ error: 'Order not found' });
+        if (order.payment?.status !== 'paid') {
+          return res.status(400).json({ error: 'Payment does not match this order' });
         }
-        sendPushForNewOrder(restaurantId, order).catch((err) => console.error('[push] New-order notification failed:', err.message));
-
-        // Print receipt
-        const restaurant = await Restaurant.findById(restaurantId).select(PRINT_RESTAURANT_FIELDS).lean();
-        await printOrderReceipt(order, restaurant);
-        await printOrderKOT(order, restaurant, { triggeredBy: 'auto-punch' });
-      } else {
-        await order.save();
       }
 
       // Notify customer
@@ -340,30 +421,20 @@ export async function verifyPayment(req, res, next) {
     }
 
     if (sessionId) {
-      // Post-pay: update session payment status
-      const session = await TableSession.findOne({ _id: sessionId, restaurantId });
-      if (!session) return res.status(404).json({ error: 'Session not found' });
-
-      session.payment = {
-        ...session.payment,
-        status: 'paid',
-        gatewayPaymentId,
-        paidAt: now,
-      };
-      await session.save();
-
-      // Mark all orders in this session as paid
-      await Order.updateMany(
-        { sessionId, restaurantId, 'payment.status': { $ne: 'paid' } },
-        {
-          $set: {
-            'payment.status': 'paid',
-            'payment.paidAt': now,
-            'payment.gatewayPaymentId': gatewayPaymentId,
-            'payment.method': session.payment.method,
-          },
-        }
+      // Post-pay: atomic claim, bound to the verified gateway order.
+      const { claimed, session: claimedSession } = await settleSessionPayment(
+        restaurantId,
+        { _id: sessionId, 'payment.gatewayOrderId': gatewayOrderId },
+        { 'payment.gatewayPaymentId': gatewayPaymentId }
       );
+      let session = claimedSession;
+      if (!claimed) {
+        session = await TableSession.findOne({ _id: sessionId, restaurantId });
+        if (!session) return res.status(404).json({ error: 'Session not found' });
+        if (session.payment?.status !== 'paid') {
+          return res.status(400).json({ error: 'Payment does not match this session' });
+        }
+      }
 
       if (io) {
         // Notify customer
@@ -460,71 +531,82 @@ export async function gatewayWebhook(req, res, next) {
       const gatewayPaymentId = entity.id;
       if (!gatewayOrderId) return res.json({ status: 'ignored' });
 
-      if (gatewayPaymentId && wasProcessed(gatewayPaymentId)) {
+      if (gatewayPaymentId && alreadyProcessed(gatewayPaymentId)) {
         return res.json({ status: 'ok' });
       }
 
-      // The in-memory set above is only a fast path (it is per-process and capped).
-      // The real idempotency guard is this conditional claim: exactly one delivery
-      // flips payment.status to paid, and only that one punches the order.
-      const order = await Order.findOneAndUpdate(
-        { restaurantId, 'payment.gatewayOrderId': gatewayOrderId, 'payment.status': { $ne: 'paid' } },
-        {
-          $set: {
-            'payment.status': 'paid',
-            'payment.paidAt': new Date(),
-            'payment.gatewayPaymentId': gatewayPaymentId,
-          },
-        },
-        { new: true }
-      );
+      // The in-memory set above is only a fast path (per-process, capped). The real
+      // idempotency guard is the atomic claim inside settleOrderPayment/settleSessionPayment.
+      //
+      // The claim also requires the paid amount and currency to equal what we asked the
+      // gateway to collect, so a payment for a different amount can never settle a bill.
+      const amount = entity.amount;
+      const currency = entity.currency || 'INR';
+      const amountIsValid = Number.isInteger(amount);
+      const currencyFilter = currency === 'INR' ? { $in: ['INR', null] } : currency;
+      const paidSet = { 'payment.gatewayPaymentId': gatewayPaymentId };
 
-      if (order && order.status === 'payment_pending') {
-        order.status = 'received';
-        const io = req.app.get('io');
-        if (io) {
-          emitToBoards(io, restaurantId, 'order:new', order.toObject());
-        }
-        sendPushForNewOrder(restaurantId, order).catch((err) => console.error('[push] New-order notification failed:', err.message));
-        const restaurant = await Restaurant.findById(restaurantId).select(PRINT_RESTAURANT_FIELDS).lean();
-        await printOrderReceipt(order, restaurant);
-        await printOrderKOT(order, restaurant, { triggeredBy: 'auto-punch' });
-        await order.save();
-      }
+      const orderResult = amountIsValid
+        ? await settleOrderPayment(
+            restaurantId,
+            { 'payment.gatewayOrderId': gatewayOrderId, 'payment.amount': amount, 'payment.currency': currencyFilter },
+            paidSet,
+            req.app.get('io')
+          )
+        : { claimed: false };
 
-      // Session-level payment, only when no order carries this gateway order id.
-      if (!order && !(await Order.exists({ restaurantId, 'payment.gatewayOrderId': gatewayOrderId }))) {
-        const session = await TableSession.findOneAndUpdate(
-          { restaurantId, 'payment.gatewayOrderId': gatewayOrderId, 'payment.status': { $ne: 'paid' } },
-          {
-            $set: {
-              'payment.status': 'paid',
-              'payment.paidAt': new Date(),
-              'payment.gatewayPaymentId': gatewayPaymentId,
-            },
-          },
-          { new: true }
-        );
-        if (session) {
-          await Order.updateMany(
-            { sessionId: session._id, restaurantId, 'payment.status': { $ne: 'paid' } },
-            {
-              $set: {
-                'payment.status': 'paid',
-                'payment.paidAt': new Date(),
-                'payment.gatewayPaymentId': gatewayPaymentId,
-                'payment.method': session.payment.method,
-              },
+      let handled = orderResult.claimed;
+      if (!handled) {
+        // Why no claim? Already paid (duplicate), amount/currency mismatch, or not ours.
+        const existing = await Order.findOne({ restaurantId, 'payment.gatewayOrderId': gatewayOrderId })
+          .select('_id payment.status payment.amount payment.currency').lean();
+        if (existing) {
+          if (existing.payment?.status === 'paid') {
+            handled = true;
+          } else {
+            console.error(
+              `[webhook] Razorpay amount/currency MISMATCH, order NOT marked paid: restaurant=${restaurantId} order=${existing._id} ` +
+              `gatewayOrder=${gatewayOrderId} payment=${gatewayPaymentId} expected=${existing.payment?.amount} ${existing.payment?.currency || 'INR'} ` +
+              `got=${amount} ${currency}`
+            );
+            return res.json({ status: 'ignored', reason: 'amount_mismatch' });
+          }
+        } else {
+          const sessionResult = amountIsValid && currency === 'INR'
+            ? await settleSessionPayment(
+                restaurantId,
+                { 'payment.gatewayOrderId': gatewayOrderId, 'payment.amount': amount },
+                paidSet
+              )
+            : { claimed: false };
+          if (sessionResult.claimed) {
+            handled = true;
+          } else {
+            const ex = await TableSession.findOne({ restaurantId, 'payment.gatewayOrderId': gatewayOrderId })
+              .select('_id payment.status payment.amount').lean();
+            if (ex && ex.payment?.status !== 'paid') {
+              console.error(
+                `[webhook] Razorpay amount/currency MISMATCH, session NOT marked paid: restaurant=${restaurantId} session=${ex._id} ` +
+                `gatewayOrder=${gatewayOrderId} payment=${gatewayPaymentId} expected=${ex.payment?.amount} INR got=${amount} ${currency}`
+              );
+              return res.json({ status: 'ignored', reason: 'amount_mismatch' });
             }
-          );
+            if (!ex) {
+              console.warn(`[webhook] Razorpay paid event matches no order/session: restaurant=${restaurantId} gatewayOrder=${gatewayOrderId} payment=${gatewayPaymentId}`);
+            }
+            handled = true;
+          }
         }
       }
+      if (handled && gatewayPaymentId) markProcessed(gatewayPaymentId);
     }
 
     // Always return 200 to acknowledge the webhook
     res.json({ status: 'ok' });
   } catch (err) {
+    // 500, not 200: the DB claim is the idempotency guard, so a gateway retry is safe and is
+    // exactly what recovers a delivery that failed before it was recorded.
     console.error('[webhook] Payment webhook error:', err);
-    res.json({ status: 'error' });
+    res.status(500).json({ error: 'Webhook processing failed' });
   }
 }
