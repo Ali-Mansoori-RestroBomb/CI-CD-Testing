@@ -416,4 +416,74 @@ describe('Razorpay webhook secret + events', () => {
     assert.equal(stale.code, 400);
     assert.notEqual(stale.body?.gatewayOrderId, 'order_STALE');
   });
+
+  // ── round 3 ───────────────────────────────────────────────────────────────────
+  const quiet = async (fn) => { const e = console.error; const logs = []; console.error = (...a) => logs.push(a.join(' ')); try { await fn(); } finally { console.error = e; } return logs; };
+
+  test('customer-fee-bearer: amount incl. fee is accepted via amount-fee and via order.paid order amount', async () => {
+    const r = await mkRestaurant(); await saveSecret(r);
+    const o1 = await mkOrder(r, 'order_FEE1');
+    const ev1 = captured('order_FEE1', nextPay());
+    Object.assign(ev1.payload.payment.entity, { amount: 1100, fee: 100 });
+    const a = hook(r, ev1, SECRET);
+    await gatewayWebhook(a.req, a.res, next);
+    assert.equal((await Order.findById(o1._id).lean()).payment.status, 'paid');
+
+    const o2 = await mkOrder(r, 'order_FEE2');
+    const ev2 = orderPaid('order_FEE2', nextPay());
+    ev2.payload.payment.entity.amount = 1180;
+    ev2.payload.order.entity.amount = 1000;
+    const b = hook(r, ev2, SECRET);
+    await gatewayWebhook(b.req, b.res, next);
+    assert.equal((await Order.findById(o2._id).lean()).payment.status, 'paid');
+
+    const o3 = await mkOrder(r, 'order_FEE3');
+    const ev3 = captured('order_FEE3', nextPay());
+    Object.assign(ev3.payload.payment.entity, { amount: 1100, fee: 50 });
+    const c = hook(r, ev3, SECRET);
+    await quiet(() => gatewayWebhook(c.req, c.res, next));
+    assert.equal((await Order.findById(o3._id).lean()).payment.status, 'created', 'unrelated fee must not make a wrong amount pass');
+  });
+
+  test('session with no gatewayOrderCreatedAt (in flight at deploy) marks all unpaid orders, loudly', async () => {
+    const r = await mkRestaurant(); await saveSecret(r);
+    const s = await mkSession(r, { gatewayOrderCreatedAt: undefined });
+    const o1 = await mkSessOrder(r, s, new Date(Date.now() - 5000), 11);
+    const o2 = await mkSessOrder(r, s, new Date(), 12);
+    const ev = { event: 'payment.captured', payload: { payment: { entity: { id: nextPay(), order_id: 'sess_AAA', amount: 5000, currency: 'INR' } } } };
+    const { req, res: rs } = hook(r, ev, SECRET);
+    const logs = await quiet(() => gatewayWebhook(req, rs, next));
+    assert.ok(logs.some((l) => l.includes('no gatewayOrderCreatedAt')));
+    assert.equal((await Order.findById(o1._id).lean()).payment.status, 'paid');
+    assert.equal((await Order.findById(o2._id).lean()).payment.status, 'paid');
+  });
+
+  test('verify with a BAD signature cannot flip a paid order to failed', async () => {
+    const r = await mkRestaurant();
+    const o = await mkOrder(r);
+    await Order.updateOne({ _id: o._id }, { $set: { 'payment.status': 'paid' } });
+    const v = verifyReq(r, o, nextPay(), mkIo(), { key: 'wrong-key' });
+    await verifyPayment(v.req, v.res, next);
+    assert.equal(v.res.code, 400);
+    assert.equal((await Order.findById(o._id).lean()).payment.status, 'paid');
+    // and an unpaid one still gets marked failed
+    const o2 = await mkOrder(r, 'order_BAD');
+    const v2 = verifyReq(r, o2, nextPay(), mkIo(), { gw: 'order_BAD', key: 'wrong-key' });
+    await verifyPayment(v2.req, v2.res, next);
+    assert.equal((await Order.findById(o2._id).lean()).payment.status, 'failed');
+  });
+
+  test('verified payment for a superseded gateway order is logged with ids (verify and webhook)', async () => {
+    const r = await mkRestaurant(); await saveSecret(r);
+    const o = await mkOrder(r, 'order_NEW');
+    const v = verifyReq(r, o, 'pay_old_v', mkIo(), { gw: 'order_OLD' });
+    const l1 = await quiet(() => verifyPayment(v.req, v.res, next));
+    assert.equal(v.res.code, 400);
+    assert.ok(l1.some((l) => l.includes(r._id.toString()) && l.includes(o._id.toString()) && l.includes('order_OLD') && l.includes('pay_old_v')), l1.join('|'));
+    const w = hook(r, captured('order_OLD', 'pay_old_w'), SECRET);
+    const l2 = await quiet(() => gatewayWebhook(w.req, w.res, next));
+    assert.equal(w.res.code, 200);
+    assert.ok(l2.some((l) => l.includes(r._id.toString()) && l.includes('order_OLD') && l.includes('pay_old_w')), l2.join('|'));
+    assert.equal((await Order.findById(o._id).lean()).payment.status, 'created');
+  });
 });

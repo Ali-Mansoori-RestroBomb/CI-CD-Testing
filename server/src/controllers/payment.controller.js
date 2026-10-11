@@ -93,22 +93,23 @@ export async function settleSessionPayment(restaurantId, filter, set) {
     { new: true }
   );
   if (!session) return { claimed: false, session: null };
+  // Sessions whose gateway order predates the stamp (in flight at deploy) fall back to the old
+  // behaviour, marking every unpaid order, and say so loudly.
   const cutoff = session.payment?.gatewayOrderCreatedAt;
   if (!cutoff) {
-    console.error(`[payment] session ${session._id} paid but has no gatewayOrderCreatedAt; its orders were NOT marked paid`);
-  } else {
-    await Order.updateMany(
-      { sessionId: session._id, restaurantId, 'payment.status': { $ne: 'paid' }, createdAt: { $lte: cutoff } },
-      {
-        $set: {
-          'payment.status': 'paid',
-          'payment.paidAt': now,
-          'payment.gatewayPaymentId': set['payment.gatewayPaymentId'],
-          'payment.method': session.payment.method,
-        },
-      }
-    );
+    console.error(`[payment] session ${session._id} has no gatewayOrderCreatedAt; marking ALL its unpaid orders paid (legacy behaviour)`);
   }
+  await Order.updateMany(
+    { sessionId: session._id, restaurantId, 'payment.status': { $ne: 'paid' }, ...(cutoff ? { createdAt: { $lte: cutoff } } : {}) },
+    {
+      $set: {
+        'payment.status': 'paid',
+        'payment.paidAt': now,
+        'payment.gatewayPaymentId': set['payment.gatewayPaymentId'],
+        'payment.method': session.payment.method,
+      },
+    }
+  );
   return { claimed: true, session };
 }
 
@@ -372,7 +373,7 @@ export async function verifyPayment(req, res, next) {
       // Update payment as failed
       if (orderId) {
         await Order.updateOne(
-          { _id: orderId, restaurantId },
+          { _id: orderId, restaurantId, 'payment.status': { $ne: 'paid' } },
           { $set: { 'payment.status': 'failed', 'payment.failedAt': new Date(), 'payment.failureReason': 'Signature verification failed' } }
         );
       }
@@ -396,6 +397,7 @@ export async function verifyPayment(req, res, next) {
         order = await Order.findOne({ _id: orderId, restaurantId });
         if (!order) return res.status(404).json({ error: 'Order not found' });
         if (order.payment?.status !== 'paid') {
+          console.error(`[payment] verified payment does not match order: restaurant=${restaurantId} order=${orderId} gatewayOrder=${gatewayOrderId} payment=${gatewayPaymentId} orderGatewayOrder=${order.payment?.gatewayOrderId}`);
           return res.status(400).json({ error: 'Payment does not match this order' });
         }
       }
@@ -432,6 +434,7 @@ export async function verifyPayment(req, res, next) {
         session = await TableSession.findOne({ _id: sessionId, restaurantId });
         if (!session) return res.status(404).json({ error: 'Session not found' });
         if (session.payment?.status !== 'paid') {
+          console.error(`[payment] verified payment does not match session: restaurant=${restaurantId} session=${sessionId} gatewayOrder=${gatewayOrderId} payment=${gatewayPaymentId} sessionGatewayOrder=${session.payment?.gatewayOrderId}`);
           return res.status(400).json({ error: 'Payment does not match this session' });
         }
       }
@@ -542,14 +545,21 @@ export async function gatewayWebhook(req, res, next) {
       // gateway to collect, so a payment for a different amount can never settle a bill.
       const amount = entity.amount;
       const currency = entity.currency || 'INR';
-      const amountIsValid = Number.isInteger(amount);
+      // Customer-fee-bearer accounts: entity.amount may include the convenience fee. Accept any
+      // of: the amount itself, amount minus fee, or the order's own amount (order.paid).
+      const amountCandidates = [...new Set([
+        amount,
+        Number.isInteger(entity.fee) ? amount - entity.fee : undefined,
+        payload.payload?.order?.entity?.amount,
+      ].filter((n) => Number.isInteger(n)))];
+      const amountIsValid = amountCandidates.length > 0;
       const currencyFilter = currency === 'INR' ? { $in: ['INR', null] } : currency;
       const paidSet = { 'payment.gatewayPaymentId': gatewayPaymentId };
 
       const orderResult = amountIsValid
         ? await settleOrderPayment(
             restaurantId,
-            { 'payment.gatewayOrderId': gatewayOrderId, 'payment.amount': amount, 'payment.currency': currencyFilter },
+            { 'payment.gatewayOrderId': gatewayOrderId, 'payment.amount': { $in: amountCandidates }, 'payment.currency': currencyFilter },
             paidSet,
             req.app.get('io')
           )
@@ -575,7 +585,7 @@ export async function gatewayWebhook(req, res, next) {
           const sessionResult = amountIsValid && currency === 'INR'
             ? await settleSessionPayment(
                 restaurantId,
-                { 'payment.gatewayOrderId': gatewayOrderId, 'payment.amount': amount },
+                { 'payment.gatewayOrderId': gatewayOrderId, 'payment.amount': { $in: amountCandidates } },
                 paidSet
               )
             : { claimed: false };
@@ -592,7 +602,7 @@ export async function gatewayWebhook(req, res, next) {
               return res.json({ status: 'ignored', reason: 'amount_mismatch' });
             }
             if (!ex) {
-              console.warn(`[webhook] Razorpay paid event matches no order/session: restaurant=${restaurantId} gatewayOrder=${gatewayOrderId} payment=${gatewayPaymentId}`);
+              console.error(`[webhook] Razorpay paid event matches no order/session (old gateway order?): restaurant=${restaurantId} gatewayOrder=${gatewayOrderId} payment=${gatewayPaymentId}`);
             }
             handled = true;
           }
