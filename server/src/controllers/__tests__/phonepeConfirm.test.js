@@ -11,7 +11,7 @@ vi.mock('../../services/payment.service.js', async (importOriginal) => {
   const actual = await importOriginal();
   return { ...actual, getGatewayOrderStatus: (...a) => statusMock(...a) };
 });
-vi.mock('../../services/printer.service.js', () => ({ printOrderReceipt: vi.fn() }));
+vi.mock('../../services/printer.service.js', () => ({ printOrderReceipt: vi.fn(), PRINT_RESTAURANT_FIELDS: 'name settings' }));
 vi.mock('../../services/kot.service.js', () => ({ printOrderKOT: vi.fn() }));
 vi.mock('../../services/push.service.js', () => ({ sendPushForNewOrder: vi.fn().mockResolvedValue() }));
 

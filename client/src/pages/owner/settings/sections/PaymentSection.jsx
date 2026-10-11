@@ -30,12 +30,22 @@ const GATEWAY_OPTIONS = [
   { value: 'paytm', label: 'Paytm' },
 ];
 
+/**
+ * The URL Razorpay must call. Derived from the build-time API base (VITE_API_BASE_URL),
+ * NOT the live axios baseURL: on the offline hub that is the LAN origin, which Razorpay
+ * cannot reach.
+ */
+export function razorpayWebhookUrl(apiBase, restaurantId) {
+  const base = String(apiBase || '').replace(/\/+$/, '');
+  return `${base}/webhooks/razorpay/${restaurantId || ''}`;
+}
+
 const defaultConfig = {
   onlinePaymentsEnabled: false,
   dineInPaymentMode: 'post_pay',
   codEnabled: true,
   activeGateway: null,
-  razorpay: { keyId: '', keySecretSet: false },
+  razorpay: { keyId: '', keySecretSet: false, webhookSecretSet: false },
   cashfree: { appId: '', secretKeySet: false },
   phonepe: { clientId: '', clientVersion: '', clientSecretSet: false },
   paytm: { mid: '', merchantKeySet: false },
@@ -58,6 +68,8 @@ export default function PaymentSection({ restaurant, refetch, notify }) {
 
   // Local form state for credentials (only send when user types new secret)
   const [razorpayKeySecret, setRazorpayKeySecret] = useState('');
+  const [razorpayWebhookSecret, setRazorpayWebhookSecret] = useState('');
+  const [urlCopied, setUrlCopied] = useState(false);
   const [cashfreeSecretKey, setCashfreeSecretKey] = useState('');
   const [phonepeClientSecret, setPhonepeClientSecret] = useState('');
   const [paytmMerchantKey, setPaytmMerchantKey] = useState('');
@@ -90,6 +102,7 @@ export default function PaymentSection({ restaurant, refetch, notify }) {
     if (config.activeGateway === 'razorpay') {
       body.razorpay = { keyId: config.razorpay?.keyId ?? '' };
       if (razorpayKeySecret) body.razorpay.keySecret = razorpayKeySecret;
+      if (razorpayWebhookSecret) body.razorpay.webhookSecret = razorpayWebhookSecret;
     }
     if (config.activeGateway === 'cashfree') {
       body.cashfree = { appId: config.cashfree?.appId ?? '' };
@@ -108,6 +121,7 @@ export default function PaymentSection({ restaurant, refetch, notify }) {
       .then(({ data }) => {
         setConfig(data || defaultConfig);
         setRazorpayKeySecret('');
+        setRazorpayWebhookSecret('');
         setCashfreeSecretKey('');
         setPhonepeClientSecret('');
         setPaytmMerchantKey('');
@@ -156,6 +170,19 @@ export default function PaymentSection({ restaurant, refetch, notify }) {
   }
 
   const activeGateway = config.activeGateway || '';
+  const webhookUrl = razorpayWebhookUrl(
+    import.meta.env.VITE_API_BASE_URL || axios.defaults?.baseURL,
+    restaurant?._id || restaurant?.id,
+  );
+  const copyWebhookUrl = async () => {
+    try {
+      await navigator.clipboard.writeText(webhookUrl);
+      setUrlCopied(true);
+      setTimeout(() => setUrlCopied(false), 2000);
+    } catch (_) {
+      notify('error', 'Could not copy. Select the URL and copy it manually.');
+    }
+  };
 
   // ── Form ─────────────────────────────────────────────────────────────────────
   return (
@@ -250,6 +277,38 @@ export default function PaymentSection({ restaurant, refetch, notify }) {
             }
             autoComplete="new-password"
           />
+          <Input
+            id="razorpay-webhook-secret"
+            label="Webhook secret"
+            type="password"
+            value={razorpayWebhookSecret}
+            onChange={(e) => setRazorpayWebhookSecret(e.target.value)}
+            placeholder={
+              config.razorpay?.webhookSecretSet ? 'Leave blank to keep existing' : 'Enter webhook secret'
+            }
+            autoComplete="new-password"
+          />
+          <div>
+            <label htmlFor="razorpay-webhook-url" className="mb-1 block text-sm font-medium text-gray-700">
+              Webhook URL
+            </label>
+            <div className="flex gap-2">
+              <input
+                id="razorpay-webhook-url"
+                readOnly
+                value={webhookUrl}
+                onFocus={(e) => e.target.select()}
+                className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 font-mono text-xs text-gray-700 shadow-sm"
+              />
+              <Button type="button" variant="secondary" onClick={copyWebhookUrl}>
+                {urlCopied ? 'Copied' : 'Copy'}
+              </Button>
+            </div>
+            <p className="mt-2 text-xs text-gray-600">
+              In Razorpay Dashboard &rarr; Settings &rarr; Webhooks &rarr; Add new webhook: paste this URL,
+              enter the same secret, tick payment.captured and order.paid.
+            </p>
+          </div>
         </div>
       )}
 

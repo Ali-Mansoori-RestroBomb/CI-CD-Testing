@@ -819,6 +819,8 @@ const RestaurantSchema = new Schema(
       razorpay: {
         keyId: { type: String },
         keySecretEncrypted: { type: String },
+        webhookSecretEncrypted: { type: String },
+        /** @deprecated plaintext; read as a fallback only. New saves go to webhookSecretEncrypted. */
         webhookSecret: { type: String },
       },
       cashfree: {

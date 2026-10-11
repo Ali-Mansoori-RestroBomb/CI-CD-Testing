@@ -64,7 +64,7 @@ describe('KDS bootstrap', () => {
       integrations: { dyno: { enabled: true, tokenSecret: 'dyno-secret-do-not-leak' } },
       paymentConfig: {
         activeGateway: 'razorpay',
-        razorpay: { keyId: 'rzp_live_leak', keySecretEncrypted: 'enc:leak', webhookSecret: 'wh-leak' },
+        razorpay: { keyId: 'rzp_live_leak', keySecretEncrypted: 'enc:leak', webhookSecret: 'wh-leak', webhookSecretEncrypted: 'enc:wh-leak' },
         upiId: 'owner@upi',
       },
       printAgents: [{ token: 'print-agent-token-leak', agentId: 'pa-1', platform: 'windows' }],
