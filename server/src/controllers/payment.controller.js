@@ -235,6 +235,7 @@ export async function createPaymentOrderEndpoint(req, res, next) {
 
     // Validate amount matches order/session
     let receipt;
+    let billCutoff;
     if (orderId) {
       const order = await Order.findOne({ _id: orderId, restaurantId }).lean();
       if (!order) return res.status(404).json({ error: 'Order not found' });
@@ -278,7 +279,7 @@ export async function createPaymentOrderEndpoint(req, res, next) {
         sessionId: session._id,
         orderType: { $in: ['dine_in', 'counter'] },
         status: { $ne: 'cancelled' },
-      }).select('items subtotal total appliedOffer').lean();
+      }).select('items subtotal total appliedOffer createdAt').lean();
       const billRestaurant = await Restaurant.findById(restaurantId).select('settings.gstRatePercent').lean();
       const expectedSessionAmount = Math.round(
         computeSessionBill(session, sessionOrders, billRestaurant?.settings?.gstRatePercent).grandTotal * 100,
@@ -287,8 +288,20 @@ export async function createPaymentOrderEndpoint(req, res, next) {
         return res.status(400).json({ error: `Amount mismatch. Expected ₹${(expectedSessionAmount / 100).toFixed(2)}` });
       }
 
-      // Reuse an existing unpaid session gateway order only while it covers the CURRENT bill.
+      // What this payment covers: exactly the orders summed above. Settlement marks the
+      // session's orders created at/before this cutoff, so it must be the newest order IN
+      // the bill — not "now" after the gateway call (an order placed in between would be
+      // marked paid without being in the amount).
+      billCutoff = sessionOrders.reduce((max, o) => (o.createdAt && o.createdAt > max ? o.createdAt : max), new Date(0));
+
+      // Reuse an existing unpaid session gateway order only while it covers the CURRENT bill,
+      // and re-point its cutoff at that bill (an equal amount can hide a different order set).
       if (session.payment?.gatewayOrderId && session.payment?.status !== 'paid' && session.payment.amount === expectedSessionAmount) {
+        const re = await TableSession.updateOne(
+          { _id: session._id, restaurantId, 'payment.gatewayOrderId': session.payment.gatewayOrderId, 'payment.status': { $ne: 'paid' } },
+          { $set: { 'payment.gatewayOrderCreatedAt': billCutoff } },
+        );
+        if (re.matchedCount === 0) return res.status(409).json({ error: 'This bill is already paid' });
         return res.json({
           gatewayOrderId: session.payment.gatewayOrderId,
           amount: session.payment.amount,
@@ -333,7 +346,7 @@ export async function createPaymentOrderEndpoint(req, res, next) {
         {
           $set: {
             'payment.gatewayOrderId': result.gatewayOrderId,
-            'payment.gatewayOrderCreatedAt': new Date(),
+            'payment.gatewayOrderCreatedAt': billCutoff,
             'payment.amount': amount,
             'payment.method': restaurant.paymentConfig.activeGateway,
           },

@@ -111,4 +111,16 @@ describe('create-order guards', () => {
     assert.notEqual(out.body?.gatewayOrderId, 'order_OLD');
     assert.ok(expectedPaise > 100);
   });
+
+  test('reuse re-points the coverage cutoff at the newest order in the CURRENT bill', async () => {
+    const r = await mkRestaurant();
+    const { s, expectedPaise } = await mkSession(r);
+    const old = new Date(Date.now() - 3600_000);
+    await TableSession.updateOne({ _id: s._id }, { $set: { 'payment.gatewayOrderId': 'order_SESS', 'payment.amount': expectedPaise, 'payment.gatewayOrderCreatedAt': old } });
+    const out = await call(r, { sessionId: String(s._id), amount: expectedPaise });
+    assert.equal(out.code, 200, JSON.stringify(out.body));
+    const newest = (await Order.find({ sessionId: s._id }).sort({ createdAt: -1 }).limit(1).lean())[0].createdAt;
+    const after = await TableSession.findById(s._id).lean();
+    assert.equal(after.payment.gatewayOrderCreatedAt.getTime(), newest.getTime());
+  });
 });
