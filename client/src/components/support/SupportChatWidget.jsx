@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useSocket } from '../../hooks/useSocket.js';
 import { useAuthStore } from '../../store/authStore.js';
+import { useUiStore } from '../../store/uiStore.js';
 import * as api from '../../api/supportChat.js';
 import ChatThread from './ChatThread.jsx';
 import { mergeMessage } from './mergeMessage.js';
@@ -52,6 +53,7 @@ export default function SupportChatWidget() {
   const live = visible && !blocked; // only a live widget loads, listens or sends
 
   const [open, setOpen] = useState(false);
+  const bottomNavHidden = useUiStore((s) => s.bottomNavHidden);
   const [ticket, setTicket] = useState(null);
   const [messages, setMessages] = useState([]);
   const [hours, setHours] = useState(null);
@@ -217,6 +219,10 @@ export default function SupportChatWidget() {
     try { await api.submitOwnerSatisfaction(rid, ticket._id, n); } catch { setRated(false); setNotice('Could not save your rating. Try again.'); }
   };
 
+  // Phones: lift the button above MobileBottomNav (fixed, md:hidden, ~60px +
+  // safe-area inset) — at bottom-5 it sat on the More tab (owner report
+  // 2026-10-11). A full-screen flow that hides the bar gets the corner back.
+  const helpBottom = bottomNavHidden ? 'bottom-5' : 'bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:bottom-5';
   const status = ticket?.status;
   const banner = status === 'open' ? "We've got your message. Someone from the team will join in a few minutes."
     : status === 'claimed' && ticket.claimedByName ? `${ticket.claimedByName} from RestroBomb joined` : null;
@@ -225,7 +231,7 @@ export default function SupportChatWidget() {
   return (
     <>
       <button type="button" aria-label="Help" onClick={() => setOpen((v) => !v)}
-        className="fixed bottom-5 right-5 z-40 flex h-12 w-12 items-center justify-center rounded-full bg-indigo-600 text-white shadow-lg">
+        className={`fixed ${helpBottom} right-5 z-40 flex h-12 w-12 items-center justify-center rounded-full bg-indigo-600 text-white shadow-lg`}>
         ?{unread > 0 && <span className="absolute -right-1 -top-1 rounded-full bg-red-600 px-1.5 text-xs">{unread}</span>}
       </button>
       {open && (
