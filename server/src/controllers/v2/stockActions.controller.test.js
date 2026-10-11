@@ -245,6 +245,17 @@ describe('addStock', () => {
     await assertInvariant();
   });
 
+  it('(b2) a unit that does not convert is refused, not counted at factor 1', async () => {
+    const sugar = await make({ name: 'Sugar', unit: 'g', stock: 0 });
+    const bun = await make({ name: 'Bun', unit: 'piece', stock: 0 });
+    for (const [ing, unit] of [[sugar, 'kg'], [bun, 'g']]) {
+      const res = mockRes();
+      await ctrl.addStock(mockReq(ing._id, { quantity: 2, unit }), res, (e) => { throw e; });
+      assert.equal(res.statusCode, 400, unit);
+    }
+    assert.equal(await StockLog.countDocuments({ ingredientId: { $in: [sugar._id, bun._id] }, type: 'purchase' }), 0);
+  });
+
   it('(c) zero and negative quantities are refused — this screen only adds', async () => {
     const ing = await make({ name: 'Rice', stock: 0 });
     for (const quantity of [0, -3]) {
@@ -394,6 +405,15 @@ describe('addStock', () => {
 });
 
 describe('wasteStock', () => {
+  it('(u) a unit that does not convert is refused, not counted at factor 1', async () => {
+    const milk = await make({ name: 'Milk', unit: 'ml', stock: 0 });
+    await ledger.applyStockChange(RID, [{ ingredientId: milk._id, delta: 5000 }], { type: 'purchase' });
+    const res = mockRes();
+    await ctrl.wasteStock(mockReq(milk._id, { quantity: 1, unit: 'litre', reason: 'spoilage' }), res, (e) => { throw e; });
+    assert.equal(res.statusCode, 400);
+    assert.equal((await Ingredient.findById(milk._id).lean()).stock, 5000);
+  });
+
   it('(a) waste lowers stock and writes one negative waste row', async () => {
     const ing = await make({ name: 'Milk', unit: 'litre', stock: 0 });
     await ledger.applyStockChange(RID, [{ ingredientId: ing._id, delta: 10 }], { type: 'purchase' });

@@ -379,6 +379,55 @@ describe('saveRecipe', () => {
     assert.equal(r.code, 400);
   });
 
+  it('REFUSES a line unit that cannot convert to the ingredient\'s stock unit — nothing written', async () => {
+    // "500 g" of a piece ingredient deducts 500 pieces; "1 kg" of a g ingredient
+    // deducts 1 g. toBaseQuantity falls through to factor 1 for both, silently.
+    const bun = await Ingredient.create({ restaurantId: RID, name: 'Bun', unit: 'piece', stock: 0 });
+    const sugar = await Ingredient.create({ restaurantId: RID, name: 'Sugar', unit: 'g', stock: 0 });
+    const dish = await MenuItem.create({ restaurantId: RID, category: 'Snacks', name: 'Burger', price: 120 });
+    for (const line of [
+      { ingredientId: String(bun._id), qty: 500, unit: 'g' },
+      { ingredientId: String(sugar._id), qty: 1, unit: 'kg' },
+      { ingredientId: String(sugar._id), qty: 1, unit: 'ml' },
+    ]) {
+      const r = res();
+      await ctrl.saveRecipe(req({ scope: 'item', match: String(dish._id) }, { lines: [line] }), r, (e) => { throw e; });
+      assert.equal(r.code, 400, `${line.unit}`);
+      assert.match(r.body.error, /miscounted/);
+    }
+    assert.equal(await Recipe.countDocuments({ restaurantId: RID }), 0);
+  });
+
+  it('refuses the whole rule when only one of its lines has a bad unit', async () => {
+    const milk = await Ingredient.create({ restaurantId: RID, name: 'Milk', unit: 'litre', stock: 0 });
+    const bun = await Ingredient.create({ restaurantId: RID, name: 'Bun', unit: 'piece', stock: 0 });
+    const dish = await MenuItem.create({ restaurantId: RID, category: 'Snacks', name: 'Combo', price: 120 });
+    const r = res();
+    await ctrl.saveRecipe(req({ scope: 'item', match: String(dish._id) }, { lines: [
+      { ingredientId: String(milk._id), qty: 200, unit: 'ml' },
+      { ingredientId: String(bun._id), qty: 1, unit: 'kg' },
+    ] }), r, (e) => { throw e; });
+    assert.equal(r.code, 400);
+    assert.match(r.body.error, /Bun is counted in piece/);
+    assert.equal(await Recipe.countDocuments({ restaurantId: RID }), 0);
+  });
+
+  it('accepts units that convert, the stock unit itself, and a blank unit', async () => {
+    const milk = await Ingredient.create({ restaurantId: RID, name: 'Milk', unit: 'litre', stock: 0 });
+    const sugar = await Ingredient.create({ restaurantId: RID, name: 'Sugar', unit: 'g', stock: 0 });
+    const eggs = await Ingredient.create({ restaurantId: RID, name: 'Eggs', unit: 'dozen', stock: 0 });
+    const dish = await MenuItem.create({ restaurantId: RID, category: 'Snacks', name: 'Cake', price: 120 });
+    const r = res();
+    await ctrl.saveRecipe(req({ scope: 'item', match: String(dish._id) }, { lines: [
+      { ingredientId: String(milk._id), qty: 200, unit: 'ml' },
+      { ingredientId: String(sugar._id), qty: 20, unit: 'g' },
+      { ingredientId: String(eggs._id), qty: 0.5 },
+    ] }), r, (e) => { throw e; });
+    assert.equal(r.code, 200, JSON.stringify(r.body));
+    const saved = await Recipe.findOne({ restaurantId: RID }).lean();
+    assert.deepEqual(saved.lines.map((l) => l.unit), ['ml', 'g', 'dozen']);
+  });
+
   it('an empty line list DELETES the rule rather than storing an empty one', async () => {
     // A rule with no lines is indistinguishable from no rule at deduction time,
     // but it counts as coverage — so leaving it behind would report a dish as

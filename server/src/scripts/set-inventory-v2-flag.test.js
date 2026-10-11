@@ -73,6 +73,22 @@ describe('setInventoryV2Flag', () => {
     assert.equal(fresh.flags.inventoryV2, true);
   });
 
+  it('(a2) lists migrated recipe lines whose unit would be miscounted', async () => {
+    const r = await Restaurant.create({ name: 'Luscious', owner: ownerFixture() });
+    const bun = await IngredientV2.create({ restaurantId: r._id, name: 'Bun', unit: 'piece', stock: 0 });
+    const milk = await IngredientV2.create({ restaurantId: r._id, name: 'Milk', unit: 'litre', stock: 0 });
+    // Written straight to the collection, as the migration does — saveRecipe would refuse it.
+    await RecipeV2.collection.insertOne({ restaurantId: r._id, scope: 'item', match: 'dish1', lines: [
+      { ingredientId: bun._id, qty: 500, unit: 'g' },
+      { ingredientId: milk._id, qty: 200, unit: 'ml' },
+    ] });
+    const res = await mod.setInventoryV2Flag(r._id, true);
+    assert.equal(res.enabled, true);
+    assert.deepEqual(res.unitMismatches, [{ scope: 'item', match: 'dish1', ingredient: 'Bun', lineUnit: 'g', stockUnit: 'piece' }]);
+    const clean = await mod.setInventoryV2Flag(r._id, false);
+    assert.deepEqual(clean.unitMismatches, []);
+  });
+
   it('(b) turns it off again', async () => {
     const r = await Restaurant.create({ name: 'Sip & Kush', owner: ownerFixture(), flags: { inventoryV2: true } });
     const res = await mod.setInventoryV2Flag(r._id, false);

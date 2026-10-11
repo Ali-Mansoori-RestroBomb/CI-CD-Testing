@@ -75,3 +75,19 @@ export function convertQuantity(quantity, fromUnit, toUnit) {
   if (ff == null || tf == null || !tf || _familyForUnit(fromUnit) !== _familyForUnit(toUnit)) return q;
   return Math.round((q * ff / tf) * 1e6) / 1e6; // strip float noise (2/0.001 !== 2000 exactly)
 }
+// True when toBaseQuantity counts `entryUnit` correctly against a `baseUnit`
+// stock — the base itself, or a unit of the base's family (g/kg on kg). A stock
+// unit with no family (g, ml, dozen, packet…) only accepts itself or a
+// same-factor synonym (gram for g): anything else falls through to factor 1
+// and is miscounted silently — "1 kg" of a g ingredient deducts 1 g, "500 g"
+// of a piece ingredient deducts 500 pieces. Blank means "the stock unit".
+export function canConvertUnit(entryUnit, baseUnit) {
+  const en = String(entryUnit || '').trim().toLowerCase();
+  if (!en) return true;
+  const fam = familyOf(baseUnit);
+  if (fam) return en === fam.base || fam.aliases.includes(en) || en in fam.sub;
+  const b = String(baseUnit || '').trim().toLowerCase();
+  if (en === b) return true;
+  const fe = _familyForUnit(en);
+  return !!fe && fe === _familyForUnit(b) && _factorToBase(en) != null && _factorToBase(en) === _factorToBase(b);
+}
