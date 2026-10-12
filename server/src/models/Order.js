@@ -318,6 +318,13 @@ const OrderSchema = new Schema(
       failedAt: { type: Date },
       failureReason: { type: String },
       attempts: { type: Number, default: 0 },
+      /**
+       * sha256 of the one-time token create-order hands the device that started this
+       * payment (kiosk / counter QR). /payments/abandon requires the token, so only that
+       * device can give up on the payment. Never selected by default — no order read
+       * may carry it.
+       */
+      clientTokenHash: { type: String, select: false },
       /** Split-tender lines copied from the session settle. Mirrors TableSession.payment.split. */
       split: {
         type: [{

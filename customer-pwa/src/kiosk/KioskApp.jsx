@@ -11,24 +11,28 @@
  * with `orderType: 'counter'` + `isTakeaway` distinguishing dine-in vs
  * takeaway (mirrors `CustomerSessionLayout`'s `tableInfo.isCounter` branch).
  *
- * Self-pay is best-effort: it places the order, then — if the restaurant has
- * online payments configured — creates a gateway payment order and polls
- * `getOrderStatus` for confirmation. There is no dedicated "generate a
- * scannable UPI QR for one transaction" endpoint in this codebase yet, so the
- * QR payload is a placeholder carrying the gateway order reference (matches
- * `SelfPayQr`'s own doc comment — it renders a plain placeholder box, not a
- * real `qrcode.react` code). See docs/superpowers/sdd/task-11-report.md.
+ * Self-pay places the order (payment_pending), creates a gateway payment order,
+ * and then:
+ * - Razorpay: opens the Razorpay payment window on this device (`SelfPayCheckout`
+ *   sits behind it) — UPI QR first on the wall tablet. Success is verified on the
+ *   server; a status poll is the backup for a late or lost webhook.
+ * - PhonePe: shows its QR (`SelfPayQr`), or redirects on a phone.
+ * Giving up (window closed, timer, "Cancel" / "Pay at counter") asks the server to
+ * resolve the order (`abandonSelfPay`): pay-at-counter in "both" mode, cancelled in
+ * "Pay now" only mode, or paid if the payment landed after all. Before 2026-10-12
+ * a given-up order sat unpaid outside the kitchen while the customer held a token.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { api, createPaymentOrder, confirmPaymentStatus, getOrderStatus, getPaymentConfig, getMoodSuggestions, identifyCustomer, getUpsellCheckoutSuggestions, trackUpsell, recordMarketingScan, attachOrderContact, getBestsellers, getCustomerSuggestions, placeOrder } from '../api.js';
+import { api, abandonSelfPay, createPaymentOrder, confirmPaymentStatus, verifyPayment, getOrderStatus, getPaymentConfig, getMoodSuggestions, identifyCustomer, getUpsellCheckoutSuggestions, trackUpsell, recordMarketingScan, attachOrderContact, getBestsellers, getCustomerSuggestions, placeOrder } from '../api.js';
 import { loadCustomerForRestaurant, saveCustomerForRestaurant } from '../orderStorage.js';
 import { debug } from '../debug.js';
 import { clearKioskSessionFlag } from '../layouts/KioskSessionLayout.jsx';
 import { useIdleReset } from './useIdleReset.js';
-import { initialKioskStage, idleEnabled, showExitHotspot, autoResetSecondsFor, shouldRedirectSelfPay, resolveUsual, cartItemIds, loyaltyPreview, resolveCurated, redeemPreview } from './kioskMode.js';
+import { initialKioskStage, idleEnabled, showExitHotspot, autoResetSecondsFor, shouldRedirectSelfPay, resolveUsual, cartItemIds, loyaltyPreview, resolveCurated, redeemPreview, effectivePaymentMode, giveUpAction, kioskCheckoutConfig } from './kioskMode.js';
 import { recordSelfOrder } from '../layouts/counterWallet.js';
 import { savePendingPayment } from '../layouts/pwaPay.js';
+import { usePaymentGateway } from '../hooks/usePaymentGateway.js';
 import { getOrders, updateOrderStatus } from '../selfOrderWallet.js';
 import MyOrders from '../components/menu/MyOrders.jsx';
 import MoodSheet from './screens/MoodSheet.jsx';
@@ -47,11 +51,21 @@ import CartScreen from './screens/CartScreen.jsx';
 import DetailsScreen from './screens/DetailsScreen.jsx';
 import PaymentScreen from './screens/PaymentScreen.jsx';
 import SelfPayQr from './screens/SelfPayQr.jsx';
+import SelfPayCheckout from './screens/SelfPayCheckout.jsx';
 import TokenScreen from './screens/TokenScreen.jsx';
 
 const STAGES = ['attract', 'orderType', 'menu', 'cart', 'details', 'payment', 'token'];
 const SELF_PAY_TIMEOUT_SECONDS = 180;
 const SELF_PAY_POLL_MS = 3000;
+/** Razorpay closes its own window after this long (seconds). */
+const CHECKOUT_TIMEOUT_SECONDS = 300;
+/** Our backstop if the window never reports closing: this much after its own timeout. */
+const CHECKOUT_WATCHDOG_GRACE_MS = 15000;
+/** "Payment not finished" screen gives up on its own after this long. */
+const GIVE_UP_COUNTDOWN_SECONDS = 60;
+/** Self-pay phases during which nobody may wipe the kiosk (a payment may be in flight). */
+const SELF_PAY_BUSY_PHASES = ['open', 'confirming', 'resolving', 'dismissed'];
+const SELF_PAY_IDLE = { active: false, kind: null, phase: null, qrValue: '', paid: false };
 const EXIT_LONG_PRESS_MS = 3000;
 /** Size of the top-left corner (px) whose 3s hold opens the exit PIN pad. */
 const EXIT_CORNER_PX = 64;
@@ -153,7 +167,14 @@ export default function KioskApp({ mode = 'tablet' }) {
   const [showMyOrders, setShowMyOrders] = useState(false);
   const [myOrdersCount, setMyOrdersCount] = useState(0);
   const [orderError, setOrderError] = useState('');
-  const [selfPay, setSelfPay] = useState({ active: false, qrValue: '', paid: false });
+  // kind: 'checkout' (Razorpay window) | 'qr' (PhonePe QR); phase: see SelfPayCheckout.
+  const [selfPay, setSelfPay] = useState(SELF_PAY_IDLE);
+  const { openCheckout, closeCheckout } = usePaymentGateway();
+  const paymentMode = effectivePaymentMode(mode, config);
+  const giveUp = giveUpAction(paymentMode);
+  // The payment in progress: { orderId, clientToken, gatewayOrderId, gatewayPublicKey, amount, base }.
+  const selfPayCtxRef = useRef(null);
+  const checkoutWatchdogRef = useRef(null);
   const [exitPinOpen, setExitPinOpen] = useState(false);
 
   const menu = useKioskMenu(restaurantId, counterTableToken);
@@ -198,6 +219,10 @@ export default function KioskApp({ mode = 'tablet' }) {
     if (selfPayPollRef.current) {
       clearInterval(selfPayPollRef.current);
       selfPayPollRef.current = null;
+    }
+    if (checkoutWatchdogRef.current) {
+      clearTimeout(checkoutWatchdogRef.current);
+      checkoutWatchdogRef.current = null;
     }
   }, []);
   useEffect(() => () => stopSelfPayPoll(), [stopSelfPayPoll]);
@@ -297,6 +322,8 @@ export default function KioskApp({ mode = 'tablet' }) {
   // Privacy wipe: clears cart/customer/orderType/order state and returns to Attract.
   const resetToAttract = useCallback(() => {
     stopSelfPayPoll();
+    closeCheckout();
+    selfPayCtxRef.current = null;
     cart.clear();
     setOrderType(null);
     setCustomer({ name: '', phone: '' });
@@ -305,7 +332,7 @@ export default function KioskApp({ mode = 'tablet' }) {
     setOpenItem(null);
     setPlacedOrder(null);
     setOrderError('');
-    setSelfPay({ active: false, qrValue: '', paid: false });
+    setSelfPay(SELF_PAY_IDLE);
     setOptInDone(false);
     setPointsClaimed(false);
     setLoyalty(null);
@@ -313,7 +340,7 @@ export default function KioskApp({ mode = 'tablet' }) {
     // Tablet returns to its attract loop; a phone (counter-QR) has no attract
     // screen, so "start over" lands on a fresh order screen instead.
     setStage(initialKioskStage(mode));
-  }, [cart, stopSelfPayPoll, mode]);
+  }, [cart, stopSelfPayPoll, closeCheckout, mode]);
 
   const handleOptIn = useCallback(() => {
     if (!customer?.phone) return;
@@ -345,7 +372,10 @@ export default function KioskApp({ mode = 'tablet' }) {
   // already 'attract' is a no-op, so they never fight. Keep it idempotent if
   // TokenScreen's timer ever changes.
   useIdleReset({
-    enabled: idleEnabled(mode, stage),
+    // Never mid-payment: touches inside the gateway's window do not reach this page,
+    // so the watchdog would wipe a customer who is paying. The give-up countdown on
+    // "Payment not finished" covers a customer who walked away.
+    enabled: idleEnabled(mode, stage) && !(selfPay.active && SELF_PAY_BUSY_PHASES.includes(selfPay.phase)),
     timeoutMs: IDLE_RESET_MS,
     onIdle: resetToAttract,
   });
@@ -570,9 +600,14 @@ export default function KioskApp({ mode = 'tablet' }) {
     }
   }, [buildPayload, cart, goTo]);
 
+  // Paid — by the window's success + server verify, the status poll, or a give-up
+  // that found the payment had landed. Idempotent: any of them may arrive twice.
   const handleSelfPayConfirmed = useCallback(() => {
     stopSelfPayPoll();
-    setSelfPay({ active: false, qrValue: '', paid: false });
+    closeCheckout();
+    selfPayCtxRef.current = null;
+    cart.clear();
+    setSelfPay(SELF_PAY_IDLE);
     setPlacedOrder((prev) => {
       if (prev && mode === 'phone' && prev.orderId) {
         updateOrderStatus(restaurantId, prev.orderId, { paymentStatus: 'paid' });
@@ -581,12 +616,136 @@ export default function KioskApp({ mode = 'tablet' }) {
       return prev ? { ...prev, paid: true } : prev;
     });
     goTo('token');
-  }, [stopSelfPayPoll, goTo, mode, restaurantId, refreshMyOrders]);
+  }, [stopSelfPayPoll, closeCheckout, cart, goTo, mode, restaurantId, refreshMyOrders]);
+  // The poll interval and the gateway callbacks outlive renders: always call the latest.
+  const confirmRef = useRef(handleSelfPayConfirmed);
+  confirmRef.current = handleSelfPayConfirmed;
 
-  const handleSelfPayFallback = useCallback(() => {
+  /** Background "was it paid?" check while a payment is open — the backup for a late webhook. */
+  const startSelfPayPoll = useCallback((orderId) => {
+    if (selfPayPollRef.current) clearInterval(selfPayPollRef.current);
+    selfPayPollRef.current = setInterval(async () => {
+      try {
+        const res = await confirmPaymentStatus(restaurantId, orderId).catch(() => null);
+        if (res?.status === 'paid') confirmRef.current();
+      } catch (err) {
+        debug('KioskApp', 'self-pay poll failed', err);
+      }
+    }, SELF_PAY_POLL_MS);
+  }, [restaurantId]);
+
+  /** Open (or re-open) the Razorpay window for the payment in progress. */
+  const openRazorpayWindow = useCallback(() => {
+    const ctx = selfPayCtxRef.current;
+    if (!ctx) return;
+    setSelfPay((prev) => ({ ...prev, active: true, kind: 'checkout', phase: 'open' }));
+    if (checkoutWatchdogRef.current) clearTimeout(checkoutWatchdogRef.current);
+    // Razorpay closes its own window at `timeout`; if it never says so, stop waiting.
+    checkoutWatchdogRef.current = setTimeout(() => {
+      checkoutWatchdogRef.current = null;
+      closeCheckout();
+      setSelfPay((prev) => (prev.active && prev.phase === 'open' ? { ...prev, phase: 'dismissed' } : prev));
+    }, CHECKOUT_TIMEOUT_SECONDS * 1000 + CHECKOUT_WATCHDOG_GRACE_MS);
+    openCheckout({
+      gateway: 'razorpay',
+      gatewayPublicKey: ctx.gatewayPublicKey,
+      gatewayOrderId: ctx.gatewayOrderId,
+      amount: ctx.amount,
+      restaurantName: config?.restaurant?.name,
+      customerName: customer?.name,
+      customerPhone: customer?.phone,
+      checkoutConfig: kioskCheckoutConfig(mode),
+      timeout: CHECKOUT_TIMEOUT_SECONDS,
+      onSuccess: async ({ gatewayOrderId, gatewayPaymentId, gatewaySignature }) => {
+        if (checkoutWatchdogRef.current) { clearTimeout(checkoutWatchdogRef.current); checkoutWatchdogRef.current = null; }
+        setSelfPay((prev) => ({ ...prev, phase: 'confirming' }));
+        try {
+          const res = await verifyPayment(restaurantId, { orderId: ctx.orderId, gatewayOrderId, gatewayPaymentId, gatewaySignature });
+          if (res?.paymentStatus === 'paid') confirmRef.current();
+        } catch (err) {
+          if (err?.response?.status === 409 && err.response.data?.orderStatus === 'cancelled') {
+            stopSelfPayPoll();
+            selfPayCtxRef.current = null;
+            setSelfPay({ ...SELF_PAY_IDLE, active: true, phase: 'staff' });
+            return;
+          }
+          // Razorpay took the money; the webhook or the poll (still running) confirms it.
+          debug('KioskApp', 'self-pay verify failed; waiting on the status poll', err);
+        }
+      },
+      // A failed attempt keeps Razorpay's window open for a retry inside it: not a give-up.
+      onAttemptFailed: (reason) => debug('KioskApp', 'razorpay attempt failed', reason),
+      onFailure: () => {
+        if (checkoutWatchdogRef.current) { clearTimeout(checkoutWatchdogRef.current); checkoutWatchdogRef.current = null; }
+        setSelfPay((prev) => (prev.active && prev.phase === 'open' ? { ...prev, phase: 'dismissed' } : prev));
+      },
+    });
+  }, [openCheckout, closeCheckout, config, customer, mode, restaurantId, stopSelfPayPoll]);
+
+  /**
+   * The customer gave up paying (button, countdown, PhonePe QR timer). The server
+   * resolves the order: 'counter' -> token, unpaid; 'cancelled' -> cart is kept for a
+   * fresh try; 'paid' -> it landed after all. Nothing is shown as ordered until the
+   * server says so.
+   */
+  const handleSelfPayGiveUp = useCallback(async () => {
+    const ctx = selfPayCtxRef.current;
+    if (!ctx) return;
+    closeCheckout();
+    setSelfPay((prev) => ({ ...prev, active: true, phase: 'resolving' }));
+    const toCounter = () => {
+      stopSelfPayPoll();
+      selfPayCtxRef.current = null;
+      cart.clear();
+      setSelfPay(SELF_PAY_IDLE);
+      setPlacedOrder({ ...ctx.base, paid: false });
+      goTo('token');
+    };
+    const toCancelled = () => {
+      stopSelfPayPoll();
+      selfPayCtxRef.current = null;
+      if (mode === 'phone') { updateOrderStatus(restaurantId, ctx.orderId, { status: 'cancelled' }); refreshMyOrders(); }
+      setPlacedOrder(null);
+      setSelfPay({ ...SELF_PAY_IDLE, active: true, phase: 'cancelled' });
+    };
+    try {
+      const res = await abandonSelfPay(restaurantId, ctx.orderId, giveUp, ctx.clientToken);
+      if (res?.status === 'paid') { confirmRef.current(); return; }
+      if (res?.status === 'counter') { toCounter(); return; }
+      toCancelled();
+    } catch (err) {
+      debug('KioskApp', 'self-pay give-up failed', err);
+      const data = err?.response?.status === 409 ? err.response.data : null;
+      // 409: the server already resolved it (an earlier give-up whose answer was
+      // lost) or took money it could not match. Show what really happened.
+      if (data?.paymentReceived) {
+        stopSelfPayPoll();
+        selfPayCtxRef.current = null;
+        setSelfPay({ ...SELF_PAY_IDLE, active: true, phase: 'staff' });
+      } else if (data?.orderStatus === 'cancelled') {
+        toCancelled();
+      } else if (data?.orderStatus) {
+        toCounter();
+      } else {
+        setSelfPay((prev) => ({ ...prev, phase: 'error' }));
+      }
+    }
+  }, [closeCheckout, restaurantId, giveUp, stopSelfPayPoll, cart, goTo, mode, refreshMyOrders]);
+
+  const handleSelfPayRetry = useCallback(() => {
+    if (!selfPayCtxRef.current) return;
+    if (selfPay.kind === 'qr') { setSelfPay((prev) => ({ ...prev, phase: 'open' })); return; }
+    openRazorpayWindow();
+  }, [openRazorpayWindow, selfPay.kind]);
+
+  /** Cancelled / never started: back to the cart, which still holds the items. */
+  const handleSelfPayBackToCart = useCallback(() => {
     stopSelfPayPoll();
-    setSelfPay({ active: false, qrValue: '', paid: false });
-    goTo('token');
+    selfPayCtxRef.current = null;
+    setSelfPay(SELF_PAY_IDLE);
+    setPlacedOrder(null);
+    paymentFiredRef.current = false;
+    goTo('cart');
   }, [stopSelfPayPoll, goTo]);
 
   const handleSelfPay = useCallback(async () => {
@@ -611,7 +770,6 @@ export default function KioskApp({ mode = 'tablet' }) {
 
       const order = await placeOrder(buildPayload(gateway || 'cash'));
       if (order?.error) throw new Error(order.error);
-      cart.clear();
       if (mode === 'phone') { recordSelfOrder(restaurantId, order); refreshMyOrders(); }
       const baseOrder = { orderId: order._id, tokenNumber: order.tokenNumber, total: order.total };
 
@@ -620,67 +778,78 @@ export default function KioskApp({ mode = 'tablet' }) {
         // so there's nothing to actually collect right now — fall back to
         // pay-at-counter rather than stall the customer on a QR that will
         // never confirm.
+        cart.clear();
         setPlacedOrder({ ...baseOrder, paid: false });
         goTo('token');
         return;
       }
 
-      let qrValue = `order:${order.orderNumber}`;
-      let qrDataUrl;
-      let redirectUrl;
+      let paymentOrder = null;
       try {
-        const paymentOrder = await createPaymentOrder(restaurantId, {
+        paymentOrder = await createPaymentOrder(restaurantId, {
           orderId: order._id,
           amount: Math.round((order.total || 0) * 100),
         });
-        if (paymentOrder?.gatewayOrderId) {
-          qrValue = `${gateway}:${paymentOrder.gatewayOrderId}`;
-        }
-        // Redirect/QR gateways (PhonePe v2) return a scannable QR of the checkout URL.
-        if (paymentOrder?.qrDataUrl) qrDataUrl = paymentOrder.qrDataUrl;
-        if (paymentOrder?.redirectUrl) redirectUrl = paymentOrder.redirectUrl;
       } catch (err) {
         debug('KioskApp', 'self-pay gateway order failed', err);
+      }
+      if (!paymentOrder?.gatewayOrderId) {
+        // No payment could be started. The order never reaches the kitchen (it is
+        // payment_pending; the timeout cron cancels it) — say so, keep the cart.
+        setSelfPay({ ...SELF_PAY_IDLE, active: true, phase: 'cancelled', cancelledReason: 'start_failed' });
+        return;
+      }
+      selfPayCtxRef.current = {
+        orderId: order._id,
+        clientToken: paymentOrder.clientToken,
+        gatewayOrderId: paymentOrder.gatewayOrderId,
+        gatewayPublicKey: paymentOrder.gatewayPublicKey || paymentConfig?.gatewayPublicKey,
+        amount: paymentOrder.amount ?? Math.round((order.total || 0) * 100),
+        base: baseOrder,
+      };
+
+      // Razorpay: its own payment window, on this device.
+      if (gateway === 'razorpay') {
+        setPlacedOrder(baseOrder);
+        startSelfPayPoll(order._id);
+        openRazorpayWindow();
+        return;
       }
 
       // Phone (counter-QR) kiosk: redirect the customer to the gateway's hosted
       // checkout (their own UPI app) instead of showing an on-screen QR — the QR
       // is the shared-tablet pattern. The unpaid order is already in the wallet;
       // /payment/callback reconciles it to PAID on return.
-      if (shouldRedirectSelfPay(mode, redirectUrl)) {
+      if (shouldRedirectSelfPay(mode, paymentOrder.redirectUrl)) {
         savePendingPayment({
           restaurantId,
           orderId: order._id,
           orderNumber: order.orderNumber,
           tableToken: counterTableToken,
         });
-        window.location.href = redirectUrl;
+        cart.clear();
+        window.location.href = paymentOrder.redirectUrl;
         return;
       }
 
+      // Redirect/QR gateways (PhonePe v2) return a scannable QR of the checkout URL.
       setPlacedOrder(baseOrder);
-      setSelfPay({ active: true, qrValue, qrDataUrl, paid: false });
-      selfPayPollRef.current = setInterval(async () => {
-        try {
-          // Confirm via the gateway status API (server-side); fall back to order
-          // status if the confirm endpoint is unavailable for this gateway.
-          const res = await confirmPaymentStatus(restaurantId, order._id).catch(() => null);
-          const paid = res?.status === 'paid';
-          if (paid) {
-            stopSelfPayPoll();
-            setSelfPay((prev) => ({ ...prev, paid: true }));
-          }
-        } catch (err) {
-          debug('KioskApp', 'self-pay poll failed', err);
-        }
-      }, SELF_PAY_POLL_MS);
+      setSelfPay({
+        ...SELF_PAY_IDLE,
+        active: true,
+        kind: 'qr',
+        phase: 'open',
+        qrValue: `${gateway}:${paymentOrder.gatewayOrderId}`,
+        qrDataUrl: paymentOrder.qrDataUrl,
+      });
+      startSelfPayPoll(order._id);
     } catch (err) {
       debug('KioskApp', 'place order (self-pay) failed', err);
       setOrderError('Something went wrong placing your order. Please try again.');
       paymentFiredRef.current = false;
       goTo('cart');
     }
-  }, [buildPayload, cart, goTo, restaurantId, stopSelfPayPoll]);
+  }, [buildPayload, cart, goTo, restaurantId, mode, refreshMyOrders, counterTableToken, startSelfPayPoll, openRazorpayWindow]);
 
   if (configLoading) {
     return (
@@ -886,24 +1055,43 @@ export default function KioskApp({ mode = 'tablet' }) {
       );
       break;
     case 'payment':
-      content = selfPay.active ? (
-        <SelfPayQr
-          qrDataUrl={selfPay.qrDataUrl}
-          qrValue={selfPay.qrValue}
-          amount={payableTotal || placedOrder?.total || 0}
-          timeoutSeconds={SELF_PAY_TIMEOUT_SECONDS}
-          isPaid={selfPay.paid}
-          onPaid={handleSelfPayConfirmed}
-          onFallback={handleSelfPayFallback}
-        />
-      ) : (
-        <PaymentScreen
-          paymentMode={config?.paymentMode}
-          total={payableTotal}
-          onCounter={handleCounterPay}
-          onSelfPay={handleSelfPay}
-        />
-      );
+      if (selfPay.active && selfPay.kind === 'qr' && selfPay.phase === 'open') {
+        content = (
+          <SelfPayQr
+            qrDataUrl={selfPay.qrDataUrl}
+            qrValue={selfPay.qrValue}
+            amount={payableTotal || placedOrder?.total || 0}
+            timeoutSeconds={SELF_PAY_TIMEOUT_SECONDS}
+            isPaid={selfPay.paid}
+            onPaid={handleSelfPayConfirmed}
+            onFallback={handleSelfPayGiveUp}
+            fallbackLabel={giveUp === 'counter' ? 'Pay at counter instead' : 'Cancel order'}
+          />
+        );
+      } else if (selfPay.active) {
+        content = (
+          <SelfPayCheckout
+            phase={selfPay.phase}
+            amount={placedOrder?.total ?? payableTotal}
+            giveUpAction={giveUp}
+            countdownSeconds={GIVE_UP_COUNTDOWN_SECONDS}
+            cancelledReason={selfPay.cancelledReason}
+            onRetry={handleSelfPayRetry}
+            onGiveUp={handleSelfPayGiveUp}
+            onBackToCart={handleSelfPayBackToCart}
+            onDone={resetToAttract}
+          />
+        );
+      } else {
+        content = (
+          <PaymentScreen
+            paymentMode={paymentMode}
+            total={payableTotal}
+            onCounter={handleCounterPay}
+            onSelfPay={handleSelfPay}
+          />
+        );
+      }
       break;
     case 'token':
       content = (

@@ -266,6 +266,18 @@ export function createPaymentOrder(restaurantId, { orderId, sessionId, amount })
     .then((r) => r.data);
 }
 
+/**
+ * Kiosk / counter-QR customer gave up paying: the server switches the order to
+ * pay-at-counter ('counter') or cancels it ('cancel') — or answers 'paid' when the
+ * payment landed after all. `clientToken` (create-order's one-time token) proves the caller
+ * is the device that started the payment.
+ */
+export function abandonSelfPay(restaurantId, orderId, action, clientToken) {
+  return api
+    .post(`/public/restaurants/${restaurantId}/payments/abandon`, { orderId, action, clientToken })
+    .then((r) => r.data);
+}
+
 export function verifyPayment(restaurantId, payload) {
   return api
     .post(`/public/restaurants/${restaurantId}/payments/verify`, payload)

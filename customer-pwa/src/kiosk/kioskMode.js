@@ -96,3 +96,50 @@ export function resolveCurated(list, itemsById) {
   }
   return out;
 }
+
+/**
+ * The payment mode ('counter' | 'self' | 'both') this kiosk surface follows. The
+ * wall tablet uses the kiosk setting; a phone (counter QR, kiosk experience) uses
+ * the self-order QR setting — kept separate on purpose (Restaurant.settings
+ * .selfOrderQr), whose 'online' is the kiosk's 'self'.
+ */
+export function effectivePaymentMode(mode, config) {
+  if (mode === 'phone') {
+    const so = config?.selfOrderPaymentMode;
+    if (so === 'online') return 'self';
+    if (so === 'both') return 'both';
+    return 'counter';
+  }
+  const pm = config?.paymentMode;
+  return pm === 'self' || pm === 'both' ? pm : 'counter';
+}
+
+/**
+ * What giving up on paying does to the order. "Pay now" only means pay first, so the
+ * order is cancelled; with a counter option on offer it becomes pay-at-counter.
+ */
+export function giveUpAction(paymentMode) {
+  return paymentMode === 'both' ? 'counter' : 'cancel';
+}
+
+/**
+ * Razorpay checkout layout for the wall tablet: "scan with any UPI app" first. A
+ * tablet has no UPI apps of its own, so the customer's phone does the paying; card
+ * and the other methods stay below. A phone gets Razorpay's default layout (its own
+ * UPI apps).
+ */
+export function kioskCheckoutConfig(mode) {
+  if (mode !== 'tablet') return undefined;
+  return {
+    display: {
+      blocks: {
+        upiqr: {
+          name: 'Scan and pay with any UPI app',
+          instruments: [{ method: 'upi', flows: ['qr'] }],
+        },
+      },
+      sequence: ['block.upiqr'],
+      preferences: { show_default_blocks: true },
+    },
+  };
+}

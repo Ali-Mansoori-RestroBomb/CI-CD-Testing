@@ -3,6 +3,7 @@
  * All public endpoints (no auth) — customers call these from the PWA.
  */
 import crypto from 'crypto';
+import mongoose from 'mongoose';
 import QRCode from 'qrcode';
 import Order from '../models/Order.js';
 import TableSession from '../models/TableSession.js';
@@ -45,6 +46,9 @@ export async function settleOrderPayment(restaurantId, filter, set, io) {
     [
       {
         $set: {
+          // A gateway paid it, so it is never cash: an order switched to pay-at-counter
+          // whose payment lands anyway would otherwise count bank money as drawer cash.
+          paymentMethod: { $cond: [{ $eq: ['$paymentMethod', 'cash'] }, 'online', '$paymentMethod'] },
           ...lit({ 'payment.status': 'paid', 'payment.paidAt': now, ...set }),
           status: { $cond: [{ $eq: ['$status', 'payment_pending'] }, 'received', '$status'] },
         },
@@ -54,6 +58,9 @@ export async function settleOrderPayment(restaurantId, filter, set, io) {
   ).select('_id status').lean();
   if (!before) return { claimed: false, punched: false, order: null };
 
+  if (before.status === 'cancelled') {
+    console.error(`[payment] PAYMENT LANDED ON A CANCELLED ORDER — refund needed: restaurant=${restaurantId} order=${before._id}`);
+  }
   const order = await Order.findById(before._id);
   const punched = before.status === 'payment_pending';
   if (punched && order) await runPunchEffects(order, restaurantId, io);
@@ -115,22 +122,9 @@ export async function settleSessionPayment(restaurantId, filter, set) {
 }
 
 /**
- * Mark a single order paid (idempotent) and, if it was awaiting payment, send it
- * to the kitchen (emit + push + print). Used by the redirect/QR status-confirm
- * flow (PhonePe v2).
- */
-export async function markOrderPaid(order, restaurantId, io, { gatewayPaymentId } = {}) {
-  await settleOrderPayment(
-    restaurantId,
-    { _id: order._id },
-    { paymentMethod: 'online', ...(gatewayPaymentId ? { 'payment.gatewayPaymentId': gatewayPaymentId } : {}) },
-    io
-  );
-}
-
-/**
  * POST /api/v1/public/restaurants/:restaurantId/payments/status  Body: { orderId }
- * Confirms a redirect-flow (PhonePe v2) payment by querying the gateway status API.
+ * Confirms a payment by querying the gateway status API (PhonePe v2 redirect flow,
+ * Razorpay kiosk checkout — the backup for a late or lost webhook).
  * COMPLETED → marks the order paid (idempotent). Never marks paid on PENDING/FAILED.
  */
 export async function confirmPaymentStatus(req, res, next) {
@@ -143,9 +137,12 @@ export async function confirmPaymentStatus(req, res, next) {
     if (order.payment?.status === 'paid') return res.json({ status: 'paid' });
     if (!order.payment?.gatewayOrderId) return res.status(400).json({ error: 'No gateway order for this order' });
 
-    const { state } = await getGatewayOrderStatus(restaurantId, { gatewayOrderId: order.payment.gatewayOrderId });
+    const status = await getGatewayOrderStatus(restaurantId, { gatewayOrderId: order.payment.gatewayOrderId });
+    const { state } = status;
     if (state === 'COMPLETED') {
-      await markOrderPaid(order, restaurantId, req.app.get('io'));
+      if (!(await settleFromGatewayStatus(order, restaurantId, status, req.app.get('io')))) {
+        return res.json({ status: 'pending' });
+      }
       return res.json({ status: 'paid' });
     }
     if (state === 'FAILED') {
@@ -155,6 +152,142 @@ export async function confirmPaymentStatus(req, res, next) {
       return res.json({ status: 'failed' });
     }
     return res.json({ status: 'pending' });
+  } catch (err) { next(err); }
+}
+
+const sha256Hex = (v) => crypto.createHash('sha256').update(String(v)).digest('hex');
+
+/** Constant-time check of a presented one-time token against its stored sha256. */
+function tokenMatches(token, storedHash) {
+  if (typeof token !== 'string' || !token || typeof storedHash !== 'string' || !storedHash) return false;
+  const a = Buffer.from(sha256Hex(token), 'hex');
+  const b = Buffer.from(storedHash, 'hex');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+/**
+ * Settle an order from a gateway status read (status poll, give-up check). Refuses
+ * when the gateway reports a collected amount that is not what we asked for. Stamps
+ * the gateway as the method: an order switched to pay-at-counter whose payment lands
+ * anyway must read "paid online", or the counter collects the money a second time.
+ * @returns {Promise<boolean>} true when the order is (now) paid
+ */
+async function settleFromGatewayStatus(order, restaurantId, status, io) {
+  if (Number.isInteger(status.amount) && status.amount !== order.payment?.amount) {
+    console.error(
+      `[payment] gateway status amount MISMATCH, order NOT marked paid: restaurant=${restaurantId} order=${order._id} ` +
+      `gatewayOrder=${order.payment?.gatewayOrderId} expected=${order.payment?.amount} got=${status.amount}`
+    );
+    return false;
+  }
+  const { claimed } = await settleOrderPayment(
+    restaurantId,
+    { _id: order._id },
+    {
+      paymentMethod: 'online',
+      ...(status.gateway ? { 'payment.method': status.gateway } : {}),
+      ...(status.gatewayPaymentId ? { 'payment.gatewayPaymentId': status.gatewayPaymentId } : {}),
+    },
+    io
+  );
+  if (claimed) return true;
+  const now = await Order.findOne({ _id: order._id, restaurantId }).select('payment.status').lean();
+  return now?.payment?.status === 'paid';
+}
+
+/** Surfaces that may give up on paying: the kiosk tablet / phone kiosk and the counter self-order QR. */
+const SELF_PAY_INTAKES = ['kiosk', 'self_qr'];
+
+/**
+ * POST /api/v1/public/restaurants/:restaurantId/payments/abandon  Body: { orderId, action, clientToken }
+ *
+ * The customer gave up paying for a kiosk / counter-QR order (closed the payment
+ * window, timed out). Before this, the order sat in payment_pending — never in the
+ * kitchen — until the 30-min cron cancelled it, while the customer held a token.
+ *
+ *   action 'counter' -> pay-at-counter cash: status received, KOT prints.
+ *   action 'cancel'  -> cancelled (the store's "Pay now" only mode).
+ *
+ * The gateway is asked first: a payment that landed is settled as paid, never
+ * cancelled or turned into a cash debt. The switch itself is one conditional update
+ * on (payment_pending, not paid), so a webhook racing it either wins (the order is
+ * paid) or arrives after (settleOrderPayment marks it paid without a second punch).
+ *
+ * Which action a store allows is the kiosk's own setting, applied client-side: the
+ * server never enforced "pay first" (a cash order can be placed directly), so this
+ * endpoint adds no new way around it.
+ */
+export async function abandonSelfPay(req, res, next) {
+  try {
+    const { restaurantId } = req.params;
+    const { orderId, action, clientToken } = req.body || {};
+    if (typeof orderId !== 'string' || !mongoose.isValidObjectId(orderId)) return res.status(400).json({ error: 'orderId required' });
+    if (!['counter', 'cancel'].includes(action)) return res.status(400).json({ error: "action must be 'counter' or 'cancel'" });
+
+    const order = await Order.findOne({ _id: orderId, restaurantId }).select('+payment.clientTokenHash');
+    if (!order) return res.status(404).json({ error: 'Order not found' });
+    // Public endpoint and order ids are guessable from one's own: only the device that
+    // started this payment (it holds create-order's one-time token) may cancel or
+    // re-route the order. No token on record -> nobody may (fail closed).
+    if (!tokenMatches(clientToken, order.payment?.clientTokenHash)) {
+      return res.status(403).json({ error: 'This payment does not belong to this device' });
+    }
+    if (order.payment?.status === 'paid') return res.json({ status: 'paid' });
+    if (!SELF_PAY_INTAKES.includes(order.intake)) {
+      return res.status(400).json({ error: 'Only kiosk and counter self-order payments can be given up' });
+    }
+    if (order.status !== 'payment_pending') return res.status(409).json({ error: 'This order is no longer waiting for payment', orderStatus: order.status });
+
+    const io = req.app.get('io');
+    if (order.payment?.gatewayOrderId) {
+      try {
+        const status = await getGatewayOrderStatus(restaurantId, { gatewayOrderId: order.payment.gatewayOrderId });
+        if (status.state === 'COMPLETED') {
+          if (await settleFromGatewayStatus(order, restaurantId, status, io)) return res.json({ status: 'paid' });
+          // The gateway took money we could not match to this order: never cancel or
+          // re-route a paid order — staff must look at it.
+          return res.status(409).json({ error: 'Payment received but needs a check at the counter', paymentReceived: true });
+        }
+      } catch (err) {
+        console.error(`[payment] abandon: gateway status check failed for order ${order._id}:`, err?.message);
+        // Never cancel blind: the payment may have landed. Pay-at-counter is safe to
+        // proceed with — a payment that lands later is recorded as paid online on an
+        // order the kitchen is already making.
+        if (action === 'cancel') {
+          return res.status(503).json({ error: 'Could not check the payment. Please try again.' });
+        }
+      }
+    }
+
+    const now = new Date();
+    const set = action === 'counter'
+      ? { status: 'received', paymentMethod: 'cash', 'payment.method': 'cash', 'payment.status': 'pending' }
+      : {
+          status: 'cancelled',
+          'payment.status': 'failed',
+          'payment.failedAt': now,
+          'payment.failureReason': 'Customer did not complete payment',
+          cancelReason: 'Payment not completed',
+          cancelledBy: 'customer',
+          cancelledAt: now,
+        };
+    const claimed = await Order.findOneAndUpdate(
+      { _id: order._id, restaurantId, status: 'payment_pending', 'payment.status': { $ne: 'paid' } },
+      { $set: set },
+      { new: true }
+    );
+    if (!claimed) {
+      const current = await Order.findOne({ _id: order._id, restaurantId }).select('status payment.status').lean();
+      if (current?.payment?.status === 'paid') return res.json({ status: 'paid' });
+      return res.status(409).json({ error: 'This order is no longer waiting for payment', orderStatus: current?.status });
+    }
+
+    if (action === 'counter') {
+      await runPunchEffects(claimed, restaurantId, io);
+      return res.json({ status: 'counter' });
+    }
+    if (io) emitToBoards(io, restaurantId, 'order:updated', claimed.toObject());
+    return res.json({ status: 'cancelled' });
   } catch (err) { next(err); }
 }
 
@@ -323,6 +456,7 @@ export async function createPaymentOrderEndpoint(req, res, next) {
     });
 
     // Store gateway order ID on the order/session
+    let clientToken;
     if (orderId) {
       // Guarded: a payment that landed between our read and this write must never be
       // overwritten back to 'created'.
@@ -340,6 +474,18 @@ export async function createPaymentOrderEndpoint(req, res, next) {
         }
       );
       if (w.matchedCount === 0) return res.status(409).json({ error: 'This order is already paid' });
+
+      // One-time proof for /payments/abandon: set ONCE per order, by whoever creates
+      // its first gateway order (the kiosk, milliseconds after placing it). Never
+      // re-issued — not by the reuse branch above (no amount check) and not by a later
+      // creation (anyone can make an order non-reusable, e.g. a bad /verify marks it
+      // failed) — or a caller with only the order id could mint their own.
+      const token = crypto.randomBytes(16).toString('hex');
+      const t = await Order.updateOne(
+        { _id: orderId, restaurantId, 'payment.clientTokenHash': { $exists: false } },
+        { $set: { 'payment.clientTokenHash': sha256Hex(token) } }
+      );
+      if (t.modifiedCount === 1) clientToken = token;
     } else if (sessionId) {
       const w = await TableSession.updateOne(
         { _id: sessionId, restaurantId, 'payment.status': { $ne: 'paid' } },
@@ -373,6 +519,7 @@ export async function createPaymentOrderEndpoint(req, res, next) {
       redirectUrl: result.redirectUrl,
       qrDataUrl,
       txnToken: result.txnToken,
+      ...(clientToken ? { clientToken } : {}),
     });
   } catch (err) {
     if (err.message?.includes('not configured')) {
@@ -459,6 +606,11 @@ export async function verifyPayment(req, res, next) {
         });
       }
 
+      if (order.status === 'cancelled') {
+        // Paid after the order was given up and cancelled: the money is recorded (and
+        // logged for a refund) but this is not a successful order — never show a token.
+        return res.status(409).json({ error: 'This order was cancelled. Please ask at the counter.', paymentStatus: 'paid', orderStatus: 'cancelled' });
+      }
       return res.json({ success: true, paymentStatus: 'paid', orderId: order._id });
     }
 
@@ -502,6 +654,14 @@ export async function verifyPayment(req, res, next) {
   } catch (err) {
     next(err);
   }
+}
+
+/**
+ * What a Razorpay webhook stamps on the order it settles. The method is set too: an
+ * order switched to pay-at-counter whose payment lands anyway must read "paid online".
+ */
+export function razorpayPaidSet(gatewayPaymentId) {
+  return { 'payment.gatewayPaymentId': gatewayPaymentId, 'payment.method': 'razorpay' };
 }
 
 /** Razorpay events that mean "the customer paid". Both carry payload.payment.entity. */
@@ -594,7 +754,7 @@ export async function gatewayWebhook(req, res, next) {
       ].filter((n) => Number.isInteger(n)))];
       const amountIsValid = amountCandidates.length > 0;
       const currencyFilter = currency === 'INR' ? { $in: ['INR', null] } : currency;
-      const paidSet = { 'payment.gatewayPaymentId': gatewayPaymentId };
+      const paidSet = razorpayPaidSet(gatewayPaymentId);
 
       const orderResult = amountIsValid
         ? await settleOrderPayment(
@@ -609,10 +769,18 @@ export async function gatewayWebhook(req, res, next) {
       if (!handled) {
         // Why no claim? Already paid (duplicate), amount/currency mismatch, or not ours.
         const existing = await Order.findOne({ restaurantId, 'payment.gatewayOrderId': gatewayOrderId })
-          .select('_id payment.status payment.amount payment.currency').lean();
+          .select('_id status payment.status payment.amount payment.currency payment.gatewayPaymentId').lean();
         if (existing) {
           if (existing.payment?.status === 'paid') {
             handled = true;
+            if (gatewayPaymentId && existing.payment?.gatewayPaymentId !== gatewayPaymentId) {
+              // Settled some other way first (cash at the counter after a give-up, or a
+              // second capture): this Razorpay payment is money we took twice.
+              console.error(
+                `[webhook] Razorpay payment on an order ALREADY PAID another way — refund needed: restaurant=${restaurantId} ` +
+                `order=${existing._id} gatewayOrder=${gatewayOrderId} payment=${gatewayPaymentId} recorded=${existing.payment?.gatewayPaymentId || 'none'}`
+              );
+            }
           } else {
             console.error(
               `[webhook] Razorpay amount/currency MISMATCH, order NOT marked paid: restaurant=${restaurantId} order=${existing._id} ` +
