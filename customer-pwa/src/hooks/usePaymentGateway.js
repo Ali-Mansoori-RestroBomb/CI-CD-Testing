@@ -26,6 +26,7 @@ function loadScript(src) {
 export function usePaymentGateway() {
   const [loading, setLoading] = useState(false);
   const activeRef = useRef(false);
+  const razorpayRef = useRef(null);
 
   const openCheckout = useCallback(async ({
     gateway,
@@ -44,6 +45,14 @@ export function usePaymentGateway() {
     // PhonePe/Paytm-specific
     redirectUrl,
     txnToken,
+    // Razorpay-specific, optional: checkout `config` (e.g. which payment blocks
+    // show first) and `timeout` in seconds after which the window closes itself.
+    checkoutConfig,
+    timeout,
+    // Razorpay keeps its window open after a failed attempt so the customer can
+    // retry inside it. When given, a failed attempt calls this instead of
+    // onFailure, and onFailure means only "the window was closed".
+    onAttemptFailed,
   }) => {
     if (activeRef.current) return;
     activeRef.current = true;
@@ -68,9 +77,12 @@ export function usePaymentGateway() {
             email: customerEmail || '',
           },
           theme: { color: '#ea580c' },
+          ...(checkoutConfig ? { config: checkoutConfig } : {}),
+          ...(timeout ? { timeout } : {}),
           handler: (response) => {
             setLoading(false);
             activeRef.current = false;
+            razorpayRef.current = null;
             onSuccess({
               gatewayOrderId: response.razorpay_order_id,
               gatewayPaymentId: response.razorpay_payment_id,
@@ -81,16 +93,20 @@ export function usePaymentGateway() {
             ondismiss: () => {
               setLoading(false);
               activeRef.current = false;
+              razorpayRef.current = null;
               onFailure('Payment cancelled');
             },
           },
         };
         const rzp = new window.Razorpay(options);
         rzp.on('payment.failed', (response) => {
+          const reason = response.error?.description || 'Payment failed';
+          if (onAttemptFailed) { onAttemptFailed(reason); return; }
           setLoading(false);
           activeRef.current = false;
-          onFailure(response.error?.description || 'Payment failed');
+          onFailure(reason);
         });
+        razorpayRef.current = rzp;
         rzp.open();
         return;
       }
@@ -156,5 +172,17 @@ export function usePaymentGateway() {
     }
   }, []);
 
-  return { openCheckout, loading };
+  /**
+   * Close an open Razorpay window without reporting a failure — for when the
+   * payment was confirmed some other way (webhook / status poll) while it was open.
+   */
+  const closeCheckout = useCallback(() => {
+    const rzp = razorpayRef.current;
+    razorpayRef.current = null;
+    activeRef.current = false;
+    setLoading(false);
+    try { rzp?.close?.(); } catch { /* already closed */ }
+  }, []);
+
+  return { openCheckout, closeCheckout, loading };
 }
