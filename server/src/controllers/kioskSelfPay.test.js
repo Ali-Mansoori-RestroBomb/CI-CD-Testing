@@ -235,6 +235,27 @@ describe('kiosk self-pay (Razorpay)', () => {
       assert.equal(after.status, 'payment_pending');
     });
 
+    test('a HANGING gateway is cut off quickly: counter still goes through well inside the kiosk\'s 15 s', async () => {
+      const r = await mkRestaurant();
+      const o = await mkOrder(r);
+      svc.__setRazorpayTimeout(200);
+      // Never answers; only the abort signal ends it.
+      svc.__setFetch((url, opts) => new Promise((_, reject) => {
+        opts?.signal?.addEventListener('abort', () => reject(opts.signal.reason));
+      }));
+      try {
+        const t0 = Date.now();
+        const out = await call(ctrl.abandonSelfPay, r, { orderId: String(o._id), action: 'counter', clientToken: TOKEN });
+        assert.equal(out.body.status, 'counter');
+        assert.ok(Date.now() - t0 < 2000, `took ${Date.now() - t0} ms`);
+        const o2 = await mkOrder(r, { orderNumber: `ORD-${++seq}` });
+        const cancel = await call(ctrl.abandonSelfPay, r, { orderId: String(o2._id), action: 'cancel', clientToken: TOKEN });
+        assert.equal(cancel.code, 503);
+      } finally {
+        svc.__setRazorpayTimeout(5000);
+      }
+    });
+
     test('the gateway being unreachable does not block pay-at-counter', async () => {
       const r = await mkRestaurant();
       const o = await mkOrder(r);

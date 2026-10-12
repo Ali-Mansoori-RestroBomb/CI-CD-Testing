@@ -31,10 +31,21 @@ function registerGateway(name, handler) {
 // Razorpay implementation
 // ---------------------------------------------------------------------------
 const RAZORPAY_API = 'https://api.razorpay.com/v1';
+/**
+ * Upper bound on one Razorpay read. A kiosk waits on these (status poll, give-up)
+ * and its own request gives up at 15 s: an unbounded read (Node's connect timeout
+ * alone is 10 s, and a status check makes two) let the server finish a give-up the
+ * kiosk had already reported as failed.
+ */
+let razorpayTimeoutMs = 5000;
+export function __setRazorpayTimeout(ms) { razorpayTimeoutMs = ms; } // test-only
 
 async function razorpayGet(config, path) {
   const auth = Buffer.from(`${config.keyId}:${decryptSecret(config.keySecretEncrypted)}`).toString('base64');
-  const res = await _fetch(`${RAZORPAY_API}${path}`, { headers: { Authorization: `Basic ${auth}` } });
+  const res = await _fetch(`${RAZORPAY_API}${path}`, {
+    headers: { Authorization: `Basic ${auth}` },
+    signal: AbortSignal.timeout(razorpayTimeoutMs),
+  });
   const data = await res.json();
   if (!res.ok) throw new Error(data?.error?.description || 'Razorpay request failed');
   return data;
