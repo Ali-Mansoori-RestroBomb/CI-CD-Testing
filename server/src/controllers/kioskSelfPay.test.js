@@ -128,6 +128,15 @@ describe('kiosk self-pay (Razorpay)', () => {
         const reuse = await call(ctrl.createPaymentOrderEndpoint, r, { orderId: String(o._id), amount: 100 });
         assert.equal(reuse.body.gatewayOrderId, 'order_NEW');
         assert.equal(reuse.body.clientToken, undefined);
+
+        // A later NEW gateway order (anyone can make the old one non-reusable, e.g. a
+        // bad /verify marks it failed) must not mint a replacement token either.
+        await Order.updateOne({ _id: o._id }, { $set: { 'payment.status': 'failed' } });
+        const again = await call(ctrl.createPaymentOrderEndpoint, r, { orderId: String(o._id), amount: 17000 });
+        assert.equal(again.code, 200, JSON.stringify(again.body));
+        assert.equal(again.body.clientToken, undefined);
+        const still = await Order.findById(o._id).select('+payment.clientTokenHash').lean();
+        assert.equal(still.payment.clientTokenHash, sha(first.body.clientToken));
       } finally {
         svc.__razorpay.createOrder = realCreate;
       }

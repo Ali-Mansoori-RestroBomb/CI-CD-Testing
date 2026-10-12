@@ -452,10 +452,6 @@ export async function createPaymentOrderEndpoint(req, res, next) {
     // Store gateway order ID on the order/session
     let clientToken;
     if (orderId) {
-      // One-time proof for /payments/abandon, issued only HERE (first creation, right
-      // after the kiosk placed the order) — never on the reuse branch above, which
-      // answers without an amount check and so would hand it to anyone with the id.
-      clientToken = crypto.randomBytes(16).toString('hex');
       // Guarded: a payment that landed between our read and this write must never be
       // overwritten back to 'created'.
       const w = await Order.updateOne(
@@ -467,12 +463,23 @@ export async function createPaymentOrderEndpoint(req, res, next) {
             'payment.currency': result.currency,
             'payment.status': 'created',
             'payment.method': restaurant.paymentConfig.activeGateway,
-            'payment.clientTokenHash': sha256Hex(clientToken),
           },
           $inc: { 'payment.attempts': 1 },
         }
       );
       if (w.matchedCount === 0) return res.status(409).json({ error: 'This order is already paid' });
+
+      // One-time proof for /payments/abandon: set ONCE per order, by whoever creates
+      // its first gateway order (the kiosk, milliseconds after placing it). Never
+      // re-issued — not by the reuse branch above (no amount check) and not by a later
+      // creation (anyone can make an order non-reusable, e.g. a bad /verify marks it
+      // failed) — or a caller with only the order id could mint their own.
+      const token = crypto.randomBytes(16).toString('hex');
+      const t = await Order.updateOne(
+        { _id: orderId, restaurantId, 'payment.clientTokenHash': { $exists: false } },
+        { $set: { 'payment.clientTokenHash': sha256Hex(token) } }
+      );
+      if (t.modifiedCount === 1) clientToken = token;
     } else if (sessionId) {
       const w = await TableSession.updateOne(
         { _id: sessionId, restaurantId, 'payment.status': { $ne: 'paid' } },
