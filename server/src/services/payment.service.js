@@ -30,7 +30,17 @@ function registerGateway(name, handler) {
 // ---------------------------------------------------------------------------
 // Razorpay implementation
 // ---------------------------------------------------------------------------
-registerGateway('razorpay', {
+const RAZORPAY_API = 'https://api.razorpay.com/v1';
+
+async function razorpayGet(config, path) {
+  const auth = Buffer.from(`${config.keyId}:${decryptSecret(config.keySecretEncrypted)}`).toString('base64');
+  const res = await _fetch(`${RAZORPAY_API}${path}`, { headers: { Authorization: `Basic ${auth}` } });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data?.error?.description || 'Razorpay request failed');
+  return data;
+}
+
+const razorpayHandler = {
   async createOrder(config, { amount, currency, receipt, notes }) {
     const instance = new Razorpay({
       key_id: config.keyId,
@@ -57,7 +67,23 @@ registerGateway('razorpay', {
       .digest('hex');
     return expected === gatewaySignature;
   },
-});
+
+  /**
+   * Live state of a Razorpay order. 'paid' means Razorpay collected the order's full
+   * amount; anything else ('created', 'attempted') is still PENDING — a failed attempt
+   * can be retried on the same order, so Razorpay has no terminal FAILED here.
+   * `amount` is what was collected, so the caller can refuse a mismatch.
+   */
+  async getStatus(config, { gatewayOrderId }) {
+    const order = await razorpayGet(config, `/orders/${encodeURIComponent(gatewayOrderId)}`);
+    if (order.status !== 'paid') return { state: 'PENDING', raw: order };
+    const payments = await razorpayGet(config, `/orders/${encodeURIComponent(gatewayOrderId)}/payments`);
+    const captured = (payments.items || []).find((p) => p.status === 'captured');
+    return { state: 'COMPLETED', amount: order.amount_paid, gatewayPaymentId: captured?.id, raw: order };
+  },
+};
+registerGateway('razorpay', razorpayHandler);
+export const __razorpay = razorpayHandler; // test-only
 
 // ---------------------------------------------------------------------------
 // Cashfree implementation
@@ -274,16 +300,18 @@ export async function verifyPaymentSignature(restaurantId, params) {
 }
 
 /**
- * Query the live order state from a redirect-flow gateway (e.g. PhonePe v2).
- * Returns { state: 'COMPLETED'|'FAILED'|'PENDING', raw }. Throws if the active
- * gateway has no status-check capability.
+ * Query the live order state from the restaurant's gateway (PhonePe v2, Razorpay).
+ * Returns { state: 'COMPLETED'|'FAILED'|'PENDING', gateway, raw, amount?, gatewayPaymentId? }
+ * (`amount` = what was collected, in paise, when the gateway reports it). Throws if
+ * the active gateway has no status-check capability.
  */
 export async function getGatewayOrderStatus(restaurantId, { gatewayOrderId }) {
   const gwConfig = await getGatewayConfig(restaurantId);
   if (!gwConfig) throw new Error('Online payments not configured');
   const handler = gateways[gwConfig.gateway];
   if (!handler?.getStatus) throw new Error(`Gateway ${gwConfig.gateway} has no status check`);
-  return handler.getStatus(gwConfig.config, { gatewayOrderId });
+  const status = await handler.getStatus(gwConfig.config, { gatewayOrderId });
+  return { ...status, gateway: gwConfig.gateway };
 }
 
 /**

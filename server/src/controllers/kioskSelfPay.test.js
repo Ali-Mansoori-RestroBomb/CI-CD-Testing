@@ -1,0 +1,233 @@
+/**
+ * Kiosk "Pay now" with Razorpay (2026-10-12).
+ *
+ * - Razorpay gets a status check (GET /v1/orders/:id), so the kiosk's poll and the
+ *   give-up path can ask "was this actually paid?" instead of erroring.
+ * - POST /payments/abandon resolves a kiosk / counter-QR order the customer gave up
+ *   paying for: 'counter' sends it to the kitchen as pay-at-counter cash, 'cancel'
+ *   cancels it. Either way it first asks the gateway, so a payment that did land is
+ *   never cancelled or turned into a second cash collection.
+ */
+import { test, before, after, beforeEach, describe } from 'node:test';
+import assert from 'node:assert/strict';
+import mongoose from 'mongoose';
+import { MongoMemoryServer } from 'mongodb-memory-server';
+
+process.env.PAYMENT_ENCRYPTION_KEY = process.env.PAYMENT_ENCRYPTION_KEY?.length === 64
+  ? process.env.PAYMENT_ENCRYPTION_KEY
+  : 'a'.repeat(64);
+
+describe('kiosk self-pay (Razorpay)', () => {
+  let mongoServer, Restaurant, Order, ctrl, svc, encryptSecret;
+  let seq = 0;
+  /** What the fake Razorpay API answers for GET /v1/orders/:id and /payments. */
+  let rz;
+  let fetchCalls;
+
+  before(async () => {
+    mongoServer = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
+    await mongoose.connect(mongoServer.getUri());
+    Restaurant = (await import('../models/Restaurant.js')).default;
+    Order = (await import('../models/Order.js')).default;
+    ctrl = await import('./payment.controller.js');
+    svc = await import('../services/payment.service.js');
+    ({ encryptSecret } = await import('../utils/encryption.js'));
+  });
+  after(async () => { svc.__setFetch(globalThis.fetch); await mongoose.disconnect(); await mongoServer.stop(); });
+  beforeEach(async () => {
+    await Promise.all([Restaurant, Order].map((m) => m.deleteMany({})));
+    rz = { order: { id: 'order_RZ1', amount: 17000, amount_paid: 0, status: 'attempted' }, payments: [] };
+    fetchCalls = [];
+    svc.__setFetch(async (url, opts) => {
+      fetchCalls.push({ url, opts });
+      if (url.endsWith('/payments')) return { ok: true, json: async () => ({ items: rz.payments }) };
+      if (url.includes('/v1/orders/')) return { ok: true, json: async () => rz.order };
+      throw new Error(`unexpected url ${url}`);
+    });
+  });
+
+  const res = () => ({ code: 200, body: null, status(c) { this.code = c; return this; }, json(b) { this.body = b; return this; } });
+  const next = (e) => { if (e) throw e; };
+  const app = { get: () => null };
+  const call = async (fn, r, body) => { const out = res(); await fn({ params: { restaurantId: String(r._id) }, body, app }, out, next); return out; };
+
+  const mkRestaurant = () => Restaurant.create({
+    name: 'R', owner: { name: 'O', email: `k${++seq}@x.c`, phone: '1', passwordHash: 'h' }, segment: 'cafe',
+    plan: { tier: 'growth', isActive: true },
+    paymentConfig: { onlinePaymentsEnabled: true, activeGateway: 'razorpay', razorpay: { keyId: 'rzp_test_K', keySecretEncrypted: encryptSecret('sek') } },
+  });
+
+  const mkOrder = (r, over = {}) => Order.create({
+    restaurantId: r._id, orderType: 'counter', intake: 'kiosk', status: 'payment_pending', orderNumber: `ORD-${++seq}`,
+    items: [{ name: 'Dosa', quantity: 1, price: 170 }], subtotal: 170, total: 170,
+    payment: { method: 'razorpay', status: 'created', gatewayOrderId: 'order_RZ1', amount: 17000, currency: 'INR' },
+    ...over,
+  });
+
+  describe('Razorpay status check', () => {
+    test('a paid Razorpay order reads COMPLETED with the captured payment id and amount', async () => {
+      rz.order = { id: 'order_RZ1', amount: 17000, amount_paid: 17000, status: 'paid' };
+      rz.payments = [{ id: 'pay_FAIL', status: 'failed', amount: 17000 }, { id: 'pay_OK', status: 'captured', amount: 17000 }];
+      const out = await svc.__razorpay.getStatus({ keyId: 'rzp_test_K', keySecretEncrypted: encryptSecret('sek') }, { gatewayOrderId: 'order_RZ1' });
+      assert.equal(out.state, 'COMPLETED');
+      assert.equal(out.gatewayPaymentId, 'pay_OK');
+      assert.equal(out.amount, 17000);
+      // Basic auth with key id + decrypted secret, against Razorpay's API.
+      assert.ok(fetchCalls[0].url.startsWith('https://api.razorpay.com/v1/orders/order_RZ1'));
+      assert.equal(fetchCalls[0].opts.headers.Authorization, `Basic ${Buffer.from('rzp_test_K:sek').toString('base64')}`);
+    });
+
+    test('an attempted (not yet paid) Razorpay order reads PENDING', async () => {
+      const out = await svc.__razorpay.getStatus({ keyId: 'rzp_test_K', keySecretEncrypted: encryptSecret('sek') }, { gatewayOrderId: 'order_RZ1' });
+      assert.equal(out.state, 'PENDING');
+    });
+
+    test('POST /payments/status marks a paid kiosk order paid and sends it to the kitchen', async () => {
+      const r = await mkRestaurant();
+      const o = await mkOrder(r);
+      rz.order = { id: 'order_RZ1', amount: 17000, amount_paid: 17000, status: 'paid' };
+      rz.payments = [{ id: 'pay_OK', status: 'captured', amount: 17000 }];
+      const out = await call(ctrl.confirmPaymentStatus, r, { orderId: String(o._id) });
+      assert.equal(out.body.status, 'paid');
+      const after = await Order.findById(o._id).lean();
+      assert.equal(after.payment.status, 'paid');
+      assert.equal(after.payment.gatewayPaymentId, 'pay_OK');
+      assert.equal(after.status, 'received');
+    });
+
+    test('POST /payments/status refuses to mark paid when Razorpay collected a different amount', async () => {
+      const r = await mkRestaurant();
+      const o = await mkOrder(r);
+      rz.order = { id: 'order_RZ1', amount: 100, amount_paid: 100, status: 'paid' };
+      const out = await call(ctrl.confirmPaymentStatus, r, { orderId: String(o._id) });
+      assert.equal(out.body.status, 'pending');
+      const after = await Order.findById(o._id).lean();
+      assert.notEqual(after.payment.status, 'paid');
+      assert.equal(after.status, 'payment_pending');
+    });
+  });
+
+  describe('POST /payments/abandon', () => {
+    test("'counter' turns an unpaid kiosk order into pay-at-counter cash and sends it to the kitchen", async () => {
+      const r = await mkRestaurant();
+      const o = await mkOrder(r);
+      const out = await call(ctrl.abandonSelfPay, r, { orderId: String(o._id), action: 'counter' });
+      assert.equal(out.code, 200, JSON.stringify(out.body));
+      assert.equal(out.body.status, 'counter');
+      const after = await Order.findById(o._id).lean();
+      assert.equal(after.status, 'received');
+      assert.equal(after.paymentMethod, 'cash');
+      assert.equal(after.payment.method, 'cash');
+      assert.equal(after.payment.status, 'pending');
+    });
+
+    test("'cancel' cancels an unpaid kiosk order", async () => {
+      const r = await mkRestaurant();
+      const o = await mkOrder(r);
+      const out = await call(ctrl.abandonSelfPay, r, { orderId: String(o._id), action: 'cancel' });
+      assert.equal(out.code, 200, JSON.stringify(out.body));
+      assert.equal(out.body.status, 'cancelled');
+      const after = await Order.findById(o._id).lean();
+      assert.equal(after.status, 'cancelled');
+      assert.equal(after.payment.status, 'failed');
+      assert.ok(after.cancelledAt);
+    });
+
+    test('a payment that DID land is settled as paid, never cancelled', async () => {
+      const r = await mkRestaurant();
+      const o = await mkOrder(r);
+      rz.order = { id: 'order_RZ1', amount: 17000, amount_paid: 17000, status: 'paid' };
+      rz.payments = [{ id: 'pay_LATE', status: 'captured', amount: 17000 }];
+      const out = await call(ctrl.abandonSelfPay, r, { orderId: String(o._id), action: 'cancel' });
+      assert.equal(out.body.status, 'paid');
+      const after = await Order.findById(o._id).lean();
+      assert.equal(after.status, 'received');
+      assert.equal(after.payment.status, 'paid');
+      assert.equal(after.payment.gatewayPaymentId, 'pay_LATE');
+    });
+
+    test('an order already paid (webhook won) answers paid and is left alone', async () => {
+      const r = await mkRestaurant();
+      const o = await mkOrder(r, { status: 'received', payment: { method: 'razorpay', status: 'paid', gatewayOrderId: 'order_RZ1', amount: 17000, currency: 'INR' } });
+      const out = await call(ctrl.abandonSelfPay, r, { orderId: String(o._id), action: 'cancel' });
+      assert.equal(out.body.status, 'paid');
+      const after = await Order.findById(o._id).lean();
+      assert.equal(after.status, 'received');
+      assert.equal(after.payment.status, 'paid');
+    });
+
+    test('the gateway being unreachable does not block giving up', async () => {
+      const r = await mkRestaurant();
+      const o = await mkOrder(r);
+      svc.__setFetch(async () => { throw new Error('network down'); });
+      const out = await call(ctrl.abandonSelfPay, r, { orderId: String(o._id), action: 'counter' });
+      assert.equal(out.body.status, 'counter');
+    });
+
+    test('a second give-up on an already-resolved order changes nothing', async () => {
+      const r = await mkRestaurant();
+      const o = await mkOrder(r);
+      await call(ctrl.abandonSelfPay, r, { orderId: String(o._id), action: 'counter' });
+      const out = await call(ctrl.abandonSelfPay, r, { orderId: String(o._id), action: 'cancel' });
+      assert.equal(out.code, 409);
+      const after = await Order.findById(o._id).lean();
+      assert.equal(after.status, 'received');
+    });
+
+    test('a table (qr_dinein) pre-pay order cannot be pushed to the kitchen unpaid', async () => {
+      const r = await mkRestaurant();
+      const o = await mkOrder(r, { orderType: 'dine_in', intake: 'qr_dinein' });
+      const out = await call(ctrl.abandonSelfPay, r, { orderId: String(o._id), action: 'counter' });
+      assert.equal(out.code, 400);
+      const after = await Order.findById(o._id).lean();
+      assert.equal(after.status, 'payment_pending');
+    });
+
+    test('a counter-QR (self_qr) order can be given up too', async () => {
+      const r = await mkRestaurant();
+      const o = await mkOrder(r, { intake: 'self_qr' });
+      const out = await call(ctrl.abandonSelfPay, r, { orderId: String(o._id), action: 'cancel' });
+      assert.equal(out.body.status, 'cancelled');
+    });
+
+    test('an unknown action is refused', async () => {
+      const r = await mkRestaurant();
+      const o = await mkOrder(r);
+      const out = await call(ctrl.abandonSelfPay, r, { orderId: String(o._id), action: 'free' });
+      assert.equal(out.code, 400);
+    });
+
+    test('a payment arriving AFTER the switch to counter is recorded as paid online, without a second trip to the kitchen', async () => {
+      const r = await mkRestaurant();
+      const o = await mkOrder(r);
+      await call(ctrl.abandonSelfPay, r, { orderId: String(o._id), action: 'counter' });
+      const kotsBefore = (await Order.findById(o._id).lean()).kotPrints?.length || 0;
+      rz.order = { id: 'order_RZ1', amount: 17000, amount_paid: 17000, status: 'paid' };
+      rz.payments = [{ id: 'pay_AFTER', status: 'captured', amount: 17000 }];
+      const out = await call(ctrl.confirmPaymentStatus, r, { orderId: String(o._id) });
+      assert.equal(out.body.status, 'paid');
+      const after = await Order.findById(o._id).lean();
+      assert.equal(after.payment.status, 'paid');
+      assert.equal(after.payment.method, 'razorpay', 'staff must see it was paid online, not owed in cash');
+      assert.equal(after.status, 'received');
+      assert.equal(after.kotPrints?.length || 0, kotsBefore);
+    });
+
+    test('the Razorpay webhook also records the gateway as the method on a late payment', async () => {
+      const r = await mkRestaurant();
+      const o = await mkOrder(r);
+      await call(ctrl.abandonSelfPay, r, { orderId: String(o._id), action: 'counter' });
+      const settled = await ctrl.settleOrderPayment(
+        r._id,
+        { 'payment.gatewayOrderId': 'order_RZ1', 'payment.amount': { $in: [17000] } },
+        ctrl.razorpayPaidSet('pay_HOOK'),
+        null,
+      );
+      assert.equal(settled.claimed, true);
+      assert.equal(settled.punched, false);
+      const after = await Order.findById(o._id).lean();
+      assert.equal(after.payment.method, 'razorpay');
+      assert.equal(after.payment.gatewayPaymentId, 'pay_HOOK');
+    });
+  });
+});
