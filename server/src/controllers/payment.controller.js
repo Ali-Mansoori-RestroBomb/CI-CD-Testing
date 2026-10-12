@@ -3,6 +3,7 @@
  * All public endpoints (no auth) — customers call these from the PWA.
  */
 import crypto from 'crypto';
+import mongoose from 'mongoose';
 import QRCode from 'qrcode';
 import Order from '../models/Order.js';
 import TableSession from '../models/TableSession.js';
@@ -182,7 +183,7 @@ async function settleFromGatewayStatus(order, restaurantId, status, io) {
 const SELF_PAY_INTAKES = ['kiosk', 'self_qr'];
 
 /**
- * POST /api/v1/public/restaurants/:restaurantId/payments/abandon  Body: { orderId, action }
+ * POST /api/v1/public/restaurants/:restaurantId/payments/abandon  Body: { orderId, action, gatewayOrderId }
  *
  * The customer gave up paying for a kiosk / counter-QR order (closed the payment
  * window, timed out). Before this, the order sat in payment_pending — never in the
@@ -203,12 +204,18 @@ const SELF_PAY_INTAKES = ['kiosk', 'self_qr'];
 export async function abandonSelfPay(req, res, next) {
   try {
     const { restaurantId } = req.params;
-    const { orderId, action } = req.body || {};
-    if (!orderId) return res.status(400).json({ error: 'orderId required' });
+    const { orderId, action, gatewayOrderId } = req.body || {};
+    if (typeof orderId !== 'string' || !mongoose.isValidObjectId(orderId)) return res.status(400).json({ error: 'orderId required' });
     if (!['counter', 'cancel'].includes(action)) return res.status(400).json({ error: "action must be 'counter' or 'cancel'" });
 
     const order = await Order.findOne({ _id: orderId, restaurantId });
     if (!order) return res.status(404).json({ error: 'Order not found' });
+    // Public endpoint and order ids are guessable from one's own, so the caller must
+    // also hold the gateway order id the kiosk was handed by create-order — random for
+    // Razorpay — before it may cancel or re-route somebody's order.
+    if (order.payment?.gatewayOrderId && gatewayOrderId !== order.payment.gatewayOrderId) {
+      return res.status(403).json({ error: 'This payment does not belong to this order' });
+    }
     if (order.payment?.status === 'paid') return res.json({ status: 'paid' });
     if (!SELF_PAY_INTAKES.includes(order.intake)) {
       return res.status(400).json({ error: 'Only kiosk and counter self-order payments can be given up' });

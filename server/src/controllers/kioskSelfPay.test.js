@@ -111,7 +111,7 @@ describe('kiosk self-pay (Razorpay)', () => {
     test("'counter' turns an unpaid kiosk order into pay-at-counter cash and sends it to the kitchen", async () => {
       const r = await mkRestaurant();
       const o = await mkOrder(r);
-      const out = await call(ctrl.abandonSelfPay, r, { orderId: String(o._id), action: 'counter' });
+      const out = await call(ctrl.abandonSelfPay, r, { orderId: String(o._id), action: 'counter', gatewayOrderId: 'order_RZ1' });
       assert.equal(out.code, 200, JSON.stringify(out.body));
       assert.equal(out.body.status, 'counter');
       const after = await Order.findById(o._id).lean();
@@ -124,7 +124,7 @@ describe('kiosk self-pay (Razorpay)', () => {
     test("'cancel' cancels an unpaid kiosk order", async () => {
       const r = await mkRestaurant();
       const o = await mkOrder(r);
-      const out = await call(ctrl.abandonSelfPay, r, { orderId: String(o._id), action: 'cancel' });
+      const out = await call(ctrl.abandonSelfPay, r, { orderId: String(o._id), action: 'cancel', gatewayOrderId: 'order_RZ1' });
       assert.equal(out.code, 200, JSON.stringify(out.body));
       assert.equal(out.body.status, 'cancelled');
       const after = await Order.findById(o._id).lean();
@@ -138,7 +138,7 @@ describe('kiosk self-pay (Razorpay)', () => {
       const o = await mkOrder(r);
       rz.order = { id: 'order_RZ1', amount: 17000, amount_paid: 17000, status: 'paid' };
       rz.payments = [{ id: 'pay_LATE', status: 'captured', amount: 17000 }];
-      const out = await call(ctrl.abandonSelfPay, r, { orderId: String(o._id), action: 'cancel' });
+      const out = await call(ctrl.abandonSelfPay, r, { orderId: String(o._id), action: 'cancel', gatewayOrderId: 'order_RZ1' });
       assert.equal(out.body.status, 'paid');
       const after = await Order.findById(o._id).lean();
       assert.equal(after.status, 'received');
@@ -149,7 +149,7 @@ describe('kiosk self-pay (Razorpay)', () => {
     test('an order already paid (webhook won) answers paid and is left alone', async () => {
       const r = await mkRestaurant();
       const o = await mkOrder(r, { status: 'received', payment: { method: 'razorpay', status: 'paid', gatewayOrderId: 'order_RZ1', amount: 17000, currency: 'INR' } });
-      const out = await call(ctrl.abandonSelfPay, r, { orderId: String(o._id), action: 'cancel' });
+      const out = await call(ctrl.abandonSelfPay, r, { orderId: String(o._id), action: 'cancel', gatewayOrderId: 'order_RZ1' });
       assert.equal(out.body.status, 'paid');
       const after = await Order.findById(o._id).lean();
       assert.equal(after.status, 'received');
@@ -160,15 +160,15 @@ describe('kiosk self-pay (Razorpay)', () => {
       const r = await mkRestaurant();
       const o = await mkOrder(r);
       svc.__setFetch(async () => { throw new Error('network down'); });
-      const out = await call(ctrl.abandonSelfPay, r, { orderId: String(o._id), action: 'counter' });
+      const out = await call(ctrl.abandonSelfPay, r, { orderId: String(o._id), action: 'counter', gatewayOrderId: 'order_RZ1' });
       assert.equal(out.body.status, 'counter');
     });
 
     test('a second give-up on an already-resolved order changes nothing', async () => {
       const r = await mkRestaurant();
       const o = await mkOrder(r);
-      await call(ctrl.abandonSelfPay, r, { orderId: String(o._id), action: 'counter' });
-      const out = await call(ctrl.abandonSelfPay, r, { orderId: String(o._id), action: 'cancel' });
+      await call(ctrl.abandonSelfPay, r, { orderId: String(o._id), action: 'counter', gatewayOrderId: 'order_RZ1' });
+      const out = await call(ctrl.abandonSelfPay, r, { orderId: String(o._id), action: 'cancel', gatewayOrderId: 'order_RZ1' });
       assert.equal(out.code, 409);
       const after = await Order.findById(o._id).lean();
       assert.equal(after.status, 'received');
@@ -177,7 +177,7 @@ describe('kiosk self-pay (Razorpay)', () => {
     test('a table (qr_dinein) pre-pay order cannot be pushed to the kitchen unpaid', async () => {
       const r = await mkRestaurant();
       const o = await mkOrder(r, { orderType: 'dine_in', intake: 'qr_dinein' });
-      const out = await call(ctrl.abandonSelfPay, r, { orderId: String(o._id), action: 'counter' });
+      const out = await call(ctrl.abandonSelfPay, r, { orderId: String(o._id), action: 'counter', gatewayOrderId: 'order_RZ1' });
       assert.equal(out.code, 400);
       const after = await Order.findById(o._id).lean();
       assert.equal(after.status, 'payment_pending');
@@ -186,21 +186,38 @@ describe('kiosk self-pay (Razorpay)', () => {
     test('a counter-QR (self_qr) order can be given up too', async () => {
       const r = await mkRestaurant();
       const o = await mkOrder(r, { intake: 'self_qr' });
-      const out = await call(ctrl.abandonSelfPay, r, { orderId: String(o._id), action: 'cancel' });
+      const out = await call(ctrl.abandonSelfPay, r, { orderId: String(o._id), action: 'cancel', gatewayOrderId: 'order_RZ1' });
       assert.equal(out.body.status, 'cancelled');
+    });
+
+    test('a caller without the gateway order id cannot cancel or re-route the order', async () => {
+      const r = await mkRestaurant();
+      const o = await mkOrder(r);
+      for (const gatewayOrderId of [undefined, 'order_GUESS']) {
+        const out = await call(ctrl.abandonSelfPay, r, { orderId: String(o._id), action: 'cancel', gatewayOrderId });
+        assert.equal(out.code, 403);
+      }
+      const after = await Order.findById(o._id).lean();
+      assert.equal(after.status, 'payment_pending');
+    });
+
+    test('an object-shaped orderId is refused before any query', async () => {
+      const r = await mkRestaurant();
+      const out = await call(ctrl.abandonSelfPay, r, { orderId: { $ne: null }, action: 'cancel' });
+      assert.equal(out.code, 400);
     });
 
     test('an unknown action is refused', async () => {
       const r = await mkRestaurant();
       const o = await mkOrder(r);
-      const out = await call(ctrl.abandonSelfPay, r, { orderId: String(o._id), action: 'free' });
+      const out = await call(ctrl.abandonSelfPay, r, { orderId: String(o._id), action: 'free', gatewayOrderId: 'order_RZ1' });
       assert.equal(out.code, 400);
     });
 
     test('a payment arriving AFTER the switch to counter is recorded as paid online, without a second trip to the kitchen', async () => {
       const r = await mkRestaurant();
       const o = await mkOrder(r);
-      await call(ctrl.abandonSelfPay, r, { orderId: String(o._id), action: 'counter' });
+      await call(ctrl.abandonSelfPay, r, { orderId: String(o._id), action: 'counter', gatewayOrderId: 'order_RZ1' });
       const kotsBefore = (await Order.findById(o._id).lean()).kotPrints?.length || 0;
       rz.order = { id: 'order_RZ1', amount: 17000, amount_paid: 17000, status: 'paid' };
       rz.payments = [{ id: 'pay_AFTER', status: 'captured', amount: 17000 }];
@@ -216,7 +233,7 @@ describe('kiosk self-pay (Razorpay)', () => {
     test('the Razorpay webhook also records the gateway as the method on a late payment', async () => {
       const r = await mkRestaurant();
       const o = await mkOrder(r);
-      await call(ctrl.abandonSelfPay, r, { orderId: String(o._id), action: 'counter' });
+      await call(ctrl.abandonSelfPay, r, { orderId: String(o._id), action: 'counter', gatewayOrderId: 'order_RZ1' });
       const settled = await ctrl.settleOrderPayment(
         r._id,
         { 'payment.gatewayOrderId': 'order_RZ1', 'payment.amount': { $in: [17000] } },
