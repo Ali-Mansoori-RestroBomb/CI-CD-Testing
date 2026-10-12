@@ -18,6 +18,7 @@ import { printOrderReceipt, PRINT_RESTAURANT_FIELDS } from '../services/printer.
 import { printOrderKOT } from '../services/kot.service.js';
 import { sendPushForNewOrder } from '../services/push.service.js';
 import { hasPlanFeature } from '../config/plans.js';
+import { computeSessionBill } from '../services/sessionBill.service.js';
 import { staffRoom, emitToBoards } from '../sockets/rooms.js';
 
 /** Wrap every value so a client-supplied "$foo" is never read as a field path in a pipeline update. */
@@ -234,9 +235,13 @@ export async function createPaymentOrderEndpoint(req, res, next) {
 
     // Validate amount matches order/session
     let receipt;
+    let billCutoff;
     if (orderId) {
       const order = await Order.findOne({ _id: orderId, restaurantId }).lean();
       if (!order) return res.status(404).json({ error: 'Order not found' });
+      // Public endpoint: never let anyone restart payment on a paid order — the write
+      // below would otherwise put payment.status back to 'created' over a real payment.
+      if (order.payment?.status === 'paid') return res.status(409).json({ error: 'This order is already paid' });
 
       const expectedAmount = Math.round(order.total * 100); // paise
 
@@ -263,9 +268,40 @@ export async function createPaymentOrderEndpoint(req, res, next) {
     } else if (sessionId) {
       const session = await TableSession.findOne({ _id: sessionId, restaurantId, endedAt: null }).lean();
       if (!session) return res.status(404).json({ error: 'Session not found or already closed' });
+      if (session.payment?.status === 'paid') return res.status(409).json({ error: 'This bill is already paid' });
 
-      // Check for existing unpaid session payment
-      if (session.payment?.gatewayOrderId && session.payment?.status !== 'paid' && session.payment.amount === amount) {
+      // The amount is NEVER the client's: compute the table's bill exactly as the customer
+      // sees it (public session status -> customerBill.grandTotal, same computeSessionBill),
+      // over every live order in the session. A client-chosen amount let a ₹1 gateway
+      // order settle the whole table (security review 2026-10-11).
+      const sessionOrders = await Order.find({
+        restaurantId,
+        sessionId: session._id,
+        orderType: { $in: ['dine_in', 'counter'] },
+        status: { $ne: 'cancelled' },
+      }).select('items subtotal total appliedOffer createdAt').lean();
+      const billRestaurant = await Restaurant.findById(restaurantId).select('settings.gstRatePercent').lean();
+      const expectedSessionAmount = Math.round(
+        computeSessionBill(session, sessionOrders, billRestaurant?.settings?.gstRatePercent).grandTotal * 100,
+      );
+      if (!(expectedSessionAmount >= 100) || amount !== expectedSessionAmount) {
+        return res.status(400).json({ error: `Amount mismatch. Expected ₹${(expectedSessionAmount / 100).toFixed(2)}` });
+      }
+
+      // What this payment covers: exactly the orders summed above. Settlement marks the
+      // session's orders created at/before this cutoff, so it must be the newest order IN
+      // the bill — not "now" after the gateway call (an order placed in between would be
+      // marked paid without being in the amount).
+      billCutoff = sessionOrders.reduce((max, o) => (o.createdAt && o.createdAt > max ? o.createdAt : max), new Date(0));
+
+      // Reuse an existing unpaid session gateway order only while it covers the CURRENT bill,
+      // and re-point its cutoff at that bill (an equal amount can hide a different order set).
+      if (session.payment?.gatewayOrderId && session.payment?.status !== 'paid' && session.payment.amount === expectedSessionAmount) {
+        const re = await TableSession.updateOne(
+          { _id: session._id, restaurantId, 'payment.gatewayOrderId': session.payment.gatewayOrderId, 'payment.status': { $ne: 'paid' } },
+          { $set: { 'payment.gatewayOrderCreatedAt': billCutoff } },
+        );
+        if (re.matchedCount === 0) return res.status(409).json({ error: 'This bill is already paid' });
         return res.json({
           gatewayOrderId: session.payment.gatewayOrderId,
           amount: session.payment.amount,
@@ -288,8 +324,10 @@ export async function createPaymentOrderEndpoint(req, res, next) {
 
     // Store gateway order ID on the order/session
     if (orderId) {
-      await Order.updateOne(
-        { _id: orderId },
+      // Guarded: a payment that landed between our read and this write must never be
+      // overwritten back to 'created'.
+      const w = await Order.updateOne(
+        { _id: orderId, restaurantId, 'payment.status': { $ne: 'paid' } },
         {
           $set: {
             'payment.gatewayOrderId': result.gatewayOrderId,
@@ -301,18 +339,20 @@ export async function createPaymentOrderEndpoint(req, res, next) {
           $inc: { 'payment.attempts': 1 },
         }
       );
+      if (w.matchedCount === 0) return res.status(409).json({ error: 'This order is already paid' });
     } else if (sessionId) {
-      await TableSession.updateOne(
-        { _id: sessionId },
+      const w = await TableSession.updateOne(
+        { _id: sessionId, restaurantId, 'payment.status': { $ne: 'paid' } },
         {
           $set: {
             'payment.gatewayOrderId': result.gatewayOrderId,
-            'payment.gatewayOrderCreatedAt': new Date(),
+            'payment.gatewayOrderCreatedAt': billCutoff,
             'payment.amount': amount,
             'payment.method': restaurant.paymentConfig.activeGateway,
           },
         }
       );
+      if (w.matchedCount === 0) return res.status(409).json({ error: 'This bill is already paid' });
     }
 
     // For redirect-flow gateways (PhonePe v2), also return a QR of the redirectUrl
