@@ -72,14 +72,16 @@ const razorpayHandler = {
    * Live state of a Razorpay order. 'paid' means Razorpay collected the order's full
    * amount; anything else ('created', 'attempted') is still PENDING — a failed attempt
    * can be retried on the same order, so Razorpay has no terminal FAILED here.
-   * `amount` is what was collected, so the caller can refuse a mismatch.
+   * `amount` is the order's own amount, so the caller can refuse a mismatch.
    */
   async getStatus(config, { gatewayOrderId }) {
     const order = await razorpayGet(config, `/orders/${encodeURIComponent(gatewayOrderId)}`);
     if (order.status !== 'paid') return { state: 'PENDING', raw: order };
     const payments = await razorpayGet(config, `/orders/${encodeURIComponent(gatewayOrderId)}/payments`);
     const captured = (payments.items || []).find((p) => p.status === 'captured');
-    return { state: 'COMPLETED', amount: order.amount_paid, gatewayPaymentId: captured?.id, raw: order };
+    // `amount` is the order amount WE created it with: Razorpay marks it paid only once
+    // that is collected, and amount_paid can include a customer-borne convenience fee.
+    return { state: 'COMPLETED', amount: order.amount, gatewayPaymentId: captured?.id, raw: order };
   },
 };
 registerGateway('razorpay', razorpayHandler);

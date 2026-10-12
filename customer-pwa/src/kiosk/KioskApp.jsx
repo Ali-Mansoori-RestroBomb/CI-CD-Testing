@@ -663,6 +663,12 @@ export default function KioskApp({ mode = 'tablet' }) {
           const res = await verifyPayment(restaurantId, { orderId: ctx.orderId, gatewayOrderId, gatewayPaymentId, gatewaySignature });
           if (res?.paymentStatus === 'paid') confirmRef.current();
         } catch (err) {
+          if (err?.response?.status === 409 && err.response.data?.orderStatus === 'cancelled') {
+            stopSelfPayPoll();
+            selfPayCtxRef.current = null;
+            setSelfPay({ ...SELF_PAY_IDLE, active: true, phase: 'staff' });
+            return;
+          }
           // Razorpay took the money; the webhook or the poll (still running) confirms it.
           debug('KioskApp', 'self-pay verify failed; waiting on the status poll', err);
         }
@@ -674,7 +680,7 @@ export default function KioskApp({ mode = 'tablet' }) {
         setSelfPay((prev) => (prev.active && prev.phase === 'open' ? { ...prev, phase: 'dismissed' } : prev));
       },
     });
-  }, [openCheckout, closeCheckout, config, customer, mode, restaurantId]);
+  }, [openCheckout, closeCheckout, config, customer, mode, restaurantId, stopSelfPayPoll]);
 
   /**
    * The customer gave up paying (button, countdown, PhonePe QR timer). The server
@@ -687,24 +693,42 @@ export default function KioskApp({ mode = 'tablet' }) {
     if (!ctx) return;
     closeCheckout();
     setSelfPay((prev) => ({ ...prev, active: true, phase: 'resolving' }));
-    try {
-      const res = await abandonSelfPay(restaurantId, ctx.orderId, giveUp, ctx.clientToken);
-      if (res?.status === 'paid') { confirmRef.current(); return; }
+    const toCounter = () => {
       stopSelfPayPoll();
       selfPayCtxRef.current = null;
-      if (res?.status === 'counter') {
-        cart.clear();
-        setSelfPay(SELF_PAY_IDLE);
-        setPlacedOrder({ ...ctx.base, paid: false });
-        goTo('token');
-        return;
-      }
+      cart.clear();
+      setSelfPay(SELF_PAY_IDLE);
+      setPlacedOrder({ ...ctx.base, paid: false });
+      goTo('token');
+    };
+    const toCancelled = () => {
+      stopSelfPayPoll();
+      selfPayCtxRef.current = null;
       if (mode === 'phone') { updateOrderStatus(restaurantId, ctx.orderId, { status: 'cancelled' }); refreshMyOrders(); }
       setPlacedOrder(null);
       setSelfPay({ ...SELF_PAY_IDLE, active: true, phase: 'cancelled' });
+    };
+    try {
+      const res = await abandonSelfPay(restaurantId, ctx.orderId, giveUp, ctx.clientToken);
+      if (res?.status === 'paid') { confirmRef.current(); return; }
+      if (res?.status === 'counter') { toCounter(); return; }
+      toCancelled();
     } catch (err) {
       debug('KioskApp', 'self-pay give-up failed', err);
-      setSelfPay((prev) => ({ ...prev, phase: 'error' }));
+      const data = err?.response?.status === 409 ? err.response.data : null;
+      // 409: the server already resolved it (an earlier give-up whose answer was
+      // lost) or took money it could not match. Show what really happened.
+      if (data?.paymentReceived) {
+        stopSelfPayPoll();
+        selfPayCtxRef.current = null;
+        setSelfPay({ ...SELF_PAY_IDLE, active: true, phase: 'staff' });
+      } else if (data?.orderStatus === 'cancelled') {
+        toCancelled();
+      } else if (data?.orderStatus) {
+        toCounter();
+      } else {
+        setSelfPay((prev) => ({ ...prev, phase: 'error' }));
+      }
     }
   }, [closeCheckout, restaurantId, giveUp, stopSelfPayPoll, cart, goTo, mode, refreshMyOrders]);
 
@@ -1055,6 +1079,7 @@ export default function KioskApp({ mode = 'tablet' }) {
             onRetry={handleSelfPayRetry}
             onGiveUp={handleSelfPayGiveUp}
             onBackToCart={handleSelfPayBackToCart}
+            onDone={resetToAttract}
           />
         );
       } else {

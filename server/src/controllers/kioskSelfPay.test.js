@@ -99,6 +99,15 @@ describe('kiosk self-pay (Razorpay)', () => {
       assert.equal(after.status, 'received');
     });
 
+    test('a customer-borne convenience fee (amount_paid above the order amount) still confirms', async () => {
+      const r = await mkRestaurant();
+      const o = await mkOrder(r);
+      rz.order = { id: 'order_RZ1', amount: 17000, amount_paid: 17400, status: 'paid' };
+      rz.payments = [{ id: 'pay_FEE', status: 'captured', amount: 17400 }];
+      const out = await call(ctrl.confirmPaymentStatus, r, { orderId: String(o._id) });
+      assert.equal(out.body.status, 'paid');
+    });
+
     test('POST /payments/status refuses to mark paid when Razorpay collected a different amount', async () => {
       const r = await mkRestaurant();
       const o = await mkOrder(r);
@@ -180,6 +189,30 @@ describe('kiosk self-pay (Razorpay)', () => {
       assert.equal(after.status, 'received');
       assert.equal(after.payment.status, 'paid');
       assert.equal(after.payment.gatewayPaymentId, 'pay_LATE');
+    });
+
+    test('gateway says PAID but the amount does not match: never cancelled, staff must check (409)', async () => {
+      const r = await mkRestaurant();
+      const o = await mkOrder(r);
+      rz.order = { id: 'order_RZ1', amount: 100, amount_paid: 100, status: 'paid' };
+      const out = await call(ctrl.abandonSelfPay, r, { orderId: String(o._id), action: 'cancel', clientToken: TOKEN });
+      assert.equal(out.code, 409);
+      assert.equal(out.body.paymentReceived, true);
+      const after = await Order.findById(o._id).lean();
+      assert.equal(after.status, 'payment_pending');
+    });
+
+    test('a verified payment on an order already CANCELLED is recorded but not reported as a successful order', async () => {
+      const r = await mkRestaurant();
+      const o = await mkOrder(r);
+      await call(ctrl.abandonSelfPay, r, { orderId: String(o._id), action: 'cancel', clientToken: TOKEN });
+      const gatewaySignature = crypto.createHmac('sha256', 'sek').update('order_RZ1|pay_LATE2').digest('hex');
+      const out = await call(ctrl.verifyPayment, r, { orderId: String(o._id), gatewayOrderId: 'order_RZ1', gatewayPaymentId: 'pay_LATE2', gatewaySignature });
+      assert.equal(out.code, 409);
+      assert.equal(out.body.orderStatus, 'cancelled');
+      const after = await Order.findById(o._id).lean();
+      assert.equal(after.payment.status, 'paid');
+      assert.equal(after.status, 'cancelled');
     });
 
     test('an order already paid (webhook won) answers paid and is left alone', async () => {
@@ -304,6 +337,7 @@ describe('kiosk self-pay (Razorpay)', () => {
       assert.equal(settled.punched, false);
       const after = await Order.findById(o._id).lean();
       assert.equal(after.payment.method, 'razorpay');
+      assert.equal(after.paymentMethod, 'online', 'drawer/reports read paymentMethod: bank money must not count as cash');
       assert.equal(after.payment.gatewayPaymentId, 'pay_HOOK');
     });
   });

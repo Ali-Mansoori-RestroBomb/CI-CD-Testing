@@ -243,6 +243,61 @@ describe('KioskApp — Razorpay "Pay now"', () => {
     expect(screen.queryByTestId('kiosk-token-screen')).toBeNull();
   });
 
+  it('the error screen never offers a second payment (the server may already have resolved the order)', async () => {
+    abandonSelfPayMock.mockRejectedValue(new Error('timeout'));
+    await driveToPayment();
+    await waitFor(() => expect(openCheckoutMock).toHaveBeenCalled());
+    await act(async () => { checkoutOpts().onFailure('Payment cancelled'); });
+    fireEvent.click(screen.getByTestId('kiosk-pay-give-up'));
+    await screen.findByTestId('kiosk-pay-error');
+    expect(screen.queryByTestId('kiosk-pay-error-pay')).toBeNull();
+    expect(screen.queryByTestId('kiosk-pay-retry')).toBeNull();
+  });
+
+  const conflict = (data) => Object.assign(new Error('409'), { response: { status: 409, data } });
+
+  it('give-up answered 409 "already cancelled" (an earlier answer was lost) shows the cancelled screen', async () => {
+    abandonSelfPayMock.mockRejectedValue(conflict({ orderStatus: 'cancelled' }));
+    await driveToPayment();
+    await waitFor(() => expect(openCheckoutMock).toHaveBeenCalled());
+    await act(async () => { checkoutOpts().onFailure('Payment cancelled'); });
+    fireEvent.click(screen.getByTestId('kiosk-pay-give-up'));
+    expect(await screen.findByTestId('kiosk-pay-cancelled')).toBeInTheDocument();
+  });
+
+  it('give-up answered 409 "already sent to the kitchen" shows the unpaid token', async () => {
+    kioskConfig.paymentMode = 'both';
+    abandonSelfPayMock.mockRejectedValue(conflict({ orderStatus: 'received' }));
+    await driveToPayment();
+    fireEvent.click(await screen.findByTestId('kiosk-payment-self'));
+    await waitFor(() => expect(openCheckoutMock).toHaveBeenCalled());
+    await act(async () => { checkoutOpts().onFailure('Payment cancelled'); });
+    fireEvent.click(screen.getByTestId('kiosk-pay-give-up'));
+    await screen.findByTestId('kiosk-token-screen');
+    expect(screen.getByTestId('kiosk-token-unpaid')).toBeInTheDocument();
+  });
+
+  it('money taken that the server could not match sends the customer to the counter, no token', async () => {
+    abandonSelfPayMock.mockRejectedValue(conflict({ paymentReceived: true }));
+    await driveToPayment();
+    await waitFor(() => expect(openCheckoutMock).toHaveBeenCalled());
+    await act(async () => { checkoutOpts().onFailure('Payment cancelled'); });
+    fireEvent.click(screen.getByTestId('kiosk-pay-give-up'));
+    expect(await screen.findByTestId('kiosk-pay-staff')).toBeInTheDocument();
+    expect(screen.queryByTestId('kiosk-token-screen')).toBeNull();
+  });
+
+  it('a payment verified on an order that was already cancelled shows "show this at the counter", not a paid token', async () => {
+    verifyPaymentMock.mockRejectedValue(conflict({ orderStatus: 'cancelled', paymentStatus: 'paid' }));
+    await driveToPayment();
+    await waitFor(() => expect(openCheckoutMock).toHaveBeenCalled());
+    await act(async () => {
+      await checkoutOpts().onSuccess({ gatewayOrderId: 'order_RZ1', gatewayPaymentId: 'pay_1', gatewaySignature: 'sig' });
+    });
+    expect(await screen.findByTestId('kiosk-pay-staff')).toBeInTheDocument();
+    expect(screen.queryByTestId('kiosk-token-screen')).toBeNull();
+  });
+
   it('phone kiosk follows the counter-QR payment setting, not the tablet one', async () => {
     kioskConfig.paymentMode = 'counter';
     kioskConfig.selfOrderPaymentMode = 'online';

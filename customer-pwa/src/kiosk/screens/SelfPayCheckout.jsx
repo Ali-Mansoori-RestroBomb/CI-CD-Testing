@@ -8,7 +8,11 @@
  *                gives up on their own after `countdownSeconds`, so a walked-away
  *                customer never leaves the tablet (or their order) stuck.
  * - 'resolving'  the give-up is being recorded on the server.
- * - 'error'      the give-up could not be recorded: retry it, never a fake token.
+ * - 'error'      the give-up could not be recorded: retry the give-up, never a fake
+ *                token, and never a second payment (the server may already have
+ *                resolved the order).
+ * - 'staff'      money was taken but the order is not a normal paid order (amount
+ *                mismatch, or paid after it was cancelled): show it at the counter.
  * - 'cancelled'  the order was cancelled (or the payment never started): back to
  *                the cart, which still holds the items.
  *
@@ -45,6 +49,7 @@ export default function SelfPayCheckout({
   onRetry,
   onGiveUp,
   onBackToCart,
+  onDone,
 }) {
   const giveUpLabel = giveUpAction === 'counter' ? 'Pay at counter instead' : 'Cancel order';
   const [secondsLeft, setSecondsLeft] = useState(countdownSeconds);
@@ -111,24 +116,33 @@ export default function SelfPayCheckout({
       <Shell testId="kiosk-pay-error">
         <p className="text-2xl font-extrabold text-gray-900">Something went wrong</p>
         <p className="max-w-md text-base text-gray-600">We could not update your order. Please try again.</p>
-        <div className="flex w-full max-w-md flex-col gap-3">
-          <button
-            type="button"
-            data-testid="kiosk-pay-error-retry"
-            onClick={onGiveUp}
-            className="min-h-[56px] rounded-2xl bg-primary-600 text-lg font-extrabold text-white shadow-widget active:scale-95"
-          >
-            {giveUpLabel}
-          </button>
-          <button
-            type="button"
-            data-testid="kiosk-pay-error-pay"
-            onClick={onRetry}
-            className="min-h-[48px] rounded-2xl text-base font-semibold text-gray-600 underline"
-          >
-            Try paying again
-          </button>
-        </div>
+        <button
+          type="button"
+          data-testid="kiosk-pay-error-retry"
+          onClick={onGiveUp}
+          className="min-h-[56px] w-full max-w-md rounded-2xl bg-primary-600 text-lg font-extrabold text-white shadow-widget active:scale-95"
+        >
+          {giveUpLabel}
+        </button>
+      </Shell>
+    );
+  }
+
+  if (phase === 'staff') {
+    return (
+      <Shell testId="kiosk-pay-staff">
+        <p className="text-2xl font-extrabold text-gray-900">Payment received</p>
+        <p className="max-w-md text-base text-gray-600">
+          Your payment needs a quick check. Please show this screen at the counter.
+        </p>
+        <button
+          type="button"
+          data-testid="kiosk-pay-staff-done"
+          onClick={onDone}
+          className="min-h-[56px] rounded-2xl border border-gray-300 bg-white px-8 text-lg font-bold text-gray-800 active:scale-95"
+        >
+          Done
+        </button>
       </Shell>
     );
   }
