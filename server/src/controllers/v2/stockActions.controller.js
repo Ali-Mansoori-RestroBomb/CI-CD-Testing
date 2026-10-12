@@ -2,7 +2,7 @@ import Ingredient from '../../models/v2/Ingredient.js';
 import Recipe from '../../models/v2/Recipe.js';
 import { applyStockChange } from '../../services/v2/stockLedger.service.js';
 import { assertRestaurantMatch } from './stock.controller.js';
-import { toBaseQuantity } from '../../utils/unitConvert.js';
+import { toBaseQuantity, canConvertUnit } from '../../utils/unitConvert.js';
 import { WASTE_REASONS } from '../../services/v2/wasteReason.js';
 
 const round3 = (n) => Math.round((Number(n) || 0) * 1000) / 1000;
@@ -127,6 +127,9 @@ export async function addStock(req, res, next) {
     // ingredient. Missing units are exactly the legacy stockLink bug that
     // deducted 1 kg per sale, so an absent unit means "the stock unit", never
     // "whatever number you typed".
+    // A unit the converter cannot map onto the stock unit would be counted at
+    // factor 1 — 2 kg typed against a g ingredient would add 2 g.
+    if (!canConvertUnit(req.body?.unit, ing.unit)) return bad(res, `"${req.body.unit}" does not convert to ${ing.unit}`);
     const delta = round3(toBaseQuantity(entered, req.body?.unit || ing.unit, ing.unit));
     if (!Number.isFinite(delta) || delta <= 0) return bad(res, 'That quantity does not convert to ' + ing.unit);
 
@@ -214,6 +217,7 @@ export async function wasteStock(req, res, next) {
     if (!ing) return res.status(404).json({ error: 'Ingredient not found' });
 
     // Same "absent unit means the stock unit" rule as addStock — see its comment.
+    if (!canConvertUnit(req.body?.unit, ing.unit)) return bad(res, `"${req.body.unit}" does not convert to ${ing.unit}`);
     const amount = round3(toBaseQuantity(entered, req.body?.unit || ing.unit, ing.unit));
     if (!Number.isFinite(amount) || amount <= 0) return bad(res, 'That quantity does not convert to ' + ing.unit);
 

@@ -123,6 +123,30 @@ describe('createIngredientHandler', () => {
 });
 
 describe('updateIngredient', () => {
+  it('(u1) refuses a real unit change once a recipe uses the ingredient — quantities would be misread', async () => {
+    const ing = await Ingredient.create({ restaurantId: RID, name: 'Rice', unit: 'kg' });
+    await Recipe.create({ restaurantId: RID, scope: 'item', match: 'dish', lines: [{ ingredientId: ing._id, qty: 0.2, unit: 'kg' }] });
+    for (const unit of ['g', 'piece']) {
+      const res = mockRes();
+      await ctrl.updateIngredient(mockReq({ params: { ingredientId: String(ing._id) }, body: { unit } }), res, (e) => { throw e; });
+      assert.equal(res.statusCode, 400, unit);
+    }
+    assert.equal((await Ingredient.findById(ing._id).lean()).unit, 'kg');
+  });
+
+  it('(u2) a spelling change, or any change on an unused ingredient, is allowed', async () => {
+    const used = await Ingredient.create({ restaurantId: RID, name: 'Rice', unit: 'kg' });
+    await Recipe.create({ restaurantId: RID, scope: 'item', match: 'dish', lines: [{ ingredientId: used._id, qty: 0.2 }] });
+    const unused = await Ingredient.create({ restaurantId: RID, name: 'Salt', unit: 'kg' });
+    const r1 = mockRes();
+    await ctrl.updateIngredient(mockReq({ params: { ingredientId: String(used._id) }, body: { unit: 'Kgs' } }), r1, (e) => { throw e; });
+    assert.equal(r1.statusCode, 200);
+    const r2 = mockRes();
+    await ctrl.updateIngredient(mockReq({ params: { ingredientId: String(unused._id) }, body: { unit: 'g' } }), r2, (e) => { throw e; });
+    assert.equal(r2.statusCode, 200);
+    assert.equal((await Ingredient.findById(unused._id).lean()).unit, 'g');
+  });
+
   it('(f) the three new v2 fields are editable', async () => {
     const ing = await Ingredient.create({ restaurantId: RID, name: 'Onion', unit: 'kg' });
     const res = mockRes();

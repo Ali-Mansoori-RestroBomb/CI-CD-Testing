@@ -1,6 +1,9 @@
 import mongoose from 'mongoose';
 import Restaurant from '../models/Restaurant.js';
 import MenuItem from '../models/MenuItem.js';
+import IngredientV2 from '../models/v2/Ingredient.js';
+import RecipeV2 from '../models/v2/Recipe.js';
+import { canConvertUnit } from '../utils/unitConvert.js';
 import { __clearFlagCache } from '../services/v2/inventoryFlag.js';
 import { recomputeWholeMenuV2 } from '../services/v2/recomputeAvailability.js';
 import { applyAutoAvailability, emitAvailabilityChange } from '../services/stockMutator.service.js';
@@ -101,9 +104,40 @@ export async function setInventoryV2Flag(restaurantId, enabled, opts = {}) {
     previous,
     clearedSoldOut,
     recomputed,
+    // Lines the migration copied verbatim whose unit the engine counts at factor 1.
+    // Reported, not refused: the recipe editor that fixes them only opens once
+    // the flag is on. Fix every one before the outlet's next sale.
+    unitMismatches: enabled ? await findUnitMismatches(rid) : [],
     // Whether the menu change above actually reached anyone. See the CLI block.
     announced: !!getIO(),
   };
+}
+
+/**
+ * Every recipe line at this outlet whose unit cannot convert to its
+ * ingredient's stock unit. saveRecipe refuses these now, but migrated rules
+ * were copied from legacy without that check, and the deduction engine
+ * (toBaseQuantity) counts such a line at factor 1 — "500 g" of a piece
+ * ingredient takes out 500 pieces per sale.
+ *
+ * @returns {Promise<Array<{ scope: string, match: string, ingredient: string, lineUnit: string, stockUnit: string }>>}
+ */
+export async function findUnitMismatches(restaurantId) {
+  const rid = new mongoose.Types.ObjectId(String(restaurantId));
+  const [rules, ings] = await Promise.all([
+    RecipeV2.find({ restaurantId: rid }).select('scope match lines.ingredientId lines.unit').lean(),
+    IngredientV2.find({ restaurantId: rid }).select('name unit').lean(),
+  ]);
+  const byId = new Map(ings.map((i) => [String(i._id), i]));
+  const out = [];
+  for (const r of rules) {
+    for (const l of r.lines || []) {
+      const ing = byId.get(String(l.ingredientId));
+      if (!ing || canConvertUnit(l.unit, ing.unit)) continue;
+      out.push({ scope: r.scope, match: r.match, ingredient: ing.name, lineUnit: l.unit, stockUnit: ing.unit });
+    }
+  }
+  return out;
 }
 
 /**
@@ -221,6 +255,10 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     console.log(`\nREFUSED — the flag was not set.\n\n${result.reason}`);
     await mongoose.disconnect();
     process.exit(1);
+  }
+  if (result.unitMismatches?.length) {
+    console.log(`\nWARNING — ${result.unitMismatches.length} recipe line(s) use a unit that does not convert and will be MISCOUNTED on every sale until fixed in Inventory → Recipes:`);
+    for (const m of result.unitMismatches) console.log(`  ${m.scope} ${m.match}: ${m.ingredient} — line in "${m.lineUnit}", stock in "${m.stockUnit}"`);
   }
   console.log(result.enabled
     ? `\nOutlet is now on inventory v2. The migration script will refuse to re-run against it.\n${result.clearedSoldOut} dish(es) carrying a stale "sold out" mark from the legacy counter were put back on the menu; manual holds were left alone.\nThe whole menu was then re-derived from the v2 rules: ${result.recomputed} dish(es) changed.`

@@ -7,7 +7,7 @@ const FAMILIES = [
 ];
 export function normalizeUnit(u) {
   const s = String(u || '').trim().toLowerCase();
-  for (const f of FAMILIES) { if (f.aliases.includes(s)) return f.base; if (s in f.sub) return s; }
+  for (const f of FAMILIES) { if (f.aliases.includes(s)) return f.base; if (Object.hasOwn(f.sub, s)) return s; }
   return s;
 }
 function familyOf(baseUnit) {
@@ -21,7 +21,7 @@ export function toBaseQuantity(quantity, entryUnit, baseUnit) {
   const en = String(entryUnit || '').trim().toLowerCase();
   if (!fam || !en) return q;                       // no family / no entry unit → as-is
   if (en === fam.base || fam.aliases.includes(en)) return q; // entry == base
-  if (en in fam.sub) return q * fam.sub[en];       // known sub-unit
+  if (Object.hasOwn(fam.sub, en)) return q * fam.sub[en]; // known sub-unit
   // Unknown unit for this base (e.g. "g" against a "piece" ingredient — a data
   // mismatch). Warn ONCE per unit-pair so it doesn't flood the logs on every recompute.
   const _k = `${en}|${normalizeUnit(baseUnit)}`;
@@ -46,7 +46,7 @@ export function entryUnitOptions(baseUnit) {
 // Family for ANY unit — base, alias, OR sub-unit like 'g' (FAMILIES is in scope).
 function _familyForUnit(u) {
   const s = normalizeUnit(u);
-  return FAMILIES.find((f) => f.base === s || f.aliases.includes(s) || s in f.sub) || null;
+  return FAMILIES.find((f) => f.base === s || f.aliases.includes(s) || Object.hasOwn(f.sub, s)) || null;
 }
 // Factor to multiply a quantity in unit u by to get the family-base amount (g→0.001).
 function _factorToBase(u) {
@@ -54,7 +54,7 @@ function _factorToBase(u) {
   if (!fam) return null;
   const s = normalizeUnit(u);
   if (fam.base === s || fam.aliases.includes(s)) return 1;
-  if (s in fam.sub) return fam.sub[s];
+  if (Object.hasOwn(fam.sub, s)) return fam.sub[s];
   return null;
 }
 // Purchase-entry unit choices for an ingredient's stock unit — both the sub-unit
@@ -74,4 +74,27 @@ export function convertQuantity(quantity, fromUnit, toUnit) {
   const tf = _factorToBase(toUnit);
   if (ff == null || tf == null || !tf || _familyForUnit(fromUnit) !== _familyForUnit(toUnit)) return q;
   return Math.round((q * ff / tf) * 1e6) / 1e6; // strip float noise (2/0.001 !== 2000 exactly)
+}
+// True when toBaseQuantity counts `entryUnit` correctly against a `baseUnit`
+// stock — the base itself, or a unit of the base's family (g/kg on kg). A stock
+// unit with no family (g, ml, dozen, packet…) only accepts itself or a
+// same-factor synonym (gram for g): anything else falls through to factor 1
+// and is miscounted silently — "1 kg" of a g ingredient deducts 1 g, "500 g"
+// of a piece ingredient deducts 500 pieces. Blank means "the stock unit".
+export function canConvertUnit(entryUnit, baseUnit) {
+  const en = String(entryUnit || '').trim().toLowerCase();
+  if (!en) return true;
+  const fam = familyOf(baseUnit);
+  if (fam) return en === fam.base || fam.aliases.includes(en) || Object.hasOwn(fam.sub, en);
+  const b = String(baseUnit || '').trim().toLowerCase();
+  if (en === b) return true;
+  const fe = _familyForUnit(en);
+  return !!fe && fe === _familyForUnit(b) && _factorToBase(en) != null && _factorToBase(en) === _factorToBase(b);
+}
+// True when switching a stock unit from `fromUnit` to `toUnit` changes nothing a
+// number means — the same unit spelled differently (kg/Kgs, g/gram). Anything
+// else re-reads every stored quantity, recipe line and stock figure in new units.
+export function sameUnit(fromUnit, toUnit) {
+  return canConvertUnit(toUnit, fromUnit) && canConvertUnit(fromUnit, toUnit)
+    && toBaseQuantity(1, toUnit, fromUnit) === 1;
 }
