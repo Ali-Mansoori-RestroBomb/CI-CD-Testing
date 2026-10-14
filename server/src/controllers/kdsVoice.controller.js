@@ -1,5 +1,6 @@
 import { routeUtterance } from '../services/voice/voiceRouter.js';
 import { buildCallout } from '../services/voice/callout.js';
+import { surfaceForRole } from '../services/voice/surfaceForRole.js';
 
 /**
  * Voice endpoints. STT + intent only — the CLIENT applies the command via the existing
@@ -24,7 +25,10 @@ export function makeKdsVoiceController({ stt, tts, loadOrder, loadVoiceSettings 
       const audio = req.body; // Buffer (express.raw audio/wav)
       if (!audio || !audio.length) return res.status(400).json({ error: 'audio required' });
       const { transcript } = await stt.transcribe(audio, { filename: 'utt.wav', contentType: 'audio/wav' });
-      const route = routeUtterance(transcript);
+      // C3: the speaker's role picks the grammar, not this endpoint. 'kitchen' is only
+      // the fallback for a role C3 does not name (a custom role).
+      const surface = surfaceForRole(req.user?.role, { fallback: 'kitchen' });
+      const route = routeUtterance(transcript, { surface });
       res.json({ transcript, kind: route.kind, intent: route.kind === 'command' ? route.intent : null });
     } catch (err) {
       next(err);

@@ -14,7 +14,8 @@ const loadVoiceSettings = (rid) =>
   Restaurant.findById(rid).select('settings.fastPos').lean()
     .then((r) => ({ enabled: r?.settings?.fastPos?.voiceEnabled !== false }));
 
-const logMiss = (rid, m) => VoiceMiss.create({ restaurantId: rid, surface: 'floor', ...m });
+// The controller tags every miss with the speaker's surface (C3), so nothing is hardcoded here.
+const logMiss = (rid, m) => VoiceMiss.create({ restaurantId: rid, ...m });
 
 /** "ho gaya" to a question Chotu asked this person → the spine. Null when not an answer. */
 async function dialogReply({ staffId, transcript }) {

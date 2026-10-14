@@ -6,14 +6,19 @@ import Order from '../models/Order.js';
 import MenuItem from '../models/MenuItem.js';
 import { buildMenuIndex } from '../services/voice/menuIndex.js';
 import { intentToAction } from '../services/voice/intentToAction.js';
+import { surfaceForRole } from '../services/voice/surfaceForRole.js';
 
 /**
- * POS floor voice. STT → deterministic route (surface:'floor') → menu resolution →
- * action descriptor. The CLIENT applies the action via the existing cart/punch handlers.
- * Misses/ambiguities are logged for the per-restaurant learning loop. TTS-out is NOT
- * here — it reuses the Sling floor bubble's speakLine (POST /floor/voice/speak).
+ * POS floor voice. STT → deterministic route (surface from the speaker's role, C3) →
+ * menu resolution → action descriptor. The CLIENT applies the action via the existing
+ * cart/punch handlers. Misses/ambiguities are logged for the per-restaurant learning
+ * loop. TTS-out is NOT here — it reuses the Sling floor bubble's speakLine (POST /floor/voice/speak).
  */
 export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMiss, llm = null, promoter = null, dialogReply = null }) {
+  // C3: the speaker's role picks the grammar. The endpoint's own surface is only
+  // the fallback for a role C3 does not name (a custom role).
+  const speakerSurface = (req) => surfaceForRole(req.user?.role, { fallback: 'floor' });
+
   function assertTenant(req, res) {
     if (String(req.user?.restaurantId) !== String(req.params.restaurantId)) {
       res.status(403).json({ error: 'Forbidden' });
@@ -25,6 +30,7 @@ export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMi
   async function postUtterance(req, res, next) {
     try {
       if (!assertTenant(req, res)) return;
+      const surface = speakerSurface(req);
       const settings = await loadVoiceSettings(req.params.restaurantId);
       if (settings && settings.enabled === false) return res.status(403).json({ error: 'Voice disabled' });
       const audio = req.body;
@@ -46,7 +52,7 @@ export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMi
         }
       }
 
-      const route = routeUtterance(transcript, { surface: 'floor' });
+      const route = routeUtterance(transcript, { surface });
 
       // "Table 4 ka order kahan hai" — answered here rather than dispatched as an
       // action, because it changes nothing. Saves the captain the walk to the pass,
@@ -104,7 +110,7 @@ export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMi
         // "table 4 pe do cappuccino add kar do" — open the table AND carry the order
         // as a nested `then` action; the client dispatches it once the screen mounts.
         if (r.intent === 'open_table' && r.thenText) {
-          const then = await resolveRoute(routeUtterance(r.thenText, { surface: 'floor' }));
+          const then = await resolveRoute(routeUtterance(r.thenText, { surface }));
           const act = { action: 'open_table', table: r.table };
           if (then.action && then.action !== 'none') act.then = then;
           return act;
@@ -136,7 +142,7 @@ export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMi
       if (missed(action)) {
         const sentences = String(transcript).split(/[.!?]/).map((x) => x.trim()).filter(Boolean);
         if (sentences.length > 1) {
-          const retry = await resolveRoute(routeUtterance(sentences[sentences.length - 1], { surface: 'floor' }));
+          const retry = await resolveRoute(routeUtterance(sentences[sentences.length - 1], { surface }));
           if (!missed(retry)) action = retry;
         }
       }
@@ -145,6 +151,7 @@ export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMi
       const FILLER_ONLY = /^\s*(haan|haa|ha|han|haanji|ok|okay|yes|hmm+|pakka|theek(\s+hai)?)\s*[.!]?\s*$/i;
       if (action.action === 'clarify' && !FILLER_ONLY.test(transcript)) {
         await logMiss(req.params.restaurantId, {
+          surface,
           transcript,
           itemPhrase: action.phrase || route.itemPhrase || '',
           outcome: action.reason === 'ambiguous_item' ? 'ambiguous' : 'miss',
@@ -153,7 +160,7 @@ export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMi
       }
       if (action.action === 'add_multi') {
         for (const ln of action.lines.filter((l) => l.clarify)) {
-          await logMiss(req.params.restaurantId, { transcript, itemPhrase: ln.phrase || '', outcome: 'miss', candidates: ln.candidates || [] }).catch(() => {});
+          await logMiss(req.params.restaurantId, { surface, transcript, itemPhrase: ln.phrase || '', outcome: 'miss', candidates: ln.candidates || [] }).catch(() => {});
         }
       }
 
@@ -177,6 +184,7 @@ export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMi
           if (parsed.lines.length === 1 && route.itemPhrase) {
             const phrase = promoter ? promoter.norm(route.itemPhrase) : route.itemPhrase;
             await logMiss(req.params.restaurantId, {
+              surface,
               transcript, itemPhrase: phrase, outcome: 'corrected', chosenItemId: parsed.lines[0].itemId,
             }).catch(() => {});
             if (promoter) await promoter.maybePromote(req.params.restaurantId, parsed.lines[0].itemId, phrase).catch(() => {});
@@ -193,16 +201,17 @@ export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMi
   async function postCorrection(req, res, next) {
     try {
       if (!assertTenant(req, res)) return;
+      const surface = speakerSurface(req);
       const { transcript = '', itemPhrase = '', chosenItemId } = req.body || {};
       // Derive a clean phrase when the client didn't send one (variant-picker/suggestion
       // corrections pass the raw transcript) — the parsed itemPhrase is the alias seed.
       let phrase = itemPhrase;
       if (!phrase && transcript) {
-        const r = routeUtterance(transcript, { surface: 'floor' });
+        const r = routeUtterance(transcript, { surface });
         phrase = r.itemPhrase || '';
       }
       if (promoter && phrase) phrase = promoter.norm(phrase);
-      await logMiss(req.params.restaurantId, { transcript, itemPhrase: phrase, outcome: 'corrected', chosenItemId }).catch(() => {});
+      await logMiss(req.params.restaurantId, { surface, transcript, itemPhrase: phrase, outcome: 'corrected', chosenItemId }).catch(() => {});
       let promoted = null;
       if (promoter && phrase && chosenItemId) {
         promoted = await promoter.maybePromote(req.params.restaurantId, chosenItemId, phrase).catch(() => null);
