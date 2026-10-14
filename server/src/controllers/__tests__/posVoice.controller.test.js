@@ -226,3 +226,67 @@ test('C3: a miss is logged under the resolved surface', async () => {
   await mk('coffee', sink).postUtterance(req, res, () => {});
   assert.equal(sink[0].surface, 'floor');
 });
+
+// C9 — scope.js gates every ask and command before the handler acts.
+import { makeScopeGate } from '../../services/chotu/voiceGate.js';
+
+function gated(transcript, { audits = [], llmCalls = [], restaurant = { plan: { tier: 'growth', isActive: true } } } = {}) {
+  return makePosVoiceController({
+    stt: { transcribe: async () => ({ transcript }) },
+    loadMenu: async () => MENU,
+    loadVoiceSettings: async () => ({ enabled: true }),
+    logMiss: async () => {},
+    llm: { parse: async (t) => { llmCalls.push(t); return null; } },
+    scopeGate: makeScopeGate({ loadRestaurant: async () => restaurant, audit: async (row) => { audits.push(row); } }),
+  });
+}
+const as = (role, modulePerms) => {
+  const r = reqres();
+  Object.assign(r.req.user, { role, id: 'staff1', ...(modulePerms ? { modulePerms } : {}) });
+  return r;
+};
+
+test('C9: captain "Aaj kitna sale hua?" is refused with a redirect, no number, and audited', async () => {
+  const audits = [];
+  const { req, res, get } = as('captain');
+  await gated('Aaj kitna sale hua?', { audits }).postUtterance(req, res, () => {});
+  const p = get().payload;
+  assert.equal(p.kind, 'refused');
+  assert.equal(p.action.action, 'speak');
+  assert.match(p.speak, /manager se pooch/);
+  assert.doesNotMatch(p.speak, /\d/);
+  assert.equal(audits.length, 1);
+  assert.equal(audits[0].domain, 'sales');
+  assert.equal(audits[0].role, 'captain');
+  assert.equal(audits[0].kind, 'ask');
+});
+
+test('C9: manager "Aaj kitna sale hua?" is not refused', async () => {
+  const audits = [];
+  const { req, res, get } = as('manager');
+  await gated('Aaj kitna sale hua?', { audits }).postUtterance(req, res, () => {});
+  assert.notEqual(get().payload.kind, 'refused');
+  assert.equal(audits.length, 0);
+});
+
+test('C9: captain menu question passes the gate', async () => {
+  const { req, res, get } = as('captain');
+  await gated('Spicy mein kya accha hai?').postUtterance(req, res, () => {});
+  assert.notEqual(get().payload.kind, 'refused');
+});
+
+test('C9: a custom role without punch never reaches the LLM fallback', async () => {
+  const llmCalls = [];
+  const audits = [];
+  const { req, res, get } = as('custom', ['orders:view']);
+  await gated('ek barbeque wala', { llmCalls, audits }).postUtterance(req, res, () => {});
+  assert.equal(get().payload.kind, 'refused');
+  assert.equal(audits[0].kind, 'intent');
+  assert.equal(llmCalls.length, 0);
+});
+
+test('C9: a captain still punches orders', async () => {
+  const { req, res, get } = as('captain');
+  await gated('do cutting').postUtterance(req, res, () => {});
+  assert.equal(get().payload.action.action, 'add_line');
+});

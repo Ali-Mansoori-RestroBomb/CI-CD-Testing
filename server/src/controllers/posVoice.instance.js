@@ -6,6 +6,8 @@ import { createLlmFallback } from '../services/voice/llmFallback.js';
 import { createAliasPromoter } from '../services/voice/aliasPromoter.js';
 import { makePosVoiceController } from './posVoice.controller.js';
 import { replyIntent } from '../services/voice/dialog/replyIntent.js';
+import ChotuScopeAudit from '../models/ChotuScopeAudit.js';
+import { makeScopeGate } from '../services/chotu/voiceGate.js';
 
 const loadMenu = (rid) =>
   MenuItem.find({ restaurantId: rid }).select('_id name category priceVariants aliases').lean();
@@ -29,6 +31,12 @@ async function dialogReply({ staffId, transcript }) {
   return state?.phase === 'answered' ? { questionId: state.id, about: state.about } : null;
 }
 
+// C9: the fields scope.js judges plan reach and flags from.
+const scopeGate = makeScopeGate({
+  loadRestaurant: (rid) => Restaurant.findById(rid).select('plan settings.smartFeatures flags').lean(),
+  audit: (row) => ChotuScopeAudit.create(row),
+});
+
 let controller;
 try {
   // translit (NOT codemix) — Phase A: codemix returns native script the grammar can't match.
@@ -36,7 +44,7 @@ try {
   const llm = createLlmFallback(); // null without an OPENAI/ANTHROPIC/CLAUDE key → tier off
   if (llm) console.log(`[pos-voice] LLM fallback active (${llm.provider})`);
   const promoter = createAliasPromoter({ VoiceMiss, MenuItem });
-  controller = makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMiss, llm, promoter, dialogReply });
+  controller = makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMiss, llm, promoter, dialogReply, scopeGate });
 } catch (err) {
   console.warn('[pos-voice] disabled:', err.message);
   const unavailable = (req, res) => res.status(503).json({ error: 'Voice not configured (SARVAM_API_KEY missing)' });

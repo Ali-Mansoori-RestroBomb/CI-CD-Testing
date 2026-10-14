@@ -6,7 +6,7 @@ import { surfaceForRole } from '../services/voice/surfaceForRole.js';
  * Voice endpoints. STT + intent only — the CLIENT applies the command via the existing
  * updateStatus path (full side-effects). Callout returns spoken next-item audio.
  */
-export function makeKdsVoiceController({ stt, tts, loadOrder, loadVoiceSettings }) {
+export function makeKdsVoiceController({ stt, tts, loadOrder, loadVoiceSettings, scopeGate = null }) {
   function assertTenant(req, res) {
     if (String(req.user?.restaurantId) !== String(req.params.restaurantId)) {
       res.status(403).json({ error: 'Forbidden' });
@@ -29,6 +29,11 @@ export function makeKdsVoiceController({ stt, tts, loadOrder, loadVoiceSettings 
       // the fallback for a role C3 does not name (a custom role).
       const surface = surfaceForRole(req.user?.role, { fallback: 'kitchen' });
       const route = routeUtterance(transcript, { surface });
+      // C9: a chef asking for a table's bill or the day's sales is refused, not answered.
+      if (scopeGate) {
+        const { refusal } = await scopeGate.check(req, { transcript, route });
+        if (refusal) return res.json({ transcript, kind: 'refused', speak: refusal.speak, intent: null });
+      }
       res.json({ transcript, kind: route.kind, intent: route.kind === 'command' ? route.intent : null });
     } catch (err) {
       next(err);

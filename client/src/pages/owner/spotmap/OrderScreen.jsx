@@ -1146,6 +1146,10 @@ export default function OrderScreen({
         }
         break;
       }
+      // C9 refusal (server-decided): a redirect, never an answer.
+      case 'speak':
+        speak(action.text || '');
+        break;
       case 'speak_variants':
         speak((action.labels || []).length
           ? `${action.name} mein ${action.labels.join(' ya ')} hai`
