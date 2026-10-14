@@ -194,3 +194,35 @@ test('a failing spine never breaks POS voice', async () => {
   await ctrl.postUtterance(req, res, () => {});
   assert.equal(get().payload.action.action, 'add_line');
 });
+
+// C3 — the surface comes from req.user.role, not from the endpoint.
+const asRole = (role) => {
+  const r = reqres();
+  r.req.user.role = role;
+  return r;
+};
+
+test('C3: a captain gets floor grammar', async () => {
+  const { req, res, get } = asRole('captain');
+  await mk('do cutting').postUtterance(req, res, () => {});
+  assert.equal(get().payload.action.action, 'add_line');
+});
+
+test('C3: "ho gaya" is a kitchen command for a chef, an unknown dish for a captain', async () => {
+  const chefMisses = [];
+  const chef = asRole('kitchen');
+  await mk('ho gaya', chefMisses).postUtterance(chef.req, chef.res, () => {});
+  assert.notEqual(chef.get().payload.action.action, 'clarify');
+  assert.equal(chefMisses.length, 0);
+
+  const captain = asRole('captain');
+  await mk('ho gaya').postUtterance(captain.req, captain.res, () => {});
+  assert.equal(captain.get().payload.action.action, 'clarify');
+});
+
+test('C3: a miss is logged under the resolved surface', async () => {
+  const sink = [];
+  const { req, res } = asRole('cashier');
+  await mk('coffee', sink).postUtterance(req, res, () => {});
+  assert.equal(sink[0].surface, 'floor');
+});

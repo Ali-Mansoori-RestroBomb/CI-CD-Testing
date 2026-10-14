@@ -58,3 +58,28 @@ describe('kdsVoice controller', () => {
     assert.equal(res.statusCode, 403);
   });
 });
+
+// C3 — the surface comes from req.user.role, not from the endpoint.
+describe('kdsVoice controller — role is the surface (C3)', () => {
+  const say = (transcript) => makeKdsVoiceController({
+    stt: { transcribe: async () => ({ transcript }) }, tts, loadOrder, loadVoiceSettings,
+  });
+  const run = async (transcript, role) => {
+    const req = { params: { restaurantId: 'r1' }, user: { restaurantId: 'r1', role }, body: Buffer.from('wav') };
+    const res = fakeRes();
+    await say(transcript).postUtterance(req, res, () => {});
+    return res.body;
+  };
+
+  it('a chef gets kitchen grammar', async () => {
+    assert.equal((await run('ho gaya', 'kitchen')).intent, 'done');
+  });
+
+  it('a chef does not get the captain\'s grammar', async () => {
+    assert.notEqual((await run('punch kar do', 'kitchen')).intent, 'punch');
+  });
+
+  it('a floor role on this endpoint gets floor grammar', async () => {
+    assert.equal((await run('punch kar do', 'manager')).intent, 'punch');
+  });
+});
