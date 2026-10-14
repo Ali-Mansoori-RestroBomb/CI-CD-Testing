@@ -1,7 +1,8 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { readyNoticeTargets, readyItems } from './readyNotice.js';
+import { readyNoticeTargets, readyItems, readyNoticeWhisper } from './readyNotice.js';
 import { renderLine } from '../lines.js';
+import { createWhisperService } from '../whisper.service.js';
 
 const live = [
   { staffId: 'cap1', role: 'captain' },
@@ -36,5 +37,29 @@ describe('the ready notice line', () => {
     ] };
     const r = renderLine('order_ready', { label: 'Table 4', items: readyItems(order) });
     assert.equal(r.text, 'Table 4 ka Americano aur 2 Cappuccino ready hai.');
+  });
+});
+
+// K6: food at the pass must not wait behind chatter. The S0 spec makes the ready
+// notice `urgent`; a `routine` whisper defers while the person is speaking.
+describe('the ready notice priority', () => {
+  const order = { tableNumber: 4, orderType: 'dine_in', items: [{ name: 'Americano', quantity: 1 }] };
+
+  it('is urgent', () => {
+    assert.equal(readyNoticeWhisper('cap1', order).priority, 'urgent');
+  });
+
+  it('is never deferred behind a routine line while the captain is talking', async () => {
+    const sent = [];
+    const io = { to: () => ({ emit: (_ev, payload) => sent.push(payload.lineId) }) };
+    const whisperer = createWhisperService({ io, synthesize: async () => Buffer.from('a'), now: () => 1000 });
+    whisperer.markSpeaking('cap1', 5000);
+
+    const routine = await whisperer.whisper({ staffId: 'cap1', lineId: 'eta_answer', params: { itemName: 'Chai', minutes: 2 }, priority: 'routine' });
+    const ready = await whisperer.whisper(readyNoticeWhisper('cap1', order));
+
+    assert.equal(routine.deferred, true);
+    assert.equal(ready.deferred, false);
+    assert.deepEqual(sent, ['order_ready']);
   });
 });
