@@ -7,6 +7,7 @@ import MenuItem from '../models/MenuItem.js';
 import { buildMenuIndex } from '../services/voice/menuIndex.js';
 import { intentToAction } from '../services/voice/intentToAction.js';
 import { surfaceForRole } from '../services/voice/surfaceForRole.js';
+import { decideIntent } from '../services/chotu/scope.js';
 
 /**
  * POS floor voice. STT → deterministic route (surface from the speaker's role, C3) →
@@ -14,7 +15,7 @@ import { surfaceForRole } from '../services/voice/surfaceForRole.js';
  * cart/punch handlers. Misses/ambiguities are logged for the per-restaurant learning
  * loop. TTS-out is NOT here — it reuses the Sling floor bubble's speakLine (POST /floor/voice/speak).
  */
-export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMiss, llm = null, promoter = null, dialogReply = null }) {
+export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMiss, llm = null, promoter = null, dialogReply = null, scopeGate = null }) {
   // C3: the speaker's role picks the grammar. The endpoint's own surface is only
   // the fallback for a role C3 does not name (a custom role).
   const speakerSurface = (req) => surfaceForRole(req.user?.role, { fallback: 'floor' });
@@ -54,6 +55,20 @@ export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMi
 
       const route = routeUtterance(transcript, { surface });
 
+      // C9: ask scope.js before answering or acting. An ask or a command outside
+      // what the app shows this person is refused with a spoken redirect, and
+      // audited — the answer is never computed.
+      let scope = null;
+      if (scopeGate) {
+        const gated = await scopeGate.check(req, { transcript, route });
+        scope = gated.scope;
+        if (gated.refusal) {
+          const text = gated.refusal.speak;
+          return res.json({ transcript, kind: 'refused', speak: text, action: { action: 'speak', text, reason: 'out_of_scope' } });
+        }
+      }
+      const inScope = (intent) => !scope || decideIntent(scope, intent).allowed;
+
       // "Table 4 ka order kahan hai" — answered here rather than dispatched as an
       // action, because it changes nothing. Saves the captain the walk to the pass,
       // which is the single most repeated wasted trip in service.
@@ -81,6 +96,8 @@ export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMi
       // Map ONE routed utterance to an action (also used for the last-sentence retry).
       const resolveRoute = async (r) => {
         if (r.kind !== 'command') return { action: 'none', reason: 'unrecognized' };
+        // A retried sentence or a "table 4 pe …" follow-on is a fresh intent: same gate.
+        if (!inScope(r.intent)) return { action: 'none', reason: 'out_of_scope' };
         await ensureMenu();
         if (r.intent === 'query_category') {
           const cat = catIndex.resolve(r.itemPhrase || '');
@@ -171,7 +188,9 @@ export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMi
         (action.action === 'clarify' && action.reason !== 'ambiguous_item' &&
           (route.intent === 'add_item' || route.intent === 'remove_item')) ||
         (action.action === 'add_multi' && action.lines.every((l) => l.clarify));
-      if (detMissed && llm) {
+      // The LLM is handed only in-scope tools: it can only add/remove lines, so it
+      // runs only for someone who may punch.
+      if (detMissed && llm && inScope('add_item')) {
         await ensureMenu();
         const parsed = await llm.parse(transcript, menu);
         if (parsed) {

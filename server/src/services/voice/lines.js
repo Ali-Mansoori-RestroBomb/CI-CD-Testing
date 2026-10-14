@@ -34,6 +34,14 @@ export const LINES = {
     ? `${p.label || 'Order'} ka ${spokenItems(p.items)} ready hai.`
     : `Table ${p.tableNumber} ka ${p.itemName} ready hai.`) },
   eta_answer:   { device: false, text: (p) => `${p.itemName} ${p.minutes} minute mein.` },
+
+  // Track F (C9): an ask outside the speaker's scope. Live TTS, never bundled —
+  // the redirect names whoever the app WOULD show it to. Never speaks the answer.
+  floor_scope_refusal: { device: false, text: (p) => {
+    if (p?.reason === 'plan') return 'Yeh abhi aapke plan mein nahi hai.';
+    if (p?.redirectTo) return `Yeh main nahi bata sakta, ${p.redirectTo} se pooch lijiye.`;
+    return 'Yeh main nahi bata sakta.';
+  } },
 };
 
 export function renderLine(lineId, params = {}) {

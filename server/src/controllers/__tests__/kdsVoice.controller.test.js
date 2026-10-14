@@ -83,3 +83,50 @@ describe('kdsVoice controller — role is the surface (C3)', () => {
     assert.equal((await run('punch kar do', 'manager')).intent, 'punch');
   });
 });
+
+// C9 — a chef is refused what the KDS would not show them.
+import { makeScopeGate } from '../../services/chotu/voiceGate.js';
+
+describe('kdsVoice controller — scope (C9)', () => {
+  const run = async (transcript, role, audits) => {
+    const ctrl = makeKdsVoiceController({
+      stt: { transcribe: async () => ({ transcript }) }, tts, loadOrder, loadVoiceSettings,
+      scopeGate: makeScopeGate({ loadRestaurant: async () => null, audit: async (row) => { audits.push(row); } }),
+    });
+    const req = { params: { restaurantId: 'r1' }, user: { restaurantId: 'r1', role, id: 'chef1' }, body: Buffer.from('wav') };
+    const res = fakeRes();
+    await ctrl.postUtterance(req, res, () => {});
+    return res.body;
+  };
+
+  it('chef "Table 4 ka bill kitna hai?" is refused and audited', async () => {
+    const audits = [];
+    const body = await run('Table 4 ka bill kitna hai?', 'kitchen', audits);
+    assert.equal(body.kind, 'refused');
+    assert.equal(body.intent, null);
+    assert.doesNotMatch(body.speak, /\d/);
+    assert.equal(audits[0].domain, 'tables');
+  });
+
+  it('chef "ho gaya" still marks done', async () => {
+    const audits = [];
+    const body = await run('ho gaya', 'kitchen', audits);
+    assert.equal(body.intent, 'done');
+    assert.equal(audits.length, 0);
+  });
+});
+
+describe('kdsVoice controller — chef menu questions (PRD §5.1, §7)', () => {
+  it('chef "special kya hai" is not refused', async () => {
+    const audits = [];
+    const ctrl = makeKdsVoiceController({
+      stt: { transcribe: async () => ({ transcript: 'Special kya hai?' }) }, tts, loadOrder, loadVoiceSettings,
+      scopeGate: makeScopeGate({ loadRestaurant: async () => null, audit: async (row) => { audits.push(row); } }),
+    });
+    const req = { params: { restaurantId: 'r1' }, user: { restaurantId: 'r1', role: 'kitchen', id: 'chef1' }, body: Buffer.from('wav') };
+    const res = fakeRes();
+    await ctrl.postUtterance(req, res, () => {});
+    assert.notEqual(res.body.kind, 'refused');
+    assert.equal(audits.length, 0);
+  });
+});
