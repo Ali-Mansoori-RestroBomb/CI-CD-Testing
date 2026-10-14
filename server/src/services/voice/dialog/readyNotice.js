@@ -36,6 +36,22 @@ export function readyItems(order) {
 }
 
 /**
+ * Pure: the whisper that tells one person an order is ready.
+ *
+ * Urgent, per the S0 spec. A routine whisper defers while the person is
+ * speaking, so "Table 4 ready" would queue behind chatter while the food
+ * goes cold at the pass. Urgent lines interrupt.
+ */
+export function readyNoticeWhisper(staffId, order) {
+  return {
+    staffId,
+    lineId: 'order_ready',
+    params: { label: spokenOrderLabel(order), items: readyItems(order) },
+    priority: 'urgent',
+  };
+}
+
+/**
  * Tell the floor an order is ready. Fire-and-forget from every place an order
  * becomes ready (voice "ho gaya", a KDS tap, the cafe board, the course cron);
  * a notice that cannot be sent must never fail the status change itself.
@@ -61,9 +77,8 @@ export async function announceReady(order, { readyBy = null } = {}) {
     const { getSpine } = await import('./spine.instance.js');
     const spine = getSpine();
     if (!spine) return;
-    const params = { label: spokenOrderLabel(order), items: readyItems(order) };
     for (const staffId of targets) {
-      await spine.whisperer.whisper({ staffId, lineId: 'order_ready', params, priority: 'routine' });
+      await spine.whisperer.whisper(readyNoticeWhisper(staffId, order));
     }
   } catch (err) {
     console.error('[voice] ready notice failed:', err.message);
