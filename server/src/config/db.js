@@ -2,6 +2,9 @@ import mongoose from 'mongoose';
 import LedgerLock from '../models/LedgerLock.js';
 import SupplierInvoice from '../models/v2/SupplierInvoice.js';
 import SupplierItem from '../models/v2/SupplierItem.js';
+import VoiceDraft from '../models/VoiceDraft.js';
+import VoiceTurn from '../models/VoiceTurn.js';
+import { ensureVoiceIndexes } from '../services/voice/draft/ensureVoiceIndexes.js';
 
 /** Driver compression options from MONGODB_COMPRESSORS (default: zlib). */
 export function mongoCompressionOptions(raw) {
@@ -80,6 +83,19 @@ const connectDB = async () => {
       await Promise.all([SupplierInvoice.createIndexes(), SupplierItem.createIndexes()]);
     } catch (err) {
       console.error('Supplier bill indexes could not be built — refusing to start:', err.message);
+      process.exit(1);
+    }
+
+    // Chotu's server-side order draft (F3, #172). VoiceTurn's unique turn id is
+    // how a retried turn is recognised and replayed instead of applied twice —
+    // without it a doubled "punch kar do" is two orders — and VoiceDraft's
+    // partial unique index is what keeps one active draft per device. Neither
+    // fails loudly when missing; the code keeps running and writes the wrong
+    // thing. Same hardening as above: build explicitly, idempotent, fatal.
+    try {
+      await ensureVoiceIndexes({ VoiceTurn, VoiceDraft });
+    } catch (err) {
+      console.error('Chotu voice-draft indexes could not be built — refusing to start:', err.message);
       process.exit(1);
     }
   } catch (err) {
