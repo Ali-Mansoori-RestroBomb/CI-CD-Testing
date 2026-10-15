@@ -62,3 +62,25 @@ describe('TTS cache persisted in Mongo (TtsClip)', () => {
     assert.equal(await TtsClip.countDocuments({}), 0);
   });
 });
+
+// Production connects with autoIndex: false (config/db.js), so TtsClip's
+// indexes are built explicitly at boot. Same lesson as ensureVoiceIndexes (#190).
+describe('TtsClip indexes under autoIndex: false, as in production', () => {
+  let mongod, TtsClip;
+  before(async () => {
+    mongod = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
+    await mongoose.connect(mongod.getUri(), { autoIndex: false });
+    TtsClip = (await import('../../../models/TtsClip.js')).default;
+    await TtsClip.collection.insertOne({ key: 'k0', voice: 'v', text: 't', audio: Buffer.from('a'), bytes: 1 });
+  });
+  after(async () => { await mongoose.disconnect(); await mongod.stop(); });
+
+  it('are absent until built, then the TTL and the unique key both exist', async () => {
+    const idx = async () => TtsClip.collection.indexes();
+    assert.ok(!(await idx()).some((i) => i.key.usedAt === 1), 'precondition: TTL absent');
+    await TtsClip.createIndexes(); // what config/db.js runs at boot
+    const built = await idx();
+    assert.equal(built.find((i) => i.key.usedAt === 1).expireAfterSeconds, 90 * 24 * 3600);
+    assert.equal(built.find((i) => i.key.key === 1).unique, true);
+  });
+});
