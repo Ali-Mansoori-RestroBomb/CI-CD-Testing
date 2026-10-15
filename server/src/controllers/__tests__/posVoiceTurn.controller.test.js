@@ -5,6 +5,10 @@ import { makeDraftTurn } from '../../services/voice/draft/draftTurn.js';
 import { makeSpeaker } from '../../services/voice/draft/speakLines.js';
 import { makeFakeStore } from '../../services/voice/draft/__tests__/fakeStore.js';
 import { makeScopeGate } from '../../services/chotu/voiceGate.js';
+import { LINES } from '../../services/voice/lines.js';
+
+/** What the earpiece actually says: the clips of a turn, in order, as one sentence. */
+const heard = (speak) => speak.map((w) => w.text ?? LINES[w.lineId].text(w.params || {})).join(' ');
 
 const MENU = [{ _id: 'm1', name: 'Paneer Tikka' }, { _id: 'm2', name: 'Naan' }];
 
@@ -79,15 +83,16 @@ describe('posVoiceTurn controller', () => {
       assert.equal(code, 200);
       assert.equal(body.transcript, t);
       assert.ok(body.turnId);
-      assert.equal(body.speak.length, 1, `one spoken ack for "${t}"`);
-      assert.equal(body.speak[0].mode, 'tts');
+      // One ack per turn, and one live TTS clip in it: the rest of an ack is
+      // bundled clips (F5, #173) — the count and the rotating tail.
+      assert.equal(body.speak.filter((w) => w.mode === 'tts').length, 1, `one live clip for "${t}"`);
       assert.equal(body.action, undefined, 'the server applies; it never hands back an action');
-      said.push(body.speak[0].text);
+      said.push(heard(body.speak));
     }
     assert.deepEqual(said, [
       'Table 4 chalu, boliye.',
       'Paneer Tikka punch kar diya hai, aage bolo.',
-      '4 Naan likh liya, aur bolo.',
+      'chaar Naan likh liya, aur bolo.',
       'Table 4 ka order punch ho gaya.',
     ]);
     assert.equal(punches, 1);
@@ -168,7 +173,8 @@ describe('posVoiceTurn controller', () => {
       await json('table 4 chalu karo');
       const { body } = await call({ type: 'audio/wav', body: Buffer.from([1, 2]), headers: { 'x-chotu-device-id': 'dev-1' } });
       assert.equal(body.transcript, 'paneer tikka');
-      assert.equal(body.speak[0].lineId, 'draft_line_added');
+      assert.deepEqual(body.speak.map((w) => w.lineId), ['draft_item_name', 'floor_ack_tail_1']);
+      assert.equal(body.speak[0].text, 'Paneer Tikka');
     });
 
     it('says it did not understand silence', async () => {

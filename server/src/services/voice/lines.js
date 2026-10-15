@@ -1,4 +1,26 @@
 /**
+ * Tails for the per-line ack. The captain hears one after every dish, all
+ * service, so the same sentence each time is exactly what makes it sound like
+ * a machine. Product's wording first.
+ */
+const ACK_TAIL_TEXT = [
+  'punch kar diya hai, aage bolo.',
+  'likh liya, aur bolo.',
+  'ho gaya, aage?',
+];
+export const ACK_TAILS = Object.freeze([...ACK_TAIL_TEXT]);
+const tailIndex = (tail) => (Number(tail) || 0) % ACK_TAIL_TEXT.length;
+
+/**
+ * Counts with a bundled clip. "char naan" is the commonest add there is, so a
+ * count must not be what sends the dish name back to live TTS. Past ten the
+ * number is spoken inside the name clip instead — rare, and only slower.
+ */
+const COUNT_WORDS = {
+  2: 'do', 3: 'teen', 4: 'chaar', 5: 'paanch', 6: 'chhe', 7: 'saat', 8: 'aath', 9: 'nau', 10: 'das',
+};
+
+/**
  * Everything Chotu can say, split by where it is rendered.
  *
  * `device: true` lines are fixed phrases rendered ONCE with Bulbul and bundled
@@ -49,7 +71,13 @@ export const LINES = {
   // a clip it DOES have to fall back on when live TTS fails: `ack_ok` when the
   // turn worked, `ack_not_understood` when it did not.
   draft_table_opened:   { device: false, fallback: 'ack_ok', text: (p) => `Table ${p.tableNumber} chalu, boliye.` },
-  draft_line_added:     { device: false, fallback: 'ack_ok', text: (p) => `${spokenItems(p.items)} ${ACK_TAILS[(p.tail || 0) % ACK_TAILS.length]}` },
+  // F5 (#173): spoken as clips, not one sentence — see `parts`. `text` is still
+  // the whole sentence: it is what the screen shows, and the fallback's caption.
+  draft_line_added:     { device: false, fallback: 'ack_ok', text: (p) => `${spokenItems(p.items)} ${ACK_TAILS[tailIndex(p.tail)]}`,
+    parts: (p) => ackParts(p.items, p.tail) },
+  // One dish name, the only live-TTS clip in an ack. Its text is exactly what the
+  // menu pre-render warms, so the first "paneer tikka" of the night is a cache hit.
+  draft_item_name:      { device: false, fallback: 'ack_ok', text: (p) => String(p.name) },
   draft_line_removed:   { device: false, fallback: 'ack_ok', text: (p) => `${p.name} hata diya.` },
   draft_qty_set:        { device: false, fallback: 'ack_ok', text: (p) => `${p.name} ab ${p.qty}.` },
   draft_note_added:     { device: false, fallback: 'ack_ok', text: (p) => `${p.name} mein ${p.note}, likh liya.` },
@@ -69,18 +97,40 @@ export const LINES = {
   draft_not_in_order:   { device: false, fallback: 'ack_not_understood', text: (p) => `${p.name} order mein nahi hai.` },
   draft_unavailable:    { device: false, fallback: 'ack_not_understood', text: (p) => `${p.name} abhi khatam hai.` },
   draft_not_supported:  { device: false, fallback: 'ack_not_understood', text: () => 'Yeh abhi screen se kijiye.' },
+
+  // F5 (#173): the bundled halves of the two-clip ack. Fixed phrases, so they are
+  // rendered once with Bulbul and shipped in the app like every other device line:
+  // rotating the tail costs nothing, and a count never needs a TTS call.
+  ...Object.fromEntries(ACK_TAIL_TEXT.map((t, i) => [`floor_ack_tail_${i + 1}`, { device: true, text: () => t }])),
+  ...Object.fromEntries(Object.entries(COUNT_WORDS).map(([n, w]) => [`floor_count_${n}`, { device: true, text: () => w }])),
+  floor_join_aur:       { device: true, text: () => 'aur' },
 };
 
+/** "Paneer Tikka", "Dal Makhani Half" — one dish as the ack says it, and as the pre-render warms it. */
+export function spokenDishName(name, variantLabel) {
+  return variantLabel ? `${name} ${variantLabel}` : String(name);
+}
+
 /**
- * Tails for the per-line ack. The captain hears one after every dish, all
- * service, so the same sentence each time is exactly what makes it sound like
- * a machine. Product's wording first.
+ * The per-dish ack as an ordered list of clips: [count] name ... [aur] [count]
+ * name, then a bundled tail. Only the names are live TTS, and those are cached
+ * and pre-rendered per menu. Past four dishes the sentence is read whole
+ * instead (spokenItems counts the rest) — a long list is rare, and gluing many
+ * clips together is where the seams start to show.
  */
-export const ACK_TAILS = Object.freeze([
-  'punch kar diya hai, aage bolo.',
-  'likh liya, aur bolo.',
-  'ho gaya, aage?',
-]);
+function ackParts(items = [], tail) {
+  if (!items.length || items.length > 4) return null;
+  const parts = [];
+  items.forEach((it, i) => {
+    if (i > 0 && i === items.length - 1) parts.push({ lineId: 'floor_join_aur' });
+    const qty = Number(it.qty) || 1;
+    if (qty > 1 && COUNT_WORDS[qty]) parts.push({ lineId: `floor_count_${qty}` });
+    const name = qty > 1 && !COUNT_WORDS[qty] ? `${qty} ${it.name}` : it.name;
+    parts.push({ lineId: 'draft_item_name', params: { name } });
+  });
+  parts.push({ lineId: `floor_ack_tail_${tailIndex(tail) + 1}` });
+  return parts;
+}
 
 export function renderLine(lineId, params = {}) {
   const def = LINES[lineId];
