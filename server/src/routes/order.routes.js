@@ -18,6 +18,8 @@ import { approveOrder, rejectOrder } from '../controllers/orderApproval.controll
 import * as kdsController from '../controllers/kds.controller.js';
 import kdsVoice from '../controllers/kdsVoice.instance.js';
 import posVoice from '../controllers/posVoice.instance.js';
+import posVoiceTurn from '../controllers/posVoiceTurn.instance.js';
+import { TURN_ROUTE } from '../services/voice/turnContract.js';
 
 const router = express.Router();
 router.use(validateObjectId('restaurantId', 'orderId'));
@@ -228,6 +230,18 @@ router.post(
   requirePlanFeature('posVoice'),
   express.raw({ type: 'audio/wav', limit: '2mb' }),
   posVoice.postUtterance
+);
+// C1 turn (F3, #172): the device sends what was said; the server applies it to
+// the draft it holds and answers with what to say back. Same gates as the
+// utterance route; flags.posVoiceServerDraft is checked in the controller so a
+// store without it gets a coded 403 rather than a missing route.
+router.post(
+  TURN_ROUTE,
+  requireOrdersTableMap,
+  requireActivePlan,
+  requirePlanFeature('posVoice'),
+  express.raw({ type: 'audio/wav', limit: '2mb' }),
+  posVoiceTurn.postTurn
 );
 router.post(
   '/:restaurantId/pos/voice/correction',

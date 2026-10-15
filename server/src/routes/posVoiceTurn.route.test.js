@@ -1,0 +1,136 @@
+import { test, before, after, beforeEach, describe } from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'crypto';
+import mongoose from 'mongoose';
+import { MongoMemoryServer } from 'mongodb-memory-server';
+import request from 'supertest';
+
+/**
+ * F3 (#172) end to end: the C1 turn route, the real app, the real
+ * createManualOrder. The device in the field posts audio; a JSON transcript is
+ * the same turn without the STT hop (C1), and needs no API key.
+ *
+ * "Locked phone" is the point of all of this, and here it means only one thing:
+ * there is no client. Nothing below holds a cart, renders a screen or applies an
+ * action — four bare POSTs, and the order exists.
+ */
+describe('POST /restaurants/:rid/pos/voice/turn', () => {
+  let mongod, app, Restaurant, Order, Table, MenuItem, Session, VoiceDraft, signToken;
+  let restaurant, token, paneer, naan;
+
+  before(async () => {
+    process.env.PAYMENT_ENCRYPTION_KEY = 'a'.repeat(64);
+    process.env.JWT_SECRET = 'x'.repeat(40);
+    delete process.env.SARVAM_API_KEY; // keyless: TTS falls back to bundled clips
+    mongod = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
+    await mongoose.connect(mongod.getUri());
+    Restaurant = (await import('../models/Restaurant.js')).default;
+    Order = (await import('../models/Order.js')).default;
+    Table = (await import('../models/Table.js')).default;
+    MenuItem = (await import('../models/MenuItem.js')).default;
+    Session = (await import('../models/Session.js')).default;
+    VoiceDraft = (await import('../models/VoiceDraft.js')).default;
+    ({ signToken } = await import('../services/auth.service.js'));
+    app = (await import('../app.js')).default;
+    await VoiceDraft.syncIndexes();
+  });
+  after(async () => { await mongoose.disconnect(); await mongod.stop(); });
+
+  beforeEach(async () => {
+    await Promise.all([
+      Restaurant.deleteMany({}), Order.deleteMany({}), Table.deleteMany({}),
+      MenuItem.deleteMany({}), Session.deleteMany({}), VoiceDraft.deleteMany({}),
+    ]);
+    restaurant = await Restaurant.create({
+      name: 'Sip Test', slug: 'sip-' + Date.now() + Math.random().toString(36).slice(2, 6),
+      segment: 'cafe',
+      owner: { name: 'O', email: `o${Math.random().toString(36).slice(2)}@x.com`, phone: '0', passwordHash: 'h' },
+      plan: { tier: 'growth', isActive: true, featureOverrides: { posVoice: true } },
+      flags: { posVoiceServerDraft: true },
+      settings: { printerType: 'none', kot: { enabled: false } },
+    });
+    await Table.create({ restaurantId: restaurant._id, tableNumber: 4, tableType: 'dine_in', isActive: true, qrToken: `q4-${Date.now()}` });
+    paneer = await MenuItem.create({ restaurantId: restaurant._id, name: 'Paneer Tikka', price: 250, category: 'Starters', isAvailable: true });
+    naan = await MenuItem.create({ restaurantId: restaurant._id, name: 'Naan', price: 40, category: 'Breads', isAvailable: true });
+
+    const jwt = signToken({ id: String(restaurant._id), role: 'owner', restaurantId: String(restaurant._id), email: 'o@x.com' });
+    await Session.create({
+      userId: restaurant._id, userModel: 'Restaurant', restaurantId: restaurant._id,
+      tokenHash: crypto.createHash('sha256').update(jwt).digest('hex'),
+    });
+    token = jwt;
+  });
+
+  const turn = (transcript, extra = {}) => request(app)
+    .post(`/api/v1/restaurants/${restaurant._id}/pos/voice/turn`)
+    .set('Authorization', `Bearer ${token}`)
+    .send({ deviceId: 'captain-phone', transcript, ...extra });
+
+  test('done when: four spoken turns make one correct order, with one ack per line', async () => {
+    const lines = [];
+    for (const t of ['table number char chalu kar do', 'paneer tikka', 'char naan', 'punch kar do']) {
+      const res = await turn(t);
+      assert.equal(res.status, 200, `${t}: ${JSON.stringify(res.body)}`);
+      assert.equal(res.body.speak.length, 1, `exactly one spoken ack for "${t}"`);
+      assert.ok(res.body.speak[0].lineId, 'C1: lineId on every entry');
+      // Keyless: Bulbul is unavailable, so each line falls back to a bundled
+      // clip with the words attached — never silence.
+      assert.equal(res.body.speak[0].mode, 'device');
+      lines.push(res.body.speak[0].text);
+    }
+    assert.deepEqual(lines, [
+      'Table 4 chalu, boliye.',
+      'Paneer Tikka punch kar diya hai, aage bolo.',
+      '4 Naan likh liya, aur bolo.',
+      'Table 4 ka order punch ho gaya.',
+    ]);
+
+    const orders = await Order.find({ restaurantId: restaurant._id }).lean();
+    assert.equal(orders.length, 1, 'one order');
+    const [order] = orders;
+    assert.equal(order.tableNumber, 4);
+    assert.deepEqual(
+      order.items.map((i) => [String(i.menuItemId), i.quantity]).sort(),
+      [[String(naan._id), 4], [String(paneer._id), 1]].sort(),
+    );
+    assert.equal(order.subtotal, 250 + 4 * 40);
+
+    const draft = await VoiceDraft.findOne({ restaurantId: restaurant._id }).lean();
+    assert.equal(draft.status, 'punched');
+    assert.equal(String(draft.orderId), String(order._id));
+  });
+
+  test('a retried punch with the same turn id is replayed, not punched again', async () => {
+    await turn('table 4 chalu karo', { turnId: 't1' });
+    await turn('paneer tikka', { turnId: 't2' });
+    const first = await turn('punch kar do', { turnId: 't3' });
+    const retry = await turn('punch kar do', { turnId: 't3' });
+    assert.deepEqual(retry.body, first.body);
+    assert.equal(await Order.countDocuments({ restaurantId: restaurant._id }), 1);
+  });
+
+  test('a store without the flag is refused with a code, and nothing is written', async () => {
+    await Restaurant.updateOne({ _id: restaurant._id }, { $set: { 'flags.posVoiceServerDraft': false } });
+    const res = await turn('table 4 chalu karo');
+    assert.equal(res.status, 403);
+    assert.equal(res.body.code, 'C1_FLAG_OFF');
+    assert.equal(await VoiceDraft.countDocuments({}), 0);
+  });
+
+  test('a device that tries to send the cart is refused (C1)', async () => {
+    const res = await turn('punch kar do', { items: [{ menuItemId: String(naan._id), quantity: 50 }] });
+    assert.equal(res.status, 400);
+    assert.equal(res.body.code, 'C1_DEVICE_DECIDED');
+  });
+
+  test('an audio turn without an STT key is a coded 503, not a crash', async () => {
+    const res = await request(app)
+      .post(`/api/v1/restaurants/${restaurant._id}/pos/voice/turn`)
+      .set('Authorization', `Bearer ${token}`)
+      .set('Content-Type', 'audio/wav')
+      .set('X-Chotu-Device-Id', 'captain-phone')
+      .send(Buffer.from('RIFF....WAVE'));
+    assert.equal(res.status, 503);
+    assert.equal(res.body.code, 'C1_STT_UNAVAILABLE');
+  });
+});

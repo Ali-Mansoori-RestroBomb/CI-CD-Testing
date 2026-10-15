@@ -1,0 +1,129 @@
+import { randomUUID } from 'node:crypto';
+import { parseTurnRequest, buildTurnResponse } from '../services/voice/turnContract.js';
+import { routeUtterance } from '../services/voice/voiceRouter.js';
+import { surfaceForRole } from '../services/voice/surfaceForRole.js';
+
+/**
+ * POS floor voice, server-draft edition (F3, #172; contract C1).
+ *
+ * The device sends what was said. This decides and applies it — routed with the
+ * same floor grammar as `/pos/voice/utterance`, judged by the same C9 scope gate,
+ * applied to the draft held in Mongo — and answers with the lines to speak back.
+ * `/pos/voice/utterance` is left exactly as it is: the screen-on Fast POS flow
+ * still depends on it returning an action for the client to apply.
+ *
+ * Every dependency is injected; the composition root is posVoiceTurn.instance.js.
+ */
+export function makePosVoiceTurnController({
+  getStt,
+  loadRestaurant,
+  draftTurn,
+  turnLog,
+  speak,
+  scopeGate = null,
+  dialogReply = null,
+  logMiss = null,
+  newTurnId = randomUUID,
+}) {
+  const fail = (res, err) => res.status(err.status).json({ error: err.message, code: err.code });
+
+  async function runTurn(req, { deviceId, audio, transcript: heard, turnId }) {
+    const restaurantId = req.params.restaurantId;
+    let transcript = heard;
+    if (transcript === null) {
+      const stt = getStt();
+      if (!stt) throw Object.assign(new Error('Voice not configured (SARVAM_API_KEY missing)'), { status: 503, code: 'C1_STT_UNAVAILABLE' });
+      ({ transcript } = await stt.transcribe(audio, { filename: 'turn.wav', contentType: 'audio/wav' }));
+      transcript = String(transcript || '').trim();
+    }
+
+    const answer = async (say, draft = null) =>
+      buildTurnResponse({ turnId, transcript: transcript || null, speak: await speak(say), draft });
+
+    if (!transcript) return answer([{ lineId: 'ack_not_understood' }]);
+
+    // C3: the speaker's role picks the grammar.
+    const surface = surfaceForRole(req.user?.role, { fallback: 'floor' });
+
+    // An answer to a question Chotu asked THIS person goes to the dialog spine
+    // first, same as on the utterance route — otherwise "ho gaya" would land on
+    // the draft as a dish.
+    if (dialogReply) {
+      const answered = await dialogReply({ restaurantId, staffId: req.user?.id, transcript }).catch(() => null);
+      if (answered) return answer([{ lineId: 'ack_ok' }]);
+    }
+
+    const route = routeUtterance(transcript, { surface });
+
+    // C9 before anything is applied: a turn outside what the app shows this
+    // person is refused, spoken, and audited — the draft is never touched.
+    if (scopeGate) {
+      const gated = await scopeGate.check(req, { transcript, route });
+      if (gated.refusal) return answer([{ lineId: 'floor_scope_refusal', params: gated.refusal.decision }]);
+    }
+
+    const out = await draftTurn.apply({
+      restaurantId, deviceId, staffId: req.user?.id, surface, route, ctx: req,
+    });
+    if (logMiss) {
+      for (const m of out.misses) {
+        await logMiss(restaurantId, { surface, transcript, ...m }).catch(() => {});
+      }
+    }
+    return answer(out.say, out.draft);
+  }
+
+  async function postTurn(req, res, next) {
+    try {
+      if (String(req.user?.restaurantId) !== String(req.params.restaurantId)) {
+        return res.status(403).json({ error: 'Forbidden' });
+      }
+      const restaurant = await loadRestaurant(req.params.restaurantId);
+      // The utterance route stays the default; this one exists only where the
+      // store has been switched over, so the launch can fall back without a deploy.
+      if (restaurant?.flags?.posVoiceServerDraft !== true) {
+        return res.status(403).json({ error: 'Server draft is not enabled for this store', code: 'C1_FLAG_OFF' });
+      }
+      if (restaurant?.settings?.fastPos?.voiceEnabled === false) {
+        return res.status(403).json({ error: 'Voice disabled', code: 'C1_VOICE_DISABLED' });
+      }
+
+      let parsed;
+      try {
+        parsed = parseTurnRequest(req);
+      } catch (err) {
+        if (err.status && err.code) return fail(res, err);
+        throw err;
+      }
+
+      const { deviceId, clientTurnId } = parsed;
+      const turnId = clientTurnId || newTurnId();
+      const rid = req.params.restaurantId;
+
+      if (clientTurnId) {
+        const claim = await turnLog.begin(rid, deviceId, clientTurnId);
+        // A retry of a turn already answered: same answer, nothing applied twice.
+        if (claim.state === 'replay') return res.json(claim.response);
+        if (claim.state === 'in_flight') {
+          return res.status(409).json({ error: 'This turn is still being applied; retry shortly', code: 'C1_TURN_IN_FLIGHT' });
+        }
+      }
+
+      let response;
+      try {
+        response = await runTurn(req, { ...parsed, turnId });
+      } catch (err) {
+        // Nothing to replay: let a retry with the same id run fresh. Safe even if
+        // a punch got through before the throw — the draft is then no longer
+        // open, so the retried punch is answered "already punched".
+        if (clientTurnId) await turnLog.drop(rid, deviceId, clientTurnId).catch(() => {});
+        if (err.status && err.code) return fail(res, err);
+        throw err;
+      }
+      if (clientTurnId) await turnLog.finish(rid, deviceId, clientTurnId, response);
+      res.json(response);
+    } catch (err) { next(err); }
+  }
+
+  return { postTurn };
+}
