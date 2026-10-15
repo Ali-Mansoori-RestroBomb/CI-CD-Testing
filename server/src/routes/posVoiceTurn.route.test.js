@@ -15,13 +15,12 @@ import request from 'supertest';
  * action — four bare POSTs, and the order exists.
  */
 describe('POST /restaurants/:rid/pos/voice/turn', () => {
-  let mongod, app, Restaurant, Order, Table, MenuItem, Session, VoiceDraft, signToken;
+  let mongod, app, Restaurant, Order, Table, MenuItem, Session, VoiceDraft, VoiceTurn, signToken;
   let restaurant, token, paneer, naan;
 
   before(async () => {
     process.env.PAYMENT_ENCRYPTION_KEY = 'a'.repeat(64);
     process.env.JWT_SECRET = 'x'.repeat(40);
-    delete process.env.SARVAM_API_KEY; // keyless: TTS falls back to bundled clips
     mongod = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
     await mongoose.connect(mongod.getUri());
     Restaurant = (await import('../models/Restaurant.js')).default;
@@ -30,16 +29,27 @@ describe('POST /restaurants/:rid/pos/voice/turn', () => {
     MenuItem = (await import('../models/MenuItem.js')).default;
     Session = (await import('../models/Session.js')).default;
     VoiceDraft = (await import('../models/VoiceDraft.js')).default;
+    VoiceTurn = (await import('../models/VoiceTurn.js')).default;
     ({ signToken } = await import('../services/auth.service.js'));
     app = (await import('../app.js')).default;
-    await VoiceDraft.syncIndexes();
+    // Keyless on purpose: with no Sarvam key the speaker falls back to the bundled
+    // clips, which is what this file asserts. It MUST be deleted after importing
+    // app.js — src/app.js starts with `import 'dotenv/config'`, so importing it
+    // reloads server/.env and puts the key back. Deleted before, this file passes
+    // only on a machine whose .env happens to have no SARVAM_API_KEY.
+    delete process.env.SARVAM_API_KEY;
+    // Both unique indexes must exist before the first turn: VoiceTurn's is how a
+    // retry is recognised, and Mongoose builds indexes asynchronously. Without
+    // this the replay assertion below passes or fails on timing — it passed only
+    // because a live TTS call was slow enough for the build to finish.
+    await Promise.all([VoiceDraft.syncIndexes(), VoiceTurn.syncIndexes()]);
   });
   after(async () => { await mongoose.disconnect(); await mongod.stop(); });
 
   beforeEach(async () => {
     await Promise.all([
       Restaurant.deleteMany({}), Order.deleteMany({}), Table.deleteMany({}),
-      MenuItem.deleteMany({}), Session.deleteMany({}), VoiceDraft.deleteMany({}),
+      MenuItem.deleteMany({}), Session.deleteMany({}), VoiceDraft.deleteMany({}), VoiceTurn.deleteMany({}),
     ]);
     restaurant = await Restaurant.create({
       name: 'Sip Test', slug: 'sip-' + Date.now() + Math.random().toString(36).slice(2, 6),
