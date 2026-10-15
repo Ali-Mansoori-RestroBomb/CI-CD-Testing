@@ -1,0 +1,43 @@
+{
+  "provider": "sarvam",
+  "model": "bulbul:v3",
+  "speaker": "rohan",
+  "renderedAt": "2026-10-15T08:07:18.092Z",
+  "lines": {
+    "ask_item_ready": {
+      "text": "Ready hai kya?",
+      "textHash": "56fcaee28b0131c24a2c85b5aa759e8f3d62ed93c6caf13e0b3f453e583293e9",
+      "bytes": 48966
+    },
+    "ask_ack_start": {
+      "text": "Shuru karo.",
+      "textHash": "b4a0e05a0a6ad1d4011d88e004e0aac2a2e21795e6c142acf46cf9f2082a9f19",
+      "bytes": 45202
+    },
+    "ack_ok": {
+      "text": "Theek hai.",
+      "textHash": "6e58c15686811c440a60df4a3de82380ebc50fc044aa3f15f2b82e2058be25fb",
+      "bytes": 22624
+    },
+    "ack_not_understood": {
+      "text": "Samajh nahi aaya.",
+      "textHash": "8c1f7524df24fa5c22dab07a128e5aa332435cc020d349631b15c18a03b9c2e3",
+      "bytes": 56492
+    },
+    "ask_who": {
+      "text": "Kaun bol raha hai?",
+      "textHash": "603c3ad1b7c7dba39c8b78a2507e36efbee79af77190807fb319556abc25cd79",
+      "bytes": 45202
+    },
+    "escalate_no_answer": {
+      "text": "Jawab nahi mila.",
+      "textHash": "2a7b8bb3481d71acddce2712105b599fbbf61b93fb8662aa906e8daa54b65f77",
+      "bytes": 60256
+    },
+    "escalate_session_lost": {
+      "text": "Connection chala gaya.",
+      "textHash": "c7e8a883698cd059e1879ac7670bfdfb0167487ebc681499298d324654d50621",
+      "bytes": 48966
+    }
+  }
+}
