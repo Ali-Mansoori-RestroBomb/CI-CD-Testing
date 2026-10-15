@@ -18,6 +18,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { LINES } from '../services/voice/lines.js';
+import { deviceLineIds, lineText, lineTextHash } from '../services/voice/deviceLines.js';
 import { selectTtsProvider } from '../services/voice/tts.instance.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -33,18 +34,26 @@ if (name !== 'sarvam') {
 
 await mkdir(OUT_DIR, { recursive: true });
 
-const deviceLines = Object.entries(LINES).filter(([, def]) => def.device);
+// Derived from LINES via deviceLines.js, so a conditionally-bundled line (one whose
+// `device` is a function) is not quietly skipped — it needs its clip too.
+const deviceLines = deviceLineIds();
+const manifest = { provider: name, model: tts.model || null, speaker: tts.speaker || null,
+  renderedAt: new Date().toISOString(), lines: {} };
 let ok = 0;
-for (const [lineId, def] of deviceLines) {
-  const text = def.text({});
+for (const lineId of deviceLines) {
+  const text = lineText(lineId);
   try {
     const { audio } = await tts.synthesize(text);
     await writeFile(join(OUT_DIR, `${lineId}.wav`), audio);
+    manifest.lines[lineId] = { text, textHash: lineTextHash(lineId), bytes: audio.length };
     console.log(`  ${lineId.padEnd(24)} "${text}"`);
     ok += 1;
   } catch (err) {
     console.error(`  ${lineId.padEnd(24)} FAILED: ${err.message}`);
   }
 }
-console.log(`[lines] wrote ${ok}/${deviceLines.length} → ${OUT_DIR}`);
+// The manifest is how "were these rendered by Bulbul, and from this wording?"
+// stays answerable after the fact. deviceLineAssets.test.js reads it.
+await writeFile(join(OUT_DIR, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+console.log(`[lines] wrote ${ok}/${deviceLines.length} + manifest.json → ${OUT_DIR}`);
 if (ok !== deviceLines.length) process.exit(1);
