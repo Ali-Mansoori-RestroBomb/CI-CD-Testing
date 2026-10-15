@@ -44,15 +44,16 @@ are the same as the existing utterance route — `requireOrdersTableMap`,
 **`Content-Type: audio/wav`** (the device in the field)
 - raw body, `express.raw({ type: 'audio/wav', limit: '2mb' })`, matching the existing route
 - `X-Chotu-Device-Id: <deviceId>` — **required**; a turn is always attributable to one device
+- `X-Chotu-Turn-Id: <turnId>` — optional, device-minted; see *Turn idempotency* below
 
 **`Content-Type: application/json`** (the web mirror, the tests, the P6 mock)
 ```json
-{ "deviceId": "dev-1", "transcript": "char naan" }
+{ "deviceId": "dev-1", "transcript": "char naan", "turnId": "dev-1:42" }
 ```
 
 Both parse to:
 ```js
-{ deviceId: string, audio: Buffer|null, transcript: string|null }
+{ deviceId: string, audio: Buffer|null, transcript: string|null, clientTurnId: string|null }
 ```
 
 Errors, all carrying `status` and `code`:
@@ -64,6 +65,10 @@ Errors, all carrying `status` and `code`:
 | `C1_NO_AUDIO` | 400 | audio/wav with an empty body |
 | `C1_NO_SPEECH` | 400 | json with no transcript |
 | `C1_DEVICE_DECIDED` | 400 | body carried `action`/`intent`/`cart`/`items`/`draft` |
+| `C1_BAD_TURN_ID` | 400 | turn id present but not 1-64 chars of `[A-Za-z0-9_.:-]` |
+| `C1_TURN_IN_FLIGHT` | 409 | same turn id is still being applied (retry shortly) |
+| `C1_FLAG_OFF` | 403 | `flags.posVoiceServerDraft` is off for this store |
+| `C1_STT_UNAVAILABLE` | 503 | audio turn, no STT provider configured |
 
 ### Response
 
@@ -127,11 +132,18 @@ dead `applyAction` branch whose comment claims adds and punches are "already
 applied by the web POS itself" — false for natively captured audio, and the reason
 nothing happens today when the phone is locked.
 
-## Open, and deliberately not decided here
+## Turn idempotency — decided in #172
 
-- **Turn idempotency.** `turnId` is currently server-minted. If the device retries
-  a turn over a flaky link it will be applied twice. Needed before the watched
-  shift (#168), because gate 4 is "no wrong write" and a duplicated "punch kar do"
-  is exactly that. Decide in #172: either the device mints the id and the server
-  dedupes on it, or punch alone carries a client op id, the way the offline op log
-  already does with `clientOpId`.
+The device mints the turn id (`X-Chotu-Turn-Id`, or `turnId` in a JSON body).
+When present it is also the response's `turnId`. A turn id the server has
+already answered for this device is **replayed** — same response, nothing applied
+again; one still being applied is `409 C1_TURN_IN_FLIGHT`. Replay rows live a
+day. This covers a doubled "char naan" as well as a doubled "punch kar do"; a
+punch-only `clientOpId` would have left duplicate adds unguarded.
+
+Without an id the turn still works (server-minted `turnId`), and punch is
+guarded by state instead: the draft moves `open → punching` in one conditional
+update, so a repeated punch never makes a second order. **P6 should send an id
+on every turn** — mint once per utterance, reuse it on every retry.
+
+F3's own design note: `docs/superpowers/specs/2026-10-15-chotu-f3-server-draft.md`.
