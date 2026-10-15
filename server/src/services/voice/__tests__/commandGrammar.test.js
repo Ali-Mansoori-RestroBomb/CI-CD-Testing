@@ -296,3 +296,64 @@ describe('set quantity (B.2.1)', () => {
     assert.equal(floor('hold pe rakho').intent, 'hold_order');     // no number → stays hold
   });
 });
+
+
+
+describe('F4 add-vs-punch collision regression (#178)', () => {
+  const floor = (text) => matchCommand(text, { surface: 'floor' });
+
+  it('adds paneer tikka before the trailing punch command', () => {
+    assert.deepEqual(floor('paneer tikka punch kar do'), {
+      intent: 'add_item',
+      qty: 1,
+      itemPhrase: 'paneer tikka',
+    });
+  });
+
+  it('preserves table opening and the compound follow-up', () => {
+    assert.deepEqual(
+      floor('table number char pe paneer tikka punch kar do'),
+      {
+        intent: 'open_table',
+        table: 4,
+        thenText: 'paneer tikka punch kar do',
+      },
+    );
+  });
+
+  it('adds two manchurian before the trailing punch command', () => {
+    assert.deepEqual(floor('do manchurian punch kar do'), {
+      intent: 'add_item',
+      qty: 2,
+      itemPhrase: 'manchurian',
+    });
+  });
+
+  it('treats "paneer tikka laga do" as an add', () => {
+    assert.deepEqual(floor('paneer tikka laga do'), {
+      intent: 'add_item',
+      qty: 1,
+      itemPhrase: 'paneer tikka',
+    });
+  });
+
+  it('treats "char naan daal do" as four naan', () => {
+    assert.deepEqual(floor('char naan daal do'), {
+      intent: 'add_item',
+      qty: 4,
+      itemPhrase: 'naan',
+    });
+  });
+
+  it('keeps the existing "paneer tikka add karo" behavior', () => {
+    assert.deepEqual(floor('paneer tikka add karo'), {
+      intent: 'add_item',
+      qty: 1,
+      itemPhrase: 'paneer tikka',
+    });
+  });
+
+  it('keeps a standalone "punch kar do" as punch', () => {
+    assert.equal(floor('punch kar do').intent, 'punch');
+  });
+});

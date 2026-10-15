@@ -86,10 +86,14 @@ const TRAILING_VERBS = new Set(['karo', 'kardo', 'kar', 'dedo', 'dijiye', 'lao',
 
 // Two-token imperatives stripped as a UNIT ("paneer sizzler chaar KAR DO") — bare 'do'
 // is protected as the number 2, but inside these bigrams it is unambiguously the verb.
+
 const TRAILING_VERB_BIGRAMS = [
-  ['kar', 'do'], ['kar', 'de'], ['kar', 'dena'], ['de', 'do'], ['kar', 'dijiye'], ['bana', 'do'],
-  ['add', 'karo'], ['add', 'kar'], ['kara', 'de'], ['kara', 'do'], ['daal', 'de'], ['add', 'kardo'],
+  ['kar', 'do'], ['kar', 'de'], ['de', 'do'], ['kar', 'dena'], ['de', 'dena'],
+  ['kar', 'dijiye'], ['bana', 'do'],
+  ['add', 'karo'], ['add', 'kar'], ['kara', 'de'], ['kara', 'do'],
+  ['daal', 'de'], ['add', 'kardo'], ['laga', 'do'], ['daal', 'do'],
 ];
+
 
 // Leading acknowledgement/filler words ("HAA 1 barbeque chicken add kar do") — stripped
 // from the FRONT of floor utterances before parsing. Bare "haan" still works for the
@@ -303,29 +307,54 @@ export function parseMultiAdd(tokens) {
     .filter((seg) => seg.itemPhrase);
 }
 
+
 export function parseAddItem(tokens) {
   if (!tokens || tokens.length === 0) return null;
+
   let toks = stripTrailingVerbs(tokens);
   if (toks.length === 0) return null;
 
+  // Remove a trailing punch command only when an item precedes it.
+  // Standalone punch commands remain handled by matchCommand.
+  const punchSuffixes = [
+    ['punch', 'kar', 'do'],
+    ['punch', 'karo'],
+    ['punch'],
+  ];
+
+  for (const suffix of punchSuffixes) {
+    if (
+      toks.length > suffix.length &&
+      toks.slice(-suffix.length).join(' ') === suffix.join(' ')
+    ) {
+      toks = toks.slice(0, -suffix.length);
+      break;
+    }
+  }
+
   let qty = 1;
   const leadQty = asQty(toks[0]);
+
   if (leadQty != null && toks.length > 1) {
-    // Leading number is a quantity only if something follows it to be the item.
+    // A leading number is a quantity only if an item follows it.
     qty = leadQty;
     toks = toks.slice(1);
   } else {
     const lastTok = toks[toks.length - 1];
-    const tailQty = lastTok === 'do' ? null : asQty(lastTok); // trailing 'do' = "give", not 2
+    const tailQty = lastTok === 'do' ? null : asQty(lastTok);
+
     if (tailQty != null && toks.length > 1) {
       qty = tailQty;
       toks = toks.slice(0, -1);
     }
   }
+
   const itemPhrase = toks.join(' ').trim();
   if (!itemPhrase) return null;
+
   return { qty, itemPhrase };
 }
+
 
 export function matchCommand(transcript, { surface = 'kitchen' } = {}) {
   const text = normalize(transcript);
@@ -405,19 +434,35 @@ export function matchCommand(transcript, { surface = 'kitchen' } = {}) {
   const settle = (intent, matched) =>
     (intent === 'done' && negated) ? { intent: null, suppressed: 'negation' } : { intent, matched };
 
-  // Pass 1 — literal. Pass 2 — phonetic (folded both sides), so accent/spelling
-  // variants match without being listed. Literal wins to keep behaviour stable.
+  // Pass 1 — literal. Punch commit phrases must match the whole utterance;
+  // other commands retain their existing subsequence matching behaviour.
   for (const g of FOLDED_GRAMMAR) {
     if (g.surface !== surface) continue;
     for (let i = 0; i < g.literal.length; i++) {
-      if (phraseInTokens(g.literal[i], toks)) return settle(g.intent, g.literal[i].join(' '));
+      const wholePunch =
+        surface === 'floor' &&
+        g.intent === 'punch' &&
+        g.literal[i].join(' ') === ftext;
+
+      if (wholePunch || (g.intent !== 'punch' && phraseInTokens(g.literal[i], toks))) {
+        return settle(g.intent, g.literal[i].join(' '));
+      }
     }
   }
+
   const foldedToks = foldTokens(toks);
+  const foldedFtext = foldTokens(ftoks).join(' ');
+
   for (const g of FOLDED_GRAMMAR) {
     if (g.surface !== surface) continue;
     for (let i = 0; i < g.phonetic.length; i++) {
-      if (g.phonetic[i].length && phraseInTokens(g.phonetic[i], foldedToks)) {
+      const wholePunch =
+        surface === 'floor' &&
+        g.intent === 'punch' &&
+        g.phonetic[i].join(' ') === foldedFtext;
+
+      if (g.phonetic[i].length &&
+          (wholePunch || (g.intent !== 'punch' && phraseInTokens(g.phonetic[i], foldedToks)))) {
         return settle(g.intent, g.source[i]);
       }
     }
