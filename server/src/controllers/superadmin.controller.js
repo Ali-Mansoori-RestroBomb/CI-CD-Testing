@@ -8,6 +8,7 @@ import { isEmailConfigured, sendRestaurantOwnerCredentials } from '../services/e
 import { PLAN_FEATURES, applySegmentTemplate, isPlanTemplateAllowedForSegment } from '../config/plans.js';
 import { generateDynoToken } from '../utils/dynoToken.js';
 import { deriveServiceModel, serviceModelForMode, SERVICE_MODEL_MODES } from '../utils/serviceModel.js';
+import { prerenderMenuInBackground } from '../services/voice/draft/prerender.instance.js';
 
 const ALLOWED_FEATURE_KEYS = Object.keys(PLAN_FEATURES.starter);
 const VALID_TIERS = ['starter', 'growth', 'pro', 'enterprise', 'custom', 'marketing'];
@@ -219,7 +220,7 @@ export async function updateRestaurant(req, res, next) {
       update['plan.tier'] = planTier;
     }
     // Handle whitelisted flags
-    const FLAG_WHITELIST = ['spotMapOrdering', 'spotMapAreaSections', 'spotMapTakeawayBelow', 'spotMapShortLabels', 'spotMapLargeTiles', 'openItems', 'unifiedInventory', 'unifiedInventoryPage'];
+    const FLAG_WHITELIST = ['spotMapOrdering', 'spotMapAreaSections', 'spotMapTakeawayBelow', 'spotMapShortLabels', 'spotMapLargeTiles', 'openItems', 'unifiedInventory', 'unifiedInventoryPage', 'posVoiceServerDraft'];
     if (req.body.flags && typeof req.body.flags === 'object') {
       for (const key of Object.keys(req.body.flags)) {
         if (FLAG_WHITELIST.includes(key) && typeof req.body.flags[key] === 'boolean') {
@@ -309,6 +310,9 @@ export async function updateRestaurant(req, res, next) {
       .select('name owner.email owner.phone city segment plan.tier plan.billingInterval plan.isActive plan.activatedAt plan.currentPeriodEndsAt plan.trialEndsAt plan.trialTableLimit plan.featureOverrides plan.customLabel plan.customMonthlyPrice isSuspended warningCount lastWarningAt')
       .lean();
     if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
+    // Chotu (F5, #173): switching a store onto the server draft renders its menu's
+    // dish names now, so the first ack of the first service is not a Bulbul wait.
+    if (update['flags.posVoiceServerDraft'] === true) prerenderMenuInBackground(id);
     res.json(restaurant);
   } catch (err) {
     next(err);
