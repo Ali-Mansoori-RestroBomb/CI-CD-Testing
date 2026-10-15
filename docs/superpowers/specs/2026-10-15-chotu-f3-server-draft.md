@@ -70,8 +70,8 @@ requires.
 
 **The per-line ack rotates its tail** ("punch kar diya hai, aage bolo", "likh
 liya, aur bolo", "ho gaya, aage?") so it does not sound like a machine. The tail
-is chosen from the line count, deterministic for tests. F5 later splits it into
-two clips.
+is chosen from the line count, deterministic for tests. F5 (#173) splits it into
+clips: see `2026-10-15-chotu-f5-two-clip-ack.md`.
 
 **Variants.** A dish with Half/Full is never guessed: "Paneer Tikka — Half ya
 Full?" and nothing is added until the captain says it again with the size.
@@ -87,4 +87,4 @@ an audio turn without one is `503 C1_STT_UNAVAILABLE`.
 Order-status questions and "Sling, …" asks over the turn route (they answer "samajh
 nahi aaya" for now), the captain-to-cashier handoff UI (the draft is in Mongo, so
 a screen can read it later), the add-vs-punch grammar fix (F4), two-clip acks and a
-persisted TTS cache (F5).
+persisted TTS cache (F5, `2026-10-15-chotu-f5-two-clip-ack.md`).

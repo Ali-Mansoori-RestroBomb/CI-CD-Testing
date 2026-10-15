@@ -5,6 +5,9 @@
  */
 import { createSarvamTtsProvider } from './providers/sarvamTts.js';
 import { createPiperProvider } from './providers/piper.js';
+import mongoose from 'mongoose';
+import TtsClip from '../../models/TtsClip.js';
+import { makeTtsCache, makeMongoClipStore } from './ttsCache.js';
 
 /**
  * Which voice Chotu speaks in. Sarvam (Bulbul) is the default; piper is
@@ -40,20 +43,18 @@ export function getTts() {
 
 // Coach/floor lines are a small, highly-repetitive set → cache the WAV by text so each
 // unique line hits Sarvam once. This is the main cost lever (repeats become free).
-const _cache = new Map(); // text -> base64 wav
-const MAX_CACHE = 500;
+// F5 (#173): the cache is now persisted (TtsClip) behind the in-memory LRU, so it
+// survives a restart and is shared across the cluster.
+const _cache = makeTtsCache({
+  getTts,
+  store: makeMongoClipStore(TtsClip, { isReady: () => mongoose.connection.readyState === 1 }),
+});
 
 export async function synthesizeCached(text) {
-  const tts = getTts();
-  if (!tts) return null;
-  const hit = _cache.get(text);
-  if (hit !== undefined) {
-    _cache.delete(text); _cache.set(text, hit); // LRU bump
-    return hit;
-  }
-  const { audio } = await tts.synthesize(text);
-  const b64 = Buffer.from(audio).toString('base64');
-  _cache.set(text, b64);
-  if (_cache.size > MAX_CACHE) _cache.delete(_cache.keys().next().value);
-  return b64;
+  return _cache.synthesize(text);
+}
+
+/** Pre-render (F5): make sure a line is in the persisted cache. 'off' without a TTS key. */
+export async function warmTts(text) {
+  return _cache.warm(text);
 }

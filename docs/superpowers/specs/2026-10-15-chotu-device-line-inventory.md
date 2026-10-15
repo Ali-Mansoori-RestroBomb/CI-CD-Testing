@@ -15,7 +15,7 @@ cannot be in that build.** Dynamic `tts` lines can be added any day; device line
 cannot. So the complete set has to be known before #162 records, and #162 is
 already late.
 
-## The set today — 7 lines, all bundled, now with known provenance
+## The original set — 7 lines, all bundled, now with known provenance (F5 adds 13 below)
 
 | lineId | Says | Bundled |
 |---|---|---|
@@ -65,22 +65,27 @@ quantity, so none could have been a fixed clip anyway.
 
 ## Still to be named — and these are the whole point of the deadline
 
-### 1. The three ack tails · needed by **F5 (#173)** · 3 clips
+### 1. The two-clip ack · **F5 (#173) — recorded** · 13 clips
 
 F5's deliverable is a **two-clip** ack: a dynamic item-name clip plus a **bundled
-tail**, so rotating the phrasing costs nothing. Today `draft_line_added` renders
-the dish and the tail as **one** TTS string, so every acknowledgement — after
-every dish, all service — is a full live call.
+tail**, so rotating the phrasing costs nothing. `draft_line_added` is now spoken as
+`[count] name … [aur] [count] name, tail`, and the only live clip is the dish name
+(`draft_item_name`, pre-rendered per menu). The counts are bundled too: "char naan"
+is the commonest add there is, and a count must not be what sends the name back to
+live TTS. Spec: `2026-10-15-chotu-f5-two-clip-ack.md`.
 
-For F5 to do what it says, the three tails in `ACK_TAILS` have to become bundled
-device lines. If they are not recorded in #162, F5 cannot compose in the launch
-build and every ack stays a live call.
+Rendered with bulbul:v3 / rohan and recorded in `manifest.json`:
 
-| Proposed lineId | Wording as it stands today |
+| lineId | Says |
 |---|---|
 | `floor_ack_tail_1` | "punch kar diya hai, aage bolo." |
 | `floor_ack_tail_2` | "likh liya, aur bolo." |
 | `floor_ack_tail_3` | "ho gaya, aage?" |
+| `floor_count_2` … `floor_count_10` | "do", "teen", "chaar", "paanch", "chhe", "saat", "aath", "nau", "das" |
+| `floor_join_aur` | "aur" |
+
+Not yet listened to by a person. `floor_count_9` ("nau") renders about twice as
+long as the other counts and is the first to check.
 
 ### 2. A "Chotu is listening" cue · needed by **P1 (#161)** and the wake word · 1 clip
 
@@ -127,4 +132,4 @@ whisper. Already handled; nothing to record.
 
 ## Count for #162
 
-**7 recorded and verified. 4 proposed, pending the wording call above → 11 total.**
+**20 recorded (7 verified, 13 from F5 awaiting a listen). 1 proposed (`floor_listening`), pending the wording call above → 21 total.**

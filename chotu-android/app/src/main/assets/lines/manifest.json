@@ -2,7 +2,7 @@
   "provider": "sarvam",
   "model": "bulbul:v3",
   "speaker": "rohan",
-  "renderedAt": "2026-10-15T08:07:18.092Z",
+  "renderedAt": "2026-10-15T08:39:39.902Z",
   "lines": {
     "ask_item_ready": {
       "text": "Ready hai kya?",
@@ -38,6 +38,71 @@
       "text": "Connection chala gaya.",
       "textHash": "c7e8a883698cd059e1879ac7670bfdfb0167487ebc681499298d324654d50621",
       "bytes": 48966
+    },
+    "floor_ack_tail_1": {
+      "text": "punch kar diya hai, aage bolo.",
+      "textHash": "d65242425daa148d3c5b86089b8384d09d31e14e8d5d1e7afc9c94f05cd999b4",
+      "bytes": 82834
+    },
+    "floor_ack_tail_2": {
+      "text": "likh liya, aur bolo.",
+      "textHash": "88226e70ab8cc58362667cdefd0665fdb7df7ea95f2a343b629985528a9ecff9",
+      "bytes": 75308
+    },
+    "floor_ack_tail_3": {
+      "text": "ho gaya, aage?",
+      "textHash": "3a4801a22475e023a6da549e3ae57ed0f86ce3f7738919c34107eeb162d8e6b3",
+      "bytes": 56492
+    },
+    "floor_count_2": {
+      "text": "do",
+      "textHash": "ac0b52a2ae6ef99999bc08fb31e19188bf0085a4614204068e677e140e1458be",
+      "bytes": 30150
+    },
+    "floor_count_3": {
+      "text": "teen",
+      "textHash": "345e24682c0e3ce8770a6c394c5476aa143bf3349ca5981785a144ada1b34095",
+      "bytes": 18860
+    },
+    "floor_count_4": {
+      "text": "chaar",
+      "textHash": "55248add43f53523f030df302af876adbc5e0713b09ad9149b9763e42014f530",
+      "bytes": 22624
+    },
+    "floor_count_5": {
+      "text": "paanch",
+      "textHash": "a3c100e8d0aa6fa2a820a83bb8fa1df371f0e63df4128849472569e3cfe3e66c",
+      "bytes": 30150
+    },
+    "floor_count_6": {
+      "text": "chhe",
+      "textHash": "c3c413e258638bb3c05ab297b4374a107163c532bfc822dd3596351b929aeab5",
+      "bytes": 22624
+    },
+    "floor_count_7": {
+      "text": "saat",
+      "textHash": "e6ce377bac3feb9c7461c0816c6081a23db628d8a96e200ef12b6ee58590d854",
+      "bytes": 22624
+    },
+    "floor_count_8": {
+      "text": "aath",
+      "textHash": "336e406cc7f9c5c694e123a113cf99ae8dcad66e3b1f63a42fb394c1ef2216ff",
+      "bytes": 26386
+    },
+    "floor_count_9": {
+      "text": "nau",
+      "textHash": "89762a9d7960e4834ef6bdfe6d34119b60329a008aa49455f812c23b5199ef3a",
+      "bytes": 52728
+    },
+    "floor_count_10": {
+      "text": "das",
+      "textHash": "0a7cb27e52927eacabbb7ecc738b0fea50b3967945257c43a67eb753cb465bd0",
+      "bytes": 30150
+    },
+    "floor_join_aur": {
+      "text": "aur",
+      "textHash": "ed1f57a0af343b9ee39dfb564fae3f977e894e79f37b10d92cf62009a6df9599",
+      "bytes": 18860
     }
   }
 }

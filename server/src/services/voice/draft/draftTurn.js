@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { routeUtterance } from '../voiceRouter.js';
 import { buildMenuIndex } from '../menuIndex.js';
+import { spokenDishName } from '../lines.js';
 
 /**
  * One turn of the server-side order draft (F3, #172): a routed utterance in,
@@ -105,11 +106,14 @@ export function makeDraftTurn({ store, loadMenu, findTable, punch, newLineId = r
         const same = lines.find((l) => l.menuItemId === d.menuItemId && (l.variantKey || null) === (d.variantKey || null) && !l.note);
         if (same) same.qty = Math.min(99, same.qty + d.qty);
         else lines.push({ lineId: newLineId(), ...d });
-        added.push({ name: d.variantLabel ? `${d.name} ${d.variantLabel}` : d.name, qty: d.qty });
+        added.push({ name: spokenDishName(d.name, d.variantLabel), qty: d.qty });
       }
       if (!added.length) return;
       await save(lines);
-      say.splice(at, 0, { lineId: 'draft_line_added', params: { items: added, tail: draft.lines.length - 1 } });
+      // The tail rotates on every save, not on the line count: a dish that merges
+      // into an existing line leaves the count alone, and the captain would hear
+      // the same tail twice in a row. rev 1 = the first add = product's wording.
+      say.splice(at, 0, { lineId: 'draft_line_added', params: { items: added, tail: (draft.rev || 1) - 1 } });
     }
 
     async function handle(r) {
@@ -302,7 +306,7 @@ const variantLabels = (item) => (item.priceVariants || []).map((v) => v.label ||
 
 const candidateNames = (candidates) => candidates.slice(0, 3).map((c) => (typeof c === 'string' ? c : c.name)).filter(Boolean);
 
-const spokenLines = (lines) => lines.map((l) => ({ name: l.variantLabel ? `${l.name} ${l.variantLabel}` : l.name, qty: l.qty }));
+const spokenLines = (lines) => lines.map((l) => ({ name: spokenDishName(l.name, l.variantLabel), qty: l.qty }));
 
 /** The read-only view C1 lets the response carry, for a screen that happens to be on. */
 export function project(draft) {

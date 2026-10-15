@@ -13,6 +13,7 @@ import { getOrComputeReport } from '../services/menuIntelligenceReport.service.j
 import MenuIntelligenceReport from '../models/MenuIntelligenceReport.js';
 import { isInventoryV2 } from '../services/v2/stockRouter.js';
 import { normalizeServiceTypes, deriveTakeawayOnly } from '../utils/serviceTypes.js';
+import { prerenderMenuInBackground, prerenderDishesInBackground } from '../services/voice/draft/prerender.instance.js';
 
 async function enqueueStockSync(restaurant, item) {
   if (!restaurant?.integrations?.dyno?.enabled) return;
@@ -378,6 +379,8 @@ export async function createItem(req, res, next) {
     }
     deleteAICacheByPattern('menu-intelligence:' + restaurantId).catch(() => {});
     MenuIntelligenceReport.deleteOne({ restaurantId }).catch(() => {});
+    // Chotu (F5): a new dish is said instantly the first time, not after a Bulbul wait.
+    prerenderDishesInBackground(restaurantId, [item]);
     res.status(201).json(item);
   } catch (err) {
     next(err);
@@ -496,6 +499,9 @@ export async function updateItem(req, res, next) {
     }
     deleteAICacheByPattern('menu-intelligence:' + restaurantId).catch(() => {});
     MenuIntelligenceReport.deleteOne({ restaurantId }).catch(() => {});
+    if (filtered.name !== undefined || filtered.priceVariants !== undefined) {
+      prerenderDishesInBackground(restaurantId, [item]); // Chotu (F5): a renamed dish or a new size
+    }
     res.json(item);
   } catch (err) {
     next(err);
@@ -757,6 +763,7 @@ export async function importCsv(req, res, next) {
       }
     }
 
+    if (created || updated) prerenderMenuInBackground(restaurantId); // Chotu (F5)
     res.json({ created, updated, errors });
   } catch (err) {
     next(err);

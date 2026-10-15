@@ -42,5 +42,5 @@ export function createPiperProvider({
     }
   }
 
-  return { name: 'piper', synthesize };
+  return { name: 'piper', voiceId: `piper|${voice || ''}`, synthesize };
 }
