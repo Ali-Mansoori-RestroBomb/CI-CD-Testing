@@ -45,5 +45,8 @@ export function createSarvamTtsProvider({
     return { text, audio: Buffer.from(b64, 'base64'), format: 'wav' };
   }
 
-  return { name: 'sarvam-tts', model, speaker, synthesize };
+  // Everything that changes how a line sounds. The persisted TTS cache keys on
+  // it, so switching speaker or model never plays back yesterday's voice.
+  const voiceId = ['sarvam', model, speaker, targetLanguageCode, sampleRate].join('|');
+  return { name: 'sarvam-tts', model, speaker, voiceId, synthesize };
 }
