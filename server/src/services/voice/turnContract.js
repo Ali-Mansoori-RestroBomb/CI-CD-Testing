@@ -27,6 +27,24 @@ export const TURN_ROUTE = '/:restaurantId/pos/voice/turn';
 export const DEVICE_ID_HEADER = 'x-chotu-device-id';
 
 /**
+ * Header carrying the device-minted turn id (optional; `turnId` in a JSON body
+ * works too). Decided in #172: a retry over a flaky link must not apply a turn
+ * twice — a doubled "char naan" is 8 naan, a doubled "punch kar do" is two
+ * orders — so the device names each turn and the server replays a seen one.
+ */
+export const TURN_ID_HEADER = 'x-chotu-turn-id';
+
+const TURN_ID_RE = /^[A-Za-z0-9_.:-]{1,64}$/;
+
+function readTurnId(raw) {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== 'string' || !TURN_ID_RE.test(raw)) {
+    throw bad(400, 'C1_BAD_TURN_ID', 'turn id must be 1-64 chars of [A-Za-z0-9_.:-]');
+  }
+  return raw;
+}
+
+/**
  * Keys the device is not allowed to send. A turn carrying any of them means
  * something upstream has started deciding on the device again, which is the
  * exact regression C1 exists to prevent — so it is a 400, not a warning.
@@ -42,7 +60,7 @@ function bad(status, code, message) {
 
 /**
  * @param {import('express').Request} req
- * @returns {{ deviceId: string, audio: Buffer|null, transcript: string|null }}
+ * @returns {{ deviceId: string, audio: Buffer|null, transcript: string|null, clientTurnId: string|null }}
  * @throws {Error & { status: number, code: string }}
  */
 export function parseTurnRequest(req) {
@@ -56,7 +74,8 @@ export function parseTurnRequest(req) {
     const deviceId = req.headers?.[DEVICE_ID_HEADER];
     if (!deviceId) throw bad(400, 'C1_NO_DEVICE', `${DEVICE_ID_HEADER} required`);
     if (!req.body?.length) throw bad(400, 'C1_NO_AUDIO', 'audio required');
-    return { deviceId: String(deviceId), audio: req.body, transcript: null };
+    const clientTurnId = readTurnId(req.headers?.[TURN_ID_HEADER]);
+    return { deviceId: String(deviceId), audio: req.body, transcript: null, clientTurnId };
   }
 
   const body = req.body || {};
@@ -68,7 +87,8 @@ export function parseTurnRequest(req) {
   if (!deviceId) throw bad(400, 'C1_NO_DEVICE', 'deviceId required');
   const transcript = typeof body.transcript === 'string' ? body.transcript.trim() : '';
   if (!transcript) throw bad(400, 'C1_NO_SPEECH', 'transcript or audio required');
-  return { deviceId: String(deviceId), audio: null, transcript };
+  const clientTurnId = readTurnId(body.turnId ?? req.headers?.[TURN_ID_HEADER]);
+  return { deviceId: String(deviceId), audio: null, transcript, clientTurnId };
 }
 
 /** Whisper modes the device's Player can actually render (see Player.kt). */

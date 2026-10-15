@@ -60,6 +60,32 @@ describe('parseTurnRequest (C1 request shape)', () => {
   it('refuses an unsupported content type', () => {
     assert.throws(() => parseTurnRequest({ is: () => false, headers: {}, body: {} }), { status: 415 });
   });
+
+  // Turn idempotency (#172): the device mints the id so a retry over a flaky link
+  // can be recognised and replayed instead of applied twice.
+  it('reads a device-minted turn id from the header on an audio turn', () => {
+    const out = parseTurnRequest(audioReq({ headers: { 'x-chotu-device-id': 'dev-1', 'x-chotu-turn-id': 'dev-1:42' } }));
+    assert.equal(out.clientTurnId, 'dev-1:42');
+  });
+
+  it('reads a device-minted turn id from a json body', () => {
+    const out = parseTurnRequest(jsonReq({ deviceId: 'd', transcript: 'char naan', turnId: 'abc-1' }));
+    assert.equal(out.clientTurnId, 'abc-1');
+  });
+
+  it('leaves the turn id null when the device sends none — it stays optional', () => {
+    assert.equal(parseTurnRequest(jsonReq({ deviceId: 'd', transcript: 'x' })).clientTurnId, null);
+  });
+
+  it('refuses a turn id that is not a short token', () => {
+    for (const turnId of ['', 'a b', 'x'.repeat(65), 42]) {
+      assert.throws(
+        () => parseTurnRequest(jsonReq({ deviceId: 'd', transcript: 'x', turnId })),
+        { status: 400, code: 'C1_BAD_TURN_ID' },
+        `turnId ${JSON.stringify(turnId)}`,
+      );
+    }
+  });
 });
 
 describe('buildTurnResponse (C1 response shape)', () => {

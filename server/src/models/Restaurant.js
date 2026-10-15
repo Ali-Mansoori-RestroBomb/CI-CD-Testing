@@ -1237,6 +1237,13 @@ const RestaurantSchema = new Schema(
        */
       posVoiceSpine: { type: Boolean, default: false },
       /**
+       * Chotu F3 (#172, contract C1): the captain's order draft lives on the
+       * server and is spoken into through POST /pos/voice/turn, so it keeps
+       * working with the phone locked. OFF everywhere — without it the device
+       * keeps using /pos/voice/utterance and the screen-side cart, unchanged.
+       */
+      posVoiceServerDraft: { type: Boolean, default: false },
+      /**
        * Fail CLOSED when nobody is enrolled, instead of letting an unenrolled
        * voice through on L1 alone. For counters that trade from a roadside or a
        * crowded floor, where the mic hears strangers all day and the biometric

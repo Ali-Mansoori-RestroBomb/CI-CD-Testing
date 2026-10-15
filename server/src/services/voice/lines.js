@@ -42,7 +42,45 @@ export const LINES = {
     if (p?.redirectTo) return `Yeh main nahi bata sakta, ${p.redirectTo} se pooch lijiye.`;
     return 'Yeh main nahi bata sakta.';
   } },
+
+  // Track F (F3, #172): the server-side order draft, spoken back one turn at a
+  // time to a captain whose phone is in their pocket. None of these is bundled —
+  // the phone has no clip for a line that did not exist yesterday — so each names
+  // a clip it DOES have to fall back on when live TTS fails: `ack_ok` when the
+  // turn worked, `ack_not_understood` when it did not.
+  draft_table_opened:   { device: false, fallback: 'ack_ok', text: (p) => `Table ${p.tableNumber} chalu, boliye.` },
+  draft_line_added:     { device: false, fallback: 'ack_ok', text: (p) => `${spokenItems(p.items)} ${ACK_TAILS[(p.tail || 0) % ACK_TAILS.length]}` },
+  draft_line_removed:   { device: false, fallback: 'ack_ok', text: (p) => `${p.name} hata diya.` },
+  draft_qty_set:        { device: false, fallback: 'ack_ok', text: (p) => `${p.name} ab ${p.qty}.` },
+  draft_note_added:     { device: false, fallback: 'ack_ok', text: (p) => `${p.name} mein ${p.note}, likh liya.` },
+  draft_readback:       { device: false, fallback: 'ack_ok', text: (p) => (p?.items?.length
+    ? `Table ${p.tableNumber} — ${spokenItems(p.items)}.`
+    : `Table ${p.tableNumber} abhi khaali hai.`) },
+  draft_punched:        { device: false, fallback: 'ack_ok', text: (p) => `Table ${p.tableNumber} ka order punch ho gaya.` },
+  draft_already_punched:{ device: false, fallback: 'ack_ok', text: () => 'Order pehle hi punch ho gaya.' },
+  draft_cancelled:      { device: false, fallback: 'ack_ok', text: () => 'Order cancel kar diya.' },
+  draft_punch_failed:   { device: false, fallback: 'ack_not_understood', text: () => 'Punch nahi hua, screen pe dekhiye.' },
+  draft_no_table:       { device: false, fallback: 'ack_not_understood', text: () => 'Pehle table number boliye.' },
+  draft_empty:          { device: false, fallback: 'ack_not_understood', text: () => 'Order mein abhi kuch nahi hai.' },
+  draft_pending_other_table: { device: false, fallback: 'ack_not_understood', text: (p) => `Table ${p.tableNumber} ka order abhi punch nahi hua.` },
+  draft_unknown_table:  { device: false, fallback: 'ack_not_understood', text: (p) => `Table ${p.tableNumber} nahi mila.` },
+  draft_which_item:     { device: false, fallback: 'ack_not_understood', text: (p) => `Kaunsa — ${p.candidates.join(' ya ')}?` },
+  draft_which_variant:  { device: false, fallback: 'ack_not_understood', text: (p) => `${p.name} — ${p.labels.join(' ya ')}?` },
+  draft_not_in_order:   { device: false, fallback: 'ack_not_understood', text: (p) => `${p.name} order mein nahi hai.` },
+  draft_unavailable:    { device: false, fallback: 'ack_not_understood', text: (p) => `${p.name} abhi khatam hai.` },
+  draft_not_supported:  { device: false, fallback: 'ack_not_understood', text: () => 'Yeh abhi screen se kijiye.' },
 };
+
+/**
+ * Tails for the per-line ack. The captain hears one after every dish, all
+ * service, so the same sentence each time is exactly what makes it sound like
+ * a machine. Product's wording first.
+ */
+export const ACK_TAILS = Object.freeze([
+  'punch kar diya hai, aage bolo.',
+  'likh liya, aur bolo.',
+  'ho gaya, aage?',
+]);
 
 export function renderLine(lineId, params = {}) {
   const def = LINES[lineId];
