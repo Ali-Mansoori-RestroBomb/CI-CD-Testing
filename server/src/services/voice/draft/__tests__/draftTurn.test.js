@@ -67,6 +67,18 @@ describe('draftTurn', () => {
     assert.equal(store.drafts[0].orderNumber, 'ORD-0001');
   });
 
+  // Found live (F5): a dish that merges into an existing line leaves the line
+  // count alone, so a tail keyed on it repeated — "ho gaya, aage?" twice running.
+  it('moves the ack tail on even when a dish merges into an existing line', async () => {
+    await say('table 4 chalu karo');
+    const a = await say('char naan');
+    const b = await say('char naan');
+    const c = await say('paneer tikka');
+    assert.deepEqual(b.say[0].params.items, [{ name: 'Naan', qty: 4 }]);
+    const tails = [a, b, c].map((t) => t.say[0].params.tail);
+    assert.deepEqual(tails, [0, 1, 2], 'first ack is product wording, then each one differs');
+  });
+
   it('survives a restart: the next turn finds the draft in the store, not in memory', async () => {
     await say('table 4 chalu karo');
     await say('paneer tikka');

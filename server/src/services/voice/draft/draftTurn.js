@@ -110,7 +110,10 @@ export function makeDraftTurn({ store, loadMenu, findTable, punch, newLineId = r
       }
       if (!added.length) return;
       await save(lines);
-      say.splice(at, 0, { lineId: 'draft_line_added', params: { items: added, tail: draft.lines.length - 1 } });
+      // The tail rotates on every save, not on the line count: a dish that merges
+      // into an existing line leaves the count alone, and the captain would hear
+      // the same tail twice in a row. rev 1 = the first add = product's wording.
+      say.splice(at, 0, { lineId: 'draft_line_added', params: { items: added, tail: (draft.rev || 1) - 1 } });
     }
 
     async function handle(r) {
