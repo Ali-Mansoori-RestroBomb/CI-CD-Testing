@@ -7,6 +7,7 @@ import MenuItem from '../models/MenuItem.js';
 import { buildMenuIndex } from '../services/voice/menuIndex.js';
 import { intentToAction } from '../services/voice/intentToAction.js';
 import { surfaceForRole } from '../services/voice/surfaceForRole.js';
+import { guestWindowFor } from '../services/voice/guest/guestWindow.js';
 import { decideIntent } from '../services/chotu/scope.js';
 
 /**
@@ -213,7 +214,15 @@ export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMi
 
       // "Sling, <question>" already routes to kind:'question' — forward the text so the
       // client hands it to the SAME brain ask flow that powers the floor bubble.
-      res.json({ transcript, kind: route.kind, action, question: route.kind === 'question' ? route.question : undefined });
+      // F6 (#176): opening a table opens the guest-listening window on the phone.
+      const guestWindow = action?.action === 'open_table'
+        ? guestWindowFor({ enabled: settings?.guestAssist === true, table: action.table })
+        : null;
+      res.json({
+        transcript, kind: route.kind, action,
+        question: route.kind === 'question' ? route.question : undefined,
+        ...(guestWindow ? { guestWindow } : {}),
+      });
     } catch (err) { next(err); }
   }
 

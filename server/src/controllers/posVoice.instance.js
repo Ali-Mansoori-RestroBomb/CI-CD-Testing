@@ -13,8 +13,12 @@ const loadMenu = (rid) =>
   MenuItem.find({ restaurantId: rid }).select('_id name category priceVariants aliases').lean();
 
 const loadVoiceSettings = (rid) =>
-  Restaurant.findById(rid).select('settings.fastPos').lean()
-    .then((r) => ({ enabled: r?.settings?.fastPos?.voiceEnabled !== false }));
+  Restaurant.findById(rid).select('settings.fastPos flags.posVoiceGuestAssist').lean()
+    .then((r) => ({
+      enabled: r?.settings?.fastPos?.voiceEnabled !== false,
+      // F6 (#176): whether "table chalu kar do" opens a guest-listening window.
+      guestAssist: r?.flags?.posVoiceGuestAssist === true,
+    }));
 
 // The controller tags every miss with the speaker's surface (C3), so nothing is hardcoded here.
 const logMiss = (rid, m) => VoiceMiss.create({ restaurantId: rid, ...m });
