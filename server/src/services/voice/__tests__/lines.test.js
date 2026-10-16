@@ -20,6 +20,17 @@ describe('renderLine', () => {
     assert.throws(() => renderLine('nope', {}), /unknown line/i);
   });
 
+  it('F6: whispers a suggestion for what the guest asked, live TTS', () => {
+    const out = renderLine('floor_guest_suggest', { topic: 'Spicy', names: ['Chicken 65', 'Mirchi Paneer'] });
+    assert.equal(out.mode, 'tts');
+    assert.equal(out.text, 'Spicy mein Chicken 65 aur Mirchi Paneer — suggest karo.');
+  });
+
+  it('F6: one dish reads naturally too', () => {
+    assert.equal(renderLine('floor_guest_suggest', { topic: 'Starter', names: ['Hara Bhara Kabab'] }).text,
+      'Starter mein Hara Bhara Kabab — suggest karo.');
+  });
+
   it('every device line is parameter-free in its text so the app can pre-render it', () => {
     for (const [id, def] of Object.entries(LINES)) {
       if (!def.device) continue;
