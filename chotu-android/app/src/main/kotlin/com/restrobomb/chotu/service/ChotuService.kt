@@ -487,7 +487,9 @@ class ChotuService : LifecycleService() {
             }
             // F6: inside a guest window, any speech starts a capture WITHOUT arming —
             // UtteranceFlow then sends it to the guest route unless a wake word fired.
-            if (guestWindow.isOpen(now)) {
+            // Without the wake engine the phone cannot tell addressed from not, so the
+            // window must not start captures (they would fall through to the command route).
+            if (wake?.ready == true && guestWindow.isOpen(now)) {
                 if (!guestOnset.isOpen(now)) guestOnset.open(now, guestWindow.msLeft(now))
                 val guestRoll = guestOnset.feed(frame, now, chotuSpeaking = speaking) ?: return
                 startCapture(guestRoll)
