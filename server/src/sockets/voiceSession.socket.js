@@ -10,9 +10,23 @@ import { SESSION_STATUSES } from '../models/StaffVoiceSession.js';
  *
  * The store is injected so this stays testable without Mongo.
  */
-export function attachVoiceSession(socket, { staffId, restaurantId, sessions, prefs = null }) {
+/**
+ * The longest a routine whisper is held back. The device reports how long its
+ * clip runs, but a deferral longer than a breath is worse than an overlap:
+ * "table 4 ready" waiting is food going cold, and a wrong or hostile number
+ * from a device must not be able to mute Chotu.
+ */
+export const MAX_SPEAKING_MS = 8000;
+
+export function attachVoiceSession(socket, {
+  staffId, restaurantId, sessions, prefs = null,
+  /** whisper.service.js — `{ markSpeaking, flushDeferred }`. Without it this is inert. */
+  speaking = null,
+  setTimer = setTimeout, clearTimer = clearTimeout,
+}) {
   /** The device THIS socket registered, if any — a dashboard tab registers none. */
   let registeredDeviceId = null;
+  let flushTimer = null;
 
   socket.on('voice:register', async ({ deviceId, stationName = null } = {}) => {
     // No deviceId means we cannot tell two of this person's devices apart, and
@@ -34,7 +48,35 @@ export function attachVoiceSession(socket, { staffId, restaurantId, sessions, pr
     await sessions.setStatus({ restaurantId, staffId, status });
   });
 
+  /**
+   * F2 (#179): the missing middle of the deferral rule. whisper.service.js has
+   * always had `markSpeaking`, `isSpeaking` and the deferred queue, and nothing
+   * called them; the device has always emitted this event, and nothing listened.
+   * Two lines at once in one earpiece is unintelligible, and a swallowed "table
+   * 4 ready" is worse than a late one — so a routine whisper waits here, and an
+   * urgent one still goes straight through (whisper.service.js decides that).
+   */
+  socket.on('voice:speaking', ({ forMs } = {}) => {
+    if (!speaking) return;
+    const asked = Number(forMs);
+    if (!Number.isFinite(asked) || asked < 0) return;
+    const ms = Math.min(asked, MAX_SPEAKING_MS);
+    speaking.markSpeaking(staffId, ms);
+
+    if (flushTimer) { clearTimer(flushTimer); flushTimer = null; }
+    // The device finished early — a clip shorter than it guessed.
+    if (ms === 0) { void speaking.flushDeferred(staffId); return; }
+    // Deliberately past the window, not on its edge: isSpeaking() compares
+    // speakingUntil to now, so a flush at the boundary sees the person still
+    // speaking, returns 0, and the queue sits there until the next whisper.
+    flushTimer = setTimer(() => {
+      flushTimer = null;
+      void speaking.flushDeferred(staffId);
+    }, ms + 50);
+  });
+
   socket.on('disconnect', async () => {
+    if (flushTimer) { clearTimer(flushTimer); flushTimer = null; }
     // Every staff socket carries this listener — the person's dashboard tabs too.
     // Only the socket that registered a voice session may end it, and only its
     // own device's: a laptop tab reloading used to mark the phone in the apron
