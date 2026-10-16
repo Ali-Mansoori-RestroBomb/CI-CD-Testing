@@ -32,9 +32,14 @@ export async function onOrderPunched(restaurantId, order) {
 
     // K1 (#174): the queue rides on the ask — same chef, same ticket. Off, this
     // is the launch path exactly as it was.
-    const queue = cfg.queueOn
-      ? (await import('../../kitchen/chefQueue.instance.js')).getChefQueue()
-      : null;
+    let queue = null;
+    if (cfg.queueOn) {
+      try {
+        queue = (await import('../../kitchen/chefQueue.instance.js')).getChefQueue();
+      } catch (err) {
+        console.error('[chef-queue] queue unavailable, asking without it:', err.message);
+      }
+    }
 
     const headChefId = String(staffed[0].staffIds[0]);
     const label = spokenOrderLabel(order);
