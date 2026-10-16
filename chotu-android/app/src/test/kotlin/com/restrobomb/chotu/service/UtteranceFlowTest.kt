@@ -88,6 +88,70 @@ class UtteranceFlowTest {
         f.onSpeechEnd(FloatArray(0), nowMs = 100)
         assertTrue(posts.isEmpty())
     }
+
+    private fun guestFlow(
+        posts: MutableList<FloatArray>,
+        guestPosts: MutableList<FloatArray>,
+        wakeReady: Boolean = true,
+        windowOpen: Boolean = true,
+        speaking: Boolean = false,
+    ) = UtteranceFlow(
+        post = { posts.add(it) },
+        isWakeReady = { wakeReady },
+        isSpeaking = { speaking },
+        postGuest = { guestPosts.add(it) },
+        isGuestWindowOpen = { windowOpen },
+    )
+
+    @Test
+    fun f6_unaddressedSpeechInsideTheWindowGoesToTheGuestRoute() {
+        val posts = mutableListOf<FloatArray>(); val guest = mutableListOf<FloatArray>()
+        guestFlow(posts, guest).onSpeechEnd(FloatArray(16000), nowMs = 500)
+        assertTrue(posts.isEmpty())
+        assertEquals(1, guest.size)
+    }
+
+    @Test
+    fun f6_wakeWordSpeechInsideTheWindowStillGoesToTheNormalPath() {
+        val posts = mutableListOf<FloatArray>(); val guest = mutableListOf<FloatArray>()
+        val f = guestFlow(posts, guest)
+        f.onWake(nowMs = 0)
+        f.onSpeechEnd(FloatArray(16000), nowMs = 1200)
+        assertEquals(1, posts.size)
+        assertTrue(guest.isEmpty())
+    }
+
+    @Test
+    fun f6_outsideTheWindowUnaddressedSpeechIsStillDropped() {
+        val posts = mutableListOf<FloatArray>(); val guest = mutableListOf<FloatArray>()
+        guestFlow(posts, guest, windowOpen = false).onSpeechEnd(FloatArray(16000), nowMs = 500)
+        assertTrue(posts.isEmpty())
+        assertTrue(guest.isEmpty())
+    }
+
+    @Test
+    fun f6_wakeEngineNotReadyKeepsTheExistingFallback() {
+        // Not ready → everything to the normal path, as before; never the guest route.
+        val posts = mutableListOf<FloatArray>(); val guest = mutableListOf<FloatArray>()
+        guestFlow(posts, guest, wakeReady = false).onSpeechEnd(FloatArray(16000), nowMs = 500)
+        assertEquals(1, posts.size)
+        assertTrue(guest.isEmpty())
+    }
+
+    @Test
+    fun f6_nothingIsSentWhileChotuIsSpeaking() {
+        val posts = mutableListOf<FloatArray>(); val guest = mutableListOf<FloatArray>()
+        guestFlow(posts, guest, speaking = true).onSpeechEnd(FloatArray(16000), nowMs = 500)
+        assertTrue(posts.isEmpty())
+        assertTrue(guest.isEmpty())
+    }
+
+    @Test
+    fun f6_emptyAudioGoesNowhere() {
+        val posts = mutableListOf<FloatArray>(); val guest = mutableListOf<FloatArray>()
+        guestFlow(posts, guest).onSpeechEnd(FloatArray(0), nowMs = 500)
+        assertTrue(guest.isEmpty())
+    }
 }
 
 class UtterancePosterAuthTest {

@@ -19,6 +19,9 @@ class UtteranceFlow(
     private val armedMs: Long = 8_000,
     private val isWakeReady: () -> Boolean,
     private val isSpeaking: () -> Boolean,
+    /** F6 (#176): un-addressed speech inside an open guest window. */
+    private val postGuest: (FloatArray) -> Unit = {},
+    private val isGuestWindowOpen: () -> Boolean = { false },
 ) {
     private var armedUntil = 0L
     private var armed = false
@@ -40,9 +43,19 @@ class UtteranceFlow(
 
         val wakeReady = isWakeReady()
         val awake = armed && nowMs <= armedUntil
+        val speaking = isSpeaking()
+
+        // F6: inside a guest window, speech nobody addressed to Chotu is the GUEST
+        // asking the captain. Only when the wake engine is ready — without it the
+        // phone cannot tell addressed from not, and the fallback below stands.
+        if (wakeReady && !awake && !speaking && isGuestWindowOpen()) {
+            postGuest(pcm)
+            return
+        }
+
         // Same three-way rule as the web client's wakeGate.js, so the phone and the
         // tablet cannot disagree about when Chotu is listening.
-        if (!shouldSend(wakeReady = wakeReady, awake = awake, ttsPlaying = isSpeaking())) return
+        if (!shouldSend(wakeReady = wakeReady, awake = awake, ttsPlaying = speaking)) return
 
         // Consume the arming: one wake, one utterance.
         armed = false
