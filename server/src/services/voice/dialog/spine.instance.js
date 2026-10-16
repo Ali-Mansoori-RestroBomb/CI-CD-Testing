@@ -84,8 +84,8 @@ export async function applyStatusWrite({ intent, about, by = null }) {
   // no-op, and rows queued before a flag flip still drain.
   if (about.stationName) {
     try {
-      const { getChefQueue } = await import('../../kitchen/chefQueue.instance.js');
-      await getChefQueue().closeStation({ orderId: about.orderId, stationName: about.stationName }, 'done');
+      const { loadChefQueue } = await import('../../kitchen/chefQueueLoader.js');
+      await (await loadChefQueue()).closeStation({ orderId: about.orderId, stationName: about.stationName }, 'done');
     } catch (err) {
       // A queue that will not load must never stop the order going ready.
       console.error('[chef-queue] could not close the station entry:', err.message);

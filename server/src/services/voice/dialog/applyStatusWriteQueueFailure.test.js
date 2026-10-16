@@ -1,23 +1,27 @@
 // K1 (#174): a queue that will not load must never stop the order going ready.
-// Run: node --experimental-test-module-mocks --test --test-timeout=60000 <this file>
-import { describe, it, before, after, mock } from 'node:test';
+// Run: node --test --test-timeout=60000 <this file>  (no mock.module: uses the chefQueueLoader seam)
+import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import Order from '../../../models/Order.js';
 import Restaurant from '../../../models/Restaurant.js';
 
-mock.module(new URL('../../kitchen/chefQueue.instance.js', import.meta.url).href, {
-  namedExports: { getChefQueue() { throw new Error('queue module exploded'); }, __resetChefQueue() {} },
-});
+import { __setChefQueueLoader } from '../../kitchen/chefQueueLoader.js';
+
 const { applyStatusWrite } = await import('./spine.instance.js');
 
 describe('K1 — applyStatusWrite survives a broken queue', () => {
   let mem;
   before(async () => { mem = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } }); await mongoose.connect(mem.getUri()); });
-  after(async () => { await mongoose.disconnect(); await mem.stop(); });
+  after(async () => { __setChefQueueLoader(); await mongoose.disconnect(); await mem.stop(); });
 
-  it('still flips the order to ready', async () => {
+  const cases = {
+    'the queue fails to load': () => { throw new Error('queue module exploded'); },
+    'closeStation throws': () => ({ closeStation: async () => { throw new Error('closeStation exploded'); } }),
+  };
+  for (const [name, loader] of Object.entries(cases)) it(`still flips the order to ready when ${name}`, async () => {
+    __setChefQueueLoader(loader);
     const r = await Restaurant.create({
       name: 'F', slug: `f-${Date.now()}`, segment: 'restro',
       owner: { name: 'O', email: `f${Date.now()}@t.com`, phone: '1', passwordHash: 'h' },

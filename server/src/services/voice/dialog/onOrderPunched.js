@@ -13,7 +13,7 @@ import { stationForItem } from '../../../utils/kotRouting.js';
  * Everything here fails soft. This runs on the punch path, and an order must
  * never fail to reach the kitchen because a voice question could not be created.
  */
-export async function onOrderPunched(restaurantId, order) {
+export async function onOrderPunched(restaurantId, order, deps = {}) {
   if (!isCookableTicket(order)) return;
   try {
     const cfg = await loadPunchConfig(restaurantId);
@@ -26,7 +26,8 @@ export async function onOrderPunched(restaurantId, order) {
     const staffed = stations.filter((s) => (s.staffIds || []).length);
     if (!staffed.length) return;
 
-    const { getSpine } = await import('./spine.instance.js');
+    // `deps.getSpine` is a test seam; production passes nothing.
+    const getSpine = deps.getSpine || (await import('./spine.instance.js')).getSpine;
     const spine = getSpine();
     if (!spine) return;
 
@@ -35,7 +36,7 @@ export async function onOrderPunched(restaurantId, order) {
     let queue = null;
     if (cfg.queueOn) {
       try {
-        queue = (await import('../../kitchen/chefQueue.instance.js')).getChefQueue();
+        queue = await (await import('../../kitchen/chefQueueLoader.js')).loadChefQueue();
       } catch (err) {
         console.error('[chef-queue] queue unavailable, asking without it:', err.message);
       }

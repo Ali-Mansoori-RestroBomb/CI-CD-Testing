@@ -1,24 +1,20 @@
 // K1 (#174): a queue that will not load must not stop the kitchen questions.
-// Run: node --experimental-test-module-mocks --test --test-timeout=60000 <this file>
-import { describe, it, before, after, mock } from 'node:test';
+// Run: node --test --test-timeout=60000 <this file>  (no mock.module: uses the chefQueueLoader seam)
+import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import Restaurant from '../../../models/Restaurant.js';
+import { __setChefQueueLoader } from '../../kitchen/chefQueueLoader.js';
+import { onOrderPunched } from './onOrderPunched.js';
 
 const tickets = [];
-mock.module(new URL('../../kitchen/chefQueue.instance.js', import.meta.url).href, {
-  namedExports: { getChefQueue() { throw new Error('queue module exploded'); }, __resetChefQueue() {} },
-});
-mock.module(new URL('./spine.instance.js', import.meta.url).href, {
-  namedExports: { getSpine: () => ({ kitchen: { onTicket: async (t) => { tickets.push(t.stationName); return { askedOf: 'c1' }; } } }) },
-});
-const { onOrderPunched } = await import('./onOrderPunched.js');
+const getSpine = () => ({ kitchen: { onTicket: async (t) => { tickets.push(t.stationName); return { askedOf: 'c1' }; } } });
 
 describe('K1 — onOrderPunched survives a broken queue', () => {
   let mem;
   before(async () => { mem = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } }); await mongoose.connect(mem.getUri()); });
-  after(async () => { await mongoose.disconnect(); await mem.stop(); });
+  after(async () => { __setChefQueueLoader(); await mongoose.disconnect(); await mem.stop(); });
 
   it('still asks every station', async () => {
     const cid = new mongoose.Types.ObjectId();
@@ -35,7 +31,8 @@ describe('K1 — onOrderPunched survives a broken queue', () => {
       _id: new mongoose.Types.ObjectId(), status: 'received', orderType: 'dine_in',
       items: [{ name: 'Naan', category: 'Bread', quantity: 1 }, { name: 'Kulfi', category: 'Sweet', quantity: 1 }],
     };
-    await onOrderPunched(r._id, order);
+    __setChefQueueLoader(() => { throw new Error('queue module exploded'); });
+    await onOrderPunched(r._id, order, { getSpine });
     assert.deepEqual(tickets.sort(), ['Desserts', 'Tandoor']);
   });
 });
