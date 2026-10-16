@@ -4,6 +4,7 @@ import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import Restaurant from '../../../models/Restaurant.js';
 import OpenQuestion from '../../../models/OpenQuestion.js';
+import StaffVoiceSession from '../../../models/StaffVoiceSession.js';
 import { onChefPromoted, startNoticeWhisper } from '../startNotice.js';
 import { getChefQueue, __resetChefQueue } from '../chefQueue.instance.js';
 
@@ -23,7 +24,7 @@ describe('K2 — start notice', () => {
     flags,
   });
 
-  async function setup({ flags = { posVoiceSpine: true, posVoiceKitchenQueue: true }, phase = 'pending', itemIds = [] } = {}) {
+  async function setup({ flags = { posVoiceSpine: true, posVoiceKitchenQueue: true }, phase = 'pending', itemIds = [], session = 'live' } = {}) {
     const r = await makeRestaurant(flags);
     const entry = {
       id: 'q1', restaurantId: String(r._id), chefId: oid(), orderId: oid(), stationName: 'Tandoor',
@@ -33,6 +34,12 @@ describe('K2 — start notice', () => {
       restaurantId: entry.restaurantId, askedOf: entry.chefId, about: { orderId: entry.orderId, stationName: 'Tandoor' },
       expecting: 'item_ready', phase, nextAskAt: new Date(T + 1_800_000),
     });
+    if (session) {
+      await StaffVoiceSession.create({
+        restaurantId: entry.restaurantId, staffId: entry.chefId, deviceId: `d-${entry.chefId}`,
+        ...(session === 'disconnected' ? { disconnectedAt: new Date() } : {}),
+      });
+    }
     const said = [];
     const spine = { whisperer: { whisper: async (w) => { said.push(w); } } };
     const askAt = async () => (await OpenQuestion.findOne({ 'about.orderId': entry.orderId }).lean()).nextAskAt.getTime();
@@ -67,6 +74,15 @@ describe('K2 — start notice', () => {
   for (const flags of [{ posVoiceSpine: true }, { posVoiceKitchenQueue: true }, {}]) {
     it(`says nothing with flags ${JSON.stringify(flags)}, but still re-times`, async () => {
       const { entry, said, spine, askAt } = await setup({ flags });
+      await onChefPromoted(entry, { now: () => T, getSpine: () => spine, prepLookup: async () => new Map() });
+      assert.equal(said.length, 0);
+      assert.equal(await askAt(), T + 600 * 1000);
+    });
+  }
+
+  for (const session of [null, 'disconnected']) {
+    it(`says nothing when the chef has no live voice session (${session || 'none'}), but still re-times`, async () => {
+      const { entry, said, spine, askAt } = await setup({ session });
       await onChefPromoted(entry, { now: () => T, getSpine: () => spine, prepLookup: async () => new Map() });
       assert.equal(said.length, 0);
       assert.equal(await askAt(), T + 600 * 1000);

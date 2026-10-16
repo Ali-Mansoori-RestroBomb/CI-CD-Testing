@@ -1,4 +1,5 @@
 import Restaurant from '../../models/Restaurant.js';
+import StaffVoiceSession from '../../models/StaffVoiceSession.js';
 import { prepMinByIds, setAskAt } from './askTiming.js';
 import { startAskSec } from './chefEstimate.js';
 
@@ -38,6 +39,9 @@ export async function onChefPromoted(entry, { now = Date.now, getSpine = null, p
     try {
       const r = await Restaurant.findById(entry.restaurantId).select('flags.posVoiceSpine flags.posVoiceKitchenQueue').lean();
       if (r?.flags?.posVoiceSpine !== true || r?.flags?.posVoiceKitchenQueue !== true) return;
+      // No live voice session -> nobody to hear it; do not spend a TTS render.
+      const live = await StaffVoiceSession.exists({ restaurantId: entry.restaurantId, staffId: entry.chefId, disconnectedAt: null });
+      if (!live) return;
       const spineGetter = getSpine || (await import('../voice/dialog/spine.instance.js')).getSpine;
       const spine = spineGetter();
       if (!spine) return;
