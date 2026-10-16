@@ -1,0 +1,198 @@
+# Testing Chotu — what you can check today, and what needs the earpiece
+
+Written 2026-10-16 · every command below was run end to end before this was written
+
+**Scope rule, no exceptions:** `restrobomb_test` only, Sip & Kush only. `USE_DEV_DB=1`
+points at `restrobomb_test`; without it the server connects to **production**.
+
+---
+
+## The short version
+
+**The whole captain flow is testable from a terminal today — no phone, no earpiece, no
+microphone, no Sarvam key.** Contract C1 accepts a JSON transcript as well as audio
+precisely so that the order path can be tested without the device half, and that is the
+part most likely to be wrong.
+
+What genuinely needs hardware is a short list, and it is all at the end.
+
+---
+
+## 1. Automated suites (2 minutes)
+
+```bash
+# voice + Chotu server logic — the fast one, use this while working
+cd server
+node --test $(grep -rl "from 'node:test'" src/services/voice src/services/chotu --include='*.test.js')
+```
+
+Add the two F3 suites when touching the draft:
+```bash
+node --test src/controllers/posVoiceTurn.controller.test.js src/routes/posVoiceTurn.route.test.js
+```
+
+```bash
+# the Android app's own unit tests
+cd chotu-android && ./gradlew :app:testDebugUnitTest --offline
+# results: app/build/test-results/testDebugUnitTest/*.xml
+
+# the dashboard half
+cd client && npx vitest run src/services/__tests__/
+```
+
+**Two traps in the server suite, both already cost us time:**
+
+- The full `npm run test:node` takes **~25 minutes and prints nothing until the end**, so it
+  looks wedged when it is fine. It does pass (484 suites, exit 0).
+- Running `src/scripts` in the same pass as other directories produces **~15 bogus
+  failures** — `Instance failed to start`, which is parallel mongodb-memory-server
+  contention, not real. Any suite that fails this way passes in isolation. Check before
+  believing a failure.
+
+## 2. Switch the store on (once)
+
+`posVoice` is already entitled on Sip & Kush via `plan.featureOverrides`; only the flag is
+needed.
+
+```bash
+cd server
+USE_DEV_DB=1 node --env-file=.env src/scripts/set-store-flag.js posVoiceServerDraft on "sip"   # DRY RUN first
+```
+
+**Read what the dry run says before adding `--apply`.** `"sip"` matches **two** stores —
+`Sip & Kush` and `Sip & Kush — Test Branch B (delete me)` — and because the real name is a
+*prefix* of the other, no substring can isolate it. Flip the real one by id:
+
+```js
+// node --env-file=.env --input-type=module
+await Restaurant.updateOne(
+  { _id: '69a9a9afd8c7faa0e4f76bf3', name: 'Sip & Kush' },
+  { $set: { 'flags.posVoiceServerDraft': true } },
+);
+```
+
+Already done on `restrobomb_test`. Every other flag stays off everywhere.
+
+## 3. Take an order by voice, from a terminal
+
+```bash
+cd server
+USE_DEV_DB=1 DISABLE_CRONS=1 WHATSAPP_DISABLE_BOOT=1 PORT=5055 node --env-file=.env server.js
+```
+
+Confirm the log says `name=restrobomb_test [DEV DB — USE_DEV_DB=1]`. If it does not, stop.
+
+Mint a short-lived token (owner at Sip & Kush) — a JWT plus a `Session` row, because the
+auth middleware checks both:
+
+```js
+const jwt = signToken({ id: RID, role: 'owner', restaurantId: RID, email: '…' });
+await Session.create({ userId: RID, userModel: 'Restaurant', restaurantId: RID,
+  tokenHash: crypto.createHash('sha256').update(jwt).digest('hex') });
+```
+
+**Delete that `Session` row when you are done** — it is a live owner credential.
+
+Then speak, one turn per call. `turnId` is the device's; reuse one to test a retry.
+
+```bash
+RID=69a9a9afd8c7faa0e4f76bf3
+turn() { curl -s -X POST "http://127.0.0.1:5055/api/v1/restaurants/$RID/pos/voice/turn" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d "{\"deviceId\":\"desk-test\",\"turnId\":\"$2\",\"transcript\":\"$1\"}"; }
+
+turn "table 1 chalu karo" t1
+turn "pancakes"           t2
+turn "do cold brew"       t3
+turn "punch kar do"       t4
+```
+
+### What a correct run looks like — this is the actual output
+
+```
+── "table 1 chalu karo"   says: Table 1 chalu, boliye.        [tts]
+── "pancakes"             says: Pancakes                      [tts]
+                          says: floor_ack_tail_1              [device]
+── "do cold brew"         says: floor_count_2                 [device]
+                          says: Cold Brew                     [tts]
+                          says: floor_ack_tail_2              [device]
+── "punch kar do"         says: Table 1 ka order punch ho gaya. [tts]
+```
+
+Three things to actually look at, because they are the design working:
+
+- **`[device]` vs `[tts]`.** Only the dish name is synthesised. Counts, the joiner and the
+  tail are bundled clips. If a count or tail comes back `tts`, the two-clip ack has
+  regressed into a live call per acknowledgement.
+- **The tail rotates** (`tail_1`, then `tail_2`). Same tail every time is what makes Chotu
+  sound like a machine.
+- **The draft comes back from the server**, not the client. That is the whole point of C1.
+
+### The one that matters most: no wrong write
+
+Run the punch turn **twice with the same `turnId`**, as a phone on flaky wifi would:
+
+```bash
+turn "punch kar do" t4
+turn "punch kar do" t4     # same id
+```
+
+The second must return the **identical** response — the replayed one. If it says "Order
+pehle hi punch ho gaya" instead, the retry was re-executed rather than replayed, and the
+idempotency has broken.
+
+Then count, which is the real assertion:
+
+```js
+await Order.countDocuments({ restaurantId: RID, createdAt: { $gte: fifteenMinutesAgo } })
+// must be 1
+```
+
+**Verified on 2026-10-16:** one order (`ORD-2810-2`, 1x Pancakes + 2x Cold Brew),
+`punchedBy` set, four turns logged `done`, and the unique index
+`restaurantId_1_deviceId_1_turnId_1` present. A doubled punch is two orders without that
+index, and nothing warns — see #190.
+
+### Guards worth re-checking after any change to the turn path
+
+| Send | Expect |
+|---|---|
+| `items`, `cart`, `action`, `intent` or `draft` in the body | `400` `C1_DEVICE_DECIDED` |
+| no `transcript` and no audio | `400` `C1_NO_SPEECH` |
+| another store's id in the path | `403` |
+| flag off for the store | `403` `C1_FLAG_OFF` |
+
+All four confirmed on 2026-10-16.
+
+## 4. The update endpoint
+
+```bash
+curl -s http://127.0.0.1:5055/api/v1/print-agent/version | python3 -m json.tool
+```
+
+There must be a **`chotu`** key of its own. It must never be read from `android`:
+`com.restrobomb.chotu` is a different applicationId, so the print agent's APK would install
+a *second* app beside Chotu and the phone would never update. Set
+`CHOTU_ANDROID_VERSION` / `CHOTU_ANDROID_URL` at deploy to publish a build.
+
+---
+
+## What cannot be tested without the hardware
+
+Everything above proves the server decides correctly. None of it proves Chotu is usable in a
+kitchen, and that is a different question.
+
+| Needs | Ticket |
+|---|---|
+| Wake word in a real kitchen — false wakes/hour and misses (**gate 1**) | #162, #167 |
+| The headset button opening a capture window, screen locked | #161 |
+| mSBC vs CVSD per unit, by spectrogram — listings cannot be trusted | #163 |
+| An order taken with the phone **in a pocket** (**gate 3**) | #166 |
+| Chotu alive for a whole shift — socket token refresh is the known risk (**gate 2**) | #165 |
+| Two lines never overlapping in one ear, audibly | #179 |
+| Voiceprint threshold — `0.70` is a guess, never measured | #167 |
+| Battery across a shift with SCO held open | #167 |
+| **The captain still wants the earpiece in at the end** (**gate 5**) | #168 |
+
+The first four are blocked on headsets being in hand. That is the only thing on this page
+that money and a phone call fix.
