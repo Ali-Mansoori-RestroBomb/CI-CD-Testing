@@ -81,7 +81,7 @@ After `enqueueAsked` for a ticket, when the queue is on: read the chef's open en
 ```
 OpenQuestion.updateOne(
   { restaurantId, 'about.orderId': orderId, 'about.stationName': stationName, phase: 'pending' },
-  [{ $set: { nextAskAt: { $max: ['$nextAskAt', new Date(now + estimateAskSec * 1000)] } } }],
+  { $max: { nextAskAt: new Date(now + estimateAskSec * 1000) } },
 )
 ```
 
@@ -125,8 +125,13 @@ Re-time runs even when the whisper is skipped, so the thread is never lost. Mode
 ### Line — `server/src/services/voice/lines.js`
 
 ```
-queue_start_next: { device: false, text: (p) => `Ab ${p.label || 'Order'}, ${spokenItems(p.items)} shuru karo.` },
+queue_start_next: { device: false, text: (p) => (p?.items?.length
+  ? `Ab ${p.label || 'Order'}, ${spokenItems(p.items)} shuru karo.`
+  : `Ab ${p?.label || 'agla order'} shuru karo.`) },
 ```
+
+With no dish names (an entry written before K2, or a ticket with none) it reads
+"Ab Table 4 shuru karo."
 
 e.g. "Ab Table 4, 4 tandoor naan shuru karo." Live TTS (it carries item names), so no device
 clip and no C2 render deadline. Routine priority: it waits while the chef is speaking.
