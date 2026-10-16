@@ -19,6 +19,12 @@ import { needsPicker as needsPickerBase, hasOptions as hasOptionsBase } from '..
 import { channelPrice, isChannelItem } from '../../../utils/channelPrice.js';
 import { orderCategories } from '../../../utils/categoryOrder.js';
 import { upsellOn } from '../../../utils/upsellSurface.js';
+import { pinnedBestsellers } from './pinnedBestsellers.js';
+
+/** Heading of the pinned block. A real category of the same name wins — see
+ *  the clash guard in `grouped` — because the owner's own section must not be
+ *  shadowed by ours, and the two would collide on React's key either way. */
+const PINNED_LABEL = 'Best sellers';
 
 const rupee = (n) => `₹${Number(n || 0)}`;
 
@@ -49,6 +55,7 @@ export default function SuperFlashHome({ restaurantId, restaurant, menu, categor
   // (denser text-only grid otherwise), and a missing image falls back to a
   // colour tile + first-letter mark rather than blank white.
   const showImages = restaurant?.settings?.fastPos?.showImages === true;
+  const pinnedOn = restaurant?.flags?.pinnedBestsellers === true;
 
   // Super Flash is a Flash POS screen — it follows Settings → Upsell → Flash POS.
   const upsellEnabled = upsellOn(restaurant, 'flashPos');
@@ -94,8 +101,24 @@ export default function SuperFlashHome({ restaurantId, restaurant, menu, categor
       byCategory.get(cat).push(m);
     }
     const ordered = orderCategories([...byCategory.keys()], savedOrder);
-    return ordered.map((cat) => [cat, byCategory.get(cat)]);
-  }, [menu, query, savedOrder]);
+    const sections = ordered.map((cat) => [cat, byCategory.get(cat)]);
+
+    // "Best sellers" above the first category — the one block a new cashier can
+    // work from without knowing the menu. Suppressed while searching, where the
+    // query IS the navigation and a pinned block would just repeat matches.
+    //
+    // Read from settings.frequentItemIds, NOT from the `favorites` array:
+    // useSpotMapData replaces an empty favourites list with the whole menu
+    // (useSpotMapData.js:253), and $in does not preserve order, so the ids are
+    // the only source that carries both "is there a list at all" and the cron's
+    // most-sold-first ordering.
+    if (!q && pinnedOn) {
+      const pinned = pinnedBestsellers(visible, restaurant?.settings?.frequentItemIds);
+      const clashes = ordered.some((c) => c.toLowerCase() === PINNED_LABEL.toLowerCase());
+      if (pinned.length && !clashes) sections.unshift([PINNED_LABEL, pinned]);
+    }
+    return sections;
+  }, [menu, query, savedOrder, pinnedOn, restaurant?.settings?.frequentItemIds]);
 
   const addDirect = (item) => {
     const price = effectivePrice(item);

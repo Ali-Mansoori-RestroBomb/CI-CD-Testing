@@ -1189,6 +1189,21 @@ const RestaurantSchema = new Schema(
       pickupBoard: { type: Boolean, default: false },
       /** Extended "9 Teas-style" daily cash report: GRAND TOTAL SALE + Float-kept/Cash-to-bank. Per-store opt-in. */
       dailyReportBankOut: { type: Boolean, default: false },
+      /**
+       * Cash / UPI chips in Super Flash's cart footer. A chip ARMS a method and
+       * the existing Pay button confirms — two taps for the common single-method
+       * sale instead of four through SettleSheet. Pay with nothing armed still
+       * opens the sheet, which remains the only route to split, discount, promo
+       * code, UPI QR and customer capture. See client/.../spotmap/fastPay.js.
+       */
+      fastPayChips: { type: Boolean, default: false },
+      /**
+       * A "Best sellers" block above the first category in Super Flash's grid,
+       * read from the `settings.frequentItemIds` the 00:30 cron already writes
+       * (top 6 by quantity over 7 days). No new data and no owner setup; the
+       * block hides itself below 3 live dishes. See spotmap/pinnedBestsellers.js.
+       */
+      pinnedBestsellers: { type: Boolean, default: false },
       /** Supplier credit (udhaar) dues, supplier payments and the purchase ledger.
        *  Spec: docs/superpowers/specs/2026-10-07-supplier-credit-and-purchase-ledger-design.md */
       supplierCredit: { type: Boolean, default: false },
