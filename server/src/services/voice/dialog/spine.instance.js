@@ -83,8 +83,13 @@ export async function applyStatusWrite({ intent, about, by = null }) {
   // stations on the order are doing. Not flag-checked — with no row it is a
   // no-op, and rows queued before a flag flip still drain.
   if (about.stationName) {
-    const { getChefQueue } = await import('../../kitchen/chefQueue.instance.js');
-    await getChefQueue().closeStation({ orderId: about.orderId, stationName: about.stationName }, 'done');
+    try {
+      const { getChefQueue } = await import('../../kitchen/chefQueue.instance.js');
+      await getChefQueue().closeStation({ orderId: about.orderId, stationName: about.stationName }, 'done');
+    } catch (err) {
+      // A queue that will not load must never stop the order going ready.
+      console.error('[chef-queue] could not close the station entry:', err.message);
+    }
   }
   // One question per station. The order is ready when EVERY station has said so —
   // the tandoor answering does not make the dessert counter's kulfi ready.
