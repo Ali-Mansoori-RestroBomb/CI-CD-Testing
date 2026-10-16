@@ -1252,6 +1252,17 @@ const RestaurantSchema = new Schema(
        */
       posVoiceRequireEnrollment: { type: Boolean, default: false },
       /**
+       * F6 (#176): Chotu listens, without the wake word, between "table chalu
+       * kar do" and the punch, and whispers menu suggestions for what the GUEST
+       * asks. Guest speech is transcribed and discarded, never stored.
+       *
+       * Must NOT be on in a real service until the DPDP notice at the table
+       * exists (a product decision). Deliberately absent from the superadmin
+       * FLAG_WHITELIST: the only way on is scripts/enable-guest-assist.js, which
+       * refuses any database but restrobomb_test.
+       */
+      posVoiceGuestAssist: { type: Boolean, default: false },
+      /**
        * Android TV kitchen-screen pairing (Settings → Kitchen & printing →
        * Kitchen screens). OFF everywhere by default per the standing rollout
        * rule — new features ship flag-gated, Sip & Kush first. Gates both the
