@@ -33,6 +33,17 @@ describe('renderLine', () => {
       assert.ok(LINES[id], `${id} is referenced by dialogMachine but missing from LINES`);
     }
   });
+
+  it('K2: tells a chef which dish to start next, live TTS', () => {
+    const out = renderLine('queue_start_next', { label: 'Table 4', items: [{ name: 'tandoor naan', qty: 4 }] });
+    assert.equal(out.mode, 'tts');
+    assert.equal(out.text, 'Ab Table 4, 4 tandoor naan shuru karo.');
+  });
+
+  it('K2: with no dish names it still reads as a sentence', () => {
+    assert.equal(renderLine('queue_start_next', { label: 'Table 4', items: [] }).text, 'Ab Table 4 shuru karo.');
+    assert.equal(renderLine('queue_start_next', {}).text, 'Ab agla order shuru karo.');
+  });
 });
 
 import { spokenItems, hasDeviceFallback } from '../lines.js';

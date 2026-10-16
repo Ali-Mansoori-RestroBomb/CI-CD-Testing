@@ -55,6 +55,11 @@ export const LINES = {
   order_ready:  { device: false, text: (p) => (p?.items?.length
     ? `${p.label || 'Order'} ka ${spokenItems(p.items)} ready hai.`
     : `Table ${p.tableNumber} ka ${p.itemName} ready hai.`) },
+  // K2 (#175): the chef's current dish closed and this one is next. Live TTS —
+  // it carries the dish names — and routine, so it waits while the chef talks.
+  queue_start_next: { device: false, text: (p) => (p?.items?.length
+    ? `Ab ${p.label || 'Order'}, ${spokenItems(p.items)} shuru karo.`
+    : `Ab ${p?.label || 'agla order'} shuru karo.`) },
   eta_answer:   { device: false, text: (p) => `${p.itemName} ${p.minutes} minute mein.` },
 
   // Track F (C9): an ask outside the speaker's scope. Live TTS, never bundled —
