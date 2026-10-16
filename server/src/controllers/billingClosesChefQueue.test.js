@@ -26,7 +26,7 @@ describe('billing closes the chef queue', () => {
     ({ default: supertest } = await import('supertest'));
     const { getChefQueue } = await import('../services/kitchen/chefQueue.instance.js');
     queue = getChefQueue();
-    const { markBillDone } = await import('./table.controller.js');
+    const { markBillDone, closeSession } = await import('./table.controller.js');
     const { settleCounterOrder } = await import('./order.controller.js');
     app = express();
     app.use(express.json());
@@ -36,6 +36,7 @@ describe('billing closes the chef queue', () => {
       next();
     };
     app.post('/t/:restaurantId/tables/:tableId/bill-done', auth, markBillDone);
+    app.post('/t/:restaurantId/tables/:tableId/close-session', auth, closeSession);
     app.post('/s/:restaurantId/orders/:orderId/settle', auth, settleCounterOrder);
   });
   after(async () => { await mongoose.disconnect(); await mem.stop(); });
@@ -93,6 +94,14 @@ describe('billing closes the chef queue', () => {
     const res = await supertest(app).post(`/t/${restaurant._id}/tables/${table._id}/bill-done`).send({ paymentMethod: 'cash', print: false });
     assert.equal(res.status, 200, JSON.stringify(res.body));
     assert.equal((await Order.findById(orders[0]._id).lean()).status, 'served');
+    assert.ok(await waitFor(() => closedAll(orders.map((o) => o._id))), 'entries closed');
+  });
+
+  test('closeSession closes every order of the session', async () => {
+    const { restaurant, table, orders } = await dineInSession({}, 'served');
+    await enqueueFor(restaurant, orders);
+    const res = await supertest(app).post(`/t/${restaurant._id}/tables/${table._id}/close-session`).send({});
+    assert.equal(res.status, 200, JSON.stringify(res.body));
     assert.ok(await waitFor(() => closedAll(orders.map((o) => o._id))), 'entries closed');
   });
 

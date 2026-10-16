@@ -945,6 +945,12 @@ export async function closeSession(req, res, next) {
       io.of('/customer').to(`table:${restaurantId}:${table._id}`).emit('session:closed', { restaurantName });
     }
     res.json({ success: true, session, message: 'Session closed; table is free.' });
+
+    // K1 (#174): session closed without billing — chefs' queues must let go of its orders.
+    // Soft, deferred, never flag-checked (same as markBillDone).
+    import('../services/kitchen/closeQueueForBilling.js')
+      .then(({ closeQueueForBilling }) => closeQueueForBilling({ restaurantId, sessionId: session._id }))
+      .catch((e) => console.error('[chef-queue] could not close queue entries on session close:', e.message));
   } catch (err) {
     next(err);
   }
