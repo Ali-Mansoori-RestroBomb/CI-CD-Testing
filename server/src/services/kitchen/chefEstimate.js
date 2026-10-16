@@ -39,7 +39,11 @@ export function estimateAskSec({ self, inProgress, waitingAhead = [], prepMinByI
   return Math.min(CEILING_SEC, start + prepSecFor(self, prepMinById));
 }
 
-/** The dish has just started: ask once its own prep time has passed. */
+/**
+ * The dish has just started: ask once its own prep time has passed, within
+ * [FLOOR_SEC, CEILING_SEC] - a mis-set prep time must never silence Chotu
+ * for a whole service (same bound as remaining.js).
+ */
 export function startAskSec(entry, prepMinById) {
-  return Math.max(FLOOR_SEC, prepSecFor(entry, prepMinById));
+  return Math.min(CEILING_SEC, Math.max(FLOOR_SEC, prepSecFor(entry, prepMinById)));
 }

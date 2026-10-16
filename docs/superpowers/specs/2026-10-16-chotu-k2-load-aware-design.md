@@ -62,7 +62,8 @@ estimateStartSec({ inProgress, waitingAhead, prepMinById, now })
                                   (0 when inProgress is null)
 estimateAskSec(...)             → min(CEILING_SEC, estimateStartSec + prepSecFor(self))
                                   CEILING_SEC = 30 min, matching remaining.js
-startAskSec(entry, prepMinById) → max(FLOOR_SEC, prepSecFor(entry)); FLOOR_SEC = 120
+startAskSec(entry, prepMinById) → min(CEILING_SEC, max(FLOOR_SEC, prepSecFor(entry))); FLOOR_SEC = 120
+  (matches remaining.js: "never let a mis-set prep time silence Chotu for a whole service")
 ```
 
 `waitingAhead` is the chef's `waiting` entries listed before this one (`queueFor` already

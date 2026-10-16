@@ -58,4 +58,8 @@ describe('K2 — chef estimate', () => {
     assert.equal(startAskSec({ itemIds: ['m1'] }, prep), 120);
     assert.equal(startAskSec({ itemIds: [] }, prep), 600);
   });
+
+  it('a 60-minute dish is still asked about within the 30-minute ceiling', () => {
+    assert.equal(startAskSec({ itemIds: ['m60'] }, new Map([['m60', 60]])), 1800);
+  });
 });
