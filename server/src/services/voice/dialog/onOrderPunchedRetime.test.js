@@ -76,7 +76,7 @@ describe('K2 — re-time a waiting dish at punch', () => {
 
   it('an ask already later than the estimate stands', async () => {
     const { queue, key, askAt } = await setup({ nextAskAt: T + 3_600_000 });
-    await retimeIfWaiting(key, queue, { now: () => T, prepLookup: async () => new Map() });
+    assert.equal(await retimeIfWaiting(key, queue, { now: () => T, prepLookup: async () => new Map() }), false);
     assert.equal(await askAt(), T + 3_600_000);
   });
 

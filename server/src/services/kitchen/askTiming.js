@@ -25,7 +25,8 @@ const pendingAsk = ({ restaurantId, orderId, stationName }) => ({
 
 /** Punch time: later only — an existing later ask (a busy kitchen) stands. */
 export async function pushAskNoEarlierThan(key, atMs, Model = OpenQuestion) {
-  const res = await Model.updateOne(pendingAsk(key), { $max: { nextAskAt: new Date(atMs) } });
+  const at = new Date(atMs);
+  const res = await Model.updateOne({ ...pendingAsk(key), nextAskAt: { $lt: at } }, { $max: { nextAskAt: at } });
   return res.modifiedCount === 1;
 }
 
