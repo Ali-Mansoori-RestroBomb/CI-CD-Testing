@@ -45,7 +45,7 @@ import Restaurant from '../models/Restaurant.js';
 import MenuItem from '../models/MenuItem.js';
 import Ingredient from '../models/Ingredient.js';
 import Supplier from '../models/Supplier.js';
-import { canConvertUnit } from '../utils/unitConvert.js';
+import { entryUnitOptions, subUnitFor } from '../utils/unitConvert.js';
 
 const APPLY = process.argv.includes('--apply');
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -55,8 +55,15 @@ async function run() {
   const DATA = JSON.parse(readFileSync(join(__dirname, 'bingsuman-snacks.data.json'), 'utf8'));
 
   // Guard the unit rule before a single write — see the header.
-  const badUnits = DATA.ingredients.filter((i) => !canConvertUnit(i.unit, i.unit));
-  if (badUnits.length) throw new Error(`units with no conversion family: ${badUnits.map((i) => `${i.name}(${i.unit})`).join(', ')}`);
+  // NOT canConvertUnit(u, u): that is true for EVERY unit (a unit always
+  // converts to itself) and would assert nothing. What has to hold is that the
+  // stock unit is a family BASE, which is exactly what gives it a second entry
+  // option — entryUnitOptions('kg') is ['g','kg'], entryUnitOptions('g') is
+  // ['g'] alone. 'piece' is a base whose family has no sub-unit, so it is
+  // checked by name.
+  const hasFamily = (u) => u === subUnitFor(u) ? u === 'piece' : entryUnitOptions(u).length > 1;
+  const badUnits = DATA.ingredients.filter((i) => !hasFamily(i.unit));
+  if (badUnits.length) throw new Error(`stock units with no conversion family (use kg / litre / piece): ${badUnits.map((i) => `${i.name}(${i.unit})`).join(', ')}`);
 
   await mongoose.connect(process.env.MONGODB_URI);
   console.log(`\ndb: ${mongoose.connection.db.databaseName}`);
