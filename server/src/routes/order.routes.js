@@ -19,6 +19,7 @@ import * as kdsController from '../controllers/kds.controller.js';
 import kdsVoice from '../controllers/kdsVoice.instance.js';
 import posVoice from '../controllers/posVoice.instance.js';
 import posVoiceTurn from '../controllers/posVoiceTurn.instance.js';
+import posVoiceGuest from '../controllers/posVoiceGuest.instance.js';
 import { TURN_ROUTE } from '../services/voice/turnContract.js';
 
 const router = express.Router();
@@ -242,6 +243,17 @@ router.post(
   requirePlanFeature('posVoice'),
   express.raw({ type: 'audio/wav', limit: '2mb' }),
   posVoiceTurn.postTurn
+);
+// F6 guest-assist (#176): un-addressed speech inside the window between "table
+// chalu kar do" and the punch. Same gates as the turn route; the flag is checked
+// in the controller (404 before any STT when off). Stores nothing.
+router.post(
+  '/:restaurantId/pos/voice/guest',
+  requireOrdersTableMap,
+  requireActivePlan,
+  requirePlanFeature('posVoice'),
+  express.raw({ type: 'audio/wav', limit: '2mb' }),
+  posVoiceGuest.postGuest
 );
 router.post(
   '/:restaurantId/pos/voice/correction',
