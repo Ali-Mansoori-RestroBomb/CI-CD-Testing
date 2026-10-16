@@ -151,6 +151,26 @@ class UtteranceFlowTest {
         val posts = mutableListOf<FloatArray>(); val guest = mutableListOf<FloatArray>()
         guestFlow(posts, guest).onSpeechEnd(FloatArray(0), nowMs = 500)
         assertTrue(guest.isEmpty())
+        assertTrue(posts.isEmpty())
+    }
+
+    @Test
+    fun f6_aCaptureThatHeardChotuSpeakIsDroppedNotReSent() {
+        // Chotu's own whisper bleeding into the guest capture must not re-trigger it.
+        val posts = mutableListOf<FloatArray>(); val guest = mutableListOf<FloatArray>()
+        guestFlow(posts, guest).onSpeechEnd(FloatArray(16000), nowMs = 500, heardChotu = true)
+        assertTrue(guest.isEmpty())
+        assertTrue(posts.isEmpty())
+    }
+
+    @Test
+    fun f6_heardChotuButArmedStillPostsNormally() {
+        val posts = mutableListOf<FloatArray>(); val guest = mutableListOf<FloatArray>()
+        val f = guestFlow(posts, guest)
+        f.onWake(nowMs = 0)
+        f.onSpeechEnd(FloatArray(16000), nowMs = 500, heardChotu = true)
+        assertEquals(1, posts.size)
+        assertTrue(guest.isEmpty())
     }
 }
 

@@ -5,6 +5,9 @@ import { parseGuestQuestion } from '../guestQuestion.js';
 const kinds = (t) => parseGuestQuestion(t);
 
 describe('F6 — what did the guest ask?', () => {
+  it('Chotu\'s own whisper echoed back is not a guest question', () => {
+    assert.deepEqual(kinds('Spicy mein Chicken 65 — suggest karo'), []);
+  });
   it('the two questions from the operating model', () => {
     assert.deepEqual(kinds('aapke yahan pe spicy kya hai'), ['spicy']);
     assert.deepEqual(kinds('starter mein acha kya hai'), ['starter', 'special']);

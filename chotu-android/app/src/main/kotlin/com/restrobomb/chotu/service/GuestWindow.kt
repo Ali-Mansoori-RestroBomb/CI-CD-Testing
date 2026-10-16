@@ -51,3 +51,6 @@ class GuestWindow {
     @Synchronized
     fun msLeft(nowMs: Long): Long = if (isOpen(nowMs)) deadline - nowMs else 0L
 }
+
+/** F6: a guest capture may start only with the wake engine ready (else it would fall to the command route) and the window open. */
+fun shouldStartGuestCapture(wakeReady: Boolean, windowOpen: Boolean): Boolean = wakeReady && windowOpen

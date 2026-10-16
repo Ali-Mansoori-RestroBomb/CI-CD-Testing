@@ -38,7 +38,11 @@ class UtteranceFlow(
      */
     fun onReplyStart(nowMs: Long) = onWake(nowMs)
 
-    fun onSpeechEnd(pcm: FloatArray, nowMs: Long) {
+    /**
+     * [heardChotu]: Chotu's own voice was playing during this capture, so the
+     * transcript would contain its whisper. Un-addressed, that is an echo, not a guest.
+     */
+    fun onSpeechEnd(pcm: FloatArray, nowMs: Long, heardChotu: Boolean = false) {
         if (pcm.isEmpty()) return
 
         val wakeReady = isWakeReady()
@@ -49,7 +53,7 @@ class UtteranceFlow(
         // asking the captain. Only when the wake engine is ready — without it the
         // phone cannot tell addressed from not, and the fallback below stands.
         if (wakeReady && !awake && !speaking && isGuestWindowOpen()) {
-            postGuest(pcm)
+            if (!heardChotu) postGuest(pcm)
             return
         }
 

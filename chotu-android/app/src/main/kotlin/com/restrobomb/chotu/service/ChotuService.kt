@@ -72,6 +72,8 @@ class ChotuService : LifecycleService() {
      */
     private val captured = ArrayList<Float>(MODEL_RATE * 6)
     private var capturing = false
+    /** F6: Chotu spoke while this capture ran — its transcript would hold the whisper. */
+    private var ttsDuringCapture = false
     private var quietFrames = 0
     private var lastWhisperAudio: String? = null
     private val reply = ReplyListener()
@@ -129,6 +131,7 @@ class ChotuService : LifecycleService() {
             onWake = {
                 flow?.onWake(System.currentTimeMillis())
                 capturing = true
+                ttsDuringCapture = false
                 captured.clear()
                 quietFrames = 0
             },
@@ -489,7 +492,7 @@ class ChotuService : LifecycleService() {
             // UtteranceFlow then sends it to the guest route unless a wake word fired.
             // Without the wake engine the phone cannot tell addressed from not, so the
             // window must not start captures (they would fall through to the command route).
-            if (wake?.ready == true && guestWindow.isOpen(now)) {
+            if (shouldStartGuestCapture(wake?.ready == true, guestWindow.isOpen(now))) {
                 if (!guestOnset.isOpen(now)) guestOnset.open(now, guestWindow.msLeft(now))
                 val guestRoll = guestOnset.feed(frame, now, chotuSpeaking = speaking) ?: return
                 startCapture(guestRoll)
@@ -497,6 +500,7 @@ class ChotuService : LifecycleService() {
             return
         }
 
+        if (player?.isSpeaking == true) ttsDuringCapture = true
         frame.forEach { captured.add(it) }
         val rms = kotlin.math.sqrt(frame.sumOf { (it * it).toDouble() } / frame.size)
         quietFrames = if (rms < SILENCE_RMS) quietFrames + 1 else 0
@@ -504,13 +508,14 @@ class ChotuService : LifecycleService() {
         val tooLong = captured.size > MODEL_RATE * MAX_UTTERANCE_SEC
         if (quietFrames >= QUIET_FRAMES_TO_END || tooLong) {
             capturing = false
-            flow?.onSpeechEnd(captured.toFloatArray(), System.currentTimeMillis())
+            flow?.onSpeechEnd(captured.toFloatArray(), System.currentTimeMillis(), heardChotu = ttsDuringCapture)
             captured.clear()
         }
     }
 
     private fun startCapture(preRoll: List<FloatArray>) {
         capturing = true
+        ttsDuringCapture = false
         captured.clear()
         quietFrames = 0
         preRoll.forEach { f -> f.forEach { captured.add(it) } }

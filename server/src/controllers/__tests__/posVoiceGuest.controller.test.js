@@ -29,7 +29,7 @@ describe('F6 — guest endpoint', () => {
   });
 
   const ctrl = (extra = {}) => makePosVoiceGuestController({
-    getStt: () => ({ transcribe: async () => { sttCalls += 1; if (sttFails) throw new Error('sarvam 500'); return { transcript }; } }),
+    getStt: () => ({ transcribe: async () => { sttCalls += 1; if (sttFails) throw new Error(`sarvam 500: ${GUEST_WORDS}`); return { transcript }; } }),
     loadRestaurant: async () => restaurant,
     suggest: (rid, kinds) => suggestForGuest(rid, kinds),
     whisper: async (w) => { whispers.push(w); return true; },
@@ -97,6 +97,13 @@ describe('F6 — guest endpoint', () => {
     const { code, body } = await call(ctrl());
     assert.equal(code, 200);
     assert.deepEqual(body, { suggested: false });
+  });
+
+  it('restaurant load failure → 200 { suggested: false }, no STT', async () => {
+    const { code, body } = await call(ctrl({ loadRestaurant: async () => { throw new Error('mongo down'); } }));
+    assert.equal(code, 200);
+    assert.deepEqual(body, { suggested: false });
+    assert.equal(sttCalls, 0);
   });
 
   it('no STT configured → 200 { suggested: false }', async () => {

@@ -24,5 +24,7 @@ export function parseGuestQuestion(transcript) {
   // "non veg" asks for the opposite of veg: drop it before the veg rule can see it.
   const t = norm(transcript).replace(/\bnon\s?veg\w*/g, ' ');
   if (!t) return [];
+  // Chotu's own whisper ("… suggest karo") picked up by the mic is not a guest question.
+  if (t.includes('suggest karo')) return [];
   return RULES.filter(([, rx]) => rx.test(t)).map(([kind]) => kind);
 }
