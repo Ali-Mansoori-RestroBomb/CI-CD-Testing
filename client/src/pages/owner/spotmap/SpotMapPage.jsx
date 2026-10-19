@@ -37,6 +37,7 @@ import AddSpotModal from './AddSpotModal.jsx';
 import ParkedTray from './ParkedTray.jsx';
 import MoveToTableModal from '../../../components/owner/MoveToTableModal.jsx';
 import PendingApprovalBar from './PendingApprovalBar.jsx';
+import { usePunchAck, punchAckOn } from './punchAck.jsx';
 
 // Fill the viewport from the wrapper's own top down to the bottom edge.
 // Robust to the AskSpotlight bar, plan banners, and page padding above this page
@@ -137,6 +138,8 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange, onHeader
   // would otherwise sit under (or fight with) the global mobile tab bar the
   // same way every other full-screen POS flow's bottom bar does.
   const superFlashActive = fastOrderMode === 'takeaway' && (restaurant?.settings?.fastPos?.punchScreen || 'standard') === 'super';
+  // "Order punched" + token + beep on Flash and Super Flash (flags.flashTilesPunchAck).
+  const { popup: punchPopup, notify: notifyPunch } = usePunchAck(punchAckOn(restaurant));
   // Whether SuperFlashScreen's OWN settle sheet (not just the screen itself)
   // is open — reported up via onSettleOpenChange. Unlike `superFlashActive`,
   // which is permanently true the entire time this mode is active (there is
@@ -717,12 +720,13 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange, onHeader
             restaurant={restaurant}
             fastKeys={fastKeys}
             initialCart={[]}
-            onPunched={refresh}
+            onPunched={(data) => { refresh(); notifyPunch(data); }}
             onHold={handleHold}
             fullscreen={fullscreen}
             user={user}
             onSettleOpenChange={setSuperFlashSettling}
           />
+          {punchPopup}
         </div>
       );
     }
@@ -750,10 +754,11 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange, onHeader
             offers={offers}
             restaurant={restaurant}
             initialCart={resumedCart ?? []}
-            onPunched={afterPunch}
+            onPunched={(data) => { afterPunch(); notifyPunch(data); }}
             onBack={() => { setOrdering(null); setResumedCart(null); }}
             onHold={handleHold}
           />
+          {punchPopup}
         </div>
       );
     }
@@ -787,6 +792,7 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange, onHeader
         )}
         {takeawaySettleSheet}
         {riderPickerModal}
+        {punchPopup}
       </div>
     );
   }

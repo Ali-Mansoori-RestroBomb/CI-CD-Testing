@@ -20,6 +20,7 @@ import { channelPrice, isChannelItem } from '../../../utils/channelPrice.js';
 import { orderCategories } from '../../../utils/categoryOrder.js';
 import { upsellOn } from '../../../utils/upsellSurface.js';
 import { pinnedBestsellers } from './pinnedBestsellers.js';
+import { punchAckOn } from './punchAck.jsx';
 
 /** Heading of the pinned block. A real category of the same name wins — see
  *  the clash guard in `grouped` — because the owner's own section must not be
@@ -39,6 +40,15 @@ const ITEM_CARD =
   'transition active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 ' +
   'min-h-[60px] cursor-pointer';
 
+// Photo tile (flags.flashTilesPunchAck) — the same tile Flash POS's OrderScreen
+// uses: photo on top at 4:3, name and price beneath, ~170px square on a phone.
+// A row is a thin target to hit in a rush; a tile is three times the area.
+const ITEM_TILE =
+  'relative flex flex-col overflow-hidden rounded-2xl bg-white text-left ' +
+  'shadow-[0_1px_2px_rgba(12,10,9,0.05),0_10px_22px_-16px_rgba(12,10,9,0.35)] ' +
+  'transition active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100 cursor-pointer';
+const TILE_GRID = 'grid grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-3 items-start';
+
 // Fully opaque, not translucent — a semi-transparent + blurred sticky header
 // let the row it was docking over show through underneath it, reading as a
 // visual glitch ("clashing") rather than a clean sticky bar once rows got
@@ -56,6 +66,9 @@ export default function SuperFlashHome({ restaurantId, restaurant, menu, categor
   // colour tile + first-letter mark rather than blank white.
   const showImages = restaurant?.settings?.fastPos?.showImages === true;
   const pinnedOn = restaurant?.flags?.pinnedBestsellers === true;
+  // Tiles are the photo view, so they show photos whatever showImages says.
+  const tiles = punchAckOn(restaurant);
+  const withMedia = tiles || showImages;
 
   // Super Flash is a Flash POS screen — it follows Settings → Upsell → Flash POS.
   const upsellEnabled = upsellOn(restaurant, 'flashPos');
@@ -176,7 +189,7 @@ export default function SuperFlashHome({ restaurantId, restaurant, menu, categor
                 menu into one screen — a 3-4 column grid of ~60px rows shows
                 20-30+ items above the fold on a counter monitor, versus ~8 tall
                 tiles before. */}
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            <div className={tiles ? TILE_GRID : 'grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4'}>
               {items.map((m, idx) => {
                 const qty = qtyFor(m._id);
                 const optioned = hasOptions(m);
@@ -189,8 +202,9 @@ export default function SuperFlashHome({ restaurantId, restaurant, menu, categor
                     key={m._id}
                     onClick={() => handleTap(m)}
                     aria-label={`${m.name} — ${rupee(effective)}`}
-                    className={ITEM_CARD}
-                    style={{ borderLeft: `4px solid ${colour}` }}
+                    data-layout={tiles ? 'tile' : undefined}
+                    className={tiles ? ITEM_TILE : ITEM_CARD}
+                    style={tiles ? undefined : { borderLeft: `4px solid ${colour}` }}
                   >
                     {/* Fast-key keycap — visual parity with OrderScreen.jsx:1885-1894
                         (keyboard-only, hidden on touch); this screen has no key
@@ -225,10 +239,12 @@ export default function SuperFlashHome({ restaurantId, restaurant, menu, categor
 
                     {/* Small thumbnail, not a full-bleed photo — same gate + fallback as
                         OrderScreen.jsx:1915-1946, just sized for a compact row. */}
-                    {showImages && (
+                    {withMedia && (
                       <div
                         data-testid="menu-tile-media"
-                        className="h-11 w-11 shrink-0 rounded-lg flex items-center justify-center overflow-hidden"
+                        className={tiles
+                          ? 'aspect-[4/3] w-full flex items-center justify-center overflow-hidden'
+                          : 'h-11 w-11 shrink-0 rounded-lg flex items-center justify-center overflow-hidden'}
                         style={
                           m.imageUrl
                             ? { backgroundImage: `url(${m.imageUrl})`, backgroundSize: 'cover', backgroundPosition: 'center', backgroundColor: `${colour}22` }
@@ -236,14 +252,14 @@ export default function SuperFlashHome({ restaurantId, restaurant, menu, categor
                         }
                       >
                         {!m.imageUrl && (
-                          <span className="text-sm font-black leading-none select-none" style={{ color: colour, opacity: 0.55 }} aria-hidden="true">
+                          <span className={`${tiles ? 'text-[28px]' : 'text-sm'} font-black leading-none select-none`} style={{ color: colour, opacity: 0.55 }} aria-hidden="true">
                             {(m.name || '?').trim().charAt(0).toUpperCase()}
                           </span>
                         )}
                       </div>
                     )}
 
-                    <div className="min-w-0 flex-1">
+                    <div className={tiles ? 'min-w-0 w-full px-2.5 pt-2 pb-2.5' : 'min-w-0 flex-1'}>
                     <span className="block w-full line-clamp-2 break-words text-sm font-semibold text-slate-800 leading-tight" title={m.name}>{m.name}</span>
                     {/* Price-override offers (item.offerPrice, baked in server-side) drop the
                         price automatically — same markup as OrderScreen.jsx's hasOffer display
@@ -269,7 +285,7 @@ export default function SuperFlashHome({ restaurantId, restaurant, menu, categor
                     </div>
                     {qty > 0 && !optioned && (
                       <span
-                        className="shrink-0 inline-flex items-center overflow-hidden rounded-lg bg-blue-50 border border-blue-100"
+                        className={`shrink-0 inline-flex items-center overflow-hidden rounded-lg bg-blue-50 border border-blue-100${tiles ? ' mx-2.5 mb-2.5 -mt-1 self-start' : ''}`}
                         onClick={(e) => e.stopPropagation()}
                       >
                         <span
