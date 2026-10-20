@@ -1204,6 +1204,13 @@ const RestaurantSchema = new Schema(
        * block hides itself below 3 live dishes. See spotmap/pinnedBestsellers.js.
        */
       pinnedBestsellers: { type: Boolean, default: false },
+      /**
+       * Flash + Super Flash POS: Super Flash's item rows become Flash POS's photo
+       * tiles (bigger tap targets), and every successful punch on either screen
+       * shows "Order punched" with the token to call out, plus a beep. See
+       * client/.../spotmap/punchAck.jsx.
+       */
+      flashTilesPunchAck: { type: Boolean, default: false },
       /** Supplier credit (udhaar) dues, supplier payments and the purchase ledger.
        *  Spec: docs/superpowers/specs/2026-10-07-supplier-credit-and-purchase-ledger-design.md */
       supplierCredit: { type: Boolean, default: false },
