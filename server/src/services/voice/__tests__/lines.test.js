@@ -84,24 +84,28 @@ describe('Issue #180 — active acknowledgement fallbacks', () => {
 
 
 // Issue #180 line inventory:
-// ack_ok and ack_not_understood are active draft TTS fallback lines.
-// new_ticket, delay_notice, and ask_ack_start await their K3 emitters.
+// ack_ok and ack_not_understood are active controller-emitted
+// acknowledgement lines with bundled device fallbacks.
+// new_ticket, delay_notice, and ask_ack_start are pending K3 emitters
+// tracked under EPIC #183; confirm the individual emitter owner.
 describe('K3 dictated-ticket emitters — Issue #180', () => {
   // Pending: K3 implementation owned by the kitchen-queue track.
   // Plan: docs/superpowers/plans/2026-10-08-chotu-diwali-team-plan.md
   // Issue #180 is owned by Vansh. K3 emitters are Phase 2 work per EPIC #183.
 
 
-// Remove each skip when the corresponding production emitter is implemented.
-  it.skip('emits new_ticket when a dictated ticket is assigned to a chef', () => {
-    // Pending K3 emitter; tracked by Issue #180.
+
+  // Remove each skip when the corresponding production emitter is implemented.
+  it.skip('[Issue #180] emits new_ticket when a dictated ticket is assigned to a chef', () => {
+    // Pending K3 emitter under EPIC #183; owner confirmation required.
   });
 
-  it.skip('emits delay_notice when a ticket is delayed', () => {
-    // Pending K3 emitter; tracked by Issue #180.
+  it.skip('[Issue #180] emits delay_notice when a ticket is delayed', () => {
+    // Pending K3 emitter under EPIC #183; owner confirmation required.
   });
 
-  it.skip('emits ask_ack_start when the chef is asked to start a ticket', () => {
-    // Pending K3 emitter; tracked by Issue #180.
+  it.skip('[Issue #180] emits ask_ack_start when the chef is asked to start a ticket', () => {
+    // Pending K3 emitter under EPIC #183; owner confirmation required.
   });
+
 });
