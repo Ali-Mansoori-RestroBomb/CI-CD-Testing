@@ -259,9 +259,13 @@ const msYmd = (ms) => new Date(ms).toISOString().slice(0, 10);
  */
 export function parsePeopleQuery(q = {}, tz = 'Asia/Kolkata') {
   let { from, to } = q;
+  // Validate anything supplied BEFORE deriving defaults from it (and an array
+  // from a repeated param is not a string).
+  for (const v of [from, to]) {
+    if (v !== undefined && v !== '' && (typeof v !== 'string' || !isValidYmd(v))) return { error: 'Dates must be YYYY-MM-DD.' };
+  }
   if (!to) to = msYmd(ymdMs(todayYmd(tz)) - DAY_MS);
   if (!from) from = msYmd(ymdMs(to) - 6 * DAY_MS);
-  if (typeof from !== 'string' || typeof to !== 'string' || !isValidYmd(from) || !isValidYmd(to)) return { error: 'Dates must be YYYY-MM-DD.' };
   if (from > to) return { error: 'The start date is after the end date.' };
   if ((ymdMs(to) - ymdMs(from)) / DAY_MS + 1 > PEOPLE_MAX_DAYS) return { error: `Pick at most ${PEOPLE_MAX_DAYS} days.` };
   const out = { from, to, staffId: null, outcome: null };
@@ -284,7 +288,7 @@ export function parsePeopleQuery(q = {}, tz = 'Asia/Kolkata') {
 export async function loadPeopleReport(restaurantFilter, { from, to, staffId, outcome }, branchNames = new Map()) {
   const person = staffId ? { staffId } : {};
   const [outcomes, cases, adjustments] = await Promise.all([
-    OpsOutcome.find({ restaurantId: restaurantFilter, ymd: { $gte: from, $lte: to }, ...person, ...(outcome ? { outcome } : {}) }).lean(),
+    OpsOutcome.find({ restaurantId: restaurantFilter, ymd: { $gte: from, $lte: to }, ...person }).lean(),
     OpsCase.find({ restaurantId: restaurantFilter, ...person, evidence: { $elemMatch: { ymd: { $gte: from, $lte: to } } } }).lean(),
     // All-time on purpose: "unsettled" is what is owed now, not what accrued in the range.
     StaffAdjustment.find({
@@ -292,6 +296,13 @@ export async function loadPeopleReport(restaurantFilter, { from, to, staffId, ou
     }).lean(),
   ]);
   const report = buildPeopleReport({ outcomes, cases, adjustments, range: { from, to } });
+  // R29: totals, rate and money come from the FULL set; the outcome filter only
+  // narrows what is listed (items, who is listed, no-one-to-charge rows).
+  if (outcome) {
+    for (const p of report.people) p.items = p.items.filter((i) => i.outcome === outcome);
+    report.people = report.people.filter((p) => p.items.length > 0);
+    report.noOneToCharge = report.noOneToCharge.filter((r) => r.outcome === outcome);
+  }
   const nameOf = (rid) => branchNames.get(String(rid)) || '';
   for (const p of report.people) p.branchName = nameOf(p.restaurantId);
   for (const r of report.noOneToCharge) r.branchName = nameOf(r.restaurantId);

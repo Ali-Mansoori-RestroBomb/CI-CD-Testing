@@ -26,7 +26,7 @@ test('unowned rows land in noOneToCharge only', () => {
     cases: [], adjustments: [],
   });
   assert.equal(rep.people.length, 0);
-  assert.deepEqual(rep.noOneToCharge, [{ ymd: '2026-10-20', label: 'Grill', role: 'kitchen', restaurantId: R }]);
+  assert.deepEqual(rep.noOneToCharge, [{ ymd: '2026-10-20', label: 'Grill', role: 'kitchen', restaurantId: R, outcome: 'missed' }]);
 });
 
 test('people sorted worst rate first', () => {

@@ -120,6 +120,36 @@ describe('ops people report endpoints', () => {
       assert.deepEqual(res.body.people.map((p) => p.name), ['A']);
     });
 
+    test('outcome filter narrows items/people/noOneToCharge/csv but keeps totals and rate (R29)', async () => {
+      const a = await mkStaff(r1, 'A'); const b = await mkStaff(r1, 'B');
+      await mkOutcome(r1, a, { outcome: 'missed' });
+      await mkOutcome(r1, a, { outcome: 'done' });
+      await mkOutcome(r1, b, { outcome: 'done' });
+      await mkOutcome(r1, null, { label: 'Mop', outcome: 'missed' });
+      await mkOutcome(r1, null, { label: 'Dust', outcome: 'late' });
+      const full = (await get(o(r1._id, `people${q}`), ownerTok)).body;
+      const res = await get(o(r1._id, `people${q}&outcome=missed`), ownerTok);
+      assert.deepEqual(res.body.people.map((p) => p.name), ['A']);
+      const pa = res.body.people[0];
+      const fa = full.people.find((p) => p.name === 'A');
+      assert.equal(pa.owed, 2);
+      assert.equal(pa.rate, 50);
+      assert.equal(pa.rate, fa.rate);
+      assert.equal(pa.done, 1);
+      assert.deepEqual(pa.items.map((i) => i.outcome), ['missed']);
+      assert.deepEqual(res.body.noOneToCharge.map((r) => r.label), ['Mop']);
+      const csv = (await get(o(r1._id, `people.csv${q}&outcome=missed`), ownerTok)).text.trim().split('\r\n');
+      assert.equal(csv.length, 2);
+    });
+
+    test('malformed from/to is 400, never 500', async () => {
+      for (const qs of ['to=abc', 'from=abc', 'to=a&to=b', 'from=2026-10-01&to=2026-13-45']) {
+        assert.equal((await get(o(r1._id, `people?${qs}`), ownerTok)).status, 400, qs);
+        assert.equal((await get(o(r1._id, `people.csv?${qs}`), ownerTok)).status, 400, qs);
+        assert.equal((await get(g(`people?${qs}`), cooTok)).status, 400, qs);
+      }
+    });
+
     test('csv: headers, attachment name, escaping, formula guard', async () => {
       const s = await mkStaff(r1, '=HYPERLINK("x")');
       await mkOutcome(r1, s, { label: 'Wipe, then mop' });

@@ -36,7 +36,7 @@ export function buildPeopleReport({ outcomes = [], cases = [], adjustments = [],
   const sorted = [...outcomes].sort((a, b) => (a.ymd < b.ymd ? -1 : a.ymd > b.ymd ? 1 : String(a.label).localeCompare(String(b.label))));
   for (const o of sorted) {
     if (!o.staffId || o.unowned) {
-      noOneToCharge.push({ ymd: o.ymd, label: o.label, role: o.role, restaurantId: sid(o.restaurantId) });
+      noOneToCharge.push({ ymd: o.ymd, label: o.label, role: o.role, restaurantId: sid(o.restaurantId), outcome: o.outcome });
       continue;
     }
     const key = sid(o.staffId);
