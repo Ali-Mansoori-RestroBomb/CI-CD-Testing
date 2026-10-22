@@ -1,6 +1,6 @@
 import mongoose from 'mongoose';
 import Staff from '../models/Staff.js';
-import StaffAdjustment, { ADJUSTMENT_KINDS, RECORDABLE_PAYMENT_MODES } from '../models/StaffAdjustment.js';
+import StaffAdjustment, { RECORDABLE_KINDS, RECORDABLE_PAYMENT_MODES } from '../models/StaffAdjustment.js';
 import { computeBalances } from '../services/adjustmentBalance.service.js';
 import { withLedgerLock } from '../services/ledgerLock.service.js';
 
@@ -48,8 +48,11 @@ export async function recordAdjustment(req, res, next) {
     const isOwner = req.user?.role === 'owner'; // fails CLOSED on a missing role
     const b = req.body || {};
 
-    if (!ADJUSTMENT_KINDS.includes(b.kind)) {
-      return res.status(400).json({ error: `kind must be one of ${ADJUSTMENT_KINDS.join(', ')}` });
+    if (b.kind === 'penalty') {
+      return res.status(400).json({ error: 'A penalty is system-generated and cannot be recorded by hand' });
+    }
+    if (!RECORDABLE_KINDS.includes(b.kind)) {
+      return res.status(400).json({ error: `kind must be one of ${RECORDABLE_KINDS.join(', ')}` });
     }
     if (!RECORDABLE_PAYMENT_MODES.includes(b.paymentMode)) {
       return res.status(400).json({ error: `paymentMode must be one of ${RECORDABLE_PAYMENT_MODES.join(', ')}` });
@@ -404,6 +407,30 @@ export async function markIncentivePaid(req, res, next) {
     }
 
     return res.json(updated.toObject());
+  } catch (err) {
+    return respondToError(err, res, next);
+  }
+}
+
+/** Owner marks a penalty as settled outside payroll. CAS on every precondition. */
+export async function markPenaltySettled(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const updated = await StaffAdjustment.findOneAndUpdate(
+      {
+        _id: req.params.id,
+        restaurantId,
+        kind: 'penalty',
+        settledAt: null,
+        'voided.isVoided': { $ne: true },
+      },
+      { $set: { settledAt: new Date() } },
+      { new: true, runValidators: true }
+    );
+    if (updated) return res.json(updated.toObject());
+    const exists = await StaffAdjustment.exists({ _id: req.params.id, restaurantId });
+    if (!exists) return res.status(404).json({ error: 'No such adjustment' });
+    return res.status(409).json({ error: 'Only an unsettled, unvoided penalty can be marked settled' });
   } catch (err) {
     return respondToError(err, res, next);
   }

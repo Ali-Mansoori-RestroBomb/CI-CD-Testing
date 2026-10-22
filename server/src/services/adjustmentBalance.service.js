@@ -21,7 +21,7 @@ export const toPaise = (n) => Math.round(n * 100) / 100;
 
 /**
  * @param {Array<object>} rows plain StaffAdjustment objects for ONE person
- * @returns {{ advanceOutstanding: number, incentiveOwed: number, overRecovered: number }}
+ * @returns {{ advanceOutstanding: number, incentiveOwed: number, penaltyOwed: number, overRecovered: number }}
  *
  * Three figures, never netted. An advance is money owed BY the person; an
  * incentive and an over-recovery are money owed TO them, for two different
@@ -32,6 +32,7 @@ export function computeBalances(rows) {
   let advances = 0;
   let repayments = 0;
   let incentives = 0;
+  let penalties = 0;
 
   for (const row of rows || []) {
     if (!countsTowardBalance(row)) continue;
@@ -50,12 +51,15 @@ export function computeBalances(rows) {
     if (row.kind === 'advance') advances += row.amount;
     else if (row.kind === 'repayment') repayments += row.amount;
     else if (row.kind === 'incentive' && row.paidAt == null) incentives += row.amount;
+    // Owed BY the person; ends when settled by hand or claimed by a pay run.
+    else if (row.kind === 'penalty' && row.settledAt == null && row.payRunId == null) penalties += row.amount;
   }
 
   return {
     // Clamped for display: a negative debt is not a readable figure.
     advanceOutstanding: toPaise(Math.max(0, advances - repayments)),
     incentiveOwed: toPaise(incentives),
+    penaltyOwed: toPaise(penalties),
     // The other half of that clamp, kept rather than discarded. Over-recovery
     // is refused where it can be — recordAdjustment and approveAdjustment both
     // check — but VOIDING an approved advance leaves its approved repayments

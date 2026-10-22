@@ -29,7 +29,7 @@ describe('countsTowardBalance', () => {
 describe('computeBalances', () => {
   test('an advance is owed BY the person', () => {
     assert.deepEqual(computeBalances([row({ kind: 'advance', amount: 5000 })]),
-      { advanceOutstanding: 5000, incentiveOwed: 0, overRecovered: 0 });
+      { advanceOutstanding: 5000, incentiveOwed: 0, penaltyOwed: 0, overRecovered: 0 });
   });
 
   test('a repayment reduces what they owe', () => {
@@ -62,11 +62,11 @@ describe('computeBalances', () => {
       row({ kind: 'incentive', amount: 500, approval: { status: 'pending' } }),
       row({ kind: 'advance', amount: 900 }),
     ]);
-    assert.deepEqual(b, { advanceOutstanding: 900, incentiveOwed: 0, overRecovered: 0 });
+    assert.deepEqual(b, { advanceOutstanding: 900, incentiveOwed: 0, penaltyOwed: 0, overRecovered: 0 });
   });
 
   test('an empty ledger is three zeroes, not undefined', () => {
-    assert.deepEqual(computeBalances([]), { advanceOutstanding: 0, incentiveOwed: 0, overRecovered: 0 });
+    assert.deepEqual(computeBalances([]), { advanceOutstanding: 0, incentiveOwed: 0, penaltyOwed: 0, overRecovered: 0 });
   });
 
   // Over-recovery is refused at the API, but the maths must not invent a
@@ -171,5 +171,23 @@ describe('computeBalances', () => {
       row({ kind: 'repayment', amount: 1000, paidAt: new Date() }),
     ]);
     assert.equal(b.advanceOutstanding, 4000, 'paidAt does not affect repayments');
+  });
+});
+
+describe('computeBalances — penalty', () => {
+  test('includes unsettled approved penalties in penaltyOwed', () => {
+    const b = computeBalances([
+      row({ kind: 'penalty', amount: 50 }),
+      row({ kind: 'penalty', amount: 20, settledAt: new Date() }),
+      row({ kind: 'penalty', amount: 30, payRunId: 'run1' }),
+      row({ kind: 'penalty', amount: 40, approval: { status: 'pending' } }),
+      row({ kind: 'penalty', amount: 60, voided: { isVoided: true } }),
+    ]);
+    assert.equal(b.penaltyOwed, 50);
+  });
+  test('a penalty never touches advanceOutstanding', () => {
+    const b = computeBalances([row({ kind: 'advance', amount: 100 }), row({ kind: 'penalty', amount: 50 })]);
+    assert.equal(b.advanceOutstanding, 100);
+    assert.equal(b.penaltyOwed, 50);
   });
 });
