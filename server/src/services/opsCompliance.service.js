@@ -1,6 +1,6 @@
 import OpsRun from '../models/OpsRun.js';
 import OpsTask from '../models/OpsTask.js';
-import { isValidYmd, todayYmd } from './opsRecurrence.service.js';
+import { isValidYmd, todayYmd, dueInstantMs } from './opsRecurrence.service.js';
 
 /**
  * Compliance — one aggregation, two groupings.
@@ -22,7 +22,6 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** IST, the business clock the rest of ops runs on (OpsRun.date, todayYmd). */
 const BUSINESS_TZ = 'Asia/Kolkata';
-const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
 
 function ymdToUtcMs(ymd) {
   const [y, m, d] = String(ymd).split('-').map(Number);
@@ -111,9 +110,8 @@ export function normaliseRunEntries(runs = [], today = todayYmd()) {
  */
 function taskOnTime(task) {
   if (!task.dueTime || !task.submittedAt) return null;
-  const [h, m] = String(task.dueTime).split(':').map(Number);
-  if (!Number.isFinite(h) || !Number.isFinite(m)) return null;
-  const dueUtcMs = ymdToUtcMs(task.dueYmd) + (h * 60 + m) * 60 * 1000 - IST_OFFSET_MS;
+  const dueUtcMs = dueInstantMs(task.dueYmd, task.dueTime);
+  if (dueUtcMs == null) return null;
   return new Date(task.submittedAt).getTime() <= dueUtcMs;
 }
 
