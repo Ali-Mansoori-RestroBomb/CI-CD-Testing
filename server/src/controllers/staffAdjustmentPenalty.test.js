@@ -94,3 +94,14 @@ describe('penalty kind', () => {
     assert.equal(res.body.balances[0].advanceOutstanding, 0);
   });
 });
+
+describe('ops-case rows', () => {
+  test('voidAdjustment refuses a row that came from an Ops case', async () => {
+    const doc = await mk({ paymentMode: 'cash', opsCaseId: new mongoose.Types.ObjectId() });
+    const res = mockRes();
+    await ctrl.voidAdjustment(owner(doc._id.toString(), { reason: 'oops' }), res, next);
+    assert.equal(res.statusCode, 409);
+    assert.match(res.body.error, /reverse the case/i);
+    assert.equal((await StaffAdjustment.findById(doc._id)).voided.isVoided, false);
+  });
+});

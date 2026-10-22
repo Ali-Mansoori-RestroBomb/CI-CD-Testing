@@ -324,9 +324,14 @@ export async function voidAdjustment(req, res, next) {
         });
       }
       if (doc.voided.isVoided) return res.status(400).json({ error: 'Already voided' });
+      // Money an Ops case wrote is undone by reversing the case: voiding it here
+      // would leave the case `applied` with no money behind it.
+      if (doc.opsCaseId) {
+        return res.status(409).json({ error: 'This came from an Ops case — reverse the case instead' });
+      }
 
       const updated = await StaffAdjustment.findOneAndUpdate(
-        { _id: doc._id, restaurantId, 'approval.status': 'approved', 'voided.isVoided': false, payRunId: null },
+        { _id: doc._id, restaurantId, 'approval.status': 'approved', 'voided.isVoided': false, payRunId: null, opsCaseId: null },
         {
           $set: {
             voided: {

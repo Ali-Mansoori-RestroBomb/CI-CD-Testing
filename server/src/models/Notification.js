@@ -10,6 +10,8 @@ const NOTIF_TYPES = [
   'ops_task_assigned', 'ops_task_submitted', 'ops_task_flagged',
   // An escalated Ops rule firing waiting for a manager / COO decision.
   'ops_case_pending',
+  // The same, for a case about a manager: the owner is pinged, the manager is not.
+  'ops_case_pending_owner',
 ];
 
 const NotificationSchema = new mongoose.Schema({

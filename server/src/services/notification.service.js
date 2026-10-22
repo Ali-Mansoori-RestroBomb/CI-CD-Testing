@@ -31,6 +31,8 @@ const PUSH_ROLES = {
   ops_task_flagged:   ['owner', 'manager'],
   // A rule firing in `escalate` mode waiting for a decision.
   ops_case_pending:   ['owner', 'manager'],
+  // A case about a manager: never ping the person it is about.
+  ops_case_pending_owner: ['owner'],
 };
 
 const DASHBOARD_BASE_URL = (process.env.CLIENT_URL || 'http://localhost:5173').replace(/\/$/, '');

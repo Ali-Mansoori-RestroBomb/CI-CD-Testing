@@ -4,7 +4,7 @@ import OpsDayClose from '../models/OpsDayClose.js';
 import { loadJudgeInputs } from './opsJudgeInputs.service.js';
 import { judgeDay } from './opsJudge.service.js';
 import { todayYmd } from './opsRecurrence.service.js';
-import { fireRules as defaultFireRules } from './opsRules.service.js';
+import { fireRules as defaultFireRules } from './opsFire.service.js';
 
 /** On calendar night N the latest date judged is N-2: a day needs a full day of
  *  slack for late submissions and send-backs to land before it is final. */

@@ -31,6 +31,10 @@ export function caseNote(c) {
   return `${c.ruleName} — ${outcomes} ${ev.length}×${labels ? `: ${labels}` : ''}${span ? ` (${span})` : ''}`;
 }
 
+/** Who may decide a case about a manager, or reverse an applied one. An allow-list:
+ *  an actor with no kind is refused, not treated as outlet staff's opposite. */
+const CAN_OVERRULE = ['group', 'owner'];
+
 const byOf = (actor) => ({ kind: actor?.kind || 'staff', userId: actor?.userId || null, name: actor?.name || '' });
 
 /**
@@ -70,11 +74,21 @@ export async function ensureAdjustment(c) {
     if (err?.code !== 11000) throw err;
     adj = await StaffAdjustment.findOne({ opsCaseId: c._id });
   }
-  return OpsCase.findOneAndUpdate(
+  const linked = await OpsCase.findOneAndUpdate(
     { _id: c._id },
     { $set: { adjustmentId: adj._id } },
     { new: true },
   );
+  // A reverse that landed between the apply CAS and the write above found no
+  // money to void and only flipped the status; the money written since must
+  // not outlive the case.
+  if (linked && linked.status !== 'applied' && !adj.voided?.isVoided) {
+    await StaffAdjustment.updateOne(
+      { _id: adj._id, 'voided.isVoided': false, payRunId: null, settledAt: null, paidAt: null },
+      { $set: { voided: { isVoided: true, by: null, byName: 'Ops case', at: new Date(), reason: 'case reversed during apply' } } },
+    );
+  }
+  return linked;
 }
 
 /**
@@ -112,8 +126,8 @@ export async function decideCase(caseId, { action, amount, reason, actor } = {})
 
   const c = await OpsCase.findById(caseId).lean();
   if (!c) throw httpError(404, 'Case not found.');
-  if (c.cooOnly && actor?.kind !== 'group') {
-    throw httpError(403, "This case is about an outlet manager; only the chain can decide it.");
+  if (c.cooOnly && !CAN_OVERRULE.includes(actor?.kind)) {
+    throw httpError(403, 'This case is about an outlet manager; only the owner or the chain can decide it.');
   }
 
   if (action === 'apply') {
@@ -155,7 +169,7 @@ async function alreadyDecided(caseId) {
 export async function reverseCase(caseId, { actor, reason } = {}) {
   const why = String(reason || '').trim();
   if (!why) throw httpError(400, 'A reason is required to reverse.');
-  if (actor?.kind === 'staff') throw httpError(403, 'Only the owner or the chain can reverse a case.');
+  if (!CAN_OVERRULE.includes(actor?.kind)) throw httpError(403, 'Only the owner or the chain can reverse a case.');
 
   const c = await OpsCase.findById(caseId).lean();
   if (!c) throw httpError(404, 'Case not found.');

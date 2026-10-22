@@ -4,7 +4,7 @@ import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 
 let mongoServer, Restaurant, RestaurantGroup, Staff, OpsOutcome, OpsRule, OpsCase, StaffAdjustment, Notification, OpsDayClose;
-let fireRules, applyCase, decideCase, reverseCase, closeDay;
+let fireRules, applyCase, decideCase, reverseCase, ensureAdjustment, closeDay;
 
 before(async () => {
   mongoServer = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
@@ -18,8 +18,8 @@ before(async () => {
   StaffAdjustment = (await import('../models/StaffAdjustment.js')).default;
   Notification = (await import('../models/Notification.js')).default;
   OpsDayClose = (await import('../models/OpsDayClose.js')).default;
-  ({ fireRules } = await import('./opsRules.service.js'));
-  ({ applyCase, decideCase, reverseCase } = await import('./opsCases.service.js'));
+  ({ fireRules } = await import('./opsFire.service.js'));
+  ({ applyCase, decideCase, reverseCase, ensureAdjustment } = await import('./opsCases.service.js'));
   ({ closeDay } = await import('./opsCloseDay.service.js'));
   await Promise.all([OpsCase, StaffAdjustment].map((m) => m.syncIndexes()));
 });
@@ -31,17 +31,18 @@ beforeEach(async () => {
 
 const COO = { kind: 'group', userId: new mongoose.Types.ObjectId(), name: 'Coo' };
 const MGR = { kind: 'staff', userId: new mongoose.Types.ObjectId(), name: 'Outlet Mgr' };
+const OWNER = { kind: 'owner', userId: new mongoose.Types.ObjectId(), name: 'Owner' };
 const AS_OF = '2026-10-22';
 
 let n = 0;
-async function setup({ role = 'kitchen', groupId = null } = {}) {
+async function setup({ role = 'kitchen', groupId = null, days = ['2026-10-20', '2026-10-21'] } = {}) {
   n += 1;
   const r = await Restaurant.create({
     name: `R${n}`, owner: { name: 'O', email: `o${n}@x.co`, phone: '9999999999', passwordHash: 'h' },
     flags: { opsIncentives: true }, groupId,
   });
   const s = await Staff.create({ restaurantId: r._id, name: 'Ramesh', role, passwordHash: 'h', phone: `98765${String(n).padStart(5, '0')}` });
-  const outs = await OpsOutcome.insertMany(['2026-10-20', '2026-10-21'].map((ymd) => ({
+  const outs = await OpsOutcome.insertMany(days.map((ymd) => ({
     restaurantId: r._id, ymd, itemKey: 'grill', source: 'checklist', label: 'Clean the grill',
     staffId: s._id, staffName: 'Ramesh', role, outcome: 'missed',
   })));
@@ -96,20 +97,78 @@ test('fireRules twice on the same date creates no second case', async () => {
   assert.equal(await StaffAdjustment.countDocuments({}), 1);
 });
 
-test('a duplicate case insert (retry/race) is swallowed and an auto case is still given its adjustment', async () => {
-  const { r } = await setup();
+test('crash after an auto case was written but before its money: next fireRules writes exactly one adjustment', async () => {
+  const { r, s: staff, outs } = await setup();
   const rule = await mkRule({ restaurantId: r._id, mode: 'auto' });
-  await fireRules(r._id, AS_OF);
-  // Simulate a crash after the case was written but before the adjustment.
-  const c = await OpsCase.findOne({});
-  await StaffAdjustment.deleteMany({});
-  await OpsCase.updateOne({ _id: c._id }, { $set: { adjustmentId: null, evidence: [] } });
-  // evidence emptied => outcomes are no longer "used", so the same firing recurs and collides.
+  // What a crash between OpsCase.create and the adjustment write leaves behind.
+  const c = await OpsCase.create({
+    restaurantId: r._id, ruleId: rule._id, ruleName: rule.name, effect: 'penalty', staffId: staff._id,
+    proposedAmount: 100, amount: 100, status: 'applied', windowEnd: '2026-10-21', firingKey: '2026-10-21|grill',
+    evidence: outs.map((o) => ({ outcomeId: o._id, ymd: o.ymd, label: o.label, outcome: o.outcome })),
+  });
   const res = await fireRules(r._id, AS_OF);
   assert.equal(res.created, 0);
-  assert.equal(await OpsCase.countDocuments({ ruleId: rule._id }), 1);
+  assert.equal(await OpsCase.countDocuments({}), 1);
   assert.equal(await StaffAdjustment.countDocuments({ opsCaseId: c._id }), 1);
-  assert.ok((await OpsCase.findById(c._id)).adjustmentId);
+  const after = await OpsCase.findById(c._id);
+  assert.ok(after.adjustmentId);
+  await fireRules(r._id, AS_OF);
+  assert.equal(await StaffAdjustment.countDocuments({}), 1);
+});
+
+test('crash after a decideCase apply CAS but before its money: next fireRules repairs it', async () => {
+  const { r } = await setup();
+  await mkRule({ restaurantId: r._id });
+  await fireRules(r._id, AS_OF);
+  const c = await OpsCase.findOne({});
+  // The CAS decideCase does, with nothing after it.
+  await OpsCase.updateOne({ _id: c._id, status: 'pending' }, {
+    $set: { status: 'applied', amount: 60, decision: { by: MGR, at: new Date(), reason: 'ok' } },
+  });
+  await assert.rejects(decideCase(c._id, { action: 'apply', actor: MGR, reason: 'retry' }), (e) => e.status === 409);
+  await fireRules(r._id, AS_OF);
+  const adj = await StaffAdjustment.findOne({ opsCaseId: c._id });
+  assert.ok(adj);
+  assert.equal(adj.amount, 60);
+  assert.equal(adj.approval.byName, 'Outlet Mgr');
+  assert.equal(String((await OpsCase.findById(c._id)).adjustmentId), String(adj._id));
+});
+
+test('a case reversed between the apply CAS and the money write ends with its money voided', async () => {
+  const { r } = await setup();
+  await mkRule({ restaurantId: r._id });
+  await fireRules(r._id, AS_OF);
+  const pending = await OpsCase.findOne({});
+  const applied = await OpsCase.findOneAndUpdate({ _id: pending._id }, { $set: { status: 'applied', amount: 100 } }, { new: true });
+  // reverseCase lands now: no adjustment yet, so it only flips the status.
+  await reverseCase(pending._id, { actor: COO, reason: 'wrong' });
+  await ensureAdjustment(applied);
+  const adj = await StaffAdjustment.findOne({ opsCaseId: pending._id });
+  assert.equal(adj.voided.isVoided, true);
+  assert.equal(adj.voided.reason, 'case reversed during apply');
+  assert.equal((await OpsCase.findById(pending._id)).status, 'reversed');
+});
+
+test('escalate rule: one new case per person per run (earliest firing); the rest fire after it is decided', async () => {
+  const { r } = await setup({ days: ['2026-10-17', '2026-10-18', '2026-10-19', '2026-10-20'] });
+  await mkRule({ restaurantId: r._id });
+  assert.equal((await fireRules(r._id, AS_OF)).created, 1);
+  const first = await OpsCase.findOne({});
+  assert.equal(first.windowEnd, '2026-10-18');
+  assert.equal((await fireRules(r._id, AS_OF)).created, 0, 'pending blocks the person');
+  await decideCase(first._id, { action: 'waive', actor: MGR, reason: 'first week' });
+  assert.equal((await fireRules(r._id, AS_OF)).created, 1);
+  const second = await OpsCase.findOne({ _id: { $ne: first._id } });
+  assert.equal(second.windowEnd, '2026-10-20');
+  assert.deepEqual(second.evidence.map((e) => e.ymd), ['2026-10-19', '2026-10-20']);
+});
+
+test('auto rule: every firing in one run is charged', async () => {
+  const { r } = await setup({ days: ['2026-10-17', '2026-10-18', '2026-10-19', '2026-10-20'] });
+  await mkRule({ restaurantId: r._id, mode: 'auto' });
+  assert.equal((await fireRules(r._id, AS_OF)).created, 2);
+  assert.equal(await OpsCase.countDocuments({ status: 'applied' }), 2);
+  assert.equal(await StaffAdjustment.countDocuments({ kind: 'penalty' }), 2);
 });
 
 test('StaffAdjustment allows only one row per opsCaseId', async () => {
@@ -131,9 +190,39 @@ test("case about a manager is cooOnly; outlet manager decide => 403", async () =
   const c = await OpsCase.findOne({});
   assert.equal(c.cooOnly, true);
   await assert.rejects(decideCase(c._id, { action: 'apply', actor: MGR, reason: 'ok' }), (e) => e.status === 403);
+  await assert.rejects(decideCase(c._id, { action: 'apply', actor: { name: 'x' }, reason: 'ok' }), (e) => e.status === 403);
   assert.equal((await OpsCase.findById(c._id)).status, 'pending');
   const done = await decideCase(c._id, { action: 'apply', actor: COO, reason: 'ok' });
   assert.equal(done.status, 'applied');
+});
+
+test('an outlet owner may decide a cooOnly case', async () => {
+  const { r } = await setup({ role: 'manager' });
+  await mkRule({ restaurantId: r._id });
+  await fireRules(r._id, AS_OF);
+  const c = await OpsCase.findOne({});
+  const done = await decideCase(c._id, { action: 'waive', actor: OWNER, reason: 'ok' });
+  assert.equal(done.status, 'waived');
+});
+
+test('cooOnly escalation notifies the owner only (ops_case_pending_owner)', async () => {
+  const { r } = await setup({ role: 'manager' });
+  await mkRule({ restaurantId: r._id });
+  await fireRules(r._id, AS_OF);
+  const c = await OpsCase.findOne({});
+  assert.equal(await Notification.countDocuments({ type: 'ops_case_pending' }), 0);
+  const note = await Notification.findOne({ type: 'ops_case_pending_owner' });
+  assert.equal(String(note.refId), String(c._id));
+});
+
+test('reverse is refused to outlet staff and allowed to the owner', async () => {
+  const { r } = await setup();
+  await mkRule({ restaurantId: r._id, mode: 'auto' });
+  await fireRules(r._id, AS_OF);
+  const c = await OpsCase.findOne({});
+  await assert.rejects(reverseCase(c._id, { actor: MGR, reason: 'x' }), (e) => e.status === 403);
+  await assert.rejects(reverseCase(c._id, { actor: { name: 'x' }, reason: 'x' }), (e) => e.status === 403);
+  assert.equal((await reverseCase(c._id, { actor: OWNER, reason: 'x' })).status, 'reversed');
 });
 
 test('two decisions race: second gets 409', async () => {
