@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
-import { computeEffectivePrice, computeBasePrice } from '@/utils/effectivePrice.js';
+import { computeEffectivePrice, computeBasePrice, canChooseSize } from '@/utils/effectivePrice.js';
 import { useParams, useNavigate, useSearchParams, useLocation, Outlet } from 'react-router-dom';
 import { api } from '@/api.js';
 import {
@@ -110,6 +110,13 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   const [menu, setMenu] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  // A failure while OPENING a dine-in table (after the table resolved: starting the
+  // session or loading the menu). Kept apart from `error`, which also carries
+  // in-session messages, because the old `error && !tableInfo` check skipped every
+  // failure after the table resolved and left an empty page (9 Teas, 2026-10-22).
+  const [loadError, setLoadError] = useState(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const autoRetriedRef = useRef(false);
   const [cart, setCart] = useState([]);
   const [instructions, setInstructions] = useState({});
   const [customerNote, setCustomerNote] = useState('');
@@ -368,16 +375,21 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   const globalZoneCfg = menu?.settings?.zonePricing;
 
   const showVariantSelector = tablePriceZone == null;
-  const getShowVariantSelectorForItem = (item) => {
-    if (deliveryOnly && item?.variantType === 'zone') return false;
-    return showVariantSelector;
-  };
+  // Sizes are the customer's choice at every table; only legacy AC / non-AC
+  // "variants" are hidden at a zoned table (the table picks those).
+  const getShowVariantSelectorForItem = (item) => canChooseSize(item, tablePriceZone, { deliveryOnly });
 
   const getEffectivePrice = (item) => {
     const sel = selectedVariantByItem[item?._id?.toString?.() ?? item?._id] ?? null;
     // For legacy items: effectiveZone can be 'non_ac'; pass tablePriceZone for legacy lookup.
     const legacyZone = tablePriceZone ?? (deliveryOnly && item?.variantType === 'zone' ? 'non_ac' : null);
     return computeEffectivePrice(item, tableZone, globalZoneCfg, sel, legacyZone);
+  };
+
+  /** One size's price on this table — the AC price of that size at an AC table. */
+  const getVariantPrice = (item, variant) => {
+    const legacyZone = tablePriceZone ?? (deliveryOnly && item?.variantType === 'zone' ? 'non_ac' : null);
+    return computeEffectivePrice(item, tableZone, globalZoneCfg, variant, legacyZone);
   };
 
   /** Zone-resolved price WITHOUT the happy-hour offerPrice overlay — used for strikethrough display. */
@@ -647,7 +659,8 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
       setLoading(false);
       return;
     }
-    debug('SessionLayout', 'calling resolveTable', tableToken);
+    debug('SessionLayout', 'calling resolveTable', tableToken, { loadAttempt });
+    let retrying = false;
     resolveTable(tableToken)
       .then((data) => {
         debug('SessionLayout', 'resolveTable ok', { tableId: data?.tableId, restaurantName: data?.restaurantName });
@@ -728,14 +741,28 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
       })
       .catch((err) => {
         debug('SessionLayout', 'data load FAILED', err?.message || err, err?.response?.data);
-        if (err.response?.status === 403 && err.response?.data?.error === 'TABLE_NOT_OCCUPIED') {
+        const status = err.response?.status;
+        if (status === 403 && err.response?.data?.error === 'TABLE_NOT_OCCUPIED') {
           setTableNotOccupied(true);
-        } else {
-          setError(err.response?.status === 404 ? 'Invalid or expired QR' : 'Failed to load');
+          return;
         }
+        if (status === 404) {
+          setLoadError({ message: 'Invalid or expired QR', canRetry: false });
+          return;
+        }
+        // No response (dropped connection, timeout), a server error, or "too many
+        // requests" from a busy shared Wi-Fi: worth one quiet retry before asking.
+        const transient = !err.response || status >= 500 || status === 429;
+        if (transient && !autoRetriedRef.current) {
+          autoRetriedRef.current = true;
+          retrying = true;
+          setTimeout(() => setLoadAttempt((a) => a + 1), 1500);
+          return;
+        }
+        setLoadError({ message: "We couldn't load the menu", canRetry: true });
       })
-      .finally(() => setLoading(false));
-  }, [restaurantId, tableToken, deliveryOnly]);
+      .finally(() => { if (!retrying) setLoading(false); });
+  }, [restaurantId, tableToken, deliveryOnly, loadAttempt]);
 
   useEffect(() => {
     if (!tableInfo?.restaurantId || !effectiveTableToken) return;
@@ -2284,6 +2311,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     handleOrderUsual,
     getEffectivePrice,
     getBasePrice,
+    getVariantPrice,
     addToCart,
     handlePlaceOrder,
     handleViewBill,
@@ -2423,6 +2451,30 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
           Please ask a staff member to activate ordering for you.
         </p>
         <p className="mt-1 text-sm text-gray-500">Staff can activate this table from the table map.</p>
+      </div>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center bg-gray-50 p-6 text-center">
+        <p className="text-lg font-semibold text-gray-900">{loadError.message}</p>
+        {loadError.canRetry && (
+          <>
+            <p className="mt-2 text-sm text-gray-600">Check your internet connection and try again.</p>
+            <button
+              type="button"
+              onClick={() => {
+                setLoadError(null);
+                setLoading(true);
+                setLoadAttempt((a) => a + 1);
+              }}
+              className="mt-6 min-h-[44px] rounded-xl bg-primary-600 px-6 py-3 text-sm font-medium text-white hover:bg-primary-700"
+            >
+              Try again
+            </button>
+          </>
+        )}
       </div>
     );
   }
@@ -2689,6 +2741,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
             : null
         }
         showVariantSelector={selectedItemDetail ? getShowVariantSelectorForItem(selectedItemDetail) : false}
+        priceForVariant={selectedItemDetail ? (v) => getVariantPrice(selectedItemDetail, v) : undefined}
         isSuggested={
           selectedItemDetail &&
           suggestionIds.has(selectedItemDetail._id?.toString?.() ?? selectedItemDetail._id)
