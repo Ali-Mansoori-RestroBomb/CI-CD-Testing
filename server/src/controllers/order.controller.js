@@ -79,6 +79,7 @@ import { recordRedemption } from '../services/offerRedemption.service.js';
 import { resolveZonePrice, resolveModifierPriceAdjust } from '../utils/zonePrice.js';
 import { createNotification, orderNotificationType } from '../services/notification.service.js';
 import { emitToBoards } from '../sockets/rooms.js';
+import { decideFence } from '../services/selfMarkFence.service.js';
 import { isUnifiedKds, unifiedKitchenOrders, unifiedBoardStatusClause } from '../services/kds/kdsBoard.js';
 
 const VALID_STATUSES = [
@@ -527,6 +528,37 @@ export async function createOrder(req, res, next) {
     if (!isRestaurantOpen(restaurant)) {
       return res.status(403).json({ error: 'Restaurant is currently closed' });
     }
+    // Location check (flags.pwaGeofence, 9 Teas #15): someone with a photo of the
+    // table QR could order from anywhere. Applies to every non-delivery order — the
+    // intake label comes from the request, so exempting 'kiosk' would be a bypass;
+    // the kiosk sends no location and is therefore never refused, only flagged.
+    let locationCheck;
+    const shopCoords = restaurant?.location?.coordinates;
+    const hasShop = Array.isArray(shopCoords) && shopCoords.length >= 2
+      && Number.isFinite(shopCoords[0]) && Number.isFinite(shopCoords[1])
+      && !(shopCoords[0] === 0 && shopCoords[1] === 0);
+    if (restaurant?.flags?.pwaGeofence === true && !isDelivery && hasShop) {
+      const loc = req.body?.customerLocation || {};
+      const fence = decideFence({
+        lat: Number(loc.lat),
+        lng: Number(loc.lng),
+        accuracy: Number(loc.accuracy),
+        anchorLat: shopCoords[1],
+        anchorLng: shopCoords[0],
+        fenceMeters: restaurant.settings?.pwaGeofenceMeters ?? 150,
+      });
+      if (!fence.accepted) {
+        return res.status(403).json({
+          error: 'TOO_FAR',
+          message: `You need to be at ${restaurant.name || 'the restaurant'} to order. Please scan the QR at your table.`,
+        });
+      }
+      locationCheck = {
+        verdict: fence.verdict === 'ok' ? 'ok' : 'no_location',
+        ...(fence.distanceMeters != null ? { distanceMeters: Math.round(fence.distanceMeters) } : {}),
+        ...(Number.isFinite(Number(loc.accuracy)) ? { accuracy: Math.round(Number(loc.accuracy)) } : {}),
+      };
+    }
     if (!isDelivery && !isCounter && table && settings.requireTableOccupancy === true && table.orderingEnabled !== true) {
       return res.status(403).json({
         error: 'TABLE_NOT_OCCUPIED',
@@ -740,6 +772,7 @@ export async function createOrder(req, res, next) {
       restaurantId,
       orderType: isCounter ? 'counter' : isDelivery ? 'delivery' : 'dine_in',
       intake,
+      ...(locationCheck ? { locationCheck } : {}),
       source: orderSource,
       tableId: table?._id,
       tableNumber: table?.tableNumber,

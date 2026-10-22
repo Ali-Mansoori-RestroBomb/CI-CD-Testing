@@ -402,6 +402,14 @@ export default function OrderConfirmation({
           {isPendingApproval && (
             <p className="mb-5 text-sm text-gray-700">Order submitted — awaiting captain approval. You&apos;ll be notified once confirmed.</p>
           )}
+          {/* flags.pwaGeofence (9 Teas #15): the order went through without the
+              phone's location, so staff check the table before approving it. */}
+          {orderResult?.locationCheck?.verdict === 'no_location' && !served && (
+            <div className="mb-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-left" role="status">
+              <p className="text-sm font-semibold text-amber-900">Location not shared</p>
+              <p className="mt-0.5 text-sm text-amber-800">Staff will confirm your order before it&apos;s prepared.</p>
+            </div>
+          )}
           {served && <p className="mb-5 text-sm text-gray-600">Thanks for dining with us.</p>}
 
           {quickAddItems.length > 0 && typeof onQuickAdd === 'function' && (

@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { computeEffectivePrice, computeBasePrice, canChooseSize } from '@/utils/effectivePrice.js';
+import { getCustomerLocation } from '@/utils/customerLocation.js';
 import { useParams, useNavigate, useSearchParams, useLocation, Outlet } from 'react-router-dom';
 import { api } from '@/api.js';
 import {
@@ -1306,14 +1307,25 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
       if (typeof onSuccess === 'function') onSuccess();
     };
 
-    placeOrder(payload)
+    // Location check (menu.settings.pwaGeofence, 9 Teas #15): attach the phone's
+    // position; the server refuses an order placed provably away from the shop.
+    // No position (refused / no fix) still places — the server flags it for staff.
+    const wantsLocation = menu?.settings?.pwaGeofence === true && effectiveOrderType !== 'delivery';
+    const withLocation = wantsLocation
+      ? getCustomerLocation().then((loc) => (loc ? { ...payload, customerLocation: loc } : payload))
+      : Promise.resolve(payload);
+
+    withLocation
+      .then(placeOrder)
       .then(async (data) => {
         if (data.error) {
           const missing = data.missingComboItems;
           const message =
             Array.isArray(missing) && missing.length > 0
               ? `Add these to complete your combo: ${missing.map((m) => m.name + (m.requiredQty > 1 ? ` (×${m.requiredQty})` : '')).join(', ')}`
-              : data.error;
+              : data.error === 'TOO_FAR'
+                ? (data.message || 'You need to be at the restaurant to order.')
+                : data.error;
           setError(message);
           setPlacing(false);
           return;

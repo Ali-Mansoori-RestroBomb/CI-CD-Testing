@@ -162,6 +162,10 @@ const RestaurantSchema = new Schema(
       roomServiceEnabled: { type: Boolean, default: false },
       /** When true, dine-in QR orders enter pending_approval status and require owner/manager accept before reaching kitchen */
       pwaOrderApproval: { type: Boolean, default: false },
+      // Location check radius for customer-app orders (flags.pwaGeofence). An order
+      // is refused only when the phone is provably outside: distance - GPS accuracy
+      // > this. 150 m because indoor phone GPS is often 50-100 m off.
+      pwaGeofenceMeters: { type: Number, default: 150, min: 30, max: 5000 },
       takeawayEnabled: { type: Boolean, default: false },
       avgPrepMinutes: { type: Number, default: 8 },
       upsell: {
@@ -1272,6 +1276,13 @@ const RestaurantSchema = new Schema(
        * before an order is placed. 9 Teas #14, 2026-10-23. Off = one-tap ordering.
        */
       pwaOrderConfirm: { type: Boolean, default: false },
+      /**
+       * Customer-app orders carry the phone's location; the server refuses one placed
+       * provably outside settings.pwaGeofenceMeters of Restaurant.location and flags
+       * one with no location ('no_location') for staff. Stops "photo of the table QR,
+       * order from home" fakes. Skipped when the store has no location. 9 Teas #15.
+       */
+      pwaGeofence: { type: Boolean, default: false },
       /**
        * The kitchen-board changes that are visible without anyone opting in: the
        * Queue Board splitting on chef capacity, station tabs on the plain board,

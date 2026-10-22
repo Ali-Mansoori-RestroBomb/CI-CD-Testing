@@ -71,4 +71,20 @@ describe('getPublicMenu — pwaOrderConfirm', () => {
     await getPublicMenu(mockReq(r._id), res, next);
     assert.equal(res.body.settings.pwaOrderConfirm, true);
   });
+
+  // flags.pwaGeofence (9 Teas #15): the app only asks for the phone's location
+  // when the store runs the check.
+  it('reports pwaGeofence false by default and true once the flag is on', async () => {
+    const off = await makeRestaurant(undefined);
+    await MenuItem.create({ restaurantId: off._id, name: 'Chai', category: 'Tea', price: 20 });
+    const resOff = mockRes();
+    await getPublicMenu(mockReq(off._id), resOff, next);
+    assert.equal(resOff.body.settings.pwaGeofence, false);
+
+    const on = await makeRestaurant({ pwaGeofence: true });
+    await MenuItem.create({ restaurantId: on._id, name: 'Chai', category: 'Tea', price: 20 });
+    const resOn = mockRes();
+    await getPublicMenu(mockReq(on._id), resOn, next);
+    assert.equal(resOn.body.settings.pwaGeofence, true);
+  });
 });

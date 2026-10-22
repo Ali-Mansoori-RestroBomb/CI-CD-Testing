@@ -154,6 +154,16 @@ const OrderSchema = new Schema(
      *   online     — aggregator / online-direct.
      */
     intake: { type: String, enum: ['pos', 'self_qr', 'kiosk', 'qr_dinein', 'online'], default: 'pos' },
+    /** Customer-app location check (flags.pwaGeofence). Absent when the check did not
+     *  run. 'no_location' = the phone shared no position: staff should check the table. */
+    locationCheck: {
+      type: new Schema({
+        verdict: { type: String, enum: ['ok', 'no_location'] },
+        distanceMeters: { type: Number },
+        accuracy: { type: Number },
+      }, { _id: false }),
+      default: undefined,
+    },
     tableId: { type: Schema.Types.ObjectId, ref: 'Table' },
     tableNumber: { type: Number },
     /**
