@@ -217,4 +217,31 @@ describe('AdjustmentsPage', () => {
     // Exactly one Void control — on the hand-recorded row, not the payroll one.
     expect(screen.getAllByRole('button', { name: /^void$/i })).toHaveLength(1);
   });
+
+  describe('penalty (system-only)', () => {
+    const penaltyPayload = () => ({
+      rows: [
+        { _id: 'P1', staffId: 'S1', kind: 'penalty', amount: 150, paymentMode: 'payroll', occurredAt: '2026-09-01T00:00:00.000Z', approval: { status: 'approved' }, voided: { isVoided: false }, paidAt: null, settledAt: null },
+      ],
+      balances: [{ staffId: 'S1', name: 'Ramesh', advanceOutstanding: 0, incentiveOwed: 0, overRecovered: 0, penaltyOwed: 150 }],
+    });
+
+    test('shows penalty owed in the balances and a Penalty label on the row', async () => {
+      hrApi.listAdjustments.mockResolvedValue(penaltyPayload());
+      renderPage();
+      await userEvent.click(await screen.findByRole('button', { name: 'Ramesh' }));
+      expect(screen.getByText('Penalty owed')).toBeInTheDocument();
+      expect(screen.getAllByText('Penalty').length).toBeGreaterThan(0);
+    });
+
+    test('the record form does not offer penalty', async () => {
+      hrApi.listAdjustments.mockResolvedValue(penaltyPayload());
+      renderPage();
+      await screen.findByText('Ramesh');
+      await userEvent.click(screen.getByRole('button', { name: /record adjustment/i }));
+      expect(screen.getByRole('button', { name: 'Advance' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Incentive' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Penalty' })).not.toBeInTheDocument();
+    });
+  });
 });

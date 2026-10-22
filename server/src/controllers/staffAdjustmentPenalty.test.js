@@ -83,4 +83,14 @@ describe('penalty kind', () => {
     await ctrl.markPenaltySettled(owner(new mongoose.Types.ObjectId().toString()), res, next);
     assert.equal(res.statusCode, 404);
   });
+
+  test('listAdjustments lists a person who owes ONLY a penalty in balances', async () => {
+    await mk();
+    const res = mockRes();
+    await ctrl.listAdjustments({ ...owner(undefined), query: {} }, res, next);
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.balances.length, 1);
+    assert.equal(res.body.balances[0].penaltyOwed, 50);
+    assert.equal(res.body.balances[0].advanceOutstanding, 0);
+  });
 });

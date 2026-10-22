@@ -41,8 +41,10 @@ const PAYMENT_MODE_OPTIONS = [
   { value: 'upi', label: 'UPI' },
   { value: 'bank', label: 'Bank' },
 ];
-const KIND_LABEL = { advance: 'Advance', repayment: 'Repayment', incentive: 'Incentive' };
-const KIND_BADGE_VARIANT = { advance: 'warning', repayment: 'success', incentive: 'info' };
+const KIND_LABEL = { advance: 'Advance', repayment: 'Repayment', incentive: 'Incentive', penalty: 'Penalty' };
+// Penalty is system-written (Ops rules) and read-only here: it is in these
+// maps so it renders, and deliberately NOT in KIND_OPTIONS so it cannot be recorded.
+const KIND_BADGE_VARIANT = { advance: 'warning', repayment: 'success', incentive: 'info', penalty: 'danger' };
 
 const inputClass =
   'mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500';
@@ -716,10 +718,11 @@ export default function AdjustmentsPage() {
                           {b.advanceOutstanding > 0 ? formatMoney(b.advanceOutstanding) : '—'}
                         </td>
                         <td className="whitespace-nowrap px-4 py-3 text-gray-700">
-                          {b.incentiveOwed > 0 || b.overRecovered > 0 ? (
+                          {b.incentiveOwed > 0 || b.overRecovered > 0 || b.penaltyOwed > 0 ? (
                             <div className="flex flex-col gap-0.5">
                               {b.incentiveOwed > 0 && <OwedLine label="Incentive" amount={b.incentiveOwed} />}
                               {b.overRecovered > 0 && <OwedLine label="Over-repaid" amount={b.overRecovered} />}
+                              {b.penaltyOwed > 0 && <OwedLine label="Penalty owed" amount={b.penaltyOwed} />}
                             </div>
                           ) : '—'}
                         </td>

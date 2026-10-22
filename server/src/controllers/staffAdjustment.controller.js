@@ -162,7 +162,7 @@ export async function listAdjustments(req, res, next) {
       // `overRecovered` belongs in that test: it is money the business owes
       // back, so omitting it would file the person as settled while they are
       // still out of pocket.
-      if (b.advanceOutstanding > 0 || b.incentiveOwed > 0 || b.overRecovered > 0) {
+      if (b.advanceOutstanding > 0 || b.incentiveOwed > 0 || b.overRecovered > 0 || b.penaltyOwed > 0) {
         balances.push({ staffId: key, name: nameById.get(key) || '', ...b });
       }
     }
