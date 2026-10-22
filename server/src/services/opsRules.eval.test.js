@@ -135,26 +135,20 @@ test('nightly: missed_streak n=3 over 14 missed days fires 4 times', () => {
 
 test('nightly: missed_count 3/7d with daily misses fires once per completed block', () => {
   const f = nightly(rule({ kind: 'missed_count', n: 3, days: 7 }), daily('missed', 1, 14), 1, 14);
-  const keys = f.map((x) => x.firingKey);
-  assert.equal(new Set(keys).size, keys.length);
-  assert.ok(f.length <= 3, `fired ${f.length}`);
-  for (const x of f) assert.match(x.firingKey, /^\d{4}-\d{2}-\d{2}\.\.\d{4}-\d{2}-\d{2}$/);
+  assert.deepEqual(f.map((x) => x.firingKey), ['2026-10-01..2026-10-07', '2026-10-08..2026-10-14']);
+  assert.deepEqual(f.map((x) => x.windowEnd), ['2026-10-07', '2026-10-14']);
 });
 
 test('nightly: rate_at_least 90/7d all done fires at most once per block', () => {
-  const f = nightly(rule({ kind: 'done_streak', n: 99 }, {}), [], 1, 1); // sanity: empty
-  assert.equal(f.length, 0);
   const g = nightly(rule({ kind: 'rate_at_least', rate: 90, days: 7 }, { effect: 'incentive' }), daily('done', 1, 14), 1, 14);
-  assert.ok(g.length <= 2, `fired ${g.length}`);
-  assert.equal(new Set(g.map((x) => x.firingKey)).size, g.length);
+  assert.deepEqual(g.map((x) => x.firingKey), ['2026-10-01..2026-10-07', '2026-10-08..2026-10-14']);
 });
 
 test('nightly: rate_below 60/7d alternating fires once per block', () => {
   const rows = [];
   for (let i = 1; i <= 14; i += 1) rows.push(o(d(i), i % 2 ? 'missed' : 'done'));
   const g = nightly(rule({ kind: 'rate_below', rate: 60, days: 7 }), rows, 1, 14);
-  assert.ok(g.length <= 2, `fired ${g.length}`);
-  assert.equal(new Set(g.map((x) => x.firingKey)).size, g.length);
+  assert.deepEqual(g.map((x) => x.firingKey), ['2026-10-01..2026-10-07', '2026-10-08..2026-10-14']);
 });
 
 test('blocks are epoch aligned and skipped whole when any row is used', () => {
