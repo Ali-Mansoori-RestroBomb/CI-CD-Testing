@@ -1,10 +1,22 @@
 /**
  * Penalty / incentive rules over judged Ops outcomes.
  *
- * This first half is PURE: plain objects in, firings out, no models and no I/O,
- * so the matching rule has exactly one home. (Cases and money are built from
- * firings elsewhere in this file.)
+ * The first half is PURE: plain objects in, firings out, no models and no I/O,
+ * so the matching rule has exactly one home. `fireRules` at the bottom is the
+ * DB half: it loads what `evaluateRule` needs and turns firings into cases.
  */
+
+import mongoose from 'mongoose';
+import Restaurant from '../models/Restaurant.js';
+import RestaurantGroup from '../models/RestaurantGroup.js';
+import Staff from '../models/Staff.js';
+import OpsRule from '../models/OpsRule.js';
+import OpsCase from '../models/OpsCase.js';
+import OpsOutcome from '../models/OpsOutcome.js';
+import { applyCase } from './opsCases.service.js';
+import { createNotification } from './notification.service.js';
+import { todayYmd } from './opsRecurrence.service.js';
+import { getIO } from '../sockets/io.js';
 
 const sid = (v) => (v == null ? '' : String(v));
 const outcomeId = (o) => sid(o._id || o.id);
@@ -150,4 +162,123 @@ export function evaluateRule({ rule, outcomes = [], usedOutcomeIds = new Set(), 
     else out.push(...windowFirings(rows, cond, usedOutcomeIds, asOfYmd, fromYmd));
   }
   return out;
+}
+
+/** How far back a rule looks. Longer than any sensible streak or window. */
+const LOOKBACK_DAYS = 60;
+
+/** The outlet's chain, from the denormalised field or the group's branch list. */
+async function groupIdOf(restaurantId) {
+  const r = await Restaurant.findById(restaurantId, 'groupId').lean();
+  if (r?.groupId) return r.groupId;
+  const g = await RestaurantGroup.findOne({ 'branches.restaurantId': restaurantId }, '_id').lean();
+  return g?._id || null;
+}
+
+/** Active rules covering this outlet: its own, plus its chain's that name it or name no outlet. */
+async function rulesFor(restaurantId, groupId) {
+  const or = [{ restaurantId }];
+  if (groupId) {
+    or.push({ groupId, $or: [{ restaurantIds: { $size: 0 } }, { restaurantIds: restaurantId }] });
+  }
+  return OpsRule.find({ isActive: true, $or: or }).lean();
+}
+
+/**
+ * Evaluate every active rule covering the outlet as of `asOfYmd` and turn each
+ * firing into an OpsCase. Re-running is safe: the case is unique on
+ * (rule, person, firingKey), so a duplicate-key insert means "already
+ * created" and is skipped, not raised.
+ *
+ * `auto` rules apply at once (the case is born `applied`, then its money is
+ * written); `escalate` rules leave a `pending` case and ping the deciders.
+ * @returns {Promise<{created:number}>}
+ */
+export async function fireRules(restaurantId, asOfYmd) {
+  const rid = new mongoose.Types.ObjectId(String(restaurantId));
+  const groupId = await groupIdOf(rid);
+  const rules = await rulesFor(rid, groupId);
+  if (!rules.length) return { created: 0 };
+
+  const lookbackFrom = addDays(asOfYmd, -LOOKBACK_DAYS);
+  let created = 0;
+
+  for (const rule of rules) {
+    const startYmd = rule.activeFrom || todayYmd('Asia/Kolkata', rule.createdAt || new Date());
+    const fromYmd = startYmd > lookbackFrom ? startYmd : lookbackFrom;
+    if (fromYmd > asOfYmd) continue;
+
+    const [outcomes, priorCases] = await Promise.all([
+      OpsOutcome.find({ restaurantId: rid, ymd: { $gte: fromYmd, $lte: asOfYmd } }).lean(),
+      OpsCase.find({ ruleId: rule._id }, 'staffId status evidence.outcomeId').lean(),
+    ]);
+    if (!outcomes.length) continue;
+
+    // Waived and reversed cases included: an outcome feeds a rule at most once.
+    const usedOutcomeIds = new Set();
+    const pendingStaffIds = new Set();
+    for (const c of priorCases) {
+      for (const e of c.evidence || []) if (e.outcomeId) usedOutcomeIds.add(String(e.outcomeId));
+      if (c.status === 'pending') pendingStaffIds.add(String(c.staffId));
+    }
+
+    const firings = evaluateRule({ rule, outcomes, usedOutcomeIds, pendingStaffIds, asOfYmd, fromYmd });
+    if (!firings.length) continue;
+
+    const managers = new Set(
+      (await Staff.find({ _id: { $in: firings.map((f) => f.staffId) }, role: 'manager' }, '_id').lean())
+        .map((s) => String(s._id)),
+    );
+
+    for (const f of firings) {
+      const auto = rule.mode === 'auto';
+      const doc = {
+        restaurantId: rid,
+        groupId: rule.groupId || null,
+        ruleId: rule._id,
+        ruleName: rule.name,
+        effect: rule.effect,
+        staffId: f.staffId,
+        staffName: f.staffName || '',
+        staffRole: f.staffRole || '',
+        proposedAmount: rule.amount,
+        amount: auto ? rule.amount : null,
+        evidence: f.evidence.map((o) => ({ outcomeId: o._id, ymd: o.ymd, label: o.label || '', outcome: o.outcome })),
+        windowEnd: f.windowEnd,
+        firingKey: f.firingKey,
+        status: auto ? 'applied' : 'pending',
+        cooOnly: managers.has(String(f.staffId)),
+      };
+
+      let c;
+      try {
+        c = await OpsCase.create(doc);
+        created += 1;
+      } catch (err) {
+        if (err?.code !== 11000) throw err;
+        // Already created by an earlier run. An auto case whose money write
+        // never landed (crash between the two) is completed here.
+        const existing = await OpsCase.findOne({ ruleId: rule._id, staffId: f.staffId, firingKey: f.firingKey });
+        if (existing?.status === 'applied' && !existing.adjustmentId) await applyCase(existing._id);
+        continue;
+      }
+
+      if (auto) {
+        await applyCase(c._id);
+      } else {
+        // A failed bell must not stop judging; the case is already on the Decisions list.
+        await createNotification(getIO(), {
+          restaurantId: rid,
+          type: 'ops_case_pending',
+          title: `${rule.effect === 'penalty' ? 'Penalty' : 'Incentive'} to decide: ${c.staffName || 'staff'}`,
+          body: `${rule.name} — ₹${rule.amount}`,
+          severity: 'warning',
+          refType: 'ops_case',
+          refId: c._id,
+          deepLink: '/ops?tab=decisions',
+        }).catch((err) => console.error('[ops-rules] case notification failed', String(c._id), err.message));
+      }
+    }
+  }
+  return { created };
 }

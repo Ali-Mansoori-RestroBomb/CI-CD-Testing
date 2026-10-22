@@ -117,6 +117,18 @@ StaffAdjustmentSchema.index(
 );
 
 /**
+ * One adjustment per Ops case. `opsCases.service.js` writes a case's money as
+ * an upsert keyed on `opsCaseId`, and this is what makes a retried or raced
+ * apply land on the same row instead of charging the person twice.
+ * `partialFilterExpression` for the same reason as `payRunId` above: the field
+ * defaults to null and is present on every row.
+ */
+StaffAdjustmentSchema.index(
+  { opsCaseId: 1 },
+  { unique: true, partialFilterExpression: { opsCaseId: { $type: 'objectId' } } }
+);
+
+/**
  * The second line of defence `ledgerLock.service.js`'s own docblock promises:
  * "the write itself is additionally a compare-and-set, so the common case is
  * closed twice over." The lease guarding `payrollLedger.service.js` is a

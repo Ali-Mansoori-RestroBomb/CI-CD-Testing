@@ -8,6 +8,8 @@ const NOTIF_TYPES = [
   // key — so a missing entry here 500s the request that assigned the task
   // rather than quietly skipping the bell.
   'ops_task_assigned', 'ops_task_submitted', 'ops_task_flagged',
+  // An escalated Ops rule firing waiting for a manager / COO decision.
+  'ops_case_pending',
 ];
 
 const NotificationSchema = new mongoose.Schema({
@@ -31,7 +33,7 @@ const NotificationSchema = new mongoose.Schema({
   title: { type: String, required: true },
   body: { type: String, default: '' },
   severity: { type: String, enum: ['info', 'warning', 'high'], default: 'info' },
-  refType: { type: String, enum: ['order', 'session', 'ingredient', 'table', 'ops_task', null], default: null },
+  refType: { type: String, enum: ['order', 'session', 'ingredient', 'table', 'ops_task', 'ops_case', null], default: null },
   refId: { type: mongoose.Schema.Types.ObjectId, default: null },
   deepLink: { type: String, default: null },
   status: { type: String, enum: ['unread', 'read', 'resolved'], default: 'unread', index: true },

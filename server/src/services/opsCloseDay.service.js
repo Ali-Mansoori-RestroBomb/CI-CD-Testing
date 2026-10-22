@@ -4,6 +4,7 @@ import OpsDayClose from '../models/OpsDayClose.js';
 import { loadJudgeInputs } from './opsJudgeInputs.service.js';
 import { judgeDay } from './opsJudge.service.js';
 import { todayYmd } from './opsRecurrence.service.js';
+import { fireRules as defaultFireRules } from './opsRules.service.js';
 
 /** On calendar night N the latest date judged is N-2: a day needs a full day of
  *  slack for late submissions and send-backs to land before it is final. */
@@ -45,7 +46,7 @@ export async function datesToClose(restaurant, now = new Date()) {
  * expected "already written" and swallowed; the OpsDayClose upsert goes LAST,
  * so a crash before it just means the date is judged again next night.
  */
-export async function closeDay(restaurantId, ymd, { fireRules } = {}) {
+export async function closeDay(restaurantId, ymd, { fireRules = defaultFireRules } = {}) {
   const existing = await OpsDayClose.findOne({ restaurantId, ymd }).lean();
   if (existing) {
     return { outcomes: existing.counts?.outcomes || 0, cases: existing.counts?.cases || 0, skipped: true };

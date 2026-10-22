@@ -46,6 +46,16 @@ const OpsCaseSchema = new Schema({
     reason: { type: String, default: '' },
   },
   adjustmentId: { type: Schema.Types.ObjectId, default: null },
+  /** Set when an applied case is reversed (its adjustment voided). */
+  reversal: {
+    by: {
+      kind: { type: String, enum: ['staff', 'group', 'owner'] },
+      userId: { type: Schema.Types.ObjectId, default: null },
+      name: { type: String, default: '' },
+    },
+    at: { type: Date, default: null },
+    reason: { type: String, default: '' },
+  },
 }, { timestamps: true });
 
 /** One case per rule per person per window: re-evaluating the same day is a no-op. */

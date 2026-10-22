@@ -29,6 +29,8 @@ const PUSH_ROLES = {
   // Submissions and flags are review traffic: they go to the people who review.
   ops_task_submitted: ['owner', 'manager'],
   ops_task_flagged:   ['owner', 'manager'],
+  // A rule firing in `escalate` mode waiting for a decision.
+  ops_case_pending:   ['owner', 'manager'],
 };
 
 const DASHBOARD_BASE_URL = (process.env.CLIENT_URL || 'http://localhost:5173').replace(/\/$/, '');
