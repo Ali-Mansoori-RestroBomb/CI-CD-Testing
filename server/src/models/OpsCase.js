@@ -30,6 +30,8 @@ const OpsCaseSchema = new Schema({
     outcome: { type: String, default: '' },
   }],
   windowEnd: { type: String, required: true, match: YMD },
+  /** Identity of the firing: streak `ymd|itemKey`, window `start..end`. */
+  firingKey: { type: String, required: true },
 
   status: { type: String, enum: ['pending', 'applied', 'waived', 'reversed'], default: 'pending' },
   /** Only the COO may decide (set by chain-level escalation). */
@@ -47,7 +49,7 @@ const OpsCaseSchema = new Schema({
 }, { timestamps: true });
 
 /** One case per rule per person per window: re-evaluating the same day is a no-op. */
-OpsCaseSchema.index({ ruleId: 1, staffId: 1, windowEnd: 1 }, { unique: true });
+OpsCaseSchema.index({ ruleId: 1, staffId: 1, firingKey: 1 }, { unique: true });
 OpsCaseSchema.index({ restaurantId: 1, status: 1, windowEnd: -1 });
 
 export default mongoose.models.OpsCase || mongoose.model('OpsCase', OpsCaseSchema);

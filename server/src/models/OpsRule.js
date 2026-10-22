@@ -42,6 +42,8 @@ const OpsRuleSchema = new Schema({
   },
   /** Empty = every role. */
   roles: { type: [String], default: [] },
+  /** Outcomes dated before this never count (rule edits start a fresh slate). */
+  activeFrom: { type: String, match: /^\d{4}-\d{2}-\d{2}$/ },
   isActive: { type: Boolean, default: true },
   createdBy: Actor,
 }, { timestamps: true });

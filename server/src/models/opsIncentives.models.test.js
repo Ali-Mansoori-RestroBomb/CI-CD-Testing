@@ -88,9 +88,9 @@ describe('OpsRule', () => {
 describe('OpsCase', () => {
   const c = (o = {}) => ({
     restaurantId: oid(), ruleId: oid(), ruleName: 'R', effect: 'penalty', staffId: oid(),
-    staffName: 'Ramesh', proposedAmount: 100, windowEnd: '2026-10-22', ...o,
+    staffName: 'Ramesh', proposedAmount: 100, windowEnd: '2026-10-22', firingKey: '2026-10-16..2026-10-22', ...o,
   });
-  it('creates with pending default; unique on rule+staff+windowEnd', async () => {
+  it('creates with pending default; unique on rule+staff+firingKey', async () => {
     const o = c();
     const d = await OpsCase.create(o);
     assert.equal(d.status, 'pending');

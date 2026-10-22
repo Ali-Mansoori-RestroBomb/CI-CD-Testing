@@ -27,7 +27,7 @@ function matchesItems(o, items = {}) {
   }
 }
 
-function firing(rows, windowEnd) {
+function firing(rows, windowEnd, firingKey) {
   const first = rows[0];
   return {
     staffId: first.staffId,
@@ -36,6 +36,7 @@ function firing(rows, windowEnd) {
     restaurantId: first.restaurantId,
     evidence: rows,
     windowEnd,
+    firingKey,
   };
 }
 
@@ -55,14 +56,14 @@ function streakFirings(rows, cond, used) {
     byKey.get(k).push(r);
   }
   const out = [];
-  for (const list of byKey.values()) {
+  for (const [k, list] of byKey) {
     list.sort((a, b) => (a.ymd < b.ymd ? -1 : a.ymd > b.ymd ? 1 : (a.flagNo || 0) - (b.flagNo || 0)));
     let run = [];
     for (const r of list) {
       if (used.has(outcomeId(r))) { run = []; continue; }
       if (r.outcome === extend) {
         run.push(r);
-        if (run.length >= cond.n) { out.push(firing(run, r.ymd)); run = []; }
+        if (run.length >= cond.n) { out.push(firing(run, r.ymd, `${r.ymd}|${k}`)); run = []; }
       } else if (reset.includes(r.outcome)) {
         run = [];
       }
@@ -71,36 +72,65 @@ function streakFirings(rows, cond, used) {
   return out;
 }
 
-function windowFirings(rows, cond, used, asOfYmd, minYmd) {
+const dayNo = (ymd) => Math.floor(Date.parse(`${ymd}T00:00:00Z`) / 864e5);
+const dayYmd = (n) => new Date(n * 864e5).toISOString().slice(0, 10);
+const MAX_BLOCKS = 400;
+
+/**
+ * Fixed blocks on an epoch-aligned grid, so the same block is the same block on
+ * every nightly call. A block holding ANY used outcome is skipped whole.
+ */
+function windowFirings(rows, cond, used, asOfYmd, fromYmd) {
   const days = cond.days;
+  const asOfDay = dayNo(asOfYmd);
+  const fromDay = dayNo(fromYmd);
   const out = [];
-  for (let k = 0; ; k += 1) {
-    const end = addDays(asOfYmd, -k * days);
-    const start = addDays(end, -days + 1);
-    if (start < minYmd) break; // incomplete window: the data does not reach back that far
-    const inWin = rows.filter((r) => r.ymd >= start && r.ymd <= end && !used.has(outcomeId(r)));
-    if (!inWin.length) continue;
+  let blocks = 0;
+  for (let b = Math.floor(asOfDay / days); b * days >= fromDay && blocks < MAX_BLOCKS; b -= 1) {
+    const startDay = b * days;
+    const endDay = startDay + days - 1;
+    if (endDay > asOfDay) continue; // not complete yet
+    blocks += 1;
+    const start = dayYmd(startDay);
+    const end = dayYmd(endDay);
+    const inWin = rows.filter((r) => r.ymd >= start && r.ymd <= end);
+    if (!inWin.length || inWin.some((r) => used.has(outcomeId(r)))) continue;
+    const key = `${start}..${end}`;
     if (cond.kind === 'missed_count') {
       const missed = inWin.filter((r) => r.outcome === 'missed');
-      if (missed.length >= cond.n) out.push(firing(missed, end));
+      if (missed.length >= cond.n) out.push(firing(missed, end, key));
     } else {
       const done = inWin.filter((r) => r.outcome === 'done' || r.outcome === 'late').length;
-      const rate = Math.round((100 * done) / inWin.length);
-      const hit = cond.kind === 'rate_below' ? rate < cond.rate : rate >= cond.rate;
-      if (hit) out.push(firing(inWin, end));
+      const owed = inWin.length;
+      const hit = cond.kind === 'rate_below' ? 100 * done < cond.rate * owed : 100 * done >= cond.rate * owed;
+      if (hit) out.push(firing(inWin, end, key));
     }
   }
   return out;
 }
 
+const isInt = (v) => Number.isInteger(v);
+
+function validCondition(c = {}) {
+  if (STREAKS[c.kind]) return isInt(c.n) && c.n >= 1;
+  if (c.kind === 'missed_count') return isInt(c.n) && c.n >= 1 && isInt(c.days) && c.days >= 1 && c.days <= 366;
+  if (c.kind === 'rate_below' || c.kind === 'rate_at_least') {
+    return isInt(c.days) && c.days >= 1 && c.days <= 366 && Number.isFinite(c.rate) && c.rate >= 0 && c.rate <= 100;
+  }
+  return false;
+}
+
 /**
- * @returns {{staffId, staffName, staffRole, restaurantId, evidence:object[], windowEnd:string}[]}
+ * `fromYmd` = max(look-back start, rule.activeFrom), computed by the caller;
+ * older outcomes are ignored by every kind.
+ * @returns {{staffId, staffName, staffRole, restaurantId, evidence:object[], windowEnd:string, firingKey:string}[]}
  */
-export function evaluateRule({ rule, outcomes = [], usedOutcomeIds = new Set(), pendingStaffIds = new Set(), asOfYmd }) {
+export function evaluateRule({ rule, outcomes = [], usedOutcomeIds = new Set(), pendingStaffIds = new Set(), asOfYmd, fromYmd }) {
   const cond = rule.condition || {};
+  if (!validCondition(cond) || !asOfYmd || !fromYmd) return [];
   const roles = rule.roles || [];
   const eligible = outcomes.filter((o) => (
-    !o.unowned && o.staffId && o.ymd <= asOfYmd
+    !o.unowned && o.staffId && o.ymd <= asOfYmd && o.ymd >= fromYmd
     && !pendingStaffIds.has(sid(o.staffId))
     && (!roles.length || roles.includes(o.role))
     && matchesItems(o, rule.items)
@@ -113,12 +143,11 @@ export function evaluateRule({ rule, outcomes = [], usedOutcomeIds = new Set(), 
     if (!byStaff.has(k)) byStaff.set(k, []);
     byStaff.get(k).push(o);
   }
-  const minYmd = eligible.reduce((m, o) => (o.ymd < m ? o.ymd : m), eligible[0].ymd);
 
   const out = [];
   for (const rows of byStaff.values()) {
     if (STREAKS[cond.kind]) out.push(...streakFirings(rows, cond, usedOutcomeIds));
-    else if (cond.days > 0) out.push(...windowFirings(rows, cond, usedOutcomeIds, asOfYmd, minYmd));
+    else out.push(...windowFirings(rows, cond, usedOutcomeIds, asOfYmd, fromYmd));
   }
   return out;
 }
