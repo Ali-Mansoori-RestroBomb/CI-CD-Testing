@@ -485,7 +485,9 @@ const RestaurantSchema = new Schema(
         fixedFloat: { type: Number, default: 0, min: 0 },
         // Which Quick-add buttons the drawer shows. pettyCash also hides the
         // in-modal petty toggle; salary adds a Salary / Wages shortcut.
+        // enabled: false hides the whole Quick-add card (9 Teas, 2026-10-22).
         quickAdd: {
+          enabled: { type: Boolean, default: true },
           pettyCash: { type: Boolean, default: true },
           salary: { type: Boolean, default: false },
         },
