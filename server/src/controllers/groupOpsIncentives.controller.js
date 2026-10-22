@@ -45,12 +45,14 @@ export async function listGroupRules(req, res, next) {
   } catch (err) { next(err); }
 }
 
-/** restaurantIds must be branches of this group; empty = every branch. */
+/** restaurantIds must be branches of this group that it can WRITE to (not view-only); empty = every branch. */
 function branchProblem(group, ids) {
   if (ids === undefined) return null;
   if (!Array.isArray(ids) || ids.some((i) => !mongoose.Types.ObjectId.isValid(i))) return 'Choose valid branches.';
-  const mine = new Set((group.branches || []).map((b) => String(b.restaurantId)));
-  return ids.every((i) => mine.has(String(i))) ? null : 'Choose branches of this chain.';
+  const links = new Map((group.branches || []).map((b) => [String(b.restaurantId), b]));
+  if (!ids.every((i) => links.has(String(i)))) return 'Choose branches of this chain.';
+  if (ids.some((i) => links.get(String(i)).access === 'view')) return 'You have read-only access to one of those branches.';
+  return null;
 }
 
 /** POST /group/operations/rules */
@@ -115,7 +117,7 @@ export async function listGroupCases(req, res, next) {
       }
       filter = new mongoose.Types.ObjectId(only);
     }
-    const out = await listCasesFor(filter, req.query.status);
+    const out = await listCasesFor(filter, req.query.status, { skipPending: Boolean(only) });
     if (out.error) return res.status(400).json({ error: out.error });
     // The badge counts every branch, whatever single branch the list is narrowed to.
     if (only) out.pendingCount = await OpsCase.countDocuments({ restaurantId: { $in: ids }, status: 'pending' });

@@ -183,8 +183,8 @@ function incentivesGate(roleGate, ...idParams) {
 router.get('/:restaurantId/ops/rules', ...incentivesGate(requireOwnerOrManager, 'restaurantId'), incentives.listRules);
 router.post('/:restaurantId/ops/rules', ...incentivesGate(requireRestaurantOwner, 'restaurantId'), incentives.createRule);
 router.patch('/:restaurantId/ops/rules/:ruleId', ...incentivesGate(requireRestaurantOwner, 'restaurantId', 'ruleId'), incentives.updateRule);
-router.get('/:restaurantId/ops/cases', ...incentivesGate(requireOwnerOrManager, 'restaurantId'), incentives.listCases);
-router.post('/:restaurantId/ops/cases/:caseId/decide', ...incentivesGate(requireOwnerOrManager, 'restaurantId', 'caseId'), incentives.decide);
+router.get('/:restaurantId/ops/cases', ...incentivesGate(requireOwnerOrManager, 'restaurantId'), incentives.requireOwnerOrManagerRole, incentives.listCases);
+router.post('/:restaurantId/ops/cases/:caseId/decide', ...incentivesGate(requireOwnerOrManager, 'restaurantId', 'caseId'), incentives.requireOwnerOrManagerRole, incentives.decide);
 router.post('/:restaurantId/ops/cases/:caseId/reverse', ...incentivesGate(requireRestaurantOwner, 'restaurantId', 'caseId'), incentives.reverse);
 
 router.get('/:restaurantId/ops/today', ...buildAccessGate('restaurantId'), run.getToday);

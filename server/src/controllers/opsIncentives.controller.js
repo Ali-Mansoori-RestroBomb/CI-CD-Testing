@@ -100,6 +100,7 @@ const PATCHABLE = ['name', 'effect', 'amount', 'mode', 'condition', 'items', 'ro
  * Merge a PATCH body over the stored rule and validate the RESULT, so an edit
  * is held to exactly the standard a create is. `isActive` rides along.
  */
+// condition and items are replaced whole when present: clients send the full sub-object.
 export function mergeRulePatch(existing, body = {}) {
   const merged = {};
   for (const k of PATCHABLE) merged[k] = body[k] !== undefined ? body[k] : (existing[k] && typeof existing[k] === 'object' && !Array.isArray(existing[k]) ? { ...existing[k] } : existing[k]);
@@ -125,17 +126,30 @@ async function outletToday(restaurantId) {
   return todayYmd(r?.settings?.timezone || 'Asia/Kolkata');
 }
 
-/** The acting outlet user as an actor. An executive inside a branch is still chain-side. */
+/**
+ * The acting outlet user as an actor. A chain member who entered this branch
+ * counts as the CHAIN only if they are the chain owner or hold the full
+ * `operations` grant — merely having entered a branch (e.g. a CFO) proves
+ * nothing. Otherwise the branch role decides: owner => 'owner', else 'staff'.
+ */
 export async function outletActor(req) {
-  const kind = req.user?.actingAs === 'group' ? 'group' : (req.user?.role === 'owner' ? 'owner' : 'staff');
-  return { kind, userId: req.user?.id || null, name: await resolveActorName(req) };
+  const u = req.user || {};
+  const chainPower = u.actingAs === 'group' && (u.chainTier === 'owner' || (u.groupPerms || []).includes('operations'));
+  const kind = chainPower ? 'group' : (u.role === 'owner' ? 'owner' : 'staff');
+  return { kind, userId: u.id || null, name: await resolveActorName(req) };
+}
+
+/** Owner or manager ROLE only. A custom role with an ops tick is not enough to judge pay. */
+export function requireOwnerOrManagerRole(req, res, next) {
+  if (['owner', 'manager'].includes(req.user?.role)) return next();
+  return res.status(403).json({ error: 'Forbidden' });
 }
 
 /**
  * Case list + pending badge count, for a set of outlets.
  * `restaurantFilter` is an ObjectId or `{ $in: [...] }`.
  */
-export async function listCasesFor(restaurantFilter, status) {
+export async function listCasesFor(restaurantFilter, status, { skipPending = false } = {}) {
   const q = { restaurantId: restaurantFilter };
   if (status !== undefined && status !== '') {
     if (!CASE_STATUSES.includes(status)) return { error: 'Unknown status.' };
@@ -143,7 +157,7 @@ export async function listCasesFor(restaurantFilter, status) {
   }
   const [cases, pendingCount] = await Promise.all([
     OpsCase.find(q).sort({ createdAt: -1 }).limit(300).lean(),
-    OpsCase.countDocuments({ restaurantId: restaurantFilter, status: 'pending' }),
+    skipPending ? null : OpsCase.countDocuments({ restaurantId: restaurantFilter, status: 'pending' }),
   ]);
   return { cases, pendingCount };
 }

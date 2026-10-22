@@ -32,11 +32,16 @@ async function groupIdOf(restaurantId) {
   return g?._id || null;
 }
 
-/** Active rules covering this outlet: its own, plus its chain's that name it or name no outlet. */
-async function rulesFor(restaurantId, groupId) {
+/** Active rules covering this outlet: its own, plus its chain's that name it or name no outlet.
+ *  A chain that only VIEWS the outlet (link access 'view') gets no say over its staff's pay. */
+export async function rulesFor(restaurantId, groupId) {
   const or = [{ restaurantId }];
   if (groupId) {
-    or.push({ groupId, $or: [{ restaurantIds: { $size: 0 } }, { restaurantIds: restaurantId }] });
+    const g = await RestaurantGroup.findOne({ _id: groupId, 'branches.restaurantId': restaurantId }, 'branches.$').lean();
+    const viewOnly = g?.branches?.[0]?.access === 'view';
+    if (!viewOnly) {
+      or.push({ groupId, $or: [{ restaurantIds: { $size: 0 } }, { restaurantIds: restaurantId }] });
+    }
   }
   return OpsRule.find({ isActive: true, $or: or }).lean();
 }

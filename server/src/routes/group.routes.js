@@ -24,7 +24,7 @@ const router = Router();
  * customer is looking at. `:rid` covers branch entry, `:mid` the Team routes.
  * The superadmin router has carried the same guard since it was written.
  */
-router.use(validateObjectId('rid', 'mid', 'tid', 'id', 'ruleId', 'caseId'));
+router.use(validateObjectId('rid', 'mid', 'tid', 'id'));
 
 /**
  * Every chain-console route runs the same three gates, in this order:
@@ -73,10 +73,10 @@ router.post('/group/operations/awards', ...chainGate, createGroupAward);
 // write needs the full `operations` grant (canAccessGroupPath's write rule).
 router.get('/group/operations/rules', ...chainGate, groupIncentives.listGroupRules);
 router.post('/group/operations/rules', ...chainGate, groupIncentives.createGroupRule);
-router.patch('/group/operations/rules/:ruleId', ...chainGate, groupIncentives.updateGroupRule);
+router.patch('/group/operations/rules/:ruleId', ...chainGate, validateObjectId('ruleId'), groupIncentives.updateGroupRule);
 router.get('/group/operations/cases', ...chainGate, groupIncentives.listGroupCases);
-router.post('/group/operations/cases/:caseId/decide', ...chainGate, groupIncentives.decideGroupCase);
-router.post('/group/operations/cases/:caseId/reverse', ...chainGate, groupIncentives.reverseGroupCase);
+router.post('/group/operations/cases/:caseId/decide', ...chainGate, validateObjectId('caseId'), groupIncentives.decideGroupCase);
+router.post('/group/operations/cases/:caseId/reverse', ...chainGate, validateObjectId('caseId'), groupIncentives.reverseGroupCase);
 router.get('/group/offers', ...chainGate, getGroupOffers);
 router.post('/group/offers', ...chainGate, createGroupOffers);
 router.patch('/group/offers/toggle', ...chainGate, toggleGroupOffers);

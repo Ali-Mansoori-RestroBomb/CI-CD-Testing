@@ -134,7 +134,9 @@ export async function decideCase(caseId, { action, amount, reason, actor } = {})
 
   if (action === 'apply') {
     const finalAmount = amount == null || amount === '' ? c.proposedAmount : Number(amount);
-    if (!(finalAmount > 0)) throw httpError(400, 'Amount must be greater than 0.');
+    if (!Number.isFinite(finalAmount) || !(finalAmount > 0)) throw httpError(400, 'Amount must be greater than 0.');
+    // Reduce-only: a decider may soften the rule's amount, never raise it.
+    if (finalAmount > c.proposedAmount) throw httpError(400, `Amount cannot be more than the proposed ${c.proposedAmount}.`);
     const moved = await OpsCase.findOneAndUpdate(
       { _id: caseId, status: 'pending' },
       { $set: { status: 'applied', amount: finalAmount, decision: { by: byOf(actor), at: new Date(), reason: why } } },

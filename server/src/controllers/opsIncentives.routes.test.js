@@ -241,4 +241,104 @@ describe('ops incentives endpoints', () => {
       assert.equal(res.status, 403);
     });
   });
+  describe('fix round 1', () => {
+    const branchTok = (over, rid = r1._id) => {
+      const id = new mongoose.Types.ObjectId();
+      return issue({ id: String(id), role: 'manager', restaurantId: String(rid), actingAs: 'group', groupId: String(group._id), groupMemberId: String(id), chainTier: 'member', groupPerms: [], ...over }, 'Restaurant', id, rid);
+    };
+
+    test('chain malformed ruleId/caseId => 400', async () => {
+      let res = await request(app).post(g('cases/zzz/decide')).set('Authorization', `Bearer ${cooTok}`).send({});
+      assert.equal(res.status, 400);
+      res = await request(app).post(g('cases/zzz/reverse')).set('Authorization', `Bearer ${cooTok}`).send({});
+      assert.equal(res.status, 400);
+      res = await request(app).patch(g('rules/zzz')).set('Authorization', `Bearer ${cooTok}`).send({});
+      assert.equal(res.status, 400);
+    });
+
+    test('branch-entry token without operations cannot decide a cooOnly case; with operations it can', async () => {
+      const c = await mkCase(r1, { cooOnly: true });
+      const noOps = await branchTok({ groupPerms: ['finance'] });
+      let res = await request(app).post(o(r1._id, `cases/${c._id}/decide`)).set('Authorization', `Bearer ${noOps}`).send({ action: 'apply' });
+      assert.equal(res.status, 403, JSON.stringify(res.body));
+      const withOps = await branchTok({ groupPerms: ['operations'] });
+      res = await request(app).post(o(r1._id, `cases/${c._id}/decide`)).set('Authorization', `Bearer ${withOps}`).send({ action: 'apply' });
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+      assert.equal(res.body.case.decision.by.kind, 'group');
+    });
+
+    test('a chain rule cannot name a view-only branch', async () => {
+      await M.RestaurantGroup.updateOne({ _id: group._id, 'branches.restaurantId': r2._id }, { $set: { 'branches.$.access': 'view' } });
+      let res = await request(app).post(g('rules')).set('Authorization', `Bearer ${cooTok}`).send({ ...rule, restaurantIds: [String(r2._id)] });
+      assert.equal(res.status, 400);
+      const mine = await M.OpsRule.create({ groupId: group._id, name: 'M', effect: 'penalty', amount: 10, condition: { kind: 'missed_streak', n: 2 } });
+      res = await request(app).patch(g(`rules/${mine._id}`)).set('Authorization', `Bearer ${cooTok}`).send({ restaurantIds: [String(r2._id)] });
+      assert.equal(res.status, 400);
+    });
+
+    test('rulesFor skips group rules for a branch the group only views', async () => {
+      const { rulesFor } = await import('../services/opsFire.service.js');
+      await M.OpsRule.create({ groupId: group._id, name: 'All', effect: 'penalty', amount: 10, condition: { kind: 'missed_streak', n: 2 } });
+      await M.OpsRule.create({ restaurantId: r2._id, name: 'Own', effect: 'penalty', amount: 10, condition: { kind: 'missed_streak', n: 2 } });
+      assert.equal((await rulesFor(r2._id, group._id)).length, 2);
+      await M.RestaurantGroup.updateOne({ _id: group._id, 'branches.restaurantId': r2._id }, { $set: { 'branches.$.access': 'view' } });
+      const rules = await rulesFor(r2._id, group._id);
+      assert.deepEqual(rules.map((x) => x.name), ['Own']);
+    });
+
+    test('decide amount must be finite, > 0 and <= proposed', async () => {
+      const c = await mkCase(r1);
+      for (const amount of ['abc', -5, 0, 101]) {
+        const res = await request(app).post(o(r1._id, `cases/${c._id}/decide`)).set('Authorization', `Bearer ${ownerTok}`).send({ action: 'apply', amount });
+        assert.equal(res.status, 400, String(amount));
+      }
+      // JSON.stringify turns Infinity into null, so send the raw literal.
+      const inf = await request(app).post(o(r1._id, `cases/${c._id}/decide`)).set('Authorization', `Bearer ${ownerTok}`).set('Content-Type', 'application/json').send('{"action":"apply","amount":1e999}');
+      assert.equal(inf.status, 400);
+      const res = await request(app).post(o(r1._id, `cases/${c._id}/decide`)).set('Authorization', `Bearer ${ownerTok}`).send({ action: 'apply', amount: 40 });
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+      assert.equal(res.body.case.amount, 40);
+    });
+
+    test('a custom role is refused on outlet cases list/decide even with an ops tick', async () => {
+      const c = await mkCase(r1);
+      const id = new mongoose.Types.ObjectId();
+      const tok = await issue({ id: String(id), role: 'custom', restaurantId: String(r1._id), modulePerms: ['ops'] }, 'Staff', id, r1._id);
+      let res = await request(app).get(o(r1._id, 'cases')).set('Authorization', `Bearer ${tok}`);
+      assert.equal(res.status, 403);
+      res = await request(app).post(o(r1._id, `cases/${c._id}/decide`)).set('Authorization', `Bearer ${tok}`).send({ action: 'apply' });
+      assert.equal(res.status, 403);
+    });
+
+    test('a view-only branch token is refused on decide, reverse and rule writes', async () => {
+      const c = await mkCase(r1);
+      const id = new mongoose.Types.ObjectId();
+      const tok = await issue({ id: String(id), role: 'owner', restaurantId: String(r1._id), actingAs: 'group', groupId: String(group._id), chainTier: 'owner', access: 'view' }, 'Restaurant', id, r1._id);
+      for (const [m, p, b] of [['post', `cases/${c._id}/decide`, { action: 'apply' }], ['post', `cases/${c._id}/reverse`, { reason: 'x' }], ['post', 'rules', rule]]) {
+        const res = await request(app)[m](o(r1._id, p)).set('Authorization', `Bearer ${tok}`).send(b);
+        assert.equal(res.status, 403, p);
+      }
+      assert.equal((await M.OpsCase.findById(c._id)).status, 'pending');
+    });
+
+    test('PATCH rule amount 0 => 400', async () => {
+      const mine = await M.OpsRule.create({ restaurantId: r1._id, name: 'A', effect: 'penalty', amount: 10, condition: { kind: 'missed_streak', n: 2 } });
+      const res = await request(app).patch(o(r1._id, `rules/${mine._id}`)).set('Authorization', `Bearer ${ownerTok}`).send({ amount: 0 });
+      assert.equal(res.status, 400);
+    });
+
+    test('chain member with only operations:view or a segment key cannot write', async () => {
+      const c = await mkCase(r1);
+      for (const perms of [['operations:view'], ['operations:rules', 'operations:cases']]) {
+        const id = new mongoose.Types.ObjectId();
+        const tok = await issue({ id: String(id), role: 'group_member', groupId: String(group._id), chainTier: 'member', groupMemberId: String(id), groupPerms: perms }, 'RestaurantGroup', id);
+        let res = await request(app).post(g('rules')).set('Authorization', `Bearer ${tok}`).send(rule);
+        assert.equal(res.status, 403);
+        res = await request(app).post(g(`cases/${c._id}/decide`)).set('Authorization', `Bearer ${tok}`).send({ action: 'apply' });
+        assert.equal(res.status, 403);
+        res = await request(app).get(g('cases')).set('Authorization', `Bearer ${tok}`);
+        assert.equal(res.status, 200);
+      }
+    });
+  });
 });
