@@ -120,6 +120,7 @@ export function generatePayslipPdf({ restaurant, period, line }) {
   row('Earnings less deductions', money(line.grossBeforeRecovery), { bold: true });
   if (line.advanceRecovered) row('Advance recovered', `- ${money(line.advanceRecovered)}`);
   if (line.overRecoveryReturned) row('Excess recovery returned', money(line.overRecoveryReturned));
+  if (line.penaltyDeducted) row('Ops penalties', `- ${money(line.penaltyDeducted)}`);
   divider();
   row('Net pay', money(line.netPay), { bold: true, big: true });
 

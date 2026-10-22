@@ -488,6 +488,8 @@ export async function approveRun(req, res, next) {
         ...line,
         advanceRecovered: applied.advanceRecovered,
         overRecoveryReturned: applied.overRecoveryReturned,
+        penaltyDeducted: applied.penaltyDeducted,
+        penaltyAdjustmentIds: applied.penaltyAdjustmentIds,
         netPay: applied.netPay,
         adjustmentIds: applied.adjustmentIds,
         ledgerApplied: true,
