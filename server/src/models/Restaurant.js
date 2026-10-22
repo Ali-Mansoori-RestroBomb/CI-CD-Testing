@@ -1268,6 +1268,11 @@ const RestaurantSchema = new Schema(
        */
       categoryJumpBar: { type: Boolean, default: false },
       /**
+       * Customer app: a "confirm your order" sheet (table, items, sizes, total)
+       * before an order is placed. 9 Teas #14, 2026-10-23. Off = one-tap ordering.
+       */
+      pwaOrderConfirm: { type: Boolean, default: false },
+      /**
        * The kitchen-board changes that are visible without anyone opting in: the
        * Queue Board splitting on chef capacity, station tabs on the plain board,
        * and the Kitchen Stations editor outside rail mode. Each is small and
