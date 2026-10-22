@@ -336,3 +336,26 @@ test('closeDay fires rules by default', async () => {
   assert.equal(res.cases, 1);
   assert.equal(await OpsCase.countDocuments({ restaurantId: r._id }), 1);
 });
+
+test('deciding a case resolves its pending notification(s)', async () => {
+  const { r } = await setup();
+  await mkRule({ restaurantId: r._id });
+  await fireRules(r._id, AS_OF);
+  const c = await OpsCase.findOne({});
+  // The owner-only twin too, as if the subject had been a manager.
+  await Notification.create({ restaurantId: r._id, type: 'ops_case_pending_owner', title: 't', refId: c._id, audienceRoles: ['owner'] });
+  await decideCase(c._id, { action: 'apply', actor: MGR, reason: 'ok' });
+  const open = await Notification.countDocuments({ refId: c._id, status: { $ne: 'resolved' } });
+  assert.equal(open, 0);
+  assert.equal(await Notification.countDocuments({ refId: c._id, status: 'resolved' }), 2);
+});
+
+test('waiving a case resolves its pending notification', async () => {
+  const { r } = await setup();
+  await mkRule({ restaurantId: r._id });
+  await fireRules(r._id, AS_OF);
+  const c = await OpsCase.findOne({});
+  await decideCase(c._id, { action: 'waive', actor: MGR, reason: 'no' });
+  assert.equal(await Notification.countDocuments({ refId: c._id, status: 'resolved' }), 1);
+});
+

@@ -32,6 +32,14 @@ const NotificationSchema = new mongoose.Schema({
   userId: { type: mongoose.Schema.Types.ObjectId, default: null, index: true },
 
   type: { type: String, enum: NOTIF_TYPES, required: true },
+  /**
+   * Roles allowed to see this row, or unset for everyone (every notification
+   * written before this field). Set for a row that must NOT reach part of the
+   * restaurant — e.g. a penalty about a manager, which that manager must not
+   * see. Filtered on read (listNotifications / markRead / markAllRead), and
+   * such a row is never broadcast to the restaurant room.
+   */
+  audienceRoles: { type: [String], default: undefined },
   title: { type: String, required: true },
   body: { type: String, default: '' },
   severity: { type: String, enum: ['info', 'warning', 'high'], default: 'info' },

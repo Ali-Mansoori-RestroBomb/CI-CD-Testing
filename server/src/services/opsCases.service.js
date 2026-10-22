@@ -1,6 +1,8 @@
 import OpsCase from '../models/OpsCase.js';
 import StaffAdjustment from '../models/StaffAdjustment.js';
 import { withLedgerLock } from './ledgerLock.service.js';
+import { resolveByRef } from './notification.service.js';
+import { getIO } from '../sockets/io.js';
 
 /**
  * Applying, deciding and reversing Ops cases — the only code that turns a case
@@ -139,7 +141,9 @@ export async function decideCase(caseId, { action, amount, reason, actor } = {})
       { new: true },
     );
     if (!moved) throw await alreadyDecided(caseId);
-    return ensureAdjustment(moved);
+    const done = await ensureAdjustment(moved);
+    await resolveCaseNotifications(moved);
+    return done;
   }
 
   const moved = await OpsCase.findOneAndUpdate(
@@ -148,7 +152,17 @@ export async function decideCase(caseId, { action, amount, reason, actor } = {})
     { new: true },
   );
   if (!moved) throw await alreadyDecided(caseId);
+  await resolveCaseNotifications(moved);
   return moved;
+}
+
+/** A decided case no longer needs deciding: clear both bell variants. Best-effort —
+ *  the decision is already made, and a stale bell is not worth failing it. */
+async function resolveCaseNotifications(c) {
+  for (const type of ['ops_case_pending', 'ops_case_pending_owner']) {
+    await resolveByRef(getIO(), { restaurantId: c.restaurantId, type, refId: c._id })
+      .catch((err) => console.error('[ops-cases] resolve notification failed', String(c._id), err.message));
+  }
 }
 
 async function alreadyDecided(caseId) {
