@@ -60,7 +60,12 @@ function ItemDetailSheetInner({
   onClose,
   restaurantId,
   upsellConfig,
+  priceForVariant,
 }) {
+  // A size's price on THIS table (the AC price of that size at an AC table).
+  // Without a resolver (old callers) the plain size price, as before.
+  const sizePrice = (v) => (priceForVariant ? priceForVariant(v) : v?.price);
+  const sizeOption = (v) => ({ key: v?.key, label: v?.label, price: sizePrice(v) });
   const [selectedModsByGroup, setSelectedModsByGroup] = useState({});
   const sizeNudgeTrackedRef = useRef(false);
   const itemId = item?._id?.toString?.() ?? item?._id;
@@ -118,11 +123,11 @@ function ItemDetailSheetInner({
     if (currentIdx < 0 || currentIdx >= variantsArray.length - 1) return null;
     const next = variantsArray[currentIdx + 1];
     const current = variantsArray[currentIdx];
-    if (!next || !current || next.price == null || current.price == null) return null;
-    const diff = next.price - current.price;
+    if (!next || !current || sizePrice(next) == null || sizePrice(current) == null) return null;
+    const diff = sizePrice(next) - sizePrice(current);
     if (diff <= 0) return null;
     return { diff, nextVariant: next };
-  }, [showSizeNudge, variantsArray, selectedVariant]);
+  }, [showSizeNudge, variantsArray, selectedVariant, priceForVariant]);
 
   useEffect(() => {
     if (sizeNudgeInfo && restaurantId && !sizeNudgeTrackedRef.current) {
@@ -137,7 +142,7 @@ function ItemDetailSheetInner({
   const handleSizeNudgeAccept = () => {
     if (!sizeNudgeInfo) return;
     const v = sizeNudgeInfo.nextVariant;
-    onVariantSelect(itemId, { key: v.key, label: v.label, price: v.price });
+    onVariantSelect(itemId, sizeOption(v));
     if (restaurantId) {
       trackUpsell(restaurantId, {
         type: 'accepted', source: 'size_nudge',
@@ -214,14 +219,14 @@ function ItemDetailSheetInner({
                     <button
                       key={v?.key ?? v?.label ?? idx}
                       type="button"
-                      onClick={() => onVariantSelect(itemId, { key: v?.key, label: v?.label, price: v?.price })}
+                      onClick={() => onVariantSelect(itemId, sizeOption(v))}
                       className={`rounded-lg border px-3 py-1.5 text-sm font-medium ${
                         isSelected
                           ? 'border-primary-600 bg-primary-50 text-primary-700'
                           : 'border-gray-300 bg-white text-gray-700'
                       }`}
                     >
-                      {v?.label} — ₹{v?.price}
+                      {v?.label} — ₹{sizePrice(v)}
                     </button>
                   );
                 })}

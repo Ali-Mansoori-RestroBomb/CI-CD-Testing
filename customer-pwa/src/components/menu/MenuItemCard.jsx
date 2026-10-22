@@ -48,6 +48,7 @@ export default function MenuItemCard({
   isBestseller,
   orderCount,
   tablePriceZone,
+  priceForVariant,
   onAddToCart,
   onSetInstruction,
   onVariantSelect,
@@ -62,10 +63,18 @@ export default function MenuItemCard({
   const [showUpgradeNudge, setShowUpgradeNudge] = useState(false);
   const upgradeNudgeTimerRef = useRef(null);
   const hasVariants = (item.priceVariants?.length ?? 0) > 0;
+  // Legacy zone items carry their AC / non-AC prices AS variants (keys 'ac' /
+  // 'non_ac') — those are not sizes, and the table picks between them. Real sizes
+  // (pizza 6"/8"/10") are chosen by the customer on every table, AC or not.
+  const legacyZoneVariants = (item.priceVariants || []).some((v) => v?.key === 'ac' || v?.key === 'non_ac');
   const showInlineSizes =
     hasVariants &&
     (!item.variantType || SIZE_VARIANT_TYPES.includes(item.variantType)) &&
-    !tablePriceZone; // zone (AC/non-AC) uses dropdown; size variants use inline
+    !(tablePriceZone && legacyZoneVariants);
+  // A size's price on THIS table: the AC price of that size at an AC table. The
+  // layout passes the resolver; without one (kiosk, old callers) the plain price.
+  const sizePrice = (v) => (priceForVariant ? priceForVariant(v) : v?.price);
+  const sizeOption = (v) => (v ? { key: v.key, label: v.label, price: sizePrice(v) } : null);
   // A compact row has no space for the size chips or the upgrade nudge, so a dish with
   // sizes shows plain ADD and hands the choice to ItemDetailSheet. Zone pricing is
   // untouched: showInlineSizes is already false whenever tablePriceZone is set, so a
@@ -122,16 +131,16 @@ export default function MenuItemCard({
   const overflowCount = badgeItems.length - MAX_VISIBLE_BADGES;
 
   const effectiveVariantForAdd =
-    selectedVariant ??
+    (selectedVariant ? sizeOption(selectedVariant) : null) ??
     (item.priceVariants?.[0]
-      ? { key: item.priceVariants[0].key, label: item.priceVariants[0].label, price: item.priceVariants[0].price }
+      ? sizeOption(item.priceVariants[0])
       : tablePriceZone === 'ac'
         ? { key: 'ac', label: 'AC' }
         : tablePriceZone === 'non_ac'
           ? { key: 'non_ac', label: 'Non-AC' }
           : null);
   const effectiveVariant = showInlineSizes
-    ? selectedVariant ?? (item.priceVariants?.[0] ? { key: item.priceVariants[0].key, label: item.priceVariants[0].label, price: item.priceVariants[0].price } : null)
+    ? sizeOption(selectedVariant ?? item.priceVariants?.[0])
     : effectiveVariantForAdd;
   const effectivePriceFromVariant = effectiveVariant?.price ?? effectivePrice;
   const lineTotal = cartQty > 0 ? (effectiveVariant?.price ?? effectivePrice) * cartQty : 0;
@@ -153,7 +162,7 @@ export default function MenuItemCard({
   const currentIdx = effectiveVariant ? variants.findIndex((v) => v.key === effectiveVariant.key) : -1;
   const nextVariant = currentIdx >= 0 && currentIdx < variants.length - 1 ? variants[currentIdx + 1] : null;
   const currentPrice = effectiveVariant?.price ?? 0;
-  const upgradeDiff = nextVariant && currentPrice > 0 ? nextVariant.price - currentPrice : 0;
+  const upgradeDiff = nextVariant && currentPrice > 0 ? sizePrice(nextVariant) - currentPrice : 0;
   const showNudgeCondition =
     showInlineSizes &&
     nextVariant &&
@@ -183,7 +192,7 @@ export default function MenuItemCard({
 
   const handleSwitchToNextSize = () => {
     if (nextVariant && onVariantSelect) {
-      onVariantSelect(itemId, { key: nextVariant.key, label: nextVariant.label, price: nextVariant.price });
+      onVariantSelect(itemId, sizeOption(nextVariant));
       setShowUpgradeNudge(false);
       if (upgradeNudgeTimerRef.current) {
         clearTimeout(upgradeNudgeTimerRef.current);
@@ -305,12 +314,12 @@ export default function MenuItemCard({
                     <button
                       key={v.key}
                       type="button"
-                      onClick={() => onVariantSelect && onVariantSelect(itemId, { key: v.key, label: v.label, price: v.price })}
+                      onClick={() => onVariantSelect && onVariantSelect(itemId, sizeOption(v))}
                       className={`rounded-lg border px-3 py-1.5 text-sm font-medium transition-all duration-200 active:scale-95 ${
                         isSelected ? 'border-primary-600 bg-primary-50 text-primary-700 ring-1 ring-primary-200' : 'border-gray-300 bg-white text-gray-700 hover:border-gray-400'
                       }`}
                     >
-                      {v.label} ₹{v.price}
+                      {v.label} ₹{sizePrice(v)}
                     </button>
                   );
                 })}
@@ -352,7 +361,7 @@ export default function MenuItemCard({
                       </>
                     ) : (
                       <span className="font-semibold text-gray-900">
-                        ₹{sizesInSheet ? Math.min(...item.priceVariants.map((v) => v.price)) : effectivePrice}
+                        ₹{sizesInSheet ? Math.min(...item.priceVariants.map((v) => sizePrice(v))) : effectivePrice}
                         {sizesInSheet && <span className="text-xs font-normal text-gray-500"> onwards</span>}
                         {item.priceVariants?.length > 0 && tablePriceZone === 'ac' && <span className="text-xs text-gray-500"> (AC)</span>}
                         {item.priceVariants?.length > 0 && tablePriceZone === 'non_ac' && <span className="text-xs text-gray-500"> (Non-AC)</span>}
@@ -374,12 +383,12 @@ export default function MenuItemCard({
                         <button
                           key={v.key}
                           type="button"
-                          onClick={() => onVariantSelect(itemId, { key: v.key, label: v.label, price: v.price })}
+                          onClick={() => onVariantSelect(itemId, sizeOption(v))}
                           className={`rounded-lg border px-3 py-1.5 text-sm font-medium transition-all duration-200 active:scale-95 ${
                             isSelected ? 'border-primary-600 bg-primary-50 text-primary-700 ring-1 ring-primary-200' : 'border-gray-300 bg-white text-gray-700 hover:border-gray-400'
                           }`}
                         >
-                          {v.label} — ₹{v.price}
+                          {v.label} — ₹{sizePrice(v)}
                         </button>
                       );
                     })}

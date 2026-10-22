@@ -298,14 +298,17 @@ export function getUpsellPairings(restaurantId, itemId, surface = 'pwa') {
 }
 
 /** Fire-and-forget upsell tracking for analytics. */
+// Returns the (never-rejecting) promise: callers chain .catch() on it, and the
+// item sheet's size nudge crashed on `undefined.catch` when this returned nothing.
 export function trackUpsell(restaurantId, { type, triggerItemId, suggestedItemId, source = 'pairing' }) {
-  api
+  return api
     .post(`/public/restaurants/${restaurantId}/upsell/track`, {
       type,
       triggerItemId: triggerItemId || undefined,
       suggestedItemId: suggestedItemId || undefined,
       source: ['pairing', 'checkout_upsell', 'size_nudge', 'waiter'].includes(source) ? source : 'pairing',
     })
+    .then(() => undefined)
     .catch(() => {});
 }
 

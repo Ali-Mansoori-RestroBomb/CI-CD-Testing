@@ -148,4 +148,19 @@ describe('PendingApprovalBar', () => {
       expect(screen.getByText(/2 orders.*awaiting approval/i)).toBeInTheDocument()
     );
   });
+
+  // 9 Teas #15: an app order placed without the phone's location is flagged so
+  // staff check the table before approving (a photo of the QR works from anywhere).
+  it('tags an order placed without a location "Location not shared"', async () => {
+    axios.get.mockResolvedValue({ data: [{ ...pendingOrder, locationCheck: { verdict: 'no_location' } }] });
+    renderBar();
+    await waitFor(() => expect(screen.getByText('Location not shared')).toBeInTheDocument());
+  });
+
+  it('shows no tag when the location was checked and fine', async () => {
+    axios.get.mockResolvedValue({ data: [{ ...pendingOrder, locationCheck: { verdict: 'ok', distanceMeters: 8 } }] });
+    renderBar();
+    await waitFor(() => expect(screen.getByText(/ORD-1027/)).toBeInTheDocument());
+    expect(screen.queryByText('Location not shared')).toBeNull();
+  });
 });

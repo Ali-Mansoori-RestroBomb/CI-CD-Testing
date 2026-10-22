@@ -244,6 +244,17 @@ describe('OrderDetailDrawer — pending_approval', () => {
 describe('OrdersPage — pending approval banner', () => {
   beforeEach(() => vi.clearAllMocks());
 
+  // 9 Teas #15: an app order placed without the phone's location is flagged.
+  it('tags a pending order placed without a location "Location not shared"', async () => {
+    axios.get.mockResolvedValue({ data: { orders: [{ ...PENDING_ORDER, locationCheck: { verdict: 'no_location' } }], total: 1 } });
+    render(
+      <MemoryRouter initialEntries={['/orders']}>
+        <OrdersPage />
+      </MemoryRouter>
+    );
+    await waitFor(() => expect(screen.getByText('Location not shared')).toBeInTheDocument());
+  });
+
   it('shows a "Pending approval (1)" section when one pending order exists', async () => {
     axios.get.mockResolvedValue({ data: { orders: [PENDING_ORDER, RECEIVED_ORDER], total: 2 } });
 

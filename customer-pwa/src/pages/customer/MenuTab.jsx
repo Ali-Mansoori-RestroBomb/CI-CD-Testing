@@ -77,6 +77,7 @@ export default function MenuTab() {
     suggestionIds,
     tablePriceZone,
     showVariantSelector,
+    getVariantPrice,
     getShowVariantSelectorForItem,
     getEffectiveZoneForItem,
     selectedVariantByItem,
@@ -692,6 +693,7 @@ export default function MenuTab() {
                     isBestseller={!!b}
                     orderCount={b?.orderCount}
                     tablePriceZone={getEffectiveZoneForItem ? (getEffectiveZoneForItem(item) ?? tablePriceZone) : tablePriceZone}
+                    priceForVariant={getVariantPrice ? (v) => getVariantPrice(item, v) : undefined}
                     onAddToCart={addToCart}
                     onSetInstruction={(id, value) => setCartInstruction(id, value)}
                     onVariantSelect={handleVariantSelectLocal}
@@ -788,6 +790,7 @@ export default function MenuTab() {
                       isBestseller={!!b}
                       orderCount={b?.orderCount}
                       tablePriceZone={tablePriceZone}
+                      priceForVariant={getVariantPrice ? (v) => getVariantPrice(item, v) : undefined}
                       onAddToCart={addToCart}
                       onSetInstruction={(id, value) => setCartInstruction(id, value)}
                       onVariantSelect={handleVariantSelectLocal}
@@ -847,6 +850,7 @@ export default function MenuTab() {
                         isBestseller={!!b}
                         orderCount={b?.orderCount}
                         tablePriceZone={getEffectiveZoneForItem ? (getEffectiveZoneForItem(item) ?? tablePriceZone) : tablePriceZone}
+                        priceForVariant={getVariantPrice ? (v) => getVariantPrice(item, v) : undefined}
                         onAddToCart={addToCart}
                         onSetInstruction={(id, value) => setCartInstruction(id, value)}
                         onVariantSelect={handleVariantSelectLocal}
@@ -913,6 +917,7 @@ export default function MenuTab() {
                         isBestseller={!!b}
                         orderCount={b?.orderCount}
                         tablePriceZone={getEffectiveZoneForItem ? (getEffectiveZoneForItem(item) ?? tablePriceZone) : tablePriceZone}
+                        priceForVariant={getVariantPrice ? (v) => getVariantPrice(item, v) : undefined}
                         onAddToCart={addToCart}
                         onSetInstruction={(id, value) => setCartInstruction(id, value)}
                         onVariantSelect={handleVariantSelectLocal}

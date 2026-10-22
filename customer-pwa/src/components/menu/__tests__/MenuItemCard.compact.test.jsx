@@ -126,18 +126,26 @@ describe('MenuItemCard — compact rows send size variants to the sheet', () => 
     expect(screen.getByText(/onwards/)).toBeTruthy();
   });
 
-  it('leaves AC/non-AC zone pricing on its existing dropdown path', () => {
-    // Zone pricing already routes through showVariantSelector, never the inline chips.
-    // Compact must not divert it to the sheet.
+  it('leaves legacy AC/non-AC zone variants on their existing direct-add path', () => {
+    // A legacy zone item carries its AC / non-AC prices AS variants; the table
+    // picks between them, so a compact row adds straight to the cart.
+    const legacyZoneItem = {
+      ...baseItem,
+      _id: 'i3',
+      variantType: 'zone',
+      priceVariants: [
+        { key: 'non_ac', label: 'Non-AC', price: 150 },
+        { key: 'ac', label: 'AC', price: 180 },
+      ],
+    };
     const onAddToCart = vi.fn();
     const onViewDetail = vi.fn();
     renderCard({
-      item: itemWithSizes,
+      item: legacyZoneItem,
       effectivePrice: 180,
       compact: true,
       tablePriceZone: 'ac',
-      showVariantSelector: true,
-      selectedVariant: { key: 'full', label: 'Full', price: 180 },
+      showVariantSelector: false,
       onAddToCart,
       onViewDetail,
     });
@@ -146,5 +154,24 @@ describe('MenuItemCard — compact rows send size variants to the sheet', () => 
 
     expect(onAddToCart).toHaveBeenCalled();
     expect(onViewDetail).not.toHaveBeenCalled();
+  });
+
+  it('sends real sizes to the sheet at an AC table too (9 Teas: pizza sizes were unpickable)', () => {
+    const onAddToCart = vi.fn();
+    const onViewDetail = vi.fn();
+    renderCard({
+      item: itemWithSizes,
+      effectivePrice: 180,
+      compact: true,
+      tablePriceZone: 'ac',
+      showVariantSelector: true,
+      onAddToCart,
+      onViewDetail,
+    });
+
+    fireEvent.click(screen.getByLabelText('Add to cart'));
+
+    expect(onViewDetail).toHaveBeenCalled();
+    expect(onAddToCart).not.toHaveBeenCalled();
   });
 });
