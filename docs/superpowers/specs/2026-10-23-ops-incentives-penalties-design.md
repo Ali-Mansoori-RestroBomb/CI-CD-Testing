@@ -1,6 +1,6 @@
 # Ops incentives and penalties — design
 
-**Status:** draft for approval · **Date:** 2026-10-23 · **Asked by:** 9 Teas (#16)
+**Status:** approved 2026-10-23 · **Date:** 2026-10-23 · **Asked by:** 9 Teas (#16)
 
 ## Why
 
@@ -115,8 +115,7 @@ One `OpsOutcome` row per **(outlet, business date, item, person)**:
   line or task is unassigned today.)
 - **Attendance:** a person who was on **weekly off, leave or marked absent** that day (HRMS
   `DailyAttendance`) is not charged for a role item that day — no row is written for them.
-  If a role item's whole role was off, it is `unowned`. *(Days with no attendance record:
-  see Open item 0.)*
+  If a role item's whole role was off, it is `unowned`. A person with no attendance record that day is treated as on duty (Open item 0).
 - People are taken as of that date: staff deactivated before it, or who joined after it
   (`StaffEmployment` joined/exited where it exists), are not charged.
 - Signal-fed checklist lines that never fired (`never_fired`) produce no outcome — they are
@@ -247,9 +246,10 @@ The chain "New task" form already supports a named person once one branch is cho
 
 ## Open items (left to the builder unless marked)
 
-0. **Days with no attendance record** *(client — asked)*. HRMS is on at all 9 Teas outlets,
-   but a day's register can be missing or never filled. Whether a person with no attendance
-   record that day is charged for a missed role item.
+0. ~~Days with no attendance record~~ — **decided 2026-10-23: charged** (treated as on duty).
+   The register is only prefilled for people with a `StaffEmployment` record, and most 9 Teas
+   staff have none; skipping them would make role rules reach almost nobody. Only an explicit
+   weekly off, leave or absent mark excuses a person.
 
 1. **Staff completeness** *(client)*. 9 Teas has few staff set up (Vasai 1 active, Nalasopara 2,
    Virar 3, Bhayander 6). Role rules only reach people in the system. Not blocking the build.
