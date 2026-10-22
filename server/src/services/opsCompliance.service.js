@@ -53,6 +53,9 @@ function workItem(over) {
     state: 'pending', auto: false,
     doerId: null, doerName: '', photoUrls: [],
     onTime: null, flagged: false, resubmissions: 0,
+    // Day-close judging (additive): the report ignores these.
+    flagHistory: [], submittedAt: null, dueYmd: '', dueTime: '',
+    templateId: null, processId: null, category: '',
     ...over,
   };
 }
@@ -92,6 +95,10 @@ export function normaliseRunEntries(runs = [], today = todayYmd()) {
         // `photoUrls` since 9T-24; a run ticked before that holds only the
         // single `photoUrl`. The report speaks in lists either way.
         photoUrls: Array.isArray(e.photoUrls) && e.photoUrls.length ? e.photoUrls : (e.photoUrl ? [e.photoUrl] : []),
+        submittedAt: e.doneAt || null,
+        dueYmd: run.date,
+        processId: run.processId || null,
+        category: e.category || '',
       }));
     }
   }
@@ -113,6 +120,28 @@ function taskOnTime(task) {
   const dueUtcMs = dueInstantMs(task.dueYmd, task.dueTime);
   if (dueUtcMs == null) return null;
   return new Date(task.submittedAt).getTime() <= dueUtcMs;
+}
+
+/**
+ * One entry per reviewer flag, naming who had submitted the work AT THAT
+ * moment: the actor of the most recent `submitted` entry before the flag. A
+ * flag is charged to that person, not to whoever resubmits afterwards.
+ */
+export function buildFlagHistory(history = []) {
+  const ordered = [...history].sort((a, b) => new Date(a.at) - new Date(b.at));
+  const out = [];
+  let last = null;
+  for (const h of ordered) {
+    if (h.action === 'submitted') last = h;
+    else if (h.action === 'flagged') {
+      out.push({
+        at: h.at,
+        submitterId: last?.actor?.userId || null,
+        submitterName: last?.actor?.name || '',
+      });
+    }
+  }
+  return out;
 }
 
 export function normaliseTasks(tasks = [], today = todayYmd()) {
@@ -139,6 +168,11 @@ export function normaliseTasks(tasks = [], today = todayYmd()) {
       // once is a different fact from one that never did.
       flagged: t.status === 'flagged' || history.some((h) => h.action === 'flagged'),
       resubmissions: Math.max(0, submissions - 1),
+      flagHistory: buildFlagHistory(history),
+      submittedAt: t.submittedAt || null,
+      dueYmd: t.dueYmd,
+      dueTime: t.dueTime || '',
+      templateId: t.templateId || null,
     });
   });
 }
