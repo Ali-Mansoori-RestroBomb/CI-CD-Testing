@@ -42,6 +42,7 @@ import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
 import { lockYesterdayForAllRestaurants } from './attendanceDayLock.service.js';
 import { purgeExpiredSelfies } from './selfiePurge.service.js';
 import { sweepStale } from './menuExtraction/runner.js';
+import { closeAllRestaurants } from './opsCloseDay.service.js';
 import { purgeOldExtractionFiles } from './menuExtraction/purge.js';
 import { sweepStaleExtractions } from './v2/billExtraction.service.js';
 
@@ -202,6 +203,24 @@ export function startAttendanceLockCron() {
     { timezone: 'Asia/Kolkata' }
   );
   console.log('[cron] Attendance lock cron started (00:20 Asia/Kolkata)');
+}
+
+/** 00:45 IST - after the 00:20 attendance lock, so the day's attendance is final
+ *  before it is used to excuse anyone. Per-store flag-gated inside the sweep. */
+export function startOpsCloseDayCron() {
+  cron.schedule(
+    '45 0 * * *',
+    async () => {
+      try {
+        const { stores, closed } = await closeAllRestaurants(new Date());
+        if (closed) console.log(`[ops-close-day] closed ${closed} day(s) across ${stores} store(s)`);
+      } catch (err) {
+        console.error('[ops-close-day] sweep failed:', err.message);
+      }
+    },
+    { timezone: 'Asia/Kolkata' }
+  );
+  console.log('[cron] Ops close-day cron started (00:45 Asia/Kolkata)');
 }
 
 /** 03:40 IST — off the 00:20 attendance lock and the other nightly jobs.
