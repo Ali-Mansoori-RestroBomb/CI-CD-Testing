@@ -1,7 +1,7 @@
 import express from 'express';
 import multer from 'multer';
 import Restaurant from '../models/Restaurant.js';
-import { requireOwnerOrManager, requireOpsAccess } from '../middleware/auth.middleware.js';
+import { requireOwnerOrManager, requireRestaurantOwner, requireOpsAccess } from '../middleware/auth.middleware.js';
 import { validateObjectId } from '../middleware/validateObjectId.js';
 // Named `processCtrl`, not `process` — the brief's `import * as process`
 // shadows Node's global `process` object for the whole module scope. Harmless
@@ -13,6 +13,7 @@ import * as taskTpl from '../controllers/opsTaskTemplate.controller.js';
 import * as task from '../controllers/opsTask.controller.js';
 import * as report from '../controllers/opsReport.controller.js';
 import * as award from '../controllers/opsAward.controller.js';
+import * as incentives from '../controllers/opsIncentives.controller.js';
 
 const router = express.Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
@@ -31,6 +32,19 @@ export async function requireOpsFlag(req, res, next) {
   try {
     const r = await Restaurant.findById(req.params.restaurantId).select('flags.ops').lean();
     if (!r?.flags?.ops) return res.status(404).json({ error: 'Not found' });
+    next();
+  } catch (err) { next(err); }
+}
+
+/**
+ * Second per-store opt-in, stacked on `flags.ops`: incentives and penalties.
+ * 404 for the same reason as above, and it must run after `requireOutletMatch`
+ * for the same oracle reason (finding D).
+ */
+export async function requireOpsIncentivesFlag(req, res, next) {
+  try {
+    const r = await Restaurant.findById(req.params.restaurantId).select('flags.opsIncentives').lean();
+    if (!r?.flags?.opsIncentives) return res.status(404).json({ error: 'Not found' });
     next();
   } catch (err) { next(err); }
 }
@@ -155,6 +169,23 @@ router.get('/:restaurantId/ops/report', ...buildGate('restaurantId'), report.get
 router.get('/:restaurantId/ops/awards', ...buildGate('restaurantId'), award.listAwards);
 router.post('/:restaurantId/ops/awards', ...buildGate('restaurantId'), award.createAward);
 router.delete('/:restaurantId/ops/awards/:awardId', ...buildGate('restaurantId', 'awardId'), award.deleteAward);
+
+/**
+ * Incentive rules and cases. Reading and deciding are owner/manager; writing
+ * rules and reversing a case are the OWNER's alone (`requireRestaurantOwner`
+ * also refuses a custom role, which `requireOwnerOrManager` would let through
+ * to its module ticks). Same order as buildGate: identity, id shape, outlet
+ * match, then the flags that read the target outlet's own state.
+ */
+function incentivesGate(roleGate, ...idParams) {
+  return [...roleGate, validateObjectId(...idParams), requireOutletMatch, requireOpsFlag, requireOpsIncentivesFlag];
+}
+router.get('/:restaurantId/ops/rules', ...incentivesGate(requireOwnerOrManager, 'restaurantId'), incentives.listRules);
+router.post('/:restaurantId/ops/rules', ...incentivesGate(requireRestaurantOwner, 'restaurantId'), incentives.createRule);
+router.patch('/:restaurantId/ops/rules/:ruleId', ...incentivesGate(requireRestaurantOwner, 'restaurantId', 'ruleId'), incentives.updateRule);
+router.get('/:restaurantId/ops/cases', ...incentivesGate(requireOwnerOrManager, 'restaurantId'), incentives.listCases);
+router.post('/:restaurantId/ops/cases/:caseId/decide', ...incentivesGate(requireOwnerOrManager, 'restaurantId', 'caseId'), incentives.decide);
+router.post('/:restaurantId/ops/cases/:caseId/reverse', ...incentivesGate(requireRestaurantOwner, 'restaurantId', 'caseId'), incentives.reverse);
 
 router.get('/:restaurantId/ops/today', ...buildAccessGate('restaurantId'), run.getToday);
 router.post(

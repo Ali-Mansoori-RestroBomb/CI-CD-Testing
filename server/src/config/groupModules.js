@@ -77,6 +77,8 @@ export const GROUP_MODULES = [
       { key: 'tasks', label: 'Tasks' },
       { key: 'compliance', label: 'Compliance' },
       { key: 'awards', label: 'Awards' },
+      { key: 'rules', label: 'Incentive rules' },
+      { key: 'cases', label: 'Incentive cases' },
     ],
     actions: [],
   },
