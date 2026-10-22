@@ -361,7 +361,7 @@ export default function MenuItemCard({
                       </>
                     ) : (
                       <span className="font-semibold text-gray-900">
-                        ₹{sizesInSheet ? Math.min(...item.priceVariants.map((v) => v.price)) : effectivePrice}
+                        ₹{sizesInSheet ? Math.min(...item.priceVariants.map((v) => sizePrice(v))) : effectivePrice}
                         {sizesInSheet && <span className="text-xs font-normal text-gray-500"> onwards</span>}
                         {item.priceVariants?.length > 0 && tablePriceZone === 'ac' && <span className="text-xs text-gray-500"> (AC)</span>}
                         {item.priceVariants?.length > 0 && tablePriceZone === 'non_ac' && <span className="text-xs text-gray-500"> (Non-AC)</span>}

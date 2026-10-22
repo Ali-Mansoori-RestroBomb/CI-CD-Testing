@@ -21,7 +21,7 @@ const retroQueen = {
   ],
 };
 
-function renderCard({ zone, selectedVariant = null, onAddToCart = vi.fn() }) {
+function renderCard({ zone, selectedVariant = null, onAddToCart = vi.fn(), compact = false }) {
   const tableZone = zone === 'ac' ? 'ac' : null;
   render(
     <MenuItemCard
@@ -42,6 +42,7 @@ function renderCard({ zone, selectedVariant = null, onAddToCart = vi.fn() }) {
       onVariantSelect={vi.fn()}
       onSeeReviews={vi.fn()}
       onViewDetail={vi.fn()}
+      compact={compact}
     />
   );
   return onAddToCart;
@@ -71,5 +72,10 @@ describe('MenuItemCard — sizes on an AC / non-AC table', () => {
     expect(screen.getByRole('button', { name: /6" ₹99/ })).toBeInTheDocument();
     fireEvent.click(screen.getAllByRole('button', { name: 'Add to cart' })[0]);
     expect(onAdd).toHaveBeenCalledWith(expect.anything(), 1, 99, '6in', '6"');
+  });
+
+  it('quotes the cheapest size at its AC price in a compact row ("from" price)', () => {
+    renderCard({ zone: 'ac', compact: true });
+    expect(screen.getByText((_, el) => el?.tagName === 'SPAN' && /^₹110 onwards/.test(el.textContent))).toBeInTheDocument();
   });
 });
