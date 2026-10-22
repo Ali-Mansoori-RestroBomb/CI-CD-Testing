@@ -4,7 +4,10 @@ import OpsCase from '../models/OpsCase.js';
 import Restaurant from '../models/Restaurant.js';
 import { STAFF_ROLES } from '../models/OpsProcess.js';
 import { decideCase, reverseCase } from '../services/opsCases.service.js';
-import { todayYmd } from '../services/opsRecurrence.service.js';
+import { todayYmd, isValidYmd } from '../services/opsRecurrence.service.js';
+import OpsOutcome from '../models/OpsOutcome.js';
+import StaffAdjustment from '../models/StaffAdjustment.js';
+import { buildPeopleReport, peopleCsvRows, toCsv } from '../services/opsPeopleReport.service.js';
 import { resolveActorName } from '../services/opsActor.service.js';
 
 /**
@@ -240,3 +243,77 @@ export async function reverse(req, res, next) {
     res.json({ case: done });
   } catch (err) { sendServiceError(err, res, next); }
 }
+
+/* --------------------------------------------------------------- people */
+
+const PEOPLE_OUTCOMES = ['done', 'late', 'missed', 'sent_back'];
+const PEOPLE_MAX_DAYS = 92;
+const DAY_MS = 86400000;
+const ymdMs = (ymd) => { const [y, m, d] = ymd.split('-').map(Number); return Date.UTC(y, m - 1, d); };
+const msYmd = (ms) => new Date(ms).toISOString().slice(0, 10);
+
+/**
+ * Validate the People query. Default window: the last 7 days ending YESTERDAY
+ * in `tz` (today is still being worked, so it is not yet judged).
+ * Returns `{ error }` or `{ from, to, staffId, outcome }`.
+ */
+export function parsePeopleQuery(q = {}, tz = 'Asia/Kolkata') {
+  let { from, to } = q;
+  if (!to) to = msYmd(ymdMs(todayYmd(tz)) - DAY_MS);
+  if (!from) from = msYmd(ymdMs(to) - 6 * DAY_MS);
+  if (typeof from !== 'string' || typeof to !== 'string' || !isValidYmd(from) || !isValidYmd(to)) return { error: 'Dates must be YYYY-MM-DD.' };
+  if (from > to) return { error: 'The start date is after the end date.' };
+  if ((ymdMs(to) - ymdMs(from)) / DAY_MS + 1 > PEOPLE_MAX_DAYS) return { error: `Pick at most ${PEOPLE_MAX_DAYS} days.` };
+  const out = { from, to, staffId: null, outcome: null };
+  if (q.staffId !== undefined && q.staffId !== '') {
+    if (!isId(q.staffId)) return { error: 'Choose a valid person.' };
+    out.staffId = new mongoose.Types.ObjectId(q.staffId);
+  }
+  if (q.outcome !== undefined && q.outcome !== '') {
+    if (!PEOPLE_OUTCOMES.includes(q.outcome)) return { error: 'Unknown outcome.' };
+    out.outcome = q.outcome;
+  }
+  return out;
+}
+
+/**
+ * Load and build the People report for a set of outlets.
+ * `restaurantFilter` is an ObjectId or `{ $in }`; `branchNames` maps id -> name
+ * and is stamped on every row so the chain table can show a branch column.
+ */
+export async function loadPeopleReport(restaurantFilter, { from, to, staffId, outcome }, branchNames = new Map()) {
+  const person = staffId ? { staffId } : {};
+  const [outcomes, cases, adjustments] = await Promise.all([
+    OpsOutcome.find({ restaurantId: restaurantFilter, ymd: { $gte: from, $lte: to }, ...person, ...(outcome ? { outcome } : {}) }).lean(),
+    OpsCase.find({ restaurantId: restaurantFilter, ...person, evidence: { $elemMatch: { ymd: { $gte: from, $lte: to } } } }).lean(),
+    // All-time on purpose: "unsettled" is what is owed now, not what accrued in the range.
+    StaffAdjustment.find({
+      restaurantId: restaurantFilter, kind: 'penalty', settledAt: null, payRunId: null, 'voided.isVoided': { $ne: true }, ...person,
+    }).lean(),
+  ]);
+  const report = buildPeopleReport({ outcomes, cases, adjustments, range: { from, to } });
+  const nameOf = (rid) => branchNames.get(String(rid)) || '';
+  for (const p of report.people) p.branchName = nameOf(p.restaurantId);
+  for (const r of report.noOneToCharge) r.branchName = nameOf(r.restaurantId);
+  return { ...report, from, to };
+}
+
+/** Send JSON, or the CSV download when `asCsv`. */
+export function sendPeople(res, report, asCsv) {
+  if (!asCsv) return res.json(report);
+  res.set('Content-Type', 'text/csv; charset=utf-8');
+  res.set('Content-Disposition', `attachment; filename="ops-people-${report.from}-to-${report.to}.csv"`);
+  return res.send(toCsv(peopleCsvRows(report)));
+}
+
+/** GET /:restaurantId/ops/people[.csv] — owner or manager role. */
+export const listPeople = (asCsv) => async (req, res, next) => {
+  try {
+    const r = await Restaurant.findById(req.params.restaurantId).select('name settings.timezone').lean();
+    const q = parsePeopleQuery(req.query, r?.settings?.timezone || 'Asia/Kolkata');
+    if (q.error) return res.status(400).json({ error: q.error });
+    const rid = new mongoose.Types.ObjectId(req.params.restaurantId);
+    const report = await loadPeopleReport(rid, q, new Map([[String(rid), r?.name || '']]));
+    sendPeople(res, report, asCsv);
+  } catch (err) { next(err); }
+};

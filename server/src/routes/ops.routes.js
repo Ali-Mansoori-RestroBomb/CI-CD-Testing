@@ -184,6 +184,8 @@ router.get('/:restaurantId/ops/rules', ...incentivesGate(requireOwnerOrManager, 
 router.post('/:restaurantId/ops/rules', ...incentivesGate(requireRestaurantOwner, 'restaurantId'), incentives.createRule);
 router.patch('/:restaurantId/ops/rules/:ruleId', ...incentivesGate(requireRestaurantOwner, 'restaurantId', 'ruleId'), incentives.updateRule);
 router.get('/:restaurantId/ops/cases', ...incentivesGate(requireOwnerOrManager, 'restaurantId'), incentives.requireOwnerOrManagerRole, incentives.listCases);
+router.get('/:restaurantId/ops/people', ...incentivesGate(requireOwnerOrManager, 'restaurantId'), incentives.requireOwnerOrManagerRole, incentives.listPeople(false));
+router.get('/:restaurantId/ops/people.csv', ...incentivesGate(requireOwnerOrManager, 'restaurantId'), incentives.requireOwnerOrManagerRole, incentives.listPeople(true));
 router.post('/:restaurantId/ops/cases/:caseId/decide', ...incentivesGate(requireOwnerOrManager, 'restaurantId', 'caseId'), incentives.requireOwnerOrManagerRole, incentives.decide);
 router.post('/:restaurantId/ops/cases/:caseId/reverse', ...incentivesGate(requireRestaurantOwner, 'restaurantId', 'caseId'), incentives.reverse);
 

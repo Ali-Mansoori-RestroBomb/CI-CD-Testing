@@ -75,6 +75,8 @@ router.get('/group/operations/rules', ...chainGate, groupIncentives.listGroupRul
 router.post('/group/operations/rules', ...chainGate, groupIncentives.createGroupRule);
 router.patch('/group/operations/rules/:ruleId', ...chainGate, validateObjectId('ruleId'), groupIncentives.updateGroupRule);
 router.get('/group/operations/cases', ...chainGate, groupIncentives.listGroupCases);
+router.get('/group/operations/people', ...chainGate, groupIncentives.listGroupPeople(false));
+router.get('/group/operations/people.csv', ...chainGate, groupIncentives.listGroupPeople(true));
 router.post('/group/operations/cases/:caseId/decide', ...chainGate, validateObjectId('caseId'), groupIncentives.decideGroupCase);
 router.post('/group/operations/cases/:caseId/reverse', ...chainGate, validateObjectId('caseId'), groupIncentives.reverseGroupCase);
 router.get('/group/offers', ...chainGate, getGroupOffers);

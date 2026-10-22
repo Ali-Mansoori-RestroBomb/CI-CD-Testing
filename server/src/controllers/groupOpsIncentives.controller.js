@@ -6,7 +6,7 @@ import RestaurantGroup from '../models/RestaurantGroup.js';
 import GroupMember from '../models/GroupMember.js';
 import { decideCase, reverseCase } from '../services/opsCases.service.js';
 import { todayYmd } from '../services/opsRecurrence.service.js';
-import { validateRuleBody, mergeRulePatch, listCasesFor, sendServiceError } from './opsIncentives.controller.js';
+import { validateRuleBody, mergeRulePatch, listCasesFor, sendServiceError, parsePeopleQuery, loadPeopleReport, sendPeople } from './opsIncentives.controller.js';
 
 /**
  * Ops incentive rules and cases — the chain console. Writes need the full
@@ -161,3 +161,29 @@ export async function reverseGroupCase(req, res, next) {
     res.json({ case: done });
   } catch (err) { sendServiceError(err, res, next); }
 }
+
+/**
+ * GET /group/operations/people[.csv]?from&to&restaurantId&staffId&outcome
+ * Reads cover every flagged branch, view-only links included - only charging
+ * (decide / reverse) is blocked for those.
+ */
+export const listGroupPeople = (asCsv) => async (req, res, next) => {
+  try {
+    const group = await loadGroup(req);
+    if (!group) return res.status(404).json({ error: 'Group not found' });
+    const q = parsePeopleQuery(req.query, CHAIN_TZ);
+    if (q.error) return res.status(400).json({ error: q.error });
+    const ids = await flaggedBranchIds(group);
+    let filter = { $in: ids };
+    const only = req.query.restaurantId;
+    if (only) {
+      if (!mongoose.Types.ObjectId.isValid(only) || !ids.some((i) => String(i) === String(only))) {
+        return res.status(404).json({ error: 'Branch not found.' });
+      }
+      filter = new mongoose.Types.ObjectId(only);
+    }
+    const rests = await Restaurant.find({ _id: { $in: ids } }).select('name').lean();
+    const report = await loadPeopleReport(filter, q, new Map(rests.map((r) => [String(r._id), r.name])));
+    sendPeople(res, report, asCsv);
+  } catch (err) { next(err); }
+};
