@@ -56,48 +56,64 @@ export function judgeDay({ ymd, items = [], roster = [], attendance = new Map(),
     const done = item.state === 'done';
     const doerId = item.doerId == null ? null : String(item.doerId);
     const byOwner = doerId === rid;
+    // `late` uses the FINAL submission time: a resubmission after the due time makes it late.
     const doneOutcome = isLate(item) ? 'late' : 'done';
     const doneExtra = {
       photoUrls: item.photoUrls || [],
       doneAt: item.submittedAt || item.doneAt || null,
     };
 
-    // A reviewer's flag is charged to whoever handed the work in, on top of
-    // the item's own row.
-    if (item.source === 'task' && doerId && !byOwner) {
-      const sub = byId.get(doerId) || { staffId: doerId, name: item.doerName, role: null };
-      (item.flagHistory || []).forEach((f, i) => {
-        out.push(person(item, sub, 'sent_back', {
-          flagNo: i + 1,
-          ymd: todayYmd('Asia/Kolkata', new Date(f.at)),
-        }));
-      });
-    }
+    // A reviewer's flag is charged to whoever had submitted the work AT THAT
+    // moment (flagHistory[i].submitterId), not the latest submitter, and only
+    // on the day the flag happened. These rows are in addition to the item's
+    // own row.
+    (item.flagHistory || []).forEach((f, i) => {
+      const flagYmd = todayYmd('Asia/Kolkata', new Date(f.at));
+      if (flagYmd !== ymd) return;
+      const subId = f.submitterId != null ? String(f.submitterId) : doerId;
+      if (!subId || subId === rid) return;
+      const sub = byId.get(subId) || { staffId: subId, name: f.submitterName || item.doerName, role: null };
+      out.push(person(item, sub, 'sent_back', { flagNo: i + 1 }));
+    });
+
+    // The item's own row belongs to its own business date. A task due earlier
+    // but flagged today is loaded only for its sent_back rows above.
+    if (item.ymd !== ymd) continue;
+
+    if (done && byOwner) continue; // owner work is charged to nobody
 
     const a = item.assignee;
-    if (a?.staffId) { // assigned to a person: them, whatever happened
+    const role = a?.role || null;
+    const unowned = () => row(item, { outcome: 'missed', unowned: true, role });
+
+    if (a?.staffId) { // assigned to a person
       const p = byId.get(String(a.staffId));
-      if (!p) continue; // not employed that day
-      out.push(done ? person(item, p, doneOutcome, doneExtra) : person(item, p, 'missed'));
+      if (done) {
+        if (p) { out.push(person(item, p, doneOutcome, doneExtra)); continue; }
+        // assignee not employed that day: credit whoever really did it
+        if (doerId) {
+          const d = byId.get(doerId) || { staffId: doerId, name: item.doerName, role: null };
+          out.push(person(item, d, doneOutcome, doneExtra));
+        }
+        continue;
+      }
+      if (p && !EXCUSED.has(attendance.get(String(p.staffId)))) out.push(person(item, p, 'missed'));
+      else out.push(unowned()); // not employed, or off that day: no one to charge
       continue;
     }
 
     if (done) { // role or unassigned: whoever did it
-      if (!doerId || byOwner) continue;
+      if (!doerId) continue;
       const p = byId.get(doerId) || { staffId: doerId, name: item.doerName, role: null };
       out.push(person(item, p, doneOutcome, doneExtra));
       continue;
     }
 
-    const role = a?.kind === 'role' ? a.role : null;
-    const charged = role
-      ? roster.filter((p) => p.role === role && !EXCUSED.has(attendance.get(String(p.staffId))))
+    const charged = a?.kind === 'role' && a.role
+      ? roster.filter((p) => p.role === a.role && !EXCUSED.has(attendance.get(String(p.staffId))))
       : [];
-    if (charged.length) {
-      for (const p of charged) out.push(person(item, p, 'missed'));
-    } else {
-      out.push(row(item, { outcome: 'missed', unowned: true, role: role || null }));
-    }
+    if (charged.length) for (const p of charged) out.push(person(item, p, 'missed'));
+    else out.push(unowned());
   }
   return out;
 }
