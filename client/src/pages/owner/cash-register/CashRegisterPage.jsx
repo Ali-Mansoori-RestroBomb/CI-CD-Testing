@@ -23,6 +23,7 @@ const money = (n) => `₹${(Number(n) || 0).toLocaleString('en-IN')}`;
 export default function CashRegisterPage() {
   const user = useAuthStore((s) => s.user);
   const restaurant = useRestaurant();
+  const showQuickAdd = restaurant?.settings?.cashRegister?.quickAdd?.enabled !== false;
   const rid = user?.restaurantId;
   const canOperate = ['owner', 'manager'].includes(user?.role);
   const isOwner = user?.role === 'owner';
@@ -195,11 +196,14 @@ export default function CashRegisterPage() {
             )
           )}
 
-          {/* Cash drawer · Online drawer · Quick add */}
-          <div className="grid gap-4 lg:grid-cols-3">
+          {/* Cash drawer · Online drawer · Quick add (a store can hide Quick add:
+              settings.cashRegister.quickAdd.enabled = false — 9 Teas, 2026-10-22) */}
+          <div className={`grid gap-4 ${showQuickAdd ? 'lg:grid-cols-3' : 'lg:grid-cols-2'}`}>
             <DrawerSummary current={current} />
             <OnlineDrawer digital={current.digital} digitalOut={current.digitalOut} byMethod={current.byMethod} />
-            <QuickAdd rid={rid} onAdded={refresh} pettyBalance={current?.pettyCash?.balance ?? null} drawerExpected={current?.open ? (current.cash?.expected ?? null) : null} />
+            {showQuickAdd && (
+              <QuickAdd rid={rid} onAdded={refresh} pettyBalance={current?.pettyCash?.balance ?? null} drawerExpected={current?.open ? (current.cash?.expected ?? null) : null} />
+            )}
           </div>
 
           {/* Cash kept out of the drawer at close, waiting for a bank deposit */}
