@@ -191,7 +191,7 @@ export default function GroupBills() {
           </div>
         </div>
       )}
-      {form && <BillTemplateForm initial={form.initial} onSave={saveTemplate} onCancel={() => setForm(null)} />}
+      {form && <BillTemplateForm initial={form.initial} todayYmd={todayByRid[form.rid]} onSave={saveTemplate} onCancel={() => setForm(null)} />}
     </div>
   );
 }

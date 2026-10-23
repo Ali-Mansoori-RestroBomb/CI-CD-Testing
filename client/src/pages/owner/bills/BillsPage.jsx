@@ -123,7 +123,7 @@ export default function BillsPage() {
           onDone={(r) => { setSelected(null); if (!r?.closeOnly) load(); }}
         />
       )}
-      {form && <BillTemplateForm initial={form.initial} categories={categories} onSave={saveTemplate} onCancel={() => setForm(null)} />}
+      {form && <BillTemplateForm initial={form.initial} categories={categories} todayYmd={data?.todayYmd} onSave={saveTemplate} onCancel={() => setForm(null)} />}
     </div>
   );
 }
