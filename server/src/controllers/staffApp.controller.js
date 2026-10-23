@@ -13,6 +13,7 @@ import * as reads from '../services/staffAppReads.service.js';
 import * as leave from '../services/leaveRequest.service.js';
 import * as advance from '../services/advanceRequest.service.js';
 import { generatePayslipPdf } from '../services/payslip.service.js';
+import StaffDeviceToken from '../models/StaffDeviceToken.js';
 
 const DEFAULT_GRACE_MINUTES = 10;
 
@@ -348,4 +349,36 @@ export async function rejectAdvanceRequest(req, res, next) {
       restaurantId: req.params.restaurantId, note: req.body?.note,
     }));
   } catch (err) { leaveErr(res, next)(err); }
+}
+
+/**
+ * POST /:restaurantId/staff-app/me/devices { token } — register this phone for
+ * push. Tied to the calling login session (`req.tokenHash`) so logout drops it;
+ * a token already held by someone else moves to the caller (unique token).
+ */
+export async function registerDevice(req, res, next) {
+  try {
+    const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+    if (!token || token.length > 4096) return res.status(400).json({ error: 'token is required' });
+    const doc = {
+      restaurantId: req.params.restaurantId, staffId: req.user.id,
+      sessionId: String(req.tokenHash || ''), platform: 'android', lastSeenAt: new Date(),
+    };
+    const upsert = () => StaffDeviceToken.updateOne({ token }, { $set: doc }, { upsert: true });
+    try { await upsert(); } catch (err) {
+      if (err?.code !== 11000) throw err; // lost an upsert race on the unique token: it exists now
+      await upsert();
+    }
+    res.json({ ok: true });
+  } catch (err) { next(err); }
+}
+
+/** DELETE /:restaurantId/staff-app/me/devices/:token — only the caller's own. */
+export async function unregisterDevice(req, res, next) {
+  try {
+    await StaffDeviceToken.deleteOne({
+      token: req.params.token, restaurantId: req.params.restaurantId, staffId: req.user.id,
+    });
+    res.json({ ok: true });
+  } catch (err) { next(err); }
 }

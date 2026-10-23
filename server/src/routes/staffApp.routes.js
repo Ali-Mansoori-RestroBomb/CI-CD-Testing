@@ -27,6 +27,10 @@ export function appMarkRateLimit(req, res, next) { return appMarkLimiter(req, re
 
 router.get('/:restaurantId/staff-app/me', ...staffAppGate(), staffApp.me);
 
+// Push is not HR- or Ops-specific: staff-app flag alone.
+router.post('/:restaurantId/staff-app/me/devices', ...staffAppGate(), staffApp.registerDevice);
+router.delete('/:restaurantId/staff-app/me/devices/:token', ...staffAppGate(), staffApp.unregisterDevice);
+
 router.post('/:restaurantId/staff-app/mark', ...hrGate(appMarkRateLimit), selfieUpload.single('selfie'), staffApp.mark);
 router.post('/:restaurantId/staff-app/team/:staffId/mark', ...hrGate(requireTeamRole, appMarkRateLimit), selfieUpload.single('selfie'), staffApp.markForTeamMember);
 router.get('/:restaurantId/staff-app/consent', ...hrGate(), staffApp.getConsent);
