@@ -553,7 +553,7 @@ export default function GroupOperations() {
       ) : tab === 'rules' ? (
         <RuleBuilder scope={{}} canWrite={canWriteOps} branches={allBranches} />
       ) : tab === 'decisions' ? (
-        <CaseList scope={{}} canReverse={canWriteOps} branches={allBranches} onCount={setPendingCases} />
+        <CaseList scope={{}} canReverse={canWriteOps} canDecide={canWriteOps} branches={allBranches} onCount={setPendingCases} />
       ) : tab === 'compliance' ? (
         <>
         <div className="mb-4 flex flex-wrap items-center gap-2">

@@ -21,7 +21,7 @@ vi.mock('../../../components/ops/RuleBuilder.jsx', () => ({
   default: ({ scope, canWrite }) => <div data-testid="rules-panel" data-write={String(canWrite)} data-scoped={String(Boolean(scope?.restaurantId))} />,
 }));
 vi.mock('../../../components/ops/CaseList.jsx', () => ({
-  default: ({ canReverse }) => <div data-testid="decisions-panel" data-reverse={String(canReverse)} />,
+  default: ({ canReverse, canDecide }) => <div data-testid="decisions-panel" data-reverse={String(canReverse)} data-decide={String(canDecide)} />,
 }));
 
 import { listOpsCases } from '../../../api/opsIncentives.js';
@@ -104,6 +104,7 @@ describe('GroupOperations — People, Rules, Decisions', () => {
     await waitFor(() => expect(screen.getByTestId('rules-panel')).toHaveAttribute('data-write', 'false'));
     await open(/^decisions/i);
     expect(screen.getByTestId('decisions-panel')).toHaveAttribute('data-reverse', 'false');
+    expect(screen.getByTestId('decisions-panel')).toHaveAttribute('data-decide', 'false');
   });
 
   it('writes with the full operations grant, or as chain owner', async () => {

@@ -37,7 +37,7 @@ const waitingDays = (c) => {
 
 const inputClass = 'mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500';
 
-function CaseRow({ c, scope, branchName, canReverse, onDone, onNotice }) {
+function CaseRow({ c, scope, branchName, canReverse, canDecide, onDone, onNotice }) {
   const [panel, setPanel] = useState(null); // null | 'apply' | 'waive' | 'reverse'
   const [amount, setAmount] = useState(String(c.proposedAmount ?? ''));
   const [reason, setReason] = useState('');
@@ -71,9 +71,12 @@ function CaseRow({ c, scope, branchName, canReverse, onDone, onNotice }) {
       const status = err?.response?.status;
       const data = err?.response?.data || {};
       if (status === 409) {
-        onNotice(panel === 'reverse'
-          ? "Already paid in a salary run — can't reverse."
-          : `Already decided by ${data.decidedBy?.name || 'someone else'}`);
+        // reverseCase says "settled" when payroll already took the money; any other 409 keeps its own message.
+        if (panel === 'reverse') {
+          onNotice(/settled/i.test(data.error || '') ? "Already paid in a salary run — can't reverse." : (data.error || 'Could not reverse this case.'));
+        } else {
+          onNotice(`Already decided by ${data.decidedBy?.name || 'someone else'}`);
+        }
         setPanel(null);
         onDone();
       } else if (status === 403 && c.cooOnly) {
@@ -114,7 +117,7 @@ function CaseRow({ c, scope, branchName, canReverse, onDone, onNotice }) {
         {(c.evidence || []).map((e, i) => (
           <li key={`${e.ymd}-${i}`} className="text-xs text-gray-600">
             <span className="font-medium text-gray-700">{ymdLabel(e.ymd)}</span>
-            {e.label ? ` · ${e.label}` : ''}{e.outcome ? ` · ${String(e.outcome).replace('_', ' ')}` : ''}
+            {e.label ? ` · ${e.label}` : ''}{e.outcome ? ` · ${String(e.outcome).replace(/_/g, ' ')}` : ''}
           </li>
         ))}
       </ul>
@@ -127,7 +130,9 @@ function CaseRow({ c, scope, branchName, canReverse, onDone, onNotice }) {
         <p className="mt-2 text-sm text-gray-800">{`Reversed${c.decision?.by?.name ? ` (decided by ${c.decision.by.name})` : ''}`}</p>
       )}
 
-      {!panel && (c.status === 'pending' || (c.status === 'applied' && canReverse)) && (
+      {c.status === 'pending' && !canDecide && <p className="mt-3 text-xs text-gray-500">View only</p>}
+
+      {!panel && ((c.status === 'pending' && canDecide) || (c.status === 'applied' && canReverse)) && (
         <div className="mt-3 flex flex-wrap gap-2">
           {c.status === 'pending' && (
             <>
@@ -176,7 +181,7 @@ function CaseRow({ c, scope, branchName, canReverse, onDone, onNotice }) {
   );
 }
 
-export default function CaseList({ scope = {}, canReverse = false, branches = [], onCount, initialStatus = 'pending' }) {
+export default function CaseList({ scope = {}, canReverse = false, canDecide = true, branches = [], onCount, initialStatus = 'pending' }) {
   const [status, setStatus] = useState(initialStatus);
   const [cases, setCases] = useState(null);
   const [loadError, setLoadError] = useState('');
@@ -222,7 +227,7 @@ export default function CaseList({ scope = {}, canReverse = false, branches = []
       <ul className="space-y-2">
         {(cases || []).map((c) => (
           <CaseRow key={c._id} c={c} scope={rid ? { restaurantId: rid } : {}} branchName={rid ? '' : nameOf(c.restaurantId)}
-            canReverse={canReverse} onDone={load} onNotice={setNotice} />
+            canReverse={canReverse} canDecide={canDecide} onDone={load} onNotice={setNotice} />
         ))}
       </ul>
     </div>

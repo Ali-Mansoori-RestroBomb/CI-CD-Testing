@@ -163,4 +163,40 @@ describe('RuleBuilder', () => {
       items: { kind: 'checklist_line', processId: 'p1', lineKey: 'k1' },
     })));
   });
+
+  // Pinned against the server: a checklist outcome's itemKey is String(run entry taskId)
+  // (opsCompliance.service.js normaliseRunEntries -> key; opsJudge.service.js itemKey: item.key),
+  // and the run entry's taskId is the process task's _id (opsRun.service.js buildEntries).
+  // opsRules.service.js matchesItems compares it to items.lineKey. So lineKey = the task _id.
+  it('pins lineKey to the process task _id and processId to the process _id', async () => {
+    listOpsProcesses.mockResolvedValue({ processes: [{ _id: 'p9', name: 'Closing', categories: [], tasks: [{ _id: 'task77', label: 'Lock up' }] }] });
+    const user = userEvent.setup();
+    render(<RuleBuilder scope={{ restaurantId: 'r1' }} canWrite />);
+    await user.click(await screen.findByRole('button', { name: /new rule/i }));
+    await user.type(screen.getByLabelText(/days in a row/i), '2');
+    await user.type(screen.getByLabelText(/amount/i), '20');
+    await user.selectOptions(screen.getByLabelText(/applies to/i), 'checklist_line');
+    await user.selectOptions(await screen.findByLabelText(/checklist$/i), 'p9');
+    await user.selectOptions(screen.getByLabelText(/^line/i), 'task77');
+    await user.click(screen.getByRole('button', { name: /save rule/i }));
+    await waitFor(() => expect(createOpsRule).toHaveBeenCalled());
+    expect(createOpsRule.mock.calls[0][1].items).toEqual({ kind: 'checklist_line', processId: 'p9', lineKey: 'task77' });
+  });
+
+  // OpsOutcome.category is the run entry's `category` = the process category KEY
+  // (opsRun.service.js buildEntries `category: key`; opsCompliance normaliseRunEntries
+  // `category: e.category`; matchesItems compares it with ===). Send the key, never the label.
+  it('pins the category to the process category key, not its label', async () => {
+    listOpsProcesses.mockResolvedValue({ processes: [{ _id: 'p9', name: 'Closing', categories: [{ key: 'closing', label: 'Closing time' }], tasks: [] }] });
+    const user = userEvent.setup();
+    render(<RuleBuilder scope={{ restaurantId: 'r1' }} canWrite />);
+    await user.click(await screen.findByRole('button', { name: /new rule/i }));
+    await user.type(screen.getByLabelText(/days in a row/i), '2');
+    await user.type(screen.getByLabelText(/amount/i), '20');
+    await user.selectOptions(screen.getByLabelText(/applies to/i), 'category');
+    await user.selectOptions(await screen.findByLabelText(/^category/i), 'closing');
+    await user.click(screen.getByRole('button', { name: /save rule/i }));
+    await waitFor(() => expect(createOpsRule).toHaveBeenCalled());
+    expect(createOpsRule.mock.calls[0][1].items).toEqual({ kind: 'category', category: 'closing' });
+  });
 });

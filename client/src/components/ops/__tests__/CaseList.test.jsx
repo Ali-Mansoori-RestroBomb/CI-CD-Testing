@@ -126,7 +126,7 @@ describe('CaseList', () => {
 
   it('Reverse needs a reason and shows the paid-run message on 409', async () => {
     listOpsCases.mockResolvedValue({ cases: [pending({ status: 'applied', amount: 50, decision: { by: { name: 'Asha' } } })], pendingCount: 0 });
-    reverseOpsCase.mockRejectedValue({ response: { status: 409, data: { error: 'paid' } } });
+    reverseOpsCase.mockRejectedValue({ response: { status: 409, data: { error: 'This has already been settled and can no longer be reversed.' } } });
     const user = userEvent.setup();
     render(<CaseList scope={scope} initialStatus="applied" canReverse />);
     await user.click(await screen.findByRole('button', { name: /^reverse/i }));
@@ -150,5 +150,31 @@ describe('CaseList', () => {
     listOpsCases.mockResolvedValue({ cases: [pending()], pendingCount: 4 });
     render(<CaseList scope={scope} onCount={onCount} />);
     await waitFor(() => expect(onCount).toHaveBeenCalledWith(4));
+  });
+
+  it('canDecide=false hides Apply and Waive and says view only', async () => {
+    render(<CaseList scope={scope} canDecide={false} />);
+    await screen.findByText('Ramesh');
+    expect(screen.queryByRole('button', { name: /^apply/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^waive/i })).toBeNull();
+    expect(screen.getByText(/view only/i)).toBeInTheDocument();
+  });
+
+  it('a reverse 409 that is not about payroll shows the server message', async () => {
+    listOpsCases.mockResolvedValue({ cases: [pending({ status: 'applied', amount: 50, decision: { by: { name: 'Asha' } } })], pendingCount: 0 });
+    reverseOpsCase.mockRejectedValue({ response: { status: 409, data: { error: 'This case was already reversed.' } } });
+    const user = userEvent.setup();
+    render(<CaseList scope={scope} initialStatus="applied" canReverse />);
+    await user.click(await screen.findByRole('button', { name: /^reverse/i }));
+    await user.type(screen.getByLabelText(/reason/i), 'Mistake');
+    await user.click(screen.getByRole('button', { name: /confirm reverse/i }));
+    expect(await screen.findByText('This case was already reversed.')).toBeInTheDocument();
+    expect(screen.queryByText(/salary run/i)).toBeNull();
+  });
+
+  it('shows evidence outcomes with every underscore replaced', async () => {
+    listOpsCases.mockResolvedValue({ cases: [pending({ evidence: [{ ymd: '2026-10-20', label: 'X', outcome: 'sent_back_late' }] })], pendingCount: 1 });
+    render(<CaseList scope={scope} />);
+    expect(await screen.findByText(/sent back late/)).toBeInTheDocument();
   });
 });
