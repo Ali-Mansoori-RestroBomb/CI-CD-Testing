@@ -346,5 +346,11 @@ export function getAgentVersion(req, res) {
       latest: process.env.PRINT_AGENT_POS_SHELL_VERSION || '0.0.0',
       url: process.env.PRINT_AGENT_POS_SHELL_URL || null,
     },
+    // The Android staff attendance app (print-agent-android/staff-app). Same route,
+    // its own key: its UpdateChecker reads `staffApp` and never another device's APK.
+    staffApp: {
+      latest: process.env.PRINT_AGENT_STAFF_APP_VERSION || '0.0.0',
+      url: process.env.PRINT_AGENT_STAFF_APP_URL || null,
+    },
   });
 }
