@@ -13,6 +13,17 @@ import { createNotification } from './notification.service.js';
 import { assignedToUser, isUnassigned } from '../controllers/opsTask.controller.js';
 
 const SOON_MS = 15 * 60 * 1000;
+/** Overdue pings stop an hour after the due time: a late nag about a long-dead
+ *  item is noise, and it keeps the first run on a newly enabled store quiet. */
+const OVERDUE_WINDOW_MS = 60 * 60 * 1000;
+
+/** The one place that decides which reminder (if any) an item is due for. */
+function reminderKind(dueMs, nowMs) {
+  const diff = dueMs - nowMs;
+  if (diff > 0 && diff <= SOON_MS) return 'due_soon';
+  if (diff <= 0 && -diff <= OVERDUE_WINDOW_MS) return 'overdue';
+  return null;
+}
 
 /**
  * Who a reminder about this item goes to: the named assignee if they are on
@@ -46,10 +57,7 @@ export function planReminders({ items = [], roster = [], attendance = new Map(),
     if (item.done || !item.dueTime || isUnassigned(item.assignee)) continue;
     const due = dueInstantMs(item.dueYmd, item.dueTime);
     if (due == null) continue;
-    const diff = due - nowMs;
-    let kind = null;
-    if (diff <= 0) kind = 'overdue';
-    else if (diff <= SOON_MS) kind = 'due_soon';
+    const kind = reminderKind(due, nowMs);
     if (!kind) continue;
 
     const who = new Set(recipientsOf(item.assignee, roster, attendance));
@@ -110,6 +118,8 @@ async function loadItems(restaurantId, ymd) {
       assignee: t.assignee || null,
       dueYmd: t.dueYmd,
       dueTime: t.dueTime || '',
+      // OpsTask has no cancelled/void state (open|submitted|accepted|flagged), so
+      // done is the only terminal one; flagged is actionable again.
       done: t.status === 'submitted' || t.status === 'accepted',
     });
   }
@@ -134,8 +144,12 @@ export async function runReminders(restaurantId, now = new Date()) {
   for (const r of plan) {
     if (!(await claim(restaurantId, r.itemRef, r.staffId, r.kind))) continue;
     const { title, body } = COPY[r.kind](labelOf.get(r.itemRef) || 'Ops item');
-    await sendToStaff(restaurantId, [r.staffId], { title, body, data: { type: 'ops_reminder', kind: r.kind } });
-    sent += 1;
+    try {
+      await sendToStaff(restaurantId, [r.staffId], { title, body, data: { type: 'ops_reminder', kind: r.kind } });
+      sent += 1;
+    } catch (err) { // already claimed: at-most-once beats retrying; keep going for the rest
+      console.error('[ops-reminder] send failed', String(r.staffId), err.message);
+    }
   }
 
   // Nobody senior to tell: the owner's dashboard bell. The owner's user id IS
@@ -143,7 +157,7 @@ export async function runReminders(restaurantId, now = new Date()) {
   let ownerAlerts = 0;
   if (!managers.length) {
     const overdue = items.filter((i) => !i.done && i.dueTime && !isUnassigned(i.assignee)
-      && (dueInstantMs(i.dueYmd, i.dueTime) ?? Infinity) <= now.getTime());
+      && reminderKind(dueInstantMs(i.dueYmd, i.dueTime) ?? Infinity, now.getTime()) === 'overdue');
     for (const i of overdue) {
       if (!(await claim(restaurantId, i.itemRef, restaurantId, 'overdue'))) continue;
       await createNotification(null, {

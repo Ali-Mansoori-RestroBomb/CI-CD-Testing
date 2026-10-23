@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 
-let mongoServer, planReminders, runReminders, OpsReminderLog, OpsTask, OpsProcess, Staff, Notification, StaffDeviceToken, __setMessaging;
+let Session, mongoServer, OpsRun, planReminders, runReminders, OpsReminderLog, OpsTask, OpsProcess, Staff, Notification, StaffDeviceToken, __setMessaging;
 const rid = new mongoose.Types.ObjectId();
 const YMD = '2026-10-20';
 const at = (hhmm) => new Date(`${YMD}T${hhmm}:00+05:30`);
@@ -14,6 +14,8 @@ before(async () => {
   await mongoose.connect(mongoServer.getUri());
   ({ planReminders, runReminders } = await import('./opsReminder.service.js'));
   OpsReminderLog = (await import('../models/OpsReminderLog.js')).default;
+  Session = (await import('../models/Session.js')).default;
+  OpsRun = (await import('../models/OpsRun.js')).default;
   OpsTask = (await import('../models/OpsTask.js')).default;
   OpsProcess = (await import('../models/OpsProcess.js')).default;
   Staff = (await import('../models/Staff.js')).default;
@@ -40,6 +42,16 @@ test('15 minutes out: due_soon to the assignee only', () => {
 test('past due: overdue to assignee and manager', () => {
   const r = plan([item()], { now: at('10:02') });
   assert.deepEqual(r.map((x) => [x.staffId, x.kind]).sort(), [[A, 'overdue'], [M, 'overdue']].sort());
+});
+
+test('overdue window: 59 min past due still pings, 61 does not', () => {
+  assert.equal(plan([item()], { now: at('10:59') }).filter((x) => x.kind === 'overdue').length, 2);
+  assert.deepEqual(plan([item()], { now: at('11:01') }), []);
+});
+
+test('off-today assignee gets no overdue ping but the manager does (R20)', () => {
+  const r = plan([item()], { now: at('10:02'), attendance: new Map([[A, 'absent']]) });
+  assert.deepEqual(r, [{ itemRef: 'task:1', staffId: M, kind: 'overdue' }]);
 });
 
 test('more than 15 minutes out: nothing', () => {
@@ -77,11 +89,12 @@ const fakeMessaging = { async sendEachForMulticast({ tokens, notification }) {
 beforeEach(async () => {
   sentMessages = [];
   __setMessaging(fakeMessaging);
-  await Promise.all([OpsReminderLog, OpsTask, OpsProcess, Staff, Notification, StaffDeviceToken].map((m) => m.deleteMany({})));
+  await Promise.all([OpsReminderLog, OpsTask, OpsProcess, Staff, Notification, StaffDeviceToken, OpsRun, Session].map((m) => m.deleteMany({})));
 });
 
 const mkStaff = async (name, role) => {
   const s = await Staff.create({ restaurantId: rid, name, email: `${name}@x.test`, passwordHash: 'x', role });
+  await Session.create({ userId: s._id, userModel: 'Staff', restaurantId: rid, tokenHash: `s-${name}` });
   await StaffDeviceToken.create({ restaurantId: rid, staffId: s._id, token: `tok-${name}`, sessionId: `s-${name}` });
   return s;
 };
@@ -110,4 +123,34 @@ test('runReminders: overdue with no manager on duty rings the owner dashboard, o
   assert.equal(n.length, 1);
   assert.deepEqual(n[0].audienceRoles, ['owner']);
   assert.equal((await runReminders(rid, at('10:07'))).ownerAlerts, 0);
+});
+
+test('runReminders: owner fallback respects the 60 min window', async () => {
+  const a = await mkStaff('a', 'cashier');
+  await mkTask(a);
+  assert.equal((await runReminders(rid, at('11:01'))).ownerAlerts, 0);
+  assert.equal((await runReminders(rid, at('10:59'))).ownerAlerts, 1);
+});
+
+test('runReminders: checklist entries use category dueBy, skip auto, ref is run:<runId>:<taskId>', async () => {
+  const a = await mkStaff('a', 'cashier');
+  const proc = await OpsProcess.create({
+    restaurantId: rid, name: 'Open',
+    categories: [{ key: 'opening', label: 'Opening', dueBy: '10:00' }, { key: 'closing', label: 'Closing', dueBy: '' }],
+    tasks: [
+      { label: 'Open till', category: 'opening', recurrence: { kind: 'daily' }, assignee: { kind: 'staff', staffId: a._id } },
+      { label: 'Lock up', category: 'closing', recurrence: { kind: 'daily' }, assignee: { kind: 'staff', staffId: a._id } },
+    ],
+  });
+  await runReminders(rid, at('09:47')); // materialises today's run
+  const run = await OpsRun.findOne({ restaurantId: rid, date: YMD });
+  assert.ok(run);
+  run.entries.find((e) => e.label === 'Lock up').auto = true; // would be skipped even with a due time
+  await run.save();
+  const logs = await OpsReminderLog.find({ restaurantId: rid }).lean();
+  assert.equal(logs.length, 1);
+  const open = run.entries.find((e) => e.label === 'Open till');
+  assert.equal(logs[0].itemRef, `run:${run._id}:${open.taskId}`);
+  assert.equal(String(logs[0].staffId), String(a._id));
+  assert.ok(proc);
 });
