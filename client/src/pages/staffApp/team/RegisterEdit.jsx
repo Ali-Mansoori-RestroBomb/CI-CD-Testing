@@ -19,7 +19,7 @@ export default function RegisterEdit({ person, ymd, onDone, onCancel }) {
         if (!live) return;
         const e = (d.entries || []).find((x) => String(x.staffId) === String(person.staffId));
         if (!e) setError('This person is not on today\'s register');
-        else setRow({ status: e.status, inTime: e.inTime || '', outTime: e.outTime || '' });
+        else setRow({ status: e.status, inTime: e.inTime || '', outTime: e.outTime || '', leaveType: e.leaveType || 'casual', leavePaid: e.leavePaid !== false });
       })
       .catch((err) => { if (live) setError(serverError(err, 'Could not load the register')); });
     return () => { live = false; };
@@ -29,8 +29,10 @@ export default function RegisterEdit({ person, ymd, onDone, onCancel }) {
     e.preventDefault();
     setBusy(true); setError('');
     try {
+      // The server clears leaveType/leavePaid on any non-leave row, and a leave row must carry both.
+      const leave = row.status === 'leave' ? { leaveType: row.leaveType, leavePaid: row.leavePaid } : {};
       await staffApp.team.register.patchDay(ymd, [{
-        staffId: person.staffId, status: row.status, inTime: row.inTime || null, outTime: row.outTime || null,
+        staffId: person.staffId, status: row.status, inTime: row.inTime || null, outTime: row.outTime || null, ...leave,
       }]);
       onDone();
     } catch (err) {
@@ -50,6 +52,18 @@ export default function RegisterEdit({ person, ymd, onDone, onCancel }) {
               {STATUSES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
             </select>
           </label>
+          {row.status === 'leave' && (
+            <>
+              <label className="block text-sm">Leave type
+                <select aria-label="Leave type" value={row.leaveType} onChange={(e) => setRow({ ...row, leaveType: e.target.value })} className={field}>
+                  {['casual', 'sick', 'earned', 'other'].map((t) => <option key={t} value={t}>{t}</option>)}
+                </select>
+              </label>
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={row.leavePaid} onChange={(e) => setRow({ ...row, leavePaid: e.target.checked })} /> Paid leave
+              </label>
+            </>
+          )}
           <label className="block text-sm">In
             <input type="time" aria-label="In" value={row.inTime} onChange={(e) => setRow({ ...row, inTime: e.target.value })} className={field} />
           </label>

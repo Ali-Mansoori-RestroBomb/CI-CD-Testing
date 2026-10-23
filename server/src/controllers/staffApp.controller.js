@@ -39,7 +39,8 @@ export async function me(req, res, next) {
       name: staff.name || null,
       role: staff.role,
       isManager: staff.role === 'manager' || staff.role === 'supervisor',
-      sections: { hr, ops: r.flags?.ops === true },
+      // opsIncentives: the decisions inbox needs both flags (the cases routes sit behind the incentives gate).
+      sections: { hr, ops: r.flags?.ops === true, opsIncentives: r.flags?.opsIncentives === true && r.flags?.ops === true },
       grace: r.settings?.hrSelfMarking?.graceMinutes ?? DEFAULT_GRACE_MINUTES,
     });
   } catch (err) { next(err); }

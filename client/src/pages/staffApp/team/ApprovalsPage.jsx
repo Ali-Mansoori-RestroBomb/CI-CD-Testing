@@ -6,7 +6,7 @@ import NotSwitchedOn from '../NotSwitchedOn.jsx';
 const btn = 'rounded-lg px-4 py-2 text-sm font-medium disabled:opacity-50';
 const field = 'mt-1 w-full rounded-lg border border-slate-300 px-3 py-2';
 
-/** Approve / Reject controls shared by both queues. `children` is the approve step (leave asks Paid/Unpaid). */
+/** Approve / Reject controls shared by both queues. `paidChoice` makes Approve ask Paid or Unpaid first (leave). */
 function Decide({ busy, onApprove, onReject, approveLabel = 'Approve', paidChoice = false }) {
   const [mode, setMode] = useState(null); // null | 'choose' | 'reject'
   const [note, setNote] = useState('');

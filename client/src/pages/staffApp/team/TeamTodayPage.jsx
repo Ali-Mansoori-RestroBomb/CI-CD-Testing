@@ -12,13 +12,6 @@ const GROUPS = [
   { title: 'Week off', statuses: ['week_off'] },
 ];
 
-// Local date parts: toISOString() is UTC and names the wrong day in an IST morning. The register's
-// own day is the server's business-date; this is the date the dashboard would open for "today".
-const todayYmd = () => {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-};
-
 function Row({ p, me, onMark, onFix }) {
   const late = p.status === 'in' || p.status === 'out' ? (!p.timing?.onTimeIn && p.timing?.lateMinutes > 0 ? p.timing.lateMinutes : 0) : 0;
   const mine = String(p.staffId) === String(me.id);
@@ -47,12 +40,13 @@ function Row({ p, me, onMark, onFix }) {
 export default function TeamTodayPage() {
   const { me } = useStaffSession();
   const [people, setPeople] = useState(null);
+  const [ymd, setYmd] = useState('');
   const [error, setError] = useState('');
   const [action, setAction] = useState(null); // { type: 'mark', person, kind } | { type: 'fix', person }
   const [message, setMessage] = useState('');
 
   const load = useCallback(async () => {
-    try { setPeople((await staffApp.team.today()).people || []); setError(''); } catch (err) { setError(serverError(err, 'Could not load the team')); }
+    try { const d = await staffApp.team.today(); setPeople(d.people || []); setYmd(d.ymd || ''); setError(''); } catch (err) { setError(serverError(err, 'Could not load the team')); }
   }, []);
   useEffect(() => { if (me.sections?.hr) load(); }, [me.sections?.hr, load]);
 
@@ -68,7 +62,7 @@ export default function TeamTodayPage() {
     );
   }
   if (action?.type === 'fix') {
-    return <div className="p-4"><RegisterEdit person={action.person} ymd={todayYmd()} onCancel={() => setAction(null)} onDone={() => finish()} /></div>;
+    return <div className="p-4"><RegisterEdit person={action.person} ymd={ymd} onCancel={() => setAction(null)} onDone={() => finish()} /></div>;
   }
   if (!people) return <p className="p-6 text-slate-500">{error || 'Loading…'}</p>;
 

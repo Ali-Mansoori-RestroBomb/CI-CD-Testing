@@ -176,6 +176,8 @@ export async function getToday(req, res, next) {
               category;
             return {
               taskId: String(e.taskId), label: e.label, category, categoryLabel, proof: e.proof,
+              // 'HH:mm' the section is due by ('' = no deadline). The staff app's team board reads it for "overdue".
+              dueBy: process?.categories?.find((c) => c.key === category)?.dueBy || '',
               assignee: e.assignee || null, status: e.status, auto: e.auto,
               // Task-7 review, Important 2: without this, a still-PENDING
               // system-fed task (autoSource set on the task, but the signal

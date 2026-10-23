@@ -57,6 +57,16 @@ test("today materialises the day's runs on first open", async () => {
   assert.equal(await OpsRun.countDocuments({}), 1);
 });
 
+test("today carries each entry's section deadline as dueBy", async () => {
+  await OpsProcess.create({
+    restaurantId: RID, name: 'Daily operations', tasks: [T()],
+    categories: [{ key: 'opening', label: 'Opening', order: 0, dueBy: '10:30' }],
+  });
+  const res = mockRes();
+  await getToday(req(), res, boom);
+  assert.equal(res.body.runs[0].entries[0].dueBy, '10:30');
+});
+
 test('today shows another outlet nothing', async () => {
   await seed([T()], OTHER_RID);
   const res = mockRes();

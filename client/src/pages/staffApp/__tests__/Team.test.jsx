@@ -1,5 +1,6 @@
 import { describe, test, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
+import { Routes, Route } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
 import { withSession, ME } from './helpers.jsx';
 import { getLocation } from '../../../services/nativeBridge.js';
@@ -14,7 +15,7 @@ const { api } = vi.hoisted(() => ({
       leave: { list: vi.fn(), approve: vi.fn(), reject: vi.fn() },
       advance: { list: vi.fn(), approve: vi.fn(), reject: vi.fn() },
       register: { getDay: vi.fn(), patchDay: vi.fn() },
-      ops: { tasks: vi.fn(), createTask: vi.fn(), updateTask: vi.fn(), reviewTask: vi.fn(), staffNames: vi.fn() },
+      ops: { board: vi.fn(), tasks: vi.fn(), createTask: vi.fn(), updateTask: vi.fn(), reviewTask: vi.fn(), staffNames: vi.fn() },
     },
   },
 }));
@@ -27,6 +28,8 @@ vi.mock('../../kiosk/SelfieCapture', () => ({
 }));
 
 import TeamTodayPage from '../team/TeamTodayPage.jsx';
+import TeamPage from '../team/TeamPage.jsx';
+import { groupBoard } from '../team/opsBoard.js';
 import TeamOpsPage from '../team/TeamOpsPage.jsx';
 import ApprovalsPage from '../team/ApprovalsPage.jsx';
 
@@ -188,10 +191,13 @@ describe('TeamOpsPage', () => {
   beforeEach(() => {
     api.team.ops.tasks.mockResolvedValue([TASK, { ...TASK, _id: 't2', title: 'Count gas', status: 'submitted', proof: 'none' }]);
     api.team.ops.staffNames.mockResolvedValue([]);
+    api.team.ops.board.mockResolvedValue({ runs: [] });
   });
+  const openJobs = async () => userEvent.click(await screen.findByRole('tab', { name: 'Jobs' }));
 
   test('lists the day\'s jobs without doing-the-job controls or a file input', async () => {
     const { container } = render(withSession(<TeamOpsPage />, MANAGER));
+    await openJobs();
     expect(await screen.findByText('Clean fryer')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Mark done' })).toBeNull();
     expect(container.querySelector('input[type="file"]')).toBeNull();
@@ -200,6 +206,7 @@ describe('TeamOpsPage', () => {
   test('a manager can send a submitted job back with a reason', async () => {
     api.team.ops.reviewTask.mockResolvedValue({});
     render(withSession(<TeamOpsPage />, MANAGER));
+    await openJobs();
     await userEvent.type(await screen.findByLabelText('Reason'), 'Still greasy');
     await userEvent.click(screen.getByRole('button', { name: 'Send back' }));
     await waitFor(() => expect(api.team.ops.reviewTask).toHaveBeenCalledWith('t2', { action: 'flag', reason: 'Still greasy' }));
@@ -207,8 +214,85 @@ describe('TeamOpsPage', () => {
 
   test('a supervisor can look but not review or assign', async () => {
     render(withSession(<TeamOpsPage />, SUPERVISOR));
+    await openJobs();
     await screen.findByText('Count gas');
     expect(screen.queryByRole('button', { name: 'Accept' })).toBeNull();
     expect(api.team.ops.staffNames).not.toHaveBeenCalled();
+  });
+});
+
+describe('Team Ops checklist board and Decisions tab', () => {
+  beforeEach(() => { api.team.ops.staffNames.mockResolvedValue([]); api.team.ops.tasks.mockResolvedValue([]); });
+  const iso = (hm) => `2026-10-23T${hm}:00+05:30`;
+  const runs = [{
+    processName: 'Daily', entries: [
+      { taskId: 'a', label: 'Open till', category: 'opening', categoryLabel: 'Opening', dueBy: '10:00', status: 'done', doneByName: 'Asha', doneAt: iso('09:40') },
+      { taskId: 'b', label: 'Wipe tables', category: 'opening', categoryLabel: 'Opening', dueBy: '10:00', status: 'done', doneByName: 'Ravi', doneAt: iso('10:20') },
+      { taskId: 'c', label: 'Stock check', category: 'opening', categoryLabel: 'Opening', dueBy: '10:00', status: 'pending' },
+      { taskId: 'd', label: 'Close till', category: 'closing', categoryLabel: 'Closing', dueBy: '23:00', status: 'pending' },
+      { taskId: 'e', label: 'No deadline', category: 'misc', categoryLabel: 'Misc', dueBy: '', status: 'pending' },
+    ],
+  }];
+
+  test('groupBoard: done / late / overdue / waiting, with an injected clock', () => {
+    const [opening, closing, misc] = groupBoard(runs, new Date(iso('11:00')));
+    expect(opening.done.map((e) => [e.label, e.late, e.doneHm])).toEqual([['Open till', false, '09:40'], ['Wipe tables', true, '10:20']]);
+    expect(opening.overdue.map((e) => e.label)).toEqual(['Stock check']);
+    expect(closing.waiting.map((e) => e.label)).toEqual(['Close till']);
+    expect(misc.waiting).toHaveLength(1);
+    // Before the deadline the same entry is merely waiting.
+    expect(groupBoard(runs, new Date(iso('09:00')))[0].overdue).toHaveLength(0);
+  });
+
+  test('the board renders by section for a supervisor, with who and when', async () => {
+    api.team.ops.board.mockResolvedValue({ runs });
+    render(withSession(<TeamOpsPage now={new Date(iso('11:00'))} />, SUPERVISOR));
+    const sec = await screen.findByRole('region', { name: 'Opening' });
+    expect(within(sec).getByText('Stock check').closest('li')).toHaveTextContent('Overdue');
+    expect(within(sec).getByText('Open till').closest('li')).toHaveTextContent('Asha at 09:40');
+    expect(within(sec).getByText('Wipe tables').closest('li')).toHaveTextContent('late');
+    expect(screen.getByText('Close till').closest('li')).toHaveTextContent('Waiting');
+  });
+
+  test('Decisions shows only for a manager when /me says opsIncentives', async () => {
+    api.team.ops.board.mockResolvedValue({ runs: [] });
+    const { unmount } = render(withSession(<TeamOpsPage />, MANAGER));
+    await screen.findByRole('tab', { name: 'Jobs' });
+    expect(screen.queryByRole('tab', { name: 'Decisions' })).toBeNull();
+    unmount();
+    const withInc = { sections: { hr: true, ops: true, opsIncentives: true } };
+    const u2 = render(withSession(<TeamOpsPage />, { ...MANAGER, ...withInc }));
+    expect(await screen.findByRole('tab', { name: 'Decisions' })).toBeInTheDocument();
+    u2.unmount();
+    render(withSession(<TeamOpsPage />, { ...SUPERVISOR, ...withInc }));
+    await screen.findByRole('tab', { name: 'Jobs' });
+    expect(screen.queryByRole('tab', { name: 'Decisions' })).toBeNull();
+  });
+});
+
+describe('TeamPage landing', () => {
+  test('with hr off and ops on, /team lands on Ops', async () => {
+    api.team.ops.staffNames.mockResolvedValue([]); api.team.ops.tasks.mockResolvedValue([]);
+    api.team.ops.board.mockResolvedValue({ runs: [] });
+    render(withSession(<Routes><Route path="/staff-app/team/*" element={<TeamPage />} /></Routes>, { ...MANAGER, sections: { hr: false, ops: true } }, '/staff-app/team'));
+    expect(await screen.findByRole('tab', { name: 'Checklist' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Today' })).toBeNull();
+  });
+});
+
+describe('RegisterEdit payloads', () => {
+  test('a leave row is sent with leaveType and leavePaid; a non-leave row is not', async () => {
+    api.team.today.mockResolvedValue({ ymd: '2026-10-23', people: PEOPLE });
+    api.team.register.getDay.mockResolvedValue({ entries: [{ staffId: 'a', status: 'present', inTime: '09:20', outTime: null }] });
+    api.team.register.patchDay.mockResolvedValue({});
+    render(withSession(<TeamTodayPage />, MANAGER));
+    await userEvent.click(within((await screen.findByText('Anil')).closest('li')).getByRole('button', { name: /fix record/i }));
+    expect(api.team.register.getDay).toHaveBeenCalledWith('2026-10-23');
+    await userEvent.selectOptions(await screen.findByLabelText('Status'), 'leave');
+    await userEvent.selectOptions(screen.getByLabelText('Leave type'), 'sick');
+    await userEvent.click(screen.getByRole('button', { name: /save/i }));
+    await waitFor(() => expect(api.team.register.patchDay).toHaveBeenCalledWith('2026-10-23', [
+      { staffId: 'a', status: 'leave', inTime: '09:20', outTime: null, leaveType: 'sick', leavePaid: true },
+    ]));
   });
 });

@@ -4,20 +4,22 @@ import { useStaffSession } from '../StaffSessionContext.js';
 import NotSwitchedOn from '../NotSwitchedOn.jsx';
 import TaskList from '../../../components/ops/TaskList.jsx';
 import TaskComposer from '../../../components/ops/TaskComposer.jsx';
+import ChecklistBoard from './ChecklistBoard.jsx';
 import CaseList from '../../../components/ops/CaseList.jsx';
 
 const todayYmd = () => new Date().toLocaleDateString('en-CA');
 
 /**
- * Team Ops: the day's jobs (assign, review, send back) and the decisions inbox, reusing the dashboard's
+ * Team Ops: the day's checklist board, the day's jobs (assign, review, send back) and the decisions inbox, reusing the dashboard's
  * TaskList / TaskComposer / CaseList. Assigning and reviewing are manager work on the server (owner or
  * manager role), so a supervisor gets the same lists with no controls. TaskList gets no `onSubmit`:
  * doing a job is My Ops, and it would otherwise render a file-based photo picker.
  */
-export default function TeamOpsPage() {
+export default function TeamOpsPage({ now }) {
   const { me } = useStaffSession();
   const canAct = me.role === 'manager';
-  const [tab, setTab] = useState('jobs');
+  const showDecisions = canAct && me.sections?.opsIncentives === true;
+  const [tab, setTab] = useState('checklist');
   const [tasks, setTasks] = useState(null);
   const [staff, setStaff] = useState([]);
   const [error, setError] = useState('');
@@ -46,12 +48,12 @@ export default function TeamOpsPage() {
   return (
     <div className="space-y-4 p-4">
       <div role="tablist" className="flex gap-2">
-        {[['jobs', 'Jobs'], ['decisions', 'Decisions']].map(([k, l]) => (
+        {[['checklist', 'Checklist'], ['jobs', 'Jobs'], ...(showDecisions ? [['decisions', 'Decisions']] : [])].map(([k, l]) => (
           <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
             className={`rounded-lg px-3 py-1.5 text-sm font-semibold ${tab === k ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600'}`}>{l}</button>
         ))}
       </div>
-      {tab === 'jobs' ? (
+      {tab === 'checklist' ? <ChecklistBoard now={now} /> : tab === 'jobs' ? (
         <>
           {error && <p role="alert" className="text-red-600">{error}</p>}
           {canAct && <TaskComposer staff={staff} onCreate={create} busy={busyId === 'new'} />}
@@ -60,7 +62,8 @@ export default function TeamOpsPage() {
           ) : <p className="text-slate-500">Loading…</p>}
         </>
       ) : (
-        <CaseList scope={{ restaurantId: 'self' }} api={staffAppCases} canDecide={canAct} canReverse={false} />
+        // No scope: staffAppCases always talks to this outlet's /ops/cases.
+        <CaseList api={staffAppCases} canDecide={canAct} canReverse={false} />
       )}
     </div>
   );

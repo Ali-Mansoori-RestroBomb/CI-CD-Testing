@@ -120,6 +120,8 @@ export const staffApp = {
       createTask: (body) => post_(`${opsBase()}/tasks`, body),
       updateTask: (taskId, body) => patch(`${opsBase()}/tasks/${taskId}`, body),
       reviewTask: (taskId, body) => post_(`${opsBase()}/tasks/${taskId}/review`, body),
+      // The day's checklist board (dashboard endpoint; supervisors allowed). Each entry carries its section's `dueBy`.
+      board: (date) => axiosInstance.get(`${opsBase()}/today`, { params: date ? { date } : {}, ...NO_REDIRECT }).then((r) => r.data),
       staffNames: () => axiosInstance.get(`/restaurants/${rid()}/staff/names`, NO_REDIRECT).then((r) => r.data),
     },
   },

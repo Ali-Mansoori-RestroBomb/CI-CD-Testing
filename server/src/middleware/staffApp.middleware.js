@@ -32,7 +32,7 @@ export function requireStaffPrincipal(req, res, next) {
 export async function requireStaffAppFlag(req, res, next) {
   try {
     const r = await Restaurant.findById(req.params.restaurantId)
-      .select('flags.staffApp flags.hrms flags.ops settings.hrSelfMarking.graceMinutes')
+      .select('flags.staffApp flags.hrms flags.ops flags.opsIncentives settings.hrSelfMarking.graceMinutes')
       .lean();
     if (!r?.flags?.staffApp) return res.status(404).json({ error: 'Not found' });
     req.staffAppRestaurant = r;

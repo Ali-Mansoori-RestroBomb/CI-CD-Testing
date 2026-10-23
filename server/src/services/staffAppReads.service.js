@@ -211,7 +211,7 @@ export async function teamToday({ restaurantId, restaurant, ymd }) {
     };
   });
   people.sort((a, b) => String(a.name).localeCompare(String(b.name)));
-  return { people };
+  return { ymd, people };
 }
 
 

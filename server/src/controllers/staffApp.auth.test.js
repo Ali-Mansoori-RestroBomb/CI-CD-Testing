@@ -85,7 +85,7 @@ describe('staff app: login, gate and /me', () => {
     assert.equal(km.body.role, 'kitchen');
     assert.equal(km.body.isManager, false);
     assert.equal(km.body.name, 'N kitchen');
-    assert.deepEqual(km.body.sections, { hr: true, ops: true });
+    assert.deepEqual(km.body.sections, { hr: true, ops: true, opsIncentives: false });
     assert.equal(km.body.grace, 10);
     const s = await login('supervisor@x.com', { client: 'staff_app' });
     assert.equal((await me(tokenOf(s))).body.isManager, true);
@@ -97,7 +97,16 @@ describe('staff app: login, gate and /me', () => {
     const t = tokenOf(await login('kitchen@x.com', { client: 'staff_app' }));
     const res = await me(t);
     assert.equal(res.status, 200);
-    assert.deepEqual(res.body.sections, { hr: false, ops: false });
+    assert.deepEqual(res.body.sections, { hr: false, ops: false, opsIncentives: false });
+  });
+
+  test('sections.opsIncentives needs flags.opsIncentives AND flags.ops', async () => {
+    await addStaff('kitchen');
+    const t = tokenOf(await login('kitchen@x.com', { client: 'staff_app' }));
+    await Restaurant.updateOne({ _id: rid }, { $set: { 'flags.opsIncentives': true } });
+    assert.equal((await me(t)).body.sections.opsIncentives, true);
+    await Restaurant.updateOne({ _id: rid }, { $set: { 'flags.ops': false } });
+    assert.equal((await me(t)).body.sections.opsIncentives, false);
   });
 
   test('flag off is 404; another outlet is 403 before the flag check', async () => {

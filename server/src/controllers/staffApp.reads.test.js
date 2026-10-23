@@ -108,6 +108,7 @@ describe('staff app: my records + team today', () => {
     assert.equal((await get(await loginAs('kala'), 'team/today')).status, 403);
     const r = await get(await loginAs('mani'), 'team/today');
     assert.equal(r.status, 200);
+    assert.match(r.body.ymd, /^\d{4}-\d{2}-\d{2}$/);
     const by = Object.fromEntries(r.body.people.map((p) => [p.name, p]));
     assert.equal(by.lata.status, 'leave');
     assert.equal(by.kala.status, 'in');
