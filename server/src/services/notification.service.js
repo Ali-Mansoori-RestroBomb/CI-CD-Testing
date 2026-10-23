@@ -33,6 +33,7 @@ const PUSH_ROLES = {
   ops_case_pending:   ['owner', 'manager'],
   // A case about a manager: never ping the person it is about.
   ops_case_pending_owner: ['owner'],
+  ops_overdue:            ['owner'],
 };
 
 /**
@@ -41,6 +42,7 @@ const PUSH_ROLES = {
  */
 const AUDIENCE_ROLES = {
   ops_case_pending_owner: ['owner'],
+  ops_overdue: ['owner'],
 };
 
 /** Filter clause: rows with no audience, or one that includes `role`. */

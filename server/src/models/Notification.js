@@ -12,6 +12,8 @@ const NOTIF_TYPES = [
   'ops_case_pending',
   // The same, for a case about a manager: the owner is pinged, the manager is not.
   'ops_case_pending_owner',
+  // An Ops item went overdue and no manager is on duty to chase it: owner only.
+  'ops_overdue',
 ];
 
 const NotificationSchema = new mongoose.Schema({

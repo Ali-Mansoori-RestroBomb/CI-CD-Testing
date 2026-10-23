@@ -43,6 +43,7 @@ import { lockYesterdayForAllRestaurants } from './attendanceDayLock.service.js';
 import { purgeExpiredSelfies } from './selfiePurge.service.js';
 import { sweepStale } from './menuExtraction/runner.js';
 import { closeAllRestaurants } from './opsCloseDay.service.js';
+import { runAllReminders } from './opsReminder.service.js';
 import { purgeOldExtractionFiles } from './menuExtraction/purge.js';
 import { sweepStaleExtractions } from './v2/billExtraction.service.js';
 
@@ -221,6 +222,25 @@ export function startOpsCloseDayCron() {
     { timezone: 'Asia/Kolkata' }
   );
   console.log('[cron] Ops close-day cron started (00:45 Asia/Kolkata)');
+}
+
+/** Every 5 min: "due in 15 minutes" and "overdue" pushes for Ops items, to the
+ *  phones of whoever the item is assigned to (managers too at overdue). Per-store
+ *  gated on flags.staffApp + flags.ops inside the sweep. */
+export function startOpsReminderCron() {
+  cron.schedule(
+    '*/5 * * * *',
+    async () => {
+      try {
+        const { sent } = await runAllReminders(new Date());
+        if (sent) console.log(`[ops-reminder] sent ${sent} reminder(s)`);
+      } catch (err) {
+        console.error('[ops-reminder] sweep failed:', err.message);
+      }
+    },
+    { timezone: 'Asia/Kolkata' }
+  );
+  console.log('[cron] Ops reminder cron started (every 5 min Asia/Kolkata)');
 }
 
 /** 03:40 IST — off the 00:20 attendance lock and the other nightly jobs.
