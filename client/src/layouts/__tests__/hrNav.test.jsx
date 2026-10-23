@@ -33,13 +33,13 @@ describe('HR nav links — flag gate', () => {
   // CHANGED: payroll joins the module. Owner-only, so the list depends on role.
   it('shows the owner every HR link once the flag is on', () => {
     expect(hrLinks(growth({ hrms: true }))).toEqual([
-      '/hr/attendance', '/hr/people', '/hr/adjustments', '/hr/payroll',
+      '/hr/attendance', '/hr/people', '/hr/adjustments', '/hr/requests', '/hr/payroll',
     ]);
   });
 
   it('shows a manager everything except payroll', () => {
     expect(hrLinks(growth({ hrms: true }), 'manager')).toEqual([
-      '/hr/attendance', '/hr/people', '/hr/adjustments',
+      '/hr/attendance', '/hr/people', '/hr/adjustments', '/hr/requests',
     ]);
   });
 

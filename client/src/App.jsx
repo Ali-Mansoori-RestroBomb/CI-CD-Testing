@@ -49,6 +49,7 @@ const OpsPage = lazy(() => import('./pages/owner/OpsPage.jsx'));
 const AttendancePage = lazy(() => import('./pages/owner/hr/AttendancePage.jsx'));
 const PeoplePage = lazy(() => import('./pages/owner/hr/PeoplePage.jsx'));
 const AdjustmentsPage = lazy(() => import('./pages/owner/hr/AdjustmentsPage.jsx'));
+const RequestsPage = lazy(() => import('./pages/owner/hr/RequestsPage.jsx'));
 const PayrollPage = lazy(() => import('./pages/owner/hr/PayrollPage.jsx'));
 const CustomersPage = lazy(() => import('./pages/owner/CustomersPage.jsx'));
 const SupportPage = lazy(() => import('./pages/owner/SupportPage.jsx'));
@@ -321,6 +322,7 @@ function App() {
           <Route path="hr/attendance" element={<AttendancePage />} />
           <Route path="hr/people" element={<PeoplePage />} />
           <Route path="hr/adjustments" element={<AdjustmentsPage />} />
+          <Route path="hr/requests" element={<RequestsPage />} />
           <Route path="hr/payroll" element={<PayrollPage />} />
           <Route path="shift-reports" element={<Navigate to="/reports/shifts" replace />} />
           <Route path="reports" element={<ReportsLayout />}>

@@ -18,6 +18,15 @@ export const markIncentivePaid = (rid, id) => axiosInstance.post(`${base(rid)}/a
 // Owner-only. A penalty paid outside payroll (cash handed over); the server CAS refuses a voided or already-settled one.
 export const markPenaltySettled = (rid, id) => axiosInstance.post(`${base(rid)}/adjustments/${id}/mark-settled`).then((r) => r.data);
 
+// Staff-app leave / advance requests, decided from the dashboard (owner or manager).
+// `status` is pending (default) | approved | rejected | cancelled | all.
+export const listLeaveRequests = (rid, status) => axiosInstance.get(`${base(rid)}/leave-requests`, { params: status ? { status } : {} }).then((r) => r.data);
+export const approveLeaveRequest = (rid, id, leavePaid) => axiosInstance.post(`${base(rid)}/leave-requests/${id}/approve`, { leavePaid }).then((r) => r.data);
+export const rejectLeaveRequest = (rid, id, note) => axiosInstance.post(`${base(rid)}/leave-requests/${id}/reject`, { note }).then((r) => r.data);
+export const listAdvanceRequests = (rid, status) => axiosInstance.get(`${base(rid)}/advance-requests`, { params: status ? { status } : {} }).then((r) => r.data);
+export const approveAdvanceRequest = (rid, id, paymentMode) => axiosInstance.post(`${base(rid)}/advance-requests/${id}/approve`, paymentMode ? { paymentMode } : {}).then((r) => r.data);
+export const rejectAdvanceRequest = (rid, id, note) => axiosInstance.post(`${base(rid)}/advance-requests/${id}/reject`, { note }).then((r) => r.data);
+
 // HR self-marking kiosks (project B). Owner-only to mint/revoke on the server
 // (hr.routes.js); GET is owner-or-manager.
 export const startKioskPair = (rid, deviceLabel) =>

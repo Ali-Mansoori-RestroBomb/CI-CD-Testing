@@ -109,7 +109,71 @@ describe('HrSelfMarkingSection', () => {
     await userEvent.tab();
 
     await waitFor(() => expect(save).toHaveBeenCalledWith({
-      settings: { hrSelfMarking: { enabled: true, fenceMeters: 200 } },
+      settings: { hrSelfMarking: { enabled: true, fenceMeters: 200, graceMinutes: 10 } },
     }));
+  });
+
+  describe('grace minutes', () => {
+    test('shows the stored value, defaulting to 10', () => {
+      const { unmount } = render(
+        <HrSelfMarkingSection restaurant={restaurant({ enabled: true, fenceMeters: 40, graceMinutes: 20 })} save={vi.fn()} notify={vi.fn()} />,
+      );
+      expect(screen.getByLabelText(/Grace minutes/i)).toHaveValue(20);
+      unmount();
+      render(<HrSelfMarkingSection restaurant={restaurant({ enabled: true, fenceMeters: 40 })} save={vi.fn()} notify={vi.fn()} />);
+      expect(screen.getByLabelText(/Grace minutes/i)).toHaveValue(10);
+    });
+
+    test('the owner saves a new value alongside the other two fields', async () => {
+      const save = vi.fn().mockResolvedValue(true);
+      render(<HrSelfMarkingSection restaurant={restaurant({ enabled: true, fenceMeters: 40, graceMinutes: 10 })} save={save} notify={vi.fn()} />);
+      const input = screen.getByLabelText(/Grace minutes/i);
+      await userEvent.clear(input);
+      await userEvent.type(input, '15');
+      await userEvent.tab();
+      await waitFor(() => expect(save).toHaveBeenCalledWith({
+        settings: { hrSelfMarking: { enabled: true, fenceMeters: 40, graceMinutes: 15 } },
+      }));
+    });
+
+    test('is clamped to 0-60 before it is sent', async () => {
+      const save = vi.fn().mockResolvedValue(true);
+      render(<HrSelfMarkingSection restaurant={restaurant({ enabled: true, fenceMeters: 40, graceMinutes: 10 })} save={save} notify={vi.fn()} />);
+      const input = screen.getByLabelText(/Grace minutes/i);
+      await userEvent.clear(input);
+      await userEvent.type(input, '99');
+      await userEvent.tab();
+      await waitFor(() => expect(save).toHaveBeenCalledWith({
+        settings: { hrSelfMarking: { enabled: true, fenceMeters: 40, graceMinutes: 60 } },
+      }));
+    });
+
+    test('0 is a real value (no grace), not "unset"', async () => {
+      const save = vi.fn().mockResolvedValue(true);
+      render(<HrSelfMarkingSection restaurant={restaurant({ enabled: true, fenceMeters: 40, graceMinutes: 10 })} save={save} notify={vi.fn()} />);
+      const input = screen.getByLabelText(/Grace minutes/i);
+      await userEvent.clear(input);
+      await userEvent.type(input, '0');
+      await userEvent.tab();
+      await waitFor(() => expect(save).toHaveBeenCalledWith({
+        settings: { hrSelfMarking: { enabled: true, fenceMeters: 40, graceMinutes: 0 } },
+      }));
+    });
+
+    test('a failed save puts the stored value back', async () => {
+      const save = vi.fn().mockResolvedValue(false);
+      render(<HrSelfMarkingSection restaurant={restaurant({ enabled: true, fenceMeters: 40, graceMinutes: 10 })} save={save} notify={vi.fn()} />);
+      const input = screen.getByLabelText(/Grace minutes/i);
+      await userEvent.clear(input);
+      await userEvent.type(input, '30');
+      await userEvent.tab();
+      await waitFor(() => expect(input).toHaveValue(10));
+    });
+
+    test('a manager sees it disabled', () => {
+      setRole('manager');
+      render(<HrSelfMarkingSection restaurant={restaurant({ enabled: true, fenceMeters: 40, graceMinutes: 10 })} save={vi.fn()} notify={vi.fn()} />);
+      expect(screen.getByLabelText(/Grace minutes/i)).toBeDisabled();
+    });
   });
 });

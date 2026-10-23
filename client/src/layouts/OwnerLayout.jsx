@@ -113,6 +113,8 @@ const NAV_GROUPS = [
     { to: '/hr/attendance', label: 'Attendance', feature: 'hr', flag: 'hrms', roles: ['owner', 'manager'] },
     { to: '/hr/people', label: 'People', feature: 'hr', flag: 'hrms', roles: ['owner', 'manager'] },
     { to: '/hr/adjustments', label: 'Adjustments', feature: 'hr', flag: 'hrms', roles: ['owner', 'manager'] },
+    // Staff-app leave + advance requests; how an owner decides when the outlet has no manager.
+    { to: '/hr/requests', label: 'Requests', feature: 'hr', flag: 'hrms', roles: ['owner', 'manager'] },
     // Owner-only, unlike its three neighbours: the server refuses a manager on
     // every payroll endpoint including the GETs, because each line carries a
     // wage and `hr:view` cannot hide a column.
