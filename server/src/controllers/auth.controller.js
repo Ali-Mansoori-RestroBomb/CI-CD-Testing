@@ -8,7 +8,7 @@ import { GROUP_MEMBER_ROLE } from '../middleware/groupPermissions.middleware.js'
 import CustomRole from '../models/CustomRole.js';
 import AuditLog from '../models/AuditLog.js';
 import { slugify, ensureUniqueSlug } from '../utils/slug.js';
-import { hashPassword, comparePassword, signToken, generateOtp, DEFAULT_JWT_EXPIRY_MS } from '../services/auth.service.js';
+import { hashPassword, comparePassword, signToken, generateOtp, DEFAULT_JWT_EXPIRY_MS, expiryToMs } from '../services/auth.service.js';
 import { isEmailConfigured, sendPasswordResetOtp } from '../services/email.service.js';
 import { applySegmentTemplate } from '../config/plans.js';
 import { normalizePhoneForLookup } from '../models/Customer.js';
@@ -178,6 +178,12 @@ export async function register(req, res, next) {
 // accountant's chip silently fell back to 'owner'. The token itself is always
 // issued from staff.role in the DB, so this only affects the hint — but a list
 // that disagrees with the UI is a trap for the next person.
+// The staff phone app keeps a person signed in for a month (spec 2026-10-23) —
+// a counter tablet re-login every 24h is tolerable, a phone one is not. Only
+// `client: 'staff_app'` gets it; the dashboard keeps DEFAULT_JWT_EXPIRY.
+const STAFF_APP_JWT_EXPIRY = '30d';
+const STAFF_APP_REFUSAL = 'This app is for team members — use the dashboard';
+
 const RESTAURANT_ROLES = ['owner', 'manager', 'supervisor', 'kitchen', 'cashier', 'captain', 'accountant'];
 
 /**
@@ -205,6 +211,7 @@ export async function login(req, res, next) {
     if (!email || !password) {
       return res.status(400).json({ error: 'Email and password required' });
     }
+    const isStaffApp = req.body.client === 'staff_app';
     const roleHint = requestedRole && RESTAURANT_ROLES.includes(requestedRole) ? requestedRole : 'owner';
 
     // One field, either identity. The chip is a hint about which tab the user
@@ -246,6 +253,8 @@ export async function login(req, res, next) {
       }
     }
     if (restaurant && ownerMatch) {
+      // Refused AFTER the password matched, so the copy is not an account oracle.
+      if (isStaffApp) return res.status(403).json({ error: STAFF_APP_REFUSAL });
       // The chip is a hint, not a gate. Staff have been issued their token from
       // the DB role for a while — and the screen says as much — but an owner who
       // left the tab on "Manager" was still turned away, so the promise on the
@@ -325,6 +334,7 @@ export async function login(req, res, next) {
       if (member && (await comparePassword(password, member.passwordHash))) {
         const chain = await RestaurantGroup.findById(member.groupId).select('isActive').lean();
         if (!chain || chain.isActive === false) return res.status(403).json({ error: 'Account deactivated.' });
+        if (isStaffApp) return res.status(403).json({ error: STAFF_APP_REFUSAL });
         const claims = buildGroupMemberToken(member);
         const token = signToken(claims);
         await createSession(token, member._id, 'RestaurantGroup', null, req);
@@ -389,9 +399,9 @@ export async function login(req, res, next) {
       // sessions, so a narrowed member is re-issued a token on next sign-in
       // rather than keeping stale access.
       modulePerms,
-    });
+    }, isStaffApp ? STAFF_APP_JWT_EXPIRY : undefined);
     await createSession(token, staff._id, 'Staff', staff.restaurantId, req);
-    setAuthCookie(res, AUTH_COOKIE, token, DEFAULT_JWT_EXPIRY_MS);
+    setAuthCookie(res, AUTH_COOKIE, token, isStaffApp ? expiryToMs(STAFF_APP_JWT_EXPIRY) : DEFAULT_JWT_EXPIRY_MS);
     return res.json({
       user: {
         id: staff._id,
