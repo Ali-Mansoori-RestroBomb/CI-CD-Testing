@@ -19,10 +19,12 @@ const { getUser, setUser } = vi.hoisted(() => {
 });
 vi.mock('../../../../store/authStore.js', () => ({ useAuthStore: (sel) => sel({ user: getUser() }) }));
 
+import { afterEach } from 'vitest';
 import * as billsApi from '../../../../api/bills.js';
 import BillsPage from '../BillsPage.jsx';
 
-const today = new Date().toLocaleDateString('en-CA');
+// Fixed outlet date, deliberately NOT the browser date (system time is faked below).
+const today = '2026-10-23';
 const occ = (over = {}) => ({
   _id: 'O1', billId: 'B1', periodKey: today.slice(0, 7), dueDate: today, amount: 12000, status: 'open',
   state: 'overdue', billName: 'Shop rent', kind: 'rent', paidTo: 'Landlord', accountRef: 'AC-9', ...over,
@@ -30,10 +32,13 @@ const occ = (over = {}) => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-10-20T12:00:00Z') });
   setUser({ id: 'U1', restaurantId: 'rest1', role: 'owner' });
   billsApi.listBills.mockResolvedValue({ occurrences: [occ()], bills: [{ _id: 'B1', name: 'Shop rent', kind: 'rent', cycle: 'monthly', dueDay: 1 }], todayYmd: today });
   occApi.payOccurrence.mockResolvedValue({});
 });
+
+afterEach(() => vi.useRealTimers());
 
 describe('BillsPage', () => {
   test('renders an overdue row with its state label', async () => {
@@ -84,5 +89,23 @@ describe('BillsPage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Mark paid' }));
     await userEvent.click(screen.getByRole('button', { name: 'Confirm payment' }));
     expect(await screen.findByText('Already paid')).toBeInTheDocument();
+  });
+});
+
+describe('OccurrenceSheet', () => {
+  test('chain mode: no Cash, no Drawer/Reserve, no cashSource in the body', async () => {
+    const OccurrenceSheet = (await import('../OccurrenceSheet.jsx')).default;
+    render(<OccurrenceSheet occurrence={occ()} role="owner" api={occApi} mode="chain" todayYmd={today} onDone={() => {}} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Mark paid' }));
+    expect(screen.queryByRole('button', { name: 'Cash' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Drawer' })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Confirm payment' }));
+    expect(occApi.payOccurrence).toHaveBeenCalledWith('O1', { amount: 12000, paidOn: today, mode: 'upi' });
+  });
+
+  test('a paid row with a pending expense shows Awaiting approval', async () => {
+    billsApi.listBills.mockResolvedValue({ occurrences: [occ({ state: 'paid', expenseApproval: 'pending' })], bills: [], todayYmd: today });
+    render(<BillsPage />);
+    expect(await screen.findByText('Awaiting approval')).toBeInTheDocument();
   });
 });

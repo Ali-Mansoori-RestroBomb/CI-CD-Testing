@@ -25,8 +25,12 @@ export default function BillsPage() {
   const role = user?.role;
   const owner = role === 'owner';
 
-  const thisMonth = monthOf(new Date());
-  const [month, setMonth] = useState(thisMonth);
+  // The outlet's "today" comes from the server (its timezone, not this device's);
+  // the browser month is only the first guess before the first response.
+  const [serverToday, setServerToday] = useState(null);
+  const thisMonth = serverToday ? serverToday.slice(0, 7) : monthOf(new Date());
+  const [ahead, setAhead] = useState(false);
+  const month = ahead ? nextMonth(thisMonth) : thisMonth;
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [selected, setSelected] = useState(null);
@@ -36,7 +40,9 @@ export default function BillsPage() {
   const load = useCallback(async () => {
     if (!rid) return;
     try {
-      setData(await listBills(rid, { from: month, to: month }));
+      const res = await listBills(rid, { from: month, to: month });
+      setData(res);
+      if (res?.todayYmd) setServerToday(res.todayYmd);
       setError('');
     } catch (e) {
       setError(e?.response?.data?.error || 'Could not load bills.');
@@ -76,11 +82,11 @@ export default function BillsPage() {
       {error && <div className="mb-4"><Alert>{error}</Alert></div>}
 
       <div className="mb-4 flex items-center gap-2">
-        <Button size="sm" variant="secondary" disabled={month === thisMonth} onClick={() => setMonth(thisMonth)} aria-label="Previous month">
+        <Button size="sm" variant="secondary" disabled={!ahead} onClick={() => setAhead(false)} aria-label="Previous month">
           <svg className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor" aria-hidden><path d="M12.7 5.3a1 1 0 010 1.4L9.4 10l3.3 3.3a1 1 0 11-1.4 1.4l-4-4a1 1 0 010-1.4l4-4a1 1 0 011.4 0z" /></svg>
         </Button>
         <h2 className="min-w-[10rem] text-center text-base font-semibold text-gray-900">{monthTitle(month)}</h2>
-        <Button size="sm" variant="secondary" disabled={month !== thisMonth} onClick={() => setMonth(nextMonth(thisMonth))} aria-label="Next month">
+        <Button size="sm" variant="secondary" disabled={ahead} onClick={() => setAhead(true)} aria-label="Next month">
           <svg className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor" aria-hidden><path d="M7.3 14.7a1 1 0 010-1.4L10.6 10 7.3 6.7a1 1 0 011.4-1.4l4 4a1 1 0 010 1.4l-4 4a1 1 0 01-1.4 0z" /></svg>
         </Button>
       </div>

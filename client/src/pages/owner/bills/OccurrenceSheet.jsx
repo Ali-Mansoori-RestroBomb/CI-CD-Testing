@@ -42,7 +42,7 @@ export default function OccurrenceSheet({ occurrence, role, onDone, api, mode = 
   const [view, setView] = useState('main'); // main | edit | pay
   const [amount, setAmount] = useState(String(o.amount ?? ''));
   const [dueDate, setDueDate] = useState(ymdOf(o.dueDate));
-  const [paidOn, setPaidOn] = useState(todayLocal());
+  const [paidOn, setPaidOn] = useState(todayYmd || todayLocal());
   const [payMode, setPayMode] = useState(modes[0][0]);
   const [cashSource, setCashSource] = useState('drawer');
   const [note, setNote] = useState('');
@@ -119,7 +119,7 @@ export default function OccurrenceSheet({ occurrence, role, onDone, api, mode = 
         {view === 'pay' && (
           <div className="mt-4 space-y-3">
             <Input label="Amount" type="number" min="0" value={amount} onChange={(e) => setAmount(e.target.value)} />
-            <Input label="Paid on" type="date" value={paidOn} onChange={(e) => setPaidOn(e.target.value)} />
+            <Input label="Paid on" type="date" max={todayYmd || undefined} value={paidOn} onChange={(e) => setPaidOn(e.target.value)} />
             <Chips label="Payment mode" options={modes} value={payMode} onChange={setPayMode} />
             {payMode === 'cash' && mode !== 'chain' && (
               <Chips label="Cash taken from" options={[['drawer', 'Drawer'], ['reserve', 'Reserve']]} value={cashSource} onChange={setCashSource} />
