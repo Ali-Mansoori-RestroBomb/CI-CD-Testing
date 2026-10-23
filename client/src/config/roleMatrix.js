@@ -94,6 +94,14 @@ export const ROLE_MATRIX = {
     captain: "none",
     accountant: "none"
   },
+  bills: {
+    manager: "full",
+    supervisor: "none",
+    kitchen: "none",
+    cashier: "none",
+    captain: "none",
+    accountant: "none"
+  },
   settings: {
     manager: "full",
     supervisor: "none",
@@ -438,6 +446,16 @@ export const FEATURE_MATRIX = {
   },
   hr: {
     hr: {
+      manager: "full",
+      supervisor: "none",
+      kitchen: "none",
+      cashier: "none",
+      captain: "none",
+      accountant: "none"
+    }
+  },
+  bills: {
+    bills: {
       manager: "full",
       supervisor: "none",
       kitchen: "none",

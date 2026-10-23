@@ -274,6 +274,14 @@ export const requireOpsAccess = [
   enforceModulePermissions,
 ];
 
+/**
+ * Utility bills (bills.routes.js): viewing the calendar, editing one month's
+ * amount/date and marking a bill paid. Owner/manager, plus a custom role with
+ * the `bills` tick (requireRestaurantRole defers that role to the allow-list).
+ * Template changes, unpay and skip use `requireRestaurantOwner` instead.
+ */
+export const requireBillsAccess = [authenticate, requireRestaurantRole('owner', 'manager'), enforceModulePermissions];
+
 /** Any authenticated user with restaurantId (for GET /me). */
 export function requireRestaurantAuth(req, res, next) {
   if (!req.user) return res.status(401).json({ error: 'Unauthorized' });
