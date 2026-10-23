@@ -99,6 +99,26 @@ describe('staff app: self mark + self consent', () => {
     assert.match(entry.inTime, /^\d\d:\d\d$/);
   });
 
+  test('an accepted mark returns timing from the register and the duty hours', async () => {
+    await addPerson('asha', { emp: { dutyStart: '00:00', dutyEnd: '23:59' } });
+    const res = await mark(await loginAs('asha'));
+    assert.equal(res.body.accepted, true);
+    assert.ok(res.body.timing, 'timing present');
+    assert.equal(typeof res.body.timing.lateMinutes, 'number');
+    assert.equal(res.body.timing.onTimeIn, false);          // marked well after 00:00 + grace
+    assert.equal(res.body.timing.earlyExitMinutes, null);   // no out-time yet
+    const out = await mark(await loginAs('asha'), { kind: 'out' });
+    assert.equal(out.body.accepted, true);
+    assert.equal(typeof out.body.timing.earlyExitMinutes, 'number');
+  });
+
+  test('a refused mark carries no timing', async () => {
+    await addPerson('asha');
+    const res = await mark(await loginAs('asha'), { lat: '12.9816' });
+    assert.equal(res.body.accepted, false);
+    assert.equal(res.body.timing, undefined);
+  });
+
   test('outside the fence is refused with the distance, and written as evidence', async () => {
     await addPerson('asha');
     const res = await mark(await loginAs('asha'), { lat: '12.9816' });

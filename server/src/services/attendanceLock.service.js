@@ -15,6 +15,8 @@
  * off to say "this needs a human".
  */
 
+import { timingFor } from './attendanceTiming.service.js';
+
 /** Rows where somebody actually turned up, so an in-time is expected. */
 const WORKED = new Set(['present', 'half_day']);
 
@@ -29,9 +31,11 @@ export function minutesBetween(from, to) {
  * @param {Array<object>} entries the day's rows
  * @param {Record<string,string>} wageBasisByStaffId staffId -> wageBasis
  * @param {Record<string,string>} dutyStartByStaffId staffId -> 'HH:mm'
- * @returns {Array<object>} new rows with `lateMinutes` and `incomplete` set
+ * @param {Record<string,string>} dutyEndByStaffId staffId -> 'HH:mm'
+ * @param {number} graceMinutes the store's grace for the early/late fields
+ * @returns {Array<object>} new rows with the timing fields and `incomplete` set
  */
-export function finaliseEntries(entries, wageBasisByStaffId, dutyStartByStaffId) {
+export function finaliseEntries(entries, wageBasisByStaffId, dutyStartByStaffId, dutyEndByStaffId = {}, graceMinutes = 10) {
   return entries.map((entry) => {
     const key = String(entry.staffId);
     const basis = wageBasisByStaffId[key];
@@ -40,15 +44,22 @@ export function finaliseEntries(entries, wageBasisByStaffId, dutyStartByStaffId)
 
     let incomplete = false;
     let lateMinutes = null;
+    let earlyArrivalMinutes = null;
+    let earlyExitMinutes = null;
+    let lateExitMinutes = null;
 
     if (worked) {
       if (!entry.inTime) incomplete = true;
-      else if (dutyStart) lateMinutes = Math.max(0, minutesBetween(dutyStart, entry.inTime));
+      // `lateMinutes` stays raw (no grace) for payroll; the rest apply grace.
+      ({ lateMinutes, earlyArrivalMinutes, earlyExitMinutes, lateExitMinutes } = timingFor({
+        inTime: entry.inTime, outTime: entry.outTime,
+        dutyStart, dutyEnd: dutyEndByStaffId[key], graceMinutes,
+      }));
 
       if (basis === 'hourly' && !entry.outTime) incomplete = true;
       if (basis === 'per_shift' && (entry.shiftCount == null)) incomplete = true;
     }
 
-    return { ...entry, lateMinutes, incomplete };
+    return { ...entry, lateMinutes, earlyArrivalMinutes, earlyExitMinutes, lateExitMinutes, incomplete };
   });
 }

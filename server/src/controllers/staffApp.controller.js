@@ -4,6 +4,9 @@ import { hasPlanFeature } from '../config/plans.js';
 import mongoose from 'mongoose';
 import Restaurant from '../models/Restaurant.js';
 import StaffEmployment from '../models/StaffEmployment.js';
+import DailyAttendance from '../models/DailyAttendance.js';
+import { timingFor } from '../services/attendanceTiming.service.js';
+import { businessDateIST } from '../services/drawerClose.service.js';
 import { recordMark, num, CONSENT_VERSION } from '../services/attendanceMarkCore.service.js';
 
 const DEFAULT_GRACE_MINUTES = 10;
@@ -54,8 +57,9 @@ export async function mark(req, res, next) {
     if (restaurant.settings?.hrSelfMarking?.enabled !== true) {
       return res.status(403).json({ error: 'Self-marking is not switched on for this restaurant' });
     }
+    const staffId = new mongoose.Types.ObjectId(String(req.user.id));
     const { status, body } = await recordMark({
-      restaurantId, staffId: new mongoose.Types.ObjectId(String(req.user.id)),
+      restaurantId, staffId,
       kind: String(req.body?.kind || ''), file: req.file,
       lat: num(req.body?.lat), lng: num(req.body?.lng), accuracy: num(req.body?.accuracy),
       isMock: req.body?.isMock === true || req.body?.isMock === 'true',
@@ -63,6 +67,20 @@ export async function mark(req, res, next) {
       requireLocation: true, refuseOnLeave: true,
       consentVersion: req.body?.consentVersion, staleNoticeError: STALE_NOTICE,
     });
+    if (body?.accepted) {
+      // How the day stands after this mark: read back the register (the entry
+      // may hold an earlier in-mark this one did not overwrite).
+      const day = await DailyAttendance.findOne({
+        restaurantId, date: new Date(`${businessDateIST(new Date())}T00:00:00.000Z`),
+      }).select('entries').lean();
+      const entry = day?.entries?.find((e) => String(e.staffId) === String(staffId));
+      const employment = await StaffEmployment.findOne({ restaurantId, staffId }).select('dutyStart dutyEnd').lean();
+      body.timing = timingFor({
+        inTime: entry?.inTime, outTime: entry?.outTime,
+        dutyStart: employment?.dutyStart, dutyEnd: employment?.dutyEnd,
+        graceMinutes: restaurant.settings?.hrSelfMarking?.graceMinutes ?? DEFAULT_GRACE_MINUTES,
+      });
+    }
     return res.status(status).json(body);
   } catch (err) { return next(err); }
 }
