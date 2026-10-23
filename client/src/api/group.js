@@ -110,3 +110,27 @@ export const reviewGroupTask = (taskId, body) =>
   axiosInstance.post(`/group/operations/tasks/${taskId}/review`, body).then((r) => r.data);
 export const updateGroupTask = (taskId, body) =>
   axiosInstance.patch(`/group/operations/tasks/${taskId}`, body).then((r) => r.data);
+
+// ---- Utility bills (chain console) ----
+const gb = '/group/bills';
+const dataOf = (r) => r.data;
+// params: { from?, to?, rid? } → { occurrences, bills, branches: [{ restaurantId, name, access, todayYmd }] }
+export const listGroupBills = (params = {}) => axiosInstance.get(gb, { params }).then(dataOf);
+// → { rows } — each row has branchName and its branch's own todayYmd
+export const getGroupBillsAttention = () => axiosInstance.get(`${gb}/attention`).then(dataOf);
+export const createGroupBillTemplate = (rid, body) => axiosInstance.post(`${gb}/${rid}/templates`, body).then(dataOf);
+export const updateGroupBillTemplate = (rid, tid, body) => axiosInstance.patch(`${gb}/${rid}/templates/${tid}`, body).then(dataOf);
+export const archiveGroupBillTemplate = (rid, tid) => axiosInstance.post(`${gb}/${rid}/templates/${tid}/archive`).then(dataOf);
+
+/** OccurrenceSheet's `api` bound to one branch. No uploadReceipt: the chain has no receipt endpoint, so the field is omitted. */
+export function groupBillsApiFor(rid) {
+  return {
+    editOccurrence: (id, body) => axiosInstance.patch(`${gb}/${rid}/occurrences/${id}`, body).then(dataOf),
+    payOccurrence: (id, body) => axiosInstance.post(`${gb}/${rid}/occurrences/${id}/pay`, body).then(dataOf),
+    unpayOccurrence: (id) => axiosInstance.post(`${gb}/${rid}/occurrences/${id}/unpay`).then(dataOf),
+    skipOccurrence: (id) => axiosInstance.post(`${gb}/${rid}/occurrences/${id}/skip`).then(dataOf),
+  };
+}
+
+export const subscribeGroupPush = (subscription) => axiosInstance.post('/group/me/push-subscribe', { subscription }).then(dataOf);
+export const unsubscribeGroupPush = (endpoint) => axiosInstance.post('/group/me/push-unsubscribe', { endpoint }).then(dataOf);

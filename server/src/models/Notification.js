@@ -16,6 +16,8 @@ const NOTIF_TYPES = [
   'ops_overdue',
   // A staff-app leave/advance request nobody can decide: the outlet has no active manager. Owner only.
   'staff_request',
+  // A recurring utility bill is coming due / is past due. Owner + manager.
+  'bill_due', 'bill_overdue',
 ];
 
 const NotificationSchema = new mongoose.Schema({
@@ -47,7 +49,7 @@ const NotificationSchema = new mongoose.Schema({
   title: { type: String, required: true },
   body: { type: String, default: '' },
   severity: { type: String, enum: ['info', 'warning', 'high'], default: 'info' },
-  refType: { type: String, enum: ['order', 'session', 'ingredient', 'table', 'ops_task', 'ops_case', null], default: null },
+  refType: { type: String, enum: ['order', 'session', 'ingredient', 'table', 'ops_task', 'ops_case', 'bill', null], default: null },
   refId: { type: mongoose.Schema.Types.ObjectId, default: null },
   deepLink: { type: String, default: null },
   status: { type: String, enum: ['unread', 'read', 'resolved'], default: 'unread', index: true },

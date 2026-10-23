@@ -96,6 +96,16 @@ export const GROUP_MODULES = [
       { key: 'enter', label: 'Open a branch' },
     ],
   },
+  {
+    key: 'bills',
+    label: 'Bills',
+    hint: 'Rent, electricity and other recurring bills across branches',
+    segments: [],
+    actions: [
+      { key: 'pay', label: "Mark bills paid and change one month's amount or date" },
+      { key: 'manage', label: 'Add or change bills, skip a month, undo a payment' },
+    ],
+  },
 ];
 
 export const GROUP_MODULE_KEYS = GROUP_MODULES.map((m) => m.key);

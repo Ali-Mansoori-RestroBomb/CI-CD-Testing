@@ -20,6 +20,7 @@ import TodayReportCard from '../../components/owner/TodayReportCard.jsx';
 import NetTodayCard from '../../components/owner/NetTodayCard.jsx';
 import AdvisorCard from '../../components/owner/AdvisorCard.jsx';
 import KitchenScreensBanner from '../../components/owner/KitchenScreensBanner.jsx';
+import BillsAttentionModal from '../../components/bills/BillsAttentionModal.jsx';
 
 const MAX_READY_ALERTS = 10;
 
@@ -361,6 +362,7 @@ export default function Dashboard() {
       </Card>
       <AudioUnlockBanner />
       <AggregatorRingModal order={pendingOrder} secondsRemaining={secondsRemaining} onResolved={dismiss} />
+      <BillsAttentionModal />
     </div>
   );
 }

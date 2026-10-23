@@ -35,6 +35,9 @@ const PUSH_ROLES = {
   ops_case_pending_owner: ['owner'],
   ops_overdue:            ['owner'],
   staff_request:          ['owner'],
+  // Utility bill reminders: the people who pay the bills.
+  bill_due:               ['owner', 'manager'],
+  bill_overdue:           ['owner', 'manager'],
 };
 
 /**
@@ -45,6 +48,8 @@ const AUDIENCE_ROLES = {
   ops_case_pending_owner: ['owner'],
   ops_overdue: ['owner'],
   staff_request: ['owner'],
+  bill_due: ['owner', 'manager'],
+  bill_overdue: ['owner', 'manager'],
 };
 
 /** Filter clause: rows with no audience, or one that includes `role`. */

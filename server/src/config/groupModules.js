@@ -150,6 +150,41 @@ export const GROUP_MODULES = [
       { key: 'enter', label: 'Open a branch', match: [['POST', /^\/group\/branches\/[^/]+\/enter$/]] },
     ],
   },
+  {
+    key: 'bills',
+    label: 'Bills',
+    hint: 'Rent, electricity and other recurring bills across branches',
+    // No segments. `groupFeatureForPath` reads the part after /group/bills/,
+    // which is the branch id (or `attention`), never a fixed word — so a
+    // `bills:bills` segment would be a tick that governs nothing, and the
+    // hollow-tick guard in groupModulesGovernance.test.js refuses it.
+    // `bills:view` already covers every read.
+    segments: [],
+    // Same convention as finance / finance:approve: bare `bills` is Full
+    // (see, pay, edit a month, manage). `bills:view` sees only; `bills:pay`
+    // adds paying and editing one month; `bills:manage` adds the bill list,
+    // skipping a month and undoing a payment — and it is what makes a
+    // chain payment approved straight away (groupBills.controller.js).
+    actions: [
+      {
+        key: 'pay',
+        label: "Mark bills paid and change one month's amount or date",
+        match: [
+          ['POST', /^\/group\/bills\/[^/]+\/occurrences\/[^/]+\/pay$/],
+          ['PATCH', /^\/group\/bills\/[^/]+\/occurrences\/[^/]+$/],
+        ],
+      },
+      {
+        key: 'manage',
+        label: 'Add or change bills, skip a month, undo a payment',
+        match: [
+          ['POST', /^\/group\/bills\/[^/]+\/templates(\/[^/]+\/archive)?$/],
+          ['PATCH', /^\/group\/bills\/[^/]+\/templates\/[^/]+$/],
+          ['POST', /^\/group\/bills\/[^/]+\/occurrences\/[^/]+\/(skip|unpay)$/],
+        ],
+      },
+    ],
+  },
 ];
 
 const MODULE_BY_KEY = new Map(GROUP_MODULES.map((m) => [m.key, m]));
@@ -189,6 +224,7 @@ export const ALL_GROUP_PERMISSION_KEYS = GROUP_MODULES.flatMap((m) => [
 const ALWAYS_ALLOWED = [
   /^\/group\/me$/,               // console bootstrap — gating it blanks the app
   /^\/group\/me\/password$/,     // changing your OWN credentials is not a chain power
+  /^\/group\/me\/push-(un)?subscribe$/, // your OWN device's notifications, scoped to the token's member
   /^\/group\/resume$/,           // leaving a branch must never be blocked
 ];
 

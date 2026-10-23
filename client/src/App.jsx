@@ -50,6 +50,7 @@ const AttendancePage = lazy(() => import('./pages/owner/hr/AttendancePage.jsx'))
 const PeoplePage = lazy(() => import('./pages/owner/hr/PeoplePage.jsx'));
 const AdjustmentsPage = lazy(() => import('./pages/owner/hr/AdjustmentsPage.jsx'));
 const RequestsPage = lazy(() => import('./pages/owner/hr/RequestsPage.jsx'));
+const BillsPage = lazy(() => import('./pages/owner/bills/BillsPage.jsx'));
 const PayrollPage = lazy(() => import('./pages/owner/hr/PayrollPage.jsx'));
 const CustomersPage = lazy(() => import('./pages/owner/CustomersPage.jsx'));
 const SupportPage = lazy(() => import('./pages/owner/SupportPage.jsx'));
@@ -136,6 +137,7 @@ const GroupOffers = lazy(() => import('./pages/group/GroupOffers.jsx'));
 const GroupBranches = lazy(() => import('./pages/group/GroupBranches.jsx'));
 const GroupTeamPage = lazy(() => import('./pages/group/GroupTeamPage.jsx'));
 const GroupHistoryPage = lazy(() => import('./pages/group/GroupHistoryPage.jsx'));
+const GroupBills = lazy(() => import('./pages/group/GroupBills.jsx'));
 const KioskPage = lazy(() => import('./pages/kiosk/KioskPage.jsx'));
 const StaffAppRoutes = lazy(() => import('./pages/staffApp/StaffAppRoutes.jsx'));
 
@@ -226,6 +228,7 @@ function App() {
           <Route path="branches" element={<Suspense fallback={<PageLoader />}><GroupBranches /></Suspense>} />
           <Route path="team" element={<Suspense fallback={<PageLoader />}><GroupTeamPage /></Suspense>} />
           <Route path="history" element={<Suspense fallback={<PageLoader />}><GroupHistoryPage /></Suspense>} />
+          <Route path="bills" element={<Suspense fallback={<PageLoader />}><GroupBills /></Suspense>} />
         </Route>
         {/* OwnerRoot picks the dashboard shell or, for a paired kitchen screen, the
             board's own shell. The child routes below are shared — a screen only ever
@@ -323,6 +326,7 @@ function App() {
           <Route path="hr/people" element={<PeoplePage />} />
           <Route path="hr/adjustments" element={<AdjustmentsPage />} />
           <Route path="hr/requests" element={<RequestsPage />} />
+          <Route path="bills" element={<BillsPage />} />
           <Route path="hr/payroll" element={<PayrollPage />} />
           <Route path="shift-reports" element={<Navigate to="/reports/shifts" replace />} />
           <Route path="reports" element={<ReportsLayout />}>

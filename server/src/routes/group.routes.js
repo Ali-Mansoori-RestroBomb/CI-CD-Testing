@@ -12,6 +12,7 @@ import {
 import * as groupTarget from '../controllers/groupTarget.controller.js';
 import * as groupTeam from '../controllers/groupTeam.controller.js';
 import * as groupMarketing from '../controllers/groupMarketing.controller.js';
+import * as groupBills from '../controllers/groupBills.controller.js';
 import { validateObjectId } from '../middleware/validateObjectId.js';
 
 const router = Router();
@@ -44,6 +45,9 @@ router.get('/group/me', ...chainGate, getGroupMe);
 // Not on ownerGate: an executive must be able to replace the password their
 // owner typed for them.
 router.post('/group/me/password', ...chainGate, groupTeam.changeMyPassword);
+// Web push for the caller's own device; the member comes from the token only.
+router.post('/group/me/push-subscribe', ...chainGate, groupTeam.subscribeMyPush);
+router.post('/group/me/push-unsubscribe', ...chainGate, groupTeam.unsubscribeMyPush);
 router.post('/group/branches/:rid/enter', ...chainGate, enterBranch);
 router.get('/group/summary', ...chainGate, getGroupSummary);
 router.get('/group/reports/sales', ...chainGate, getGroupSalesReportByType);
@@ -145,5 +149,21 @@ router.get('/group/marketing/reviews', ...chainGate, groupMarketing.listChainRev
 router.get('/group/marketing/leads', ...chainGate, groupMarketing.listChainLeads);
 router.get('/group/marketing/stats', ...chainGate, groupMarketing.getChainMarketingStats);
 router.get('/group/marketing/status', ...chainGate, groupMarketing.getBranchMarketingStatus);
+
+// Utility bills across branches. Bare `bills` is Full; `bills:pay` and
+// `bills:manage` are the narrower write ticks (groupModules.js). The
+// controller re-checks the branch (in the group, full access, flag on) on
+// every write. Ids are validated per route: the router-level validateObjectId
+// above runs before any route has matched, when req.params is still empty.
+const billIds = validateObjectId('rid', 'id', 'tid');
+router.get('/group/bills', ...chainGate, groupBills.listGroupBills);
+router.get('/group/bills/attention', ...chainGate, groupBills.groupBillsAttention);
+router.post('/group/bills/:rid/templates', ...chainGate, billIds, groupBills.createGroupBillTemplate);
+router.patch('/group/bills/:rid/templates/:tid', ...chainGate, billIds, groupBills.updateGroupBillTemplate);
+router.post('/group/bills/:rid/templates/:tid/archive', ...chainGate, billIds, groupBills.archiveGroupBillTemplate);
+router.patch('/group/bills/:rid/occurrences/:id', ...chainGate, billIds, groupBills.patchGroupBillOccurrence);
+router.post('/group/bills/:rid/occurrences/:id/pay', ...chainGate, billIds, groupBills.payGroupBillOccurrence);
+router.post('/group/bills/:rid/occurrences/:id/unpay', ...chainGate, billIds, groupBills.unpayGroupBillOccurrence);
+router.post('/group/bills/:rid/occurrences/:id/skip', ...chainGate, billIds, groupBills.skipGroupBillOccurrence);
 
 export default router;

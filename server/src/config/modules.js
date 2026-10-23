@@ -199,6 +199,17 @@ export const MODULES = [
     ],
   },
   {
+    key: 'bills',
+    label: 'Bills & reminders',
+    hint: 'Rent, electricity and other recurring bills',
+    // ONE segment, named for the module — every route is /:rid/bills/...,
+    // and `moduleForPath` keys off that first segment (see `hr` above).
+    segments: [
+      { key: 'bills', label: 'Bills' },
+    ],
+    actions: [],
+  },
+  {
     key: 'settings',
     label: 'Settings',
     hint: 'Restaurant settings, printers, payments, data',

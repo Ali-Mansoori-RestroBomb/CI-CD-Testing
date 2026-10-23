@@ -101,6 +101,7 @@ const NAV_GROUPS = [
     { to: '/daily-stock', label: 'Daily register', flag: 'dailyRegisterV2', feature: 'inventory', notLanding: true, roles: ['owner', 'manager', 'cashier'] },
     { to: '/reports', label: 'Reports', roles: ['owner', 'manager', 'accountant'] },
     { to: '/expenses', label: 'Expenses & Withdrawal', roles: ['owner', 'manager', 'cashier', 'supervisor', 'accountant'] },
+    { to: '/bills', label: 'Bills', flag: 'utilityBills', roles: ['owner', 'manager'] },
     { to: '/payments', label: 'Payments', feature: 'onlinePayments', roles: ['owner'] },
   ]},
   { section: 'Team', links: [

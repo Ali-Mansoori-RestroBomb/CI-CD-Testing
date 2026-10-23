@@ -160,7 +160,7 @@ describe('groupModules', () => {
     const orphans = [
       ...new Set(
         scoped
-          .filter((p) => !/^\/group\/(me(\/password)?|resume)$/.test(p))
+          .filter((p) => !/^\/group\/(me(\/password|\/push-(un)?subscribe)?|resume)$/.test(p))
           .filter((p) => !groupModuleForPath(p, 'GET'))
       ),
     ].sort();

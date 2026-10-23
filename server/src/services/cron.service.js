@@ -44,6 +44,7 @@ import { purgeExpiredSelfies } from './selfiePurge.service.js';
 import { sweepStale } from './menuExtraction/runner.js';
 import { closeAllRestaurants } from './opsCloseDay.service.js';
 import { runAllReminders } from './opsReminder.service.js';
+import { runBillReminders } from './bills/billReminder.service.js';
 import { purgeOldExtractionFiles } from './menuExtraction/purge.js';
 import { sweepStaleExtractions } from './v2/billExtraction.service.js';
 
@@ -241,6 +242,25 @@ export function startOpsReminderCron() {
     { timezone: 'Asia/Kolkata' }
   );
   console.log('[cron] Ops reminder cron started (every 5 min Asia/Kolkata)');
+}
+
+/** Utility-bill reminders. Every 15 min so a store's 09:00 (in its own
+ *  timezone) is caught within the quarter hour; BillReminderLog makes each
+ *  reminder once-only however often this runs. */
+export function startBillReminderCron(io = null) {
+  cron.schedule(
+    '*/15 * * * *',
+    async () => {
+      try {
+        const { sent } = await runBillReminders(new Date(), io);
+        if (sent) console.log(`[bills-reminder] sent ${sent} reminder(s)`);
+      } catch (err) {
+        console.error('[bills-reminder] sweep failed:', err.message);
+      }
+    },
+    { timezone: 'Asia/Kolkata' }
+  );
+  console.log('[cron] Bill reminder cron started (every 15 min Asia/Kolkata)');
 }
 
 /** 03:40 IST — off the 00:20 attendance lock and the other nightly jobs.
