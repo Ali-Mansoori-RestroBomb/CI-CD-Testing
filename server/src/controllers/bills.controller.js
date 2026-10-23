@@ -59,7 +59,7 @@ export async function attention(req, res, next) {
   try {
     const { rid, todayYmd } = await outletToday(req);
     await ensureOccurrences(rid, todayYmd);
-    res.json({ rows: await attentionList([rid], todayYmd) });
+    res.json({ rows: await attentionList([rid], todayYmd), todayYmd });
   } catch (err) { fail(err, res, next); }
 }
 

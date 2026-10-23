@@ -272,6 +272,7 @@ describe('outlet bills routes', () => {
       assert.equal(res.status, 200);
       assert.equal(res.body.rows.length, 1);
       assert.equal(res.body.rows[0].state, 'due_soon');
+      assert.match(res.body.todayYmd, /^\d{4}-\d{2}-\d{2}$/);
     });
 
     test('PATCH occurrence: amount validated, manager allowed', async () => {
