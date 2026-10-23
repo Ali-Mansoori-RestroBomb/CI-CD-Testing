@@ -492,7 +492,11 @@ export async function patchMe(req, res, next) {
             // Same shape as the fence: integers only (a fractional or junk value is
             // refused, not rounded), and only a CHANGE is owner-gated because the
             // section posts every field together.
-            const g = hs.graceMinutes === null || hs.graceMinutes === '' ? NaN : Number(hs.graceMinutes);
+            // Only a number or a numeric string reaches Number(): it would turn
+            // true into 1, [10] into 10 and ' ' into 0.
+            const v = hs.graceMinutes;
+            const numeric = typeof v === 'number' || (typeof v === 'string' && /^\s*-?\d+(\.\d+)?\s*$/.test(v));
+            const g = numeric ? Number(v) : NaN;
             if (!Number.isInteger(g) || g < 0 || g > HR_GRACE_MAX_MINUTES) {
               return res.status(400).json({
                 error: `Grace minutes must be a whole number between 0 and ${HR_GRACE_MAX_MINUTES}`,

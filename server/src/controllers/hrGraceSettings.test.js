@@ -86,6 +86,17 @@ describe('settings.hrSelfMarking.graceMinutes', () => {
     assert.equal(doc.settings.hrSelfMarking.graceMinutes, 10);
   });
 
+  test('booleans, arrays, objects and blank strings are refused, not coerced by Number()', async () => {
+    const r = await seed({ enabled: true, fenceMeters: 40, graceMinutes: 10 });
+    for (const bad of [true, false, [10], ['10'], {}, ' ']) {
+      const { res } = await patch(r._id.toString(), 'owner', { settings: { hrSelfMarking: { graceMinutes: bad } } });
+      assert.equal(res.statusCode, 400, `graceMinutes: ${JSON.stringify(bad)} must be refused`);
+    }
+    const ok = await patch(r._id.toString(), 'owner', { settings: { hrSelfMarking: { graceMinutes: '15' } } });
+    assert.equal(ok.res.statusCode, 200);
+    assert.equal((await Restaurant.findById(r._id).lean()).settings.hrSelfMarking.graceMinutes, 15);
+  });
+
   test('a save carrying only the fence keeps the stored grace', async () => {
     const r = await seed({ enabled: true, fenceMeters: 40, graceMinutes: 25 });
     const { doc } = await patch(r._id.toString(), 'owner', { settings: { hrSelfMarking: { fenceMeters: 50 } } });
