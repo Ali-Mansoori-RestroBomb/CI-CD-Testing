@@ -22,14 +22,16 @@ export async function isActiveAdmin(id) {
  * login with a 30-day life) may be used: the staff app's own routes, the
  * dashboard endpoints the app calls itself (client/src/api/staffApp.js — Ops
  * today/ticks/photo/tasks/cases, staff names, one day of the attendance
- * register), sign-in (`/auth/*`) and sign-out (`/restaurants/sessions/*`, where
- * the sessions router is mounted). Anything else is a 403 (Ruling R29).
+ * register) and sign-out, pinned to exactly `/restaurants/sessions/logout`
+ * (a wider `sessions/*` would let the token reach any router mounted under
+ * /restaurants with :restaurantId='sessions'). Sign-in never reaches
+ * `authenticate`, and the app calls no other `/auth/*` route. Anything else is
+ * a 403 (Ruling R29).
  * Case-insensitive and trailing-slash tolerant because Express routing is.
  */
 const R = '/api/v1/restaurants/[^/]+';
 const STAFF_APP_TOKEN_PATHS = [
-  '/api/v1/auth(/.*)?',
-  '/api/v1/restaurants/sessions(/.*)?',
+  '/api/v1/restaurants/sessions/logout',
   `${R}/staff-app(/.*)?`,
   `${R}/ops/(today|photo)`,
   `${R}/ops/runs/[^/]+/entries/[^/]+(/undo)?`,

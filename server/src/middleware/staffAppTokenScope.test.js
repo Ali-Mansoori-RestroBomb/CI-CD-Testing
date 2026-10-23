@@ -87,9 +87,25 @@ describe('staff-app token scope', () => {
       ['get', `/api/v1/restaurants/${rid}/hr/attendance/2026-10-01`],
       ['patch', `/api/v1/restaurants/${rid}/hr/attendance/2026-10-01`],
       ['post', '/api/v1/restaurants/sessions/logout'],
-      ['get', '/api/v1/auth/me'],
     ]) {
       assert.equal((await hit(tok, m, p)).status, 200, `${m} ${p}`);
+    }
+  });
+
+  test('the sessions allowance is exactly logout — nothing else mounted under restaurants/sessions', async () => {
+    const tok = await login({ client: 'staff_app' });
+    for (const [m, p] of [
+      ['post', '/api/v1/restaurants/sessions/offline/replay'],
+      ['get', '/api/v1/restaurants/sessions'],
+      ['get', '/api/v1/restaurants/sessions/logout/extra'],
+      ['get', '/api/v1/auth/me'],
+      ['get', '/api/v1/auth/socket-token'],
+    ]) {
+      assert.equal((await hit(tok, m, p)).status, 403, `${m} ${p}`);
+    }
+    // case-insensitive, query-stripped, trailing-slash tolerant
+    for (const p of ['/api/v1/restaurants/Sessions/Logout/', '/api/v1/restaurants/sessions/logout?x=1']) {
+      assert.equal((await hit(tok, 'post', p)).status, 200, p);
     }
   });
 
@@ -97,5 +113,7 @@ describe('staff-app token scope', () => {
     const tok = await login();
     assert.equal((await hit(tok, 'get', `/api/v1/restaurants/${rid}/orders`)).status, 200);
     assert.equal((await hit(tok, 'get', `/api/v1/restaurants/${rid}/hr/people`)).status, 200);
+    assert.equal((await hit(tok, 'post', '/api/v1/restaurants/sessions/offline/replay')).status, 200);
+    assert.equal((await hit(tok, 'get', '/api/v1/auth/me')).status, 200);
   });
 });

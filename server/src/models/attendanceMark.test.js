@@ -62,7 +62,7 @@ describe('AttendanceMark', () => {
   }
 
   test('MARK_VERDICTS is exactly the verdicts a mark can carry', () => {
-    assert.deepEqual(MARK_VERDICTS, ['ok', 'outside_fence', 'no_location', 'mock_location']);
+    assert.deepEqual(MARK_VERDICTS, ['ok', 'outside_fence', 'no_location', 'mock_location', 'low_accuracy']);
   });
 
   test('the selfie index is a partial filter, not sparse — a null key must not be indexed', () => {
