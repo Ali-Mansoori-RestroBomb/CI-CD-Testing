@@ -38,6 +38,23 @@ function notOpen(occ) {
   return httpError(409, `Already marked paid by ${occ?.paid?.byName || 'someone'}`);
 }
 
+/**
+ * The live Expense that THIS payment made for `occ`, found from the Expense
+ * side (Expense.billOccurrenceId) — for when the paid.expenseId link write was
+ * lost. Only an Expense created at or after the claim counts: an earlier
+ * payment's rejected (not voided) row also names this occurrence, and must
+ * never be mistaken for this one.
+ */
+async function expenseOfClaim(occId, restaurantId, claimedAt) {
+  if (!claimedAt) return null;
+  return Expense.findOne({
+    billOccurrenceId: occId,
+    restaurantId,
+    'voided.isVoided': { $ne: true },
+    createdAt: { $gte: claimedAt },
+  }).sort({ createdAt: -1 }).lean();
+}
+
 /** Stop the bill's reminders: resolve its open due / overdue notifications. Best-effort. */
 async function resolveReminders(io, restaurantId, occId) {
   try {
@@ -55,7 +72,11 @@ async function resolveReminders(io, restaurantId, occId) {
  * conditional update before the Expense exists, so of two simultaneous taps one
  * wins and the other gets 409 naming who paid. If creating the Expense then
  * throws, the claim is rolled back — filtered on `paid.expenseId: null`, so it
- * can only undo its own unfinished claim — and the bill can be paid again.
+ * can only undo its own unfinished claim — and the bill can be paid again;
+ * UNLESS this payment's Expense does exist (the throw came after the write),
+ * in which case the claim stays and is linked. If the link write itself is
+ * lost, markUnpaid and reopenForExpense find the Expense from its
+ * billOccurrenceId instead (expenseOfClaim).
  *
  * `todayYmd` is the outlet's BUSINESS date (billSchedule.businessToday) and
  * `timeZone` its settings.timezone: paid today → occurredAt is now, so cash
@@ -137,11 +158,20 @@ export async function markPaid(
       approvalOverride: via === 'chain' && canManage ? 'approved' : null,
     });
   } catch (err) {
-    await BillOccurrence.updateOne(
-      { _id: occId, status: 'paid', 'paid.expenseId': null },
-      { $set: { status: 'open' }, $unset: { paid: '' } }
-    ).catch((e) => console.error('[bills] claim rollback failed:', e.message));
-    throw err;
+    // The throw may have come AFTER the Expense was written (a lost reply).
+    // Rolling the claim back then would leave money recorded against an
+    // unpaid bill — so if this payment's Expense exists, keep the claim and
+    // link it below instead.
+    const made = await expenseOfClaim(occ._id, restaurantId, at).catch(() => null);
+    if (!made) {
+      await BillOccurrence.updateOne(
+        { _id: occId, status: 'paid', 'paid.expenseId': null },
+        { $set: { status: 'open' }, $unset: { paid: '' } }
+      ).catch((e) => console.error('[bills] claim rollback failed:', e.message));
+      throw err;
+    }
+    console.error('[bills] expense create threw after writing; linking it:', err.message);
+    expense = made;
   }
 
   const occurrence = await BillOccurrence.findOneAndUpdate(
@@ -165,8 +195,11 @@ export async function markUnpaid({ occId, restaurantId, actor = {} }) {
   const occ = await BillOccurrence.findOne({ _id: occId, restaurantId }).lean();
   if (!occ) throw httpError(404, 'Bill occurrence not found');
   if (occ.status !== 'paid') throw httpError(409, 'Only a paid bill can be marked unpaid');
-  // expenseId null = a payment still being recorded (or one whose claim is about to roll back).
-  const expenseId = occ.paid?.expenseId;
+  // expenseId null = a payment still being recorded (or one whose claim is
+  // about to roll back) — or an orphan whose link write was lost, which the
+  // Expense side still names (expenseOfClaim).
+  const linked = occ.paid?.expenseId || null;
+  const expenseId = linked || (await expenseOfClaim(occ._id, restaurantId, occ.paid?.at))?._id;
   if (!expenseId) throw httpError(409, 'This payment is still being recorded — try again in a moment');
 
   try {
@@ -183,7 +216,7 @@ export async function markUnpaid({ occId, restaurantId, actor = {} }) {
   }
 
   const reopened = await BillOccurrence.findOneAndUpdate(
-    { _id: occId, restaurantId, status: 'paid', 'paid.expenseId': expenseId },
+    { _id: occId, restaurantId, status: 'paid', 'paid.expenseId': linked },
     {
       $set: { status: 'open' },
       $unset: { paid: '' },
@@ -226,10 +259,20 @@ export async function reopenForExpense(expenseId) {
     if (!expenseId || !mongoose.Types.ObjectId.isValid(String(expenseId))) return;
     // The expense names its occurrence (indexed); the occurrence must still
     // point at THIS expense — a later re-payment has its own.
-    const exp = await Expense.findById(expenseId).select('billOccurrenceId').lean();
+    // An orphan (link write lost, paid.expenseId null) also matches — but only
+    // if it was claimed no later than this expense was made, so voiding an OLD
+    // expense never reopens a newer payment that is still being recorded.
+    const exp = await Expense.findById(expenseId).select('billOccurrenceId createdAt').lean();
     if (!exp?.billOccurrenceId) return;
     await BillOccurrence.updateOne(
-      { _id: exp.billOccurrenceId, status: 'paid', 'paid.expenseId': exp._id },
+      {
+        _id: exp.billOccurrenceId,
+        status: 'paid',
+        $or: [
+          { 'paid.expenseId': exp._id },
+          { 'paid.expenseId': null, 'paid.at': { $lte: exp.createdAt } },
+        ],
+      },
       {
         $set: { status: 'open' },
         $unset: { paid: '' },

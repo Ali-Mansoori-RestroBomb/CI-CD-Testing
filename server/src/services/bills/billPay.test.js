@@ -288,3 +288,76 @@ describe('reopen hook', () => {
     assert.equal((await BillOccurrence.findById(occ._id).lean()).status, 'open');
   });
 });
+
+describe('orphaned link (Expense made, link write lost)', () => {
+  // The orphan: the claim and the Expense both landed, the paid.expenseId write did not.
+  const orphan = async (o = {}) => {
+    const r = await pay(o);
+    await BillOccurrence.updateOne({ _id: occ._id }, { $set: { 'paid.expenseId': null } });
+    return r.expense;
+  };
+
+  it('markUnpaid falls back to the expense that names this occurrence', async () => {
+    const expense = await orphan();
+    const row = await svc.markUnpaid({ occId: occ._id, restaurantId: rid, actor: owner });
+    assert.equal(row.status, 'open');
+    assert.equal((await Expense.findById(expense._id).lean()).voided.isVoided, true);
+  });
+
+  it('voiding the expense from the Expenses page reopens the occurrence', async () => {
+    const expense = await orphan();
+    const res = mockRes();
+    await expensesCtl.voidExpense({
+      params: { restaurantId: String(rid), id: String(expense._id) }, body: { reason: 'wrong' },
+      user: { id: owner.id, role: 'owner', name: 'Owner O', restaurantId: String(rid) },
+    }, res, fail);
+    assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+    const row = await BillOccurrence.findById(occ._id).lean();
+    assert.equal(row.status, 'open');
+    assert.equal(row.history.at(-1).action, 'reopened');
+  });
+
+  it('markPaid: Expense created, then a later step throws → the claim is kept and linked, not rolled back', async () => {
+    const { createExpenseRecord } = await import('../expenseCreate.service.js');
+    const lostReply = async (args) => { await createExpenseRecord(args); throw new Error('lost reply'); };
+    const { occurrence, expense } = await svc.markPaid({
+      occId: occ._id, restaurantId: rid, actor: owner, via: 'outlet', canManage: false,
+      input: baseInput(), todayYmd: TODAY, io: null,
+    }, { createExpense: lostReply });
+    assert.equal(await Expense.countDocuments({ billOccurrenceId: occ._id }), 1);
+    assert.equal(occurrence.status, 'paid');
+    assert.equal(String(occurrence.paid.expenseId), String(expense._id));
+  });
+
+  it("an earlier payment's rejected expense is not mistaken for this one", async () => {
+    // Paid by a manager, rejected by the owner: the bill reopens, the rejected row stays.
+    const { expense: old } = await pay({ actor: manager });
+    const res = mockRes();
+    await expensesCtl.rejectExpense({
+      params: { restaurantId: String(rid), id: String(old._id) }, body: {},
+      user: { id: owner.id, role: 'owner', name: 'Owner O', restaurantId: String(rid) },
+    }, res, fail);
+    assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+    assert.equal((await BillOccurrence.findById(occ._id).lean()).status, 'open');
+
+    // A new attempt fails before any Expense exists → rolled back as before.
+    const boom = async () => { throw new Error('disk on fire'); };
+    await assert.rejects(svc.markPaid({
+      occId: occ._id, restaurantId: rid, actor: owner, via: 'outlet', canManage: false,
+      input: baseInput(), todayYmd: TODAY, io: null,
+    }, { createExpense: boom }), /disk on fire/);
+    assert.equal((await BillOccurrence.findById(occ._id).lean()).status, 'open');
+  });
+
+  it('voiding an OLD expense never reopens a payment still being recorded', async () => {
+    const { expense: old } = await pay();
+    await svc.markUnpaid({ occId: occ._id, restaurantId: rid, actor: owner }); // old is voided, bill open
+    // A new claim in flight: paid, expense not created yet.
+    await BillOccurrence.updateOne({ _id: occ._id }, {
+      $set: { status: 'paid', paid: { at: new Date(Date.now() + 1000), byName: 'Owner O', amount: 4200, mode: 'upi', expenseId: null, via: 'outlet' } },
+    });
+    await svc.reopenForExpense(old._id);
+    assert.equal((await BillOccurrence.findById(occ._id).lean()).status, 'paid');
+    await assert.rejects(svc.markUnpaid({ occId: occ._id, restaurantId: rid, actor: owner }), (e) => e.status === 409);
+  });
+});
