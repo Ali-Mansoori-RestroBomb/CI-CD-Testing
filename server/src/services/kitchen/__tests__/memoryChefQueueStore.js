@@ -8,14 +8,14 @@ export function createMemoryChefQueueStore({ beforeMark = async () => {} } = {})
   const rows = [];
   let n = 0;
   const OPEN = new Set(['waiting', 'in_progress']);
-  const copy = (r) => (r ? { ...r, items: r.items.map((i) => ({ ...i })) } : null);
+  const copy = (r) => (r ? { ...r, items: r.items.map((i) => ({ ...i })), itemIds: [...(r.itemIds || [])] } : null);
   const bySeq = (a, b) => a.seq - b.seq || a._n - b._n;
 
   return {
     rows,
     async insertWaiting(e) {
       if (rows.some((r) => r.restaurantId === e.restaurantId && r.orderId === e.orderId && r.stationName === e.stationName)) return false;
-      rows.push({ ...e, id: `q${++n}`, _n: n, state: 'waiting', startedAt: null, closedAt: null });
+      rows.push({ ...e, itemIds: [...(e.itemIds || [])], id: `q${++n}`, _n: n, state: 'waiting', startedAt: null, closedAt: null });
       return true;
     },
     async findInProgress(restaurantId, chefId) {
