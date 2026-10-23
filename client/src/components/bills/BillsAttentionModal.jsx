@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuthStore } from '../../store/authStore.js';
 import { useRestaurant } from '../../context/RestaurantContext.jsx';
 import { canAccessNavPath } from '../../config/modules.js';
@@ -8,22 +8,19 @@ import Badge from '../ui/Badge.jsx';
 import OccurrenceSheet from '../../pages/owner/bills/OccurrenceSheet.jsx';
 import { STATE_LABEL, STATE_VARIANT, dueText, inr } from '../../pages/owner/bills/billState.js';
 
-const SNOOZE_KEY = 'rb-bills-popup-snoozed';
 const TITLE_ID = 'bills-attention-title';
 
-// sessionStorage can throw (private mode, blocked site data); the popup then
-// still works, it just can't stay snoozed across a reload.
-function isSnoozed() {
-  try { return !!sessionStorage.getItem(SNOOZE_KEY); } catch { return false; }
-}
-function snooze() {
-  try { sessionStorage.setItem(SNOOZE_KEY, '1'); } catch { /* ignore */ }
-}
+const dueLabel = (ymd) => {
+  const [y, m, d] = String(ymd || '').slice(0, 10).split('-').map(Number);
+  if (!y) return '';
+  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+};
 
 /**
  * Dashboard-only popup listing bills that are overdue or due within 3 days.
  * Owners, managers and custom roles holding the `bills` module see it, and only
- * on outlets with the utilityBills flag. "Remind me later" snoozes it for this tab.
+ * on outlets with the utilityBills flag. "Remind me later" hides it until the next dashboard open or reload
+ * (component state only, deliberately not persisted).
  */
 export default function BillsAttentionModal() {
   const user = useAuthStore((s) => s.user);
@@ -39,22 +36,26 @@ export default function BillsAttentionModal() {
   const [todayYmd, setTodayYmd] = useState(null);
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState(null);
+  const snoozed = useRef(false);
+  const panelRef = useRef(null);
 
   useEffect(() => {
-    if (!eligible || isSnoozed()) return undefined;
+    if (!eligible) return undefined;
     let live = true;
     billsAttention(rid)
       .then((res) => {
         if (!live) return;
         setRows(res?.rows || []);
         setTodayYmd(res?.todayYmd || null);
-        setOpen((res?.rows || []).length > 0);
+        setOpen((res?.rows || []).length > 0 && !snoozed.current);
       })
       .catch(() => {});
     return () => { live = false; };
   }, [eligible, rid]);
 
-  const later = useCallback(() => { snooze(); setSelected(null); setOpen(false); }, []);
+  const later = useCallback(() => { snoozed.current = true; setSelected(null); setOpen(false); }, []);
+
+  useEffect(() => { if (open && !selected) panelRef.current?.focus(); }, [open, selected]);
 
   useEffect(() => {
     if (!open || selected) return undefined;
@@ -85,23 +86,26 @@ export default function BillsAttentionModal() {
       .then((res) => {
         const fresh = res?.rows || [];
         setRows(fresh);
-        setOpen(fresh.length > 0);
+        if (res?.todayYmd) setTodayYmd(res.todayYmd);
+        setOpen(fresh.length > 0 && !snoozed.current);
       })
       .catch(() => {});
   };
 
   return (
     <>
-      <div className="fixed inset-0 z-40 bg-black/40" aria-hidden onClick={later} />
-      <div className="fixed inset-0 z-40 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby={TITLE_ID}>
-        <div className="max-h-[85vh] w-full max-w-md overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl">
+      <div
+        className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4"
+        onClick={(e) => { if (e.target === e.currentTarget) later(); }}
+        role="dialog" aria-modal="true" aria-labelledby={TITLE_ID}>
+        <div ref={panelRef} tabIndex={-1} className="max-h-[85vh] w-full outline-none max-w-md overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl">
           <h2 id={TITLE_ID} className="text-base font-bold text-gray-900">Bills need attention</h2>
           <ul className="mt-3 divide-y divide-gray-100">
             {sorted.map((r) => (
               <li key={r._id} data-bill-row={r.billName} className="flex items-center justify-between gap-3 py-3">
                 <div className="min-w-0">
                   <p className="truncate text-sm font-semibold text-gray-900">{r.billName}</p>
-                  <p className="text-xs text-gray-500">{inr(r.amount)}{dueText(r, todayYmd) ? ` · ${dueText(r, todayYmd)}` : ''}</p>
+                  <p className="text-xs text-gray-500">{[inr(r.amount), dueLabel(r.dueDate), dueText(r, todayYmd)].filter(Boolean).join(' · ')}</p>
                   <Badge variant={STATE_VARIANT[r.state] || 'neutral'}>{STATE_LABEL[r.state] || r.state}</Badge>
                 </div>
                 <Button onClick={() => setSelected(r)}>Mark paid</Button>

@@ -21,7 +21,6 @@ const overdue = row({ _id: 'O2', billId: 'B2', dueDate: '2026-10-20', amount: 12
 
 beforeEach(() => {
   vi.clearAllMocks();
-  sessionStorage.clear();
   state.user = { id: 'U1', restaurantId: 'rest1', role: 'owner' };
   state.restaurant = { flags: { utilityBills: true } };
 });
@@ -44,12 +43,37 @@ describe('BillsAttentionModal', () => {
     expect(screen.getByText(/Due in 1 day/)).toBeInTheDocument();
   });
 
-  test('Remind me later closes and snoozes for this tab', async () => {
+  test('Remind me later closes; a fresh mount shows it again', async () => {
     billsApi.billsAttention.mockResolvedValue({ rows: [row()], todayYmd: today });
-    render(<BillsAttentionModal />);
+    const { unmount } = render(<BillsAttentionModal />);
     await userEvent.click(await screen.findByRole('button', { name: 'Remind me later' }));
     expect(screen.queryByRole('dialog')).toBeNull();
-    expect(sessionStorage.getItem('rb-bills-popup-snoozed')).toBeTruthy();
+    unmount();
+    render(<BillsAttentionModal />);
+    expect(await screen.findByRole('dialog', { name: 'Bills need attention' })).toBeInTheDocument();
+  });
+
+  test('clicking outside the panel snoozes; shows the due date; dialog takes focus', async () => {
+    billsApi.billsAttention.mockResolvedValue({ rows: [overdue], todayYmd: today });
+    render(<BillsAttentionModal />);
+    const dialog = await screen.findByRole('dialog');
+    expect(screen.getByText(/20 Oct · 3 days overdue/)).toBeInTheDocument();
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    await userEvent.click(dialog);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  test('marking one of two rows paid keeps the other', async () => {
+    billsApi.billsAttention.mockResolvedValueOnce({ rows: [row(), overdue], todayYmd: today }).mockResolvedValue({ rows: [row()], todayYmd: today });
+    occApi.payOccurrence.mockResolvedValue({});
+    render(<BillsAttentionModal />);
+    const li = (await screen.findByText('Shop rent')).closest('li');
+    await userEvent.click(within(li).getByRole('button', { name: 'Mark paid' }));
+    const sheet = await screen.findByRole('dialog', { name: 'Shop rent' });
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Mark paid' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Confirm payment' }));
+    await waitFor(() => expect(screen.queryByText('Shop rent')).toBeNull());
+    expect(screen.getByText('Electricity')).toBeInTheDocument();
   });
 
   test('Escape acts like Remind me later', async () => {
@@ -58,22 +82,6 @@ describe('BillsAttentionModal', () => {
     await screen.findByRole('dialog');
     await userEvent.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).toBeNull();
-  });
-
-  test('snoozed tab does not fetch', async () => {
-    sessionStorage.setItem('rb-bills-popup-snoozed', '1');
-    render(<BillsAttentionModal />);
-    expect(billsApi.billsAttention).not.toHaveBeenCalled();
-  });
-
-  test('still works when sessionStorage throws', async () => {
-    billsApi.billsAttention.mockResolvedValue({ rows: [row()], todayYmd: today });
-    const g = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('denied'); });
-    const s = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('denied'); });
-    render(<BillsAttentionModal />);
-    await userEvent.click(await screen.findByRole('button', { name: 'Remind me later' }));
-    expect(screen.queryByRole('dialog', { name: 'Bills need attention' })).toBeNull();
-    g.mockRestore(); s.mockRestore();
   });
 
   test('flag off: no fetch', async () => {
