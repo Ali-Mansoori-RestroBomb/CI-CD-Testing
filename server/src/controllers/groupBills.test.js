@@ -48,7 +48,7 @@ describe('chain bills routes', () => {
   async function mkBill(rest, over = {}) {
     return M.UtilityBill.create({
       restaurantId: rest._id, name: 'Electricity', kind: 'electricity', cycle: 'monthly', dueDay: 5,
-      usualAmount: 9000, expenseCategoryId: utilCat._id, ...over,
+      usualAmount: 9000, expenseCategoryId: utilCat._id, startsOn: '2020-01-01', ...over,
     });
   }
   async function mkOpenOcc(rest, bill) {

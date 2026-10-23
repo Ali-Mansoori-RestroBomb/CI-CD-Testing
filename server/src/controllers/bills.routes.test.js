@@ -37,7 +37,7 @@ describe('outlet bills routes', () => {
   async function mkBill(rest, over = {}) {
     return M.UtilityBill.create({
       restaurantId: rest._id, name: 'Electricity', kind: 'electricity', cycle: 'monthly', dueDay: 5,
-      usualAmount: 4200, expenseCategoryId: utilCat._id, ...over,
+      usualAmount: 4200, expenseCategoryId: utilCat._id, startsOn: '2020-01-01', ...over,
     });
   }
   async function mkOpenOcc(rest, bill) {
@@ -288,6 +288,19 @@ describe('outlet bills routes', () => {
       assert.equal(res.status, 200, JSON.stringify(res.body));
       const at = new Date(res.body.expense.occurredAt).getTime();
       assert.ok(at >= before - 1000 && at <= Date.now() + 1000, new Date(at).toISOString());
+    });
+
+    test('a new template starts today: its first occurrence is never already overdue', async () => {
+      const t = today();
+      const res = await request(app).post(u(r1._id, '/templates')).set(auth(ownerTok))
+        .send({ ...rentBody, dueDay: 1 });
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      assert.equal(res.body.bill.startsOn, t);
+      const list = await request(app).get(u(r1._id)).set(auth(ownerTok));
+      assert.equal(list.status, 200);
+      const due = list.body.occurrences.map((o) => o.dueDate);
+      assert.ok(due.every((d) => d >= t), due.join());
+      if (t.slice(8) !== '01') assert.ok(!due.some((d) => d.startsWith(t.slice(0, 7))), 'no current-month row');
     });
 
     test('GET /bills rejects a malformed period', async () => {

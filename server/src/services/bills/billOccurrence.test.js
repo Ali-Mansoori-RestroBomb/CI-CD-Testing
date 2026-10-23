@@ -10,7 +10,7 @@ const actor = { id: new mongoose.Types.ObjectId(), name: 'Owner', role: 'owner' 
 
 const mkBill = (o = {}) => UtilityBill.create({
   restaurantId: rid, name: 'Rent', kind: 'rent', cycle: 'monthly', dueDay: 5,
-  usualAmount: 4200, expenseCategoryId: cat, ...o,
+  usualAmount: 4200, expenseCategoryId: cat, startsOn: '2026-01-01', ...o,
 });
 
 before(async () => {
@@ -53,6 +53,30 @@ describe('ensureOccurrences', () => {
     const r = await Promise.all([svc.ensureOccurrences(rid, '2026-10-23'), svc.ensureOccurrences(rid, '2026-10-23')]);
     assert.equal(r[0] + r[1], 2);
     assert.equal(await BillOccurrence.countDocuments({}), 2);
+  });
+});
+
+describe('ensureOccurrences — never before the bill existed', () => {
+  it('created on the 23rd with due day 5: no current-month occurrence, next month exists', async () => {
+    await mkBill({ startsOn: '2026-10-23' });
+    assert.equal(await svc.ensureOccurrences(rid, '2026-10-23'), 1);
+    const rows = await BillOccurrence.find({}).lean();
+    assert.deepEqual(rows.map((r) => r.periodKey), ['2026-11']);
+  });
+  it('created on the 2nd with due day 5: current month exists', async () => {
+    await mkBill({ startsOn: '2026-10-02' });
+    assert.equal(await svc.ensureOccurrences(rid, '2026-10-23'), 2);
+  });
+  it('created on the due day itself: that month exists', async () => {
+    await mkBill({ startsOn: '2026-10-05' });
+    assert.equal(await svc.ensureOccurrences(rid, '2026-10-23'), 2);
+  });
+  it('a row with no startsOn falls back to createdAt in the outlet timezone', async () => {
+    const b = await mkBill({ startsOn: undefined });
+    // 2026-10-22T19:00Z is already the 23rd in IST.
+    await UtilityBill.collection.updateOne({ _id: b._id }, { $unset: { startsOn: '' }, $set: { createdAt: new Date('2026-10-22T19:00:00Z') } });
+    assert.equal(await svc.ensureOccurrences(rid, '2026-10-23'), 1);
+    assert.deepEqual((await BillOccurrence.find({}).lean()).map((r) => r.periodKey), ['2026-11']);
   });
 });
 

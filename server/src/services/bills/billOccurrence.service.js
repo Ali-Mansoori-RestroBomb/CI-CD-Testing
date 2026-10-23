@@ -3,27 +3,47 @@
 import UtilityBill from '../../models/UtilityBill.js';
 import BillOccurrence from '../../models/BillOccurrence.js';
 import Expense from '../../models/Expense.js';
-import { fallsInPeriod, dueDateFor, periodsAround, displayState } from './billSchedule.js';
+import Restaurant from '../../models/Restaurant.js';
+import { fallsInPeriod, dueDateFor, periodsAround, displayState, localNow } from './billSchedule.js';
 
 const httpError = (status, message) => Object.assign(new Error(message), { status });
 const YMD_RE = /^\d{4}-\d{2}-\d{2}$/;
 
+/** The day a bill starts: its `startsOn`, else its createdAt in the outlet's timezone. */
+async function startsOnOf(bill, tzOf) {
+  if (bill.startsOn) return bill.startsOn;
+  if (!bill.createdAt) return null;
+  return localNow(await tzOf(), new Date(bill.createdAt)).ymd;
+}
+
 /** Upsert the occurrences for this/next period of every live bill. Returns the
- *  number inserted. $setOnInsert keeps edits and paid state untouched. */
+ *  number inserted. $setOnInsert keeps edits and paid state untouched. A due
+ *  date before the bill's start day is never generated (see UtilityBill.startsOn). */
 export async function ensureOccurrences(restaurantId, todayYmd) {
   const bills = await UtilityBill.find({ restaurantId, archived: false }).lean();
   const periods = periodsAround(todayYmd);
+  let tz;
+  const tzOf = async () => {
+    if (tz === undefined) {
+      const r = await Restaurant.findById(restaurantId).select('settings.timezone').lean();
+      tz = r?.settings?.timezone || 'Asia/Kolkata';
+    }
+    return tz;
+  };
   let inserted = 0;
   for (const bill of bills) {
+    const startsOn = await startsOnOf(bill, tzOf);
     for (const periodKey of periods) {
       if (!fallsInPeriod(bill, periodKey)) continue;
+      const dueDate = dueDateFor(bill.dueDay, periodKey);
+      if (startsOn && dueDate < startsOn) continue;
       try {
         const r = await BillOccurrence.updateOne(
           { billId: bill._id, periodKey },
           {
             $setOnInsert: {
               restaurantId,
-              dueDate: dueDateFor(bill.dueDay, periodKey),
+              dueDate,
               amount: bill.usualAmount ?? null,
             },
           },

@@ -6,7 +6,9 @@ import mongoose from 'mongoose';
 import UtilityBill, { BILL_KINDS, BILL_CYCLES } from '../../models/UtilityBill.js';
 import BillOccurrence from '../../models/BillOccurrence.js';
 import ExpenseCategory from '../../models/ExpenseCategory.js';
+import Restaurant from '../../models/Restaurant.js';
 import { applyTemplateChange } from './billOccurrence.service.js';
+import { businessToday } from './billSchedule.js';
 import { resolveByRef } from '../notification.service.js';
 
 export const MAX_AMOUNT = 10_000_000;
@@ -117,8 +119,11 @@ export async function createTemplate(restaurantId, input = {}, actor = {}) {
     ? await checkCategory(rid, input.expenseCategoryId)
     : await defaultCategory(fields.kind);
   const stamp = stampOf(actor);
+  // The first occurrence is never due before today (UtilityBill.startsOn).
+  const outlet = await Restaurant.findById(rid).select('settings.timezone settings.businessDayStart').lean();
   return UtilityBill.create({
-    ...fields, restaurantId: rid, expenseCategoryId, archived: false, createdBy: stamp, updatedBy: stamp,
+    ...fields, restaurantId: rid, expenseCategoryId, archived: false, startsOn: businessToday(outlet),
+    createdBy: stamp, updatedBy: stamp,
   });
 }
 
