@@ -52,6 +52,8 @@ const AUTH_ANSWER_401 = [
   '/auth/reset-password',
   '/auth/me',
   '/sessions/logout',
+  // The staff app has its own sign-in; a dead session there shows ITS login, never the dashboard's.
+  '/staff-app/',
 ];
 
 export const isAuthAnswer401 = (url = '') => AUTH_ANSWER_401.some((p) => url.includes(p));

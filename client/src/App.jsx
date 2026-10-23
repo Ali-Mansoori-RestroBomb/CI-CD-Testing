@@ -136,6 +136,7 @@ const GroupBranches = lazy(() => import('./pages/group/GroupBranches.jsx'));
 const GroupTeamPage = lazy(() => import('./pages/group/GroupTeamPage.jsx'));
 const GroupHistoryPage = lazy(() => import('./pages/group/GroupHistoryPage.jsx'));
 const KioskPage = lazy(() => import('./pages/kiosk/KioskPage.jsx'));
+const StaffAppRoutes = lazy(() => import('./pages/staffApp/StaffAppRoutes.jsx'));
 
 /**
  * An outlet on printed tickets has no board. /kitchen still resolves — it is
@@ -210,6 +211,9 @@ function App() {
         {/* HR self-marking kiosk — a paired counter tablet, no staff session, no
             dashboard chrome. Carries a device token (see api/hrKiosk.js), not a JWT. */}
         <Route path="/hr/kiosk" element={<KioskPage />} />
+        {/* Staff app screens (loaded by the Android shell) — own cookie session via GET /me,
+            no dashboard chrome and no dashboard auth store. */}
+        <Route path="/staff-app/*" element={<Suspense fallback={<PageLoader />}><StaffAppRoutes /></Suspense>} />
         {/* Group owner consolidated dashboard — cookie-based session, outside OwnerLayout */}
         <Route path="/group" element={<GroupLayout />}>
           <Route index element={<Suspense fallback={<PageLoader />}><GroupHome /></Suspense>} />
