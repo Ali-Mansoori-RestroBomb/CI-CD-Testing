@@ -14,6 +14,8 @@ const NOTIF_TYPES = [
   'ops_case_pending_owner',
   // An Ops item went overdue and no manager is on duty to chase it: owner only.
   'ops_overdue',
+  // A staff-app leave/advance request nobody can decide: the outlet has no active manager. Owner only.
+  'staff_request',
 ];
 
 const NotificationSchema = new mongoose.Schema({

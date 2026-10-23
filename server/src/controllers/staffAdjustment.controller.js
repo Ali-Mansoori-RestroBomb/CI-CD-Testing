@@ -3,6 +3,7 @@ import Staff from '../models/Staff.js';
 import StaffAdjustment, { RECORDABLE_KINDS, RECORDABLE_PAYMENT_MODES } from '../models/StaffAdjustment.js';
 import { computeBalances } from '../services/adjustmentBalance.service.js';
 import { withLedgerLock } from '../services/ledgerLock.service.js';
+import { notifyDecision } from '../services/staffRequestNotify.service.js';
 
 function assertRestaurantMatch(req) {
   const { restaurantId } = req.params;
@@ -218,6 +219,11 @@ async function ownerOfRow(req) {
   return { restaurantId, head };
 }
 
+/** The owner's decision on an advance the staff app asked for goes back to the asker. Never throws. */
+const notifyAdvanceOutcome = (adj, title) => (adj?.advanceRequestId
+  ? notifyDecision({ restaurantId: adj.restaurantId, staffId: adj.staffId, kind: 'advance', requestId: adj.advanceRequestId, title })
+  : undefined);
+
 export async function approveAdjustment(req, res, next) {
   try {
     const { restaurantId, head } = await ownerOfRow(req);
@@ -276,6 +282,7 @@ export async function approveAdjustment(req, res, next) {
       );
       if (!updated) return res.status(409).json({ error: 'This adjustment is no longer pending' });
 
+      await notifyAdvanceOutcome(updated, 'Advance approved');
       return res.json(updated.toObject());
     });
   } catch (err) {
@@ -318,6 +325,7 @@ export async function rejectAdjustment(req, res, next) {
     );
     if (!updated) return res.status(409).json({ error: 'This adjustment is no longer pending' });
 
+    await notifyAdvanceOutcome(updated, 'Advance rejected');
     return res.json(updated.toObject());
   } catch (err) {
     return respondToError(err, res, next);

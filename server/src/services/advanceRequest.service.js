@@ -4,6 +4,7 @@ import StaffAdjustment, { RECORDABLE_PAYMENT_MODES } from '../models/StaffAdjust
 import Staff from '../models/Staff.js';
 import { createAdjustment, AdjustmentInputError } from '../controllers/staffAdjustment.controller.js';
 import { fail, oid, assertDecidable } from './staffRequestCommon.js';
+import { notifyNewRequest, notifyDecision } from './staffRequestNotify.service.js';
 
 export const MAX_ADVANCE = 100000;
 
@@ -39,12 +40,15 @@ export async function createAdvanceRequest({ restaurantId, staffId, amount, reas
   if (text.length > 300) throw fail(400, 'Keep the reason under 300 characters');
   const waiting = fail(409, 'You already have an advance request waiting');
   if (await AdvanceRequest.exists({ restaurantId, staffId, status: 'pending' })) throw waiting;
+  let created;
   try {
-    return await AdvanceRequest.create({ restaurantId, staffId, amount, reason: text });
+    created = await AdvanceRequest.create({ restaurantId, staffId, amount, reason: text });
   } catch (err) {
     if (err?.code === 11000) throw waiting;   // the unique index caught a simultaneous second tap
     throw err;
   }
+  await notifyNewRequest({ restaurantId, staffId, kind: 'advance', requestId: created._id, summary: `advance of ${amount}` });
+  return created;
 }
 
 export async function listMine(restaurantId, staffId) {
@@ -66,7 +70,10 @@ export async function cancelMine({ restaurantId, staffId, requestId }) {
 
 export async function listForTeam(restaurantId, status = 'pending') {
   const filter = { restaurantId };
-  if (status !== 'all') filter.status = status;
+  if (status === 'pending') {
+    // An approval that did not finish (approved, no adjustment linked) stays on the queue so it can be retried.
+    filter.$or = [{ status: 'pending' }, { status: 'approved', adjustmentId: null }];
+  } else if (status !== 'all') filter.status = status;
   const rows = await AdvanceRequest.find(filter).sort({ createdAt: 1 }).limit(200).lean();
   const staff = await Staff.find({ _id: { $in: rows.map((r) => r.staffId) }, restaurantId }).select('name').lean();
   const names = new Map(staff.map((s) => [String(s._id), s.name || '']));
@@ -82,13 +89,14 @@ async function loadDecidable({ restaurantId, requestId, actor }) {
 }
 
 export async function rejectAdvance(requestId, actor, { restaurantId, note }) {
-  await loadDecidable({ restaurantId, requestId, actor });
+  const req = await loadDecidable({ restaurantId, requestId, actor });
   const done = await AdvanceRequest.findOneAndUpdate(
     { _id: requestId, restaurantId, status: 'pending' },
     { $set: { status: 'rejected', decidedBy: oid(actor.id), decidedAt: new Date(), decisionNote: String(note ?? '').trim().slice(0, 300) } },
     { new: true },
   ).lean();
   if (!done) throw fail(409, 'This request has already been decided');
+  await notifyDecision({ restaurantId, staffId: req.staffId, kind: 'advance', requestId, title: 'Advance rejected' });
   return { ...done, stage: 'rejected' };
 }
 
@@ -128,7 +136,7 @@ export async function approveAdvance(requestId, actor, { restaurantId, paymentMo
       adjustment = await createAdjustment({
         restaurantId, staffId: req.staffId, kind: 'advance', amount: req.amount, paymentMode,
         note: req.reason ? `Advance request: ${req.reason}` : 'Advance request',
-        actor: { id: actor.id, name: actor.name, role: 'manager' }, advanceRequestId: req._id,
+        actor: { id: actor.id, name: actor.name, role: actor.role === 'owner' ? 'owner' : 'manager' }, advanceRequestId: req._id,
       });
     } catch (err) {
       if (err?.code !== 11000) {
@@ -142,5 +150,11 @@ export async function approveAdvance(requestId, actor, { restaurantId, paymentMo
   const linked = await AdvanceRequest.findOneAndUpdate(
     { _id: requestId, restaurantId, adjustmentId: null }, { $set: { adjustmentId: adjustment._id } }, { new: true },
   ).lean() || await AdvanceRequest.findById(requestId).lean();
-  return { ...linked, stage: 'waiting_owner' };
+  // An owner's approval is final (their adjustment lands approved); a manager's waits for the owner.
+  const final = adjustment.approval?.status === 'approved';
+  await notifyDecision({
+    restaurantId, staffId: req.staffId, kind: 'advance', requestId,
+    title: final ? 'Advance approved' : 'Advance approved by manager — waiting for owner',
+  });
+  return { ...linked, stage: final ? 'approved' : 'waiting_owner' };
 }

@@ -7,6 +7,7 @@ import Staff from '../models/Staff.js';
 import { businessDateIST } from './drawerClose.service.js';
 import { buildPrefillEntries } from './attendancePrefill.service.js';
 import { fail, oid, assertDecidable } from './staffRequestCommon.js';
+import { notifyNewRequest, notifyDecision } from './staffRequestNotify.service.js';
 
 export const MAX_SPAN_DAYS = 31;
 export const MAX_DAYS_BACK = 7;
@@ -44,7 +45,12 @@ export async function createLeaveRequest({ restaurantId, staffId, fromYmd, toYmd
     fromYmd: { $lte: toYmd }, toYmd: { $gte: fromYmd },
   });
   if (clash) throw fail(409, 'You already asked for leave on these dates');
-  return LeaveRequest.create({ restaurantId, staffId, fromYmd, toYmd, leaveType, reason: text });
+  const created = await LeaveRequest.create({ restaurantId, staffId, fromYmd, toYmd, leaveType, reason: text });
+  await notifyNewRequest({
+    restaurantId, staffId, kind: 'leave', requestId: created._id,
+    summary: fromYmd === toYmd ? `leave on ${fromYmd}` : `leave ${fromYmd} to ${toYmd}`,
+  });
+  return created;
 }
 
 export const listMine = (restaurantId, staffId) =>
@@ -80,13 +86,14 @@ async function loadDecidable({ restaurantId, requestId, actor }) {
 }
 
 export async function rejectLeave(requestId, actor, { restaurantId, note }) {
-  await loadDecidable({ restaurantId, requestId, actor });
+  const req = await loadDecidable({ restaurantId, requestId, actor });
   const done = await LeaveRequest.findOneAndUpdate(
     { _id: requestId, restaurantId, status: 'pending' },
     { $set: { status: 'rejected', decidedBy: oid(actor.id), decidedAt: new Date(), decisionNote: String(note ?? '').trim().slice(0, 300) } },
     { new: true },
   ).lean();
   if (!done) throw fail(409, 'This request has already been decided');
+  await notifyDecision({ restaurantId, staffId: req.staffId, kind: 'leave', requestId, title: 'Leave rejected' });
   return done;
 }
 
@@ -159,6 +166,7 @@ export async function approveLeave(requestId, actor, { restaurantId, leavePaid }
     if (!pushed.matchedCount) lockedSkippedYmds.push(ymd);
   }
 
+  await notifyDecision({ restaurantId, staffId: req.staffId, kind: 'leave', requestId, title: 'Leave approved' });
   if (skippedYmds.length || lockedSkippedYmds.length) {
     return LeaveRequest.findByIdAndUpdate(requestId, { $set: { skippedYmds, lockedSkippedYmds } }, { new: true }).lean();
   }
