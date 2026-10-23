@@ -42,7 +42,7 @@ describe('staff app: request notifications and dashboard decisions', () => {
     app.use('/api/v1/restaurants', staffAppRoutes);
     app.use('/api/v1/restaurants', hrRoutes);
   });
-  after(async () => { notify.__setSender(); await mongoose.disconnect(); await mongoServer.stop(); });
+  after(async () => { notify.__setSender(); notify.__setFcmConfigured(); await mongoose.disconnect(); await mongoServer.stop(); });
 
   const makeRestaurant = async (flags = { staffApp: true, hrms: true }) => {
     ownerEmail = `o${Date.now()}${Math.random()}@x.com`;
@@ -58,6 +58,7 @@ describe('staff app: request notifications and dashboard decisions', () => {
     rid = await makeRestaurant();
     sent = [];
     notify.__setSender(async (restaurantId, staffIds, payload) => { sent.push({ restaurantId, staffIds: staffIds.map(String), ...payload }); return { sent: 1, removed: 0 }; });
+    notify.__setFcmConfigured(() => true);
   });
 
   const addPerson = async (name, { role = 'kitchen', isActive = true } = {}) => {
@@ -125,6 +126,34 @@ describe('staff app: request notifications and dashboard decisions', () => {
       assert.equal(sent[0].title, 'Advance request');
     });
 
+    describe('a push that reaches nobody falls back to the dashboard bell (R30)', () => {
+      const bell = () => Notification.findOne({ type: 'staff_request' }).lean();
+      test('FCM not configured: owner + manager bell', async () => {
+        await addPerson('asha'); await addPerson('mona', { role: 'manager' });
+        notify.__setFcmConfigured(() => false);
+        assert.equal((await leaveReq('asha')).status, 201);
+        assert.deepEqual((await bell()).audienceRoles, ['owner', 'manager']);
+      });
+      test('push sent to 0 phones: owner + manager bell', async () => {
+        await addPerson('asha'); await addPerson('mona', { role: 'manager' });
+        notify.__setSender(async () => ({ sent: 0, removed: 0 }));
+        assert.equal((await advReq('asha')).status, 201);
+        assert.deepEqual((await bell()).audienceRoles, ['owner', 'manager']);
+      });
+      test('push threw: owner + manager bell, request still 201', async () => {
+        await addPerson('asha'); await addPerson('mona', { role: 'manager' });
+        notify.__setSender(async () => { throw new Error('fcm down'); });
+        assert.equal((await leaveReq('asha')).status, 201);
+        assert.deepEqual((await bell()).audienceRoles, ['owner', 'manager']);
+      });
+      test('a manager asking: the bell is owner-only, never shown back to the requester', async () => {
+        await addPerson('mona', { role: 'manager' }); await addPerson('ravi', { role: 'manager' });
+        notify.__setSender(async () => ({ sent: 0, removed: 0 }));
+        assert.equal((await leaveReq('mona')).status, 201);
+        assert.deepEqual((await bell()).audienceRoles, ['owner']);
+      });
+    });
+
     test('a failing push never fails the request', async () => {
       await addPerson('asha');
       await addPerson('mona', { role: 'manager' });
@@ -136,6 +165,26 @@ describe('staff app: request notifications and dashboard decisions', () => {
   });
 
   describe('decisions go back to the requester', () => {
+    test('the owner approval push is sent after the ledger lease is released', async () => {
+      const LedgerLock = (await import('../models/LedgerLock.js')).default;
+      await addPerson('asha');
+      await addPerson('mona', { role: 'manager' });
+      const r1 = await advReq('asha');
+      assert.equal((await appPost('mona', `team/advance/${r1.body._id}/approve`)).status, 200);
+      const adj = await StaffAdjustment.findOne({ advanceRequestId: r1.body._id });
+      const leasesAtSend = [];
+      notify.__setSender(async (restaurantId, staffIds, payload) => {
+        leasesAtSend.push(await LedgerLock.countDocuments({}));
+        sent.push({ restaurantId, staffIds: staffIds.map(String), ...payload });
+        return { sent: 1, removed: 0 };
+      });
+      sent = [];
+      assert.equal((await ownerCall(adjCtrl.approveAdjustment, adj._id)).statusCode, 200);
+      await new Promise((r) => setTimeout(r, 200));
+      assert.equal(sent[0]?.title, 'Advance approved');
+      assert.deepEqual(leasesAtSend, [0]);
+    });
+
     test('leave approved / rejected', async () => {
       const asha = await addPerson('asha');
       await addPerson('mona', { role: 'manager' });
