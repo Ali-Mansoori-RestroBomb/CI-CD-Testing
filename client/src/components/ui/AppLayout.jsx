@@ -86,6 +86,7 @@ export const ICON_MAP = {
   '/hr/people': IconIdBadge,
   '/hr/adjustments': IconAdjustments,
   '/hr/requests': IconClipboardList,
+  '/bills': IconClipboardList,
   '/hr/payroll': IconPayroll,
   '/inventory': IconClipboardList,
   '/daily-stock': IconDailyRegister,
