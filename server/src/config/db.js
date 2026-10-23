@@ -5,6 +5,7 @@ import SupplierItem from '../models/v2/SupplierItem.js';
 import VoiceDraft from '../models/VoiceDraft.js';
 import VoiceTurn from '../models/VoiceTurn.js';
 import TtsClip from '../models/TtsClip.js';
+import ChefQueueEntry from '../models/ChefQueueEntry.js';
 import { ensureVoiceIndexes } from '../services/voice/draft/ensureVoiceIndexes.js';
 
 /** Driver compression options from MONGODB_COMPRESSORS (default: zlib). */
@@ -106,6 +107,13 @@ const connectDB = async () => {
     // missing index costs storage, never a wrong word in an earpiece.
     await TtsClip.createIndexes().catch((err) =>
       console.warn('Chotu TTS cache indexes could not be built (cache still works):', err.message));
+
+    // Chotu's per-chef queue (K1, #174): the one-in-progress-per-chef partial
+    // unique index is what makes two racing closes safe. Built explicitly for the
+    // autoIndex reason above. Not fatal: the queue ships dark and nothing on the
+    // launch path reads it.
+    await ChefQueueEntry.createIndexes().catch((err) =>
+      console.warn('Chotu chef-queue indexes could not be built (queue writes may race):', err.message));
   } catch (err) {
     console.error('MongoDB connection error:', err.message);
     process.exit(1);

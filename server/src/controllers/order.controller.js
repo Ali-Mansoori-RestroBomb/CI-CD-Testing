@@ -4042,6 +4042,11 @@ export async function settleCounterOrder(req, res, next) {
     // side-effects (the print-agent queue is async anyway) and must not block the response.
     res.status(200).json(order);
 
+    // K1 (#174): a settled counter order is finished with the kitchen. Soft, deferred.
+    import('../services/kitchen/closeQueueForBilling.js')
+      .then(({ closeQueueForBilling }) => closeQueueForBilling({ restaurantId, orderIds: [order._id] }))
+      .catch((e) => console.error('[chef-queue] could not close queue entries on billing:', e.message));
+
     // Tell OTHER staff boards (SpotMap/TableMap lanes on other tills) this order
     // is now paid — without this they only learn via the 30s fallback poll.
     // Best-effort and outside settleSideEffects so it fires whether or not

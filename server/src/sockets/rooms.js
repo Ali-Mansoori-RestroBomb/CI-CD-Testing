@@ -22,6 +22,8 @@
  */
 
 /** @param {string|import('mongoose').Types.ObjectId} rid */
+import { outcomeForStatus } from '../services/kitchen/chefQueue.js';
+
 export const restaurantRoom = (rid) => `restaurant:${rid}`;
 /** @param {string|import('mongoose').Types.ObjectId} rid */
 export const staffRoom = (rid) => `staff:${rid}`;
@@ -103,6 +105,9 @@ export function emitToBoards(io, rid, event, payload) {
   // Chotu can hear about ALL of them. It used to hang off emitOrderNew, which
   // nothing calls any more, so no real order ever opened a question.
   if (event === 'order:new') orderPunchedHook(rid, payload);
+  // K1 (#174): an order finished or cancelled anywhere — KDS tap, dashboard,
+  // aggregator, rider — takes its tickets off the chefs' queues.
+  if (event === 'order:updated') orderUpdatedHook(rid, payload);
 }
 
 /**
@@ -119,5 +124,31 @@ let orderPunchedHook = (rid, order) => {
 export function setOrderPunchedHookForTest(fn) {
   const prev = orderPunchedHook;
   orderPunchedHook = fn;
+  return prev;
+}
+
+/**
+ * Close the queue entries of an order that left the kitchen. Exported for its
+ * test. Payloads that are not an order with a finishing status (a table merge,
+ * an ETA tweak) return before any query.
+ */
+export async function closeQueueForUpdate(order, queue) {
+  const outcome = outcomeForStatus(order?.status);
+  if (!outcome || !order?._id) return 0;
+  return queue.closeOrder({ orderId: String(order._id) }, outcome);
+}
+
+/** Lazily loads the queue (it pulls in models). Fire-and-forget, like the punch hook. */
+let orderUpdatedHook = (rid, order) => {
+  if (!outcomeForStatus(order?.status) || !order?._id) return;
+  import('../services/kitchen/chefQueue.instance.js')
+    .then(({ getChefQueue }) => closeQueueForUpdate(order, getChefQueue()))
+    .catch(() => {});
+};
+
+/** Test seam: swap the order-updated hook. Returns the previous one. */
+export function setOrderUpdatedHookForTest(fn) {
+  const prev = orderUpdatedHook;
+  orderUpdatedHook = fn;
   return prev;
 }

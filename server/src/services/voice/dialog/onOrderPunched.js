@@ -1,4 +1,6 @@
 import Restaurant from '../../../models/Restaurant.js';
+import Order from '../../../models/Order.js';
+import { outcomeForStatus } from '../../kitchen/chefQueue.js';
 import { stationForItem } from '../../../utils/kotRouting.js';
 
 /**
@@ -11,29 +13,39 @@ import { stationForItem } from '../../../utils/kotRouting.js';
  * Everything here fails soft. This runs on the punch path, and an order must
  * never fail to reach the kitchen because a voice question could not be created.
  */
-export async function onOrderPunched(restaurantId, order) {
+export async function onOrderPunched(restaurantId, order, deps = {}) {
   if (!isCookableTicket(order)) return;
   try {
-    const r = await Restaurant.findById(restaurantId)
-      .select('flags.posVoiceSpine settings.kitchen.stations')
-      .lean();
+    const cfg = await loadPunchConfig(restaurantId);
     // Flag-gated: off everywhere until a store is switched on.
-    if (!r?.flags?.posVoiceSpine) return;
+    if (!cfg?.spineOn) return;
 
-    const stations = r.settings?.kitchen?.stations || [];
+    const { stations } = cfg;
     // With nobody assigned to any station there is no one to ask, so this is a
     // no-op rather than a stream of questions to the head chef.
     const staffed = stations.filter((s) => (s.staffIds || []).length);
     if (!staffed.length) return;
 
-    const { getSpine } = await import('./spine.instance.js');
+    // `deps.getSpine` is a test seam; production passes nothing.
+    const getSpine = deps.getSpine || (await import('./spine.instance.js')).getSpine;
     const spine = getSpine();
     if (!spine) return;
+
+    // K1 (#174): the queue rides on the ask — same chef, same ticket. Off, this
+    // is the launch path exactly as it was.
+    let queue = null;
+    if (cfg.queueOn) {
+      try {
+        queue = await (await import('../../kitchen/chefQueueLoader.js')).loadChefQueue();
+      } catch (err) {
+        console.error('[chef-queue] queue unavailable, asking without it:', err.message);
+      }
+    }
 
     const headChefId = String(staffed[0].staffIds[0]);
     const label = spokenOrderLabel(order);
     for (const t of kitchenTicketsFor(order, stations)) {
-      await spine.kitchen.onTicket({
+      const q = await spine.kitchen.onTicket({
         restaurantId: String(restaurantId),
         orderId: String(order._id),
         stationName: t.stationName,
@@ -42,10 +54,51 @@ export async function onOrderPunched(restaurantId, order) {
         label,
         headChefId,
       });
+      if (queue) {
+        await enqueueAsked({
+          restaurantId: String(restaurantId), orderId: String(order._id), ticket: t, label, askedOf: q?.askedOf,
+        }, queue);
+      }
     }
+    if (queue) await settleIfAlreadyClosed(order._id, queue);
   } catch (err) {
     console.error('[voice-dialog] could not open kitchen questions:', err.message);
   }
+}
+
+/** The punch path's one read of the restaurant. */
+export async function loadPunchConfig(restaurantId) {
+  const r = await Restaurant.findById(restaurantId)
+    .select('flags.posVoiceSpine flags.posVoiceKitchenQueue settings.kitchen.stations')
+    .lean();
+  if (!r) return null;
+  const spineOn = r.flags?.posVoiceSpine === true;
+  return {
+    spineOn,
+    // The spine picks the chef; with it off there is nobody to queue for.
+    queueOn: spineOn && r.flags?.posVoiceKitchenQueue === true,
+    stations: r.settings?.kitchen?.stations || [],
+  };
+}
+
+/** Put the ticket Chotu just asked about on the asked chef's queue. */
+export async function enqueueAsked({ restaurantId, orderId, ticket, label = null, askedOf }, queue) {
+  if (!askedOf) return false;
+  return queue.enqueue({
+    restaurantId, chefId: String(askedOf), orderId, stationName: ticket.stationName, items: ticket.items || [], label,
+  });
+}
+
+/**
+ * A KDS Ready tap can land between the punch and the enqueue above: the
+ * order:updated close finds nothing, then the enqueue leaves a row waiting
+ * forever. One status read after queueing closes that window.
+ */
+export async function settleIfAlreadyClosed(orderId, queue, OrderModel = Order) {
+  const o = await OrderModel.findById(orderId).select('status').lean();
+  const outcome = outcomeForStatus(o?.status);
+  if (!outcome) return 0;
+  return queue.closeOrder({ orderId: String(orderId) }, outcome);
 }
 
 /** Statuses the kitchen is not cooking yet (or ever) — no "ready hai kya?" for these. */

@@ -77,8 +77,20 @@ export function getSpine() {
  * asked, about a question we actually asked — this only performs the write, and
  * only forward: an order that a human already advanced is left alone.
  */
-async function applyStatusWrite({ intent, about, by = null }) {
+export async function applyStatusWrite({ intent, about, by = null }) {
   if (intent !== 'done' || !about?.orderId) return;
+  // K1 (#174): this station's chef is free to move on, whatever the other
+  // stations on the order are doing. Not flag-checked — with no row it is a
+  // no-op, and rows queued before a flag flip still drain.
+  if (about.stationName) {
+    try {
+      const { loadChefQueue } = await import('../../kitchen/chefQueueLoader.js');
+      await (await loadChefQueue()).closeStation({ orderId: about.orderId, stationName: about.stationName }, 'done');
+    } catch (err) {
+      // A queue that will not load must never stop the order going ready.
+      console.error('[chef-queue] could not close the station entry:', err.message);
+    }
+  }
   // One question per station. The order is ready when EVERY station has said so —
   // the tandoor answering does not make the dessert counter's kulfi ready.
   const stillOpen = await OpenQuestion.countDocuments({
