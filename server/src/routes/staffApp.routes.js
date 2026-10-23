@@ -4,6 +4,7 @@ import rateLimit from 'express-rate-limit';
 import { staffAppGate, requireTeamRole } from '../middleware/staffApp.middleware.js';
 import { requireActivePlan, requirePlanFeature } from '../middleware/planFeatures.js';
 import { requireHrFlag } from './hr.routes.js';
+import { requireOpsFlag } from './ops.routes.js';
 import * as staffApp from '../controllers/staffApp.controller.js';
 
 const router = express.Router();
@@ -30,5 +31,14 @@ router.post('/:restaurantId/staff-app/mark', ...hrGate(appMarkRateLimit), selfie
 router.post('/:restaurantId/staff-app/team/:staffId/mark', ...hrGate(requireTeamRole, appMarkRateLimit), selfieUpload.single('selfie'), staffApp.markForTeamMember);
 router.get('/:restaurantId/staff-app/consent', ...hrGate(), staffApp.getConsent);
 router.post('/:restaurantId/staff-app/consent', ...hrGate(), staffApp.acceptConsent);
+
+router.get('/:restaurantId/staff-app/me/today', ...hrGate(), staffApp.myToday);
+router.get('/:restaurantId/staff-app/me/attendance', ...hrGate(), staffApp.myAttendance);
+router.get('/:restaurantId/staff-app/me/money', ...hrGate(), staffApp.myMoney);
+router.get('/:restaurantId/staff-app/me/payslips', ...hrGate(), staffApp.myPayslips);
+router.get('/:restaurantId/staff-app/me/payslips/:runId', ...hrGate(), staffApp.myPayslip);
+router.get('/:restaurantId/staff-app/team/today', ...hrGate(requireTeamRole), staffApp.teamToday);
+// Ops, not HR: gated on flags.ops alone.
+router.get('/:restaurantId/staff-app/me/ops-score', ...staffAppGate(requireOpsFlag), staffApp.myOpsScore);
 
 export default router;

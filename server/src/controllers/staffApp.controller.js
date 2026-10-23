@@ -8,6 +8,8 @@ import DailyAttendance from '../models/DailyAttendance.js';
 import { timingFor } from '../services/attendanceTiming.service.js';
 import { businessDateIST } from '../services/drawerClose.service.js';
 import { recordMark, num, CONSENT_VERSION } from '../services/attendanceMarkCore.service.js';
+import * as reads from '../services/staffAppReads.service.js';
+import { generatePayslipPdf } from '../services/payslip.service.js';
 
 const DEFAULT_GRACE_MINUTES = 10;
 
@@ -185,4 +187,59 @@ export async function acceptConsent(req, res, next) {
     );
     res.json({ ok: true, consentVersion: CONSENT_VERSION });
   } catch (err) { next(err); }
+}
+
+// ---- Read side: every /me route derives the subject from req.user.id; a staffId in the query is never read. ----
+
+const readCtx = (req) => ({
+  restaurantId: req.params.restaurantId, staffId: req.user.id,
+  restaurant: req.staffAppRestaurant, ymd: businessDateIST(new Date()),
+});
+
+export async function myToday(req, res, next) {
+  try { res.json(await reads.myToday(readCtx(req))); } catch (err) { next(err); }
+}
+
+export async function myAttendance(req, res, next) {
+  try {
+    const ctx = readCtx(req);
+    const month = req.query.month == null ? ctx.ymd.slice(0, 7) : String(req.query.month);
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return res.status(400).json({ error: 'month must be YYYY-MM' });
+    res.json(await reads.myAttendance({ ...ctx, month, todayYmd: ctx.ymd }));
+  } catch (err) { next(err); }
+}
+
+export async function myMoney(req, res, next) {
+  try { res.json(await reads.myMoney(readCtx(req))); } catch (err) { next(err); }
+}
+
+export async function myPayslips(req, res, next) {
+  try { res.json(await reads.myPayslips(readCtx(req))); } catch (err) { next(err); }
+}
+
+export async function myPayslip(req, res, next) {
+  try {
+    const ctx = readCtx(req);
+    const found = await reads.myPayslipLine({ ...ctx, runId: req.params.runId });
+    if (!found) return res.status(404).json({ error: 'No payslip' });
+    const restaurant = await Restaurant.findById(ctx.restaurantId).select('name address gstin').lean();
+    const buffer = await generatePayslipPdf({ restaurant, period: found.run.period, line: found.line });
+    const stamp = `${found.run.period.year}-${String(found.run.period.month).padStart(2, '0')}`;
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="payslip-${stamp}.pdf"`);
+    res.send(buffer);
+  } catch (err) { next(err); }
+}
+
+export async function myOpsScore(req, res, next) {
+  try {
+    const raw = Number.parseInt(String(req.query.days ?? '30'), 10);
+    const days = Number.isFinite(raw) ? Math.min(Math.max(raw, 1), 365) : 30;
+    const ctx = readCtx(req);
+    res.json(await reads.myOpsScore({ ...ctx, days, todayYmd: ctx.ymd }));
+  } catch (err) { next(err); }
+}
+
+export async function teamToday(req, res, next) {
+  try { res.json(await reads.teamToday(readCtx(req))); } catch (err) { next(err); }
 }
