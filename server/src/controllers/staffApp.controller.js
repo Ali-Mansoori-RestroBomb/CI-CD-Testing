@@ -11,6 +11,7 @@ import { businessDateIST } from '../services/drawerClose.service.js';
 import { recordMark, num, CONSENT_VERSION } from '../services/attendanceMarkCore.service.js';
 import * as reads from '../services/staffAppReads.service.js';
 import * as leave from '../services/leaveRequest.service.js';
+import * as advance from '../services/advanceRequest.service.js';
 import { generatePayslipPdf } from '../services/payslip.service.js';
 
 const DEFAULT_GRACE_MINUTES = 10;
@@ -295,6 +296,51 @@ export async function approveLeaveRequest(req, res, next) {
 export async function rejectLeaveRequest(req, res, next) {
   try {
     res.json(await leave.rejectLeave(req.params.id, await actorOf(req), {
+      restaurantId: req.params.restaurantId, note: req.body?.note,
+    }));
+  } catch (err) { leaveErr(res, next)(err); }
+}
+
+// ---- Advance requests: same shape as leave. The asker is always req.user.id. ----
+
+export async function askAdvance(req, res, next) {
+  try {
+    const { amount, reason } = req.body || {};
+    res.status(201).json(await advance.createAdvanceRequest({
+      restaurantId: req.params.restaurantId, staffId: req.user.id, amount, reason,
+    }));
+  } catch (err) { leaveErr(res, next)(err); }
+}
+
+export async function myAdvance(req, res, next) {
+  try { res.json(await advance.listMine(req.params.restaurantId, req.user.id)); } catch (err) { next(err); }
+}
+
+export async function cancelAdvance(req, res, next) {
+  try {
+    res.json(await advance.cancelMine({ restaurantId: req.params.restaurantId, staffId: req.user.id, requestId: req.params.id }));
+  } catch (err) { leaveErr(res, next)(err); }
+}
+
+export async function teamAdvance(req, res, next) {
+  try {
+    const status = String(req.query.status || 'pending');
+    if (status !== 'all' && !REQUEST_STATUSES.includes(status)) return res.status(400).json({ error: 'Unknown status' });
+    res.json(await advance.listForTeam(req.params.restaurantId, status));
+  } catch (err) { next(err); }
+}
+
+export async function approveAdvanceRequest(req, res, next) {
+  try {
+    res.json(await advance.approveAdvance(req.params.id, await actorOf(req), {
+      restaurantId: req.params.restaurantId, paymentMode: req.body?.paymentMode,
+    }));
+  } catch (err) { leaveErr(res, next)(err); }
+}
+
+export async function rejectAdvanceRequest(req, res, next) {
+  try {
+    res.json(await advance.rejectAdvance(req.params.id, await actorOf(req), {
       restaurantId: req.params.restaurantId, note: req.body?.note,
     }));
   } catch (err) { leaveErr(res, next)(err); }

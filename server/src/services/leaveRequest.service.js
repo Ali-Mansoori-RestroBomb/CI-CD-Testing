@@ -6,13 +6,11 @@ import StaffEmployment from '../models/StaffEmployment.js';
 import Staff from '../models/Staff.js';
 import { businessDateIST } from './drawerClose.service.js';
 import { buildPrefillEntries } from './attendancePrefill.service.js';
+import { fail, oid, assertDecidable } from './staffRequestCommon.js';
 
 export const MAX_SPAN_DAYS = 31;
 export const MAX_DAYS_BACK = 7;
 const DAY_MS = 86400000;
-
-/** Errors the controller maps straight to a response: { status, body }. */
-const fail = (status, error, extra = {}) => Object.assign(new Error(error), { status, body: { error, ...extra } });
 
 const toMs = (ymd) => Date.parse(`${ymd}T00:00:00.000Z`);
 const markerOf = (ymd) => new Date(toMs(ymd));
@@ -30,8 +28,6 @@ export function datesInRange(fromYmd, toYmd) {
   for (let ms = toMs(fromYmd); ms <= toMs(toYmd); ms += DAY_MS) out.push(new Date(ms).toISOString().slice(0, 10));
   return out;
 }
-
-const oid = (v) => new mongoose.Types.ObjectId(String(v));
 
 export async function createLeaveRequest({ restaurantId, staffId, fromYmd, toYmd, leaveType, reason, now = new Date() }) {
   if (!isRealYmd(fromYmd) || !isRealYmd(toYmd)) throw fail(400, 'Pick real dates');
@@ -79,8 +75,7 @@ async function loadDecidable({ restaurantId, requestId, actor }) {
   if (!mongoose.isValidObjectId(requestId)) throw fail(404, 'Not found');
   const req = await LeaveRequest.findOne({ _id: requestId, restaurantId }).lean();
   if (!req) throw fail(404, 'Not found');
-  if (String(req.staffId) === String(actor.id)) throw fail(403, 'Someone else has to decide your own request');
-  if (req.status !== 'pending') throw fail(409, 'This request has already been decided');
+  assertDecidable(req, actor);
   return req;
 }
 

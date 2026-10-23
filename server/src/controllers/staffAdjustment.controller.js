@@ -42,90 +42,111 @@ function respondToError(err, res, next) {
 const rowsFor = (restaurantId, staffId) =>
   StaffAdjustment.find({ restaurantId, staffId }).lean();
 
+/** A refusal `createAdjustment` wants shown to the caller as-is (400 / 404). */
+export class AdjustmentInputError extends Error {
+  constructor(status, message) { super(message); this.name = 'AdjustmentInputError'; this.status = status; }
+}
+
+/**
+ * The one write path for a hand-recorded adjustment (`recordAdjustment` and the
+ * staff app's advance approval). `actor` is `{ id, name, role }`: an owner's
+ * row lands approved, anyone else's pending, and `recordedBy` is always the actor.
+ */
+export async function createAdjustment({ restaurantId, staffId, kind, amount, paymentMode, occurredAt, note, actor }) {
+  const isOwner = actor?.role === 'owner'; // fails CLOSED on a missing role
+
+  if (kind === 'penalty') {
+    throw new AdjustmentInputError(400, 'A penalty is system-generated and cannot be recorded by hand');
+  }
+  if (!RECORDABLE_KINDS.includes(kind)) {
+    throw new AdjustmentInputError(400, `kind must be one of ${RECORDABLE_KINDS.join(', ')}`);
+  }
+  if (!RECORDABLE_PAYMENT_MODES.includes(paymentMode)) {
+    throw new AdjustmentInputError(400, `paymentMode must be one of ${RECORDABLE_PAYMENT_MODES.join(', ')}`);
+  }
+  if (!Number.isFinite(amount) || amount <= 0) {
+    throw new AdjustmentInputError(400, 'amount must be greater than 0');
+  }
+
+  // Checked before the lookup, not left to Mongoose: an unusable id reaches
+  // the query as a CastError and surfaces as a 500 on a write endpoint that
+  // moves money. Same shape project A uses for joinedOn/exitedOn — name the
+  // field, refuse with 400.
+  if (!mongoose.Types.ObjectId.isValid(String(staffId))) {
+    throw new AdjustmentInputError(400, 'staffId must be a valid id');
+  }
+
+  // Scoped lookup — a staffId from another restaurant must not resolve. It
+  // is a TENANCY check, not an input guard: the id it is handed is already
+  // known to be well-formed (above), because on its own this lookup would
+  // happily run an operator object like `{ $ne: null }` as a query and
+  // match somebody arbitrary.
+  const person = await Staff.findOne({ _id: staffId, restaurantId }).select('_id').lean();
+  if (!person) throw new AdjustmentInputError(404, 'No such team member');
+
+  const write = async () => {
+    // A repayment bigger than the debt is a data-entry error. Refusing it
+    // surfaces the mistake; clamping it silently would hide one.
+    if (kind === 'repayment') {
+      const { advanceOutstanding } = computeBalances(await rowsFor(restaurantId, staffId));
+      if (amount > advanceOutstanding) {
+        throw new AdjustmentInputError(400, `Repayment exceeds the outstanding advance of ${advanceOutstanding}`);
+      }
+    }
+
+    const now = new Date();
+    return StaffAdjustment.create({
+      restaurantId,
+      staffId,
+      kind,
+      amount,
+      occurredAt: occurredAt ? new Date(occurredAt) : now,
+      paymentMode,
+      note: note ?? '',
+      // No sense queueing a request to the only person who can grant it.
+      approval: isOwner
+        ? { status: 'approved', by: actor?.id ?? null, byName: actor?.name || '', at: now, note: '' }
+        : { status: 'pending' },
+      // Attribution comes from the actor, so it is only ever a PERSON. When
+      // C3's pay run writes repayment rows server-side there is no actor
+      // and every one of them lands unattributed — the pay run has to pass a
+      // synthetic actor of its own (and stamp `payRunId`) rather than reuse
+      // this path as it stands.
+      recordedBy: { userId: actor?.id ?? null, name: actor?.name || '', role: actor?.role || '' },
+    });
+  };
+
+  /**
+   * Only a repayment needs the lease.
+   *
+   * An OWNER's row is written `approved` on arrival, so the guard above and
+   * the create below are the same read-verify-write the approval path
+   * performs — two of them interleaved both pass and the person ends up
+   * over-recovered, with no approval endpoint involved. An advance or an
+   * incentive is valid on its own terms and is left to run unqueued.
+   */
+  return kind === 'repayment'
+    ? withLedgerLock(restaurantId, staffId, write)
+    : write();
+}
+
 export async function recordAdjustment(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
-    const isOwner = req.user?.role === 'owner'; // fails CLOSED on a missing role
     const b = req.body || {};
-
-    if (b.kind === 'penalty') {
-      return res.status(400).json({ error: 'A penalty is system-generated and cannot be recorded by hand' });
-    }
-    if (!RECORDABLE_KINDS.includes(b.kind)) {
-      return res.status(400).json({ error: `kind must be one of ${RECORDABLE_KINDS.join(', ')}` });
-    }
-    if (!RECORDABLE_PAYMENT_MODES.includes(b.paymentMode)) {
-      return res.status(400).json({ error: `paymentMode must be one of ${RECORDABLE_PAYMENT_MODES.join(', ')}` });
-    }
-    if (!Number.isFinite(b.amount) || b.amount <= 0) {
-      return res.status(400).json({ error: 'amount must be greater than 0' });
-    }
-
-    // Checked before the lookup, not left to Mongoose: an unusable id reaches
-    // the query as a CastError and surfaces as a 500 on a write endpoint that
-    // moves money. Same shape project A uses for joinedOn/exitedOn — name the
-    // field, refuse with 400.
-    if (!mongoose.Types.ObjectId.isValid(String(b.staffId))) {
-      return res.status(400).json({ error: 'staffId must be a valid id' });
-    }
-
-    // Scoped lookup — a staffId from another restaurant must not resolve. It
-    // is a TENANCY check, not an input guard: the id it is handed is already
-    // known to be well-formed (above), because on its own this lookup would
-    // happily run an operator object like `{ $ne: null }` as a query and
-    // match somebody arbitrary.
-    const person = await Staff.findOne({ _id: b.staffId, restaurantId }).select('_id').lean();
-    if (!person) return res.status(404).json({ error: 'No such team member' });
-
-    const write = async () => {
-      // A repayment bigger than the debt is a data-entry error. Refusing it
-      // surfaces the mistake; clamping it silently would hide one.
-      if (b.kind === 'repayment') {
-        const { advanceOutstanding } = computeBalances(await rowsFor(restaurantId, b.staffId));
-        if (b.amount > advanceOutstanding) {
-          return res.status(400).json({
-            error: `Repayment exceeds the outstanding advance of ${advanceOutstanding}`,
-          });
-        }
-      }
-
-      const now = new Date();
-      const doc = await StaffAdjustment.create({
-        restaurantId,
-        staffId: b.staffId,
-        kind: b.kind,
-        amount: b.amount,
-        occurredAt: b.occurredAt ? new Date(b.occurredAt) : now,
-        paymentMode: b.paymentMode,
-        note: b.note ?? '',
-        // No sense queueing a request to the only person who can grant it.
-        approval: isOwner
-          ? { status: 'approved', by: req.user?.id ?? null, byName: req.user?.name || '', at: now, note: '' }
-          : { status: 'pending' },
-        // Attribution comes from the request, so it is only ever a PERSON. When
-        // C3's pay run writes repayment rows server-side there is no `req.user`
-        // and every one of them lands unattributed — the pay run has to pass a
-        // synthetic actor of its own (and stamp `payRunId`) rather than reuse
-        // this path as it stands.
-        recordedBy: { userId: req.user?.id ?? null, name: req.user?.name || '', role: req.user?.role || '' },
-      });
-
-      return res.json(doc.toObject());
-    };
-
-    /**
-     * Only a repayment needs the lease.
-     *
-     * An OWNER's row is written `approved` on arrival, so the guard above and
-     * the create below are the same read-verify-write the approval path
-     * performs — two of them interleaved both pass and the person ends up
-     * over-recovered, with no approval endpoint involved. An advance or an
-     * incentive is valid on its own terms and is left to run unqueued.
-     */
-    return b.kind === 'repayment'
-      ? await withLedgerLock(restaurantId, b.staffId, write)
-      : await write();
+    const doc = await createAdjustment({
+      restaurantId,
+      staffId: b.staffId,
+      kind: b.kind,
+      amount: b.amount,
+      paymentMode: b.paymentMode,
+      occurredAt: b.occurredAt,
+      note: b.note,
+      actor: { id: req.user?.id, name: req.user?.name, role: req.user?.role },
+    });
+    return res.json(doc.toObject());
   } catch (err) {
+    if (err instanceof AdjustmentInputError) return res.status(err.status).json({ error: err.message });
     return respondToError(err, res, next);
   }
 }

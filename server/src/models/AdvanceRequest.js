@@ -23,5 +23,7 @@ const AdvanceRequestSchema = new Schema(
 
 AdvanceRequestSchema.index({ restaurantId: 1, status: 1, createdAt: -1 });
 AdvanceRequestSchema.index({ restaurantId: 1, staffId: 1, createdAt: -1 });
+// One waiting request per person, enforced by the database so two taps cannot both land.
+AdvanceRequestSchema.index({ staffId: 1 }, { unique: true, partialFilterExpression: { status: 'pending' } });
 
 export default mongoose.model('AdvanceRequest', AdvanceRequestSchema);

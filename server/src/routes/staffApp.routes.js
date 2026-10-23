@@ -44,6 +44,12 @@ router.post('/:restaurantId/staff-app/me/leave/:id/cancel', ...hrGate(), staffAp
 router.get('/:restaurantId/staff-app/team/leave', ...hrGate(requireTeamRole), staffApp.teamLeave);
 router.post('/:restaurantId/staff-app/team/leave/:id/approve', ...hrGate(requireManagerRole), staffApp.approveLeaveRequest);
 router.post('/:restaurantId/staff-app/team/leave/:id/reject', ...hrGate(requireManagerRole), staffApp.rejectLeaveRequest);
+router.post('/:restaurantId/staff-app/me/advance', ...hrGate(), staffApp.askAdvance);
+router.get('/:restaurantId/staff-app/me/advance', ...hrGate(), staffApp.myAdvance);
+router.post('/:restaurantId/staff-app/me/advance/:id/cancel', ...hrGate(), staffApp.cancelAdvance);
+router.get('/:restaurantId/staff-app/team/advance', ...hrGate(requireTeamRole), staffApp.teamAdvance);
+router.post('/:restaurantId/staff-app/team/advance/:id/approve', ...hrGate(requireManagerRole), staffApp.approveAdvanceRequest);
+router.post('/:restaurantId/staff-app/team/advance/:id/reject', ...hrGate(requireManagerRole), staffApp.rejectAdvanceRequest);
 // Ops, not HR: gated on flags.ops alone.
 router.get('/:restaurantId/staff-app/me/ops-score', ...staffAppGate(requireOpsFlag), staffApp.myOpsScore);
 
