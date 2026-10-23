@@ -13,7 +13,7 @@ import { putPublicObject } from '../services/storage.service.js';
 import { dateRangeInTZ } from '../utils/dateRange.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
 import { isInventoryV2 } from '../services/v2/inventoryFlag.js';
-import { COST_HISTORY_LIMIT, COST_EPSILON } from './v2/purchaseReceive.controller.js';
+import { createExpenseRecord } from '../services/expenseCreate.service.js';
 import { isSupplierCredit } from '../services/supplierCredit/flag.js';
 import { releaseBill, trimBill, refreshStatuses, applyOutletAdvances } from '../services/supplierCredit/supplierCredit.service.js';
 
@@ -99,196 +99,18 @@ async function settleCreditAfterChange(before, after) {
 export async function createExpense(req, res, next) {
   try {
     const restaurantId = assertAccess(req);
-    const b = req.body || {};
-
-    const type = String(b.type || '');
-    if (!VALID_TYPES.includes(type)) return res.status(400).json({ error: 'Invalid type' });
-
-    // Optional stock-purchase lines: each is also added to inventory. Amount = sum of lines.
-    let inventoryItems = null;
-    let onV2 = false;
-    if (Array.isArray(b.inventoryItems) && b.inventoryItems.length) {
-      onV2 = await isInventoryV2(restaurantId);
-      if (type !== 'expense') return res.status(400).json({ error: 'Stock purchases must be type "expense"' });
-      const cleaned = [];
-      for (const it of b.inventoryItems) {
-        const q = Number(it.quantity), amt = Number(it.amount);
-        if (!it.ingredientId || !mongoose.Types.ObjectId.isValid(String(it.ingredientId)))
-          return res.status(400).json({ error: 'Each stock line needs a valid ingredient' });
-        if (!Number.isFinite(q) || q <= 0) return res.status(400).json({ error: 'Each stock line needs a quantity greater than 0' });
-        if (!Number.isFinite(amt) || amt < 0) return res.status(400).json({ error: 'Each stock line needs a valid amount' });
-        cleaned.push({ ingredientId: String(it.ingredientId), quantity: q, amount: amt });
-      }
-      const uniqIds = [...new Set(cleaned.map((c) => c.ingredientId))];
-      const IngModel = onV2 ? IngredientV2 : Ingredient;
-      const ings = await IngModel.find({ _id: { $in: uniqIds }, restaurantId, ...(onV2 ? { isActive: true } : {}) }).select('name unit').lean();
-      if (ings.length !== uniqIds.length) return res.status(400).json({ error: 'One or more ingredients not found' });
-      const ingMap = new Map(ings.map((i) => [String(i._id), i]));
-      inventoryItems = cleaned.map((c) => ({
-        ingredientId: c.ingredientId, name: ingMap.get(c.ingredientId)?.name || '',
-        unit: ingMap.get(c.ingredientId)?.unit || '', quantity: c.quantity, amount: c.amount,
-      }));
-    }
-
-    const amount = inventoryItems
-      ? Math.round(inventoryItems.reduce((s, i) => s + i.amount, 0) * 100) / 100
-      : Number(b.amount);
-    if (!Number.isFinite(amount) || amount <= 0) return res.status(400).json({ error: 'amount must be greater than 0' });
-    if (amount > 10_000_000) return res.status(400).json({ error: 'amount exceeds the maximum of 10000000' });
-
-    const paymentMode = String(b.paymentMode || '');
-    if (!VALID_MODES.includes(paymentMode)) return res.status(400).json({ error: 'Invalid paymentMode' });
-
-    if ((type === 'expense' || type === 'withdrawal') && !b.category) {
-      return res.status(400).json({ error: 'category is required for an expense or withdrawal' });
-    }
-
-    if (b.category && !mongoose.Types.ObjectId.isValid(String(b.category))) {
-      return res.status(400).json({ error: 'Invalid category id' });
-    }
-    if (b.supplierId && !mongoose.Types.ObjectId.isValid(String(b.supplierId))) {
-      return res.status(400).json({ error: 'Invalid supplierId' });
-    }
-    if (b.spentBy?.staffId && !mongoose.Types.ObjectId.isValid(String(b.spentBy.staffId))) {
-      return res.status(400).json({ error: 'Invalid spentBy.staffId' });
-    }
-
-    // Supplier credit (flags.supplierCredit): a credit purchase must name its supplier
-    // (dues belong to someone), and any non-owner credit entry waits for approval.
-    const isCreditBill = type === 'expense' && paymentMode === 'credit';
-    const creditOn = isCreditBill ? await isSupplierCredit(restaurantId) : false;
-    if (creditOn && !b.supplierId) {
-      return res.status(400).json({ error: 'Pick the supplier for a credit purchase' });
-    }
-    // The dues belong to that supplier — it must be one of THIS outlet's.
-    if (creditOn && !(await Supplier.exists({ _id: b.supplierId, restaurantId }))) {
-      return res.status(400).json({ error: "That supplier is not one of this outlet's suppliers" });
-    }
-
-    let occurredAt = new Date();
-    if (b.occurredAt) {
-      occurredAt = new Date(b.occurredAt);
-      if (Number.isNaN(occurredAt.getTime())) return res.status(400).json({ error: 'Invalid occurredAt date' });
-    }
-
-    const recorderName = req.user?.name || req.user?.email || '';
-    const now = new Date();
-
-    // M2: owner-entered = auto-approved; a non-owner entry >= the restaurant threshold needs approval.
-    // Supplier credit: a non-owner CREDIT entry needs approval at any amount.
-    const role = req.user?.role || '';
-    let approval = { status: 'approved', by: toObjectIdOrNull(req.user?.id), byName: recorderName, at: now, note: '' };
-    if (role !== 'owner') {
-      let needsApproval = creditOn;
-      if (!needsApproval) {
-        const rest = await Restaurant.findById(restaurantId).select('settings.expenses.approvalThreshold').lean();
-        const threshold = rest?.settings?.expenses?.approvalThreshold ?? 2000;
-        needsApproval = amount >= threshold;
-      }
-      if (needsApproval) approval = { status: 'pending', by: null, byName: '', at: null, note: '' };
-    }
-
-    const doc = {
-      restaurantId,
-      type,
-      amount,
-      occurredAt,
-      category: b.category || null,
-      subCategory: b.subCategory || '',
-      paymentMode,
-      cashSource: paymentMode === 'cash' && b.cashSource === 'reserve' ? 'reserve' : 'drawer',
-      paidTo: b.paidTo || '',
-      supplierId: b.supplierId || null,
-      spentBy: {
-        staffId: b.spentBy?.staffId || null,
-        name: b.spentBy?.name || recorderName, // defaults to the recorder
-      },
-      recordedBy: { userId: toObjectIdOrNull(req.user?.id), name: recorderName, role: req.user?.role || '' },
-      approval,
-      notes: b.notes || '',
-      receiptUrl: b.receiptUrl || '',
-      ...(inventoryItems ? { inventoryItems } : {}),
-      ...(creditOn ? { credit: { paidAmount: 0, status: 'unpaid' } } : {}),
-    };
-
-    let created = await Expense.create(doc);
-
-    // Supplier credit: a bill that is payable now (approved at once) soaks up this
-    // supplier's open advance, oldest payment first. Best-effort — never blocks the save.
-    if (creditOn && approval.status === 'approved' && b.supplierId) {
-      const moved = await applyOutletAdvances({ restaurantId, supplierId: String(b.supplierId) });
-      if (moved > 0) created = (await Expense.findById(created._id)) || created;
-    }
-
-    // Tick the ops checklist's expense task — only for an actual, already-approved
-    // expense: `type` here also covers 'withdrawal' and 'deposit' (neither is "an
-    // expense"), and a still-pending entry (M2 approval gate above) might yet be
-    // REJECTED. There is no un-tick for an autoSource task, so a signal that fires
-    // on the wrong type or before approval would be a permanent false positive.
-    // (fire-and-forget)
-    if (type === 'expense' && approval.status === 'approved') {
-      markAutoSatisfied(restaurantId, 'expense_recorded');
-    }
-
-    // Stock purchase → add each ingredient to inventory (traceable to this expense) and
-    // refresh its cost. Best-effort: a stock failure must not undo the recorded cash.
-    if (inventoryItems && inventoryItems.length) {
-      try {
-        if (onV2) {
-          await applyStockChange(
-            restaurantId,
-            inventoryItems.map((i) => ({
-              ingredientId: i.ingredientId,
-              delta: i.quantity,
-              unitCost: i.quantity > 0 ? i.amount / i.quantity : undefined,
-            })),
-            { type: 'purchase', referenceType: 'expense', referenceId: created._id, performedBy: req.user?.id, note: `Stock purchase (expense ${created._id})` },
-          );
-        } else {
-          await updateIngredientStock(
-            restaurantId,
-            inventoryItems.map((i) => ({ ingredientId: i.ingredientId, delta: i.quantity })),
-            { source: 'purchase_order', referenceType: 'expense', referenceId: created._id, performedBy: req.user?.id, note: `Stock purchase (expense ${created._id})` },
-          );
-        }
-        if (onV2) {
-          // Cost refresh, not a stock write — direct updateOne is fine here (stock itself
-          // moved above, through the ledger). Same pattern as purchaseReceive.controller.js:
-          // skip a line whose price didn't move (COST_EPSILON), cap history at COST_HISTORY_LIMIT.
-          const ids = [...new Set(inventoryItems.filter((i) => i.quantity > 0).map((i) => i.ingredientId))];
-          const live = await IngredientV2.find({ _id: { $in: ids }, restaurantId }).select('cost').lean();
-          const costById = new Map(live.map((l) => [String(l._id), Number(l.cost) || 0]));
-          const costAt = new Date();
-          const ops = [];
-          for (const i of inventoryItems) {
-            if (i.quantity <= 0) continue;
-            const newCost = Math.round((i.amount / i.quantity) * 100) / 100;
-            // Compare against the RUNNING cost, not a snapshot taken before the loop — two
-            // lines for the same ingredient in one expense (e.g. two deliveries priced
-            // differently) must each be judged against what the previous line just set,
-            // so the ingredient ends on the LAST line's price (last-price-wins,
-            // models/v2/Ingredient.js) and every real change gets its own history row.
-            if (Math.abs((costById.get(i.ingredientId) ?? 0) - newCost) < COST_EPSILON) continue;
-            costById.set(i.ingredientId, newCost);
-            ops.push({
-              updateOne: {
-                filter: { _id: i.ingredientId, restaurantId },
-                update: {
-                  $set: { cost: newCost },
-                  $push: { costHistory: { $each: [{ cost: newCost, at: costAt, source: 'add_stock', performedBy: req.user?.id }], $slice: -COST_HISTORY_LIMIT } },
-                },
-              },
-            });
-          }
-          if (ops.length) await IngredientV2.bulkWrite(ops);
-        } else {
-          await Ingredient.bulkWrite(inventoryItems.filter((i) => i.quantity > 0).map((i) => ({
-            updateOne: { filter: { _id: i.ingredientId, restaurantId }, update: { $set: { costPerUnit: Math.round((i.amount / i.quantity) * 100) / 100 } } },
-          })));
-        }
-      } catch (stockErr) {
-        console.error('[createExpense] stock add failed (expense already saved):', stockErr.message);
-      }
+    // All creation rules live in createExpenseRecord (shared with server callers).
+    // billOccurrenceId is server-only — a request body may never set it.
+    let created;
+    try {
+      created = await createExpenseRecord({
+        restaurantId,
+        actor: { id: req.user?.id, name: req.user?.name || req.user?.email || '', role: req.user?.role || '' },
+        body: { ...(req.body || {}), billOccurrenceId: undefined },
+      });
+    } catch (err) {
+      if (err?.isExpenseValidation) return res.status(err.status).json({ error: err.message });
+      throw err;
     }
 
     // .toObject() so a caller reading the response (over real HTTP, res.json() would
