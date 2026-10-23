@@ -1,5 +1,6 @@
 import { describe, test, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render as rtlRender, screen, within, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
 
 const { occApi } = vi.hoisted(() => ({
@@ -22,6 +23,9 @@ vi.mock('../../../../store/authStore.js', () => ({ useAuthStore: (sel) => sel({ 
 import { afterEach } from 'vitest';
 import * as billsApi from '../../../../api/bills.js';
 import BillsPage from '../BillsPage.jsx';
+
+// BillsPage reads ?period= from the router; everything else renders as-is.
+const render = (ui, { route = '/bills' } = {}) => rtlRender(<MemoryRouter initialEntries={[route]}>{ui}</MemoryRouter>);
 
 // Fixed outlet date, deliberately NOT the browser date (system time is faked below).
 const today = '2026-10-23';
@@ -89,6 +93,38 @@ describe('BillsPage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Mark paid' }));
     await userEvent.click(screen.getByRole('button', { name: 'Confirm payment' }));
     expect(await screen.findByText('Already paid')).toBeInTheDocument();
+  });
+});
+
+describe('BillsPage — earlier months and ?period', () => {
+  test('lists still-unpaid bills from earlier months above the calendar; a row opens the sheet', async () => {
+    billsApi.listBills.mockResolvedValue({
+      occurrences: [], bills: [], todayYmd: today,
+      earlierOpen: [occ({ _id: 'O9', periodKey: '2026-08', dueDate: '2026-08-05', billName: 'Water', kind: 'water' })],
+    });
+    render(<BillsPage />);
+    const section = await screen.findByRole('region', { name: 'Still unpaid from earlier months' });
+    await userEvent.click(within(section).getByRole('button', { name: /Water/ }));
+    const sheet = await screen.findByRole('dialog', { name: 'Water' });
+    expect(within(sheet).getByRole('button', { name: 'Mark paid' })).toBeInTheDocument();
+  });
+
+  test('no earlier rows -> no section', async () => {
+    render(<BillsPage />);
+    await screen.findAllByText('Shop rent', { selector: 'p' });
+    expect(screen.queryByRole('region', { name: 'Still unpaid from earlier months' })).toBeNull();
+  });
+
+  test('?period=<next month> opens next month', async () => {
+    render(<BillsPage />, { route: '/bills?period=2026-11' });
+    await waitFor(() => expect(billsApi.listBills).toHaveBeenLastCalledWith('rest1', { from: '2026-11', to: '2026-11' }));
+  });
+
+  test('?period outside this/next month is ignored', async () => {
+    render(<BillsPage />, { route: '/bills?period=2027-05' });
+    await screen.findAllByText('Shop rent', { selector: 'p' });
+    expect(billsApi.listBills).toHaveBeenLastCalledWith('rest1', { from: '2026-10', to: '2026-10' });
+    expect(billsApi.listBills).not.toHaveBeenCalledWith('rest1', { from: '2027-05', to: '2027-05' });
   });
 });
 

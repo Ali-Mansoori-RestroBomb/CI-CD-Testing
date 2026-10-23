@@ -96,6 +96,20 @@ describe('GroupBills', () => {
     expect(await screen.findByRole('button', { name: 'Add bill' })).toBeInTheDocument();
   });
 
+  test('still-unpaid bills from earlier months are listed with their branch and open the sheet', async () => {
+    api.listGroupBills.mockImplementation(async () => ({
+      occurrences: [], bills: [], branches,
+      earlierOpen: [occ({ _id: 'O7', periodKey: '2026-08', dueDate: '2026-08-05', state: 'overdue', billName: 'Water', kind: 'water' })],
+    }));
+    render(<GroupBills />);
+    const section = await screen.findByRole('region', { name: 'Still unpaid from earlier months' });
+    expect(within(section).getByText(/Andheri/)).toBeInTheDocument();
+    await userEvent.click(within(section).getByRole('button', { name: /Water/ }));
+    const sheet = await screen.findByRole('dialog', { name: 'Water' });
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Mark paid' }));
+    expect(screen.getByLabelText('Paid on')).toHaveValue(today);
+  });
+
   test('phone alerts: subscribes, stores the device flag, then hides', async () => {
     push.isPushSupported.mockReturnValue(true);
     push.createPushSubscriptionJson.mockResolvedValue({ ok: true, subscription: { endpoint: 'e' } });

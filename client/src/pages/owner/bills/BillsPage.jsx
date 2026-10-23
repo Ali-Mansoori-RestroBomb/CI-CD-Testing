@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useAuthStore } from '../../../store/authStore.js';
 import { listBills, createBillTemplate, updateBillTemplate, archiveBillTemplate, billsApiFor } from '../../../api/bills.js';
 import { listExpenseCategories } from '../../../api/expenses.js';
@@ -10,6 +11,7 @@ import { SkeletonCard } from '../../../components/ui/Skeleton.jsx';
 import BillCalendar from './BillCalendar.jsx';
 import OccurrenceSheet from './OccurrenceSheet.jsx';
 import BillTemplateForm from './BillTemplateForm.jsx';
+import EarlierUnpaid from './EarlierUnpaid.jsx';
 import { KIND_LABEL, inr } from './billState.js';
 
 const monthOf = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
@@ -31,6 +33,14 @@ export default function BillsPage() {
   const thisMonth = serverToday ? serverToday.slice(0, 7) : monthOf(new Date());
   const [ahead, setAhead] = useState(false);
   const month = ahead ? nextMonth(thisMonth) : thisMonth;
+  // A reminder links to /bills?period=YYYY-MM. Honoured only for this month or
+  // next (the two the switcher can show); anything else is ignored.
+  const [params] = useSearchParams();
+  const periodParam = params.get('period');
+  useEffect(() => {
+    if (periodParam === nextMonth(thisMonth)) setAhead(true);
+    else if (periodParam === thisMonth) setAhead(false);
+  }, [periodParam, thisMonth]);
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [selected, setSelected] = useState(null);
@@ -90,6 +100,8 @@ export default function BillsPage() {
           <svg className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor" aria-hidden><path d="M7.3 14.7a1 1 0 010-1.4L10.6 10 7.3 6.7a1 1 0 011.4-1.4l4 4a1 1 0 010 1.4l-4 4a1 1 0 01-1.4 0z" /></svg>
         </Button>
       </div>
+
+      {data && <EarlierUnpaid rows={data.earlierOpen || []} todayFor={() => data.todayYmd} onSelect={setSelected} />}
 
       {!data && !error ? <SkeletonCard /> : data && (
         <BillCalendar month={month} occurrences={occurrences} todayYmd={data.todayYmd} onSelect={setSelected} />

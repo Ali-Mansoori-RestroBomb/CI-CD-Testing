@@ -14,6 +14,7 @@ import { SkeletonCard } from '../../components/ui/Skeleton.jsx';
 import BillCalendar from '../owner/bills/BillCalendar.jsx';
 import OccurrenceSheet from '../owner/bills/OccurrenceSheet.jsx';
 import BillTemplateForm from '../owner/bills/BillTemplateForm.jsx';
+import EarlierUnpaid from '../owner/bills/EarlierUnpaid.jsx';
 import { KIND_LABEL, inr } from '../owner/bills/billState.js';
 
 const PUSH_OK_KEY = 'rb-group-push-ok';
@@ -141,6 +142,10 @@ export default function GroupBills() {
           </Button>
         </div>
       </div>
+
+      {data && (
+        <EarlierUnpaid rows={data.earlierOpen || []} todayFor={(o) => todayByRid[String(o.restaurantId)]} onSelect={setSelected} />
+      )}
 
       {!data && !error ? <SkeletonCard /> : data && (
         <BillCalendar month={month} occurrences={occurrences} todayYmd={rid ? todayByRid[rid] : anchorToday} onSelect={setSelected} />

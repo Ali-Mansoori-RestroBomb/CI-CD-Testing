@@ -19,7 +19,7 @@ import UtilityBill from '../models/UtilityBill.js';
 import BillOccurrence from '../models/BillOccurrence.js';
 import { businessToday, periodsAround } from '../services/bills/billSchedule.js';
 import {
-  ensureOccurrences, editOccurrence, listCalendar, attentionList,
+  ensureOccurrences, editOccurrence, listCalendar, attentionList, earlierOpenList,
 } from '../services/bills/billOccurrence.service.js';
 import { markPaid, markUnpaid, skipOccurrence } from '../services/bills/billPay.service.js';
 import {
@@ -130,9 +130,10 @@ async function occLabel(occ) {
 
 /**
  * GET /group/bills?from=YYYY-MM&to=YYYY-MM&rid=
- * → { occurrences, bills, branches }. Each row carries `restaurantId` and
- * `branchName`. Each branch is read with its OWN today (timezone), and with
- * no from/to its own current and next month.
+ * → { occurrences, bills, branches, earlierOpen }. Each row carries
+ * `restaurantId` and `branchName`. Each branch is read with its OWN today
+ * (timezone), and with no from/to its own current and next month.
+ * `earlierOpen` = each branch's still-open bills due before ITS current month.
  */
 export async function listGroupBills(req, res, next) {
   try {
@@ -145,8 +146,14 @@ export async function listGroupBills(req, res, next) {
     const perBranch = await Promise.all(branches.map(async (b) => {
       const [defFrom, defTo] = periodsAround(b.todayYmd);
       await ensureOccurrences(b.rid, b.todayYmd);
-      const rows = await listCalendar([b.rid], from ?? defFrom, to ?? defTo, b.todayYmd);
-      return rows.map((r) => ({ ...r, branchName: b.name }));
+      const [rows, earlier] = await Promise.all([
+        listCalendar([b.rid], from ?? defFrom, to ?? defTo, b.todayYmd),
+        earlierOpenList([b.rid], defFrom, b.todayYmd),
+      ]);
+      return {
+        rows: rows.map((r) => ({ ...r, branchName: b.name })),
+        earlier: earlier.map((r) => ({ ...r, branchName: b.name })),
+      };
     }));
     const nameById = new Map(branches.map((b) => [String(b.rid), b.name]));
     const bills = branches.length
@@ -154,7 +161,8 @@ export async function listGroupBills(req, res, next) {
         .sort({ name: 1 }).lean()
       : [];
     res.json({
-      occurrences: perBranch.flat().sort(byDueDate),
+      occurrences: perBranch.flatMap((p) => p.rows).sort(byDueDate),
+      earlierOpen: perBranch.flatMap((p) => p.earlier).sort(byDueDate),
       bills: bills.map((b) => ({ ...b, branchName: nameById.get(String(b.restaurantId)) || '' })),
       branches: branches.map((b) => ({
         restaurantId: String(b.rid), name: b.name, access: b.access, todayYmd: b.todayYmd,

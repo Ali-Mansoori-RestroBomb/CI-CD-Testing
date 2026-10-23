@@ -6,7 +6,7 @@ import Restaurant from '../models/Restaurant.js';
 import UtilityBill from '../models/UtilityBill.js';
 import { businessToday, periodsAround } from '../services/bills/billSchedule.js';
 import {
-  ensureOccurrences, editOccurrence, listCalendar, attentionList,
+  ensureOccurrences, editOccurrence, listCalendar, attentionList, earlierOpenList,
 } from '../services/bills/billOccurrence.service.js';
 import { markPaid, markUnpaid, skipOccurrence } from '../services/bills/billPay.service.js';
 import {
@@ -38,7 +38,11 @@ async function outletToday(req) {
   return { rid: r._id, todayYmd: businessToday(r), timeZone: r.settings?.timezone || 'Asia/Kolkata' };
 }
 
-/** GET /bills?from=YYYY-MM&to=YYYY-MM → { occurrences, bills, todayYmd } */
+/**
+ * GET /bills?from=YYYY-MM&to=YYYY-MM → { occurrences, bills, todayYmd, earlierOpen }.
+ * `earlierOpen` = still-open bills due before this month (the page's month
+ * switcher only reaches this month and next).
+ */
 export async function listBills(req, res, next) {
   try {
     const { rid, todayYmd } = await outletToday(req);
@@ -49,11 +53,12 @@ export async function listBills(req, res, next) {
       throw httpError(400, 'from and to must be months (YYYY-MM), from not after to');
     }
     await ensureOccurrences(rid, todayYmd);
-    const [occurrences, bills] = await Promise.all([
+    const [occurrences, bills, earlierOpen] = await Promise.all([
       listCalendar([rid], from, to, todayYmd),
       UtilityBill.find({ restaurantId: rid, archived: false }).sort({ name: 1 }).lean(),
+      earlierOpenList([rid], defFrom, todayYmd),
     ]);
-    res.json({ occurrences, bills, todayYmd });
+    res.json({ occurrences, bills, todayYmd, earlierOpen });
   } catch (err) { fail(err, res, next); }
 }
 

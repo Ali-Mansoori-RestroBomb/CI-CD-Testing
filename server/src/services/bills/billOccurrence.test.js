@@ -169,3 +169,31 @@ describe('attentionList', () => {
       [['C', 'overdue'], ['B', 'overdue'], ['A', 'due_soon']]);
   });
 });
+
+describe('earlierOpenList', () => {
+  it('open rows due before the period, oldest first; not paid, not archived bills, not this month', async () => {
+    const live = await mkBill({ name: 'Rent' });
+    const gone = await mkBill({ name: 'Old meter', archived: true });
+    const mk = (billId, periodKey, o = {}) => BillOccurrence.create({
+      restaurantId: rid, billId, periodKey, dueDate: `${periodKey}-05`, amount: 4200, ...o,
+    });
+    await mk(live._id, '2026-09');
+    await mk(live._id, '2026-08');
+    await mk(live._id, '2026-07', { status: 'paid' });
+    await mk(live._id, '2026-10');
+    await mk(gone._id, '2026-09');
+    await BillOccurrence.create({ restaurantId: new mongoose.Types.ObjectId(), billId: live._id, periodKey: '2026-06', dueDate: '2026-06-05' });
+    const rows = await svc.earlierOpenList([rid], '2026-10', '2026-10-23');
+    assert.deepEqual(rows.map((r) => [r.periodKey, r.billName, r.state]),
+      [['2026-08', 'Rent', 'overdue'], ['2026-09', 'Rent', 'overdue']]);
+  });
+});
+
+describe('archived bills never nag', () => {
+  it('attentionList leaves out an open occurrence of an archived bill', async () => {
+    const bill = await mkBill({ dueDay: 20 });
+    await svc.ensureOccurrences(rid, '2026-10-23');
+    await UtilityBill.updateOne({ _id: bill._id }, { archived: true });
+    assert.equal((await svc.attentionList([rid], '2026-10-23')).length, 0);
+  });
+});

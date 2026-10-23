@@ -145,14 +145,16 @@ export async function listCalendar(restaurantIds, fromPeriod, toPeriod, todayYmd
   return rows;
 }
 
-/** Open bills that are overdue or due within 3 days; overdue first, then by date. */
+/** Open bills that are overdue or due within 3 days; overdue first, then by date.
+ *  An archived bill never nags: its occurrences are left out. */
 export async function attentionList(restaurantIds, todayYmd) {
   const occs = await BillOccurrence.find({ restaurantId: { $in: restaurantIds }, status: 'open' }).lean();
-  const bills = await UtilityBill.find({ _id: { $in: [...new Set(occs.map((o) => String(o.billId)))] } }).lean();
+  const bills = await UtilityBill.find({ _id: { $in: [...new Set(occs.map((o) => String(o.billId)))] }, archived: { $ne: true } }).lean();
   const billById = new Map(bills.map((b) => [String(b._id), b]));
   return occs
+    .filter((occ) => billById.has(String(occ.billId)))
     .map((occ) => {
-      const bill = billById.get(String(occ.billId)) || {};
+      const bill = billById.get(String(occ.billId));
       return {
         ...occ, billName: bill.name, kind: bill.kind, paidTo: bill.paidTo, accountRef: bill.accountRef,
         state: displayState(occ, todayYmd),
@@ -162,5 +164,29 @@ export async function attentionList(restaurantIds, todayYmd) {
     .sort((a, b) => {
       if (a.state !== b.state) return a.state === 'overdue' ? -1 : 1;
       return a.dueDate < b.dueDate ? -1 : a.dueDate > b.dueDate ? 1 : 0;
+    });
+}
+
+/**
+ * "Still unpaid from earlier months": open occurrences of live (non-archived)
+ * bills due before the first day of `periodKey`, oldest first. The month
+ * switcher only shows this month and next, so without this an old overdue
+ * bill (and the push that links to it) would have nowhere to be found.
+ */
+export async function earlierOpenList(restaurantIds, periodKey, todayYmd) {
+  const occs = await BillOccurrence.find({
+    restaurantId: { $in: restaurantIds }, status: 'open', dueDate: { $lt: `${periodKey}-01` },
+  }).sort({ dueDate: 1 }).lean();
+  if (!occs.length) return [];
+  const bills = await UtilityBill.find({ _id: { $in: [...new Set(occs.map((o) => String(o.billId)))] }, archived: { $ne: true } }).lean();
+  const billById = new Map(bills.map((b) => [String(b._id), b]));
+  return occs
+    .filter((occ) => billById.has(String(occ.billId)))
+    .map((occ) => {
+      const bill = billById.get(String(occ.billId));
+      return {
+        ...occ, billName: bill.name, kind: bill.kind, paidTo: bill.paidTo, accountRef: bill.accountRef,
+        state: displayState(occ, todayYmd),
+      };
     });
 }

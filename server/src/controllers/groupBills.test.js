@@ -350,6 +350,24 @@ describe('chain bills routes', () => {
     });
   });
 
+  describe('earlier months', () => {
+    test('GET /group/bills returns earlierOpen across branches, with branchName and access', async () => {
+      const tok = await memberTok(['bills']);
+      const t = today();
+      const [y, m] = t.split('-').map(Number);
+      const prev = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
+      const b1 = await mkBill(r1);
+      const old = await M.BillOccurrence.create({ restaurantId: r1._id, billId: b1._id, periodKey: prev, dueDate: `${prev}-05`, amount: 9000 });
+      const bOut = await mkBill(rOut);
+      await M.BillOccurrence.create({ restaurantId: rOut._id, billId: bOut._id, periodKey: prev, dueDate: `${prev}-05`, amount: 1 });
+      const res = await request(app).get(g()).set(auth(tok));
+      assert.equal(res.status, 200);
+      assert.deepEqual(res.body.earlierOpen.map((o) => String(o._id)), [String(old._id)]);
+      assert.equal(res.body.earlierOpen[0].branchName, r1.name);
+      assert.equal(res.body.earlierOpen[0].state, 'overdue');
+    });
+  });
+
   describe('chain owner', () => {
     test('everything works, and pay is approved', async () => {
       const tok = await ownerTok();

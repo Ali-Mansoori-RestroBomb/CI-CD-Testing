@@ -303,6 +303,20 @@ describe('outlet bills routes', () => {
       if (t.slice(8) !== '01') assert.ok(!due.some((d) => d.startsWith(t.slice(0, 7))), 'no current-month row');
     });
 
+    test('GET /bills returns earlierOpen: open rows due before this month, scoped to the outlet', async () => {
+      const bill = await mkBill(r1);
+      const t = today();
+      const [y, m] = t.split('-').map(Number);
+      const prev = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
+      const old = await M.BillOccurrence.create({ restaurantId: r1._id, billId: bill._id, periodKey: prev, dueDate: `${prev}-05`, amount: 4200 });
+      const other = await mkBill(r2);
+      await M.BillOccurrence.create({ restaurantId: r2._id, billId: other._id, periodKey: prev, dueDate: `${prev}-05`, amount: 1 });
+      const res = await request(app).get(u(r1._id)).set(auth(ownerTok));
+      assert.equal(res.status, 200);
+      assert.deepEqual(res.body.earlierOpen.map((o) => [String(o._id), o.state]), [[String(old._id), 'overdue']]);
+      assert.equal(res.body.earlierOpen[0].billName, 'Electricity');
+    });
+
     test('GET /bills rejects a malformed period', async () => {
       const res = await request(app).get(u(r1._id, '?from=2026-13&to=2026-10')).set(auth(ownerTok));
       assert.equal(res.status, 400);
