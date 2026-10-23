@@ -6,6 +6,8 @@ import android.content.pm.PackageManager
 import android.location.Location
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.webkit.WebView
 import androidx.core.content.ContextCompat
 import androidx.webkit.JavaScriptReplyProxy
@@ -24,9 +26,12 @@ import java.util.concurrent.TimeUnit
  * `window.RbStaff`, installed as a WebMessageListener restricted to the server origin
  * (a global addJavascriptInterface would be reachable by any frame or navigated-to
  * page). Where the WebView does not support it the bridge is simply not installed and
- * the page falls back to browser geolocation (isMock false).
+ * location fails closed: the page has no browser-geolocation fallback, posts with no
+ * coordinates, and the server refuses the mark as no_location.
  *
- * Messages arrive on the UI thread; work (a bounded location wait) runs on [worker].
+ * Messages arrive on the UI thread; work (a bounded location wait) runs on [worker],
+ * and the reply is posted back on the main looper — JavaScriptReplyProxy must be used
+ * on the thread the message arrived on.
  */
 class StaffBridge(
     private val context: Context,
@@ -35,6 +40,7 @@ class StaffBridge(
     private val onLocationPermissionNeeded: () -> Unit,
 ) {
     private val worker = Executors.newCachedThreadPool()
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     /** @return false when the WebView cannot scope the bridge, in which case nothing is exposed. */
     fun install(webView: WebView): Boolean {
@@ -57,7 +63,8 @@ class StaffBridge(
                 "getPushToken" -> StaffPush.token(context)
                 else -> return@execute
             }
-            reply.postMessage(BridgeProtocol.reply(request.id, result))
+            val payload = BridgeProtocol.reply(request.id, result)
+            mainHandler.post { reply.postMessage(payload) }
         }
     }
 
