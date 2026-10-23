@@ -15,6 +15,8 @@ import TaskList from '../../components/ops/TaskList.jsx';
 import TaskComposer from '../../components/ops/TaskComposer.jsx';
 import ComplianceReport from '../../components/ops/ComplianceReport.jsx';
 import PeopleReport from '../../components/ops/PeopleReport.jsx';
+import RuleBuilder from '../../components/ops/RuleBuilder.jsx';
+import CaseList from '../../components/ops/CaseList.jsx';
 import { useRestaurant } from '../../context/RestaurantContext.jsx';
 import TaskStandards from '../../components/ops/TaskStandards.jsx';
 import PhotoPicker from '../../components/ops/PhotoPicker.jsx';
@@ -256,6 +258,10 @@ export default function OpsPage() {
   // The People report (incentives / penalties) is flag-gated per outlet and, like Report, owner/manager only.
   const restaurant = useRestaurant();
   const canSeePeople = canBuild && !!restaurant?.flags?.opsIncentives;
+  // Same flag + owner/manager for the decisions inbox; writing the RULES (and reversing an applied case) is owner only.
+  const canSeeDecisions = canSeePeople;
+  const isOwner = user?.role === 'owner';
+  const canSeeRules = isOwner && !!restaurant?.flags?.opsIncentives;
   const [activeTab, setActiveTab] = useState('today');
 
   const [date, setDate] = useState(todayYmd);
@@ -512,7 +518,7 @@ export default function OpsPage() {
     // system signal + the RecurrenceEditor) needs real horizontal room, where
     // Today's section list reads better narrow and centered like a phone
     // screen (max-w-2xl, unchanged from task-7).
-    <div className={`mx-auto ${activeTab === 'build' || activeTab === 'report' || activeTab === 'people' ? 'max-w-4xl' : 'max-w-2xl'}`}>
+    <div className={`mx-auto ${activeTab === 'build' || activeTab === 'report' || activeTab === 'people' || activeTab === 'rules' || activeTab === 'decisions' ? 'max-w-4xl' : 'max-w-2xl'}`}>
       <PageHeader
         title="Operations"
         description={
@@ -520,6 +526,8 @@ export default function OpsPage() {
             : activeTab === 'tasks' ? 'Jobs assigned to a person or a role, with proof coming back.'
             : activeTab === 'report' ? 'Who is keeping up, which tasks fail, and the proof behind it.'
             : activeTab === 'people' ? "Each person's record: what they did, what they missed, and the money that follows."
+            : activeTab === 'decisions' ? 'Penalties and incentives waiting for you to apply or waive.'
+            : activeTab === 'rules' ? 'When a penalty or incentive is raised, and how much.'
             : "Today's checklist for the outlet."
         }
       />
@@ -568,6 +576,28 @@ export default function OpsPage() {
             People
           </button>
         )}
+        {canSeeDecisions && (
+          <button
+            type="button"
+            onClick={() => setActiveTab('decisions')}
+            className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${
+              activeTab === 'decisions' ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+            }`}
+          >
+            Decisions
+          </button>
+        )}
+        {canSeeRules && (
+          <button
+            type="button"
+            onClick={() => setActiveTab('rules')}
+            className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${
+              activeTab === 'rules' ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+            }`}
+          >
+            Rules
+          </button>
+        )}
         {canBuild && (
           <button
             type="button"
@@ -583,6 +613,10 @@ export default function OpsPage() {
 
       {activeTab === 'people' && canSeePeople ? (
         <PeopleReport scope={{ restaurantId }} />
+      ) : activeTab === 'decisions' && canSeeDecisions ? (
+        <CaseList scope={{ restaurantId }} canReverse={isOwner} />
+      ) : activeTab === 'rules' && canSeeRules ? (
+        <RuleBuilder scope={{ restaurantId }} canWrite />
       ) : activeTab === 'build' ? (
         <>
           <OpsBuilder restaurantId={restaurantId} />

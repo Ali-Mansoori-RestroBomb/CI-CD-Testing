@@ -3,6 +3,9 @@ import { listGroupTasks, createGroupTask, getGroupCompliance, listGroupAwards, c
 import ComplianceReport, { TrendArrow } from '../../components/ops/ComplianceReport.jsx';
 import TaskList from '../../components/ops/TaskList.jsx';
 import PeopleReport from '../../components/ops/PeopleReport.jsx';
+import RuleBuilder from '../../components/ops/RuleBuilder.jsx';
+import CaseList from '../../components/ops/CaseList.jsx';
+import { listOpsCases } from '../../api/opsIncentives.js';
 
 /**
  * Operations across the chain.
@@ -353,6 +356,9 @@ export default function GroupOperations() {
   const [data, setData] = useState(null);
   const [writable, setWritable] = useState([]);
   const [allBranches, setAllBranches] = useState([]);
+  // Rules and decisions are written only with the full `operations` grant (or as chain owner); otherwise read-only.
+  const [canWriteOps, setCanWriteOps] = useState(false);
+  const [pendingCases, setPendingCases] = useState(0);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState('tasks');
@@ -430,8 +436,16 @@ export default function GroupOperations() {
       .then((me) => {
         setAllBranches(me?.branches || []);
         setWritable((me?.branches || []).filter((b) => b.access !== 'view'));
+        setCanWriteOps(me?.tier === 'owner' || (me?.member?.permissions || []).includes('operations'));
       })
-      .catch(() => { setWritable([]); setAllBranches([]); });
+      .catch(() => { setWritable([]); setAllBranches([]); setCanWriteOps(false); });
+  }, []);
+
+  // The Decisions badge is the COO's alert, so it is read on arrival, not when the tab is opened.
+  useEffect(() => {
+    listOpsCases({}, { status: 'pending' })
+      .then((d) => setPendingCases(typeof d?.pendingCount === 'number' ? d.pendingCount : 0))
+      .catch(() => setPendingCases(0));
   }, []);
 
   const handleCreate = (body) => {
@@ -472,7 +486,7 @@ export default function GroupOperations() {
           <h1 className="text-xl font-semibold text-gray-900">Operations</h1>
           <p className="text-sm text-gray-500">Work assigned into your branches, and what came back.</p>
         </div>
-        <div className={`flex items-center gap-2 ${tab === 'compliance' || tab === 'people' ? 'hidden' : ''}`}>
+        <div className={`flex items-center gap-2 ${['compliance', 'people', 'rules', 'decisions'].includes(tab) ? 'hidden' : ''}`}>
           <label htmlFor="gt-date" className="text-sm font-medium text-gray-700">Date</label>
           <input
             id="gt-date" type="date" value={date} onChange={(e) => setDate(e.target.value)}
@@ -509,10 +523,37 @@ export default function GroupOperations() {
         >
           People
         </button>
+        <button
+          type="button"
+          onClick={() => setTab('rules')}
+          className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${
+            tab === 'rules' ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+          }`}
+        >
+          Rules
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('decisions')}
+          className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition ${
+            tab === 'decisions' ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+          }`}
+        >
+          Decisions
+          {pendingCases > 0 && (
+            <span data-testid="decisions-badge" aria-label={`${pendingCases} waiting`} className="rounded-full bg-warning-500 px-2 py-0.5 text-xs font-bold text-white">
+              {pendingCases}
+            </span>
+          )}
+        </button>
       </div>
 
       {tab === 'people' ? (
         <PeopleReport scope={{}} branches={allBranches} />
+      ) : tab === 'rules' ? (
+        <RuleBuilder scope={{}} canWrite={canWriteOps} branches={allBranches} />
+      ) : tab === 'decisions' ? (
+        <CaseList scope={{}} canReverse={canWriteOps} branches={allBranches} onCount={setPendingCases} />
       ) : tab === 'compliance' ? (
         <>
         <div className="mb-4 flex flex-wrap items-center gap-2">

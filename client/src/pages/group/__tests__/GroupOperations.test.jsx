@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, within, waitFor } from '@testing-library/react';
 
 vi.mock('../../../api/group.js', () => ({
   listGroupTasks: vi.fn(),
@@ -13,6 +13,18 @@ vi.mock('../../../api/group.js', () => ({
   getGroupMe: vi.fn(),
 }));
 
+// The People / Rules / Decisions panels have their own suites; here only that the tabs mount
+// them, with the right scope and write access.
+vi.mock('../../../api/opsIncentives.js', () => ({ listOpsCases: vi.fn() }));
+vi.mock('../../../components/ops/PeopleReport.jsx', () => ({ default: () => <div data-testid="people-panel" /> }));
+vi.mock('../../../components/ops/RuleBuilder.jsx', () => ({
+  default: ({ scope, canWrite }) => <div data-testid="rules-panel" data-write={String(canWrite)} data-scoped={String(Boolean(scope?.restaurantId))} />,
+}));
+vi.mock('../../../components/ops/CaseList.jsx', () => ({
+  default: ({ canReverse }) => <div data-testid="decisions-panel" data-reverse={String(canReverse)} />,
+}));
+
+import { listOpsCases } from '../../../api/opsIncentives.js';
 import { listGroupTasks, getGroupCompliance, listGroupAwards, listBranchStaff, createGroupTask, reviewGroupTask, getGroupMe } from '../../../api/group.js';
 import GroupOperations from '../GroupOperations.jsx';
 
@@ -64,6 +76,62 @@ beforeEach(() => {
   createGroupTask.mockResolvedValue({ task: {} });
   reviewGroupTask.mockResolvedValue({ task: {} });
   getGroupMe.mockResolvedValue({ branches: payload.branches.map((b) => ({ restaurantId: b.restaurantId, name: b.name })) });
+  listOpsCases.mockResolvedValue({ cases: [], pendingCount: 0 });
+});
+
+describe('GroupOperations — People, Rules, Decisions', () => {
+  const open = async (name) => {
+    const { default: userEvent } = await import('@testing-library/user-event');
+    await userEvent.click(screen.getByRole('button', { name }));
+  };
+
+  it('each tab mounts its component', async () => {
+    render(<GroupOperations />);
+    await screen.findByText('Bhayandar');
+    await open(/^people/i);
+    expect(screen.getByTestId('people-panel')).toBeInTheDocument();
+    await open(/^rules/i);
+    expect(screen.getByTestId('rules-panel')).toBeInTheDocument();
+    await open(/^decisions/i);
+    expect(screen.getByTestId('decisions-panel')).toBeInTheDocument();
+  });
+
+  it('is read-only without the full operations grant', async () => {
+    getGroupMe.mockResolvedValue({ tier: 'member', member: { permissions: ['operations:view'] }, branches: [] });
+    render(<GroupOperations />);
+    await screen.findByText('Bhayandar');
+    await open(/^rules/i);
+    await waitFor(() => expect(screen.getByTestId('rules-panel')).toHaveAttribute('data-write', 'false'));
+    await open(/^decisions/i);
+    expect(screen.getByTestId('decisions-panel')).toHaveAttribute('data-reverse', 'false');
+  });
+
+  it('writes with the full operations grant, or as chain owner', async () => {
+    getGroupMe.mockResolvedValue({ tier: 'member', member: { permissions: ['operations'] }, branches: [] });
+    const { unmount } = render(<GroupOperations />);
+    await screen.findByText('Bhayandar');
+    await open(/^rules/i);
+    await waitFor(() => expect(screen.getByTestId('rules-panel')).toHaveAttribute('data-write', 'true'));
+    unmount();
+    getGroupMe.mockResolvedValue({ tier: 'owner', member: null, branches: [] });
+    render(<GroupOperations />);
+    await screen.findByText('Bhayandar');
+    await open(/^rules/i);
+    await waitFor(() => expect(screen.getByTestId('rules-panel')).toHaveAttribute('data-write', 'true'));
+  });
+
+  it('the Decisions tab carries the pending count as a badge, read on arrival', async () => {
+    listOpsCases.mockResolvedValue({ cases: [], pendingCount: 3 });
+    render(<GroupOperations />);
+    expect(await screen.findByTestId('decisions-badge')).toHaveTextContent('3');
+    expect(listOpsCases).toHaveBeenCalledWith({}, { status: 'pending' });
+  });
+
+  it('no badge when nothing is waiting', async () => {
+    render(<GroupOperations />);
+    await screen.findByText('Bhayandar');
+    expect(screen.queryByTestId('decisions-badge')).toBeNull();
+  });
 });
 
 describe('GroupOperations', () => {
