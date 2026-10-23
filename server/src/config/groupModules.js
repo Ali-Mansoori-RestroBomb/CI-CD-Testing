@@ -160,13 +160,20 @@ export const GROUP_MODULES = [
     // hollow-tick guard in groupModulesGovernance.test.js refuses it.
     // `bills:view` already covers every read.
     segments: [],
-    // `bills` alone is view + pay + edit this month's amount/date. Managing
-    // the list (templates), skipping a month and undoing a payment are the
-    // owner's powers on the outlet side, so here they need `bills:manage` on
-    // top — holding the module wholesale does NOT include them, unlike every
-    // other module. See `fullExcludesActions` in canAccessGroupPath.
-    fullExcludesActions: true,
+    // Same convention as finance / finance:approve: bare `bills` is Full
+    // (see, pay, edit a month, manage). `bills:view` sees only; `bills:pay`
+    // adds paying and editing one month; `bills:manage` adds the bill list,
+    // skipping a month and undoing a payment — and it is what makes a
+    // chain payment approved straight away (groupBills.controller.js).
     actions: [
+      {
+        key: 'pay',
+        label: "Mark bills paid and change one month's amount or date",
+        match: [
+          ['POST', /^\/group\/bills\/[^/]+\/occurrences\/[^/]+\/pay$/],
+          ['PATCH', /^\/group\/bills\/[^/]+\/occurrences\/[^/]+$/],
+        ],
+      },
       {
         key: 'manage',
         label: 'Add or change bills, skip a month, undo a payment',
@@ -309,19 +316,9 @@ export function canAccessGroupPath(permissions, pathname, method = 'GET') {
   }
 
   // Writes need either full module access or an explicit action key. Holding
-  // the module wholesale is the only blanket write grant — except on a module
-  // marked `fullExcludesActions` (bills), where a write one of its actions
-  // matches needs that action's key even with the module held. That is what
-  // lets `bills` mean "see and pay" while `bills:manage` stays a separate
-  // power, the shape the chain payment approval rule is decided on.
+  // the module wholesale is the only blanket write grant.
   const isWrite = verb !== 'GET' && verb !== 'HEAD';
-  if (isWrite) {
-    if (mod?.fullExcludesActions
-      && (mod.actions || []).some((a) => a.match.some(([m, rx]) => m === verb && rx.test(path)))) {
-      return false;
-    }
-    return permissions.includes(modKey);
-  }
+  if (isWrite) return permissions.includes(modKey);
 
   if (permissions.includes(modKey)) return true;
   if (permissions.includes(`${modKey}:view`)) return true;

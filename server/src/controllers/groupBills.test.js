@@ -95,31 +95,35 @@ describe('chain bills routes', () => {
   });
 
   describe('permission config', () => {
-    test('bills reaches reads and paying, not managing; bills:manage reaches managing', () => {
-      const rid = String(r1?._id || new mongoose.Types.ObjectId());
+    test('bills is Full; view sees; view+pay pays and edits a month; manage adds the rest', () => {
+      const rid = String(new mongoose.Types.ObjectId());
       const id = String(new mongoose.Types.ObjectId());
-      assert.equal(canAccessGroupPath(['bills'], '/group/bills', 'GET'), true);
-      assert.equal(canAccessGroupPath(['bills'], `/group/bills/${rid}/occurrences/${id}/pay`, 'POST'), true);
-      assert.equal(canAccessGroupPath(['bills'], `/group/bills/${rid}/occurrences/${id}`, 'PATCH'), true);
-      for (const [m, p] of [
+      const pay = [['POST', `/group/bills/${rid}/occurrences/${id}/pay`], ['PATCH', `/group/bills/${rid}/occurrences/${id}`]];
+      const manage = [
         ['POST', `/group/bills/${rid}/templates`],
         ['PATCH', `/group/bills/${rid}/templates/${id}`],
         ['POST', `/group/bills/${rid}/templates/${id}/archive`],
         ['POST', `/group/bills/${rid}/occurrences/${id}/skip`],
         ['POST', `/group/bills/${rid}/occurrences/${id}/unpay`],
-      ]) {
-        assert.equal(canAccessGroupPath(['bills'], p, m), false, `${m} ${p} with bills alone`);
-        assert.equal(canAccessGroupPath(['bills', 'bills:manage'], p, m), true, `${m} ${p} with manage`);
+      ];
+      const can = (perms, [m, p]) => canAccessGroupPath(perms, p, m);
+      for (const perms of [['bills'], ['bills:view'], ['bills:view', 'bills:pay']]) {
+        assert.equal(canAccessGroupPath(perms, '/group/bills', 'GET'), true, perms.join());
+        assert.equal(canAccessGroupPath(perms, '/group/bills/attention', 'GET'), true, perms.join());
       }
-      assert.equal(canAccessGroupPath(['bills:view'], '/group/bills/attention', 'GET'), true);
-      assert.equal(canAccessGroupPath(['bills:view'], `/group/bills/${rid}/occurrences/${id}/pay`, 'POST'), false);
+      for (const r of [...pay, ...manage]) {
+        assert.equal(can(['bills'], r), true, `Full: ${r}`);
+        assert.equal(can(['bills:view'], r), false, `view: ${r}`);
+        assert.equal(can(['bills:view', 'bills:pay', 'bills:manage'], r), true, `view+pay+manage: ${r}`);
+      }
+      for (const r of pay) assert.equal(can(['bills:view', 'bills:pay'], r), true, `view+pay: ${r}`);
+      for (const r of manage) assert.equal(can(['bills:view', 'bills:pay'], r), false, `view+pay: ${r}`);
       assert.equal(canAccessGroupPath(['finance'], '/group/bills', 'GET'), false);
     });
 
-    test('COO and CEO presets hold bills and bills:manage; COO gets branch bills', () => {
+    test('COO and CEO presets hold bills (Full); COO gets branch bills', () => {
       for (const k of ['coo', 'ceo']) {
         assert.ok(GROUP_ROLE_PRESETS[k].permissions.includes('bills'), `${k} lacks bills`);
-        assert.ok(GROUP_ROLE_PRESETS[k].permissions.includes('bills:manage'), `${k} lacks bills:manage`);
       }
       assert.ok(GROUP_ROLE_PRESETS.coo.branchPermissions.includes('bills'));
       for (const k of ['cfo', 'cmo', 'rnd']) {
@@ -128,9 +132,9 @@ describe('chain bills routes', () => {
     });
   });
 
-  describe('member with bills only', () => {
+  describe('member with bills:view + bills:pay', () => {
     test('GET lists flagged branches with names; template create 403; pay 200 and pending', async () => {
-      const tok = await memberTok(['bills']);
+      const tok = await memberTok(['bills:view', 'bills:pay']);
       await mkOpenOcc(r1, await mkBill(r1));
       await mkOpenOcc(r2, await mkBill(r2, { name: 'Water', kind: 'water' }));
       await mkOpenOcc(r3, await mkBill(r3, { name: 'Gas', kind: 'gas' }));
@@ -172,8 +176,44 @@ describe('chain bills routes', () => {
       assert.equal(audit.amount, 9000);
     });
 
+    test('a trailing slash on the template POST is still refused', async () => {
+      const tok = await memberTok(['bills:view', 'bills:pay']);
+      const res = await request(app).post(g(`/${r1._id}/templates/`)).set(auth(tok)).send(rentBody);
+      assert.equal(res.status, 403);
+      assert.equal(await M.UtilityBill.countDocuments({}), 0);
+    });
+
+    test('every handler re-checks its power itself, without the route gate', async () => {
+      const ctrl = await import('./groupBills.controller.js');
+      const occ = await mkOpenOcc(r1, await mkBill(r1));
+      const id = String(new mongoose.Types.ObjectId());
+      const call = async (fn, perms, params) => {
+        const res = { statusCode: 200, body: null, status(c) { this.statusCode = c; return this; }, json(d) { this.body = d; return this; } };
+        const req = {
+          params: { rid: String(r1._id), ...params }, query: {}, body: {}, ip: '',
+          user: { id, groupMemberId: id, role: 'group_member', chainTier: 'member', groupId: String(group._id), groupPerms: perms },
+          app: { get: () => null },
+        };
+        await fn(req, res, (e) => { throw e; });
+        return res.statusCode;
+      };
+      const viewPay = ['bills:view', 'bills:pay'];
+      for (const [fn, params] of [
+        [ctrl.createGroupBillTemplate, {}],
+        [ctrl.updateGroupBillTemplate, { tid: String(occ.billId) }],
+        [ctrl.archiveGroupBillTemplate, { tid: String(occ.billId) }],
+        [ctrl.skipGroupBillOccurrence, { id: String(occ._id) }],
+        [ctrl.unpayGroupBillOccurrence, { id: String(occ._id) }],
+      ]) assert.equal(await call(fn, viewPay, params), 403, fn.name);
+      for (const fn of [ctrl.payGroupBillOccurrence, ctrl.patchGroupBillOccurrence]) {
+        assert.equal(await call(fn, ['bills:view'], { id: String(occ._id) }), 403, fn.name);
+      }
+      assert.equal(await M.Expense.countDocuments({}), 0);
+      assert.equal((await M.BillOccurrence.findById(occ._id).lean()).status, 'open');
+    });
+
     test('unpay and skip are refused', async () => {
-      const tok = await memberTok(['bills']);
+      const tok = await memberTok(['bills:view', 'bills:pay']);
       const occ = await mkOpenOcc(r1, await mkBill(r1));
       for (const v of ['skip', 'unpay']) {
         const res = await request(app).post(g(`/${r1._id}/occurrences/${occ._id}/${v}`)).set(auth(tok));
@@ -182,19 +222,42 @@ describe('chain bills routes', () => {
     });
   });
 
-  describe('member with bills:manage', () => {
+  describe('member with bills:view only', () => {
+    test('reads, but cannot pay or edit a month', async () => {
+      const tok = await memberTok(['bills:view']);
+      const occ = await mkOpenOcc(r1, await mkBill(r1));
+      let res = await request(app).get(g()).set(auth(tok));
+      assert.equal(res.status, 200);
+      res = await request(app).post(g(`/${r1._id}/occurrences/${occ._id}/pay`)).set(auth(tok)).send(payBody());
+      assert.equal(res.status, 403);
+      res = await request(app).patch(g(`/${r1._id}/occurrences/${occ._id}`)).set(auth(tok)).send({ amount: 1 });
+      assert.equal(res.status, 403);
+      assert.equal(await M.Expense.countDocuments({}), 0);
+    });
+  });
+
+  describe('member with bills (Full)', () => {
     test('pay is approved straight away, recorded as chain', async () => {
-      const tok = await memberTok(['bills', 'bills:manage']);
+      const tok = await memberTok(['bills']);
       const occ = await mkOpenOcc(r1, await mkBill(r1));
       const res = await request(app).post(g(`/${r1._id}/occurrences/${occ._id}/pay`)).set(auth(tok)).send(payBody());
       assert.equal(res.status, 200, JSON.stringify(res.body));
       const exp = await M.Expense.findOne({ restaurantId: r1._id }).lean();
+      assert.equal(exp.amount, 9000);
       assert.equal(exp.approval.status, 'approved');
       assert.equal(exp.recordedBy.role, 'chain');
     });
 
+    test('view + pay + manage ticks: pay is approved too', async () => {
+      const tok = await memberTok(['bills:view', 'bills:pay', 'bills:manage']);
+      const occ = await mkOpenOcc(r1, await mkBill(r1));
+      const res = await request(app).post(g(`/${r1._id}/occurrences/${occ._id}/pay`)).set(auth(tok)).send(payBody());
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+      assert.equal((await M.Expense.findOne({ restaurantId: r1._id }).lean()).approval.status, 'approved');
+    });
+
     test('cash is refused from the chain console', async () => {
-      const tok = await memberTok(['bills', 'bills:manage']);
+      const tok = await memberTok(['bills']);
       const occ = await mkOpenOcc(r1, await mkBill(r1));
       const res = await request(app).post(g(`/${r1._id}/occurrences/${occ._id}/pay`)).set(auth(tok))
         .send(payBody({ mode: 'cash', cashSource: 'drawer' }));
@@ -203,7 +266,7 @@ describe('chain bills routes', () => {
     });
 
     test('templates: create, update, archive — each audited', async () => {
-      const tok = await memberTok(['bills', 'bills:manage']);
+      const tok = await memberTok(['bills']);
       let res = await request(app).post(g(`/${r1._id}/templates`)).set(auth(tok)).send(rentBody);
       assert.equal(res.status, 201, JSON.stringify(res.body));
       assert.equal(String(res.body.bill.restaurantId), String(r1._id));
@@ -224,7 +287,7 @@ describe('chain bills routes', () => {
     });
 
     test("a template id from another branch is not found through this branch", async () => {
-      const tok = await memberTok(['bills', 'bills:manage']);
+      const tok = await memberTok(['bills']);
       const bill = await mkBill(r2);
       const res = await request(app).patch(g(`/${r1._id}/templates/${bill._id}`)).set(auth(tok)).send({ usualAmount: 1 });
       assert.equal(res.status, 404);
@@ -233,7 +296,7 @@ describe('chain bills routes', () => {
 
   describe('branch checks', () => {
     test('a branch outside the group => 403', async () => {
-      const tok = await memberTok(['bills', 'bills:manage']);
+      const tok = await memberTok(['bills']);
       const occ = await mkOpenOcc(rOut, await mkBill(rOut));
       let res = await request(app).post(g(`/${rOut._id}/occurrences/${occ._id}/pay`)).set(auth(tok)).send(payBody());
       assert.equal(res.status, 403);
@@ -247,14 +310,14 @@ describe('chain bills routes', () => {
 
     test('a view-only branch => 403', async () => {
       await M.RestaurantGroup.updateOne({ _id: group._id, 'branches.restaurantId': r1._id }, { $set: { 'branches.$.access': 'view' } });
-      const tok = await memberTok(['bills', 'bills:manage']);
+      const tok = await memberTok(['bills']);
       const occ = await mkOpenOcc(r1, await mkBill(r1));
       const res = await request(app).post(g(`/${r1._id}/occurrences/${occ._id}/pay`)).set(auth(tok)).send(payBody());
       assert.equal(res.status, 403);
     });
 
     test('flag off => excluded from GET and 404 on writes', async () => {
-      const tok = await memberTok(['bills', 'bills:manage']);
+      const tok = await memberTok(['bills']);
       const occ = await mkOpenOcc(r3, await mkBill(r3));
       let res = await request(app).get(g(`?rid=${r3._id}`)).set(auth(tok));
       assert.equal(res.status, 200);

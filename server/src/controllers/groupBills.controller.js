@@ -5,8 +5,8 @@
 //
 // Who may do what is decided twice, on purpose:
 //  - enforceGroupPermissions (the `bills` chain module) gates the route —
-//    `bills` reads and pays, `bills:manage` adds the template / skip / unpay
-//    writes (see `fullExcludesActions` in config/groupModules.js);
+//    bare `bills` is Full; `bills:view` reads, `bills:pay` pays and edits a
+//    month, `bills:manage` adds the template / skip / unpay writes;
 //  - here, every write re-checks the branch: it must be a branch of the
 //    caller's group with `access: 'full'` (403 otherwise, same checks and
 //    wording as actGroupApproval), and have `flags.utilityBills` on (404).
@@ -61,10 +61,27 @@ async function chainActor(req) {
 }
 
 /**
- * The branch a write targets, or a thrown 403/404. Returns its ObjectId and
- * today's date in its own timezone.
+ * The power a write needs, re-asked here of canAccessGroupPath against a
+ * CANONICAL path built from the validated params — never req.originalUrl. The
+ * route gate already ran on the raw URL; this second check means a URL that
+ * routes to a handler while spelling its path differently (a trailing slash,
+ * say) is still judged as the action it actually performs.
  */
-async function writableBranch(req) {
+const managePath = (rid) => `/group/bills/${rid}/templates`;
+const payPath = (rid, id) => `/group/bills/${rid}/occurrences/${id}/pay`;
+const canManageBills = (req, rid) =>
+  isChainOwner(req.user) || canAccessGroupPath(req.user.groupPerms, managePath(rid), 'POST');
+const canPayBills = (req, rid, id) =>
+  isChainOwner(req.user) || canAccessGroupPath(req.user.groupPerms, payPath(rid, id), 'POST');
+
+/**
+ * The branch a write targets, or a thrown 403/404. Returns its ObjectId and
+ * today's date in its own timezone. `power` is 'manage' or 'pay'.
+ */
+async function writableBranch(req, power) {
+  const ridParam = String(req.params.rid);
+  const allowed = power === 'pay' ? canPayBills(req, ridParam, String(req.params.id)) : canManageBills(req, ridParam);
+  if (!allowed) throw httpError(403, 'You do not have access to do this.');
   const group = await loadGroup(req);
   if (!group) throw httpError(404, 'Group not found');
   const rid = String(req.params.rid);
@@ -161,10 +178,10 @@ export async function groupBillsAttention(req, res, next) {
   } catch (err) { fail(err, res, next); }
 }
 
-/** POST /group/bills/:rid/templates (bills:manage) */
+/** POST /group/bills/:rid/templates (bills or bills:manage) */
 export async function createGroupBillTemplate(req, res, next) {
   try {
-    const { rid } = await writableBranch(req);
+    const { rid } = await writableBranch(req, 'manage');
     const bill = await createTemplate(rid, req.body || {}, await chainActor(req));
     await record(req, {
       groupId: req.user.groupId, action: 'bills.template_created',
@@ -174,10 +191,10 @@ export async function createGroupBillTemplate(req, res, next) {
   } catch (err) { fail(err, res, next); }
 }
 
-/** PATCH /group/bills/:rid/templates/:tid (bills:manage) */
+/** PATCH /group/bills/:rid/templates/:tid (bills or bills:manage) */
 export async function updateGroupBillTemplate(req, res, next) {
   try {
-    const { rid } = await writableBranch(req);
+    const { rid } = await writableBranch(req, 'manage');
     const bill = await updateTemplate(rid, req.params.tid, req.body || {}, await chainActor(req));
     await record(req, {
       groupId: req.user.groupId, action: 'bills.template_updated',
@@ -187,10 +204,10 @@ export async function updateGroupBillTemplate(req, res, next) {
   } catch (err) { fail(err, res, next); }
 }
 
-/** POST /group/bills/:rid/templates/:tid/archive (bills:manage) */
+/** POST /group/bills/:rid/templates/:tid/archive (bills or bills:manage) */
 export async function archiveGroupBillTemplate(req, res, next) {
   try {
-    const { rid } = await writableBranch(req);
+    const { rid } = await writableBranch(req, 'manage');
     const { bill, skipped } = await archiveTemplate(rid, req.params.tid, await chainActor(req), req.app.get('io'));
     await record(req, {
       groupId: req.user.groupId, action: 'bills.template_archived',
@@ -203,7 +220,7 @@ export async function archiveGroupBillTemplate(req, res, next) {
 /** PATCH /group/bills/:rid/occurrences/:id — this month's amount and/or due date. */
 export async function patchGroupBillOccurrence(req, res, next) {
   try {
-    const { rid } = await writableBranch(req);
+    const { rid } = await writableBranch(req, 'pay');
     const body = req.body || {};
     const input = {};
     if (Object.prototype.hasOwnProperty.call(body, 'amount')) {
@@ -229,16 +246,16 @@ export async function patchGroupBillOccurrence(req, res, next) {
  * POST /group/bills/:rid/occurrences/:id/pay — records exactly one Expense.
  *
  * Never cash (the service refuses it on `via: 'chain'`). Approved straight
- * away for a chain owner or a member who could manage this branch's bills —
- * asked of canAccessGroupPath, the same helper the route gate uses, so the
- * approval rule and the permission rule cannot disagree. Anyone else with
- * `bills` follows the outlet's threshold rule.
+ * away for a chain owner or a member who could manage this branch's bills
+ * (bare `bills`, or `bills:manage`) — asked of canAccessGroupPath, the same
+ * helper the route gate uses, so the approval rule and the permission rule
+ * cannot disagree. A `bills:view` + `bills:pay` holder follows the outlet's
+ * threshold rule.
  */
 export async function payGroupBillOccurrence(req, res, next) {
   try {
-    const { rid, todayYmd } = await writableBranch(req);
-    const canManage = isChainOwner(req.user)
-      || canAccessGroupPath(req.user.groupPerms, `/group/bills/${rid}/templates`, 'POST');
+    const { rid, todayYmd } = await writableBranch(req, 'pay');
+    const canManage = canManageBills(req, rid);
     const b = req.body || {};
     const result = await markPaid({
       occId: req.params.id,
@@ -262,10 +279,10 @@ export async function payGroupBillOccurrence(req, res, next) {
   } catch (err) { fail(err, res, next); }
 }
 
-/** POST /group/bills/:rid/occurrences/:id/unpay (bills:manage) — voids the linked Expense. */
+/** POST /group/bills/:rid/occurrences/:id/unpay (bills or bills:manage) — voids the linked Expense. */
 export async function unpayGroupBillOccurrence(req, res, next) {
   try {
-    const { rid } = await writableBranch(req);
+    const { rid } = await writableBranch(req, 'manage');
     const before = mongoose.isValidObjectId(String(req.params.id))
       ? await BillOccurrence.findOne({ _id: req.params.id, restaurantId: rid }).select('paid.amount').lean()
       : null;
@@ -279,10 +296,10 @@ export async function unpayGroupBillOccurrence(req, res, next) {
   } catch (err) { fail(err, res, next); }
 }
 
-/** POST /group/bills/:rid/occurrences/:id/skip (bills:manage) */
+/** POST /group/bills/:rid/occurrences/:id/skip (bills or bills:manage) */
 export async function skipGroupBillOccurrence(req, res, next) {
   try {
-    const { rid } = await writableBranch(req);
+    const { rid } = await writableBranch(req, 'manage');
     const occurrence = await skipOccurrence({
       occId: req.params.id, restaurantId: rid, actor: await chainActor(req), io: req.app.get('io'),
     });

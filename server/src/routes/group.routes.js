@@ -147,8 +147,8 @@ router.get('/group/marketing/leads', ...chainGate, groupMarketing.listChainLeads
 router.get('/group/marketing/stats', ...chainGate, groupMarketing.getChainMarketingStats);
 router.get('/group/marketing/status', ...chainGate, groupMarketing.getBranchMarketingStatus);
 
-// Utility bills across branches. Reads and paying ride the `bills` module;
-// templates, skip and unpay need `bills:manage` on top (groupModules.js). The
+// Utility bills across branches. Bare `bills` is Full; `bills:pay` and
+// `bills:manage` are the narrower write ticks (groupModules.js). The
 // controller re-checks the branch (in the group, full access, flag on) on
 // every write. Ids are validated per route: the router-level validateObjectId
 // above runs before any route has matched, when req.params is still empty.

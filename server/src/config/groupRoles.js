@@ -17,7 +17,7 @@ export const GROUP_ROLE_PRESETS = {
     permissions: [
       'overview', 'reports', 'finance', 'finance:approve',
       'offers', 'offers:publish', 'operations', 'branches:enter',
-      'bills', 'bills:manage',
+      'bills',
     ],
     branchRole: 'owner',
     branchPermissions: [],   // an owner is unrestricted inside a branch
@@ -67,10 +67,9 @@ export const GROUP_ROLE_PRESETS = {
       // and the branch tick are two different layers and both are needed.
       'operations',
       'branches:enter',
-      // Every branch's recurring bills on one calendar. `bills` sees and pays;
-      // `bills:manage` adds/edits bills, skips a month and undoes a payment —
-      // and is what makes a head-office payment approved straight away.
-      'bills', 'bills:manage',
+      // Every branch's recurring bills on one calendar, Full: see, pay, and
+      // manage — so a head-office payment is approved straight away.
+      'bills',
     ],
     branchRole: 'custom',
     // `aggregator` is its own module, so it has to be granted deliberately.

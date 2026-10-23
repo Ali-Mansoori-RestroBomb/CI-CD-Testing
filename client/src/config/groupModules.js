@@ -101,9 +101,8 @@ export const GROUP_MODULES = [
     label: 'Bills',
     hint: 'Rent, electricity and other recurring bills across branches',
     segments: [],
-    // On the server `bills` (Full) does NOT include `manage` — see
-    // `fullExcludesActions` there. Paying needs `bills`; managing needs both.
     actions: [
+      { key: 'pay', label: "Mark bills paid and change one month's amount or date" },
       { key: 'manage', label: 'Add or change bills, skip a month, undo a payment' },
     ],
   },
