@@ -33,11 +33,17 @@ function Chips({ options, value, onChange, label }) {
  * Bottom sheet for one occurrence. `api` is the occurrence-level calls already
  * bound to a scope ({ editOccurrence, payOccurrence, unpayOccurrence, skipOccurrence,
  * uploadReceipt? }) — outlet and chain pages pass their own. `mode` 'chain' offers
- * no Cash and never shows Drawer/Reserve.
+ * no Cash and never shows Drawer/Reserve; `todayYmd` is the OUTLET's today and
+ * seeds the paid-on date.
  */
-export default function OccurrenceSheet({ occurrence, role, onDone, api, mode = 'outlet', todayYmd }) {
+export default function OccurrenceSheet({
+  occurrence, role, onDone, api, mode = 'outlet', todayYmd,
+  // Chain members carry finer powers than a role: canPay = Mark paid / Edit this
+  // month, canManage = Skip / Mark unpaid. The outlet keeps its old rule.
+  canPay = true, canManage,
+}) {
   const o = occurrence;
-  const owner = role === 'owner';
+  const owner = canManage !== undefined ? canManage : role === 'owner';
   const modes = mode === 'chain' ? CHAIN_MODES : OUTLET_MODES;
   const [view, setView] = useState('main'); // main | edit | pay
   const [amount, setAmount] = useState(String(o.amount ?? ''));
@@ -97,8 +103,8 @@ export default function OccurrenceSheet({ occurrence, role, onDone, api, mode = 
 
         {view === 'main' && (
           <div className="mt-4 flex flex-wrap gap-2">
-            {open && <Button disabled={busy} onClick={() => setView('pay')}>Mark paid</Button>}
-            {open && <Button variant="secondary" disabled={busy} onClick={() => setView('edit')}>Edit this month</Button>}
+            {open && canPay && <Button disabled={busy} onClick={() => setView('pay')}>Mark paid</Button>}
+            {open && canPay && <Button variant="secondary" disabled={busy} onClick={() => setView('edit')}>Edit this month</Button>}
             {open && owner && <Button variant="secondary" disabled={busy} onClick={() => run(() => api.skipOccurrence(o._id))}>Skip</Button>}
             {o.state === 'paid' && owner && <Button variant="secondary" disabled={busy} onClick={() => run(() => api.unpayOccurrence(o._id))}>Mark unpaid</Button>}
             <Button variant="ghost" onClick={() => onDone?.({ closeOnly: true })}>Close</Button>

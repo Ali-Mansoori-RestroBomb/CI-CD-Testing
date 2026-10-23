@@ -3,6 +3,8 @@ import { NavLink, Navigate, Outlet, useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../store/authStore.js';
 import { getGroupMe } from '../api/group.js';
 import { loggedOutLandingPath } from '../utils/kdsDeviceToken.js';
+import GroupBillsAttentionModal from '../components/bills/GroupBillsAttentionModal.jsx';
+import { billsPowersFor } from '../pages/group/groupBillsAccess.js';
 
 const navItems = [
   {
@@ -117,6 +119,19 @@ const navItems = [
       </svg>
     ),
   },
+  {
+    to: '/group/bills',
+    label: 'Bills',
+    // Bare `bills`, `bills:view`, `bills:pay` and `bills:manage` all reveal it
+    // (visibleNavFor treats any `bills:*` key as holding the module).
+    permission: 'bills',
+    icon: (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-5 w-5">
+        <path d="M6 3h12v18l-3-2-3 2-3-2-3 2V3Z" strokeLinecap="round" strokeLinejoin="round" />
+        <path d="M9 8h6M9 12h6" strokeLinecap="round" />
+      </svg>
+    ),
+  },
 ];
 
 /**
@@ -177,6 +192,7 @@ export default function GroupLayout() {
   }, []);
 
   const visibleNav = visibleNavFor(member);
+  const billsPowers = billsPowersFor(member);
 
   if (!useAuthStore.getState().isGroup()) {
     // Same shared rule as ProtectedOwner: anyone with a session goes to /login as
@@ -236,6 +252,7 @@ export default function GroupLayout() {
         <main className="flex-1">
           <Outlet />
         </main>
+        <GroupBillsAttentionModal enabled={billsPowers.view} canPay={billsPowers.pay} canManage={billsPowers.manage} />
       </div>
     </div>
   );

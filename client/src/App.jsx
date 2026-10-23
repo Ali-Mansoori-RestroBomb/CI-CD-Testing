@@ -137,6 +137,7 @@ const GroupOffers = lazy(() => import('./pages/group/GroupOffers.jsx'));
 const GroupBranches = lazy(() => import('./pages/group/GroupBranches.jsx'));
 const GroupTeamPage = lazy(() => import('./pages/group/GroupTeamPage.jsx'));
 const GroupHistoryPage = lazy(() => import('./pages/group/GroupHistoryPage.jsx'));
+const GroupBills = lazy(() => import('./pages/group/GroupBills.jsx'));
 const KioskPage = lazy(() => import('./pages/kiosk/KioskPage.jsx'));
 const StaffAppRoutes = lazy(() => import('./pages/staffApp/StaffAppRoutes.jsx'));
 
@@ -227,6 +228,7 @@ function App() {
           <Route path="branches" element={<Suspense fallback={<PageLoader />}><GroupBranches /></Suspense>} />
           <Route path="team" element={<Suspense fallback={<PageLoader />}><GroupTeamPage /></Suspense>} />
           <Route path="history" element={<Suspense fallback={<PageLoader />}><GroupHistoryPage /></Suspense>} />
+          <Route path="bills" element={<Suspense fallback={<PageLoader />}><GroupBills /></Suspense>} />
         </Route>
         {/* OwnerRoot picks the dashboard shell or, for a paired kitchen screen, the
             board's own shell. The child routes below are shared — a screen only ever

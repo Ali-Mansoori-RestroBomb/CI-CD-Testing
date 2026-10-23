@@ -161,14 +161,15 @@ export async function listGroupBills(req, res, next) {
   } catch (err) { fail(err, res, next); }
 }
 
-/** GET /group/bills/attention → { rows } — overdue first, then by due date, across branches. */
+/** GET /group/bills/attention → { rows } (each with branchName + its branch's todayYmd) — overdue first, then by due date, across branches. */
 export async function groupBillsAttention(req, res, next) {
   try {
     const branches = await readableBranches(req);
     const perBranch = await Promise.all(branches.map(async (b) => {
       await ensureOccurrences(b.rid, b.todayYmd);
       const rows = await attentionList([b.rid], b.todayYmd);
-      return rows.map((r) => ({ ...r, branchName: b.name }));
+      // todayYmd is the BRANCH's own today (its timezone) — the pay form's default date.
+      return rows.map((r) => ({ ...r, branchName: b.name, todayYmd: b.todayYmd }));
     }));
     const rows = perBranch.flat().sort((a, b) => {
       if (a.state !== b.state) return a.state === 'overdue' ? -1 : 1;

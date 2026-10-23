@@ -17,32 +17,30 @@ const dueLabel = (ymd) => {
 };
 
 /**
- * Dashboard-only popup listing bills that are overdue or due within 3 days.
- * Owners, managers and custom roles holding the `bills` module see it, and only
- * on outlets with the utilityBills flag. "Remind me later" hides it until the next dashboard open or reload
- * (component state only, deliberately not persisted).
+ * The popup itself, shared by the outlet dashboard and the chain console.
+ *  - `fetchRows()` → { rows, todayYmd? } (a row's own `todayYmd` wins — chain rows
+ *    belong to different branches with different timezones);
+ *  - `apiFor(row)` → the OccurrenceSheet api bound to that row's outlet;
+ *  - `showBranch` adds the branch name to each row; `mode`/`canPay`/`canManage` go to the sheet.
+ * "Remind me later" hides it until the next open or reload (component state
+ * only, deliberately not persisted).
  */
-export default function BillsAttentionModal() {
-  const user = useAuthStore((s) => s.user);
-  const restaurant = useRestaurant();
-  const rid = user?.restaurantId;
-  const role = user?.role;
-  const eligible = !!restaurant?.flags?.utilityBills && !!rid && (
-    role === 'owner' || role === 'manager'
-    || (role === 'custom' && canAccessNavPath(user?.permissions, '/bills', { strict: true }))
-  );
-
+export function AttentionDialog({
+  eligible, fetchRows, apiFor, showBranch = false, mode = 'outlet', role, canPay = true, canManage, watch,
+}) {
   const [rows, setRows] = useState([]);
   const [todayYmd, setTodayYmd] = useState(null);
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState(null);
   const snoozed = useRef(false);
   const panelRef = useRef(null);
+  const fetchRef = useRef(fetchRows);
+  fetchRef.current = fetchRows;
 
   useEffect(() => {
     if (!eligible) return undefined;
     let live = true;
-    billsAttention(rid)
+    fetchRef.current()
       .then((res) => {
         if (!live) return;
         setRows(res?.rows || []);
@@ -51,7 +49,7 @@ export default function BillsAttentionModal() {
       })
       .catch(() => {});
     return () => { live = false; };
-  }, [eligible, rid]);
+  }, [eligible, watch]);
 
   const later = useCallback(() => { snoozed.current = true; setSelected(null); setOpen(false); }, []);
 
@@ -69,7 +67,7 @@ export default function BillsAttentionModal() {
     return rank(a) - rank(b) || String(a.dueDate).localeCompare(String(b.dueDate));
   }), [rows]);
 
-  const api = useMemo(() => billsApiFor(rid), [rid]);
+  const api = useMemo(() => (selected ? apiFor(selected) : null), [selected, apiFor]);
 
   if (!open || sorted.length === 0) return null;
 
@@ -82,7 +80,7 @@ export default function BillsAttentionModal() {
     const left = rows.filter((x) => x._id !== done._id);
     setRows(left);
     if (left.length === 0) setOpen(false);
-    billsAttention(rid)
+    fetchRef.current()
       .then((res) => {
         const fresh = res?.rows || [];
         setRows(fresh);
@@ -105,10 +103,11 @@ export default function BillsAttentionModal() {
               <li key={r._id} data-bill-row={r.billName} className="flex items-center justify-between gap-3 py-3">
                 <div className="min-w-0">
                   <p className="truncate text-sm font-semibold text-gray-900">{r.billName}</p>
-                  <p className="text-xs text-gray-500">{[inr(r.amount), dueLabel(r.dueDate), dueText(r, todayYmd)].filter(Boolean).join(' · ')}</p>
+                  {showBranch && r.branchName && <p className="truncate text-xs font-medium text-gray-600">{r.branchName}</p>}
+                  <p className="text-xs text-gray-500">{[inr(r.amount), dueLabel(r.dueDate), dueText(r, r.todayYmd || todayYmd)].filter(Boolean).join(' · ')}</p>
                   <Badge variant={STATE_VARIANT[r.state] || 'neutral'}>{STATE_LABEL[r.state] || r.state}</Badge>
                 </div>
-                <Button onClick={() => setSelected(r)}>Mark paid</Button>
+                {canPay && <Button onClick={() => setSelected(r)}>Mark paid</Button>}
               </li>
             ))}
           </ul>
@@ -118,8 +117,29 @@ export default function BillsAttentionModal() {
         </div>
       </div>
       {selected && (
-        <OccurrenceSheet occurrence={selected} role={role} api={api} todayYmd={todayYmd || undefined} onDone={onDone} />
+        <OccurrenceSheet
+          occurrence={selected} role={role} api={api} mode={mode} canPay={canPay} canManage={canManage}
+          todayYmd={selected.todayYmd || todayYmd || undefined} onDone={onDone} />
       )}
     </>
   );
+}
+
+/**
+ * Dashboard-only popup listing bills that are overdue or due within 3 days.
+ * Owners, managers and custom roles holding the `bills` module see it, and only
+ * on outlets with the utilityBills flag.
+ */
+export default function BillsAttentionModal() {
+  const user = useAuthStore((s) => s.user);
+  const restaurant = useRestaurant();
+  const rid = user?.restaurantId;
+  const role = user?.role;
+  const eligible = !!restaurant?.flags?.utilityBills && !!rid && (
+    role === 'owner' || role === 'manager'
+    || (role === 'custom' && canAccessNavPath(user?.permissions, '/bills', { strict: true }))
+  );
+  const fetchRows = useCallback(() => billsAttention(rid), [rid]);
+  const apiFor = useMemo(() => { const api = billsApiFor(rid); return () => api; }, [rid]);
+  return <AttentionDialog eligible={eligible} fetchRows={fetchRows} apiFor={apiFor} role={role} watch={rid} />;
 }

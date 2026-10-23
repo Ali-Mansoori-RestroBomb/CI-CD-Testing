@@ -155,6 +155,7 @@ describe('chain bills routes', () => {
       assert.equal(res.status, 200, JSON.stringify(res.body));
       assert.equal(res.body.rows.length, 2);
       assert.ok(res.body.rows.every((r) => r.branchName));
+      assert.ok(res.body.rows.every((r) => /^\d{4}-\d{2}-\d{2}$/.test(r.todayYmd)));
 
       res = await request(app).post(g(`/${r1._id}/templates`)).set(auth(tok)).send(rentBody);
       assert.equal(res.status, 403);
