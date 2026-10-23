@@ -54,6 +54,13 @@ describe('fcm push and staff device tokens', () => {
   const unregister = (t, token) => supertest(app).delete(`/api/v1/restaurants/${rid}/staff-app/me/devices/${token}`).set('Authorization', `Bearer ${t}`);
   const logout = (t) => supertest(app).post('/api/v1/restaurants/sessions/logout').set('Authorization', `Bearer ${t}`);
 
+  // A device token tied to a real Session row (sendToStaff only pushes to live sessions).
+  const mkTok = async (st, token, { revoked = false } = {}) => {
+    const sessionId = `h-${token}`;
+    await Session.create({ tokenHash: sessionId, userId: st._id, userModel: 'Staff', restaurantId: rid, isRevoked: revoked });
+    return StaffDeviceToken.create({ restaurantId: rid, staffId: st._id, sessionId, token });
+  };
+
   const fakeClient = (failures = {}) => {
     const calls = [];
     return {
@@ -68,19 +75,14 @@ describe('fcm push and staff device tokens', () => {
   test('unconfigured: sendToStaff does not throw and sends nothing', async () => {
     assert.equal(fcm.isFcmConfigured(), false);
     const st = await addStaff('a@x.com');
-    await StaffDeviceToken.create({ restaurantId: rid, staffId: st._id, sessionId: 's', token: 't1' });
+    await mkTok(st, 't1');
     assert.deepEqual(await fcm.sendToStaff(rid, [st._id], { title: 'T', body: 'B' }), { sent: 0, removed: 0 });
     assert.equal(await StaffDeviceToken.countDocuments({}), 1);
   });
 
   test('fans out to every token of each staff member, with string-only data', async () => {
     const a = await addStaff('a@x.com'); const b = await addStaff('b@x.com'); const c = await addStaff('c@x.com');
-    await StaffDeviceToken.create([
-      { restaurantId: rid, staffId: a._id, sessionId: 's1', token: 'a1' },
-      { restaurantId: rid, staffId: a._id, sessionId: 's2', token: 'a2' },
-      { restaurantId: rid, staffId: b._id, sessionId: 's3', token: 'b1' },
-      { restaurantId: rid, staffId: c._id, sessionId: 's4', token: 'c1' },
-    ]);
+    await mkTok(a, 'a1'); await mkTok(a, 'a2'); await mkTok(b, 'b1'); await mkTok(c, 'c1');
     const fake = fakeClient(); fcm.__setMessaging(fake);
     assert.equal(fcm.isFcmConfigured(), true);
     const res = await fcm.sendToStaff(rid, [a._id, b._id], { title: 'T', body: 'B', data: { n: 5, ok: true } });
@@ -92,7 +94,7 @@ describe('fcm push and staff device tokens', () => {
 
   test('tokens FCM reports dead are deleted; transient failures are kept', async () => {
     const a = await addStaff('a@x.com');
-    await StaffDeviceToken.create(['ok', 'gone', 'bad', 'flaky'].map((t) => ({ restaurantId: rid, staffId: a._id, sessionId: 's', token: t })));
+    for (const t of ['ok', 'gone', 'bad', 'flaky']) await mkTok(a, t);
     fcm.__setMessaging(fakeClient({
       gone: 'messaging/registration-token-not-registered',
       bad: 'messaging/invalid-argument',
@@ -105,7 +107,7 @@ describe('fcm push and staff device tokens', () => {
 
   test('a throwing client never throws out of sendToStaff', async () => {
     const a = await addStaff('a@x.com');
-    await StaffDeviceToken.create({ restaurantId: rid, staffId: a._id, sessionId: 's', token: 't' });
+    await mkTok(a, 't');
     fcm.__setMessaging({ sendEachForMulticast: async () => { throw new Error('boom'); } });
     assert.deepEqual(await fcm.sendToStaff(rid, [a._id], { title: 'T', body: 'B' }), { sent: 0, removed: 0 });
   });
@@ -152,12 +154,75 @@ describe('fcm push and staff device tokens', () => {
 
   test('logout of one session drops only that session\'s tokens; the other phone is still targeted', async () => {
     const a = await addStaff('a@x.com');
-    const phone1 = await login('a@x.com'); const phone2 = await login('a@x.com');
+    const phone1 = await login('a@x.com');
+    await new Promise((r) => setTimeout(r, 1100)); // a JWT minted in the same second is byte-identical: same session hash
+    const phone2 = await login('a@x.com');
     await register(phone1, 'dev-1'); await register(phone2, 'dev-2');
     assert.equal((await logout(phone1)).status, 200);
     assert.deepEqual((await StaffDeviceToken.find({}).lean()).map((d) => d.token), ['dev-2']);
     const fake = fakeClient(); fcm.__setMessaging(fake);
     await fcm.sendToStaff(rid, [a._id], { title: 'T', body: 'B' });
     assert.deepEqual(fake.calls[0].tokens, ['dev-2']);
+  });
+
+  test('a token of a revoked session is not sent to and is deleted; a live one still sends', async () => {
+    const a = await addStaff('a@x.com');
+    await mkTok(a, 'live'); await mkTok(a, 'revoked');
+    await Session.updateOne({ tokenHash: 'h-revoked' }, { isRevoked: true, revokedAt: new Date() });
+    const fake = fakeClient(); fcm.__setMessaging(fake);
+    assert.deepEqual(await fcm.sendToStaff(rid, [a._id], { title: 'T', body: 'B' }), { sent: 1, removed: 1 });
+    assert.deepEqual(fake.calls[0].tokens, ['live']);
+    assert.deepEqual((await StaffDeviceToken.find({}).lean()).map((d) => d.token), ['live']);
+  });
+
+  test('a token whose session row is gone (TTL-expired) is deleted, not sent', async () => {
+    const a = await addStaff('a@x.com');
+    await StaffDeviceToken.create({ restaurantId: rid, staffId: a._id, sessionId: 'no-such-session', token: 'orphan' });
+    const fake = fakeClient(); fcm.__setMessaging(fake);
+    assert.deepEqual(await fcm.sendToStaff(rid, [a._id], { title: 'T', body: 'B' }), { sent: 0, removed: 1 });
+    assert.equal(fake.calls.length, 0);
+  });
+
+  test('deactivating the staff member via deactivateStaff stops pushes and drops the tokens', async () => {
+    const a = await addStaff('a@x.com');
+    const staffCtl = await import('../controllers/staff.controller.js');
+    const { requireOwner } = await import('../middleware/auth.middleware.js');
+    const app2 = express();
+    app2.use(express.json()); app2.use(cookieParser());
+    app2.patch('/api/v1/restaurants/:restaurantId/staff/:staffId/deactivate', ...requireOwner, staffCtl.deactivateStaff);
+    await mkTok(a, 'dev');
+    await Restaurant.updateOne({ _id: rid }, { $set: { 'owner.passwordHash': await hashPassword(PW) } });
+    const ownerTok = tokenOf(await supertest(app).post('/login').send({ email: 'o@x.com', password: PW }));
+    const d = await supertest(app2).patch(`/api/v1/restaurants/${rid}/staff/${a._id}/deactivate`).set('Authorization', `Bearer ${ownerTok}`);
+    assert.equal(d.status, 200);
+    // Make the session look live regardless of how deactivate treats sessions: the Staff check alone must stop the push.
+    await Session.updateOne({ tokenHash: 'h-dev' }, { isRevoked: false });
+    const fake = fakeClient(); fcm.__setMessaging(fake);
+    assert.deepEqual(await fcm.sendToStaff(rid, [a._id], { title: 'T', body: 'B' }), { sent: 0, removed: 1 });
+    assert.equal(fake.calls.length, 0);
+    assert.equal(await StaffDeviceToken.countDocuments({}), 0);
+  });
+
+  test('a malformed FIREBASE_SERVICE_ACCOUNT_JSON logs a fixed line with no fragment of the value', async () => {
+    const secret = 'SUPER-SECRET-PRIVATE-KEY-FRAGMENT';
+    process.env.FIREBASE_SERVICE_ACCOUNT_JSON = `{"private_key": "${secret}" oops`;
+    const a = await addStaff('a@x.com');
+    await mkTok(a, 't');
+    const logged = [];
+    const orig = console.error;
+    console.error = (...args) => logged.push(args.join(' '));
+    try {
+      assert.deepEqual(await fcm.sendToStaff(rid, [a._id], { title: 'T', body: 'B' }), { sent: 0, removed: 0 });
+    } finally { console.error = orig; delete process.env.FIREBASE_SERVICE_ACCOUNT_JSON; }
+    assert.deepEqual(logged, ['[fcm] FIREBASE_SERVICE_ACCOUNT_JSON is not valid JSON']);
+    assert.ok(!logged.join('').includes(secret));
+  });
+
+  test('register without a session hash is 401 (not stored as empty)', async () => {
+    const { registerDevice } = await import('../controllers/staffApp.controller.js');
+    const res = { statusCode: 200, status(c) { this.statusCode = c; return this; }, json(b) { this.body = b; return this; } };
+    await registerDevice({ body: { token: 'x' }, params: { restaurantId: rid }, user: { id: String(new mongoose.Types.ObjectId()) } }, res, () => {});
+    assert.equal(res.statusCode, 401);
+    assert.equal(await StaffDeviceToken.countDocuments({}), 0);
   });
 });

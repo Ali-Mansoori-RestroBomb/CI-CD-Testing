@@ -360,9 +360,10 @@ export async function registerDevice(req, res, next) {
   try {
     const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
     if (!token || token.length > 4096) return res.status(400).json({ error: 'token is required' });
+    if (!req.tokenHash) return res.status(401).json({ error: 'Unauthorized' });
     const doc = {
       restaurantId: req.params.restaurantId, staffId: req.user.id,
-      sessionId: String(req.tokenHash || ''), platform: 'android', lastSeenAt: new Date(),
+      sessionId: String(req.tokenHash), platform: 'android', lastSeenAt: new Date(),
     };
     const upsert = () => StaffDeviceToken.updateOne({ token }, { $set: doc }, { upsert: true });
     try { await upsert(); } catch (err) {
