@@ -87,6 +87,11 @@ export async function recordMark({
   requireLocation = false, refuseOnLeave = false,
   consentVersion,
   staleNoticeError = 'This tablet is showing an out-of-date notice — reload it',
+  // Callers that mark ON BEHALF of someone (the manager) word these about the
+  // subject; the defaults are the kiosk's / self-mark's wording.
+  consentError = 'This person has not accepted the attendance photo notice yet',
+  leaveError = 'You are on leave today',
+  markerName = '',
 }) {
   const refusal = precheckMark({ kind, file });
   if (refusal) return refusal;
@@ -145,7 +150,7 @@ export async function recordMark({
   if (employment.selfConsent?.acceptedVersion !== CONSENT_VERSION) {
     return {
       status: 400,
-      body: { error: 'This person has not accepted the attendance photo notice yet' },
+      body: { error: consentError },
     };
   }
   // And the notice the DEVICE showed must be the notice the server is on. A
@@ -166,7 +171,7 @@ export async function recordMark({
       restaurantId, staffId, status: 'approved',
       fromYmd: { $lte: ymd }, toYmd: { $gte: ymd },
     });
-    if (onLeave) return { status: 400, body: { error: 'You are on leave today' } };
+    if (onLeave) return { status: 400, body: { error: leaveError } };
   }
 
   const key = `hr/selfies/${restaurantId}/${ymd}/${staffId}-${randomUUID()}.${selfieExt}`;
@@ -245,6 +250,7 @@ export async function recordMark({
     register = await applyMarkToRegister({
       restaurantId, staffId, date, kind, at,
       staffName: staff.name,
+      source, markerName, reason,
       isFirstIn: priorAcceptedIns === 0,
     });
   }

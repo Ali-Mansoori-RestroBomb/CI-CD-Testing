@@ -1,7 +1,7 @@
 import express from 'express';
 import multer from 'multer';
 import rateLimit from 'express-rate-limit';
-import { staffAppGate } from '../middleware/staffApp.middleware.js';
+import { staffAppGate, requireTeamRole } from '../middleware/staffApp.middleware.js';
 import { requireActivePlan, requirePlanFeature } from '../middleware/planFeatures.js';
 import { requireHrFlag } from './hr.routes.js';
 import * as staffApp from '../controllers/staffApp.controller.js';
@@ -27,6 +27,7 @@ export function appMarkRateLimit(req, res, next) { return appMarkLimiter(req, re
 router.get('/:restaurantId/staff-app/me', ...staffAppGate(), staffApp.me);
 
 router.post('/:restaurantId/staff-app/mark', ...hrGate(appMarkRateLimit), selfieUpload.single('selfie'), staffApp.mark);
+router.post('/:restaurantId/staff-app/team/:staffId/mark', ...hrGate(requireTeamRole, appMarkRateLimit), selfieUpload.single('selfie'), staffApp.markForTeamMember);
 router.get('/:restaurantId/staff-app/consent', ...hrGate(), staffApp.getConsent);
 router.post('/:restaurantId/staff-app/consent', ...hrGate(), staffApp.acceptConsent);
 

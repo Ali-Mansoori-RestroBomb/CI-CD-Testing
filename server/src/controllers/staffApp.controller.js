@@ -42,6 +42,23 @@ export async function me(req, res, next) {
 const STALE_NOTICE = 'Your app is showing an out-of-date notice — close and reopen it';
 
 /**
+ * How the day stands for `staffId` after an accepted mark: read back the
+ * register (the entry may hold an earlier in-mark this one did not overwrite).
+ */
+async function timingAfterMark({ restaurantId, staffId, graceMinutes }) {
+  const day = await DailyAttendance.findOne({
+    restaurantId, date: new Date(`${businessDateIST(new Date())}T00:00:00.000Z`),
+  }).select('entries').lean();
+  const entry = day?.entries?.find((e) => String(e.staffId) === String(staffId));
+  const employment = await StaffEmployment.findOne({ restaurantId, staffId }).select('dutyStart dutyEnd').lean();
+  return timingFor({
+    inTime: entry?.inTime, outTime: entry?.outTime,
+    dutyStart: employment?.dutyStart, dutyEnd: employment?.dutyEnd,
+    graceMinutes: graceMinutes ?? DEFAULT_GRACE_MINUTES,
+  });
+}
+
+/**
  * POST /:restaurantId/staff-app/mark — the signed-in person marks THEMSELVES.
  *
  * The person is `req.user.id`, never the body: a `staffId` in the request is
@@ -68,17 +85,65 @@ export async function mark(req, res, next) {
       consentVersion: req.body?.consentVersion, staleNoticeError: STALE_NOTICE,
     });
     if (body?.accepted) {
-      // How the day stands after this mark: read back the register (the entry
-      // may hold an earlier in-mark this one did not overwrite).
-      const day = await DailyAttendance.findOne({
-        restaurantId, date: new Date(`${businessDateIST(new Date())}T00:00:00.000Z`),
-      }).select('entries').lean();
-      const entry = day?.entries?.find((e) => String(e.staffId) === String(staffId));
-      const employment = await StaffEmployment.findOne({ restaurantId, staffId }).select('dutyStart dutyEnd').lean();
-      body.timing = timingFor({
-        inTime: entry?.inTime, outTime: entry?.outTime,
-        dutyStart: employment?.dutyStart, dutyEnd: employment?.dutyEnd,
-        graceMinutes: restaurant.settings?.hrSelfMarking?.graceMinutes ?? DEFAULT_GRACE_MINUTES,
+      body.timing = await timingAfterMark({
+        restaurantId, staffId, graceMinutes: restaurant.settings?.hrSelfMarking?.graceMinutes,
+      });
+    }
+    return res.status(status).json(body);
+  } catch (err) { return next(err); }
+}
+
+/**
+ * POST /:restaurantId/staff-app/team/:staffId/mark — a manager/supervisor
+ * marks a team member whose phone is dead or lost. Behind `requireTeamRole`.
+ *
+ * The photo is of the PERSON and the location is the MANAGER's own phone (the
+ * fence still applies: the manager has to be at the outlet). Consent is the
+ * subject's. The reason is mandatory and ends up on the mark and the register.
+ */
+export async function markForTeamMember(req, res, next) {
+  try {
+    const { restaurantId, staffId: rawId } = req.params;
+    const restaurant = await Restaurant.findById(restaurantId).select('settings.hrSelfMarking').lean();
+    if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
+    if (restaurant.settings?.hrSelfMarking?.enabled !== true) {
+      return res.status(403).json({ error: 'Self-marking is not switched on for this restaurant' });
+    }
+    const reason = String(req.body?.reason ?? '').trim();
+    if (reason.length < 3 || reason.length > 200) {
+      return res.status(400).json({ error: 'Give a reason (at least 3 characters)' });
+    }
+    if (!mongoose.Types.ObjectId.isValid(rawId) || String(new mongoose.Types.ObjectId(rawId)) !== String(rawId)) {
+      return res.status(400).json({ error: 'Unknown staff member' });
+    }
+    if (String(rawId) === String(req.user.id)) {
+      return res.status(400).json({ error: 'Mark yourself from Home' });
+    }
+    const staffId = new mongoose.Types.ObjectId(rawId);
+    // The core's own lookup is outlet-scoped too, but the subject's name is
+    // needed for the consent/leave copy before the core runs.
+    const [subject, manager] = await Promise.all([
+      Staff.findOne({ _id: staffId, restaurantId, isActive: true }).select('name').lean(),
+      Staff.findById(req.user.id).select('name').lean(),
+    ]);
+    if (!subject) return res.status(400).json({ error: 'Unknown staff member' });
+    const name = subject.name || 'This person';
+    const { status, body } = await recordMark({
+      restaurantId, staffId,
+      kind: String(req.body?.kind || ''), file: req.file,
+      lat: num(req.body?.lat), lng: num(req.body?.lng), accuracy: num(req.body?.accuracy),
+      isMock: req.body?.isMock === true || req.body?.isMock === 'true',
+      source: 'manager', markedBy: req.user.id, reason, markerName: manager?.name || '',
+      deviceId: `app:${String(req.tokenHash || '').slice(0, 16)}`,
+      requireLocation: true, refuseOnLeave: true,
+      // The manager's app sends the current notice; the subject's acceptance is what the core checks.
+      consentVersion: CONSENT_VERSION, staleNoticeError: STALE_NOTICE,
+      consentError: `${name} has not accepted the attendance photo notice yet`,
+      leaveError: `${name} is on leave today`,
+    });
+    if (body?.accepted) {
+      body.timing = await timingAfterMark({
+        restaurantId, staffId, graceMinutes: restaurant.settings?.hrSelfMarking?.graceMinutes,
       });
     }
     return res.status(status).json(body);
