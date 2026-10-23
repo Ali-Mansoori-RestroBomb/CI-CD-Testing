@@ -332,7 +332,7 @@ describe('GroupOperations — naming a person in a branch', () => {
 
     listBranchStaff.mockResolvedValue({ staff: [] });
     await userEvent.selectOptions(screen.getByLabelText(/which branch/i), 'd');
-    expect(await screen.findByLabelText(/who\?/i)).toHaveValue('role:manager');
+    expect(await screen.findByLabelText(/who\?/i)).toHaveValue('');
   });
 });
 
@@ -364,7 +364,7 @@ describe('GroupOperations — All outlets (9T-11)', () => {
     const userEvent = await openComposer();
     await userEvent.selectOptions(screen.getByLabelText(/which branch/i), '__all__');
     expect(listBranchStaff).not.toHaveBeenCalled();
-    expect(screen.getByText(/choose a role/i)).toBeInTheDocument();
+    expect(screen.getByText(/to name a person, choose one branch/i)).toBeInTheDocument();
   });
 
   it('names the outlets that refused, without hiding the ones that took it', async () => {
@@ -374,6 +374,7 @@ describe('GroupOperations — All outlets (9T-11)', () => {
     const userEvent = await openComposer();
     await userEvent.selectOptions(screen.getByLabelText(/which branch/i), '__all__');
     await userEvent.type(screen.getByLabelText(/what needs doing/i), 'Clean the chiller');
+    await userEvent.selectOptions(screen.getByLabelText(/who\?/i), 'role:manager');
     await userEvent.click(screen.getByRole('button', { name: /assign it/i }));
 
     const alert = await screen.findByRole('alert');

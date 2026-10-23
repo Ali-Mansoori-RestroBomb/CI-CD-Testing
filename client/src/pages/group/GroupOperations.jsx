@@ -138,7 +138,7 @@ function Composer({ branches, onCreate, busy }) {
   const [staff, setStaff] = useState([]);
   const [title, setTitle] = useState('');
   const [details, setDetails] = useState('');
-  const [who, setWho] = useState('role:manager');
+  const [who, setWho] = useState('');
   const [dueYmd, setDueYmd] = useState(todayYmd);
   const [proof, setProof] = useState('photo');
   const [error, setError] = useState('');
@@ -147,8 +147,8 @@ function Composer({ branches, onCreate, busy }) {
 
   useEffect(() => {
     // A person belongs to ONE outlet, so "All outlets" can only name a role.
-    if (!restaurantId || restaurantId === ALL_BRANCHES) { setStaff([]); setWho('role:manager'); return; }
-    setWho('role:manager');            // never carry a person across branches
+    if (!restaurantId || restaurantId === ALL_BRANCHES) { setStaff([]); setWho(''); return; }
+    setWho('');                        // never carry a person across branches
     listBranchStaff(restaurantId)
       .then((d) => setStaff(d?.staff || []))
       .catch(() => setStaff([]));      // roles still work if the list fails
@@ -157,6 +157,7 @@ function Composer({ branches, onCreate, busy }) {
   const submit = () => {
     if (!restaurantId) return setError('Choose which branch this is for.');
     if (!title.trim()) return setError('Give this task a title.');
+    if (!who) return setError('Choose who this is for.');
     const [kind, value] = who.split(':');
     setError('');
     const body = {
@@ -208,18 +209,19 @@ function Composer({ branches, onCreate, busy }) {
         <div className="flex-1">
           <label htmlFor="gt-role" className="block text-sm font-medium text-gray-700">Who?</label>
           <select id="gt-role" value={who} onChange={(e) => setWho(e.target.value)} className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm">
-            <optgroup label="A role">
-              {ROLES.map((r) => <option key={r} value={`role:${r}`}>{r.charAt(0).toUpperCase() + r.slice(1)}</option>)}
-            </optgroup>
+            <option value="">Choose a person or role</option>
             {staff.length ? (
-              <optgroup label="A person">
+              <optgroup label="People">
                 {staff.map((p) => <option key={p._id} value={`staff:${p._id}`}>{p.name || '(unnamed)'}</option>)}
               </optgroup>
             ) : null}
+            <optgroup label="Roles">
+              {ROLES.map((r) => <option key={r} value={`role:${r}`}>{r.charAt(0).toUpperCase() + r.slice(1)}</option>)}
+            </optgroup>
           </select>
           <p className="mt-1 text-xs text-gray-500">
             {isAll
-              ? 'For all outlets, choose a role — each outlet has its own people.'
+              ? 'To name a person, choose one branch.'
               : restaurantId
               ? 'A role reaches everyone who holds it. A person is told directly, and only them.'
               : 'Choose a branch first to name one of its people.'}
