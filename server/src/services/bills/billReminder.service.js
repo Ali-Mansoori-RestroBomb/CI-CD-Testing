@@ -84,12 +84,18 @@ async function runOutlet(restaurant, now, io) {
   await ensureOccurrences(restaurantId, ymd);
 
   // Nothing further out than three days can have a slot today.
-  const occurrences = await BillOccurrence.find({ restaurantId, status: 'open', dueDate: { $lte: addDaysYmd(ymd, 3) } }).lean();
+  const candidates = await BillOccurrence.find({ restaurantId, status: 'open', dueDate: { $lte: addDaysYmd(ymd, 3) } }).lean();
+  if (!candidates.length) return 0;
+
+  // An archived bill never nags — even if an occurrence of it is still open
+  // (a void-reopen after archive, or one inserted while it was archived).
+  const bills = await UtilityBill.find(
+    { _id: { $in: [...new Set(candidates.map((o) => String(o.billId)))] }, archived: { $ne: true } }, 'name'
+  ).lean();
+  const nameOf = new Map(bills.map((b) => [String(b._id), b.name]));
+  const occurrences = candidates.filter((o) => nameOf.has(String(o.billId)));
   const plan = planBillReminders({ occurrences, todayYmd: ymd, hhmm });
   if (!plan.length) return 0;
-
-  const bills = await UtilityBill.find({ _id: { $in: plan.map((p) => p.occ.billId) } }, 'name').lean();
-  const nameOf = new Map(bills.map((b) => [String(b._id), b.name]));
   const members = await chainRecipients(restaurantId);
 
   let sent = 0;

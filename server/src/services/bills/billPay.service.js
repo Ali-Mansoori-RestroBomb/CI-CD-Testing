@@ -48,7 +48,9 @@ function notOpen(occ) {
 async function expenseOfClaim(occId, restaurantId, claimedAt) {
   if (!claimedAt) return null;
   return Expense.findOne({
-    billOccurrenceId: occId,
+    // $type spelled out: the index is partial on { $type: 'objectId' }, and the
+    // planner only uses it when the query states that predicate too.
+    billOccurrenceId: { $eq: occId, $type: 'objectId' },
     restaurantId,
     'voided.isVoided': { $ne: true },
     createdAt: { $gte: claimedAt },

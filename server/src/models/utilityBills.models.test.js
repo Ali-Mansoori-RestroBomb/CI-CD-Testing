@@ -63,3 +63,13 @@ test('Notification accepts bill_due / bill_overdue with refType bill', async () 
 test('Expense.billOccurrenceId defaults null', () => {
   assert.equal(new Expense({}).billOccurrenceId, null);
 });
+
+test('Expense billOccurrenceId index covers only linked rows (partial on ObjectId, not sparse)', async () => {
+  const spec = Expense.schema.indexes().find(([keys]) => Object.keys(keys).join() === 'billOccurrenceId');
+  assert.ok(spec, 'index declared');
+  assert.equal(spec[1].sparse, undefined);
+  assert.deepEqual(spec[1].partialFilterExpression, { billOccurrenceId: { $type: 'objectId' } });
+  await Expense.init();
+  const built = (await Expense.collection.indexes()).find((i) => i.key?.billOccurrenceId === 1);
+  assert.deepEqual(built.partialFilterExpression, { billOccurrenceId: { $type: 'objectId' } });
+});

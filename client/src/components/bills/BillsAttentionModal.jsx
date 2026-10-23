@@ -21,13 +21,16 @@ const dueLabel = (ymd) => {
  *  - `fetchRows()` → { rows, todayYmd? } (a row's own `todayYmd` wins — chain rows
  *    belong to different branches with different timezones);
  *  - `apiFor(row)` → the OccurrenceSheet api bound to that row's outlet;
- *  - `showBranch` adds the branch name to each row; `mode`/`canPay`/`canManage` go to the sheet.
+ *  - `showBranch` adds the branch name to each row; `mode`/`canPay`/`canManage` go to the sheet;
+ *  - `powersFor(row)` → { canPay, canManage } overrides those per row (chain: a
+ *    view-only branch gets neither, whatever the member's own powers).
  * "Remind me later" hides it until the next open or reload (component state
  * only, deliberately not persisted).
  */
 export function AttentionDialog({
-  eligible, fetchRows, apiFor, showBranch = false, mode = 'outlet', role, canPay = true, canManage, watch,
+  eligible, fetchRows, apiFor, showBranch = false, mode = 'outlet', role, canPay = true, canManage, watch, powersFor,
 }) {
+  const powers = (row) => (powersFor ? powersFor(row) : { canPay, canManage });
   const [rows, setRows] = useState([]);
   const [todayYmd, setTodayYmd] = useState(null);
   const [open, setOpen] = useState(false);
@@ -107,7 +110,7 @@ export function AttentionDialog({
                   <p className="text-xs text-gray-500">{[inr(r.amount), dueLabel(r.dueDate), dueText(r, r.todayYmd || todayYmd)].filter(Boolean).join(' · ')}</p>
                   <Badge variant={STATE_VARIANT[r.state] || 'neutral'}>{STATE_LABEL[r.state] || r.state}</Badge>
                 </div>
-                {canPay && <Button onClick={() => setSelected(r)}>Mark paid</Button>}
+                {powers(r).canPay && <Button onClick={() => setSelected(r)}>Mark paid</Button>}
               </li>
             ))}
           </ul>
@@ -118,7 +121,8 @@ export function AttentionDialog({
       </div>
       {selected && (
         <OccurrenceSheet
-          occurrence={selected} role={role} api={api} mode={mode} canPay={canPay} canManage={canManage}
+          occurrence={selected} role={role} api={api} mode={mode}
+          canPay={powers(selected).canPay} canManage={powers(selected).canManage}
           todayYmd={selected.todayYmd || todayYmd || undefined} onDone={onDone} />
       )}
     </>

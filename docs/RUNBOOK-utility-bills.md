@@ -8,7 +8,9 @@ behind `Restaurant.flags.utilityBills` (default off). **No data migration.**
 1. Push `main`.
 2. Restart the server. This registers the 15-minute reminder cron (cron worker only)
    and builds the new indexes (`BillOccurrence (billId, periodKey)` unique,
-   `BillReminderLog (occurrenceId, recipientKey, slot)` unique).
+   `BillReminderLog (occurrenceId, recipientKey, slot)` unique, and
+   `Expense (billOccurrenceId)` partial on `{ billOccurrenceId: { $type: 'objectId' } }`).
+   The Expense index is new on this branch, so no existing prod index name conflicts.
 3. Build and publish the client (dashboard + chain console).
 4. Confirm `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_EMAIL` are set. Without
    them no push is sent (in-app popups still work).
@@ -34,7 +36,10 @@ Role presets are seeds; the existing 9 Teas COO does not pick them up.
 ## 4. Owner setup
 
 Each outlet owner opens **Bills** and adds the recurring bills (rent, electricity,
-water, internet ...) with amount, due day and mode.
+water, internet ...) with the usual amount and due day. The payment mode is picked
+when a month is marked paid. A bill added after this month's due day starts next month
+(the form shows "First reminder: <date>"), so a rent already entered on the Expenses
+page this month is not asked for again.
 
 ## 5. Smoke test (Sip & Kush only)
 

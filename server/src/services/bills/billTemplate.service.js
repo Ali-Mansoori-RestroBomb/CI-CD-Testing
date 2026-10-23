@@ -8,7 +8,7 @@ import BillOccurrence from '../../models/BillOccurrence.js';
 import ExpenseCategory from '../../models/ExpenseCategory.js';
 import Restaurant from '../../models/Restaurant.js';
 import { applyTemplateChange } from './billOccurrence.service.js';
-import { businessToday } from './billSchedule.js';
+import { businessToday, fallsInPeriod } from './billSchedule.js';
 import { resolveByRef } from '../notification.service.js';
 
 export const MAX_AMOUNT = 10_000_000;
@@ -143,7 +143,41 @@ export async function updateTemplate(restaurantId, id, input = {}, actor = {}) {
   );
   if (!bill) throw httpError(409, 'This bill is archived');
   await applyTemplateChange(bill);
+  if (bill.cycle !== existing.cycle || bill.startMonth !== existing.startMonth) {
+    await skipOffCycle(bill, actor);
+  }
   return bill;
+}
+
+/**
+ * After a cycle / start-month change: open, unedited occurrences in months the
+ * bill no longer falls in are skipped (history 'skipped', by the editor) and
+ * their reminders resolved. Skipped, not deleted, so the change is on record.
+ * An occurrence the owner edited is left open for them to decide.
+ */
+async function skipOffCycle(bill, actor = {}) {
+  const open = await BillOccurrence.find({
+    billId: bill._id, status: 'open', editedAmount: { $ne: true }, editedDueDate: { $ne: true },
+  }).select('periodKey').lean();
+  const off = open.filter((o) => !fallsInPeriod(bill, o.periodKey));
+  const at = new Date();
+  const byName = actor.name || '';
+  for (const { _id } of off) {
+    const r = await BillOccurrence.updateOne(
+      { _id, status: 'open', editedAmount: { $ne: true }, editedDueDate: { $ne: true } },
+      {
+        $set: { status: 'skipped', skipped: { at, byName } },
+        $push: { history: { at, byName, action: 'skipped', from: 'open', to: 'skipped' } },
+      }
+    );
+    if (!r.modifiedCount) continue;
+    try {
+      await resolveByRef(null, { restaurantId: bill.restaurantId, type: 'bill_due', refId: _id });
+      await resolveByRef(null, { restaurantId: bill.restaurantId, type: 'bill_overdue', refId: _id });
+    } catch (err) {
+      console.error('[bills] resolving reminders on cycle change failed:', err.message);
+    }
+  }
 }
 
 /**

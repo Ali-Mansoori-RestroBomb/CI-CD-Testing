@@ -40,7 +40,7 @@ beforeEach(async () => {
   rid = r._id;
   bill = await UtilityBill.create({
     restaurantId: rid, name: 'MSEB', kind: 'electricity', cycle: 'monthly', dueDay: 26,
-    usualAmount: 4200, expenseCategoryId: new mongoose.Types.ObjectId(),
+    usualAmount: 4200, expenseCategoryId: new mongoose.Types.ObjectId(), startsOn: '2026-01-01',
   });
 });
 
@@ -122,6 +122,15 @@ describe('runBillReminders', () => {
     assert.equal(notes.length, 2);
     assert.equal(notes[0].status, 'resolved');
     assert.equal(notes[1].body, 'MSEB is due today — ₹4,200, Vasai');
+  });
+
+  it('an archived bill never nags, even with an occurrence left open', async () => {
+    await runBillReminders(ist('2026-10-01', '09:00')); // creates the occurrences, nothing due
+    await UtilityBill.updateOne({ _id: bill._id }, { $set: { archived: true } }); // open rows left behind
+    const r = await runBillReminders(ist('2026-10-27', '09:00'));
+    assert.equal(r.sent, 0);
+    assert.equal(await Notification.countDocuments({}), 0);
+    assert.equal(await BillReminderLog.countDocuments({}), 0);
   });
 
   it('paid occurrence -> nothing', async () => {

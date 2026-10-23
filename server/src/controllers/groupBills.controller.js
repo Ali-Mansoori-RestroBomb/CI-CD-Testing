@@ -119,6 +119,20 @@ async function readableBranches(req) {
   }));
 }
 
+/**
+ * Write the chain audit row for a write that has ALREADY committed. Best-effort:
+ * `build` (which may read, e.g. occLabel) and `record` run in a try/catch, so a
+ * failure here is logged and never turns a committed payment into a 500 that
+ * invites a retry.
+ */
+async function auditAfter(req, build) {
+  try {
+    await record(req, await build());
+  } catch (err) {
+    console.error('[bills] chain audit failed after a committed write:', err?.message);
+  }
+}
+
 const byDueDate = (a, b) => (a.dueDate < b.dueDate ? -1 : a.dueDate > b.dueDate ? 1 : 0);
 
 /** "Electricity — 2026-10", for the audit row's target label. */
@@ -171,7 +185,7 @@ export async function listGroupBills(req, res, next) {
   } catch (err) { fail(err, res, next); }
 }
 
-/** GET /group/bills/attention → { rows } (each with branchName + its branch's todayYmd) — overdue first, then by due date, across branches. */
+/** GET /group/bills/attention → { rows } (each with branchName, access and its branch's todayYmd) — overdue first, then by due date, across branches. */
 export async function groupBillsAttention(req, res, next) {
   try {
     const branches = await readableBranches(req);
@@ -179,7 +193,8 @@ export async function groupBillsAttention(req, res, next) {
       await ensureOccurrences(b.rid, b.todayYmd);
       const rows = await attentionList([b.rid], b.todayYmd);
       // todayYmd is the BRANCH's own today (its timezone) — the pay form's default date.
-      return rows.map((r) => ({ ...r, branchName: b.name, todayYmd: b.todayYmd }));
+      // access ('full' | 'view') lets the popup hide Mark paid on a view-only branch.
+      return rows.map((r) => ({ ...r, branchName: b.name, todayYmd: b.todayYmd, access: b.access }));
     }));
     const rows = perBranch.flat().sort((a, b) => {
       if (a.state !== b.state) return a.state === 'overdue' ? -1 : 1;
@@ -189,46 +204,46 @@ export async function groupBillsAttention(req, res, next) {
   } catch (err) { fail(err, res, next); }
 }
 
-/** POST /group/bills/:rid/templates (bills or bills:manage) */
+/** POST /group/bills/:rid/templates (manage power: chain owner, bare `bills`, or `bills:manage`) */
 export async function createGroupBillTemplate(req, res, next) {
   try {
     const { rid } = await writableBranch(req, 'manage');
     const bill = await createTemplate(rid, req.body || {}, await chainActor(req));
-    await record(req, {
+    await auditAfter(req, async () => ({
       groupId: req.user.groupId, action: 'bills.template_created',
       target: { type: 'bill', id: bill._id, label: bill.name }, amount: bill.usualAmount ?? null, restaurantId: rid,
-    });
+    }));
     res.status(201).json({ bill });
   } catch (err) { fail(err, res, next); }
 }
 
-/** PATCH /group/bills/:rid/templates/:tid (bills or bills:manage) */
+/** PATCH /group/bills/:rid/templates/:tid (manage power: chain owner, bare `bills`, or `bills:manage`) */
 export async function updateGroupBillTemplate(req, res, next) {
   try {
     const { rid } = await writableBranch(req, 'manage');
     const bill = await updateTemplate(rid, req.params.tid, req.body || {}, await chainActor(req));
-    await record(req, {
+    await auditAfter(req, async () => ({
       groupId: req.user.groupId, action: 'bills.template_updated',
       target: { type: 'bill', id: bill._id, label: bill.name }, amount: bill.usualAmount ?? null, restaurantId: rid,
-    });
+    }));
     res.json({ bill });
   } catch (err) { fail(err, res, next); }
 }
 
-/** POST /group/bills/:rid/templates/:tid/archive (bills or bills:manage) */
+/** POST /group/bills/:rid/templates/:tid/archive (manage power: chain owner, bare `bills`, or `bills:manage`) */
 export async function archiveGroupBillTemplate(req, res, next) {
   try {
     const { rid } = await writableBranch(req, 'manage');
     const { bill, skipped } = await archiveTemplate(rid, req.params.tid, await chainActor(req), req.app.get('io'));
-    await record(req, {
+    await auditAfter(req, async () => ({
       groupId: req.user.groupId, action: 'bills.template_archived',
       target: { type: 'bill', id: bill._id, label: bill.name }, restaurantId: rid,
-    });
+    }));
     res.json({ bill, skipped });
   } catch (err) { fail(err, res, next); }
 }
 
-/** PATCH /group/bills/:rid/occurrences/:id — this month's amount and/or due date. */
+/** PATCH /group/bills/:rid/occurrences/:id (pay power: chain owner, bare `bills`, or `bills:pay`) — this month's amount and/or due date. */
 export async function patchGroupBillOccurrence(req, res, next) {
   try {
     const { rid } = await writableBranch(req, 'pay');
@@ -244,11 +259,11 @@ export async function patchGroupBillOccurrence(req, res, next) {
     }
     if (Object.prototype.hasOwnProperty.call(body, 'dueDate')) input.dueDate = body.dueDate;
     const occurrence = await editOccurrence(req.params.id, rid, input, await chainActor(req));
-    await record(req, {
+    await auditAfter(req, async () => ({
       groupId: req.user.groupId, action: 'bills.occurrence_edited',
       target: { type: 'bill_occurrence', id: occurrence._id, label: await occLabel(occurrence) },
       amount: occurrence.amount ?? null, restaurantId: rid,
-    });
+    }));
     res.json({ occurrence });
   } catch (err) { fail(err, res, next); }
 }
@@ -282,16 +297,16 @@ export async function payGroupBillOccurrence(req, res, next) {
       timeZone,
       io: req.app.get('io'),
     });
-    await record(req, {
+    await auditAfter(req, async () => ({
       groupId: req.user.groupId, action: 'bills.paid',
       target: { type: 'bill_occurrence', id: result.occurrence?._id || null, label: await occLabel(result.occurrence) },
       amount: result.expense?.amount ?? null, restaurantId: rid,
-    });
+    }));
     res.json(result);
   } catch (err) { fail(err, res, next); }
 }
 
-/** POST /group/bills/:rid/occurrences/:id/unpay (bills or bills:manage) — voids the linked Expense. */
+/** POST /group/bills/:rid/occurrences/:id/unpay (manage power: chain owner, bare `bills`, or `bills:manage`) — voids the linked Expense. */
 export async function unpayGroupBillOccurrence(req, res, next) {
   try {
     const { rid } = await writableBranch(req, 'manage');
@@ -299,27 +314,27 @@ export async function unpayGroupBillOccurrence(req, res, next) {
       ? await BillOccurrence.findOne({ _id: req.params.id, restaurantId: rid }).select('paid.amount').lean()
       : null;
     const occurrence = await markUnpaid({ occId: req.params.id, restaurantId: rid, actor: await chainActor(req) });
-    await record(req, {
+    await auditAfter(req, async () => ({
       groupId: req.user.groupId, action: 'bills.unpaid',
       target: { type: 'bill_occurrence', id: occurrence?._id || null, label: await occLabel(occurrence) },
       amount: before?.paid?.amount ?? null, restaurantId: rid,
-    });
+    }));
     res.json({ occurrence });
   } catch (err) { fail(err, res, next); }
 }
 
-/** POST /group/bills/:rid/occurrences/:id/skip (bills or bills:manage) */
+/** POST /group/bills/:rid/occurrences/:id/skip (manage power: chain owner, bare `bills`, or `bills:manage`) */
 export async function skipGroupBillOccurrence(req, res, next) {
   try {
     const { rid } = await writableBranch(req, 'manage');
     const occurrence = await skipOccurrence({
       occId: req.params.id, restaurantId: rid, actor: await chainActor(req), io: req.app.get('io'),
     });
-    await record(req, {
+    await auditAfter(req, async () => ({
       groupId: req.user.groupId, action: 'bills.skipped',
       target: { type: 'bill_occurrence', id: occurrence._id, label: await occLabel(occurrence) },
       restaurantId: rid,
-    });
+    }));
     res.json({ occurrence });
   } catch (err) { fail(err, res, next); }
 }

@@ -15,7 +15,7 @@ vi.mock('../../../context/RestaurantContext.jsx', () => ({ useRestaurant: () => 
 import GroupBillsAttentionModal from '../GroupBillsAttentionModal.jsx';
 
 const row = (over = {}) => ({
-  _id: 'O1', restaurantId: 'r1', branchName: 'Andheri', todayYmd: '2026-10-23', dueDate: '2026-10-24', amount: 3000,
+  _id: 'O1', restaurantId: 'r1', branchName: 'Andheri', access: 'full', todayYmd: '2026-10-23', dueDate: '2026-10-24', amount: 3000,
   state: 'due_soon', billName: 'Electricity', kind: 'electricity', ...over,
 });
 const overdue = row({ _id: 'O2', restaurantId: 'r2', branchName: 'Bandra', dueDate: '2026-10-20', state: 'overdue', billName: 'Shop rent', kind: 'rent' });
@@ -55,6 +55,16 @@ describe('GroupBillsAttentionModal', () => {
     render(<GroupBillsAttentionModal enabled canPay={false} />);
     await screen.findByRole('dialog');
     expect(screen.queryByRole('button', { name: 'Mark paid' })).toBeNull();
+  });
+
+  test('a view-only branch row gets no Mark paid, even for a member who can pay', async () => {
+    api.getGroupBillsAttention.mockResolvedValue({ rows: [row(), { ...overdue, access: 'view' }] });
+    render(<GroupBillsAttentionModal enabled canPay canManage />);
+    await screen.findByRole('dialog', { name: 'Bills need attention' });
+    const viewLi = screen.getByText('Shop rent').closest('li');
+    const fullLi = screen.getByText('Electricity').closest('li');
+    expect(within(viewLi).queryByRole('button', { name: 'Mark paid' })).toBeNull();
+    expect(within(fullLi).getByRole('button', { name: 'Mark paid' })).toBeInTheDocument();
   });
 
   test('paying defaults paid-on to that row\'s branch date and has no Cash', async () => {

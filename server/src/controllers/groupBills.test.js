@@ -368,6 +368,41 @@ describe('chain bills routes', () => {
     });
   });
 
+  describe('attention rows carry branch access', () => {
+    test('each row says whether its branch is full or view-only', async () => {
+      await M.RestaurantGroup.updateOne({ _id: group._id, 'branches.restaurantId': r2._id }, { $set: { 'branches.$.access': 'view' } });
+      const tok = await memberTok(['bills']);
+      await mkOpenOcc(r1, await mkBill(r1));
+      await mkOpenOcc(r2, await mkBill(r2));
+      const res = await request(app).get(g('/attention')).set(auth(tok));
+      assert.equal(res.status, 200);
+      const byRid = Object.fromEntries(res.body.rows.map((r) => [String(r.restaurantId), r.access]));
+      assert.deepEqual(byRid, { [String(r1._id)]: 'full', [String(r2._id)]: 'view' });
+    });
+  });
+
+  describe('audit is best-effort after a committed write', () => {
+    test('a failing audit label never turns a committed pay or skip into a 500', async () => {
+      const tok = await memberTok(['bills']);
+      const occ = await mkOpenOcc(r1, await mkBill(r1));
+      const occ2 = await mkOpenOcc(r1, await mkBill(r1, { name: 'Gas' }));
+      const real = M.UtilityBill.findById;
+      M.UtilityBill.findById = () => { throw new Error('db blip'); };
+      try {
+        let res = await request(app).post(g(`/${r1._id}/occurrences/${occ._id}/pay`)).set(auth(tok)).send(payBody());
+        assert.equal(res.status, 200, JSON.stringify(res.body));
+        res = await request(app).post(g(`/${r1._id}/occurrences/${occ2._id}/skip`)).set(auth(tok));
+        assert.equal(res.status, 200, JSON.stringify(res.body));
+        res = await request(app).patch(g(`/${r1._id}/occurrences/${occ2._id}`)).set(auth(tok)).send({ amount: 5 });
+        assert.equal(res.status, 409); // skipped now — the service's answer, not the audit's
+      } finally {
+        M.UtilityBill.findById = real;
+      }
+      assert.equal((await M.BillOccurrence.findById(occ._id).lean()).status, 'paid');
+      assert.equal(await M.Expense.countDocuments({ restaurantId: r1._id }), 1);
+    });
+  });
+
   describe('chain owner', () => {
     test('everything works, and pay is approved', async () => {
       const tok = await ownerTok();

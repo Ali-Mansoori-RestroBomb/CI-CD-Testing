@@ -112,7 +112,11 @@ const ExpenseSchema = new Schema(
 ExpenseSchema.index({ restaurantId: 1, occurredAt: -1 });
 ExpenseSchema.index({ restaurantId: 1, 'approval.status': 1 });
 ExpenseSchema.index({ restaurantId: 1, type: 1, paymentMode: 1 });
-ExpenseSchema.index({ billOccurrenceId: 1 }, { sparse: true });
+// Only rows a bill payment made carry an ObjectId here (the field defaults to null,
+// which `sparse` would still index) — partial keeps the index to those rows.
+// A query must state `$type: 'objectId'` on the field to use it (plain equality
+// does not; see expenseOfClaim in services/bills/billPay.service.js).
+ExpenseSchema.index({ billOccurrenceId: 1 }, { partialFilterExpression: { billOccurrenceId: { $type: 'objectId' } } });
 ExpenseSchema.index({ restaurantId: 1, paymentMode: 1, supplierId: 1, occurredAt: 1 });
 
 export default mongoose.model('Expense', ExpenseSchema);
