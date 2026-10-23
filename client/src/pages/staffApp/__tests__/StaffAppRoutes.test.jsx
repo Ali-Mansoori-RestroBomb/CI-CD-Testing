@@ -1,5 +1,6 @@
 import { describe, test, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { ME } from './helpers.jsx';
 
@@ -9,7 +10,7 @@ const { api, session } = vi.hoisted(() => ({
     consent: vi.fn(), registerDevice: vi.fn(),
     leave: { list: vi.fn() }, advance: { list: vi.fn() },
   },
-  session: { loadSession: vi.fn(), clearSession: vi.fn() },
+  session: { loadSession: vi.fn(), clearSession: vi.fn(), login: vi.fn() },
 }));
 vi.mock('../../../api/staffApp.js', async (orig) => ({ ...(await orig()), staffApp: api, ...session }));
 vi.mock('../../../services/nativeBridge.js', () => ({ getLocation: vi.fn(), registerPush: vi.fn() }));
@@ -52,6 +53,22 @@ describe('StaffAppRoutes', () => {
     window.dispatchEvent(new Event('staffapp:session-expired'));
     expect(await screen.findByRole('button', { name: /sign in/i })).toBeInTheDocument();
     expect(screen.getByRole('navigation')).toBeInTheDocument();
+  });
+
+  test('signing in again from the expired overlay reloads /me, so a different person sees their own screens', async () => {
+    api.me.mockResolvedValueOnce({ ...ME, role: 'kitchen', isManager: false })
+      .mockResolvedValueOnce({ ...ME, role: 'manager', isManager: true });
+    session.login.mockResolvedValue({ user: { restaurantId: 'r1' } });
+    tree();
+    const nav = await screen.findByRole('navigation');
+    expect(within(nav).queryByText('Team')).not.toBeInTheDocument();
+    window.dispatchEvent(new Event('staffapp:session-expired'));
+    await userEvent.type(await screen.findByLabelText(/email or phone/i), 'mona@x.com');
+    await userEvent.type(screen.getByLabelText(/password/i), 'pw');
+    await userEvent.click(screen.getByRole('button', { name: /sign in/i }));
+    await waitFor(() => expect(api.me).toHaveBeenCalledTimes(2));
+    expect(within(await screen.findByRole('navigation')).getByText('Team')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /sign in/i })).not.toBeInTheDocument();
   });
 
   test('with no stored outlet it shows sign-in without calling /me', async () => {

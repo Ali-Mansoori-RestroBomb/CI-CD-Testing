@@ -74,10 +74,13 @@ export default function StaffAppRoutes() {
       {expired && state.phase === 'ready' && (
         <div className="fixed inset-0 z-50 overflow-auto bg-slate-50">
           <p className="px-6 pt-6 text-center text-slate-700">Sign in again to carry on. Nothing you typed is lost.</p>
-          <StaffAppLogin onSignedIn={() => setExpired(false)} />
+          {/* Reload /me: whoever signed in may not be who was signed in before. */}
+          <StaffAppLogin onSignedIn={load} />
         </div>
       )}
-      <Routes>
+      {/* Keyed by person: the same person signing back in keeps the screen (and anything
+          typed); a different person gets fresh screens, never the last person's data. */}
+      <Routes key={me.id}>
         <Route element={<StaffAppLayout />}>
           <Route index element={<HomePage />} />
           {me.sections?.ops && <Route path="ops" element={<MyOpsPage />} />}
