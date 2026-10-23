@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { notifyNativeSession, resetNativeSessionForTest, inChotuApp, checkInAnotherPerson } from '../chotuNative.js';
+import { notifyNativeSession, notifyNativeSpeaking, resetNativeSessionForTest, inChotuApp, checkInAnotherPerson } from '../chotuNative.js';
 
 const user = { id: 's1', restaurantId: 'r1' };
 
@@ -63,5 +63,49 @@ describe('shared phone', () => {
     expect(inChotuApp({ Chotu: {} })).toBe(true);
     checkInAnotherPerson({ Chotu: { checkInAnother } });
     expect(checkInAnother).toHaveBeenCalled();
+  });
+});
+
+/**
+ * F2 (#179). The bridge has always had `setSpeaking` and nothing in the web
+ * called it, so the server's deferral rule could never fire from the dashboard
+ * side: Chotu would talk over the captain mid-sentence with a guest.
+ */
+describe('notifyNativeSpeaking', () => {
+  it('is a no-op in a plain browser (no bridge)', () => {
+    expect(notifyNativeSpeaking(1200, {})).toBe(false);
+  });
+
+  it('tells the app how long this line runs', () => {
+    const setSpeaking = vi.fn();
+    expect(notifyNativeSpeaking(1200, { Chotu: { setSpeaking } })).toBe(true);
+    expect(setSpeaking).toHaveBeenCalledWith(1200);
+  });
+
+  it('rounds to whole milliseconds — the bridge takes an Int', () => {
+    const setSpeaking = vi.fn();
+    notifyNativeSpeaking(1200.7, { Chotu: { setSpeaking } });
+    expect(setSpeaking).toHaveBeenCalledWith(1201);
+  });
+
+  // ChotuBridge.setSpeaking accepts 1..60_000 and silently drops anything else,
+  // so sending out-of-range values would look like it worked and do nothing.
+  it('clamps into the range the bridge actually accepts', () => {
+    const setSpeaking = vi.fn();
+    notifyNativeSpeaking(0, { Chotu: { setSpeaking } });
+    notifyNativeSpeaking(9_999_999, { Chotu: { setSpeaking } });
+    expect(setSpeaking).toHaveBeenNthCalledWith(1, 1);
+    expect(setSpeaking).toHaveBeenNthCalledWith(2, 60_000);
+  });
+
+  it('ignores a duration that is not a number', () => {
+    const setSpeaking = vi.fn();
+    expect(notifyNativeSpeaking(undefined, { Chotu: { setSpeaking } })).toBe(false);
+    expect(notifyNativeSpeaking(NaN, { Chotu: { setSpeaking } })).toBe(false);
+    expect(setSpeaking).not.toHaveBeenCalled();
+  });
+
+  it('survives an older app build with no setSpeaking', () => {
+    expect(notifyNativeSpeaking(500, { Chotu: {} })).toBe(false);
   });
 });

@@ -312,4 +312,42 @@ describe('pairing.controller — getAgentVersion', () => {
     assert.equal(res._json.posShell.latest, '0.0.0');
     assert.equal(res._json.posShell.url, null);
   });
+
+  test('returns chotu version info for the voice app (#164)', async () => {
+    process.env.CHOTU_ANDROID_VERSION = '0.2.0';
+    process.env.CHOTU_ANDROID_URL = 'https://cdn.example.com/chotu.apk';
+
+    const res = mockRes();
+    await getAgentVersion({}, res, () => {});
+
+    assert.equal(res._json.chotu.latest, '0.2.0');
+    assert.equal(res._json.chotu.url, 'https://cdn.example.com/chotu.apk');
+  });
+
+  test('chotu defaults to 0.0.0/null when the env vars are unset', async () => {
+    delete process.env.CHOTU_ANDROID_VERSION;
+    delete process.env.CHOTU_ANDROID_URL;
+
+    const res = mockRes();
+    await getAgentVersion({}, res, () => {});
+
+    assert.equal(res._json.chotu.latest, '0.0.0');
+    assert.equal(res._json.chotu.url, null);
+  });
+
+  // com.restrobomb.chotu is its own applicationId, so a key of its own is not
+  // tidiness: offering Chotu the print agent's APK would install a second app
+  // beside it and the phone would never update.
+  test('chotu is its own key, never shared with android or posShell', async () => {
+    process.env.CHOTU_ANDROID_VERSION = '0.2.0';
+    process.env.PRINT_AGENT_ANDROID_VERSION = '1.0.0';
+    process.env.PRINT_AGENT_POS_SHELL_VERSION = '1.2.0';
+
+    const res = mockRes();
+    await getAgentVersion({}, res, () => {});
+
+    assert.equal(res._json.chotu.latest, '0.2.0');
+    assert.equal(res._json.android.latest, '1.0.0');
+    assert.equal(res._json.posShell.latest, '1.2.0');
+  });
 });

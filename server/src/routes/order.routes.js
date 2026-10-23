@@ -16,6 +16,7 @@ import { coalesceRead } from '../services/readCoalescer.js';
 import * as orderController from '../controllers/order.controller.js';
 import { approveOrder, rejectOrder } from '../controllers/orderApproval.controller.js';
 import * as kdsController from '../controllers/kds.controller.js';
+import { getKitchenQueues } from '../controllers/kitchenQueue.controller.js';
 import kdsVoice from '../controllers/kdsVoice.instance.js';
 import posVoice from '../controllers/posVoice.instance.js';
 import posVoiceTurn from '../controllers/posVoiceTurn.instance.js';
@@ -36,6 +37,15 @@ router.get(
   requireKitchen,
   requireActivePlan,
   orderController.ordersSummary
+);
+// Chotu K1 (#174): each chef's work queue. Staff only — deliberately NOT behind
+// kdsScreenOr: a TV lifted from the kitchen has no business reading who is
+// cooking what (see routes/kdsRouteScope.test.js).
+router.get(
+  '/:restaurantId/orders/kitchen/queues',
+  requireKitchen,
+  requireActivePlan,
+  getKitchenQueues
 );
 // Order list also feeds the QSR counter view on TablesPage (cashier) → include cashier.
 // Also the board itself: a paired Android TV reads this with a device token

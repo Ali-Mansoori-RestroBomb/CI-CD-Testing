@@ -1244,6 +1244,13 @@ const RestaurantSchema = new Schema(
        */
       posVoiceServerDraft: { type: Boolean, default: false },
       /**
+       * Chotu K1 (#174): keep a per-chef work queue — what each chef is cooking
+       * now and what is waiting behind it — filled from punched orders. Needs
+       * posVoiceSpine too (the spine picks the chef). OFF everywhere; nothing on
+       * the launch path reads it.
+       */
+      posVoiceKitchenQueue: { type: Boolean, default: false },
+      /**
        * Fail CLOSED when nobody is enrolled, instead of letting an unenrolled
        * voice through on L1 alone. For counters that trade from a roadside or a
        * crowded floor, where the mic hears strangers all day and the biometric

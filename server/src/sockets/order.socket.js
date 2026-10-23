@@ -7,6 +7,7 @@ import Restaurant from '../models/Restaurant.js';
 import PrintJob from '../models/PrintJob.js';
 import StaffVoiceSession from '../models/StaffVoiceSession.js';
 import { attachVoiceSession, createVoiceSessionStore } from './voiceSession.socket.js';
+import { getSpine } from '../services/voice/dialog/spine.instance.js';
 import { getVoiceOutput } from '../services/voice/voicePrefs.js';
 import { hasPlanFeature } from '../config/plans.js';
 import { staffRoom, agentRoom, agentKeyRoom, kdsRoom, emitToBoards } from './rooms.js';
@@ -254,6 +255,13 @@ export function attachOrderSocket(io) {
           restaurantId: rid,
           sessions: voiceSessionStore,
           prefs: { get: ({ restaurantId: r, staffId: st }) => getVoiceOutput(r, st) },
+          // F2 (#179): while this person is talking, routine whispers wait. The
+          // spine is resolved per event, not here — getSpine() is null until the
+          // first tick after boot, and a socket can connect before that.
+          speaking: {
+            markSpeaking: (sid, ms) => getSpine()?.whisperer.markSpeaking(sid, ms),
+            flushDeferred: (sid) => getSpine()?.whisperer.flushDeferred(sid) ?? 0,
+          },
         });
       }
       return;
