@@ -12,6 +12,7 @@ import ChainTarget from '../models/ChainTarget.js';
 import { daysInRange, resolveTargets, targetsForRow, combinedTargets } from '../services/chainTarget.service.js';
 import { releaseBill, applyOutletAdvances } from '../services/supplierCredit/supplierCredit.service.js';
 import { isSupplierCredit } from '../services/supplierCredit/flag.js';
+import { reopenForExpense } from '../services/bills/billPay.service.js';
 import { headOfficeSupplierOut } from '../services/supplierCredit/supplierCashOut.js';
 import { getEnvelope } from '../services/cashEnvelope/envelope.service.js';
 
@@ -296,6 +297,8 @@ export async function actGroupApproval(req, res, next) {
     if (action === 'reject' && expense.type === 'expense' && expense.paymentMode === 'credit') {
       try { await releaseBill(String(expense._id)); } catch (e) { console.error('[supplierCredit] release on chain reject failed:', e.message); }
     }
+    // A rejected bill-reminder expense puts its bill back to open. Never throws.
+    if (action === 'reject') await reopenForExpense(expense._id);
     if (action === 'approve' && expense.type === 'expense' && expense.paymentMode === 'credit' && expense.supplierId
       && await isSupplierCredit(rid)) {
       // The bill just became payable — spend this outlet supplier's open advance on it (best-effort).
