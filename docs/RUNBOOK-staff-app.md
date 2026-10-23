@@ -37,8 +37,18 @@ Push is optional. Without the credentials below every send is a silent no-op and
    ```
 
    If it throws, the JSON is truncated or not a service-account key. The server logs `[fcm] init failed` or `[fcm] FIREBASE_SERVICE_ACCOUNT_JSON is not valid JSON` at the first push attempt in that case, and carries on without push.
-4. Deploy the dashboard client (the grace field and the Requests page are in it).
-5. Confirm `GET /api/v1/print-agent/version` answers with a `staffApp` key (`latest: "0.0.0"`, `url: null` until step 3 below).
+4. **Confirm the unique indexes.** Production runs with `autoIndex` off, so `connectDB` (`server/src/config/db.js`) builds the staff app's unique indexes at startup (`STAFF_APP_INDEXED_MODELS`: `opsreminderlogs`, `staffadjustments`, `advancerequests`, `staffdevicetokens`) and **refuses to start** if a build fails. After the restart, check the PM2 log has no `Staff app indexes could not be built — refusing to start` line, then confirm in `mongosh` that each unique index exists:
+
+   ```js
+   db.opsreminderlogs.getIndexes().filter(i => i.unique)      // itemRef_1_staffId_1_kind_1
+   db.staffadjustments.getIndexes().filter(i => i.unique)     // includes advanceRequestId_1 (plus opsCaseId_1, payRunId_1_staffId_1_kind_1)
+   db.advancerequests.getIndexes().filter(i => i.unique)      // staffId_1, partial on status: 'pending'
+   db.staffdevicetokens.getIndexes().filter(i => i.unique)    // token_1
+   ```
+
+   If the server refused to start, the log names the duplicate key: `staffadjustments` also carries the older `opsCaseId` and payroll `(payRunId, staffId, kind)` unique indexes, which this step builds for the first time on a database where they never were. Resolve the duplicate rows by hand (never delete money rows — find out why there are two) before restarting.
+5. Deploy the dashboard client (the grace field and the Requests page are in it).
+6. Confirm `GET /api/v1/print-agent/version` answers with a `staffApp` key (`latest: "0.0.0"`, `url: null` until step 3 below).
 
 ## 3. Build, host and publish the Android app
 

@@ -2,6 +2,17 @@ import mongoose from 'mongoose';
 import LedgerLock from '../models/LedgerLock.js';
 import SupplierInvoice from '../models/v2/SupplierInvoice.js';
 import SupplierItem from '../models/v2/SupplierItem.js';
+import OpsReminderLog from '../models/OpsReminderLog.js';
+import StaffAdjustment from '../models/StaffAdjustment.js';
+import AdvanceRequest from '../models/AdvanceRequest.js';
+import StaffDeviceToken from '../models/StaffDeviceToken.js';
+
+/** Staff-app models whose correctness rests on a unique index: the reminder
+ *  de-dup (OpsReminderLog), one adjustment per advance request
+ *  (StaffAdjustment.advanceRequestId), one pending advance per person
+ *  (AdvanceRequest) and one row per push token (StaffDeviceToken). LeaveRequest
+ *  has no unique index, so it is not here. */
+export const STAFF_APP_INDEXED_MODELS = [OpsReminderLog, StaffAdjustment, AdvanceRequest, StaffDeviceToken];
 
 /** Driver compression options from MONGODB_COMPRESSORS (default: zlib). */
 export function mongoCompressionOptions(raw) {
@@ -80,6 +91,17 @@ const connectDB = async () => {
       await Promise.all([SupplierInvoice.createIndexes(), SupplierItem.createIndexes()]);
     } catch (err) {
       console.error('Supplier bill indexes could not be built — refusing to start:', err.message);
+      process.exit(1);
+    }
+
+    // The staff app's de-dup and idempotency guards are unique indexes too
+    // (STAFF_APP_INDEXED_MODELS). With autoIndex off they would silently not
+    // exist: reminders sent twice, an advance approved into two adjustments.
+    // Idempotent, deliberately fatal.
+    try {
+      await Promise.all(STAFF_APP_INDEXED_MODELS.map((m) => m.createIndexes()));
+    } catch (err) {
+      console.error('Staff app indexes could not be built — refusing to start:', err.message);
       process.exit(1);
     }
   } catch (err) {
