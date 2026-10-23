@@ -214,6 +214,14 @@ the outlet name on every row.
   the existing 9 Teas COO must be granted by hand (deploy step). Head-office
   actions only touch branches with `flags.utilityBills` on.
 
+> **Note, 2026-10-23 (as built):** the chain permission shape is finance-style, not
+> `manage`-only. The chain module `bills` has actions `pay` and `manage`: bare
+> `bills` is Full (including auto-approved payments), `bills:view` sees only,
+> `bills:pay` adds paying and editing one month, `bills:manage` adds templates,
+> skip and unpay. COO and CEO presets get bare `bills`. A chain payment with manage
+> power (or by the owner) is approved; otherwise the threshold rule applies. The
+> chain never pays in cash. Every chain write re-checks permission in the controller.
+
 ## Constraints
 
 - Flag-gated, off by default (house rule).

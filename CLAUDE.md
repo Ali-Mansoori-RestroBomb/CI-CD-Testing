@@ -222,6 +222,17 @@ Spec: `docs/superpowers/specs/2026-10-07-cash-envelope-design.md`. Gated by `Res
 - Routes under `/:rid/expenses/envelope...`: `GET` + deposit create need expense access, `PUT /start` is owner-only, void is owner/manager.
 - `set-store-flag.js` matches by substring — flip by exact `_id` on DBs with similar names, same as supplier credit above.
 
+### Utility bills
+
+Recurring outlet bills (rent, electricity) with reminders. Spec: `docs/superpowers/specs/2026-10-23-utility-bills-design.md`; deploy: `docs/RUNBOOK-utility-bills.md`. Gated by `Restaurant.flags.utilityBills` (default off, not plan-gated); the gate runs AFTER the outlet match and answers **404, not 403**. Outlet module `bills` (#28, one segment); owner/manager read + pay, owner-only templates / skip / unpay.
+
+- **Models.** `UtilityBill` (template) and `BillOccurrence` (one per due month), unique `(billId, periodKey)`; `BillReminderLog` unique `(occurrenceId, recipientKey, slot)` is the reminder de-dup. `Expense.billOccurrenceId` links paid occurrences. Modes `cash|upi|card|bank`; `credit` is refused (a credit bill is a supplier-credit concept).
+- **Exactly once.** `billPay.service.js` `markPaid` first CLAIMS the occurrence with a conditional update, then calls `createExpenseRecord` (`services/expenseCreate.service.js`), then links; any throw rolls the claim back. `createExpenseRecord` is the ONLY server path that makes an Expense from a bill. `markUnpaid` voids through `voidExpenseRecord`.
+- **Reopen hooks.** `reopenForExpense` returns an occurrence to unpaid when its Expense is voided, outlet-rejected (`expenses.controller` decide) or chain-rejected (`groupFinance` `actGroupApproval`). Any NEW path that voids or rejects an expense must call it, or the bill shows paid with no money out.
+- **Chain.** `/group/bills/*`; chain module `bills` with actions `pay` and `manage`, finance-style: bare `bills` = Full (including auto-approved payments), `bills:view`, `bills:pay`, `bills:manage`. `canAccessGroupPath` is unchanged, so EVERY chain write re-checks permission in the controller on a canonical path. A chain payment by a manage-power member (or owner) is approved, `recordedBy.role: 'chain'`; otherwise the normal threshold rule applies. The chain never pays in cash. COO and CEO presets get bare `bills` (COO also branchPermissions `bills`); presets are seeds, existing members do not move.
+- **Reminders.** `startBillReminderCron` (every 15 min, cron worker only) sends 3 days before, on the due day, then daily overdue from 09:00 outlet-local. Push to owner/manager and chain members; chain members subscribe via `/group/me/push-subscribe|unsubscribe` (`ALWAYS_ALLOWED`; member id comes from the token; `GroupMemberPushSubscription` rows are removed on deactivation).
+- **Gotchas.** Paid-on date comes from the server's `todayYmd`, not the browser clock. Online only (not on the offline hub). `set-store-flag.js` matches by substring, so flip by exact `_id` on similar names, as above.
+
 ### Unified KDS
 
 Spec: `docs/superpowers/specs/2026-10-07-unified-kds-design.md`. Behind `Restaurant.flags.unifiedKds` (default off) — with it off, the rail / cafe / plain boards and their routes are unchanged.
