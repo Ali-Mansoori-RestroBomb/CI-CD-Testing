@@ -4,7 +4,7 @@ import StaffEmployment from '../models/StaffEmployment.js';
 import AttendanceMark, { MARK_KINDS } from '../models/AttendanceMark.js';
 import LeaveRequest from '../models/LeaveRequest.js';
 import Restaurant from '../models/Restaurant.js';
-import { decideFence } from './selfMarkFence.service.js';
+import { decideFence, haversineMeters } from './selfMarkFence.service.js';
 import { businessDateIST } from './drawerClose.service.js';
 import { putPublicObject } from './storage.service.js';
 import { applyMarkToRegister } from './selfMarkRegister.service.js';
@@ -36,6 +36,10 @@ export const APP_CONSENT_VERSION = 'app-v1';
  *  runner has no module mocking, so the uploader is injectable instead. */
 let uploader = putPublicObject;
 export function __setUploader(fn) { uploader = fn; }
+
+/** A phone (or manager-held phone) fix whose reported accuracy radius is wider
+ *  than this, in metres, is refused as `low_accuracy` (Ruling R28). */
+export const PHONE_MAX_ACCURACY_M = 100;
 
 export const num = (v) => {
   if (v === '' || v === null || v === undefined) return null;
@@ -225,6 +229,17 @@ export async function recordMark({
     verdict = 'mock_location'; accepted = false; distanceMeters = null;
   } else if (requireLocation && (lat === null || lng === null)) {
     verdict = 'no_location'; accepted = false; distanceMeters = null;
+  } else if ((source === 'app' || source === 'manager') && lat !== null && lng !== null
+    && accuracy !== null && accuracy > PHONE_MAX_ACCURACY_M) {
+    // A phone fix this vague proves nothing. decideFence subtracts accuracy
+    // from distance, so a fix reporting a 2 km radius would be accepted from
+    // anywhere within 2 km — the person's own phone controls that number. The
+    // kiosk keeps the subtraction rule alone: it sits at the counter and has
+    // no reason to lie. Refused, row kept as evidence (Ruling R28).
+    verdict = 'low_accuracy'; accepted = false;
+    const aLat = num(anchorLat), aLng = num(anchorLng);
+    distanceMeters = aLat !== null && aLng !== null
+      ? Math.round(haversineMeters(lat, lng, aLat, aLng) * 10) / 10 : null;
   } else {
     ({ verdict, accepted, distanceMeters } = decideFence({
       lat, lng, accuracy,

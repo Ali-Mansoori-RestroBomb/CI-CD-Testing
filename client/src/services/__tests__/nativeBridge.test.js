@@ -34,11 +34,11 @@ describe('nativeBridge', () => {
     await vi.advanceTimersByTimeAsync(10000);
     await assertion;
   });
-  test('falls back to browser geolocation with isMock false', async () => {
-    Object.defineProperty(navigator, 'geolocation', { configurable: true, value: {
-      getCurrentPosition: (ok) => ok({ coords: { latitude: 3, longitude: 4, accuracy: 9 } }),
-    } });
-    expect(await getLocation()).toEqual({ lat: 3, lng: 4, accuracy: 9, isMock: false });
+  test('without the shell it fails closed: no browser-geolocation fallback', async () => {
+    const getCurrentPosition = vi.fn((ok) => ok({ coords: { latitude: 3, longitude: 4, accuracy: 9 } }));
+    Object.defineProperty(navigator, 'geolocation', { configurable: true, value: { getCurrentPosition } });
+    await expect(getLocation()).rejects.toThrow('no_location');
+    expect(getCurrentPosition).not.toHaveBeenCalled();
   });
   test('registerPush hands the shell token to the callback; no shell is a no-op', async () => {
     const reg = vi.fn().mockResolvedValue();

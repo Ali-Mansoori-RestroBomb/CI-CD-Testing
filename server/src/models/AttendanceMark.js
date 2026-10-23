@@ -8,7 +8,7 @@ export const MARK_KINDS = ['in', 'out'];
 /** What the fence decided. `no_location` is ACCEPTED and flagged — an absent
  *  fix cannot prove someone is outside, and a GPS failure must not stop a
  *  person who turned up from being paid. */
-export const MARK_VERDICTS = ['ok', 'outside_fence', 'no_location', 'mock_location'];
+export const MARK_VERDICTS = ['ok', 'outside_fence', 'no_location', 'mock_location', 'low_accuracy'];
 
 /**
  * One row per tap of a kiosk. APPEND-ONLY: never updated, never deleted.

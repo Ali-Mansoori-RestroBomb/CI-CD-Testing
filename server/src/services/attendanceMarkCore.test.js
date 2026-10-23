@@ -161,4 +161,40 @@ describe('recordMark', () => {
       assert.equal(core.CONSENT_VERSION, 'v2');
     });
   });
+  describe('phone accuracy cap (R28)', () => {
+    // ~1.3 km from the anchor: with a 2 km accuracy radius the subtraction
+    // rule alone would accept it — that is the bypass the cap closes.
+    const far = { lat: 12.9836, lng: 77.5946 };
+    test('an app mark with accuracy 2000 is refused as low_accuracy, row still written', async () => {
+      const s = await person();
+      const { status, body } = await core.recordMark(base(s, { ...far, accuracy: 2000 }));
+      assert.equal(status, 200);
+      assert.equal(body.verdict, 'low_accuracy');
+      assert.equal(body.accepted, false);
+      assert.equal(body.register, null);
+      const rows = await AttendanceMark.find({});
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0].verdict, 'low_accuracy');
+      assert.equal(rows[0].accepted, false);
+      assert.equal(await DailyAttendance.countDocuments({}), 0);
+    });
+    test('a manager mark with accuracy 2000 is refused as low_accuracy', async () => {
+      const s = await person();
+      const { body } = await core.recordMark(base(s, { ...far, accuracy: 2000, source: 'manager', reason: 'x' }));
+      assert.equal(body.verdict, 'low_accuracy');
+      assert.equal(body.accepted, false);
+    });
+    test('an app mark with accuracy 80 inside the fence is accepted', async () => {
+      const s = await person();
+      const { body } = await core.recordMark(base(s, { accuracy: 80 }));
+      assert.equal(body.verdict, 'ok');
+      assert.equal(body.accepted, true);
+    });
+    test('the kiosk is unchanged: accuracy 2000 still uses the subtraction rule', async () => {
+      const s = await person();
+      const { body } = await core.recordMark(base(s, { ...far, accuracy: 2000, source: 'kiosk' }));
+      assert.equal(body.verdict, 'ok');
+      assert.equal(body.accepted, true);
+    });
+  });
 });

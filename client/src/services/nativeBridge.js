@@ -7,7 +7,7 @@
  * `{ id, type: 'getLocation' | 'getPushToken' }` as a JSON string and the shell
  * replies `{ id, result }` where `result` is the string the old synchronous methods
  * returned (location JSON, or the push token). Outside the shell (a plain browser,
- * tests) `window.RbStaff` is absent and everything falls back to web APIs or no-ops.
+ * tests) `window.RbStaff` is absent: location rejects (fails closed) and push is a no-op.
  *
  * Why native location when the browser has one: the shell can see whether the
  * fix came from a mock provider (`isMock`); a web page cannot.
@@ -60,16 +60,11 @@ export function getLocation() {
       };
     });
   }
-  return new Promise((resolve, reject) => {
-    if (typeof navigator === 'undefined' || !navigator.geolocation) { reject(new Error('no_location')); return; }
-    navigator.geolocation.getCurrentPosition(
-      (pos) => resolve({
-        lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy ?? null, isMock: false,
-      }),
-      (err) => reject(err),
-      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 },
-    );
-  });
+  // No shell, no location — deliberately NOT navigator.geolocation. A browser
+  // fix cannot report a mock provider, so falling back to it would let a
+  // spoofing app mark from anywhere. The caller posts with null coords and the
+  // server refuses the mark as no_location (fails closed, Ruling R28).
+  return Promise.reject(new Error('no_location'));
 }
 
 /** Registers this phone for push through the shell. No shell, no token, no-op. */
