@@ -138,6 +138,13 @@ optional note.
   either way — someone handled it, so reminders stop. If that expense is later
   **rejected or voided**, the occurrence goes back to **open** and reminders
   resume.
+- **Chain-console payments (decided by the user):** a chain member with
+  `bills:manage` marking paid from the chain console creates an **approved**
+  Expense straight away (no outlet-owner approval), with
+  `recordedBy.role = 'chain'` and the member's name. A member with only `bills`
+  (no `manage`) follows the normal non-owner threshold rule. The chain console
+  offers **no cash** mode — only `upi | card | bank` — so a remote payment never
+  touches a drawer; the server refuses `cash` on the chain route.
 - **Exactly once:** the occurrence is claimed with a conditional update
   (`status: 'open'` → `paid`) before the Expense is created; a loser of the race
   gets 409 "Already marked paid by X". If Expense creation fails after the claim,
