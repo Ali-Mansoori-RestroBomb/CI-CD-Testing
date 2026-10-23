@@ -61,7 +61,16 @@ export default function OccurrenceSheet({
     try { await fn(); onDone?.(); } catch (e) { setError(errText(e, 'Something went wrong.')); } finally { setBusy(false); }
   };
 
-  const saveEdit = () => run(() => api.editOccurrence(o._id, { amount: Number(amount), dueDate }));
+  // Only what changed goes up: the server marks each sent field as an owner
+  // edit (template changes then spare it), and a blank amount means "no amount".
+  const saveEdit = () => {
+    const body = {};
+    const nextAmount = String(amount).trim() === '' ? null : Number(amount);
+    if (nextAmount !== (o.amount ?? null)) body.amount = nextAmount;
+    if (dueDate !== ymdOf(o.dueDate)) body.dueDate = dueDate;
+    if (!Object.keys(body).length) { setView('main'); return undefined; }
+    return run(() => api.editOccurrence(o._id, body));
+  };
   const pay = () => run(async () => {
     const body = { amount: Number(amount), paidOn, mode: payMode };
     if (payMode === 'cash' && mode !== 'chain') body.cashSource = cashSource;

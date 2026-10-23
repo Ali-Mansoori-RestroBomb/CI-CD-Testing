@@ -103,6 +103,37 @@ describe('OccurrenceSheet', () => {
     expect(occApi.payOccurrence).toHaveBeenCalledWith('O1', { amount: 12000, paidOn: today, mode: 'upi' });
   });
 
+  test('Edit this month sends only what changed', async () => {
+    const OccurrenceSheet = (await import('../OccurrenceSheet.jsx')).default;
+    occApi.editOccurrence.mockResolvedValue({});
+    render(<OccurrenceSheet occurrence={occ()} role="owner" api={occApi} todayYmd={today} onDone={() => {}} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Edit this month' }));
+    const amt = screen.getByLabelText('Amount');
+    await userEvent.clear(amt);
+    await userEvent.type(amt, '12500');
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(occApi.editOccurrence).toHaveBeenCalledWith('O1', { amount: 12500 });
+  });
+
+  test('Edit this month: a blank amount sends null; a date-only edit sends only the date', async () => {
+    const OccurrenceSheet = (await import('../OccurrenceSheet.jsx')).default;
+    occApi.editOccurrence.mockResolvedValue({});
+    const { unmount } = render(<OccurrenceSheet occurrence={occ()} role="owner" api={occApi} todayYmd={today} onDone={() => {}} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Edit this month' }));
+    await userEvent.clear(screen.getByLabelText('Amount'));
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(occApi.editOccurrence).toHaveBeenLastCalledWith('O1', { amount: null });
+    unmount();
+
+    render(<OccurrenceSheet occurrence={occ()} role="owner" api={occApi} todayYmd={today} onDone={() => {}} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Edit this month' }));
+    const due = screen.getByLabelText('Due date');
+    await userEvent.clear(due);
+    await userEvent.type(due, '2026-10-28');
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(occApi.editOccurrence).toHaveBeenLastCalledWith('O1', { dueDate: '2026-10-28' });
+  });
+
   test('a paid row with a pending expense shows Awaiting approval', async () => {
     billsApi.listBills.mockResolvedValue({ occurrences: [occ({ state: 'paid', expenseApproval: 'pending' })], bills: [], todayYmd: today });
     render(<BillsPage />);
