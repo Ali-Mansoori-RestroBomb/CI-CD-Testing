@@ -24,6 +24,8 @@ const LeaveRequestSchema = new Schema(
     decisionNote: { type: String, default: '' },
     /** Dates in the range the approval did not apply to (e.g. a locked day). */
     skippedYmds: { type: [String], default: [] },
+    /** Dates that locked between the pre-check and the write, so the leave did not land. */
+    lockedSkippedYmds: { type: [String], default: [] },
   },
   { timestamps: true }
 );

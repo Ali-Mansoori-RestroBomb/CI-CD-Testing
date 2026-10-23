@@ -270,6 +270,74 @@ describe('staff app: leave requests', () => {
     });
   });
 
+  describe('week-offs and mid-approval locks', () => {
+    const dowOf = (ymd) => new Date(`${ymd}T00:00:00.000Z`).getUTCDay();
+
+    test('prefill keeps a weekly off inside an approved range as week_off', async () => {
+      const { buildPrefillEntries } = await import('../services/attendancePrefill.service.js');
+      const sid = new mongoose.Types.ObjectId();
+      const d = '2026-11-03';
+      const emp = [{ staffId: sid, dutyStart: '09:00', weeklyOff: [dowOf(d)] }];
+      const out = buildPrefillEntries(emp, dateOf(d), [{ staffId: sid, fromYmd: '2026-11-01', toYmd: '2026-11-05', leaveType: 'casual', leavePaid: true }]);
+      assert.equal(out[0].status, 'week_off');
+    });
+
+    test('approving over a draft week_off leaves it unchanged and does not report it skipped', async () => {
+      await addPerson('mona', { role: 'manager' });
+      const a = await addPerson('asha', { emp: { weeklyOff: [dowOf(today())] } });
+      const d1 = today();
+      const d2 = addDays(today(), 1);
+      for (const [d, st] of [[d1, 'week_off'], [d2, 'present']]) {
+        await DailyAttendance.create({ restaurantId: rid, date: dateOf(d), entries: [{ staffId: a._id, status: st }] });
+      }
+      const r = await apply('asha', { fromYmd: d1, toYmd: d2 });
+      const res = await post('mona', `team/leave/${r.body._id}/approve`, { leavePaid: true });
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+      assert.deepEqual(res.body.skippedYmds, []);
+      assert.deepEqual(res.body.lockedSkippedYmds, []);
+      const one = await DailyAttendance.findOne({ date: dateOf(d1) }).lean();
+      assert.equal(one.entries[0].status, 'week_off');
+      assert.equal(one.editHistory.length, 0);
+      assert.equal((await DailyAttendance.findOne({ date: dateOf(d2) }).lean()).entries[0].status, 'leave');
+    });
+
+    test('a day that locks between the pre-check and the write is reported as lockedSkippedYmds', async () => {
+      const m = await addPerson('mona', { role: 'manager' });
+      const a = await addPerson('asha');
+      const d = addDays(today(), 1);
+      await DailyAttendance.create({ restaurantId: rid, date: dateOf(d), status: 'locked', entries: [{ staffId: a._id, status: 'present' }] });
+      const r = await LeaveRequest.create({ restaurantId: rid, staffId: a._id, fromYmd: d, toYmd: d, leaveType: 'casual' });
+      // Make the pre-check see the day as open: the lock "arrives" afterwards.
+      const orig = DailyAttendance.find;
+      DailyAttendance.find = (...args) => {
+        const q = orig.apply(DailyAttendance, args);
+        return { select: () => ({ lean: async () => (await q.select('date status').lean()).map((x) => ({ ...x, status: 'draft' })) }) };
+      };
+      let out;
+      try {
+        const svc = await import('../services/leaveRequest.service.js');
+        out = await svc.approveLeave(String(r._id), { id: String(m._id), name: 'mona' }, { restaurantId: rid, leavePaid: true });
+      } finally { DailyAttendance.find = orig; }
+      assert.deepEqual(out.lockedSkippedYmds, [d]);
+      assert.deepEqual(out.skippedYmds, []);
+      assert.equal((await DailyAttendance.findOne({}).lean()).entries[0].status, 'present');
+    });
+  });
+
+  describe('only a manager decides', () => {
+    test('a supervisor gets 403 on approve and reject but can read the queue', async () => {
+      await addPerson('sam', { role: 'supervisor' });
+      await addPerson('asha');
+      const r = await apply('asha', { fromYmd: addDays(today(), 2), toYmd: addDays(today(), 2) });
+      const a = await post('sam', `team/leave/${r.body._id}/approve`, { leavePaid: true });
+      assert.equal(a.status, 403);
+      assert.equal(a.body.error, 'Only a manager can decide requests');
+      assert.equal((await post('sam', `team/leave/${r.body._id}/reject`, { note: 'x' })).status, 403);
+      assert.equal((await get('sam', 'team/leave?status=pending')).status, 200);
+      assert.equal((await LeaveRequest.findById(r.body._id)).status, 'pending');
+    });
+  });
+
   test('buildPrefillEntries marks leave from an approved list', async () => {
     const { buildPrefillEntries } = await import('../services/attendancePrefill.service.js');
     const sid = new mongoose.Types.ObjectId();

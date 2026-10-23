@@ -1,7 +1,7 @@
 import express from 'express';
 import multer from 'multer';
 import rateLimit from 'express-rate-limit';
-import { staffAppGate, requireTeamRole } from '../middleware/staffApp.middleware.js';
+import { staffAppGate, requireTeamRole, requireManagerRole } from '../middleware/staffApp.middleware.js';
 import { requireActivePlan, requirePlanFeature } from '../middleware/planFeatures.js';
 import { requireHrFlag } from './hr.routes.js';
 import { requireOpsFlag } from './ops.routes.js';
@@ -42,8 +42,8 @@ router.post('/:restaurantId/staff-app/me/leave', ...hrGate(), staffApp.applyLeav
 router.get('/:restaurantId/staff-app/me/leave', ...hrGate(), staffApp.myLeave);
 router.post('/:restaurantId/staff-app/me/leave/:id/cancel', ...hrGate(), staffApp.cancelLeave);
 router.get('/:restaurantId/staff-app/team/leave', ...hrGate(requireTeamRole), staffApp.teamLeave);
-router.post('/:restaurantId/staff-app/team/leave/:id/approve', ...hrGate(requireTeamRole), staffApp.approveLeaveRequest);
-router.post('/:restaurantId/staff-app/team/leave/:id/reject', ...hrGate(requireTeamRole), staffApp.rejectLeaveRequest);
+router.post('/:restaurantId/staff-app/team/leave/:id/approve', ...hrGate(requireManagerRole), staffApp.approveLeaveRequest);
+router.post('/:restaurantId/staff-app/team/leave/:id/reject', ...hrGate(requireManagerRole), staffApp.rejectLeaveRequest);
 // Ops, not HR: gated on flags.ops alone.
 router.get('/:restaurantId/staff-app/me/ops-score', ...staffAppGate(requireOpsFlag), staffApp.myOpsScore);
 

@@ -132,12 +132,13 @@ export async function approveLeave(requestId, actor, { restaurantId, leavePaid }
   const history = { at: new Date(), by: oid(actor.id), byName: actor.name || '', action: 'leave_approved' };
 
   const skippedYmds = [];
+  const lockedSkippedYmds = [];
   for (const ymd of dates) {
     if (marked.has(ymd)) { skippedYmds.push(ymd); continue; }
     if (!existing.has(ymd)) continue;   // prefill carries it when the register opens
     const date = markerOf(ymd);
     const res = await DailyAttendance.updateOne(
-      { restaurantId, date, status: 'draft', 'entries.staffId': req.staffId },
+      { restaurantId, date, status: 'draft', entries: { $elemMatch: { staffId: req.staffId, status: { $ne: 'week_off' } } } },
       {
         $set: {
           'entries.$.status': 'leave', 'entries.$.leaveType': req.leaveType, 'entries.$.leavePaid': leavePaid,
@@ -148,20 +149,23 @@ export async function approveLeave(requestId, actor, { restaurantId, leavePaid }
       },
     );
     if (res.matchedCount) continue;
+    const day = await DailyAttendance.findOne({ restaurantId, date }).select('status entries').lean();
+    if (!day) continue;
+    const row = day.entries.find((e) => String(e.staffId) === String(req.staffId));
+    if (day.status === 'locked') { lockedSkippedYmds.push(ymd); continue; }   // locked in the meantime
+    if (row) continue;                                                        // a week-off stays a week-off
     // No row for this person yet: additive, and only if they were employed that day.
     const added = employment ? buildPrefillEntries([employment], date, [leaveRow]) : [];
-    const pushed = added.length
-      ? await DailyAttendance.updateOne(
-        { restaurantId, date, status: 'draft', 'entries.staffId': { $ne: req.staffId } },
-        { $push: { entries: added[0], editHistory: history } },
-      )
-      : { matchedCount: 0 };
-    if (!pushed.matchedCount && !added.length) continue;   // not employed that day: nothing to write
-    if (!pushed.matchedCount) skippedYmds.push(ymd);        // locked in the meantime
+    if (!added.length || added[0].status !== 'leave') continue;               // not employed, or their weekly off
+    const pushed = await DailyAttendance.updateOne(
+      { restaurantId, date, status: 'draft', 'entries.staffId': { $ne: req.staffId } },
+      { $push: { entries: added[0], editHistory: history } },
+    );
+    if (!pushed.matchedCount) lockedSkippedYmds.push(ymd);
   }
 
-  if (skippedYmds.length) {
-    return LeaveRequest.findByIdAndUpdate(requestId, { $set: { skippedYmds } }, { new: true }).lean();
+  if (skippedYmds.length || lockedSkippedYmds.length) {
+    return LeaveRequest.findByIdAndUpdate(requestId, { $set: { skippedYmds, lockedSkippedYmds } }, { new: true }).lean();
   }
   return claimed;
 }

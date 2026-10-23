@@ -54,15 +54,16 @@ export function buildPrefillEntries(employments, date, approvedLeave = []) {
   return employments
     .filter((e) => isEmployedOn(e, date))
     .map((e) => {
-      // Approved leave wins over the weekly-off/present default.
-      const leave = approvedLeave.find((l) => String(l.staffId) === String(e.staffId) && l.fromYmd <= ymd && ymd <= l.toYmd);
+      const off = Array.isArray(e.weeklyOff) && e.weeklyOff.includes(dow);
+      // Approved leave covers working days only: a weekly off is not a day to
+      // spend leave on, and turning it into leave would change pay.
+      const leave = off ? null : approvedLeave.find((l) => String(l.staffId) === String(e.staffId) && l.fromYmd <= ymd && ymd <= l.toYmd);
       if (leave) {
         return {
           staffId: e.staffId, status: 'leave', leaveType: leave.leaveType, leavePaid: leave.leavePaid ?? null,
           inTime: null, outTime: null, shiftCount: null, lateMinutes: null, incomplete: false, note: '',
         };
       }
-      const off = Array.isArray(e.weeklyOff) && e.weeklyOff.includes(dow);
       return {
         staffId: e.staffId,
         status: off ? 'week_off' : 'present',

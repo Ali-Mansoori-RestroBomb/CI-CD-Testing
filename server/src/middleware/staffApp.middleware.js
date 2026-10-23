@@ -48,6 +48,12 @@ export function requireTeamRole(req, res, next) {
   next();
 }
 
+/** Deciding requests writes the register, which only a manager may do (supervisors read the queue). */
+export function requireManagerRole(req, res, next) {
+  if (req.user?.role !== 'manager') return res.status(403).json({ error: 'Only a manager can decide requests' });
+  next();
+}
+
 /** Every staff-app route is built from this; extra middleware follows the flag check. */
 export const staffAppGate = (...extra) => [
   authenticate,
