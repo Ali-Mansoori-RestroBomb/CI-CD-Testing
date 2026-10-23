@@ -134,23 +134,25 @@ test('runReminders: owner fallback respects the 60 min window', async () => {
 
 test('runReminders: checklist entries use category dueBy, skip auto, ref is run:<runId>:<taskId>', async () => {
   const a = await mkStaff('a', 'cashier');
-  const proc = await OpsProcess.create({
+  const { materialiseAll } = await import('./opsRun.service.js');
+  await OpsProcess.create({
     restaurantId: rid, name: 'Open',
     categories: [{ key: 'opening', label: 'Opening', dueBy: '10:00' }, { key: 'closing', label: 'Closing', dueBy: '' }],
     tasks: [
       { label: 'Open till', category: 'opening', recurrence: { kind: 'daily' }, assignee: { kind: 'staff', staffId: a._id } },
+      { label: 'Auto check', category: 'opening', recurrence: { kind: 'daily' }, assignee: { kind: 'staff', staffId: a._id } },
       { label: 'Lock up', category: 'closing', recurrence: { kind: 'daily' }, assignee: { kind: 'staff', staffId: a._id } },
     ],
   });
-  await runReminders(rid, at('09:47')); // materialises today's run
+  await materialiseAll(rid, YMD);
   const run = await OpsRun.findOne({ restaurantId: rid, date: YMD });
-  assert.ok(run);
-  run.entries.find((e) => e.label === 'Lock up').auto = true; // would be skipped even with a due time
+  run.entries.find((e) => e.label === 'Auto check').auto = true; // same category and dueBy as 'Open till'
   await run.save();
+
+  await runReminders(rid, at('09:47'));
   const logs = await OpsReminderLog.find({ restaurantId: rid }).lean();
-  assert.equal(logs.length, 1);
   const open = run.entries.find((e) => e.label === 'Open till');
+  assert.equal(logs.length, 1); // 'Auto check' skipped, 'Lock up' has no dueBy
   assert.equal(logs[0].itemRef, `run:${run._id}:${open.taskId}`);
   assert.equal(String(logs[0].staffId), String(a._id));
-  assert.ok(proc);
 });
