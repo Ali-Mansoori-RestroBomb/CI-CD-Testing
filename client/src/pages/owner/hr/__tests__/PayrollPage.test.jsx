@@ -360,4 +360,31 @@ describe('PayrollPage', () => {
       await waitFor(() => expect(api.approveRun).toHaveBeenCalledWith('rest1', 'R1'));
     });
   });
+
+  // R31: Ops penalties come out of net pay AFTER advance recovery. They are
+  // shown only when there is one, so a run with none looks exactly as before.
+  test('shows Ops penalties on the line and in the run totals when penaltyDeducted > 0', async () => {
+    api.getRun.mockResolvedValue({
+      run: run({
+        lines: [line({ penaltyDeducted: 750 })],
+        totals: { gross: 30500, deductions: 2500, incentives: 500, advanceRecovered: 1000, penalties: 750, netPay: 26750, headcount: 1 },
+      }),
+      label: 'September 2026',
+    });
+    renderPage();
+    await screen.findByText('Ramesh');
+    expect(screen.getByText(/Ops penalties/)).toBeInTheDocument();
+    expect(screen.getByText('−₹750.00', { exact: false, selector: 'span.block' })).toBeInTheDocument();
+    expect(screen.getByText(/Total ops penalties/)).toBeInTheDocument();
+  });
+
+  test('shows no Ops penalties text when penaltyDeducted is 0', async () => {
+    api.getRun.mockResolvedValue({
+      run: run({ lines: [line({ penaltyDeducted: 0 })], totals: { ...run().totals, penalties: 0 } }),
+      label: 'September 2026',
+    });
+    renderPage();
+    await screen.findByText('Ramesh');
+    expect(screen.queryByText(/ops penalties/i)).not.toBeInTheDocument();
+  });
 });

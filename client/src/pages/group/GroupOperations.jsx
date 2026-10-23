@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { listGroupTasks, createGroupTask, getGroupCompliance, listGroupAwards, createGroupAward, listBranchStaff, reviewGroupTask, updateGroupTask, getGroupMe } from '../../api/group.js';
 import ComplianceReport, { TrendArrow } from '../../components/ops/ComplianceReport.jsx';
 import TaskList from '../../components/ops/TaskList.jsx';
+import PeopleReport from '../../components/ops/PeopleReport.jsx';
 
 /**
  * Operations across the chain.
@@ -351,6 +352,7 @@ export default function GroupOperations() {
   const [date, setDate] = useState(todayYmd);
   const [data, setData] = useState(null);
   const [writable, setWritable] = useState([]);
+  const [allBranches, setAllBranches] = useState([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState('tasks');
@@ -425,8 +427,11 @@ export default function GroupOperations() {
 
   useEffect(() => {
     getGroupMe()
-      .then((me) => setWritable((me?.branches || []).filter((b) => b.access !== 'view')))
-      .catch(() => setWritable([]));
+      .then((me) => {
+        setAllBranches(me?.branches || []);
+        setWritable((me?.branches || []).filter((b) => b.access !== 'view'));
+      })
+      .catch(() => { setWritable([]); setAllBranches([]); });
   }, []);
 
   const handleCreate = (body) => {
@@ -467,7 +472,7 @@ export default function GroupOperations() {
           <h1 className="text-xl font-semibold text-gray-900">Operations</h1>
           <p className="text-sm text-gray-500">Work assigned into your branches, and what came back.</p>
         </div>
-        <div className={`flex items-center gap-2 ${tab === 'compliance' ? 'hidden' : ''}`}>
+        <div className={`flex items-center gap-2 ${tab === 'compliance' || tab === 'people' ? 'hidden' : ''}`}>
           <label htmlFor="gt-date" className="text-sm font-medium text-gray-700">Date</label>
           <input
             id="gt-date" type="date" value={date} onChange={(e) => setDate(e.target.value)}
@@ -476,7 +481,7 @@ export default function GroupOperations() {
         </div>
       </div>
 
-      <div className="mb-5 flex gap-2">
+      <div className="mb-5 flex flex-wrap gap-2">
         <button
           type="button"
           onClick={() => setTab('tasks')}
@@ -495,9 +500,20 @@ export default function GroupOperations() {
         >
           Compliance
         </button>
+        <button
+          type="button"
+          onClick={() => setTab('people')}
+          className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${
+            tab === 'people' ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+          }`}
+        >
+          People
+        </button>
       </div>
 
-      {tab === 'compliance' ? (
+      {tab === 'people' ? (
+        <PeopleReport scope={{}} branches={allBranches} />
+      ) : tab === 'compliance' ? (
         <>
         <div className="mb-4 flex flex-wrap items-center gap-2">
           <label htmlFor="gc-from" className="text-sm font-medium text-gray-700">From</label>
