@@ -51,6 +51,7 @@ router.get('/:restaurantId/staff-app/team/advance', ...hrGate(requireTeamRole), 
 router.post('/:restaurantId/staff-app/team/advance/:id/approve', ...hrGate(requireManagerRole), staffApp.approveAdvanceRequest);
 router.post('/:restaurantId/staff-app/team/advance/:id/reject', ...hrGate(requireManagerRole), staffApp.rejectAdvanceRequest);
 // Ops, not HR: gated on flags.ops alone.
+router.get('/:restaurantId/staff-app/ops/today', ...staffAppGate(requireOpsFlag), staffApp.myOpsToday);
 router.get('/:restaurantId/staff-app/me/ops-score', ...staffAppGate(requireOpsFlag), staffApp.myOpsScore);
 
 export default router;

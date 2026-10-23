@@ -9,6 +9,7 @@ import { putPublicObject } from '../services/storage.service.js';
 // Reused rather than copied (task-5 review, finding B): one implementation
 // of "does the caller own this outlet" for the whole `ops` feature.
 import { ownsRestaurant } from './opsProcess.controller.js';
+import { assignedToUser, isUnassigned } from './opsTask.controller.js';
 
 const ALLOWED_PHOTO_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
 
@@ -218,6 +219,16 @@ export async function tickEntry(req, res, next) {
 
     const entry = run.entries.find((e) => String(e.taskId) === String(req.params.taskId));
     if (!entry) return res.status(404).json({ error: 'Task not found on this run.' });
+
+    // Only the assignee ticks (Staff App): a cashier must not tick the
+    // kitchen's boxes. Owner, manager and supervisor run the floor and may tick
+    // any. An entry that names nobody keeps today's behaviour: anyone with Ops
+    // access may tick it.
+    const role = req.user?.role;
+    const runsTheFloor = role === 'owner' || role === 'manager' || role === 'supervisor';
+    if (!runsTheFloor && !isUnassigned(entry.assignee) && !assignedToUser(entry.assignee, req.user)) {
+      return res.status(403).json({ error: "This isn't assigned to you" });
+    }
 
     // An auto-satisfied task is never hand-tickable. If a human can tick it
     // anyway, the signal is decoration and the record stops meaning anything.

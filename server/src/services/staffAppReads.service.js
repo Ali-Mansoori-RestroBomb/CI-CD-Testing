@@ -10,6 +10,13 @@ import PayRun from '../models/PayRun.js';
 import { timingFor } from './attendanceTiming.service.js';
 import { buildPrefillEntries, isEmployedOn, liveEmployments } from './attendancePrefill.service.js';
 import { computeBalances } from './adjustmentBalance.service.js';
+import OpsProcess from '../models/OpsProcess.js';
+import OpsTask from '../models/OpsTask.js';
+import { materialiseAll } from './opsRun.service.js';
+import { materialiseTasks } from './opsTask.service.js';
+import { todayYmd as opsTodayYmd } from './opsRecurrence.service.js';
+import { visibleTo } from '../controllers/opsTask.controller.js';
+import { entryPhotos } from '../controllers/opsRun.controller.js';
 
 /**
  * Read side of the staff app. Everything here READS: no function opens a
@@ -205,4 +212,46 @@ export async function teamToday({ restaurantId, restaurant, ymd }) {
   });
   people.sort((a, b) => String(a.name).localeCompare(String(b.name)));
   return { people };
+}
+
+
+/**
+ * My Ops: today's checklist entries and one-off tasks that are mine — by name
+ * or by my role. Same "mine" rule as the dashboard's task list (`visibleTo`),
+ * and the runs/tasks are the same lazily-materialised ones the dashboard
+ * reads, so nothing here duplicates that logic. Doing them goes through the
+ * existing tick / submit / photo endpoints.
+ *
+ * `sentBack` on a checklist entry is always null: a run entry has no review
+ * step to send it back from. A sent-back one-off task is `status: 'flagged'`
+ * with its reason in `flagReason`.
+ */
+export async function myOpsToday({ restaurantId, user }) {
+  const ymd = opsTodayYmd();
+  const runs = await materialiseAll(restaurantId, ymd);
+  await materialiseTasks(restaurantId, ymd);
+  const processes = await OpsProcess.find({ restaurantId }).select('categories');
+  const catsByProcess = new Map(processes.map((p) => [String(p._id), p.categories || []]));
+
+  const checklist = [];
+  for (const r of runs) {
+    const cats = catsByProcess.get(String(r.processId)) || [];
+    for (const e of visibleTo(r.entries, user)) {
+      const category = e.category || (e.get?.('phase') ?? e.phase) || null;
+      checklist.push({
+        runId: String(r._id), taskId: String(e.taskId), label: e.label, category,
+        dueBy: cats.find((c) => c.key === category)?.dueBy || '',
+        requiresPhoto: e.proof === 'photo', requiresNote: e.proof === 'note',
+        done: e.status === 'done', doneByName: e.doneByName || '',
+        photoUrls: entryPhotos(e), sentBack: null,
+      });
+    }
+  }
+
+  const rows = await OpsTask.find({ restaurantId, dueYmd: ymd }).sort({ _id: 1 }).lean();
+  const tasks = visibleTo(rows, user).map((t) => ({
+    _id: t._id, title: t.title, details: t.details || '', dueYmd: t.dueYmd, dueTime: t.dueTime || '',
+    status: t.status, proof: t.proof, flagReason: t.flagReason || '', history: t.history || [],
+  }));
+  return { date: ymd, checklist, tasks };
 }

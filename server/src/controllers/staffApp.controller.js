@@ -243,6 +243,10 @@ export async function myOpsScore(req, res, next) {
   } catch (err) { next(err); }
 }
 
+export async function myOpsToday(req, res, next) {
+  try { res.json(await reads.myOpsToday({ restaurantId: req.params.restaurantId, user: req.user })); } catch (err) { next(err); }
+}
+
 export async function teamToday(req, res, next) {
   try { res.json(await reads.teamToday(readCtx(req))); } catch (err) { next(err); }
 }
