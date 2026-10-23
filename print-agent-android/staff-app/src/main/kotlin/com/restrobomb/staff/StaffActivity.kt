@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -42,6 +43,7 @@ class StaffActivity : AppCompatActivity() {
         binding = ActivityStaffBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
+        NotificationChannels.ensure(this)
         requestRuntimePermissions()
         configureWebView()
 
@@ -52,7 +54,9 @@ class StaffActivity : AppCompatActivity() {
             }
         })
 
-        if (savedInstanceState == null) load()
+        // Always load: the WebView's own state is not restored, so a recreated process
+        // would otherwise show a blank page.
+        load()
         checkForUpdate()
     }
 
@@ -62,10 +66,7 @@ class StaffActivity : AppCompatActivity() {
     }
 
     private fun requestRuntimePermissions() {
-        val wanted = mutableListOf(Manifest.permission.CAMERA, Manifest.permission.ACCESS_FINE_LOCATION)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            wanted += Manifest.permission.POST_NOTIFICATIONS
-        }
+        val wanted = Permissions.wanted(Build.VERSION.SDK_INT)
         val missing = wanted.filter {
             ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
         }
@@ -77,7 +78,6 @@ class StaffActivity : AppCompatActivity() {
         with(binding.webView.settings) {
             javaScriptEnabled = true
             domStorageEnabled = true
-            mediaPlaybackRequiresUserGesture = false
             allowFileAccess = false
             allowContentAccess = false
             setSupportMultipleWindows(false)
@@ -87,7 +87,14 @@ class StaffActivity : AppCompatActivity() {
         }
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
 
-        binding.webView.addJavascriptInterface(StaffBridge(applicationContext), "RbStaff")
+        StaffBridge(applicationContext, serverUrl) {
+            runOnUiThread {
+                val missing = Permissions.location.filter {
+                    ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+                }
+                if (missing.isNotEmpty()) askPermissions.launch(missing.toTypedArray())
+            }
+        }.install(binding.webView) // not installed (and nothing exposed) if unsupported
 
         binding.webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
@@ -95,6 +102,15 @@ class StaffActivity : AppCompatActivity() {
                 if (UrlPolicy.allows(url, serverUrl)) return false
                 openExternally(url)
                 return true
+            }
+
+            /** Second guard behind shouldOverrideUrlLoading: no cross-origin main frame, however it got there. */
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                if (url != null && !UrlPolicy.allows(url, serverUrl)) {
+                    view?.stopLoading()
+                    openExternally(url)
+                    if (view?.canGoBack() == true) view.goBack()
+                }
             }
 
             override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
@@ -152,7 +168,6 @@ class StaffActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        binding.webView.removeJavascriptInterface("RbStaff")
         binding.webView.destroy()
         super.onDestroy()
     }

@@ -29,15 +29,12 @@ android {
 
         /**
          * The DASHBOARD origin: the staff screens are served by the dashboard client at
-         * `<origin>/staff-app`. The API lives on the same origin (nginx proxies /api/ —
+         * `<origin>/staff-app`. The API lives on the same origin (nginx proxies /api/ --
          * docs/nginx-restrobomb-example.conf), which is why the update check reuses this
-         * one value, exactly as :pos-shell does. Debug builds may point elsewhere with
-         * `-PstaffServerUrl=https://...` (still https: UrlPolicy refuses anything else).
+         * one value, exactly as :pos-shell does. Debug builds only may point elsewhere
+         * with `-PstaffServerUrl=https://...`; release always uses this default.
          */
-        buildConfigField(
-            "String", "SERVER_URL",
-            "\"${(project.findProperty("staffServerUrl") as String?) ?: "https://app.restrobomb.com"}\"",
-        )
+        buildConfigField("String", "SERVER_URL", "\"https://app.restrobomb.com\"")
     }
 
     signingConfigs {
@@ -62,6 +59,9 @@ android {
         debug {
             isMinifyEnabled = false
             versionNameSuffix = "-debug"
+            (project.findProperty("staffServerUrl") as String?)?.let {
+                buildConfigField("String", "SERVER_URL", "\"$it\"")
+            }
         }
     }
 
@@ -86,6 +86,8 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.4")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // WebMessageListener: an origin-scoped bridge instead of a global JavascriptInterface.
+    implementation("androidx.webkit:webkit:1.11.0")
 
     // Native location (mock detection) and the FCM token. Both are always compiled in;
     // without google-services.json Firebase never initialises, and StaffPush treats

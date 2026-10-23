@@ -44,7 +44,7 @@ object UpdateChecker {
         return try {
             val entry = JSONObject(body).optJSONObject("staffApp") ?: return null
             val latest = entry.optString("latest").takeIf { it.isNotBlank() } ?: return null
-            val downloadUrl = entry.optString("url").takeIf { it.isNotBlank() && it != "null" }
+            val downloadUrl = entry.optString("url").takeIf { it.startsWith("https://") }
                 ?: return null
             if (!isNewerSemver(latest, currentVersion)) return null
             UpdateInfo(latest, downloadUrl)

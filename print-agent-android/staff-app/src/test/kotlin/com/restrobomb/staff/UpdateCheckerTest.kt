@@ -22,6 +22,11 @@ class UpdateCheckerTest {
         assertTrue(UpdateChecker.parse("garbage", "1.0.0") == null)
     }
 
+    @Test fun `only an https download url is offered`() {
+        assertTrue(UpdateChecker.parse("""{"staffApp":{"latest":"1.2.0","url":"http://x/staff.apk"}}""", "1.0.0") == null)
+        assertTrue(UpdateChecker.parse("""{"staffApp":{"latest":"1.2.0","url":"intent://x"}}""", "1.0.0") == null)
+    }
+
     @Test fun `semver compare`() {
         assertTrue(UpdateChecker.isNewerSemver("1.10.0", "1.9.0"))
         assertFalse(UpdateChecker.isNewerSemver("1.0.0", "1.0.0"))
