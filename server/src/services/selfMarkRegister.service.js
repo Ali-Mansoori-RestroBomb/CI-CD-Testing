@@ -82,12 +82,12 @@ export async function applyMarkToRegister({ restaurantId, staffId, date, kind, a
 
   doc.editHistory.push({
     at: new Date(),
-    by: null,                                   // no user; the kiosk is a device
+    by: null,                                   // no user principal recorded (kiosk device / own phone)
     // A manager marking for someone is named with their reason; the register
     // is payroll input, so who vouched for the row belongs on it.
     byName: source === 'manager'
       ? `${markerName || 'Manager'} for ${staffName || 'Staff'}: ${reason}`
-      : `${staffName || 'Staff'} (kiosk)`,
+      : `${staffName || 'Staff'} (${source === 'app' ? 'app' : 'kiosk'})`,
     action: 'self_mark',
   });
 
