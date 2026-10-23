@@ -244,7 +244,11 @@ export async function approveAdjustment(req, res, next) {
      * lifecycle. Contention is per person and vanishingly rare in practice —
      * one owner, one screen, one team member at a time.
      */
-    return await withLedgerLock(restaurantId, head.staffId, async () => {
+    // Notified AFTER the lease is released: a push is a network call, and
+    // holding a person's ledger lease across it would stall every other
+    // decision on their money for as long as FCM takes to answer.
+    let approved = null;
+    const out = await withLedgerLock(restaurantId, head.staffId, async () => {
       const doc = await StaffAdjustment.findOne({ _id: req.params.id, restaurantId });
       if (!doc) return res.status(404).json({ error: 'No such adjustment' });
       if (doc.approval.status !== 'pending') {
@@ -282,9 +286,14 @@ export async function approveAdjustment(req, res, next) {
       );
       if (!updated) return res.status(409).json({ error: 'This adjustment is no longer pending' });
 
-      await notifyAdvanceOutcome(updated, 'Advance approved');
+      approved = updated;
       return res.json(updated.toObject());
     });
+    if (approved) {
+      Promise.resolve(notifyAdvanceOutcome(approved, 'Advance approved'))
+        .catch((err) => console.error('[staff-adjustment] advance outcome notify failed', err?.message));
+    }
+    return out;
   } catch (err) {
     return respondToError(err, res, next);
   }

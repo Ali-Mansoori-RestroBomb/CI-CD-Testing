@@ -59,6 +59,7 @@ describe('staff app: leave requests', () => {
       restaurantId: rid, staffId: s._id, wageBasis: 'monthly', wageAmount: 15000,
       dutyStart: '09:00', dutyEnd: '17:00', weeklyOff: [],
       selfConsent: { acceptedAt: new Date(), acceptedVersion: core.CONSENT_VERSION },
+      appConsent: { acceptedAt: new Date(), acceptedVersion: core.APP_CONSENT_VERSION },
       ...emp,
     });
     return s;
@@ -262,7 +263,7 @@ describe('staff app: leave requests', () => {
       const r = await apply('asha');
       assert.equal((await post('mona', `team/leave/${r.body._id}/approve`, { leavePaid: true })).status, 200);
       let m = supertest(app).post(url('mark')).set('Authorization', `Bearer ${await loginAs('asha')}`);
-      for (const [k, v] of Object.entries({ kind: 'in', ...AT, consentVersion: core.CONSENT_VERSION })) m = m.field(k, String(v));
+      for (const [k, v] of Object.entries({ kind: 'in', ...AT, consentVersion: core.APP_CONSENT_VERSION })) m = m.field(k, String(v));
       m = m.attach('selfie', JPEG, { filename: 's.jpg', contentType: 'image/jpeg' });
       const res = await m;
       assert.equal(res.status, 400);
