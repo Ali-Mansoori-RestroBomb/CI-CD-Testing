@@ -31,7 +31,7 @@ let n = 0;
 const mkRestaurant = (over = {}) => {
   n += 1;
   return Restaurant.create({
-    name: `R${n}`, owner: { name: 'O', email: `o${n}@x.co`, phone: '9999999999', passwordHash: 'h' }, flags: { opsIncentives: true },
+    name: `R${n}`, owner: { name: 'O', email: `o${n}@x.co`, phone: '9999999999', passwordHash: 'h' }, flags: { ops: true, opsIncentives: true },
     settings: { opsIncentives: { judgeFrom: '2026-10-20' } }, ...over,
   });
 };
@@ -91,7 +91,7 @@ test('datesToClose never returns more than 7 dates, oldest first', async () => {
 
 test('closeAllRestaurants skips a store without flags.opsIncentives and survives one failing', async () => {
   const on = await mkRestaurant();
-  const off = await mkRestaurant({ flags: { opsIncentives: false } });
+  const off = await mkRestaurant({ flags: { ops: true, opsIncentives: false } });
   await seedItems(on._id);
   await seedItems(off._id);
   const calls = [];
@@ -102,4 +102,13 @@ test('closeAllRestaurants skips a store without flags.opsIncentives and survives
   const closed = await closeAllRestaurants(NOW);
   assert.ok(await OpsDayClose.countDocuments({ restaurantId: on._id }) >= 4);
   assert.ok(closed);
+});
+
+test('closeAllRestaurants skips a store with incentives on but Ops itself off', async () => {
+  const noOps = await mkRestaurant({ flags: { ops: false, opsIncentives: true } });
+  await seedItems(noOps._id);
+  const out = await closeAllRestaurants(NOW);
+  assert.equal(out.stores, 0);
+  assert.equal(await OpsDayClose.countDocuments({ restaurantId: noOps._id }), 0);
+  assert.equal(await OpsOutcome.countDocuments({ restaurantId: noOps._id }), 0);
 });

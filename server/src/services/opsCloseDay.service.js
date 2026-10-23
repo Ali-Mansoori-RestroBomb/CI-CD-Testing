@@ -78,10 +78,11 @@ export async function closeDay(restaurantId, ymd, { fireRules = defaultFireRules
   return { outcomes, cases };
 }
 
-/** Nightly sweep over every store with the switch on. One store (or date)
- *  failing is logged and never stops the others. */
+/** Nightly sweep over every store with the switch on — and Ops itself on:
+ *  a store whose Ops is off has no checklist to judge anyone against. One
+ *  store (or date) failing is logged and never stops the others. */
 export async function closeAllRestaurants(now = new Date(), opts = {}) {
-  const stores = await Restaurant.find({ 'flags.opsIncentives': true }, '_id settings.timezone settings.opsIncentives').lean();
+  const stores = await Restaurant.find({ 'flags.opsIncentives': true, 'flags.ops': true }, '_id settings.timezone settings.opsIncentives').lean();
   let closed = 0;
   for (const store of stores) {
     try {

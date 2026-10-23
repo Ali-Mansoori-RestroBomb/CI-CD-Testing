@@ -7,10 +7,14 @@
  *   node src/scripts/set-ops-incentives.js "Sip & Ku" off --apply
  *
  * Sets `flags.opsIncentives` and, turning ON, `settings.opsIncentives.judgeFrom`:
- * the first date the nightly close will judge. It defaults to today (IST) when
- * the store has none, keeps an existing one, and `--judge-from` overrides.
- * Turning OFF clears only the flag; judgeFrom is left alone so a later ON
- * resumes where it was.
+ * the first date the nightly close will judge. Turning ON from off sets it to
+ * today (IST) even when an old one exists — otherwise the nightly close would
+ * back-judge the days the switch was off; `--judge-from` overrides. Re-running
+ * ON while already on keeps the existing value. Turning OFF clears only the
+ * flag.
+ *
+ * Refuses to turn ON while `flags.ops` is not true: incentives judge the Ops
+ * checklist, so turn Ops on first.
  *
  * Store matching: a 24-hex argument is an exact _id; anything else is a
  * case-insensitive substring of the name, and MORE THAN ONE match refuses and
@@ -45,8 +49,8 @@ export async function setOpsIncentives({ match, state, judgeFrom, apply = false,
 
   const key = String(match).trim();
   const found = /^[0-9a-fA-F]{24}$/.test(key)
-    ? await Restaurant.find({ _id: key }, 'name flags.opsIncentives settings.opsIncentives.judgeFrom').lean()
-    : await Restaurant.find({ name: new RegExp(escapeRe(key), 'i') }, 'name flags.opsIncentives settings.opsIncentives.judgeFrom').lean();
+    ? await Restaurant.find({ _id: key }, 'name flags.ops flags.opsIncentives settings.opsIncentives.judgeFrom').lean()
+    : await Restaurant.find({ name: new RegExp(escapeRe(key), 'i') }, 'name flags.ops flags.opsIncentives settings.opsIncentives.judgeFrom').lean();
   const matches = found.map((r) => ({ id: String(r._id), name: r.name }));
 
   if (found.length !== 1) {
@@ -62,7 +66,16 @@ export async function setOpsIncentives({ match, state, judgeFrom, apply = false,
   const wasOn = r.flags?.opsIncentives === true;
   const before = r.settings?.opsIncentives?.judgeFrom ?? null;
   const want = state === 'on';
-  const after = want ? (judgeFrom ?? before ?? today ?? todayYmd('Asia/Kolkata')) : before;
+  if (want && r.flags?.ops !== true) {
+    return {
+      applied: false, refused: true, matches, stores: [], changed: 0,
+      reason: `${r.name} has Ops switched off (flags.ops). Turn Ops on first; incentives judge its checklist.`,
+    };
+  }
+  // From off, start judging today: an old judgeFrom would make the nightly
+  // close back-judge every day the switch was off.
+  const startFresh = today ?? todayYmd('Asia/Kolkata');
+  const after = want ? (judgeFrom ?? (wasOn ? (before ?? startFresh) : startFresh)) : before;
   const changed = wasOn !== want || after !== before;
 
   if (apply && changed) {
@@ -79,12 +92,23 @@ export async function setOpsIncentives({ match, state, judgeFrom, apply = false,
   };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
-  const argv = process.argv.slice(2);
+/** CLI arguments. A trailing `--judge-from` with no date is an error, not "unset". */
+export function parseArgs(argv) {
   const apply = argv.includes('--apply');
   const jIdx = argv.indexOf('--judge-from');
-  const judgeFrom = jIdx >= 0 ? argv[jIdx + 1] : undefined;
+  let judgeFrom;
+  if (jIdx >= 0) {
+    judgeFrom = argv[jIdx + 1];
+    if (judgeFrom == null || judgeFrom.startsWith('--')) throw new Error('--judge-from needs a date as YYYY-MM-DD.');
+  }
   const [match, state] = argv.filter((a, i) => !a.startsWith('--') && (jIdx < 0 || i !== jIdx + 1));
+  return { match, state, judgeFrom, apply };
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  let args;
+  try { args = parseArgs(process.argv.slice(2)); } catch (err) { console.error(err.message); process.exit(1); }
+  const { match, state, judgeFrom, apply } = args;
   if (!process.env.MONGODB_URI) { console.error('MONGODB_URI required'); process.exit(1); }
   if (!match || !state) {
     console.error('Usage: node src/scripts/set-ops-incentives.js <store substring|_id> <on|off> [--judge-from YYYY-MM-DD] [--apply]');

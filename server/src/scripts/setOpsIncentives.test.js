@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 
-let mongod, Restaurant, setOpsIncentives;
+let mongod, Restaurant, setOpsIncentives, parseArgs;
 
 before(async () => {
   mongod = await MongoMemoryServer.create({
@@ -12,7 +12,7 @@ before(async () => {
   await mongoose.connect(mongod.getUri(), { dbName: 'setOpsIncentivesTest' });
   Restaurant = (await import('../models/Restaurant.js')).default;
   // Importing the module must not connect to anything (the CLI main is guarded).
-  ({ setOpsIncentives } = await import('./set-ops-incentives.js'));
+  ({ setOpsIncentives, parseArgs } = await import('./set-ops-incentives.js'));
 });
 
 after(async () => {
@@ -27,6 +27,7 @@ async function store(name, extra = {}) {
     name,
     owner: { name: 'Owner', email: `ops-inc-${seq}@example.com`, phone: '9999999999', passwordHash: 'x' },
     ...extra,
+    flags: { ops: true, ...(extra.flags || {}) },
   });
 }
 const reload = (id) => Restaurant.findById(id).lean();
@@ -53,10 +54,42 @@ describe('set-ops-incentives', () => {
     assert.equal(doc.settings.opsIncentives.judgeFrom, '2026-10-24');
   });
 
-  it('keeps an existing judgeFrom when turning on', async () => {
-    const r = await store('Sip & Kush', { settings: { opsIncentives: { judgeFrom: '2026-10-01' } } });
-    await setOpsIncentives({ match: 'sip', state: 'on', apply: true, today: '2026-10-24' });
+  it('keeps an existing judgeFrom when already on', async () => {
+    const r = await store('Sip & Kush', {
+      flags: { opsIncentives: true },
+      settings: { opsIncentives: { judgeFrom: '2026-10-01' } },
+    });
+    const out = await setOpsIncentives({ match: 'sip', state: 'on', apply: true, today: '2026-10-24' });
+    assert.equal(out.changed, 0);
     assert.equal((await reload(r._id)).settings.opsIncentives.judgeFrom, '2026-10-01');
+  });
+
+  it('resets judgeFrom to today when turning on from off, so the off period is never judged', async () => {
+    const r = await store('Sip & Kush', {
+      flags: { opsIncentives: false },
+      settings: { opsIncentives: { judgeFrom: '2026-10-01' } },
+    });
+    await setOpsIncentives({ match: 'sip', state: 'on', apply: true, today: '2026-10-24' });
+    const doc = await reload(r._id);
+    assert.equal(doc.flags.opsIncentives, true);
+    assert.equal(doc.settings.opsIncentives.judgeFrom, '2026-10-24');
+  });
+
+  it('refuses to turn on while Ops itself is off, and writes nothing', async () => {
+    const r = await store('Sip & Kush', { flags: { ops: false } });
+    const out = await setOpsIncentives({ match: 'sip', state: 'on', apply: true, today: '2026-10-24' });
+    assert.equal(out.refused, true);
+    assert.match(out.reason, /turn ops on first/i);
+    const doc = await reload(r._id);
+    assert.equal(doc.flags.opsIncentives, false);
+    assert.equal(doc.settings?.opsIncentives?.judgeFrom, undefined);
+  });
+
+  it('off still works while Ops is off', async () => {
+    const r = await store('Sip & Kush', { flags: { ops: false, opsIncentives: true } });
+    const out = await setOpsIncentives({ match: 'sip', state: 'off', apply: true, today: '2026-10-24' });
+    assert.equal(out.refused, undefined);
+    assert.equal((await reload(r._id)).flags.opsIncentives, false);
   });
 
   it('--judge-from overrides an existing judgeFrom', async () => {
@@ -118,5 +151,13 @@ describe('set-ops-incentives', () => {
     await store('Sip & Kush');
     await assert.rejects(setOpsIncentives({ match: 'sip', state: 'off', judgeFrom: '2026-10-10', apply: true }), /judge-from/i);
     await assert.rejects(setOpsIncentives({ match: 'sip', state: 'maybe', apply: true }), /on.*off/i);
+  });
+
+  it('parseArgs: --judge-from with no value is an error, not undefined', () => {
+    assert.throws(() => parseArgs(['sip', 'on', '--judge-from']), /judge-from/i);
+    assert.throws(() => parseArgs(['sip', 'on', '--judge-from', '--apply']), /judge-from/i);
+    assert.deepEqual(parseArgs(['sip', 'on', '--judge-from', '2026-10-10', '--apply']),
+      { match: 'sip', state: 'on', judgeFrom: '2026-10-10', apply: true });
+    assert.deepEqual(parseArgs(['sip', 'off']), { match: 'sip', state: 'off', judgeFrom: undefined, apply: false });
   });
 });
