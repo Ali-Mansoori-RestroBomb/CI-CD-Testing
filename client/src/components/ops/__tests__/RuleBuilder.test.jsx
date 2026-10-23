@@ -199,4 +199,15 @@ describe('RuleBuilder', () => {
     await waitFor(() => expect(createOpsRule).toHaveBeenCalled());
     expect(createOpsRule.mock.calls[0][1].items).toEqual({ kind: 'category', category: 'closing' });
   });
+  it('chain category is free text with the default category keys suggested', async () => {
+    const user = userEvent.setup();
+    const { container } = render(<RuleBuilder scope={{}} canWrite branches={[]} />);
+    await user.click(await screen.findByRole('button', { name: /new rule/i }));
+    await user.selectOptions(screen.getByLabelText(/applies to/i), 'category');
+    const input = await screen.findByLabelText(/^category/i);
+    const listId = input.getAttribute('list');
+    expect(listId).toBeTruthy();
+    const options = [...container.querySelectorAll(`datalist#${listId} option`)].map((o) => o.getAttribute('value'));
+    expect(options).toEqual(['opening', 'during', 'closing']);
+  });
 });

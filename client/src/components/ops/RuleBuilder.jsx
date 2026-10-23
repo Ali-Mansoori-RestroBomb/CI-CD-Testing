@@ -16,6 +16,8 @@ import { listOpsProcesses, listOpsTaskTemplates } from '../../api/ops.js';
 
 const MAX_DAYS = 60;
 const STAFF_ROLES = ['manager', 'supervisor', 'kitchen', 'cashier', 'captain', 'accountant', 'custom'];
+/** The keys every outlet's categories start with; renaming keeps the key. */
+const DEFAULT_CATEGORY_KEYS = ['opening', 'during', 'closing'];
 
 const CONDITIONS = [
   { kind: 'missed_streak', label: 'Not done N days in a row' },
@@ -260,7 +262,15 @@ function RuleForm({ initial, scope, branches, onSaved, onCancel, editingId }) {
                 {categories.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
               </select>
             ) : (
-              <input id="rb-category" className={inputClass} value={f.category} onChange={(e) => set({ category: e.target.value })} />
+              <>
+                <input id="rb-category" list="rb-category-keys" className={inputClass} value={f.category} onChange={(e) => set({ category: e.target.value })} />
+                {/* Outcomes carry the category KEY. A chain has no one outlet's
+                    processes to list, so suggest the default keys every outlet
+                    starts with (opsCategory.service.js DEFAULT_CATEGORIES). */}
+                <datalist id="rb-category-keys">
+                  {DEFAULT_CATEGORY_KEYS.map((k) => <option key={k} value={k} />)}
+                </datalist>
+              </>
             )}
           </Field>
         )}

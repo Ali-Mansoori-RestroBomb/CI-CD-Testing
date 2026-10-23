@@ -200,3 +200,30 @@ test('invalid conditions return []', () => {
     { kind: 'bogus', n: 1 },
   ]) assert.deepEqual(run(rule(c), rows), [], JSON.stringify(c));
 });
+
+// A repeating task is a NEW OpsTask doc every day, so its itemKey (the task _id)
+// changes daily; the series is the template.
+const taskDay = (n, outcome, tpl = 'tplA') => o(d(n), outcome, { source: 'task', itemKey: `task-${n}-${tpl}`, templateId: tpl });
+
+test('late_streak n=3 fires once across three days of the same repeating task', () => {
+  const f = run(rule({ kind: 'late_streak', n: 3 }), [taskDay(1, 'late'), taskDay(2, 'late'), taskDay(3, 'late')]);
+  assert.equal(f.length, 1);
+  assert.deepEqual(f[0].evidence.map((e) => e.ymd), [d(1), d(2), d(3)]);
+  assert.equal(f[0].firingKey, `${d(3)}|tpl:tplA`);
+});
+
+test('missed_streak n=3 fires once across three days of the same repeating task', () => {
+  const f = run(rule({ kind: 'missed_streak', n: 3 }), [taskDay(1, 'missed'), taskDay(2, 'missed'), taskDay(3, 'missed')]);
+  assert.equal(f.length, 1);
+});
+
+test('different templates do not join one task streak', () => {
+  const f = run(rule({ kind: 'missed_streak', n: 2 }), [taskDay(1, 'missed', 'tplA'), taskDay(2, 'missed', 'tplB')]);
+  assert.equal(f.length, 0);
+});
+
+test('category items match case-insensitively and ignore surrounding spaces', () => {
+  const r = rule({ kind: 'missed_streak', n: 1 }, { items: { kind: 'category', category: '  Opening ' } });
+  assert.equal(run(r, [o(d(1), 'missed', { category: 'opening' })]).length, 1);
+  assert.equal(run(r, [o(d(1), 'missed', { category: 'closing' })]).length, 0);
+});

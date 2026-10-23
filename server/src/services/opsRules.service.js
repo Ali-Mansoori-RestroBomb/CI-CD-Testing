@@ -8,6 +8,7 @@
 
 const sid = (v) => (v == null ? '' : String(v));
 const outcomeId = (o) => sid(o._id || o.id);
+const norm = (v) => String(v ?? '').trim().toLowerCase();
 
 function addDays(ymd, delta) {
   const [y, m, d] = ymd.split('-').map(Number);
@@ -21,7 +22,8 @@ function matchesItems(o, items = {}) {
     case 'task_standard':
       return sid(o.templateId) === sid(items.templateId);
     case 'category':
-      return (o.category || '') === (items.category || '');
+      // Chain rules type the category as free text; outlet keys are lower-case.
+      return norm(o.category) === norm(items.category);
     default:
       return true;
   }
@@ -47,11 +49,16 @@ const STREAKS = {
   done_streak: { extend: 'done', reset: ['late', 'missed'] },
 };
 
+// A repeating task is materialised as a NEW OpsTask each day, so a task row's
+// itemKey (the task's own _id) never repeats; its series is the template. A
+// checklist line (templateId null) keeps its stable line key.
+const seriesKey = (r) => (r.templateId ? `tpl:${sid(r.templateId)}` : sid(r.itemKey));
+
 function streakFirings(rows, cond, used) {
   const { extend, reset } = STREAKS[cond.kind];
   const byKey = new Map();
   for (const r of rows) {
-    const k = sid(r.itemKey);
+    const k = seriesKey(r);
     if (!byKey.has(k)) byKey.set(k, []);
     byKey.get(k).push(r);
   }
