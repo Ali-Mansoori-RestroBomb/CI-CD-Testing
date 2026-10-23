@@ -1,6 +1,10 @@
 import Staff from '../models/Staff.js';
 import { getRestaurantPlan } from '../services/authCache.js';
 import { hasPlanFeature } from '../config/plans.js';
+import mongoose from 'mongoose';
+import Restaurant from '../models/Restaurant.js';
+import StaffEmployment from '../models/StaffEmployment.js';
+import { recordMark, num, CONSENT_VERSION } from '../services/attendanceMarkCore.service.js';
 
 const DEFAULT_GRACE_MINUTES = 10;
 
@@ -29,5 +33,73 @@ export async function me(req, res, next) {
       sections: { hr, ops: r.flags?.ops === true },
       grace: r.settings?.hrSelfMarking?.graceMinutes ?? DEFAULT_GRACE_MINUTES,
     });
+  } catch (err) { next(err); }
+}
+
+const STALE_NOTICE = 'Your app is showing an out-of-date notice — close and reopen it';
+
+/**
+ * POST /:restaurantId/staff-app/mark — the signed-in person marks THEMSELVES.
+ *
+ * The person is `req.user.id`, never the body: a `staffId` in the request is
+ * ignored, which is what stops one phone marking a colleague in. `deviceId`
+ * is the session's token hash prefix (`authenticate` attaches `req.tokenHash`
+ * but not the Session _id) — stable per login, unforgeable by the caller.
+ */
+export async function mark(req, res, next) {
+  try {
+    const { restaurantId } = req.params;
+    const restaurant = await Restaurant.findById(restaurantId).select('settings.hrSelfMarking').lean();
+    if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
+    if (restaurant.settings?.hrSelfMarking?.enabled !== true) {
+      return res.status(403).json({ error: 'Self-marking is not switched on for this restaurant' });
+    }
+    const { status, body } = await recordMark({
+      restaurantId, staffId: new mongoose.Types.ObjectId(String(req.user.id)),
+      kind: String(req.body?.kind || ''), file: req.file,
+      lat: num(req.body?.lat), lng: num(req.body?.lng), accuracy: num(req.body?.accuracy),
+      isMock: req.body?.isMock === true || req.body?.isMock === 'true',
+      source: 'app', deviceId: `app:${String(req.tokenHash || '').slice(0, 16)}`,
+      requireLocation: true, refuseOnLeave: true,
+      consentVersion: req.body?.consentVersion, staleNoticeError: STALE_NOTICE,
+    });
+    return res.status(status).json(body);
+  } catch (err) { return next(err); }
+}
+
+/** GET /:restaurantId/staff-app/consent — what the app must compare before opening the camera. */
+export async function getConsent(req, res, next) {
+  try {
+    const employment = await StaffEmployment.findOne({ restaurantId: req.params.restaurantId, staffId: req.user.id })
+      .select('selfConsent.acceptedVersion').lean();
+    res.json({ consentVersion: CONSENT_VERSION, acceptedVersion: employment?.selfConsent?.acceptedVersion ?? null });
+  } catch (err) { next(err); }
+}
+
+/**
+ * POST /:restaurantId/staff-app/consent — record the caller's own acceptance.
+ * Same rules as the kiosk's `acceptConsent` (selfMark.controller.js), minus the
+ * body `staffId`: only `req.user.id` can ever be recorded.
+ */
+export async function acceptConsent(req, res, next) {
+  try {
+    const { restaurantId } = req.params;
+    const restaurant = await Restaurant.findById(restaurantId).select('settings.hrSelfMarking').lean();
+    if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
+    if (restaurant.settings?.hrSelfMarking?.enabled !== true) {
+      return res.status(403).json({ error: 'Self-marking is not switched on for this restaurant' });
+    }
+    // Recording a stale notice as acceptance of the current one would be fabricated consent.
+    if (String(req.body?.version || '') !== CONSENT_VERSION) {
+      return res.status(400).json({ error: STALE_NOTICE });
+    }
+    const employment = await StaffEmployment.findOne({ restaurantId, staffId: req.user.id }).select('_id').lean();
+    if (!employment) return res.status(400).json({ error: 'This person is not set up in HR yet' });
+    // Filtered on the version so a bump overwrites a stale acceptance, while re-accepting the same version does not restamp the date.
+    await StaffEmployment.updateOne(
+      { _id: employment._id, 'selfConsent.acceptedVersion': { $ne: CONSENT_VERSION } },
+      { $set: { 'selfConsent.acceptedAt': new Date(), 'selfConsent.acceptedVersion': CONSENT_VERSION } },
+    );
+    res.json({ ok: true, consentVersion: CONSENT_VERSION });
   } catch (err) { next(err); }
 }

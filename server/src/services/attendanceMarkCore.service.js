@@ -86,6 +86,7 @@ export async function recordMark({
   source, markedBy = null, reason = '', deviceId = '',
   requireLocation = false, refuseOnLeave = false,
   consentVersion,
+  staleNoticeError = 'This tablet is showing an out-of-date notice — reload it',
 }) {
   const refusal = precheckMark({ kind, file });
   if (refusal) return refusal;
@@ -153,7 +154,7 @@ export async function recordMark({
   if (String(consentVersion || '') !== CONSENT_VERSION) {
     return {
       status: 400,
-      body: { error: 'This tablet is showing an out-of-date notice — reload it' },
+      body: { error: staleNoticeError },
     };
   }
 

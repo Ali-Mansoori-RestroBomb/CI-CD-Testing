@@ -1,9 +1,33 @@
 import express from 'express';
+import multer from 'multer';
+import rateLimit from 'express-rate-limit';
 import { staffAppGate } from '../middleware/staffApp.middleware.js';
+import { requireActivePlan, requirePlanFeature } from '../middleware/planFeatures.js';
+import { requireHrFlag } from './hr.routes.js';
 import * as staffApp from '../controllers/staffApp.controller.js';
 
 const router = express.Router();
 
+/** Same two gates the HR routes carry (`gate()` in hr.routes.js), after the staff-app flag. */
+const hrGate = (...extra) => staffAppGate(requireHrFlag, requireActivePlan, requirePlanFeature('hr'), ...extra);
+
+// Same limits as the kiosk's selfieUpload (hr.routes.js): memory storage, 2MB, one file.
+const selfieUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 2 * 1024 * 1024, files: 1 } });
+
+// Same shape as the kiosk's per-device limiter (20/min), keyed by the caller's
+// session (`req.tokenHash`, set by `authenticate`) — a value a caller cannot
+// forge or vary. Named wrapper so the chain stays inspectable.
+const appMarkLimiter = rateLimit({
+  windowMs: 60 * 1000, max: 20, standardHeaders: true, legacyHeaders: false,
+  keyGenerator: (req) => String(req.tokenHash || ''),
+  message: { error: 'too_many_requests' },
+});
+export function appMarkRateLimit(req, res, next) { return appMarkLimiter(req, res, next); }
+
 router.get('/:restaurantId/staff-app/me', ...staffAppGate(), staffApp.me);
+
+router.post('/:restaurantId/staff-app/mark', ...hrGate(appMarkRateLimit), selfieUpload.single('selfie'), staffApp.mark);
+router.get('/:restaurantId/staff-app/consent', ...hrGate(), staffApp.getConsent);
+router.post('/:restaurantId/staff-app/consent', ...hrGate(), staffApp.acceptConsent);
 
 export default router;
