@@ -6,6 +6,7 @@ import {
   rejectAdjustment,
   voidAdjustment,
   markIncentivePaid,
+  markPenaltySettled,
   listPeople,
 } from '../../../api/hr.js';
 import { useAuthStore } from '../../../store/authStore.js';
@@ -106,6 +107,9 @@ function rowBadges(row) {
   }
   if (row.kind === 'incentive' && row.paidAt && !row.voided?.isVoided) {
     badges.push({ key: 'paid', variant: 'success', label: 'Paid' });
+  }
+  if (row.kind === 'penalty' && row.settledAt && !row.voided?.isVoided) {
+    badges.push({ key: 'settled', variant: 'success', label: 'Settled' });
   }
   return badges;
 }
@@ -209,11 +213,12 @@ function PendingQueueRow({ row, name, onApprove, onReject }) {
 
 /**
  * One row in a person's full ledger. Owner-only actions: Void on an approved
- * row, Mark paid on an approved, unpaid incentive. A voided or rejected row
+ * row, Mark paid on an approved, unpaid incentive, Mark settled on an
+ * unsettled penalty paid outside payroll. A voided or rejected row
  * renders greyed with its reason and offers nothing further — the history is
  * the point, not another action.
  */
-function LedgerRow({ row, isOwner, onVoid, onMarkPaid }) {
+function LedgerRow({ row, isOwner, onVoid, onMarkPaid, onMarkSettled }) {
   const [busy, setBusy] = useState(false);
   const [voiding, setVoiding] = useState(false);
   const [reason, setReason] = useState('');
@@ -226,9 +231,15 @@ function LedgerRow({ row, isOwner, onVoid, onMarkPaid }) {
   // withheld from a paid wage — the server refuses a void on it outright
   // (`POST .../void`), so the button must not be offered in the first
   // place. A hand-recorded row (no `payRunId`) keeps the Void action.
-  const canVoid = isOwner && row.approval?.status === 'approved' && !isVoided && !row.payRunId;
+  // A row an Ops case wrote is undone by reversing the case (which voids it),
+  // never voided here — the server 409s that, so the button is not offered.
+  const canVoid = isOwner && row.approval?.status === 'approved' && !isVoided && !row.payRunId && !row.opsCaseId;
   const canMarkPaid =
     isOwner && row.kind === 'incentive' && row.approval?.status === 'approved' && !isVoided && !row.paidAt;
+  // A pay run that claimed the penalty has already deducted it; only one
+  // still waiting can be settled by hand (cash handed over).
+  const canMarkSettled =
+    isOwner && row.kind === 'penalty' && !isVoided && !row.settledAt && !row.payRunId;
   const reason_ = rowReason(row);
 
   const handleVoidConfirm = async () => {
@@ -243,6 +254,18 @@ function LedgerRow({ row, isOwner, onVoid, onMarkPaid }) {
       setVoiding(false);
     } catch (err) {
       setError(err?.response?.data?.error || 'Could not void this adjustment.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleMarkSettled = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      await onMarkSettled(row._id);
+    } catch (err) {
+      setError(err?.response?.data?.error || 'Could not mark this penalty settled.');
     } finally {
       setBusy(false);
     }
@@ -278,11 +301,16 @@ function LedgerRow({ row, isOwner, onVoid, onMarkPaid }) {
           {reason_ && <p className="mt-0.5 text-xs italic text-gray-400">{reason_}</p>}
         </div>
 
-        {!voiding && (canVoid || canMarkPaid) && (
+        {!voiding && (canVoid || canMarkPaid || canMarkSettled) && (
           <div className="flex shrink-0 gap-2">
             {canMarkPaid && (
               <Button size="sm" variant="primary" loading={busy} onClick={handleMarkPaid}>
                 Mark paid
+              </Button>
+            )}
+            {canMarkSettled && (
+              <Button size="sm" variant="primary" loading={busy} onClick={handleMarkSettled}>
+                Mark settled
               </Button>
             )}
             {canVoid && (
@@ -324,7 +352,7 @@ function LedgerRow({ row, isOwner, onVoid, onMarkPaid }) {
  * it. `rows` arrives already sorted newest-first (listAdjustments.controller
  * .js sorts by occurredAt descending before this page ever sees it).
  */
-function LedgerDrawer({ name, rows, isOwner, onClose, onVoid, onMarkPaid }) {
+function LedgerDrawer({ name, rows, isOwner, onClose, onVoid, onMarkPaid, onMarkSettled }) {
   return (
     <div className="fixed inset-0 z-50 flex justify-end" onClick={onClose}>
       <div className="absolute inset-0 bg-black/20" />
@@ -349,7 +377,7 @@ function LedgerDrawer({ name, rows, isOwner, onClose, onVoid, onMarkPaid }) {
         ) : (
           <ul className="flex-1 divide-y divide-gray-100">
             {rows.map((row) => (
-              <LedgerRow key={row._id} row={row} isOwner={isOwner} onVoid={onVoid} onMarkPaid={onMarkPaid} />
+              <LedgerRow key={row._id} row={row} isOwner={isOwner} onVoid={onVoid} onMarkPaid={onMarkPaid} onMarkSettled={onMarkSettled} />
             ))}
           </ul>
         )}
@@ -629,6 +657,7 @@ export default function AdjustmentsPage() {
   const doReject = (id, note) => rejectAdjustment(restaurantId, id, note).then(() => loadAdjustments());
   const doVoid = (id, reason) => voidAdjustment(restaurantId, id, reason).then(() => loadAdjustments());
   const doMarkPaid = (id) => markIncentivePaid(restaurantId, id).then(() => loadAdjustments());
+  const doMarkSettled = (id) => markPenaltySettled(restaurantId, id).then(() => loadAdjustments());
 
   return (
     <div className="mx-auto max-w-5xl">
@@ -767,6 +796,7 @@ export default function AdjustmentsPage() {
           onClose={() => setLedgerStaffId(null)}
           onVoid={doVoid}
           onMarkPaid={doMarkPaid}
+          onMarkSettled={doMarkSettled}
         />
       )}
     </div>

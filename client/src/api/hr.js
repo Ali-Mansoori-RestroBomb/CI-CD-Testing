@@ -15,6 +15,8 @@ export const approveAdjustment = (rid, id) => axiosInstance.post(`${base(rid)}/a
 export const rejectAdjustment = (rid, id, note) => axiosInstance.post(`${base(rid)}/adjustments/${id}/reject`, { note }).then((r) => r.data);
 export const voidAdjustment = (rid, id, reason) => axiosInstance.post(`${base(rid)}/adjustments/${id}/void`, { reason }).then((r) => r.data);
 export const markIncentivePaid = (rid, id) => axiosInstance.post(`${base(rid)}/adjustments/${id}/mark-paid`).then((r) => r.data);
+// Owner-only. A penalty paid outside payroll (cash handed over); the server CAS refuses a voided or already-settled one.
+export const markPenaltySettled = (rid, id) => axiosInstance.post(`${base(rid)}/adjustments/${id}/mark-settled`).then((r) => r.data);
 
 // HR self-marking kiosks (project B). Owner-only to mint/revoke on the server
 // (hr.routes.js); GET is owner-or-manager.

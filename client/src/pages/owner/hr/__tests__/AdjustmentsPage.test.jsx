@@ -10,6 +10,7 @@ vi.mock('../../../../api/hr.js', () => ({
   rejectAdjustment: vi.fn(),
   voidAdjustment: vi.fn(),
   markIncentivePaid: vi.fn(),
+  markPenaltySettled: vi.fn(),
   listPeople: vi.fn(),
 }));
 
@@ -232,6 +233,49 @@ describe('AdjustmentsPage', () => {
       await userEvent.click(await screen.findByRole('button', { name: 'Ramesh' }));
       expect(screen.getByText('Penalty owed')).toBeInTheDocument();
       expect(screen.getAllByText('Penalty').length).toBeGreaterThan(0);
+    });
+
+    const pen = (over) => ({ _id: 'P1', staffId: 'S1', kind: 'penalty', amount: 150, paymentMode: 'payroll', occurredAt: '2026-09-01T00:00:00.000Z', approval: { status: 'approved' }, voided: { isVoided: false }, paidAt: null, settledAt: null, ...over });
+    const openLedger = async (rows) => {
+      hrApi.listAdjustments.mockResolvedValue({ rows, balances: [{ staffId: 'S1', name: 'Ramesh', advanceOutstanding: 0, incentiveOwed: 0, overRecovered: 0, penaltyOwed: 150 }] });
+      renderPage();
+      await userEvent.click(await screen.findByRole('button', { name: 'Ramesh' }));
+    };
+
+    test('an owner can mark an unsettled penalty settled, and the list refreshes', async () => {
+      hrApi.markPenaltySettled.mockResolvedValue({});
+      await openLedger([pen({ note: 'Grill skipped' })]);
+      await userEvent.click(await screen.findByRole('button', { name: /mark settled/i }));
+      await waitFor(() => expect(hrApi.markPenaltySettled).toHaveBeenCalledWith('rest1', 'P1'));
+      await waitFor(() => expect(hrApi.listAdjustments).toHaveBeenCalledTimes(2));
+    });
+
+    test('Mark settled is not offered on a settled, voided or pay-run penalty', async () => {
+      await openLedger([
+        pen({ _id: 'P2', settledAt: '2026-09-03T00:00:00.000Z', note: 'settled one' }),
+        pen({ _id: 'P3', voided: { isVoided: true, reason: 'x' }, note: 'voided one' }),
+        pen({ _id: 'P4', payRunId: 'RUN1', note: 'payroll one' }),
+      ]);
+      await screen.findByText(/settled one/);
+      expect(screen.queryByRole('button', { name: /mark settled/i })).not.toBeInTheDocument();
+      // A settled penalty says so.
+      expect(screen.getByText('Settled')).toBeInTheDocument();
+    });
+
+    test('a manager sees no Mark settled', async () => {
+      setMockUser({ restaurantId: 'rest1', role: 'manager' });
+      await openLedger([pen({ note: 'unsettled' })]);
+      await screen.findByText(/unsettled/);
+      expect(screen.queryByRole('button', { name: /mark settled/i })).not.toBeInTheDocument();
+    });
+
+    test('a row from an Ops case offers no Void (the case is reversed instead)', async () => {
+      await openLedger([
+        pen({ _id: 'P5', opsCaseId: 'C1', note: 'from a case' }),
+        { _id: 'HR1', staffId: 'S1', kind: 'advance', amount: 500, paymentMode: 'cash', occurredAt: '2026-09-01T00:00:00.000Z', approval: { status: 'approved' }, voided: { isVoided: false }, paidAt: null, note: 'Hand recorded' },
+      ]);
+      await screen.findByText(/from a case/);
+      expect(screen.getAllByRole('button', { name: /^void$/i })).toHaveLength(1);
     });
 
     test('the record form does not offer penalty', async () => {
