@@ -29,7 +29,24 @@ const PUSH_ROLES = {
   // Submissions and flags are review traffic: they go to the people who review.
   ops_task_submitted: ['owner', 'manager'],
   ops_task_flagged:   ['owner', 'manager'],
+  // A rule firing in `escalate` mode waiting for a decision.
+  ops_case_pending:   ['owner', 'manager'],
+  // A case about a manager: never ping the person it is about.
+  ops_case_pending_owner: ['owner'],
 };
+
+/**
+ * Who may SEE a type in-app, where narrower than the whole restaurant. Stored
+ * on the doc as `audienceRoles`; PUSH_ROLES above only narrows the push.
+ */
+const AUDIENCE_ROLES = {
+  ops_case_pending_owner: ['owner'],
+};
+
+/** Filter clause: rows with no audience, or one that includes `role`. */
+function audienceClause(role) {
+  return { $or: [{ audienceRoles: { $exists: false } }, { audienceRoles: null }, { audienceRoles: { $size: 0 } }, { audienceRoles: role }] };
+}
 
 const DASHBOARD_BASE_URL = (process.env.CLIENT_URL || 'http://localhost:5173').replace(/\/$/, '');
 
@@ -92,9 +109,13 @@ export async function createNotification(io, opts) {
       severity: opts.severity || 'info',
       refType: opts.refType || null, refId,
       deepLink: opts.deepLink || null, meta: opts.meta || {},
+      audienceRoles: opts.audienceRoles || AUDIENCE_ROLES[type],
       lastAlertedAt: new Date(),
     });
-    emit(io, restaurantId, 'notification:new', doc.toObject());
+    // No owner-only socket room exists, and the restaurant room holds every
+    // staff session — so an audience-restricted row is not broadcast live at
+    // all. Its audience sees it on the next fetch (and gets the push).
+    if (!doc.audienceRoles?.length) emit(io, restaurantId, 'notification:new', doc.toObject());
     // Fire web push only for the genuinely-new doc (dedupe and race paths return above).
     fireStaffPush(doc);
     return doc;
@@ -108,17 +129,19 @@ export async function createNotification(io, opts) {
   }
 }
 
-export async function markRead(io, id, restaurantId) {
+export async function markRead(io, id, restaurantId, role = null) {
   // Scope the update to the owning restaurant (defense in depth against cross-tenant writes).
   // restaurantId is optional for backward-compat callers that don't have it.
   const filter = restaurantId ? { _id: id, restaurantId } : { _id: id };
+  if (role) Object.assign(filter, audienceClause(role));
   const doc = await Notification.findOneAndUpdate(filter, { status: 'read', readAt: new Date() }, { new: true });
   if (doc) emit(io, doc.restaurantId, 'notification:updated', { id: String(doc._id), status: 'read' });
   return doc;
 }
 
-export async function markAllRead(io, restaurantId) {
-  const res = await Notification.updateMany({ restaurantId, status: 'unread' }, { status: 'read', readAt: new Date() });
+export async function markAllRead(io, restaurantId, role = null) {
+  const filter = { restaurantId, status: 'unread', ...(role ? audienceClause(role) : {}) };
+  const res = await Notification.updateMany(filter, { status: 'read', readAt: new Date() });
   if (res.modifiedCount > 0) emit(io, restaurantId, 'notification:updated', { status: 'read', all: true });
 }
 
@@ -127,11 +150,15 @@ export async function resolveByRef(io, { restaurantId, type, refId }) {
     { restaurantId, type, refId, status: { $ne: 'resolved' } },
     { status: 'resolved', resolvedAt: new Date() }
   );
-  if (res.modifiedCount > 0) emit(io, restaurantId, 'notification:updated', { type, refId: String(refId), status: 'resolved' });
+  // An audience-restricted type was never broadcast; announcing its resolution
+  // to the whole room would reveal it existed.
+  if (res.modifiedCount > 0 && !AUDIENCE_ROLES[type]) emit(io, restaurantId, 'notification:updated', { type, refId: String(refId), status: 'resolved' });
   return res.modifiedCount;
 }
 
-export async function listNotifications({ restaurantId, status, limit = 50, userId = null }) {
+/** `role`: the caller's role; rows whose `audienceRoles` excludes it are hidden.
+ *  No role means no caller to hide anything from (internal use). */
+export async function listNotifications({ restaurantId, status, limit = 50, userId = null, role = null }) {
   const q = { restaurantId };
   if (status) {
     // Explicit status filter — honour exactly what the caller requested
@@ -144,5 +171,6 @@ export async function listNotifications({ restaurantId, status, limit = 50, user
   // passes no userId keeps the old behaviour and sees everything — which is
   // what every existing caller expects, and why this needs no migration.
   if (userId) q.$or = [{ userId: null }, { userId }];
+  if (role) q.$and = [audienceClause(role)];
   return Notification.find(q).sort({ createdAt: -1 }).limit(Math.min(limit, 200)).lean();
 }

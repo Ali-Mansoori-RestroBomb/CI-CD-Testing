@@ -710,6 +710,15 @@ const RestaurantSchema = new Schema(
       },
 
       /**
+       * Ops incentives: nothing before this date is ever judged. No default on
+       * purpose - unset means "not started", and a default would materialise a
+       * date on every restaurant.
+       */
+      opsIncentives: {
+        judgeFrom: { type: String, match: /^\d{4}-\d{2}-\d{2}$/ },
+      },
+
+      /**
        * C2's deduction rules (spec: 2026-09-18-hrms-payroll-run-design.md).
        *
        * A closed set of named knobs, not a rule list and not a condition
@@ -1353,6 +1362,9 @@ const RestaurantSchema = new Schema(
       supplierBillsV2: { type: Boolean, default: false },
       /** Operations processes: the Ops tab, its builder and daily runs. Per-store opt-in. */
       ops: { type: Boolean, default: false },
+      /** Ops incentives and penalties: outcome ledger, rules, cases. Stacks on `ops`.
+       *  Ships dark; flip per outlet with src/scripts/set-store-flag.js. */
+      opsIncentives: { type: Boolean, default: false },
       /** The LAN hub (offline Phase 2). Off everywhere until switched on per outlet —
        *  see docs/superpowers/specs/2026-09-02-offline-hub-design.md §14. */
       offlineHub: { type: Boolean, default: false },

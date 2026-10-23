@@ -75,6 +75,7 @@ router.post('/:restaurantId/hr/adjustments/:id/approve', ...gate(...requireOwner
 router.post('/:restaurantId/hr/adjustments/:id/reject', ...gate(...requireOwner), validateObjectId('id'), adjustments.rejectAdjustment);
 router.post('/:restaurantId/hr/adjustments/:id/void', ...gate(...requireOwner), validateObjectId('id'), adjustments.voidAdjustment);
 router.post('/:restaurantId/hr/adjustments/:id/mark-paid', ...gate(...requireOwner), validateObjectId('id'), adjustments.markIncentivePaid);
+router.post('/:restaurantId/hr/adjustments/:id/mark-settled', ...gate(...requireOwner), validateObjectId('id'), adjustments.markPenaltySettled);
 
 /**
  * Payroll (C3). OWNER-ONLY, every route, INCLUDING THE READS.

@@ -1,16 +1,17 @@
 // server/src/services/payrollLedger.service.js
 import mongoose from 'mongoose';
 import StaffAdjustment from '../models/StaffAdjustment.js';
-import { computeBalances } from './adjustmentBalance.service.js';
+import { computeBalances, toPaise } from './adjustmentBalance.service.js';
 import { withLedgerLock } from './ledgerLock.service.js';
-import { recoveryFor } from './payrollRun.service.js';
+import { recoveryFor, penaltiesThatFit } from './payrollRun.service.js';
 
 /**
  * The only place a pay run writes to the C1 ledger.
  *
  * Per person, inside `withLedgerLock`: re-read the whole history, derive what
- * is owed each way, recover what this month can, return an over-recovery, and
- * stamp the incentives this line paid out. The draft's figures are a preview
+ * is owed each way, recover what this month can, return an over-recovery,
+ * stamp the incentives this line paid out, and claim the Ops penalties that
+ * still fit. The draft's figures are a preview
  * and are never an input here — an advance approved in between changes the
  * number, and approval's number is the one that moves money.
  *
@@ -54,7 +55,10 @@ export async function applyLedgerForLine({ restaurantId, payRunId, line, rules, 
       recordedBy: { userId: actor?.userId ?? null, name: actor?.name || '', role: 'owner' },
     };
 
-    const writtenIds = mine.map((r) => r._id);
+    // Penalties this run claimed are reported on their own field
+    // (`penaltyAdjustmentIds`), never mixed into `adjustmentIds` — on a first
+    // attempt they would be absent and on a retry present otherwise.
+    const writtenIds = mine.filter((r) => r.kind !== 'penalty').map((r) => r._id);
 
     /**
      * Create a row for this run+person+kind, or reuse one that already exists.
@@ -146,16 +150,67 @@ export async function applyLedgerForLine({ restaurantId, payRunId, line, rules, 
       .filter((r) => r.kind === 'incentive' && String(r.payRunId || '') === String(payRunId))
       .map((r) => r._id);
 
-    const netPay = recoveryFor({
+    const netAfterRecovery = recoveryFor({
       grossBeforeRecovery: line.grossBeforeRecovery,
       advanceOutstanding: advanceRecovered,
       overRecovered: overRecoveryReturned,
       rules: { advanceRecoveryMode: 'full' },
     }).netPay;
 
+    /**
+     * Ops penalties, deducted AFTER recovery out of what is left.
+     *
+     * Re-decided HERE, from the rows just read under the lease — never from the
+     * draft's `penaltyAdjustmentIds`: a penalty voided, reversed or settled by
+     * hand since the draft must not be deducted, exactly as recovery is
+     * re-derived rather than trusted.
+     *
+     * Replay: if an earlier attempt for this run already claimed penalties for
+     * this person, those ARE the answer — the stamp is a single `updateMany`,
+     * so any row carrying this `payRunId` means the step ran. Re-fitting would
+     * stamp a penalty approved since then, a different set from the one the
+     * first attempt took.
+     *
+     * The stamp's filter repeats every eligibility condition (a mark-settled or
+     * a void does not take this lease), and the figures reported are re-read
+     * from what was actually stamped — the line's numbers equal the ledger's.
+     * A subset of rows that fit still fits, so net pay cannot go negative.
+     */
+    const claimedBefore = rows.filter(
+      (r) => r.kind === 'penalty' && String(r.payRunId || '') === String(payRunId)
+    );
+    let claimed = claimedBefore;
+    if (!claimedBefore.length) {
+      const fit = penaltiesThatFit(rows, netAfterRecovery);
+      if (fit.ids.length) {
+        await StaffAdjustment.updateMany(
+          {
+            _id: { $in: fit.ids },
+            restaurantId,
+            staffId,
+            kind: 'penalty',
+            settledAt: null,
+            payRunId: null,
+            'approval.status': 'approved',
+            'voided.isVoided': false,
+          },
+          { $set: { payRunId, settledAt: now } }
+        );
+        claimed = await StaffAdjustment.find({
+          restaurantId, staffId, kind: 'penalty', payRunId,
+        }).lean();
+      }
+    }
+    claimed = [...claimed].sort((a, b) => (new Date(a.occurredAt) - new Date(b.occurredAt))
+      || String(a._id).localeCompare(String(b._id)));
+    const penaltyDeducted = toPaise(claimed.reduce((sum, r) => sum + r.amount, 0));
+    const netPay = toPaise(Math.max(0, netAfterRecovery - penaltyDeducted));
+
     return {
       advanceRecovered,
       overRecoveryReturned,
+      penaltyDeducted,
+      penaltyAdjustmentIds: claimed.map((r) => r._id),
       netPay,
       // The union the caller must get: incentives this call just stamped paid,
       // incentives an earlier attempt for this run already stamped, and the

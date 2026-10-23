@@ -4,8 +4,13 @@ const { Schema } = mongoose;
 
 /** `advance` — money out to the person, owed back.
  *  `repayment` — the person pays some of it back.
- *  `incentive` — money owed TO the person, paid out later. */
-export const ADJUSTMENT_KINDS = ['advance', 'repayment', 'incentive'];
+ *  `incentive` — money owed TO the person, paid out later.
+ *  `penalty` — money the person owes, deducted from wages. SYSTEM-ONLY: written
+ *  from Ops rule decisions, never recorded by hand (see RECORDABLE_KINDS). */
+export const ADJUSTMENT_KINDS = ['advance', 'repayment', 'incentive', 'penalty'];
+/** What a person may record by hand. Derived so a new kind is recordable
+ *  unless deliberately excluded here. */
+export const RECORDABLE_KINDS = ADJUSTMENT_KINDS.filter((k) => k !== 'penalty');
 /** `payroll` is C3's, and nothing writes it today. A pay-run recovery moves
  *  money through none of cash, upi or bank — it is deducted from wages before
  *  they are paid — and `paymentMode` is required, so without this entry the
@@ -52,6 +57,11 @@ const StaffAdjustmentSchema = new Schema(
     /** `incentive` only — null until it has actually been handed over. C3's
      *  pay run will set this; until then an owner marks it by hand. */
     paidAt: { type: Date, default: null },
+    /** `penalty` only — the Ops case that produced it; null for every other kind. */
+    opsCaseId: { type: Schema.Types.ObjectId, default: null },
+    /** `penalty` only — null until settled outside payroll (owner marks it by
+     *  hand). Payroll claims a penalty via `payRunId` instead. */
+    settledAt: { type: Date, default: null },
     /**
      * C3's idempotency key. Nothing writes it today.
      *
@@ -104,6 +114,18 @@ StaffAdjustmentSchema.index({ restaurantId: 1, occurredAt: -1 });
 StaffAdjustmentSchema.index(
   { payRunId: 1 },
   { partialFilterExpression: { payRunId: { $type: 'objectId' } } }
+);
+
+/**
+ * One adjustment per Ops case. `opsCases.service.js` writes a case's money as
+ * an upsert keyed on `opsCaseId`, and this is what makes a retried or raced
+ * apply land on the same row instead of charging the person twice.
+ * `partialFilterExpression` for the same reason as `payRunId` above: the field
+ * defaults to null and is present on every row.
+ */
+StaffAdjustmentSchema.index(
+  { opsCaseId: 1 },
+  { unique: true, partialFilterExpression: { opsCaseId: { $type: 'objectId' } } }
 );
 
 /**

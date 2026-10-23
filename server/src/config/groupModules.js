@@ -77,6 +77,9 @@ export const GROUP_MODULES = [
       { key: 'tasks', label: 'Tasks' },
       { key: 'compliance', label: 'Compliance' },
       { key: 'awards', label: 'Awards' },
+      { key: 'rules', label: 'Incentive rules' },
+      { key: 'cases', label: 'Incentive cases' },
+      { key: 'people', label: 'People report' },
     ],
     actions: [],
   },
@@ -251,7 +254,8 @@ function groupFeatureForPath(pathname) {
   if (parts[1] === 'summary') return 'summary';
   // /group/reports/export/:report needs the underlying report key too.
   if (parts[1] === 'reports' && parts[2] === 'export') return 'export';
-  return parts[2] || null;
+  // `people.csv` is the export of the `people` segment, not a segment of its own.
+  return parts[2]?.replace(/\.csv$/, '') || null;
 }
 
 /** @returns {boolean} may a member holding `permissions` make this request? */

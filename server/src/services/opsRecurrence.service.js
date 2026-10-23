@@ -93,3 +93,19 @@ export function appliesOn(recurrence, ymd) {
 export function todayYmd(timeZone = 'Asia/Kolkata', now = new Date()) {
   return now.toLocaleDateString('en-CA', { timeZone });
 }
+
+/**
+ * The UTC instant (ms) of a LOCAL (IST) date + 'HH:mm'. With no time, the end of
+ * that day, 23:59:59.999 IST. Callers treat a submission as late iff it is
+ * strictly AFTER this instant.
+ * Null when the date or time is unusable.
+ */
+export function dueInstantMs(ymd, time) {
+  if (!isValidYmd(ymd)) return null;
+  const [y, mo, d] = String(ymd).split('-').map(Number);
+  const dayStart = Date.UTC(y, mo - 1, d) - 5.5 * 60 * 60 * 1000;
+  if (time == null || time === '') return dayStart + 24 * 60 * 60 * 1000 - 1;
+  const [h, m] = String(time).split(':').map(Number);
+  if (!Number.isFinite(h) || !Number.isFinite(m)) return null;
+  return dayStart + (h * 60 + m) * 60 * 1000;
+}

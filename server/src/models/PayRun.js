@@ -59,6 +59,13 @@ const LineSchema = new Schema({
   grossBeforeRecovery: { type: Number, default: 0 },
   advanceRecovered: { type: Number, default: 0 },
   overRecoveryReturned: { type: Number, default: 0 },
+  /** Ops penalties ("Ops penalties" on the payslip), taken AFTER advance
+   *  recovery from what was left — whole rows, oldest first, never below
+   *  zero. Not part of `deductions`, which `grossBeforeRecovery` is already
+   *  net of. `penaltyAdjustmentIds` are the exact rows approval stamped
+   *  settled (`payRunId` + `settledAt`). */
+  penaltyDeducted: { type: Number, default: 0 },
+  penaltyAdjustmentIds: { type: [Schema.Types.ObjectId], default: () => [] },
   netPay: { type: Number, default: 0 },
   /** Every C1 row this line consumed — incentives it paid out, the repayment
    *  it wrote, the over-recovery it returned. The audit trail from a payslip
@@ -123,6 +130,8 @@ const PayRunSchema = new Schema(
       deductions: { type: Number, default: 0 },
       incentives: { type: Number, default: 0 },
       advanceRecovered: { type: Number, default: 0 },
+      /** Sum of the committed lines' `penaltyDeducted`. */
+      penalties: { type: Number, default: 0 },
       netPay: { type: Number, default: 0 },
       headcount: { type: Number, default: 0 },
     },

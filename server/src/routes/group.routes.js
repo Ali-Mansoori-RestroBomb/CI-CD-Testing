@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { authenticate, requireGroupContext } from '../middleware/auth.middleware.js';
 import { enforceGroupPermissions, requireChainOwner } from '../middleware/groupPermissions.middleware.js';
+import * as groupIncentives from '../controllers/groupOpsIncentives.controller.js';
 import { listGroupTasks, createGroupTask, getGroupCompliance, createGroupAward, listGroupAwards, listBranchStaff, reviewGroupTask, updateGroupTask } from '../controllers/groupOperations.controller.js';
 import { getGroupMe, enterBranch, getGroupSummary, resumeGroup, getGroupSalesReport, getGroupSalesReportByType, getGroupExpenseReport, getGroupDiscountsReport, getGroupOffers, getGroupOffersReport, createGroupOffers, toggleGroupOffers, getGroupOfferItems, previewGroupOfferMatch, getGroupLeaderboard, getGroupPaymentsReport, exportGroupReport } from '../controllers/group.controller.js';
 import { getGroupPnl, getGroupGst, getGroupCash, getGroupApprovals, actGroupApproval } from '../controllers/groupFinance.controller.js';
@@ -68,6 +69,16 @@ router.get('/group/operations/staff', ...chainGate, listBranchStaff);
 router.patch('/group/operations/tasks/:taskId', ...chainGate, updateGroupTask);
 router.post('/group/operations/tasks/:taskId/review', ...chainGate, reviewGroupTask);
 router.post('/group/operations/awards', ...chainGate, createGroupAward);
+// Incentive rules and cases. Reads ride the `rules` / `cases` segments; every
+// write needs the full `operations` grant (canAccessGroupPath's write rule).
+router.get('/group/operations/rules', ...chainGate, groupIncentives.listGroupRules);
+router.post('/group/operations/rules', ...chainGate, groupIncentives.createGroupRule);
+router.patch('/group/operations/rules/:ruleId', ...chainGate, validateObjectId('ruleId'), groupIncentives.updateGroupRule);
+router.get('/group/operations/cases', ...chainGate, groupIncentives.listGroupCases);
+router.get('/group/operations/people', ...chainGate, groupIncentives.listGroupPeople(false));
+router.get('/group/operations/people.csv', ...chainGate, groupIncentives.listGroupPeople(true));
+router.post('/group/operations/cases/:caseId/decide', ...chainGate, validateObjectId('caseId'), groupIncentives.decideGroupCase);
+router.post('/group/operations/cases/:caseId/reverse', ...chainGate, validateObjectId('caseId'), groupIncentives.reverseGroupCase);
 router.get('/group/offers', ...chainGate, getGroupOffers);
 router.post('/group/offers', ...chainGate, createGroupOffers);
 router.patch('/group/offers/toggle', ...chainGate, toggleGroupOffers);

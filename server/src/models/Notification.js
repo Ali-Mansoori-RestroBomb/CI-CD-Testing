@@ -8,6 +8,10 @@ const NOTIF_TYPES = [
   // key — so a missing entry here 500s the request that assigned the task
   // rather than quietly skipping the bell.
   'ops_task_assigned', 'ops_task_submitted', 'ops_task_flagged',
+  // An escalated Ops rule firing waiting for a manager / COO decision.
+  'ops_case_pending',
+  // The same, for a case about a manager: the owner is pinged, the manager is not.
+  'ops_case_pending_owner',
 ];
 
 const NotificationSchema = new mongoose.Schema({
@@ -28,10 +32,18 @@ const NotificationSchema = new mongoose.Schema({
   userId: { type: mongoose.Schema.Types.ObjectId, default: null, index: true },
 
   type: { type: String, enum: NOTIF_TYPES, required: true },
+  /**
+   * Roles allowed to see this row, or unset for everyone (every notification
+   * written before this field). Set for a row that must NOT reach part of the
+   * restaurant — e.g. a penalty about a manager, which that manager must not
+   * see. Filtered on read (listNotifications / markRead / markAllRead), and
+   * such a row is never broadcast to the restaurant room.
+   */
+  audienceRoles: { type: [String], default: undefined },
   title: { type: String, required: true },
   body: { type: String, default: '' },
   severity: { type: String, enum: ['info', 'warning', 'high'], default: 'info' },
-  refType: { type: String, enum: ['order', 'session', 'ingredient', 'table', 'ops_task', null], default: null },
+  refType: { type: String, enum: ['order', 'session', 'ingredient', 'table', 'ops_task', 'ops_case', null], default: null },
   refId: { type: mongoose.Schema.Types.ObjectId, default: null },
   deepLink: { type: String, default: null },
   status: { type: String, enum: ['unread', 'read', 'resolved'], default: 'unread', index: true },

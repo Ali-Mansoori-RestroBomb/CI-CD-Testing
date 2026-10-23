@@ -39,9 +39,11 @@ test('userId is nullable, so every existing notification stays restaurant-wide',
 });
 
 test('the ops types are exported in NOTIFICATION_TYPES for callers that enumerate them', () => {
-  // 10 pre-existing + 3 new. Asserting the count as well as membership: a
+  // 10 pre-existing + 3 task types + 2 ops case types. Asserting the count as well as membership: a
   // fixture that only checks membership passes even if someone duplicates an
   // entry, and duplicated enum values have shipped in this repo before.
-  assert.equal(NOTIFICATION_TYPES.length, 13);
-  assert.equal(new Set(NOTIFICATION_TYPES).size, 13, 'no duplicates');
+  assert.ok(NOTIFICATION_TYPES.includes('ops_case_pending'));
+  assert.ok(NOTIFICATION_TYPES.includes('ops_case_pending_owner'));
+  assert.equal(NOTIFICATION_TYPES.length, 15);
+  assert.equal(new Set(NOTIFICATION_TYPES).size, 15, 'no duplicates');
 });
