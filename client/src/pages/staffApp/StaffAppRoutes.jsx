@@ -51,7 +51,9 @@ export default function StaffAppRoutes() {
   useEffect(() => { load(); }, [load]);
 
   const signOut = useCallback(async () => {
-    try { await axiosInstance.post('/sessions/logout'); } catch { /* the local sign-out below still stands */ }
+    // The sessions router is mounted under /restaurants (restaurant.routes.js), same path the dashboard's
+    // authStore uses; revoking the Session is also what stops pushes to this phone (fcm.service.js).
+    try { await axiosInstance.post('/restaurants/sessions/logout'); } catch { /* the local sign-out below still stands */ }
     clearSession();
     setState({ phase: 'login', me: null });
   }, []);

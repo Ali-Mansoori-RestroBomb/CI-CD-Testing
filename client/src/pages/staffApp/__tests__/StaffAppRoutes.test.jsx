@@ -14,6 +14,11 @@ const { api, session } = vi.hoisted(() => ({
 }));
 vi.mock('../../../api/staffApp.js', async (orig) => ({ ...(await orig()), staffApp: api, ...session }));
 vi.mock('../../../services/nativeBridge.js', () => ({ getLocation: vi.fn(), registerPush: vi.fn() }));
+const { axiosPost } = vi.hoisted(() => ({ axiosPost: vi.fn() }));
+vi.mock('../../../api/axiosInstance.js', async (orig) => {
+  const real = await orig();
+  return { ...real, default: { ...real.default, post: axiosPost } };
+});
 
 import StaffAppRoutes from '../StaffAppRoutes.jsx';
 
@@ -69,6 +74,15 @@ describe('StaffAppRoutes', () => {
     await waitFor(() => expect(api.me).toHaveBeenCalledTimes(2));
     expect(within(await screen.findByRole('navigation')).getByText('Team')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /sign in/i })).not.toBeInTheDocument();
+  });
+
+  test('Sign out revokes the session at the real logout route', async () => {
+    axiosPost.mockResolvedValue({ data: {} });
+    tree();
+    await screen.findByRole('navigation');
+    await userEvent.click(screen.getByRole('button', { name: /sign out/i }));
+    await waitFor(() => expect(axiosPost).toHaveBeenCalledWith('/restaurants/sessions/logout'));
+    expect(session.clearSession).toHaveBeenCalled();
   });
 
   test('with no stored outlet it shows sign-in without calling /me', async () => {

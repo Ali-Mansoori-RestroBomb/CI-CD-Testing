@@ -77,7 +77,9 @@ describe('staff app: request notifications and dashboard decisions', () => {
   const hrUrl = (p) => `/api/v1/restaurants/${rid}/hr/${p}`;
   const appPost = async (name, p, body = {}) => supertest(app).post(appUrl(p)).set('Authorization', `Bearer ${await loginAs(name)}`).send(body);
   const dash = async (who, method, p, body) => {
-    const token = who === 'owner' ? await ownerToken() : await loginAs(who);
+    // A dashboard sign-in: the staff-app token is refused on dashboard routes (R29).
+    const token = who === 'owner' ? await ownerToken()
+      : tokenOf(await supertest(app).post('/login').send({ email: `${who}@x.com`, password: PW }));
     const r = supertest(app)[method](hrUrl(p)).set('Authorization', `Bearer ${token}`);
     return method === 'get' ? r : r.send(body || {});
   };

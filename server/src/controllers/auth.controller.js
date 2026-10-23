@@ -399,6 +399,10 @@ export async function login(req, res, next) {
       // sessions, so a narrowed member is re-issued a token on next sign-in
       // rather than keeping stale access.
       modulePerms,
+      // Scopes the 30-day app token to the staff app's own routes (Ruling R29,
+      // `authenticate`): a token lifted off a phone must not be a month-long
+      // dashboard login.
+      ...(isStaffApp ? { app: 'staff' } : {}),
     }, isStaffApp ? STAFF_APP_JWT_EXPIRY : undefined);
     await createSession(token, staff._id, 'Staff', staff.restaurantId, req);
     setAuthCookie(res, AUTH_COOKIE, token, isStaffApp ? expiryToMs(STAFF_APP_JWT_EXPIRY) : DEFAULT_JWT_EXPIRY_MS);
