@@ -150,6 +150,34 @@ export const GROUP_MODULES = [
       { key: 'enter', label: 'Open a branch', match: [['POST', /^\/group\/branches\/[^/]+\/enter$/]] },
     ],
   },
+  {
+    key: 'bills',
+    label: 'Bills',
+    hint: 'Rent, electricity and other recurring bills across branches',
+    // No segments. `groupFeatureForPath` reads the part after /group/bills/,
+    // which is the branch id (or `attention`), never a fixed word — so a
+    // `bills:bills` segment would be a tick that governs nothing, and the
+    // hollow-tick guard in groupModulesGovernance.test.js refuses it.
+    // `bills:view` already covers every read.
+    segments: [],
+    // `bills` alone is view + pay + edit this month's amount/date. Managing
+    // the list (templates), skipping a month and undoing a payment are the
+    // owner's powers on the outlet side, so here they need `bills:manage` on
+    // top — holding the module wholesale does NOT include them, unlike every
+    // other module. See `fullExcludesActions` in canAccessGroupPath.
+    fullExcludesActions: true,
+    actions: [
+      {
+        key: 'manage',
+        label: 'Add or change bills, skip a month, undo a payment',
+        match: [
+          ['POST', /^\/group\/bills\/[^/]+\/templates(\/[^/]+\/archive)?$/],
+          ['PATCH', /^\/group\/bills\/[^/]+\/templates\/[^/]+$/],
+          ['POST', /^\/group\/bills\/[^/]+\/occurrences\/[^/]+\/(skip|unpay)$/],
+        ],
+      },
+    ],
+  },
 ];
 
 const MODULE_BY_KEY = new Map(GROUP_MODULES.map((m) => [m.key, m]));
@@ -281,9 +309,19 @@ export function canAccessGroupPath(permissions, pathname, method = 'GET') {
   }
 
   // Writes need either full module access or an explicit action key. Holding
-  // the module wholesale is the only blanket write grant.
+  // the module wholesale is the only blanket write grant — except on a module
+  // marked `fullExcludesActions` (bills), where a write one of its actions
+  // matches needs that action's key even with the module held. That is what
+  // lets `bills` mean "see and pay" while `bills:manage` stays a separate
+  // power, the shape the chain payment approval rule is decided on.
   const isWrite = verb !== 'GET' && verb !== 'HEAD';
-  if (isWrite) return permissions.includes(modKey);
+  if (isWrite) {
+    if (mod?.fullExcludesActions
+      && (mod.actions || []).some((a) => a.match.some(([m, rx]) => m === verb && rx.test(path)))) {
+      return false;
+    }
+    return permissions.includes(modKey);
+  }
 
   if (permissions.includes(modKey)) return true;
   if (permissions.includes(`${modKey}:view`)) return true;

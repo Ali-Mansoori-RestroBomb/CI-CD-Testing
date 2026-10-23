@@ -55,11 +55,14 @@ const ChainAuditLogSchema = new Schema({
       // it once from head office. See groupSupplierCredit.controller.js.
       'finance.chain_supplier_created', 'finance.chain_supplier_updated',
       'finance.supplier_paid', 'finance.supplier_payment_voided', 'finance.supplier_advance_applied',
+      // Utility bills from the chain console. See groupBills.controller.js.
+      'bills.paid', 'bills.unpaid', 'bills.skipped', 'bills.occurrence_edited',
+      'bills.template_created', 'bills.template_updated', 'bills.template_archived',
     ],
   },
 
   target: {
-    type: { type: String, enum: ['member', 'owner', 'expense', 'offer', 'target', 'chain_supplier', 'supplier_payment'], required: true },
+    type: { type: String, enum: ['member', 'owner', 'expense', 'offer', 'target', 'chain_supplier', 'supplier_payment', 'bill', 'bill_occurrence'], required: true },
     id: { type: Schema.Types.ObjectId, default: null },
     label: { type: String, default: '' },
   },
