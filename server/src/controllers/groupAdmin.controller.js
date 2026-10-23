@@ -6,6 +6,7 @@ import Session from '../models/Session.js';
 import { sanitizeGroupPermissions } from '../config/groupModules.js';
 import { sanitizePermissions } from '../config/modules.js';
 import { GROUP_ROLE_PRESETS } from '../config/groupRoles.js';
+import { removeGroupMemberPushSubscriptions } from '../services/push.service.js';
 import { hashPassword } from '../services/auth.service.js';
 import { record, diffPermissions, diffBranchGrants } from '../services/chainAudit.service.js';
 import { createOwnerRow, listOwners, ownerLabel } from '../services/groupOwner.service.js';
@@ -404,6 +405,10 @@ export async function deactivateMember(req, res, next) {
       target: { type: 'member', id: member._id, label: `${member.name || member.email}${member.title ? ` (${member.title})` : ''}` },
     });
     await revokeMemberSessions(member._id);
+    // Best-effort: a deactivated member must stop receiving bill reminders, but a
+    // cleanup failure must not turn a completed deactivation into an error.
+    await removeGroupMemberPushSubscriptions(member._id)
+      .catch((e) => console.error('[push] could not remove subscriptions for deactivated member', String(member._id), e.message));
     res.json({ member });
   } catch (err) { next(err); }
 }

@@ -45,6 +45,9 @@ router.get('/group/me', ...chainGate, getGroupMe);
 // Not on ownerGate: an executive must be able to replace the password their
 // owner typed for them.
 router.post('/group/me/password', ...chainGate, groupTeam.changeMyPassword);
+// Web push for the caller's own device; the member comes from the token only.
+router.post('/group/me/push-subscribe', ...chainGate, groupTeam.subscribeMyPush);
+router.post('/group/me/push-unsubscribe', ...chainGate, groupTeam.unsubscribeMyPush);
 router.post('/group/branches/:rid/enter', ...chainGate, enterBranch);
 router.get('/group/summary', ...chainGate, getGroupSummary);
 router.get('/group/reports/sales', ...chainGate, getGroupSalesReportByType);

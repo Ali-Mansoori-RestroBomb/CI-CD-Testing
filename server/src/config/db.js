@@ -8,6 +8,7 @@ import AdvanceRequest from '../models/AdvanceRequest.js';
 import StaffDeviceToken from '../models/StaffDeviceToken.js';
 import BillOccurrence from '../models/BillOccurrence.js';
 import BillReminderLog from '../models/BillReminderLog.js';
+import GroupMemberPushSubscription from '../models/GroupMemberPushSubscription.js';
 
 /** New staff-app models whose correctness rests on a unique index: the reminder
  *  de-dup (OpsReminderLog), one pending advance per person (AdvanceRequest) and
@@ -35,7 +36,7 @@ export const buildStaffAppIndexes = () => Promise.all([
 /** Utility-bills models; both rest on unique indexes (occurrence generation and
  *  reminder de-dup are idempotent only because of them). New collections, so no
  *  old duplicates to trip over. */
-export const UTILITY_BILL_INDEXED_MODELS = [BillOccurrence, BillReminderLog];
+export const UTILITY_BILL_INDEXED_MODELS = [BillOccurrence, BillReminderLog, GroupMemberPushSubscription];
 
 /** Idempotent; throws on failure (the caller logs and carries on). */
 export const buildUtilityBillIndexes = () => Promise.all(UTILITY_BILL_INDEXED_MODELS.map((m) => m.createIndexes()));

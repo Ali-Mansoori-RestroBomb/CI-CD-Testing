@@ -224,6 +224,7 @@ export const ALL_GROUP_PERMISSION_KEYS = GROUP_MODULES.flatMap((m) => [
 const ALWAYS_ALLOWED = [
   /^\/group\/me$/,               // console bootstrap — gating it blanks the app
   /^\/group\/me\/password$/,     // changing your OWN credentials is not a chain power
+  /^\/group\/me\/push-(un)?subscribe$/, // your OWN device's notifications, scoped to the token's member
   /^\/group\/resume$/,           // leaving a branch must never be blocked
 ];
 
