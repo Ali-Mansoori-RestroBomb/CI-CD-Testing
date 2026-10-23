@@ -166,7 +166,8 @@ function TaskCard({ task, canReview, onSubmit, onReview, onEdit, people, busy })
   const status = STATUS_STYLE[task.status] || STATUS_STYLE.open;
   // A sent-back task is actionable again — that is the whole point of a flag
   // being a transition rather than an ending.
-  const canSubmit = task.status === 'open' || task.status === 'flagged';
+  // No onSubmit = a viewing/reviewing screen (the staff app's Team tab): no doing-the-job controls, and no photo picker.
+  const canSubmit = Boolean(onSubmit) && (task.status === 'open' || task.status === 'flagged');
   const canBeReviewed = canReview && task.status === 'submitted';
   // Same rule the server enforces: unfinished work only.
   const canBeEdited = Boolean(onEdit) && (task.status === 'open' || task.status === 'flagged');

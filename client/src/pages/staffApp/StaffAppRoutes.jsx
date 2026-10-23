@@ -10,7 +10,7 @@ import HomePage from './HomePage.jsx';
 import MyOpsPage from './MyOpsPage.jsx';
 import RecordsPage from './RecordsPage.jsx';
 import RequestsPage from './RequestsPage.jsx';
-import TeamPlaceholder from './TeamPlaceholder.jsx';
+import TeamPage from './team/TeamPage.jsx';
 import NotSwitchedOn from './NotSwitchedOn.jsx';
 
 /**
@@ -83,7 +83,7 @@ export default function StaffAppRoutes() {
           {me.sections?.ops && <Route path="ops" element={<MyOpsPage />} />}
           <Route path="records" element={<RecordsPage />} />
           <Route path="requests" element={<RequestsPage />} />
-          {me.isManager && <Route path="team" element={<TeamPlaceholder />} />}
+          {me.isManager && <Route path="team/*" element={<TeamPage />} />}
           <Route path="*" element={<Navigate to="/staff-app" replace />} />
         </Route>
       </Routes>

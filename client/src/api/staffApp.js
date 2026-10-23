@@ -30,6 +30,11 @@ const NO_REDIRECT = { skipAuthRedirect: true };
 const get = (path, params) => axiosInstance.get(`${base()}${path}`, { params, ...NO_REDIRECT }).then((r) => r.data);
 const post = (path, body) => axiosInstance.post(`${base()}${path}`, body, NO_REDIRECT).then((r) => r.data);
 
+const post_ = (url, body) => axiosInstance.post(url, body, NO_REDIRECT).then((r) => r.data);
+const patch = (url, body) => axiosInstance.patch(url, body, NO_REDIRECT).then((r) => r.data);
+const rid = () => loadSession()?.restaurantId;
+const hrBase = () => `/restaurants/${rid()}/hr`;
+
 const opsBase = () => `/restaurants/${loadSession()?.restaurantId}/ops`;
 
 export async function login({ identifier, password }) {
@@ -78,8 +83,56 @@ export const staffApp = {
         .then((r) => r.data);
     },
   },
+  // Manager/supervisor screens. Deciding is manager-only on the server (R10); the screens hide the buttons for supervisors.
+  team: {
+    today: () => get('/team/today'),
+    mark: ({ staffId, kind, reason, blob, loc }) => {
+      const form = new FormData();
+      form.append('kind', kind);
+      form.append('reason', reason);
+      form.append('selfie', blob, 'selfie.jpg');
+      form.append('lat', loc?.lat ?? '');
+      form.append('lng', loc?.lng ?? '');
+      form.append('accuracy', loc?.accuracy ?? '');
+      form.append('isMock', loc?.isMock ? 'true' : 'false');
+      return axiosInstance
+        .post(`${base()}/team/${staffId}/mark`, form, { headers: { 'Content-Type': 'multipart/form-data' }, ...NO_REDIRECT })
+        .then((r) => r.data);
+    },
+    leave: {
+      list: (status = 'pending') => get('/team/leave', { status }),
+      approve: (id, leavePaid) => post(`/team/leave/${id}/approve`, { leavePaid }),
+      reject: (id, note) => post(`/team/leave/${id}/reject`, { note }),
+    },
+    advance: {
+      list: (status = 'pending') => get('/team/advance', { status }),
+      approve: (id) => post(`/team/advance/${id}/approve`, {}),
+      reject: (id, note) => post(`/team/advance/${id}/reject`, { note }),
+    },
+    // The dashboard's own attendance register (owner/manager on the server).
+    register: {
+      getDay: (date) => axiosInstance.get(`${hrBase()}/attendance/${date}`, NO_REDIRECT).then((r) => r.data),
+      patchDay: (date, entries) => patch(`${hrBase()}/attendance/${date}`, { entries }),
+    },
+    // Ops board / review / assign: the dashboard's own endpoints (api/ops.js), with the no-redirect flag.
+    ops: {
+      tasks: (date) => axiosInstance.get(`${opsBase()}/tasks`, { params: date ? { date } : {}, ...NO_REDIRECT }).then((r) => r.data),
+      createTask: (body) => post_(`${opsBase()}/tasks`, body),
+      updateTask: (taskId, body) => patch(`${opsBase()}/tasks/${taskId}`, body),
+      reviewTask: (taskId, body) => post_(`${opsBase()}/tasks/${taskId}/review`, body),
+      staffNames: () => axiosInstance.get(`/restaurants/${rid()}/staff/names`, NO_REDIRECT).then((r) => r.data),
+    },
+  },
   leave: { list: () => get('/me/leave'), apply: (b) => post('/me/leave', b), cancel: (id) => post(`/me/leave/${id}/cancel`) },
   advance: { list: () => get('/me/advance'), ask: (b) => post('/me/advance', b), cancel: (id) => post(`/me/advance/${id}/cancel`) },
 };
 
 export const serverError = (err, fallback) => err?.response?.data?.error || fallback;
+
+/** The decisions inbox (CaseList's `api` prop): the dashboard's cases endpoints, with the no-redirect flag. */
+const casesBase = () => `/restaurants/${rid()}/ops/cases`;
+export const staffAppCases = {
+  list: (_scope, params = {}) => axiosInstance.get(casesBase(), { params, ...NO_REDIRECT }).then((r) => r.data),
+  decide: (_scope, caseId, body) => axiosInstance.post(`${casesBase()}/${caseId}/decide`, body, NO_REDIRECT).then((r) => r.data),
+  reverse: (_scope, caseId, body) => axiosInstance.post(`${casesBase()}/${caseId}/reverse`, body, NO_REDIRECT).then((r) => r.data),
+};

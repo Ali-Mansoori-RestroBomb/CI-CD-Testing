@@ -1,0 +1,214 @@
+import { describe, test, expect, vi, beforeEach } from 'vitest';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { withSession, ME } from './helpers.jsx';
+import { getLocation } from '../../../services/nativeBridge.js';
+
+const MANAGER = { ...ME, id: 'm1', name: 'Mira', role: 'manager', isManager: true };
+const SUPERVISOR = { ...MANAGER, role: 'supervisor' };
+
+const { api } = vi.hoisted(() => ({
+  api: {
+    team: {
+      today: vi.fn(), mark: vi.fn(),
+      leave: { list: vi.fn(), approve: vi.fn(), reject: vi.fn() },
+      advance: { list: vi.fn(), approve: vi.fn(), reject: vi.fn() },
+      register: { getDay: vi.fn(), patchDay: vi.fn() },
+      ops: { tasks: vi.fn(), createTask: vi.fn(), updateTask: vi.fn(), reviewTask: vi.fn(), staffNames: vi.fn() },
+    },
+  },
+}));
+vi.mock('../../../api/staffApp.js', async (orig) => ({ ...(await orig()), staffApp: api }));
+vi.mock('../../../services/nativeBridge.js', () => ({ getLocation: vi.fn() }));
+vi.mock('../../kiosk/SelfieCapture', () => ({
+  default: ({ title, onCapture }) => (
+    <div data-testid="camera"><span>{title}</span><button type="button" onClick={() => onCapture(new Blob(['x']))}>Snap</button></div>
+  ),
+}));
+
+import TeamTodayPage from '../team/TeamTodayPage.jsx';
+import TeamOpsPage from '../team/TeamOpsPage.jsx';
+import ApprovalsPage from '../team/ApprovalsPage.jsx';
+
+const PEOPLE = [
+  { staffId: 'a', name: 'Anil', role: 'cashier', status: 'in', inTime: '09:20', outTime: null, timing: { lateMinutes: 20, onTimeIn: false } },
+  { staffId: 'b', name: 'Bela', role: 'kitchen', status: 'not_in', inTime: null, outTime: null, timing: {} },
+  { staffId: 'c', name: 'Chet', role: 'kitchen', status: 'leave', inTime: null, outTime: null, timing: {} },
+  { staffId: 'd', name: 'Dina', role: 'cashier', status: 'week_off', inTime: null, outTime: null, timing: {} },
+  { staffId: 'm1', name: 'Mira', role: 'manager', status: 'not_in', inTime: null, outTime: null, timing: {} },
+];
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  getLocation.mockResolvedValue({ lat: 1, lng: 2, accuracy: 5, isMock: false });
+  api.team.today.mockResolvedValue({ people: PEOPLE });
+  api.team.leave.list.mockResolvedValue([]);
+  api.team.advance.list.mockResolvedValue([]);
+});
+
+describe('TeamTodayPage', () => {
+  test('groups people into In / Not in / Leave / Week off with a late badge', async () => {
+    render(withSession(<TeamTodayPage />, MANAGER));
+    for (const h of ['In', 'Not in', 'Leave', 'Week off']) {
+      expect(await screen.findByRole('heading', { name: new RegExp(`^${h} \\(`) })).toBeInTheDocument();
+    }
+    const anil = screen.getByText('Anil').closest('li');
+    expect(within(anil).getByText('20 min late')).toBeInTheDocument();
+    expect(within(screen.getByText('Chet').closest('li')).queryByRole('button', { name: /mark/i })).toBeNull();
+  });
+
+  test('the manager has no Mark button on their own row', async () => {
+    render(withSession(<TeamTodayPage />, MANAGER));
+    await screen.findByText('Mira');
+    expect(within(screen.getByText('Mira').closest('li')).queryByRole('button', { name: /mark/i })).toBeNull();
+  });
+
+  test('Mark for someone needs a reason before the camera opens', async () => {
+    render(withSession(<TeamTodayPage />, MANAGER));
+    const bela = (await screen.findByText('Bela')).closest('li');
+    await userEvent.click(within(bela).getByRole('button', { name: /mark in/i }));
+    expect(screen.queryByTestId('camera')).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: /open camera/i }));
+    expect(await screen.findByText('Say why you are marking for them (at least 3 characters)')).toBeInTheDocument();
+    expect(screen.queryByTestId('camera')).toBeNull();
+    await userEvent.type(screen.getByLabelText('Reason'), 'Phone is dead');
+    await userEvent.click(screen.getByRole('button', { name: /open camera/i }));
+    expect(await screen.findByTestId('camera')).toBeInTheDocument();
+  });
+
+  test('a captured photo posts staffId, kind, reason and location; a refusal shows the same copy as Home', async () => {
+    api.team.mark.mockResolvedValue({ accepted: false, verdict: 'outside_fence', distanceMeters: 142.4 });
+    render(withSession(<TeamTodayPage />, MANAGER));
+    const bela = (await screen.findByText('Bela')).closest('li');
+    await userEvent.click(within(bela).getByRole('button', { name: /mark in/i }));
+    await userEvent.type(screen.getByLabelText('Reason'), 'Phone is dead');
+    await userEvent.click(screen.getByRole('button', { name: /open camera/i }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Snap' }));
+    await waitFor(() => expect(api.team.mark).toHaveBeenCalledWith(expect.objectContaining({
+      staffId: 'b', kind: 'in', reason: 'Phone is dead', loc: expect.objectContaining({ lat: 1 }),
+    })));
+    expect(await screen.findByText("You're 142 m from the shop — marks only work at the shop")).toBeInTheDocument();
+  });
+
+  test('a manager can fix a record; a supervisor cannot', async () => {
+    api.team.register.getDay.mockResolvedValue({ status: 'draft', entries: [{ staffId: 'a', name: 'Anil', status: 'present', inTime: '09:20', outTime: null }] });
+    api.team.register.patchDay.mockResolvedValue({});
+    const { unmount } = render(withSession(<TeamTodayPage />, MANAGER));
+    const anil = (await screen.findByText('Anil')).closest('li');
+    await userEvent.click(within(anil).getByRole('button', { name: /fix record/i }));
+    await userEvent.selectOptions(await screen.findByLabelText('Status'), 'absent');
+    await userEvent.click(screen.getByRole('button', { name: /save/i }));
+    await waitFor(() => expect(api.team.register.patchDay).toHaveBeenCalledWith(expect.any(String), [expect.objectContaining({ staffId: 'a', status: 'absent' })]));
+    unmount();
+    render(withSession(<TeamTodayPage />, SUPERVISOR));
+    await screen.findByText('Anil');
+    expect(screen.queryByRole('button', { name: /fix record/i })).toBeNull();
+  });
+});
+
+describe('ApprovalsPage', () => {
+  const leaveRow = { _id: 'l1', staffId: 'a', name: 'Anil', fromYmd: '2026-10-25', toYmd: '2026-10-26', leaveType: 'casual', reason: 'Wedding', status: 'pending' };
+
+  test('approving leave asks Paid or Unpaid, and shows skipped dates afterwards', async () => {
+    api.team.leave.list.mockResolvedValue([leaveRow]);
+    api.team.leave.approve.mockResolvedValue({ skippedYmds: ['2026-10-26'], lockedSkippedYmds: ['2026-10-25'] });
+    render(withSession(<ApprovalsPage />, MANAGER));
+    await userEvent.click(await screen.findByRole('button', { name: 'Approve' }));
+    expect(api.team.leave.approve).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'Paid leave' }));
+    await waitFor(() => expect(api.team.leave.approve).toHaveBeenCalledWith('l1', true));
+    expect(await screen.findByText(/already marked.*2026-10-26/i)).toBeInTheDocument();
+    expect(screen.getByText(/closed.*2026-10-25/i)).toBeInTheDocument();
+  });
+
+  test('Unpaid sends leavePaid false', async () => {
+    api.team.leave.list.mockResolvedValue([leaveRow]);
+    api.team.leave.approve.mockResolvedValue({});
+    render(withSession(<ApprovalsPage />, MANAGER));
+    await userEvent.click(await screen.findByRole('button', { name: 'Approve' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Unpaid leave' }));
+    await waitFor(() => expect(api.team.leave.approve).toHaveBeenCalledWith('l1', false));
+  });
+
+  test("a 409 on locked dates shows the server's message", async () => {
+    api.team.leave.list.mockResolvedValue([leaveRow]);
+    api.team.leave.approve.mockRejectedValue({ response: { status: 409, data: { error: 'Some dates are already closed: 2026-10-25. Ask the owner to reopen them.', lockedYmds: ['2026-10-25'] } } });
+    render(withSession(<ApprovalsPage />, MANAGER));
+    await userEvent.click(await screen.findByRole('button', { name: 'Approve' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Paid leave' }));
+    expect(await screen.findByText('Some dates are already closed: 2026-10-25. Ask the owner to reopen them.')).toBeInTheDocument();
+  });
+
+  test('advance approve then shows Waiting for owner', async () => {
+    api.team.advance.list.mockResolvedValue([{ _id: 'v1', staffId: 'a', name: 'Anil', amount: 1500, reason: 'Rent', status: 'pending', stage: 'waiting_manager' }]);
+    api.team.advance.approve.mockResolvedValue({ _id: 'v1', stage: 'waiting_owner' });
+    render(withSession(<ApprovalsPage />, MANAGER));
+    await userEvent.click(await screen.findByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(api.team.advance.approve).toHaveBeenCalledWith('v1'));
+    expect(await screen.findByText('Waiting for owner')).toBeInTheDocument();
+  });
+
+  test("an 'approving' advance offers Retry, which re-calls approve", async () => {
+    api.team.advance.list.mockResolvedValue([{ _id: 'v2', staffId: 'a', name: 'Anil', amount: 900, status: 'approved', stage: 'approving' }]);
+    api.team.advance.approve.mockResolvedValue({ _id: 'v2', stage: 'waiting_owner' });
+    render(withSession(<ApprovalsPage />, MANAGER));
+    await userEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(api.team.advance.approve).toHaveBeenCalledWith('v2'));
+  });
+
+  test("the manager's own request has no Approve or Reject", async () => {
+    api.team.leave.list.mockResolvedValue([{ ...leaveRow, _id: 'l2', staffId: 'm1', name: 'Mira' }]);
+    render(withSession(<ApprovalsPage />, MANAGER));
+    await screen.findByText('Mira');
+    expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Reject' })).toBeNull();
+  });
+
+  test('a supervisor sees the queue read-only', async () => {
+    api.team.leave.list.mockResolvedValue([leaveRow]);
+    render(withSession(<ApprovalsPage />, SUPERVISOR));
+    await screen.findByText('Anil');
+    expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Reject' })).toBeNull();
+  });
+
+  test('reject sends the note', async () => {
+    api.team.leave.list.mockResolvedValue([leaveRow]);
+    api.team.leave.reject.mockResolvedValue({});
+    render(withSession(<ApprovalsPage />, MANAGER));
+    await userEvent.click(await screen.findByRole('button', { name: 'Reject' }));
+    await userEvent.type(screen.getByLabelText('Note'), 'Busy week');
+    await userEvent.click(screen.getByRole('button', { name: 'Send rejection' }));
+    await waitFor(() => expect(api.team.leave.reject).toHaveBeenCalledWith('l1', 'Busy week'));
+  });
+});
+
+describe('TeamOpsPage', () => {
+  const TASK = { _id: 't1', title: 'Clean fryer', status: 'open', proof: 'photo', assignee: { kind: 'role', role: 'kitchen' } };
+  beforeEach(() => {
+    api.team.ops.tasks.mockResolvedValue([TASK, { ...TASK, _id: 't2', title: 'Count gas', status: 'submitted', proof: 'none' }]);
+    api.team.ops.staffNames.mockResolvedValue([]);
+  });
+
+  test('lists the day\'s jobs without doing-the-job controls or a file input', async () => {
+    const { container } = render(withSession(<TeamOpsPage />, MANAGER));
+    expect(await screen.findByText('Clean fryer')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Mark done' })).toBeNull();
+    expect(container.querySelector('input[type="file"]')).toBeNull();
+  });
+
+  test('a manager can send a submitted job back with a reason', async () => {
+    api.team.ops.reviewTask.mockResolvedValue({});
+    render(withSession(<TeamOpsPage />, MANAGER));
+    await userEvent.type(await screen.findByLabelText('Reason'), 'Still greasy');
+    await userEvent.click(screen.getByRole('button', { name: 'Send back' }));
+    await waitFor(() => expect(api.team.ops.reviewTask).toHaveBeenCalledWith('t2', { action: 'flag', reason: 'Still greasy' }));
+  });
+
+  test('a supervisor can look but not review or assign', async () => {
+    render(withSession(<TeamOpsPage />, SUPERVISOR));
+    await screen.findByText('Count gas');
+    expect(screen.queryByRole('button', { name: 'Accept' })).toBeNull();
+    expect(api.team.ops.staffNames).not.toHaveBeenCalled();
+  });
+});

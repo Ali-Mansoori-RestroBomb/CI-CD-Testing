@@ -5,17 +5,7 @@ import SelfieCapture from '../kiosk/SelfieCapture';
 import AppConsentNotice from './AppConsentNotice.jsx';
 import { useStaffSession } from './StaffSessionContext.js';
 import NotSwitchedOn from './NotSwitchedOn.jsx';
-
-/** The one sentence a refused or flagged mark gets. Null for an accepted one. */
-function refusalCopy(result) {
-  if (result.accepted) return null;
-  if (result.verdict === 'mock_location') return 'Fake location apps are not allowed';
-  if (result.verdict === 'no_location') return 'Turn on location and try again';
-  if (result.verdict === 'outside_fence') {
-    return `You're ${Math.round(result.distanceMeters)} m from the shop — marks only work at the shop`;
-  }
-  return 'That mark was not counted';
-}
+import { refusalCopy } from './markCopy.js';
 
 function timingLine(today) {
   const t = today.timing || {};
