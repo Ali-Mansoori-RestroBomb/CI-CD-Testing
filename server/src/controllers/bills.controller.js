@@ -4,7 +4,7 @@
 // service errors (which carry `.status`) onto HTTP.
 import Restaurant from '../models/Restaurant.js';
 import UtilityBill from '../models/UtilityBill.js';
-import { localNow, periodsAround } from '../services/bills/billSchedule.js';
+import { businessToday, periodsAround } from '../services/bills/billSchedule.js';
 import {
   ensureOccurrences, editOccurrence, listCalendar, attentionList,
 } from '../services/bills/billOccurrence.service.js';
@@ -28,11 +28,14 @@ function fail(err, res, next) {
 
 const actorOf = (req) => ({ id: req.user.id, name: req.user.name || req.user.email || '', role: req.user.role });
 
-/** The outlet's `_id` and today's date in its own timezone. */
+/**
+ * The outlet's `_id`, its timezone, and today's BUSINESS date there (timezone
+ * + settings.businessDayStart — the day the drawer calls today).
+ */
 async function outletToday(req) {
-  const r = await Restaurant.findById(req.params.restaurantId).select('settings.timezone').lean();
+  const r = await Restaurant.findById(req.params.restaurantId).select('settings.timezone settings.businessDayStart').lean();
   if (!r) throw httpError(404, 'Not found');
-  return { rid: r._id, todayYmd: localNow(r.settings?.timezone || 'Asia/Kolkata').ymd };
+  return { rid: r._id, todayYmd: businessToday(r), timeZone: r.settings?.timezone || 'Asia/Kolkata' };
 }
 
 /** GET /bills?from=YYYY-MM&to=YYYY-MM → { occurrences, bills, todayYmd } */
@@ -114,7 +117,7 @@ export async function patchOccurrence(req, res, next) {
 /** POST /bills/occurrences/:id/pay — records exactly one Expense. */
 export async function payOccurrence(req, res, next) {
   try {
-    const { rid, todayYmd } = await outletToday(req);
+    const { rid, todayYmd, timeZone } = await outletToday(req);
     const b = req.body || {};
     const result = await markPaid({
       occId: req.params.id,
@@ -127,6 +130,7 @@ export async function payOccurrence(req, res, next) {
         receiptUrl: b.receiptUrl, note: b.note,
       },
       todayYmd,
+      timeZone,
       io: req.app.get('io'),
     });
     res.json(result);

@@ -339,6 +339,17 @@ describe('chain bills routes', () => {
     });
   });
 
+  describe('business date', () => {
+    test("each branch's todayYmd is its BUSINESS date (timezone + businessDayStart)", async () => {
+      await M.Restaurant.updateOne({ _id: r1._id }, { $set: { 'settings.businessDayStart': '23:59' } });
+      const tok = await memberTok(['bills']);
+      const res = await request(app).get(g()).set(auth(tok));
+      assert.equal(res.status, 200);
+      const b1 = res.body.branches.find((b) => b.restaurantId === String(r1._id));
+      assert.equal(b1.todayYmd, localNow('Asia/Kolkata', new Date(Date.now() - 1439 * 60000)).ymd);
+    });
+  });
+
   describe('chain owner', () => {
     test('everything works, and pay is approved', async () => {
       const tok = await ownerTok();

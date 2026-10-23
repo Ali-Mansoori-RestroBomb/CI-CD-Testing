@@ -6,6 +6,7 @@ import ExpenseCategory from '../../models/ExpenseCategory.js';
 import { createExpenseRecord } from '../expenseCreate.service.js';
 import { voidExpenseRecord } from '../expenseVoid.service.js';
 import { resolveByRef } from '../notification.service.js';
+import { paidOnInstant } from './billSchedule.js';
 
 const OUTLET_MODES = ['cash', 'upi', 'card', 'bank'];
 // A chain-console payment never touches a drawer — no cash from the chain.
@@ -56,11 +57,15 @@ async function resolveReminders(io, restaurantId, occId) {
  * throws, the claim is rolled back — filtered on `paid.expenseId: null`, so it
  * can only undo its own unfinished claim — and the bill can be paid again.
  *
- * `createExpense` is injectable for tests only.
+ * `todayYmd` is the outlet's BUSINESS date (billSchedule.businessToday) and
+ * `timeZone` its settings.timezone: paid today → occurredAt is now, so cash
+ * lands in the shift that is open; back-dated → noon there (paidOnInstant).
+ *
+ * `createExpense` and `now` are injectable for tests only.
  */
 export async function markPaid(
-  { occId, restaurantId, actor = {}, via = 'outlet', canManage = false, input = {}, todayYmd, io = null },
-  { createExpense = createExpenseRecord } = {},
+  { occId, restaurantId, actor = {}, via = 'outlet', canManage = false, input = {}, todayYmd, timeZone = 'Asia/Kolkata', io = null },
+  { createExpense = createExpenseRecord, now = () => new Date() } = {},
 ) {
   const amount = Number(input.amount);
   if (!Number.isFinite(amount) || amount <= 0) throw httpError(400, 'Amount must be greater than 0');
@@ -124,7 +129,7 @@ export async function markPaid(
         paymentMode: mode,
         ...(mode === 'cash' ? { cashSource } : {}),
         paidTo: bill.paidTo || '',
-        occurredAt: new Date(`${input.paidOn}T12:00:00+05:30`),
+        occurredAt: paidOnInstant(input.paidOn, todayYmd, timeZone, now()),
         notes: `${bill.name} — ${monthLabel(occ.periodKey)} (bill reminder)${userNote ? ` — ${userNote}` : ''}`,
         receiptUrl: input.receiptUrl || '',
         billOccurrenceId: occ._id,

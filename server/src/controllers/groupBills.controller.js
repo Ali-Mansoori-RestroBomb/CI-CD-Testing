@@ -17,7 +17,7 @@ import RestaurantGroup from '../models/RestaurantGroup.js';
 import Restaurant from '../models/Restaurant.js';
 import UtilityBill from '../models/UtilityBill.js';
 import BillOccurrence from '../models/BillOccurrence.js';
-import { localNow, periodsAround } from '../services/bills/billSchedule.js';
+import { businessToday, periodsAround } from '../services/bills/billSchedule.js';
 import {
   ensureOccurrences, editOccurrence, listCalendar, attentionList,
 } from '../services/bills/billOccurrence.service.js';
@@ -43,7 +43,9 @@ async function loadGroup(req) {
   return RestaurantGroup.findById(groupId).select('branches').lean();
 }
 
-const todayIn = (r) => localNow(r?.settings?.timezone || 'Asia/Kolkata').ymd;
+/** The branch's BUSINESS date today (its timezone + settings.businessDayStart). */
+const todayIn = (r) => businessToday(r);
+const tzOf = (r) => r?.settings?.timezone || 'Asia/Kolkata';
 
 /**
  * Who is acting, in the shape the bills services take. The name carries the
@@ -88,9 +90,9 @@ async function writableBranch(req, power) {
   const link = (group.branches || []).find((b) => String(b.restaurantId) === rid);
   if (!link) throw httpError(403, 'Not a branch of your group.');
   if (link.access !== 'full') throw httpError(403, 'This branch is view-only for your group account.');
-  const r = await Restaurant.findById(rid).select('flags.utilityBills settings.timezone').lean();
+  const r = await Restaurant.findById(rid).select('flags.utilityBills settings.timezone settings.businessDayStart').lean();
   if (!r?.flags?.utilityBills) throw httpError(404, 'Not found');
-  return { rid: r._id, todayYmd: todayIn(r) };
+  return { rid: r._id, todayYmd: todayIn(r), timeZone: tzOf(r) };
 }
 
 /**
@@ -111,7 +113,7 @@ async function readableBranches(req) {
   const accessById = new Map(links.map((l) => [String(l.restaurantId), l.access]));
   const restos = await Restaurant.find({
     _id: { $in: links.map((l) => l.restaurantId) }, 'flags.utilityBills': true,
-  }).select('name settings.timezone').lean();
+  }).select('name settings.timezone settings.businessDayStart').lean();
   return restos.map((r) => ({
     rid: r._id, name: r.name, access: accessById.get(String(r._id)) || 'view', todayYmd: todayIn(r),
   }));
@@ -255,7 +257,7 @@ export async function patchGroupBillOccurrence(req, res, next) {
  */
 export async function payGroupBillOccurrence(req, res, next) {
   try {
-    const { rid, todayYmd } = await writableBranch(req, 'pay');
+    const { rid, todayYmd, timeZone } = await writableBranch(req, 'pay');
     const canManage = canManageBills(req, rid);
     const b = req.body || {};
     const result = await markPaid({
@@ -269,6 +271,7 @@ export async function payGroupBillOccurrence(req, res, next) {
         receiptUrl: b.receiptUrl, note: b.note,
       },
       todayYmd,
+      timeZone,
       io: req.app.get('io'),
     });
     await record(req, {

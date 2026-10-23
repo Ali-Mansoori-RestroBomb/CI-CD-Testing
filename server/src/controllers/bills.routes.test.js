@@ -261,6 +261,35 @@ describe('outlet bills routes', () => {
       assert.equal(await M.BillOccurrence.countDocuments({ restaurantId: r1._id }), first);
     });
 
+    test("todayYmd and pay validation use the outlet's BUSINESS date", async () => {
+      // A 23:59 business-day start: almost all day long, today's business date is yesterday.
+      await M.Restaurant.updateOne({ _id: r1._id }, { $set: { 'settings.businessDayStart': '23:59' } });
+      const expected = localNow('Asia/Kolkata', new Date(Date.now() - 1439 * 60000)).ymd;
+      let res = await request(app).get(u(r1._id)).set(auth(ownerTok));
+      assert.equal(res.status, 200);
+      assert.equal(res.body.todayYmd, expected);
+      res = await request(app).get(u(r1._id, '/attention')).set(auth(ownerTok));
+      assert.equal(res.body.todayYmd, expected);
+      if (expected !== today()) {
+        // The calendar date is "tomorrow" for this outlet's business day.
+        const occ = await mkOpenOcc(r1, await mkBill(r1));
+        res = await request(app).post(u(r1._id, `/occurrences/${occ._id}/pay`)).set(auth(ownerTok))
+          .send({ amount: 4200, paidOn: today(), mode: 'upi' });
+        assert.equal(res.status, 400);
+        assert.match(res.body.error, /future/);
+      }
+    });
+
+    test('cash paid today is stamped now, not noon', async () => {
+      const occ = await mkOpenOcc(r1, await mkBill(r1));
+      const before = Date.now();
+      const res = await request(app).post(u(r1._id, `/occurrences/${occ._id}/pay`)).set(auth(ownerTok))
+        .send({ amount: 4200, paidOn: today(), mode: 'cash', cashSource: 'drawer' });
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+      const at = new Date(res.body.expense.occurredAt).getTime();
+      assert.ok(at >= before - 1000 && at <= Date.now() + 1000, new Date(at).toISOString());
+    });
+
     test('GET /bills rejects a malformed period', async () => {
       const res = await request(app).get(u(r1._id, '?from=2026-13&to=2026-10')).set(auth(ownerTok));
       assert.equal(res.status, 400);

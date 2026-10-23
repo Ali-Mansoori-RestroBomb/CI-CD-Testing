@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   fallsInPeriod, dueDateFor, periodsAround, addDaysYmd, displayState, reminderSlot, localNow,
+  businessToday, paidOnInstant,
 } from './billSchedule.js';
 
 test('dueDateFor clamps to month length', () => {
@@ -55,4 +56,22 @@ test('reminderSlot', () => {
 test('localNow', () => {
   assert.deepEqual(localNow('Asia/Kolkata', new Date('2026-10-23T03:31:00Z')), { ymd: '2026-10-23', hhmm: '09:01' });
   assert.deepEqual(localNow('Asia/Kolkata', new Date('2026-10-23T18:45:00Z')), { ymd: '2026-10-24', hhmm: '00:15' });
+});
+
+test('businessToday follows the outlet timezone and business-day start', () => {
+  const r = (tz, start) => ({ settings: { timezone: tz, businessDayStart: start } });
+  // 01:30 IST on the 24th, business day starts 06:00 → still the 23rd's business day.
+  assert.equal(businessToday(r('Asia/Kolkata', '06:00'), new Date('2026-10-23T20:00:00Z')), '2026-10-23');
+  assert.equal(businessToday(r('Asia/Kolkata', '00:00'), new Date('2026-10-23T20:00:00Z')), '2026-10-24');
+  // Dubai is 1.5h behind IST: 20:00Z is 00:00 on the 24th there.
+  assert.equal(businessToday(r('Asia/Dubai'), new Date('2026-10-23T19:59:00Z')), '2026-10-23');
+  assert.equal(businessToday(null, new Date('2026-10-23T03:31:00Z')), '2026-10-23');
+});
+
+test('paidOnInstant: today is now; a back-dated day is noon in the outlet timezone', () => {
+  const now = new Date('2026-10-23T14:30:00Z'); // 20:00 IST
+  assert.equal(paidOnInstant('2026-10-23', '2026-10-23', 'Asia/Kolkata', now).toISOString(), now.toISOString());
+  assert.equal(paidOnInstant('2026-10-20', '2026-10-23', 'Asia/Kolkata', now).toISOString(), '2026-10-20T06:30:00.000Z');
+  assert.equal(paidOnInstant('2026-10-20', '2026-10-23', 'Asia/Dubai', now).toISOString(), '2026-10-20T08:00:00.000Z');
+  assert.equal(paidOnInstant('2026-07-01', '2026-10-23', 'Europe/London', now).toISOString(), '2026-07-01T11:00:00.000Z');
 });

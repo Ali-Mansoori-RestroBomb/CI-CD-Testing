@@ -132,6 +132,26 @@ describe('markPaid', () => {
     assert.equal(occurrence.history.at(-1).action, 'paid');
   });
 
+  it('cash paid today at 20:00 falls inside the evening shift that opened at 18:00', async () => {
+    const { buildCloseReportFields } = await import('../drawerClose.service.js');
+    const shiftStart = new Date('2026-10-23T12:30:00Z'); // 18:00 IST
+    const payAt = new Date('2026-10-23T14:30:00Z'); // 20:00 IST
+    const { expense } = await svc.markPaid({
+      occId: occ._id, restaurantId: rid, actor: owner, via: 'outlet', canManage: false,
+      input: baseInput({ paidOn: TODAY, mode: 'cash', cashSource: 'drawer' }), todayYmd: TODAY, io: null,
+    }, { now: () => payAt });
+    assert.equal(new Date(expense.occurredAt).toISOString(), payAt.toISOString());
+    const close = await buildCloseReportFields(rid, {
+      shiftStart, shiftEnd: new Date('2026-10-23T16:00:00Z'), openingFloat: 0,
+    });
+    assert.equal(close.paymentSummary.cash.expenses, 4200);
+  });
+
+  it('a back-dated payment is noon in the OUTLET timezone, not IST', async () => {
+    const { expense } = await pay({ timeZone: 'Asia/Dubai' });
+    assert.equal(new Date(expense.occurredAt).toISOString(), '2026-10-20T08:00:00.000Z');
+  });
+
   it('manager amount 4200 → expense pending, occurrence paid', async () => {
     const { expense, occurrence } = await pay({ actor: manager });
     assert.equal(expense.approval.status, 'pending');
