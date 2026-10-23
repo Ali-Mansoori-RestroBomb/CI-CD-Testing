@@ -72,9 +72,15 @@ class ChotuService : LifecycleService() {
      */
     private val captured = ArrayList<Float>(MODEL_RATE * 6)
     private var capturing = false
+    /** F6: Chotu spoke while this capture ran — its transcript would hold the whisper. */
+    private var ttsDuringCapture = false
     private var quietFrames = 0
     private var lastWhisperAudio: String? = null
     private val reply = ReplyListener()
+    /** F6 (#176): open between "table chalu kar do" and the punch, when the store has guest-assist. */
+    private val guestWindow = GuestWindow()
+    /** Speech onset inside the guest window — same rules as the reply listener, no arming. */
+    private val guestOnset = ReplyListener()
     private val bandProbe = com.restrobomb.chotu.audio.BandProbe()
 
     /** True from the moment a start is under way, so a second START cannot double the pipeline. */
@@ -125,6 +131,7 @@ class ChotuService : LifecycleService() {
             onWake = {
                 flow?.onWake(System.currentTimeMillis())
                 capturing = true
+                ttsDuringCapture = false
                 captured.clear()
                 quietFrames = 0
             },
@@ -134,6 +141,8 @@ class ChotuService : LifecycleService() {
             post = { pcm -> lifecycleScope.launch(Dispatchers.IO) { postUtterance(pcm) } },
             isWakeReady = { wake?.ready == true },
             isSpeaking = { player?.isSpeaking == true },
+            postGuest = { pcm -> lifecycleScope.launch(Dispatchers.IO) { postGuest(pcm) } },
+            isGuestWindowOpen = { guestWindow.isOpen(System.currentTimeMillis()) },
         )
 
         // 3 MB model: load off the main thread. Until it is ready a shared phone
@@ -268,6 +277,7 @@ class ChotuService : LifecycleService() {
                     onConn = { conn ->
                         if (conn is SocketIoClient.ConnState.Failed) updateState(ServiceState.Failed(conn.reason))
                     },
+                    onGuestWindowClose = { table -> guestWindow.closeFor(table) },
                 ).also { it.connect() }
                 presences[p.staffId] = Presence(p, session, socket)
                 android.util.Log.i(TAG, "checked in: ${p.name} (${presences.size} on this phone)")
@@ -343,7 +353,23 @@ class ChotuService : LifecycleService() {
             sessionCookie = { cookieFor(speaker) },
             restaurantId = speaker.restaurantId,
         )
-        applyAction(poster.post(pcm))
+        applyAction(poster.post(pcm), speaker)
+    }
+
+    /**
+     * F6: guest speech is posted as the captain who opened the window. It is never
+     * run through speaker identification — a guest is not enrolled, and asking
+     * "Kaun bol raha hai?" at the table is exactly wrong.
+     */
+    private fun postGuest(pcm: FloatArray) {
+        val owner = guestWindow.staffId ?: return
+        val captain = presences[owner]?.person ?: return
+        val suggested = UtterancePoster(
+            baseUrl = config.serverUrl,
+            sessionCookie = { cookieFor(captain) },
+            restaurantId = captain.restaurantId,
+        ).postGuest(pcm)
+        android.util.Log.i(TAG, "guest question -> suggested=$suggested")
     }
 
     /** "Kaun bol raha hai?" — and listen again briefly for the same question's answer. */
@@ -454,16 +480,27 @@ class ChotuService : LifecycleService() {
         if (!capturing) {
             // The answer to a question Chotu just asked starts recording by itself,
             // lead-in included, so "ho gaya" keeps its "ho".
-            val preRoll = reply.feed(frame, now, chotuSpeaking = player?.isSpeaking == true) ?: return
-            flow?.onReplyStart(now)
-            capturing = true
-            captured.clear()
-            quietFrames = 0
-            preRoll.forEach { f -> f.forEach { captured.add(it) } }
-            android.util.Log.i(TAG, "answer started — recording the reply (no wake word needed)")
+            val speaking = player?.isSpeaking == true
+            val replyRoll = reply.feed(frame, now, chotuSpeaking = speaking)
+            if (replyRoll != null) {
+                flow?.onReplyStart(now)
+                startCapture(replyRoll)
+                android.util.Log.i(TAG, "answer started — recording the reply (no wake word needed)")
+                return
+            }
+            // F6: inside a guest window, any speech starts a capture WITHOUT arming —
+            // UtteranceFlow then sends it to the guest route unless a wake word fired.
+            // Without the wake engine the phone cannot tell addressed from not, so the
+            // window must not start captures (they would fall through to the command route).
+            if (shouldStartGuestCapture(wake?.ready == true, guestWindow.isOpen(now))) {
+                if (!guestOnset.isOpen(now)) guestOnset.open(now, guestWindow.msLeft(now))
+                val guestRoll = guestOnset.feed(frame, now, chotuSpeaking = speaking) ?: return
+                startCapture(guestRoll)
+            }
             return
         }
 
+        if (player?.isSpeaking == true) ttsDuringCapture = true
         frame.forEach { captured.add(it) }
         val rms = kotlin.math.sqrt(frame.sumOf { (it * it).toDouble() } / frame.size)
         quietFrames = if (rms < SILENCE_RMS) quietFrames + 1 else 0
@@ -471,13 +508,35 @@ class ChotuService : LifecycleService() {
         val tooLong = captured.size > MODEL_RATE * MAX_UTTERANCE_SEC
         if (quietFrames >= QUIET_FRAMES_TO_END || tooLong) {
             capturing = false
-            flow?.onSpeechEnd(captured.toFloatArray(), System.currentTimeMillis())
+            flow?.onSpeechEnd(captured.toFloatArray(), System.currentTimeMillis(), heardChotu = ttsDuringCapture)
             captured.clear()
         }
     }
 
-    private fun applyAction(action: VoiceAction?) {
+    private fun startCapture(preRoll: List<FloatArray>) {
+        capturing = true
+        ttsDuringCapture = false
+        captured.clear()
+        quietFrames = 0
+        preRoll.forEach { f -> f.forEach { captured.add(it) } }
+    }
+
+    private fun applyAction(action: VoiceAction?, speaker: com.restrobomb.chotu.data.Person? = null) {
         android.util.Log.i(TAG, "action=${action?.action} transcript=${action?.transcript}")
+
+        // F6 (#176): the server opens the guest window on a table opening when the
+        // store has guest-assist; the punch or a cancel closes it.
+        when (action?.action) {
+            "open_table" -> {
+                val gw = guestWindowOf(action.raw)
+                if (gw != null && speaker != null) {
+                    guestWindow.open(gw.first, speaker.staffId, System.currentTimeMillis(), gw.second)
+                } else {
+                    guestWindow.close()
+                }
+            }
+            "punch", "cancel_order" -> guestWindow.close()
+        }
 
         // Only screen-changing actions navigate. Everything else — adds, punches,
         // totals — is already applied by the web POS itself once it is on the right
@@ -492,6 +551,7 @@ class ChotuService : LifecycleService() {
         wake?.close(); wake = null
         presences.values.forEach { it.socket.disconnect() }
         presences.clear()
+        guestWindow.close()
         player = null
         capturing = false
         captured.clear()

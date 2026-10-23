@@ -65,6 +65,11 @@ export const LINES = {
     return 'Yeh main nahi bata sakta.';
   } },
 
+  // F6 (#176): what to suggest for what the GUEST asked the captain. Live TTS —
+  // dish names — with the bundled ack as the fallback when TTS is down.
+  floor_guest_suggest: { device: false, fallback: 'ack_ok', text: (p) =>
+    `${p.topic} mein ${spokenItems((p.names || []).map((name) => ({ name, qty: 1 })))} — suggest karo.` },
+
   // Track F (F3, #172): the server-side order draft, spoken back one turn at a
   // time to a captain whose phone is in their pocket. None of these is bundled —
   // the phone has no clip for a line that did not exist yesterday — so each names

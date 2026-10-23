@@ -228,4 +228,23 @@ describe('posVoiceTurn controller', () => {
     assert.equal(misses[0].surface, 'floor');
     assert.equal(misses[0].transcript, 'zzqx flurb');
   });
+
+  it('F6: opening a table opens a guest window when the store has guest-assist', async () => {
+    restaurant.flags.posVoiceGuestAssist = true;
+    const { body } = await json('table 4 chalu karo');
+    assert.deepEqual(body.guestWindow, { table: 4, maxSec: 300 });
+    const next = await json('char naan');
+    assert.equal(next.body.guestWindow, undefined);
+  });
+
+  it('F6: no guest window without the flag', async () => {
+    const { body } = await json('table 4 chalu karo');
+    assert.equal(body.guestWindow, undefined);
+  });
+
+  it('F6: no guest window when the table did not open', async () => {
+    restaurant.flags.posVoiceGuestAssist = true;
+    const { body } = await json('table 9 chalu karo'); // findTable knows only table 4
+    assert.equal(body.guestWindow, undefined);
+  });
 });
