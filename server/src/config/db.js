@@ -6,6 +6,8 @@ import OpsReminderLog from '../models/OpsReminderLog.js';
 import StaffAdjustment from '../models/StaffAdjustment.js';
 import AdvanceRequest from '../models/AdvanceRequest.js';
 import StaffDeviceToken from '../models/StaffDeviceToken.js';
+import BillOccurrence from '../models/BillOccurrence.js';
+import BillReminderLog from '../models/BillReminderLog.js';
 
 /** New staff-app models whose correctness rests on a unique index: the reminder
  *  de-dup (OpsReminderLog), one pending advance per person (AdvanceRequest) and
@@ -29,6 +31,14 @@ export const buildStaffAppIndexes = () => Promise.all([
   ...STAFF_APP_INDEXED_MODELS.map((m) => m.createIndexes()),
   buildStaffAdjustmentAdvanceIndex(),
 ]);
+
+/** Utility-bills models; both rest on unique indexes (occurrence generation and
+ *  reminder de-dup are idempotent only because of them). New collections, so no
+ *  old duplicates to trip over. */
+export const UTILITY_BILL_INDEXED_MODELS = [BillOccurrence, BillReminderLog];
+
+/** Idempotent; throws on failure (the caller logs and carries on). */
+export const buildUtilityBillIndexes = () => Promise.all(UTILITY_BILL_INDEXED_MODELS.map((m) => m.createIndexes()));
 
 /** Driver compression options from MONGODB_COMPRESSORS (default: zlib). */
 export function mongoCompressionOptions(raw) {
@@ -123,6 +133,15 @@ const connectDB = async () => {
     } catch (err) {
       console.error('Staff app indexes could not be built — refusing to start:', err.message);
       process.exit(1);
+    }
+
+    // Utility-bill indexes: non-fatal. The feature is flag-off by default, so a
+    // failed build must not keep every other outlet from booting; autoIndex still
+    // retries in the background.
+    try {
+      await buildUtilityBillIndexes();
+    } catch (err) {
+      console.error('Utility bill indexes could not be built (continuing):', err.message);
     }
   } catch (err) {
     console.error('MongoDB connection error:', err.message);

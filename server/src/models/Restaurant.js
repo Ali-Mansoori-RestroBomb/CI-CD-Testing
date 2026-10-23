@@ -1170,6 +1170,8 @@ const RestaurantSchema = new Schema(
       /** Staff phone app: self attendance, Ops, leave/advance requests. Stacks on
        *  top of `hrms`. New feature, ships dark. */
       staffApp: { type: Boolean, default: false },
+      // Recurring outlet bills (rent, electricity...) with reminders. Not plan-gated.
+      utilityBills: { type: Boolean, default: false },
       unifiedInventory: { type: Boolean, default: false },
       unifiedInventoryPage: { type: Boolean, default: false },
       spotMapOrdering: { type: Boolean, default: false },

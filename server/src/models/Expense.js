@@ -95,6 +95,9 @@ const ExpenseSchema = new Schema(
       default: undefined,
     },
 
+    // Set when this expense was created by marking a UtilityBill occurrence paid.
+    billOccurrenceId: { type: Schema.Types.ObjectId, default: null },
+
     voided: {
       isVoided: { type: Boolean, default: false },
       by: { type: Schema.Types.ObjectId, default: null },
@@ -109,6 +112,7 @@ const ExpenseSchema = new Schema(
 ExpenseSchema.index({ restaurantId: 1, occurredAt: -1 });
 ExpenseSchema.index({ restaurantId: 1, 'approval.status': 1 });
 ExpenseSchema.index({ restaurantId: 1, type: 1, paymentMode: 1 });
+ExpenseSchema.index({ billOccurrenceId: 1 }, { sparse: true });
 ExpenseSchema.index({ restaurantId: 1, paymentMode: 1, supplierId: 1, occurredAt: 1 });
 
 export default mongoose.model('Expense', ExpenseSchema);
