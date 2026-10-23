@@ -1,5 +1,6 @@
 import Session from '../models/Session.js';
 import Staff from '../models/Staff.js';
+import StaffDeviceToken from '../models/StaffDeviceToken.js';
 import { clearAuthCookie, AUTH_COOKIE, RIDER_COOKIE } from '../services/cookieAuth.js';
 
 /** GET /api/v1/restaurants/sessions — all active sessions for the restaurant */
@@ -78,6 +79,8 @@ export async function logoutSession(req, res, next) {
       { tokenHash: req.tokenHash },
       { isRevoked: true, revokedAt: new Date() }
     );
+    // A logged-out phone must stop receiving pushes (staff app device tokens).
+    await StaffDeviceToken.deleteMany({ sessionId: req.tokenHash });
     clearAuthCookie(res, AUTH_COOKIE);
     clearAuthCookie(res, RIDER_COOKIE);
     res.json({ success: true });

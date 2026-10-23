@@ -17,6 +17,35 @@ export async function isActiveAdmin(id) {
   return admin?.isActive === true;
 }
 
+/**
+ * Where a staff-app token (`app: 'staff'`, issued by a `client: 'staff_app'`
+ * login with a 30-day life) may be used: the staff app's own routes, the
+ * dashboard endpoints the app calls itself (client/src/api/staffApp.js — Ops
+ * today/ticks/photo/tasks/cases, staff names, one day of the attendance
+ * register) and sign-out, pinned to exactly `/restaurants/sessions/logout`
+ * (a wider `sessions/*` would let the token reach any router mounted under
+ * /restaurants with :restaurantId='sessions'). Sign-in never reaches
+ * `authenticate`, and the app calls no other `/auth/*` route. Anything else is
+ * a 403 (Ruling R29).
+ * Case-insensitive and trailing-slash tolerant because Express routing is.
+ */
+const R = '/api/v1/restaurants/[^/]+';
+const STAFF_APP_TOKEN_PATHS = [
+  '/api/v1/restaurants/sessions/logout',
+  `${R}/staff-app(/.*)?`,
+  `${R}/ops/(today|photo)`,
+  `${R}/ops/runs/[^/]+/entries/[^/]+(/undo)?`,
+  `${R}/ops/tasks(/[^/]+(/(submit|review))?)?`,
+  `${R}/ops/cases(/[^/]+/(decide|reverse))?`,
+  `${R}/staff/names`,
+  `${R}/hr/attendance/\\d{4}-\\d{2}-\\d{2}`,
+].map((p) => new RegExp(`^${p}/?$`, 'i'));
+
+export function staffAppTokenAllows(originalUrl) {
+  const path = String(originalUrl || '').split('?')[0];
+  return STAFF_APP_TOKEN_PATHS.some((re) => re.test(path));
+}
+
 export async function authenticate(req, res, next) {
   try {
     // Try cookie first, then fall back to Authorization header (backward compat for Socket.IO etc.)
@@ -56,6 +85,10 @@ export async function authenticate(req, res, next) {
     } else if (!(await isActiveAdmin(decoded.id))) {
       clearAuthCookie(res, sessionCookie);
       return res.status(401).json({ error: 'Account deactivated' });
+    }
+
+    if (decoded.app === 'staff' && !staffAppTokenAllows(req.originalUrl)) {
+      return res.status(403).json({ error: 'This sign-in only works in the staff app' });
     }
 
     req.user = {

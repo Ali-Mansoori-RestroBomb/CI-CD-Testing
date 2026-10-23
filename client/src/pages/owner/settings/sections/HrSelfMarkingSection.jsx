@@ -23,6 +23,9 @@ const DEFAULT_FENCE = 10;
  *  and the schema's own `max`. Clamped here so the field cannot post a value
  *  the server will refuse; the server is still the one that enforces it. */
 const MAX_FENCE = 200;
+const DEFAULT_GRACE = 10;
+/** Mirrors HR_GRACE_MAX_MINUTES in restaurant.controller.js. */
+const MAX_GRACE = 60;
 
 export default function HrSelfMarkingSection({ restaurant, save, notify }) {
   const role = useAuthStore((s) => s.user?.role);
@@ -41,6 +44,8 @@ export default function HrSelfMarkingSection({ restaurant, save, notify }) {
   const stored = restaurant?.settings?.hrSelfMarking || {};
   const [enabled, setEnabled] = useState(!!stored.enabled);
   const [fenceMeters, setFenceMeters] = useState(stored.fenceMeters ?? DEFAULT_FENCE);
+  const [graceMinutes, setGraceMinutes] = useState(stored.graceMinutes ?? DEFAULT_GRACE);
+  const [savingGrace, setSavingGrace] = useState(false);
   const [savingEnabled, setSavingEnabled] = useState(false);
   const [savingFence, setSavingFence] = useState(false);
 
@@ -49,12 +54,14 @@ export default function HrSelfMarkingSection({ restaurant, save, notify }) {
   // save resolving) — not on every keystroke in the fence field.
   useEffect(() => { setEnabled(!!stored.enabled); }, [stored.enabled]);
   useEffect(() => { setFenceMeters(stored.fenceMeters ?? DEFAULT_FENCE); }, [stored.fenceMeters]);
+  useEffect(() => { setGraceMinutes(stored.graceMinutes ?? DEFAULT_GRACE); }, [stored.graceMinutes]);
 
   // restaurant.controller.js's patchMe does a SHALLOW merge of `settings`,
   // and `hrSelfMarking` has no per-field whitelist entry there that merges
-  // its own two keys onto what's stored (unlike e.g. `kitchen` or
+  // its own keys onto what's stored (unlike e.g. `kitchen` or
   // `inventoryLock`) — so a save carrying only one field would silently drop
-  // the other. Every save from here sends both together.
+  // the other. Every save from here sends all three together.
+  const storedGrace = stored.graceMinutes ?? DEFAULT_GRACE;
   const persist = (next) => save({ settings: { hrSelfMarking: next } });
 
   // `save` resolves false on failure and never rejects (SettingsContent).
@@ -65,7 +72,7 @@ export default function HrSelfMarkingSection({ restaurant, save, notify }) {
     setEnabled(next);            // optimistic
     setSavingEnabled(true);
     try {
-      const ok = await persist({ enabled: next, fenceMeters: Number(fenceMeters) || DEFAULT_FENCE });
+      const ok = await persist({ enabled: next, fenceMeters: Number(fenceMeters) || DEFAULT_FENCE, graceMinutes: storedGrace });
       // REVERT. Without this the master switch deciding whether staff can
       // self-mark at all reads ON while the store is OFF until a remount —
       // and `refetch()` cannot fix it, because it only runs on success and a
@@ -83,10 +90,28 @@ export default function HrSelfMarkingSection({ restaurant, save, notify }) {
     if (n === storedFence && enabled === !!stored.enabled) return;
     setSavingFence(true);
     try {
-      const ok = await persist({ enabled, fenceMeters: n });
+      const ok = await persist({ enabled, fenceMeters: n, graceMinutes: storedGrace });
       if (ok === false) setFenceMeters(storedFence);
     } finally {
       setSavingFence(false);
+    }
+  };
+
+  // 0 is a real value (no grace), so a blank or junk entry falls back to the
+  // stored value rather than to 0.
+  const commitGrace = async () => {
+    const raw = Number(graceMinutes);
+    const n = graceMinutes === '' || !Number.isFinite(raw)
+      ? storedGrace
+      : Math.min(MAX_GRACE, Math.max(0, Math.round(raw)));
+    setGraceMinutes(n);
+    if (n === storedGrace) return;
+    setSavingGrace(true);
+    try {
+      const ok = await persist({ enabled, fenceMeters: stored.fenceMeters ?? DEFAULT_FENCE, graceMinutes: n });
+      if (ok === false) setGraceMinutes(storedGrace);
+    } finally {
+      setSavingGrace(false);
     }
   };
 
@@ -144,6 +169,34 @@ export default function HrSelfMarkingSection({ restaurant, save, notify }) {
         {!isOwner && (
           <p className="mt-1 text-xs text-gray-500">
             Only the owner can change the radius.
+          </p>
+        )}
+      </div>
+
+      <div>
+        <label htmlFor="hr-grace-minutes" className="block text-sm font-medium text-gray-700">
+          Grace minutes
+        </label>
+        <input
+          id="hr-grace-minutes"
+          type="number"
+          min="0"
+          max={MAX_GRACE}
+          step="1"
+          value={graceMinutes}
+          disabled={savingGrace || !isOwner}
+          onChange={(e) => setGraceMinutes(e.target.value)}
+          onBlur={commitGrace}
+          className="mt-1 w-32 rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500 disabled:bg-gray-50"
+        />
+        <p className="mt-1 text-xs text-gray-500">
+          A staff-app mark within this many minutes of duty start or end counts as on time.
+          Past it, the early / late-exit figures record the full minutes, not just the excess.
+          0 to {MAX_GRACE}.
+        </p>
+        {!isOwner && (
+          <p className="mt-1 text-xs text-gray-500">
+            Only the owner can change the grace minutes.
           </p>
         )}
       </div>

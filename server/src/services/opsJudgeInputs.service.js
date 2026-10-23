@@ -19,37 +19,17 @@ const dayMarker = (ymd) => {
 };
 
 /**
- * Everything judgeDay needs for one business date, loaded from the DB.
- *
- * Materialises the day's runs and recurring tasks first, so a day nobody
- * opened still has its items (both are idempotent upserts). Items are the
- * day's checklist entries and tasks due that day, PLUS tasks flagged on that
- * day though due earlier - judgeDay emits only their sent_back rows.
+ * Who is on the books for `ymd` and how each of them was marked that day. The
+ * roster is employed-on-ymd and active; attendance is judgeDay's vocabulary.
+ * Shared by the day-close judge and the live reminder cron.
  */
-export async function loadJudgeInputs(restaurantId, ymd) {
-  await materialiseAll(restaurantId, ymd);
-  await materialiseTasks(restaurantId, ymd);
-
+export async function loadRosterAndAttendance(restaurantId, ymd) {
   const dayStart = dueInstantMs(ymd, '00:00');
-  const dayEnd = dueInstantMs(ymd, '');
-  const today = todayYmd();
-
-  const [runs, tasks, staff, employments, att] = await Promise.all([
-    OpsRun.find({ restaurantId, date: ymd }).lean(),
-    OpsTask.find({
-      restaurantId,
-      $or: [
-        { dueYmd: ymd },
-        { history: { $elemMatch: { action: 'flagged', at: { $gte: new Date(dayStart), $lte: new Date(dayEnd) } } } },
-      ],
-    }).lean(),
+  const [staff, employments, att] = await Promise.all([
     Staff.find({ restaurantId }).select('name role isActive deactivatedAt').lean(),
     StaffEmployment.find({ restaurantId }).lean(),
     DailyAttendance.findOne({ restaurantId, date: dayMarker(ymd) }).lean(),
   ]);
-
-  const items = [...normaliseRunEntries(runs, today), ...normaliseTasks(tasks, today)];
-
   const empByStaff = new Map(employments.map((e) => [String(e.staffId), e]));
   const marker = dayMarker(ymd);
   const roster = staff
@@ -65,5 +45,37 @@ export async function loadJudgeInputs(restaurantId, ymd) {
   for (const e of att?.entries || []) {
     attendance.set(String(e.staffId), ATTENDANCE_MAP[e.status] || e.status);
   }
+  return { roster, attendance };
+}
+
+/**
+ * Everything judgeDay needs for one business date, loaded from the DB.
+ *
+ * Materialises the day's runs and recurring tasks first, so a day nobody
+ * opened still has its items (both are idempotent upserts). Items are the
+ * day's checklist entries and tasks due that day, PLUS tasks flagged on that
+ * day though due earlier - judgeDay emits only their sent_back rows.
+ */
+export async function loadJudgeInputs(restaurantId, ymd) {
+  await materialiseAll(restaurantId, ymd);
+  await materialiseTasks(restaurantId, ymd);
+
+  const dayStart = dueInstantMs(ymd, '00:00');
+  const dayEnd = dueInstantMs(ymd, '');
+  const today = todayYmd();
+
+  const [runs, tasks, { roster, attendance }] = await Promise.all([
+    OpsRun.find({ restaurantId, date: ymd }).lean(),
+    OpsTask.find({
+      restaurantId,
+      $or: [
+        { dueYmd: ymd },
+        { history: { $elemMatch: { action: 'flagged', at: { $gte: new Date(dayStart), $lte: new Date(dayEnd) } } } },
+      ],
+    }).lean(),
+    loadRosterAndAttendance(restaurantId, ymd),
+  ]);
+
+  const items = [...normaliseRunEntries(runs, today), ...normaliseTasks(tasks, today)];
   return { items, roster, attendance };
 }

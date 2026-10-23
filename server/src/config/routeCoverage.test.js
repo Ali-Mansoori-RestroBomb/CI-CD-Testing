@@ -22,6 +22,7 @@ const UNGOVERNED_BY_DESIGN = [
   /^\/me\/(push-subscription|dismissed-flags|frequent-items|ordering-flow|guided-flow|fast-pos-flow|logo-print)(?:$|\/)/, // per-user state
   /^\/sessions(\/|$)/,            // owner-gated already; logout must always work
   /^\/[^/]+\/staff\/(names|push-subscribe|push-unsubscribe)$/, // lookups + own-device alerts
+  /^\/[^/]+\/staff-app(\/|$)/,  // staff phone app — self-service, scoped to the caller's own Staff row by staffAppGate; module ticks would blank it for the people it exists for
   /^\/[^/]+\/notifications(\/|$)/, // dashboard bell — every staff member needs this regardless of ticks
 ];
 

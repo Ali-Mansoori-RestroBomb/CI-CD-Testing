@@ -1,4 +1,5 @@
 import { dueInstantMs, todayYmd } from './opsRecurrence.service.js';
+import { onDuty, isExcused } from './opsOnDuty.service.js';
 
 /**
  * judgeDay - PURE. One business date's Ops items in, per-person outcomes out
@@ -10,8 +11,6 @@ import { dueInstantMs, todayYmd } from './opsRecurrence.service.js';
  *   roster      [{ staffId, name, role }] - already employed-on-ymd and active
  *   attendance  Map<staffIdString, 'present'|'weekly_off'|'leave'|'absent'>
  */
-const EXCUSED = new Set(['weekly_off', 'leave', 'absent']);
-
 const isLate = (item) => {
   if (item.source !== 'task') return false; // checklist lines are done or missed
   if (item.submittedAt) {
@@ -97,7 +96,7 @@ export function judgeDay({ ymd, items = [], roster = [], attendance = new Map(),
         }
         continue;
       }
-      if (p && !EXCUSED.has(attendance.get(String(p.staffId)))) out.push(person(item, p, 'missed'));
+      if (p && !isExcused(attendance, p.staffId)) out.push(person(item, p, 'missed'));
       else out.push(unowned()); // not employed, or off that day: no one to charge
       continue;
     }
@@ -110,7 +109,7 @@ export function judgeDay({ ymd, items = [], roster = [], attendance = new Map(),
     }
 
     const charged = a?.kind === 'role' && a.role
-      ? roster.filter((p) => p.role === a.role && !EXCUSED.has(attendance.get(String(p.staffId))))
+      ? onDuty(roster, attendance).filter((p) => p.role === a.role)
       : [];
     if (charged.length) for (const p of charged) out.push(person(item, p, 'missed'));
     else out.push(unowned());

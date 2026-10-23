@@ -49,6 +49,7 @@ const OpsPage = lazy(() => import('./pages/owner/OpsPage.jsx'));
 const AttendancePage = lazy(() => import('./pages/owner/hr/AttendancePage.jsx'));
 const PeoplePage = lazy(() => import('./pages/owner/hr/PeoplePage.jsx'));
 const AdjustmentsPage = lazy(() => import('./pages/owner/hr/AdjustmentsPage.jsx'));
+const RequestsPage = lazy(() => import('./pages/owner/hr/RequestsPage.jsx'));
 const PayrollPage = lazy(() => import('./pages/owner/hr/PayrollPage.jsx'));
 const CustomersPage = lazy(() => import('./pages/owner/CustomersPage.jsx'));
 const SupportPage = lazy(() => import('./pages/owner/SupportPage.jsx'));
@@ -136,6 +137,7 @@ const GroupBranches = lazy(() => import('./pages/group/GroupBranches.jsx'));
 const GroupTeamPage = lazy(() => import('./pages/group/GroupTeamPage.jsx'));
 const GroupHistoryPage = lazy(() => import('./pages/group/GroupHistoryPage.jsx'));
 const KioskPage = lazy(() => import('./pages/kiosk/KioskPage.jsx'));
+const StaffAppRoutes = lazy(() => import('./pages/staffApp/StaffAppRoutes.jsx'));
 
 /**
  * An outlet on printed tickets has no board. /kitchen still resolves — it is
@@ -210,6 +212,9 @@ function App() {
         {/* HR self-marking kiosk — a paired counter tablet, no staff session, no
             dashboard chrome. Carries a device token (see api/hrKiosk.js), not a JWT. */}
         <Route path="/hr/kiosk" element={<KioskPage />} />
+        {/* Staff app screens (loaded by the Android shell) — own cookie session via GET /me,
+            no dashboard chrome and no dashboard auth store. */}
+        <Route path="/staff-app/*" element={<Suspense fallback={<PageLoader />}><StaffAppRoutes /></Suspense>} />
         {/* Group owner consolidated dashboard — cookie-based session, outside OwnerLayout */}
         <Route path="/group" element={<GroupLayout />}>
           <Route index element={<Suspense fallback={<PageLoader />}><GroupHome /></Suspense>} />
@@ -317,6 +322,7 @@ function App() {
           <Route path="hr/attendance" element={<AttendancePage />} />
           <Route path="hr/people" element={<PeoplePage />} />
           <Route path="hr/adjustments" element={<AdjustmentsPage />} />
+          <Route path="hr/requests" element={<RequestsPage />} />
           <Route path="hr/payroll" element={<PayrollPage />} />
           <Route path="shift-reports" element={<Navigate to="/reports/shifts" replace />} />
           <Route path="reports" element={<ReportsLayout />}>

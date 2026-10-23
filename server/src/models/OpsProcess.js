@@ -43,6 +43,8 @@ const CategorySchema = new Schema({
   key: { type: String, required: true, trim: true },
   label: { type: String, required: true, trim: true },
   order: { type: Number, default: 0 },
+  /** 'HH:mm' deadline for the category's tasks; '' = none. */
+  dueBy: { type: String, default: '', match: /^$|^([01]\d|2[0-3]):[0-5]\d$/ },
 }, { _id: false });
 
 const TaskSchema = new Schema({

@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { listOpsCases, decideOpsCase, reverseOpsCase } from '../../api/opsIncentives.js';
 
+// The staff app passes its own set (same endpoints, but a dead session must not log the dashboard out).
+const DASHBOARD_API = { list: listOpsCases, decide: decideOpsCase, reverse: reverseOpsCase };
+
 /**
  * The decisions inbox: cases a rule raised, for someone to apply, waive or
  * (once applied) reverse. Shared by the chain console (`scope = {}`) and an
@@ -37,7 +40,7 @@ const waitingDays = (c) => {
 
 const inputClass = 'mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500';
 
-function CaseRow({ c, scope, branchName, canReverse, canDecide, onDone, onNotice }) {
+function CaseRow({ c, scope, branchName, canReverse, canDecide, onDone, onNotice, api }) {
   const [panel, setPanel] = useState(null); // null | 'apply' | 'waive' | 'reverse'
   const [amount, setAmount] = useState(String(c.proposedAmount ?? ''));
   const [reason, setReason] = useState('');
@@ -63,8 +66,8 @@ function CaseRow({ c, scope, branchName, canReverse, canDecide, onDone, onNotice
     setError('');
     setBusy(true);
     try {
-      if (panel === 'reverse') await reverseOpsCase(scope, c._id, body);
-      else await decideOpsCase(scope, c._id, body);
+      if (panel === 'reverse') await api.reverse(scope, c._id, body);
+      else await api.decide(scope, c._id, body);
       setPanel(null);
       onDone();
     } catch (err) {
@@ -181,7 +184,7 @@ function CaseRow({ c, scope, branchName, canReverse, canDecide, onDone, onNotice
   );
 }
 
-export default function CaseList({ scope = {}, canReverse = false, canDecide = true, branches = [], onCount, initialStatus = 'pending' }) {
+export default function CaseList({ scope = {}, canReverse = false, canDecide = true, branches = [], onCount, initialStatus = 'pending', api = DASHBOARD_API }) {
   const [status, setStatus] = useState(initialStatus);
   const [cases, setCases] = useState(null);
   const [loadError, setLoadError] = useState('');
@@ -189,7 +192,7 @@ export default function CaseList({ scope = {}, canReverse = false, canDecide = t
   const rid = scope?.restaurantId;
 
   const load = useCallback(() => {
-    listOpsCases(rid ? { restaurantId: rid } : {}, { status })
+    api.list(rid ? { restaurantId: rid } : {}, { status })
       .then((d) => {
         setCases(d?.cases || []);
         setLoadError('');
@@ -198,7 +201,7 @@ export default function CaseList({ scope = {}, canReverse = false, canDecide = t
       .catch((err) => { setCases([]); setLoadError(err?.response?.data?.error || 'Could not load decisions.'); });
   // onCount is a setter from the parent; a changing identity must not refetch.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rid, status]);
+  }, [rid, status, api]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -227,7 +230,7 @@ export default function CaseList({ scope = {}, canReverse = false, canDecide = t
       <ul className="space-y-2">
         {(cases || []).map((c) => (
           <CaseRow key={c._id} c={c} scope={rid ? { restaurantId: rid } : {}} branchName={rid ? '' : nameOf(c.restaurantId)}
-            canReverse={canReverse} canDecide={canDecide} onDone={load} onNotice={setNotice} />
+            canReverse={canReverse} canDecide={canDecide} onDone={load} onNotice={setNotice} api={api} />
         ))}
       </ul>
     </div>

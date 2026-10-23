@@ -32,6 +32,9 @@ const CATEGORY_COLOR_PALETTE = ['#ef4444','#3b82f6','#22c55e','#f59e0b','#8b5cf6
  * refused — 400 m away with ±20 m accuracy nets 380 m. */
 const HR_FENCE_MAX_METERS = 200;
 const HR_FENCE_DEFAULT_METERS = 10;
+/** Staff-app lateness grace (models/Restaurant.js: min 0, max 60, default 10). Owner-only to change. */
+const HR_GRACE_MAX_MINUTES = 60;
+const HR_GRACE_DEFAULT_MINUTES = 10;
 
 export async function getMe(req, res, next) {
   try {
@@ -484,6 +487,26 @@ export async function patchMe(req, res, next) {
               return res.status(403).json({ error: 'Only the owner can change the geofence radius' });
             }
             out.fenceMeters = n;
+          }
+          if (hs.graceMinutes !== undefined) {
+            // Same shape as the fence: integers only (a fractional or junk value is
+            // refused, not rounded), and only a CHANGE is owner-gated because the
+            // section posts every field together.
+            // Only a number or a numeric string reaches Number(): it would turn
+            // true into 1, [10] into 10 and ' ' into 0.
+            const v = hs.graceMinutes;
+            const numeric = typeof v === 'number' || (typeof v === 'string' && /^\s*-?\d+(\.\d+)?\s*$/.test(v));
+            const g = numeric ? Number(v) : NaN;
+            if (!Number.isInteger(g) || g < 0 || g > HR_GRACE_MAX_MINUTES) {
+              return res.status(400).json({
+                error: `Grace minutes must be a whole number between 0 and ${HR_GRACE_MAX_MINUTES}`,
+              });
+            }
+            const storedGrace = storedHr.graceMinutes ?? HR_GRACE_DEFAULT_MINUTES;
+            if (g !== storedGrace && req.user?.role !== 'owner') {
+              return res.status(403).json({ error: 'Only the owner can change the grace minutes' });
+            }
+            out.graceMinutes = g;
           }
         }
         // Merged onto what is stored: `settings` itself is merged shallowly

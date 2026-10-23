@@ -73,6 +73,9 @@ const StaffAdjustmentSchema = new Schema(
      * the collection it will point at does not exist.
      */
     payRunId: { type: Schema.Types.ObjectId, default: null },
+    /** `advance` only — the staff-app AdvanceRequest this row came from. Unique, so a
+     *  retried approval finds the row it already wrote instead of writing a second. */
+    advanceRequestId: { type: Schema.Types.ObjectId, default: null },
     recordedBy: {
       userId: { type: Schema.Types.ObjectId, default: null },
       name: { type: String, default: '' },
@@ -156,6 +159,12 @@ StaffAdjustmentSchema.index(
 StaffAdjustmentSchema.index(
   { payRunId: 1, staffId: 1, kind: 1 },
   { unique: true, partialFilterExpression: { paymentMode: 'payroll' } }
+);
+
+// One adjustment per staff-app advance request: what makes a retried approval idempotent.
+StaffAdjustmentSchema.index(
+  { advanceRequestId: 1 },
+  { unique: true, partialFilterExpression: { advanceRequestId: { $type: 'objectId' } } }
 );
 
 export default mongoose.model('StaffAdjustment', StaffAdjustmentSchema);

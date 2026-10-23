@@ -2,6 +2,33 @@ import mongoose from 'mongoose';
 import LedgerLock from '../models/LedgerLock.js';
 import SupplierInvoice from '../models/v2/SupplierInvoice.js';
 import SupplierItem from '../models/v2/SupplierItem.js';
+import OpsReminderLog from '../models/OpsReminderLog.js';
+import StaffAdjustment from '../models/StaffAdjustment.js';
+import AdvanceRequest from '../models/AdvanceRequest.js';
+import StaffDeviceToken from '../models/StaffDeviceToken.js';
+
+/** New staff-app models whose correctness rests on a unique index: the reminder
+ *  de-dup (OpsReminderLog), one pending advance per person (AdvanceRequest) and
+ *  one row per push token (StaffDeviceToken). All three collections are new in
+ *  this branch, so createIndexes() cannot meet old duplicate rows. LeaveRequest
+ *  has no unique index, so it is not here. StaffAdjustment is NOT here: its
+ *  createIndexes() would also build the older opsCaseId and payroll unique
+ *  indexes, which could crash-loop boot on pre-existing duplicates. */
+export const STAFF_APP_INDEXED_MODELS = [OpsReminderLog, AdvanceRequest, StaffDeviceToken];
+
+/** The one unique index StaffAdjustment gains in this branch: one adjustment per
+ *  advance request, what makes a retried approval idempotent. Same spec as the
+ *  schema's own declaration (default name advanceRequestId_1). */
+export const buildStaffAdjustmentAdvanceIndex = () => StaffAdjustment.collection.createIndex(
+  { advanceRequestId: 1 },
+  { unique: true, partialFilterExpression: { advanceRequestId: { $type: 'objectId' } }, name: 'advanceRequestId_1' }
+);
+
+/** Idempotent; throws on failure (connectDB treats that as fatal). */
+export const buildStaffAppIndexes = () => Promise.all([
+  ...STAFF_APP_INDEXED_MODELS.map((m) => m.createIndexes()),
+  buildStaffAdjustmentAdvanceIndex(),
+]);
 
 /** Driver compression options from MONGODB_COMPRESSORS (default: zlib). */
 export function mongoCompressionOptions(raw) {
@@ -62,8 +89,8 @@ const connectDB = async () => {
     //
     // Use `createIndexes()` not `init()`: the latter honours the `autoIndex`
     // connection option and skips the build silently if `autoIndex: false`
-    // (production hardening this repo already applies). The lease guard must
-    // survive that hardening or else not start.
+    // (this file does not set it; a deployment could). The lease guard must
+    // survive an autoIndex-off deployment or else not start.
     //
     // Idempotent, and deliberately fatal.
     try {
@@ -74,12 +101,27 @@ const connectDB = async () => {
     }
 
     // The duplicate-bill guard (partial unique index on SupplierInvoice) and the
-    // SupplierItem upsert both depend on unique indexes. Production runs with
-    // autoIndex off, so build them explicitly. Idempotent, deliberately fatal.
+    // SupplierItem upsert both depend on unique indexes. Build them explicitly
+    // rather than relying on background autoIndex. Idempotent, deliberately fatal.
     try {
       await Promise.all([SupplierInvoice.createIndexes(), SupplierItem.createIndexes()]);
     } catch (err) {
       console.error('Supplier bill indexes could not be built — refusing to start:', err.message);
+      process.exit(1);
+    }
+
+    // The staff app's de-dup and idempotency guards are unique indexes too
+    // (STAFF_APP_INDEXED_MODELS + StaffAdjustment.advanceRequestId). This file
+    // does not set autoIndex, so mongoose's default (on) would build them in the
+    // background after boot; building them here makes that a startup guarantee
+    // (reminders sent twice, an advance approved into two adjustments otherwise).
+    // Only the NEW indexes are forced: StaffAdjustment's older unique indexes are
+    // left to autoIndex so pre-existing duplicate rows cannot block boot.
+    // Idempotent, deliberately fatal.
+    try {
+      await buildStaffAppIndexes();
+    } catch (err) {
+      console.error('Staff app indexes could not be built — refusing to start:', err.message);
       process.exit(1);
     }
   } catch (err) {

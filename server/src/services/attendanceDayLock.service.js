@@ -19,14 +19,25 @@ export async function lockDay(restaurantId, date, { lockedBy = null, lockedByNam
   const employments = await StaffEmployment.find({ restaurantId }).lean();
   const wageBasisByStaffId = {};
   const dutyStartByStaffId = {};
+  const dutyEndByStaffId = {};
   for (const e of employments) {
     wageBasisByStaffId[String(e.staffId)] = e.wageBasis;
     dutyStartByStaffId[String(e.staffId)] = e.dutyStart;
+    dutyEndByStaffId[String(e.staffId)] = e.dutyEnd;
   }
 
-  const finalised = finaliseEntries(doc.entries.map((e) => e.toObject()), wageBasisByStaffId, dutyStartByStaffId);
+  const store = await Restaurant.findById(restaurantId).select('settings.hrSelfMarking.graceMinutes').lean();
+  const graceMinutes = store?.settings?.hrSelfMarking?.graceMinutes ?? 10;
+
+  const finalised = finaliseEntries(
+    doc.entries.map((e) => e.toObject()),
+    wageBasisByStaffId, dutyStartByStaffId, dutyEndByStaffId, graceMinutes,
+  );
   doc.entries.forEach((row, i) => {
     row.lateMinutes = finalised[i].lateMinutes;
+    row.earlyArrivalMinutes = finalised[i].earlyArrivalMinutes;
+    row.earlyExitMinutes = finalised[i].earlyExitMinutes;
+    row.lateExitMinutes = finalised[i].lateExitMinutes;
     row.incomplete = finalised[i].incomplete;
   });
 

@@ -140,6 +140,13 @@ describe('applyMarkToRegister', () => {
     assert.match(row.byName, /kiosk/i);
   });
 
+  test('an app mark is named "(app)", not "(kiosk)"', async () => {
+    const s = await addPerson('Asha');
+    await apply(s._id, 'in', '03:35', { source: 'app' });
+    const row = (await DailyAttendance.findOne({ restaurantId: rid, date: DATE }).lean()).editHistory.at(-1);
+    assert.equal(row.byName, 'Asha (app)');
+  });
+
   test('someone with no entry row on the day is added rather than dropped', async () => {
     const asha = await addPerson('Asha');
     await apply(asha._id, 'in', '03:35');

@@ -111,8 +111,9 @@ const LAST_SECTION_REFUSAL = 'A process needs at least one section.';
 const iconButtonClass =
   'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-500 transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40';
 
-function CategoryRow({ category, index, total, onRename, onMoveUp, onMoveDown, onDelete, registerRef }) {
+function CategoryRow({ category, index, total, onRename, onDueBy, onMoveUp, onMoveDown, onDelete, registerRef }) {
   const inputId = useId();
+  const dueId = useId();
   // Falls back to a 1-based row number, not the bare word "section" — same
   // reasoning as OpsBuilder.jsx's TaskRow: two freshly-added blank sections
   // must not share one accessible name.
@@ -138,6 +139,20 @@ function CategoryRow({ category, index, total, onRename, onMoveUp, onMoveDown, o
           onChange={(e) => onRename(e.target.value)}
           placeholder="Section name"
           className={fieldClass}
+        />
+      </div>
+
+      {/* Optional deadline for this section's tasks ('HH:mm'; blank = none).
+          Positional accessible name for the same reason as the name input. */}
+      <div className="shrink-0">
+        <label htmlFor={dueId} className="mb-0.5 block text-[11px] font-medium text-gray-500">Due by</label>
+        <input
+          id={dueId}
+          type="time"
+          aria-label={`Section ${index + 1} due by`}
+          value={category.dueBy || ''}
+          onChange={(e) => onDueBy(e.target.value)}
+          className={`${fieldClass} w-28`}
         />
       </div>
 
@@ -177,7 +192,7 @@ function CategoryRow({ category, index, total, onRename, onMoveUp, onMoveDown, o
 }
 
 /**
- * `value` — this process's `categories[]` (`{ key, label, order }`), in any
+ * `value` — this process's `categories[]` (`{ key, label, order, dueBy? }`), in any
  * order; sorted here by `order` before both rendering and every mutation, so
  * the array a caller passes in never has to already agree with its own
  * `order` field (defensive: nothing today produces that mismatch, but
@@ -229,6 +244,11 @@ export default function CategoryEditor({ value, onChange, taskCounts = {} }) {
   const handleRename = (key, label) => {
     setRefusal(null);
     emit(categories.map((c) => (c.key === key ? { ...c, label } : c)));
+  };
+
+  const handleDueBy = (key, dueBy) => {
+    setRefusal(null);
+    emit(categories.map((c) => (c.key === key ? { ...c, dueBy } : c)));
   };
 
   const handleMove = (key, direction) => {
@@ -291,6 +311,7 @@ export default function CategoryEditor({ value, onChange, taskCounts = {} }) {
           index={i}
           total={categories.length}
           onRename={(label) => handleRename(c.key, label)}
+          onDueBy={(dueBy) => handleDueBy(c.key, dueBy)}
           onMoveUp={() => handleMove(c.key, -1)}
           onMoveDown={() => handleMove(c.key, 1)}
           onDelete={() => handleDelete(c.key)}

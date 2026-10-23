@@ -1,6 +1,6 @@
 import StaffEmployment from '../models/StaffEmployment.js';
 import DailyAttendance from '../models/DailyAttendance.js';
-import { buildPrefillEntries, liveEmployments, createRegister } from './attendancePrefill.service.js';
+import { buildPrefillEntries, liveEmployments, createRegister, loadApprovedLeave } from './attendancePrefill.service.js';
 import { istHhmm } from './selfMarkFence.service.js';
 
 /**
@@ -15,7 +15,7 @@ import { istHhmm } from './selfMarkFence.service.js';
  * recorded in AttendanceMark and stops there; letting it near the register
  * would fabricate payroll input from an attempt we rejected.
  */
-export async function applyMarkToRegister({ restaurantId, staffId, date, kind, at, staffName, isFirstIn }) {
+export async function applyMarkToRegister({ restaurantId, staffId, date, kind, at, staffName, isFirstIn, source = 'kiosk', markerName = '', reason = '' }) {
   let doc = await DailyAttendance.findOne({ restaurantId, date });
 
   if (doc?.status === 'locked') {
@@ -56,7 +56,7 @@ export async function applyMarkToRegister({ restaurantId, staffId, date, kind, a
     // a row appears, nothing is ever removed.
     const employment = await StaffEmployment.findOne({ restaurantId, staffId }).lean();
     if (!employment) return { applied: false, reason: 'not_employed' };
-    doc.entries.push(...buildPrefillEntries([employment], date));
+    doc.entries.push(...buildPrefillEntries([employment], date, await loadApprovedLeave(restaurantId, date)));
     entry = doc.entries.find((e) => String(e.staffId) === String(staffId));
     if (!entry) return { applied: false, reason: 'not_employed' };
   }
@@ -82,8 +82,12 @@ export async function applyMarkToRegister({ restaurantId, staffId, date, kind, a
 
   doc.editHistory.push({
     at: new Date(),
-    by: null,                                   // no user; the kiosk is a device
-    byName: `${staffName || 'Staff'} (kiosk)`,
+    by: null,                                   // no user principal recorded (kiosk device / own phone)
+    // A manager marking for someone is named with their reason; the register
+    // is payroll input, so who vouched for the row belongs on it.
+    byName: source === 'manager'
+      ? `${markerName || 'Manager'} for ${staffName || 'Staff'}: ${reason}`
+      : `${staffName || 'Staff'} (${source === 'app' ? 'app' : 'kiosk'})`,
     action: 'self_mark',
   });
 
