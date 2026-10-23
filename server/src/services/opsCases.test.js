@@ -310,6 +310,7 @@ test('reverse voids an unsettled adjustment and marks the case reversed', async 
 test('chain rule and outlet rule matching the same outcomes both fire', async () => {
   const g = await RestaurantGroup.create({ name: 'Chain' });
   const { r } = await setup({ groupId: g._id });
+  await RestaurantGroup.updateOne({ _id: g._id }, { $push: { branches: { restaurantId: r._id, access: 'full' } } });
   await mkRule({ restaurantId: r._id, name: 'Outlet rule' });
   await mkRule({ groupId: g._id, name: 'Chain rule', restaurantIds: [] });
   // a chain rule for another outlet only, and an inactive one, never fire here
@@ -359,3 +360,31 @@ test('waiving a case resolves its pending notification', async () => {
   assert.equal(await Notification.countDocuments({ refId: c._id, status: 'resolved' }), 1);
 });
 
+test('a stale groupId with no branch link gets no chain rules', async () => {
+  const g = await RestaurantGroup.create({ name: 'Old chain' });
+  const { r } = await setup({ groupId: g._id }); // outlet still says g, but g no longer lists it
+  await mkRule({ groupId: g._id, name: 'Chain rule', restaurantIds: [] });
+  const res = await fireRules(r._id, AS_OF);
+  assert.equal(res.created, 0);
+  assert.equal(await OpsCase.countDocuments({}), 0);
+});
+
+test('a view-only branch link gets no chain rules', async () => {
+  const g = await RestaurantGroup.create({ name: 'Viewer' });
+  const { r } = await setup({ groupId: g._id });
+  await RestaurantGroup.updateOne({ _id: g._id }, { $push: { branches: { restaurantId: r._id, access: 'view' } } });
+  await mkRule({ groupId: g._id, name: 'Chain rule', restaurantIds: [] });
+  assert.equal((await fireRules(r._id, AS_OF)).created, 0);
+});
+
+test('nobody decides a case about themselves (403), and the case stays pending', async () => {
+  const { r, s } = await setup();
+  await mkRule({ restaurantId: r._id });
+  await fireRules(r._id, AS_OF);
+  const c = await OpsCase.findOne({});
+  const self = { kind: 'staff', userId: s._id, name: 'Ramesh' };
+  await assert.rejects(decideCase(c._id, { action: 'waive', actor: self, reason: 'mine' }), (e) => e.status === 403);
+  await assert.rejects(decideCase(c._id, { action: 'apply', actor: { ...self, kind: 'group' }, reason: 'mine' }), (e) => e.status === 403);
+  assert.equal((await OpsCase.findById(c._id)).status, 'pending');
+  assert.equal((await decideCase(c._id, { action: 'waive', actor: MGR, reason: 'ok' })).status, 'waived');
+});

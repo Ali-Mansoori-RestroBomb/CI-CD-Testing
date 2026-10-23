@@ -128,6 +128,10 @@ export async function decideCase(caseId, { action, amount, reason, actor } = {})
 
   const c = await OpsCase.findById(caseId).lean();
   if (!c) throw httpError(404, 'Case not found.');
+  // Whatever their power, nobody judges their own pay.
+  if (actor?.userId && c.staffId && String(actor.userId) === String(c.staffId)) {
+    throw httpError(403, 'You cannot decide a case about yourself.');
+  }
   if (c.cooOnly && !CAN_OVERRULE.includes(actor?.kind)) {
     throw httpError(403, 'This case is about an outlet manager; only the owner or the chain can decide it.');
   }
