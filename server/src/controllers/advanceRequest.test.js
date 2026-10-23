@@ -25,6 +25,7 @@ describe('staff app: advance requests', () => {
     core = await import('../services/attendanceMarkCore.service.js');
     await (await import('../models/LedgerLock.js')).default.init();
     await AdvanceRequest.init();
+    await StaffAdjustment.init();
     const auth = await import('./auth.controller.js');
     const staffAppRoutes = (await import('../routes/staffApp.routes.js')).default;
     supertest = (await import('supertest')).default;
@@ -159,7 +160,10 @@ describe('staff app: advance requests', () => {
       await addPerson('mona', { role: 'manager' });
       const r = await ask('asha');
       const both = await Promise.all([post('mona', `team/advance/${r.body._id}/approve`), post('mona', `team/advance/${r.body._id}/approve`)]);
-      assert.deepEqual(both.map((x) => x.status).sort(), [200, 409]);
+      assert.ok(both.some((x) => x.status === 200));
+      assert.ok(both.every((x) => [200, 409].includes(x.status)));
+      assert.equal(await StaffAdjustment.countDocuments({}), 1);
+      // linked now, so a further approve is a plain 409 and still one row
       assert.equal((await post('mona', `team/advance/${r.body._id}/approve`)).status, 409);
       assert.equal(await StaffAdjustment.countDocuments({}), 1);
     });
@@ -173,6 +177,62 @@ describe('staff app: advance requests', () => {
       assert.equal((await AdvanceRequest.findOne({}).lean()).status, 'pending');
       assert.equal(await StaffAdjustment.countDocuments({}), 0);
       assert.equal((await post('mona', `team/advance/${r.body._id}/approve`)).status, 200);
+    });
+
+    test('a link failure leaves a retryable request; the retry links exactly one adjustment', async () => {
+      await addPerson('asha');
+      await addPerson('mona', { role: 'manager' });
+      const r = await ask('asha');
+      const orig = AdvanceRequest.findOneAndUpdate;
+      let blown = false;
+      AdvanceRequest.findOneAndUpdate = function (filter, ...rest) {
+        if (!blown && filter && filter.adjustmentId === null) { blown = true; throw new Error('link boom'); }
+        return orig.call(this, filter, ...rest);
+      };
+      try {
+        const bad = await post('mona', `team/advance/${r.body._id}/approve`);
+        assert.equal(bad.status, 500);
+      } finally { AdvanceRequest.findOneAndUpdate = orig; }
+      assert.equal(await StaffAdjustment.countDocuments({}), 1);
+      let row = await AdvanceRequest.findOne({}).lean();
+      assert.equal(row.status, 'approved');
+      assert.equal(row.adjustmentId, null);
+      assert.equal(await stageOf('asha'), 'approving');
+      // the staff member may already be asking again; the retry must not care
+      assert.equal((await ask('asha', { amount: 500 })).status, 201);
+
+      const retry = await post('mona', `team/advance/${r.body._id}/approve`);
+      assert.equal(retry.status, 200, JSON.stringify(retry.body));
+      assert.equal(await StaffAdjustment.countDocuments({}), 1);
+      row = await AdvanceRequest.findById(r.body._id).lean();
+      assert.equal(String(row.adjustmentId), String((await StaffAdjustment.findOne({}).lean())._id));
+    });
+
+    test('a createAdjustment failure then a retry writes exactly one adjustment', async () => {
+      await addPerson('asha');
+      await addPerson('mona', { role: 'manager' });
+      const r = await ask('asha');
+      const orig = StaffAdjustment.create;
+      StaffAdjustment.create = async () => { throw new Error('create boom'); };
+      try {
+        assert.equal((await post('mona', `team/advance/${r.body._id}/approve`)).status, 500);
+      } finally { StaffAdjustment.create = orig; }
+      assert.equal(await StaffAdjustment.countDocuments({}), 0);
+      assert.equal(await stageOf('asha'), 'approving');
+      assert.equal((await post('mona', `team/advance/${r.body._id}/approve`)).status, 200);
+      assert.equal(await StaffAdjustment.countDocuments({}), 1);
+      assert.equal(await stageOf('asha'), 'waiting_owner');
+    });
+
+    test('a retry cannot be made by the asker, and not once linked', async () => {
+      await addPerson('mona', { role: 'manager' });
+      await addPerson('mo2', { role: 'manager' });
+      const mine = await ask('mona');
+      await AdvanceRequest.updateOne({ _id: mine.body._id }, { $set: { status: 'approved' } });
+      assert.equal((await post('mona', `team/advance/${mine.body._id}/approve`)).status, 403);
+      assert.equal((await post('mo2', `team/advance/${mine.body._id}/approve`)).status, 200);
+      assert.equal((await post('mo2', `team/advance/${mine.body._id}/approve`)).status, 409);
+      assert.equal(await StaffAdjustment.countDocuments({}), 1);
     });
 
     test('reject records the note; the stage is rejected', async () => {

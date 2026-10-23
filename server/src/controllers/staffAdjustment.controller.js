@@ -52,7 +52,7 @@ export class AdjustmentInputError extends Error {
  * staff app's advance approval). `actor` is `{ id, name, role }`: an owner's
  * row lands approved, anyone else's pending, and `recordedBy` is always the actor.
  */
-export async function createAdjustment({ restaurantId, staffId, kind, amount, paymentMode, occurredAt, note, actor }) {
+export async function createAdjustment({ restaurantId, staffId, kind, amount, paymentMode, occurredAt, note, actor, advanceRequestId }) {
   const isOwner = actor?.role === 'owner'; // fails CLOSED on a missing role
 
   if (kind === 'penalty') {
@@ -103,6 +103,7 @@ export async function createAdjustment({ restaurantId, staffId, kind, amount, pa
       occurredAt: occurredAt ? new Date(occurredAt) : now,
       paymentMode,
       note: note ?? '',
+      ...(advanceRequestId ? { advanceRequestId } : {}),
       // No sense queueing a request to the only person who can grant it.
       approval: isOwner
         ? { status: 'approved', by: actor?.id ?? null, byName: actor?.name || '', at: now, note: '' }

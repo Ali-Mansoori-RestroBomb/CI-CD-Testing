@@ -1,6 +1,6 @@
 import mongoose from 'mongoose';
 import AdvanceRequest from '../models/AdvanceRequest.js';
-import StaffAdjustment from '../models/StaffAdjustment.js';
+import StaffAdjustment, { RECORDABLE_PAYMENT_MODES } from '../models/StaffAdjustment.js';
 import Staff from '../models/Staff.js';
 import { createAdjustment, AdjustmentInputError } from '../controllers/staffAdjustment.controller.js';
 import { fail, oid, assertDecidable } from './staffRequestCommon.js';
@@ -15,7 +15,7 @@ export function stageOf(request, adjustment) {
   if (request.status === 'pending') return 'waiting_manager';
   if (request.status === 'rejected') return 'rejected';
   if (request.status === 'cancelled') return 'cancelled';
-  if (!adjustment) return 'waiting_owner';
+  if (!adjustment) return 'approving';   // approved, but the adjustment is not linked yet: the approval did not finish
   if (adjustment.voided?.isVoided) return 'cancelled';
   const a = adjustment.approval?.status;
   if (a === 'approved') return 'approved';
@@ -68,7 +68,7 @@ export async function listForTeam(restaurantId, status = 'pending') {
   const filter = { restaurantId };
   if (status !== 'all') filter.status = status;
   const rows = await AdvanceRequest.find(filter).sort({ createdAt: 1 }).limit(200).lean();
-  const staff = await Staff.find({ _id: { $in: rows.map((r) => r.staffId) } }).select('name').lean();
+  const staff = await Staff.find({ _id: { $in: rows.map((r) => r.staffId) }, restaurantId }).select('name').lean();
   const names = new Map(staff.map((s) => [String(s._id), s.name || '']));
   return (await withStages(restaurantId, rows)).map((r) => ({ ...r, name: names.get(String(r.staffId)) || '' }));
 }
@@ -96,35 +96,51 @@ export async function rejectAdvance(requestId, actor, { restaurantId, note }) {
  * Approve = the manager vouches for it; the owner still confirms the money.
  *
  * The request is claimed FIRST (conditional on pending) so two approvals cannot
- * both reach the ledger. The adjustment is then written as the manager, which
- * makes it a PENDING one for the owner's existing approve/reject. If that write
- * fails the claim is handed back, so the request is not left approved with
- * nothing behind it.
+ * both reach the ledger. The adjustment is then written as the manager (so it is
+ * PENDING for the owner's existing approve/reject), stamped with the request id.
+ * That stamp is unique, so the step is idempotent: if anything after the claim
+ * fails or the process dies, the request stays approved-but-unlinked
+ * (stage `approving`) and approving it again finds or writes the one adjustment
+ * and links it. A retry is allowed only while `adjustmentId` is null.
  */
 export async function approveAdvance(requestId, actor, { restaurantId, paymentMode = 'cash' }) {
-  const req = await loadDecidable({ restaurantId, requestId, actor });
-  const claimed = await AdvanceRequest.findOneAndUpdate(
-    { _id: requestId, restaurantId, status: 'pending' },
-    { $set: { status: 'approved', decidedBy: oid(actor.id), decidedAt: new Date() } },
-    { new: true },
-  ).lean();
-  if (!claimed) throw fail(409, 'This request has already been decided');
-
-  let adjustment;
-  try {
-    adjustment = await createAdjustment({
-      restaurantId, staffId: req.staffId, kind: 'advance', amount: req.amount, paymentMode,
-      note: req.reason ? `Advance request: ${req.reason}` : 'Advance request',
-      actor: { id: actor.id, name: actor.name, role: 'manager' },
-    });
-  } catch (err) {
-    await AdvanceRequest.updateOne(
-      { _id: requestId, restaurantId, status: 'approved', adjustmentId: null },
-      { $set: { status: 'pending', decidedBy: null, decidedAt: null } },
-    );
-    if (err instanceof AdjustmentInputError) throw fail(err.status, err.message);
-    throw err;
+  if (!RECORDABLE_PAYMENT_MODES.includes(paymentMode)) {
+    throw fail(400, `paymentMode must be one of ${RECORDABLE_PAYMENT_MODES.join(', ')}`);
   }
-  const linked = await AdvanceRequest.findByIdAndUpdate(requestId, { $set: { adjustmentId: adjustment._id } }, { new: true }).lean();
+  if (!mongoose.isValidObjectId(requestId)) throw fail(404, 'Not found');
+  const req = await AdvanceRequest.findOne({ _id: requestId, restaurantId }).lean();
+  if (!req) throw fail(404, 'Not found');
+  if (String(req.staffId) === String(actor.id)) throw fail(403, 'Someone else has to decide your own request');
+
+  const retry = req.status === 'approved' && !req.adjustmentId;
+  if (!retry) {
+    if (req.status !== 'pending') throw fail(409, 'This request has already been decided');
+    const claimed = await AdvanceRequest.findOneAndUpdate(
+      { _id: requestId, restaurantId, status: 'pending' },
+      { $set: { status: 'approved', decidedBy: oid(actor.id), decidedAt: new Date() } },
+    ).lean();
+    if (!claimed) throw fail(409, 'This request has already been decided');
+  }
+
+  let adjustment = await StaffAdjustment.findOne({ restaurantId, advanceRequestId: requestId }).lean();
+  if (!adjustment) {
+    try {
+      adjustment = await createAdjustment({
+        restaurantId, staffId: req.staffId, kind: 'advance', amount: req.amount, paymentMode,
+        note: req.reason ? `Advance request: ${req.reason}` : 'Advance request',
+        actor: { id: actor.id, name: actor.name, role: 'manager' }, advanceRequestId: req._id,
+      });
+    } catch (err) {
+      if (err?.code !== 11000) {
+        if (err instanceof AdjustmentInputError) throw fail(err.status, err.message);
+        throw err;
+      }
+      // A concurrent approval wrote it between our read and our insert.
+      adjustment = await StaffAdjustment.findOne({ restaurantId, advanceRequestId: requestId }).lean();
+    }
+  }
+  const linked = await AdvanceRequest.findOneAndUpdate(
+    { _id: requestId, restaurantId, adjustmentId: null }, { $set: { adjustmentId: adjustment._id } }, { new: true },
+  ).lean() || await AdvanceRequest.findById(requestId).lean();
   return { ...linked, stage: 'waiting_owner' };
 }
