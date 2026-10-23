@@ -114,7 +114,8 @@ const NAV_GROUPS = [
     { to: '/hr/people', label: 'People', feature: 'hr', flag: 'hrms', roles: ['owner', 'manager'] },
     { to: '/hr/adjustments', label: 'Adjustments', feature: 'hr', flag: 'hrms', roles: ['owner', 'manager'] },
     // Staff-app leave + advance requests; how an owner decides when the outlet has no manager.
-    { to: '/hr/requests', label: 'Requests', feature: 'hr', flag: 'hrms', roles: ['owner', 'manager'] },
+    // Requests are only raised from the staff app, so it needs flags.staffApp too.
+    { to: '/hr/requests', label: 'Requests', feature: 'hr', flag: ['hrms', 'staffApp'], roles: ['owner', 'manager'] },
     // Owner-only, unlike its three neighbours: the server refuses a manager on
     // every payroll endpoint including the GETs, because each line carries a
     // wage and `hr:view` cannot hide a column.
@@ -230,7 +231,8 @@ export function buildSidebarGroups(restaurant, role, permissions) {
       // Unlike the plan-feature filter above, this does NOT waive itself while
       // `restaurant` is still loading — a flagged-off feature flashing visible
       // for one frame before narrowing is exactly what "ships dark" rules out.
-      .filter((l) => !l.flag || !!restaurant?.flags?.[l.flag])
+      // `flag` may name several per-outlet switches; all of them must be on.
+      .filter((l) => !l.flag || [].concat(l.flag).every((f) => !!restaurant?.flags?.[f]))
       .filter((l) => !(isCafe && l.hideForCafe))
       .filter((l) => !(isCloudKitchen && l.hideForCloudKitchen))
       .filter((l) => !(isQsr && l.hideForQsr))

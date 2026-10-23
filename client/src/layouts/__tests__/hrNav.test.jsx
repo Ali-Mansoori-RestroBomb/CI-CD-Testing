@@ -31,14 +31,15 @@ describe('HR nav links — flag gate', () => {
   });
 
   // CHANGED: payroll joins the module. Owner-only, so the list depends on role.
-  it('shows the owner every HR link once the flag is on', () => {
-    expect(hrLinks(growth({ hrms: true }))).toEqual([
+  // Requests needs flags.staffApp as well (see the Requests describe below).
+  it('shows the owner every HR link once the flags are on', () => {
+    expect(hrLinks(growth({ hrms: true, staffApp: true }))).toEqual([
       '/hr/attendance', '/hr/people', '/hr/adjustments', '/hr/requests', '/hr/payroll',
     ]);
   });
 
   it('shows a manager everything except payroll', () => {
-    expect(hrLinks(growth({ hrms: true }), 'manager')).toEqual([
+    expect(hrLinks(growth({ hrms: true, staffApp: true }), 'manager')).toEqual([
       '/hr/attendance', '/hr/people', '/hr/adjustments', '/hr/requests',
     ]);
   });
@@ -134,5 +135,34 @@ describe('Payroll nav link', () => {
     for (const role of ['owner', 'manager']) {
       expect(landingPathFor(growth({ hrms: true }), role)).toBe(landingPathFor(growth(), role));
     }
+  });
+});
+
+// Requests are raised only from the staff app, so the page is empty — and
+// misleading — on an outlet without it.
+describe('Requests nav link', () => {
+  const growth = (flags) => ({ segment: 'restro', plan: { tier: 'growth', isActive: true }, ...(flags ? { flags } : {}) });
+  const link = (restaurant, role = 'owner') =>
+    buildSidebarGroups(restaurant, role)
+      .flatMap((g) => g.links)
+      .find((l) => l.to === '/hr/requests');
+
+  it('is absent with hrms on but staffApp off', () => {
+    expect(link(growth({ hrms: true }))).toBeUndefined();
+    expect(link(growth({ hrms: true, staffApp: false }), 'manager')).toBeUndefined();
+  });
+
+  it('is absent with staffApp on but hrms off', () => {
+    expect(link(growth({ staffApp: true }))).toBeUndefined();
+  });
+
+  it('appears for owner and manager with both flags on', () => {
+    expect(link(growth({ hrms: true, staffApp: true }))).toBeTruthy();
+    expect(link(growth({ hrms: true, staffApp: true }), 'manager')).toBeTruthy();
+  });
+
+  it('keeps the other HR links when only hrms is on', () => {
+    const tos = buildSidebarGroups(growth({ hrms: true }), 'owner').flatMap((g) => g.links).map((l) => l.to);
+    expect(tos).toEqual(expect.arrayContaining(['/hr/attendance', '/hr/people', '/hr/adjustments', '/hr/payroll']));
   });
 });
