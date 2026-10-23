@@ -10,6 +10,7 @@ import PayRun from '../models/PayRun.js';
 import { timingFor } from './attendanceTiming.service.js';
 import { buildPrefillEntries, isEmployedOn, liveEmployments } from './attendancePrefill.service.js';
 import { computeBalances } from './adjustmentBalance.service.js';
+import { istHhmm } from './selfMarkFence.service.js';
 import OpsProcess from '../models/OpsProcess.js';
 import OpsTask from '../models/OpsTask.js';
 import { materialiseAll } from './opsRun.service.js';
@@ -47,24 +48,54 @@ export function canMarkFrom({ employed, onLeave, marks }) {
   return { in: false, out: false, reason: 'You have already marked in and out today' };
 }
 
+/**
+ * The in/out times a person REALLY has for a day.
+ *
+ * A prefilled register row says `present` with `inTime = dutyStart` for
+ * everyone the moment ANYONE opens the day (a manager's first PATCH, or a
+ * colleague's mark) — that is a plan, not an arrival. So an open day's times
+ * come from the person's accepted marks (first 'in', last 'out'), and a
+ * register time is shown only when it is neither the prefill's value nor a
+ * mark's: that is a time a manager typed. DailyAttendance keeps no per-row edit
+ * marker (`editHistory` is a flat day-level log, and the entry gains no field —
+ * CLAUDE.md, self-marking), so "differs from what prefill and marks would have
+ * written" is the edit signal. A manager who types exactly the duty start is
+ * indistinguishable from the prefill and shows as no time until locked.
+ *
+ * A LOCKED day is the record: its register times are shown as they are.
+ */
+export function recordedTimes({ entry, locked, marks, dutyStart }) {
+  if (locked && entry) return { inTime: entry.inTime ?? null, outTime: entry.outTime ?? null };
+  const accepted = (marks || []).filter((m) => m.accepted)
+    .sort((a, b) => new Date(a.at ?? a.createdAt) - new Date(b.at ?? b.createdAt));
+  const firstIn = accepted.find((m) => m.kind === 'in');
+  const lastOut = [...accepted].reverse().find((m) => m.kind === 'out');
+  const markIn = firstIn ? istHhmm(new Date(firstIn.at ?? firstIn.createdAt)) : null;
+  const markOut = lastOut ? istHhmm(new Date(lastOut.at ?? lastOut.createdAt)) : null;
+  const typed = (v, prefill, fromMark) => v != null && v !== prefill && v !== fromMark;
+  return {
+    inTime: entry && typed(entry.inTime, dutyStart ?? null, markIn) ? entry.inTime : markIn,
+    outTime: entry && typed(entry.outTime, null, markOut) ? entry.outTime : markOut,
+  };
+}
+
 export async function myToday({ restaurantId, staffId, restaurant, ymd }) {
   const date = dateOf(ymd);
   const sid = oid(staffId);
   const [employment, day, leaves, marks] = await Promise.all([
     StaffEmployment.findOne({ restaurantId, staffId: sid }).lean(),
-    DailyAttendance.findOne({ restaurantId, date }).select('entries').lean(),
+    DailyAttendance.findOne({ restaurantId, date }).select('status entries').lean(),
     LeaveRequest.find({ restaurantId, staffId: sid, status: 'approved', fromYmd: { $lte: ymd }, toYmd: { $gte: ymd } }).lean(),
-    AttendanceMark.find({ restaurantId, staffId: sid, date }).select('kind accepted createdAt').lean(),
+    AttendanceMark.find({ restaurantId, staffId: sid, date }).select('kind accepted at createdAt').lean(),
   ]);
   const employed = !!employment && isEmployedOn(employment, date);
   const onLeave = employed && !!leaveCovering(leaves, ymd);
-  const entry = day?.entries?.find((e) => String(e.staffId) === String(sid))
-    || (employed ? buildPrefillEntries([employment], date)[0] : null);
-  const acceptedKinds = new Set(marks.filter((m) => m.accepted).map((m) => m.kind));
-  // A prefilled in-time is the duty start, not an arrival: only show times a mark (or the register) really recorded.
-  const hasRegisterDoc = !!day?.entries?.some((e) => String(e.staffId) === String(sid));
-  const inTime = acceptedKinds.has('in') || hasRegisterDoc ? entry?.inTime ?? null : null;
-  const outTime = acceptedKinds.has('out') || hasRegisterDoc ? entry?.outTime ?? null : null;
+  const registerRow = day?.entries?.find((e) => String(e.staffId) === String(sid)) || null;
+  const entry = registerRow || (employed ? buildPrefillEntries([employment], date)[0] : null);
+  // A prefilled in-time is the duty start, not an arrival (recordedTimes).
+  const { inTime, outTime } = recordedTimes({
+    entry: registerRow, locked: day?.status === 'locked', marks, dutyStart: employment?.dutyStart,
+  });
   return {
     ymd,
     duty: employed && employment.dutyStart ? { start: employment.dutyStart, end: employment.dutyEnd ?? null } : null,
@@ -90,14 +121,21 @@ export async function myAttendance({ restaurantId, staffId, restaurant, month, t
   }
   if (!ymds.length) return { days: [] };
   const sid = oid(staffId);
-  const [employment, docs, leaves] = await Promise.all([
+  const range = { $gte: dateOf(ymds[0]), $lte: dateOf(ymds[ymds.length - 1]) };
+  const [employment, docs, leaves, marks] = await Promise.all([
     StaffEmployment.findOne({ restaurantId, staffId: sid }).lean(),
-    DailyAttendance.find({ restaurantId, date: { $gte: dateOf(ymds[0]), $lte: dateOf(ymds[ymds.length - 1]) } })
-      .select('date status entries').lean(),
+    DailyAttendance.find({ restaurantId, date: range }).select('date status entries').lean(),
     LeaveRequest.find({
       restaurantId, staffId: sid, status: 'approved', fromYmd: { $lte: ymds[ymds.length - 1] }, toYmd: { $gte: ymds[0] },
     }).lean(),
+    AttendanceMark.find({ restaurantId, staffId: sid, date: range, accepted: true }).select('date kind accepted at createdAt').lean(),
   ]);
+  const marksByYmd = new Map();
+  for (const mk of marks) {
+    const k = mk.date.toISOString().slice(0, 10);
+    if (!marksByYmd.has(k)) marksByYmd.set(k, []);
+    marksByYmd.get(k).push(mk);
+  }
   const docByYmd = new Map(docs.map((d) => [d.date.toISOString().slice(0, 10), d]));
   const grace = graceOf(restaurant);
   const days = [];
@@ -114,10 +152,15 @@ export async function myAttendance({ restaurantId, staffId, restaurant, month, t
       continue;
     }
     const e = entry || buildPrefillEntries([employment], date)[0];
+    // No register and no marks: the status is the plan (present / week_off),
+    // the times are unknown — never the prefilled duty start (recordedTimes).
+    const { inTime, outTime } = recordedTimes({
+      entry, locked, marks: marksByYmd.get(ymd) || [], dutyStart: employment?.dutyStart,
+    });
     days.push({
-      ymd, status: e.status, inTime: e.inTime ?? null, outTime: e.outTime ?? null,
+      ymd, status: e.status, inTime, outTime,
       timing: timingFor({
-        inTime: e.inTime, outTime: e.outTime, dutyStart: employment?.dutyStart, dutyEnd: employment?.dutyEnd, graceMinutes: grace,
+        inTime, outTime, dutyStart: employment?.dutyStart, dutyEnd: employment?.dutyEnd, graceMinutes: grace,
       }),
       leaveType: e.leaveType ?? null,
     });
@@ -180,9 +223,9 @@ export async function teamToday({ restaurantId, restaurant, ymd }) {
   const ids = employed.map((e) => e.staffId);
   const [staff, day, leaves, marks] = await Promise.all([
     Staff.find({ _id: { $in: ids } }).select('name role').lean(),
-    DailyAttendance.findOne({ restaurantId, date }).select('entries').lean(),
+    DailyAttendance.findOne({ restaurantId, date }).select('status entries').lean(),
     LeaveRequest.find({ restaurantId, staffId: { $in: ids }, status: 'approved', fromYmd: { $lte: ymd }, toYmd: { $gte: ymd } }).lean(),
-    AttendanceMark.find({ restaurantId, date, staffId: { $in: ids } }).select('staffId kind accepted source createdAt').lean(),
+    AttendanceMark.find({ restaurantId, date, staffId: { $in: ids } }).select('staffId kind accepted source at createdAt').lean(),
   ]);
   const staffById = new Map(staff.map((s) => [String(s._id), s]));
   const grace = graceOf(restaurant);
@@ -192,9 +235,9 @@ export async function teamToday({ restaurantId, restaurant, ymd }) {
     const accepted = mine.filter((m) => m.accepted);
     const entry = day?.entries?.find((e) => String(e.staffId) === key);
     const hasIn = accepted.some((m) => m.kind === 'in');
-    const hasOut = accepted.some((m) => m.kind === 'out');
-    const inTime = hasIn || entry ? entry?.inTime ?? null : null;
-    const outTime = hasOut || entry ? entry?.outTime ?? null : null;
+    const { inTime, outTime } = recordedTimes({
+      entry, locked: day?.status === 'locked', marks: accepted, dutyStart: emp.dutyStart,
+    });
     let status;
     if (leaves.some((l) => String(l.staffId) === key)) status = 'leave';
     else if (!hasIn && Array.isArray(emp.weeklyOff) && emp.weeklyOff.includes(dow)) status = 'week_off';

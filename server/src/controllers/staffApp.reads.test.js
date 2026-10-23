@@ -131,6 +131,66 @@ describe('staff app: my records + team today', () => {
     assert.match(t.canMark.reason, /leave/);
   });
 
+  describe('times are arrivals, never the prefilled duty start (I2)', () => {
+    const todayDate = () => new Date(`${today(new Date())}T00:00:00.000Z`);
+    // A register opened by SOMEONE ELSE's mark: my row is the prefill, inTime = dutyStart.
+    const registerOpenedByOther = (s, other, row = {}) => DailyAttendance.create({
+      restaurantId: rid, date: todayDate(),
+      entries: [
+        { staffId: s._id, status: 'present', inTime: '09:00', outTime: null, ...row },
+        { staffId: other._id, status: 'present', inTime: '08:55', outTime: null },
+      ],
+    });
+
+    test('/me/today: a prefilled row shows no inTime and canMark.in stays true', async () => {
+      const a = await addPerson('asha'); const b = await addPerson('bala');
+      await registerOpenedByOther(a, b);
+      await markAt(b, 'in');
+      const t = (await get(await loginAs('asha'), 'me/today')).body;
+      assert.equal(t.inTime, null);
+      assert.equal(t.outTime, null);
+      assert.equal(t.canMark.in, true);
+    });
+
+    test('/me/today: an accepted mark shows the mark time; a manager-typed time wins', async () => {
+      const a = await addPerson('asha'); const b = await addPerson('bala');
+      const at = new Date(`${today(new Date())}T03:42:00.000Z`); // 09:12 IST
+      await markAt(a, 'in', { at });
+      const tok = await loginAs('asha');
+      assert.equal((await get(tok, 'me/today')).body.inTime, '09:12');
+      await registerOpenedByOther(a, b, { inTime: '09:05' });
+      assert.equal((await get(tok, 'me/today')).body.inTime, '09:05');
+    });
+
+    test('/team/today: a prefilled row is not_in with null time', async () => {
+      const a = await addPerson('asha'); const m = await addPerson('mani', { role: 'manager' });
+      await registerOpenedByOther(a, m);
+      await markAt(m, 'in');
+      const by = Object.fromEntries((await get(await loginAs('mani'), 'team/today')).body.people.map((p) => [p.name, p]));
+      assert.equal(by.asha.status, 'not_in');
+      assert.equal(by.asha.inTime, null);
+      assert.equal(by.asha.outTime, null);
+    });
+
+    test('/me/attendance: a past open day without a register has null times; a locked day keeps the register', async () => {
+      const a = await addPerson('asha', { emp: { joinedOn: new Date('2020-01-01'), weeklyOff: [] } });
+      const t = new Date(`${today(new Date())}T00:00:00.000Z`);
+      const prev = new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth() - 1, 1));
+      const month = prev.toISOString().slice(0, 7);
+      await DailyAttendance.create({
+        restaurantId: rid, date: new Date(`${month}-02T00:00:00.000Z`), status: 'locked',
+        entries: [{ staffId: a._id, status: 'present', inTime: '09:00', outTime: '17:00' }],
+      });
+      const days = (await get(await loginAs('asha'), `me/attendance?month=${month}`)).body.days;
+      const by = Object.fromEntries(days.map((d) => [d.ymd, d]));
+      assert.equal(by[`${month}-01`].status, 'present');
+      assert.equal(by[`${month}-01`].inTime, null);
+      assert.equal(by[`${month}-01`].outTime, null);
+      assert.equal(by[`${month}-02`].inTime, '09:00');
+      assert.equal(by[`${month}-02`].outTime, '17:00');
+    });
+  });
+
   test('/me/ops-score needs the ops flag, not the HR gate', async () => {
     const a = await addPerson('asha');
     const ymd = today(new Date());
