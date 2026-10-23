@@ -8,7 +8,7 @@ import StaffEmployment from '../models/StaffEmployment.js';
 import DailyAttendance from '../models/DailyAttendance.js';
 import { timingFor } from '../services/attendanceTiming.service.js';
 import { businessDateIST } from '../services/drawerClose.service.js';
-import { recordMark, num, CONSENT_VERSION } from '../services/attendanceMarkCore.service.js';
+import { recordMark, num, CONSENT_VERSION, APP_CONSENT_VERSION } from '../services/attendanceMarkCore.service.js';
 import * as reads from '../services/staffAppReads.service.js';
 import * as leave from '../services/leaveRequest.service.js';
 import * as advance from '../services/advanceRequest.service.js';
@@ -160,14 +160,14 @@ export async function markForTeamMember(req, res, next) {
 export async function getConsent(req, res, next) {
   try {
     const employment = await StaffEmployment.findOne({ restaurantId: req.params.restaurantId, staffId: req.user.id })
-      .select('selfConsent.acceptedVersion').lean();
-    res.json({ consentVersion: CONSENT_VERSION, acceptedVersion: employment?.selfConsent?.acceptedVersion ?? null });
+      .select('appConsent.acceptedVersion').lean();
+    res.json({ consentVersion: APP_CONSENT_VERSION, acceptedVersion: employment?.appConsent?.acceptedVersion ?? null });
   } catch (err) { next(err); }
 }
 
 /**
  * POST /:restaurantId/staff-app/consent — record the caller's own acceptance.
- * Same rules as the kiosk's `acceptConsent` (selfMark.controller.js), minus the
+ * Same rules as the kiosk's `acceptConsent` (selfMark.controller.js), but for the APP notice (`appConsent`, never the kiosk's `selfConsent`), minus the
  * body `staffId`: only `req.user.id` can ever be recorded.
  */
 export async function acceptConsent(req, res, next) {
@@ -179,17 +179,17 @@ export async function acceptConsent(req, res, next) {
       return res.status(403).json({ error: 'Self-marking is not switched on for this restaurant' });
     }
     // Recording a stale notice as acceptance of the current one would be fabricated consent.
-    if (String(req.body?.version || '') !== CONSENT_VERSION) {
+    if (String(req.body?.version || '') !== APP_CONSENT_VERSION) {
       return res.status(400).json({ error: STALE_NOTICE });
     }
     const employment = await StaffEmployment.findOne({ restaurantId, staffId: req.user.id }).select('_id').lean();
     if (!employment) return res.status(400).json({ error: 'This person is not set up in HR yet' });
     // Filtered on the version so a bump overwrites a stale acceptance, while re-accepting the same version does not restamp the date.
     await StaffEmployment.updateOne(
-      { _id: employment._id, 'selfConsent.acceptedVersion': { $ne: CONSENT_VERSION } },
-      { $set: { 'selfConsent.acceptedAt': new Date(), 'selfConsent.acceptedVersion': CONSENT_VERSION } },
+      { _id: employment._id, 'appConsent.acceptedVersion': { $ne: APP_CONSENT_VERSION } },
+      { $set: { 'appConsent.acceptedAt': new Date(), 'appConsent.acceptedVersion': APP_CONSENT_VERSION } },
     );
-    res.json({ ok: true, consentVersion: CONSENT_VERSION });
+    res.json({ ok: true, consentVersion: APP_CONSENT_VERSION });
   } catch (err) { next(err); }
 }
 

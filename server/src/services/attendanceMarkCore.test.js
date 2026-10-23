@@ -47,6 +47,7 @@ const person = async () => {
     restaurantId: rid, staffId: s._id, wageBasis: 'monthly', wageAmount: 15000,
     dutyStart: '09:00', dutyEnd: '17:00',
     selfConsent: { acceptedAt: new Date(), acceptedVersion: core.CONSENT_VERSION },
+    appConsent: { acceptedAt: new Date(), acceptedVersion: core.APP_CONSENT_VERSION },
   });
   return s;
 };
@@ -54,7 +55,7 @@ const file = { buffer: Buffer.from('x'), mimetype: 'image/jpeg' };
 const base = (s, over = {}) => ({
   restaurantId: rid, staffId: s._id, kind: 'in', file,
   lat: 12.9716, lng: 77.5946, accuracy: 5,
-  source: 'app', consentVersion: core.CONSENT_VERSION, ...over,
+  source: 'app', consentVersion: (over.source ?? 'app') === 'app' ? core.APP_CONSENT_VERSION : core.CONSENT_VERSION, ...over,
 });
 
 describe('recordMark', () => {
@@ -125,5 +126,39 @@ describe('recordMark', () => {
     assert.equal(row.source, 'manager');
     assert.equal(String(row.markedBy), String(mgr));
     assert.equal(row.reason, 'phone died');
+  });
+
+  describe('consent is per surface', () => {
+    const only = async (s, which) => {
+      const unset = which === 'app' ? { selfConsent: 1 } : { appConsent: 1 };
+      await StaffEmployment.updateOne({ staffId: s._id }, { $unset: unset });
+    };
+    test('the app needs the APP notice: kiosk acceptance alone is refused', async () => {
+      const s = await person();
+      await only(s, 'kiosk');
+      const r = await core.recordMark(base(s));
+      assert.equal(r.status, 400);
+      assert.equal(await AttendanceMark.countDocuments({}), 0);
+    });
+    test('the app refuses a device that showed the kiosk notice', async () => {
+      const s = await person();
+      const r = await core.recordMark(base(s, { consentVersion: core.CONSENT_VERSION }));
+      assert.equal(r.status, 400);
+    });
+    test('the kiosk is unchanged: app acceptance alone does not unlock it', async () => {
+      const s = await person();
+      await only(s, 'app');
+      assert.equal((await core.recordMark(base(s, { source: 'kiosk' }))).status, 400);
+    });
+    test('a manager mark takes either acceptance', async () => {
+      const a = await person(); await only(a, 'app');
+      const k = await person(); await only(k, 'kiosk');
+      assert.equal((await core.recordMark(base(a, { source: 'manager', reason: 'x' }))).body.accepted, true);
+      assert.equal((await core.recordMark(base(k, { source: 'manager', reason: 'x' }))).body.accepted, true);
+    });
+    test('the app version string is its own and the kiosk version is untouched', () => {
+      assert.equal(core.APP_CONSENT_VERSION, 'app-v1');
+      assert.equal(core.CONSENT_VERSION, 'v2');
+    });
   });
 });

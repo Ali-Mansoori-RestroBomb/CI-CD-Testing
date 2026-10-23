@@ -1,4 +1,5 @@
 import axiosInstance from './axiosInstance.js';
+import { compressImage } from '../utils/compressImage.js';
 
 /**
  * Staff-app API. Its own session, NOT the dashboard's: the cookie is the
@@ -23,8 +24,13 @@ const base = () => {
   if (!rid) throw new Error('not_signed_in');
   return `/restaurants/${rid}/staff-app`;
 };
-const get = (path, params) => axiosInstance.get(`${base()}${path}`, { params }).then((r) => r.data);
-const post = (path, body) => axiosInstance.post(`${base()}${path}`, body).then((r) => r.data);
+// Every staff-app request opts out of the dashboard's 401 handling (see axiosInstance.js):
+// an expired app session raises 'staffapp:session-expired' instead.
+const NO_REDIRECT = { skipAuthRedirect: true };
+const get = (path, params) => axiosInstance.get(`${base()}${path}`, { params, ...NO_REDIRECT }).then((r) => r.data);
+const post = (path, body) => axiosInstance.post(`${base()}${path}`, body, NO_REDIRECT).then((r) => r.data);
+
+const opsBase = () => `/restaurants/${loadSession()?.restaurantId}/ops`;
 
 export async function login({ identifier, password }) {
   const { data } = await axiosInstance.post('/auth/login', { email: identifier, password, client: 'staff_app' });
@@ -49,7 +55,7 @@ export const staffApp = {
     form.append('isMock', loc?.isMock ? 'true' : 'false');
     // Explicit, not left to axios: the shared instance defaults to JSON and would flatten the FormData.
     return axiosInstance
-      .post(`${base()}/mark`, form, { headers: { 'Content-Type': 'multipart/form-data' } })
+      .post(`${base()}/mark`, form, { headers: { 'Content-Type': 'multipart/form-data' }, ...NO_REDIRECT })
       .then((r) => r.data);
   },
   today: () => get('/me/today'),
@@ -58,6 +64,20 @@ export const staffApp = {
   payslips: () => get('/me/payslips'),
   opsScore: (days = 30) => get('/me/ops-score', { days }),
   opsToday: () => get('/ops/today'),
+  // The dashboard's own Ops endpoints (api/ops.js), called with the no-redirect flag.
+  ops: {
+    tick: (runId, taskId, body = {}) =>
+      axiosInstance.post(`${opsBase()}/runs/${runId}/entries/${taskId}`, body, NO_REDIRECT).then((r) => r.data),
+    submit: (taskId, body) =>
+      axiosInstance.post(`${opsBase()}/tasks/${taskId}/submit`, body, NO_REDIRECT).then((r) => r.data),
+    uploadPhoto: async (original) => {
+      const fd = new FormData();
+      fd.append('file', await compressImage(original));
+      return axiosInstance
+        .post(`${opsBase()}/photo`, fd, { headers: { 'Content-Type': 'multipart/form-data' }, ...NO_REDIRECT })
+        .then((r) => r.data);
+    },
+  },
   leave: { list: () => get('/me/leave'), apply: (b) => post('/me/leave', b), cancel: (id) => post(`/me/leave/${id}/cancel`) },
   advance: { list: () => get('/me/advance'), ask: (b) => post('/me/advance', b), cancel: (id) => post(`/me/advance/${id}/cancel`) },
 };

@@ -73,6 +73,15 @@ describe('staff app: manager marks a team member', () => {
     return r;
   };
 
+  test('a subject who accepted only the phone notice can be marked by a manager', async () => {
+    const m = await addPerson('mgr', { role: 'manager' });
+    const b = await addPerson('bela', { consent: false });
+    await StaffEmployment.updateOne({ staffId: b._id }, { $set: { appConsent: { acceptedAt: new Date(), acceptedVersion: core.APP_CONSENT_VERSION } } });
+    const res = await markFor(await loginAs('mgr'), String(b._id));
+    assert.equal(res.status, 200);
+    assert.equal(res.body.accepted, true);
+  });
+
   test('a kitchen role is refused', async () => {
     const k = await addPerson('kiran');
     const b = await addPerson('bela');

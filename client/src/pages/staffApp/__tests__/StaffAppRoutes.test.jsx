@@ -39,6 +39,21 @@ describe('StaffAppRoutes', () => {
     expect(await screen.findByRole('button', { name: /sign in/i })).toBeInTheDocument();
   });
 
+  test('a 404 from /me (flag off) says not switched on, not the login form', async () => {
+    api.me.mockRejectedValue({ response: { status: 404 } });
+    tree();
+    expect(await screen.findByText('Not switched on for your outlet')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /sign in/i })).not.toBeInTheDocument();
+  });
+
+  test('a session-expired event shows sign-in over the screen, which stays mounted', async () => {
+    tree();
+    await screen.findByRole('navigation');
+    window.dispatchEvent(new Event('staffapp:session-expired'));
+    expect(await screen.findByRole('button', { name: /sign in/i })).toBeInTheDocument();
+    expect(screen.getByRole('navigation')).toBeInTheDocument();
+  });
+
   test('with no stored outlet it shows sign-in without calling /me', async () => {
     session.loadSession.mockReturnValue(null);
     tree();

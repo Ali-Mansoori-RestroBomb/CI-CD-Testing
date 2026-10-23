@@ -26,6 +26,12 @@ import { isEmployedOn } from './attendancePrefill.service.js';
  *  the notice". Pinned by "'v1' is burned" in selfMark.controller.test.js. */
 export const CONSENT_VERSION = 'v2';
 
+/** The PHONE app's own notice version, accepted and stored separately
+ *  (`StaffEmployment.appConsent`) from the kiosk's `selfConsent`: the kiosk
+ *  notice talks about a shared tablet, the app's about the person's own phone,
+ *  so accepting one is not accepting the other. */
+export const APP_CONSENT_VERSION = 'app-v1';
+
 /** Seam for tests. Production always uses the real object store; the node:test
  *  runner has no module mocking, so the uploader is injectable instead. */
 let uploader = putPublicObject;
@@ -147,7 +153,15 @@ export async function recordMark({
   // The comparison is `!== CONSENT_VERSION`, not a truthiness test: a
   // person who accepted v1 has not accepted v2, and a version bump must
   // re-prompt rather than ride on the old acceptance.
-  if (employment.selfConsent?.acceptedVersion !== CONSENT_VERSION) {
+  //
+  // Which acceptance counts depends on who is holding the camera. The person's
+  // own phone (`source: 'app'`) needs the APP notice; a kiosk needs the kiosk
+  // notice; a manager marking on someone's behalf takes either, at its
+  // current version.
+  const kioskOk = employment.selfConsent?.acceptedVersion === CONSENT_VERSION;
+  const appOk = employment.appConsent?.acceptedVersion === APP_CONSENT_VERSION;
+  const consented = source === 'app' ? appOk : source === 'manager' ? (appOk || kioskOk) : kioskOk;
+  if (!consented) {
     return {
       status: 400,
       body: { error: consentError },
@@ -156,7 +170,11 @@ export async function recordMark({
   // And the notice the DEVICE showed must be the notice the server is on. A
   // stale bundle could otherwise mark someone under wording it never
   // displayed, once a second device had accepted the new version for them.
-  if (String(consentVersion || '') !== CONSENT_VERSION) {
+  const shown = String(consentVersion || '');
+  const shownOk = source === 'app' ? shown === APP_CONSENT_VERSION
+    : source === 'manager' ? (shown === CONSENT_VERSION || shown === APP_CONSENT_VERSION)
+      : shown === CONSENT_VERSION;
+  if (!shownOk) {
     return {
       status: 400,
       body: { error: staleNoticeError },

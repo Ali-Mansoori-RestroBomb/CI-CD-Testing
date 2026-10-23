@@ -7,6 +7,8 @@ import { matchQueueable, queueWrite } from '../services/offlineOutbox.js';
 import { kdsDeviceSession } from '../utils/kdsDeviceToken.js';
 import { apiBaseUrl, isHubOrigin } from '../services/hubOrigin.js';
 
+export const STAFF_APP_SESSION_EXPIRED = 'staffapp:session-expired';
+
 const BUILT_IN_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1';
 const baseURL = apiBaseUrl(BUILT_IN_BASE);
 
@@ -52,8 +54,6 @@ const AUTH_ANSWER_401 = [
   '/auth/reset-password',
   '/auth/me',
   '/sessions/logout',
-  // The staff app has its own sign-in; a dead session there shows ITS login, never the dashboard's.
-  '/staff-app/',
 ];
 
 export const isAuthAnswer401 = (url = '') => AUTH_ANSWER_401.some((p) => url.includes(p));
@@ -151,7 +151,13 @@ axiosInstance.interceptors.response.use(
 
     // Real 401 (server reachable, session invalid) → log out. Never on a network
     // error: offline must not force a logout.
-    if (err.response?.status === 401 && !isAuthAnswer401(url)) {
+    // The staff app has its own sign-in. Its requests carry `skipAuthRedirect`: a dead
+    // session there must raise the app's own "sign in again" state, never log the
+    // dashboard store out and hard-navigate to /login (which would drop a half-typed
+    // note or a photo already taken).
+    if (err.response?.status === 401 && cfg.skipAuthRedirect) {
+      window.dispatchEvent(new Event(STAFF_APP_SESSION_EXPIRED));
+    } else if (err.response?.status === 401 && !isAuthAnswer401(url)) {
       /**
        * A kitchen screen has nobody to log in and no login to go back to, so it is
        * never sent to one — a login form above a kitchen pass reads as a crash.

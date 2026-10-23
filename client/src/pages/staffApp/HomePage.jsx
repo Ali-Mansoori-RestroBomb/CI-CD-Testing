@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { staffApp, serverError } from '../../api/staffApp.js';
 import { getLocation } from '../../services/nativeBridge.js';
 import SelfieCapture from '../kiosk/SelfieCapture';
-import ConsentNotice from '../kiosk/ConsentNotice';
+import AppConsentNotice from './AppConsentNotice.jsx';
 import { useStaffSession } from './StaffSessionContext.js';
 import NotSwitchedOn from './NotSwitchedOn.jsx';
 
@@ -73,15 +73,10 @@ export default function HomePage() {
   async function submit(blob) {
     setBusy(true);
     setCaptureError('');
-    let loc;
-    try {
-      loc = await getLocation();
-    } catch {
-      setStep(null);
-      setMessage('Turn on location and try again');
-      setBusy(false);
-      return;
-    }
+    // No fix still posts, with no coordinates: the server records the attempt as
+    // `no_location` (and refuses it), which is the evidence a blocked attempt leaves.
+    let loc = null;
+    try { loc = await getLocation(); } catch { /* recorded server-side as no_location */ }
     try {
       // A mock fix is posted anyway: the server keeps the attempt as evidence and refuses it.
       const result = await staffApp.mark({ kind: step.kind, blob, loc, consentVersion: step.version });
@@ -98,7 +93,7 @@ export default function HomePage() {
   if (step?.phase === 'consent') {
     return (
       <div className="p-4">
-        <ConsentNotice name={me.name || 'You'} busy={busy} error={captureError} onAccept={accept} onDecline={() => setStep(null)} />
+        <AppConsentNotice name={me.name || 'You'} busy={busy} error={captureError} onAccept={accept} onDecline={() => setStep(null)} />
       </div>
     );
   }

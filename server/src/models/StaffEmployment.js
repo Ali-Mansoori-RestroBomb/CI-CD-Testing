@@ -83,6 +83,11 @@ const StaffEmploymentSchema = new Schema(
       acceptedAt: { type: Date, default: null },
       acceptedVersion: { type: String, default: null },
     },
+    /** The staff PHONE app's own notice (APP_CONSENT_VERSION), kept apart from the kiosk's `selfConsent`. */
+    appConsent: {
+      acceptedAt: { type: Date, default: null },
+      acceptedVersion: { type: String, default: null },
+    },
     /**
      * The person's name, copied here at the moment their `Staff` login is
      * hard-deleted (staff.controller.js:remove). Their attendance rows and pay

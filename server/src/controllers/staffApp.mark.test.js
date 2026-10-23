@@ -60,7 +60,7 @@ describe('staff app: self mark + self consent', () => {
     await StaffEmployment.create({
       restaurantId: rid, staffId: s._id, wageBasis: 'monthly', wageAmount: 15000,
       dutyStart: '09:00', dutyEnd: '17:00',
-      ...(consent ? { selfConsent: { acceptedAt: new Date(), acceptedVersion: core.CONSENT_VERSION } } : {}),
+      ...(consent ? { appConsent: { acceptedAt: new Date(), acceptedVersion: core.APP_CONSENT_VERSION } } : {}),
       ...emp,
     });
     return s;
@@ -70,7 +70,7 @@ describe('staff app: self mark + self consent', () => {
   const url = (p, id = rid) => `/api/v1/restaurants/${id}/staff-app/${p}`;
   const mark = (token, fields = {}, { file = true, id = rid } = {}) => {
     let r = supertest(app).post(url('mark', id)).set('Authorization', `Bearer ${token}`);
-    const f = { kind: 'in', ...AT, consentVersion: core.CONSENT_VERSION, ...fields };
+    const f = { kind: 'in', ...AT, consentVersion: core.APP_CONSENT_VERSION, ...fields };
     for (const [k, v] of Object.entries(f)) r = r.field(k, String(v));
     if (file) r = r.attach('selfie', JPEG, { filename: 's.jpg', contentType: 'image/jpeg' });
     return r;
@@ -133,6 +133,8 @@ describe('staff app: self mark + self consent', () => {
   test('a mock location is refused', async () => {
     await addPerson('asha');
     const res = await mark(await loginAs('asha'), { isMock: 'true' });
+    // 200, not 4xx: every refusal verdict is a normal answer the app renders (client copy depends on it).
+    assert.equal(res.status, 200);
     assert.equal(res.body.accepted, false);
     assert.equal(res.body.verdict, 'mock_location');
   });
@@ -140,8 +142,10 @@ describe('staff app: self mark + self consent', () => {
   test('no location fix is refused (the app requires one)', async () => {
     await addPerson('asha');
     const res = await mark(await loginAs('asha'), { lat: '', lng: '' });
+    assert.equal(res.status, 200);
     assert.equal(res.body.accepted, false);
     assert.equal(res.body.verdict, 'no_location');
+    assert.equal(await AttendanceMark.countDocuments({ accepted: false, verdict: 'no_location' }), 1);
   });
 
   test('stale notice version gets the app copy; no consent is refused', async () => {
@@ -154,6 +158,19 @@ describe('staff app: self mark + self consent', () => {
     const none = await mark(await loginAs('bela'));
     assert.equal(none.status, 400);
     assert.match(none.body.error, /not accepted/);
+  });
+
+  test('the kiosk notice does not unlock the phone, and a mark never writes consent', async () => {
+    const a = await addPerson('asha', { consent: false });
+    await StaffEmployment.updateOne({ staffId: a._id }, { $set: { selfConsent: { acceptedAt: new Date(), acceptedVersion: core.CONSENT_VERSION } } });
+    const t = await loginAs('asha');
+    const kioskVersion = await mark(t, { consentVersion: core.CONSENT_VERSION });
+    assert.equal(kioskVersion.status, 400);
+    const noAppConsent = await mark(t);
+    assert.equal(noAppConsent.status, 400);
+    assert.match(noAppConsent.body.error, /not accepted/);
+    const e = await StaffEmployment.findOne({ staffId: a._id }).lean();
+    assert.ok(!e.appConsent?.acceptedVersion);
   });
 
   test('self-marking switched off in settings is refused with 403', async () => {
@@ -182,7 +199,7 @@ describe('staff app: self mark + self consent', () => {
     const b = await addPerson('bela', { consent: false });
     const t = await loginAs('asha');
     const g0 = await supertest(app).get(url('consent')).set('Authorization', `Bearer ${t}`);
-    assert.deepEqual(g0.body, { consentVersion: core.CONSENT_VERSION, acceptedVersion: null });
+    assert.deepEqual(g0.body, { consentVersion: core.APP_CONSENT_VERSION, acceptedVersion: null });
 
     const bad = await supertest(app).post(url('consent')).set('Authorization', `Bearer ${t}`)
       .send({ version: 'v0', staffId: String(b._id) });
@@ -190,14 +207,15 @@ describe('staff app: self mark + self consent', () => {
     assert.equal(bad.body.error, 'Your app is showing an out-of-date notice — close and reopen it');
 
     const ok = await supertest(app).post(url('consent')).set('Authorization', `Bearer ${t}`)
-      .send({ version: core.CONSENT_VERSION, staffId: String(b._id) });
+      .send({ version: core.APP_CONSENT_VERSION, staffId: String(b._id) });
     assert.equal(ok.status, 200);
     const ea = await StaffEmployment.findOne({ staffId: a._id }).lean();
     const eb = await StaffEmployment.findOne({ staffId: b._id }).lean();
-    assert.equal(ea.selfConsent.acceptedVersion, core.CONSENT_VERSION);
-    assert.ok(!eb.selfConsent?.acceptedVersion);
+    assert.equal(ea.appConsent.acceptedVersion, core.APP_CONSENT_VERSION);
+    assert.ok(!eb.appConsent?.acceptedVersion);
+    assert.ok(!ea.selfConsent?.acceptedVersion, 'the kiosk notice is never touched');
     const g1 = await supertest(app).get(url('consent')).set('Authorization', `Bearer ${t}`);
-    assert.equal(g1.body.acceptedVersion, core.CONSENT_VERSION);
+    assert.equal(g1.body.acceptedVersion, core.APP_CONSENT_VERSION);
   });
 
   test('rate limit: 20 per minute per session, 21st is 429; another session is unaffected', async () => {

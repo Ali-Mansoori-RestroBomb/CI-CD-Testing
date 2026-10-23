@@ -41,7 +41,7 @@ describe('HomePage', () => {
     await tapMarkIn();
     expect(await screen.findByText(/before you mark/i)).toBeInTheDocument();
     expect(screen.queryByTestId('camera')).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: /i agree/i }));
+    await userEvent.click(screen.getByRole('button', { name: 'Accept' }));
     expect(api.acceptConsent).toHaveBeenCalledWith('v2');
     expect(await screen.findByTestId('camera')).toBeInTheDocument();
   });
@@ -84,12 +84,23 @@ describe('HomePage', () => {
     expect(await screen.findByText("You're 213 m from the shop — marks only work at the shop")).toBeInTheDocument();
   });
 
-  test('no location fix: asks to turn location on and posts nothing', async () => {
+  test('no location fix still posts, with no coordinates, so the server records the attempt', async () => {
     bridge.getLocation.mockRejectedValue(new Error('denied'));
+    api.mark.mockResolvedValue({ accepted: false, verdict: 'no_location', distanceMeters: null, kind: 'in' });
     await tapMarkIn();
     await userEvent.click(await screen.findByText('shoot'));
     expect(await screen.findByText('Turn on location and try again')).toBeInTheDocument();
-    expect(api.mark).not.toHaveBeenCalled();
+    expect(api.mark).toHaveBeenCalledWith(expect.objectContaining({ loc: null }));
+  });
+
+  test('the consent screen is the phone notice, not the kiosk one', async () => {
+    api.consent.mockResolvedValue({ consentVersion: 'app-v1', acceptedVersion: null });
+    await tapMarkIn();
+    expect(await screen.findByText(/this phone's camera/)).toBeInTheDocument();
+    expect(screen.getByText(/photos are deleted after 90 days/i)).toBeInTheDocument();
+    expect(screen.getByText(/your manager and the owner/i)).toBeInTheDocument();
+    expect(screen.queryByText(/this tablet/i)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Not now' })).toBeInTheDocument();
   });
 
   test('hr switched off says so and offers no mark button', async () => {

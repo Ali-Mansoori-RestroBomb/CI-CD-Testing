@@ -1,10 +1,14 @@
 import { describe, test, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { withSession } from './helpers.jsx';
 
-const { api } = vi.hoisted(() => ({ api: { opsToday: vi.fn(), opsScore: vi.fn() } }));
-vi.mock('../../../api/staffApp.js', async (orig) => ({ ...(await orig()), staffApp: api, loadSession: () => ({ restaurantId: 'r1' }) }));
-vi.mock('../../../api/ops.js', () => ({ tickOpsEntry: vi.fn(), uploadOpsPhoto: vi.fn(), submitOpsTask: vi.fn() }));
+const { api, cam } = vi.hoisted(() => ({
+  api: { opsToday: vi.fn(), opsScore: vi.fn(), ops: { tick: vi.fn(), submit: vi.fn(), uploadPhoto: vi.fn() } },
+  cam: { props: null },
+}));
+vi.mock('../../../api/staffApp.js', async (orig) => ({ ...(await orig()), staffApp: api }));
+vi.mock('../../kiosk/SelfieCapture', () => ({ default: (p) => { cam.props = p; return <div data-testid="camera" />; } }));
 
 import MyOpsPage from '../MyOpsPage.jsx';
 
@@ -25,5 +29,20 @@ describe('MyOpsPage', () => {
     expect(screen.getByText('Clean the fryer')).toBeInTheDocument();
     expect(screen.getByText(/Photo was blurry/)).toBeInTheDocument();
     expect(screen.getByText(/96%/)).toBeInTheDocument();
+  });
+
+  test('photo proof opens the REAR camera', async () => {
+    api.opsToday.mockResolvedValue({ date: 'd', checklist: [{ runId: 'r', taskId: 't', label: 'Shelf', category: 'x', dueBy: '', requiresPhoto: true, requiresNote: false, done: false, photoUrls: [] }], tasks: [] });
+    render(withSession(<MyOpsPage />));
+    await userEvent.click(await screen.findByRole('button', { name: /take photo/i }));
+    expect(await screen.findByTestId('camera')).toBeInTheDocument();
+    expect(cam.props.facingMode).toBe('environment');
+  });
+
+  test('ticks go through the staff-app wrapper', async () => {
+    api.ops.tick.mockResolvedValue({});
+    render(withSession(<MyOpsPage />));
+    await userEvent.click(await screen.findByRole('button', { name: 'Mark done' }));
+    expect(api.ops.tick).toHaveBeenCalledWith('r', 't', {});
   });
 });

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
-import axiosInstance from '../../api/axiosInstance.js';
+import axiosInstance, { STAFF_APP_SESSION_EXPIRED } from '../../api/axiosInstance.js';
 import { staffApp, loadSession, clearSession } from '../../api/staffApp.js';
 import { registerPush } from '../../services/nativeBridge.js';
 import { StaffSessionContext } from './StaffSessionContext.js';
@@ -11,6 +11,7 @@ import MyOpsPage from './MyOpsPage.jsx';
 import RecordsPage from './RecordsPage.jsx';
 import RequestsPage from './RequestsPage.jsx';
 import TeamPlaceholder from './TeamPlaceholder.jsx';
+import NotSwitchedOn from './NotSwitchedOn.jsx';
 
 /**
  * /staff-app/* — the screens the Android shell loads. Outside the dashboard
@@ -21,16 +22,29 @@ import TeamPlaceholder from './TeamPlaceholder.jsx';
 export default function StaffAppRoutes() {
   const [state, setState] = useState({ phase: 'loading', me: null });
 
+  const [expired, setExpired] = useState(false);
+  // A request made while signed in came back 401: ask for the password over the top of the
+  // screen, which stays mounted underneath so nothing typed is lost.
+  useEffect(() => {
+    const on = () => setExpired(true);
+    window.addEventListener(STAFF_APP_SESSION_EXPIRED, on);
+    return () => window.removeEventListener(STAFF_APP_SESSION_EXPIRED, on);
+  }, []);
+
+
   const load = useCallback(async () => {
     if (!loadSession()?.restaurantId) { setState({ phase: 'login', me: null }); return; }
     try {
       const me = await staffApp.me();
+      setExpired(false);
       setState({ phase: 'ready', me });
       registerPush(staffApp.registerDevice);
     } catch (err) {
       const status = err?.response?.status;
-      // Only a refused session means "sign in"; a network drop must not throw away a 30-day login.
-      setState(status === 401 || status === 403 || status === 404 ? { phase: 'login', me: null } : { phase: 'error', me: null });
+      // 401/403 mean "sign in". 404 is the staff-app flag being off for this outlet: a login form
+      // would loop (sign in, 404, sign in). A network drop must not throw away a 30-day login.
+      if (status === 404) setState({ phase: 'off', me: null });
+      else setState(status === 401 || status === 403 ? { phase: 'login', me: null } : { phase: 'error', me: null });
     }
   }, []);
 
@@ -42,6 +56,7 @@ export default function StaffAppRoutes() {
     setState({ phase: 'login', me: null });
   }, []);
 
+  if (state.phase === 'off') return <NotSwitchedOn />;
   if (state.phase === 'loading') return <p className="p-6 text-slate-500">Loading…</p>;
   if (state.phase === 'login') return <StaffAppLogin onSignedIn={() => { setState({ phase: 'loading', me: null }); load(); }} />;
   if (state.phase === 'error') {
@@ -56,6 +71,12 @@ export default function StaffAppRoutes() {
   const { me } = state;
   return (
     <StaffSessionContext.Provider value={{ me, signOut }}>
+      {expired && state.phase === 'ready' && (
+        <div className="fixed inset-0 z-50 overflow-auto bg-slate-50">
+          <p className="px-6 pt-6 text-center text-slate-700">Sign in again to carry on. Nothing you typed is lost.</p>
+          <StaffAppLogin onSignedIn={() => setExpired(false)} />
+        </div>
+      )}
       <Routes>
         <Route element={<StaffAppLayout />}>
           <Route index element={<HomePage />} />

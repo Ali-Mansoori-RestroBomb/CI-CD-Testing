@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { staffApp, loadSession, serverError } from '../../api/staffApp.js';
-import { tickOpsEntry, uploadOpsPhoto, submitOpsTask } from '../../api/ops.js';
+import { staffApp, serverError } from '../../api/staffApp.js';
 import SelfieCapture from '../kiosk/SelfieCapture';
-import { useStaffSession } from './StaffSessionContext.js';
 
 /**
  * The tick / submit endpoints are the dashboard's own (api/ops.js); only the
@@ -13,8 +11,6 @@ const asFile = (blob) => new File([blob], 'proof.jpg', { type: 'image/jpeg' });
 const DONE_STATES = ['submitted', 'accepted'];
 
 export default function MyOpsPage() {
-  const { me } = useStaffSession();
-  const rid = loadSession()?.restaurantId;
   const [data, setData] = useState(null);
   const [score, setScore] = useState(null);
   const [error, setError] = useState('');
@@ -35,21 +31,21 @@ export default function MyOpsPage() {
     try { await fn(); await load(); } catch (err) { setError(serverError(err, 'Could not save that — try again')); } finally { setBusyKey(''); }
   }
 
-  const tick = (e, body = {}) => finish(`e${e.taskId}`, () => tickOpsEntry(rid, e.runId, e.taskId, body));
-  const submitTask = (t, body = {}) => finish(`t${t._id}`, () => submitOpsTask(rid, t._id, body));
+  const tick = (e, body = {}) => finish(`e${e.taskId}`, () => staffApp.ops.tick(e.runId, e.taskId, body));
+  const submitTask = (t, body = {}) => finish(`t${t._id}`, () => staffApp.ops.submit(t._id, body));
 
   async function onPhoto(blob) {
     const { kind, item } = camera;
     setCamera(null);
-    const upload = async () => ({ photoUrls: [(await uploadOpsPhoto(rid, asFile(blob))).url] });
-    if (kind === 'entry') await finish(`e${item.taskId}`, async () => tickOpsEntry(rid, item.runId, item.taskId, await upload()));
-    else await finish(`t${item._id}`, async () => submitOpsTask(rid, item._id, { note: (notes[item._id] || '').trim(), ...(await upload()) }));
+    const upload = async () => ({ photoUrls: [(await staffApp.ops.uploadPhoto(asFile(blob))).url] });
+    if (kind === 'entry') await finish(`e${item.taskId}`, async () => staffApp.ops.tick(item.runId, item.taskId, await upload()));
+    else await finish(`t${item._id}`, async () => staffApp.ops.submit(item._id, { note: (notes[item._id] || '').trim(), ...(await upload()) }));
   }
 
   if (camera) {
     return (
       <div className="p-4">
-        <SelfieCapture title="Take the proof photo" busy={false} onCapture={onPhoto} onCancel={() => setCamera(null)} />
+        <SelfieCapture title="Take the proof photo" facingMode="environment" busy={false} onCapture={onPhoto} onCancel={() => setCamera(null)} />
       </div>
     );
   }

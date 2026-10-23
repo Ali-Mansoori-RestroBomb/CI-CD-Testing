@@ -8,7 +8,11 @@ const STAGE_COPY = {
   waiting_manager: 'Waiting for your manager', approving: 'Approved — finishing up', waiting_owner: 'Waiting for the owner',
   approved: 'Approved', rejected: 'Rejected', cancelled: 'Cancelled',
 };
-const todayYmd = () => new Date().toISOString().slice(0, 10);
+// Local date parts: toISOString() is UTC and names the wrong day for the first hours of an IST morning.
+const todayYmd = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
 
 const field = 'mt-1 w-full rounded-lg border border-slate-300 px-3 py-2';
 
