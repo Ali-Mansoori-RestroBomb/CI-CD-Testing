@@ -216,7 +216,7 @@ function taskToPayload(t, i) {
  *  `taskToPayload` is: nothing this component doesn't recognise rides along
  *  by accident. */
 function categoryToPayload(c) {
-  return { key: c.key, label: c.label, order: c.order };
+  return { key: c.key, label: c.label, order: c.order, dueBy: c.dueBy || '' };
 }
 
 function newTask(order, category) {

@@ -535,3 +535,55 @@ test('createProcess persists the categories sent in the body, not the schema def
   // would not catch it. Pin the actual keys.
   assert.deepEqual(saved.categories.map((c) => c.key).sort(), ['prep', 'service']);
 });
+
+// --- Task 11: optional due-by time per category ------------------------------
+
+test('a category due-by time is saved, reloaded, and cleared by a blank', async () => {
+  const p = await makeBaseProcess();
+  const withTime = BASE_CATEGORIES.map((c) => (c.key === 'opening' ? { ...c, dueBy: '10:00' } : c));
+  const res = mockRes();
+  await updateProcess(req({
+    params: { restaurantId: String(RID), pid: String(p._id) },
+    body: { categories: withTime },
+  }), res, boom);
+  assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+  const reloaded = await OpsProcess.findById(p._id);
+  assert.equal(reloaded.categories.find((c) => c.key === 'opening').dueBy, '10:00');
+  assert.equal(reloaded.categories.find((c) => c.key === 'closing').dueBy, '');
+
+  const cleared = mockRes();
+  await updateProcess(req({
+    params: { restaurantId: String(RID), pid: String(p._id) },
+    body: { categories: BASE_CATEGORIES.map((c) => (c.key === 'opening' ? { ...c, dueBy: '' } : c)) },
+  }), cleared, boom);
+  assert.equal(cleared.statusCode, 200);
+  assert.equal((await OpsProcess.findById(p._id)).categories.find((c) => c.key === 'opening').dueBy, '');
+});
+
+test('an invalid due-by time is refused with a plain message and nothing is saved', async () => {
+  const p = await makeBaseProcess();
+  for (const bad of ['25:00', '9:30', 'noon', '10:60']) {
+    const res = mockRes();
+    await updateProcess(req({
+      params: { restaurantId: String(RID), pid: String(p._id) },
+      body: { categories: BASE_CATEGORIES.map((c) => (c.key === 'opening' ? { ...c, dueBy: bad } : c)) },
+    }), res, boom);
+    assert.equal(res.statusCode, 400, bad);
+    assert.equal(res.body.error, 'Use a time like 09:30', bad);
+  }
+  assert.equal((await OpsProcess.findById(p._id)).categories.find((c) => c.key === 'opening').dueBy, '');
+});
+
+test('createProcess also refuses an invalid due-by time', async () => {
+  const res = mockRes();
+  await createProcess(req({
+    body: {
+      name: 'X',
+      categories: [{ key: 'prep', label: 'Prep', order: 0, dueBy: '25:00' }],
+      tasks: [{ label: 'Chop', category: 'prep', recurrence: { kind: 'daily' } }],
+    },
+  }), res, boom);
+  assert.equal(res.statusCode, 400);
+  assert.equal(res.body.error, 'Use a time like 09:30');
+  assert.equal(await OpsProcess.countDocuments({}), 0);
+});
