@@ -2,11 +2,13 @@ import mongoose from 'mongoose';
 
 const { Schema } = mongoose;
 
+/** Where the tap came from. `manager` is a correction entered on someone's behalf. */
+export const MARK_SOURCES = ['kiosk', 'app', 'manager'];
 export const MARK_KINDS = ['in', 'out'];
 /** What the fence decided. `no_location` is ACCEPTED and flagged — an absent
  *  fix cannot prove someone is outside, and a GPS failure must not stop a
  *  person who turned up from being paid. */
-export const MARK_VERDICTS = ['ok', 'outside_fence', 'no_location'];
+export const MARK_VERDICTS = ['ok', 'outside_fence', 'no_location', 'mock_location'];
 
 /**
  * One row per tap of a kiosk. APPEND-ONLY: never updated, never deleted.
@@ -51,6 +53,13 @@ const AttendanceMarkSchema = new Schema(
     accepted: { type: Boolean, required: true },
 
     deviceId: { type: String, default: '' },
+
+    source: { type: String, enum: MARK_SOURCES, default: 'kiosk' },
+    /** The manager who entered it, when `source` is 'manager'. */
+    markedBy: { type: Schema.Types.ObjectId, ref: 'Staff', default: null },
+    reason: { type: String, default: '' },
+    /** The phone reported a mock-location provider. */
+    mock: { type: Boolean, default: false },
   },
   { timestamps: { createdAt: true, updatedAt: false } }
 );

@@ -707,6 +707,8 @@ const RestaurantSchema = new Schema(
         // `distance - accuracy > fenceMeters`, that is a fence which accepts a
         // mark from the next town while still reading as switched on.
         fenceMeters: { type: Number, default: 10, min: 1, max: 200 },
+        // Minutes after dutyStart before a staff-app mark counts as late.
+        graceMinutes: { type: Number, default: 10, min: 0, max: 60 },
       },
 
       /**
@@ -1165,6 +1167,9 @@ const RestaurantSchema = new Schema(
        *  nothing until this is switched on for it. New feature, ships dark,
        *  Sip & Kush first; see src/scripts/set-store-flag.js. */
       hrms: { type: Boolean, default: false },
+      /** Staff phone app: self attendance, Ops, leave/advance requests. Stacks on
+       *  top of `hrms`. New feature, ships dark. */
+      staffApp: { type: Boolean, default: false },
       unifiedInventory: { type: Boolean, default: false },
       unifiedInventoryPage: { type: Boolean, default: false },
       spotMapOrdering: { type: Boolean, default: false },
