@@ -1,6 +1,6 @@
 import StaffEmployment from '../models/StaffEmployment.js';
 import DailyAttendance from '../models/DailyAttendance.js';
-import { buildPrefillEntries, liveEmployments, createRegister } from './attendancePrefill.service.js';
+import { buildPrefillEntries, liveEmployments, createRegister, loadApprovedLeave } from './attendancePrefill.service.js';
 import { istHhmm } from './selfMarkFence.service.js';
 
 /**
@@ -56,7 +56,7 @@ export async function applyMarkToRegister({ restaurantId, staffId, date, kind, a
     // a row appears, nothing is ever removed.
     const employment = await StaffEmployment.findOne({ restaurantId, staffId }).lean();
     if (!employment) return { applied: false, reason: 'not_employed' };
-    doc.entries.push(...buildPrefillEntries([employment], date));
+    doc.entries.push(...buildPrefillEntries([employment], date, await loadApprovedLeave(restaurantId, date)));
     entry = doc.entries.find((e) => String(e.staffId) === String(staffId));
     if (!entry) return { applied: false, reason: 'not_employed' };
   }

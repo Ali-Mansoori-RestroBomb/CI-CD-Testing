@@ -1,4 +1,5 @@
 import Staff from '../models/Staff.js';
+import { REQUEST_STATUSES } from '../models/LeaveRequest.js';
 import { getRestaurantPlan } from '../services/authCache.js';
 import { hasPlanFeature } from '../config/plans.js';
 import mongoose from 'mongoose';
@@ -9,6 +10,7 @@ import { timingFor } from '../services/attendanceTiming.service.js';
 import { businessDateIST } from '../services/drawerClose.service.js';
 import { recordMark, num, CONSENT_VERSION } from '../services/attendanceMarkCore.service.js';
 import * as reads from '../services/staffAppReads.service.js';
+import * as leave from '../services/leaveRequest.service.js';
 import { generatePayslipPdf } from '../services/payslip.service.js';
 
 const DEFAULT_GRACE_MINUTES = 10;
@@ -242,4 +244,58 @@ export async function myOpsScore(req, res, next) {
 
 export async function teamToday(req, res, next) {
   try { res.json(await reads.teamToday(readCtx(req))); } catch (err) { next(err); }
+}
+
+// ---- Leave requests: the applicant is always req.user.id; a staffId in the body is never read. ----
+
+/** Service errors carry { status, body }; anything else is a real bug. */
+const leaveErr = (res, next) => (err) => (err.status && err.body ? res.status(err.status).json(err.body) : next(err));
+
+export async function applyLeave(req, res, next) {
+  try {
+    const { fromYmd, toYmd, leaveType, reason } = req.body || {};
+    const row = await leave.createLeaveRequest({
+      restaurantId: req.params.restaurantId, staffId: req.user.id, fromYmd, toYmd, leaveType, reason,
+    });
+    res.status(201).json(row);
+  } catch (err) { leaveErr(res, next)(err); }
+}
+
+export async function myLeave(req, res, next) {
+  try { res.json(await leave.listMine(req.params.restaurantId, req.user.id)); } catch (err) { next(err); }
+}
+
+export async function cancelLeave(req, res, next) {
+  try {
+    res.json(await leave.cancelMine({ restaurantId: req.params.restaurantId, staffId: req.user.id, requestId: req.params.id }));
+  } catch (err) { leaveErr(res, next)(err); }
+}
+
+export async function teamLeave(req, res, next) {
+  try {
+    const status = String(req.query.status || 'pending');
+    if (status !== 'all' && !REQUEST_STATUSES.includes(status)) return res.status(400).json({ error: 'Unknown status' });
+    res.json(await leave.listForTeam(req.params.restaurantId, status));
+  } catch (err) { next(err); }
+}
+
+const actorOf = async (req) => ({
+  id: req.user.id,
+  name: (await Staff.findById(req.user.id).select('name').lean())?.name || '',
+});
+
+export async function approveLeaveRequest(req, res, next) {
+  try {
+    res.json(await leave.approveLeave(req.params.id, await actorOf(req), {
+      restaurantId: req.params.restaurantId, leavePaid: req.body?.leavePaid,
+    }));
+  } catch (err) { leaveErr(res, next)(err); }
+}
+
+export async function rejectLeaveRequest(req, res, next) {
+  try {
+    res.json(await leave.rejectLeave(req.params.id, await actorOf(req), {
+      restaurantId: req.params.restaurantId, note: req.body?.note,
+    }));
+  } catch (err) { leaveErr(res, next)(err); }
 }

@@ -1,5 +1,5 @@
 import DailyAttendance, { ATTENDANCE_STATUSES, LEAVE_TYPES } from '../models/DailyAttendance.js';
-import { buildPrefillEntries, liveEmployments, createRegister } from '../services/attendancePrefill.service.js';
+import { buildPrefillEntries, liveEmployments, createRegister, loadApprovedLeave } from '../services/attendancePrefill.service.js';
 import { businessDateIST } from '../services/drawerClose.service.js';
 import PayRun from '../models/PayRun.js';
 import { periodLabel } from '../services/payrollPeriod.service.js';
@@ -47,8 +47,8 @@ function assertRestaurantMatch(req) {
 /** The same register, built but NOT saved — the caller decides whether it
  *  earns persistence. `patchDay` uses this so a write that changes nothing
  *  cannot open a register. */
-function buildRegister(restaurantId, date, live) {
-  return new DailyAttendance({ restaurantId, date, entries: buildPrefillEntries(live, date) });
+async function buildRegister(restaurantId, date, live) {
+  return new DailyAttendance({ restaurantId, date, entries: buildPrefillEntries(live, date, await loadApprovedLeave(restaurantId, date)) });
 }
 
 /**
@@ -88,7 +88,7 @@ async function loadOrCreate(restaurantId, date) {
     } else {
       // Ephemeral — same shape a persisted draft would have, but nothing is
       // written. The client cannot tell the difference from the response.
-      doc = { status: 'draft', lockedAt: null, entries: buildPrefillEntries(live, date) };
+      doc = { status: 'draft', lockedAt: null, entries: buildPrefillEntries(live, date, await loadApprovedLeave(restaurantId, date)) };
     }
   } else if (doc.status === 'draft') {
     // ADDITIVE ONLY. Someone deactivated at 15:00 who was marked present at
@@ -96,7 +96,7 @@ async function loadOrCreate(restaurantId, date) {
     // row would erase a real day's attendance and silently underpay them.
     // Rows only ever appear; they never disappear from a day already open.
     const have = new Set(doc.entries.map((e) => String(e.staffId)));
-    const added = buildPrefillEntries(live, date).filter((e) => !have.has(String(e.staffId)));
+    const added = buildPrefillEntries(live, date, await loadApprovedLeave(restaurantId, date)).filter((e) => !have.has(String(e.staffId)));
     if (added.length) {
       doc.entries.push(...added);
       await doc.save();
@@ -168,7 +168,7 @@ export async function patchDay(req, res, next) {
     const opening = !doc;
     if (opening) {
       const { live } = await liveEmployments(restaurantId);
-      doc = buildRegister(restaurantId, date, live);
+      doc = await buildRegister(restaurantId, date, live);
     }
 
     // A silent no-op would let the caller believe an edit landed.

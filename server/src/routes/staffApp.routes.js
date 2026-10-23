@@ -38,6 +38,12 @@ router.get('/:restaurantId/staff-app/me/money', ...hrGate(), staffApp.myMoney);
 router.get('/:restaurantId/staff-app/me/payslips', ...hrGate(), staffApp.myPayslips);
 router.get('/:restaurantId/staff-app/me/payslips/:runId', ...hrGate(), staffApp.myPayslip);
 router.get('/:restaurantId/staff-app/team/today', ...hrGate(requireTeamRole), staffApp.teamToday);
+router.post('/:restaurantId/staff-app/me/leave', ...hrGate(), staffApp.applyLeave);
+router.get('/:restaurantId/staff-app/me/leave', ...hrGate(), staffApp.myLeave);
+router.post('/:restaurantId/staff-app/me/leave/:id/cancel', ...hrGate(), staffApp.cancelLeave);
+router.get('/:restaurantId/staff-app/team/leave', ...hrGate(requireTeamRole), staffApp.teamLeave);
+router.post('/:restaurantId/staff-app/team/leave/:id/approve', ...hrGate(requireTeamRole), staffApp.approveLeaveRequest);
+router.post('/:restaurantId/staff-app/team/leave/:id/reject', ...hrGate(requireTeamRole), staffApp.rejectLeaveRequest);
 // Ops, not HR: gated on flags.ops alone.
 router.get('/:restaurantId/staff-app/me/ops-score', ...staffAppGate(requireOpsFlag), staffApp.myOpsScore);
 

@@ -1,6 +1,7 @@
 import Staff from '../models/Staff.js';
 import StaffEmployment from '../models/StaffEmployment.js';
 import DailyAttendance from '../models/DailyAttendance.js';
+import LeaveRequest from '../models/LeaveRequest.js';
 
 /**
  * The register arrives filled in, not blank. A manager corrects the two or
@@ -47,11 +48,20 @@ export function isEmployedOn(employment, date) {
  * @param {Date} date UTC-midnight marker for the IST business date
  * @returns {Array<object>} entries ready to embed in a DailyAttendance
  */
-export function buildPrefillEntries(employments, date) {
+export function buildPrefillEntries(employments, date, approvedLeave = []) {
   const dow = dayOfWeek(date);
+  const ymd = new Date(date).toISOString().slice(0, 10);
   return employments
     .filter((e) => isEmployedOn(e, date))
     .map((e) => {
+      // Approved leave wins over the weekly-off/present default.
+      const leave = approvedLeave.find((l) => String(l.staffId) === String(e.staffId) && l.fromYmd <= ymd && ymd <= l.toYmd);
+      if (leave) {
+        return {
+          staffId: e.staffId, status: 'leave', leaveType: leave.leaveType, leavePaid: leave.leavePaid ?? null,
+          inTime: null, outTime: null, shiftCount: null, lateMinutes: null, incomplete: false, note: '',
+        };
+      }
       const off = Array.isArray(e.weeklyOff) && e.weeklyOff.includes(dow);
       return {
         staffId: e.staffId,
@@ -66,6 +76,13 @@ export function buildPrefillEntries(employments, date) {
         note: '',
       };
     });
+}
+
+/** Approved leave requests covering `date`, for prefilling a register. */
+export async function loadApprovedLeave(restaurantId, date) {
+  const ymd = new Date(date).toISOString().slice(0, 10);
+  return LeaveRequest.find({ restaurantId, status: 'approved', fromYmd: { $lte: ymd }, toYmd: { $gte: ymd } })
+    .select('staffId fromYmd toYmd leaveType leavePaid').lean();
 }
 
 /** Employments for staff currently active, plus the raw sets a caller needs
@@ -83,7 +100,7 @@ export async function liveEmployments(restaurantId) {
  * same day is settled by the unique index, not by this function.
  */
 export async function createRegister(restaurantId, date, live) {
-  const entries = buildPrefillEntries(live, date);
+  const entries = buildPrefillEntries(live, date, await loadApprovedLeave(restaurantId, date));
   try {
     return await DailyAttendance.create({ restaurantId, date, entries });
   } catch (err) {
