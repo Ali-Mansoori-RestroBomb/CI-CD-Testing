@@ -1,0 +1,129 @@
+import { test, describe, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import mongoose from 'mongoose';
+import { MongoMemoryServer } from 'mongodb-memory-server';
+
+let mongoServer, Staff, StaffEmployment, DailyAttendance, AttendanceMark, Restaurant, LeaveRequest;
+let core, businessDateIST, rid, putCalls;
+
+before(async () => {
+  mongoServer = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
+  await mongoose.connect(mongoServer.getUri());
+  Staff = (await import('../models/Staff.js')).default;
+  StaffEmployment = (await import('../models/StaffEmployment.js')).default;
+  DailyAttendance = (await import('../models/DailyAttendance.js')).default;
+  AttendanceMark = (await import('../models/AttendanceMark.js')).default;
+  Restaurant = (await import('../models/Restaurant.js')).default;
+  LeaveRequest = (await import('../models/LeaveRequest.js')).default;
+  core = await import('./attendanceMarkCore.service.js');
+  ({ businessDateIST } = await import('./drawerClose.service.js'));
+  core.__setUploader(async ({ key }) => { putCalls.push(key); return `https://cdn.test/${key}`; });
+});
+after(async () => { await mongoose.disconnect(); await mongoServer.stop(); });
+
+beforeEach(async () => {
+  putCalls = [];
+  await Promise.all([
+    Staff.deleteMany({}), StaffEmployment.deleteMany({}), DailyAttendance.deleteMany({}),
+    AttendanceMark.deleteMany({}), Restaurant.deleteMany({}), LeaveRequest.deleteMany({}),
+  ]);
+  const r = await Restaurant.create({
+    name: 'Core Cafe',
+    owner: { name: 'O', email: `o${Date.now()}@x.com`, phone: '9', passwordHash: 'x' },
+    plan: { tier: 'growth', isActive: true },
+    flags: { hrms: true },
+    location: { type: 'Point', coordinates: [77.5946, 12.9716] },
+    settings: { hrSelfMarking: { enabled: true, fenceMeters: 10 } },
+  });
+  rid = r._id.toString();
+});
+
+const person = async () => {
+  const s = await Staff.create({
+    restaurantId: rid, name: 'Asha', phone: String(Math.floor(1e9 + Math.random() * 8e9)),
+    passwordHash: 'x', role: 'kitchen',
+  });
+  await StaffEmployment.create({
+    restaurantId: rid, staffId: s._id, wageBasis: 'monthly', wageAmount: 15000,
+    dutyStart: '09:00', dutyEnd: '17:00',
+    selfConsent: { acceptedAt: new Date(), acceptedVersion: core.CONSENT_VERSION },
+  });
+  return s;
+};
+const file = { buffer: Buffer.from('x'), mimetype: 'image/jpeg' };
+const base = (s, over = {}) => ({
+  restaurantId: rid, staffId: s._id, kind: 'in', file,
+  lat: 12.9716, lng: 77.5946, accuracy: 5,
+  source: 'app', consentVersion: core.CONSENT_VERSION, ...over,
+});
+
+describe('recordMark', () => {
+  test('isMock writes a refused mock_location row and leaves the register alone', async () => {
+    const s = await person();
+    const { status, body } = await core.recordMark(base(s, { isMock: true }));
+    assert.equal(status, 200);
+    assert.equal(body.accepted, false);
+    assert.equal(body.verdict, 'mock_location');
+    assert.equal(body.register, null);
+    const rows = await AttendanceMark.find({});
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].verdict, 'mock_location');
+    assert.equal(rows[0].accepted, false);
+    assert.equal(rows[0].mock, true);
+    assert.equal(rows[0].source, 'app');
+    assert.equal(await DailyAttendance.countDocuments({}), 0);
+  });
+
+  test('requireLocation with no coordinates is refused as no_location', async () => {
+    const s = await person();
+    const { body } = await core.recordMark(base(s, { lat: null, lng: null, accuracy: null, requireLocation: true }));
+    assert.equal(body.verdict, 'no_location');
+    assert.equal(body.accepted, false);
+    assert.equal(body.register, null);
+    assert.equal((await AttendanceMark.findOne({})).accepted, false);
+  });
+
+  test('without requireLocation, no coordinates is still accepted as no_location (kiosk behaviour)', async () => {
+    const s = await person();
+    const { body } = await core.recordMark(base(s, { lat: null, lng: null, accuracy: null, source: 'kiosk' }));
+    assert.equal(body.verdict, 'no_location');
+    assert.equal(body.accepted, true);
+  });
+
+  test('refuseOnLeave with approved leave today is a 400 and writes nothing', async () => {
+    const s = await person();
+    const ymd = businessDateIST(new Date());
+    await LeaveRequest.create({
+      restaurantId: rid, staffId: s._id, fromYmd: ymd, toYmd: ymd, leaveType: 'casual', status: 'approved',
+    });
+    const { status, body } = await core.recordMark(base(s, { refuseOnLeave: true }));
+    assert.equal(status, 400);
+    assert.deepEqual(body, { error: 'You are on leave today' });
+    assert.equal(await AttendanceMark.countDocuments({}), 0);
+    assert.equal(putCalls.length, 0);
+  });
+
+  test('refuseOnLeave ignores pending leave and leave that does not cover today', async () => {
+    const s = await person();
+    const ymd = businessDateIST(new Date());
+    await LeaveRequest.create({
+      restaurantId: rid, staffId: s._id, fromYmd: ymd, toYmd: ymd, leaveType: 'casual', status: 'pending',
+    });
+    await LeaveRequest.create({
+      restaurantId: rid, staffId: s._id, fromYmd: '2020-01-01', toYmd: '2020-01-02', leaveType: 'casual', status: 'approved',
+    });
+    const { status, body } = await core.recordMark(base(s, { refuseOnLeave: true }));
+    assert.equal(status, 200);
+    assert.equal(body.accepted, true);
+  });
+
+  test('manager source carries markedBy and reason onto the row', async () => {
+    const s = await person();
+    const mgr = new mongoose.Types.ObjectId();
+    await core.recordMark(base(s, { source: 'manager', markedBy: mgr, reason: 'phone died' }));
+    const row = await AttendanceMark.findOne({});
+    assert.equal(row.source, 'manager');
+    assert.equal(String(row.markedBy), String(mgr));
+    assert.equal(row.reason, 'phone died');
+  });
+});
