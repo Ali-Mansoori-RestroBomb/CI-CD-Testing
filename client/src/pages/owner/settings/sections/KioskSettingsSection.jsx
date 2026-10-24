@@ -49,15 +49,20 @@ function getPwaBase() {
   ).replace(/\/$/, '');
 }
 
-// Self-pay QR generation is a placeholder (`SelfPayQr` renders a non-scannable
-// box — real transaction-UPI-QR generation is an unbuilt backend follow-up),
-// so owners cannot select 'self'/'both' yet. The server enum still allows
-// them (for when the follow-up ships) — this is a UI-only gate.
+// Self-pay works only through Razorpay (checkout opens on the tablet); the
+// on-screen UPI QR for other gateways is still a placeholder. The server says
+// whether this store is ready (`selfPay`) and refuses 'self'/'both' otherwise.
 const PAYMENT_MODES = [
   ['counter', 'Counter', false],
   ['self', 'Self', true],
   ['both', 'Both', true],
 ];
+
+const SELF_PAY_HINT = {
+  plan: 'Self-pay needs a plan with online payments. Orders are paid at the counter for now.',
+  gateway: 'To turn on self-pay, set up Razorpay in Payment settings. Orders are paid at the counter for now.',
+  post_pay: 'To turn on self-pay, set dine-in payment to pre-pay or both in Payment settings. Orders are paid at the counter for now.',
+};
 
 export default function KioskSettingsSection({ restaurant, notify }) {
   const rid = restaurant?._id;
@@ -65,6 +70,7 @@ export default function KioskSettingsSection({ restaurant, notify }) {
   const kioskUrl = `${pwaBase}/r/${rid}/kiosk`;
 
   const [kiosk, setKiosk] = useState(null);
+  const [selfPay, setSelfPay] = useState({ ready: false, reason: 'gateway' });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [pin, setPin] = useState('');
@@ -76,7 +82,11 @@ export default function KioskSettingsSection({ restaurant, notify }) {
     let cancelled = false;
     setLoading(true);
     getKioskSettings(rid)
-      .then(({ kiosk: k }) => { if (!cancelled) setKiosk(k); })
+      .then(({ kiosk: k, selfPay: sp }) => {
+        if (cancelled) return;
+        setKiosk(k);
+        if (sp) setSelfPay(sp);
+      })
       .catch(() => { if (!cancelled) notify?.('error', 'Could not load kiosk settings'); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
@@ -85,8 +95,9 @@ export default function KioskSettingsSection({ restaurant, notify }) {
   const persist = async (patch) => {
     setSaving(true);
     try {
-      const { kiosk: updated } = await updateKioskSettings(rid, patch);
+      const { kiosk: updated, selfPay: sp } = await updateKioskSettings(rid, patch);
       setKiosk(updated);
+      if (sp) setSelfPay(sp);
       notify?.('success', 'Saved');
     } catch (e) {
       notify?.('error', e?.response?.data?.error || 'Save failed');
@@ -173,29 +184,33 @@ export default function KioskSettingsSection({ restaurant, notify }) {
           role="group"
           aria-label="Kiosk payment mode"
         >
-          {PAYMENT_MODES.map(([value, label, comingSoon], idx) => (
+          {PAYMENT_MODES.map(([value, label, needsSelfPay], idx) => {
+            const locked = needsSelfPay && !selfPay.ready;
+            return (
             <button
               key={value}
               type="button"
               aria-label={`Payment mode ${label}`}
               aria-pressed={kiosk.paymentMode === value}
-              disabled={saving || comingSoon}
+              disabled={saving || locked}
               onClick={() => persist({ paymentMode: value })}
               className={`px-3 py-2 font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-orange-500 disabled:cursor-not-allowed ${
                 kiosk.paymentMode === value
                   ? 'bg-orange-500 text-white disabled:opacity-70'
-                  : comingSoon
+                  : locked
                     ? 'text-slate-400'
                     : 'text-slate-600 hover:bg-orange-50 hover:text-orange-700'
               }${idx > 0 ? ' border-l border-slate-300' : ''}`}
             >
               {label}
-              {comingSoon && <span className="ml-1 text-[10px] uppercase tracking-wide">(coming soon)</span>}
             </button>
-          ))}
+            );
+          })}
         </div>
         <p className="mt-2 text-xs text-slate-500">
-          Self-pay at the kiosk is coming soon — orders are placed and paid at the counter for now.
+          {selfPay.ready
+            ? 'Self: customers pay with Razorpay on the tablet. Both: they choose Razorpay or pay at the counter.'
+            : (SELF_PAY_HINT[selfPay.reason] || SELF_PAY_HINT.gateway)}
         </p>
       </div>
 
