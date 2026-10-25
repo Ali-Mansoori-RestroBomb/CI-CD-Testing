@@ -31,17 +31,33 @@ const chotuDaySchema = new mongoose.Schema({
 chotuDaySchema.index({ restaurantId: 1, businessDay: 1 }, { unique: true });
 chotuDaySchema.index({ 'replies.staffId': 1 });
 
-/** Upsert the day and replace this person's reply. */
+const isDupKey = (e) => e && e.code === 11000;
+
+/**
+ * Upsert the day and replace this person's reply, in ONE atomic pipeline
+ * update (concurrent retries cannot leave two replies for one person).
+ * Pipeline updates skip schema validators, so the reply is validated first.
+ */
 chotuDaySchema.statics.setReply = async function setReply(restaurantId, businessDay, { staffId, value, raw }) {
-  const filter = { restaurantId, businessDay };
-  await this.findOneAndUpdate(filter, { $setOnInsert: { restaurantId, businessDay } }, { upsert: true, new: true });
-  // Mongo refuses $pull and $push on the same path in one update.
-  await this.updateOne(filter, { $pull: { replies: { staffId } } });
-  return this.findOneAndUpdate(
-    filter,
-    { $push: { replies: { staffId, value: value ?? null, raw: raw ?? '', at: new Date() } } },
-    { new: true, runValidators: true },
+  const sid = new mongoose.Types.ObjectId(String(staffId));
+  const reply = { staffId: sid, value: value ?? null, raw: raw ?? '', at: new Date() };
+  await new this({ restaurantId, businessDay, replies: [reply] }).validate();
+  const run = () => this.findOneAndUpdate(
+    { restaurantId, businessDay },
+    [{
+      $set: {
+        restaurantId, businessDay,
+        replies: {
+          $concatArrays: [
+            { $filter: { input: { $ifNull: ['$replies', []] }, cond: { $ne: ['$$this.staffId', sid] } } },
+            [reply],
+          ],
+        },
+      },
+    }],
+    { upsert: true, new: true },
   );
+  try { return await run(); } catch (e) { if (isDupKey(e)) return run(); throw e; }
 };
 
 export default mongoose.models.ChotuDay || mongoose.model('ChotuDay', chotuDaySchema);

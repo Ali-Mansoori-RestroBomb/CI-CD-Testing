@@ -29,11 +29,13 @@ chotuPrefsSchema.index({ restaurantId: 1, staffId: 1 }, { unique: true });
 
 /** Find-or-create with defaults. */
 chotuPrefsSchema.statics.forUser = function forUser(restaurantId, staffId) {
-  return this.findOneAndUpdate(
+  const run = () => this.findOneAndUpdate(
     { restaurantId, staffId },
     { $setOnInsert: { restaurantId, staffId } },
     { upsert: true, new: true, setDefaultsOnInsert: true },
   );
+  // Concurrent first upserts can collide on the unique index; retry once.
+  return run().catch((e) => { if (e && e.code === 11000) return run(); throw e; });
 };
 
 export default mongoose.models.ChotuPrefs || mongoose.model('ChotuPrefs', chotuPrefsSchema);

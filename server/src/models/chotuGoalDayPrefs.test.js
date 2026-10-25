@@ -106,4 +106,40 @@ describe('Chotu goal/day/prefs models', () => {
       ChotuPrefs.create({ restaurantId, staffId: oid(), quietHours: { start: '25:00', end: '06:00' } }),
       isValidation);
   });
+
+  test('day: concurrent setReply from one person leaves one reply', async () => {
+    await ChotuDay.syncIndexes();
+    const a = oid();
+    await Promise.all([1, 2, 3, 4, 5].map((value) =>
+      ChotuDay.setReply(restaurantId, '2026-11-01', { staffId: a, value, raw: String(value) })));
+    assert.equal(await ChotuDay.countDocuments({}), 1);
+    const doc = await ChotuDay.findOne({});
+    const mine = doc.replies.filter((r) => r.staffId.equals(a));
+    assert.equal(mine.length, 1);
+    assert.ok(mine[0].value >= 1 && mine[0].value <= 5);
+  });
+
+  test('day: setReply rejects value 6 and 2.5', async () => {
+    for (const value of [6, 2.5]) {
+      await assert.rejects(ChotuDay.setReply(restaurantId, '2026-11-02', { staffId: oid(), value, raw: 'x' }),
+        (e) => e.name === 'ValidationError');
+    }
+    assert.equal(await ChotuDay.countDocuments({}), 0);
+  });
+
+  test('day: setReply stores raw and allows null value', async () => {
+    const a = oid();
+    const doc = await ChotuDay.setReply(restaurantId, '2026-11-03', { staffId: a, value: null, raw: 'band karo' });
+    const r = doc.replies.find((x) => x.staffId.equals(a));
+    assert.equal(r.value, null);
+    assert.equal(r.raw, 'band karo');
+  });
+
+  test('prefs: concurrent first forUser returns one row', async () => {
+    await ChotuPrefs.syncIndexes();
+    const s = oid();
+    const docs = await Promise.all([1, 2, 3, 4, 5].map(() => ChotuPrefs.forUser(restaurantId, s)));
+    assert.equal(new Set(docs.map((d) => String(d._id))).size, 1);
+    assert.equal(await ChotuPrefs.countDocuments({}), 1);
+  });
 });
