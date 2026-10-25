@@ -18,7 +18,7 @@ const router = express.Router();
  */
 export async function requireChotu(req, res, next) {
   try {
-    const r = await Restaurant.findById(req.params.restaurantId).select('flags plan settings').lean();
+    const r = await Restaurant.findById(req.params.restaurantId).select('flags plan settings.timezone settings.businessDayStart settings.smartFeatures').lean();
     if (!r?.flags?.chotuNotes) return res.status(404).json({ error: 'Not found' });
     req.chotuRestaurant = r;
     req.chotuTier = chotuTier(r);

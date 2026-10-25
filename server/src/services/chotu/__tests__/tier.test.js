@@ -47,3 +47,26 @@ test('light when the plan has lapsed', () => {
 test('light when the owner opted out', () => {
   assert.equal(chotuTier(mk('growth', { settings: { smartFeatures: { chotuFull: false } } })), 'light');
 });
+
+const custom = (overrides, extra = {}) => ({
+  flags: { chotuNotes: true },
+  plan: { tier: 'custom', isActive: true, featureOverrides: overrides },
+  ...extra,
+});
+
+test('full for a custom-tier store whose stored overrides predate chotuFull', () => {
+  assert.equal(chotuTier(custom({ brainAsk: true })), 'full');
+});
+test('explicit chotuFull:false in overrides wins over brainAsk', () => {
+  assert.equal(chotuTier(custom({ brainAsk: true, chotuFull: false })), 'light');
+});
+test('owner opt-out wins over the brainAsk fallback', () => {
+  assert.equal(chotuTier(custom({ brainAsk: true }, { settings: { smartFeatures: { chotuFull: false } } })), 'light');
+});
+test('custom-tier store without brainAsk is light', () => {
+  assert.equal(chotuTier(custom({})), 'light');
+});
+test('null restaurant is off', () => assert.equal(chotuTier(null), 'off'));
+test('missing plan with flag on is light', () => {
+  assert.equal(chotuTier({ flags: { chotuNotes: true } }), 'light');
+});
