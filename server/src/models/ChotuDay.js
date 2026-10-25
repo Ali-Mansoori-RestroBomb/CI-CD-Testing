@@ -39,18 +39,26 @@ const isDupKey = (e) => e && e.code === 11000;
  * Pipeline updates skip schema validators, so the reply is validated first.
  */
 chotuDaySchema.statics.setReply = async function setReply(restaurantId, businessDay, { staffId, value, raw }) {
+  // Pipeline stages are not cast: cast ids up front, and keep user text literal.
+  if (!mongoose.isValidObjectId(staffId) || !mongoose.isValidObjectId(restaurantId)) {
+    const err = new mongoose.Error.ValidationError();
+    err.addError('staffId', new mongoose.Error.ValidatorError({ message: 'invalid id', path: 'staffId' }));
+    throw err;
+  }
   const sid = new mongoose.Types.ObjectId(String(staffId));
+  const rid = new mongoose.Types.ObjectId(String(restaurantId));
   const reply = { staffId: sid, value: value ?? null, raw: raw ?? '', at: new Date() };
-  await new this({ restaurantId, businessDay, replies: [reply] }).validate();
+  await new this({ restaurantId: rid, businessDay, replies: [reply] }).validate();
   const run = () => this.findOneAndUpdate(
-    { restaurantId, businessDay },
+    { restaurantId: rid, businessDay },
     [{
       $set: {
-        restaurantId, businessDay,
+        restaurantId: rid, businessDay,
+        createdAt: { $ifNull: ['$createdAt', '$$NOW'] },
         replies: {
           $concatArrays: [
             { $filter: { input: { $ifNull: ['$replies', []] }, cond: { $ne: ['$$this.staffId', sid] } } },
-            [reply],
+            [{ $literal: reply }],
           ],
         },
       },

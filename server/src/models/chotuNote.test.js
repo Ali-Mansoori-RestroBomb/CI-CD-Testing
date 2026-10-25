@@ -21,12 +21,14 @@ const note = (overrides = {}) => ({
 });
 
 describe('ChotuNote', () => {
-  test('syncIndexes builds all three indexes', async () => {
+  test('syncIndexes builds all four indexes', async () => {
     await ChotuNote.syncIndexes();
     const idx = await ChotuNote.collection.listIndexes().toArray();
     const find = (key) => idx.find((i) => JSON.stringify(i.key) === JSON.stringify(key));
     assert.ok(find({ restaurantId: 1, createdAt: -1 }));
-    assert.ok(find({ staffId: 1, status: 1, createdAt: -1 }));
+    assert.ok(find({ restaurantId: 1, staffId: 1, createdAt: -1 }));
+    assert.ok(find({ restaurantId: 1, staffId: 1, status: 1, createdAt: -1 }));
+    assert.equal(find({ staffId: 1, status: 1, createdAt: -1 }), undefined);
     const dedupe = find({ restaurantId: 1, staffId: 1, businessDay: 1, dedupeKey: 1 });
     assert.ok(dedupe);
     assert.equal(dedupe.unique, true);

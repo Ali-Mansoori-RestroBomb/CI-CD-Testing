@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { NOTE_LANGS } from './ChotuNote.js';
 
 /**
  * Per-person Chotu preferences. `staffId` is `req.user.id` (owner =
@@ -16,7 +17,7 @@ const chotuPrefsSchema = new mongoose.Schema({
   whatsapp: { type: Boolean, default: true },
   // B5.2 "kam / less".
   volume: { type: String, enum: PREF_VOLUMES, default: 'normal' },
-  lang: { type: String, enum: ['hinglish', 'en', 'hi'], default: 'hinglish' },
+  lang: { type: String, enum: NOTE_LANGS, default: 'hinglish' },
   // null = rules default (B3.1).
   quietHours: {
     start: { type: String, default: null, match: HHMM },

@@ -80,6 +80,8 @@ describe('Chotu goal/day/prefs models', () => {
     const doc = await ChotuDay.findOne({});
     assert.equal(doc.replies.length, 2);
     assert.equal(doc.replies.find((r) => r.staffId.equals(a)).value, 2);
+    assert.ok(doc.createdAt instanceof Date);
+    assert.ok(doc.updatedAt instanceof Date);
   });
 
   test('prefs: forUser creates defaults once', async () => {
@@ -141,5 +143,27 @@ describe('Chotu goal/day/prefs models', () => {
     const docs = await Promise.all([1, 2, 3, 4, 5].map(() => ChotuPrefs.forUser(restaurantId, s)));
     assert.equal(new Set(docs.map((d) => String(d._id))).size, 1);
     assert.equal(await ChotuPrefs.countDocuments({}), 1);
+  });
+
+  test('day: setReply stores $-prefixed raw verbatim', async () => {
+    const a = oid(), b = oid();
+    await ChotuDay.setReply(restaurantId, '2026-11-04', { staffId: a, value: 3, raw: '$replies' });
+    const doc = await ChotuDay.setReply(restaurantId, '2026-11-04', { staffId: b, value: 3, raw: '$$foo' });
+    assert.equal(doc.replies.find((r) => r.staffId.equals(a)).raw, '$replies');
+    assert.equal(doc.replies.find((r) => r.staffId.equals(b)).raw, '$$foo');
+  });
+
+  test('day: setReply with a string restaurantId keeps the row', async () => {
+    await ChotuDay.setReply(restaurantId, '2026-11-05', { staffId: oid(), value: 1, raw: 'x' });
+    await ChotuDay.setReply(String(restaurantId), '2026-11-05', { staffId: oid(), value: 2, raw: 'y' });
+    assert.equal(await ChotuDay.countDocuments({ restaurantId }), 1);
+    const doc = await ChotuDay.findOne({ restaurantId });
+    assert.ok(doc.restaurantId instanceof mongoose.Types.ObjectId);
+    assert.equal(doc.replies.length, 2);
+  });
+
+  test('day: setReply rejects a malformed staffId', async () => {
+    await assert.rejects(ChotuDay.setReply(restaurantId, '2026-11-06', { staffId: 'nope', value: 1, raw: '' }),
+      (e) => e.name === 'ValidationError');
   });
 });

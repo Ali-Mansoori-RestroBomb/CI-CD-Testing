@@ -57,6 +57,7 @@ const chotuNoteSchema = new mongoose.Schema({
 
 chotuNoteSchema.index({ restaurantId: 1, createdAt: -1 });
 chotuNoteSchema.index({ restaurantId: 1, staffId: 1, businessDay: 1, dedupeKey: 1 }, { unique: true });
-chotuNoteSchema.index({ staffId: 1, status: 1, createdAt: -1 });
+chotuNoteSchema.index({ restaurantId: 1, staffId: 1, createdAt: -1 });
+chotuNoteSchema.index({ restaurantId: 1, staffId: 1, status: 1, createdAt: -1 });
 
 export default mongoose.models.ChotuNote || mongoose.model('ChotuNote', chotuNoteSchema);
