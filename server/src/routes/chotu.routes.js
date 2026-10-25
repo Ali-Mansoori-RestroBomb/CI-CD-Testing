@@ -36,5 +36,7 @@ router.get('/:restaurantId/chotu/notes', ...chotuGate, ctrl.listNotes);
 router.post('/:restaurantId/chotu/notes/:id/read', ...chotuGate, validateObjectId('id'), ctrl.markRead);
 router.post('/:restaurantId/chotu/notes/:id/snooze', ...chotuGate, validateObjectId('id'), ctrl.snooze);
 router.post('/:restaurantId/chotu/notes/:id/done', ...chotuGate, validateObjectId('id'), ctrl.markDone);
+router.get('/:restaurantId/chotu/prefs', ...chotuGate, ctrl.getPrefs);
+router.patch('/:restaurantId/chotu/prefs', ...chotuGate, ctrl.patchPrefs);
 
 export default router;

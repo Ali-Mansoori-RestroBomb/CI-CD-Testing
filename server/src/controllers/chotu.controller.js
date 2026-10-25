@@ -1,4 +1,5 @@
-import { NOTE_STATUSES } from '../models/ChotuNote.js';
+import { NOTE_STATUSES, NOTE_LANGS } from '../models/ChotuNote.js';
+import ChotuPrefs, { PREF_VOLUMES } from '../models/ChotuPrefs.js';
 import * as notes from '../services/chotu/notes.service.js';
 
 // Chotu notes. B1.3 adds the notes API here; the tier probe comes first so the
@@ -45,5 +46,69 @@ export function snooze(req, res, next) {
 export async function getToday(req, res, next) {
   try {
     res.json(await notes.buildToday({ restaurant: req.chotuRestaurant, staffId: req.user.id, tier: req.chotuTier }));
+  } catch (err) { next(err); }
+}
+
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+const PREF_KEYS = ['whatsapp', 'volume', 'lang', 'quietHours', 'mutedTopics'];
+const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const prefsView = (p) => ({
+  whatsapp: p.whatsapp,
+  volume: p.volume,
+  lang: p.lang,
+  quietHours: { start: p.quietHours?.start ?? null, end: p.quietHours?.end ?? null },
+  mutedTopics: p.mutedTopics ?? [],
+});
+
+/** Returns an error string, or null when `body` is an acceptable prefs patch. */
+function prefsError(body) {
+  if (!isPlain(body)) return 'Body must be an object';
+  const bad = Object.keys(body).find((k) => !PREF_KEYS.includes(k));
+  if (bad) return `Unknown field: ${bad}`;
+  if ('whatsapp' in body && typeof body.whatsapp !== 'boolean') return 'whatsapp must be a boolean';
+  if ('volume' in body && !PREF_VOLUMES.includes(body.volume)) return 'Invalid volume';
+  if ('lang' in body && !NOTE_LANGS.includes(body.lang)) return 'Invalid lang';
+  if ('quietHours' in body) {
+    const q = body.quietHours;
+    if (!isPlain(q) || Object.keys(q).some((k) => k !== 'start' && k !== 'end')) return 'quietHours must be { start, end }';
+    const ok = (v) => v === null || (typeof v === 'string' && HHMM.test(v));
+    if (!ok(q.start) || !ok(q.end) || q.start === undefined || q.end === undefined) return 'quietHours start/end must be HH:MM or null';
+    if ((q.start === null) !== (q.end === null)) return 'quietHours needs both start and end, or neither';
+  }
+  if ('mutedTopics' in body) {
+    const m = body.mutedTopics;
+    if (!Array.isArray(m) || m.length > 20 || m.some((t) => typeof t !== 'string' || !t.trim())) {
+      return 'mutedTopics must be up to 20 non-empty strings';
+    }
+  }
+  return null;
+}
+
+/** GET /chotu/prefs — my prefs; creates defaults on first read. */
+export async function getPrefs(req, res, next) {
+  try {
+    const { restaurantId, staffId } = who(req);
+    res.json({ prefs: prefsView(await ChotuPrefs.forUser(restaurantId, staffId)) });
+  } catch (err) { next(err); }
+}
+
+/** PATCH /chotu/prefs — whitelisted keys only. */
+export async function patchPrefs(req, res, next) {
+  try {
+    const error = prefsError(req.body);
+    if (error) return res.status(400).json({ error });
+    const { restaurantId, staffId } = who(req);
+    // Ensure the row exists first so the update never has to upsert (which
+    // could hit E11000 on a concurrent first write).
+    await ChotuPrefs.forUser(restaurantId, staffId);
+    const $set = {};
+    for (const k of Object.keys(req.body)) {
+      if (k === 'quietHours') {
+        $set['quietHours.start'] = req.body.quietHours.start;
+        $set['quietHours.end'] = req.body.quietHours.end;
+      } else $set[k] = req.body[k];
+    }
+    const doc = await ChotuPrefs.findOneAndUpdate({ restaurantId, staffId }, { $set }, { new: true, runValidators: true });
+    res.json({ prefs: prefsView(doc) });
   } catch (err) { next(err); }
 }
