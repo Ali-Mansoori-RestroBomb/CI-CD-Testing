@@ -23,6 +23,7 @@ const UNGOVERNED_BY_DESIGN = [
   /^\/sessions(\/|$)/,            // owner-gated already; logout must always work
   /^\/[^/]+\/staff\/(names|push-subscribe|push-unsubscribe)$/, // lookups + own-device alerts
   /^\/[^/]+\/notifications(\/|$)/, // dashboard bell — every staff member needs this regardless of ticks
+  /^\/[^/]+\/chotu(\/|$)/,         // Chotu notes — the caller's own notes; topic scope is applied when a note is written (B3.3)
 ];
 
 describe('route coverage', () => {
