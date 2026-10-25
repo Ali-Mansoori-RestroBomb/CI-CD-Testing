@@ -138,4 +138,38 @@ describe('/chotu/today', () => {
     assert.equal(body.attention.length, 0);
     assert.equal(body.unreadCount, 0);
   });
+
+  test('businessDayStart pinned: 02:00 IST belongs to the previous business day', async () => {
+    const { buildToday } = await import('../services/chotu/notes.service.js');
+    const now = new Date('2026-10-25T20:30:00Z'); // 02:00 IST on 2026-10-26
+    const staffId = new mongoose.Types.ObjectId();
+    const rid = new mongoose.Types.ObjectId();
+    const late = { _id: rid, flags: { chotuNotes: true }, settings: { timezone: TZ, businessDayStart: '06:00' } };
+    await ChotuNote.create({
+      restaurantId: rid, staffId, kind: 'alert', topic: 't', body: 'b',
+      businessDay: '2026-10-25', dedupeKey: `k${++seq}`,
+    });
+    const a = await buildToday({ restaurant: late, staffId, tier: 'full' }, now);
+    assert.equal(a.businessDay, '2026-10-25');
+    assert.equal(a.notes.length, 1);
+    const b = await buildToday({ restaurant: { ...late, settings: { timezone: TZ } }, staffId, tier: 'full' }, now);
+    assert.equal(b.businessDay, '2026-10-26');
+    assert.equal(b.notes.length, 0);
+  });
+
+  test('attention reaches back past today, newest first', async () => {
+    const jwt = await ownerToken(on);
+    await note(on, on._id, { severity: 'urgent', title: 'old', businessDay: '2020-01-01', createdAt: new Date(Date.now() - 86400000) });
+    await note(on, on._id, { severity: 'urgent', title: 'new' });
+    const { body } = await get(on, jwt);
+    assert.deepEqual(body.attention.map((n) => n.title), ['new', 'old']);
+  });
+
+  test('expired snooze shows in attention as unread', async () => {
+    const jwt = await ownerToken(on);
+    await note(on, on._id, { severity: 'urgent', status: 'snoozed', snoozedUntil: new Date(Date.now() - 60000) });
+    const { body } = await get(on, jwt);
+    assert.equal(body.attention.length, 1);
+    assert.equal(body.attention[0].status, 'unread');
+  });
 });
