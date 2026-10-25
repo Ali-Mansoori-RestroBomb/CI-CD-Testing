@@ -77,6 +77,8 @@ describe('/chotu/notes', () => {
     const jwt = await ownerToken(on);
     assert.equal((await auth(request(app).get(`${base(on)}?status=bogus`), jwt)).status, 400);
     assert.equal((await auth(request(app).get(`${base(on)}?before=nope`), jwt)).status, 400);
+    assert.equal((await auth(request(app).get(`${base(on)}?before=2026-10-25T00:00:00.000Z`), jwt)).status, 400);
+    assert.equal((await auth(request(app).get(`${base(on)}?topic[$ne]=x`), jwt)).status, 400);
   });
 
   test('POST read/snooze/done return the updated note', async () => {

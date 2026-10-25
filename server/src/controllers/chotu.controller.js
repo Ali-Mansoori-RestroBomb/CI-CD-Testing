@@ -17,7 +17,8 @@ export async function listNotes(req, res, next) {
   try {
     const { status, topic, before, limit } = req.query;
     if (status !== undefined && !NOTE_STATUSES.includes(status)) return res.status(400).json({ error: 'Invalid status' });
-    if (before !== undefined && Number.isNaN(new Date(before).getTime())) return res.status(400).json({ error: 'Invalid before' });
+    if (topic !== undefined && typeof topic !== 'string') return res.status(400).json({ error: 'Invalid topic' });
+    if (before !== undefined && !notes.parseCursor(before)) return res.status(400).json({ error: 'Invalid before' });
     res.json(await notes.listNotes({ ...who(req), status, topic, before, limit }));
   } catch (err) { next(err); }
 }

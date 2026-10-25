@@ -80,6 +80,40 @@ describe('notes.service', () => {
     assert.equal(c.nextBefore, null);
   });
 
+  test('listNotes pages through notes sharing one createdAt', async () => {
+    const same = [];
+    for (const [i, t] of [[0, T(1)], [1, T(2)], [2, T(2)], [3, T(2)], [4, T(3)]]) same.push((await seedAt(t, { title: `b${i}` })).title);
+    const seen = [];
+    let before;
+    for (let guard = 0; guard < 10; guard++) {
+      const r = await svc.listNotes({ restaurantId: rid, staffId: me, limit: 2, before });
+      seen.push(...r.notes);
+      if (!r.nextBefore) break;
+      before = r.nextBefore;
+    }
+    assert.equal(seen.length, 5);
+    assert.equal(new Set(seen.map((n) => n.id)).size, 5);
+    const keys = seen.map((n) => `${new Date(n.createdAt).toISOString()}_${n.id}`);
+    assert.deepEqual(keys, [...keys].sort().reverse());
+  });
+
+  test('status=unread includes snoozed with null snoozedUntil', async () => {
+    await seedAt(T(1), { title: 'odd', status: 'snoozed', snoozedUntil: null });
+    const { notes } = await svc.listNotes({ restaurantId: rid, staffId: me, status: 'unread' });
+    assert.deepEqual(notes.map((n) => n.title), ['odd']);
+  });
+
+  test('read and done clear snoozedUntil', async () => {
+    const a = await ChotuNote.create(base());
+    await svc.actOnNote({ restaurantId: rid, staffId: me, noteId: a._id, action: 'snooze', minutes: 30 });
+    const r = await svc.actOnNote({ restaurantId: rid, staffId: me, noteId: a._id, action: 'read' });
+    assert.equal(r.snoozedUntil, null);
+    const b = await ChotuNote.create(base());
+    await svc.actOnNote({ restaurantId: rid, staffId: me, noteId: b._id, action: 'snooze', minutes: 30 });
+    const d = await svc.actOnNote({ restaurantId: rid, staffId: me, noteId: b._id, action: 'done' });
+    assert.equal(d.snoozedUntil, null);
+  });
+
   test('actOnNote: read, snooze 30, done set the right fields', async () => {
     const now = new Date('2026-10-25T10:00:00Z');
     const a = await ChotuNote.create(base());

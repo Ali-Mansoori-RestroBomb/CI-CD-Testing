@@ -41,30 +41,47 @@ export function toNoteDto(note, now = new Date()) {
 }
 
 export function unreadFilter(now) {
-  return { $or: [{ status: 'unread' }, { status: 'snoozed', snoozedUntil: { $lte: now } }] };
+  return { $or: [{ status: 'unread' }, { status: 'snoozed', snoozedUntil: { $lte: now } }, { status: 'snoozed', snoozedUntil: null }] };
 }
+
+const CURSOR_RE = /^(\d{4}-\d{2}-\d{2}T[\d:.]+Z)_([0-9a-f]{24})$/;
+
+/** Opaque paging cursor: `<createdAt ISO>_<_id hex>`. null when malformed. */
+export function parseCursor(c) {
+  const m = typeof c === 'string' ? CURSOR_RE.exec(c) : null;
+  if (!m) return null;
+  const t = new Date(m[1]);
+  return Number.isNaN(t.getTime()) ? null : { t, id: new mongoose.Types.ObjectId(m[2]) };
+}
+const cursorOf = (r) => `${new Date(r.createdAt).toISOString()}_${r._id}`;
 
 export async function listNotes({ restaurantId, staffId, status, topic, before, limit = 30 }, now = new Date()) {
   const lim = Math.min(100, Math.max(1, Math.trunc(Number(limit)) || 30));
   const q = { restaurantId: oid(restaurantId), staffId: oid(staffId) };
   if (topic) q.topic = topic;
-  if (before) q.createdAt = { $lt: new Date(before) };
-  if (status === 'unread') Object.assign(q, unreadFilter(now));
+  const and = [];
+  if (before) {
+    const c = parseCursor(before);
+    if (!c) throw new Error('invalid cursor');
+    and.push({ $or: [{ createdAt: { $lt: c.t } }, { createdAt: c.t, _id: { $lt: c.id } }] });
+  }
+  if (status === 'unread') and.push(unreadFilter(now));
   else if (status === 'snoozed') Object.assign(q, { status: 'snoozed', snoozedUntil: { $gt: now } });
   else if (status) q.status = status;
+  if (and.length) q.$and = and;
 
   const rows = await ChotuNote.find(q).sort({ createdAt: -1, _id: -1 }).limit(lim).lean();
   const notes = rows.map((r) => toNoteDto(r, now));
-  const nextBefore = rows.length === lim ? new Date(rows[rows.length - 1].createdAt).toISOString() : null;
+  const nextBefore = rows.length === lim ? cursorOf(rows[rows.length - 1]) : null;
   return { notes, nextBefore };
 }
 
 export async function actOnNote({ restaurantId, staffId, noteId, action, minutes }, now = new Date()) {
   const owner = { _id: oid(noteId), restaurantId: oid(restaurantId), staffId: oid(staffId) };
   let set;
-  if (action === 'read') set = { status: 'read', readAt: now };
+  if (action === 'read') set = { status: 'read', readAt: now, snoozedUntil: null };
   else if (action === 'snooze') set = { status: 'snoozed', snoozedUntil: new Date(+now + minutes * 60000) };
-  else if (action === 'done') set = { status: 'done', doneAt: now };
+  else if (action === 'done') set = { status: 'done', doneAt: now, snoozedUntil: null };
   else throw new Error(`unknown action: ${action}`);
 
   let doc = await ChotuNote.findOneAndUpdate({ ...owner, status: { $ne: 'done' } }, { $set: set }, { new: true }).lean();
