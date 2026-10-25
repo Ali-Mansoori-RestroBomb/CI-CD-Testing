@@ -3,6 +3,10 @@
 // recipient on its outlet, and a miss is indistinguishable from "not yours".
 import mongoose from 'mongoose';
 import ChotuNote from '../../models/ChotuNote.js';
+import ChotuDay from '../../models/ChotuDay.js';
+import ChotuGoal from '../../models/ChotuGoal.js';
+import { businessDayKey } from '../../utils/analyticsPeriod.js';
+import { businessDayOffsetMinutes } from '../../utils/operatingHours.js';
 
 const oid = (v) => new mongoose.Types.ObjectId(String(v));
 
@@ -66,4 +70,39 @@ export async function actOnNote({ restaurantId, staffId, noteId, action, minutes
   let doc = await ChotuNote.findOneAndUpdate({ ...owner, status: { $ne: 'done' } }, { $set: set }, { new: true }).lean();
   if (!doc) doc = await ChotuNote.findOne(owner).lean(); // done (terminal) or not ours
   return doc ? toNoteDto(doc, now) : null;
+}
+
+/** The notebook's one payload: today's score, what needs attention, my notes, goals. */
+export async function buildToday({ restaurant, staffId, tier }, now = new Date()) {
+  const tz = restaurant?.settings?.timezone || 'Asia/Kolkata';
+  const businessDay = businessDayKey(now, tz, businessDayOffsetMinutes(restaurant));
+  const mine = { restaurantId: oid(restaurant._id), staffId: oid(staffId) };
+  const unread = unreadFilter(now);
+
+  const [dayDoc, attention, todays, unreadCount, goals] = await Promise.all([
+    ChotuDay.findOne({ restaurantId: mine.restaurantId, businessDay }).lean(),
+    ChotuNote.find({ ...mine, ...unread, severity: { $in: ['attention', 'urgent'] } })
+      .sort({ createdAt: -1, _id: -1 }).limit(3).lean(),
+    ChotuNote.find({ ...mine, businessDay }).sort({ createdAt: -1, _id: -1 }).lean(),
+    ChotuNote.countDocuments({ ...mine, ...unread }),
+    ChotuGoal.find({ restaurantId: mine.restaurantId, status: 'active' }).sort({ createdAt: 1 }).lean(),
+  ]);
+
+  const reply = dayDoc?.replies?.find((r) => String(r.staffId) === String(staffId));
+  return {
+    businessDay,
+    tier,
+    day: dayDoc ? {
+      score: dayDoc.score,
+      reasons: (dayDoc.reasons || []).map((r) => ({ key: r.key, text: r.text })),
+      myReply: reply ? { value: reply.value, raw: reply.raw, at: reply.at } : null,
+    } : null,
+    attention: attention.map((n) => toNoteDto(n, now)),
+    notes: todays.map((n) => toNoteDto(n, now)),
+    unreadCount,
+    goals: goals.map((g) => ({
+      id: String(g._id), type: g.type, title: g.title, target: g.target ?? null, unit: g.unit ?? null,
+      startDay: g.startDay, endDay: g.endDay, progress: g.progress,
+    })),
+  };
 }

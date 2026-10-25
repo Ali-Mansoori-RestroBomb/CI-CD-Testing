@@ -40,3 +40,10 @@ export function snooze(req, res, next) {
   }
   return act(req, res, next, 'snooze', minutes);
 }
+
+/** GET /chotu/today — one payload for the notebook. */
+export async function getToday(req, res, next) {
+  try {
+    res.json(await notes.buildToday({ restaurant: req.chotuRestaurant, staffId: req.user.id, tier: req.chotuTier }));
+  } catch (err) { next(err); }
+}
