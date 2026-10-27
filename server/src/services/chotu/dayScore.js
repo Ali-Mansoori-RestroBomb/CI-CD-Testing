@@ -174,8 +174,14 @@ export function scoreDay(day = {}) {
   }
 
   if (isLateClose(closedAt)) {
-    other += busy ? 0 : WEIGHTS.lateClose;
-    reasons.push({ code: 'late_close', text: 'band hone mein der hui', impact: WEIGHTS.lateClose });
+    // `impact` is what the signal COST, not what it is worth in general: the
+    // reasons are ranked by it, and a forgiven late close claiming 0.5 would
+    // take the second slot from a complaint that really did subtract 0.35 —
+    // telling the owner about the thing that did not matter. Same shape as the
+    // stock-out above.
+    const hit = busy ? 0 : WEIGHTS.lateClose;
+    other += hit;
+    reasons.push({ code: 'late_close', text: 'band hone mein der hui', impact: hit });
   }
 
   score -= Math.min(other, WEIGHTS.otherSignalsCap);
@@ -183,11 +189,11 @@ export function scoreDay(day = {}) {
   // --- two reasons, always --------------------------------------------------
   reasons.sort((a, b) => b.impact - a.impact);
   // A day where nothing stood out still owes the owner a second sentence, or the
-  // note reads like Chotu had nothing to say and sent it anyway.
-  while (reasons.length < 2) {
-    reasons.push(reasons.length === 0
-      ? { code: 'quiet', text: 'din shaant tha', impact: 0 }
-      : { code: 'nothing_wrong', text: 'koi dikkat nahi', impact: 0 });
+  // note reads like Chotu had nothing to say and sent it anyway. Sales always
+  // pushes exactly one reason — a band or `no_history` — so at most one filler
+  // is ever needed, and a 'nothing stood out at all' branch would be dead code.
+  if (reasons.length < 2) {
+    reasons.push({ code: 'nothing_wrong', text: 'koi dikkat nahi', impact: 0 });
   }
 
   return { score: clamp(roundHalfDown(score)), reasons: reasons.slice(0, 2) };
