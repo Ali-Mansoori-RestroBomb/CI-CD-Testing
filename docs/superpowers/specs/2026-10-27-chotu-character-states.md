@@ -71,9 +71,12 @@ dynamic require.)
 
 ## Not in this slice
 
-The swap of `SlingBubble.jsx`'s emoji orb for this component is **not done here.** It needs
-`Restaurant.flags.chotuNotes` and the `chotuFull` plan feature, and neither exists yet — no
-schema field, no plans.js key. Shipping the swap behind a gate that can never open would be
-unreachable code; shipping it ungated would change a live dashboard surface eleven days before
-the Diwali launch, which Phase 2 is explicitly not allowed to touch. Whichever Track B ticket
-lands first should add the flag pair, and the swap rides with it.
+The swap of `SlingBubble.jsx`'s emoji orb for this component is **not done here.** It waits on
+**#200 (B1.2), built in #233** — `Restaurant.flags.chotuNotes`, the `chotuFull` plan feature and
+`services/chotu/tier.js`. A grep of the merged tree finds none of them, because that stack is
+still open behind #232; the swap has nothing to ask yet.
+
+**Gate it on the tier, not on the pair.** `chotuFull` is light-vs-full, not a second gate: light
+Chotu runs on every plan, and `flags.chotuNotes` alone is the switch. So the face appears when
+`tier !== 'off'` and the orb stays when it is `off`. Requiring both would leave every Starter
+store faceless, which is the opposite of the intent.
