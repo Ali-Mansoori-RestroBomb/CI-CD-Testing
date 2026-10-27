@@ -5,9 +5,26 @@ import { kdsDeviceSession } from '../utils/kdsDeviceToken.js';
 import api from '../api/axiosInstance.js';
 import { isHubOrigin, socketUrl } from '../services/hubOrigin.js';
 
-const BUILT_IN_SOCKET = import.meta.env.VITE_SOCKET_URL
-  || import.meta.env.VITE_API_BASE_URL?.replace(/\/api\/v1.*$/, '')
-  || 'http://localhost:5000';
+/**
+ * A RELATIVE `VITE_API_BASE_URL` ('/api/v1') means the app, the API and the socket
+ * share ONE origin — what the dev proxy in vite.config.js arranges, and what a phone
+ * needs, since a phone cannot reach this Mac's localhost. Stripping it yields '',
+ * which is the right same-origin answer but is FALSY, so an `||` chain fell straight
+ * through to the hardcoded localhost:5000 and the socket dialled past the proxy —
+ * which is the very pair that config comment tells you to use. On macOS that port is
+ * AirPlay Receiver, answering 403 with no CORS header, so it reads like a server bug
+ * rather than an address that was never meant to be called.
+ */
+export function builtInSocket() {
+  const explicit = import.meta.env.VITE_SOCKET_URL;
+  if (explicit) return explicit;
+  const apiBase = import.meta.env.VITE_API_BASE_URL;
+  if (apiBase?.startsWith('/')) return window.location.origin;
+  if (apiBase) return apiBase.replace(/\/api\/v1.*$/, '');
+  return 'http://localhost:5000';
+}
+
+const BUILT_IN_SOCKET = builtInSocket();
 const SOCKET_URL = socketUrl(BUILT_IN_SOCKET);
 
 export function useSocket() {
