@@ -1032,7 +1032,7 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange, onHeader
               aria-label={gridVoiceOn ? 'Turn voice off' : 'Turn voice on'}
               aria-pressed={gridVoiceOn && !gridVoiceMuted}
               title={gridLastHeard || 'Sling voice — boliye: table number'}
-              className={`fixed bottom-4 left-4 z-40 flex items-center gap-2 rounded-full border px-4 py-3 shadow-lg transition-colors ${gridVoiceOn && !gridVoiceMuted
+              className={`rb-clear-bottom-nav fixed left-4 z-40 flex items-center gap-2 rounded-full border px-4 py-3 shadow-lg transition-colors ${gridVoiceOn && !gridVoiceMuted
                 ? (gridAwake ? 'bg-green-100 border-green-400 text-green-700 animate-pulse' : 'bg-green-50 border-green-300 text-green-700')
                 : 'bg-white border-slate-300 text-slate-600 hover:bg-slate-50'}`}
             >
