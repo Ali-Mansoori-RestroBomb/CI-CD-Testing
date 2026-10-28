@@ -4,7 +4,7 @@ import { dueSlots, nightFireAt } from '../scheduler.js';
 import { zonedInstant, localParts } from '../clock.js';
 
 const store = (settings = {}) => ({ settings: { timezone: 'Asia/Kolkata', businessDayStart: '00:00', ...settings } });
-const signals = { shifts: [], lastBillAt: null, openNow: true };
+const signals = { shifts: [], lastBillAtByDay: {}, openNow: true };
 const ist = (s) => new Date(`${s}:00+05:30`);
 const slots = (r, now, sig = signals) => dueSlots({ restaurant: r, now, signals: sig });
 const named = (list, slot) => list.filter((s) => s.slot === slot);
@@ -69,8 +69,8 @@ describe('nightFireAt', () => {
     shiftDate: ist(openedAt), openedAt: ist(openedAt), closedAt: ist(closedAt), status: 'closed', ...extra,
   });
   const open = (openedAt) => ({ shiftDate: ist(openedAt), openedAt: ist(openedAt), status: 'open' });
-  const night = (r, { shifts = [], lastBillAt = null, now = ist('2026-10-28T03:00') } = {}) =>
-    nightFireAt({ restaurant: r, businessDay: DAY, shifts, lastBillAt, now });
+  const night = (r, { shifts = [], lastBillAt = null } = {}) =>
+    nightFireAt({ restaurant: r, businessDay: DAY, shifts, lastBillAt });
   const is = (res, at, kase) => {
     assert.ok(res, 'expected a night');
     assert.equal(res.fireAt.toISOString(), ist(at).toISOString());
@@ -80,7 +80,7 @@ describe('nightFireAt', () => {
   it('case 1: fires 30 min after the real close, into the next business day', () => {
     const shifts = [closed('2026-10-27T11:30', '2026-10-28T00:40')];
     is(night(hoursStore(), { shifts }), '2026-10-28T01:10', 1);
-    const due = named(slots(hoursStore(), ist('2026-10-28T01:12'), { shifts, lastBillAt: null, openNow: false }), 'night');
+    const due = named(slots(hoursStore(), ist('2026-10-28T01:12'), { shifts, lastBillAtByDay: {}, openNow: false }), 'night');
     assert.equal(due.length, 1);
     assert.equal(due[0].key, '2026-10-27');
     assert.equal(due[0].businessDay, '2026-10-27');
@@ -110,7 +110,7 @@ describe('nightFireAt', () => {
   it('case 3: a forgotten open shift force-fires 3 h after scheduled close', () => {
     const shifts = [open('2026-10-27T11:30')];
     is(night(hoursStore(), { shifts }), '2026-10-28T02:00', 3);
-    const due = named(slots(hoursStore(), ist('2026-10-27T23:35'), { shifts, lastBillAt: null, openNow: true }), 'night');
+    const due = named(slots(hoursStore(), ist('2026-10-27T23:35'), { shifts, lastBillAtByDay: {}, openNow: true }), 'night');
     assert.equal(due.length, 0);
   });
 
@@ -152,9 +152,32 @@ describe('nightFireAt', () => {
     assert.equal(night(store(), { lastBillAt: ist('2026-10-26T22:10') }), null);
   });
 
+  it('each business day keeps its own last bill', () => {
+    const sig = {
+      shifts: [], openNow: true,
+      lastBillAtByDay: { '2026-10-27': ist('2026-10-27T23:50'), '2026-10-28': ist('2026-10-28T00:05') },
+    };
+    const due = named(slots(store(), ist('2026-10-28T00:10'), sig), 'night');
+    assert.equal(due.length, 1);
+    assert.equal(due[0].key, '2026-10-27');
+    assert.equal(due[0].fireAt.toISOString(), ist('2026-10-28T00:00').toISOString());
+  });
+
+  it('the bill rule never fires before 21:00', () => {
+    is(night(store(), { lastBillAt: ist('2026-10-27T15:20') }), '2026-10-27T21:00', 4);
+    const lunch = [closed('2026-10-27T11:30', '2026-10-27T15:30')];
+    is(night(store(), { shifts: lunch, lastBillAt: ist('2026-10-27T15:40') }), '2026-10-27T21:00', 4);
+    is(night(store(), { lastBillAt: ist('2026-10-27T22:10') }), '2026-10-27T23:10', 4);
+  });
+
+  it('a 24-hour entry (opens == closes) counts as no hours', () => {
+    const r = store({ operatingHours: week('00:00', '00:00') });
+    is(night(r, { lastBillAt: ist('2026-10-27T22:10') }), '2026-10-27T23:10', 4);
+  });
+
   it('catch-up lasts 6 h after the fire time', () => {
     const shifts = [closed('2026-10-27T11:30', '2026-10-28T00:40')];
-    const sig = { shifts, lastBillAt: null, openNow: false };
+    const sig = { shifts, lastBillAtByDay: {}, openNow: false };
     assert.equal(named(slots(hoursStore(), ist('2026-10-28T07:09'), sig), 'night').length, 1);
     assert.equal(named(slots(hoursStore(), ist('2026-10-28T07:11'), sig), 'night').length, 0);
   });

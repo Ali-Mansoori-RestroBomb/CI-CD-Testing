@@ -42,7 +42,8 @@ function shiftYmd(ymd, days) {
 /**
  * The scheduled close of `businessDay` from its weekday's `operatingHours`
  * entry, or null when that day has no usable hours. `closes < opens` closes
- * on the next calendar day.
+ * on the next calendar day; `opens == closes` is a 24-hour store, which has
+ * no close to follow, so it counts as no hours.
  */
 function scheduledCloseOf(restaurant, businessDay, tz) {
   const dow = new Date(`${businessDay}T00:00:00Z`).getUTCDay();
@@ -50,15 +51,15 @@ function scheduledCloseOf(restaurant, businessDay, tz) {
   if (!entry) return { entry: null, close: null };
   const opens = parseTimeToMinutes(entry.opens);
   const closes = parseTimeToMinutes(entry.closes);
-  if (entry.closed || opens == null || closes == null) return { entry, close: null };
+  if (entry.closed || opens == null || closes == null || opens === closes) return { entry, close: null };
   const ymd = closes < opens ? shiftYmd(businessDay, 1) : businessDay;
   return { entry, close: zonedInstant(ymd, closes, tz) };
 }
 
 /**
  * When the night check-in for `businessDay` fires (spec §3.3). `shifts` are the
- * ones whose shiftDate falls in that business day; `lastBillAt` counts only if
- * it falls in that day too. Returns `{ fireAt, case }` or null when there is no
+ * ones whose shiftDate falls in that business day; `lastBillAt` is that day's
+ * last settled bill (ignored if it falls outside the day). Returns `{ fireAt, case }` or null when there is no
  * night (closed day, or no hours and no bill). The fire time can move while the
  * day is live — a new shift or bill reshapes it on the next tick — so callers
  * judge "due" against `now` each time rather than storing it.
@@ -73,10 +74,13 @@ export function nightFireAt({ restaurant, businessDay, shifts = [], lastBillAt =
   // traded anyway, it falls through as a day with no hours.
   if (entry?.closed && !shifts.length && !bill) return null;
 
-  // Case 4: last bill + 60 min, but never past the day's own end.
+  // Case 4: last bill + 60 min, but not before 21:00 (a mid-day lull is not
+  // closing time) and never past the day's own end.
   const byBill = () => {
     if (!bill) return null;
-    const at = addMin(bill, SCHEDULE.billQuietMin);
+    const quiet = addMin(bill, SCHEDULE.billQuietMin);
+    const floor = zonedInstant(businessDay, SCHEDULE.noHoursFloor, tz);
+    const at = quiet > floor ? quiet : floor;
     return { fireAt: at < end ? at : end, case: 4 };
   };
 
@@ -110,7 +114,8 @@ export function nightFireAt({ restaurant, businessDay, shifts = [], lastBillAt =
  *   restaurant: object,
  *   now: Date,
  *   signals: { shifts: Array<{ shiftDate: Date, openedAt?: Date, closedAt?: Date,
- *     status: 'open'|'closed', autoClosed?: boolean }>, lastBillAt: Date|null, openNow: boolean },
+ *     status: 'open'|'closed', autoClosed?: boolean }>,
+ *     lastBillAtByDay: { [businessDay: string]: Date|null }, openNow: boolean },
  * }} input
  * @returns {Array<{ slot: 'morning'|'monday'|'night'|'sweep', key: string, businessDay: string, fireAt: Date }>}
  */
@@ -139,7 +144,8 @@ export function dueSlots({ restaurant, now, signals }) {
   for (const day of [shiftYmd(today, -1), today]) {
     const { start, end } = businessWindow(restaurant, day, day);
     const shifts = (signals?.shifts || []).filter((s) => s.shiftDate >= start && s.shiftDate < end);
-    const night = nightFireAt({ restaurant, businessDay: day, shifts, lastBillAt: signals?.lastBillAt, now });
+    const lastBillAt = signals?.lastBillAtByDay?.[day] ?? null;
+    const night = nightFireAt({ restaurant, businessDay: day, shifts, lastBillAt });
     if (night && night.fireAt <= now && now < addMin(night.fireAt, SCHEDULE.nightCatchUpMin)) {
       due.push({ slot: 'night', key: day, businessDay: day, fireAt: night.fireAt });
     }

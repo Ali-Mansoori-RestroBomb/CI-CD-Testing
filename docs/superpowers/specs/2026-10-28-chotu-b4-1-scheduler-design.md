@@ -52,11 +52,12 @@ The business day being checked in is the one being closed. The rule, decided wit
    Then the night fires at `closedAt + 30 min`. The 30-min wait doubles as the "none opens soon after" window. The 90-min floor is what stops a 15:30 lunch close in a 12:00–23:00 store from counting, while still allowing an early close at 22:15.
 2. **No shift opened that business day.** Fire at **scheduled close + 30 min**.
 3. **A shift opened and is still open (staff forgot).** Do not fall back at scheduled close + 30 (service may still be running). Wait, and **force-fire at scheduled close + 3 h**.
-4. **No operating hours configured and no shifts.** Fire at **last settled bill + 60 min with no newer bill**, capped at the business day's end (next `businessDayStart`). No bill at all → no night slot that day.
+4. **No operating hours configured and no shifts.** Fire at **last settled bill + 60 min with no newer bill**, but never before 21:00 local (`noHoursFloor`), capped at the business day's end (next `businessDayStart`). No bill at all → no night slot that day.
 5. **No operating hours configured, but the store closes shifts** (decided with the product owner). Case 1 applies with a fixed **21:00 local floor** in place of "scheduled close − 90 min": a close counts as final only if it is at or after 21:00 on the business day's evening (a close after midnight counts) and no shift is open at close + 30. A 15:30 lunch close is ignored. If a shift is still open, case 3 applies against a nominal scheduled close of 23:00, i.e. force-fire at 02:00 (builder's call). If every close was before 21:00 and nothing is open, fall back to the case-4 last-bill rule.
 
 Gaps between the cases (builder's calls):
 - **Shift closed before the 90-min floor, nothing open afterwards** (e.g. only shift closed 20:00 in a 12:00–23:00 store): fall back to **scheduled close + 30**, provided no shift is open then. If one opened in between, its own close decides (case 1) or it is still open (case 3).
+- An hours entry with opens == closes (24-hour store) counts as no hours for that day.
 - **Auto-closed shifts** (`autoClosed: true`, set by `drawerClose.service.js` at the day boundary) count as **forgotten**, i.e. case 3: force-fire at scheduled close + 3 h. They are never a case-1 close.
 
 "Scheduled close" = the `settings.operatingHours` entry for the business day's weekday. `closes < opens` means it closes on the next calendar day. A day marked `closed: true` with no shift and no bill → **no night slot** (builder's call: nothing to check in on). A day with hours missing for that weekday but configured for others is treated as case 4.
