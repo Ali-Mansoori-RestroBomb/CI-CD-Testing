@@ -1,8 +1,14 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { resolveScope, decideAsk, decideIntent, canReceiveNote, KNOWN_INTENTS } from '../scope.js';
 import { classifyAsk } from '../askDomain.js';
-
+import {
+  resolveScope,
+  decideAsk,
+  decideIntent,
+  canReceiveNote,
+  canRouteNote,
+  KNOWN_INTENTS,
+} from '../scope.js';
 const GROWTH = { plan: { tier: 'growth', isActive: true } };
 const STARTER = { plan: { tier: 'starter', isActive: true } };
 const scopeFor = (role, extra = {}) => resolveScope({ role, modulePerms: [], restaurant: GROWTH, outletId: 'r1', ...extra });
@@ -110,10 +116,54 @@ describe('intents (the grammar filtered through scope)', () => {
   });
 });
 
+
 describe('notes go only to people whose scope includes the topic', () => {
   it('a stock note reaches a cashier (inventory) but not a captain', () => {
     assert.equal(canReceiveNote(scopeFor('cashier'), 'stock'), true);
     assert.equal(canReceiveNote(scopeFor('captain'), 'stock'), false);
+  });
+
+  it('a finer topic still reaches the one role the app shows it to', () => {
+    assert.equal(canReceiveNote(scopeFor('owner'), 'wages'), true);
+    assert.equal(canReceiveNote(scopeFor('manager'), 'wages'), false);
+    assert.equal(canReceiveNote(scopeFor('cashier'), 'wages'), false);
+  });
+
+  it('leak watch reaches the owner and nobody else', () => {
+    assert.equal(canReceiveNote(scopeFor('owner'), 'leak_watch'), true);
+    for (const role of ['manager', 'supervisor', 'cashier', 'captain', 'kitchen']) {
+      assert.equal(canReceiveNote(scopeFor(role), 'leak_watch'), false, role);
+    }
+  });
+
+  it('module permissions reduce which topics a note may reach', () => {
+    assert.equal(canReceiveNote(scopeFor('manager'), 'money'), true);
+    assert.equal(
+      canReceiveNote(
+        scopeFor('manager', { modulePerms: ['menu:view', 'orders:full'] }),
+        'money',
+      ),
+      false,
+    );
+  });
+
+  // Pins the PRECEDENCE, which no role/topic pair can reach today because the
+  // domain list and TOPIC_NEEDS do not overlap. `canReceiveNote` takes a plain
+  // scope, so the overlap can simply be handed to it: a scope claiming 'wages'
+  // in the broad list but not in the finer one. Judged finer-first this is a
+  // refusal; OR-ed together it is an approval, and the finer rule never bites.
+  it('a finer topic is judged by the finer list alone, not OR-ed with the domains', () => {
+    const claimsItBroadly = { noteTopics: ['wages'], topics: [] };
+    assert.equal(canReceiveNote(claimsItBroadly, 'wages'), false);
+    const holdsItFinely = { noteTopics: [], topics: ['wages'] };
+    assert.equal(canReceiveNote(holdsItFinely, 'wages'), true);
+  });
+
+  it('an unknown topic reaches nobody, owner included', () => {
+    for (const role of ['owner', 'manager', 'cashier']) {
+      assert.equal(canReceiveNote(scopeFor(role), 'not_a_topic'), false, role);
+      assert.equal(canReceiveNote(scopeFor(role), 'toString'), false, role);
+    }
   });
 });
 
@@ -135,5 +185,62 @@ describe('chef menu access (PRD §5.1, §7)', () => {
   });
   it('a custom role is still judged on its ticks alone', () => {
     assert.equal(ask('custom', 'Special kya hai?', { modulePerms: ['orders'] }).allowed, false);
+  });
+});
+
+
+describe('B3.3 note routing', () => {
+  const restaurant = {
+    plan: { tier: 'growth', isActive: true },
+  };
+
+  it('allows the owner to receive leak-watch notes', () => {
+    assert.equal(
+      canRouteNote({
+        role: 'owner',
+        restaurant,
+        outletId: 'r1',
+        topic: 'leak_watch',
+      }),
+      true,
+    );
+  });
+
+  it('does not send leak-watch notes to a cashier', () => {
+    assert.equal(
+      canRouteNote({
+        role: 'cashier',
+        restaurant,
+        outletId: 'r1',
+        topic: 'leak_watch',
+      }),
+      false,
+    );
+  });
+
+  it('allows a cashier to receive stock notes', () => {
+    assert.equal(
+      canRouteNote({ role: 'cashier', restaurant, outletId: 'r1', topic: 'stock' }),
+      true,
+    );
+  });
+
+  it('does not send stock notes to a captain without stock scope', () => {
+    assert.equal(
+      canRouteNote({ role: 'captain', restaurant, outletId: 'r1', topic: 'stock' }),
+      false,
+    );
+  });
+
+  it('does not route an unknown topic', () => {
+    assert.equal(
+      canRouteNote({ role: 'cashier', restaurant, outletId: 'r1', topic: 'unknown_topic' }),
+      false,
+    );
+  });
+
+  it('fails closed for a missing scope or topic', () => {
+    assert.equal(canReceiveNote(null, 'stock'), false);
+    assert.equal(canReceiveNote({ noteTopics: ['stock'] }, ''), false);
   });
 });
