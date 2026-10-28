@@ -56,9 +56,9 @@ const bodies = (items) => (items || []).map(bodyOf).filter(Boolean);
 const firstLink = (items) => (items || []).find((i) => typeof i?.deepLink === 'string' && i.deepLink)?.deepLink || null;
 const join = (parts) => parts.filter(Boolean).join('\n');
 
-/** The night message's body: the items' bodies, one per line. '' when there are none. */
+/** The night message's body: the items' bodies, one per line, then the deep link. '' when there are none. */
 export function nightBody({ items } = {}) {
-  return bodies(items).join('\n');
+  return join([...bodies(items), firstLink(items)]);
 }
 
 /** The template's one gentle night line (digit-free). */
@@ -74,7 +74,7 @@ function morning(w, audience, name, items) {
 }
 
 function night(lang, audience, items) {
-  return join([nightBody({ items }), firstLink(items), nightGentleLine({ lang }), NIGHT_QUESTION[audience === 'manager' ? 'manager' : 'owner'][lang]]);
+  return join([nightBody({ items }), nightGentleLine({ lang }), NIGHT_QUESTION[audience === 'manager' ? 'manager' : 'owner'][lang]]);
 }
 
 function monday(w, items) {

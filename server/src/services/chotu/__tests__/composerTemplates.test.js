@@ -117,3 +117,12 @@ test('10 alerts sharing one deep link: 10 lines, link once', () => {
   assert.equal(out.split('\n').filter((l) => l.startsWith('Item')).length, 10);
   assert.equal(out.split('https://x.test/l').length - 1, 1);
 });
+
+test('night: the deep link travels inside nightBody and the message is body + gentle + question', () => {
+  for (const lang of NOTE_LANGS) for (const audience of AUDIENCES) {
+    const body = nightBody({ lang, items });
+    assert.equal(body.split('https://app.restrobomb.com/inv').length - 1, 1);
+    const expected = [body, nightGentleLine({ lang, audience }), NIGHT_QUESTION[audience][lang]].filter(Boolean).join('\n');
+    assert.equal(renderTemplate({ kind: 'night', lang, audience, items }), expected);
+  }
+});
