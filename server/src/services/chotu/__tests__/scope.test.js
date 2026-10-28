@@ -147,6 +147,18 @@ describe('notes go only to people whose scope includes the topic', () => {
     );
   });
 
+  // Pins the PRECEDENCE, which no role/topic pair can reach today because the
+  // domain list and TOPIC_NEEDS do not overlap. `canReceiveNote` takes a plain
+  // scope, so the overlap can simply be handed to it: a scope claiming 'wages'
+  // in the broad list but not in the finer one. Judged finer-first this is a
+  // refusal; OR-ed together it is an approval, and the finer rule never bites.
+  it('a finer topic is judged by the finer list alone, not OR-ed with the domains', () => {
+    const claimsItBroadly = { noteTopics: ['wages'], topics: [] };
+    assert.equal(canReceiveNote(claimsItBroadly, 'wages'), false);
+    const holdsItFinely = { noteTopics: [], topics: ['wages'] };
+    assert.equal(canReceiveNote(holdsItFinely, 'wages'), true);
+  });
+
   it('an unknown topic reaches nobody, owner included', () => {
     for (const role of ['owner', 'manager', 'cashier']) {
       assert.equal(canReceiveNote(scopeFor(role), 'not_a_topic'), false, role);

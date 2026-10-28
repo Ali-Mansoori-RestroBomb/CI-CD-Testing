@@ -202,10 +202,18 @@ export function canReceiveNote(scope, topic) {
     return false;
   }
 
-  return (
-    (Array.isArray(scope.noteTopics) && scope.noteTopics.includes(topic)) ||
-    (Array.isArray(scope.topics) && scope.topics.includes(topic))
-  );
+  // TOPIC_NEEDS FIRST, not an OR of the two lists. `scope.topics` is the finer
+  // line the app draws over a domain, so a topic listed there must be judged by
+  // it alone — an OR lets the broader `noteTopics` answer first and the finer
+  // rule never bites. Today the two sets do not overlap, so both spellings agree
+  // on all 81 role x topic pairs; the day someone tightens an existing domain
+  // (say `money: OWNER_ONLY`) the OR keeps delivering it to every manager.
+  // `decideAsk` already resolves this precedence the same way, and the ask path
+  // and the note path must not disagree about the same topic.
+  if (Object.hasOwn(TOPIC_NEEDS, topic)) {
+    return Array.isArray(scope.topics) && scope.topics.includes(topic);
+  }
+  return Array.isArray(scope.noteTopics) && scope.noteTopics.includes(topic);
 }
 
 /**
