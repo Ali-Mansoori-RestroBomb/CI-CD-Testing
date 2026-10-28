@@ -254,12 +254,17 @@ export default function SlingBubble({ restaurantId }) {
   );
 
   if (!open) {
-    const posStyle = pos ? { left: pos.left, top: pos.top } : { right: 20, bottom: 20 };
+    // Undragged, the pill sits bottom-right — which on mobile is where the bottom
+    // nav lives, so the clearance comes from a class (a media query an inline style
+    // cannot express). Once dragged it is pinned by left/top and must NOT also carry
+    // a `bottom`, or the two together stretch it.
+    const posStyle = pos ? { left: pos.left, top: pos.top } : { right: 20 };
     const expanded = talk || hover;              // resting = just the orb; pops open to reveal the message
     const unread = signals.length + (coach ? coach.suggestions.length : 0);
     return (
       <div
         ref={dragRef}
+        className={pos ? undefined : 'rb-clear-bottom-nav'}
         onPointerDown={onPointerDown}
         onClick={() => { if (!movedRef.current) setOpen(true); }}
         onMouseEnter={() => setHover(true)}
