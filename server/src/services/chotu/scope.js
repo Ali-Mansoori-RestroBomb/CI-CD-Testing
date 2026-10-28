@@ -52,6 +52,7 @@ const PRD_ASK_GRANTS = Object.freeze({
 /** Topics where the app draws a finer line than the domain. */
 const TOPIC_NEEDS = Object.freeze({
   wages: OWNER_ONLY, // every /hr/payroll route is requireOwner
+  leak_watch: OWNER_ONLY, // sensitive leak-watch notes are owner-only
 });
 
 /** "How do I grow sales?" is the AI-insights surface: Reports > AI insights, on a plan with brainAsk. */
@@ -192,7 +193,47 @@ export function decideIntent(scope, intent) {
   return { allowed: false, reason: KNOWN_INTENTS.includes(intent) ? 'role' : 'unknown_intent', intent };
 }
 
-/** Notes are delivered only to people whose scope includes the note's topic. */
+/**
+ * Notes are delivered only to people whose scope permits the topic.
+ * Unknown topics and missing scopes fail closed.
+ */
 export function canReceiveNote(scope, topic) {
-  return scope.noteTopics.includes(topic);
+  if (!scope || typeof topic !== 'string' || !topic.trim()) {
+    return false;
+  }
+
+  // TOPIC_NEEDS FIRST, not an OR of the two lists. `scope.topics` is the finer
+  // line the app draws over a domain, so a topic listed there must be judged by
+  // it alone — an OR lets the broader `noteTopics` answer first and the finer
+  // rule never bites. Today the two sets do not overlap, so both spellings agree
+  // on all 81 role x topic pairs; the day someone tightens an existing domain
+  // (say `money: OWNER_ONLY`) the OR keeps delivering it to every manager.
+  // `decideAsk` already resolves this precedence the same way, and the ask path
+  // and the note path must not disagree about the same topic.
+  if (Object.hasOwn(TOPIC_NEEDS, topic)) {
+    return Array.isArray(scope.topics) && scope.topics.includes(topic);
+  }
+  return Array.isArray(scope.noteTopics) && scope.noteTopics.includes(topic);
+}
+
+/**
+ * Resolve the recipient's permissions before routing a note.
+ */
+export function canRouteNote({
+  role,
+  modulePerms = [],
+  restaurant = null,
+  outletId,
+  topic,
+  flags = {},
+} = {}) {
+  const scope = resolveScope({
+    role,
+    modulePerms,
+    restaurant,
+    outletId,
+    flags,
+  });
+
+  return canReceiveNote(scope, topic);
 }
