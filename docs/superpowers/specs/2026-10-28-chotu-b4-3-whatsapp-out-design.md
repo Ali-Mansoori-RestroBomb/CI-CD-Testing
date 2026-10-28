@@ -50,16 +50,27 @@ The gate is the **last check before `whatsappSend`**, inside B4.3's own code. It
 
 `server/src/services/chotu/deliver.js` exports `deliverSlot({ slot, runs, now }, deps)`, used as the handler for every slot in place of B4.1's log-only `defaultHandlers`. `runs` are B4.1's `[{ restaurant, key, businessDay }]`. Steps:
 
-1. **Sweep only: escalation.** Load the manager alert notes for the runs' outlets, for their current business day: `role: 'manager'`, `kind: 'alert'`, `escalatedAt: null`, `status ≠ 'done'`. Run `planEscalations`. For each returned item:
+1. **Sweep only: escalation.** (A read but not-done manager alert is still escalated, as B3.2 decided: read is not done.) Load the manager alert notes for the runs' outlets, for their current business day: `role: 'manager'`, `kind: 'alert'`, `escalatedAt: null`, `status ≠ 'done'`. Run `planEscalations`. For each returned item:
    - insert an **owner** `ChotuNote` (`staffId` = restaurant `_id`, `role: 'owner'`, `kind: 'alert'`, `body`, `facts`, `lang`, `topic`, `severity`, `escalatedFromNoteId`, `businessDay`, `dedupeKey` = the item's). The unique index makes a retry a no-op; on duplicate, skip.
    - then stamp `escalatedAt` on the item's `marks` notes.
 
    The owner sees it in the notebook whether or not WhatsApp goes (product owner's decision: escalations stay in-app during the trial).
 2. **Candidate notes.** For each run, the notes for that outlet and business day with `kind` = the slot's kind (`sweep` → `alert`), `delivered.whatsapp: null`. A note counts as `readInApp` when its effective status (`notes.service.js` `effectiveStatus`) is not `unread`, or `readAt` is set.
 3. **People.**
-   - **Owner:** one person per chain. `personKey` = `owner:${groupId || restaurantId}`, `role: 'owner'`, `outletIds` = all runs' outlets sharing that key, phone = the first outlet's `owner.phone`, `staffId` = each outlet's `_id`.
+   - **Owner:** keyed by the **normalised owner phone**, not by group. `personKey` = `owner:${normalizePhone(owner.phone)}`, `role: 'owner'`, `outletIds` = every run's outlet whose `owner.phone` normalises to that number, phone = that number. One human with one phone gets one roll-up. Outlets of a group with different owner phones become different people and are never sent to each other's phone (builder's call). Owner notes carry `staffId` = the outlet's `_id`, as `ChotuNote` documents.
    - **Managers:** active `Staff` with `role: 'manager'` and a phone, per outlet. `personKey` = `staff:${_id}`.
-   - Prefs come from `ChotuPrefs.forUser` (owner's row keyed by the first outlet's `_id`; builder's call). `tz` is the outlet's `settings.timezone`.
+   - **Managers:** manager notes carry `staffId` = `Staff._id` and `role: 'manager'`.
+   - Prefs come from `ChotuPrefs.forUser(restaurantId, staffId)`: the owner's row is keyed by the lowest `_id` among their outlets (deterministic; builder's call), and managers use their own row. Defaults are `whatsapp: true` and `lang: 'hinglish'`. `tz` is the outlet's `settings.timezone`.
+   - **"First outlet"** everywhere (budget, send log `restaurantId`, consent lookup) means the lowest `_id` among the message's outlets. This makes it deterministic.
+   - **Item mapping** for `planDeliveries`:
+     - `id` = note `_id`
+     - `outletId` = note `restaurantId`
+     - `kind` = note `kind`
+     - `audience` = note `role` (owner | manager)
+     - `topic`, `dedupeKey` from the note
+     - `level` = severity → `{ info: 0, attention: 1, urgent: 2 }` (as in `escalation.js`)
+     - `tier` = `chotuTier(outlet, now)`
+     - `readInApp` per step 2
    - A manager only gets items whose topic passes `canRouteNote` (B3.3) for their role and module permissions; others are held with reason `scope`.
 4. **History** for caps and dedupe: the person's notes with `delivered.whatsapp` in the last 24 h, grouped by `(personKey, kind, delivered.whatsapp)` into `{ personKey, kind, at, items: [{ dedupeKey, level }] }`.
 5. **Plan:** `planDeliveries({ items, people, history, now })`.
@@ -71,7 +82,9 @@ The gate is the **last check before `whatsappSend`**, inside B4.3's own code. It
    5. On `status: 'sent'`, set `delivered.whatsapp = now` on exactly those notes, with a filter on `delivered.whatsapp: null`. On `blocked` or `failed`, no stamp; the reason is recorded.
 7. Return `{ failed: [...] }` per B4.1's handler contract, only for runs whose processing threw. Blocked sends are outcomes, not failures, so they are not retried.
 
-**Time budget:** B4.1 retakes a claim after 15 min. The gateway's anti-ban delay can be long, so `deliverSlot` stops starting new sends after **10 min** of wall time. Remaining messages are recorded `deferred` and left unstamped, so the next slot or sweep picks them up through the normal candidate query (builder's call).
+**Consent:** the platform number is used, as `pulseDelivery.js` already does (PRD §9.1, "platform number"). Consent is checked under the message's first outlet. Outside the platform number's safe mode, the gateway uses the opt-out model, so an owner is messageable unless opted out. Inside safe mode, it needs an explicit `WhatsappOptIn` 'in'. Rollout runbook step: `setConsent(<Sip & Kush _id>, owner.phone, 'in', 'chotu_trial')` before turning the flag on. It is harmless in both modes (builder's call).
+
+**Time budget:** B4.1 retakes a claim after 15 min. The gateway's anti-ban delay can be long, so `deliverSlot` checks the clock **before each message** and stops starting new sends after **10 min** of wall time. The gateway's own delay per send is at most `maxGapMs` (45 s), so one in-flight message cannot cross the 15-min reclaim. Remaining messages are recorded `deferred` and left unstamped, so the next slot or sweep picks them up through the normal candidate query (builder's call).
 
 ## 5. "No send when read in app"
 
