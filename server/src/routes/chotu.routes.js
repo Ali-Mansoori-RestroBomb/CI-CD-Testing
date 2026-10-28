@@ -3,6 +3,7 @@ import { requireOwnerOrManager } from '../middleware/auth.middleware.js';
 import { requireOutletMatch } from './ops.routes.js';
 import Restaurant from '../models/Restaurant.js';
 import { chotuTier } from '../services/chotu/tier.js';
+import { validateObjectId } from '../middleware/validateObjectId.js';
 import * as ctrl from '../controllers/chotu.controller.js';
 
 const router = express.Router();
@@ -30,5 +31,12 @@ export async function requireChotu(req, res, next) {
 export const chotuGate = [...requireOwnerOrManager, requireOutletMatch, requireChotu];
 
 router.get('/:restaurantId/chotu/tier', ...chotuGate, ctrl.getTier);
+router.get('/:restaurantId/chotu/today', ...chotuGate, ctrl.getToday);
+router.get('/:restaurantId/chotu/notes', ...chotuGate, ctrl.listNotes);
+router.post('/:restaurantId/chotu/notes/:id/read', ...chotuGate, validateObjectId('id'), ctrl.markRead);
+router.post('/:restaurantId/chotu/notes/:id/snooze', ...chotuGate, validateObjectId('id'), ctrl.snooze);
+router.post('/:restaurantId/chotu/notes/:id/done', ...chotuGate, validateObjectId('id'), ctrl.markDone);
+router.get('/:restaurantId/chotu/prefs', ...chotuGate, ctrl.getPrefs);
+router.patch('/:restaurantId/chotu/prefs', ...chotuGate, ctrl.patchPrefs);
 
 export default router;
