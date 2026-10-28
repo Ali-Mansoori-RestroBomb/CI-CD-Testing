@@ -102,6 +102,19 @@ A dedicated Chotu send-log collection is left for B11's dark-week review if the 
 
 In `composer/digitGuard.js`, emit the k / L / Cr forms for a number only when `|n| >= divisor`. A 600 fact then no longer allows a bare `1`. Test: fact 600 with text "1 Paneer" is offending; fact 38420 still allows `38.4k`. Update the known-gaps paragraph in the B4.2 spec.
 
+## 7b. Gateway quiet hours read in IST (product owner's decision)
+
+`antiBanPolicy.js` `inQuietHours` reads `new Date(now).getUTCHours()`. Its 22:00–08:00 window is therefore 03:30–13:30 IST. That blocks Chotu's 09:00 morning note and, today, the existing 07:00 IST daily pulse. Fix: add `quietTz: 'Asia/Kolkata'` to `DEFAULT_POLICY`, and compute the hour in that zone with `Intl.DateTimeFormat`, `hourCycle: 'h23'`. A config without `quietTz` keeps UTC, which is backward compatible for any caller passing its own config.
+
+This is the one deliberate change to shared WhatsApp code in B4.3, in its own commit. The PRD's "gateway unchanged" is overridden by the product owner for this bug. Effect: every platform and store WhatsApp send is now quiet 22:00–08:00 IST.
+
+Tests:
+- 23:00 IST and 07:59 IST → `quiet_hours`; 08:00 IST and 21:59 IST → allowed.
+- The existing UTC test is adjusted to its IST meaning.
+- A config without `quietTz` behaves exactly as before.
+
+Note: Chotu's night check-in may fall after 22:00 IST (close + 30). The gateway then blocks it as `quiet_hours`, even though `rules.js` exempts night from Chotu's own quiet hours. The message stays unstamped, so the next sweep retries it, and the gateway still blocks it until 08:00. Accepted for the trial: a late close's check-in is lost that night. Revisit in B11 (builder's call, flagged in the PR).
+
 ## 8. Structure
 
 ```
@@ -110,6 +123,7 @@ server/src/services/chotu/trialGate.js         pure: mayWhatsApp({ restaurant, m
 server/src/services/chotu/schedulerRun.js      defaultHandlers → deliverSlot (one line per slot)
 server/src/models/Restaurant.js                flags.chotuWhatsappFull: { type: Boolean, default: false }
 server/src/services/chotu/composer/digitGuard.js   §7
+server/src/services/whatsapp/antiBanPolicy.js      §7b (quietTz)
 ```
 
 All dependencies are injectable (gateway send, composeMessage, model access) so the tests run on mongodb-memory-server with a fake gateway, and nothing reaches WhatsApp.
