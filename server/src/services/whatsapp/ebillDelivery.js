@@ -36,6 +36,11 @@ function fillTemplate(template, { name, invoiceNumber, total, link }) {
     .replaceAll('{link}', link || '');
 }
 
+/**
+ * A bill is the customer's receipt for a meal just paid, so it passes the
+ * gateway's 22:00-08:00 IST quiet hours (product owner's decision, B4.3 #209).
+ * Every other gateway check (consent, caps, health) still applies.
+ */
 export async function sendEbillWhatsApp({ restaurant, customerPhone, pdfBuffer, invoiceNumber, total = null }) {
   if (!restaurant?.settings?.whatsapp?.ebillEnabled) return { status: 'blocked', reason: 'ebill_disabled' };
   if (!customerPhone) return { status: 'blocked', reason: 'no_phone' };
@@ -52,7 +57,7 @@ export async function sendEbillWhatsApp({ restaurant, customerPhone, pdfBuffer, 
   if (safe) {
     const template = restaurant.settings.whatsapp.ebillSafeModeTemplate || DEFAULT_SAFE_MODE_TEMPLATE;
     const text = fillTemplate(template, { name, invoiceNumber, total, link: '' }).replace(/\s+/g, ' ').trim();
-    return _send({ instanceKey, restaurantId: restaurant._id, to: customerPhone, kind: 'text', payload: { text } });
+    return _send({ instanceKey, restaurantId: restaurant._id, to: customerPhone, kind: 'text', payload: { text }, allowQuietHours: true });
   }
 
   const link = await _uploadInvoice({ restaurantId: restaurant._id, pdfBuffer });
@@ -69,10 +74,11 @@ export async function sendEbillWhatsApp({ restaurant, customerPhone, pdfBuffer, 
         fileName: `${invoiceNumber || 'bill'}.pdf`,
         caption: `Your bill ${invoiceNumber || ''} from ${name}`.trim(),
       },
+      allowQuietHours: true,
     });
   }
 
   const template = restaurant.settings.whatsapp.ebillMessageTemplate || DEFAULT_MESSAGE_TEMPLATE;
   const text = fillTemplate(template, { name, invoiceNumber, total, link }).replace(/\s+/g, ' ').trim();
-  return _send({ instanceKey, restaurantId: restaurant._id, to: customerPhone, kind: 'text', payload: { text } });
+  return _send({ instanceKey, restaurantId: restaurant._id, to: customerPhone, kind: 'text', payload: { text }, allowQuietHours: true });
 }

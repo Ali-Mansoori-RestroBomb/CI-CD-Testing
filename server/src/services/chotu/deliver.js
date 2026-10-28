@@ -16,7 +16,13 @@
  * the app, whether or not WhatsApp may carry it.
  *
  * Outcomes that never reach the gateway have no WhatsappSendLog row, so each
- * one is logged as a `[chotu-deliver]` line (spec §6).
+ * one is logged as a `[chotu-deliver]` line (spec §6). Log lines name the
+ * outlet and role (and staffId for a manager), never a phone number; each call
+ * ends with one `[chotu-deliver] slot {...}` summary of its counts.
+ *
+ * Quiet hours: the gateway blocks 22:00-08:00 IST. Only the owner's night
+ * check-in may pass them, and only until 02:00 store-local: a night slot caught
+ * up later than that waits in the app instead of waking the owner (spec §7b).
  */
 import ChotuNote from '../../models/ChotuNote.js';
 import ChotuPrefs from '../../models/ChotuPrefs.js';
@@ -31,6 +37,7 @@ import { planEscalations } from './escalation.js';
 import { canRouteNote } from './scope.js';
 import { mayWhatsApp } from './trialGate.js';
 import { chotuTier } from './tier.js';
+import { localParts } from './clock.js';
 import { effectiveStatus } from './notes.service.js';
 import { noteToItem, buildPeople, buildHistory, firstOutletId } from './deliverPlan.js';
 
@@ -39,6 +46,10 @@ export const SEND_BUDGET_MS = 10 * 60e3;
 const HISTORY_MS = 24 * 3600e3;
 const KIND_OF_SLOT = Object.freeze({ morning: 'morning', monday: 'monday', night: 'night', sweep: 'alert' });
 const TAG = '[chotu-deliver]';
+/** The owner's night check-in may pass quiet hours until 02:00 store-local. */
+export const NIGHT_QUIET_CUTOFF_MIN = 2 * 60;
+/** From noon on, a night slot is "tonight" (before midnight), not a 4 AM catch-up. */
+const NOON_MIN = 12 * 60;
 
 const DEFAULT_DEPS = Object.freeze({
   send: (args) => whatsappGateway.whatsappSend(args),
@@ -112,7 +123,21 @@ export async function deliverSlot({ slot, runs = [], now = new Date() }, deps = 
       outcome: o.outcome, reason: o.reason ?? null, noteIds: o.noteIds || [], via: o.via ?? null,
     };
     outcomes.push(row);
-    log(TAG, JSON.stringify(row));
+    // The person key of an owner IS their phone: the log names the role instead.
+    const pk = row.personKey || '';
+    const who = pk.startsWith('staff:') ? { role: 'manager', staffId: pk.slice('staff:'.length) } : { role: 'owner' };
+    log(TAG, JSON.stringify({
+      restaurantId: row.restaurantId, ...who, kind: row.kind, outcome: row.outcome,
+      reason: row.reason, noteIds: row.noteIds, via: row.via,
+    }));
+  };
+  const finish = () => {
+    const count = (outcome) => outcomes.filter((o) => o.outcome === outcome).length;
+    log(TAG, `slot ${JSON.stringify({
+      slot, runs: runs.length, sent: count('sent'), blocked: count('blocked'), gated: count('trial_owner_only'),
+      held: count('held'), deferred: count('deferred'), failed: count('failed') + failed.length,
+    })}`);
+    return { failed, outcomes };
   };
 
   // --- 1-2. escalation (sweep) and candidate notes, per run -------------------
@@ -131,7 +156,7 @@ export async function deliverSlot({ slot, runs = [], now = new Date() }, deps = 
       failed.push({ restaurantId: r?._id, key: run.key, error: errText(e) });
     }
   }
-  if (!outlets.size) return { failed, outcomes };
+  if (!outlets.size) return finish();
   const outletList = [...outlets.values()];
 
   // --- 3. people ---------------------------------------------------------------
@@ -199,6 +224,13 @@ export async function deliverSlot({ slot, runs = [], now = new Date() }, deps = 
     const ok = new Set(docs.filter((n) => sendable(n, now)).map((n) => String(n._id)));
     return items.filter((i) => ok.has(i.id));
   };
+  // Only the owner's night check-in passes quiet hours, and only until 02:00
+  // store-local; a night slot caught up later stays unstamped, in the app.
+  const nightPassesQuiet = (person, restaurantId) => {
+    if (slot !== 'night' || person.role !== 'owner') return false;
+    const { minute } = localParts(now, tzOf(outlets.get(restaurantId)));
+    return minute < NIGHT_QUIET_CUTOFF_MIN || minute >= NOON_MIN;
+  };
   const gate = (person, items) => mayWhatsApp({
     outlets: [...new Set(items.map((i) => i.outletId))].map((id) => outlets.get(id)),
     audience: person.role, kind, to: person.phone,
@@ -235,11 +267,14 @@ export async function deliverSlot({ slot, runs = [], now = new Date() }, deps = 
 
       const res = await send({
         instanceKey: PLATFORM_INSTANCE_KEY, restaurantId, to: person.phone, kind: 'text',
-        payload: { text: composed.text }, allowQuietHours: slot === 'night',
+        payload: { text: composed.text },
+        ...(nightPassesQuiet(person, restaurantId) ? { allowQuietHours: true } : {}),
       });
       const status = ['sent', 'blocked', 'failed'].includes(res?.status) ? res.status : 'failed';
       if (status === 'sent') {
-        await ChotuNote.updateMany({ _id: { $in: ids }, 'delivered.whatsapp': null }, { $set: { 'delivered.whatsapp': now } });
+        // The moment it went, not the tick: the gateway's jitter can be 45 s a message.
+        const sentAt = new Date(clock());
+        await ChotuNote.updateMany({ _id: { $in: ids }, 'delivered.whatsapp': null }, { $set: { 'delivered.whatsapp': sentAt } });
       }
       record({
         ...base, restaurantId, noteIds: ids, outcome: status,
@@ -250,5 +285,5 @@ export async function deliverSlot({ slot, runs = [], now = new Date() }, deps = 
     }
   }
 
-  return { failed, outcomes };
+  return finish();
 }

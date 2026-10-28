@@ -4,6 +4,7 @@ import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 
 let mongoServer, Restaurant, Staff, ChotuNote, ChotuPrefs, deliverSlot, makeHandlers;
+let WhatsappInstance, WhatsappSendLog, WhatsappOptIn, whatsappGateway, setConsent;
 
 before(async () => {
   mongoServer = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
@@ -14,12 +15,19 @@ before(async () => {
   ChotuPrefs = (await import('../../../models/ChotuPrefs.js')).default;
   ({ deliverSlot } = await import('../deliver.js'));
   ({ makeHandlers } = await import('../schedulerRun.js'));
+  WhatsappInstance = (await import('../../../models/WhatsappInstance.js')).default;
+  WhatsappSendLog = (await import('../../../models/WhatsappSendLog.js')).default;
+  WhatsappOptIn = (await import('../../../models/WhatsappOptIn.js')).default;
+  ({ whatsappGateway } = await import('../../whatsapp/gateway.js'));
+  ({ setConsent } = await import('../../whatsapp/consent.service.js'));
   await Promise.all([ChotuNote.createIndexes(), ChotuPrefs.createIndexes()]);
 });
 after(async () => { await mongoose.disconnect(); await mongoServer.stop(); });
 beforeEach(async () => {
   await Promise.all([Restaurant.collection.deleteMany({}), Staff.collection.deleteMany({}),
-    ChotuNote.collection.deleteMany({}), ChotuPrefs.collection.deleteMany({})]);
+    ChotuNote.collection.deleteMany({}), ChotuPrefs.collection.deleteMany({}),
+    WhatsappInstance.collection.deleteMany({}), WhatsappSendLog.collection.deleteMany({}),
+    WhatsappOptIn.collection.deleteMany({})]);
 });
 
 const oid = () => new mongoose.Types.ObjectId();
@@ -85,12 +93,15 @@ function fakes({ sendImpl, composeImpl, clock } = {}) {
       if (composeImpl) await composeImpl(message, ctx);
       return { text: 'Namaste', via: 'template', reason: 'budget', llmCalls: 0 };
     },
-    clock: clock || (() => 0),
+    clock: clock || (() => MORNING.getTime()),
     log: (...a) => lines.push(a.join(' ')),
   };
   return { deps, sends, composes, lines };
 }
 const outcomesOf = (res, outcome) => res.outcomes.filter((o) => o.outcome === outcome);
+/** The per-outcome `[chotu-deliver] {...}` lines, parsed; the `slot` summary line is skipped. */
+const outcomeLines = (lines) => lines.filter((l) => l.startsWith('[chotu-deliver] {'))
+  .map((l) => JSON.parse(l.slice('[chotu-deliver] '.length)));
 
 describe('deliverSlot', () => {
   it('sends a morning owner note to owner.phone and stamps it', async () => {
@@ -110,9 +121,10 @@ describe('deliverSlot', () => {
     assert.equal(outcomesOf(res, 'sent').length, 1);
     assert.deepEqual(outcomesOf(res, 'sent')[0].noteIds, [String(n._id)]);
     assert.ok(f.lines.every((l) => l.startsWith('[chotu-deliver] ')));
-    const sentLine = f.lines.map((l) => JSON.parse(l.slice('[chotu-deliver] '.length))).find((o) => o.outcome === 'sent');
+    const sentLine = outcomeLines(f.lines).find((o) => o.outcome === 'sent');
     assert.equal(sentLine.restaurantId, String(r._id));
-    assert.equal(sentLine.personKey, `owner:${OWNER_NORM}`);
+    assert.equal(sentLine.role, 'owner');
+    assert.equal(sentLine.personKey, undefined);
     assert.equal(sentLine.via, 'template');
   });
 
@@ -263,6 +275,98 @@ describe('deliverSlot', () => {
     assert.equal(outcomesOf(res, 'sent').length, 1);
   });
 
+  it('night owner check-in at 01:30 local passes allowQuietHours', async () => {
+    const r = await store();
+    await note(r, { kind: 'night' });
+    const f = fakes();
+    await deliverSlot({ slot: 'night', runs: [run(r)], now: ist('2026-10-29T01:30') }, f.deps);
+    assert.equal(f.sends.length, 1);
+    assert.equal(f.sends[0].allowQuietHours, true);
+  });
+
+  it('a caught-up night owner check-in at 04:30 local does not pass quiet hours', async () => {
+    const r = await store();
+    await note(r, { kind: 'night' });
+    const f = fakes();
+    await deliverSlot({ slot: 'night', runs: [run(r)], now: ist('2026-10-29T04:30') }, f.deps);
+    assert.equal(f.sends.length, 1);
+    assert.ok(!f.sends[0].allowQuietHours);
+  });
+
+  it('the 2 AM cut-off reads the outlet\'s own timezone', async () => {
+    // 01:30 in Dubai is 03:00 in IST: still the night there.
+    const r = await store({ settings: { timezone: 'Asia/Dubai' } });
+    await note(r, { kind: 'night' });
+    const f = fakes();
+    await deliverSlot({ slot: 'night', runs: [run(r)], now: new Date('2026-10-29T01:30:00+04:00') }, f.deps);
+    assert.equal(f.sends.length, 1);
+    assert.equal(f.sends[0].allowQuietHours, true);
+  });
+
+  it('full mode: a manager night message does not pass quiet hours', async () => {
+    const r = await store({ flags: { chotuNotes: true, chotuWhatsappFull: true } });
+    const m = await manager(r, { phone: '9222222222' });
+    await note(r, { staffId: m._id, role: 'manager', kind: 'night' });
+    const f = fakes();
+    await deliverSlot({ slot: 'night', runs: [run(r)], now: ist('2026-10-28T23:45') }, f.deps);
+    assert.equal(f.sends.length, 1);
+    assert.equal(f.sends[0].to, '9222222222');
+    assert.ok(!f.sends[0].allowQuietHours);
+  });
+
+  it('stamps each note with the time its own send returned, not the tick time', async () => {
+    const a = await store();
+    const b = await store({ owner: { name: 'B', email: 'b5@x.test', phone: '9000000005' } });
+    const na = await note(a);
+    const nb = await note(b);
+    let t = MORNING.getTime();
+    const f = fakes({ clock: () => t, sendImpl: () => { t += 30e3; return { status: 'sent', reason: '' }; } });
+    await deliverSlot({ slot: 'morning', runs: [run(a), run(b)], now: MORNING }, f.deps);
+    const stamps = [(await reload(na)).delivered.whatsapp.getTime(), (await reload(nb)).delivered.whatsapp.getTime()].sort();
+    assert.deepEqual(stamps, [MORNING.getTime() + 30e3, MORNING.getTime() + 60e3]);
+  });
+
+  it('no [chotu-deliver] line carries a phone number; managers are logged by staffId', async () => {
+    const r = await store({ flags: { chotuNotes: true, chotuWhatsappFull: true } });
+    const m = await manager(r, { phone: '9222222222' });
+    await note(r, { staffId: m._id, ...freshAlert, topic: 'stock' });
+    await note(r, { kind: 'alert', topic: 'stock', severity: 'urgent' });
+    const f = fakes({ sendImpl: () => ({ status: 'blocked', reason: 'not_opted_in' }) });
+    await deliverSlot({ slot: 'sweep', runs: [run(r, '2026-10-28T14:00')], now: AFTERNOON }, f.deps);
+    const g = fakes();
+    await deliverSlot({ slot: 'morning', runs: [run(await store())], now: MORNING }, g.deps);
+    const lines = [...f.lines, ...g.lines];
+    assert.ok(lines.length >= 3);
+    for (const l of lines) {
+      assert.ok(!l.includes('9876543210'), l);
+      assert.ok(!l.includes('9222222222'), l);
+    }
+    const rows = outcomeLines(f.lines);
+    const mgr = rows.find((o) => o.role === 'manager');
+    assert.equal(mgr.staffId, String(m._id));
+    assert.equal(mgr.restaurantId, String(r._id));
+  });
+
+  it('logs one slot summary line per call', async () => {
+    const a = await store();
+    const b = await store({ owner: { name: 'B', email: 'b6@x.test', phone: '9000000006' } });
+    const c = await store({ owner: { name: 'C', email: 'c6@x.test', phone: '9000000007' } });
+    await note(a);
+    await note(b);
+    await note(c, { kind: 'alert', topic: 'stock', severity: 'urgent' });
+    await note(c);
+    const f = fakes({ sendImpl: (_x, i) => (i === 0 ? { status: 'blocked', reason: 'quiet_hours' } : { status: 'sent', reason: '' }) });
+    await deliverSlot({ slot: 'morning', runs: [run(a), run(b), run(c)], now: MORNING }, f.deps);
+    const summaries = f.lines.filter((l) => l.startsWith('[chotu-deliver] slot '));
+    assert.equal(summaries.length, 1);
+    assert.deepEqual(JSON.parse(summaries[0].slice('[chotu-deliver] slot '.length)),
+      { slot: 'morning', runs: 3, sent: 2, blocked: 1, gated: 0, held: 0, deferred: 0, failed: 0 });
+
+    const g = fakes();
+    await deliverSlot({ slot: 'sweep', runs: [], now: AFTERNOON }, g.deps);
+    assert.deepEqual(g.lines, ['[chotu-deliver] slot {"slot":"sweep","runs":0,"sent":0,"blocked":0,"gated":0,"held":0,"deferred":0,"failed":0}']);
+  });
+
   it('night passes allowQuietHours; morning does not', async () => {
     const r = await store();
     await note(r, { kind: 'night' });
@@ -379,6 +483,67 @@ describe('deliverSlot', () => {
     assert.equal(res.failed.length, 1);
     assert.equal(res.failed[0].restaurantId, 'not-an-id');
     assert.equal(res.failed[0].key, DAY);
+  });
+});
+
+describe('deliverSlot through the real gateway (send log rows)', () => {
+  let origSender, origSleep;
+  before(() => {
+    origSender = whatsappGateway._sender;
+    origSleep = whatsappGateway._sleep;
+  });
+  after(() => {
+    whatsappGateway.__setSender(origSender);
+    whatsappGateway.__setSleeper(origSleep);
+  });
+
+  const raw = [];
+  async function platform() {
+    raw.length = 0;
+    whatsappGateway.__setSender(async (k, j, c) => { raw.push({ k, j, c }); return { ok: true }; });
+    whatsappGateway.__setSleeper(async () => {});
+    await WhatsappInstance.create({
+      instanceKey: 'platform', purpose: 'platform', status: 'connected',
+      linkedAt: new Date('2025-01-01T00:00:00Z'), healthScore: 100,
+      warmup: { dailyCount: 0, dailyYmd: '', hourlyCount: 0, hourStart: 0 },
+    });
+  }
+  // 09:00 IST: outside the gateway's 22:00-08:00 IST quiet hours.
+  const realSend = (args) => whatsappGateway.whatsappSend({ ...args, now: MORNING.getTime() });
+
+  it('an owner morning note writes one sent row for the platform number and is stamped', async () => {
+    await platform();
+    const r = await store();
+    const n = await note(r);
+    const f = fakes();
+    const res = await deliverSlot({ slot: 'morning', runs: [run(r)], now: MORNING }, { ...f.deps, send: realSend });
+    const rows = await WhatsappSendLog.find({}).lean();
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].status, 'sent');
+    assert.equal(rows[0].instanceKey, 'platform');
+    assert.equal(String(rows[0].restaurantId), String(r._id));
+    assert.equal(rows[0].to, OWNER_NORM);
+    assert.equal(raw.length, 1);
+    assert.equal(raw[0].j, `${OWNER_NORM}@s.whatsapp.net`);
+    assert.ok((await reload(n)).delivered.whatsapp);
+    assert.equal(outcomesOf(res, 'sent').length, 1);
+  });
+
+  it('an owner who opted out gets one blocked not_opted_in row and the note stays unstamped', async () => {
+    await platform();
+    const r = await store();
+    await setConsent(r._id, OWNER_PHONE, 'out');
+    const n = await note(r);
+    const f = fakes();
+    const res = await deliverSlot({ slot: 'morning', runs: [run(r)], now: MORNING }, { ...f.deps, send: realSend });
+    const rows = await WhatsappSendLog.find({}).lean();
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].status, 'blocked');
+    assert.equal(rows[0].reason, 'not_opted_in');
+    assert.equal(String(rows[0].restaurantId), String(r._id));
+    assert.equal(raw.length, 0);
+    assert.equal((await reload(n)).delivered.whatsapp, null);
+    assert.equal(outcomesOf(res, 'blocked')[0].reason, 'not_opted_in');
   });
 });
 

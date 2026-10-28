@@ -78,9 +78,9 @@ The gate is the **last check before `whatsappSend`**, inside B4.3's own code. It
    1. **Re-read** its notes and drop any now read, done, snoozed or already `delivered.whatsapp`. If none remain, skip.
    2. **Trial gate** (§3). A failure is recorded `trial_owner_only`, with no send.
    3. **Compose:** `composeMessage(message, { lang: prefs.lang, audience, name: owner.name for owners / Staff.name for managers, tz, budget: { restaurantId: first outlet, planTier: restaurant.plan.tier }, now })`.
-   4. **Send:** `whatsappGateway.whatsappSend({ instanceKey: PLATFORM_INSTANCE_KEY, restaurantId: first outlet, to: phone, kind: 'text', payload: { text } })`. `requireOptIn` stays at its default `true`.
-   5. On `status: 'sent'`, set `delivered.whatsapp = now` on exactly those notes, with a filter on `delivered.whatsapp: null`. On `blocked` or `failed`, no stamp; the reason is recorded.
-7. Return `{ failed: [...] }` per B4.1's handler contract, only for runs whose processing threw. Blocked sends are outcomes, not failures, so they are not retried.
+   4. **Send:** `whatsappGateway.whatsappSend({ instanceKey: PLATFORM_INSTANCE_KEY, restaurantId: first outlet, to: phone, kind: 'text', payload: { text } })`. `requireOptIn` stays at its default `true`. `allowQuietHours: true` is added only for the owner's night check-in before 02:00 store-local (§7b).
+   5. On `status: 'sent'`, set `delivered.whatsapp` to the **send time** (`deps.clock()` read right after the gateway returns, not the tick's `now`; the gateway's jitter can be up to 45 s a message) on exactly those notes, with a filter on `delivered.whatsapp: null`. On `blocked` or `failed`, no stamp; the reason is recorded.
+7. Log one summary line, `[chotu-deliver] slot { slot, runs, sent, blocked, gated, held, deferred, failed }` (`gated` = `trial_owner_only`; `failed` = failed sends + runs that threw), then return `{ failed: [...] }` per B4.1's handler contract, only for runs whose processing threw. Blocked sends are outcomes, not failures, so they are not retried.
 
 **Consent:** the platform number is used, as `pulseDelivery.js` already does (PRD §9.1, "platform number"). Consent is checked under the message's first outlet. Outside the platform number's safe mode, the gateway uses the opt-out model, so an owner is messageable unless opted out. Inside safe mode, it needs an explicit `WhatsappOptIn` 'in'. Rollout runbook step: `setConsent(<Sip & Kush _id>, owner.phone, 'in', 'chotu_trial')` before turning the flag on. It is harmless in both modes (builder's call).
 
@@ -94,7 +94,22 @@ A note is excluded from WhatsApp if it was read or acted on in the app before th
 
 The gateway already writes a `WhatsappSendLog` row for every attempt (sent / blocked with reason), and its schema stays unchanged (PRD §15).
 
-Chotu's own outcomes have no gateway row because no gateway call happens: `trial_owner_only`, `scope`, held reasons from `planDeliveries`, `deferred`, and composer fallback reasons. These are logged as one structured line per message, prefixed `[chotu-deliver]`, with `{ restaurantId, personKey, kind, outcome, reason, noteIds, via }`.
+Chotu's own outcomes have no gateway row because no gateway call happens: `trial_owner_only`, `scope`, held reasons from `planDeliveries`, `deferred`, and composer fallback reasons. These are logged as one structured line per message, prefixed `[chotu-deliver]`, with `{ restaurantId, role, staffId (managers only), kind, outcome, reason, noteIds, via }`. The owner's `personKey` is their phone number, so log lines never carry it; `restaurantId` is the message's first outlet. The `deliverSlot` return value keeps `personKey` for tests and callers. Each call ends with one `[chotu-deliver] slot {...}` summary line (§4 step 7). Notes are stamped with the send time, not the tick time (§4 step 6.5).
+
+**Rollout runbook (trial):**
+1. Confirm `flags.chotuNotes` is true only on Sip & Kush.
+2. Confirm its `owner.phone` is the owner's own mobile (the trial gate sends only there).
+3. `setConsent(<Sip & Kush _id>, owner.phone, 'in', 'chotu_trial')`.
+4. Keep `flags.chotuWhatsappFull` false.
+5. After the first 09:00 slot, check `WhatsappSendLog` (`instanceKey: 'platform'`, that `restaurantId`) and the `[chotu-deliver]` lines, including the `slot` summary.
+
+**Before full rollout (B4.3b):**
+- Cap retries of blocked/failed alerts: an unstamped alert is picked up by every sweep, and each blocked or failed send drains the platform number's health.
+- Retry deferred summaries: a `deferred` morning/night/monday note is only re-offered if a later slot of the same kind runs on that business day.
+- Index `{ restaurantId, businessDay, kind }` on `ChotuNote` for the candidate query.
+- Chain owner prefs: `whatsapp: false` on any outlet's prefs row should turn the owner off, not only the lowest-`_id` row.
+- Daily-cap `ymd` in IST (`antiBanPolicy.js` still rolls the daily count at UTC midnight, 05:30 IST).
+- Full-mode validation of `to` / `audience` (full mode skips the owner-phone check entirely).
 
 A dedicated Chotu send-log collection is left for B11's dark-week review if the log lines prove insufficient (builder's call; avoids a new model now).
 
@@ -104,7 +119,7 @@ In `composer/digitGuard.js`, emit the k / L / Cr forms for a number only when `|
 
 ## 7b. Gateway quiet hours read in IST (product owner's decision)
 
-`antiBanPolicy.js` `inQuietHours` reads `new Date(now).getUTCHours()`. Its 22:00–08:00 window is therefore 03:30–13:30 IST. That blocks Chotu's 09:00 morning note and, today, the existing 07:00 IST daily pulse. Fix: add `quietTz: 'Asia/Kolkata'` to `DEFAULT_POLICY`, and compute the hour in that zone with `Intl.DateTimeFormat`, `hourCycle: 'h23'`. A config without `quietTz` keeps UTC, which is backward compatible for any caller passing its own config.
+`antiBanPolicy.js` `inQuietHours` reads `new Date(now).getUTCHours()`. Its 22:00–08:00 window is therefore 03:30–13:30 IST. That blocks Chotu's 09:00 morning note. (It also blocks the existing 07:00 IST daily pulse; the IST fix does not unblock that one, see below.) Fix: add `quietTz: 'Asia/Kolkata'` to `DEFAULT_POLICY`, and compute the hour in that zone with `Intl.DateTimeFormat`, `hourCycle: 'h23'`. A config without `quietTz` keeps UTC, which is backward compatible for any caller passing its own config.
 
 This is the one deliberate change to shared WhatsApp code in B4.3, in its own commit. The PRD's "gateway unchanged" is overridden by the product owner for this bug. Effect: every platform and store WhatsApp send is now quiet 22:00–08:00 IST.
 
@@ -116,13 +131,18 @@ Tests:
 **Night check-in exemption (product owner's decision).** Chotu's night check-in lands after a real close, usually after 22:00 IST. PRD §10.3 exempts it from quiet hours. To allow that:
 - `evaluateSend(state, { now, rng, config, ignoreQuietHours = false })` skips **only** the quiet-hours check when `ignoreQuietHours` is true. Pause, health, daily cap, hourly cap and jitter delay all still apply.
 - `whatsappSend({ ..., allowQuietHours = false })` passes it through.
-- Only `deliverSlot` for `slot === 'night'` passes `allowQuietHours: true`. Every other send on the platform stays quiet 22:00–08:00 IST.
+- `deliverSlot` passes `allowQuietHours: true` only when `slot === 'night'`, the message's audience is `owner`, and the store-local time (first outlet's `settings.timezone`, default `Asia/Kolkata`, via `clock.js` `localParts`) is before 02:00 — that is, from noon until 01:59, so a check-in at 23:45 still passes. A night slot caught up at 02:00 or later (e.g. 04:30 after an outage) omits it: the gateway blocks it as `quiet_hours`, and the note stays unstamped and in the app. A manager's night message (full mode) never passes quiet hours.
+- Customer e-bills (`ebillDelivery.js`) pass `allowQuietHours: true` on every path (product owner's decision): a bill is the receipt for a meal just paid, and 22:00–24:00 is dinner service. Consent, caps and health still apply. The public-enquiry lead ping (`marketingPublic.controller.js`) stays under quiet hours.
+- Every other send on the platform stays quiet 22:00–08:00 IST.
+
+**The 07:00 IST pulse.** The 07:00 IST pulse remains inside quiet hours and stays blocked, as before; product owner chose to leave it (moving the cron to 08:00 is the fix if wanted). Customer e-bills pass quiet hours (product owner decision).
 
 Tests:
 - `evaluateSend` at 23:00 IST with `ignoreQuietHours` → allowed. The same call without it → `quiet_hours`.
 - `ignoreQuietHours` does not bypass `daily_cap`, `cooling` or `paused`.
 - Gateway: `allowQuietHours` is forwarded.
-- `deliverSlot` night → gateway called with `allowQuietHours: true`; morning → not passed (false).
+- `deliverSlot` owner night at 23:45 and 01:30 local → `allowQuietHours: true`; owner night at 04:30 local → not passed; manager night (full mode) → not passed; morning → not passed. The cut-off reads the outlet's own timezone.
+- `ebillDelivery`: every send path (link text, native document, safe-mode text) passes `allowQuietHours: true`.
 
 ## 8. Structure
 
@@ -149,7 +169,11 @@ All dependencies are injectable (gateway send, composeMessage, model access) so 
 - Full mode, manager alert → ok.
 
 `deliver.mongo.test.js` (fake gateway, fake compose or real compose with a fake llm):
-- Morning note for the owner → one gateway call to `owner.phone`, `delivered.whatsapp` stamped, the gateway's log row exists.
+- Morning note for the owner → one gateway call to `owner.phone`, `delivered.whatsapp` stamped.
+- **Send log rows** (real `whatsappGateway.whatsappSend`, stubbed sender/sleeper, seeded connected `platform` instance, 09:00 IST): owner morning note → one `WhatsappSendLog` row `sent`, `instanceKey: 'platform'`, `restaurantId` = the outlet, `to` = normalised owner phone, note stamped. Owner opted out → one row `blocked` / `not_opted_in`, note unstamped.
+- Stamps use the send time (a fake clock advancing between messages gives two different stamps).
+- No `[chotu-deliver]` line contains a phone number; managers are logged by `staffId`.
+- One `[chotu-deliver] slot` summary line per call, with its counts.
 - **Read in app before the slot → no gateway call, no stamp.**
 - Read between plan and send (fake compose marks it read) → no send.
 - Trial: manager alert note → no gateway call, logged `trial_owner_only`, note untouched.
