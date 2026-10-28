@@ -73,3 +73,18 @@ test('a failed send decays health and auto-pauses (cooling) past the floor', asy
   assert.equal(inst.healthScore, 35); // 50 - 15
   assert.equal(inst.status, 'cooling'); // below floor 40
 });
+
+test('quiet hours block at 23:00 IST unless allowQuietHours is passed', async () => {
+  const late = Date.UTC(2026, 9, 27, 17, 30); // 23:00 IST
+  await WhatsappInstance.create({ instanceKey: 'r1', restaurantId: rid, purpose: 'restaurant', status: 'connected', linkedAt: new Date(late - 30 * 86400000) });
+  await setConsent(rid, '9876543210', 'in', 'test');
+  let calls = 0;
+  whatsappGateway.__setSender(async () => { calls++; return { ok: true }; });
+  const send = (extra) => whatsappGateway.whatsappSend({ instanceKey: 'r1', restaurantId: rid, to: '9876543210', kind: 'text', payload: { text: 'hi' }, now: late, rng: () => 0.5, ...extra });
+  const blocked = await send({});
+  assert.equal(blocked.status, 'blocked'); assert.equal(blocked.reason, 'quiet_hours');
+  assert.equal(calls, 0);
+  const sent = await send({ allowQuietHours: true });
+  assert.equal(sent.status, 'sent');
+  assert.equal(calls, 1);
+});

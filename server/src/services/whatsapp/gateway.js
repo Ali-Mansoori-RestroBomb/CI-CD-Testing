@@ -36,7 +36,7 @@ class Gateway {
     return isInSafeMode({ linkedAt: +inst.linkedAt }, now, DEFAULT_POLICY);
   }
 
-  async whatsappSend({ instanceKey, restaurantId = null, to, kind, payload, requireOptIn = true, now = Date.now(), rng = Math.random }) {
+  async whatsappSend({ instanceKey, restaurantId = null, to, kind, payload, requireOptIn = true, allowQuietHours = false, now = Date.now(), rng = Math.random }) {
     const inst = await WhatsappInstance.findOne({ instanceKey });
     const log = (status, reason = '') =>
       WhatsappSendLog.create({ instanceKey, restaurantId, to: normalizePhone(to), kind, status, reason });
@@ -66,7 +66,7 @@ class Gateway {
         return { status: 'blocked', reason };
       }
     }
-    const ev = evaluateSend(state, { now, rng, config: DEFAULT_POLICY });
+    const ev = evaluateSend(state, { now, rng, config: DEFAULT_POLICY, ignoreQuietHours: allowQuietHours });
     if (!ev.allow) {
       await log('blocked', ev.reason);
       return { status: 'blocked', reason: ev.reason };
