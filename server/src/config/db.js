@@ -6,7 +6,12 @@ import VoiceDraft from '../models/VoiceDraft.js';
 import VoiceTurn from '../models/VoiceTurn.js';
 import TtsClip from '../models/TtsClip.js';
 import ChefQueueEntry from '../models/ChefQueueEntry.js';
+import ChotuNote from '../models/ChotuNote.js';
+import ChotuDay from '../models/ChotuDay.js';
+import ChotuPrefs from '../models/ChotuPrefs.js';
+import ChotuGoal from '../models/ChotuGoal.js';
 import { ensureVoiceIndexes } from '../services/voice/draft/ensureVoiceIndexes.js';
+import { ensureChotuIndexes } from '../services/chotu/ensureChotuIndexes.js';
 
 /** Driver compression options from MONGODB_COMPRESSORS (default: zlib). */
 export function mongoCompressionOptions(raw) {
@@ -98,6 +103,18 @@ const connectDB = async () => {
       await ensureVoiceIndexes({ VoiceTurn, VoiceDraft });
     } catch (err) {
       console.error('Chotu voice-draft indexes could not be built — refusing to start:', err.message);
+      process.exit(1);
+    }
+
+    // Chotu's notes, day scores and per-person prefs (B1.1). Each rests on a
+    // unique index: ChotuPrefs' is what keeps one prefs row per person — without
+    // it a manager's "stop" can sit on a row the WhatsApp sender never reads —
+    // ChotuNote's is the dedupe, ChotuDay's keeps one day doc per day. None fails
+    // loudly when missing. Same hardening as above: explicit, idempotent, fatal.
+    try {
+      await ensureChotuIndexes({ ChotuNote, ChotuDay, ChotuPrefs, ChotuGoal });
+    } catch (err) {
+      console.error('Chotu note/day/prefs indexes could not be built — refusing to start:', err.message);
       process.exit(1);
     }
 
