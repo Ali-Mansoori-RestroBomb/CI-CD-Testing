@@ -1307,6 +1307,12 @@ const RestaurantSchema = new Schema(
        *  see docs/superpowers/specs/2026-09-02-offline-hub-design.md §14. */
       offlineHub: { type: Boolean, default: false },
       /**
+       * Chotu notes (Track B): the notebook, strips and WhatsApp notes. Ships DARK;
+       * Sip & Kush first via set-store-flag.js. Whether a store gets light or full
+       * comes from the `chotuFull` plan feature, not from this flag.
+       */
+      chotuNotes: { type: Boolean, default: false },
+      /**
        * Failed-print alert banner + one-tap reprint. A failed agent ack (or a job
        * queued with no agent connected) raises `print:failed` to staff screens,
        * and /print-jobs/* lists, reprints and dismisses those jobs. OFF means no
