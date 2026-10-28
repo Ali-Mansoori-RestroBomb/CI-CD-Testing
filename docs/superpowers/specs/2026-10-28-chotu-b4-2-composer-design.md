@@ -52,7 +52,7 @@ composeMessage(
 ) → Promise<{ text: string, via: 'llm' | 'template', reason: string | null, llmCalls: 0 | 1 }>
 ```
 
-Each item carries what `ChotuNote` / `planEscalations` already carry: `title?`, `body` (already-worded line from its source, Hinglish/en/hi per `lang`), `facts` (object), `severity?`, `deepLink?`, `outletId`, `kind`. `reason` says why the template was used (`guard_digits`, `guard_emoji`, `llm_error`, `llm_timeout`, `budget`, `alert_kind`, `empty_llm`) so B4.3 can log it.
+Each item carries what `ChotuNote` / `planEscalations` already carry: `title?`, `body` (already-worded line from its source, Hinglish/en/hi per `lang`), `facts` (object), `severity?`, `deepLink?`, `outletId`, `kind`. `reason` says why the template was used (`guard_digits`, `guard_emoji`, `guard_length`, `llm_error`, `llm_timeout`, `budget`, `alert_kind`, `empty_llm`) so B4.3 can log it.
 
 **Builder's call:** the composer does not invent content structure beyond what PRD §10.1 and Appendix B show. Morning facts that need a source (yesterday's sales, best-day, goal pace) arrive as items from B9 sources; until those exist, a morning message is whatever items `planDeliveries` hands it.
 
