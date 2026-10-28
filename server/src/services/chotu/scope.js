@@ -52,6 +52,7 @@ const PRD_ASK_GRANTS = Object.freeze({
 /** Topics where the app draws a finer line than the domain. */
 const TOPIC_NEEDS = Object.freeze({
   wages: OWNER_ONLY, // every /hr/payroll route is requireOwner
+  leak_watch: OWNER_ONLY, // sensitive leak-watch notes are owner-only
 });
 
 /** "How do I grow sales?" is the AI-insights surface: Reports > AI insights, on a plan with brainAsk. */
@@ -192,7 +193,39 @@ export function decideIntent(scope, intent) {
   return { allowed: false, reason: KNOWN_INTENTS.includes(intent) ? 'role' : 'unknown_intent', intent };
 }
 
-/** Notes are delivered only to people whose scope includes the note's topic. */
+/**
+ * Notes are delivered only to people whose scope permits the topic.
+ * Unknown topics and missing scopes fail closed.
+ */
 export function canReceiveNote(scope, topic) {
-  return scope.noteTopics.includes(topic);
+  if (!scope || typeof topic !== 'string' || !topic.trim()) {
+    return false;
+  }
+
+  return (
+    (Array.isArray(scope.noteTopics) && scope.noteTopics.includes(topic)) ||
+    (Array.isArray(scope.topics) && scope.topics.includes(topic))
+  );
+}
+
+/**
+ * Resolve the recipient's permissions before routing a note.
+ */
+export function canRouteNote({
+  role,
+  modulePerms = [],
+  restaurant = null,
+  outletId,
+  topic,
+  flags = {},
+} = {}) {
+  const scope = resolveScope({
+    role,
+    modulePerms,
+    restaurant,
+    outletId,
+    flags,
+  });
+
+  return canReceiveNote(scope, topic);
 }
