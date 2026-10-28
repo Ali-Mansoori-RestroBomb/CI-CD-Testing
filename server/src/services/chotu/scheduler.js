@@ -59,7 +59,9 @@ function scheduledCloseOf(restaurant, businessDay, tz) {
 /**
  * When the night check-in for `businessDay` fires (spec §3.3). `shifts` are the
  * ones whose shiftDate falls in that business day; `lastBillAt` is that day's
- * last settled bill (ignored if it falls outside the day). Returns `{ fireAt, case }` or null when there is no
+ * last settled bill — ignored if before the day, but kept if paid after it ends
+ * (a carried table paid past the cut still closes its own day; the cap below
+ * then fires at the day end). Returns `{ fireAt, case }` or null when there is no
  * night (closed day, or no hours and no bill). The fire time can move while the
  * day is live — a new shift or bill reshapes it on the next tick — so callers
  * judge "due" against `now` each time rather than storing it.
@@ -67,7 +69,7 @@ function scheduledCloseOf(restaurant, businessDay, tz) {
 export function nightFireAt({ restaurant, businessDay, shifts = [], lastBillAt = null }) {
   const tz = restaurant?.settings?.timezone || 'Asia/Kolkata';
   const { start, end } = businessWindow(restaurant, businessDay, businessDay);
-  const bill = lastBillAt && lastBillAt >= start && lastBillAt < end ? new Date(lastBillAt) : null;
+  const bill = lastBillAt && lastBillAt >= start ? new Date(lastBillAt) : null;
   const { entry, close } = scheduledCloseOf(restaurant, businessDay, tz);
 
   // A day marked shut with nothing on it: nothing to check in on. If it

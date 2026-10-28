@@ -148,6 +148,11 @@ describe('nightFireAt', () => {
     is(night(r, { shifts: [closed('2026-10-27T11:30', '2026-10-27T22:40')] }), '2026-10-27T23:10', 5);
   });
 
+  it('a bill paid after the cut still closes its own day, capped at the day end', () => {
+    // Tuesday's token, paid Wed 00:10: Tuesday still gets its night, at the cut.
+    is(night(store(), { lastBillAt: ist('2026-10-28T00:10') }), '2026-10-28T00:00', 4);
+  });
+
   it('a bill from another business day does not count', () => {
     assert.equal(night(store(), { lastBillAt: ist('2026-10-26T22:10') }), null);
   });

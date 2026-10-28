@@ -148,6 +148,19 @@ describe('runChotuTick', () => {
     assert.equal(out.fired[0].status, 'failed');
   });
 
+  it('two nights of one store in one batch fail by key, not by store', async () => {
+    // Tue (no hours, forgotten shift) fires Wed 02:00; Wed (00:30-01:00) fires Wed 01:30.
+    const s = store({}, { operatingHours: [{ dayOfWeek: 3, opens: '00:30', closes: '01:00' }] });
+    const sig = async () => ({ shifts: [{ shiftDate: ist('2026-10-27T12:00'), openedAt: ist('2026-10-27T12:00'), status: 'open' }],
+      lastBillAtByDay: {}, openNow: false });
+    const { calls, handlers } = recorder((slot) =>
+      (slot === 'night' ? { failed: [{ restaurantId: s._id, key: '2026-10-27', error: 'no phone' }] } : {}));
+    const out = await tick(ist('2026-10-28T02:00'), [s], handlers, { loadSignals: sig });
+    assert.deepEqual(of(calls, 'night')[0].runs.map((r) => r.key), ['2026-10-27', '2026-10-28']);
+    const status = Object.fromEntries(out.fired.filter((f) => f.slot === 'night').map((f) => [f.key, f.status]));
+    assert.deepEqual(status, { '2026-10-27': 'failed', '2026-10-28': 'done' });
+  });
+
   it('two outlets of one group arrive in one morning call', async () => {
     const groupId = new mongoose.Types.ObjectId();
     const { calls, handlers } = recorder();
@@ -242,7 +255,7 @@ describe('loadSignals', () => {
     await ShiftReport.collection.insertMany([shift,
       { ...shift, shiftDate: ist('2026-10-20T00:00') }, // outside the window
       { ...shift, restaurantId: new mongoose.Types.ObjectId() }]); // another store
-    const paid = (minted, paidAt, extra = {}) => ({ restaurantId: r._id, status: 'served',
+    const paid = (minted, paidAt, extra = {}) => ({ restaurantId: r._id, status: 'served', createdAt: minted ?? paidAt,
       tokenMintedAt: minted, payment: { status: 'paid', paidAt }, orderNumber: `ORD-${++seq}`, ...extra });
     await Order.collection.insertMany([
       paid(ist('2026-10-27T21:00'), ist('2026-10-27T22:10')),
@@ -267,10 +280,22 @@ describe('loadSignals', () => {
   it('the last bill is the latest payment, not the latest token', async () => {
     const r = store();
     const paid = (minted, paidAt) => ({ restaurantId: r._id, status: 'served', orderNumber: `ORD-${++seq}`,
-      tokenMintedAt: minted, payment: { status: 'paid', paidAt } });
+      createdAt: minted, tokenMintedAt: minted, payment: { status: 'paid', paidAt } });
     await Order.collection.insertMany([
       paid(ist('2026-10-27T21:00'), ist('2026-10-27T22:10')), // minted first, paid last
       paid(ist('2026-10-27T21:30'), ist('2026-10-27T21:40')),
+    ]);
+    const sig = await loadSignals(r, ist('2026-10-27T23:00'));
+    assert.equal(sig.lastBillAtByDay['2026-10-27'].toISOString(), ist('2026-10-27T22:10').toISOString());
+  });
+
+  it('a legacy order created long before the window is not counted', async () => {
+    const r = store();
+    const order = (createdAt, paidAt) => ({ restaurantId: r._id, status: 'served', orderNumber: `ORD-${++seq}`,
+      createdAt, tokenMintedAt: null, payment: { status: 'paid', paidAt } });
+    await Order.collection.insertMany([
+      order(ist('2026-10-24T12:00'), ist('2026-10-27T22:30')), // created 3 days before the window
+      order(ist('2026-10-27T21:00'), ist('2026-10-27T22:10')),
     ]);
     const sig = await loadSignals(r, ist('2026-10-27T23:00'));
     assert.equal(sig.lastBillAtByDay['2026-10-27'].toISOString(), ist('2026-10-27T22:10').toISOString());

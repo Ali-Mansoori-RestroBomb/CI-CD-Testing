@@ -67,7 +67,10 @@ export async function loadSignals(restaurant, now) {
     ShiftReport.find({ restaurantId, shiftDate: { $gte: start, $lt: end } })
       .select('shiftDate openedAt closedAt status autoClosed').lean(),
     Order.aggregate([
-      { $match: settledMatch({ restaurantId }, { $gte: start, $lt: end }) },
+      // createdAt bound lets the { restaurantId, createdAt } index cut the legacy
+      // paidAt fallback (no paidAt index); a bill is never created a day before its window.
+      { $match: settledMatch({ restaurantId, createdAt: { $gte: new Date(start.getTime() - DAY) } },
+        { $gte: start, $lt: end }) },
       { $project: {
         day: { $ifNull: ['$tokenMintedAt', '$payment.paidAt'] },
         at: { $ifNull: ['$payment.paidAt', '$tokenMintedAt'] },
@@ -128,6 +131,13 @@ function finish(row, status, error, now) {
 /**
  * One scheduler tick. Never throws for one store's bad data: that store is
  * logged and skipped. Returns what this tick fired and how it ended.
+ *
+ * Handler contract: `handlers[slot]({ runs, now })` gets every run claimed for
+ * that slot this tick (`{ restaurant, key, businessDay }`) and may resolve to
+ * `{ failed: [{ restaurantId, key?, error }] }`. With `key`, only that run fails
+ * (one store can have two nights in a batch); without it, every run of that
+ * store in the batch fails. Throwing fails the whole batch. Anything not listed
+ * is marked done.
  */
 export async function runChotuTick({
   now = new Date(),
@@ -176,15 +186,17 @@ export async function runChotuTick({
     let thrown = null;
     try {
       const out = (await handlers[slot]({ runs, now })) || {};
-      failedBy = new Map((out.failed || []).map((f) => [String(f.restaurantId), f.error]));
+      failedBy = new Map((out.failed || []).map((f) =>
+        [f.key != null ? `${f.restaurantId}|${f.key}` : String(f.restaurantId), f.error]));
     } catch (err) {
       thrown = err?.message || String(err);
       console.error(`${TAG} ${slot} handler threw: ${thrown}`);
     }
     for (const c of claimed) {
       const id = String(c.restaurant._id);
-      const failed = thrown != null || failedBy.has(id);
-      const error = thrown ?? (failed ? String(failedBy.get(id) ?? 'failed') : null);
+      const hit = [`${id}|${c.key}`, id].find((k) => failedBy.has(k));
+      const failed = thrown != null || hit != null;
+      const error = thrown ?? (failed ? String(failedBy.get(hit) ?? 'failed') : null);
       try {
         await finish(c.row, failed ? 'failed' : 'done', error, now);
       } catch (err) {
