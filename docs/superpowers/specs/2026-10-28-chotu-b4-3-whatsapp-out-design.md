@@ -22,7 +22,7 @@ During the trial, **only the store owner's own mobile receives Chotu on WhatsApp
 **Non-goals**
 - Producing morning/night/Monday content (B9 sources). B4.3 sends the notes that exist for a slot. A slot with no notes sends nothing.
 - Inbound replies, the 1–5 parser, "stop"/"kam" (B5).
-- Changing `gateway.js`, `antiBanPolicy.js` or consent (PRD §15: "unchanged").
+- Changing consent, or the gateway beyond §7b (PRD §15 says "unchanged"; the product owner approved the two §7b changes: IST quiet hours and the night exemption).
 - The tier rules (B10).
 
 **Anti-goals**
@@ -113,7 +113,16 @@ Tests:
 - The existing UTC test is adjusted to its IST meaning.
 - A config without `quietTz` behaves exactly as before.
 
-Note: Chotu's night check-in may fall after 22:00 IST (close + 30). The gateway then blocks it as `quiet_hours`, even though `rules.js` exempts night from Chotu's own quiet hours. The message stays unstamped, so the next sweep retries it, and the gateway still blocks it until 08:00. Accepted for the trial: a late close's check-in is lost that night. Revisit in B11 (builder's call, flagged in the PR).
+**Night check-in exemption (product owner's decision).** Chotu's night check-in lands after a real close, usually after 22:00 IST. PRD §10.3 exempts it from quiet hours. To allow that:
+- `evaluateSend(state, { now, rng, config, ignoreQuietHours = false })` skips **only** the quiet-hours check when `ignoreQuietHours` is true. Pause, health, daily cap, hourly cap and jitter delay all still apply.
+- `whatsappSend({ ..., allowQuietHours = false })` passes it through.
+- Only `deliverSlot` for `slot === 'night'` passes `allowQuietHours: true`. Every other send on the platform stays quiet 22:00–08:00 IST.
+
+Tests:
+- `evaluateSend` at 23:00 IST with `ignoreQuietHours` → allowed. The same call without it → `quiet_hours`.
+- `ignoreQuietHours` does not bypass `daily_cap`, `cooling` or `paused`.
+- Gateway: `allowQuietHours` is forwarded.
+- `deliverSlot` night → gateway called with `allowQuietHours: true`; morning → not passed (false).
 
 ## 8. Structure
 
@@ -123,7 +132,8 @@ server/src/services/chotu/trialGate.js         pure: mayWhatsApp({ restaurant, m
 server/src/services/chotu/schedulerRun.js      defaultHandlers → deliverSlot (one line per slot)
 server/src/models/Restaurant.js                flags.chotuWhatsappFull: { type: Boolean, default: false }
 server/src/services/chotu/composer/digitGuard.js   §7
-server/src/services/whatsapp/antiBanPolicy.js      §7b (quietTz)
+server/src/services/whatsapp/antiBanPolicy.js      §7b (quietTz, ignoreQuietHours)
+server/src/services/whatsapp/gateway.js            §7b (allowQuietHours pass-through only)
 ```
 
 All dependencies are injectable (gateway send, composeMessage, model access) so the tests run on mongodb-memory-server with a fake gateway, and nothing reaches WhatsApp.
