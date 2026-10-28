@@ -53,7 +53,8 @@ export function pickLang(lang) {
 
 const bodyOf = (i) => (typeof i?.body === 'string' ? i.body.trim() : '');
 const bodies = (items) => (items || []).map(bodyOf).filter(Boolean);
-const firstLink = (items) => (items || []).find((i) => typeof i?.deepLink === 'string' && i.deepLink)?.deepLink || null;
+/** The first item deep link, or null. The composer appends the same one after model text. */
+export const firstLink = (items) => (items || []).find((i) => typeof i?.deepLink === 'string' && i.deepLink)?.deepLink || null;
 const join = (parts) => parts.filter(Boolean).join('\n');
 
 /** The night message's body: the items' bodies, one per line, then the deep link. '' when there are none. */
