@@ -49,9 +49,11 @@ async function loadChotuStores(now) {
 
 /**
  * The facts dueSlots needs for the previous and current business day (the same
- * two days it judges the night on). A bill counts on the same timestamp the
- * revenue rollup uses — tokenMintedAt, else payment.paidAt (see settledMatch) —
- * so "last bill" lands on the day its token belongs to.
+ * two days it judges the night on). A bill's DAY follows the revenue rollup —
+ * tokenMintedAt, else payment.paidAt (see settledMatch) — so a table carried past
+ * midnight stays on the day its token belongs to. Its TIME is when it was paid
+ * (falling back to the token), since "last bill + 60 min quiet" means the last
+ * money taken, not the last table opened.
  */
 export async function loadSignals(restaurant, now) {
   const tz = restaurant?.settings?.timezone || 'Asia/Kolkata';
@@ -66,8 +68,11 @@ export async function loadSignals(restaurant, now) {
       .select('shiftDate openedAt closedAt status autoClosed').lean(),
     Order.aggregate([
       { $match: settledMatch({ restaurantId }, { $gte: start, $lt: end }) },
-      { $project: { at: { $ifNull: ['$tokenMintedAt', '$payment.paidAt'] } } },
-      { $group: { _id: { $gte: ['$at', todayStart] }, last: { $max: '$at' } } },
+      { $project: {
+        day: { $ifNull: ['$tokenMintedAt', '$payment.paidAt'] },
+        at: { $ifNull: ['$payment.paidAt', '$tokenMintedAt'] },
+      } },
+      { $group: { _id: { $gte: ['$day', todayStart] }, last: { $max: '$at' } } },
     ]),
   ]);
   const lastOf = (isToday) => bills.find((b) => b._id === isToday)?.last ?? null;
@@ -78,7 +83,15 @@ export async function loadSignals(restaurant, now) {
   };
 }
 
-/** Claim one slot; returns the ledger row now owned by this tick, or null if someone else has it. */
+/**
+ * Claim one slot; returns the ledger row now owned by this tick, or null if someone else has it.
+ *
+ * Stale takeover is by age alone: a handler still running after
+ * SCHEDULE.staleClaimMin can be claimed again by the next tick, so handlers
+ * (B4.2+) must finish well under 15 min. What makes such a retry safe is
+ * downstream idempotency — ChotuNote's unique dedupe, and B4.3 checking
+ * delivered.whatsapp before it sends — not this ledger.
+ */
 async function claim(restaurantId, slot, key, now) {
   const days = SLOT_RUN_TTL_DAYS[slot] ?? SLOT_RUN_TTL_DAYS.default;
   try {
@@ -144,7 +157,13 @@ export async function runChotuTick({
   const bySlot = new Map();
   for (const d of due) {
     if (done.has(`${d.restaurant._id}|${d.slot}|${d.key}`)) continue;
-    const row = await claim(d.restaurant._id, d.slot, d.key, now);
+    let row;
+    try {
+      row = await claim(d.restaurant._id, d.slot, d.key, now);
+    } catch (err) {
+      console.error(`${TAG} claim ${d.slot} ${d.restaurant._id} ${d.key} failed: ${err?.message || err}`);
+      continue;
+    }
     if (!row) continue;
     if (!bySlot.has(d.slot)) bySlot.set(d.slot, []);
     bySlot.get(d.slot).push({ ...d, row });
@@ -166,7 +185,12 @@ export async function runChotuTick({
       const id = String(c.restaurant._id);
       const failed = thrown != null || failedBy.has(id);
       const error = thrown ?? (failed ? String(failedBy.get(id) ?? 'failed') : null);
-      await finish(c.row, failed ? 'failed' : 'done', error, now);
+      try {
+        await finish(c.row, failed ? 'failed' : 'done', error, now);
+      } catch (err) {
+        // The row stays 'claimed' and goes stale, so the slot is retried later.
+        console.error(`${TAG} finish ${slot} ${id} ${c.key} failed: ${err?.message || err}`);
+      }
       fired.push({ restaurantId: c.restaurant._id, slot, key: c.key, status: failed ? 'failed' : 'done' });
     }
   }

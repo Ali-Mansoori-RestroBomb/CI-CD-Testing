@@ -47,6 +47,14 @@ function recorder(fail) {
 }
 const tick = (now, stores, handlers, extra = {}) =>
   runChotuTick({ now, handlers, loadStores: async () => stores, loadSignals: quiet, ...extra });
+/** Runs `fn` with console.error captured instead of printed; returns the lines. */
+async function captureErrors(fn) {
+  const lines = [];
+  const orig = console.error;
+  console.error = (...a) => lines.push(a.join(' '));
+  try { await fn(); } finally { console.error = orig; }
+  return lines;
+}
 const of = (calls, slot) => calls.filter((c) => c.slot === slot);
 
 describe('runChotuTick', () => {
@@ -96,17 +104,18 @@ describe('runChotuTick', () => {
     await tick(ist('2026-10-27T09:10'), [s], handlers);
     assert.equal(of(calls, 'morning').length, 0);
 
-    const r16 = await tick(ist('2026-10-27T09:16'), [s], handlers);
+    let r16;
+    const logs = await captureErrors(async () => {
+      r16 = await tick(ist('2026-10-27T09:16'), [s], handlers);
+      await tick(ist('2026-10-27T09:20'), [s], handlers);
+    });
+    assert.deepEqual(logs, Array(2).fill('[chotu-scheduler] morning handler threw: boom'));
     assert.deepEqual(r16.fired.map((f) => f.status), ['failed']);
     let row = await ChotuSlotRun.findOne({ slot: 'morning' }).lean();
-    assert.equal(row.attempts, 2);
+    assert.equal(row.attempts, 3);
     assert.equal(row.status, 'failed');
     assert.equal(row.error, 'boom');
     assert.ok(row.finishedAt);
-
-    await tick(ist('2026-10-27T09:20'), [s], handlers);
-    row = await ChotuSlotRun.findOne({ slot: 'morning' }).lean();
-    assert.equal(row.attempts, 3);
     await tick(ist('2026-10-27T09:25'), [s], handlers);
     await tick(ist('2026-10-27T10:00'), [s], handlers);
     assert.equal(of(calls, 'morning').length, 2);
@@ -189,10 +198,29 @@ describe('runChotuTick', () => {
     const bad = store();
     const good = store();
     const { calls, handlers } = recorder();
-    await tick(ist('2026-10-27T09:00'), [bad, good], handlers, {
+    const logs = await captureErrors(() => tick(ist('2026-10-27T09:00'), [bad, good], handlers, {
       loadSignals: async (r) => { if (r._id === bad._id) throw new Error('db hiccup'); return quiet(); },
-    });
+    }));
+    assert.deepEqual(logs, [`[chotu-scheduler] skipped ${bad._id}: db hiccup`]);
     assert.deepEqual(of(calls, 'morning')[0].runs.map((r) => r.id), [String(good._id)]);
+  });
+
+  it('a claim that errors skips that slot only; the rest of the tick still runs', async () => {
+    const a = store({}, { operatingHours: [] }); // due for morning and sweep
+    const b = store();
+    const { calls, handlers } = recorder();
+    const create = ChotuSlotRun.create;
+    ChotuSlotRun.create = function (doc, ...rest) {
+      if (String(doc.restaurantId) === String(a._id) && doc.slot === 'morning') throw new Error('write blip');
+      return create.call(this, doc, ...rest);
+    };
+    let logs;
+    try {
+      logs = await captureErrors(() => tick(ist('2026-10-27T09:00'), [a, b], handlers));
+    } finally { ChotuSlotRun.create = create; }
+    assert.deepEqual(logs, [`[chotu-scheduler] claim morning ${a._id} 2026-10-27 failed: write blip`]);
+    assert.deepEqual(of(calls, 'morning')[0].runs.map((r) => r.id), [String(b._id)]);
+    assert.deepEqual(of(calls, 'sweep')[0].runs.map((r) => r.id), [String(a._id)]);
   });
 
   it('sweep rows expire in 7 days, the rest in 90', async () => {
@@ -218,7 +246,7 @@ describe('loadSignals', () => {
       tokenMintedAt: minted, payment: { status: 'paid', paidAt }, orderNumber: `ORD-${++seq}`, ...extra });
     await Order.collection.insertMany([
       paid(ist('2026-10-27T21:00'), ist('2026-10-27T22:10')),
-      paid(ist('2026-10-27T22:30'), ist('2026-10-28T00:20')), // carried over: counts on the 27th
+      paid(ist('2026-10-27T22:30'), ist('2026-10-28T00:20')), // carried over: the 27th's bill, paid 00:20
       paid(null, ist('2026-10-28T00:05')), // no token: paidAt decides
       paid(ist('2026-10-27T23:00'), ist('2026-10-27T23:10'), { status: 'cancelled' }),
       paid(ist('2026-10-27T23:15'), null, { payment: { status: 'pending' } }),
@@ -229,11 +257,23 @@ describe('loadSignals', () => {
     assert.equal(sig.shifts[0].closedAt.toISOString(), ist('2026-10-28T00:40').toISOString());
     assert.equal(sig.openNow, false);
     assert.deepEqual(Object.keys(sig.lastBillAtByDay).sort(), ['2026-10-27', '2026-10-28']);
-    assert.equal(sig.lastBillAtByDay['2026-10-27'].toISOString(), ist('2026-10-27T22:30').toISOString());
+    assert.equal(sig.lastBillAtByDay['2026-10-27'].toISOString(), ist('2026-10-28T00:20').toISOString());
     assert.equal(sig.lastBillAtByDay['2026-10-28'].toISOString(), ist('2026-10-28T00:05').toISOString());
 
     await ShiftReport.collection.insertOne({ ...shift, _id: new mongoose.Types.ObjectId(), shiftDate: ist('2026-10-28T00:00'), status: 'open', closedAt: null });
     assert.equal((await loadSignals(r, ist('2026-10-28T01:00'))).openNow, true);
+  });
+
+  it('the last bill is the latest payment, not the latest token', async () => {
+    const r = store();
+    const paid = (minted, paidAt) => ({ restaurantId: r._id, status: 'served', orderNumber: `ORD-${++seq}`,
+      tokenMintedAt: minted, payment: { status: 'paid', paidAt } });
+    await Order.collection.insertMany([
+      paid(ist('2026-10-27T21:00'), ist('2026-10-27T22:10')), // minted first, paid last
+      paid(ist('2026-10-27T21:30'), ist('2026-10-27T21:40')),
+    ]);
+    const sig = await loadSignals(r, ist('2026-10-27T23:00'));
+    assert.equal(sig.lastBillAtByDay['2026-10-27'].toISOString(), ist('2026-10-27T22:10').toISOString());
   });
 
   it('a day with no bills reads null', async () => {
