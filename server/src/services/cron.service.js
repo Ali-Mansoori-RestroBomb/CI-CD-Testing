@@ -1579,3 +1579,22 @@ export function startVoiceDialogTick() {
     }
   }, 30_000).unref?.();
 }
+
+// Chotu scheduler: tick every 5 min. The `running` guard keeps a slow tick
+// from overlapping the next one; runChotuTick isolates per-store failures.
+let chotuSchedulerRunning = false;
+export function startChotuSchedulerCron() {
+  cron.schedule('*/5 * * * *', async () => {
+    if (chotuSchedulerRunning) return;
+    chotuSchedulerRunning = true;
+    try {
+      const { runChotuTick } = await import('./chotu/schedulerRun.js');
+      await runChotuTick();
+    } catch (err) {
+      console.error('[chotu-scheduler] tick failed:', err.message);
+    } finally {
+      chotuSchedulerRunning = false;
+    }
+  });
+  console.log('[cron] Chotu scheduler started (every 5 min)');
+}
