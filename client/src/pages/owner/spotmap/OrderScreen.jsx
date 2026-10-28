@@ -1037,7 +1037,7 @@ export default function OrderScreen({
               variantKey: direct.key, variantLabel: direct.label,
             });
             playEarcon();
-            speak(`${qty > 1 ? qty + ' ' : ''}${m.name} ${direct.label} add kiya`);
+            speak('Added');
             break;
           }
         }
@@ -1054,7 +1054,7 @@ export default function OrderScreen({
         } else {
           for (let i = 0; i < qty; i++) h.rawAdd?.(m);
           playEarcon();
-          speak(`${qty > 1 ? qty + ' ' : ''}${m.name} add kiya`);
+          speak('Added');
         }
         break;
       }
@@ -1081,9 +1081,11 @@ export default function OrderScreen({
           for (let i = 0; i < q; i++) h.rawAdd?.(m);
           added.push(`${q > 1 ? q + ' ' : ''}${m.name}`);
         }
-        if (added.length) playEarcon();
+        if (added.length) {
+        playEarcon();
+        speak('Added');
+        }
         const parts = [];
-        if (added.length) parts.push(`${added.join(', ')} add kiya`);
         if (ask.length === 1) {
           // ONE open variant question → arm the conversational picker, same as a
           // single add ("eggs benedict" then "kaun se variant hai?" now converses).
@@ -1140,7 +1142,7 @@ export default function OrderScreen({
         if (m && !h.needsPicker?.(m)) {
           for (let i = 0; i < qty; i++) h.rawAdd?.(m);
           playEarcon();
-          speak(`${qty} ${m.name} add kiya`);
+          speak('Added');
         } else {
           speak(`${action.resolvedName || 'Woh item'} cart mein nahi hai`);
         }
@@ -1261,6 +1263,21 @@ export default function OrderScreen({
   // Compound handoff: "table 4 pe do cappuccino add kar do" opened this screen with
   // the order half pre-resolved — dispatch it once, after handlersRef is populated.
   const voiceInitialDoneRef = useRef(false);
+
+  // Receive voice actions sent by the native Android Chotu service.
+  useEffect(() => {
+    const onChotuAction = (event) => {
+      const detail = event?.detail;
+      if (!detail?.action) return;
+      handleVoiceAction({
+        action: detail.action,
+        transcript: detail.transcript || '',
+      });
+    };
+
+    window.addEventListener('chotu:action', onChotuAction);
+    return () => window.removeEventListener('chotu:action', onChotuAction);
+  }, [handleVoiceAction]);
   useEffect(() => {
     if (!voiceInitialAction || voiceInitialDoneRef.current) return;
     voiceInitialDoneRef.current = true;

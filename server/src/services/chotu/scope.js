@@ -60,6 +60,7 @@ const ADVICE_NEEDS = Object.freeze({ module: 'reports', feature: 'brain', planFe
 
 const PUNCH = { module: 'orders', action: 'punch', write: true };
 const FLOOR_INTENTS = {
+  repeat_order: { module: 'orders', feature: 'orders' },
   add_item: PUNCH, add_multi: PUNCH, add_note: PUNCH, apply_offer: PUNCH, cancel_order: PUNCH,
   hold_order: PUNCH, mode_delivery: PUNCH, mode_dinein: PUNCH, mode_takeaway: PUNCH,
   open_counter: PUNCH, open_table: PUNCH, punch: PUNCH, remove_item: PUNCH,

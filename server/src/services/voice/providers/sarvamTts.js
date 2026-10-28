@@ -18,6 +18,7 @@ export function createSarvamTtsProvider({
   speaker = process.env.SARVAM_TTS_SPEAKER || SARVAM_VOICES.male,
   targetLanguageCode = process.env.SARVAM_TTS_LANG || 'hi-IN',
   sampleRate = process.env.SARVAM_TTS_RATE || '22050',
+  pace = Number(process.env.SARVAM_TTS_PACE || 1.15),
   fetchImpl = globalThis.fetch,
 } = {}) {
   if (!apiKey) throw new Error('SARVAM_API_KEY is not set (add it to server/.env)');
@@ -29,6 +30,7 @@ export function createSarvamTtsProvider({
       model,
       speaker,
       speech_sample_rate: String(sampleRate),
+      pace,
     };
     const res = await fetchImpl(SARVAM_TTS_URL, {
       method: 'POST',
@@ -47,6 +49,6 @@ export function createSarvamTtsProvider({
 
   // Everything that changes how a line sounds. The persisted TTS cache keys on
   // it, so switching speaker or model never plays back yesterday's voice.
-  const voiceId = ['sarvam', model, speaker, targetLanguageCode, sampleRate].join('|');
+  const voiceId = ['sarvam', model, speaker, targetLanguageCode, sampleRate, pace].join('|');
   return { name: 'sarvam-tts', model, speaker, voiceId, synthesize };
 }
