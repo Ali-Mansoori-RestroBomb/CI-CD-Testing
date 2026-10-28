@@ -188,3 +188,69 @@ describe('a busy night is not punished for being busy', () => {
     assert.ok(short.score < clean.score);
   });
 });
+
+/**
+ * The reasons are the product; the number is the headline. A signal that was
+ * forgiven must not take a reason slot from one that was charged for, or the
+ * note tells the owner about the thing that did not matter and stays silent
+ * about the one that did.
+ */
+describe('a forgiven signal never outranks one that counted', () => {
+  const busy = { netSales: 40000, weekdayMedian: 20000 };
+
+  it('names the complaint, not the late close, on a busy night', () => {
+    const r = scoreDay({ ...busy, complaints: 1, closedAt: at('01:10') });
+    assert.ok(r.reasons.some((x) => x.code === 'complaints'));
+    assert.ok(!r.reasons.some((x) => x.code === 'late_close'));
+  });
+
+  it('names the absence, not the late close, on a busy night', () => {
+    const r = scoreDay({ ...busy, absences: 1, attendanceEnabled: true, closedAt: at('01:10') });
+    assert.ok(r.reasons.some((x) => x.code === 'absences'));
+    assert.ok(!r.reasons.some((x) => x.code === 'late_close'));
+  });
+
+  it('reports what the late close actually cost, which on a busy night is nothing', () => {
+    const r = scoreDay({ ...busy, closedAt: at('01:10') });
+    const late = r.reasons.find((x) => x.code === 'late_close');
+    assert.equal(late.impact, 0);
+  });
+
+  it('still charges and names it on an ordinary night', () => {
+    const r = scoreDay({ netSales: 20000, weekdayMedian: 20000, closedAt: at('01:10') });
+    const late = r.reasons.find((x) => x.code === 'late_close');
+    assert.equal(late.impact, WEIGHTS.lateClose);
+    assert.equal(r.score, 2);
+  });
+});
+
+/**
+ * `closedAt` is the business day's close as WALL CLOCK, carried on a Date whose
+ * UTC fields hold the store's local time — which is what B2.2 (#203) resolves.
+ * It is NOT a real instant. A true UTC timestamp for an IST store closing at
+ * 01:10 reads 19:40 the previous day, and no amount of care inside this function
+ * can tell the two apart, so the contract is pinned here instead.
+ */
+describe('closedAt is wall clock, not an instant', () => {
+  it('reads a wall-clock 01:10 as a late close', () => {
+    assert.equal(isLateCloseFor('01:10'), true);
+  });
+
+  it('does not see a late close in the real UTC instant of the same IST close', () => {
+    // 01:10 IST === 19:40 UTC the day before. Handed that, the scorer says
+    // "closed at 19:40", which is an ordinary evening — the close is missed
+    // silently. Whoever wires B2.2 must convert first.
+    const instant = new Date(Date.UTC(2026, 9, 26, 19, 40));
+    const r = scoreDay({ netSales: 20000, weekdayMedian: 20000, closedAt: instant });
+    assert.ok(!r.reasons.some((x) => x.code === 'late_close'));
+  });
+
+  it('treats a 23:00 close as an ordinary night, not a late one', () => {
+    assert.equal(isLateCloseFor('23:00'), false);
+  });
+});
+
+function isLateCloseFor(hhmm) {
+  const r = scoreDay({ netSales: 20000, weekdayMedian: 20000, closedAt: at(hhmm) });
+  return r.reasons.some((x) => x.code === 'late_close');
+}
