@@ -6,7 +6,7 @@ import { checkDigits } from '../composer/digitGuard.js';
 
 const KINDS = ['morning', 'night', 'monday', 'alert'];
 const AUDIENCES = ['owner', 'manager'];
-const EMOJI = /\p{Extended_Pictographic}/u;
+const EMOJI = /[\p{Extended_Pictographic}\p{Regional_Indicator}\u20E3\uFE0F]/u;
 
 const items = [
   { id: 'a', outletId: 'o1', kind: 'alert', body: 'Paneer 600 g bacha, 7:40 tak chalega.', facts: { grams: 600 }, deepLink: 'https://app.restrobomb.com/inv' },
@@ -25,7 +25,7 @@ test('every kind x lang x audience: non-empty, no emoji, digit-guard ok', () => 
     assert.ok(out.trim().length > 0);
     assert.doesNotMatch(out, EMOJI);
     const facts = { bodies: items.map((i) => i.body), facts: items.map((i) => i.facts), deepLinks: items.map((i) => i.deepLink) };
-    const r = checkDigits(stripQuestion(out), facts, { tz: 'Asia/Kolkata' });
+    const r = checkDigits(stripQuestion(out), facts, { tz: 'Asia/Kolkata', maxListMarker: items.length });
     assert.equal(r.ok, true, `${kind}/${lang}/${audience}: ${r.offending}`);
   }
 });

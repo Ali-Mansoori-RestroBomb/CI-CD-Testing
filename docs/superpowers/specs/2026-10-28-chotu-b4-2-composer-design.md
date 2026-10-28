@@ -52,7 +52,7 @@ composeMessage(
 ) → Promise<{ text: string, via: 'llm' | 'template', reason: string | null, llmCalls: 0 | 1 }>
 ```
 
-Each item carries what `ChotuNote` / `planEscalations` already carry: `title?`, `body` (already-worded line from its source, Hinglish/en/hi per `lang`), `facts` (object), `severity?`, `deepLink?`, `outletId`, `kind`. `reason` says why the template was used (`guard_digits`, `guard_emoji`, `guard_length`, `llm_error`, `llm_timeout`, `budget`, `alert_kind`, `empty_llm`) so B4.3 can log it.
+Each item carries what `ChotuNote` / `planEscalations` already carry: `title?`, `body` (already-worded line from its source, Hinglish/en/hi per `lang`), `facts` (object), `severity?`, `deepLink?`, `outletId`, `kind`. `reason` says why the template was used (`guard_digits`, `guard_emoji`, `guard_link`, `guard_length`, `llm_error`, `llm_timeout`, `budget`, `alert_kind`, `empty_llm`) so B4.3 can log it.
 
 **Builder's call:** the composer does not invent content structure beyond what PRD §10.1 and Appendix B show. Morning facts that need a source (yesterday's sales, best-day, goal pace) arrive as items from B9 sources; until those exist, a morning message is whatever items `planDeliveries` hands it.
 
@@ -71,10 +71,10 @@ Template text is never digit-guarded (it only repeats source text and fixed word
 
 `services/chotu/composer/digitGuard.js`, pure.
 
-`checkDigits(text, facts, { tz }) → { ok: boolean, offending: string[] }`
+`checkDigits(text, facts, { tz, maxListMarker = 0 }) → { ok: boolean, offending: string[] }`
 
-1. **Strip structural numbers the composer itself puts there**: list markers at line start (`^\s*\d{1,2}[.)]\s`) and the fixed night question (it is appended by template code after the guard, never generated — see §6). Nothing else is exempt.
-2. Normalise Devanagari digits (०–९) to ASCII.
+1. Normalise Devanagari digits (०–९) to ASCII. Any other non-ASCII decimal digit (`\p{Nd}`, e.g. Bengali `৪৫`) left after that is offending.
+2. **Strip list markers, and only the ones the caller expects**: line-start `1.`/`1)` up to `maxListMarker` (default 0, so none), and only in order — `1`, then `2`, then `3`. A `38.` at line start, a `3.` past the item count, or a `2.` before any `1.` stays and is checked like any other number. Stripping runs after normalisation, so `१.` counts as a marker. The composer passes `maxListMarker: items.length` only when there is more than one item and the kind is not night; the template property test passes the template's own item count. The fixed night question is never guarded (it is appended by template code after the guard, never generated — see §6). Nothing else is exempt.
 3. Extract numeric tokens: maximal runs matching `\d[\d,.:]*\d|\d`, then trim trailing `.`/`,`.
 4. Build the **allowed set** from facts (recursively through objects/arrays; keys ignored):
    - number `n`: `String(n)`, en-IN grouping (`38,420`), en-US grouping, rounded integer; thousands as `k` with 0–1 decimals (`38k`, `38.4k`); lakh as `L` with 0–2 decimals (`2.4L`, `2.41L`); crore as `Cr` with 0–2 decimals; percentages pass through as given (`6`, `6.5`). The bare numeric part of each form is what is stored (`38.4`, `2.41`), since the unit letters are not digits.
@@ -84,7 +84,9 @@ Template text is never digit-guarded (it only repeats source text and fixed word
 
 The item bodies are included in the facts the guard sees (a body is source text, its digits are facts). **Builder's call.**
 
-Known gap (accepted, written down): number *words* ("teesri baar", "three") are not digits and pass. Mitigation: the prompt tells the model to write every number as digits exactly as given, and never to add a number.
+Known gaps (accepted, written down): number *words* ("teesri baar", "three") are not digits and pass. Mitigation: the prompt tells the model to write every number as digits exactly as given, and never to add a number. Divisor forms make small numbers legal on their own (a 38,420 fact allows a bare 38, rounding allows 7 for 6.5, string facts allow each digit run); B9 sources should avoid facts whose fragments read as other counts.
+
+A throw from the guard (e.g. an invalid `tz` with a `Date` fact) is treated as a fail: template, `guard_digits`.
 
 ## 6. LLM phrasing
 
@@ -96,7 +98,9 @@ Known gap (accepted, written down): number *words* ("teesri baar", "three") are 
 - System prompt (static): Chotu's voice (warm teammate, few words, the language asked for, no emoji, no greeting beyond one short line, write every number exactly as given as digits, add no numbers, no lists unless items > 1, plain text, at most N lines). User content: the kind, audience, name, language and the items' bodies + facts as JSON.
 - **morning / monday**: the model writes the whole message. Composer appends the deep link.
 - **night**: the model writes ONE gentle line (PRD §10.1 "Template + one LLM line"). Composer builds template body + the model's line + the fixed 1–5 question. Only the model's line is guarded.
-- Output post-check: trim; empty → template (`empty_llm`); any emoji (`\p{Extended_Pictographic}`) → template (`guard_emoji`); digit guard fails → template (`guard_digits`); longer than 600 characters → template (`guard_length`, builder's call).
+- Output post-check, in this order: trim; empty → template (`empty_llm`); any emoji (`[\p{Extended_Pictographic}\p{Regional_Indicator}\u20E3\uFE0F]`, so keycaps `1️⃣` and flags `🇮🇳` too) → template (`guard_emoji`); any link (`/https?:\/\/|www\.|\b[a-z0-9-]+\.(com|in|app|net|org|io|co)\b/i`) → template (`guard_link`; the only link in a message is the deep link the composer appends); longer than 600 characters, or a night line with `\r`/`\n` → template (`guard_length`, builder's call); digit guard fails → template (`guard_digits`).
+- The facts the digit guard sees for model text are the items' bodies and facts only — **not** their deep links. The model never sees the links, so their digits (ObjectIds, dates) could only excuse invented numbers.
+- No items for morning/monday, or no restaurant to charge (neither `budget.restaurantId` nor `items[0].outletId`) → template, `reason: 'budget'`; the budget is not charged and the model is not called.
 - Any thrown error → template (`llm_error` / `llm_timeout`). Errors are returned in `reason`, never thrown out of `composeMessage`.
 
 ## 7. Structure
@@ -117,7 +121,7 @@ No DB access, no model changes, no new dependencies. The budget function is inje
 - `Kal ₹38,420` with fact `38420` → ok; `₹38.4k`, `₹38k` → ok; `₹2.41L` with `241000` → ok; `₹39,000` with `38420` → offending `39,000`.
 - `Manager ko 17:10 pe bataya tha` with `toldAt: '17:10'` → ok; `17:15` → offending.
 - Date fact 19:40 IST → `7:40`, `19:40`, `7 baje` ok; `8 baje` offending.
-- List markers `1.` `2.` at line start → ignored; `2` mid-sentence not in facts → offending.
+- List markers `1.` `2.` at line start with `maxListMarker: 2` → ignored; `3.` past the count, `38.`/`45)` with the default, and `2` mid-sentence not in facts → offending.
 - Devanagari `३८,४२०` with `38420` → ok; `३९` → offending.
 - Body digits count: item body "Paneer 600 g bacha" → `600` ok.
 

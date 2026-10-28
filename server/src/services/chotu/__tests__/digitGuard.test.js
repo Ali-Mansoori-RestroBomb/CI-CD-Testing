@@ -33,7 +33,7 @@ test('Date facts read in store-local time', () => {
 });
 
 test('list markers stripped, other digits not', () => {
-  ok('Aaj dhyaan do:\n1. Paneer\n2. Regulars', {});
+  assert.deepEqual(checkDigits('Aaj dhyaan do:\n1. Paneer\n2. Regulars', {}, { tz, maxListMarker: 2 }), { ok: true, offending: [] });
   bad('Paneer 2 baar', {}, ['2']);
 });
 
@@ -49,4 +49,23 @@ test('string facts, nulls, nesting, urls, percentages', () => {
   ok('6% kam', { pct: 6 });
   ok('6.5%', { pct: 6.5 });
   assert.ok(allowedNumbers({ n: 38420 }, { tz }).has('38,420'));
+});
+
+test('a line-start number is not a list marker by default', () => {
+  bad('38. Aaj sale ₹41,200 thi', { sales: 41200 }, ['38']);
+  bad('Good morning.\n45) log aaye aaj', {}, ['45']);
+});
+
+test('list markers: only 1..maxListMarker, only in order', () => {
+  const opt = (maxListMarker) => ({ tz, maxListMarker });
+  assert.deepEqual(checkDigits('1. Paneer\n2. Regulars', {}, opt(2)), { ok: true, offending: [] });
+  assert.deepEqual(checkDigits('1. Paneer\n2. Regulars\n3. Staff', {}, opt(2)), { ok: false, offending: ['3'] });
+  assert.deepEqual(checkDigits('2. Paneer', {}, opt(2)), { ok: false, offending: ['2'] });
+  assert.deepEqual(checkDigits('१. ₹38,420', { s: 38420 }, opt(1)), { ok: true, offending: [] });
+});
+
+test('non-ASCII, non-Devanagari decimal digits are offending', () => {
+  const r = checkDigits('৪৫ orders', { n: 45 }, { tz });
+  assert.equal(r.ok, false);
+  assert.deepEqual(r.offending, ['৪৫']);
 });

@@ -182,3 +182,79 @@ test('never throws: checkBudget that throws → template, budget', async () => {
 test('unknown kind → TypeError (programmer error)', async () => {
   await assert.rejects(composeMessage(msg({ kind: 'weekly' }), ctx()), TypeError);
 });
+
+test('deep-link digits do not excuse an invented number', async () => {
+  const items = [{ body: 'Kal ₹38,420 ki sale hui', facts: { sales: 38420 }, deepLink: '/orders?focus=65f1a3b2c4d5e6f708091a2b', outletId: 'o1' }];
+  const c = ctx({ llm: fakeLlm('3 log absent') });
+  const m = msg({ items });
+  const r = await composeMessage(m, c);
+  assert.deepEqual(r, { text: tpl(m, c), via: 'template', reason: 'guard_digits', llmCalls: 1 });
+});
+
+test('list markers: 1., 2. ok with two items; 3. is not; a single item gets none', async () => {
+  const ok = await composeMessage(msg(), ctx({ llm: fakeLlm('1. Kal ₹38,420 ki sale.\n2. Paneer 600 g bacha.') }));
+  assert.equal(ok.via, 'llm');
+  const three = await composeMessage(msg(), ctx({ llm: fakeLlm('1. Kal ₹38,420 ki sale.\n2. Paneer 600 g bacha.\n3. Bas.') }));
+  assert.equal(three.reason, 'guard_digits');
+  // ITEMS[0] alone: no fact form reads as 1 (600 g would, via 0.6k rounding).
+  const one = await composeMessage(msg({ items: [ITEMS[0]] }), ctx({ llm: fakeLlm('1. Kal ₹38,420 ki sale.') }));
+  assert.equal(one.reason, 'guard_digits');
+});
+
+test('night line starting with a list marker → guard_digits, even with two items', async () => {
+  const items = [ITEMS[0], { body: 'Aaj ₹41,200 ki sale', facts: { sales: 41200 }, outletId: 'o1' }];
+  const c = ctx({ llm: fakeLlm('1. Aaram karo.') });
+  const m = msg({ kind: 'night', items });
+  const r = await composeMessage(m, c);
+  assert.deepEqual(r, { text: tpl(m, c), via: 'template', reason: 'guard_digits', llmCalls: 1 });
+});
+
+test('bad tz with a Date fact → resolves via template, guard_digits', async () => {
+  const items = [{ body: 'Paneer khatam', facts: { at: new Date('2026-10-27T14:10:00Z') }, outletId: 'o1' }];
+  const c = ctx({ tz: 'Bad/Zone', llm: fakeLlm('Paneer khatam ho gaya.') });
+  const m = msg({ items });
+  const r = await composeMessage(m, c);
+  assert.deepEqual(r, { text: tpl(m, c), via: 'template', reason: 'guard_digits', llmCalls: 1 });
+});
+
+test('keycaps and flags → guard_emoji', async () => {
+  for (const t of ['1️⃣ Paneer 600 g bacha', 'Kal ₹38,420 ki sale 🇮🇳']) {
+    const r = await composeMessage(msg(), ctx({ llm: fakeLlm(t) }));
+    assert.equal(r.reason, 'guard_emoji', t);
+  }
+});
+
+test('a link in model text → guard_link; ₹38.4k is not a link', async () => {
+  const r = await composeMessage(msg(), ctx({ llm: fakeLlm('Kal ₹38,420 ki sale, visit evil.example.com now') }));
+  assert.equal(r.reason, 'guard_link');
+  for (const t of ['See https://x', 'www.foo', 'go to shop.in']) {
+    assert.equal((await composeMessage(msg(), ctx({ llm: fakeLlm(t) }))).reason, 'guard_link', t);
+  }
+  const ok = await composeMessage(msg(), ctx({ llm: fakeLlm('Kal ₹38.4k ki sale. Paneer 600 g bacha.') }));
+  assert.equal(ok.via, 'llm');
+});
+
+test('night line with a carriage return → guard_length', async () => {
+  const r = await composeMessage(msg({ kind: 'night' }), ctx({ llm: fakeLlm('Achha din.\rAaram karo.') }));
+  assert.equal(r.reason, 'guard_length');
+});
+
+test('morning/monday with no items → template, budget; not charged, llm not called', async () => {
+  for (const kind of ['morning', 'monday']) {
+    const c = ctx();
+    const m = msg({ kind, items: [] });
+    const r = await composeMessage(m, c);
+    assert.deepEqual(r, { text: tpl(m, c), via: 'template', reason: 'budget', llmCalls: 0 });
+    assert.equal(c.checkBudget.calls.length, 0);
+    assert.equal(c.llm.calls.length, 0);
+  }
+});
+
+test('no restaurantId resolves → template, budget; not charged, llm not called', async () => {
+  const c = ctx({ budget: { planTier: 'growth' } });
+  const m = msg({ items: [{ body: 'Paneer 600 g bacha hai', facts: { stockG: 600 } }] });
+  const r = await composeMessage(m, c);
+  assert.deepEqual(r, { text: tpl(m, c), via: 'template', reason: 'budget', llmCalls: 0 });
+  assert.equal(c.checkBudget.calls.length, 0);
+  assert.equal(c.llm.calls.length, 0);
+});

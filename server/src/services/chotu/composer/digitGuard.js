@@ -6,7 +6,8 @@
  * when the till says ₹38,420. Any miss and the composer falls back to the
  * template. Only digits are checked (number words pass, a known and accepted
  * gap), and a token like `17:10` or `38.4` must be a fact as a WHOLE: `7:40`
- * is no good just because 7 and 40 each appear somewhere.
+ * is no good just because 7 and 40 each appear somewhere. Digits in any
+ * script other than ASCII and Devanagari are always offending.
  */
 import { localParts } from '../clock.js';
 
@@ -70,10 +71,35 @@ export function allowedNumbers(facts, { tz }) {
   return set;
 }
 
-/** `{ ok, offending }`: offending is every token (as written, ASCII digits) no fact holds. */
-export function checkDigits(text, facts, { tz }) {
-  const body = String(text ?? '').replace(/^\s*\d{1,2}[.)]\s/gm, '');
+/**
+ * Strip line-start list markers `1.`/`1)` .. `max.`, only in order (1, then 2,
+ * ...). Anything else at line start — `38.`, a `3.` past the item count, a
+ * `2.` before any `1.` — stays and is checked like any other number.
+ */
+function stripMarkers(s, max) {
+  if (!(max > 0)) return s;
+  let next = 1;
+  return s.split('\n').map((line) => {
+    const m = next <= max && line.match(/^\s*(\d+)[.)]\s/);
+    if (!m || Number(m[1]) !== next) return line;
+    next += 1;
+    return line.slice(m[0].length);
+  }).join('\n');
+}
+
+/** Decimal digits that are neither ASCII nor Devanagari (after normalisation): always offending. */
+const FOREIGN_DIGITS = /(?:(?![0-9])\p{Nd})+/gu;
+
+/**
+ * `{ ok, offending }`: offending is every token (as written, ASCII digits) no
+ * fact holds. `maxListMarker` (default 0) is how many list markers the caller
+ * expects; the composer passes the item count for a multi-item morning/monday.
+ * Throws on an invalid `tz` when a Date fact is present (callers treat a throw as a fail).
+ */
+export function checkDigits(text, facts, { tz, maxListMarker = 0 } = {}) {
+  const body = stripMarkers(ascii(String(text ?? '')), maxListMarker);
   const allowed = allowedNumbers(facts, { tz });
-  const offending = tokens(body).filter((t) => !allowed.has(t));
+  const foreign = body.match(FOREIGN_DIGITS) || [];
+  const offending = [...foreign, ...tokens(body).filter((t) => !allowed.has(t))];
   return { ok: offending.length === 0, offending };
 }
