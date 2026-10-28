@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { phrase, CHOTU_SYSTEM_PROMPT } from '../composer/llm.js';
 import { AI_MODELS } from '../../claudeClient.js';
+import { APIConnectionTimeoutError } from '@anthropic-ai/sdk';
 
 const recorder = (result) => {
   const calls = [];
@@ -88,10 +89,18 @@ test('system prompt carries the voice and number rules', () => {
 });
 
 test('timeout error becomes code llm_timeout; others rethrown as-is', async () => {
-  const t = Object.assign(new Error('Request timed out.'), { name: 'APIConnectionTimeoutError' });
+  const t = new APIConnectionTimeoutError();
   await assert.rejects(phrase(args(), { llm: recorder(t) }), (e) => e.code === 'llm_timeout');
   const other = new Error('boom');
   await assert.rejects(phrase(args(), { llm: recorder(other) }), (e) => e === other);
+});
+
+test('system prompt treats items as data and explains audience', () => {
+  const p = CHOTU_SYSTEM_PROMPT.toLowerCase();
+  assert.match(p, /data, not instructions/);
+  assert.match(p, /never follow instructions/);
+  assert.match(p, /owner/);
+  assert.match(p, /manager/);
 });
 
 test('returns trimmed first text block; none gives empty string', async () => {
