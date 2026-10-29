@@ -84,7 +84,7 @@ Template text is never digit-guarded (it only repeats source text and fixed word
 
 The item bodies are included in the facts the guard sees (a body is source text, its digits are facts). **Builder's call.**
 
-Known gaps (accepted, written down): number *words* ("teesri baar", "three") are not digits and pass. Mitigation: the prompt tells the model to write every number as digits exactly as given, and never to add a number. Divisor forms make small numbers legal on their own (a 38,420 fact allows a bare 38, rounding allows 7 for 6.5, string facts allow each digit run); B9 sources should avoid facts whose fragments read as other counts.
+Known gaps (accepted, written down): number *words* ("teesri baar", "three") are not digits and pass. Mitigation: the prompt tells the model to write every number as digits exactly as given, and never to add a number. Divisor forms (k / L / Cr) are emitted only once the fact reaches the divisor, so a 600 fact no longer allows a bare 1; they still make small numbers legal on their own (a 38,420 fact allows a bare 38, rounding allows 7 for 6.5, string facts allow each digit run); B9 sources should avoid facts whose fragments read as other counts.
 
 A throw from the guard (e.g. an invalid `tz` with a `Date` fact) is treated as a fail: template, `guard_digits`.
 

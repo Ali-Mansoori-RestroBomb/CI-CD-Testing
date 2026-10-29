@@ -1312,6 +1312,8 @@ const RestaurantSchema = new Schema(
        * comes from the `chotuFull` plan feature, not from this flag.
        */
       chotuNotes: { type: Boolean, default: false },
+      /** Chotu WhatsApp full mode (B4.3): off = trial, owner's own summaries to the owner's own mobile only. */
+      chotuWhatsappFull: { type: Boolean, default: false },
       /**
        * Failed-print alert banner + one-tap reprint. A failed agent ack (or a job
        * queued with no agent connected) raises `print:failed` to staff screens,

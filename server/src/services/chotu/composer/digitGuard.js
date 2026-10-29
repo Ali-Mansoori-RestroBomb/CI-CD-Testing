@@ -32,6 +32,7 @@ function numberForms(n, add) {
   add(Math.round(a).toLocaleString('en-US'));
   add(a.toLocaleString('en-US', { maximumFractionDigits: 20 }));
   for (const [div, max] of [[1e3, 1], [1e5, 2], [1e7, 2]]) {
+    if (a < div) continue;
     for (let d = 0; d <= max; d++) {
       const x = a / div;
       add(x.toFixed(d));

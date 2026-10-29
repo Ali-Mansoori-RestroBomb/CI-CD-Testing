@@ -74,3 +74,18 @@ test('skips when no customer phone', async () => {
   const r = await sendEbillWhatsApp({ restaurant, customerPhone: '', pdfBuffer: Buffer.from('x'), invoiceNumber: 'i' });
   assert.equal(r.reason, 'no_phone'); assert.equal(calls.length, 0);
 });
+
+test('every send path lets a bill through quiet hours (product owner: e-bills pass quiet hours)', async () => {
+  // link text
+  await sendEbillWhatsApp({ restaurant, customerPhone: '9876543210', pdfBuffer: Buffer.from('%PDF'), invoiceNumber: 'A' });
+  // native document (no object storage)
+  __setUploadInvoice(async () => null);
+  await sendEbillWhatsApp({ restaurant, customerPhone: '9876543210', pdfBuffer: Buffer.from('%PDF'), invoiceNumber: 'B' });
+  // safe-mode text
+  __setSafeModeCheck(async () => true);
+  await sendEbillWhatsApp({ restaurant, customerPhone: '9876543210', pdfBuffer: Buffer.from('%PDF'), invoiceNumber: 'C', total: 1 });
+  assert.deepEqual(calls.map((c) => c.kind), ['text', 'document', 'text']);
+  for (const c of calls) assert.equal(c.allowQuietHours, true);
+  // consent is still the gateway's to check: no opt-in bypass is asked for
+  for (const c of calls) assert.equal(c.requireOptIn, undefined);
+});

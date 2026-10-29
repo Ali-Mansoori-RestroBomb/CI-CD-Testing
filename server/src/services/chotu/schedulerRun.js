@@ -11,7 +11,7 @@
  *
  * Claims are batched by slot: every store due for `morning` in this tick goes to
  * the handler in one call, so a chain owner's outlets can become one message.
- * Handlers here only log; B4.2/B4.3/B9 replace them.
+ * Each slot's handler is B4.3's deliverSlot (makeHandlers).
  */
 import Restaurant from '../../models/Restaurant.js';
 import ShiftReport from '../../models/ShiftReport.js';
@@ -23,17 +23,21 @@ import { businessWindow } from '../../utils/businessWindow.js';
 import { settledMatch } from '../../utils/orderRollup.js';
 import { dueSlots, SCHEDULE } from './scheduler.js';
 import { chotuTier } from './tier.js';
+import { deliverSlot } from './deliver.js';
 
 const TAG = '[chotu-scheduler]';
 const MIN = 60000;
 const DAY = 24 * 60 * MIN;
 const SLOTS = ['morning', 'monday', 'night', 'sweep'];
 
-const logOnly = (slot) => async ({ runs }) => {
-  console.log(`${TAG} ${slot} ${runs.length} run(s)`);
-  return {};
-};
-export const defaultHandlers = Object.freeze(Object.fromEntries(SLOTS.map((s) => [s, logOnly(s)])));
+/** Every slot runs through B4.3's deliverSlot; `deps` swaps its gateway, composer, clock and log (tests). */
+export function makeHandlers(deps) {
+  return Object.freeze(Object.fromEntries(SLOTS.map((slot) => [slot, async ({ runs, now }) => {
+    const { failed } = await deliverSlot({ slot, runs, now }, deps);
+    return { failed };
+  }])));
+}
+export const defaultHandlers = makeHandlers();
 
 /** `ymd` moved by `days` calendar days. */
 function shiftYmd(ymd, days) {

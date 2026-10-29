@@ -69,3 +69,16 @@ test('non-ASCII, non-Devanagari decimal digits are offending', () => {
   assert.equal(r.ok, false);
   assert.deepEqual(r.offending, ['৪৫']);
 });
+
+test('a divisor form needs the number to reach its divisor', () => {
+  bad('1 Paneer', { qty: 600 }, ['1']);
+  ok('600 Paneer', { qty: 600 });
+  ok('₹38.4k', { s: 38420 });
+  ok('₹38k', { s: 38420 });
+  ok('₹2.41L', { w: 241000 });
+  ok('₹2.4L', { w: 241000 });
+  ok('₹241k', { w: 241000 });
+  bad('1 order', { n: 99999 }, ['1']);
+  ok('₹2.5Cr', { n: 25000000 });
+  bad('1 order', { n: 9999999 }, ['1']);
+});
