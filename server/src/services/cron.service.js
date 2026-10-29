@@ -39,6 +39,7 @@ import Session from '../models/Session.js';
 import { getNextToken } from './token.service.js';
 import { businessDayKey } from '../utils/analyticsPeriod.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
+import { autoCloseOverdueDrawers } from './drawerClose.service.js';
 import { lockYesterdayForAllRestaurants } from './attendanceDayLock.service.js';
 import { purgeExpiredSelfies } from './selfiePurge.service.js';
 import { sweepStale } from './menuExtraction/runner.js';
@@ -205,6 +206,25 @@ export function startAttendanceLockCron() {
     { timezone: 'Asia/Kolkata' }
   );
   console.log('[cron] Attendance lock cron started (00:20 Asia/Kolkata)');
+}
+
+/** Every 5 min: close any drawer left open past its business-day boundary.
+ *  The close is stamped AT the boundary; a 05:00 trigger floor inside the
+ *  sweep keeps midnight-day outlets that trade late from being pre-empted. */
+export function startDrawerAutoCloseCron() {
+  cron.schedule(
+    '*/5 * * * *',
+    async () => {
+      try {
+        const closed = await autoCloseOverdueDrawers(new Date());
+        if (closed.length) console.log(`[drawer-autoclose] closed ${closed.length} drawer(s)`);
+      } catch (err) {
+        console.error('[drawer-autoclose] sweep failed:', err.message);
+      }
+    },
+    { timezone: 'Asia/Kolkata' }
+  );
+  console.log('[cron] Drawer auto day-close cron started (every 5 min)');
 }
 
 /** 00:45 IST - after the 00:20 attendance lock, so the day's attendance is final
