@@ -9,8 +9,15 @@
  * Full station rostering, load-aware routing and re-assignment are S3. This is
  * only enough to prove the loop end to end.
  */
+// Issue #180: announce a new kitchen ticket and the start instruction.
+// Keep speech failures isolated so they cannot block the readiness question.
 export function createKitchenConsumer({
-  runner, findStationChefs, findSessionStatus, predictRemainingSec, now = () => Date.now(),
+  runner,
+  whisperer = null,
+  findStationChefs,
+  findSessionStatus,
+  predictRemainingSec,
+  now = () => Date.now(),
 }) {
   /** First chef on the station whose session says free. null if nobody is. */
   async function pickChef(restaurantId, stationName) {
@@ -24,6 +31,28 @@ export function createKitchenConsumer({
   async function onTicket({ restaurantId, orderId, stationName, itemIds = [], items = [], label = null, headChefId }) {
     const chef = await pickChef(restaurantId, stationName);
     const assignee = chef || headChefId;
+        // Issue #180: announce the ticket and start instruction to the selected chef.
+    // Keep speech failures isolated so they cannot block the readiness question.
+    if (whisperer && assignee) {
+      const params = {
+        label: label || 'Order',
+        items,
+        itemName: items[0]?.name || 'order',
+        tableNumber: label,
+      };
+
+      for (const lineId of ['new_ticket', 'ask_ack_start']) {
+        try {
+          await whisperer.whisper({
+            staffId: String(assignee),
+            lineId,
+            params,
+          });
+        } catch (err) {
+          console.error(`[kitchen-consumer] ${lineId} failed:`, err.message);
+        }
+      }
+    }
     // The slowest dish on the ticket decides when asking makes sense.
     const remainingSec = await predictRemainingSec({ restaurantId, orderId, itemIds });
     return runner.ask({

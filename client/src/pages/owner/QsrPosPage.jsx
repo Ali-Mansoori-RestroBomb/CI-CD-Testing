@@ -125,6 +125,11 @@ export default function QsrPosPage() {
   const [frequentItems, setFrequentItems] = useState([]);
   const [activeCategory, setActiveCategory] = useState('All');
   const [cart, setCart] = useState([]);
+  const cartRef = useRef(cart);
+
+useEffect(() => {
+  cartRef.current = cart;
+}, [cart]);
   const [isTakeaway, setIsTakeaway] = useState(false);
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
@@ -143,6 +148,12 @@ export default function QsrPosPage() {
   const [query, setQuery] = useState('');
 
   const isCafe = restaurant?.segment === 'cafe';
+  console.log('[Fast POS table debug]', {
+  segment: restaurant?.segment,
+  isCafe,
+  tablesLoaded: tables.length,
+  tableNumbers: tables.map((t) => t.tableNumber),
+});
   const labels = getLabels(restaurant?.segment);
   const captureCustomer = restaurant?.settings?.fastPos?.captureCustomer ?? true;
   const showImages = restaurant?.settings?.fastPos?.showImages ?? false;
@@ -204,12 +215,12 @@ export default function QsrPosPage() {
   // 10s cap, and an undefined return settled the arrow on the 400ms floor while the
   // till was still waiting.
   const fetchTables = useCallback(() => {
-    if (!restaurantId || !isCafe) return Promise.resolve();
+  if (!restaurantId) return Promise.resolve();
     return axios
       .get(`/restaurants/${restaurantId}/tables/for-order`)
       .then(({ data }) => setTables(Array.isArray(data) ? data : []))
       .catch(() => {});
-  }, [restaurantId, isCafe]);
+  }, [restaurantId]);
 
   useEffect(() => { fetchTables(); }, [fetchTables]);
 
@@ -355,6 +366,39 @@ export default function QsrPosPage() {
     () => new Map(menuItems.map((m) => [String(m._id), m])),
     [menuItems]
   );
+
+function resolveVoiceAddAction(menuItems, action) {
+  const requestedId = String(action?.itemId ?? '');
+  const requestedName = String(
+    action?.resolvedName ?? action?.name ?? ''
+  ).trim().toLowerCase();
+
+  const item = (menuItems || []).find((menuItem) => {
+    if (requestedId && String(menuItem._id) === requestedId) {
+      return true;
+    }
+
+    return (
+      requestedName &&
+      String(menuItem.name ?? '').trim().toLowerCase() === requestedName
+    );
+  });
+
+  if (!item) {
+    return { kind: 'clarify', candidates: [] };
+  }
+
+  const qty = Math.max(
+    1,
+    Math.min(99, Number(action?.qty) || 1)
+  );
+
+  if (item.priceVariants?.length) {
+    return { kind: 'variant', item, qty };
+  }
+
+  return { kind: 'add', item, qty };
+}
 
   /**
    * Frequent items, swapped for their real menu rows.
@@ -530,12 +574,15 @@ export default function QsrPosPage() {
       alert('Check the GSTIN and business name, or clear both to punch without an invoice.');
       return;
     }
-    const cafeSpotMode = isCafe && orderMode === 'spot';
+    const voiceTableId = voiceSelectedTableIdRef.current;
+    const effectiveTableId = voiceTableId || selectedTableId;
+    const cafeSpotMode =
+    (isCafe && orderMode === 'spot') || Boolean(voiceTableId);
     const isDeliveryMode = orderMode === 'delivery';
-    if (cafeSpotMode && !selectedTableId) {
-      alert(`Please select a ${labels.table.toLowerCase()}`);
-      return;
-    }
+    if (cafeSpotMode && !effectiveTableId) {
+  alert(`Please select a ${labels.table.toLowerCase()}`);
+  return;
+}
     if (isDeliveryMode) {
       if (!delivery.address.trim()) { alert('Enter a delivery address'); return; }
       if (!/^\d{6}$/.test(delivery.pinCode.trim())) { alert('Enter a valid 6-digit pincode'); return; }
@@ -594,7 +641,7 @@ export default function QsrPosPage() {
         };
         payload.deliveryCharge = parseDeliveryFee(deliveryFee).fee;
       } else if (cafeSpotMode) {
-        payload.tableId = selectedTableId;
+        payload.tableId = effectiveTableId;
       } else {
         payload.orderType = 'counter';
         payload.isTakeaway = isCafe ? true : isTakeaway;
@@ -602,17 +649,20 @@ export default function QsrPosPage() {
       const { data } = await axios.post(`/restaurants/${restaurantId}/orders/manual`, payload);
       const token = data.tokenNumber || data.orderNumber;
       if (cafeSpotMode) {
-        const t = tables.find((x) => (x._id?.toString?.() ?? x._id) === selectedTableId);
-        setFlashTableLabel(t ? String(t.tableNumber ?? '') : '');
-      } else {
-        setFlashTableLabel('');
-      }
+  const t = tables.find(
+    (x) => String(x._id) === String(effectiveTableId)
+  );
+  setFlashTableLabel(t ? String(t.tableNumber ?? '') : '');
+} else {
+  setFlashTableLabel('');
+}
       setTokenFlash(token);
       setCart([]);
-      setCustomerName('');
-      setCustomerPhone('');
-      setIsTakeaway(false);
-      setSelectedTableId('');
+setCustomerName('');
+setCustomerPhone('');
+setIsTakeaway(false);
+voiceSelectedTableIdRef.current = '';
+setSelectedTableId('');
       setBilling({ gstin: null, legalName: null, isB2B: false, valid: true });
       setDelivery({ address: '', landmark: '', pinCode: '', phone: '' });
       setDeliveryFee(''); setDeliveryEta(null); setDeliveryNote('');
@@ -629,6 +679,7 @@ export default function QsrPosPage() {
   // ── Sling voice (Fast POS ears) ─────────────────────────────────────────────
   const voiceEnabled = hasPlanFeature(restaurant, 'posVoice');
   const awaitingPunchRef = useRef(false);
+  const voiceSelectedTableIdRef = useRef('');
   const voiceItemPhraseRef = useRef('');
 
   const speak = useCallback((text) => {
@@ -659,20 +710,151 @@ export default function QsrPosPage() {
     }
     if (!action) return;
     switch (action.action) {
-      case 'add_line': {
-        const r = resolveAddAction(menuItems, action);
-        if (r.kind === 'add') { for (let i = 0; i < r.qty; i++) addToCart(r.item); playEarcon(); }
-        else if (r.kind === 'variant') { voiceItemPhraseRef.current = transcript; setVariantModal(r.item); speak(`${r.item.name} — kaunsa size?`); }
-        else if (r.kind === 'clarify') { speak(r.candidates.map((c) => c.name).join(' ya ') + '?'); }
-        else { speak('Samajh nahi aaya, dubara bolein'); }
-        break;
-      }
+
+
+case 'add_line': {
+  console.log('[Chotu DEBUG] add_line action:', action);
+  const r = resolveVoiceAddAction(menuItems, action);
+  console.log('[Chotu DEBUG] resolved item:', r);
+
+  if (r.kind === 'add') {
+  for (let i = 0; i < r.qty; i++) {
+    addToCart(r.item);
+  }
+  playEarcon();
+  awaitingPunchRef.current = false;
+  speak('Added');
+}
+    else if (r.kind === 'variant') {
+    voiceItemPhraseRef.current = transcript;
+    setVariantModal(r.item);
+    speak('Kaunsa variant chahiye?');
+  } else if (r.kind === 'clarify') {
+    speak((r.candidates || []).map((c) => c.name).join(' ya ') + '?');
+  } else {
+    speak('Samajh nahi aaya, dobara bolein');
+  }
+
+  break;
+}
+
+
+      case 'add_multi': {
+  const added = [];
+  const missed = [];
+
+  for (const line of action.lines || []) {
+    if (line.clarify || !line.itemId) {
+      if (line.phrase) missed.push(line.phrase);
+      continue;
+    }
+
+    const item = menuById.get(String(line.itemId));
+    if (!item) {
+      missed.push(line.name || line.itemId);
+      continue;
+    }
+
+    const qty = Math.max(1, Number(line.qty) || 1);
+
+    if (item.priceVariants?.length) {
+      setVariantModal(item);
+      voiceItemPhraseRef.current = transcript;
+      continue;
+    }
+
+    for (let i = 0; i < qty; i++) addToCart(item);
+    added.push(`${qty} ${item.name}`);
+  }
+
+  if (added.length) {
+  playEarcon();
+  speak('Added');
+} else {
+  speak(`Menu mein item nahi mila: ${missed.join(', ') || 'dubara boliye'}`);
+}
+
+  break;
+}
+
+case 'open_table': {
+  const spokenTable = String(action.table ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/\b(table|number|no|pe|par)\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const tableNumberMap = {
+    ek: '1',
+    do: '2',
+    teen: '3',
+    tin: '3',
+    chaar: '4',
+    char: '4',
+    paanch: '5',
+    panch: '5',
+    cheh: '6',
+    saat: '7',
+    aath: '8',
+    nau: '9',
+    das: '10',
+  };
+
+  const normalizedTable = tableNumberMap[spokenTable] ?? spokenTable;
+
+  const table = (tables || []).find(
+    (t) => String(t.tableNumber).trim() === normalizedTable
+  );
+
+  if (!table) {
+    speak(`Table ${action.table} nahi mila`);
+    break;
+  }
+
+  // Select the table and explicitly choose dine-in.
+const tableId = String(table._id);
+voiceSelectedTableIdRef.current = tableId;
+setSelectedTableId(tableId);
+setOrderMode('spot');
+setIsTakeaway(false);
+
+  playEarcon();
+
+if (!action.then) {
+  speak(`Table ${table.tableNumber} select kar diya`);
+}
+
+  if (action.then) {
+    // Wait for the table selection to render before processing the next action.
+    requestAnimationFrame(() => {
+      handleVoiceAction({ action: action.then, transcript });
+    });
+  }
+
+  break;
+}
+
       case 'clarify':
         speak((action.candidates || []).map((c) => c.name).join(' ya ') + '?');
         break;
       case 'speak_total':
         speak(`Total ${Math.round(cartTotal)} rupees`);
         break;
+      case 'repeat_order': {
+  const currentCart = cartRef.current || [];
+
+  console.log('[REPEAT DEBUG] currentCart:', currentCart);
+
+  speak(
+    currentCart.length > 0
+      ? currentCart
+          .map((item) => `${item.quantity} ${item.name}`)
+          .join(', ')
+      : 'Cart khaali hai'
+  );
+  break;
+}
       case 'speak_order':
         speak(cart.length ? cart.map((c) => `${c.quantity} ${c.name}`).join(', ') : 'Order khaali hai');
         break;
@@ -688,7 +870,39 @@ export default function QsrPosPage() {
       default:
         break;
     }
-  }, [menuItems, cart, cartCount, cartTotal, addToCart, placeOrder, speak, logCorrection]);
+  }, [
+  menuItems,
+  menuById,
+  tables,
+  isCafe,
+  cart,
+  cartCount,
+  cartTotal,
+  addToCart,
+  placeOrder,
+  speak,
+  logCorrection,
+]);
+
+  // Bridge native Android Chotu actions into the active Fast POS.
+  useEffect(() => {
+    const onChotuAction = (event) => {
+      const detail = event?.detail;
+      if (!detail?.action) return;
+
+      console.info('[Chotu Android] action received:', detail.action);
+
+      handleVoiceAction({
+        action: detail.action,
+        transcript: detail.transcript || '',
+      });
+    };
+
+    window.addEventListener('chotu:action', onChotuAction);
+    return () => window.removeEventListener('chotu:action', onChotuAction);
+  }, [handleVoiceAction]);
+
+
 
   const { voiceOn, muted, lastHeard, toggleMute, start: startVoice } = useSlingPosVoice({
     restaurantId,
@@ -888,35 +1102,74 @@ export default function QsrPosPage() {
         <span>Total</span>
         <span>₹{cartGst ? cartGst.grandTotal : cartTotal}</span>
       </div>
+
       {isCafe ? (
         <>
-          {/* Narrow renders these once, above the menu — see modeBar. */}
+          {/* Desktop order mode controls */}
           {!isNarrow && (
-          <div className="flex gap-2">
-            <button
-              onClick={() => trySetChannel('dine_in', () => setOrderMode('spot'))}
-              className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${orderMode === 'spot' ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600'}`}
-            >
-              {labels.table}
-            </button>
-            <button
-              onClick={() => trySetChannel('takeaway', () => { setOrderMode('takeaway'); setSelectedTableId(''); })}
-              className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${orderMode === 'takeaway' ? 'bg-orange-500 text-white' : 'bg-gray-100 text-gray-600'}`}
-            >
-              Takeaway
-            </button>
-            {deliveryAvailable && (
+            <div className="flex gap-2">
               <button
-                onClick={() => trySetChannel('delivery', () => { setOrderMode('delivery'); setSelectedTableId(''); })}
-                className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${orderMode === 'delivery' ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-600'}`}
+                onClick={() =>
+                  trySetChannel('dine_in', () => {
+                    setOrderMode('spot');
+                    setIsTakeaway(false);
+                  })
+                }
+                className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${
+                  orderMode === 'spot' && !isTakeaway
+                    ? 'bg-primary-600 text-white'
+                    : 'bg-gray-100 text-gray-600'
+                }`}
               >
-                Delivery
+                {labels.table}
               </button>
-            )}
-          </div>
+
+              <button
+                onClick={() =>
+                  trySetChannel('takeaway', () => {
+                    setOrderMode('spot');
+                    setIsTakeaway(true);
+                    setSelectedTableId('');
+                    voiceSelectedTableIdRef.current = '';
+                  })
+                }
+                className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${
+                  isTakeaway
+                    ? 'bg-orange-500 text-white'
+                    : 'bg-gray-100 text-gray-600'
+                }`}
+              >
+                Takeaway
+              </button>
+
+              {deliveryAvailable && (
+                <button
+                  onClick={() =>
+                    trySetChannel('delivery', () => {
+                      setOrderMode('delivery');
+                      setIsTakeaway(false);
+                      setSelectedTableId('');
+                      voiceSelectedTableIdRef.current = '';
+                    })
+                  }
+                  className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${
+                    orderMode === 'delivery'
+                      ? 'bg-blue-600 text-white'
+                      : 'bg-gray-100 text-gray-600'
+                  }`}
+                >
+                  Delivery
+                </button>
+              )}
+            </div>
           )}
-          {!isNarrow && orderMode === 'spot' && (
-            <div>
+
+          {!isNarrow && orderMode === 'spot' && !isTakeaway && (
+            <div className="mt-2">
+              <p className="mb-2 text-xs font-semibold text-gray-600">
+                Select {labels.table}
+              </p>
+
               {tables.length === 0 ? (
                 <p className="rounded-lg border border-dashed border-gray-300 bg-gray-50 px-3 py-3 text-xs text-gray-500">
                   No {labels.table.toLowerCase()}s configured. Add them in Tables settings.
@@ -925,26 +1178,36 @@ export default function QsrPosPage() {
                 <div className="max-h-40 overflow-y-auto rounded-lg border border-gray-200 bg-gray-50 p-2">
                   <div className="grid grid-cols-4 gap-1.5">
                     {tables.map((t) => {
-                      const id = t._id?.toString?.() ?? t._id;
-                      const busy = !!(t.activeSession || t.hasActiveSession || t.status === 'occupied');
-                      const isSelected = selectedTableId === id;
+                      const id = String(t._id);
+                      const busy = !!(
+                        t.activeSession ||
+                        t.hasActiveSession ||
+                        t.status === 'occupied'
+                      );
+                      const isSelected =
+                        String(selectedTableId) === id ||
+                        String(voiceSelectedTableIdRef.current) === id;
+
                       return (
                         <button
                           key={id}
                           type="button"
-                          onClick={() => setSelectedTableId(id)}
-                          className={`relative rounded-md border px-2 py-1.5 text-xs font-semibold transition ${
+                          onClick={() => {
+                            voiceSelectedTableIdRef.current = id;
+                            setSelectedTableId(id);
+                          }}
+                          className={`relative rounded-md border px-2 py-2 text-xs font-semibold transition ${
                             isSelected
                               ? 'border-primary-600 bg-primary-600 text-white'
                               : busy
                                 ? 'border-amber-300 bg-amber-50 text-amber-900 hover:border-amber-400'
                                 : 'border-gray-200 bg-white text-gray-800 hover:border-primary-400'
                           }`}
-                          title={t.label ? `${labels.table} ${t.tableNumber} — ${t.label}` : `${labels.table} ${t.tableNumber}`}
+                          title={`${labels.table} ${t.tableNumber}`}
                         >
-                          {t.tableNumber}
+                          {labels.table} {t.tableNumber}
                           {busy && !isSelected && (
-                            <span className="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full bg-amber-500" />
+                            <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-amber-500" />
                           )}
                         </button>
                       );
@@ -955,30 +1218,122 @@ export default function QsrPosPage() {
             </div>
           )}
         </>
-      ) : !isNarrow ? (
-        <div className="flex gap-2">
-          <button
-            onClick={() => trySetChannel('dine_in', () => { setOrderMode('spot'); setIsTakeaway(false); })}
-            className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${orderMode !== 'delivery' && !isTakeaway ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600'}`}
-          >
-            Eat Here
-          </button>
-          <button
-            onClick={() => trySetChannel('takeaway', () => { setOrderMode('spot'); setIsTakeaway(true); })}
-            className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${orderMode !== 'delivery' && isTakeaway ? 'bg-orange-500 text-white' : 'bg-gray-100 text-gray-600'}`}
-          >
-            Takeaway
-          </button>
-          {deliveryAvailable && (
+      ) : (
+        <>
+          <div className="flex gap-2">
             <button
-              onClick={() => trySetChannel('delivery', () => { setOrderMode('delivery'); setIsTakeaway(false); })}
-              className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${orderMode === 'delivery' ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-600'}`}
+              onClick={() =>
+                trySetChannel('dine_in', () => {
+                  setOrderMode('spot');
+                  setIsTakeaway(false);
+                })
+              }
+              className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${
+                orderMode === 'spot' && !isTakeaway
+                  ? 'bg-primary-600 text-white'
+                  : 'bg-gray-100 text-gray-600'
+              }`}
             >
-              Delivery
+              Eat Here
             </button>
+
+            <button
+              onClick={() =>
+                trySetChannel('takeaway', () => {
+                  setOrderMode('spot');
+                  setIsTakeaway(true);
+                  setSelectedTableId('');
+                  voiceSelectedTableIdRef.current = '';
+                })
+              }
+              className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${
+                isTakeaway
+                  ? 'bg-orange-500 text-white'
+                  : 'bg-gray-100 text-gray-600'
+              }`}
+            >
+              Takeaway
+            </button>
+
+            {deliveryAvailable && (
+              <button
+                onClick={() =>
+                  trySetChannel('delivery', () => {
+                    setOrderMode('delivery');
+                    setIsTakeaway(false);
+                    setSelectedTableId('');
+                    voiceSelectedTableIdRef.current = '';
+                  })
+                }
+                className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${
+                  orderMode === 'delivery'
+                    ? 'bg-blue-600 text-white'
+                    : 'bg-gray-100 text-gray-600'
+                }`}
+              >
+                Delivery
+              </button>
+            )}
+          </div>
+
+          {orderMode === 'spot' && !isTakeaway && (
+            <div className="mt-2">
+              <p className="mb-2 text-xs font-semibold text-gray-600">
+                Select {labels.table}
+              </p>
+
+              {tables.length === 0 ? (
+                <p className="rounded-lg border border-dashed border-gray-300 bg-gray-50 px-3 py-3 text-xs text-gray-500">
+                  No tables configured. Add them in Tables settings.
+                </p>
+              ) : (
+                <div className="max-h-40 overflow-y-auto rounded-lg border border-gray-200 bg-gray-50 p-2">
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {tables.map((t) => {
+                      const id = String(t._id);
+                      const busy = !!(
+                        t.activeSession ||
+                        t.hasActiveSession ||
+                        t.status === 'occupied'
+                      );
+                      const isSelected =
+                        String(selectedTableId) === id ||
+                        String(voiceSelectedTableIdRef.current) === id;
+
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          onClick={() => {
+                            voiceSelectedTableIdRef.current = id;
+                            setSelectedTableId(id);
+                          }}
+                          className={`relative rounded-md border px-2 py-2 text-xs font-semibold transition ${
+                            isSelected
+                              ? 'border-primary-600 bg-primary-600 text-white'
+                              : busy
+                                ? 'border-amber-300 bg-amber-50 text-amber-900 hover:border-amber-400'
+                                : 'border-gray-200 bg-white text-gray-800 hover:border-primary-400'
+                          }`}
+                          title={`${labels.table} ${t.tableNumber}`}
+                        >
+                          {labels.table} {t.tableNumber}
+                          {busy && !isSelected && (
+                            <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-amber-500" />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
           )}
-        </div>
-      ) : null}
+        </>
+      )}
+
+
+
       {orderMode === 'delivery' && (
         <div className="space-y-2 rounded-lg border border-blue-200 bg-blue-50/40 p-3">
           <input type="text" placeholder="Delivery address" value={delivery.address}

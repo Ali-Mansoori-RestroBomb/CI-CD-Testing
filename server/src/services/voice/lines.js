@@ -50,7 +50,19 @@ export const LINES = {
   escalate_no_answer:   { device: true, text: () => 'Jawab nahi mila.' },
   escalate_session_lost:{ device: true, text: () => 'Connection chala gaya.' },
 
-  new_ticket:   { device: false, text: (p) => `${p.itemName} banao, table ${p.tableNumber}.` },
+  new_ticket: {
+  device: false,
+  text: (p) => {
+    const label = p.label || (p.tableNumber != null
+      ? `Table ${p.tableNumber}`
+      : 'Order');
+    const dishes = p.items?.length
+      ? spokenItems(p.items)
+      : (p.itemName || 'order');
+
+    return `${label}, ${dishes} banao.`;
+  },
+},
   delay_notice: { device: false, text: (p) => `${p.itemName} ${p.minutes} minute late hai.` },
   order_ready:  { device: false, text: (p) => (p?.items?.length
     ? `${p.label || 'Order'} ka ${spokenItems(p.items)} ready hai.`

@@ -83,7 +83,27 @@ class WebAppActivity : AppCompatActivity() {
                     openSetup()
                 }
             }
-            webChromeClient = WebChromeClient()
+            webChromeClient = object : WebChromeClient() {
+    override fun onPermissionRequest(request: android.webkit.PermissionRequest) {
+        runOnUiThread {
+            val audioGranted = androidx.core.content.ContextCompat.checkSelfPermission(
+                this@WebAppActivity,
+                android.Manifest.permission.RECORD_AUDIO
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+            if (
+                audioGranted &&
+                request.resources.contains(android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE)
+            ) {
+                request.grant(
+                    arrayOf(android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE)
+                )
+            } else {
+                request.deny()
+            }
+        }
+    }
+}
             addJavascriptInterface(
                 ChotuBridge(
                     onSpeaking = { ms -> ChotuService.reportSpeaking(this@WebAppActivity, ms) },

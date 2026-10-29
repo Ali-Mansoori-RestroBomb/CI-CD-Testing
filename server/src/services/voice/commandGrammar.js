@@ -27,6 +27,20 @@ const GRAMMAR = [
     'skip karo', 'skip', 'chhod do', 'chod do', 'chhodo', 'chhod', 'rehne do', 'rahne do', 'chhod de', 'ignore karo', 'baad mein'] },
   // Floor — fixed commands. Parametric add_item is the fallback (handled below), so any
   // non-command speech on the floor surface becomes an item to add.
+  {
+  intent: 'repeat_order',
+  surface: 'floor',
+  phrases: [
+    'repeat order',
+    'repeat the order',
+    'repeat my order',
+    'order repeat',
+    'order dobara bolo',
+    'order phir se bolo',
+    'cart repeat karo',
+    'cart dobara bolo'
+  ]
+},
   { intent: 'query_total', surface: 'floor', phrases: [
     'total kitna hua', 'total kitna', 'kitne ka hua', 'kitna hua', 'kitne ka hai', 'total kya hai',
     'bill kitna', 'kitna paisa', 'total', 'grand total', 'amount kitna'] },

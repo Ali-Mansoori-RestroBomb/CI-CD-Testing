@@ -51,7 +51,8 @@ export function getSpine() {
   });
 
   const kitchen = createKitchenConsumer({
-    runner,
+  runner,
+  whisperer,
     findStationChefs: async (restaurantId, stationName) => {
       const r = await Restaurant.findById(restaurantId).select('settings.kitchen.stations').lean();
       const station = (r?.settings?.kitchen?.stations || []).find((s) => s.name === stationName);

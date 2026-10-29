@@ -274,11 +274,35 @@ class ChotuService : LifecycleService() {
                     onWhisper = { whisper -> onWhisperFor(p, whisper) },
                     // Pushed on every register, so it arrives on the socket's thread.
                     onPrefs = { output -> android.os.Handler(mainLooper).post { onPrefs(output) } },
+
                     onConn = { conn ->
-                        if (conn is SocketIoClient.ConnState.Failed) updateState(ServiceState.Failed(conn.reason))
+                        android.os.Handler(mainLooper).post {
+                            when (conn) {
+                                SocketIoClient.ConnState.Connected ->
+                                    android.util.Log.i(
+                                        TAG,
+                                        "voice socket connected for ${p.name}",
+                                    )
+
+                                SocketIoClient.ConnState.Disconnected ->
+                                    android.util.Log.w(
+                                        TAG,
+                                        "voice socket disconnected for ${p.name}",
+                                    )
+
+                                is SocketIoClient.ConnState.Failed -> {
+                                    android.util.Log.e(
+                                        TAG,
+                                        "voice socket failed for ${p.name}: ${conn.reason}",
+                                    )
+                                    updateState(ServiceState.Failed(conn.reason))
+                                }
+                            }
+                        }
                     },
                     onGuestWindowClose = { table -> guestWindow.closeFor(table) },
                 ).also { it.connect() }
+
                 presences[p.staffId] = Presence(p, session, socket)
                 android.util.Log.i(TAG, "checked in: ${p.name} (${presences.size} on this phone)")
                 launch(Dispatchers.IO) { ensureNameClip(p) }
@@ -441,13 +465,45 @@ class ChotuService : LifecycleService() {
         startMic()
     }
 
-    private fun startMic() {
-        if (mic != null) return
+
+private fun startMic() {
+    if (mic != null) return
+
+    try {
         mic = com.restrobomb.chotu.audio.MicSource(
             onFrame = { frame -> onFrame(frame) },
-            onError = { updateState(ServiceState.Failed(it)) },
+            onError = {
+                android.os.Handler(mainLooper).post {
+                    updateState(ServiceState.Failed(it))
+                }
+            },
         ).also { it.start() }
+
+        // If Bluetooth routing is still pending, don't leave the
+        // notification stuck on Connecting while the phone mic is active.
+        if (state == ServiceState.Connecting) {
+            val route = com.restrobomb.chotu.audio.planRoute(
+                outputPref(),
+                headsetLinked = false,
+            )
+            updateState(
+                ServiceState.ListeningOnPhone(
+                    loud = route.loudspeaker,
+                    chosen = outputPref() ==
+                        com.restrobomb.chotu.audio.VoiceOutput.SPEAKER,
+                ),
+            )
+        }
+    } catch (e: Exception) {
+        android.util.Log.e(TAG, "Failed to start microphone", e)
+        updateState(
+            ServiceState.Failed(
+                e.message ?: "Could not start microphone",
+            ),
+        )
     }
+}
+
 
     private fun onFrame(frame: FloatArray) {
         val now = System.currentTimeMillis()
@@ -521,16 +577,25 @@ class ChotuService : LifecycleService() {
         preRoll.forEach { f -> f.forEach { captured.add(it) } }
     }
 
-    private fun applyAction(action: VoiceAction?, speaker: com.restrobomb.chotu.data.Person? = null) {
-        android.util.Log.i(TAG, "action=${action?.action} transcript=${action?.transcript}")
 
-        // F6 (#176): the server opens the guest window on a table opening when the
-        // store has guest-assist; the punch or a cancel closes it.
-        when (action?.action) {
+    private fun applyAction(
+        action: VoiceAction?,
+        speaker: com.restrobomb.chotu.data.Person? = null,
+    ) {
+        android.util.Log.i(TAG, "action=${action?.action} transcript=${action?.transcript}")
+        if (action == null) return
+
+        // F6 (#176): manage the guest window for table and floor actions.
+        when (action.action) {
             "open_table" -> {
                 val gw = guestWindowOf(action.raw)
                 if (gw != null && speaker != null) {
-                    guestWindow.open(gw.first, speaker.staffId, System.currentTimeMillis(), gw.second)
+                    guestWindow.open(
+                        gw.first,
+                        speaker.staffId,
+                        System.currentTimeMillis(),
+                        gw.second,
+                    )
                 } else {
                     guestWindow.close()
                 }
@@ -538,13 +603,30 @@ class ChotuService : LifecycleService() {
             "punch", "cancel_order" -> guestWindow.close()
         }
 
-        // Only screen-changing actions navigate. Everything else — adds, punches,
-        // totals — is already applied by the web POS itself once it is on the right
-        // screen, so yanking the view would only get in the way.
-        val nav = com.restrobomb.chotu.ui.navForAction(action, config.restaurantId) ?: return
-        val script = com.restrobomb.chotu.ui.stashAndNavigateScript(nav, config.restaurantId)
+        // Navigation actions use the existing navigation flow.
+        val nav = com.restrobomb.chotu.ui.navForAction(action, config.restaurantId)
+        if (nav != null) {
+            val navigationScript =
+                com.restrobomb.chotu.ui.stashAndNavigateScript(nav, config.restaurantId)
+            com.restrobomb.chotu.ui.WebAppActivity.runScript(this, navigationScript)
+            return
+        }
+
+        // Forward cart and other non-navigation actions to the existing POS handler.
+        val rawAction = action.raw?.optJSONObject("action")
+            ?: org.json.JSONObject().put("action", action.action)
+
+        val payload = org.json.JSONObject()
+            .put("action", rawAction)
+            .put("transcript", action.transcript ?: "")
+            .toString()
+
+        val script =
+            "window.dispatchEvent(new CustomEvent('chotu:action',{detail:JSON.parse(${org.json.JSONObject.quote(payload)})}));"
+
         com.restrobomb.chotu.ui.WebAppActivity.runScript(this, script)
     }
+
 
     private fun stopPipeline() {
         stopAudio()

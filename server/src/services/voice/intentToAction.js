@@ -67,6 +67,8 @@ export function intentToAction(intent, ctx = {}) {
       return { action: 'speak_total' };
     case 'query_order':
       return { action: 'speak_order' };
+    case 'repeat_order':
+      return { action: 'repeat_order' };
     case 'punch':
       return { action: 'punch' };
     case 'settle': {
