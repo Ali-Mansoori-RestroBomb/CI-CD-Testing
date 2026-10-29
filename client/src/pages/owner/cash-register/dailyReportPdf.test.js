@@ -137,6 +137,12 @@ describe('caption + filename', () => {
   it('builds a slugged, dated filename', () => {
     expect(dailyReportFilename(base)).toBe('daily-report-sip-kush-2026-07-29.pdf');
   });
+
+  it('treats a YYYY-MM-DD date as that calendar day in the caption and filename', () => {
+    const r = { ...base, date: '2026-10-28' };
+    expect(dailyReportCaption(r)).toContain('28 Oct 2026');
+    expect(dailyReportFilename(r)).toBe('daily-report-sip-kush-2026-10-28.pdf');
+  });
 });
 
 describe('buildDailyReportPdf', () => {

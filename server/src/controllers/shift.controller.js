@@ -6,7 +6,7 @@ import ExpenseCategory from '../models/ExpenseCategory.js';
 import Restaurant from '../models/Restaurant.js';
 import TableSession from '../models/TableSession.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
-import { buildCloseReportFields, businessDayStartFor, autoCloseDrawer } from '../services/drawerClose.service.js';
+import { buildCloseReportFields, businessDayStartFor, autoCloseDrawer, businessDateIST } from '../services/drawerClose.service.js';
 import { markAutoSatisfied } from '../services/opsAutoSatisfy.service.js';
 import { lockDayForDrawerClose } from '../services/attendanceDayLock.service.js';
 import { orderTenderBuckets, isSplitTender } from '../utils/paymentTender.js';
@@ -552,7 +552,7 @@ export async function getDailyReport(req, res, next) {
 
     const from = shift.windowFrom || shift.openedAt || shift.createdAt;
     const to = shift.status === 'closed' ? (shift.closedAt || new Date()) : new Date();
-    const restaurant = await Restaurant.findById(rid).select('name flags').lean();
+    const restaurant = await Restaurant.findById(rid).select('name flags settings.businessDayStart').lean();
     const extendedReport = restaurant?.flags?.dailyReportBankOut === true;
 
     // ---- Sales (exclude cancelled) ----
@@ -700,7 +700,9 @@ export async function getDailyReport(req, res, next) {
       hasData: true,
       extendedReport,
       restaurantName: restaurant?.name || '',
-      date: to,
+      // The drawer's business day (same anchor the Master Register uses), not the
+      // close instant — an auto-close at the boundary lands on the next calendar day.
+      date: businessDateIST(shift.shiftDate || from, businessDayOffsetMinutes(restaurant)),
       status: shift.status,
       openedAt: shift.openedAt,
       dining,
