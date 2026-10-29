@@ -41,7 +41,8 @@ describe('K1 — queue on punch', () => {
     const ticket = { stationName: 'Tandoor', itemIds: ['i1'], items: [{ name: 'Naan', qty: 2 }] };
     assert.equal(await enqueueAsked({ restaurantId: 'r1', orderId: 'o1', ticket, label: 'Table 4', askedOf: 'c1' }, q), true);
     assert.deepEqual(q.calls, [['enqueue', {
-      restaurantId: 'r1', chefId: 'c1', orderId: 'o1', stationName: 'Tandoor', items: [{ name: 'Naan', qty: 2 }], label: 'Table 4',
+      restaurantId: 'r1', chefId: 'c1', orderId: 'o1', stationName: 'Tandoor',
+      items: [{ name: 'Naan', qty: 2 }], itemIds: ['i1'], label: 'Table 4',
     }]]);
   });
 

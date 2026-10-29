@@ -2,6 +2,8 @@ import Restaurant from '../../../models/Restaurant.js';
 import Order from '../../../models/Order.js';
 import { outcomeForStatus } from '../../kitchen/chefQueue.js';
 import { stationForItem } from '../../../utils/kotRouting.js';
+import { estimateAskSec } from '../../kitchen/chefEstimate.js';
+import { prepMinByIds, pushAskNoEarlierThan } from '../../kitchen/askTiming.js';
 
 /**
  * An order reached the kitchen — open a question per dish that a station owns.
@@ -58,6 +60,16 @@ export async function onOrderPunched(restaurantId, order, deps = {}) {
         await enqueueAsked({
           restaurantId: String(restaurantId), orderId: String(order._id), ticket: t, label, askedOf: q?.askedOf,
         }, queue);
+        // K2 (#175): a dish waiting behind the chef's current work is not asked
+        // about as if it had started at punch. One station failing here must not
+        // stop the next station being asked.
+        try {
+          await retimeIfWaiting({
+            restaurantId: String(restaurantId), orderId: String(order._id), stationName: t.stationName, chefId: q?.askedOf,
+          }, queue);
+        } catch (err) {
+          console.error('[chef-queue] re-time at punch failed:', err.message);
+        }
       }
     }
     if (queue) await settleIfAlreadyClosed(order._id, queue);
@@ -85,8 +97,36 @@ export async function loadPunchConfig(restaurantId) {
 export async function enqueueAsked({ restaurantId, orderId, ticket, label = null, askedOf }, queue) {
   if (!askedOf) return false;
   return queue.enqueue({
-    restaurantId, chefId: String(askedOf), orderId, stationName: ticket.stationName, items: ticket.items || [], label,
+    restaurantId,
+    chefId: String(askedOf),
+    orderId,
+    stationName: ticket.stationName,
+    items: ticket.items || [],
+    itemIds: ticket.itemIds || [],
+    label,
   });
+}
+
+/**
+ * K2 (#175): the ticket just queued is waiting behind the chef's current work,
+ * so its first "ready hai?" moves to when the chef could plausibly be done with
+ * everything ahead of it and then this. Later only, and only while unasked —
+ * the start notice (startNotice.js) re-times it properly once the dish starts.
+ */
+export async function retimeIfWaiting(
+  { restaurantId, orderId, stationName, chefId }, queue, { now = Date.now, prepLookup = prepMinByIds } = {},
+) {
+  if (!chefId) return false;
+  const q = await queue.queueFor(restaurantId, String(chefId));
+  const idx = q.waiting.findIndex((w) => w.orderId === orderId && w.stationName === stationName);
+  if (idx === -1) return false; // started at once (chef was idle), or not queued
+  const self = q.waiting[idx];
+  const waitingAhead = q.waiting.slice(0, idx);
+  const involved = [q.inProgress, ...waitingAhead, self].filter(Boolean);
+  const prepMinById = await prepLookup(involved.flatMap((e) => e.itemIds || []));
+  const t = now();
+  const sec = estimateAskSec({ self, inProgress: q.inProgress, waitingAhead, prepMinById, now: t });
+  return pushAskNoEarlierThan({ restaurantId, orderId, stationName }, t + sec * 1000);
 }
 
 /**

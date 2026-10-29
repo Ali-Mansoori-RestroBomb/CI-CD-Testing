@@ -31,6 +31,7 @@ const view = (e) => ({
   stationName: e.stationName,
   label: e.label ?? null,
   items: e.items || [],
+  itemIds: e.itemIds || [],
   enqueuedAt: e.enqueuedAt,
   startedAt: e.startedAt ?? null,
 });
@@ -47,7 +48,7 @@ function groupByChef(entries) {
   return [...byChef.values()];
 }
 
-export function createChefQueue({ store, now = () => Date.now(), log = console }) {
+export function createChefQueue({ store, now = () => Date.now(), log = console, onPromoted = null }) {
   const soft = (what, fallback, fn) => async (...args) => {
     try {
       return await fn(...args);
@@ -57,15 +58,32 @@ export function createChefQueue({ store, now = () => Date.now(), log = console }
     }
   };
 
+  // K2 (#175): tell someone a dish just moved up. Fire-and-forget on purpose —
+  // promote runs inside "ho gaya", and the ready flip must never wait on a whisper.
+  const notify = (entry) => {
+    if (!onPromoted) return;
+    Promise.resolve()
+      .then(() => onPromoted(entry))
+      .catch((err) => log.error('[chef-queue] onPromoted failed:', err.message));
+  };
+
   // Bounded: each pass either moves an entry up, finds the slot taken, or skips
   // one entry that was closed under it. Five is more than any real race needs.
-  async function promoteRaw(restaurantId, chefId) {
+  // `justEnqueued` is the ticket enqueue just inserted: it starting at once is
+  // not news to the chef, so it is not announced.
+  async function promoteRaw(restaurantId, chefId, { justEnqueued = null } = {}) {
     for (let i = 0; i < 5; i += 1) {
       if (await store.findInProgress(restaurantId, chefId)) return null;
       const next = await store.findFirstWaiting(restaurantId, chefId);
       if (!next) return null;
-      const res = await store.markInProgress(next.id, new Date(now()));
-      if (res === 'ok') return next.id;
+      const startedAt = new Date(now());
+      const res = await store.markInProgress(next.id, startedAt);
+      if (res === 'ok') {
+        const fresh = justEnqueued
+          && next.orderId === justEnqueued.orderId && next.stationName === justEnqueued.stationName;
+        if (!fresh) notify({ ...view(next), restaurantId, chefId, startedAt });
+        return next.id;
+      }
       if (res === 'taken') return null; // another close won — that is the point of the index
       // 'gone': closed between our read and our write; look again.
     }
@@ -83,12 +101,13 @@ export function createChefQueue({ store, now = () => Date.now(), log = console }
       orderId: String(t.orderId),
       stationName: t.stationName,
       items: (t.items || []).map((i) => ({ name: i.name, qty: i.qty })),
+      itemIds: (t.itemIds || []).map(String),
       label: t.label ?? null,
       // Time-based with gaps on purpose: K2 slots a dish between two entries.
       seq: ts,
       enqueuedAt: new Date(ts),
     });
-    await promoteRaw(restaurantId, chefId);
+    await promoteRaw(restaurantId, chefId, { justEnqueued: { orderId: String(t.orderId), stationName: t.stationName } });
     return inserted;
   }
 
