@@ -10,6 +10,7 @@ import ChotuNote from '../models/ChotuNote.js';
 import ChotuDay from '../models/ChotuDay.js';
 import ChotuPrefs from '../models/ChotuPrefs.js';
 import ChotuGoal from '../models/ChotuGoal.js';
+import ChotuSlotRun from '../models/ChotuSlotRun.js';
 import { ensureVoiceIndexes } from '../services/voice/draft/ensureVoiceIndexes.js';
 import { ensureChotuIndexes } from '../services/chotu/ensureChotuIndexes.js';
 
@@ -109,10 +110,10 @@ const connectDB = async () => {
     // Chotu's notes, day scores and per-person prefs (B1.1). Each rests on a
     // unique index: ChotuPrefs' is what keeps one prefs row per person — without
     // it a manager's "stop" can sit on a row the WhatsApp sender never reads —
-    // ChotuNote's is the dedupe, ChotuDay's keeps one day doc per day. None fails
+    // ChotuNote's is the dedupe, ChotuDay's keeps one day doc per day, and the scheduler's ChotuSlotRun ledger is what lets a slot fire once. None fails
     // loudly when missing. Same hardening as above: explicit, idempotent, fatal.
     try {
-      await ensureChotuIndexes({ ChotuNote, ChotuDay, ChotuPrefs, ChotuGoal });
+      await ensureChotuIndexes({ ChotuNote, ChotuDay, ChotuPrefs, ChotuGoal, ChotuSlotRun });
     } catch (err) {
       console.error('Chotu note/day/prefs indexes could not be built — refusing to start:', err.message);
       process.exit(1);

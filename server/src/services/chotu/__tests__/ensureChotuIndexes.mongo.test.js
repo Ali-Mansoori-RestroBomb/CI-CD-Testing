@@ -24,6 +24,7 @@ const UNIQUE = {
   ChotuPrefs: { restaurantId: 1, staffId: 1 },
   ChotuNote: { restaurantId: 1, staffId: 1, businessDay: 1, dedupeKey: 1 },
   ChotuDay: { restaurantId: 1, businessDay: 1 },
+  ChotuSlotRun: { restaurantId: 1, slot: 1, key: 1 },
 };
 
 const hasUnique = async (model, key) => (await model.collection.indexes())
@@ -34,6 +35,7 @@ const loadModels = async () => ({
   ChotuDay: (await import('../../../models/ChotuDay.js')).default,
   ChotuPrefs: (await import('../../../models/ChotuPrefs.js')).default,
   ChotuGoal: (await import('../../../models/ChotuGoal.js')).default,
+  ChotuSlotRun: (await import('../../../models/ChotuSlotRun.js')).default,
 });
 
 describe('ensureChotuIndexes (autoIndex: false, as in production)', () => {
@@ -59,6 +61,14 @@ describe('ensureChotuIndexes (autoIndex: false, as in production)', () => {
     for (const [name, key] of Object.entries(UNIQUE)) {
       assert.ok(await hasUnique(models[name], key), `${name} unique index missing`);
     }
+  });
+
+  it('a slot cannot be claimed twice for one store (11000)', async () => {
+    await ensureChotuIndexes(models);
+    const rid = new mongoose.Types.ObjectId();
+    const doc = { restaurantId: rid, slot: 'morning', key: '2026-10-28', expiresAt: new Date(Date.now() + 1e9) };
+    await models.ChotuSlotRun.collection.insertOne({ ...doc });
+    await assert.rejects(models.ChotuSlotRun.collection.insertOne({ ...doc }), (e) => e.code === 11000);
   });
 
   it('is idempotent — safe to run on every boot', async () => {
