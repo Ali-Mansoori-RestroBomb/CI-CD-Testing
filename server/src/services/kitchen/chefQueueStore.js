@@ -9,6 +9,10 @@ import ChefQueueEntry from '../../models/ChefQueueEntry.js';
 const OPEN = ['waiting', 'in_progress'];
 const isDup = (err) => err?.code === 11000;
 
+// K2 (#175): only real menu item ids are stored. A ticket line can fall back to
+// its own _id or a test fixture string; casting one must never fail the insert.
+const OID = /^[0-9a-f]{24}$/i;
+
 const toEntry = (d) => (d ? {
   id: String(d._id),
   restaurantId: String(d.restaurantId),
@@ -16,6 +20,7 @@ const toEntry = (d) => (d ? {
   orderId: String(d.orderId),
   stationName: d.stationName,
   items: (d.items || []).map((i) => ({ name: i.name, qty: i.qty })),
+  itemIds: (d.itemIds || []).map(String),
   label: d.label ?? null,
   state: d.state,
   seq: d.seq,
@@ -27,10 +32,11 @@ const toEntry = (d) => (d ? {
 export function createChefQueueStore(Model = ChefQueueEntry) {
   return {
     async insertWaiting(e) {
+      const doc = { ...e, itemIds: (e.itemIds || []).map(String).filter((id) => OID.test(id)) };
       try {
         const res = await Model.updateOne(
-          { restaurantId: e.restaurantId, orderId: e.orderId, stationName: e.stationName },
-          { $setOnInsert: { ...e, state: 'waiting', startedAt: null, closedAt: null } },
+          { restaurantId: doc.restaurantId, orderId: doc.orderId, stationName: doc.stationName },
+          { $setOnInsert: { ...doc, state: 'waiting', startedAt: null, closedAt: null } },
           { upsert: true },
         );
         return res.upsertedCount === 1;

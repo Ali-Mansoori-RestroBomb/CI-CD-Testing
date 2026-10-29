@@ -15,6 +15,8 @@ const ChefQueueEntrySchema = new Schema({
   orderId: { type: Schema.Types.ObjectId, ref: 'Order', required: true },
   stationName: { type: String, required: true },
   items: { type: [{ _id: false, name: String, qty: Number }], default: [] },
+  /** K2 (#175): the menu items on the ticket, so prep times can be looked up. */
+  itemIds: { type: [{ type: Schema.Types.ObjectId, ref: 'MenuItem' }], default: undefined },
   label: { type: String, default: null },
   state: {
     type: String,
