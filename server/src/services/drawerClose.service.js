@@ -227,26 +227,24 @@ export const DRAWER_AUTOCLOSE_FLOOR_MIN = 300;
 
 /**
  * Close one open drawer AT `boundary` (never at cron time), flagged autoClosed.
- * Takes a hydrated ShiftReport doc and returns it saved.
+ * Claims the close atomically (`status: 'open'` in the filter) so the cron sweep and
+ * openShift can race on the same drawer safely. Returns the closed drawer, or null
+ * when it was no longer open (someone else closed it first).
  */
 export async function autoCloseDrawer(drawer, boundary) {
   const windowStart = drawer.windowFrom || drawer.openedAt || drawer.createdAt;
-  const fields = await buildCloseReportFields(drawer.restaurantId, {
+  const { opsBusinessDate, ...fields } = await buildCloseReportFields(drawer.restaurantId, {
     shiftStart: new Date(windowStart),
     shiftEnd: boundary,
     openingFloat: drawer.openingFloat || 0,
     actualCash: null, // nobody counted the drawer — actual mirrors expected, variance 0
     notes: 'Auto-closed at business-day end — the drawer was left open.',
   });
-  drawer.set({
-    ...fields,
-    autoClosed: true,
-    closedBy: null,
-    closedByName: 'Auto day-close',
-    openedBy: drawer.openedBy,
-    openedByName: drawer.openedByName,
-  });
-  return drawer.save();
+  return ShiftReport.findOneAndUpdate(
+    { _id: drawer._id, status: 'open' },
+    { $set: { ...fields, autoClosed: true, closedBy: null, closedByName: 'Auto day-close' } },
+    { new: true },
+  );
 }
 
 /**
@@ -268,7 +266,7 @@ export async function autoCloseOverdueDrawers(now = new Date()) {
       // Trigger floor: hold off until DRAWER_AUTOCLOSE_FLOOR_MIN after IST midnight (the close itself stays at the boundary).
       if (now < new Date(+boundary + Math.max(0, DRAWER_AUTOCLOSE_FLOOR_MIN - offsetMin) * 60000)) continue;
 
-      await autoCloseDrawer(drawer, boundary);
+      if (!(await autoCloseDrawer(drawer, boundary))) continue; // already closed by someone else
       closed.push({ restaurantId: String(drawer.restaurantId), reportId: String(drawer._id) });
     } catch (err) {
       console.error(`[autoDayClose] failed for restaurant ${drawer.restaurantId}:`, err?.message);

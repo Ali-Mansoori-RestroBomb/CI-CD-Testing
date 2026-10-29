@@ -6,7 +6,7 @@ import ExpenseCategory from '../models/ExpenseCategory.js';
 import Restaurant from '../models/Restaurant.js';
 import TableSession from '../models/TableSession.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
-import { buildCloseReportFields, businessDayStartFor } from '../services/drawerClose.service.js';
+import { buildCloseReportFields, businessDayStartFor, autoCloseDrawer } from '../services/drawerClose.service.js';
 import { markAutoSatisfied } from '../services/opsAutoSatisfy.service.js';
 import { lockDayForDrawerClose } from '../services/attendanceDayLock.service.js';
 import { orderTenderBuckets, isSplitTender } from '../utils/paymentTender.js';
@@ -196,17 +196,29 @@ export async function editCurrentShift(req, res, next) {
 export async function openShift(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
-    const existing = await ShiftReport.findOne({ restaurantId, status: 'open' }).lean();
-    if (existing) return res.status(409).json({ error: 'A drawer is already open. Close it before opening a new one.' });
-
+    const existing = await ShiftReport.findOne({ restaurantId, status: 'open' });
     const openingFloat = Math.max(0, Number(req.body?.openingFloat) || 0);
     const now = new Date();
+
+    const rest = await Restaurant.findById(restaurantId).select('settings.businessDayStart').lean();
+    const dayStart = businessDayStartFor(now, businessDayOffsetMinutes(rest));
+
+    // A drawer left open from a PREVIOUS business day is closed at the boundary so the
+    // cashier is not stuck; one from the current day still blocks a second drawer.
+    let autoClosedPrevious = null;
+    if (existing) {
+      const existingStart = existing.windowFrom || existing.openedAt || existing.createdAt;
+      if (new Date(existingStart) >= dayStart) {
+        return res.status(409).json({ error: 'A drawer is already open. Close it before opening a new one.' });
+      }
+      // null = the cron sweep (or another tap) closed it first — nothing left to do.
+      const closedDoc = await autoCloseDrawer(existing, dayStart);
+      if (closedDoc) autoClosedPrevious = { id: closedDoc._id, closedAt: closedDoc.closedAt };
+    }
 
     // Late open must not orphan the morning's sales: the register window starts at
     // the business-day start (or the previous drawer's close, whichever is later),
     // not at the moment the cashier taps "Open".
-    const rest = await Restaurant.findById(restaurantId).select('settings.businessDayStart').lean();
-    const dayStart = businessDayStartFor(now, businessDayOffsetMinutes(rest));
     const lastClose = await ShiftReport.findOne({ restaurantId, status: 'closed' })
       .sort({ closedAt: -1 }).select('closedAt').lean();
     let windowFrom = dayStart;
@@ -224,7 +236,7 @@ export async function openShift(req, res, next) {
         openedByName: req.user.name || req.user.email,
         openingFloat,
       });
-      res.status(201).json({ shift });
+      res.status(201).json(autoClosedPrevious ? { shift, autoClosedPrevious } : { shift });
     } catch (err) {
       // Partial-unique index lost a race → another drawer opened first.
       if (err?.code === 11000) return res.status(409).json({ error: 'A drawer is already open.' });

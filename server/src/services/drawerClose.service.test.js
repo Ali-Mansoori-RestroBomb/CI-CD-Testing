@@ -201,4 +201,17 @@ describe('autoCloseOverdueDrawers', () => {
     assert.equal(saved.openedByName, 'Ramesh');
     assert.equal(svc.DRAWER_AUTOCLOSE_FLOOR_MIN, 300);
   });
+
+  it('autoCloseDrawer on an already-closed drawer returns null and leaves it untouched', async () => {
+    const r = await seedRestaurant('00:00');
+    const drawer = await ShiftReport.create({ restaurantId: r._id, status: 'open', shiftDate: at(-1, 10), openedAt: at(-1, 10), windowFrom: at(-1, 10), openingFloat: 0 });
+    // Someone else (cron worker / cashier) closes it first.
+    await ShiftReport.updateOne({ _id: drawer._id }, { $set: { status: 'closed', closedAt: at(-1, 23), closedByName: 'Ramesh' } });
+    const res = await svc.autoCloseDrawer(drawer, at(0, 0));
+    assert.equal(res, null);
+    const after = await ShiftReport.findById(drawer._id).lean();
+    assert.equal(after.closedByName, 'Ramesh');
+    assert.equal(+new Date(after.closedAt), +at(-1, 23));
+    assert.ok(!after.autoClosed);
+  });
 });
