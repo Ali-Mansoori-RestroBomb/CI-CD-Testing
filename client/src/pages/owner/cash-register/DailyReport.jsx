@@ -10,7 +10,14 @@ const WhatsappIcon = ({ className }) => (
 );
 
 const money = (n) => `₹${(Number(n) || 0).toLocaleString('en-IN')}`;
-const dateStr = (d) => { try { return new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }); } catch { return ''; } };
+// A 'YYYY-MM-DD' business date is a calendar day, not an instant: format it in UTC so the
+// browser's timezone can't shift it. Anything else (older responses) is an instant.
+const dateStr = (d) => {
+  try {
+    const ymd = typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d);
+    return new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', ...(ymd ? { timeZone: 'UTC' } : {}) });
+  } catch { return ''; }
+};
 
 // Escape owner-entered strings (ingredient/vendor/category names) before they enter the
 // HTML string — this feeds innerHTML + a print window, so untrusted text must be neutralised.

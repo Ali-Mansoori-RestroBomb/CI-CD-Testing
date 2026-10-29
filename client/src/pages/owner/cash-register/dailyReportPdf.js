@@ -15,7 +15,14 @@ const INK = [17, 24, 39];
 const GRAY = [107, 114, 128];
 const SLATE = [51, 65, 85];
 const rs = (n) => `Rs. ${(Number(n) || 0).toLocaleString('en-IN')}`;
-const dateStr = (d) => { try { return new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }); } catch { return ''; } };
+// A 'YYYY-MM-DD' business date is a calendar day, not an instant: format it in UTC so the
+// browser's timezone can't shift it. Anything else (older responses) is an instant.
+const dateStr = (d) => {
+  try {
+    const ymd = typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d);
+    return new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', ...(ymd ? { timeZone: 'UTC' } : {}) });
+  } catch { return ''; }
+};
 const REASON_LABELS = { staff_meal: 'Staff meal', complimentary: 'Complimentary', tasting: 'Tasting', owner: 'Owner', remake: 'Remake' };
 
 /** Short line for the share sheet / message caption — the PDF carries the detail. */
@@ -28,7 +35,8 @@ export function dailyReportFilename(report) {
   const r = report || {};
   const slug = (r.restaurantName || 'restaurant').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
   let day = '';
-  try { day = new Date(r.date).toISOString().slice(0, 10); } catch { day = ''; }
+  if (typeof r.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.date)) day = r.date;
+  else { try { day = new Date(r.date).toISOString().slice(0, 10); } catch { day = ''; } }
   return `daily-report-${slug}${day ? `-${day}` : ''}.pdf`;
 }
 

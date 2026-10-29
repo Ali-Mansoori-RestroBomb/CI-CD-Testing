@@ -31,6 +31,7 @@ export default function CashRegisterPage() {
   const [loading, setLoading] = useState(true);
   const [current, setCurrent] = useState(null);
   const [error, setError] = useState('');
+  const [autoClosedNotice, setAutoClosedNotice] = useState(false);
   const [openingFloat, setOpeningFloat] = useState('');
   const [busy, setBusy] = useState(false);
   const [closing, setClosing] = useState(false); // toggles State C (Task 11)
@@ -80,8 +81,9 @@ export default function CashRegisterPage() {
   if (loading) return <div className="p-6"><Skeleton className="h-40" /></div>;
 
   const handleOpen = () => {
-    setBusy(true); setError('');
+    setBusy(true); setError(''); setAutoClosedNotice(false);
     openShift(rid, { openingFloat: openingFloat !== '' ? Number(openingFloat) : 0 })
+      .then(({ data }) => { if (data?.autoClosedPrevious) setAutoClosedNotice(true); })
       .then(refresh)
       .catch((e) => setError(e.response?.data?.error || 'Could not open the drawer'))
       .finally(() => setBusy(false));
@@ -122,6 +124,11 @@ export default function CashRegisterPage() {
         actions={<Button variant="secondary" onClick={() => setShowReport(true)}>Daily report</Button>}
       />
       {error && <Alert variant="danger" className="mb-4">{error}</Alert>}
+      {autoClosedNotice && (
+        <Alert variant="info" className="mb-4">
+          Yesterday's drawer was left open — it was closed automatically at the end of its business day, uncounted.
+        </Alert>
+      )}
       {showReport && <DailyReport rid={rid} onClose={() => setShowReport(false)} />}
 
       {!current?.open ? (
@@ -237,7 +244,8 @@ export default function CashRegisterPage() {
 
       {closing && current?.open && (
         <CloseDrawerSheet rid={rid} current={current} bankOut={!!restaurant?.flags?.dailyReportBankOut}
-          onClose={() => setClosing(false)} onClosed={() => { setClosing(false); refresh(); }} />
+          onClose={() => setClosing(false)} onClosed={() => { setClosing(false); refresh(); }}
+          onStale={(msg) => { setClosing(false); setError(msg); refresh(); }} />
       )}
     </div>
   );

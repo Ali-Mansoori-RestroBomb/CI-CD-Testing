@@ -218,6 +218,36 @@ export async function buildCloseReportFields(restaurantId, { shiftStart, shiftEn
 }
 
 /**
+ * Earliest minutes-after-IST-midnight at which the sweep may auto-close. An
+ * outlet whose day starts at 00:00 still trades past midnight, so closing the
+ * moment the boundary passes would pre-empt a live shift; the trigger waits
+ * until this clock time. The drawer is still closed AT the boundary.
+ */
+export const DRAWER_AUTOCLOSE_FLOOR_MIN = 300;
+
+/**
+ * Close one open drawer AT `boundary` (never at cron time), flagged autoClosed.
+ * Claims the close atomically (`status: 'open'` in the filter) so the cron sweep and
+ * openShift can race on the same drawer safely. Returns the closed drawer, or null
+ * when it was no longer open (someone else closed it first).
+ */
+export async function autoCloseDrawer(drawer, boundary) {
+  const windowStart = drawer.windowFrom || drawer.openedAt || drawer.createdAt;
+  const { opsBusinessDate, ...fields } = await buildCloseReportFields(drawer.restaurantId, {
+    shiftStart: new Date(windowStart),
+    shiftEnd: boundary,
+    openingFloat: drawer.openingFloat || 0,
+    actualCash: null, // nobody counted the drawer — actual mirrors expected, variance 0
+    notes: 'Auto-closed at business-day end — the drawer was left open.',
+  });
+  return ShiftReport.findOneAndUpdate(
+    { _id: drawer._id, status: 'open' },
+    { $set: { ...fields, autoClosed: true, closedBy: null, closedByName: 'Auto day-close' } },
+    { new: true },
+  );
+}
+
+/**
  * Close every drawer whose window started before the current business-day
  * boundary. Returns [{ restaurantId, reportId }] for the drawers closed.
  * Per-drawer failures are logged and skipped — one bad outlet never blocks the rest.
@@ -229,26 +259,14 @@ export async function autoCloseOverdueDrawers(now = new Date()) {
     try {
       const rest = await Restaurant.findById(drawer.restaurantId).select('settings.businessDayStart').lean();
       if (!rest) continue; // orphaned drawer (deleted account) — leave it alone
-      const boundary = businessDayStartFor(now, businessDayOffsetMinutes(rest));
+      const offsetMin = businessDayOffsetMinutes(rest);
+      const boundary = businessDayStartFor(now, offsetMin);
       const windowStart = drawer.windowFrom || drawer.openedAt || drawer.createdAt;
       if (!windowStart || new Date(windowStart) >= boundary) continue; // current business day — not overdue
+      // Trigger floor: hold off until DRAWER_AUTOCLOSE_FLOOR_MIN after IST midnight (the close itself stays at the boundary).
+      if (now < new Date(+boundary + Math.max(0, DRAWER_AUTOCLOSE_FLOOR_MIN - offsetMin) * 60000)) continue;
 
-      const fields = await buildCloseReportFields(drawer.restaurantId, {
-        shiftStart: new Date(windowStart),
-        shiftEnd: boundary,
-        openingFloat: drawer.openingFloat || 0,
-        actualCash: null, // nobody counted the drawer — actual mirrors expected, variance 0
-        notes: 'Auto-closed at business-day end — the drawer was left open.',
-      });
-      drawer.set({
-        ...fields,
-        autoClosed: true,
-        closedBy: null,
-        closedByName: 'Auto day-close',
-        openedBy: drawer.openedBy,
-        openedByName: drawer.openedByName,
-      });
-      await drawer.save();
+      if (!(await autoCloseDrawer(drawer, boundary))) continue; // already closed by someone else
       closed.push({ restaurantId: String(drawer.restaurantId), reportId: String(drawer._id) });
     } catch (err) {
       console.error(`[autoDayClose] failed for restaurant ${drawer.restaurantId}:`, err?.message);

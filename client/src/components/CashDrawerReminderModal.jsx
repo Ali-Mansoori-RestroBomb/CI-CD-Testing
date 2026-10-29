@@ -35,6 +35,7 @@ export default function CashDrawerReminderModal({ restaurant, userRole }) {
   const navigate = useNavigate();
   const socket = useSocket();
   const [reminder, setReminder] = useState(null); // 'open' | 'close' | null
+  const [rolledOver, setRolledOver] = useState(false); // why 'close' fired: drawer from an earlier day
   const drawerOpenRef = useRef(false); // once a drawer is known open, order:new stops re-fetching
 
   const enabled =
@@ -61,8 +62,9 @@ export default function CashDrawerReminderModal({ restaurant, userRole }) {
     if (hasDrawer) {
       // CLOSE: outlet closed with drawer still open, OR drawer left open past its business day.
       const openedDay = data.openedAt ? businessToday(restaurant, new Date(data.openedAt)) : day;
-      const rolledOver = openedDay !== day;
-      setReminder((!openNow || rolledOver) && !dismissed('close', day) ? 'close' : null);
+      const wasRolledOver = openedDay !== day;
+      setRolledOver(wasRolledOver);
+      setReminder((!openNow || wasRolledOver) && !dismissed('close', day) ? 'close' : null);
       return;
     }
     // OPEN: no drawer running while the outlet is open (or an order just arrived).
@@ -97,26 +99,28 @@ export default function CashDrawerReminderModal({ restaurant, userRole }) {
 
   return (
     <>
-      <div className="fixed inset-0 z-[101] bg-black/40" aria-hidden onClick={dismiss} />
       <div
-        className="fixed inset-0 z-[102] flex items-center justify-center p-4"
+        className="fixed inset-0 z-[102] flex items-center justify-center bg-black/40 p-4"
+        onClick={dismiss}
         role="dialog"
         aria-modal="true"
         aria-labelledby="cash-drawer-reminder-title"
       >
-        <div className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-2xl">
+        <div className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-2xl" onClick={(e) => e.stopPropagation()}>
           <div className="flex items-start gap-3">
             <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${isOpen ? 'bg-blue-50 text-blue-600' : 'bg-amber-50 text-amber-600'}`}>
               <DrawerIcon className="h-5 w-5" />
             </div>
             <div className="min-w-0">
               <h2 id="cash-drawer-reminder-title" className="text-base font-bold text-gray-900">
-                {isOpen ? 'Open your cash register' : 'Close your cash register'}
+                {isOpen ? 'Open your cash register' : rolledOver ? "Yesterday's register is still open" : 'Close your cash register'}
               </h2>
               <p className="mt-1 text-sm text-gray-600">
                 {isOpen
                   ? `${restaurant?.name || 'Your outlet'} is open and orders are coming in, but no register drawer is running. Open it so the day's cash is tracked.`
-                  : "You've closed for the day and the register drawer is still open. Close it to reconcile the day's cash."}
+                  : rolledOver
+                    ? "The drawer opened on a previous day was never closed. Close it to reconcile that day's cash before today's sales start mixing in."
+                    : "You've closed for the day and the register drawer is still open. Close it to reconcile the day's cash."}
               </p>
             </div>
           </div>

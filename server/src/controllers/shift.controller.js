@@ -6,7 +6,7 @@ import ExpenseCategory from '../models/ExpenseCategory.js';
 import Restaurant from '../models/Restaurant.js';
 import TableSession from '../models/TableSession.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
-import { buildCloseReportFields, businessDayStartFor } from '../services/drawerClose.service.js';
+import { buildCloseReportFields, businessDayStartFor, autoCloseDrawer, businessDateIST } from '../services/drawerClose.service.js';
 import { markAutoSatisfied } from '../services/opsAutoSatisfy.service.js';
 import { lockDayForDrawerClose } from '../services/attendanceDayLock.service.js';
 import { orderTenderBuckets, isSplitTender } from '../utils/paymentTender.js';
@@ -27,6 +27,8 @@ function assertRestaurantMatch(req) {
   return restaurantId;
 }
 
+const DRAWER_ALREADY_CLOSED = 'This drawer was already closed. Refresh to see it.';
+
 export async function closeShift(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
@@ -34,6 +36,14 @@ export async function closeShift(req, res, next) {
 
     // Prefer the currently-open drawer; fall back to the legacy ad-hoc window.
     const openDrawer = await ShiftReport.findOne({ restaurantId, status: 'open' });
+    // No open drawer and no client-supplied window: the drawer is already
+    // closed — by the automatic day-close (the cron can close a drawer under a cashier who is
+    // counting it) or by a colleague on another device. Writing an ad-hoc report now would invent a false
+    // variance and double-count revenue, so write nothing. Only old clients
+    // that send `openedAt` still get the legacy ad-hoc path below.
+    if (!openDrawer && !req.body.openedAt) {
+      return res.status(409).json({ error: DRAWER_ALREADY_CLOSED });
+    }
     // A REAL instant this drawer was actually opened at — as opposed to the
     // synthesised local-midnight marker used below when neither exists. Only
     // a genuine instant is safe to run through a business-day lens: the
@@ -79,8 +89,15 @@ export async function closeShift(req, res, next) {
 
     let report;
     if (openDrawer) {
-      openDrawer.set(reportFields);
-      report = await openDrawer.save();
+      // Claim the close atomically: if the cron / openShift auto-closed this
+      // drawer while the report was being built, the claim misses and the
+      // auto-close record is left exactly as it was.
+      report = await ShiftReport.findOneAndUpdate(
+        { _id: openDrawer._id, status: 'open' },
+        { $set: { ...reportFields, autoClosed: false } },
+        { new: true },
+      );
+      if (!report) return res.status(409).json({ error: DRAWER_ALREADY_CLOSED });
     } else {
       report = await ShiftReport.create(reportFields);
     }
@@ -196,17 +213,29 @@ export async function editCurrentShift(req, res, next) {
 export async function openShift(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
-    const existing = await ShiftReport.findOne({ restaurantId, status: 'open' }).lean();
-    if (existing) return res.status(409).json({ error: 'A drawer is already open. Close it before opening a new one.' });
-
+    const existing = await ShiftReport.findOne({ restaurantId, status: 'open' });
     const openingFloat = Math.max(0, Number(req.body?.openingFloat) || 0);
     const now = new Date();
+
+    const rest = await Restaurant.findById(restaurantId).select('settings.businessDayStart').lean();
+    const dayStart = businessDayStartFor(now, businessDayOffsetMinutes(rest));
+
+    // A drawer left open from a PREVIOUS business day is closed at the boundary so the
+    // cashier is not stuck; one from the current day still blocks a second drawer.
+    let autoClosedPrevious = null;
+    if (existing) {
+      const existingStart = existing.windowFrom || existing.openedAt || existing.createdAt;
+      if (new Date(existingStart) >= dayStart) {
+        return res.status(409).json({ error: 'A drawer is already open. Close it before opening a new one.' });
+      }
+      // null = the cron sweep (or another tap) closed it first — nothing left to do.
+      const closedDoc = await autoCloseDrawer(existing, dayStart);
+      if (closedDoc) autoClosedPrevious = { id: closedDoc._id, closedAt: closedDoc.closedAt };
+    }
 
     // Late open must not orphan the morning's sales: the register window starts at
     // the business-day start (or the previous drawer's close, whichever is later),
     // not at the moment the cashier taps "Open".
-    const rest = await Restaurant.findById(restaurantId).select('settings.businessDayStart').lean();
-    const dayStart = businessDayStartFor(now, businessDayOffsetMinutes(rest));
     const lastClose = await ShiftReport.findOne({ restaurantId, status: 'closed' })
       .sort({ closedAt: -1 }).select('closedAt').lean();
     let windowFrom = dayStart;
@@ -224,7 +253,7 @@ export async function openShift(req, res, next) {
         openedByName: req.user.name || req.user.email,
         openingFloat,
       });
-      res.status(201).json({ shift });
+      res.status(201).json(autoClosedPrevious ? { shift, autoClosedPrevious } : { shift });
     } catch (err) {
       // Partial-unique index lost a race → another drawer opened first.
       if (err?.code === 11000) return res.status(409).json({ error: 'A drawer is already open.' });
@@ -523,7 +552,7 @@ export async function getDailyReport(req, res, next) {
 
     const from = shift.windowFrom || shift.openedAt || shift.createdAt;
     const to = shift.status === 'closed' ? (shift.closedAt || new Date()) : new Date();
-    const restaurant = await Restaurant.findById(rid).select('name flags').lean();
+    const restaurant = await Restaurant.findById(rid).select('name flags settings.businessDayStart').lean();
     const extendedReport = restaurant?.flags?.dailyReportBankOut === true;
 
     // ---- Sales (exclude cancelled) ----
@@ -671,7 +700,9 @@ export async function getDailyReport(req, res, next) {
       hasData: true,
       extendedReport,
       restaurantName: restaurant?.name || '',
-      date: to,
+      // The drawer's business day (same anchor the Master Register uses), not the
+      // close instant — an auto-close at the boundary lands on the next calendar day.
+      date: businessDateIST(shift.shiftDate || from, businessDayOffsetMinutes(restaurant)),
       status: shift.status,
       openedAt: shift.openedAt,
       dining,

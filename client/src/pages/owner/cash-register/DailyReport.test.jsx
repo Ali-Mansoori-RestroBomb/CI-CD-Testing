@@ -16,6 +16,15 @@ const base = {
 
 beforeEach(() => vi.clearAllMocks());
 
+describe('DailyReport — header date', () => {
+  it('renders a YYYY-MM-DD business date as that calendar day', async () => {
+    getDailyReport.mockResolvedValue({ data: { ...base, date: '2026-10-28' } });
+    render(<DailyReport rid="r1" onClose={() => {}} />);
+    await waitFor(() => expect(screen.getByText(/Total Dining Sale/)).toBeTruthy());
+    expect(document.body.textContent).toContain('28 Oct 2026');
+  });
+});
+
 describe('DailyReport — extended (9 Teas) lines', () => {
   it('does NOT show Grand Total / Cash to bank when extendedReport is false', async () => {
     getDailyReport.mockResolvedValue({ data: { ...base, extendedReport: false } });
