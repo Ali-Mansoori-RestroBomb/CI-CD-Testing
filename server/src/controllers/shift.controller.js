@@ -27,6 +27,8 @@ function assertRestaurantMatch(req) {
   return restaurantId;
 }
 
+const DRAWER_ALREADY_CLOSED = 'This drawer was already closed by the automatic day-close. Refresh to see it.';
+
 export async function closeShift(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
@@ -34,6 +36,14 @@ export async function closeShift(req, res, next) {
 
     // Prefer the currently-open drawer; fall back to the legacy ad-hoc window.
     const openDrawer = await ShiftReport.findOne({ restaurantId, status: 'open' });
+    // No open drawer and no client-supplied window: the automatic day-close
+    // got there first (the cron can close a drawer under a cashier who is
+    // counting it). Writing an ad-hoc report now would invent a false
+    // variance and double-count revenue, so write nothing. Only old clients
+    // that send `openedAt` still get the legacy ad-hoc path below.
+    if (!openDrawer && !req.body.openedAt) {
+      return res.status(409).json({ error: DRAWER_ALREADY_CLOSED });
+    }
     // A REAL instant this drawer was actually opened at — as opposed to the
     // synthesised local-midnight marker used below when neither exists. Only
     // a genuine instant is safe to run through a business-day lens: the
@@ -79,8 +89,15 @@ export async function closeShift(req, res, next) {
 
     let report;
     if (openDrawer) {
-      openDrawer.set(reportFields);
-      report = await openDrawer.save();
+      // Claim the close atomically: if the cron / openShift auto-closed this
+      // drawer while the report was being built, the claim misses and the
+      // auto-close record is left exactly as it was.
+      report = await ShiftReport.findOneAndUpdate(
+        { _id: openDrawer._id, status: 'open' },
+        { $set: { ...reportFields, autoClosed: false } },
+        { new: true },
+      );
+      if (!report) return res.status(409).json({ error: DRAWER_ALREADY_CLOSED });
     } else {
       report = await ShiftReport.create(reportFields);
     }

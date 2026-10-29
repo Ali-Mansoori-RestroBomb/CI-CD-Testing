@@ -34,7 +34,7 @@ describe('shift.controller closeShift cash reconciliation', () => {
   before(async () => { ({ closeShift } = await import('./shift.controller.js')); });
 
   it('expected = float + cashSales + deposits - expenses - withdrawals', async () => {
-    // No open drawer → legacy ad-hoc path.
+    // No open drawer + client-supplied openedAt (old client) → legacy ad-hoc path.
     const findOneSpy = mock.method(ShiftReport, 'findOne', async () => null);
     const restSpy = mockRestaurantRate(0);
     // 2 cash orders = 1000 cash sales
@@ -51,7 +51,7 @@ describe('shift.controller closeShift cash reconciliation', () => {
     try {
       const res = mockRes();
       // openingFloat 500, actualCash 1050
-      await closeShift(mockReq({ openingFloat: 500, actualCash: 1050 }), res, (e) => { throw e; });
+      await closeShift(mockReq({ openingFloat: 500, actualCash: 1050, openedAt: new Date(Date.now() - 3600e3).toISOString() }), res, (e) => { throw e; });
       assert.equal(res.statusCode, 201);
       // expected = 500 + 1000 + 100 - 300 - 200 = 1100
       assert.equal(saved.paymentSummary.cash.expected, 1100);
@@ -72,7 +72,7 @@ describe('shift.controller closeShift cash reconciliation', () => {
     const shiftSpy = mock.method(ShiftReport, 'create', async (doc) => { saved = doc; return { _id: 's2', ...doc }; });
     try {
       const res = mockRes();
-      await closeShift(mockReq({ openingFloat: -100, denominations: [{ note: 500, count: 2 }, { note: 0, count: 5 }, 'bad', { note: 100, count: -1 }] }), res, (e) => { throw e; });
+      await closeShift(mockReq({ openedAt: new Date(Date.now() - 3600e3).toISOString(), openingFloat: -100, denominations: [{ note: 500, count: 2 }, { note: 0, count: 5 }, 'bad', { note: 100, count: -1 }] }), res, (e) => { throw e; });
       assert.equal(res.statusCode, 201);
       assert.equal(saved.openingFloat, 0); // negative clamped to 0
       assert.deepEqual(saved.denominations, [{ note: 500, count: 2 }]); // only the valid row survives
@@ -130,11 +130,13 @@ describe('shift.controller closeShift ops-checklist date (review round 2, NEW-A)
     const process = await seedOpsProcess();
     const openedAt = new Date('2026-08-11T12:30:00.000Z'); // 18:00 IST, Aug 11
     const fakeOpenDrawer = {
-      windowFrom: openedAt, openedAt, openingFloat: 500, openedBy: 'u0', openedByName: 'Staff',
+      _id: 'drawer-1', windowFrom: openedAt, openedAt, openingFloat: 500, openedBy: 'u0', openedByName: 'Staff',
       set(fields) { Object.assign(this, fields); },
       save: async function () { return this; },
     };
     const findOneSpy = mock.method(ShiftReport, 'findOne', async () => fakeOpenDrawer);
+    // closeShift claims the close with an atomic findOneAndUpdate.
+    const claimSpy = mock.method(ShiftReport, 'findOneAndUpdate', async (_f, u) => ({ ...fakeOpenDrawer, ...u.$set }));
     const restSpy = mockRestaurantRate(0, '05:00');
     const orderSpy = mock.method(Order, 'find', () => findLean([]));
     const expSpy = mock.method(Expense, 'aggregate', async () => ([]));
@@ -146,33 +148,21 @@ describe('shift.controller closeShift ops-checklist date (review round 2, NEW-A)
       assert.ok(entry, 'no OpsRun entry for 2026-08-11 — the close ticked the wrong day (or none)');
       assert.equal(entry.status, 'done');
       assert.equal(entry.auto, true);
-    } finally { findOneSpy.mock.restore(); restSpy.mock.restore(); orderSpy.mock.restore(); expSpy.mock.restore(); }
+    } finally { findOneSpy.mock.restore(); claimSpy.mock.restore(); restSpy.mock.restore(); orderSpy.mock.restore(); expSpy.mock.restore(); }
   });
 
-  it('with no genuine open time, ticks the business day of the CLOSE instant — never the synthesised midnight marker', async () => {
-    // The review's own example: businessDayStart 05:00, closing at 16:00 IST
-    // on 2026-08-12 (a completely ordinary daytime close with no open record —
-    // the ad-hoc/legacy path). Must tick 2026-08-12. Date is faked (not read
-    // from the real clock) so this is deterministic regardless of when the
-    // suite happens to run.
+  it('no open drawer and no openedAt is refused (409) and ticks nothing', async () => {
+    // Was the ad-hoc "synthesised midnight marker" path; now only reachable from
+    // a stale UI after the automatic day-close, so it must write and tick nothing.
     const process = await seedOpsProcess();
     const findOneSpy = mock.method(ShiftReport, 'findOne', async () => null); // no open drawer
-    const restSpy = mockRestaurantRate(0, '05:00');
-    const orderSpy = mock.method(Order, 'find', () => findLean([]));
-    const expSpy = mock.method(Expense, 'aggregate', async () => ([]));
     const shiftSpy = mock.method(ShiftReport, 'create', async (doc) => ({ _id: 's-adhoc', ...doc }));
-    mock.timers.enable({ apis: ['Date'], now: new Date('2026-08-12T10:30:00.000Z').getTime() }); // 16:00 IST
     try {
       const res = mockRes();
       await closeShift(mockReq({ openingFloat: 0, actualCash: 0 }), res, (e) => { throw e; });
-      assert.equal(res.statusCode, 201);
-    } finally {
-      mock.timers.reset();
-      findOneSpy.mock.restore(); restSpy.mock.restore(); orderSpy.mock.restore(); expSpy.mock.restore(); shiftSpy.mock.restore();
-    }
-    const entry = await autoEntry(process._id, '2026-08-12');
-    assert.ok(entry, 'no OpsRun entry for 2026-08-12 — the ad-hoc close ticked the wrong day (or none)');
-    assert.equal(entry.status, 'done');
-    assert.equal(entry.auto, true);
+      assert.equal(res.statusCode, 409);
+      assert.equal(shiftSpy.mock.callCount(), 0);
+    } finally { findOneSpy.mock.restore(); shiftSpy.mock.restore(); }
+    assert.equal(await OpsRun.countDocuments({ processId: process._id }), 0);
   });
 });
