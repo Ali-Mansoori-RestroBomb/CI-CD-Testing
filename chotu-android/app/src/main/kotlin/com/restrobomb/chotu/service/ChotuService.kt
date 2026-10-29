@@ -19,13 +19,13 @@ import kotlinx.coroutines.launch
  * socket and audio playback (wired in later tasks).
  *
  * A foreground service is not optional here. The phone lives in an apron with
- * the screen locked, which Android treats as backgrounded â€” and a backgrounded
+ * the screen locked, which Android treats as backgrounded — and a backgrounded
  * app may not hold the microphone. The `microphone` foreground-service type is
  * what buys that access back; `connectedDevice` additionally describes the
  * Bluetooth headset link. Both are declared in the manifest.
  *
  * START_STICKY so an OEM battery manager that kills us gets us restarted. That
- * is a mitigation, not a guarantee â€” MIUI/ColorOS/Funtouch kill aggressively,
+ * is a mitigation, not a guarantee — MIUI/ColorOS/Funtouch kill aggressively,
  * and the practical answer is asking staff to exempt the app from battery
  * optimisation at install.
  */
@@ -72,14 +72,14 @@ class ChotuService : LifecycleService() {
      */
     private val captured = ArrayList<Float>(MODEL_RATE * 6)
     private var capturing = false
-    /** F6: Chotu spoke while this capture ran â€” its transcript would hold the whisper. */
+    /** F6: Chotu spoke while this capture ran — its transcript would hold the whisper. */
     private var ttsDuringCapture = false
     private var quietFrames = 0
     private var lastWhisperAudio: String? = null
     private val reply = ReplyListener()
     /** F6 (#176): open between "table chalu kar do" and the punch, when the store has guest-assist. */
     private val guestWindow = GuestWindow()
-    /** Speech onset inside the guest window â€” same rules as the reply listener, no arming. */
+    /** Speech onset inside the guest window — same rules as the reply listener, no arming. */
     private val guestOnset = ReplyListener()
     private val bandProbe = com.restrobomb.chotu.audio.BandProbe()
 
@@ -146,14 +146,14 @@ class ChotuService : LifecycleService() {
         )
 
         // 3 MB model: load off the main thread. Until it is ready a shared phone
-        // cannot tell voices apart and asks "Kaun bol raha hai?" â€” never guesses.
+        // cannot tell voices apart and asks "Kaun bol raha hai?" — never guesses.
         lifecycleScope.launch(Dispatchers.IO) { encoder = com.restrobomb.chotu.speaker.SpeakerEncoder.fromAsset(this@ChotuService) }
         identifySpeaker = { pcm, here -> identifyAmong(pcm, here) }
 
         startAudio()
     }
 
-    /** Which audio path voice arrives on right now â€” prints are compared like for like. */
+    /** Which audio path voice arrives on right now — prints are compared like for like. */
     private fun channelNow() =
         if (lastSco is com.restrobomb.chotu.audio.ScoState.On) "sco16k" else "mic16k"
 
@@ -259,7 +259,7 @@ class ChotuService : LifecycleService() {
             lifecycleScope.launch {
                 val token = kotlinx.coroutines.withContext(Dispatchers.IO) { session.ensureToken()?.value }
                 if (token == null) {
-                    android.util.Log.w(TAG, "no session for ${p.name} â€” their login has expired; check in again")
+                    android.util.Log.w(TAG, "no session for ${p.name} — their login has expired; check in again")
                     if (presences.isEmpty()) updateState(ServiceState.Failed("sign in on the dashboard first"))
                     return@launch
                 }
@@ -338,7 +338,7 @@ class ChotuService : LifecycleService() {
         // Player's playClip contract is a tag, not a payload; stash the audio
         // for the tts branch to pick up. Safe because Player serialises lines.
         lastWhisperAudio = whisper.audio
-        // A question: listen for the answer with no wake word â€” and remember whose.
+        // A question: listen for the answer with no wake word — and remember whose.
         whisper.replyWindowSec?.let {
             replyFor = p.staffId
             reply.open(System.currentTimeMillis(), it * 1000L)
@@ -353,7 +353,7 @@ class ChotuService : LifecycleService() {
 
     /**
      * Who spoke this utterance. One person on the phone: them. Several: the
-     * voiceprint decides (slice C); until it can, nobody â€” and the caller asks
+     * voiceprint decides (slice C); until it can, nobody — and the caller asks
      * "Kaun bol raha hai?" rather than crediting the wrong person.
      */
     private fun speakerOf(pcm: FloatArray): com.restrobomb.chotu.data.Person? {
@@ -368,7 +368,7 @@ class ChotuService : LifecycleService() {
     private fun postUtterance(pcm: FloatArray) {
         val speaker = speakerOf(pcm)
         if (speaker == null) {
-            android.util.Log.i(TAG, "shared phone: could not tell who spoke â€” asking")
+            android.util.Log.i(TAG, "shared phone: could not tell who spoke — asking")
             askWho()
             return
         }
@@ -382,7 +382,7 @@ class ChotuService : LifecycleService() {
 
     /**
      * F6: guest speech is posted as the captain who opened the window. It is never
-     * run through speaker identification â€” a guest is not enrolled, and asking
+     * run through speaker identification — a guest is not enrolled, and asking
      * "Kaun bol raha hai?" at the table is exactly wrong.
      */
     private fun postGuest(pcm: FloatArray) {
@@ -396,7 +396,7 @@ class ChotuService : LifecycleService() {
         android.util.Log.i(TAG, "guest question -> suggested=$suggested")
     }
 
-    /** "Kaun bol raha hai?" â€” and listen again briefly for the same question's answer. */
+    /** "Kaun bol raha hai?" — and listen again briefly for the same question's answer. */
     private fun askWho() {
         player?.play(Whisper(mode = "device", lineId = "ask_who"))
         if (replyFor != null) reply.open(System.currentTimeMillis(), ASK_WHO_WINDOW_MS)
@@ -449,12 +449,12 @@ class ChotuService : LifecycleService() {
         com.restrobomb.chotu.audio.Loudspeaker.set(audioManager, false)
     }
 
-    /** The person changed where Chotu speaks â€” reroute now, not at the next restart. */
+    /** The person changed where Chotu speaks — reroute now, not at the next restart. */
     private fun onPrefs(output: String) {
         val changed = output != config.voiceOutput
         config.voiceOutput = output
         if (!changed || presences.isEmpty()) return
-        android.util.Log.i(TAG, "voice output â†’ $output; rerouting")
+        android.util.Log.i(TAG, "voice output → $output; rerouting")
         stopAudio()
         startAudio()
     }
@@ -527,7 +527,7 @@ private fun startMic() {
             bandProbe.feed(frame)?.let { v ->
                 android.util.Log.i(
                     "ChotuBand",
-                    "earpiece band MEASURED: ${v.band.label} â€” " +
+                    "earpiece band MEASURED: ${v.band.label} — " +
                         "${"%.2f".format(v.highBandShare * 100)}% of speech energy above 4 kHz " +
                         "over ${v.speechFrames} speech frames",
                 )
@@ -541,10 +541,10 @@ private fun startMic() {
             if (replyRoll != null) {
                 flow?.onReplyStart(now)
                 startCapture(replyRoll)
-                android.util.Log.i(TAG, "answer started â€” recording the reply (no wake word needed)")
+                android.util.Log.i(TAG, "answer started — recording the reply (no wake word needed)")
                 return
             }
-            // F6: inside a guest window, any speech starts a capture WITHOUT arming â€”
+            // F6: inside a guest window, any speech starts a capture WITHOUT arming —
             // UtteranceFlow then sends it to the guest route unless a wake word fired.
             // Without the wake engine the phone cannot tell addressed from not, so the
             // window must not start captures (they would fall through to the command route).
@@ -709,7 +709,7 @@ private fun startMic() {
             CHANNEL_ID,
             "Chotu",
             // LOW: persistent and silent. This notification is a status light, not
-            // an alert â€” buzzing all shift would get the app uninstalled.
+            // an alert — buzzing all shift would get the app uninstalled.
             NotificationManager.IMPORTANCE_LOW,
         ).apply { description = "Shows whether Chotu is listening" }
         notificationManager().createNotificationChannel(channel)
@@ -746,7 +746,7 @@ private fun startMic() {
         const val EXTRA_STAFF_ID = "staffId"
         const val EXTRA_SPEAKING_MS = "speakingMs"
 
-        /** The dashboard saw the user talking or typing â€” defer routine whispers. */
+        /** The dashboard saw the user talking or typing — defer routine whispers. */
         fun reportSpeaking(context: Context, forMs: Int) {
             context.startService(
                 Intent(context, ChotuService::class.java)
@@ -760,7 +760,7 @@ private fun startMic() {
         /** Conservative until measured in a real kitchen; metrics.md's 0.30 is superseded. */
         private const val WAKE_THRESHOLD = 0.7f
         private const val SILENCE_RMS = 0.01
-        /** ~5 quiet frames at 1024 samples â‰ˆ 320 ms â€” long enough to survive a pause mid-sentence. */
+        /** ~5 quiet frames at 1024 samples ≈ 320 ms — long enough to survive a pause mid-sentence. */
         private const val QUIET_FRAMES_TO_END = 5
         private const val MAX_UTTERANCE_SEC = 8
         /** After "Kaun bol raha hai?", how long the same question stays answerable. */
@@ -782,7 +782,7 @@ private fun startMic() {
 
         fun start(context: Context) {
             val i = Intent(context, ChotuService::class.java).setAction(ACTION_START)
-            // startForegroundService, not startService â€” required from API 26, and
+            // startForegroundService, not startService — required from API 26, and
             // we must reach startForeground() within a few seconds or Android kills us.
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(i)

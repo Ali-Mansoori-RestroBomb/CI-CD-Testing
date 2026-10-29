@@ -38,7 +38,7 @@ const INCOMING_ACTIVE = new Set(['received', 'preparing', 'ready', 'pending_appr
  *
  * The chosen options are PART of the identity: two cups differing only by
  * flavour are different products, and merging them would punch one flavour
- * twice while dropping the other â€” the kitchen makes the wrong thing and stock
+ * twice while dropping the other — the kitchen makes the wrong thing and stock
  * comes off the wrong packet. Options are sorted so the same pair picked in a
  * different order still merges.
  */
@@ -61,7 +61,7 @@ export function incomingSelfOrders(orders = []) {
  * Fold ONE socket-delivered order into the incoming strip.
  *
  * The strip used to re-fetch all 50 counter orders on every `order:new` and
- * `order:updated` â€” so during service each punch cost every open POS another
+ * `order:updated` — so during service each punch cost every open POS another
  * ~11 KB round trip, which is what made the page feel slow on mobile data. The
  * socket already carries the whole order, so apply it in place instead.
  *
@@ -77,15 +77,15 @@ export function mergeIncomingOrder(list = [], order) {
 
 /** Fast POS "Send Bill" (settings.fastPos.billOnRequest): statuses a counter/
  *  takeaway order can sit in while still awaiting its bill or its payment. Wider
- *  than INCOMING_ACTIVE on purpose â€” 'served' belongs here (the whole point is a
+ *  than INCOMING_ACTIVE on purpose — 'served' belongs here (the whole point is a
  *  diner who has finished eating and is now asking for the bill), but that status
  *  is deliberately excluded from the self-order Incoming strip above. */
 const BILLS_ACTIVE = new Set(['received', 'preparing', 'ready', 'served']);
 
 /**
- * Unpaid, staff-punched (not self_qr â€” that's the Incoming strip's job) counter/
+ * Unpaid, staff-punched (not self_qr — that's the Incoming strip's job) counter/
  * delivery orders: the queue a cashier works the "Send Bill" / "Settle" flow off
- * of. Bills already sent (billRequestedAt set) sort first â€” that's the part of
+ * of. Bills already sent (billRequestedAt set) sort first — that's the part of
  * the queue actually waiting on the cashier right now.
  */
 export function billsAwaitingOrders(orders = []) {
@@ -99,7 +99,7 @@ export function billsAwaitingOrders(orders = []) {
     });
 }
 
-/** Fold ONE socket-delivered order into the bills list â€” same in-place-apply
+/** Fold ONE socket-delivered order into the bills list — same in-place-apply
  *  reasoning as mergeIncomingOrder above (see its comment). */
 export function mergeBillsOrder(list = [], order) {
   if (!order?._id) return list;
@@ -116,7 +116,7 @@ export default function QsrPosPage() {
   const [restaurant, setRestaurant] = useState(null);
   const [incomingOrders, setIncomingOrders] = useState([]);
   const [settlingId, setSettlingId] = useState(null);
-  // Fast POS "Send Bill" (settings.fastPos.billOnRequest) â€” see billsAwaitingOrders.
+  // Fast POS "Send Bill" (settings.fastPos.billOnRequest) — see billsAwaitingOrders.
   const [billsOrders, setBillsOrders] = useState([]);
   const [sendingBillId, setSendingBillId] = useState(null);
   const [billsSettleOrder, setBillsSettleOrder] = useState(null);
@@ -168,7 +168,7 @@ useEffect(() => {
   /**
    * The cart travels to the hub when the network drops mid-order, and comes back
    * out of the URL fragment on arrival. The switch is automatic and has no
-   * countdown (spec Â§3), so without this a till with a queue in front of it loses
+   * countdown (spec §3), so without this a till with a queue in front of it loses
    * the order it was halfway through typing. The customer row rides along because
    * it was typed on the same screen and is just as lost otherwise.
    */
@@ -195,13 +195,13 @@ useEffect(() => {
 
   // Fires on restaurantId, NOT on the loaded restaurant: these used to wait for
   // /restaurants/me, which put the two biggest payloads (the 41 KB menu) a full
-  // round trip behind the plan gate â€” 300-800ms of dead time on mobile data before
+  // round trip behind the plan gate — 300-800ms of dead time on mobile data before
   // the menu even started downloading. The gate only decides what renders, so the
   // fetches can run alongside it. A store that then fails the gate has wasted one
   // request and shows the upgrade screen, same as before.
   useEffect(() => {
     if (!restaurantId) return;
-    // /menu/order-items (requireOrdersTableMap) â€” supervisor-accessible, unlike the
+    // /menu/order-items (requireOrdersTableMap) — supervisor-accessible, unlike the
     // owner-only /menu/items. Fast POS must load for supervisors too.
     axios.get(`/restaurants/${restaurantId}/menu/order-items`).then(({ data }) => {
       setMenuItems(Array.isArray(data) ? data : data.items || []);
@@ -211,7 +211,7 @@ useEffect(() => {
     }).catch(() => {});
   }, [restaurantId]);
 
-  // Returns the promise â€” refreshPos below races these against the pull gesture's
+  // Returns the promise — refreshPos below races these against the pull gesture's
   // 10s cap, and an undefined return settled the arrow on the 400ms floor while the
   // till was still waiting.
   const fetchTables = useCallback(() => {
@@ -224,7 +224,7 @@ useEffect(() => {
 
   useEffect(() => { fetchTables(); }, [fetchTables]);
 
-  // Incoming self-order-QR orders (customer phones) â€” a strip staff can settle
+  // Incoming self-order-QR orders (customer phones) — a strip staff can settle
   // without leaving Fast POS. Fetch active counter orders + refresh on socket.
   const fetchIncoming = useCallback(() => {
     if (!restaurantId) return Promise.resolve();
@@ -240,7 +240,7 @@ useEffect(() => {
     if (!socket || !restaurantId) return;
     const apply = (order) => setIncomingOrders((list) => mergeIncomingOrder(list, order));
     // Re-sync on (re)connect only. Applying events in place means a dropped event
-    // would otherwise leave the strip stale â€” and a POS on mobile data drops them.
+    // would otherwise leave the strip stale — and a POS on mobile data drops them.
     socket.on('order:new', apply);
     socket.on('order:updated', apply);
     socket.on('connect', fetchIncoming);
@@ -251,7 +251,7 @@ useEffect(() => {
     };
   }, [socket, restaurantId, fetchIncoming]);
 
-  // Fast POS "Send Bill" (settings.fastPos.billOnRequest) â€” off for everyone until
+  // Fast POS "Send Bill" (settings.fastPos.billOnRequest) — off for everyone until
   // an outlet's owner turns it on. No-ops entirely when off, so this changes
   // nothing for a store that never asked for it. Wider status net than
   // fetchIncoming above: 'served' belongs here (the whole point is a diner who has
@@ -280,7 +280,7 @@ useEffect(() => {
   }, [socket, restaurantId, billOnRequest, fetchBills]);
 
   // Pull-to-refresh: /qsr-pos routes under OwnerLayout, whose AppLayout puts the page
-  // inside `<main class="flex-1 overflow-auto">` â€” the document itself never scrolls,
+  // inside `<main class="flex-1 overflow-auto">` — the document itself never scrolls,
   // the item grid does. So the gesture must scope to that container, not the page.
   //
   // allSettled, not all: both fetchers return real promises, so `all` would
@@ -303,7 +303,7 @@ useEffect(() => {
       .finally(() => setSettlingId(null));
   }, [restaurantId, settlingId, fetchIncoming]);
 
-  // Send Bill: prints the bill and stamps billRequestedAt â€” does NOT settle.
+  // Send Bill: prints the bill and stamps billRequestedAt — does NOT settle.
   // Re-tappable on purpose (the cashier taps it again if the paper ran out).
   const sendBill = useCallback((orderId) => {
     if (!restaurantId || sendingBillId) return;
@@ -315,7 +315,7 @@ useEffect(() => {
       .finally(() => setSendingBillId(null));
   }, [restaurantId, sendingBillId, fetchBills]);
 
-  // Settle a bill from the "Bills" strip â€” same endpoint + payload shape
+  // Settle a bill from the "Bills" strip — same endpoint + payload shape
   // OrdersPage's own SettleSheet integration uses (settleOrder there).
   const settleBillsOrder = useCallback((orderId, payment) => {
     if (!restaurantId) return;
@@ -327,7 +327,7 @@ useEffect(() => {
 
   const categoryOrder = restaurant?.settings?.categoryOrder;
   const categories = useMemo(() => {
-    // Include categories that hold only out-of-stock items â€” those items stay visible
+    // Include categories that hold only out-of-stock items — those items stay visible
     // (shown as disabled "Out of stock"), so their category must remain navigable.
     //
     // Only the REAL categories are ordered: 'All' is pinned first and 'Combos' is a
@@ -403,7 +403,7 @@ function resolveVoiceAddAction(menuItems, action) {
   /**
    * Frequent items, swapped for their real menu rows.
    *
-   * /frequent-items returns a six-field projection â€” no serviceTypes, no
+   * /frequent-items returns a six-field projection — no serviceTypes, no
    * priceVariants, no modifierGroups. Punching one of these raw objects added it
    * at the base price with no add-on picker and no channel filtering, so a
    * takeaway-only dish stayed on the strip in Dine-in and a channel-priced dish
@@ -420,7 +420,7 @@ function resolveVoiceAddAction(menuItems, action) {
   );
 
   /**
-   * The PRICING channel â€” two-valued, delivery folds into takeaway because a
+   * The PRICING channel — two-valued, delivery folds into takeaway because a
    * delivered dish is packed the same way a collected one is. Distinct from
    * serviceChannel above, which is three-valued and decides sellability.
    */
@@ -428,7 +428,7 @@ function resolveVoiceAddAction(menuItems, action) {
 
   /**
    * Refuses a mode change that would strand a punched line in a channel that
-   * cannot sell it. Nothing is removed from the cart â€” a silent drop changes
+   * cannot sell it. Nothing is removed from the cart — a silent drop changes
    * the bill without the staff member seeing it.
    */
   const trySetChannel = useCallback((next, apply) => {
@@ -439,7 +439,7 @@ function resolveVoiceAddAction(menuItems, action) {
   }, [serviceTypesOn, cart, menuById]);
 
   /**
-   * Flipping Dine-in / Takeaway must re-price lines already punched â€” that is
+   * Flipping Dine-in / Takeaway must re-price lines already punched — that is
    * the whole point of the toggle. Only channel-priced lines move; sizes and
    * add-ons are left alone.
    */
@@ -497,7 +497,7 @@ function resolveVoiceAddAction(menuItems, action) {
         _cartKey: key,
         menuItemId: line.menuItemId,
         name: line.name,
-        // Base (variant) price only â€” modifierTotal is kept apart, exactly as
+        // Base (variant) price only — modifierTotal is kept apart, exactly as
         // the SpotMap cart does, because the server re-resolves add-on prices.
         price: line.price,
         modifierTotal: line.modifierTotal || 0,
@@ -510,14 +510,14 @@ function resolveVoiceAddAction(menuItems, action) {
   }, []);
 
   const handleItemClick = useCallback((item) => {
-    if (item.isAvailable === false) return; // out of stock â€” visible but not orderable
+    if (item.isAvailable === false) return; // out of stock — visible but not orderable
     // Add-ons need the full picker (size-scoped flavours, #11). Items with only
-    // sizes keep the one-tap modal â€” that speed is the point of Fast POS.
+    // sizes keep the one-tap modal — that speed is the point of Fast POS.
     if (item.modifierGroups?.length > 0) {
       setPickerItem(item);
     } else if (isChannelItem(item)) {
       // Dine-in/takeaway prices are NOT a size choice. They resolve from the
-      // order's own mode â€” asking staff to pick one on every line is the bug
+      // order's own mode — asking staff to pick one on every line is the bug
       // this replaces, and the toggle above would have no effect on price.
       const v = channelVariant(item, pricingChannel);
       addToCart(item, v?.key, v?.label, channelPrice(item, pricingChannel));
@@ -538,8 +538,8 @@ function resolveVoiceAddAction(menuItems, action) {
 
   const cartTotal = useMemo(() => cart.reduce((s, c) => s + (c.price + (c.modifierTotal || 0)) * c.quantity, 0), [cart]);
   const cartCount = useMemo(() => cart.reduce((s, c) => s + c.quantity, 0), [cart]);
-  // The punch now stores a GST-inclusive total, so the counter has to quote one too â€”
-  // a cart that says â‚¹100 while the bill prints â‚¹105 is how staff lose trust in the POS.
+  // The punch now stores a GST-inclusive total, so the counter has to quote one too —
+  // a cart that says ₹100 while the bill prints ₹105 is how staff lose trust in the POS.
   // Mirrors the server's nearest-rupee round on the grand total.
   const cartGst = useMemo(
     () => (cartTotal > 0
@@ -568,7 +568,7 @@ function resolveVoiceAddAction(menuItems, action) {
   const placeOrder = useCallback(async () => {
     if (placing || cart.length === 0) return;
     // Every refusal below SAYS something. A silent return here reads as a dead
-    // button â€” staff tap Punch, nothing happens, and nothing on screen explains
+    // button — staff tap Punch, nothing happens, and nothing on screen explains
     // it. That is the whole "it just doesn't punch" report.
     if (!billing.valid) {
       alert('Check the GSTIN and business name, or clear both to punch without an invoice.');
@@ -613,7 +613,7 @@ function resolveVoiceAddAction(menuItems, action) {
           // Server contract: variant price ONLY. The server re-resolves
           // selectedModifiers and adds the add-on total itself.
           price: c.price,
-          // Strip display-only fields (label, priceAdjust) â€” server resolves them.
+          // Strip display-only fields (label, priceAdjust) — server resolves them.
           ...(c.selectedModifiers?.length
             ? {
                 selectedModifiers: c.selectedModifiers.map((m) => ({
@@ -676,14 +676,14 @@ setSelectedTableId('');
     }
   }, [placing, cart, restaurantId, isTakeaway, customerName, customerPhone, captureCustomer, isCafe, orderMode, selectedTableId, tables, labels, fetchTables, billing, delivery, deliveryFee]);
 
-  // â”€â”€ Sling voice (Fast POS ears) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // ── Sling voice (Fast POS ears) ─────────────────────────────────────────────
   const voiceEnabled = hasPlanFeature(restaurant, 'posVoice');
   const awaitingPunchRef = useRef(false);
   const voiceSelectedTableIdRef = useRef('');
   const voiceItemPhraseRef = useRef('');
 
   const speak = useCallback((text) => {
-    // One Sling mouth â€” shared channel (no overlapping lines, echo-guarded mic).
+    // One Sling mouth — shared channel (no overlapping lines, echo-guarded mic).
     speakText(restaurantId, text);
   }, [restaurantId]);
 
@@ -1008,8 +1008,8 @@ if (!action.then) {
   /**
    * The order modes, defined once.
    *
-   * Rendered in two places â€” a mobile bar at the top of the menu and the cart
-   * footer â€” so they must come from one list or they will drift. `channel` is the
+   * Rendered in two places — a mobile bar at the top of the menu and the cart
+   * footer — so they must come from one list or they will drift. `channel` is the
    * serviceChannel the guard checks; `apply` is the state change.
    */
   const orderModes = isCafe
@@ -1033,8 +1033,8 @@ if (!action.then) {
   /**
    * Mobile-only mode bar, pinned above search and categories.
    *
-   * On a phone the only copy of this used to live inside the cart sheet â€” and the
-   * sheet cannot even be opened while the cart is empty ("Cart empty â€” tap items
+   * On a phone the only copy of this used to live inside the cart sheet — and the
+   * sheet cannot even be opened while the cart is empty ("Cart empty — tap items
    * to add" is not a button). So the mode could not be chosen until after items
    * were punched, which is backwards: the mode filters the menu by service type
    * and, where channel pricing is set up, decides the price of every line.
@@ -1676,7 +1676,7 @@ if (!action.then) {
             </div>
           </div>
 
-          {/* Mobile cart bar â€” fixed at viewport bottom, always visible on mobile */}
+          {/* Mobile cart bar — fixed at viewport bottom, always visible on mobile */}
           <div
             className="fixed inset-x-0 bottom-0 z-30 border-t bg-white shadow-lg md:hidden"
             style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
@@ -1758,7 +1758,7 @@ if (!action.then) {
                       key={v.key}
                       onClick={() => {
                         addToCart(variantModal, v.key, v.label, v.price);
-                        // Voice opened this modal â†’ log the pick as a correction + confirm with a blip.
+                        // Voice opened this modal → log the pick as a correction + confirm with a blip.
                         if (voiceItemPhraseRef.current) { logCorrection(voiceItemPhraseRef.current, '', variantModal._id); playEarcon(); voiceItemPhraseRef.current = ''; }
                         setVariantModal(null);
                       }}
