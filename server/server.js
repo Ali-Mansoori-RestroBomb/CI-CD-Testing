@@ -83,6 +83,7 @@ connectDB().then(() => {
   // id itself is unsafe to gate on across a crash-respawn.
   const runCrons = (!cluster.isWorker || process.env.IS_CRON_WORKER === '1') && !cronsDisabled;
   if (runCrons) {
+    startChotuGoalProgressCron();
     startComplaintEscalationCron();
     startWhatsAppReviewNudgeCron();
     startDigestCron();

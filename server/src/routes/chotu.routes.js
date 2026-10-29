@@ -1,5 +1,8 @@
+import {
+  requireOwner,
+  requireOwnerOrManager,
+} from '../middleware/auth.middleware.js';
 import express from 'express';
-import { requireOwnerOrManager } from '../middleware/auth.middleware.js';
 import { requireOutletMatch } from './ops.routes.js';
 import Restaurant from '../models/Restaurant.js';
 import { chotuTier } from '../services/chotu/tier.js';
@@ -30,6 +33,26 @@ export async function requireChotu(req, res, next) {
 /** Every /chotu/* route uses this; paths begin `/:restaurantId/chotu/`. */
 export const chotuGate = [...requireOwnerOrManager, requireOutletMatch, requireChotu];
 
+/** Goals are owner-only and require both Chotu feature gates. */
+export function requireChotuGoalsFull(req, res, next) {
+  if (req.chotuTier !== 'full') {
+    return res.status(404).json({ error: 'Not found' });
+  }
+
+  return next();
+}
+
+export const chotuGoalsGate = [
+  ...requireOwner,
+  requireOutletMatch,
+  requireChotu,
+  requireChotuGoalsFull,
+];
+
+router.get('/:restaurantId/chotu/goals', ...chotuGoalsGate, ctrl.listGoals);
+router.post('/:restaurantId/chotu/goals', ...chotuGoalsGate, ctrl.createGoal);
+router.patch('/:restaurantId/chotu/goals/:id', ...chotuGoalsGate, validateObjectId('id'), ctrl.updateGoal);
+router.post('/:restaurantId/chotu/goals/:id/archive', ...chotuGoalsGate, validateObjectId('id'), ctrl.archiveGoal);
 router.get('/:restaurantId/chotu/tier', ...chotuGate, ctrl.getTier);
 router.get('/:restaurantId/chotu/today', ...chotuGate, ctrl.getToday);
 router.get('/:restaurantId/chotu/notes', ...chotuGate, ctrl.listNotes);

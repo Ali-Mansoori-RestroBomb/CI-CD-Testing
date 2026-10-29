@@ -1,3 +1,4 @@
+import ChotuGoalsPanel from './ChotuGoalsPanel.jsx';
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import api from '../../api/axiosInstance.js';
 import { useAuthStore } from '../../store/authStore.js';
@@ -28,6 +29,13 @@ const TAB_REGISTRY = [
     desc: 'AI-generated daily business report with revenue, orders, and action items.',
     endpoint: (rid) => `/restaurants/${rid}/brain/pulse`,
     Panel: PulsePanelFull },
+    {
+  id: 'goals',
+  label: 'Goals',
+  group: 'Today',
+  desc: 'Create and track up to three Chotu goals.',
+  inline: true,
+},
   { id: 'ask', label: 'Ask', group: 'Today', feature: 'brainAsk',
     desc: 'Natural language queries about your restaurant operations.',
     inline: true },
@@ -77,6 +85,7 @@ const TAB_REGISTRY = [
 
 export default function BrainPage() {
   const restaurantId = useAuthStore((s) => s.user?.restaurantId);
+  const user = useAuthStore((s) => s.user);
   const [restaurant, setRestaurant] = useState(null);
   const [activeTab, setActiveTab] = useState('pulse');
   const [loadingRestaurant, setLoadingRestaurant] = useState(true);
@@ -120,17 +129,26 @@ export default function BrainPage() {
       <BrainTabBar tabs={tabBarTabs} activeTab={activeTab} onTabChange={setActiveTab} />
 
       <div className="flex-1 overflow-y-auto p-4 md:p-6">
-        {!featureAllowed ? (
-          <BrainUpgradePrompt
-            featureLabel={activeEntry?.label || activeTab}
-            featureDescription={activeEntry?.desc || ''}
-          />
-        ) : activeEntry?.inline ? (
-          <div className="h-[calc(100vh-220px)]">
-            <BrainAskInline restaurantId={restaurantId} />
-          </div>
-        ) : (
-          <BrainSectionPanel
+{activeTab === 'goals' ? (
+  user?.role === 'owner' ? (
+    <ChotuGoalsPanel restaurantId={restaurantId} />
+  ) : (
+    <p className="p-4 text-sm text-gray-600">
+      Goals are available to the restaurant owner only.
+    </p>
+  )
+) : !featureAllowed ? (
+  <BrainUpgradePrompt
+    featureLabel={activeEntry?.label || activeTab}
+    featureDescription={activeEntry?.desc || ''}
+  />
+) : activeEntry?.inline ? (
+  <div className="h-[calc(100vh-220px)]">
+    <BrainAskInline restaurantId={restaurantId} />
+  </div>
+) : (
+  <BrainSectionPanel
+
             key={activeTab}
             active
             loadFn={makeLoadFn(activeEntry)}

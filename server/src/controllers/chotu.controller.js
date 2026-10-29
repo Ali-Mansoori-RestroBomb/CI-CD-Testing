@@ -1,7 +1,7 @@
 import { NOTE_STATUSES, NOTE_LANGS } from '../models/ChotuNote.js';
 import ChotuPrefs, { PREF_VOLUMES } from '../models/ChotuPrefs.js';
 import * as notes from '../services/chotu/notes.service.js';
-
+import * as goals from '../services/chotu/goals.service.js';
 // Chotu notes. B1.3 adds the notes API here; the tier probe comes first so the
 // client can decide what to render before it asks for anything else.
 
@@ -112,4 +112,82 @@ export async function patchPrefs(req, res, next) {
     const doc = await ChotuPrefs.findOneAndUpdate({ restaurantId, staffId }, { $set }, { new: true, runValidators: true });
     res.json({ prefs: prefsView(doc) });
   } catch (err) { next(err); }
+}
+
+
+/** GET /chotu/goals — list goals for this outlet. */
+export async function listGoals(req, res, next) {
+  try {
+    const items = await goals.listGoals({
+      restaurantId: req.params.restaurantId,
+    });
+
+    return res.json({ goals: items });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+/** POST /chotu/goals — create an owner goal. */
+export async function createGoal(req, res, next) {
+  try {
+    const goal = await goals.createGoal({
+      restaurantId: req.params.restaurantId,
+      createdBy: req.user.id,
+      ...req.body,
+    });
+
+    return res.status(201).json({ goal });
+  } catch (err) {
+    if (err.statusCode) {
+      return res.status(err.statusCode).json({ error: err.message });
+    }
+
+    return next(err);
+  }
+}
+
+/** PATCH /chotu/goals/:id — edit an active goal. */
+export async function updateGoal(req, res, next) {
+  try {
+    const goal = await goals.updateGoal({
+      restaurantId: req.params.restaurantId,
+      goalId: req.params.id,
+      ...req.body,
+    });
+
+    if (!goal) {
+      return res.status(404).json({ error: 'Not found' });
+    }
+
+    return res.json({ goal });
+  } catch (err) {
+    if (err.statusCode) {
+      return res.status(err.statusCode).json({ error: err.message });
+    }
+
+    return next(err);
+  }
+}
+
+/** POST /chotu/goals/:id/archive — archive an active goal. */
+export async function archiveGoal(req, res, next) {
+  try {
+    const goal = await goals.archiveGoal({
+      restaurantId: req.params.restaurantId,
+      goalId: req.params.id,
+    });
+
+    if (!goal) {
+      return res.status(404).json({ error: 'Not found' });
+    }
+
+    return res.json({ goal });
+  } catch (err) {
+    if (err.statusCode) {
+      return res.status(err.statusCode).json({ error: err.message });
+    }
+
+    return next(err);
+  }
 }
