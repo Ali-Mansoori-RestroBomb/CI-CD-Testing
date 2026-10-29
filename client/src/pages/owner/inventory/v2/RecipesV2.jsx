@@ -50,7 +50,8 @@ export default function RecipesV2() {
   const [error, setError] = useState('');
   const [editing, setEditing] = useState(null);
   const [query, setQuery] = useState('');
-  const [picker, setPicker] = useState(null); // null | 'category' | 'option'
+  const [picker, setPicker] = useState(null); // null | 'category' | 'option' | 'dish'
+  const [dishQuery, setDishQuery] = useState('');
   const [warningsOpen, setWarningsOpen] = useState(false);
 
   const load = useCallback(async () => {
@@ -79,13 +80,26 @@ export default function RecipesV2() {
 
   const uncovered = data?.coverage?.uncovered || [];
   const allRules = data?.rules || [];
-  const targets = data?.targets || { categories: [], options: [] };
+  const targets = { categories: [], options: [], dishes: [], ...(data?.targets || {}) };
   const sizeBlind = data?.coverage?.sizeBlind || [];
   const staleSizeKeys = data?.coverage?.staleSizeKeys || [];
   const warningCount = sizeBlind.length + staleSizeKeys.length;
 
   const pickerItems = picker === 'category' ? targets.categories : targets.options;
   const pickerScope = picker === 'category' ? 'category' : 'option';
+
+  // Every dish, not just the uncovered ones: a dish covered by its category's
+  // rule has no other door, and one bowl in a shared category may need an extra
+  // (a syrup) the rest don't. Its own rule adds to the category's, never replaces it.
+  const categoryRules = useMemo(
+    () => new Set(allRules.filter((r) => r.scope === 'category').map((r) => r.match)),
+    [allRules],
+  );
+  const dishItems = useMemo(() => {
+    const q = dishQuery.trim().toLowerCase();
+    const all = targets.dishes || [];
+    return q ? all.filter((d) => `${d.name} ${d.category || ''}`.toLowerCase().includes(q)) : all;
+  }, [targets.dishes, dishQuery]);
 
   return (
     <div className="mx-auto w-full max-w-2xl px-3 pb-24 pt-4 lg:max-w-5xl lg:px-6">
@@ -161,6 +175,7 @@ export default function RecipesV2() {
             <p className="text-xs font-medium text-slate-400">Rules for many dishes at once</p>
             <p className="mt-1 text-xs text-slate-500">
               Set stock once for a whole category, or for an add-on that rides on several dishes.
+              A single dish can add its own extras on top of its category.
             </p>
             <div className="mt-2 flex flex-wrap gap-2">
               <button
@@ -169,6 +184,13 @@ export default function RecipesV2() {
                 className="min-h-[44px] rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-600"
               >
                 A whole category…
+              </button>
+              <button
+                type="button"
+                onClick={() => { setDishQuery(''); setPicker('dish'); }}
+                className="min-h-[44px] rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-600"
+              >
+                A single dish…
               </button>
               <button
                 type="button"
@@ -282,7 +304,43 @@ export default function RecipesV2() {
         </>
       )}
 
-      {picker && (
+      {picker === 'dish' && (
+        <SheetShell title="A single dish" onClose={() => setPicker(null)}>
+          <input
+            value={dishQuery}
+            onChange={(e) => setDishQuery(e.target.value)}
+            placeholder="Search dishes"
+            className="mb-3 min-h-[44px] w-full rounded-lg border border-slate-200 px-3 text-sm outline-none"
+          />
+          {dishItems.length === 0 ? (
+            <p className="text-sm text-slate-500">Nothing to show yet.</p>
+          ) : (
+            <ul className="space-y-2">
+              {dishItems.map((d) => {
+                const inCategoryRule = d.category && categoryRules.has(d.category);
+                const action = d.hasOwnRule ? 'Edit' : inCategoryRule ? 'Add extras' : 'Set up';
+                return (
+                  <li key={d.menuItemId}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPicker(null);
+                        setEditing({ kind: 'dish', id: d.menuItemId, name: d.name, variantOptions: [] });
+                      }}
+                      className="flex min-h-[44px] w-full items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-3 text-left text-sm"
+                    >
+                      <span className="min-w-0 truncate">{d.category ? `${d.name} · ${d.category}` : d.name}</span>
+                      <span className="shrink-0 text-xs font-medium text-slate-500">{action}</span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </SheetShell>
+      )}
+
+      {picker && picker !== 'dish' && (
         <SheetShell
           title={picker === 'category' ? 'A whole category' : 'An add-on'}
           onClose={() => setPicker(null)}

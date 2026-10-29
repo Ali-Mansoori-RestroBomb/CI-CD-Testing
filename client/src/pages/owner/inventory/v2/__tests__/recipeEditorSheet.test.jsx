@@ -264,4 +264,88 @@ describe('RecipeEditorSheet', () => {
     openAs({ kind: 'option', id: 'Oat milk', name: 'Oat milk', variantOptions: [] }, []);
     await waitFor(() => expect(mockGet).toHaveBeenCalledWith('r1', 'option', 'Oat milk'));
   });
+
+  // Clicking "Differs by size" on a fresh line hides the plain quantity box,
+  // which is still blank — and the save used to drop any line whose plain
+  // quantity was blank, so every per-size line (brownie, cream, syrup)
+  // vanished and only the plain-quantity packaging survived.
+  it('saves a new line whose quantity was only ever given per size', async () => {
+    mockGet.mockResolvedValue({ data: { ...payload([]).data, variantOptions: TARGET.variantOptions } });
+    open();
+    await waitFor(() => expect(screen.getByText(/consumes nothing yet/i)).toBeInTheDocument());
+    await userEvent.click(screen.getByRole('button', { name: /add ingredient/i }));
+    await userEvent.click(screen.getByRole('button', { name: /differs by size/i }));
+    await userEvent.type(screen.getByTestId('variant-qty-small'), '1');
+    await userEvent.type(screen.getByTestId('variant-qty-large'), '2');
+    await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
+    await waitFor(() => expect(mockSave).toHaveBeenCalled());
+    const [line] = mockSave.mock.calls.at(-1)[3].lines;
+    expect(line.variants).toEqual([
+      { key: 'small', label: 'Small', qty: 1 },
+      { key: 'large', label: 'Large', qty: 2 },
+    ]);
+    expect(line.qty).toBeGreaterThan(0);
+  });
+
+  it('refuses to save a line with no quantity at all, rather than silently dropping it', async () => {
+    const { onClose } = open();
+    await waitFor(() => expect(screen.getByDisplayValue('0.2')).toBeInTheDocument());
+    await userEvent.click(screen.getByRole('button', { name: /add ingredient/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
+    expect(screen.getByRole('alert')).toHaveTextContent(/milk.*quantity/i);
+    expect(mockSave).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('keeps a saved per-size line in the payload on every save', async () => {
+    mockGet.mockResolvedValue(payload([
+      { ingredientId: 'i1', name: 'Milk', qty: 0.2, unit: 'litre', variants: [{ key: 'large', label: 'Large', qty: 0.3 }], when: { orderType: null, variantKey: null } },
+    ]));
+    open();
+    await waitFor(() => expect(screen.getByTestId('variant-qty-large')).toHaveValue(0.3));
+    await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
+    await waitFor(() => expect(mockSave).toHaveBeenCalled());
+    expect(mockSave.mock.calls.at(-1)[3].lines).toHaveLength(1);
+  });
+
+  it('keeps a size-only line on Ingredients — "only for Large" is still an ingredient, not packaging', async () => {
+    mockGet.mockResolvedValue(payload([
+      { ingredientId: 'i1', name: 'Milk', qty: 0.1, unit: 'litre', variants: null, when: { orderType: null, variantKey: 'large' } },
+    ]));
+    open();
+    await waitFor(() => expect(screen.getByDisplayValue('0.1')).toBeInTheDocument());
+    expect(screen.getByTestId('condition-variant')).toHaveValue('large');
+  });
+
+  it('a line does not vanish from the tab it is being edited on when a condition is set', async () => {
+    open();
+    await waitFor(() => expect(screen.getByDisplayValue('0.2')).toBeInTheDocument());
+    await userEvent.click(screen.getByRole('button', { name: /only sometimes/i }));
+    await userEvent.selectOptions(screen.getByTestId('condition-order-type'), 'delivery');
+    expect(screen.getByDisplayValue('0.2')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
+    await waitFor(() => expect(mockSave).toHaveBeenCalled());
+    expect(mockSave.mock.calls.at(-1)[3].lines[0].when.orderType).toBe('delivery');
+  });
+
+  it('shows what the dish already takes from its category, and saves only the dish\'s own lines', async () => {
+    mockGet.mockResolvedValue({ data: {
+      exists: false, scope: 'item', match: 'd1', yield: 1, lines: [],
+      variantOptions: [],
+      fromCategory: { name: 'Cake Bowl', lines: [
+        { ingredientId: 'i2', name: 'Brownie', qty: 1, unit: 'piece', variants: null, when: { orderType: null, variantKey: null } },
+      ] },
+    } });
+    open();
+    const panel = await screen.findByTestId('from-category');
+    expect(panel).toHaveTextContent(/cake bowl/i);
+    expect(panel).toHaveTextContent(/brownie/i);
+    await userEvent.click(screen.getByRole('button', { name: /add ingredient/i }));
+    await userEvent.type(screen.getByLabelText(/^quantity$/i), '15');
+    await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
+    await waitFor(() => expect(mockSave).toHaveBeenCalled());
+    const lines = mockSave.mock.calls.at(-1)[3].lines;
+    expect(lines).toHaveLength(1);
+    expect(lines[0].ingredientId).toBe('i1');
+  });
 });

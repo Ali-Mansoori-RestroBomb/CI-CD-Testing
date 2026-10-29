@@ -18,7 +18,11 @@ const TABS = [
   ['packaging', 'Packaging'],
 ];
 
-const isConditioned = (l) => !!(l.when?.orderType || l.when?.variantKey);
+// Packaging is what rides on a channel (a box on delivery). A size condition
+// ("brownie only on Large") is still part of the dish itself, so it stays on
+// Ingredients — filing it under Packaging made a bowl's per-size brownie, cream
+// and syrup look like they had vanished from its recipe.
+const isPackaging = (l) => !!l.when?.orderType;
 
 // `bill` rules describe what rides on every order and `order_type` rules
 // describe what rides on one order type — neither is a dish's own recipe, so
@@ -29,10 +33,34 @@ const isConditioned = (l) => !!(l.when?.orderType || l.when?.variantKey);
 // while an `order_type` line can carry no condition at all (its `match`
 // already names the order type; a variantKey could never fire either, since
 // both scopes are collected once per order with no variant in context). Using
-// `isConditioned` to route these scopes would leave an unconditioned `bill`
+// `isPackaging` to route these scopes would leave an unconditioned `bill`
 // line stranded on Ingredients, and would make the Packaging tab permanently
 // empty for every `order_type` rule, since none of its lines can ever satisfy it.
 const PACKAGING_ONLY_SCOPES = new Set(['bill', 'order_type']);
+
+// The tab a line belongs to is decided once — when it loads, or on the tab it
+// was added from — and kept as view state (`_tab`). Re-deriving it on every
+// render moved a line to the other tab the moment the owner set its condition,
+// so it disappeared from under them mid-edit.
+const tabFor = (scope, l) => (PACKAGING_ONLY_SCOPES.has(scope) || isPackaging(l) ? 'packaging' : 'ingredients');
+
+const blank = (v) => v === '' || v == null;
+
+/** The first line that has no quantity anywhere — plain or per size. */
+function missingQuantity(all) {
+  return all.find((l) => {
+    if (!l.ingredientId) return false;
+    const sized = Array.isArray(l.variants) && l.variants.length;
+    return sized ? l.variants.some((v) => blank(v.qty)) : blank(l.qty);
+  });
+}
+
+/** "1 piece", or "1 piece · Large 2" for a line that differs by size. */
+function describeLine(l) {
+  const base = `${l.qty} ${l.unit}`.trim();
+  const sizes = (l.variants || []).map((v) => `${v.label || v.key} ${v.qty}`);
+  return [base, ...sizes].join(' · ');
+}
 
 /**
  * One editor for everything a dish consumes.
@@ -41,7 +69,7 @@ const PACKAGING_ONLY_SCOPES = new Set(['bill', 'order_type']);
  * `recipes_v2` carries a unique (restaurantId, scope, match) index — a dish has
  * exactly one `item` rule — so the Ingredients tab and the Packaging tab are two
  * lenses on the same `lines` array. For an `item`/`category`/`option` rule the
- * lens is "does this line carry a `when`" (see `isConditioned`); for a `bill` or
+ * lens is "does this line ride on a channel" (see `isPackaging`); for a `bill` or
  * `order_type` rule every line is packaging by definition (see
  * `PACKAGING_ONLY_SCOPES` above). Either way `save` always sends the WHOLE
  * array: sending only the visible tab's lines would delete the other tab's
@@ -73,13 +101,23 @@ export default function RecipeEditorSheet({ target, restaurantId, ingredients, o
   // reads what's saved, never the sheet's in-progress edits.
   const savedRef = useRef('[]');
 
+  const [fromCategory, setFromCategory] = useState(null);
+
+  // A line that differs by size has its plain quantity box hidden, so that box
+  // is usually still blank. It used to be filtered out here on that blank —
+  // silently dropping every per-size line on save. The plain `qty` is only the
+  // fallback for an order whose size the line doesn't list, so the first
+  // size's quantity stands in for it. A line with no quantity anywhere is
+  // refused in `save`, not dropped; this filter only skips it for `dirty`.
   const toPayload = (all) => all
-    .filter((l) => l.ingredientId && l.qty !== '' && l.qty != null)
+    .filter((l) => l.ingredientId && !missingQuantity([l]))
     .map((l) => ({
       ingredientId: l.ingredientId,
-      qty: Number(l.qty),
+      qty: Number(blank(l.qty) && l.variants?.length ? l.variants[0].qty : l.qty),
       unit: l.unit,
-      ...(Array.isArray(l.variants) && l.variants.length ? { variants: l.variants } : {}),
+      ...(Array.isArray(l.variants) && l.variants.length
+        ? { variants: l.variants.map((v) => ({ key: v.key, label: v.label, qty: Number(v.qty) })) }
+        : {}),
       // `_open` is view state — it keeps a freshly-added condition row on screen
       // and must never reach the server.
       when: { orderType: l.when?.orderType || null, variantKey: l.when?.variantKey || null },
@@ -91,9 +129,10 @@ export default function RecipeEditorSheet({ target, restaurantId, ingredients, o
     getRecipe(restaurantId, scope, target.id)
       .then((r) => {
         if (!alive) return;
-        const loadedLines = r.data.lines || [];
+        const loadedLines = (r.data.lines || []).map((l) => ({ ...l, _tab: tabFor(scope, l) }));
         setLines(loadedLines);
         setVariantOptions(r.data.variantOptions || []);
+        setFromCategory(r.data.fromCategory || null);
         savedRef.current = JSON.stringify(toPayload(loadedLines));
         setError('');
       })
@@ -105,18 +144,21 @@ export default function RecipeEditorSheet({ target, restaurantId, ingredients, o
 
   const dirty = JSON.stringify(toPayload(lines)) !== savedRef.current;
 
-  const shown = useMemo(() => {
-    if (PACKAGING_ONLY_SCOPES.has(scope)) {
-      return tab === 'packaging' ? lines : [];
-    }
-    return tab === 'packaging' ? lines.filter(isConditioned) : lines.filter((l) => !isConditioned(l));
-  }, [lines, tab, scope]);
+  const shown = useMemo(
+    () => lines.filter((l) => (l._tab || tabFor(scope, l)) === tab),
+    [lines, tab, scope],
+  );
 
   const replace = useCallback((line, next) => {
     setLines((all) => all.map((l) => (l === line ? next : l)));
   }, []);
 
   async function save() {
+    const missing = missingQuantity(lines);
+    if (missing) {
+      setError(`${missing.name || 'One ingredient'} has no quantity${missing.variants?.length ? ' for every size' : ''} — fill it in or remove the line.`);
+      return;
+    }
     setBusy(true);
     setError('');
     try {
@@ -148,6 +190,9 @@ export default function RecipeEditorSheet({ target, restaurantId, ingredients, o
     qty: '',
     unit: ingredients[0]?.unit || 'kg',
     variants: null,
+    // Packaging-only scopes file every line under Packaging whatever tab it
+    // was added from (their Ingredients tab is never shown a line).
+    _tab: PACKAGING_ONLY_SCOPES.has(scope) ? 'packaging' : tab,
     when: tab === 'packaging' && canSeedOrderTypeCondition
       ? { orderType: 'delivery', variantKey: null }
       : { orderType: null, variantKey: null },
@@ -176,11 +221,31 @@ export default function RecipeEditorSheet({ target, restaurantId, ingredients, o
 
       {!loading && (
         <>
+          {fromCategory && tab === 'ingredients' && (
+            <section data-testid="from-category" className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
+              <p className="text-xs font-medium text-slate-600">
+                Already taken from the {fromCategory.name} category
+              </p>
+              <ul className="mt-1 space-y-0.5 text-sm text-slate-700">
+                {fromCategory.lines.map((l, i) => (
+                  <li key={`${l.ingredientId}-${i}`}>
+                    {l.name} <span className="text-xs text-slate-500">{describeLine(l)}</span>
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-2 text-xs text-slate-500">
+                Add only what this dish takes on top — those are deducted as well.
+              </p>
+            </section>
+          )}
+
           {shown.length === 0 && (
             <p className="mt-4 text-sm text-slate-500">
               {tab === 'packaging'
                 ? 'Nothing is packed with this yet.'
-                : 'This consumes nothing yet — add what it uses.'}
+                : fromCategory
+                  ? 'Nothing extra for this dish yet.'
+                  : 'This consumes nothing yet — add what it uses.'}
             </p>
           )}
 
