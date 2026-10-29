@@ -7,7 +7,7 @@ const NOTES = [500, 200, 100, 50, 20, 10, 5, 2, 1];
 const money = (n) => `₹${(Number(n) || 0).toLocaleString('en-IN')}`;
 const TONE = { positive: 'text-green-600', warning: 'text-amber-600', negative: 'text-red-600' };
 
-export default function CloseDrawerSheet({ rid, current, onClose, onClosed, bankOut = false }) {
+export default function CloseDrawerSheet({ rid, current, onClose, onClosed, onStale, bankOut = false }) {
   const [counts, setCounts] = useState({});
   const [notes, setNotes] = useState('');
   const [keepFloat, setKeepFloat] = useState('');
@@ -35,7 +35,12 @@ export default function CloseDrawerSheet({ rid, current, onClose, onClosed, bank
         ...(bankOut && retained != null ? { retainedFloat: retained } : {}),
       });
       onClosed?.();
-    } catch (e) { setError(e.response?.data?.error || 'Could not close the drawer'); }
+    } catch (e) {
+      const msg = e.response?.data?.error || 'Could not close the drawer';
+      setError(msg);
+      // 409: the automatic day-close already closed this drawer — the page's "open" view is stale.
+      if (e.response?.status === 409) onStale?.(msg);
+    }
     finally { setSaving(false); }
   };
 
