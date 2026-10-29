@@ -80,7 +80,12 @@ export async function sizesForScope(restaurantId, scope, match) {
 }
 
 /**
- * What the owner can create a whole-category or add-on rule for.
+ * What the owner can create a whole-category, add-on or single-dish rule for.
+ *
+ * `dishes` lists EVERY dish, covered or not. Without it a dish whose category
+ * already has a rule drops out of `uncovered` and — until it has an item rule
+ * of its own — appears nowhere on the screen, so the owner had no way to give
+ * one bowl in a shared category an extra of its own.
  *
  * `dishCount` here counts every dish in the category / carrying the add-on —
  * unlike `sizesFromDishes`' `dishCount` above, which counts only the
@@ -89,7 +94,7 @@ export async function sizesForScope(restaurantId, scope, match) {
  */
 export async function ruleTargets(restaurantId) {
   const rid = new mongoose.Types.ObjectId(String(restaurantId));
-  const dishes = await MenuItem.find({ restaurantId: rid }).select('category modifierGroups').lean();
+  const dishes = await MenuItem.find({ restaurantId: rid }).select('name category modifierGroups').lean();
   const cats = new Map();
   const opts = new Map();
   for (const d of dishes) {
@@ -107,5 +112,8 @@ export async function ruleTargets(restaurantId) {
   return {
     categories: [...cats].sort(byName).map(([name, dishCount]) => ({ name, dishCount })),
     options: [...opts].sort(byName).map(([label, dishCount]) => ({ label, dishCount })),
+    dishes: dishes
+      .map((d) => ({ menuItemId: String(d._id), name: d.name, category: d.category || null }))
+      .sort((a, b) => String(a.name).localeCompare(String(b.name))),
   };
 }

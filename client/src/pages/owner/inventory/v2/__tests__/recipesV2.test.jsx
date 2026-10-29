@@ -236,4 +236,28 @@ describe('RecipesV2', () => {
     await userEvent.click(await screen.findByRole('button', { name: /size checks/i }));
     expect(screen.getByText(/never fires/i)).toBeInTheDocument();
   });
+
+  // A category rule covers every dish in it, which takes those dishes out of
+  // `uncovered` — and until one has a rule of its own it was listed nowhere,
+  // so one bowl could not be given an extra the rest of its category lacks.
+  it('opens a category-covered dish from the single-dish picker, to add its own extras', async () => {
+    mockList.mockResolvedValue({ data: {
+      coverage: { covered: 2, uncovered: [], sizeBlind: [], staleSizeKeys: [] },
+      rules: [{ _id: 'c1', scope: 'category', match: 'Cake Bowl', matchName: 'Cake Bowl', lineCount: 3, yield: 1 }],
+      targets: { categories: [{ name: 'Cake Bowl', dishCount: 2 }], options: [], dishes: [
+        { menuItemId: 'b1', name: 'Cake Bowl', category: 'Cake Bowl', hasOwnRule: false },
+        { menuItemId: 'b2', name: 'Triple Chocolate Cake Bowl', category: 'Cake Bowl', hasOwnRule: false },
+      ] },
+    } });
+    render(<RecipesV2 />);
+    await userEvent.click(await screen.findByRole('button', { name: /a single dish/i }));
+    await userEvent.type(screen.getByPlaceholderText(/search dishes/i), 'triple');
+    expect(screen.queryByRole('button', { name: /^cake bowl · cake bowl/i })).not.toBeInTheDocument();
+    const row = screen.getByRole('button', { name: /triple chocolate cake bowl/i });
+    expect(row).toHaveTextContent(/add extras/i);
+    await userEvent.click(row);
+    const editor = screen.getByTestId('recipe-editor');
+    expect(editor).toHaveAttribute('data-scope', 'item');
+    expect(editor).toHaveAttribute('data-id', 'b2');
+  });
 });

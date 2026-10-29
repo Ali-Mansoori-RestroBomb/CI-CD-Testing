@@ -69,6 +69,7 @@ export async function listRecipes(req, res, next) {
       ruleTargets(restaurantId),
     ]);
     const nameOf = await matchNames(restaurantId, rules);
+    const ownRule = new Set(rules.filter((r) => r.scope === 'item').map((r) => String(r.match)));
     res.json({
       coverage,
       rules: rules.map((r) => ({
@@ -79,7 +80,10 @@ export async function listRecipes(req, res, next) {
         lineCount: (r.lines || []).length,
         yield: r.yield ?? 1,
       })),
-      targets,
+      targets: {
+        ...targets,
+        dishes: targets.dishes.map((d) => ({ ...d, hasOwnRule: ownRule.has(d.menuItemId) })),
+      },
     });
   } catch (err) { next(err); }
 }
@@ -91,7 +95,22 @@ export async function getRecipe(req, res, next) {
     const rule = await Recipe.findOne({ restaurantId, scope, match: match === '-' ? '' : match }).lean();
 
     const lines = rule?.lines || [];
-    const ids = lines.map((l) => l.ingredientId).filter(Boolean);
+
+    // A dish rule never REPLACES its category's rule — orderScopes.js adds both
+    // on every sale. Hand the editor the category's lines too, so the owner sees
+    // what the dish already takes and adds only the extras, instead of retyping
+    // the shared brownie/tub/cream here (deducted twice) or assuming that adding
+    // a syrup to one bowl wipes the shared lines (it does not).
+    let category = null;
+    if (scope === 'item' && mongoose.isValidObjectId(match)) {
+      const dish = await MenuItem.findOne({ restaurantId, _id: match }).select('category').lean();
+      if (dish?.category) {
+        category = await Recipe.findOne({ restaurantId, scope: 'category', match: dish.category }).lean();
+      }
+    }
+    const categoryLines = category?.lines || [];
+
+    const ids = [...lines, ...categoryLines].map((l) => l.ingredientId).filter(Boolean);
     const ings = ids.length
       ? await IngredientV2.find({ restaurantId, _id: { $in: ids } }).select('name unit').lean()
       : [];
@@ -100,6 +119,15 @@ export async function getRecipe(req, res, next) {
     // The sizes this rule can condition on. `when.variantKey` is compared
     // verbatim at deduction time (orderScopes.js `conditionHolds`), so offer
     // exactly the keys the menu sells — see services/v2/sizeOptions.js.
+    const lineOut = (l) => ({
+      ingredientId: String(l.ingredientId),
+      name: ingById.get(String(l.ingredientId))?.name || 'Deleted ingredient',
+      qty: l.qty,
+      unit: l.unit || ingById.get(String(l.ingredientId))?.unit || '',
+      variants: l.variants || null,
+      when: normaliseWhen(l.when),
+    });
+
     const variantOptions = await sizesForScope(restaurantId, scope, match === '-' ? '' : match);
 
     res.json({
@@ -108,14 +136,10 @@ export async function getRecipe(req, res, next) {
       match: match === '-' ? '' : match,
       yield: rule?.yield ?? 1,
       variantOptions,
-      lines: lines.map((l) => ({
-        ingredientId: String(l.ingredientId),
-        name: ingById.get(String(l.ingredientId))?.name || 'Deleted ingredient',
-        qty: l.qty,
-        unit: l.unit || ingById.get(String(l.ingredientId))?.unit || '',
-        variants: l.variants || null,
-        when: normaliseWhen(l.when),
-      })),
+      lines: lines.map(lineOut),
+      fromCategory: categoryLines.length
+        ? { name: category.match, lines: categoryLines.map(lineOut) }
+        : null,
     });
   } catch (err) { next(err); }
 }
