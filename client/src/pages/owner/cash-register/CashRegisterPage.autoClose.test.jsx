@@ -53,7 +53,7 @@ describe('CashRegisterPage — automatic day-close', () => {
 
   it('a 409 on close refreshes the drawer state and keeps the message visible', async () => {
     getCurrentShiftMock.mockResolvedValueOnce(open).mockResolvedValue(closed);
-    const msg = 'This drawer was already closed by the automatic day-close. Refresh to see it.';
+    const msg = 'This drawer was already closed. Refresh to see it.';
     closeShiftMock.mockRejectedValue({ response: { status: 409, data: { error: msg } } });
     render(<CashRegisterPage />);
     await screen.findByText('DRAWER SUMMARY');

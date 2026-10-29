@@ -27,7 +27,7 @@ function assertRestaurantMatch(req) {
   return restaurantId;
 }
 
-const DRAWER_ALREADY_CLOSED = 'This drawer was already closed by the automatic day-close. Refresh to see it.';
+const DRAWER_ALREADY_CLOSED = 'This drawer was already closed. Refresh to see it.';
 
 export async function closeShift(req, res, next) {
   try {
@@ -36,9 +36,9 @@ export async function closeShift(req, res, next) {
 
     // Prefer the currently-open drawer; fall back to the legacy ad-hoc window.
     const openDrawer = await ShiftReport.findOne({ restaurantId, status: 'open' });
-    // No open drawer and no client-supplied window: the automatic day-close
-    // got there first (the cron can close a drawer under a cashier who is
-    // counting it). Writing an ad-hoc report now would invent a false
+    // No open drawer and no client-supplied window: the drawer is already
+    // closed — by the automatic day-close (the cron can close a drawer under a cashier who is
+    // counting it) or by a colleague on another device. Writing an ad-hoc report now would invent a false
     // variance and double-count revenue, so write nothing. Only old clients
     // that send `openedAt` still get the legacy ad-hoc path below.
     if (!openDrawer && !req.body.openedAt) {

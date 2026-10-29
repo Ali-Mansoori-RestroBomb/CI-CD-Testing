@@ -20,7 +20,7 @@ after(async () => { await mongoose.disconnect(); await mem.stop(); });
 beforeEach(async () => { await Promise.all([ShiftReport.deleteMany({}), Order.deleteMany({}), Expense.deleteMany({})]); });
 
 function mockRes() { return { statusCode: 200, body: null, status(c){this.statusCode=c;return this;}, json(b){this.body=b;return this;} }; }
-const ALREADY_CLOSED = 'This drawer was already closed by the automatic day-close. Refresh to see it.';
+const ALREADY_CLOSED = 'This drawer was already closed. Refresh to see it.';
 function ctx() {
   const rid = new mongoose.Types.ObjectId();
   const ridStr = String(rid);

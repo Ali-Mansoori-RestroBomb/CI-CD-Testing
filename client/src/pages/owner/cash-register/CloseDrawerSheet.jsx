@@ -38,7 +38,7 @@ export default function CloseDrawerSheet({ rid, current, onClose, onClosed, onSt
     } catch (e) {
       const msg = e.response?.data?.error || 'Could not close the drawer';
       setError(msg);
-      // 409: the automatic day-close already closed this drawer — the page's "open" view is stale.
+      // 409: already closed — by the automatic day-close or on another device — the page's "open" view is stale.
       if (e.response?.status === 409) onStale?.(msg);
     }
     finally { setSaving(false); }
