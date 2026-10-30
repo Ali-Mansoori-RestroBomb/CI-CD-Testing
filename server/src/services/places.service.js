@@ -1,3 +1,9 @@
+import { createHash } from 'node:crypto';
+import ChotuNote from '../models/ChotuNote.js';
+import { canRouteNote } from './chotu/scope.js';
+import { chotuTier } from './chotu/tier.js';
+import { businessDayKey } from '../utils/analyticsPeriod.js';
+import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
 import FinderRestaurant from '../models/FinderRestaurant.js';
 import Restaurant from '../models/Restaurant.js';
 
@@ -54,6 +60,71 @@ async function linkFinder(restaurantId, finderId) {
   );
 }
 
+async function createReviewRadarNotes(restaurant, reviews, now) {
+  if (chotuTier(restaurant, now) !== 'full') return;
+
+  const allowed = canRouteNote({
+    role: 'owner',
+    restaurant,
+    outletId: String(restaurant._id),
+    topic: 'review_radar',
+    flags: restaurant.flags || {},
+  });
+
+  if (!allowed) return;
+
+  const businessDay = businessDayKey(
+    now,
+    restaurant.settings?.timezone || 'Asia/Kolkata',
+    businessDayOffsetMinutes(restaurant),
+  );
+
+  for (const review of reviews) {
+    const rating = Number(review.rating);
+    const text = String(review.text || '').trim();
+
+    if (![1, 2].includes(rating) || !text) continue;
+
+    const author = String(review.author || 'Google reviewer').trim();
+    const publishedAt = review.publishedAt
+      ? new Date(review.publishedAt).toISOString()
+      : '';
+
+    const dedupeKey = `review-radar-${createHash('sha256')
+      .update(JSON.stringify([author, rating, text, publishedAt]))
+      .digest('hex')}`;
+
+    if (await ChotuNote.exists({
+      restaurantId: restaurant._id,
+      staffId: restaurant._id,
+      source: 'review_radar',
+      dedupeKey,
+    })) continue;
+
+    try {
+      await ChotuNote.create({
+        restaurantId: restaurant._id,
+        staffId: restaurant._id,
+        role: 'owner',
+        kind: 'alert',
+        topic: 'review_radar',
+        source: 'review_radar',
+        severity: 'attention',
+        title: `New ${rating}-star Google review`,
+        body: `${author} left a ${rating}-star Google review: "${text.slice(0, 700)}"`,
+        lang: 'en',
+        facts: { rating, author, publishedAt: publishedAt || null },
+        screen: 'marketing-reviews',
+        deepLink: `/marketing-kit/reviews?reviewAuthor=${encodeURIComponent(author)}&reviewRating=${rating}&reviewPublishedAt=${encodeURIComponent(publishedAt)}`,
+        businessDay,
+        dedupeKey,
+      });
+    } catch (error) {
+      if (error?.code !== 11000) throw error;
+    }
+  }
+}
+
 /**
  * Fetch fresh Google data for the restaurant's Place ID and upsert it into the
  * linked FinderRestaurant record (creating a hidden placeholder record when none exists).
@@ -71,7 +142,11 @@ export async function refreshGoogleData(restaurant, deps = {}) {
   let finder = m.finderRestaurantId ? await FinderRestaurant.findById(m.finderRestaurantId) : null;
   if (!finder) finder = await FinderRestaurant.findOne({ 'sources.google.placeId': placeId });
 
-  if (finder?.sources?.google?.fetchedAt && now - new Date(finder.sources.google.fetchedAt) < FRESHNESS_MS) {
+  if (
+  !deps.forceRefresh &&
+  finder?.sources?.google?.fetchedAt &&
+  now - new Date(finder.sources.google.fetchedAt) < FRESHNESS_MS
+) {
     if (String(m.finderRestaurantId || '') !== String(finder._id)) await linkFinder(restaurant._id, finder._id);
     return {
       finderRestaurantId: finder._id,
@@ -122,16 +197,19 @@ export async function refreshGoogleData(restaurant, deps = {}) {
 
   if (String(m.finderRestaurantId || '') !== String(finder._id)) await linkFinder(restaurant._id, finder._id);
 
-  // Low-star alert loop (spec: instant alert on new low-star Google review). Best-effort, never blocks.
-  try {
-    const { detectNewLowStarReviews, sendLowStarAlert } = await import('./marketingReport.service.js');
-    const fresh = detectNewLowStarReviews(prevReviews, details.reviews);
-    for (const review of fresh) {
-      await sendLowStarAlert(restaurant, review, deps.alertDeps || {});
-    }
-  } catch (alertErr) {
-    console.warn('[places] low-star alert failed:', alertErr.message);
-  }
+  // B9.1: create Chotu notes only for newly detected 1–2 star reviews.
+// B4 sweep handles delivery through the existing note pipeline.
+try {
+  const { detectNewLowStarReviews } = await import('./marketingReport.service.js');
+  const fresh = detectNewLowStarReviews(prevReviews, details.reviews);
+  await createReviewRadarNotes(
+    restaurant,
+    fresh.filter((review) => [1, 2].includes(Number(review.rating))),
+    now,
+  );
+} catch (alertErr) {
+  console.warn('[places] review radar note creation failed:', alertErr.message);
+}
 
   return {
     finderRestaurantId: finder._id,

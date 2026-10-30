@@ -53,6 +53,7 @@ const PRD_ASK_GRANTS = Object.freeze({
 const TOPIC_NEEDS = Object.freeze({
   wages: OWNER_ONLY, // every /hr/payroll route is requireOwner
   leak_watch: OWNER_ONLY, // sensitive leak-watch notes are owner-only
+  review_radar: OWNER_ONLY,
 });
 
 /** "How do I grow sales?" is the AI-insights surface: Reports > AI insights, on a plan with brainAsk. */

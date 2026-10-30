@@ -24,6 +24,7 @@
  * check-in may pass them, and only until 02:00 store-local: a night slot caught
  * up later than that waits in the app instead of waking the owner (spec §7b).
  */
+import { refreshGoogleData } from '../places.service.js';
 import ChotuNote from '../../models/ChotuNote.js';
 import ChotuPrefs from '../../models/ChotuPrefs.js';
 import Staff from '../../models/Staff.js';
@@ -56,6 +57,7 @@ const DEFAULT_DEPS = Object.freeze({
   compose: composeMessage,
   clock: () => Date.now(),
   log: console.log,
+  refreshReviews: refreshGoogleData,
 });
 
 const tzOf = (o) => o?.settings?.timezone || 'Asia/Kolkata';
@@ -110,7 +112,10 @@ async function managersWithPerms(outletIds) {
  * @returns {Promise<{ failed: Array<{ restaurantId, key, error }>, outcomes: object[] }>}
  */
 export async function deliverSlot({ slot, runs = [], now = new Date() }, deps = {}) {
-  const { send, compose, clock, log } = { ...DEFAULT_DEPS, ...deps };
+  const { send, compose, clock, log, refreshReviews } = {
+  ...DEFAULT_DEPS,
+  ...deps,
+};
   const start = clock();
   const kind = KIND_OF_SLOT[slot];
   if (!kind) throw new TypeError(`deliverSlot: unknown slot ${JSON.stringify(slot)}`);
@@ -146,7 +151,25 @@ export async function deliverSlot({ slot, runs = [], now = new Date() }, deps = 
   for (const run of runs) {
     const r = run.restaurant;
     try {
-      if (slot === 'sweep') await escalate(run, now);
+     if (slot === 'sweep') {
+  const placeId = r.settings?.marketing?.googlePlaceId;
+
+  if (placeId && chotuTier(r, now) === 'full') {
+    try {
+      await refreshReviews(r, {
+  now: () => now,
+  forceRefresh: true,
+});
+    } catch (error) {
+      log(TAG, `[review-radar] refresh failed: ${JSON.stringify({
+        restaurantId: String(r._id),
+        error: errText(error),
+      })}`);
+    }
+  }
+
+  await escalate(run, now);
+}
       const notes = await ChotuNote.find({
         restaurantId: r._id, businessDay: run.businessDay, kind, 'delivered.whatsapp': null,
       }).lean();

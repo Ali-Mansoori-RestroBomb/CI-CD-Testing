@@ -28,12 +28,14 @@ const PLACE_PAYLOAD = {
 };
 
 describe('places.service', () => {
-  let mongoServer; let Restaurant; let FinderRestaurant; let svc;
+  let mongoServer; let Restaurant; let FinderRestaurant; let ChotuNote; let svc;
   before(async () => {
     process.env.GOOGLE_PLACES_API_KEY = 'test-key';
     mongoServer = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
     await mongoose.connect(mongoServer.getUri());
     Restaurant = (await import('../models/Restaurant.js')).default;
+    ChotuNote = (await import('../models/ChotuNote.js')).default;
+    await ChotuNote.createIndexes();
     FinderRestaurant = (await import('../models/FinderRestaurant.js')).default;
     svc = await import('./places.service.js');
   });
@@ -86,6 +88,95 @@ describe('places.service', () => {
     const out = await svc.refreshGoogleData(r2, { fetch: async () => { fetched = true; return { ok: true, status: 200, json: async () => PLACE_PAYLOAD }; } });
     assert.equal(out.refreshed, false);
     assert.equal(fetched, false);
+  });
+
+  test('Review Radar: detects one new low-star review and does not duplicate it', async () => {
+    const r = await Restaurant.create({
+      name: 'Review Radar Test Cafe',
+      owner: {
+        name: 'Test Owner',
+        email: 'review-radar@test.com',
+        phone: '9999999982',
+        passwordHash: 'x',
+      },
+      flags: { chotuNotes: true },
+      plan: { tier: 'growth', isActive: true },
+      settings: {
+        timezone: 'Asia/Kolkata',
+        marketing: { googlePlaceId: 'ChIJ-review-radar-test' },
+      },
+    });
+
+    const lowStarPayload = {
+      ...PLACE_PAYLOAD,
+      reviews: [
+        ...PLACE_PAYLOAD.reviews,
+        {
+          authorAttribution: { displayName: 'Test Reviewer' },
+          rating: 1,
+          text: { text: 'Very poor experience. Needs improvement.' },
+          publishTime: '2026-10-28T10:00:00Z',
+        },
+      ],
+    };
+
+    let fetchCount = 0;
+    const fetch = async () => {
+      fetchCount += 1;
+      const payload = fetchCount === 1 ? PLACE_PAYLOAD : lowStarPayload;
+      return { ok: true, status: 200, json: async () => payload };
+    };
+
+    const now = new Date('2026-10-28T12:00:00Z');
+
+    // First refresh establishes the baseline reviews.
+    await svc.refreshGoogleData(r, { fetch, now: () => now });
+
+    assert.equal(
+      await ChotuNote.countDocuments({ restaurantId: r._id, topic: 'review_radar' }),
+      0,
+    );
+
+    // Second refresh discovers the new one-star review.
+    await svc.refreshGoogleData(r, {
+      fetch,
+      now: () => now,
+      forceRefresh: true,
+    });
+
+    let alerts = await ChotuNote.find({
+      restaurantId: r._id,
+      topic: 'review_radar',
+      source: 'review_radar',
+    }).lean();
+
+    assert.equal(alerts.length, 1);
+    assert.equal(alerts[0].kind, 'alert');
+    assert.equal(alerts[0].role, 'owner');
+    assert.equal(String(alerts[0].staffId), String(r._id));
+    assert.equal(alerts[0].severity, 'attention');
+    assert.equal(alerts[0].screen, 'marketing-reviews');
+    assert.equal(
+  alerts[0].deepLink,
+  '/marketing-kit/reviews?reviewAuthor=Test%20Reviewer&reviewRating=1&reviewPublishedAt=2026-10-28T10%3A00%3A00.000Z',
+);
+    assert.match(alerts[0].body, /Very poor experience/);
+
+    // Third refresh sees the same review again; it must not create another note.
+    await svc.refreshGoogleData(r, {
+      fetch,
+      now: () => now,
+      forceRefresh: true,
+    });
+
+    alerts = await ChotuNote.find({
+      restaurantId: r._id,
+      topic: 'review_radar',
+      source: 'review_radar',
+    }).lean();
+
+    assert.equal(fetchCount, 3);
+    assert.equal(alerts.length, 1);
   });
 
   test('getGoogleSnapshot returns stored google data', async () => {
