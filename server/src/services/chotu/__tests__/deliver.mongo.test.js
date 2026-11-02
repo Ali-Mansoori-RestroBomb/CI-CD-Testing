@@ -119,7 +119,7 @@ describe('deliverSlot', () => {
       refreshCalls += 1;
 
       assert.equal(String(restaurant._id), String(r._id));
-      assert.equal(options.forceRefresh, true);
+      assert.equal(options.maxAgeMs, 2 * 60 * 60 * 1000);
 
       // Simulate a newly detected Google review using local test data.
       await note(r, {

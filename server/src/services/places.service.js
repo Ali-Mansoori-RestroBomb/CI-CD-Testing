@@ -26,6 +26,8 @@ export async function fetchPlaceDetails(placeId, deps = {}) {
   const doFetch = deps.fetch || fetch;
   const res = await doFetch(`https://places.googleapis.com/v1/places/${encodeURIComponent(placeId)}`, {
     headers: { 'X-Goog-Api-Key': apiKey, 'X-Goog-FieldMask': FIELD_MASK },
+    // The sweep awaits this per store; a hung call must not eat the slot's send budget.
+    signal: AbortSignal.timeout(deps.timeoutMs ?? 10000),
   });
   if (!res.ok) {
     const e = new Error(`Places API error ${res.status}`);
@@ -60,9 +62,14 @@ async function linkFinder(restaurantId, finderId) {
   );
 }
 
-async function createReviewRadarNotes(restaurant, reviews, now) {
-  if (chotuTier(restaurant, now) !== 'full') return;
+/**
+ * Only a review this recent is called "new". Google hands back up to five reviews
+ * of its own choosing, so an old one can surface later, and a store's first
+ * refresh has no baseline at all: without this, both read as fresh complaints.
+ */
+const REVIEW_RADAR_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
+async function createReviewRadarNotes(restaurant, reviews, now) {
   const allowed = canRouteNote({
     role: 'owner',
     restaurant,
@@ -86,9 +93,9 @@ async function createReviewRadarNotes(restaurant, reviews, now) {
     if (![1, 2].includes(rating) || !text) continue;
 
     const author = String(review.author || 'Google reviewer').trim();
-    const publishedAt = review.publishedAt
-      ? new Date(review.publishedAt).toISOString()
-      : '';
+    const publishedMs = review.publishedAt ? new Date(review.publishedAt).getTime() : NaN;
+    if (!Number.isFinite(publishedMs) || now - publishedMs > REVIEW_RADAR_MAX_AGE_MS) continue;
+    const publishedAt = new Date(publishedMs).toISOString();
 
     const dedupeKey = `review-radar-${createHash('sha256')
       .update(JSON.stringify([author, rating, text, publishedAt]))
@@ -113,7 +120,7 @@ async function createReviewRadarNotes(restaurant, reviews, now) {
         title: `New ${rating}-star Google review`,
         body: `${author} left a ${rating}-star Google review: "${text.slice(0, 700)}"`,
         lang: 'en',
-        facts: { rating, author, publishedAt: publishedAt || null },
+        facts: { rating, author, publishedAt },
         screen: 'marketing-reviews',
         deepLink: `/marketing-kit/reviews?reviewAuthor=${encodeURIComponent(author)}&reviewRating=${rating}&reviewPublishedAt=${encodeURIComponent(publishedAt)}`,
         businessDay,
@@ -142,11 +149,9 @@ export async function refreshGoogleData(restaurant, deps = {}) {
   let finder = m.finderRestaurantId ? await FinderRestaurant.findById(m.finderRestaurantId) : null;
   if (!finder) finder = await FinderRestaurant.findOne({ 'sources.google.placeId': placeId });
 
-  if (
-  !deps.forceRefresh &&
-  finder?.sources?.google?.fetchedAt &&
-  now - new Date(finder.sources.google.fetchedAt) < FRESHNESS_MS
-) {
+  // Review Radar asks for fresher data than the 24h default; see deliver.js.
+  const maxAgeMs = deps.maxAgeMs ?? FRESHNESS_MS;
+  if (finder?.sources?.google?.fetchedAt && now - new Date(finder.sources.google.fetchedAt) < maxAgeMs) {
     if (String(m.finderRestaurantId || '') !== String(finder._id)) await linkFinder(restaurant._id, finder._id);
     return {
       finderRestaurantId: finder._id,
@@ -197,19 +202,26 @@ export async function refreshGoogleData(restaurant, deps = {}) {
 
   if (String(m.finderRestaurantId || '') !== String(finder._id)) await linkFinder(restaurant._id, finder._id);
 
-  // B9.1: create Chotu notes only for newly detected 1–2 star reviews.
-// B4 sweep handles delivery through the existing note pipeline.
-try {
-  const { detectNewLowStarReviews } = await import('./marketingReport.service.js');
-  const fresh = detectNewLowStarReviews(prevReviews, details.reviews);
-  await createReviewRadarNotes(
-    restaurant,
-    fresh.filter((review) => [1, 2].includes(Number(review.rating))),
-    now,
-  );
-} catch (alertErr) {
-  console.warn('[places] review radar note creation failed:', alertErr.message);
-}
+  // Low-star alert (spec: instant alert on a new low-star Google review). Best-effort, never blocks.
+  // A store on Chotu full hears about 1-2 star reviews as a note, delivered by the sweep (B9.1).
+  // Every other store keeps the Marketing Kit WhatsApp alert exactly as it was.
+  try {
+    const { detectNewLowStarReviews, sendLowStarAlert } = await import('./marketingReport.service.js');
+    const fresh = detectNewLowStarReviews(prevReviews, details.reviews);
+    if (chotuTier(restaurant, now) === 'full') {
+      await createReviewRadarNotes(
+        restaurant,
+        fresh.filter((review) => [1, 2].includes(Number(review.rating))),
+        now,
+      );
+    } else {
+      for (const review of fresh) {
+        await sendLowStarAlert(restaurant, review, deps.alertDeps || {});
+      }
+    }
+  } catch (alertErr) {
+    console.warn('[places] low-star alert failed:', alertErr.message);
+  }
 
   return {
     finderRestaurantId: finder._id,

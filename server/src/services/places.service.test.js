@@ -141,7 +141,7 @@ describe('places.service', () => {
     await svc.refreshGoogleData(r, {
       fetch,
       now: () => now,
-      forceRefresh: true,
+      maxAgeMs: 0,
     });
 
     let alerts = await ChotuNote.find({
@@ -166,7 +166,7 @@ describe('places.service', () => {
     await svc.refreshGoogleData(r, {
       fetch,
       now: () => now,
-      forceRefresh: true,
+      maxAgeMs: 0,
     });
 
     alerts = await ChotuNote.find({
@@ -177,6 +177,67 @@ describe('places.service', () => {
 
     assert.equal(fetchCount, 3);
     assert.equal(alerts.length, 1);
+  });
+
+  test('a store not on Chotu full keeps the Marketing Kit alert and gets no note', async () => {
+    const r = await Restaurant.create({
+      name: 'No Chotu Cafe', slug: 'no-chotu-cafe',
+      owner: { name: 'O', email: 'no-chotu@test.com', phone: '9999999983', passwordHash: 'x' },
+      plan: { tier: 'growth', isActive: true },
+      settings: { timezone: 'Asia/Kolkata', marketing: { googlePlaceId: 'ChIJ-no-chotu' } },
+    });
+    const sent = [];
+    const review = {
+      authorAttribution: { displayName: 'Angry' }, rating: 3,
+      text: { text: 'Cold chai.' }, publishTime: '2026-10-28T10:00:00Z',
+    };
+    await svc.refreshGoogleData(r, {
+      fetch: fakeFetch({ ...PLACE_PAYLOAD, reviews: [review] }),
+      now: () => new Date('2026-10-28T12:00:00Z'),
+      alertDeps: { send: async (m) => { sent.push(m); return { status: 'queued' }; } },
+    });
+    assert.equal(sent.length, 1);
+    assert.match(sent[0].payload.text, /Cold chai/);
+    assert.equal(await ChotuNote.countDocuments({ restaurantId: r._id }), 0);
+  });
+
+  test('a low-star review older than a week is not announced as new', async () => {
+    const r = await Restaurant.create({
+      name: 'Old Review Cafe', slug: 'old-review-cafe',
+      owner: { name: 'O', email: 'old-review@test.com', phone: '9999999984', passwordHash: 'x' },
+      flags: { chotuNotes: true },
+      plan: { tier: 'growth', isActive: true },
+      settings: { timezone: 'Asia/Kolkata', marketing: { googlePlaceId: 'ChIJ-old-review' } },
+    });
+    const review = (days, name) => ({
+      authorAttribution: { displayName: name }, rating: 1, text: { text: `Bad ${name}` },
+      publishTime: new Date(Date.parse('2026-10-28T12:00:00Z') - days * 864e5).toISOString(),
+    });
+    await svc.refreshGoogleData(r, {
+      fetch: fakeFetch({ ...PLACE_PAYLOAD, reviews: [review(200, 'Old'), review(1, 'Recent')] }),
+      now: () => new Date('2026-10-28T12:00:00Z'),
+    });
+    const notes = await ChotuNote.find({ restaurantId: r._id }).lean();
+    assert.deepEqual(notes.map((n) => n.facts.author), ['Recent']);
+  });
+
+  test('maxAgeMs decides whether a refresh spends a Places call', async () => {
+    const r = await Restaurant.create({
+      name: 'Throttle Cafe', slug: 'throttle-cafe',
+      owner: { name: 'O', email: 'throttle@test.com', phone: '9999999985', passwordHash: 'x' },
+      plan: { tier: 'growth', isActive: true },
+      settings: { timezone: 'Asia/Kolkata', marketing: { googlePlaceId: 'ChIJ-throttle' } },
+    });
+    let calls = 0;
+    const fetch = async () => { calls += 1; return { ok: true, status: 200, json: async () => PLACE_PAYLOAD }; };
+    const at = (min) => new Date(Date.parse('2026-10-28T12:00:00Z') + min * 60000);
+    const twoHours = 2 * 60 * 60 * 1000;
+    await svc.refreshGoogleData(r, { fetch, now: () => at(0), maxAgeMs: twoHours });
+    await svc.refreshGoogleData(r, { fetch, now: () => at(15), maxAgeMs: twoHours });
+    await svc.refreshGoogleData(r, { fetch, now: () => at(119), maxAgeMs: twoHours });
+    assert.equal(calls, 1);
+    await svc.refreshGoogleData(r, { fetch, now: () => at(120), maxAgeMs: twoHours });
+    assert.equal(calls, 2);
   });
 
   test('getGoogleSnapshot returns stored google data', async () => {

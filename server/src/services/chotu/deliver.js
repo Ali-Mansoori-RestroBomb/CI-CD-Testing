@@ -60,6 +60,14 @@ const DEFAULT_DEPS = Object.freeze({
   refreshReviews: refreshGoogleData,
 });
 
+/**
+ * How stale a store's Google data may be when the sweep looks for new reviews.
+ * Each refresh is a billed Places call. The sweep runs every 15 minutes while
+ * the shop is open, so refreshing on every sweep would be about 56 calls per
+ * store per day; this makes it about 7.
+ */
+export const REVIEW_RADAR_REFRESH_MS = 2 * 60 * 60 * 1000;
+
 const tzOf = (o) => o?.settings?.timezone || 'Asia/Kolkata';
 const errText = (e) => e?.message || String(e);
 
@@ -112,10 +120,7 @@ async function managersWithPerms(outletIds) {
  * @returns {Promise<{ failed: Array<{ restaurantId, key, error }>, outcomes: object[] }>}
  */
 export async function deliverSlot({ slot, runs = [], now = new Date() }, deps = {}) {
-  const { send, compose, clock, log, refreshReviews } = {
-  ...DEFAULT_DEPS,
-  ...deps,
-};
+  const { send, compose, clock, log, refreshReviews } = { ...DEFAULT_DEPS, ...deps };
   const start = clock();
   const kind = KIND_OF_SLOT[slot];
   if (!kind) throw new TypeError(`deliverSlot: unknown slot ${JSON.stringify(slot)}`);
@@ -151,25 +156,19 @@ export async function deliverSlot({ slot, runs = [], now = new Date() }, deps = 
   for (const run of runs) {
     const r = run.restaurant;
     try {
-     if (slot === 'sweep') {
-  const placeId = r.settings?.marketing?.googlePlaceId;
-
-  if (placeId && chotuTier(r, now) === 'full') {
-    try {
-      await refreshReviews(r, {
-  now: () => now,
-  forceRefresh: true,
-});
-    } catch (error) {
-      log(TAG, `[review-radar] refresh failed: ${JSON.stringify({
-        restaurantId: String(r._id),
-        error: errText(error),
-      })}`);
-    }
-  }
-
-  await escalate(run, now);
-}
+      if (slot === 'sweep') {
+        if (r.settings?.marketing?.googlePlaceId && chotuTier(r, now) === 'full') {
+          try {
+            await refreshReviews(r, { now: () => now, maxAgeMs: REVIEW_RADAR_REFRESH_MS });
+          } catch (error) {
+            log(TAG, `[review-radar] refresh failed: ${JSON.stringify({
+              restaurantId: String(r._id),
+              error: errText(error),
+            })}`);
+          }
+        }
+        await escalate(run, now);
+      }
       const notes = await ChotuNote.find({
         restaurantId: r._id, businessDay: run.businessDay, kind, 'delivered.whatsapp': null,
       }).lean();

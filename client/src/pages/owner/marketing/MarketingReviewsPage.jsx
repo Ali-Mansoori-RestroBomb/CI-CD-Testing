@@ -35,7 +35,7 @@ function GoogleReviewCard({ review, restaurantId, onError, autoDraft = false }) 
   const [chosen, setChosen] = useState('');   // editable text of the selected reply
   const [state, setState] = useState('idle'); // idle | drafting | drafted | copied
 
-    const handleDraft = useCallback(async () => {
+  const handleDraft = useCallback(async () => {
     setState('drafting');
     try {
       const data = await draftReviewReply(restaurantId, {
@@ -121,7 +121,7 @@ export default function MarketingReviewsPage() {
   const user = useAuthStore((s) => s.user);
   const restaurant = useRestaurant();
   const restaurantId = user?.restaurantId;
-    const [searchParams] = useSearchParams();
+  const [searchParams] = useSearchParams();
 
   const targetAuthor = searchParams.get('reviewAuthor');
   const targetRating = searchParams.get('reviewRating');
@@ -135,6 +135,7 @@ export default function MarketingReviewsPage() {
     String(review.rating) === targetRating &&
     review.publishedAt &&
     new Date(review.publishedAt).toISOString() === targetPublishedAt;
+
   const [data, setData] = useState(null);
   const [page, setPage] = useState(1);
   const [error, setError] = useState('');
