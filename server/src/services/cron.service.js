@@ -1598,3 +1598,40 @@ export function startChotuSchedulerCron() {
   });
   console.log('[cron] Chotu scheduler started (every 5 min)');
 }
+
+export function startChotuGoalProgressCron() {
+  cron.schedule('0 2 * * *', async () => {
+    try {
+      const { default: ChotuGoal } = await import('../models/ChotuGoal.js');
+      const { recomputeGoalProgress } = await import('./chotu/goalProgress.service.js');
+
+      const { default: Restaurant } = await import('../models/Restaurant.js');
+      const { chotuTier } = await import('./chotu/tier.js');
+
+      const withGoals = await ChotuGoal.distinct('restaurantId', {
+        status: 'active',
+      });
+      // Same gate as the routes: a store switched off keeps its goals but costs no work.
+      const stores = await Restaurant.find({ _id: { $in: withGoals } }).select('flags plan settings').lean();
+      const restaurantIds = stores.filter((r) => chotuTier(r) === 'full').map((r) => r._id);
+
+      for (const restaurantId of restaurantIds) {
+        try {
+          const result = await recomputeGoalProgress(String(restaurantId));
+          console.log(
+            `[chotu-goals] Recomputed restaurant ${restaurantId}: ${result.processed} goals`,
+          );
+        } catch (err) {
+          console.error(
+            `[chotu-goals] Failed for restaurant ${restaurantId}:`,
+            err.message,
+          );
+        }
+      }
+    } catch (err) {
+      console.error('[chotu-goals] Nightly progress job failed:', err.message);
+    }
+  }, { timezone: 'Asia/Kolkata' });
+
+  console.log('[cron] Chotu goal progress scheduled daily at 2 AM IST');
+}
