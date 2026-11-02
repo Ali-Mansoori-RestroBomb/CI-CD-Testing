@@ -1,6 +1,7 @@
 # Testing Chotu — what you can check today, and what needs the earpiece
 
 Written 2026-10-16 · every command below was run end to end before this was written
+Paths and the test traps were rechecked against `voice-engine` on 2026-11-02; the outputs were not re-run.
 
 **Scope rule, no exceptions:** `restrobomb_test` only, Sip & Kush only. `USE_DEV_DB=1`
 points at `restrobomb_test`; without it the server connects to **production**.
@@ -28,7 +29,7 @@ node --test $(grep -rl "from 'node:test'" src/services/voice src/services/chotu 
 
 Add the two F3 suites when touching the draft:
 ```bash
-node --test src/controllers/posVoiceTurn.controller.test.js src/routes/posVoiceTurn.route.test.js
+node --test src/controllers/__tests__/posVoiceTurn.controller.test.js src/routes/posVoiceTurn.route.test.js
 ```
 
 ```bash
@@ -43,7 +44,10 @@ cd client && npx vitest run src/services/__tests__/
 **Two traps in the server suite, both already cost us time:**
 
 - The full `npm run test:node` takes **~25 minutes and prints nothing until the end**, so it
-  looks wedged when it is fine. It does pass (484 suites, exit 0).
+  looks wedged when it is fine. It passed on 2026-10-16 (484 suites, exit 0), but a run can
+  also genuinely hang on open handles (one sat for 45 minutes on 2026-10-28). Use
+  `node --test --test-force-exit --test-timeout=30000 ...` and check the exit code and
+  `^not ok`, not just the summary.
 - Running `src/scripts` in the same pass as other directories produces **~15 bogus
   failures** — `Instance failed to start`, which is parallel mongodb-memory-server
   contention, not real. Any suite that fails this way passes in isolation. Check before
