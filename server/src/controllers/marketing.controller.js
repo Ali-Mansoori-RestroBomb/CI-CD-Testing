@@ -58,7 +58,7 @@ export function _setCampaignForTests({ draft, isConnected, run } = {}) {
 
 async function loadRestaurant(req, res) {
   const restaurant = await Restaurant.findById(req.params.restaurantId)
-    .select('name slug plan settings.marketing owner.phone owner.email owner.name city pincode location')
+    .select('name slug plan flags settings.marketing settings.timezone settings.businessDayStart settings.smartFeatures owner.phone owner.email owner.name city pincode location')
     .lean();
   if (!restaurant) {
     res.status(404).json({ error: 'Restaurant not found' });

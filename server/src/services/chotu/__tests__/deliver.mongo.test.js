@@ -104,6 +104,122 @@ const outcomeLines = (lines) => lines.filter((l) => l.startsWith('[chotu-deliver
   .map((l) => JSON.parse(l.slice('[chotu-deliver] '.length)));
 
 describe('deliverSlot', () => {
+    it('review radar: a new low-star review is available to the same sweep', async () => {
+    const r = await store({
+      settings: {
+        timezone: 'Asia/Kolkata',
+        marketing: { googlePlaceId: 'test-google-place' },
+      },
+    });
+
+    const f = fakes();
+    let refreshCalls = 0;
+
+    f.deps.refreshReviews = async (restaurant, options) => {
+      refreshCalls += 1;
+
+      assert.equal(String(restaurant._id), String(r._id));
+      assert.equal(options.maxAgeMs, 2 * 60 * 60 * 1000);
+
+      // Simulate a newly detected Google review using local test data.
+      await note(r, {
+        kind: 'alert',
+        topic: 'review_radar',
+        severity: 'attention',
+        source: 'review_radar',
+        title: 'New 1-star Google review',
+        body: 'Test customer: Very poor experience.',
+        screen: 'marketing-reviews',
+        deepLink: '/marketing-kit/reviews',
+        dedupeKey: 'review-radar:test-review-001',
+      });
+    };
+
+    const now = AFTERNOON;
+    const res = await deliverSlot({
+      slot: 'sweep',
+      runs: [run(r, '2026-10-28T14:00')],
+      now,
+    }, f.deps);
+
+    const created = await ChotuNote.find({
+      restaurantId: r._id,
+      topic: 'review_radar',
+      source: 'review_radar',
+    }).lean();
+
+    assert.equal(refreshCalls, 1);
+    assert.equal(created.length, 1);
+    assert.equal(created[0].title, 'New 1-star Google review');
+
+    // Confirms the same sweep picked up the newly created alert.
+    assert.ok(
+      res.outcomes.some((outcome) =>
+        outcome.noteIds?.includes(String(created[0]._id))
+      ),
+      'the same sweep should process the newly created review alert',
+    );
+  });
+
+  it('review radar: repeated sweeps do not create duplicate review alerts', async () => {
+    const r = await store({
+      settings: {
+        timezone: 'Asia/Kolkata',
+        marketing: { googlePlaceId: 'test-google-place' },
+      },
+    });
+
+    const f = fakes();
+    let refreshCalls = 0;
+
+    f.deps.refreshReviews = async () => {
+      refreshCalls += 1;
+
+      const dedupeKey = 'review-radar:test-review-002';
+      const existing = await ChotuNote.findOne({
+        restaurantId: r._id,
+        staffId: r._id,
+        businessDay: DAY,
+        dedupeKey,
+      });
+
+      if (!existing) {
+        await note(r, {
+          kind: 'alert',
+          topic: 'review_radar',
+          severity: 'attention',
+          source: 'review_radar',
+          title: 'New 2-star Google review',
+          body: 'Test customer: Needs improvement.',
+          screen: 'marketing-reviews',
+          deepLink: '/marketing-kit/reviews',
+          dedupeKey,
+        });
+      }
+    };
+
+    await deliverSlot({
+      slot: 'sweep',
+      runs: [run(r, '2026-10-28T14:00')],
+      now: AFTERNOON,
+    }, f.deps);
+
+    await deliverSlot({
+      slot: 'sweep',
+      runs: [run(r, '2026-10-28T14:15')],
+      now: new Date(AFTERNOON.getTime() + 15 * 60e3),
+    }, f.deps);
+
+    const alerts = await ChotuNote.find({
+      restaurantId: r._id,
+      topic: 'review_radar',
+      source: 'review_radar',
+    }).lean();
+
+    assert.equal(refreshCalls, 2);
+    assert.equal(alerts.length, 1);
+    assert.equal(alerts[0].dedupeKey, 'review-radar:test-review-002');
+  });
   it('sends a morning owner note to owner.phone and stamps it', async () => {
     const r = await store();
     const n = await note(r);
