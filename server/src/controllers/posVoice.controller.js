@@ -7,6 +7,7 @@ import MenuItem from '../models/MenuItem.js';
 import { buildMenuIndex } from '../services/voice/menuIndex.js';
 import { intentToAction } from '../services/voice/intentToAction.js';
 import { surfaceForRole } from '../services/voice/surfaceForRole.js';
+import { guestWindowFor } from '../services/voice/guest/guestWindow.js';
 import { decideIntent } from '../services/chotu/scope.js';
 
 /**
@@ -52,7 +53,7 @@ export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMi
           return res.json({ transcript, kind: 'dialog_reply', answered, action: { action: 'none', reason: 'answered' } });
         }
       }
-
+      console.log('[REPEAT DEBUG] STT transcript:', transcript);
       const route = routeUtterance(transcript, { surface });
 
       // C9: ask scope.js before answering or acting. An ask or a command outside
@@ -127,11 +128,23 @@ export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMi
         // "table 4 pe do cappuccino add kar do" — open the table AND carry the order
         // as a nested `then` action; the client dispatches it once the screen mounts.
         if (r.intent === 'open_table' && r.thenText) {
-          const then = await resolveRoute(routeUtterance(r.thenText, { surface }));
-          const act = { action: 'open_table', table: r.table };
-          if (then.action && then.action !== 'none') act.then = then;
-          return act;
-        }
+  const then = await resolveRoute(routeUtterance(r.thenText, { surface }));
+  const act = { action: 'open_table', table: r.table };
+
+  if (then.action && then.action !== 'none') {
+    const requestsPunch =
+      /\b(punch|puncho|submit order|place order)\b/i.test(r.thenText);
+
+    act.then = {
+      ...then,
+      ...(requestsPunch && then.action === 'add_line'
+        ? { punchAfterAdd: true }
+        : {}),
+    };
+  }
+
+  return act;
+}
         const needsItem = (r.intent === 'add_item' || r.intent === 'remove_item' || r.intent === 'set_quantity') && r.itemPhrase;
         const resolved = needsItem ? index.resolve(r.itemPhrase) : undefined;
         const act = intentToAction(r.intent, { qty: r.qty, resolved, itemPhrase: r.itemPhrase, table: r.table, name: r.name, phone: r.phone, method: r.method, target: r.target, note: r.note });
@@ -213,7 +226,15 @@ export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMi
 
       // "Sling, <question>" already routes to kind:'question' — forward the text so the
       // client hands it to the SAME brain ask flow that powers the floor bubble.
-      res.json({ transcript, kind: route.kind, action, question: route.kind === 'question' ? route.question : undefined });
+      // F6 (#176): opening a table opens the guest-listening window on the phone.
+      const guestWindow = action?.action === 'open_table'
+        ? guestWindowFor({ enabled: settings?.guestAssist === true, table: action.table })
+        : null;
+      res.json({
+        transcript, kind: route.kind, action,
+        question: route.kind === 'question' ? route.question : undefined,
+        ...(guestWindow ? { guestWindow } : {}),
+      });
     } catch (err) { next(err); }
   }
 

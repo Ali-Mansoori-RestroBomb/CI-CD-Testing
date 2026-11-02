@@ -43,6 +43,8 @@ class SocketIoClient(
     private val socketFactory: (String, IO.Options) -> Socket = { url, opts -> IO.socket(url, opts) },
     private val onWhisper: (Whisper) -> Unit = {},
     private val onConn: (ConnState) -> Unit = {},
+    /** F6 (#176): the punch closed the guest window; null table = any. */
+    private val onGuestWindowClose: (Int?) -> Unit = {},
     /** The logged-in person's output choice ("auto" | "earpiece" | "speaker"). */
     private val onPrefs: (String) -> Unit = {},
     /**
@@ -143,6 +145,10 @@ class SocketIoClient(
                 reconnectLater()
             }
             on("voice:whisper") { args -> handleWhisper(args.firstOrNull()) }
+            on("voice:guest_window_close") { args ->
+                val o = args.firstOrNull() as? JSONObject
+                onGuestWindowClose(if (o == null || o.isNull("table")) null else o.optInt("table"))
+            }
             on("voice:prefs") { args ->
                 (args.firstOrNull() as? JSONObject)?.optString("output")?.takeIf { it.isNotEmpty() }?.let(onPrefs)
             }

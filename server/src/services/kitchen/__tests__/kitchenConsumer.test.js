@@ -4,11 +4,17 @@ import { createKitchenConsumer } from '../kitchenConsumer.js';
 
 const T0 = 1_000_000;
 
-function harness({ chefs = ['c1', 'c2'], statuses = { c1: 'free', c2: 'busy' }, remainingSec = 600 } = {}) {
+function harness({
+  chefs = ['c1', 'c2'],
+  statuses = { c1: 'free', c2: 'busy' },
+  remainingSec = 600,
+  whisperer = null,
+} = {}) {
   const asked = [];
   const runner = { ask: async (p) => { asked.push(p); return p; } };
   const consumer = createKitchenConsumer({
     runner,
+    whisperer,
     findStationChefs: async () => chefs,
     findSessionStatus: async (id) => statuses[id] || 'away',
     predictRemainingSec: async () => remainingSec,
@@ -60,6 +66,66 @@ describe('kitchen consumer', () => {
       orderId: 'o1', stationName: 'Tandoor', itemIds: ['i1', 'i2'],
       items: [{ name: 'Naan', qty: 2 }, { name: 'Tikka', qty: 1 }], label: 'Table 4',
     });
+  });
+    // Issue #180: ticket announcements go to the selected chef.
+  it('announces the ticket and start instruction to the assigned chef', async () => {
+    const calls = [];
+    const whisperer = {
+      whisper: async (payload) => {
+        calls.push(payload);
+        return { deferred: false };
+      },
+    };
+
+    const h = harness({ whisperer });
+    await h.consumer.onTicket({
+      restaurantId: 'r1',
+      orderId: 'o1',
+      stationName: 'Tandoor',
+      itemIds: ['i1'],
+      items: [{ name: 'Naan', qty: 2 }],
+      label: 'Table 4',
+      headChefId: 'h1',
+    });
+
+    assert.deepEqual(calls.map((call) => call.lineId), [
+      'new_ticket',
+      'ask_ack_start',
+    ]);
+    assert.ok(calls.every((call) => call.staffId === 'c1'));
+    assert.equal(calls[0].params.label, 'Table 4');
+    assert.deepEqual(calls[0].params.items, [
+      { name: 'Naan', qty: 2 },
+    ]);
+  });
+
+  it('continues opening the readiness question if announcement speech fails', async () => {
+    const whisperer = {
+      whisper: async () => {
+        throw new Error('simulated speech failure');
+      },
+    };
+
+    const h = harness({ whisperer });
+    const originalError = console.error;
+    console.error = () => {};
+
+    try {
+      await h.consumer.onTicket({
+        restaurantId: 'r1',
+        orderId: 'o1',
+        stationName: 'Tandoor',
+        itemIds: ['i1'],
+        items: [{ name: 'Naan', qty: 1 }],
+        label: 'Table 4',
+        headChefId: 'h1',
+      });
+    } finally {
+      console.error = originalError;
+    }
+
+    assert.equal(h.asked.length, 1);
+    assert.equal(h.asked[0].id, 'o1:Tandoor');
   });
 });
 

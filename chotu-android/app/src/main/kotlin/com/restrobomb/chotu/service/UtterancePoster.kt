@@ -67,6 +67,38 @@ class UtterancePoster(
         }
     }
 
+    /**
+     * F6 (#176): un-addressed speech inside a guest window. The answer comes back
+     * as a whisper; the reply only says whether there was one. Null on any failure
+     * — one unheard guest question, never a retry.
+     */
+    fun postGuest(pcm: FloatArray): Boolean? {
+        val cookie = sessionCookie() ?: return null
+        val wav = encodeWav(pcm, MODEL_SAMPLE_RATE)
+        val url = URL("$baseUrl/api/v1/restaurants/$restaurantId/pos/voice/guest")
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            connectTimeout = timeoutMs
+            readTimeout = timeoutMs
+            setRequestProperty("Content-Type", "audio/wav")
+            setRequestProperty("Cookie", sessionCookieHeader(cookie))
+        }
+        return try {
+            conn.outputStream.use { it.write(wav) }
+            if (conn.responseCode !in 200..299) {
+                Log.w(TAG, "guest post: HTTP ${conn.responseCode}")
+                return null
+            }
+            JSONObject(conn.inputStream.bufferedReader().use { it.readText() }).optBoolean("suggested", false)
+        } catch (e: Exception) {
+            Log.w(TAG, "guest post failed: ${e.message}")
+            null
+        } finally {
+            conn.disconnect()
+        }
+    }
+
     private fun parse(body: String): VoiceAction? = try {
         val json = JSONObject(body)
         val action = json.optJSONObject("action")
@@ -86,3 +118,11 @@ class UtterancePoster(
 
 /** The Cookie header for one utterance post. Pure, so the auth contract is testable. */
 fun sessionCookieHeader(cookieValue: String): String = "$AUTH_COOKIE=$cookieValue"
+
+/** F6 (#176): the server's `guestWindow` on an `open_table` response -> (table, maxSec). */
+fun guestWindowOf(raw: JSONObject?): Pair<Int, Int>? {
+    val gw = raw?.optJSONObject("guestWindow") ?: return null
+    val table = gw.optInt("table", 0)
+    val maxSec = gw.optInt("maxSec", 0)
+    return if (table > 0 && maxSec > 0) table to maxSec else null
+}

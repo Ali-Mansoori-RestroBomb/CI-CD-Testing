@@ -1244,6 +1244,13 @@ const RestaurantSchema = new Schema(
        */
       posVoiceServerDraft: { type: Boolean, default: false },
       /**
+       * Chotu K1 (#174): keep a per-chef work queue — what each chef is cooking
+       * now and what is waiting behind it — filled from punched orders. Needs
+       * posVoiceSpine too (the spine picks the chef). OFF everywhere; nothing on
+       * the launch path reads it.
+       */
+      posVoiceKitchenQueue: { type: Boolean, default: false },
+      /**
        * Fail CLOSED when nobody is enrolled, instead of letting an unenrolled
        * voice through on L1 alone. For counters that trade from a roadside or a
        * crowded floor, where the mic hears strangers all day and the biometric
@@ -1251,6 +1258,17 @@ const RestaurantSchema = new Schema(
        * default: elsewhere a new hire should be able to work on day one.
        */
       posVoiceRequireEnrollment: { type: Boolean, default: false },
+      /**
+       * F6 (#176): Chotu listens, without the wake word, between "table chalu
+       * kar do" and the punch, and whispers menu suggestions for what the GUEST
+       * asks. Guest speech is transcribed and discarded, never stored.
+       *
+       * Must NOT be on in a real service until the DPDP notice at the table
+       * exists (a product decision). Deliberately absent from the superadmin
+       * FLAG_WHITELIST: the only way on is scripts/enable-guest-assist.js, which
+       * refuses any database but restrobomb_test.
+       */
+      posVoiceGuestAssist: { type: Boolean, default: false },
       /**
        * Android TV kitchen-screen pairing (Settings → Kitchen & printing →
        * Kitchen screens). OFF everywhere by default per the standing rollout
@@ -1288,6 +1306,14 @@ const RestaurantSchema = new Schema(
       /** The LAN hub (offline Phase 2). Off everywhere until switched on per outlet —
        *  see docs/superpowers/specs/2026-09-02-offline-hub-design.md §14. */
       offlineHub: { type: Boolean, default: false },
+      /**
+       * Chotu notes (Track B): the notebook, strips and WhatsApp notes. Ships DARK;
+       * Sip & Kush first via set-store-flag.js. Whether a store gets light or full
+       * comes from the `chotuFull` plan feature, not from this flag.
+       */
+      chotuNotes: { type: Boolean, default: false },
+      /** Chotu WhatsApp full mode (B4.3): off = trial, owner's own summaries to the owner's own mobile only. */
+      chotuWhatsappFull: { type: Boolean, default: false },
       /**
        * Failed-print alert banner + one-tap reprint. A failed agent ack (or a job
        * queued with no agent connected) raises `print:failed` to staff screens,

@@ -204,6 +204,11 @@ describe('KDS device route scope', () => {
     assertRefused(res, 'GET /shifts/report');
   });
 
+  test("the board cannot read the chefs' work queues", async () => {
+    const res = await auth(request(app).get(`/api/v1/restaurants/${restaurant._id}/orders/kitchen/queues`));
+    assertRefused(res, 'GET /orders/kitchen/queues');
+  });
+
   test('the board cannot change settings', async () => {
     const res = await auth(request(app).patch('/api/v1/restaurants/me').send({ name: 'Pwned' }));
     assertRefused(res, 'PATCH /restaurants/me');

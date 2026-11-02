@@ -290,3 +290,28 @@ test('C9: a captain still punches orders', async () => {
   await gated('do cutting').postUtterance(req, res, () => {});
   assert.equal(get().payload.action.action, 'add_line');
 });
+
+function mkGuest(transcript, guestAssist) {
+  return makePosVoiceController({
+    stt: { transcribe: async () => ({ transcript }) },
+    loadMenu: async () => MENU,
+    loadVoiceSettings: async () => ({ enabled: true, guestAssist }),
+    logMiss: async () => {},
+  });
+}
+
+test('F6: opening a table opens a guest window when the store has guest-assist', async () => {
+  const { req, res, get } = reqres();
+  await mkGuest('table number chaar chalu kar do', true).postUtterance(req, res, () => {});
+  assert.equal(get().payload.action.action, 'open_table');
+  assert.deepEqual(get().payload.guestWindow, { table: 4, maxSec: 300 });
+});
+
+test('F6: no guest window without the flag, or for anything but opening a table', async () => {
+  let { req, res, get } = reqres();
+  await mkGuest('table number chaar chalu kar do', false).postUtterance(req, res, () => {});
+  assert.equal(get().payload.guestWindow, undefined);
+  ({ req, res, get } = reqres());
+  await mkGuest('punch karo', true).postUtterance(req, res, () => {});
+  assert.equal(get().payload.guestWindow, undefined);
+});

@@ -5,7 +5,14 @@ import SupplierItem from '../models/v2/SupplierItem.js';
 import VoiceDraft from '../models/VoiceDraft.js';
 import VoiceTurn from '../models/VoiceTurn.js';
 import TtsClip from '../models/TtsClip.js';
+import ChefQueueEntry from '../models/ChefQueueEntry.js';
+import ChotuNote from '../models/ChotuNote.js';
+import ChotuDay from '../models/ChotuDay.js';
+import ChotuPrefs from '../models/ChotuPrefs.js';
+import ChotuGoal from '../models/ChotuGoal.js';
+import ChotuSlotRun from '../models/ChotuSlotRun.js';
 import { ensureVoiceIndexes } from '../services/voice/draft/ensureVoiceIndexes.js';
+import { ensureChotuIndexes } from '../services/chotu/ensureChotuIndexes.js';
 
 /** Driver compression options from MONGODB_COMPRESSORS (default: zlib). */
 export function mongoCompressionOptions(raw) {
@@ -100,12 +107,31 @@ const connectDB = async () => {
       process.exit(1);
     }
 
+    // Chotu's notes, day scores and per-person prefs (B1.1). Each rests on a
+    // unique index: ChotuPrefs' is what keeps one prefs row per person — without
+    // it a manager's "stop" can sit on a row the WhatsApp sender never reads —
+    // ChotuNote's is the dedupe, ChotuDay's keeps one day doc per day, and the scheduler's ChotuSlotRun ledger is what lets a slot fire once. None fails
+    // loudly when missing. Same hardening as above: explicit, idempotent, fatal.
+    try {
+      await ensureChotuIndexes({ ChotuNote, ChotuDay, ChotuPrefs, ChotuGoal, ChotuSlotRun });
+    } catch (err) {
+      console.error('Chotu note/day/prefs indexes could not be built — refusing to start:', err.message);
+      process.exit(1);
+    }
+
     // Chotu's persisted TTS cache (F5, #173): the unique clip key and the 90-day
     // TTL that ages out clips no menu says any more. Built explicitly for the same
     // autoIndex reason, but NOT fatal: the cache is never load-bearing, so a
     // missing index costs storage, never a wrong word in an earpiece.
     await TtsClip.createIndexes().catch((err) =>
       console.warn('Chotu TTS cache indexes could not be built (cache still works):', err.message));
+
+    // Chotu's per-chef queue (K1, #174): the one-in-progress-per-chef partial
+    // unique index is what makes two racing closes safe. Built explicitly for the
+    // autoIndex reason above. Not fatal: the queue ships dark and nothing on the
+    // launch path reads it.
+    await ChefQueueEntry.createIndexes().catch((err) =>
+      console.warn('Chotu chef-queue indexes could not be built (queue writes may race):', err.message));
   } catch (err) {
     console.error('MongoDB connection error:', err.message);
     process.exit(1);

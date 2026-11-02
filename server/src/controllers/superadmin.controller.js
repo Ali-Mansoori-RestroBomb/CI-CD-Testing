@@ -220,7 +220,7 @@ export async function updateRestaurant(req, res, next) {
       update['plan.tier'] = planTier;
     }
     // Handle whitelisted flags
-    const FLAG_WHITELIST = ['spotMapOrdering', 'spotMapAreaSections', 'spotMapTakeawayBelow', 'spotMapShortLabels', 'spotMapLargeTiles', 'openItems', 'unifiedInventory', 'unifiedInventoryPage', 'posVoiceServerDraft'];
+    const FLAG_WHITELIST = ['spotMapOrdering', 'spotMapAreaSections', 'spotMapTakeawayBelow', 'spotMapShortLabels', 'spotMapLargeTiles', 'openItems', 'unifiedInventory', 'unifiedInventoryPage', 'posVoiceServerDraft', 'posVoiceKitchenQueue'];
     if (req.body.flags && typeof req.body.flags === 'object') {
       for (const key of Object.keys(req.body.flags)) {
         if (FLAG_WHITELIST.includes(key) && typeof req.body.flags[key] === 'boolean') {

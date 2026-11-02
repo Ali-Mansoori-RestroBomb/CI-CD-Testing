@@ -104,10 +104,23 @@ export default function useSlingPosVoice({
       // Instant "heard you" tick while STT is in flight — only inside an active
       // conversation, so ambient chatter never clicks.
       if (isAwake()) playEarcon(520, 45);
-      const wav = pcmToWav(float32, 16000);
-      console.debug(`[sling-voice] utterance captured (${(float32.length / 16000).toFixed(1)}s) — posting`);
-      const res = await postUtterance(restaurantId, wav);
-      console.debug('[sling-voice] result:', res?.transcript, res?.action);
+
+const wav = pcmToWav(float32, 16000);
+const requestStartedAt = performance.now();
+
+console.info('[sling-latency] request started', {
+  audioSeconds: Number((float32.length / 16000).toFixed(2)),
+  wavBytes: wav.size,
+});
+
+const res = await postUtterance(restaurantId, wav);
+console.info('[sling-latency] response received', {
+  requestMs: Math.round(performance.now() - requestStartedAt),
+  hasTranscript: !!res?.transcript,
+  action: res?.action?.action || 'none',
+});
+console.debug('[sling-voice] result:', res?.transcript, res?.action);
+
       if (!res) return;
       if (res.transcript) setLastHeard(res.transcript);
       if (requireWake) {

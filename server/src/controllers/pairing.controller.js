@@ -289,7 +289,7 @@ export async function claimKdsPairing(req, res, next) {
  * Unauthenticated. Agents poll this on every socket connect to detect updates.
  * Versions and URLs are configured via env vars at deploy time.
  *
- * Three device kinds, one endpoint. `kds` is the Android TV board
+ * Five device kinds, one endpoint. `kds` is the Android TV board
  * (`print-agent-android/tv-kds/`), which polls this on every launch — it has no
  * socket, so a launch is its only checkpoint. It shares the endpoint rather than
  * getting its own because the shape is identical and the TV already talks to this
@@ -318,6 +318,21 @@ export function getAgentVersion(req, res) {
     posShell: {
       latest: process.env.PRINT_AGENT_POS_SHELL_VERSION || '0.0.0',
       url: process.env.PRINT_AGENT_POS_SHELL_URL || null,
+    },
+    // Chotu, the voice app (chotu-android/) — #164. A fifth key on this route for
+    // the reason the fourth one is here: it is the same question, and a second
+    // unauthenticated route would be a second thing to keep in step.
+    //
+    // Its own key, not `android`, and that is load-bearing rather than tidy:
+    // com.restrobomb.chotu is a different applicationId from
+    // com.restrobomb.printagent, so offering Chotu the print agent's APK would
+    // make Android install a second app beside it and the phone would never
+    // update. Env vars are CHOTU_ANDROID_* rather than PRINT_AGENT_CHOTU_*
+    // because Chotu is not a print agent and sharing the prefix invites someone
+    // to set the wrong one.
+    chotu: {
+      latest: process.env.CHOTU_ANDROID_VERSION || '0.0.0',
+      url: process.env.CHOTU_ANDROID_URL || null,
     },
   });
 }

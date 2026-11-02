@@ -50,11 +50,28 @@ export const LINES = {
   escalate_no_answer:   { device: true, text: () => 'Jawab nahi mila.' },
   escalate_session_lost:{ device: true, text: () => 'Connection chala gaya.' },
 
-  new_ticket:   { device: false, text: (p) => `${p.itemName} banao, table ${p.tableNumber}.` },
+  new_ticket: {
+  device: false,
+  text: (p) => {
+    const label = p.label || (p.tableNumber != null
+      ? `Table ${p.tableNumber}`
+      : 'Order');
+    const dishes = p.items?.length
+      ? spokenItems(p.items)
+      : (p.itemName || 'order');
+
+    return `${label}, ${dishes} banao.`;
+  },
+},
   delay_notice: { device: false, text: (p) => `${p.itemName} ${p.minutes} minute late hai.` },
   order_ready:  { device: false, text: (p) => (p?.items?.length
     ? `${p.label || 'Order'} ka ${spokenItems(p.items)} ready hai.`
     : `Table ${p.tableNumber} ka ${p.itemName} ready hai.`) },
+  // K2 (#175): the chef's current dish closed and this one is next. Live TTS —
+  // it carries the dish names — and routine, so it waits while the chef talks.
+  queue_start_next: { device: false, text: (p) => (p?.items?.length
+    ? `Ab ${p.label || 'Order'}, ${spokenItems(p.items)} shuru karo.`
+    : `Ab ${p?.label || 'agla order'} shuru karo.`) },
   eta_answer:   { device: false, text: (p) => `${p.itemName} ${p.minutes} minute mein.` },
 
   // Track F (C9): an ask outside the speaker's scope. Live TTS, never bundled —
@@ -64,6 +81,11 @@ export const LINES = {
     if (p?.redirectTo) return `Yeh main nahi bata sakta, ${p.redirectTo} se pooch lijiye.`;
     return 'Yeh main nahi bata sakta.';
   } },
+
+  // F6 (#176): what to suggest for what the GUEST asked the captain. Live TTS —
+  // dish names — with the bundled ack as the fallback when TTS is down.
+  floor_guest_suggest: { device: false, fallback: 'ack_ok', text: (p) =>
+    `${p.topic} mein ${spokenItems((p.names || []).map((name) => ({ name, qty: 1 })))} — suggest karo.` },
 
   // Track F (F3, #172): the server-side order draft, spoken back one turn at a
   // time to a captain whose phone is in their pocket. None of these is bundled —

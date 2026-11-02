@@ -2,6 +2,8 @@ export const DEFAULT_POLICY = {
   warmupDays: 21, warmupStart: 20, warmupCeiling: 300,
   hourlyCap: 60, minGapMs: 8000, maxGapMs: 45000,
   quietStartHour: 22, quietEndHour: 8, healthFloor: 40,
+  // Quiet hours are shop-local India time; a config without quietTz reads UTC.
+  quietTz: 'Asia/Kolkata',
   // New-number "safe mode": for the first safeModeDays after linking, cap daily sends
   // hard and (in the gateway) require an EXPLICIT opt-in — a fresh number sending
   // business media to cold recipients is the #1 WhatsApp ban trigger.
@@ -39,16 +41,19 @@ export function dailyAllowance(state, now, config) {
 }
 
 function inQuietHours(now, config) {
-  const h = new Date(now).getUTCHours();
+  const h = config.quietTz
+    ? Number(new Intl.DateTimeFormat('en-GB', { timeZone: config.quietTz, hour: 'numeric', hourCycle: 'h23' }).format(now))
+    : new Date(now).getUTCHours();
   const { quietStartHour: s, quietEndHour: e } = config;
   return s < e ? (h >= s && h < e) : (h >= s || h < e);
 }
 
-export function evaluateSend(state, { now, rng, config = DEFAULT_POLICY }) {
+export function evaluateSend(state, { now, rng, config = DEFAULT_POLICY, ignoreQuietHours = false }) {
   const deny = (reason) => ({ allow: false, reason, delayMs: 0, nextState: state });
   if (state.status === 'paused' || state.status === 'banned') return deny('paused');
   if ((state.healthScore ?? 100) < config.healthFloor) return deny('cooling');
-  if (inQuietHours(now, config)) return deny('quiet_hours');
+  // ignoreQuietHours skips this check only; pause, health, caps and jitter still apply.
+  if (!ignoreQuietHours && inQuietHours(now, config)) return deny('quiet_hours');
 
   const today = ymd(now);
   const dailyCount = state.dailyYmd === today ? state.dailyCount : 0;

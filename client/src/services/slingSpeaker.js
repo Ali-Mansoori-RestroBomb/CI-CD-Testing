@@ -7,9 +7,13 @@
 //  - the mic can ask "is Sling talking right now?" and drop its own echo,
 //  - the "chotu" attention window survives the grid → OrderScreen voice handoff.
 import { speakLine } from '../api/brain.js';
+import { notifyNativeSpeaking } from './chotuNative.js';
 
 const DUP_MS = 2500;             // same line twice within this window → speak once
 const TTS_TAIL_MS = 400;         // grace after audio ends (room echo / VAD lag)
+// What we claim a line runs for before its metadata loads. Long enough to cover
+// the gap, short enough that a stuck clip cannot hold "table 4 ready" back.
+const SPEAKING_GUESS_MS = 2500;
 const TTS_ATTENTION_MS = 12000;  // Sling spoke → expect an answer (variant/punch/upsell "haan")
 const WAKE_ATTENTION_MS = 22000; // "chotu …" → the conversation stays open this long
 
@@ -50,6 +54,18 @@ function playNow(b64) {
     speakingUntil = Infinity;
     a.addEventListener('ended', done);
     a.addEventListener('error', done);
+    // F2 (#179): inside the Chotu app, tell the native layer we are talking so
+    // routine whispers defer. Reported twice on purpose — immediately with a
+    // conservative guess, because `duration` is not known until metadata loads
+    // and a whisper arriving in that gap would still talk over this line, then
+    // again with the real length. The server replaces the pending flush each
+    // time, so the second report simply corrects the first.
+    notifyNativeSpeaking(SPEAKING_GUESS_MS);
+    a.addEventListener('loadedmetadata', () => {
+      if (audioEl !== a) return; // interrupted
+      const ms = a.duration * 1000;
+      if (Number.isFinite(ms) && ms > 0) notifyNativeSpeaking(ms + TTS_TAIL_MS);
+    });
     a.play().catch(done);
   } catch { speakingUntil = Date.now(); }
 }

@@ -123,3 +123,96 @@ describe('voice prefs on register', () => {
     assert.deepEqual(socket.sent.at(-1), ['voice:prefs', { output: 'auto' }]);
   });
 });
+
+function fakeSpeaking() {
+  return {
+    marked: [], flushed: [],
+    markSpeaking(staffId, forMs) { this.marked.push([staffId, forMs]); },
+    async flushDeferred(staffId) { this.flushed.push(staffId); return 0; },
+  };
+}
+
+/**
+ * F2 (#179). whisper.service.js has had the deferral rule — speakingUntil,
+ * isSpeaking, markSpeaking, the deferred queue — since the start, and nothing
+ * ever called it. The Android half was finished too: ChotuBridge.setSpeaking →
+ * ChotuService.reportSpeaking → SocketIoClient emits `voice:speaking`. This is
+ * the missing middle.
+ */
+describe('voice:speaking (F2 — the deferral wire)', () => {
+  const attach = (socket, speaking) =>
+    attachVoiceSession(socket, { staffId: 's1', restaurantId: 'r1', sessions: fakeStore(), speaking });
+
+  it('marks the person as speaking for the window the device reports', async () => {
+    const socket = fakeSocket(); const speaking = fakeSpeaking();
+    attach(socket, speaking);
+    await socket.fire('voice:speaking', { forMs: 1200 });
+    assert.deepEqual(speaking.marked, [['s1', 1200]]);
+  });
+
+  it('flushes what was deferred once the window is over, not before', async () => {
+    const socket = fakeSocket(); const speaking = fakeSpeaking();
+    const timers = [];
+    attachVoiceSession(socket, {
+      staffId: 's1', restaurantId: 'r1', sessions: fakeStore(), speaking,
+      setTimer: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
+      clearTimer: () => {},
+    });
+    await socket.fire('voice:speaking', { forMs: 1200 });
+    assert.deepEqual(speaking.flushed, [], 'nothing flushed while still speaking');
+    assert.equal(timers.length, 1);
+    // Past the window, not on its edge: isSpeaking compares speakingUntil to now,
+    // so flushing exactly at the boundary would see the person still speaking and
+    // the queue would sit there until the next whisper.
+    assert.ok(timers[0].ms > 1200, 'flush is scheduled after the window, not on it');
+    await timers[0].fn();
+    assert.deepEqual(speaking.flushed, ['s1']);
+  });
+
+  it('a second clip replaces the pending flush instead of stacking one per clip', async () => {
+    const socket = fakeSocket(); const speaking = fakeSpeaking();
+    const timers = []; let cleared = 0;
+    attachVoiceSession(socket, {
+      staffId: 's1', restaurantId: 'r1', sessions: fakeStore(), speaking,
+      setTimer: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
+      clearTimer: () => { cleared += 1; },
+    });
+    await socket.fire('voice:speaking', { forMs: 400 });
+    await socket.fire('voice:speaking', { forMs: 900 });
+    assert.equal(cleared, 1, 'the first flush was cancelled');
+    assert.equal(timers.length, 2);
+  });
+
+  // A deferral longer than a breath is worse than an overlap: "table 4 ready"
+  // waiting ten seconds is food going cold, and the device could report anything.
+  it('caps an absurd window rather than muting Chotu', async () => {
+    const socket = fakeSocket(); const speaking = fakeSpeaking();
+    attach(socket, speaking);
+    await socket.fire('voice:speaking', { forMs: 60 * 60 * 1000 });
+    assert.equal(speaking.marked[0][1], 8000);
+  });
+
+  it('ignores a window that is not a usable number', async () => {
+    const socket = fakeSocket(); const speaking = fakeSpeaking();
+    attach(socket, speaking);
+    await socket.fire('voice:speaking', { forMs: 'soon' });
+    await socket.fire('voice:speaking', {});
+    await socket.fire('voice:speaking', { forMs: -5 });
+    assert.deepEqual(speaking.marked, []);
+  });
+
+  // The device says so when it finishes early — a clip shorter than it guessed.
+  it('a zero window ends the turn and flushes immediately', async () => {
+    const socket = fakeSocket(); const speaking = fakeSpeaking();
+    attach(socket, speaking);
+    await socket.fire('voice:speaking', { forMs: 0 });
+    assert.deepEqual(speaking.marked, [['s1', 0]]);
+    assert.deepEqual(speaking.flushed, ['s1']);
+  });
+
+  it('does nothing at all when no speaking service is injected', async () => {
+    const socket = fakeSocket();
+    attachVoiceSession(socket, { staffId: 's1', restaurantId: 'r1', sessions: fakeStore() });
+    await socket.fire('voice:speaking', { forMs: 500 });
+  });
+});

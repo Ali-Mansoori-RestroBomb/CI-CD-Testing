@@ -40,6 +40,30 @@ export function notifyNativeSession(user, win = typeof window !== 'undefined' ? 
   }
 }
 
+/**
+ * Tell the native layer how long the line now playing runs, so routine whispers
+ * wait instead of landing on top of it. The deferral itself is the server's
+ * (whisper.service.js); this is only the report.
+ *
+ * `ChotuBridge.setSpeaking` accepts 1..60_000 and silently drops anything else,
+ * so an out-of-range value would look like it worked and do nothing — clamp
+ * rather than hand it something it will discard.
+ *
+ * @returns {boolean} true when the app was actually told.
+ */
+export function notifyNativeSpeaking(forMs, win = typeof window !== 'undefined' ? window : undefined) {
+  const bridge = win?.Chotu;
+  if (!bridge || typeof bridge.setSpeaking !== 'function') return false;
+  const ms = Number(forMs);
+  if (!Number.isFinite(ms)) return false;
+  try {
+    bridge.setSpeaking(Math.min(60_000, Math.max(1, Math.ceil(ms))));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** True inside the Chotu Android app. */
 export function inChotuApp(win = typeof window !== 'undefined' ? window : undefined) {
   return !!win?.Chotu;

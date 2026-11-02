@@ -1,3 +1,4 @@
+import { guestWindowFor } from '../services/voice/guest/guestWindow.js';
 import { randomUUID } from 'node:crypto';
 import { parseTurnRequest, buildTurnResponse } from '../services/voice/turnContract.js';
 import { routeUtterance } from '../services/voice/voiceRouter.js';
@@ -27,7 +28,7 @@ export function makePosVoiceTurnController({
 }) {
   const fail = (res, err) => res.status(err.status).json({ error: err.message, code: err.code });
 
-  async function runTurn(req, { deviceId, audio, transcript: heard, turnId }) {
+  async function runTurn(req, { deviceId, audio, transcript: heard, turnId, restaurant = null }) {
     const restaurantId = req.params.restaurantId;
     let transcript = heard;
     if (transcript === null) {
@@ -70,7 +71,14 @@ export function makePosVoiceTurnController({
         await logMiss(restaurantId, { surface, transcript, ...m }).catch(() => {});
       }
     }
-    return answer(out.say, out.draft);
+    const response = await answer(out.say, out.draft);
+    // F6 (#176): the table actually opened → the phone opens its guest window.
+    const opened = out.say.find((l) => l.lineId === 'draft_table_opened');
+    const guestWindow = opened
+      ? guestWindowFor({ enabled: restaurant?.flags?.posVoiceGuestAssist === true, table: opened.params?.tableNumber })
+      : null;
+    if (guestWindow) response.guestWindow = guestWindow;
+    return response;
   }
 
   async function postTurn(req, res, next) {
@@ -111,7 +119,7 @@ export function makePosVoiceTurnController({
 
       let response;
       try {
-        response = await runTurn(req, { ...parsed, turnId });
+        response = await runTurn(req, { ...parsed, turnId, restaurant });
       } catch (err) {
         // Nothing to replay: let a retry with the same id run fresh. Safe even if
         // a punch got through before the throw — the draft is then no longer
