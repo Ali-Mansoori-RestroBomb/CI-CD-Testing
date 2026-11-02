@@ -26,6 +26,7 @@ const toEntry = (d) => (d ? {
   seq: d.seq,
   enqueuedAt: d.enqueuedAt ?? null,
   startedAt: d.startedAt ?? null,
+  pausedAt: d.pausedAt ?? null,
   closedAt: d.closedAt ?? null,
 } : null);
 
@@ -63,6 +64,31 @@ export function createChefQueueStore(Model = ChefQueueEntry) {
         throw err;
       }
     },
+async pauseOne({ orderId, stationName }, pausedAt) {
+  return toEntry(await Model.findOneAndUpdate(
+    {
+      orderId,
+      stationName,
+      state: 'in_progress',
+      pausedAt: null,
+    },
+    { $set: { pausedAt } },
+    { new: true },
+  ).lean());
+},
+
+async resumeOne({ orderId, stationName }) {
+  return toEntry(await Model.findOneAndUpdate(
+    {
+      orderId,
+      stationName,
+      state: 'in_progress',
+      pausedAt: { $ne: null },
+    },
+    { $set: { pausedAt: null } },
+    { new: true },
+  ).lean());
+},
 
     async closeOne({ orderId, stationName }, outcome, closedAt) {
       return toEntry(await Model.findOneAndUpdate(
