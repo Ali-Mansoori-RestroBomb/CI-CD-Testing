@@ -127,6 +127,17 @@ function validateGoalInput(input, { partial = false } = {}) {
     result.params = {};
   }
 
+  // recomputeGoalProgress skips these silently, so they would sit at 0 forever.
+  if (!partial && result.type === 'revenue' && !(result.target > 0)) {
+    throw new GoalServiceError('A revenue goal needs a target above zero');
+  }
+  if (result.type === 'weak_period' && result.params) {
+    const { weekday } = result.params;
+    if (!Number.isInteger(weekday) || weekday < 0 || weekday > 6) {
+      throw new GoalServiceError('A weak-period goal needs a weekday (0-6, 0 = Sunday)');
+    }
+  }
+
   return result;
 }
 

@@ -29,13 +29,9 @@ const TAB_REGISTRY = [
     desc: 'AI-generated daily business report with revenue, orders, and action items.',
     endpoint: (rid) => `/restaurants/${rid}/brain/pulse`,
     Panel: PulsePanelFull },
-    {
-  id: 'goals',
-  label: 'Goals',
-  group: 'Today',
-  desc: 'Create and track up to three Chotu goals.',
-  inline: true,
-},
+  { id: 'goals', label: 'Goals', group: 'Today', ownerChotuOnly: true,
+    desc: 'Create and track up to three Chotu goals.',
+    inline: true },
   { id: 'ask', label: 'Ask', group: 'Today', feature: 'brainAsk',
     desc: 'Natural language queries about your restaurant operations.',
     inline: true },
@@ -98,9 +94,22 @@ export default function BrainPage() {
       .finally(() => setLoadingRestaurant(false));
   }, [restaurantId]);
 
+  // Ask the server, not a second copy of the tier rule. No flag means no request
+  // and no tab: a store with Chotu off must not see anything change.
+  const [goalsAllowed, setGoalsAllowed] = useState(false);
+  const canAskTier = user?.role === 'owner' && restaurant?.flags?.chotuNotes === true;
+  useEffect(() => {
+    if (!canAskTier) return;
+    api.get(`/restaurants/${restaurantId}/chotu/tier`)
+      .then((r) => setGoalsAllowed(r.data?.tier === 'full'))
+      .catch(() => setGoalsAllowed(false));
+  }, [canAskTier, restaurantId]);
+
   const tabBarTabs = useMemo(
-    () => TAB_REGISTRY.map(({ id, label, group }) => ({ id, label, group })),
-    []
+    () => TAB_REGISTRY
+      .filter((t) => !t.ownerChotuOnly || goalsAllowed)
+      .map(({ id, label, group }) => ({ id, label, group })),
+    [goalsAllowed]
   );
 
   const activeEntry = TAB_REGISTRY.find((t) => t.id === activeTab);
@@ -129,26 +138,19 @@ export default function BrainPage() {
       <BrainTabBar tabs={tabBarTabs} activeTab={activeTab} onTabChange={setActiveTab} />
 
       <div className="flex-1 overflow-y-auto p-4 md:p-6">
-{activeTab === 'goals' ? (
-  user?.role === 'owner' ? (
-    <ChotuGoalsPanel restaurantId={restaurantId} />
-  ) : (
-    <p className="p-4 text-sm text-gray-600">
-      Goals are available to the restaurant owner only.
-    </p>
-  )
-) : !featureAllowed ? (
-  <BrainUpgradePrompt
-    featureLabel={activeEntry?.label || activeTab}
-    featureDescription={activeEntry?.desc || ''}
-  />
-) : activeEntry?.inline ? (
-  <div className="h-[calc(100vh-220px)]">
-    <BrainAskInline restaurantId={restaurantId} />
-  </div>
-) : (
-  <BrainSectionPanel
-
+        {activeTab === 'goals' && goalsAllowed ? (
+          <ChotuGoalsPanel restaurantId={restaurantId} />
+        ) : !featureAllowed ? (
+          <BrainUpgradePrompt
+            featureLabel={activeEntry?.label || activeTab}
+            featureDescription={activeEntry?.desc || ''}
+          />
+        ) : activeEntry?.inline ? (
+          <div className="h-[calc(100vh-220px)]">
+            <BrainAskInline restaurantId={restaurantId} />
+          </div>
+        ) : (
+          <BrainSectionPanel
             key={activeTab}
             active
             loadFn={makeLoadFn(activeEntry)}

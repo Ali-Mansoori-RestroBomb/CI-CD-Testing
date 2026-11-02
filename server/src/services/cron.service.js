@@ -1605,9 +1605,15 @@ export function startChotuGoalProgressCron() {
       const { default: ChotuGoal } = await import('../models/ChotuGoal.js');
       const { recomputeGoalProgress } = await import('./chotu/goalProgress.service.js');
 
-      const restaurantIds = await ChotuGoal.distinct('restaurantId', {
+      const { default: Restaurant } = await import('../models/Restaurant.js');
+      const { chotuTier } = await import('./chotu/tier.js');
+
+      const withGoals = await ChotuGoal.distinct('restaurantId', {
         status: 'active',
       });
+      // Same gate as the routes: a store switched off keeps its goals but costs no work.
+      const stores = await Restaurant.find({ _id: { $in: withGoals } }).select('flags plan settings').lean();
+      const restaurantIds = stores.filter((r) => chotuTier(r) === 'full').map((r) => r._id);
 
       for (const restaurantId of restaurantIds) {
         try {

@@ -2,6 +2,7 @@ import { NOTE_STATUSES, NOTE_LANGS } from '../models/ChotuNote.js';
 import ChotuPrefs, { PREF_VOLUMES } from '../models/ChotuPrefs.js';
 import * as notes from '../services/chotu/notes.service.js';
 import * as goals from '../services/chotu/goals.service.js';
+
 // Chotu notes. B1.3 adds the notes API here; the tier probe comes first so the
 // client can decide what to render before it asks for anything else.
 
@@ -46,7 +47,10 @@ export function snooze(req, res, next) {
 /** GET /chotu/today — one payload for the notebook. */
 export async function getToday(req, res, next) {
   try {
-    res.json(await notes.buildToday({ restaurant: req.chotuRestaurant, staffId: req.user.id, tier: req.chotuTier }));
+    const today = await notes.buildToday({ restaurant: req.chotuRestaurant, staffId: req.user.id, tier: req.chotuTier });
+    // Goals are owner-only (B7.3); /today is also open to managers.
+    if (req.user.role !== 'owner') today.goals = [];
+    res.json(today);
   } catch (err) { next(err); }
 }
 
@@ -131,10 +135,11 @@ export async function listGoals(req, res, next) {
 /** POST /chotu/goals — create an owner goal. */
 export async function createGoal(req, res, next) {
   try {
+    // Body first: the outlet and author come from the URL and the token, never the request.
     const goal = await goals.createGoal({
+      ...req.body,
       restaurantId: req.params.restaurantId,
       createdBy: req.user.id,
-      ...req.body,
     });
 
     return res.status(201).json({ goal });
@@ -151,9 +156,9 @@ export async function createGoal(req, res, next) {
 export async function updateGoal(req, res, next) {
   try {
     const goal = await goals.updateGoal({
+      ...req.body,
       restaurantId: req.params.restaurantId,
       goalId: req.params.id,
-      ...req.body,
     });
 
     if (!goal) {
