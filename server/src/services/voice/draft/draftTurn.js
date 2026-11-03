@@ -24,6 +24,11 @@ import { spokenDishName } from '../lines.js';
  *   newLineId?: () => string,
  * }} deps
  */
+const CANCEL_ANSWER_MS = 30 * 1000;
+const cancelPending = (draft) => draft.cancelAskedAt && Date.now() - new Date(draft.cancelAskedAt).getTime() < CANCEL_ANSWER_MS;
+const YES_REPLY = /\b(haan|ha|haa|han|haanji|hanji|ji|ok|okay|yes|pakka|theek|thik|sahi|done|bilkul|chalega)\b/;
+const NO_REPLY = /\b(nahi|nahin|nai|no|mat)\b|^na\b/;
+
 // These end an order for good, so they are only ever heard from the device holding it.
 const FINAL_INTENTS = new Set(['punch', 'cancel_order']);
 
@@ -143,7 +148,22 @@ export function makeDraftTurn({ store, loadMenu, findTable, punch, newLineId = r
       say.splice(at, 0, { lineId: 'draft_line_added', params: { items: added, tail: (draft.rev || 1) - 1 } });
     }
 
+    const cancelDraft = async () => {
+      await store.abandon(draft);
+      draft = null;
+      say.push({ lineId: 'draft_cancelled' });
+    };
+
     async function handle(r) {
+      // The turn straight after "poora order cancel karun?" answers it. Anything else
+      // moves on, so a stray yes later cannot cancel the order.
+      if (draft && cancelPending(draft)) {
+        const saidAgain = r.intent === 'cancel_order' || (r.intent === 'remove_item' && r.target === 'last');
+        const saidYes = r.kind === 'reply' && YES_REPLY.test(r.text) && !NO_REPLY.test(r.text);
+        if (saidAgain || saidYes) { await cancelDraft(); return; }
+        draft = await store.setCancelAsked(draft, null);
+        if (r.kind === 'reply') { say.push({ lineId: 'draft_cancel_kept', params: { tableNumber: draft.tableNumber } }); return; }
+      }
       if (r.kind !== 'command') { say.push({ lineId: 'ack_not_understood' }); return; }
 
       switch (r.intent) {
@@ -253,10 +273,24 @@ export function makeDraftTurn({ store, loadMenu, findTable, punch, newLineId = r
         }
 
         case 'cancel_order': {
+          // Naming a table is a check as well as a word: a captain cancelling table 4
+          // must not lose table 7's order because that is the draft this device holds.
+          if (r.table != null && !draft) {
+            say.push({ lineId: 'draft_cancel_no_order', params: { tableNumber: r.table } });
+            return;
+          }
           if (!needDraft()) return;
-          await store.abandon(draft);
-          draft = null;
-          say.push({ lineId: 'draft_cancelled' });
+          if (r.table != null && Number(r.table) !== Number(draft.tableNumber)) {
+            say.push({ lineId: 'draft_cancel_other_table', params: { tableNumber: r.table, heldTable: draft.tableNumber } });
+            return;
+          }
+          // Nothing on it, nothing to lose, so nothing to ask.
+          if (draft.lines.length) {
+            draft = await store.setCancelAsked(draft, new Date());
+            say.push({ lineId: 'draft_cancel_ask', params: { tableNumber: draft.tableNumber } });
+            return;
+          }
+          await cancelDraft();
           return;
         }
 

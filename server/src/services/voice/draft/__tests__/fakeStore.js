@@ -38,6 +38,11 @@ export function makeFakeStore() {
       d.rev += 1;
       return clone(d);
     },
+    async setCancelAsked(draft, at) {
+      const d = find(draft._id);
+      d.cancelAskedAt = at;
+      return clone(d);
+    },
     async abandon(draft) { Object.assign(find(draft._id), { active: false, status: 'abandoned' }); },
     async beginPunch(draft) {
       const d = find(draft._id);

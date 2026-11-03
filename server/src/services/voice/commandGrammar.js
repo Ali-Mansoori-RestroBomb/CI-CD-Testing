@@ -188,6 +188,27 @@ function findTableNumber(toks) {
 // mean "wipe the cart", not "remove one line".
 const FULL_ORDER_WORDS = new Set(['poora', 'pura', 'puura', 'pooora', 'saara', 'sara', 'saari', 'sab', 'sabkuch', 'complete', 'entire', 'whole']);
 const CANCEL_VERBS = new Set(['cancel', 'hata', 'hatao', 'nikaal', 'nikal', 'clear', 'khaali', 'delete', 'remove']);
+// Words around a cancel that add nothing: "table 4 ka ye order cancel kar do".
+const AROUND_CANCEL = new Set(['pe', 'par', 'per', 'ka', 'ki', 'ke', 'mein', 'me', 'ye', 'yeh', 'is', 'iss', 'wala', 'mera', 'hamara', 'karo', 'kar', 'do', 'de', 'dena']);
+
+/**
+ * Is "order", or a table, the only thing being cancelled? "order cancel karo" is the
+ * natural way to say it, but parsed as a dish called "order" and did nothing, and
+ * "table 4 cancel karo" opened the table instead. Naming a dish leaves it a remove.
+ */
+function namesOnlyTheOrder(toks) {
+  const tableAt = toks.findIndex((t) => t === 'table' || t === 'spot');
+  const hasTable = findTableNumber(toks) != null;
+  const rest = toks.filter((t, i) => {
+    if (CANCEL_VERBS.has(t) || AROUND_CANCEL.has(t)) return false;
+    if (!hasTable || tableAt < 0) return true;
+    // The table's own words: "table", any "no/number", and the number itself.
+    return !(i >= tableAt && i <= tableAt + 2 && (i === tableAt || SPOT_NO_FILLERS_M.has(t) || asQty(t) != null));
+  });
+  if (rest.length === 0) return hasTable;
+  return rest.length === 1 && (rest[0] === 'order' || rest[0] === 'orders');
+}
+
 // Bare "remove the last thing" phrasings (no item named) → remove the last-added line.
 const BARE_REMOVE = new Set([
   'cancel', 'cancel karo', 'cancel kar do', 'hata do', 'hatao', 'hata de',
@@ -412,7 +433,10 @@ export function matchCommand(transcript, { surface = 'kitchen' } = {}) {
     const hasCancelVerb = ftoks.some((t) => CANCEL_VERBS.has(t)) || endsWithSeq(ftoks, ['hata', 'do']);
     const hasFullCue = ftoks.some((t) => FULL_ORDER_WORDS.has(t));
     const cartClear = indexOfSeq(ftoks, ['cart', 'clear']) >= 0 || indexOfSeq(ftoks, ['cart', 'khaali']) >= 0;
-    if ((hasFullCue && hasCancelVerb) || cartClear) return { intent: 'cancel_order' };
+    if ((hasFullCue && hasCancelVerb) || cartClear || (hasCancelVerb && namesOnlyTheOrder(ftoks))) {
+      const cancelTable = findTableNumber(ftoks);
+      return { intent: 'cancel_order', ...(cancelTable != null ? { table: cancelTable } : {}) };
+    }
     // Apply an offer by name. Requires an offer/discount noun, or an unambiguous "apply"
     // tail — otherwise "laga do" is a punch, not an offer.
     const endsApply = endsWithSeq(ftoks, ['apply', 'kar', 'do']) || endsWithSeq(ftoks, ['apply', 'karo']) || ftoks[ftoks.length - 1] === 'apply';

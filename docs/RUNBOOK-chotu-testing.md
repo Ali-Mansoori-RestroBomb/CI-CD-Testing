@@ -46,7 +46,7 @@ cd client && npx vitest run src/services/__tests__/
 - The full `npm run test:node` takes **~25 minutes and prints nothing until the end**, so it
   looks wedged when it is fine. It passed on 2026-10-16 (484 suites, exit 0), but a run can
   also genuinely hang on open handles (one sat for 45 minutes on 2026-10-28). Use
-  `node --test --test-force-exit --test-timeout=30000 ...` and check the exit code and
+  `node --test --test-timeout=30000 ...` and check the exit code and
   `^not ok`, not just the summary.
 - Running `src/scripts` in the same pass as other directories produces **~15 bogus
   failures** — `Instance failed to start`, which is parallel mongodb-memory-server
@@ -180,6 +180,8 @@ a *second* app beside Chotu and the phone would never update. Set
 `CHOTU_ANDROID_VERSION` / `CHOTU_ANDROID_URL` at deploy to publish a build.
 
 ---
+
+> **Do not add `--test-force-exit` to these commands.** It exits early and reports only part of a file: `draftTurn.test.js` showed 1 test with it and 39 without, all "passing". Use `--test-timeout` if a file might hang.
 
 ## 5. See the Chotu face on the bubble
 
