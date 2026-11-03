@@ -51,6 +51,7 @@ test('floor: open_table, open_counter, order-ish guidance and the number jump', 
   assert.deepEqual(decideGlobalVoice({ role: 'captain', action: { action: 'open_table', table: 4, then: { action: 'add_line' } } }), { type: 'open_table', table: 4, then: { action: 'add_line' } });
   assert.deepEqual(decideGlobalVoice({ role: 'captain', action: { action: 'open_counter' } }), { type: 'open_counter' });
   assert.deepEqual(decideGlobalVoice({ role: 'captain', action: { action: 'add_line' } }), { type: 'speak', text: LINES.openTableFirst });
+  // #267: no "Ye Fast POS pe dikhta hai" redirect — ask which table.
   assert.deepEqual(decideGlobalVoice({ role: 'owner', action: { action: 'speak_total' } }), { type: 'speak', text: LINES.whichTable });
   assert.equal(decideGlobalVoice({ role: 'captain', action: { action: 'none' }, transcript: 'table 7' }).type, 'open_table');
 });
@@ -91,8 +92,25 @@ test('floor: "order cancel karo" away from a table asks for the table first (#27
   assert.deepEqual(decideGlobalVoice({ role: 'captain', action: { action: 'cancel_order' } }), { type: 'speak', text: LINES.openTableFirst });
 });
 
-test('not heard is said aloud, to a chef too', () => {
+test('#267 an unheard clip is asked again, not answered with a table nudge', () => {
+  assert.deepEqual(
+    decideGlobalVoice({ role: 'captain', action: { action: 'clarify', reason: 'not_heard', text: 'Phir se boliye.' } }),
+    { type: 'speak', text: 'Phir se boliye.' },
+  );
+  assert.deepEqual(
+    decideGlobalVoice({ role: 'captain', action: { action: 'clarify', reason: 'ambiguous_item' } }),
+    { type: 'speak', text: LINES.openTableFirst },
+  );
+});
+
+test('#267 a table read answered by the server is spoken off the POS', () => {
+  assert.deepEqual(
+    decideGlobalVoice({ role: 'manager', action: { action: 'speak', text: 'Table 4 ka bill ₹540 hai.', reason: 'table_read' } }),
+    { type: 'speak', text: 'Table 4 ka bill ₹540 hai.' },
+  );
+});
+
+test('not heard is said aloud to a chef too', () => {
   const action = { action: 'clarify', reason: 'not_heard', text: 'phir boliye' };
-  assert.deepEqual(decideGlobalVoice({ role: 'captain', action }), { type: 'speak', text: 'phir boliye' });
   assert.deepEqual(decideGlobalVoice({ role: 'kitchen', action }), { type: 'speak', text: 'phir boliye' });
 });
