@@ -84,6 +84,9 @@ export const LINES = {
 
   // A draft followed its person to this device: say which table the words land on.
   draft_table_moved: { device: false, fallback: 'ack_ok', text: (p) => `Table ${p.tableNumber} ka order.` },
+  // A permitted question answered from the app's own numbers. Live TTS, with the
+  // bundled ack as the fallback; the text still goes back with it for the screen.
+  chotu_answer: { device: false, fallback: 'ack_not_understood', text: (p) => p.text },
 
   // F6 (#176): what to suggest for what the GUEST asked the captain. Live TTS —
   // dish names — with the bundled ack as the fallback when TTS is down.

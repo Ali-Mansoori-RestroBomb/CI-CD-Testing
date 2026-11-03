@@ -16,7 +16,7 @@ import { decideIntent } from '../services/chotu/scope.js';
  * cart/punch handlers. Misses/ambiguities are logged for the per-restaurant learning
  * loop. TTS-out is NOT here — it reuses the Sling floor bubble's speakLine (POST /floor/voice/speak).
  */
-export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMiss, llm = null, promoter = null, dialogReply = null, scopeGate = null }) {
+export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMiss, llm = null, promoter = null, dialogReply = null, scopeGate = null, askAnswerer = null }) {
   // C3: the speaker's role picks the grammar. The endpoint's own surface is only
   // the fallback for a role C3 does not name (a custom role).
   const speakerSurface = (req) => surfaceForRole(req.user?.role, { fallback: 'floor' });
@@ -27,6 +27,20 @@ export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMi
       return false;
     }
     return true;
+  }
+
+  // The Brain's own routes are owner-or-manager: anyone else would get a 403 for
+  // asking something they are allowed to know, so they hear this instead.
+  const BRAIN_ROLES = new Set(['owner', 'manager']);
+  async function answerPermittedAsk(req, transcript, ask) {
+    const text = askAnswerer
+      ? await askAnswerer.answer({ restaurantId: req.params.restaurantId, ask, transcript }).catch((err) => {
+        console.error('[pos-voice] ask answer failed:', err.message);
+        return null;
+      })
+      : null;
+    if (text) return text;
+    return BRAIN_ROLES.has(req.user?.role) ? null : 'Iska jawab abhi mere paas nahi hai.';
   }
 
   async function postUtterance(req, res, next) {
@@ -60,15 +74,25 @@ export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMi
       // what the app shows this person is refused with a spoken redirect, and
       // audited — the answer is never computed.
       let scope = null;
+      let askAllowed = null;
       if (scopeGate) {
         const gated = await scopeGate.check(req, { transcript, route });
         scope = gated.scope;
+        askAllowed = gated.ask || null;
         if (gated.refusal) {
           const text = gated.refusal.speak;
           return res.json({ transcript, kind: 'refused', speak: text, action: { action: 'speak', text, reason: 'out_of_scope' } });
         }
       }
       const inScope = (intent) => !scope || decideIntent(scope, intent).allowed;
+
+      // A permitted question gets an answer, not a dish on the cart. What this cannot
+      // answer from the app's own numbers goes to the Brain for those who may ask it.
+      if (askAllowed) {
+        const text = await answerPermittedAsk(req, transcript, askAllowed);
+        if (text) return res.json({ transcript, kind: 'answer', speak: text, action: { action: 'speak', text, reason: 'ask' } });
+        return res.json({ transcript, kind: 'question', question: transcript, action: { action: 'none', reason: 'ask' } });
+      }
 
       // "Table 4 ka order kahan hai" — answered here rather than dispatched as an
       // action, because it changes nothing. Saves the captain the walk to the pass,

@@ -26,6 +26,7 @@ export function makePosVoiceTurnController({
   speak,
   scopeGate = null,
   dialogReply = null,
+  askAnswerer = null,
   logMiss = null,
   newTurnId = randomUUID,
 }) {
@@ -74,6 +75,14 @@ export function makePosVoiceTurnController({
     if (scopeGate) {
       const gated = await scopeGate.check(req, { transcript: said, route });
       if (gated.refusal) return answer([{ lineId: 'floor_scope_refusal', params: gated.refusal.decision }]);
+      // A permitted question is answered and never reaches the draft: "aaj kitna sale
+      // hua" parses as a dish, and the draft would hear it as one.
+      if (gated.ask) {
+        const text = askAnswerer
+          ? await askAnswerer.answer({ restaurantId, ask: gated.ask, transcript }).catch(() => null)
+          : null;
+        return answer([{ lineId: 'chotu_answer', params: { text: text || 'Iska jawab abhi mere paas nahi hai.' } }]);
+      }
     }
 
     const out = await draftTurn.apply({

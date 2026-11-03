@@ -64,6 +64,10 @@ export default function GlobalVoiceMic({ restaurant, onQuestion }) {
         playEarcon(880, 120);
         speak('Haan boliye');
         break;
+      // Server-decided: an answer to a permitted question, or a C9 refusal.
+      case 'speak':
+        speak(action.text || '');
+        break;
       case 'open_table':
         jumpToTable(action.table, action.then || null);
         break;
@@ -81,6 +85,8 @@ export default function GlobalVoiceMic({ restaurant, onQuestion }) {
         speak('Ye Fast POS pe dikhta hai — table kholiye');
         break;
       default: {
+        // A question, however it is worded, is not a table number.
+        if (action.reason === 'ask' || action.reason === 'out_of_scope') break;
         const n = numberFromSpeech(transcript);
         if (n != null) jumpToTable(n, null);
         break;

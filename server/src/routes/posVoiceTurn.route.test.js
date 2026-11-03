@@ -177,6 +177,19 @@ describe('POST /restaurants/:rid/pos/voice/turn', () => {
       const res = await turn('paneer tikka');
       assert.deepEqual(res.body.draft.lines.map((l) => l.name), ['Paneer Tikka']);
     });
+  test('#264 bug 3: a table that already has an order takes another by voice, in the same session', async () => {
+    for (const t of ['table number char chalu kar do', 'paneer tikka', 'punch kar do']) {
+      assert.equal((await turn(t)).status, 200, t);
+    }
+    for (const t of ['table number char chalu kar do', 'char naan', 'punch kar do']) {
+      const res = await turn(t);
+      assert.equal(res.status, 200, `${t}: ${JSON.stringify(res.body)}`);
+    }
+    const orders = await Order.find({ restaurantId: restaurant._id }).sort({ createdAt: 1 }).lean();
+    assert.equal(orders.length, 2, 'the second round is its own order, and the first is not touched');
+    assert.equal(String(orders[0].sessionId), String(orders[1].sessionId), 'both rounds are on one running table session');
+    assert.equal(orders[0].items[0].name, 'Paneer Tikka');
+    assert.equal(orders[1].items[0].name, 'Naan');
   });
 
   test('done when: four spoken turns make one correct order, with one ack per line', async () => {

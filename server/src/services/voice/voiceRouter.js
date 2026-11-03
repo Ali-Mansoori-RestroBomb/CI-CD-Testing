@@ -4,6 +4,7 @@
  * tries the deterministic command grammar first.
  *
  * Returns one of:
+ *   { kind: 'reply', text }         -> a bare yes/no, for the screen's own pending question
  *   { kind: 'command', intent }     -> dispatch via intentToAction
  *   { kind: 'question', question }  -> forward to the brain `ask` endpoint (existing
  *                                      "Ask your restaurant" flow) via brainClient
@@ -43,9 +44,20 @@ function normalize(transcript) {
     .trim();
 }
 
+// A yes or no on its own, however it is padded. On the floor everything unmatched
+// becomes a dish to add, and the resolver is forgiving by design: "haan" came back as
+// Naan and "sahi hai" as Shahi Paneer. Nobody orders by saying "haan".
+const REPLY_WORDS = new Set([
+  'haan', 'ha', 'haa', 'han', 'haanji', 'hanji', 'ji', 'ok', 'okay', 'yes', 'pakka', 'theek', 'thik', 'sahi', 'hai', 'done',
+  'bilkul', 'achha', 'acha', 'accha', 'chalega', 'hmm', 'hm', 'na', 'nahi', 'nahin', 'nai', 'no',
+  'bhai', 'bhaiya', 'yaar', 'boss', 'sir', 'madam', 'chotu', 'chhotu', 'please',
+]);
+const isBareReply = (text) => text.split(' ').every((w) => REPLY_WORDS.has(w) || /^h+m+$/.test(w));
+
 export function routeUtterance(transcript, { surface = 'kitchen' } = {}) {
   const text = normalize(transcript);
   if (!text) return { kind: 'none' };
+  if (surface === 'floor' && isBareReply(text)) return { kind: 'reply', text };
 
   // Spine pre-checks, ahead of the command loops so a narrower reading wins.
   // "table 4 ka order kitna time" must not fall through to the generic order
