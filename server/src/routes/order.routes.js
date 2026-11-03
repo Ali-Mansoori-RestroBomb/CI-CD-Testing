@@ -8,6 +8,7 @@ import {
   requireRestaurantRole,
   requireOwnerOrManager,
   requirePosPunch,
+  requireVoiceSpeaker,
 } from '../middleware/auth.middleware.js';
 import { kdsScreenOr } from '../middleware/deviceAuth.middleware.js';
 import { requireActivePlan, requirePlanFeature } from '../middleware/planFeatures.js';
@@ -234,9 +235,11 @@ router.post(
 // The security boundary for money/kitchen is the underlying action route (/orders/manual,
 // settle) which the client calls — voice only returns an action to apply. TTS-out reuses
 // the Sling bubble's /floor/voice/speak, so there is no callout route here.
+// requireVoiceSpeaker, not requireOrdersTableMap: the kitchen speaks here too
+// (#265) — the controller gives a chef the kitchen grammar (C3).
 router.post(
   '/:restaurantId/pos/voice/utterance',
-  requireOrdersTableMap,
+  requireVoiceSpeaker,
   requireActivePlan,
   requirePlanFeature('posVoice'),
   express.raw({ type: 'audio/wav', limit: '2mb' }),
