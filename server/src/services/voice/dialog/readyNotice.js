@@ -2,6 +2,25 @@ import Restaurant from '../../../models/Restaurant.js';
 import StaffVoiceSession from '../../../models/StaffVoiceSession.js';
 import Staff from '../../../models/Staff.js';
 import { spokenOrderLabel } from './onOrderPunched.js';
+import { renderLine } from '../lines.js';
+import { hasPlanFeature } from '../../../config/plans.js';
+import { getIO } from '../../../sockets/io.js';
+import { restaurantRoom } from '../../../sockets/rooms.js';
+
+/** Web event: one order is ready — the app-wide Chotu picks the captain from it. */
+export const READY_NOTICE_EVENT = 'chotu:order_ready';
+
+/**
+ * Pure: is Chotu on for this store?
+ *
+ * #265: this used to be `flags.posVoiceSpine` alone. That flag rolls out the
+ * spine's QUESTIONS to the kitchen ("ready hai?"); it is off everywhere, the
+ * test store included. Telling the floor an order is ready is part of having
+ * Chotu at all, which is the posVoice plan feature — so either turns it on.
+ */
+export function chotuOnForReady(restaurant) {
+  return restaurant?.flags?.posVoiceSpine === true || hasPlanFeature(restaurant, 'posVoice');
+}
 
 /** Who serves the food. The kitchen made it; telling them it is ready is noise. */
 const FLOOR_ROLES = new Set(['owner', 'manager', 'supervisor', 'captain', 'cashier']);
@@ -55,14 +74,40 @@ export function readyNoticeWhisper(staffId, order) {
  * Tell the floor an order is ready. Fire-and-forget from every place an order
  * becomes ready (voice "ho gaya", a KDS tap, the cafe board, the course cron);
  * a notice that cannot be sent must never fail the status change itself.
+ *
+ * `io` and `spine` are injectable for tests; production resolves both lazily.
  */
-export async function announceReady(order, { readyBy = null } = {}) {
+export async function announceReady(order, { readyBy = null, io = null, spine = null } = {}) {
   try {
     if (!order?._id || !order.restaurantId) return;
     const restaurantId = String(order.restaurantId);
-    const r = await Restaurant.findById(restaurantId).select('flags.posVoiceSpine').lean();
-    if (!r?.flags?.posVoiceSpine) return;
+    const r = await Restaurant.findById(restaurantId)
+      .select('flags.posVoiceSpine plan settings.smartFeatures').lean();
+    if (!chotuOnForReady(r)) return;
 
+    const whisper = readyNoticeWhisper(null, order);
+    const punchedBy = order.punchedBy ? String(order.punchedBy) : null;
+
+    // The web app (#265). A captain running Chotu in the dashboard has no voice
+    // session, so the whisper below never reached them. Every staff screen that
+    // may see orders gets the notice; the client decides whether it is for the
+    // person looking at it (readyNoticeForViewer, client side) by the same rule
+    // as readyNoticeTargets: the captain who punched it, else the floor, never
+    // whoever marked it ready.
+    const sock = io || getIO();
+    if (sock) {
+      sock.to(restaurantRoom(restaurantId)).emit(READY_NOTICE_EVENT, {
+        orderId: String(order._id),
+        orderNumber: order.orderNumber || null,
+        label: whisper.params.label,
+        items: whisper.params.items,
+        text: renderLine('order_ready', whisper.params).text,
+        punchedBy,
+        readyBy: readyBy ? String(readyBy) : null,
+      });
+    }
+
+    // Chotu phones: a whisper into the earpiece of whoever should carry it.
     const sessions = await StaffVoiceSession.find({ restaurantId, disconnectedAt: null }).select('staffId').lean();
     if (!sessions.length) return;
     const ids = [...new Set(sessions.map((s) => String(s.staffId)))];
@@ -71,14 +116,17 @@ export async function announceReady(order, { readyBy = null } = {}) {
     // The owner has no Staff record; their id IS the restaurant's.
     const live = ids.map((id) => ({ staffId: id, role: id === restaurantId ? 'owner' : roleOf.get(id) || 'unknown' }));
 
-    const targets = readyNoticeTargets({ punchedBy: order.punchedBy ? String(order.punchedBy) : null, readyBy, live });
+    const targets = readyNoticeTargets({ punchedBy, readyBy, live });
     if (!targets.length) return;
 
-    const { getSpine } = await import('./spine.instance.js');
-    const spine = getSpine();
-    if (!spine) return;
+    let s = spine;
+    if (!s) {
+      const { getSpine } = await import('./spine.instance.js');
+      s = getSpine();
+    }
+    if (!s) return;
     for (const staffId of targets) {
-      await spine.whisperer.whisper(readyNoticeWhisper(staffId, order));
+      await s.whisperer.whisper(readyNoticeWhisper(staffId, order));
     }
   } catch (err) {
     console.error('[voice] ready notice failed:', err.message);
