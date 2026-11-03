@@ -11,15 +11,16 @@ import android.view.KeyEvent
  * if it misses in a loud kitchen, a captain can press instead of saying "Suno Chotu", with
  * the phone locked and in a pocket.
  *
- * A wired earpiece sends HEADSETHOOK; a Bluetooth one usually sends a play/pause key. The
- * first press only: holding the button repeats, and the release is not a second press.
+ * A wired earpiece sends HEADSETHOOK and a Bluetooth one usually sends PLAY_PAUSE. Plain
+ * PLAY and PAUSE are left out on purpose: earbuds send those by themselves when taken out
+ * or put back in, and a press here opens the mic to the order. If a real earpiece turns out
+ * to send them for its button, the log line in [HeadsetButton] names the key to add.
+ *
+ * The first press only: holding the button repeats, and the release is not a second press.
  */
 fun isPushToTalkKey(keyCode: Int, action: Int, repeatCount: Int): Boolean {
     if (action != KeyEvent.ACTION_DOWN || repeatCount != 0) return false
-    return keyCode == KeyEvent.KEYCODE_HEADSETHOOK ||
-        keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE ||
-        keyCode == KeyEvent.KEYCODE_MEDIA_PLAY ||
-        keyCode == KeyEvent.KEYCODE_MEDIA_PAUSE
+    return keyCode == KeyEvent.KEYCODE_HEADSETHOOK || keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
 }
 
 /**
@@ -33,7 +34,11 @@ class HeadsetButton(context: Context, onPress: () -> Unit) {
             override fun onMediaButtonEvent(mediaButtonIntent: Intent): Boolean {
                 @Suppress("DEPRECATION")
                 val event = mediaButtonIntent.getParcelableExtra<KeyEvent>(Intent.EXTRA_KEY_EVENT) ?: return false
-                if (isPushToTalkKey(event.keyCode, event.action, event.repeatCount)) onPress()
+                val counts = isPushToTalkKey(event.keyCode, event.action, event.repeatCount)
+                if (event.action == KeyEvent.ACTION_DOWN) {
+                    android.util.Log.i("ChotuHeadset", "${KeyEvent.keyCodeToString(event.keyCode)} repeat=${event.repeatCount} counts=$counts")
+                }
+                if (counts) onPress()
                 return true
             }
         })

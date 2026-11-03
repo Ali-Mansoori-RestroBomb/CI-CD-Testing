@@ -8,10 +8,7 @@ import org.junit.Test
 class HeadsetButtonTest {
     @Test
     fun aWiredOrBluetoothPressCounts() {
-        for (key in listOf(
-            KeyEvent.KEYCODE_HEADSETHOOK, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
-            KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE,
-        )) {
+        for (key in listOf(KeyEvent.KEYCODE_HEADSETHOOK, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)) {
             assertTrue("$key", isPushToTalkKey(key, KeyEvent.ACTION_DOWN, 0))
         }
     }
@@ -24,6 +21,12 @@ class HeadsetButtonTest {
     @Test
     fun holdingItDownIsOnePress() {
         assertFalse(isPushToTalkKey(KeyEvent.KEYCODE_HEADSETHOOK, KeyEvent.ACTION_DOWN, 1))
+    }
+
+    @Test
+    fun whatEarbudsSendByThemselvesIsNotAPress() {
+        assertFalse(isPushToTalkKey(KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.ACTION_DOWN, 0))
+        assertFalse(isPushToTalkKey(KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.ACTION_DOWN, 0))
     }
 
     @Test

@@ -15,11 +15,31 @@ class PushToTalkTest {
     }
 
     @Test
-    fun once_speech_starts_the_usual_silence_rule_ends_it() {
+    fun speechMustLastBeforeItCounts() {
+        val p = PushToTalk(waitMs = 5_000, speechFramesToStart = 3)
+        p.startWaiting(0)
+        assertEquals(PushToTalk.Frame.WAITING, p.onFrame(speech = true, nowMs = 100))
+        assertEquals(PushToTalk.Frame.WAITING, p.onFrame(speech = true, nowMs = 164))
+        assertEquals(PushToTalk.Frame.STARTED, p.onFrame(speech = true, nowMs = 228))
+        assertEquals("then the usual silence rule ends it", PushToTalk.Frame.NORMAL, p.onFrame(speech = false, nowMs = 292))
+    }
+
+    @Test
+    fun aBangIsNotSomeoneTalking() {
+        val p = PushToTalk(waitMs = 5_000, speechFramesToStart = 3)
+        p.startWaiting(0)
+        p.onFrame(speech = true, nowMs = 100)
+        p.onFrame(speech = true, nowMs = 164)
+        assertEquals(PushToTalk.Frame.WAITING, p.onFrame(speech = false, nowMs = 228))
+        assertEquals("the count starts again", PushToTalk.Frame.WAITING, p.onFrame(speech = true, nowMs = 292))
+    }
+
+    @Test
+    fun anAbandonedWaitDoesNotReachALaterCapture() {
         val p = PushToTalk(waitMs = 5_000)
         p.startWaiting(0)
-        assertEquals(PushToTalk.Frame.NORMAL, p.onFrame(speech = true, nowMs = 1_000))
-        assertEquals(PushToTalk.Frame.NORMAL, p.onFrame(speech = false, nowMs = 1_100))
+        p.cancel()
+        assertEquals(PushToTalk.Frame.NORMAL, p.onFrame(speech = false, nowMs = 100))
     }
 
     @Test
