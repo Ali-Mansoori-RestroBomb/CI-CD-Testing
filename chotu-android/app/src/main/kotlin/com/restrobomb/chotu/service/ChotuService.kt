@@ -780,7 +780,6 @@ private fun startMic() {
 
     companion object {
         private const val PRESS_WAIT_MS = 5_000L
-        private const val PRESS_LEAD_IN_SAMPLES = MODEL_RATE / 2
         const val CHANNEL_ID = "chotu_status"
         const val NOTIFICATION_ID = 1001
         const val ACTION_START = "com.restrobomb.chotu.START"
@@ -804,6 +803,7 @@ private fun startMic() {
 
         private const val TAG = "ChotuService"
         private const val MODEL_RATE = 16000
+        private const val PRESS_LEAD_IN_SAMPLES = MODEL_RATE / 2
         /** Conservative until measured in a real kitchen; metrics.md's 0.30 is superseded. */
         private const val WAKE_THRESHOLD = 0.7f
         private const val SILENCE_RMS = 0.01
