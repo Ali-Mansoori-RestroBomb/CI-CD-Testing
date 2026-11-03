@@ -7,6 +7,8 @@ import { routeUtterance } from '../services/voice/voiceRouter.js';
 import { surfaceForRole } from '../services/voice/surfaceForRole.js';
 import { normalizeRestaurantSpeech } from '../services/voice/speechNormalize.js';
 
+const ORDER_ENDED = new Set(['draft_punched', 'draft_already_punched', 'draft_cancelled']);
+
 /**
  * POS floor voice, server-draft edition (F3, #172; contract C1).
  *
@@ -115,12 +117,18 @@ export function makePosVoiceTurnController({
       }
     }
     const response = await answer(out.say, out.draft);
-    // F6 (#176): the table actually opened → the phone opens its guest window.
+    // F6 (#176): the table actually opened → the phone opens its guest window, unless
+    // the same sentence also ended the order ("table 4 pe poora order cancel karo").
     const opened = out.say.find((l) => l.lineId === 'draft_table_opened');
-    const guestWindow = opened
+    const ended = out.say.some((l) => ORDER_ENDED.has(l.lineId));
+    const guestWindow = opened && !ended
       ? guestWindowFor({ enabled: restaurant?.flags?.posVoiceGuestAssist === true, table: opened.params?.tableNumber })
       : null;
     if (guestWindow) response.guestWindow = guestWindow;
+    // Said outright, and judged from what was decided, not from the lines sent: with TTS
+    // down "order cancel kar diya" goes out as a generic ack, and a phone reading the
+    // line ids would keep listening to the guests.
+    if (ended || (opened && !guestWindow)) response.guestWindowClosed = true;
     return response;
   }
 

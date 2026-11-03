@@ -247,3 +247,22 @@ test('#267 bargeIn:false keeps the old hard echo guard', async () => {
     assert.equal(posted.length, 0);
   } finally { vi.unstubAllGlobals(); }
 });
+
+// #265: the server answers some turns with words, not an action — a scope
+// refusal, "table 4 ka order kahan hai", a chef's reply to Chotu. Those words
+// came back on `res.speak` and were dropped here, so Chotu went silent.
+test('a spoken server reply rides through to onAction as `speak`', async () => {
+  const { actions, utter } = setup({
+    requireWake: false,
+    responses: [{
+      transcript: 'aaj ka sale kitna hua', kind: 'refused',
+      speak: 'Yeh main nahi bata sakta.',
+      action: { action: 'speak', text: 'Yeh main nahi bata sakta.', reason: 'out_of_scope' },
+    }],
+  });
+  await act(async () => { await Promise.resolve(); });
+  await act(async () => { await utter(); });
+  assert.equal(actions.length, 1);
+  assert.equal(actions[0].speak, 'Yeh main nahi bata sakta.');
+  assert.equal(actions[0].kind, 'refused');
+});

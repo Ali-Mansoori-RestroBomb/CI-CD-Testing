@@ -192,7 +192,7 @@ console.debug('[sling-voice] result:', res?.transcript, res?.action);
       if (res.kind === 'turn') return;
       // An understood command keeps the conversation open without re-waking.
       if (res.action?.action && res.action.action !== 'none') refreshAttention();
-      onAction({ action: res.action, transcript: res.transcript, kind: res.kind, question: res.question });
+      onAction({ action: res.action, transcript: res.transcript, kind: res.kind, question: res.question, speak: res.speak });
     } catch (err) {
       if (overlapped) unduckSpeaking();
       // Keep listening, but never fail silently — the console is the diagnostic.

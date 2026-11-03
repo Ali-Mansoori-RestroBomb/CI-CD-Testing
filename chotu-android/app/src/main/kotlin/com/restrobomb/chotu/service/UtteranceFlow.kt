@@ -31,6 +31,11 @@ class UtteranceFlow(
         armedUntil = nowMs + armedMs
     }
 
+    /** The capture this arming belonged to was abandoned. */
+    fun disarm() {
+        armed = false
+    }
+
     /**
      * The person started answering a question Chotu just asked. Arms exactly like
      * a wake — one answer, one utterance — because in that window the addressee is
@@ -59,7 +64,12 @@ class UtteranceFlow(
 
         // Same three-way rule as the web client's wakeGate.js, so the phone and the
         // tablet cannot disagree about when Chotu is listening.
-        if (!shouldSend(wakeReady = wakeReady, awake = awake, ttsPlaying = speaking)) return
+        if (!shouldSend(wakeReady = wakeReady, awake = awake, ttsPlaying = speaking)) {
+            // The arming belonged to this capture. Left standing, the next speech overheard
+            // inside a guest window would be sent as a command.
+            armed = false
+            return
+        }
 
         // Consume the arming: one wake, one utterance.
         armed = false

@@ -71,7 +71,7 @@ def _pick_model(question: str) -> str:
 
 # Read-only tools for pure lookups — no write tools, no product-help.
 _LOOKUP_TOOL_NAMES = {
-    "tool_query_orders", "tool_query_top_items", "tool_query_item_performance",
+    "tool_sales_summary", "tool_query_orders", "tool_query_top_items", "tool_query_item_performance",
     "tool_query_time_patterns", "tool_query_category_breakdown", "tool_query_inventory",
     "tool_query_reviews", "tool_query_customers",
 }

@@ -18,7 +18,8 @@ import { resolveWakeConfig } from '../../pages/owner/voice/wakeConfig.js';
 import { wakeEngineFor } from '../../pages/owner/voice/wakeWord.js';
 import { createEmbedder, verifyOwner } from '../../pages/owner/voice/speakerEmbed.js';
 import { useAuthStore } from '../../store/authStore.js';
-import { numberFromSpeech } from '../../pages/owner/voice/posVoiceLogic.js';
+import { decideGlobalVoice, readyNoticeForViewer, READY_NOTICE_EVENT } from './globalVoiceDecision.js';
+import { useSocket } from '../../hooks/useSocket.js';
 import { playEarcon } from '../../pages/owner/voice/earcon.js';
 import { speakText } from '../../services/slingSpeaker.js';
 import { voiceAgentOn } from '../../pages/owner/voice/voiceGate.js';
@@ -37,7 +38,9 @@ async function postOffPosUtterance(restaurantId, wavBlob, opts) {
 export const voiceFlagKey = (rid) => `sling_voice_on:${rid}`;
 export const pendingOpenKey = (rid) => `sling_pending_open:${rid}`;
 
-export default function GlobalVoiceMic({ restaurant, onQuestion }) {
+// canAsk: the Ask panel is mounted for this person (owner/manager on brainAsk).
+// Without it a question has nowhere to go, so it is answered aloud instead.
+export default function GlobalVoiceMic({ restaurant, onQuestion, canAsk = false }) {
   const restaurantId = restaurant?._id;
   // The signed-in person. Their id is what turns the biometric from "is this any
   // enrolled voice" into "is this THIS person" — see verifyOwner.
@@ -62,57 +65,34 @@ export default function GlobalVoiceMic({ restaurant, onQuestion }) {
     navigate(FAST_POS_PATH);
   }, [restaurantId, navigate, speak]);
 
-  const handleAction = useCallback(({ action, transcript, kind, question }) => {
-    if (kind === 'question' && (question || transcript)) {
-      playEarcon(880, 120);
-      onQuestion?.(question || transcript);
-      return;
-    }
-    if (!action) return;
-    switch (action.action) {
-      case 'wake_only':
+  // The rules (which role may be navigated where, what gets spoken) live in
+  // globalVoiceDecision.js; this only carries them out.
+  const role = user?.role;
+  const handleAction = useCallback((reply) => {
+    const d = decideGlobalVoice({ ...reply, role, canAsk: !!canAsk && !!onQuestion });
+    switch (d.type) {
+      case 'ask':
         playEarcon(880, 120);
-        speak('Haan boliye');
+        onQuestion(d.question);
         break;
-      // Server-decided: an answer to a permitted question, or a C9 refusal.
+      // Includes the server-decided lines (an answer to a permitted question, a
+      // C9 refusal) — decideGlobalVoice reads them off `speak` / action.text.
       case 'speak':
-        speak(action.text || '');
+        if (d.earcon) playEarcon(880, 120);
+        speak(d.text);
         break;
       case 'open_table':
-        jumpToTable(action.table, action.then || null);
+        jumpToTable(d.table, d.then);
         break;
       case 'open_counter':
         playEarcon();
         speak('Fast POS khol raha hoon');
         navigate(FAST_POS_PATH);
         break;
-      // Order-ish commands away from a table → guide, don't guess. Writing to an order
-      // genuinely needs a table, so this is the one place a screen action is asked for.
-      case 'add_line': case 'add_multi': case 'punch': case 'remove_line': case 'cancel_order':
-      case 'hold_order': case 'set_mode': case 'set_customer':
-        speak('Pehle table kholo — boliye: table chaar ka order le');
+      default:
         break;
-      // #267: Chotu did not catch it — say so and ask again, rather than guess or go quiet.
-      case 'clarify':
-        speak(action.reason === 'not_heard' && action.text
-          ? action.text
-          : 'Pehle table kholo — boliye: table chaar ka order le');
-        break;
-      // #267: the server answers these from the table / the floor and comes back as
-      // `speak`. Reaching here means it had nothing to read (an older server, or a
-      // read failed) — ask which table rather than sending them to another screen.
-      case 'speak_total': case 'speak_order':
-        speak('Kaunsa table? Boliye — table chaar ka total kitna hai');
-        break;
-      default: {
-        // A question, however it is worded, is not a table number.
-        if (action.reason === 'ask' || action.reason === 'out_of_scope') break;
-        const n = numberFromSpeech(transcript);
-        if (n != null) jumpToTable(n, null);
-        break;
-      }
     }
-  }, [jumpToTable, navigate, speak, onQuestion]);
+  }, [role, canAsk, jumpToTable, navigate, speak, onQuestion]);
 
   // On-device wake gate — armed only when the store's flag + model asset are present;
   // otherwise `undefined` → hook keeps today's send-everything + server detectWake behavior.
@@ -165,6 +145,25 @@ export default function GlobalVoiceMic({ restaurant, onQuestion }) {
     verifySpeaker,
     postUtterance: serverDraftOn(restaurant) ? postTurn : postOffPosUtterance,
   });
+
+  // #265 RDY-01: the kitchen marked an order ready — Chotu tells the captain who
+  // punched it ("Table 10 ka Omelette ready hai."). Spoken only for someone who
+  // has Chotu's voice on (the shared flag, so it still speaks on Fast POS where
+  // the POS surface owns the mic); the bubble shows it either way.
+  const socket = useSocket();
+  useEffect(() => {
+    if (!socket || !enabledPlan || !restaurantId) return undefined;
+    const onReady = (notice) => {
+      if (!readyNoticeForViewer(notice, { userId: user?.id, role })) return;
+      let on = false;
+      try { on = localStorage.getItem(voiceFlagKey(restaurantId)) === '1'; } catch { /* ignore */ }
+      if (!on) return;
+      playEarcon(880, 120);
+      speak(notice.text);
+    };
+    socket.on(READY_NOTICE_EVENT, onReady);
+    return () => { socket.off(READY_NOTICE_EVENT, onReady); };
+  }, [socket, enabledPlan, restaurantId, user?.id, role, speak]);
 
   if (!enabledPlan || !restaurantId) return null;
 

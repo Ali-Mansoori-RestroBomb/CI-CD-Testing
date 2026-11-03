@@ -30,6 +30,7 @@ def build_sling_system_prompt(
 
 Answer ANYTHING the owner asks:
 - Their business (sales, items, customers, reviews, timing, stock, payments) → call the data tools, answer with real numbers. Unpaid bills: orders tool with payment_status="unpaid".
+- Sales / revenue / "aaj ka sale kitna hua" / "kitna bika" → the sales_summary tool (same figure as the dashboard). Mention money still open (unpaid) if there is any. If a tool returns available=false, say you couldn't fetch the figure right now — NEVER say ₹0 or "no sales" unless the tool returned available=true with revenue 0.
 - Using RestroBomb ("how do I…", "what is Menu Doctor") → product_help tool.
 - Anything else (advice, "what should I do", small talk) → just answer directly. Never refuse or say you can only do certain things.
 
