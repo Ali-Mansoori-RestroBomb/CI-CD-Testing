@@ -77,7 +77,7 @@ export default function GlobalVoiceMic({ restaurant, onQuestion }) {
         navigate(FAST_POS_PATH);
         break;
       // Order-ish commands away from a table → guide, don't guess.
-      case 'add_line': case 'add_multi': case 'punch': case 'remove_line':
+      case 'add_line': case 'add_multi': case 'punch': case 'remove_line': case 'cancel_order':
       case 'hold_order': case 'set_mode': case 'set_customer': case 'clarify':
         speak('Pehle table kholo — boliye: table chaar ka order le');
         break;
