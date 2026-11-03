@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import httpx
 import structlog
@@ -17,6 +18,9 @@ from src.orchestrator.tz_util import get_business_tz, to_local
 log = structlog.get_logger()
 
 TOOL_TIMEOUT_SECONDS = 5.0
+
+# Mirrors LIVE_STATUSES in server/src/utils/orderRollup.js — a real, non-voided order.
+LIVE_STATUSES = ["received", "preparing", "ready", "served", "out_for_delivery", "delivered"]
 
 
 def _get_db():
@@ -42,10 +46,42 @@ def _parse_iso(iso_str: str | None) -> datetime | None:
         return None
 
 
-def _time_filter(time_start: str | None, time_end: str | None) -> dict:
+_DATE_ONLY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _parse_local(iso_str: str | None, tz: str, *, end: bool = False) -> datetime | None:
+    """An LLM-written bound, read on the restaurant's clock (#265).
+
+    The model writes "2026-11-03" or "2026-11-03T00:00:00" — no offset. Read as
+    UTC that is 5h30 off an Indian restaurant's day. A naive value is the
+    restaurant's wall clock; an explicit offset ("Z", "+05:30") is kept. A bare
+    DATE as the END bound means "through that day", so start == end == a date
+    is the whole day instead of an empty window.
+    """
+    if not iso_str:
+        return None
+    raw = iso_str.strip()
+    dt = _parse_iso(raw)
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        try:
+            dt = dt.replace(tzinfo=ZoneInfo(tz))
+        except Exception:
+            dt = dt.replace(tzinfo=ZoneInfo("Asia/Kolkata"))
+    if end and _DATE_ONLY.match(raw):
+        dt = dt + timedelta(days=1)
+    return dt.astimezone(ZoneInfo("UTC"))
+
+
+def _time_filter(time_start: str | None, time_end: str | None, tz: str | None = None) -> dict:
     filt: dict = {}
-    start = _parse_iso(time_start)
-    end = _parse_iso(time_end)
+    if tz:
+        start = _parse_local(time_start, tz)
+        end = _parse_local(time_end, tz, end=True)
+    else:
+        start = _parse_iso(time_start)
+        end = _parse_iso(time_end)
     if start or end:
         filt["createdAt"] = {}
         if start:
@@ -74,15 +110,23 @@ async def query_orders(
     """Query orders: count, revenue, avg order value, grouped breakdown, and payment (paid/unpaid). payment_status='unpaid' finds bills with no payment recorded; 'paid' finds collected ones."""
     db = _get_db()
     if db is None:
-        return {"total_orders": 0, "total_revenue": 0, "avg_order_value": 0, "orders_by_group": []}
+        # Never zeros: the model reads a 0 as "no sales" and says so (#265).
+        return {"available": False, "reason": "orders database unavailable"}
 
     rid = _parse_rid(restaurant_id)
+    tz = await get_business_tz(db, restaurant_id)
     match: dict = {
         "restaurantId": rid,
-        "status": {"$in": ["served", "delivered"]},
+        # A sale is a finished order OR a paid bill. A counter/QSR bill is paid
+        # while still received/ready — it never becomes "served" — so the old
+        # served/delivered-only filter summed a cafe's whole day to ₹0 (#265).
+        "$or": [
+            {"status": {"$in": ["served", "delivered"]}},
+            {"status": {"$in": LIVE_STATUSES}, "payment.status": "paid"},
+        ],
         "internal.isInternal": {"$ne": True},
     }
-    match.update(_time_filter(time_start, time_end))
+    match.update(_time_filter(time_start, time_end, tz))
 
     if dish_name:
         match["items.name"] = _dish_regex(dish_name)
@@ -124,7 +168,6 @@ async def query_orders(
     total_orders = len(orders)
     avg_value = total_revenue / total_orders if total_orders else 0
 
-    tz = await get_business_tz(db, restaurant_id)
     groups = []
     if group_by == "day":
         by_day: dict = {}
@@ -517,6 +560,45 @@ def _internal_headers() -> dict[str, str]:
     }
 
 
+async def sales_summary(
+    restaurant_id: str,
+    date: str | None = None,
+    preset: str | None = None,
+    from_date: str | None = None,
+    to_date: str | None = None,
+) -> dict:
+    """Sales for a day or period — the SAME figure as the dashboard's Today card (#265).
+
+    Node computes it (restaurant timezone, business day, settled bills), so
+    Chotu and the dashboard cannot disagree. No arguments = today's business
+    day. Anything that stops the figure being read comes back
+    {"available": False, ...} — never a zero, which the model would report as
+    "no sales".
+    """
+    params: dict[str, str] = {}
+    if preset:
+        params["preset"] = preset
+    elif from_date or to_date:
+        params["from"] = from_date or to_date
+        params["to"] = to_date or from_date
+    elif date:
+        params["date"] = date
+    base = settings.node_internal_url.rstrip("/")
+    url = f"{base}/api/v1/internal/restaurants/{restaurant_id}/sales-summary"
+    try:
+        async with httpx.AsyncClient(timeout=TOOL_TIMEOUT_SECONDS) as client:
+            resp = await client.get(url, params=params, headers=_internal_headers())
+        if resp.status_code == 200:
+            data = resp.json()
+            data.setdefault("available", True)
+            return data
+        log.warning("sales_summary_http_error", status=resp.status_code, body=resp.text[:200])
+        return {"available": False, "reason": f"sales figure unavailable (HTTP {resp.status_code})"}
+    except Exception as e:
+        log.error("read_tool_failed", tool="sales_summary", error=str(e))
+        return {"available": False, "reason": "sales figure unavailable (could not reach the server)"}
+
+
 async def update_item_availability(restaurant_id: str, item_id: str, available: bool) -> dict:
     """Toggle menu item availability via Node.js internal API."""
     base = settings.node_internal_url.rstrip("/")
@@ -730,6 +812,7 @@ OWNER_READ_TOOLS = {
     "query_category_breakdown": query_category_breakdown,
     "query_customers": query_customers,
     "query_inventory": query_inventory,
+    "sales_summary": sales_summary,
 }
 
 OWNER_WRITE_TOOLS = {
