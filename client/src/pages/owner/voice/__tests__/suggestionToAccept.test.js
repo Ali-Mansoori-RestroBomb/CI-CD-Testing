@@ -48,16 +48,29 @@ describe('suggestionToAccept (#264 bug 2)', () => {
   });
 });
 
-describe('isAffirmative, the answer to "punch kar doon?"', () => {
-  it('still takes the ways people actually confirm', () => {
-    for (const t of ['haan', 'haan ji', 'yes', 'confirm', 'confirm karo', 'theek hai', 'kar do', 'karo', 'punch kar do', 'haan punch kar do', 'Punch kar do. Haan.', 'settle karo', 'done']) {
+describe('isAffirmative, the answer to a pending yes/no', () => {
+  const PUNCH = ['punch', 'order'];
+  it('takes the ways people actually confirm', () => {
+    for (const t of ['haan', 'haan ji', 'hanji', 'yes', 'confirm', 'confirm karo', 'theek hai', 'thik hai', 'theek hai na', 'kar do', 'kar dijiye', 'karo', 'done', 'achha', 'chalega', 'haan chalega', 'haan bhaiya', 'haan yaar', 'haan madam', 'haan bhej do']) {
       expect(isAffirmative(t), t).toBe(true);
     }
-  });
-  it('does not punch an order on a sentence that merely has "karo" in it', () => {
-    for (const t of ['hold karo', 'order repeat karo', 'do naan add karo', 'table 5 ko hold karo', 'Okay. It will appear in your order.']) {
-      expect(isAffirmative(t), t).toBe(false);
+    for (const t of ['punch kar do', 'haan punch kar do', 'Punch kar do. Haan.', 'punch karo', 'order karo']) {
+      expect(isAffirmative(t, PUNCH), t).toBe(true);
     }
+    expect(isAffirmative('settle karo', ['settle'])).toBe(true);
+  });
+  it('does not fire on a sentence that merely has "karo" in it', () => {
+    for (const t of ['hold karo', 'order repeat karo', 'do naan add karo', 'table 5 ko hold karo', 'Okay. It will appear in your order.']) {
+      expect(isAffirmative(t, PUNCH), t).toBe(false);
+    }
+  });
+  it('"do karo" means make it two, not yes', () => {
+    for (const t of ['do karo', 'do kar do', 'do']) expect(isAffirmative(t, PUNCH), t).toBe(false);
+  });
+  it('confirming one thing does not confirm another', () => {
+    expect(isAffirmative('punch karo', ['settle'])).toBe(false);
+    expect(isAffirmative('settle karo', PUNCH)).toBe(false);
+    expect(isAffirmative('order karo')).toBe(false);
   });
   it('a no wins', () => {
     expect(isAffirmative('nahi kar do')).toBe(false);

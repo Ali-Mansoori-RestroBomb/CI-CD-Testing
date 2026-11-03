@@ -694,7 +694,7 @@ setSelectedTableId('');
   const handleVoiceAction = useCallback(({ action, transcript }) => {
     // While armed for punch confirmation, the next utterance is a yes/no, not a command.
     if (awaitingPunchRef.current) {
-      if (isAffirmative(transcript)) { awaitingPunchRef.current = false; placeOrder(); return; }
+      if (isAffirmative(transcript, ['punch', 'order'])) { awaitingPunchRef.current = false; placeOrder(); return; }
       if (isNegative(transcript)) { awaitingPunchRef.current = false; speak('Theek hai, cancel'); return; }
       return; // ignore ambiguous speech while armed
     }

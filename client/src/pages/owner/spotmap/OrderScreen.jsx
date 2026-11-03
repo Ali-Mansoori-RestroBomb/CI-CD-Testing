@@ -913,7 +913,7 @@ export default function OrderScreen({
     const h = handlersRef.current;
     // Armed punch confirm: the next utterance is a yes/no, not a command.
     if (awaitingPunchRef.current) {
-      if (isAffirmative(transcript)) { awaitingPunchRef.current = false; h.punch?.(); return; }
+      if (isAffirmative(transcript, ['punch', 'order'])) { awaitingPunchRef.current = false; h.punch?.(); return; }
       if (isNegative(transcript)) { awaitingPunchRef.current = false; speak('Theek hai, cancel'); return; }
       return;
     }

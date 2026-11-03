@@ -14,26 +14,39 @@ const anyTokenIn = (text, set) => {
 
 function isNegativeRaw(transcript) { return anyTokenIn(transcript, NEGATE); }
 
-const YES_WORDS = new Set(['haan', 'ha', 'haa', 'han', 'haanji', 'pakka', 'yes', 'ok', 'okay', 'confirm', 'theek', 'sahi', 'done', 'bilkul']);
+const YES_WORDS = new Set([
+  'haan', 'ha', 'haa', 'han', 'haanji', 'hanji', 'ji', 'pakka', 'yes', 'ok', 'okay', 'confirm', 'theek', 'thik', 'sahi', 'done',
+  'bilkul', 'achha', 'acha', 'accha', 'chalega',
+]);
 // Words that can sit around a yes without changing what it means. Anything else in the
 // sentence means it is not a yes: "karo" alone used to count, so "hold karo" answered
 // a pending "punch kar doon?" with yes, and "order repeat karo" accepted a suggestion.
-const YES_COMPANIONS = new Set(['hai', 'ji', 'kar', 'karo', 'kardo', 'do', 'de', 'dijiye', 'bhai', 'boss', 'sir', 'chotu', 'chhotu', 'please']);
-const CONFIRM_ACTION_WORDS = new Set(['punch', 'settle', 'order']);
-const ADD_WORDS = new Set(['add', 'daal', 'daalo', 'dalo', 'laga', 'lagao', 'le', 'lo']);
+const YES_COMPANIONS = new Set(['hai', 'na', 'bhai', 'bhaiya', 'yaar', 'boss', 'sir', 'madam', 'chotu', 'chhotu', 'please']);
+const DO_VERBS = new Set(['karo', 'kardo', 'kardijiye', 'bhejdo', 'dedo']);
+const ADD_WORDS = new Set(['add', 'daal', 'daalo', 'dalo', 'laga', 'lagao', 'lagado', 'daaldo', 'le', 'lo']);
+
+// "do" also means two: "do karo" is make it two, not yes. So it only counts as part of
+// the verb, joined here before anything looks at single words.
+const joinVerbs = (text) => norm(text)
+  .replace(/\bkar do\b/g, 'kardo').replace(/\bkar dijiye\b/g, 'kardijiye')
+  .replace(/\bbhej do\b/g, 'bhejdo').replace(/\bde do\b/g, 'dedo')
+  .replace(/\bdaal do\b/g, 'daaldo').replace(/\blaga do\b/g, 'lagado');
 
 /** Every word is yes or sits around one, and something in it actually says yes. */
 function saysOnlyYes(transcript, allowedExtra) {
-  const words = norm(transcript).split(' ').filter(Boolean);
+  const words = joinVerbs(transcript).split(' ').filter(Boolean);
   if (!words.length) return false;
-  if (!words.every((w) => YES_WORDS.has(w) || YES_COMPANIONS.has(w) || allowedExtra.has(w))) return false;
-  const hasDoVerb = words.includes('karo') || words.includes('kardo') || (words.includes('kar') && words.includes('do'));
-  return hasDoVerb || words.some((w) => YES_WORDS.has(w) || ADD_WORDS.has(w));
+  if (!words.every((w) => YES_WORDS.has(w) || YES_COMPANIONS.has(w) || DO_VERBS.has(w) || allowedExtra.has(w))) return false;
+  return words.some((w) => YES_WORDS.has(w) || DO_VERBS.has(w) || ADD_WORDS.has(w));
 }
 
-// "nahi kar do" must never read as yes — negatives win.
-export function isAffirmative(transcript) {
-  return saysOnlyYes(transcript, CONFIRM_ACTION_WORDS) && !isNegativeRaw(transcript);
+/**
+ * Does this answer a pending yes/no? Negatives win ("nahi kar do" is never yes).
+ * `about` names what is being confirmed, so "punch karo" answers "punch kar doon?" but
+ * not a pending settle.
+ */
+export function isAffirmative(transcript, about = []) {
+  return saysOnlyYes(transcript, new Set(about)) && !isNegativeRaw(transcript);
 }
 
 /** How long after Chotu says a suggestion aloud a "haan" still answers it. */
@@ -187,7 +200,7 @@ export function settleTurn(state, transcript, { total = 0, methodFromAction = nu
     return { state: { ...state, tries: (state.tries || 0) + 1 }, say: 'Cash, UPI ya card — boliye' };
   }
   // confirm step
-  if (isAffirmative(transcript)) return { state: null, say: 'Settle ho gaya', settle: { paymentMethod: state.method }, done: true };
+  if (isAffirmative(transcript, ['settle', 'bill'])) return { state: null, say: 'Settle ho gaya', settle: { paymentMethod: state.method }, done: true };
   return { state, say: 'Haan ya na boliye' };
 }
 
