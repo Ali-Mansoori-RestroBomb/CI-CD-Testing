@@ -121,6 +121,7 @@ class ChotuService : LifecycleService() {
                 }
             },
             hasAsset = { runCatching { assets.open("lines/$it.wav").close() }.isSuccess },
+            stopClip = { com.restrobomb.chotu.audio.AudioOut.stopNow() },
         )
 
         val wakeSession = com.restrobomb.chotu.wake.OnnxWakeSession.fromAsset(this)
@@ -129,6 +130,12 @@ class ChotuService : LifecycleService() {
             windowSamples = MODEL_RATE,
             threshold = WAKE_THRESHOLD,
             onWake = {
+                // #267 barge-in: "Suno Chotu" while Chotu is talking means the captain has
+                // something new. He stops mid-line, drops what was queued, and the command
+                // that follows is captured like any other — no waiting for him to finish.
+                if (player?.interrupt() == true) {
+                    android.util.Log.i(TAG, "barge-in: wake word over Chotu — stopped speaking")
+                }
                 flow?.onWake(System.currentTimeMillis())
                 capturing = true
                 ttsDuringCapture = false
