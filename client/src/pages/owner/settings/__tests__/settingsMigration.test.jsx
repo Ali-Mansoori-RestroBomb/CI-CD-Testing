@@ -61,6 +61,7 @@ const CANONICAL_SECTION_IDS = [
   'notification-sounds',
   'browser-push',
   'cash-register-reminders',
+  'cash-register-auto-close',
   'current-plan',
   'loyalty',
   'active-sessions',

@@ -50,6 +50,7 @@ import DeliveryAreaSection from './sections/DeliveryAreaSection.jsx';
 import KitchenAbsorbedSection from './sections/KitchenAbsorbedSection.jsx';
 import BrowserPushSection from './sections/BrowserPushSection.jsx';
 import CashRegisterReminderSection from './sections/CashRegisterReminderSection.jsx';
+import CashRegisterAutoCloseSection from './sections/CashRegisterAutoCloseSection.jsx';
 import ActiveSessionsSection from './sections/ActiveSessionsSection.jsx';
 import CurrentPlanSection from './sections/CurrentPlanSection.jsx';
 import WhatsappSection from './sections/WhatsappSection.jsx';
@@ -671,6 +672,18 @@ export const SETTINGS_CATEGORIES = [
             save={save}
             refetch={refetch}
             notify={notify}
+          />
+        ),
+      },
+      {
+        id: 'cash-register-auto-close',
+        label: 'Cash register auto-close',
+        gate: (r) => hasPlanFeature(r, 'shiftReports'),
+        render: ({ restaurant, save, refetch }) => (
+          <CashRegisterAutoCloseSection
+            restaurant={restaurant}
+            save={save}
+            refetch={refetch}
           />
         ),
       },

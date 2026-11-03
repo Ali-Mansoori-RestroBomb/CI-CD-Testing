@@ -23,12 +23,15 @@ before(async () => {
 after(async () => { await mongoose.disconnect(); await mem.stop(); });
 beforeEach(async () => { await Promise.all([ShiftReport.deleteMany({}), Order.deleteMany({}), Expense.deleteMany({}), Restaurant.deleteMany({})]); });
 
-async function seedRestaurant(businessDayStart) {
+async function seedRestaurant(businessDayStart, autoDayClose = true) {
   const uniq = Date.now() + '-' + Math.random().toString(36).slice(2, 8);
   return Restaurant.create({
     name: 'AutoClose Cafe', slug: 'ac-' + uniq,
     owner: { name: 'O', email: `o-${uniq}@x.c`, phone: '1', passwordHash: 'h' },
-    ...(businessDayStart ? { settings: { businessDayStart } } : {}),
+    settings: {
+      ...(businessDayStart ? { businessDayStart } : {}),
+      ...(autoDayClose === undefined ? {} : { cashRegister: { autoDayClose } }),
+    },
   });
 }
 
@@ -136,6 +139,28 @@ describe('businessDayStartFor on a UTC host', () => {
 });
 
 describe('autoCloseOverdueDrawers', () => {
+  it('leaves a forgotten drawer open when the outlet has auto-close off', async () => {
+    const r = await seedRestaurant('06:00', false);
+    await ShiftReport.create({ restaurantId: r._id, status: 'open', shiftDate: at(-1, 10), openedAt: at(-1, 10), windowFrom: at(-1, 10), openingFloat: 0 });
+
+    assert.equal((await svc.autoCloseOverdueDrawers(at(0, 8))).length, 0);
+    assert.equal((await ShiftReport.findOne({ restaurantId: r._id }).lean()).status, 'open');
+  });
+
+  it('auto-close is off for an outlet that never set it', async () => {
+    const uniq = Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+    const r = await Restaurant.create({
+      name: 'Default Cafe', slug: 'df-' + uniq,
+      owner: { name: 'O', email: `o-${uniq}@x.c`, phone: '1', passwordHash: 'h' },
+    });
+    // A store saved before this setting existed has no value at all, not false.
+    await Restaurant.collection.updateOne({ _id: r._id }, { $unset: { 'settings.cashRegister.autoDayClose': '' } });
+    await ShiftReport.create({ restaurantId: r._id, status: 'open', shiftDate: at(-2, 10), openedAt: at(-2, 10), windowFrom: at(-2, 10), openingFloat: 0 });
+
+    assert.equal((await svc.autoCloseOverdueDrawers(at(0, 8))).length, 0);
+    assert.equal(r.settings.cashRegister.autoDayClose, false, 'schema default is off');
+  });
+
   it('leaves a drawer opened at 09:05 IST open all day on a 09:00 outlet', async () => {
     const r = await seedRestaurant('09:00');
     const openedAt = new Date('2026-11-03T03:35:00.000Z'); // 09:05 IST

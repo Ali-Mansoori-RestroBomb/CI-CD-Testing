@@ -518,6 +518,9 @@ export async function patchMe(req, res, next) {
         if (typeof incoming.cashRegister.remindersEnabled === 'boolean') {
           validCr.remindersEnabled = incoming.cashRegister.remindersEnabled;
         }
+        if (typeof incoming.cashRegister.autoDayClose === 'boolean') {
+          validCr.autoDayClose = incoming.cashRegister.autoDayClose;
+        }
         incoming.cashRegister = { ...(current?.settings?.cashRegister || {}), ...validCr };
       }
       if (incoming.gstRatePercent !== undefined) {

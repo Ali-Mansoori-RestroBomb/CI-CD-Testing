@@ -6,10 +6,10 @@
  * (manual close) and autoCloseOverdueDrawers (cron) both use it so the numbers
  * can never drift apart.
  *
- * autoCloseOverdueDrawers — a drawer left open past the business-day boundary
- * is closed automatically AT the boundary (not at cron time), so orders punched
- * after the boundary fall into the next drawer's window (openShift anchors
- * windowFrom to max(day start, last close)).
+ * autoCloseOverdueDrawers — where settings.cashRegister.autoDayClose is on, a
+ * drawer left open past the business-day boundary is closed automatically AT the
+ * boundary (not at cron time), so orders punched after the boundary fall into the
+ * next drawer's window (openShift anchors windowFrom to max(day start, last close)).
  */
 import mongoose from 'mongoose';
 import ShiftReport from '../models/ShiftReport.js';
@@ -252,8 +252,8 @@ export async function autoCloseDrawer(drawer, boundary) {
 }
 
 /**
- * Close every drawer whose window started before the current business-day
- * boundary. Returns [{ restaurantId, reportId }] for the drawers closed.
+ * Close every drawer of an outlet with auto-close on that was opened before the
+ * current business-day boundary. Returns [{ restaurantId, reportId }] for the drawers closed.
  * Per-drawer failures are logged and skipped — one bad outlet never blocks the rest.
  */
 export async function autoCloseOverdueDrawers(now = new Date()) {
@@ -261,8 +261,9 @@ export async function autoCloseOverdueDrawers(now = new Date()) {
   const closed = [];
   for (const drawer of openDrawers) {
     try {
-      const rest = await Restaurant.findById(drawer.restaurantId).select('settings.businessDayStart').lean();
+      const rest = await Restaurant.findById(drawer.restaurantId).select('settings.businessDayStart settings.cashRegister.autoDayClose').lean();
       if (!rest) continue; // orphaned drawer (deleted account) — leave it alone
+      if (rest.settings?.cashRegister?.autoDayClose !== true) continue; // off unless the outlet turned it on
       const offsetMin = businessDayOffsetMinutes(rest);
       const boundary = businessDayStartFor(now, offsetMin);
       // When it was opened, not windowFrom: a drawer opened before businessDayStartFor read IST can have today's open with a window reaching back into yesterday.
