@@ -77,3 +77,12 @@ test('ready notice: nobody named (customer order) → every floor screen', () =>
 test('ready notice: whoever marked it ready is not told', () => {
   assert.equal(readyNoticeForViewer({ text: 't', punchedBy: 'own1', readyBy: 'own1' }, { userId: 'own1', role: 'owner' }), false);
 });
+
+test('floor: a question with a number in it never opens that table', () => {
+  for (const reason of ['ask', 'out_of_scope']) {
+    assert.deepEqual(
+      decideGlobalVoice({ role: 'captain', action: { action: 'none', reason }, transcript: 'table 4 ka bill kitna hai' }),
+      { type: 'none' },
+    );
+  }
+});

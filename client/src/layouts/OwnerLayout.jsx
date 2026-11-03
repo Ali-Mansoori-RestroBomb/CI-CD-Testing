@@ -15,6 +15,9 @@ import PlanExpiryBanner from '../components/PlanExpiryBanner.jsx';
 import GroupBanner from '../components/group/GroupBanner.jsx';
 import AskSpotlight from '../components/owner/AskSpotlight.jsx';
 import GlobalVoiceMic from '../components/sling/GlobalVoiceMic.jsx';
+import VoiceDraftCard from '../components/sling/VoiceDraftCard.jsx';
+import { voiceAgentOn } from '../pages/owner/voice/voiceGate.js';
+import { serverDraftOn } from '../pages/owner/voice/serverDraft.js';
 import AskPanel from '../components/owner/AskPanel.jsx';
 import AgentStatusPill from '../components/owner/AgentStatusPill.jsx';
 import PrinterModeMigrationBanner from '../components/owner/PrinterModeMigrationBanner.jsx';
@@ -602,6 +605,7 @@ export default function OwnerLayout() {
           )}
           <PushNotificationPrompt />
           {restaurant && <SlingBubble restaurantId={restaurant._id} />}
+          {voiceAgentOn(restaurant) && serverDraftOn(restaurant) && <VoiceDraftCard restaurantId={restaurant._id} />}
           <CashDrawerReminderModal restaurant={restaurant} userRole={role} />
           {/* Raised by the axios interceptor whenever a stock mutation returns 423. */}
           <InventoryUnlockPrompt />

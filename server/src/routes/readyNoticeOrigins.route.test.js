@@ -53,8 +53,9 @@ describe('ready from any surface reaches the captain', () => {
       slug: 'sr-' + Date.now() + Math.random().toString(36).slice(2, 8),
       segment: 'cafe',
       owner: { name: 'O', email: `o${Math.random().toString(36).slice(2)}@test.com`, phone: '0', passwordHash: 'h' },
-      // posVoice on, spine flag OFF — exactly the tester's store.
+      // Chotu on: the spine flag (master switch) and the posVoice plan feature.
       plan: { tier: 'growth', isActive: true, featureOverrides: { posVoice: true } },
+      flags: { posVoiceSpine: true },
     });
     captain = await Staff.create({ restaurantId: restaurant._id, email: `c${Math.random()}@t.com`, passwordHash: 'x', name: 'Cap', role: 'captain' });
     const chef = await Staff.create({ restaurantId: restaurant._id, email: `k${Math.random()}@t.com`, passwordHash: 'x', name: 'Chef', role: 'kitchen' });

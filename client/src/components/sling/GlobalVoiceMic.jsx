@@ -21,7 +21,8 @@ import { decideGlobalVoice, readyNoticeForViewer, READY_NOTICE_EVENT } from './g
 import { useSocket } from '../../hooks/useSocket.js';
 import { playEarcon } from '../../pages/owner/voice/earcon.js';
 import { speakText } from '../../services/slingSpeaker.js';
-import { hasPlanFeature } from '../../config/plans.js';
+import { voiceAgentOn } from '../../pages/owner/voice/voiceGate.js';
+import { serverDraftOn, postTurn } from '../../pages/owner/voice/serverDraft.js';
 
 const FAST_POS_PATH = '/qsr-pos';
 export const voiceFlagKey = (rid) => `sling_voice_on:${rid}`;
@@ -36,7 +37,7 @@ export default function GlobalVoiceMic({ restaurant, onQuestion, canAsk = false 
   const user = useAuthStore((s) => s.user);
   const navigate = useNavigate();
   const location = useLocation();
-  const enabledPlan = hasPlanFeature(restaurant, 'posVoice');
+  const enabledPlan = voiceAgentOn(restaurant);
   const onFastPos = location.pathname.startsWith(FAST_POS_PATH);
 
   const persistedOn = (() => {
@@ -64,6 +65,8 @@ export default function GlobalVoiceMic({ restaurant, onQuestion, canAsk = false 
         playEarcon(880, 120);
         onQuestion(d.question);
         break;
+      // Includes the server-decided lines (an answer to a permitted question, a
+      // C9 refusal) — decideGlobalVoice reads them off `speak` / action.text.
       case 'speak':
         if (d.earcon) playEarcon(880, 120);
         speak(d.text);
@@ -130,6 +133,7 @@ export default function GlobalVoiceMic({ restaurant, onQuestion, canAsk = false 
     autoStart: persistedOn && !onFastPos,
     createWakeEngine: wakeFactory,
     verifySpeaker,
+    ...(serverDraftOn(restaurant) ? { postUtterance: postTurn } : {}),
   });
 
   // #265 RDY-01: the kitchen marked an order ready — Chotu tells the captain who

@@ -10,12 +10,9 @@ import { MongoMemoryServer } from 'mongodb-memory-server';
  * announceReady is called from every place an order goes ready — the status
  * PATCH (KDS tap, Orders page), the cafe board's DONE ALL, Chotu's own "ho
  * gaya", the course cron — so the call sites were never the gap. The notice
- * died inside it:
- *   - it ran only on `flags.posVoiceSpine`, a rollout flag that is off on every
- *     store including the test store, so a store that HAS Chotu (the posVoice
- *     plan feature) never told anyone anything;
- *   - it reached only a Chotu phone (a StaffVoiceSession). A captain running
- *     Chotu in the web app has no such session, so nothing ever reached them.
+ * died inside it: it reached only a Chotu phone (a StaffVoiceSession), and a
+ * captain running Chotu in the web app has no such session, so nothing ever
+ * reached them. "Chotu on" is the voice routes' rule: posVoiceSpine AND posVoice.
  */
 describe('announceReady — who hears that an order is ready', () => {
   let mongod, Restaurant, Staff, StaffVoiceSession, announceReady;
@@ -52,7 +49,7 @@ describe('announceReady — who hears that an order is ready', () => {
   });
   after(async () => { await mongoose.disconnect(); await mongod.stop(); });
 
-  async function makeStore({ posVoice = true, spine = false } = {}) {
+  async function makeStore({ posVoice = true, spine = true } = {}) {
     restaurant = await Restaurant.create({
       name: 'Ready Cafe',
       slug: 'rdy-' + Date.now() + Math.random().toString(36).slice(2, 8),
@@ -68,8 +65,8 @@ describe('announceReady — who hears that an order is ready', () => {
     await Promise.all([Restaurant, Staff, StaffVoiceSession].map((M) => M.deleteMany({})));
   });
 
-  test('Chotu on by plan (no spine flag): the web app hears "Table 10 ka Omelette ready hai."', async () => {
-    await makeStore({ posVoice: true, spine: false });
+  test('Chotu on: the web app hears "Table 10 ka Omelette ready hai."', async () => {
+    await makeStore();
     const io = fakeIo();
     const o = order();
     await announceReady(o, { readyBy: String(chef._id), io, spine: fakeSpine() });
@@ -84,8 +81,8 @@ describe('announceReady — who hears that an order is ready', () => {
     assert.equal(n.payload.readyBy, String(chef._id));
   });
 
-  test('Chotu on by plan: the punching captain on a Chotu phone is whispered to, urgently', async () => {
-    await makeStore({ posVoice: true, spine: false });
+  test('Chotu on: the punching captain on a Chotu phone is whispered to, urgently', async () => {
+    await makeStore();
     await StaffVoiceSession.create({ restaurantId: restaurant._id, staffId: captain._id, deviceId: 'cap-phone' });
     await StaffVoiceSession.create({ restaurantId: restaurant._id, staffId: chef._id, deviceId: 'chef-phone' });
     const spine = fakeSpine();
@@ -97,11 +94,18 @@ describe('announceReady — who hears that an order is ready', () => {
     assert.equal(spine.whispers[0].priority, 'urgent');
   });
 
-  test('the spine flag alone still turns it on (unchanged)', async () => {
+  test('the spine flag without the plan feature is off — same rule as the voice routes', async () => {
     await makeStore({ posVoice: false, spine: true });
     const io = fakeIo();
     await announceReady(order(), { io, spine: fakeSpine() });
-    assert.equal(io.sent.filter((s) => s.event === 'chotu:order_ready').length, 1);
+    assert.equal(io.sent.length, 0);
+  });
+
+  test('the plan feature without the spine flag is off — the flag is the master switch', async () => {
+    await makeStore({ posVoice: true, spine: false });
+    const io = fakeIo();
+    await announceReady(order(), { io, spine: fakeSpine() });
+    assert.equal(io.sent.length, 0);
   });
 
   test('a store without Chotu hears nothing', async () => {

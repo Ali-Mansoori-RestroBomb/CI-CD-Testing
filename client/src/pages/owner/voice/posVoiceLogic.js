@@ -3,7 +3,6 @@
 // server action descriptor into a concrete cart operation. No I/O, no React.
 import { foldToken, editDistanceLe } from './phoneticLite.js';
 
-const AFFIRM = new Set(['haan', 'haan ji', 'ha', 'haa', 'han', 'haanji', 'pakka', 'yes', 'ok', 'okay', 'confirm', 'confirm karo', 'theek', 'theek hai', 'sahi', 'kar do', 'karo', 'done']);
 const NEGATE = new Set(['nahi', 'nahin', 'nai', 'no', 'cancel', 'cancel karo', 'ruko', 'ruk', 'mat', 'mat karo', 'rehne do', 'rahne do', 'galat']);
 
 const norm = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
@@ -13,10 +12,79 @@ const anyTokenIn = (text, set) => {
   return t.split(' ').some((w) => set.has(w));
 };
 
-function isNegativeRaw(transcript) { return anyTokenIn(transcript, NEGATE); }
+// "na" opening a sentence is no ("na karo"); closing one it is a tag ("theek hai na").
+const LEADING_NA = /^(na|naa|nah)(\s|$)/;
+function isNegativeRaw(transcript) { return anyTokenIn(transcript, NEGATE) || LEADING_NA.test(norm(transcript)); }
 
-// "nahi kar do" must never read as yes — negatives win.
-export function isAffirmative(transcript) { return anyTokenIn(transcript, AFFIRM) && !isNegativeRaw(transcript); }
+const YES_WORDS = new Set([
+  'haan', 'ha', 'haa', 'han', 'haanji', 'hanji', 'pakka', 'yes', 'ok', 'okay', 'confirm', 'theek', 'thik', 'sahi', 'done',
+  'bilkul', 'chalega',
+]);
+// A nod as much as a yes: fine for a dish, not enough on its own to take money or cancel.
+const CASUAL_YES = new Set(['ji', 'achha', 'acha', 'accha']);
+// Words that can sit around a yes without changing what it means. Anything else in the
+// sentence means it is not a yes: "karo" alone used to count, so "hold karo" answered
+// a pending "punch kar doon?" with yes, and "order repeat karo" accepted a suggestion.
+const YES_COMPANIONS = new Set(['hai', 'bhai', 'bhaiya', 'yaar', 'boss', 'sir', 'madam', 'chotu', 'chhotu', 'please']);
+const DO_VERBS = new Set(['karo', 'kardo', 'kardijiye']);
+const ADD_WORDS = new Set(['add', 'daal', 'daalo', 'dalo', 'laga', 'lagao', 'lagado', 'daaldo', 'dedo', 'le', 'lo']);
+
+/** What "punch kar doon?" and the settle question will take beyond a plain yes. */
+export const CONFIRM_PUNCH = Object.freeze(['punch', 'order', 'bhejdo', 'casual']);
+export const CONFIRM_SETTLE = Object.freeze(['settle']);
+
+// "do" also means two: "do karo" is make it two, not yes. So it only counts as part of
+// the verb, joined here before anything looks at single words. A tag "na" ("theek hai
+// na") goes too; "na" anywhere else means no.
+const yesWords = (text) => {
+  const words = norm(text)
+    .replace(/\bkar do\b/g, 'kardo').replace(/\bkar dijiye\b/g, 'kardijiye')
+    .replace(/\bbhej do\b/g, 'bhejdo').replace(/\bde do\b/g, 'dedo')
+    .replace(/\bdaal do\b/g, 'daaldo').replace(/\blaga do\b/g, 'lagado')
+    .split(' ').filter(Boolean);
+  return words.length > 1 && words[words.length - 1] === 'na' ? words.slice(0, -1) : words;
+};
+
+/** Every word is yes or sits around one, and something in it actually says yes. */
+function saysOnlyYes(transcript, allowed) {
+  const words = yesWords(transcript);
+  if (!words.length) return false;
+  const known = (w) => YES_WORDS.has(w) || CASUAL_YES.has(w) || YES_COMPANIONS.has(w) || DO_VERBS.has(w) || allowed.has(w);
+  if (!words.every(known)) return false;
+  return words.some((w) => YES_WORDS.has(w) || DO_VERBS.has(w) || ADD_WORDS.has(w) || w === 'bhejdo'
+    || (CASUAL_YES.has(w) && allowed.has('casual')));
+}
+
+/**
+ * Does this answer a pending yes/no? Negatives win ("nahi kar do" is never yes).
+ * `about` names what is being confirmed, so "punch karo" answers "punch kar doon?" but
+ * not a pending settle.
+ */
+export function isAffirmative(transcript, about = []) {
+  return saysOnlyYes(transcript, new Set(about)) && !isNegativeRaw(transcript);
+}
+
+const SUGGESTION_WORDS = new Set([...ADD_WORDS, 'casual']);
+
+/** How long after Chotu says a suggestion aloud a "haan" still answers it. */
+export const SUGGESTION_ANSWER_MS = 25000;
+
+/**
+ * Which pending suggestion this sentence accepts, if any (#264 bug 2).
+ *
+ * A dish goes on the bill only if Chotu just offered it out loud AND the sentence is
+ * nothing but a yes. Being on the bubble is not an offer: a suggestion sits there for
+ * as long as the cart does, and the mic hears the whole counter meanwhile, which is
+ * how "Haan." in passing put a Masala Chai nobody asked for on the order.
+ */
+export function suggestionToAccept({ coach, askedKey, askedAt, transcript, now = Date.now() }) {
+  const sug = (coach?.suggestions || []).find((x) => x.kind === 'sizeup' || x.menuItemId);
+  if (!sug || !askedKey || askedKey !== sug.name) return null;
+  if (!askedAt || now - askedAt > SUGGESTION_ANSWER_MS) return null;
+  if (isNegativeRaw(transcript) || !saysOnlyYes(transcript, SUGGESTION_WORDS)) return null;
+  return sug;
+}
+
 export function isNegative(transcript) { return isNegativeRaw(transcript); }
 
 /** Exported for the OrderScreen add-on matcher. */
@@ -149,7 +217,7 @@ export function settleTurn(state, transcript, { total = 0, methodFromAction = nu
     return { state: { ...state, tries: (state.tries || 0) + 1 }, say: 'Cash, UPI ya card — boliye' };
   }
   // confirm step
-  if (isAffirmative(transcript)) return { state: null, say: 'Settle ho gaya', settle: { paymentMethod: state.method }, done: true };
+  if (isAffirmative(transcript, CONFIRM_SETTLE)) return { state: null, say: 'Settle ho gaya', settle: { paymentMethod: state.method }, done: true };
   return { state, say: 'Haan ya na boliye' };
 }
 

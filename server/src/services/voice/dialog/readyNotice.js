@@ -11,15 +11,14 @@ import { restaurantRoom } from '../../../sockets/rooms.js';
 export const READY_NOTICE_EVENT = 'chotu:order_ready';
 
 /**
- * Pure: is Chotu on for this store?
- *
- * #265: this used to be `flags.posVoiceSpine` alone. That flag rolls out the
- * spine's QUESTIONS to the kitchen ("ready hai?"); it is off everywhere, the
- * test store included. Telling the floor an order is ready is part of having
- * Chotu at all, which is the posVoice plan feature — so either turns it on.
+ * Pure: is Chotu on for this store? The same rule as every voice route
+ * (voiceSpine.middleware.js) and the client's voiceAgentOn: flags.posVoiceSpine
+ * is the master switch and the posVoice plan feature the commercial gate.
+ * Reading only the flag (as before #265) told a store that had lost the plan
+ * feature, and agreeing with the routes keeps one answer to "is Chotu on".
  */
 export function chotuOnForReady(restaurant) {
-  return restaurant?.flags?.posVoiceSpine === true || hasPlanFeature(restaurant, 'posVoice');
+  return restaurant?.flags?.posVoiceSpine === true && hasPlanFeature(restaurant, 'posVoice');
 }
 
 /** Who serves the food. The kitchen made it; telling them it is ready is noise. */

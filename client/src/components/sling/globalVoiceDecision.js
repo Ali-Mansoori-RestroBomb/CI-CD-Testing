@@ -57,6 +57,8 @@ export function decideGlobalVoice({ role, canAsk = false, action = null, kind, t
     case 'speak_total': case 'speak_order': return { type: 'speak', text: LINES.onFastPos };
     default:
       if (ORDERISH.has(action.action)) return { type: 'speak', text: LINES.openTableFirst };
+      // A question, however it is worded, is not a table number.
+      if (action.reason === 'ask' || action.reason === 'out_of_scope') return { type: 'none' };
       {
         const n = numberFromSpeech(transcript);
         if (n != null) return { type: 'open_table', table: n, then: null };

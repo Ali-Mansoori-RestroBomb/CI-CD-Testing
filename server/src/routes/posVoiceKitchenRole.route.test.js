@@ -60,6 +60,8 @@ describe('POST /restaurants/:rid/pos/voice/utterance — who may speak', () => {
       slug: 'kv-' + Date.now() + Math.random().toString(36).slice(2, 8),
       owner: { name: 'O', email: `o${Math.random().toString(36).slice(2)}@test.com`, phone: '0', passwordHash: 'h' },
       plan: { tier: 'growth', isActive: true, featureOverrides: { posVoice: true } },
+      // Voice's master switch — every voice route requires it (voiceSpine.middleware.js).
+      flags: { posVoiceSpine: true },
     });
   });
 

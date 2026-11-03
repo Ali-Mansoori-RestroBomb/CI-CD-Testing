@@ -25,7 +25,10 @@ import { rupees2 } from '../../utils/money.js';
 import useSlingPosVoice from './voice/useSlingPosVoice.js';
 import { resolveWakeConfig } from './voice/wakeConfig.js';
 import { wakeEngineFor } from './voice/wakeWord.js';
-import { resolveAddAction, isAffirmative, isNegative } from './voice/posVoiceLogic.js';
+import { resolveAddAction, isAffirmative, isNegative, suggestionToAccept, CONFIRM_PUNCH } from './voice/posVoiceLogic.js';
+import { ASK_ELSEWHERE } from './voice/askElsewhere.js';
+import { voiceAgentOn } from './voice/voiceGate.js';
+import { serverDraftOn, postTurn } from './voice/serverDraft.js';
 import { playEarcon } from './voice/earcon.js';
 import { useSlingCoachStore } from '../../store/slingCoachStore.js';
 import { speakText } from '../../services/slingSpeaker.js';
@@ -677,7 +680,7 @@ setSelectedTableId('');
   }, [placing, cart, restaurantId, isTakeaway, customerName, customerPhone, captureCustomer, isCafe, orderMode, selectedTableId, tables, labels, fetchTables, billing, delivery, deliveryFee]);
 
   // ── Sling voice (Fast POS ears) ─────────────────────────────────────────────
-  const voiceEnabled = hasPlanFeature(restaurant, 'posVoice');
+  const voiceEnabled = voiceAgentOn(restaurant);
   const awaitingPunchRef = useRef(false);
   const voiceSelectedTableIdRef = useRef('');
   const voiceItemPhraseRef = useRef('');
@@ -691,24 +694,30 @@ setSelectedTableId('');
     axios.post(`/restaurants/${restaurantId}/pos/voice/correction`, { transcript, itemPhrase, chosenItemId }).catch(() => {});
   }, [restaurantId]);
 
-  const handleVoiceAction = useCallback(({ action, transcript }) => {
+  const handleVoiceAction = useCallback(({ action, transcript, kind }) => {
     // While armed for punch confirmation, the next utterance is a yes/no, not a command.
     if (awaitingPunchRef.current) {
-      if (isAffirmative(transcript)) { awaitingPunchRef.current = false; placeOrder(); return; }
+      if (isAffirmative(transcript, CONFIRM_PUNCH)) { awaitingPunchRef.current = false; placeOrder(); return; }
       if (isNegative(transcript)) { awaitingPunchRef.current = false; speak('Theek hai, cancel'); return; }
       return; // ignore ambiguous speech while armed
     }
-    // The upsell loop: Sling suggested "chai bhi", staff asked the customer, customer said
-    // haan. A "haan" with a PENDING bubble suggestion accepts THAT suggestion (no re-naming).
-    const coach = useSlingCoachStore.getState().coach;
-    const addSuggestion = useSlingCoachStore.getState().addHandler;
-    if (coach?.suggestions?.length && addSuggestion && isAffirmative(transcript)) {
-      addSuggestion(coach.suggestions[0]);
+    // The upsell loop: Sling suggested "chai bhi" out loud, staff asked the customer,
+    // customer said haan. Only a bare yes right after that offer accepts it. Not logged
+    // as a voice correction: "haan" is not a name for the dish.
+    const coachStore = useSlingCoachStore.getState();
+    const sug = coachStore.addHandler && suggestionToAccept({
+      coach: coachStore.coach, askedKey: coachStore.askedKey, askedAt: coachStore.askedAt, transcript,
+    });
+    if (sug) {
+      coachStore.clearAsked();
+      coachStore.addHandler(sug);
       playEarcon();
-      logCorrection(transcript, '', coach.suggestions[0].menuItemId);
       return;
     }
+    if (kind === 'question') { speak(ASK_ELSEWHERE); return; }
     if (!action) return;
+    // Server-decided: an answer to a permitted question, or a C9 refusal.
+    if (action.action === 'speak') { speak(action.text || ''); return; }
     switch (action.action) {
 
 
@@ -910,6 +919,7 @@ if (!action.then) {
     onAction: handleVoiceAction,
     autoStart: false,
     createWakeEngine: wakeEngineFor(resolveWakeConfig(restaurant, import.meta.env)),
+    ...(serverDraftOn(restaurant) ? { postUtterance: postTurn } : {}),
   });
 
   const catIdxRef = useRef(0);

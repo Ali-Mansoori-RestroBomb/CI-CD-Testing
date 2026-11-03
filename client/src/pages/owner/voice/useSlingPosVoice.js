@@ -148,6 +148,9 @@ console.debug('[sling-voice] result:', res?.transcript, res?.action);
           return;
         }
       }
+      // A server-draft turn was applied and spoken on the server's say: nothing left
+      // for a screen to do, and a screen acting on it would do it twice.
+      if (res.kind === 'turn') return;
       // An understood command keeps the conversation open without re-waking.
       if (res.action?.action && res.action.action !== 'none') refreshAttention();
       onAction({ action: res.action, transcript: res.transcript, kind: res.kind, question: res.question, speak: res.speak });
