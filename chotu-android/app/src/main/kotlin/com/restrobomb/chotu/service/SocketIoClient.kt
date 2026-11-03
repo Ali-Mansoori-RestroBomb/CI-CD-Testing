@@ -16,6 +16,19 @@ data class Whisper(
     val replyWindowSec: Int? = null,
 )
 
+/** One line Chotu says, as both a pushed whisper and a turn response carry it (C2). */
+fun whisperFrom(json: JSONObject): Whisper? {
+    val mode = json.optString("mode").takeIf { it.isNotEmpty() } ?: return null
+    val lineId = json.optString("lineId").takeIf { it.isNotEmpty() } ?: return null
+    return Whisper(
+        mode = mode,
+        lineId = lineId,
+        text = json.optString("text").takeIf { it.isNotEmpty() },
+        audio = json.optString("audio").takeIf { it.isNotEmpty() },
+        replyWindowSec = json.optInt("replyWindowSec", 0).takeIf { it in 1..600 },
+    )
+}
+
 private const val SERVER_KICK = "io server disconnect"
 private const val RETRY_MIN_MS = 2_000L
 private const val RETRY_MAX_MS = 60_000L
@@ -186,16 +199,6 @@ class SocketIoClient(
         // A malformed payload must never take the service down — Chotu going deaf
         // is bad, Chotu killing the shift is worse.
         val json = raw as? JSONObject ?: return
-        val mode = json.optString("mode").takeIf { it.isNotEmpty() } ?: return
-        val lineId = json.optString("lineId").takeIf { it.isNotEmpty() } ?: return
-        onWhisper(
-            Whisper(
-                mode = mode,
-                lineId = lineId,
-                text = json.optString("text").takeIf { it.isNotEmpty() },
-                audio = json.optString("audio").takeIf { it.isNotEmpty() },
-                replyWindowSec = json.optInt("replyWindowSec", 0).takeIf { it in 1..600 },
-            ),
-        )
+        whisperFrom(json)?.let(onWhisper)
     }
 }
