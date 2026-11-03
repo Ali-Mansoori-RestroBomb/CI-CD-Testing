@@ -26,7 +26,6 @@ import useSlingPosVoice from './voice/useSlingPosVoice.js';
 import { resolveWakeConfig } from './voice/wakeConfig.js';
 import { wakeEngineFor } from './voice/wakeWord.js';
 import { resolveAddAction, isAffirmative, isNegative, suggestionToAccept, CONFIRM_PUNCH } from './voice/posVoiceLogic.js';
-import { resolveAddAction, isAffirmative, isNegative } from './voice/posVoiceLogic.js';
 import { ASK_ELSEWHERE } from './voice/askElsewhere.js';
 import { voiceAgentOn } from './voice/voiceGate.js';
 import { playEarcon } from './voice/earcon.js';
