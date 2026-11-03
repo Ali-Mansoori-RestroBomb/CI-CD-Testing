@@ -221,6 +221,17 @@ describe('POST /restaurants/:rid/pos/voice/turn', () => {
       assert.equal(res.body.guestWindowClosed, undefined);
     });
 
+    test('one sentence that opens the table and punches it does not open a mic for a finished order', async () => {
+      await Restaurant.updateOne({ _id: restaurant._id }, { $set: { 'flags.posVoiceGuestAssist': true } });
+      await turn('table number char chalu kar do');
+      await turn('paneer tikka');
+      const res = await turn('table 4 pe punch kar do');
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+      assert.equal(await Order.countDocuments({ restaurantId: restaurant._id }), 1, 'it did punch');
+      assert.equal(res.body.guestWindow, undefined);
+      assert.equal(res.body.guestWindowClosed, true);
+    });
+
     test('taking the order leaves it open', async () => {
       await turn('table number char chalu kar do');
       assert.equal((await turn('paneer tikka')).body.guestWindowClosed, undefined);
