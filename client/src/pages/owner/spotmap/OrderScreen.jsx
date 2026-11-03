@@ -55,6 +55,7 @@ import { useIsNarrow } from '../../../hooks/useIsNarrow.js';
 import { fetchCartUpsell } from '../../../api/brain.js';
 import { speakText } from '../../../services/slingSpeaker.js';
 import useSlingPosVoice from '../voice/useSlingPosVoice.js';
+import { voiceAgentOn } from '../voice/voiceGate.js';
 import { resolveWakeConfig } from '../voice/wakeConfig.js';
 import { wakeEngineFor } from '../voice/wakeWord.js';
 import { isAffirmative, isNegative, variantFromSpeech, normSpeech, isVariantQuestion, settleTurn, resolveOfferFromSpeech, resolveCartLineByPhrase } from '../voice/posVoiceLogic.js';
@@ -890,7 +891,7 @@ export default function OrderScreen({
   useEffect(() => () => clearCoach(), [clearCoach]);
 
   /* ── Sling voice (floor ears) — the same hat as the bubble ─────────── */
-  const posVoiceEnabled = hasPlanFeature(restaurant, 'posVoice');
+  const posVoiceEnabled = voiceAgentOn(restaurant);
   const awaitingPunchRef = useRef(false);
   const awaitingSettleRef = useRef(null);   // null | { step, method?, tries }
   const awaitingCancelRef = useRef(false);  // armed full-order cancel confirm
