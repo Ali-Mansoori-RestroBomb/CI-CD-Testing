@@ -13,7 +13,11 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import axios from '../../../api/axiosInstance.js';
 import { pcmToWav } from '../../kitchen/voice/pcmToWav.js';
-import { isSpeaking, isAwake, wakeAttention, refreshAttention } from '../../../services/slingSpeaker.js';
+import {
+  isSpeaking, isAwake, wakeAttention, refreshAttention,
+  stopSpeaking, duckSpeaking, unduckSpeaking, speakingText,
+} from '../../../services/slingSpeaker.js';
+import { isBargeIn } from './bargeIn.js';
 import { detectWake } from './posVoiceLogic.js';
 import { shouldSend } from './wakeGate.js';
 import { playEarcon } from './earcon.js';
@@ -37,9 +41,14 @@ async function defaultCreateVad({ onSpeechEnd, onSpeechStart }) {
   console.debug('[sling-voice] VAD ready + listening');
   return { start: () => vad.start(), pause: () => vad.pause(), destroy: () => vad.destroy() };
 }
-async function defaultPostUtterance(restaurantId, wavBlob) {
+// #267: a clip said over Chotu is flagged, so the server keeps it side-effect-free
+// (no dialog answer, no miss, no LLM) unless it was addressed to Chotu.
+export function utteranceHeaders({ bargeIn = false } = {}) {
+  return { 'Content-Type': 'audio/wav', ...(bargeIn ? { 'x-chotu-barge-in': '1' } : {}) };
+}
+async function defaultPostUtterance(restaurantId, wavBlob, opts) {
   const { data } = await axios.post(`/restaurants/${restaurantId}/pos/voice/utterance`, wavBlob, {
-    headers: { 'Content-Type': 'audio/wav' },
+    headers: utteranceHeaders(opts),
   });
   return data;
 }
@@ -61,6 +70,8 @@ export default function useSlingPosVoice({
   // a wake only opens a session if it resolves to an enrolled voice; null → stay asleep silently.
   // Undefined → biometric off → today's behavior, byte-for-byte.
   verifySpeaker = undefined,
+  // #267: speech over Chotu is sent and judged (interrupt vs own echo) instead of dropped.
+  bargeIn = true,
 }) {
   const [voiceOn, setVoiceOn] = useState(false);
   const [muted, setMuted] = useState(false);
@@ -71,6 +82,7 @@ export default function useSlingPosVoice({
   const wakeReadyRef = useRef(false); // is the on-device wake engine live? (else fallback)
   const mutedRef = useRef(false);
   const ttsAtStartRef = useRef(false); // was Sling talking when this utterance began?
+  const spokenAtStartRef = useRef(''); // …and saying what (to recognise its own echo)
   // Biometric on → the on-device fire is PROBATIONARY (permits the send, opens no session);
   // the session opens only after verifySpeaker confirms an enrolled voice, so a stranger's
   // "Suno Chotu" reaches STT but never wakes or earcons.
@@ -87,7 +99,13 @@ export default function useSlingPosVoice({
     return () => clearInterval(iv);
   }, [voiceOn]);
 
-  const onSpeechStart = useCallback(() => { ttsAtStartRef.current = isSpeaking(); }, []);
+  const onSpeechStart = useCallback(() => {
+    ttsAtStartRef.current = isSpeaking();
+    spokenAtStartRef.current = ttsAtStartRef.current ? speakingText() : '';
+    // Someone is talking over Chotu: turn him down at once, so the captain hears they
+    // have the floor while the words are still being recognised.
+    if (ttsAtStartRef.current && bargeIn && !mutedRef.current) duckSpeaking();
+  }, [bargeIn]);
 
   const onSpeechEnd = useCallback(async (float32) => {
     if (mutedRef.current) return;
@@ -95,9 +113,14 @@ export default function useSlingPosVoice({
     // wake engine is live, asleep utterances are dropped BEFORE any STT POST — ambient
     // audio never leaves the device (cost + privacy). When it's not live, we send as today.
     const ttsPlaying = ttsAtStartRef.current || isSpeaking();
+    const spokenText = [spokenAtStartRef.current, ttsPlaying ? speakingText() : ''].filter(Boolean).join(' ');
     ttsAtStartRef.current = false;
+    spokenAtStartRef.current = '';
+    // Over Chotu: with barge-in on, the clip still goes out — the transcript decides
+    // below whether it was the captain or Chotu's own echo.
+    const overlapped = ttsPlaying && bargeIn;
     const probation = Date.now() < probationUntilRef.current;
-    if (!shouldSend({ wakeReady: wakeReadyRef.current, awake: isAwake() || probation, ttsPlaying })) {
+    if (!shouldSend({ wakeReady: wakeReadyRef.current, awake: isAwake() || probation, ttsPlaying: ttsPlaying && !overlapped })) {
       return;
     }
     try {
@@ -113,7 +136,9 @@ console.info('[sling-latency] request started', {
   wavBytes: wav.size,
 });
 
-const res = await postUtterance(restaurantId, wav);
+const res = overlapped
+  ? await postUtterance(restaurantId, wav, { bargeIn: true, spokenText })
+  : await postUtterance(restaurantId, wav);
 console.info('[sling-latency] response received', {
   requestMs: Math.round(performance.now() - requestStartedAt),
   hasTranscript: !!res?.transcript,
@@ -121,7 +146,21 @@ console.info('[sling-latency] response received', {
 });
 console.debug('[sling-voice] result:', res?.transcript, res?.action);
 
-      if (!res) return;
+      if (!res) { if (overlapped) unduckSpeaking(); return; }
+      if (overlapped) {
+        // A server-draft turn has already judged it (it required the wake word) and
+        // spoke for itself; everything else is judged here.
+        const cut = res.kind === 'turn'
+          ? res.bargedIn === true
+          : isBargeIn({ transcript: res.transcript, action: res.action, spokenText });
+        if (!cut) {
+          unduckSpeaking();
+          console.debug('[sling-voice] heard over Chotu, not a command — ignored:', res.transcript);
+          return;
+        }
+        if (res.kind !== 'turn') stopSpeaking();
+        console.info('[sling-voice] barge-in: Chotu interrupted by', JSON.stringify(res.transcript));
+      }
       if (res.transcript) setLastHeard(res.transcript);
       if (requireWake) {
         const { wake: wakeHeard, rest } = detectWake(res.transcript);
@@ -155,10 +194,11 @@ console.debug('[sling-voice] result:', res?.transcript, res?.action);
       if (res.action?.action && res.action.action !== 'none') refreshAttention();
       onAction({ action: res.action, transcript: res.transcript, kind: res.kind, question: res.question });
     } catch (err) {
+      if (overlapped) unduckSpeaking();
       // Keep listening, but never fail silently — the console is the diagnostic.
       console.warn('[sling-voice] utterance failed:', err?.response?.status, err?.response?.data || err?.message);
     }
-  }, [restaurantId, postUtterance, onAction, requireWake]);
+  }, [restaurantId, postUtterance, onAction, requireWake, bargeIn]);
 
   // Generation guard: VAD creation is async — if the effect cleans up (unmount,
   // StrictMode double-run, enabled flip) before MicVAD.new resolves, the freshly
@@ -183,7 +223,12 @@ console.debug('[sling-voice] result:', res?.transcript, res?.action);
             // Biometric on → defer: open a short probation (permit the send) and let the
             // verified check in onSpeechEnd open the session. Off → open + earcon immediately.
             if (verifySpeakerRef.current) { probationUntilRef.current = Date.now() + 3000; }
-            else { wakeAttention(); setAwake(true); playEarcon(880, 90); }
+            else {
+              // #267: the on-device wake is the captain addressing Chotu — if he is
+              // talking, he stops now, before the command is even transcribed.
+              if (isSpeaking() && bargeIn) stopSpeaking();
+              wakeAttention(); setAwake(true); playEarcon(880, 90);
+            }
           },
         });
         if (gen !== genRef.current) { engine?.stop?.(); return; }
@@ -200,7 +245,7 @@ console.debug('[sling-voice] result:', res?.transcript, res?.action);
     } catch (err) {
       console.error('[sling-voice] mic/VAD start failed:', err?.message || err);
     }
-  }, [enabled, createVad, createWakeEngine, onSpeechEnd, onSpeechStart]);
+  }, [enabled, createVad, createWakeEngine, onSpeechEnd, onSpeechStart, bargeIn]);
 
   useEffect(() => {
     if (autoStart && enabled) start();

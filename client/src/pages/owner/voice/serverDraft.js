@@ -6,7 +6,8 @@
 import axios from '../../../api/axiosInstance.js';
 import { useVoiceDraftStore } from '../../../store/voiceDraftStore.js';
 import { useAuthStore } from '../../../store/authStore.js';
-import { isAwake, refreshAttention, speakText } from '../../../services/slingSpeaker.js';
+import { isAwake, refreshAttention, speakText, stopSpeaking, unduckSpeaking } from '../../../services/slingSpeaker.js';
+import { detectWake } from './posVoiceLogic.js';
 
 const DEVICE_KEY = 'chotu_device_id';
 
@@ -46,17 +47,28 @@ export function refreshDraft(restaurantId) {
     .catch(() => {}); // Keep showing the last known draft through a network blip.
 }
 
-/** Same signature as the hook's default poster; the hook treats kind 'turn' as handled. */
-export async function postTurn(restaurantId, wavBlob) {
+/**
+ * Same signature as the hook's default poster; the hook treats kind 'turn' as handled.
+ *
+ * #267 barge-in: speech over Chotu goes out marked asleep, so the server applies it only
+ * when it was addressed ("chotu, …"). The server applies a turn before the browser could
+ * judge it, so Chotu's own echo must never reach the draft un-addressed.
+ */
+export async function postTurn(restaurantId, wavBlob, { bargeIn = false } = {}) {
   const { data } = await axios.post(`/restaurants/${restaurantId}/pos/voice/turn`, wavBlob, {
     headers: {
       'Content-Type': 'audio/wav',
       'x-chotu-device-id': deviceId(),
       'x-chotu-turn-id': mintId('t'),
-      ...(isAwake() ? {} : { 'x-chotu-listen': 'asleep' }),
+      ...(isAwake() && !bargeIn ? {} : { 'x-chotu-listen': 'asleep' }),
     },
   });
   const spoken = (data.speak || []).map((w) => w.text).filter(Boolean);
+  let bargedIn = false;
+  if (bargeIn) {
+    bargedIn = detectWake(data.transcript).wake;
+    if (bargedIn) stopSpeaking(); else unduckSpeaking();
+  }
   if (spoken.length) {
     refreshAttention();
     speakText(restaurantId, spoken.join(' '));
@@ -65,5 +77,5 @@ export async function postTurn(restaurantId, wavBlob) {
     // turn did not touch it (a question, a refusal). Only the server knows which.
     else refreshDraft(restaurantId);
   }
-  return { transcript: data.transcript, kind: 'turn', action: { action: 'none', reason: 'server_draft' } };
+  return { transcript: data.transcript, kind: 'turn', bargedIn, action: { action: 'none', reason: 'server_draft' } };
 }

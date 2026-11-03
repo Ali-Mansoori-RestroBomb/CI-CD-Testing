@@ -12,7 +12,8 @@
 // Order commands with no table context off-POS get a spoken nudge to open a table.
 import { useCallback, useEffect, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import useSlingPosVoice from '../../pages/owner/voice/useSlingPosVoice.js';
+import axios from '../../api/axiosInstance.js';
+import useSlingPosVoice, { utteranceHeaders } from '../../pages/owner/voice/useSlingPosVoice.js';
 import { resolveWakeConfig } from '../../pages/owner/voice/wakeConfig.js';
 import { wakeEngineFor } from '../../pages/owner/voice/wakeWord.js';
 import { createEmbedder, verifyOwner } from '../../pages/owner/voice/speakerEmbed.js';
@@ -24,6 +25,15 @@ import { voiceAgentOn } from '../../pages/owner/voice/voiceGate.js';
 import { serverDraftOn, postTurn } from '../../pages/owner/voice/serverDraft.js';
 
 const FAST_POS_PATH = '/qsr-pos';
+
+// Same endpoint the POS mic posts to, marked as coming from off the POS: with no cart
+// on screen, "total kitna hua" is answered from the floor instead of redirected (#267).
+async function postOffPosUtterance(restaurantId, wavBlob, opts) {
+  const { data } = await axios.post(`/restaurants/${restaurantId}/pos/voice/utterance`, wavBlob, {
+    headers: { ...utteranceHeaders(opts), 'x-chotu-context': 'off_pos' },
+  });
+  return data;
+}
 export const voiceFlagKey = (rid) => `sling_voice_on:${rid}`;
 export const pendingOpenKey = (rid) => `sling_pending_open:${rid}`;
 
@@ -76,13 +86,23 @@ export default function GlobalVoiceMic({ restaurant, onQuestion }) {
         speak('Fast POS khol raha hoon');
         navigate(FAST_POS_PATH);
         break;
-      // Order-ish commands away from a table → guide, don't guess.
+      // Order-ish commands away from a table → guide, don't guess. Writing to an order
+      // genuinely needs a table, so this is the one place a screen action is asked for.
       case 'add_line': case 'add_multi': case 'punch': case 'remove_line':
-      case 'hold_order': case 'set_mode': case 'set_customer': case 'clarify':
+      case 'hold_order': case 'set_mode': case 'set_customer':
         speak('Pehle table kholo — boliye: table chaar ka order le');
         break;
+      // #267: Chotu did not catch it — say so and ask again, rather than guess or go quiet.
+      case 'clarify':
+        speak(action.reason === 'not_heard' && action.text
+          ? action.text
+          : 'Pehle table kholo — boliye: table chaar ka order le');
+        break;
+      // #267: the server answers these from the table / the floor and comes back as
+      // `speak`. Reaching here means it had nothing to read (an older server, or a
+      // read failed) — ask which table rather than sending them to another screen.
       case 'speak_total': case 'speak_order':
-        speak('Ye Fast POS pe dikhta hai — table kholiye');
+        speak('Kaunsa table? Boliye — table chaar ka total kitna hai');
         break;
       default: {
         // A question, however it is worded, is not a table number.
@@ -143,7 +163,7 @@ export default function GlobalVoiceMic({ restaurant, onQuestion }) {
     autoStart: persistedOn && !onFastPos,
     createWakeEngine: wakeFactory,
     verifySpeaker,
-    ...(serverDraftOn(restaurant) ? { postUtterance: postTurn } : {}),
+    postUtterance: serverDraftOn(restaurant) ? postTurn : postOffPosUtterance,
   });
 
   if (!enabledPlan || !restaurantId) return null;
