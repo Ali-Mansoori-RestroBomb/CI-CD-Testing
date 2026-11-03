@@ -256,3 +256,11 @@ export function resolveCartLineByPhrase(cart, phrase) {
   }
   return bestHits > 0 ? best : null;
 }
+
+/**
+ * "Table 4 ka order cancel karo" said on another table's order screen. Without this the
+ * screen would offer to cancel whatever cart is open, which is not what was asked for.
+ */
+export function cancelNamesOtherTable(action, tableNumber) {
+  return action?.table != null && Number(action.table) !== Number(tableNumber);
+}

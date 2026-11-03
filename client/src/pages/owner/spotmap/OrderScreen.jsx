@@ -60,7 +60,7 @@ import { voiceAgentOn } from '../voice/voiceGate.js';
 import { serverDraftOn, postTurn } from '../voice/serverDraft.js';
 import { resolveWakeConfig } from '../voice/wakeConfig.js';
 import { wakeEngineFor } from '../voice/wakeWord.js';
-import { isAffirmative, isNegative, suggestionToAccept, CONFIRM_PUNCH, variantFromSpeech, normSpeech, isVariantQuestion, settleTurn, resolveOfferFromSpeech, resolveCartLineByPhrase } from '../voice/posVoiceLogic.js';
+import { isAffirmative, isNegative, suggestionToAccept, CONFIRM_PUNCH, cancelNamesOtherTable, variantFromSpeech, normSpeech, isVariantQuestion, settleTurn, resolveOfferFromSpeech, resolveCartLineByPhrase } from '../voice/posVoiceLogic.js';
 import { playEarcon } from '../voice/earcon.js';
 import { useSlingCoachStore } from '../../../store/slingCoachStore.js';
 import { flattenBillOrders } from './useSpotMapData.js';
@@ -1215,6 +1215,10 @@ export default function OrderScreen({
         break;
       }
       case 'cancel_order': {
+        if (cancelNamesOtherTable(action, h.tableNumber)) {
+          speak(`Yeh table ${action.table} nahi hai. Kuch cancel nahi kiya.`);
+          break;
+        }
         if (!h.cart?.length) { speak('Cart pehle se khaali hai'); break; }
         awaitingCancelRef.current = true;
         speak('Poora order cancel kar doon? Haan ya na');
@@ -1800,7 +1804,7 @@ export default function OrderScreen({
   // once with [] deps will pick them up without a stale-closure bug.
   // Use handleItemTap as `add` so keyboard shortcuts 1-9 open the picker when needed
   handlersRef.current = { shown, add: handleItemTap, punch, onHold, onBack, fastOrderMode, fastKeys, menu, favorites, view, q, rawAdd: add, menuById, restaurantId, lastCartItemId, cart, total, needsPicker, removeLine, addPickedLine, setPickerItem, addModifierToLine, hold, setIsTakeaway, setIsDelivery, setShowDeliveryModal, setCustomerName, setCustomerPhone,
-    isCounter: !target.tableId, payAndPunch, openSettle: () => setShowSettleSheet(true), setSelectedOfferId, offers, setLineNote, setLineQty, setCart, setCharges };
+    isCounter: !target.tableId, tableNumber: target.tableNumber, payAndPunch, openSettle: () => setShowSettleSheet(true), setSelectedOfferId, offers, setLineNote, setLineQty, setCart, setCharges };
 
   /* ── render ────────────────────────────────────────────── */
   // Add-round mode inherits the token's channel — offering Dine-in/Takeaway/Delivery
