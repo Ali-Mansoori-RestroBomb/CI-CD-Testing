@@ -163,6 +163,7 @@ Swiggy/Zomato connectivity via the **Dyno Windows/Android app** running on the m
 - **Fast POS** (`QsrPosPage.jsx`, `/qsr-pos`, gated on `fastPos`): counter POS for **cafe** and **qsr** segments. Desktop `w-80` cart sidebar; mobile collapses to sticky footer + slide-up sheet. Customer name/phone row under tabs, gated by `restaurant.settings.fastPos.captureCustomer` (default `true`). Keyboard shortcuts 1–9/Tab/Enter/Esc/F1 skip touch devices and inputs.
 
 ### Customer PWA (`customer-pwa/src/`)
+**Kiosk screen lock** (`kiosk/useKioskScreenLock.js`, `flags.kioskScreenLock`, default off, exposed as `screenLock` on the public kiosk-config): full screen on the first tap and again on the next tap if someone leaves, back button held, Esc needs a long hold where Keyboard Lock exists, and the exit PIN releases it. `holdsScreen` keeps it to `mode === 'tablet'`, never a customer's phone. A web page cannot stop Home or the app switcher; that needs a device-level lock. Set an exit PIN before turning it on: with no PIN set, the pad refuses every entry.
 No auth — customers identified by name/phone in `localStorage` (per-restaurant).
 - **Routes:** `/r/:restaurantId/t/:tableToken/*` (dine-in), `/r/:restaurantId/delivery/*` (delivery), `/w/:restaurantId` (waitlist). Both session route trees lazy-loaded via `SessionRoutes.jsx`.
 - **LocalStorage** (via `orderStorage.js`): `tableos_order_`, `tableos_session_`, `tableos_table_session_id_`, `tableos_customer_` — keyed by `restaurantId + tableToken`

@@ -3052,7 +3052,7 @@ export async function attachOrderContact(req, res, next) {
 export async function getKioskConfig(req, res, next) {
   try {
     const { restaurantId } = req.params;
-    const restaurant = await Restaurant.findById(restaurantId).select('name plan settings.kiosk settings.serviceModel settings.selfOrderQr settings.loyalty settings.whatsappOrderAlerts').lean();
+    const restaurant = await Restaurant.findById(restaurantId).select('name plan flags.kioskScreenLock settings.kiosk settings.serviceModel settings.selfOrderQr settings.loyalty settings.whatsappOrderAlerts').lean();
     if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
 
     // Self-order QR payment mode + experience are surfaced even when the tablet
@@ -3094,6 +3094,7 @@ export async function getKioskConfig(req, res, next) {
       askName: kiosk.askName ?? true,
       askPhone: kiosk.askPhone ?? true,
       autoResetSeconds: kiosk.autoResetSeconds ?? 15,
+      screenLock: restaurant.flags?.kioskScreenLock === true,
       brandColor: kiosk.brandColor ?? null, // hex — attract bg + kiosk accents
       backgroundImageUrl: kiosk.backgroundImageUrl ?? null, // attract-screen graphic
       dineInLabel: restaurant.settings?.serviceModel?.dineInLabel ?? 'Dine-in',

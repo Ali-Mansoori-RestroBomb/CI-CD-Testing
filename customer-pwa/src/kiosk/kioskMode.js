@@ -27,6 +27,14 @@ export function showExitHotspot(mode) {
 }
 
 /**
+ * Whether the app holds the screen — only an owner-launched kiosk machine on a store
+ * that has it on. Never a customer's own phone, whatever the store's setting.
+ */
+export function holdsScreen(mode, config) {
+  return mode === 'tablet' && config?.screenLock === true;
+}
+
+/**
  * Auto-reset countdown for the token screen. Only the wall tablet resets itself
  * for the next customer; a personal phone (counter-QR kiosk) must NOT auto-reset
  * back to the attract screen. Returns null on phone so TokenScreen skips it.

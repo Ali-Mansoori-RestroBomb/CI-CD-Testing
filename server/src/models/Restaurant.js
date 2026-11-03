@@ -1298,6 +1298,13 @@ const RestaurantSchema = new Schema(
        */
       pwaOrderConfirm: { type: Boolean, default: false },
       /**
+       * Hold the kiosk machine's screen on the kiosk: full screen on the first tap and
+       * again on the next tap if someone leaves it, back button blocked, and only the
+       * exit PIN leaves properly. OFF = the kiosk runs as a normal browser page. A web
+       * page cannot stop Home or the app switcher; that needs a device-level lock.
+       */
+      kioskScreenLock: { type: Boolean, default: false },
+      /**
        * Customer-app orders carry the phone's location; the server refuses one placed
        * provably outside settings.pwaGeofenceMeters of Restaurant.location and flags
        * one with no location ('no_location') for staff. Stops "photo of the table QR,
