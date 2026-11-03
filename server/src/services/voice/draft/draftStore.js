@@ -117,6 +117,15 @@ export function makeDraftStore({
     );
   }
 
+  async function setCancelAsked(draft, at) {
+    const doc = await VoiceDraft.findOneAndUpdate(
+      { _id: draft._id, status: 'open' },
+      { $set: { cancelAskedAt: at } },
+      { new: true },
+    ).lean();
+    return plain(doc);
+  }
+
   async function beginPunch(draft) {
     const doc = await VoiceDraft.findOneAndUpdate(
       { _id: draft._id, status: 'open', 'lines.0': { $exists: true } },
@@ -150,5 +159,5 @@ export function makeDraftStore({
     return plain(doc);
   }
 
-  return { active, forStaff, adopt, open, saveLines, abandon, beginPunch, finishPunch, failPunch, recentlyPunched };
+  return { active, forStaff, adopt, open, saveLines, setCancelAsked, abandon, beginPunch, finishPunch, failPunch, recentlyPunched };
 }

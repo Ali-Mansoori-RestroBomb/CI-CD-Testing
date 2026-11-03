@@ -41,6 +41,8 @@ const voiceDraftSchema = new mongoose.Schema({
   orderNumber: { type: String, default: null },
   punchedAt: { type: Date, default: null },
   punchError: { type: String, default: null },
+  // Chotu asked "poora order cancel karun?" at this moment; a yes soon after is the answer.
+  cancelAskedAt: { type: Date, default: null },
   // A draft nobody touched for half a day is a table that left; let it go.
   expiresAt: { type: Date, required: true },
 }, { timestamps: true });

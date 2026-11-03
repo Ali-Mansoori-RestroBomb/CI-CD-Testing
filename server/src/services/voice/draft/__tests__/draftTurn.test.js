@@ -292,13 +292,70 @@ describe('draftTurn', () => {
     assert.equal(store.drafts[0].status, 'open');
   });
 
-  it('cancels the draft on purpose', async () => {
-    await say('table 4 chalu karo');
-    await say('paneer tikka');
-    const route = { kind: 'command', intent: 'cancel_order' };
-    const out = await turn.apply({ restaurantId: 'r1', deviceId: 'dev-1', route });
-    assert.deepEqual(ids(out), ['draft_cancelled']);
-    assert.equal(out.draft, null);
+  describe('cancelling (a wrong cancel loses a real order)', () => {
+    const withDish = async () => { await say('table 4 chalu karo'); await say('paneer tikka'); };
+
+    it('asks first when there is food on it, then a yes cancels', async () => {
+      await withDish();
+      assert.deepEqual(ids(await say('order cancel karo')), ['draft_cancel_ask']);
+      assert.equal(store.drafts[0].active, true);
+      const out = await say('haan');
+      assert.deepEqual(ids(out), ['draft_cancelled']);
+      assert.equal(out.draft, null);
+    });
+
+    it('a no keeps it, with every dish', async () => {
+      await withDish();
+      await say('order cancel karo');
+      assert.deepEqual(ids(await say('nahi')), ['draft_cancel_kept']);
+      assert.equal(store.drafts[0].active, true);
+      assert.equal(store.drafts[0].lines.length, 1);
+    });
+
+    it('saying it again answers the question', async () => {
+      await withDish();
+      await say('order cancel karo');
+      assert.deepEqual(ids(await say('haan cancel kar do')), ['draft_cancelled']);
+    });
+
+    it('carrying on with the order drops the question, so a later yes cancels nothing', async () => {
+      await withDish();
+      await say('order cancel karo');
+      assert.deepEqual(ids(await say('do naan')), ['draft_line_added']);
+      await say('haan');
+      assert.equal(store.drafts[0].active, true);
+      assert.equal(store.drafts[0].lines.length, 2);
+    });
+
+    it('a yes long after the question cancels nothing', async () => {
+      await withDish();
+      await say('order cancel karo');
+      store.drafts[0].cancelAskedAt = new Date(Date.now() - 60 * 1000);
+      await say('haan');
+      assert.equal(store.drafts[0].active, true);
+    });
+
+    it('an empty draft has nothing to ask about', async () => {
+      await say('table 4 chalu karo');
+      assert.deepEqual(ids(await say('order cancel karo')), ['draft_cancelled']);
+    });
+
+    it('naming another table cancels nothing', async () => {
+      await withDish();
+      const out = await say('table 7 ka order cancel karo');
+      assert.deepEqual(ids(out), ['draft_cancel_other_table']);
+      assert.deepEqual(out.say[0].params, { tableNumber: 7, heldTable: 4 });
+      assert.equal(store.drafts[0].active, true);
+    });
+
+    it('naming the table this draft is on asks as usual', async () => {
+      await withDish();
+      assert.deepEqual(ids(await say('table 4 ka order cancel karo')), ['draft_cancel_ask']);
+    });
+
+    it('naming a table with no draft here says so', async () => {
+      assert.deepEqual(ids(await say('table 4 ka order cancel karo')), ['draft_cancel_no_order']);
+    });
   });
 
   it('says to use the screen for floor commands the draft does not cover', async () => {

@@ -357,3 +357,35 @@ describe('F4 add-vs-punch collision regression (#178)', () => {
     assert.equal(floor('punch kar do').intent, 'punch');
   });
 });
+
+describe('cancelling the whole order, said the short way', () => {
+  const floor = (t) => matchCommand(t, { surface: 'floor' });
+  for (const t of ['order cancel karo', 'order cancel kar do', 'order cancel', 'order hata do', 'ye order cancel karo']) {
+    it(`"${t}" cancels the order`, () => {
+      assert.equal(floor(t).intent, 'cancel_order');
+      assert.equal(floor(t).table, undefined);
+    });
+  }
+  for (const [t, table] of [
+    ['table 4 ka order cancel karo', 4], ['table 4 pe order cancel kar do', 4], ['table 4 cancel karo', 4],
+    ['table 4 pe poora order cancel karo', 4], ['table number char ka order hata do', 4], ['spot 7 ka order cancel karo', 7],
+  ]) {
+    it(`"${t}" names table ${table}`, () => {
+      const r = floor(t);
+      assert.equal(r.intent, 'cancel_order');
+      assert.equal(r.table, table);
+    });
+  }
+  it('a dish named is still a remove', () => {
+    assert.equal(floor('paneer tikka cancel karo').intent, 'remove_item');
+    assert.equal(floor('do naan cancel karo').intent, 'remove_item');
+    assert.equal(floor('cancel karo').target, 'last');
+  });
+  it('a dish on a table is still that dish', () => {
+    assert.equal(floor('table 4 pe naan cancel karo').intent, 'open_table');
+  });
+  it('opening a table is still opening it', () => {
+    assert.equal(floor('table 4 ka order lo').intent, 'open_table');
+    assert.equal(floor('table 4 kholo').intent, 'open_table');
+  });
+});
