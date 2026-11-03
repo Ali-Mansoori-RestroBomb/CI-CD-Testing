@@ -159,6 +159,95 @@ test('already-awake window accepts answers without re-waking (armed flows)', asy
   assert.equal(actions[0].transcript, 'full kar do');
 });
 
+// ── #267 barge-in ───────────────────────────────────────────────────────────
+import { playB64, isSpeaking } from '../../../../services/slingSpeaker.js';
+import { vi } from 'vitest';
+
+class FakeAudio {
+  static last = null;
+  constructor() { this.paused = false; this.volume = 1; this.listeners = {}; FakeAudio.last = this; }
+  addEventListener(ev, fn) { this.listeners[ev] = fn; }
+  play() { return Promise.resolve(); }
+  pause() { this.paused = true; }
+}
+
+function setupOverlap(responses) {
+  const actions = [];
+  const posted = [];
+  const queue = [...responses];
+  let speechEnd; let speechStart;
+  const createVad = async ({ onSpeechEnd, onSpeechStart }) => {
+    speechEnd = onSpeechEnd; speechStart = onSpeechStart;
+    return { start() {}, pause() {}, destroy() {} };
+  };
+  const postUtterance = async (...args) => { posted.push(args); return queue.shift(); };
+  renderHook(() => useSlingPosVoice({
+    restaurantId: 'r1', enabled: true, onAction: (a) => actions.push(a),
+    createVad, postUtterance, autoStart: true,
+  }));
+  return { actions, posted, start: () => speechStart(), end: () => speechEnd(new Float32Array(1600)) };
+}
+
+test('#267 a captain can cut Chotu off: speech over him is sent, he stops, the command runs', async () => {
+  vi.stubGlobal('Audio', FakeAudio);
+  try {
+    const { actions, posted, start, end } = setupOverlap([
+      { transcript: 'chotu table 5 ka order le', kind: 'command', action: { action: 'open_table', table: 5 } },
+    ]);
+    await act(async () => { await Promise.resolve(); });
+    playB64('QUJD', 'Table 4 pe 2 Cappuccino aur 1 Sandwich hai');
+    const chotu = FakeAudio.last;
+    assert.equal(isSpeaking(), true);
+
+    start();
+    assert.equal(chotu.volume, 0.25, 'ducked the moment the captain started talking');
+    await act(async () => { await end(); });
+
+    assert.equal(posted.length, 1, 'sent, not dropped by the echo guard');
+    assert.equal(posted[0][2].bargeIn, true);
+    assert.equal(chotu.paused, true, 'Chotu stopped mid-line');
+    assert.equal(isSpeaking(), false);
+    assert.equal(actions.length, 1);
+    assert.equal(actions[0].action.action, 'open_table');
+  } finally { vi.unstubAllGlobals(); }
+});
+
+test('#267 Chotu hearing himself is still dropped, and he carries on at full volume', async () => {
+  vi.stubGlobal('Audio', FakeAudio);
+  try {
+    const { actions, start, end } = setupOverlap([
+      { transcript: '2 cappuccino aur 1 sandwich', kind: 'command', action: { action: 'add_multi', lines: [] } },
+    ]);
+    await act(async () => { await Promise.resolve(); });
+    wakeAttention();
+    playB64('QUJD', 'Table 4 pe 2 Cappuccino aur 1 Sandwich hai');
+    const chotu = FakeAudio.last;
+    start();
+    await act(async () => { await end(); });
+    assert.equal(actions.length, 0);
+    assert.equal(chotu.paused, false);
+    assert.equal(chotu.volume, 1);
+  } finally { vi.unstubAllGlobals(); }
+});
+
+test('#267 bargeIn:false keeps the old hard echo guard', async () => {
+  vi.stubGlobal('Audio', FakeAudio);
+  try {
+    const posted = [];
+    let speechEnd; let speechStart;
+    const createVad = async ({ onSpeechEnd, onSpeechStart }) => { speechEnd = onSpeechEnd; speechStart = onSpeechStart; return { start() {}, pause() {}, destroy() {} }; };
+    renderHook(() => useSlingPosVoice({
+      restaurantId: 'r1', enabled: true, onAction: () => {}, createVad, autoStart: true, bargeIn: false,
+      postUtterance: async (...a) => { posted.push(a); return null; },
+    }));
+    await act(async () => { await Promise.resolve(); });
+    playB64('QUJD', 'kuch bhi');
+    speechStart();
+    await act(async () => { await speechEnd(new Float32Array(1600)); });
+    assert.equal(posted.length, 0);
+  } finally { vi.unstubAllGlobals(); }
+});
+
 // #265: the server answers some turns with words, not an action — a scope
 // refusal, "table 4 ka order kahan hai", a chef's reply to Chotu. Those words
 // came back on `res.speak` and were dropped here, so Chotu went silent.

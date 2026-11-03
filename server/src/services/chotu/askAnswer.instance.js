@@ -19,8 +19,8 @@ async function salesFor(restaurantId, preset) {
     .lean();
   const timezone = restaurant?.settings?.timezone || 'Asia/Kolkata';
   const win = resolveWindow({ preset }, timezone, businessDayOffsetMinutes(restaurant));
-  const { totals } = await computeTodaySummary(restaurantId, { start: win.start, end: win.end });
-  return { revenue: totals.revenue, orders: totals.orders };
+  const { totals, byPayment, topItems, pipeline } = await computeTodaySummary(restaurantId, { start: win.start, end: win.end });
+  return { revenue: totals.revenue, orders: totals.orders, aov: totals.aov, byPayment, topItems, pipeline };
 }
 
 /** The same estimate the waitlist screen shows staff, for a party not yet on the list. */

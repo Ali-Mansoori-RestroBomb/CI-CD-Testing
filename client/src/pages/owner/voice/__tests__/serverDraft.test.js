@@ -1,11 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-const { post, get, spoken, awake } = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn(), spoken: [], awake: { v: false } }));
+const { post, get, spoken, awake, stops } = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn(), spoken: [], awake: { v: false }, stops: { stop: 0, unduck: 0 } }));
 vi.mock('../../../../api/axiosInstance.js', () => ({ default: { post, get } }));
 vi.mock('../../../../services/slingSpeaker.js', () => ({
   isAwake: () => awake.v,
   refreshAttention: vi.fn(),
   speakText: (rid, t) => { spoken.push(t); },
+  stopSpeaking: () => { stops.stop += 1; },
+  unduckSpeaking: () => { stops.unduck += 1; },
 }));
 
 import { postTurn, deviceId, serverDraftOn } from '../serverDraft.js';
@@ -76,5 +78,24 @@ describe('serverDraftOn', () => {
   });
   it('stays off with biometrics, whose check would run after the turn was applied', () => {
     expect(serverDraftOn({ flags: { posVoiceServerDraft: true, posVoiceBiometric: true } })).toBe(false);
+  });
+
+  // #267 barge-in
+  it('speech over Chotu is sent asleep even mid-conversation, so only an addressed turn is applied', async () => {
+    awake.v = true; stops.stop = 0; stops.unduck = 0;
+    post.mockResolvedValue({ data: { transcript: 'table 4 pe 2 cappuccino', speak: [] } });
+    const r = await postTurn('r1', wav, { bargeIn: true });
+    expect(headers()['x-chotu-listen']).toBe('asleep');
+    expect(r.bargedIn).toBe(false);
+    expect(stops).toEqual({ stop: 0, unduck: 1 });
+  });
+
+  it('an addressed turn over Chotu cuts him off before the answer is spoken', async () => {
+    stops.stop = 0; stops.unduck = 0;
+    post.mockResolvedValue({ data: { transcript: 'chotu table 5 ka order le', speak: [{ text: 'Table 5 khul gaya' }], draft: { lines: [] } } });
+    const r = await postTurn('r1', wav, { bargeIn: true });
+    expect(r.bargedIn).toBe(true);
+    expect(stops.stop).toBe(1);
+    expect(spoken).toEqual(['Table 5 khul gaya']);
   });
 });

@@ -845,7 +845,16 @@ if (!action.then) {
 }
 
       case 'clarify':
-        speak((action.candidates || []).map((c) => c.name).join(' ya ') + '?');
+        // The server words every clarify (#267); the old join said just "?" with no candidates.
+        speak(action.text || ((action.candidates || []).length
+          ? (action.candidates || []).map((c) => c.name).join(' ya ') + '?'
+          : 'Samajh nahi aaya, dubara boliye'));
+        break;
+      // A server-decided line: an answer to a permitted question, a table's bill
+      // read off the table (#267), or a C9 refusal. Dropping it left the captain
+      // with silence after asking something Chotu could answer.
+      case 'speak':
+        if (action.text) speak(action.text);
         break;
       case 'speak_total':
         speak(`Total ${Math.round(cartTotal)} rupees`);

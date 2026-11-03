@@ -23,6 +23,13 @@ let pendingB64 = null;   // latest-wins queue of ONE waiting line
 let lastText = '';
 let lastTextAt = 0;
 let attentionUntil = 0;  // epoch ms — mic only obeys commands before this
+// #267 barge-in. What is being said right now (to tell Chotu's echo from a captain),
+// and a generation that an interruption bumps so a line still being fetched from
+// before it can never start playing after it.
+let currentText = '';
+let pendingText = '';
+let generation = 0;
+const DUCK_VOLUME = 0.25;
 
 // text → audioBase64. The server also caches synthesis; this kills the network
 // round trip too, so repeated lines ("Haan boliye", acks) start INSTANTLY.
@@ -39,18 +46,23 @@ function noteTtsEngagement() {
   attentionUntil = Math.max(attentionUntil, Date.now() + TTS_ATTENTION_MS);
 }
 
-function playNow(b64) {
+function playNow(b64, text = '') {
   try { audioEl?.pause(); } catch { /* ignore */ }
   let a = null;
   const done = () => {
     if (audioEl !== a) return; // stale event from an interrupted element
     speakingUntil = Date.now() + TTS_TAIL_MS;
     noteTtsEngagement();
-    if (pendingB64) { const n = pendingB64; pendingB64 = null; playNow(n); }
+    if (pendingB64) {
+      const n = pendingB64; const t = pendingText;
+      pendingB64 = null; pendingText = '';
+      playNow(n, t);
+    }
   };
   try {
     a = new Audio(`data:audio/wav;base64,${b64}`);
     audioEl = a;
+    currentText = text;
     speakingUntil = Infinity;
     a.addEventListener('ended', done);
     a.addEventListener('error', done);
@@ -70,10 +82,10 @@ function playNow(b64) {
   } catch { speakingUntil = Date.now(); }
 }
 
-export function playB64(b64) {
+export function playB64(b64, text = '') {
   if (!b64) return;
-  if (isSpeaking()) { pendingB64 = b64; return; } // queue — never talk over ourselves
-  playNow(b64);
+  if (isSpeaking()) { pendingB64 = b64; pendingText = text; return; } // queue — never talk over ourselves
+  playNow(b64, text);
 }
 
 /** TTS a line through the one shared channel. Resolves with the API payload (or null). */
@@ -84,11 +96,49 @@ export function speakText(restaurantId, text) {
   lastText = text; lastTextAt = now;
   noteTtsEngagement(); // immediate — don't depend on Audio events firing
   const hit = ttsCache.get(text);
-  if (hit) { playB64(hit); return Promise.resolve({ audioBase64: hit, cached: true }); }
+  if (hit) { playB64(hit, text); return Promise.resolve({ audioBase64: hit, cached: true }); }
+  const gen = generation;
   return speakLine(restaurantId, text)
-    .then((d) => { if (d?.audioBase64) { cachePut(text, d.audioBase64); playB64(d.audioBase64); } return d; })
+    .then((d) => {
+      if (d?.audioBase64) {
+        cachePut(text, d.audioBase64);
+        // Interrupted while this was being synthesised: the captain has moved on.
+        if (gen === generation) playB64(d.audioBase64, text);
+      }
+      return d;
+    })
     .catch(() => null);
 }
+
+/**
+ * #267: a captain cut in. Stop mid-word, drop whatever was queued or still being
+ * synthesised, and lift the echo guard now — the next thing said is theirs.
+ */
+export function stopSpeaking() {
+  generation += 1;
+  const a = audioEl;
+  audioEl = null; // makes the element's own ended/error events stale
+  try { a?.pause(); } catch { /* ignore */ }
+  pendingB64 = null; pendingText = '';
+  currentText = '';
+  speakingUntil = 0;
+  // A re-asked line must not be swallowed by the duplicate guard.
+  lastText = ''; lastTextAt = 0;
+  notifyNativeSpeaking(0);
+}
+
+/** Speech started over Chotu: drop his volume so the captain hears they have the floor. */
+export function duckSpeaking() {
+  try { if (audioEl) audioEl.volume = DUCK_VOLUME; } catch { /* ignore */ }
+}
+
+/** It was only Chotu's own echo after all: back to full volume. */
+export function unduckSpeaking() {
+  try { if (audioEl) audioEl.volume = 1; } catch { /* ignore */ }
+}
+
+/** The line being spoken now, plus the one queued behind it — what an echo would repeat. */
+export function speakingText() { return [currentText, pendingText].filter(Boolean).join(' '); }
 
 /** True while Sling's own audio is playing (plus a short tail) — echo-guard input. */
 export function isSpeaking() { return Date.now() < speakingUntil; }
@@ -105,4 +155,5 @@ export function isAwake() { return Date.now() < attentionUntil; }
 export function _resetForTest() {
   audioEl = null; speakingUntil = 0; pendingB64 = null;
   lastText = ''; lastTextAt = 0; attentionUntil = 0; ttsCache.clear();
+  currentText = ''; pendingText = ''; generation = 0;
 }

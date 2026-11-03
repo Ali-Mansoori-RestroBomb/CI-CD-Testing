@@ -17,6 +17,7 @@ import { makeDraftTurn } from '../services/voice/draft/draftTurn.js';
 import { makeSpeaker } from '../services/voice/draft/speakLines.js';
 import { makePunchDraft } from '../services/voice/draft/punchDraft.js';
 import { makePosVoiceTurnController } from './posVoiceTurn.controller.js';
+import { tableTab } from '../services/voice/tableTab.instance.js';
 
 /**
  * Composition root for the C1 turn route (F3, #172). Builds with no API keys:
@@ -87,5 +88,6 @@ export default makePosVoiceTurnController({
   scopeGate,
   dialogReply,
   askAnswerer,
+  tableTab,
   logMiss: (rid, m) => VoiceMiss.create({ restaurantId: rid, ...m }),
 });

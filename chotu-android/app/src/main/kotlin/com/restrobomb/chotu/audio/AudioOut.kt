@@ -48,16 +48,44 @@ object AudioOut {
 
         try {
             track.write(pcm, 0, pcm.size)
+            synchronized(lock) {
+                current = track
+                stopRequested = false
+            }
             track.play()
-            // MODE_STATIC finishes when the written buffer is consumed; poll rather
-            // than guess a duration, so the echo guard lifts at the right moment.
+            // MODE_STATIC finishes when the written buffer is consumed. Wait out its
+            // length, but on a monitor rather than a sleep, so a barge-in (#267) can
+            // end the line at once instead of after it has been said in full.
             val durationMs = (pcm.size / 2f / sampleRate * 1000f).toLong()
-            Thread.sleep(durationMs + TAIL_MS)
+            val deadline = System.currentTimeMillis() + durationMs + TAIL_MS
+            synchronized(lock) {
+                while (!stopRequested) {
+                    val left = deadline - System.currentTimeMillis()
+                    if (left <= 0) break
+                    lock.wait(left)
+                }
+            }
         } catch (e: Exception) {
             Log.w(TAG, "playback failed: ${e.message}")
         } finally {
+            synchronized(lock) { if (current === track) current = null }
             runCatching { track.stop() }
             runCatching { track.release() }
+        }
+    }
+
+    // java.lang.Object, not Any: Kotlin only exposes wait/notifyAll on the Java type.
+    @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
+    private val lock = java.lang.Object()
+    @Volatile private var current: AudioTrack? = null
+    @Volatile private var stopRequested = false
+
+    /** Cut the line playing now short (a captain talked over Chotu). Safe from any thread. */
+    fun stopNow() {
+        synchronized(lock) {
+            stopRequested = true
+            current?.let { t -> runCatching { t.pause(); t.flush() } }
+            lock.notifyAll()
         }
     }
 

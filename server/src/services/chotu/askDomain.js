@@ -31,6 +31,8 @@ const EVERYDAY = [
   // Not in SENSITIVE: "business lunch" is a dish name, so these need the question word.
   { domain: 'sales', rx: /\b(business|dhandha|dhanda|profit|munafa|aamdani|earning|earnings)\b/ },
   { domain: 'money', rx: /\b(cash register|drawer)\b|\bkitna cash\b/ },
+  // Takings by tender: "aaj cash kitna aaya", "UPI se kitna mila" (#267).
+  { domain: 'money', rx: /\b(cash|upi|card|online)\b.*\b(aaya|aya|mila|aayi|collect|collection|payment)\b|\b(average|avg) bill\b/ },
   { domain: 'tables', topic: 'bill', rx: /\b(bill)\b/ },
   { domain: 'tables', topic: 'wait', rx: /\b(wait|intezaar|intezar|khali|jagah)\b|\b\d+ log\b|\bkitne log\b/ },
   { domain: 'stock', rx: /\b(stock|khatam|bacha|bachi|bache|inventory)\b/ },

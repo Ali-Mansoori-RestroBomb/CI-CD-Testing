@@ -1188,9 +1188,9 @@ export default function OrderScreen({
         speak('Pehle ye order poora karo ya hold karo');
         break;
       case 'clarify':
-        speak((action.candidates || []).length
+        speak(action.text || ((action.candidates || []).length
           ? (action.candidates || []).slice(0, 3).map((c) => c.name).join(' ya ') + '?'
-          : 'Samajh nahi aaya, dubara boliye');
+          : 'Samajh nahi aaya, dubara boliye'));
         break;
       case 'speak_total':
         speak(`Total ${Math.round(h.total || 0)} rupees`);
