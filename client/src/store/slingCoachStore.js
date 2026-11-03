@@ -18,6 +18,10 @@ export const useSlingCoachStore = create((set) => ({
   coach: null,
   addHandler: null,      // (suggestion) => void  — kind:'add' → drop item into cart
   sizeUpHandler: null,   // (suggestion) => void  — kind:'sizeup' → upgrade the cart line's variant
+  askedKey: null,        // which suggestion Chotu last said out loud…
+  askedAt: 0,            // …and when: only then can a spoken "haan" be its answer
+  markAsked: (key) => set({ askedKey: key, askedAt: Date.now() }),
+  clearAsked: () => set({ askedKey: null, askedAt: 0 }),
   setCoach: (coach) => set({ coach }),
   clearCoach: () => set({ coach: null }),
   registerAddHandler: (fn) => set({ addHandler: fn }),

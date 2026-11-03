@@ -20,7 +20,8 @@ import { useAuthStore } from '../../store/authStore.js';
 import { numberFromSpeech } from '../../pages/owner/voice/posVoiceLogic.js';
 import { playEarcon } from '../../pages/owner/voice/earcon.js';
 import { speakText } from '../../services/slingSpeaker.js';
-import { hasPlanFeature } from '../../config/plans.js';
+import { voiceAgentOn } from '../../pages/owner/voice/voiceGate.js';
+import { serverDraftOn, postTurn } from '../../pages/owner/voice/serverDraft.js';
 
 const FAST_POS_PATH = '/qsr-pos';
 export const voiceFlagKey = (rid) => `sling_voice_on:${rid}`;
@@ -33,7 +34,7 @@ export default function GlobalVoiceMic({ restaurant, onQuestion }) {
   const user = useAuthStore((s) => s.user);
   const navigate = useNavigate();
   const location = useLocation();
-  const enabledPlan = hasPlanFeature(restaurant, 'posVoice');
+  const enabledPlan = voiceAgentOn(restaurant);
   const onFastPos = location.pathname.startsWith(FAST_POS_PATH);
 
   const persistedOn = (() => {
@@ -63,6 +64,10 @@ export default function GlobalVoiceMic({ restaurant, onQuestion }) {
         playEarcon(880, 120);
         speak('Haan boliye');
         break;
+      // Server-decided: an answer to a permitted question, or a C9 refusal.
+      case 'speak':
+        speak(action.text || '');
+        break;
       case 'open_table':
         jumpToTable(action.table, action.then || null);
         break;
@@ -80,6 +85,8 @@ export default function GlobalVoiceMic({ restaurant, onQuestion }) {
         speak('Ye Fast POS pe dikhta hai — table kholiye');
         break;
       default: {
+        // A question, however it is worded, is not a table number.
+        if (action.reason === 'ask' || action.reason === 'out_of_scope') break;
         const n = numberFromSpeech(transcript);
         if (n != null) jumpToTable(n, null);
         break;
@@ -136,6 +143,7 @@ export default function GlobalVoiceMic({ restaurant, onQuestion }) {
     autoStart: persistedOn && !onFastPos,
     createWakeEngine: wakeFactory,
     verifySpeaker,
+    ...(serverDraftOn(restaurant) ? { postUtterance: postTurn } : {}),
   });
 
   if (!enabledPlan || !restaurantId) return null;

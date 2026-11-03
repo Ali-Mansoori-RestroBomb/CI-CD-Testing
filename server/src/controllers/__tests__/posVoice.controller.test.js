@@ -315,3 +315,37 @@ test('F6: no guest window without the flag, or for anything but opening a table'
   await mkGuest('punch karo', true).postUtterance(req, res, () => {});
   assert.equal(get().payload.guestWindow, undefined);
 });
+
+// #264 bug 2 (review): the resolver is forgiving, so a bare yes used to land on a dish
+// whose name it resembled. The transcript still goes back for a screen's pending yes/no.
+const REPLY_MENU = [{ _id: 'n1', name: 'Naan', category: 'Breads' }, { _id: 's1', name: 'Shahi Paneer', category: 'Mains' }];
+for (const said of ['Haan.', 'haan ji', 'sahi hai', 'Okay.', 'theek hai bhaiya', 'hmm', 'nahi', 'Chhotu']) {
+  test(`"${said}" adds nothing and never reaches the LLM`, async () => {
+    let llmCalled = false;
+    const ctrl = makePosVoiceController({
+      stt: { transcribe: async () => ({ transcript: said }) },
+      loadMenu: async () => REPLY_MENU,
+      loadVoiceSettings: async () => ({ enabled: true }),
+      logMiss: async () => {},
+      llm: { parse: async () => { llmCalled = true; return null; } },
+    });
+    const { req, res, get } = reqres();
+    await ctrl.postUtterance(req, res, () => {});
+    assert.equal(get().payload.action.action, 'none');
+    assert.equal(get().payload.transcript, said);
+    assert.equal(llmCalled, false);
+  });
+}
+
+test('a real dish that merely contains a reply word still resolves', async () => {
+  const ctrl = makePosVoiceController({
+    stt: { transcribe: async () => ({ transcript: 'do shahi paneer' }) },
+    loadMenu: async () => REPLY_MENU,
+    loadVoiceSettings: async () => ({ enabled: true }),
+    logMiss: async () => {},
+  });
+  const { req, res, get } = reqres();
+  await ctrl.postUtterance(req, res, () => {});
+  assert.equal(get().payload.action.action, 'add_line');
+  assert.equal(get().payload.action.itemId, 's1');
+});

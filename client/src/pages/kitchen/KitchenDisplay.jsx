@@ -145,7 +145,8 @@ export default function KitchenDisplay() {
     updateStatus(orderId, nextStatus);
   }, [updateStatus]);
 
-  const voiceEnabled = smartMode && !!restaurant?.settings?.kds?.voice?.enabled;
+  // flags.posVoiceSpine is the master switch: off means no voice on this screen either.
+  const voiceEnabled = smartMode && !!restaurant?.settings?.kds?.voice?.enabled && restaurant?.flags?.posVoiceSpine === true;
   const onVoiceCommand = useCallback((intent) => {
     if (intent !== 'done') return; // v1: only 'done' mutates; next/skip re-rank on refetch
     let nextTicket = null;

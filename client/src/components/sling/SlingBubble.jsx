@@ -3,6 +3,8 @@ import { fetchFloorSignals, fetchUpsellRoi, speakLine } from '../../api/brain.js
 import { playB64 } from '../../services/slingSpeaker.js';
 import { useSocket } from '../../hooks/useSocket.js';
 import { useSlingCoachStore } from '../../store/slingCoachStore.js';
+import { useRestaurant } from '../../context/RestaurantContext.jsx';
+import Chotu from '../chotu/Chotu.jsx';
 
 // Sling console palette (its own dark-amber world, sits ON the app)
 const SL = {
@@ -66,6 +68,13 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(v, hi));
 
 export default function SlingBubble({ restaurantId }) {
   const socket = useSocket();
+  // C7, one face. Tier 'off' is exactly "no chotuNotes flag" (services/chotu/tier.js), so
+  // this is the whole gate: chotuFull only separates light from full, and light has the face.
+  // Flag off, this renders the orb every other store has always had.
+  const restaurant = useRestaurant();
+  const chotuFace = restaurant?.flags?.chotuNotes === true;
+  // The voice master switch silences the bubble too (no voice anywhere, QA case FLAG-1).
+  const voiceOn = restaurant?.flags?.posVoiceSpine === true;
   const coach = useSlingCoachStore((s) => s.coach);         // live cart-context from the take-order screen
   const addItem = useSlingCoachStore((s) => s.addHandler);   // one-tap: drop a suggestion into the cart
   const sizeUpItem = useSlingCoachStore((s) => s.sizeUpHandler); // one-tap: upgrade a cart line's variant
@@ -177,7 +186,7 @@ export default function SlingBubble({ restaurantId }) {
   const coachKey = coach?.suggestions?.[0]?.name || '';
   const sigKey = signals[0]?.id || '';
   useEffect(() => {
-    if (!speakOn || !restaurantId) return;
+    if (!speakOn || !voiceOn || !restaurantId) return;
     let line = null;
     const p = coach?.suggestions?.[0];
     if (p) {
@@ -198,12 +207,17 @@ export default function SlingBubble({ restaurantId }) {
     clearTimeout(speakTimerRef.current);
     speakTimerRef.current = setTimeout(() => {
       lastSpokeRef.current = line;
-      speakLine(restaurantId, line).then((r) => r?.audioBase64 && playAudioB64(r.audioBase64)).catch(() => {});
+      speakLine(restaurantId, line).then((r) => {
+        if (!r?.audioBase64) return;
+        playAudioB64(r.audioBase64);
+        // It has now been offered out loud, so a "haan" can be its answer.
+        if (p) useSlingCoachStore.getState().markAsked(p.name);
+      }).catch(() => {});
     }, 900);
     return () => clearTimeout(speakTimerRef.current);
     // depend on stable keys (name/id), not the object refs that change every poll
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [speakOn, coachKey, sigKey, restaurantId]);
+  }, [speakOn, voiceOn, coachKey, sigKey, restaurantId]);
 
   const onPointerDown = (e) => {
     if (e.target.closest('button')) return;
@@ -280,18 +294,20 @@ export default function SlingBubble({ restaurantId }) {
         }}
       >
         {ring}
-        {/* The bomb orb — always visible, the resting face of Sling. Bounces on each new message. */}
+        {/* The orb — always visible, the resting face of Sling. Bounces on each new message. */}
         <span
           key={announceId.current}
           style={{
             position: 'relative', width: 48, height: 48, borderRadius: '50%', flex: 'none',
-            background: `radial-gradient(125% 125% at 32% 26%, ${SL.acc2}, ${SL.acc})`,
+            background: chotuFace ? 'none' : `radial-gradient(125% 125% at 32% 26%, ${SL.acc2}, ${SL.acc})`,
             display: 'grid', placeItems: 'center', fontSize: 24, lineHeight: 1,
-            boxShadow: `inset 0 -3px 8px rgba(0,0,0,.25)`,
+            boxShadow: chotuFace ? 'none' : `inset 0 -3px 8px rgba(0,0,0,.25)`,
             animation: talk ? 'sling-bounce .6s cubic-bezier(.2,1.4,.4,1)' : 'sling-ring 2.8s infinite',
           }}
         >
-          💣
+          {chotuFace
+            ? <Chotu state={(flash || talk) ? 'alert' : justAdded ? 'happy' : coachSeed ? 'think' : 'idle'} size={48} />
+            : '💣'}
           {/* Unread badge sits on the orb even when collapsed, so you know it's holding something. */}
           {!expanded && unread > 0 && (
             <span style={{ position: 'absolute', top: -2, right: -2, minWidth: 18, height: 18, padding: '0 4px',
@@ -351,10 +367,10 @@ export default function SlingBubble({ restaurantId }) {
         <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 5, fontFamily: 'monospace', fontSize: 9.5, letterSpacing: '.1em', color: SL.ink2 }}>
           <span style={{ width: 6, height: 6, borderRadius: '50%', background: SEV.crit, animation: 'sling-dot 2.4s infinite' }} />LIVE
         </span>
-        <button onClick={toggleSpeak} aria-label={speakOn ? 'Mute Sling' : 'Sling bole'} title={speakOn ? 'Awaaz band karo' : 'Sling bole — kaan mein'}
+        {voiceOn && <button onClick={toggleSpeak} aria-label={speakOn ? 'Mute Sling' : 'Sling bole'} title={speakOn ? 'Awaaz band karo' : 'Sling bole — kaan mein'}
           style={{ background: 'none', border: 0, color: speakOn ? SL.acc2 : SL.ink2, cursor: 'pointer', fontSize: 15, marginLeft: 6, lineHeight: 1 }}>
           {speakOn ? '🔊' : '🔇'}
-        </button>
+        </button>}
         <button onClick={() => setOpen(false)} aria-label="Minimise" style={{ background: 'none', border: 0, color: SL.ink2, cursor: 'pointer', fontSize: 18, marginLeft: 4, lineHeight: 1 }}>–</button>
       </div>
       <div style={{ padding: 8, display: 'flex', flexDirection: 'column', gap: 7, maxHeight: 320, overflowY: 'auto' }}>

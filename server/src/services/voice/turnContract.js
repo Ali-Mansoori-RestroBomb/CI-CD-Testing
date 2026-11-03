@@ -34,6 +34,13 @@ export const DEVICE_ID_HEADER = 'x-chotu-device-id';
  */
 export const TURN_ID_HEADER = 'x-chotu-turn-id';
 
+/**
+ * Sent as `asleep` by a client with no wake engine of its own, whose mic hears
+ * everything: only speech addressed to Chotu is then applied. Absent, the device
+ * has already decided the person was talking to it.
+ */
+export const LISTEN_HEADER = 'x-chotu-listen';
+
 const TURN_ID_RE = /^[A-Za-z0-9_.:-]{1,64}$/;
 
 function readTurnId(raw) {
@@ -60,7 +67,7 @@ function bad(status, code, message) {
 
 /**
  * @param {import('express').Request} req
- * @returns {{ deviceId: string, audio: Buffer|null, transcript: string|null, clientTurnId: string|null }}
+ * @returns {{ deviceId: string, audio: Buffer|null, transcript: string|null, clientTurnId: string|null, asleep: boolean }}
  * @throws {Error & { status: number, code: string }}
  */
 export function parseTurnRequest(req) {
@@ -75,7 +82,7 @@ export function parseTurnRequest(req) {
     if (!deviceId) throw bad(400, 'C1_NO_DEVICE', `${DEVICE_ID_HEADER} required`);
     if (!req.body?.length) throw bad(400, 'C1_NO_AUDIO', 'audio required');
     const clientTurnId = readTurnId(req.headers?.[TURN_ID_HEADER]);
-    return { deviceId: String(deviceId), audio: req.body, transcript: null, clientTurnId };
+    return { deviceId: String(deviceId), audio: req.body, transcript: null, clientTurnId, asleep: req.headers?.[LISTEN_HEADER] === 'asleep' };
   }
 
   const body = req.body || {};
@@ -88,7 +95,7 @@ export function parseTurnRequest(req) {
   const transcript = typeof body.transcript === 'string' ? body.transcript.trim() : '';
   if (!transcript) throw bad(400, 'C1_NO_SPEECH', 'transcript or audio required');
   const clientTurnId = readTurnId(body.turnId ?? req.headers?.[TURN_ID_HEADER]);
-  return { deviceId: String(deviceId), audio: null, transcript, clientTurnId };
+  return { deviceId: String(deviceId), audio: null, transcript, clientTurnId, asleep: req.headers?.[LISTEN_HEADER] === 'asleep' };
 }
 
 /** Whisper modes the device's Player can actually render (see Player.kt). */
