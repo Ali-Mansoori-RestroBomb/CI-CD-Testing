@@ -259,6 +259,15 @@ router.post(
   express.raw({ type: 'audio/wav', limit: '2mb' }),
   posVoiceTurn.postTurn
 );
+// What this person's server draft holds now, so a second device can show it (#264).
+router.get(
+  '/:restaurantId/pos/voice/draft',
+  requireOrdersTableMap,
+  requireActivePlan,
+  requirePlanFeature('posVoice'),
+  requireVoiceSpine,
+  posVoiceTurn.getDraft
+);
 // F6 guest-assist (#176): un-addressed speech inside the window between "table
 // chalu kar do" and the punch. Same gates as the turn route; the flag is checked
 // in the controller (404 before any STT when off). Stores nothing.

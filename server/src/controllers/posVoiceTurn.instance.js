@@ -69,8 +69,9 @@ const scopeGate = makeScopeGate({
   audit: (row) => ChotuScopeAudit.create(row),
 });
 
+const draftStore = makeDraftStore({ VoiceDraft });
 const draftTurn = makeDraftTurn({
-  store: makeDraftStore({ VoiceDraft }),
+  store: draftStore,
   loadMenu,
   findTable,
   punch: makePunchDraft({ createManualOrder }),
@@ -80,6 +81,7 @@ export default makePosVoiceTurnController({
   getStt,
   loadRestaurant,
   draftTurn,
+  draftStore,
   turnLog: makeTurnLog({ VoiceTurn }),
   speak: makeSpeaker({ synthesize: synthesizeCached }),
   scopeGate,
