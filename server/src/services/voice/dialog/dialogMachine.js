@@ -102,9 +102,41 @@ export function step(state, event, now) {
       // needed — but only until the window shuts. After that, answering late is
       // an ordinary command and takes the wake word like any other.
       if (!event.woken && now > state.replyOpenUntil) return { state, actions: [] };
+            // Repeat: keep the question open and replay the exact prompt.
+      if (event.intent === 'repeat') {
+        return {
+          state,
+          actions: [{
+            type: 'WHISPER',
+            to: state.askedOf,
+            lineId: `ask_${state.expecting}`,
+            params: { ...state.about },
+            replyWindowSec: state.replyWindowSec,
+          }],
+        };
+      }
+
+      // Hold: pause the dish but keep the question open for a later answer.
+      if (event.intent === 'hold') {
+        return {
+          state,
+          actions: [{
+            type: 'WRITE',
+            intent: event.intent,
+            about: { ...state.about },
+            by: String(event.from),
+          }],
+        };
+      }
+
       return {
         state: { ...state, phase: 'answered' },
-        actions: [{ type: 'WRITE', intent: event.intent, about: { ...state.about }, by: String(event.from) }],
+        actions: [{
+          type: 'WRITE',
+          intent: event.intent,
+          about: { ...state.about },
+          by: String(event.from),
+        }],
       };
     }
 

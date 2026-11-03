@@ -3,12 +3,16 @@ import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import Restaurant from '../models/Restaurant.js';
+import Staff from '../models/Staff.js';
 import { patchMe } from './restaurant.controller.js';
 
 let mongo;
 before(async () => { mongo = await MongoMemoryServer.create(); await mongoose.connect(mongo.getUri()); });
 after(async () => { await mongoose.disconnect(); await mongo.stop(); });
-beforeEach(async () => { await Restaurant.deleteMany({}); });
+beforeEach(async () => {
+  await Restaurant.deleteMany({});
+  await Staff.deleteMany({});
+});
 
 function mockReqRes(restaurantId, body) {
   const req = { user: { restaurantId, id: restaurantId }, body };
@@ -122,6 +126,46 @@ test('kitchen stations save, including a station printer', async () => {
   const [station] = (await Restaurant.findById(r._id)).settings.kitchen.stations;
   assert.equal(station.name, 'Tandoor');
   assert.equal(station.printerKey, 'kot-tandoor', 'KOT printer routing could never be saved either');
+});
+
+test('kitchen station saves assigned active kitchen chefs', async () => {
+  const restaurant = await railStore();
+
+  const chef = await Staff.create({
+    restaurantId: restaurant._id,
+    name: 'Test Chef',
+    email: 'chef-assignment@test.com',
+    phone: '9999999991',
+    passwordHash: 'test-hash',
+    role: 'kitchen',
+    isActive: true,
+  });
+
+  const { req, res } = mockReqRes(restaurant._id.toString(), {
+    settings: {
+      kitchen: {
+        stations: [{
+          name: 'Tandoor',
+          courseOrders: [1],
+          chefCount: 2,
+          staffIds: [chef._id.toString()],
+        }],
+      },
+    },
+  });
+
+  await patchMe(req, res, (error) => {
+    if (error) throw error;
+  });
+
+  const savedRestaurant = await Restaurant.findById(restaurant._id);
+  const [station] = savedRestaurant.settings.kitchen.stations;
+
+  assert.deepEqual(
+    station.staffIds.map(String),
+    [chef._id.toString()],
+    'The assigned chef ID should be saved on the station'
+  );
 });
 
 test('a key the screen did not send is still preserved', async () => {

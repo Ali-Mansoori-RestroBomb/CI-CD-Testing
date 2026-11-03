@@ -1,3 +1,4 @@
+import { getSpine } from '../services/voice/dialog/spine.instance.js';
 import { routeUtterance } from '../services/voice/voiceRouter.js';
 import { buildCallout } from '../services/voice/callout.js';
 import { surfaceForRole } from '../services/voice/surfaceForRole.js';
@@ -6,7 +7,14 @@ import { surfaceForRole } from '../services/voice/surfaceForRole.js';
  * Voice endpoints. STT + intent only — the CLIENT applies the command via the existing
  * updateStatus path (full side-effects). Callout returns spoken next-item audio.
  */
-export function makeKdsVoiceController({ stt, tts, loadOrder, loadVoiceSettings, scopeGate = null }) {
+export function makeKdsVoiceController({
+  stt,
+  tts,
+  loadOrder,
+  loadVoiceSettings,
+  scopeGate = null,
+  loadSpine = getSpine,
+}) {
   function assertTenant(req, res) {
     if (String(req.user?.restaurantId) !== String(req.params.restaurantId)) {
       res.status(403).json({ error: 'Forbidden' });
@@ -34,7 +42,38 @@ export function makeKdsVoiceController({ stt, tts, loadOrder, loadVoiceSettings,
         const { refusal } = await scopeGate.check(req, { transcript, route });
         if (refusal) return res.json({ transcript, kind: 'refused', speak: refusal.speak, intent: null });
       }
-      res.json({ transcript, kind: route.kind, intent: route.kind === 'command' ? route.intent : null });
+            const intent = route.kind === 'command' ? route.intent : null;
+      let commandResult = null;
+
+      if (intent && req.user?.role === 'kitchen') {
+        const spine = loadSpine();
+
+        if (!spine) {
+          return res.status(503).json({ error: 'Chotu voice service is not ready' });
+        }
+
+        commandResult = await spine.runner.onReply({
+          from: String(req.user.id),
+          intent,
+          woken: true,
+        });
+
+        if (!commandResult) {
+          return res.status(409).json({
+            transcript,
+            kind: 'command',
+            intent,
+            error: 'No open question for this chef',
+          });
+        }
+      }
+
+      return res.json({
+        transcript,
+        kind: route.kind,
+        intent,
+        commandAccepted: !!commandResult,
+      });
     } catch (err) {
       next(err);
     }

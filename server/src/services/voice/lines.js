@@ -172,9 +172,9 @@ function isDeviceLine(def, params) {
 }
 
 /** True when a line has a bundled clip to fall back on if live TTS fails. */
-export function hasDeviceFallback(lineId) {
+export function hasDeviceFallback(lineId, params = {}) {
   const def = LINES[lineId];
-  return !!def && isDeviceLine(def, {});
+  return !!def && isDeviceLine(def, params);
 }
 
 /**
