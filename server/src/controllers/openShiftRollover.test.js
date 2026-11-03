@@ -25,12 +25,12 @@ beforeEach(async () => { await Promise.all([ShiftReport.deleteMany({}), Order.de
 
 function mockRes() { return { statusCode: 200, body: null, status(c){this.statusCode=c;return this;}, json(b){this.body=b;return this;} }; }
 const reqFor = (rid, body = {}) => ({ params: { restaurantId: String(rid) }, user: { restaurantId: String(rid), id: String(new mongoose.Types.ObjectId()), name: 'Ramesh' }, body });
-const at = (dayOffset, h, m = 0) => {
-  const d = new Date();
-  d.setHours(h, m, 0, 0);
-  d.setDate(d.getDate() + dayOffset);
-  return d;
-};
+// IST, on any host clock (the same clock businessDayStartFor reads).
+const IST_MS = 330 * 60000;
+const DAY_MS = 86400000;
+const at = (dayOffset, h, m = 0) => new Date(
+  Math.floor((Date.now() + IST_MS) / DAY_MS) * DAY_MS - IST_MS + dayOffset * DAY_MS + (h * 60 + m) * 60000,
+);
 async function seedRestaurant() {
   const uniq = Date.now() + '-' + Math.random().toString(36).slice(2, 8);
   return Restaurant.create({
@@ -68,6 +68,21 @@ describe('openShift across a business-day boundary', () => {
       await getCurrentShift(reqFor(r._id), cur, next);
       assert.equal(cur.body.open, true);
       assert.equal(cur.body.cash.sales, 300, "today's order counts in the new drawer");
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
+  it("a drawer opened today still 409s when its window reaches back into yesterday", async () => {
+    const r = await seedRestaurant();
+    await ShiftReport.create({ restaurantId: r._id, status: 'open', shiftDate: at(0, 0, 10), openedAt: at(0, 0, 10), windowFrom: at(-1, 23), openingFloat: 0 });
+
+    mock.timers.enable({ apis: ['Date'], now: at(0, 0, 45) });
+    try {
+      const res = mockRes();
+      await openShift(reqFor(r._id), res, next);
+      assert.equal(res.statusCode, 409);
+      assert.equal(await ShiftReport.countDocuments({ restaurantId: r._id, status: 'closed' }), 0);
     } finally {
       mock.timers.reset();
     }

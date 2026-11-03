@@ -21,13 +21,19 @@ import { orderTenderBuckets } from '../utils/paymentTender.js';
 import { sumGstCollected } from './gstCollected.service.js';
 import { supplierCashOut } from './supplierCredit/supplierCashOut.js';
 
-/** Most recent business-day start at or before `now` (server-local, like openShift). */
+const IST_OFFSET_MS = 330 * 60000; // IST has no DST
+const DAY_MS = 86400000;
+
+/**
+ * Most recent business-day start at or before `now`, in IST whatever the host
+ * clock says. `offsetMin` is minutes after IST midnight. The server runs in UTC:
+ * reading a 09:00 start through the host clock made it 14:30 IST, and the
+ * auto-close sweep shut drawers at that moment in the middle of service.
+ */
 export function businessDayStartFor(now, offsetMin) {
-  const dayStart = new Date(now);
-  dayStart.setHours(0, 0, 0, 0);
-  dayStart.setMinutes(dayStart.getMinutes() + (offsetMin || 0));
-  if (dayStart > now) dayStart.setDate(dayStart.getDate() - 1);
-  return dayStart;
+  const istMidnight = Math.floor((+now + IST_OFFSET_MS) / DAY_MS) * DAY_MS - IST_OFFSET_MS;
+  const dayStart = istMidnight + (offsetMin || 0) * 60000;
+  return new Date(dayStart > +now ? dayStart - DAY_MS : dayStart);
 }
 
 /**
@@ -35,13 +41,11 @@ export function businessDayStartFor(now, offsetMin) {
  * IST midnight the business day starts — same unit `businessDayOffsetMinutes`
  * returns).
  *
- * Deliberately NOT `businessDayStartFor`: that one reads `now` through the
- * host PROCESS's own local clock (`setHours`), so on a server not running in
- * IST it silently disagrees with `businessDayOffsetMinutes`, `todayIST()`
+ * Returns a date string where `businessDayStartFor` returns an instant. Both
+ * reason in IST explicitly, like `businessDayOffsetMinutes`, `todayIST()`
  * (opsAutoSatisfy.service.js) and every other "which day is this" answer in
- * the product — which all reason in IST explicitly, not in "whatever TZ this
- * box happens to be". This one does the same via `Intl`'s `timeZone` option,
- * which fixes the zone independent of the host's own timezone.
+ * the product — not in "whatever TZ this box happens to be". This one does it
+ * via `Intl`'s `timeZone` option.
  */
 export function businessDateIST(instant, offsetMin = 0) {
   const parts = new Intl.DateTimeFormat('en-CA', {
@@ -261,8 +265,9 @@ export async function autoCloseOverdueDrawers(now = new Date()) {
       if (!rest) continue; // orphaned drawer (deleted account) — leave it alone
       const offsetMin = businessDayOffsetMinutes(rest);
       const boundary = businessDayStartFor(now, offsetMin);
-      const windowStart = drawer.windowFrom || drawer.openedAt || drawer.createdAt;
-      if (!windowStart || new Date(windowStart) >= boundary) continue; // current business day — not overdue
+      // When it was opened, not windowFrom: a drawer opened before businessDayStartFor read IST can have today's open with a window reaching back into yesterday.
+      const opened = drawer.openedAt || drawer.windowFrom || drawer.createdAt;
+      if (!opened || new Date(opened) >= boundary) continue; // current business day — not overdue
       // Trigger floor: hold off until DRAWER_AUTOCLOSE_FLOOR_MIN after IST midnight (the close itself stays at the boundary).
       if (now < new Date(+boundary + Math.max(0, DRAWER_AUTOCLOSE_FLOOR_MIN - offsetMin) * 60000)) continue;
 

@@ -32,13 +32,12 @@ async function seedRestaurant(businessDayStart) {
   });
 }
 
-// Local-time helper: today at HH:MM (mirrors how openShift computes the boundary).
-const at = (dayOffset, h, m = 0) => {
-  const d = new Date();
-  d.setHours(h, m, 0, 0);
-  d.setDate(d.getDate() + dayOffset);
-  return d;
-};
+// IST helper: today (IST) at HH:MM, on any host clock (mirrors how openShift computes the boundary).
+const IST_MS = 330 * 60000;
+const DAY_MS = 86400000;
+const at = (dayOffset, h, m = 0) => new Date(
+  Math.floor((Date.now() + IST_MS) / DAY_MS) * DAY_MS - IST_MS + dayOffset * DAY_MS + (h * 60 + m) * 60000,
+);
 
 describe('businessDayStartFor', () => {
   it('returns the most recent boundary at or before now', () => {
@@ -106,7 +105,60 @@ describe('businessDateIST', () => {
   });
 });
 
+/**
+ * The server runs in UTC. A 09:00 business day read through the host clock is
+ * 09:00 UTC = 14:30 IST, so the sweep closed every 09:00-23:00 outlet's drawer at
+ * 14:30 in the middle of service. Instants are fixed UTC strings and each case
+ * runs in a fresh process under TZ=UTC, so a host in IST cannot hide a regression.
+ */
+describe('businessDayStartFor on a UTC host', () => {
+  const underUtc = async (nowIso, offsetMin) => {
+    const { execFileSync } = await import('node:child_process');
+    const moduleHref = new URL('./drawerClose.service.js', import.meta.url).href;
+    const script = `import('${moduleHref}').then((m) => { process.stdout.write(m.businessDayStartFor(new Date('${nowIso}'), ${offsetMin}).toISOString()); process.exit(0); });`;
+    return execFileSync(process.execPath, ['-e', script], { env: { ...process.env, TZ: 'UTC' }, encoding: 'utf8' });
+  };
+
+  it('a 09:00 start is 09:00 IST, not 14:30 IST', async () => {
+    // 15:00 IST on 3 Nov, 09:00 start → today 09:00 IST (03:30Z).
+    assert.equal(await underUtc('2026-11-03T09:30:00.000Z', 540), '2026-11-03T03:30:00.000Z');
+  });
+
+  it('before the start it is still the previous business day', async () => {
+    // 08:00 IST on 3 Nov, 09:00 start → 2 Nov 09:00 IST.
+    assert.equal(await underUtc('2026-11-03T02:30:00.000Z', 540), '2026-11-02T03:30:00.000Z');
+  });
+
+  it('a midnight start is IST midnight, across the UTC date change', async () => {
+    // 01:00 IST on 3 Nov is still 2 Nov in UTC → 3 Nov 00:00 IST.
+    assert.equal(await underUtc('2026-11-02T19:30:00.000Z', 0), '2026-11-02T18:30:00.000Z');
+  });
+});
+
 describe('autoCloseOverdueDrawers', () => {
+  it('leaves a drawer opened at 09:05 IST open all day on a 09:00 outlet', async () => {
+    const r = await seedRestaurant('09:00');
+    const openedAt = new Date('2026-11-03T03:35:00.000Z'); // 09:05 IST
+    await ShiftReport.create({ restaurantId: r._id, status: 'open', shiftDate: openedAt, openedAt, windowFrom: openedAt, openingFloat: 0 });
+
+    // 14:35 IST and 22:55 IST, both inside the outlet's trading hours.
+    assert.equal((await svc.autoCloseOverdueDrawers(new Date('2026-11-03T09:05:00.000Z'))).length, 0);
+    assert.equal((await svc.autoCloseOverdueDrawers(new Date('2026-11-03T17:25:00.000Z'))).length, 0);
+    assert.equal((await ShiftReport.findOne({ restaurantId: r._id }).lean()).status, 'open');
+  });
+
+  it("does not close today's drawer because its window reaches back into yesterday", async () => {
+    // Drawers opened before the IST fix carry a windowFrom computed from the wrong
+    // boundary: opened 09:05 today, window starting at last night's close.
+    const r = await seedRestaurant('09:00');
+    const openedAt = new Date('2026-11-03T03:35:00.000Z'); // 09:05 IST
+    const windowFrom = new Date('2026-11-02T17:30:00.000Z'); // 23:00 IST the night before
+    await ShiftReport.create({ restaurantId: r._id, status: 'open', shiftDate: openedAt, openedAt, windowFrom, openingFloat: 0 });
+
+    assert.equal((await svc.autoCloseOverdueDrawers(new Date('2026-11-03T09:35:00.000Z'))).length, 0);
+    assert.equal((await ShiftReport.findOne({ restaurantId: r._id }).lean()).status, 'open');
+  });
+
   it('closes yesterday\'s forgotten drawer AT the boundary with the right totals', async () => {
     const r = await seedRestaurant('06:00');
     // Drawer opened yesterday 10:00, never closed.

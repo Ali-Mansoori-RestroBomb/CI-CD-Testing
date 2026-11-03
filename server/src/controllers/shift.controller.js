@@ -224,8 +224,9 @@ export async function openShift(req, res, next) {
     // cashier is not stuck; one from the current day still blocks a second drawer.
     let autoClosedPrevious = null;
     if (existing) {
-      const existingStart = existing.windowFrom || existing.openedAt || existing.createdAt;
-      if (new Date(existingStart) >= dayStart) {
+      // When it was opened, not windowFrom — same rule as autoCloseOverdueDrawers.
+      const existingOpened = existing.openedAt || existing.windowFrom || existing.createdAt;
+      if (new Date(existingOpened) >= dayStart) {
         return res.status(409).json({ error: 'A drawer is already open. Close it before opening a new one.' });
       }
       // null = the cron sweep (or another tap) closed it first — nothing left to do.
