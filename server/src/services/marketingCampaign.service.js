@@ -4,12 +4,14 @@ import MarketingReview from '../models/MarketingReview.js';
 import MarketingBroadcast from '../models/MarketingBroadcast.js';
 import WhatsappOptIn from '../models/WhatsappOptIn.js';
 import WhatsappInstance from '../models/WhatsappInstance.js';
+import Order from '../models/Order.js';
 import Voucher from '../models/Voucher.js';
 import { issueVoucher } from './voucher.service.js';
 import { AI_MODELS } from './claudeClient.js';
 import realClient from './marketingLlm.js';
 import { whatsappGateway } from './whatsapp/gateway.js';
 import { instanceKeyFor } from './whatsapp/instanceKey.js';
+import { normalizePhone } from './whatsapp/phone.js';
 
 /**
  * Marketing Kit re-engagement: owner broadcasts + automatic win-back.
@@ -25,19 +27,33 @@ const WINBACK_RESEND_GUARD_DAYS = 45;
 
 const defaultSend = (args) => whatsappGateway.whatsappSend(args);
 
+/**
+ * Opted-in phones keyed by their 91-prefixed form → the phone as stored.
+ * The Kit stores bare 10 digits and POS/settle stores 91-prefixed, so one
+ * person can hold a record in each form; an 'out' in either form wins.
+ */
 async function optedInPhones(restaurantId) {
-  const rows = await WhatsappOptIn.find({ restaurantId, status: 'in' }).select('phone').lean();
-  return new Set(rows.map((r) => r.phone));
+  const rows = await WhatsappOptIn.find({ restaurantId, status: { $in: ['in', 'out'] } }).select('phone status').lean();
+  const optedOut = new Set(rows.filter((r) => r.status === 'out').map((r) => normalizePhone(r.phone)));
+  const byKey = new Map();
+  for (const r of rows) {
+    const key = normalizePhone(r.phone);
+    if (r.status === 'in' && !optedOut.has(key) && !byKey.has(key)) byKey.set(key, r.phone);
+  }
+  return byKey;
 }
 
 /**
  * Per-phone activity profile: { phone, scans, lastScanAt }, opted-in only.
- * Page-load scans often carry no phone (identity comes later in the review
- * flow), so visits merge MarketingScan AND MarketingReview activity.
+ * `scans` counts visits from every surface: Kit scans, Kit reviews (page-load
+ * scans often carry no phone — identity comes later in the review flow), and
+ * orders (a POS store's diners never scan the Kit QRs; one visit per day ordered).
+ * An opted-in phone with no recorded activity is still in the audience,
+ * with scans 0 and lastScanAt null.
  */
 async function scanProfiles(restaurantId) {
   const optIn = await optedInPhones(restaurantId);
-  const [scanRows, reviewRows] = await Promise.all([
+  const [scanRows, reviewRows, orderRows] = await Promise.all([
     MarketingScan.aggregate([
       { $match: { restaurantId, phone: { $ne: '' } } },
       { $group: { _id: '$phone', scans: { $sum: 1 }, lastScanAt: { $max: '$createdAt' } } },
@@ -46,24 +62,35 @@ async function scanProfiles(restaurantId) {
       { $match: { restaurantId, phone: { $ne: '' } } },
       { $group: { _id: '$phone', scans: { $sum: 1 }, lastScanAt: { $max: '$createdAt' } } },
     ]),
+    Order.aggregate([
+      { $match: { restaurantId, customerPhone: { $nin: [null, ''] }, status: { $nin: ['cancelled', 'rejected'] } } },
+      {
+        $group: {
+          _id: { phone: '$customerPhone', day: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt', timezone: 'Asia/Kolkata' } } },
+          lastScanAt: { $max: '$createdAt' },
+        },
+      },
+      { $group: { _id: '$_id.phone', scans: { $sum: 1 }, lastScanAt: { $max: '$lastScanAt' } } },
+    ]),
   ]);
-  const byPhone = new Map();
-  for (const r of [...scanRows, ...reviewRows]) {
-    const prev = byPhone.get(r._id);
-    if (!prev) byPhone.set(r._id, { phone: r._id, scans: r.scans, lastScanAt: r.lastScanAt });
-    else {
-      prev.scans += r.scans;
-      if (r.lastScanAt > prev.lastScanAt) prev.lastScanAt = r.lastScanAt;
-    }
+  const byKey = new Map([...optIn].map(([key, phone]) => [key, { phone, scans: 0, lastScanAt: null }]));
+  for (const r of [...scanRows, ...reviewRows, ...orderRows]) {
+    const prev = byKey.get(normalizePhone(r._id));
+    if (!prev) continue;
+    prev.scans += r.scans;
+    if (!prev.lastScanAt || r.lastScanAt > prev.lastScanAt) prev.lastScanAt = r.lastScanAt;
   }
-  return [...byPhone.values()].filter((p) => optIn.has(p.phone));
+  return [...byKey.values()];
 }
+
+/** Lapsed = seen before, but not since the cutoff. Never-seen phones are not lapsed. */
+const isLapsed = (p, cutoff) => !!p.lastScanAt && p.lastScanAt < cutoff;
 
 export async function resolveAudience(restaurantId, audience) {
   const profiles = await scanProfiles(restaurantId);
   const lapsedBefore = new Date(Date.now() - LAPSED_DAYS * 24 * 60 * 60 * 1000);
   if (audience === 'regulars') return profiles.filter((p) => p.scans >= REGULAR_MIN_SCANS);
-  if (audience === 'lapsed') return profiles.filter((p) => p.lastScanAt < lapsedBefore);
+  if (audience === 'lapsed') return profiles.filter((p) => isLapsed(p, lapsedBefore));
   return profiles;
 }
 
@@ -73,7 +100,7 @@ export async function audienceCounts(restaurantId) {
   return {
     all: profiles.length,
     regulars: profiles.filter((p) => p.scans >= REGULAR_MIN_SCANS).length,
-    lapsed: profiles.filter((p) => p.lastScanAt < lapsedBefore).length,
+    lapsed: profiles.filter((p) => isLapsed(p, lapsedBefore)).length,
   };
 }
 
@@ -181,7 +208,7 @@ export async function runWinbackSweep(deps = {}) {
       const guardSince = new Date(Date.now() - WINBACK_RESEND_GUARD_DAYS * 24 * 60 * 60 * 1000);
 
       const profiles = await scanProfiles(r._id);
-      const lapsed = profiles.filter((p) => p.lastScanAt < cutoff);
+      const lapsed = profiles.filter((p) => isLapsed(p, cutoff));
       if (!lapsed.length) continue;
 
       const recentWinbacks = await Voucher.find({
