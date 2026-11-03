@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { isAffirmative, isNegative, suggestionToAccept, settleTurn, SUGGESTION_ANSWER_MS, CONFIRM_PUNCH, CONFIRM_SETTLE } from '../posVoiceLogic.js';
+import { isAffirmative, isNegative, suggestionToAccept, settleTurn, SUGGESTION_ANSWER_MS, CONFIRM_PUNCH, CONFIRM_SETTLE, cancelNamesOtherTable } from '../posVoiceLogic.js';
 
 const chai = { menuItemId: 'm1', name: 'Masala Chai' };
 const coach = { seedName: 'Omelette', suggestions: [chai] };
@@ -91,5 +91,16 @@ describe('isAffirmative, the answer to a pending yes/no', () => {
   it('a no wins', () => {
     expect(isAffirmative('nahi kar do')).toBe(false);
     expect(isAffirmative('mat karo')).toBe(false);
+  });
+});
+
+describe('cancelNamesOtherTable', () => {
+  it('stops a cancel for another table', () => {
+    expect(cancelNamesOtherTable({ table: 4 }, 7)).toBe(true);
+    expect(cancelNamesOtherTable({ table: 4 }, undefined)).toBe(true);
+  });
+  it('lets through this table, or none named', () => {
+    expect(cancelNamesOtherTable({ table: 4 }, 4)).toBe(false);
+    expect(cancelNamesOtherTable({}, 7)).toBe(false);
   });
 });

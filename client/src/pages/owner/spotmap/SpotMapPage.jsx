@@ -930,7 +930,7 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange, onHeader
     const target = ordering.continueOrderId
       ? ordering
       : ordering.tableId
-        ? { tableId: ordering.tableId, label: `Spot ${ordering.tableNumber}`, isAc: ordering.isAc }
+        ? { tableId: ordering.tableId, tableNumber: ordering.tableNumber, label: `Spot ${ordering.tableNumber}`, isAc: ordering.isAc }
         : takeawayTarget;
     return (
       <div ref={fillRef} style={fillH ? { height: fillH } : undefined} className="flex flex-col">

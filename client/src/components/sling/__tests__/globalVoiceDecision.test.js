@@ -86,3 +86,7 @@ test('floor: a question with a number in it never opens that table', () => {
     );
   }
 });
+
+test('floor: "order cancel karo" away from a table asks for the table first (#276)', () => {
+  assert.deepEqual(decideGlobalVoice({ role: 'captain', action: { action: 'cancel_order' } }), { type: 'speak', text: LINES.openTableFirst });
+});

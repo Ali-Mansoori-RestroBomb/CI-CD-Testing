@@ -17,7 +17,7 @@ export const LINES = Object.freeze({
   cannotAskHere: 'Yeh main yahan nahi bata sakta.',
 });
 
-const ORDERISH = new Set(['add_line', 'add_multi', 'punch', 'remove_line', 'hold_order', 'set_mode', 'set_customer', 'clarify']);
+const ORDERISH = new Set(['add_line', 'add_multi', 'punch', 'remove_line', 'cancel_order', 'hold_order', 'set_mode', 'set_customer', 'clarify']);
 /** Kitchen actions that need a ticket in hand — the global mic has none. */
 const KITCHEN_TICKET = new Set(['mark_ready', 'hold', 'skip', 'callout_next', 'callout_repeat']);
 
