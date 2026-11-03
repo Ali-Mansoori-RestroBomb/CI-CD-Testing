@@ -20,7 +20,7 @@ import { useAuthStore } from '../../store/authStore.js';
 import { numberFromSpeech } from '../../pages/owner/voice/posVoiceLogic.js';
 import { playEarcon } from '../../pages/owner/voice/earcon.js';
 import { speakText } from '../../services/slingSpeaker.js';
-import { hasPlanFeature } from '../../config/plans.js';
+import { voiceAgentOn } from '../../pages/owner/voice/voiceGate.js';
 
 const FAST_POS_PATH = '/qsr-pos';
 export const voiceFlagKey = (rid) => `sling_voice_on:${rid}`;
@@ -33,7 +33,7 @@ export default function GlobalVoiceMic({ restaurant, onQuestion }) {
   const user = useAuthStore((s) => s.user);
   const navigate = useNavigate();
   const location = useLocation();
-  const enabledPlan = hasPlanFeature(restaurant, 'posVoice');
+  const enabledPlan = voiceAgentOn(restaurant);
   const onFastPos = location.pathname.startsWith(FAST_POS_PATH);
 
   const persistedOn = (() => {

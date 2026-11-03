@@ -1230,10 +1230,12 @@ const RestaurantSchema = new Schema(
       posVoiceWakeWord: { type: Boolean, default: false },
       posVoiceBiometric: { type: Boolean, default: false },
       /**
-       * Chotu's person-centric voice spine (S0): per-staff voice sessions,
-       * directed whisper, the dialog manager. OFF everywhere — a store without
-       * this behaves exactly as it does today, and with no station staffIds
-       * assigned nothing routes even when it is on.
+       * The master switch for Chotu's voice. OFF means no voice anywhere for this
+       * store: every voice route answers 403 (voiceSpine.middleware.js) and no mic
+       * renders (client voiceGate.js), whatever the plan or settings say. ON also
+       * arms the person-centric spine: per-staff sessions, directed whisper, the
+       * dialog manager. With no station staffIds assigned nothing routes even
+       * when it is on.
        */
       posVoiceSpine: { type: Boolean, default: false },
       /**
