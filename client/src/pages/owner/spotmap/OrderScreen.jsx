@@ -56,6 +56,7 @@ import { fetchCartUpsell } from '../../../api/brain.js';
 import { speakText } from '../../../services/slingSpeaker.js';
 import useSlingPosVoice from '../voice/useSlingPosVoice.js';
 import { voiceAgentOn } from '../voice/voiceGate.js';
+import { serverDraftOn, postTurn } from '../voice/serverDraft.js';
 import { resolveWakeConfig } from '../voice/wakeConfig.js';
 import { wakeEngineFor } from '../voice/wakeWord.js';
 import { isAffirmative, isNegative, variantFromSpeech, normSpeech, isVariantQuestion, settleTurn, resolveOfferFromSpeech, resolveCartLineByPhrase } from '../voice/posVoiceLogic.js';
@@ -1257,6 +1258,7 @@ export default function OrderScreen({
     restaurantId,
     enabled: !!posVoiceEnabled,
     onAction: handleVoiceAction,
+    ...(serverDraftOn(restaurant) ? { postUtterance: postTurn } : {}),
     autoStart: !!voiceAutoStart, // grid mic hands the session over ("table 4 ka order le")
     createWakeEngine: wakeEngineFor(resolveWakeConfig(restaurant, import.meta.env)),
   });

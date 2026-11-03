@@ -10,6 +10,15 @@ export function makeFakeStore() {
 
   return {
     drafts,
+    async forStaff(restaurantId, staffId) {
+      return clone([...drafts].reverse().find((d) => d.restaurantId === restaurantId && d.staffId === staffId && d.active && d.status === 'open'));
+    },
+    async adopt(restaurantId, deviceId, staffId) {
+      const theirs = [...drafts].reverse().find((d) => d.restaurantId === restaurantId && d.staffId === staffId && d.active && d.status === 'open');
+      if (!theirs) return null;
+      theirs.deviceId = deviceId;
+      return clone(theirs);
+    },
     async active(restaurantId, deviceId) {
       return clone(drafts.find((d) => d.restaurantId === restaurantId && d.deviceId === deviceId && d.active));
     },

@@ -32,6 +32,7 @@ import LuckyBillCounter from '../../../components/LuckyBillCounter.jsx';
 import OrderScreen from './OrderScreen.jsx';
 import useSlingPosVoice from '../voice/useSlingPosVoice.js';
 import { voiceAgentOn } from '../voice/voiceGate.js';
+import { serverDraftOn, postTurn } from '../voice/serverDraft.js';
 import { resolveWakeConfig } from '../voice/wakeConfig.js';
 import { wakeEngineFor } from '../voice/wakeWord.js';
 import { playEarcon } from '../voice/earcon.js';
@@ -494,6 +495,7 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange, onHeader
     restaurantId,
     enabled: !!posVoiceEnabled && !ordering,
     onAction: handleGridVoice,
+    ...(serverDraftOn(restaurant) ? { postUtterance: postTurn } : {}),
     autoStart: voiceSticky, // auto-resume when coming back from an OrderScreen handoff
     createWakeEngine: wakeEngineFor(resolveWakeConfig(restaurant, import.meta.env)),
   });

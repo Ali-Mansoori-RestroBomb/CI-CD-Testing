@@ -29,6 +29,15 @@ export function makeDraftTurn({ store, loadMenu, findTable, punch, newLineId = r
     const say = [];
     const misses = [];
     let draft = await store.active(restaurantId, deviceId);
+    // The draft follows the person: start on the phone, carry on from the tablet
+    // (#264 bug 1). Except when this device is opening a different table. Shared logins
+    // are common on the floor, and that is a second captain starting their own order,
+    // not the first one carrying on with theirs.
+    if (!draft && staffId) {
+      const theirs = await store.forStaff(restaurantId, String(staffId));
+      const openingAnother = route.intent === 'open_table' && Number(route.table) !== Number(theirs?.tableNumber);
+      if (theirs && !openingAnother) draft = await store.adopt(restaurantId, deviceId, String(staffId));
+    }
 
     let menu = null;
     let index = null;

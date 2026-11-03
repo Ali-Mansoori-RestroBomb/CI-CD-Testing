@@ -21,6 +21,7 @@ import { numberFromSpeech } from '../../pages/owner/voice/posVoiceLogic.js';
 import { playEarcon } from '../../pages/owner/voice/earcon.js';
 import { speakText } from '../../services/slingSpeaker.js';
 import { voiceAgentOn } from '../../pages/owner/voice/voiceGate.js';
+import { serverDraftOn, postTurn } from '../../pages/owner/voice/serverDraft.js';
 
 const FAST_POS_PATH = '/qsr-pos';
 export const voiceFlagKey = (rid) => `sling_voice_on:${rid}`;
@@ -136,6 +137,7 @@ export default function GlobalVoiceMic({ restaurant, onQuestion }) {
     autoStart: persistedOn && !onFastPos,
     createWakeEngine: wakeFactory,
     verifySpeaker,
+    ...(serverDraftOn(restaurant) ? { postUtterance: postTurn } : {}),
   });
 
   if (!enabledPlan || !restaurantId) return null;

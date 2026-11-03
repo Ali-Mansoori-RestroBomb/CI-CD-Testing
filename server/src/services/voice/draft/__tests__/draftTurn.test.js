@@ -34,8 +34,8 @@ describe('draftTurn', () => {
     });
   });
 
-  const say = async (text, { deviceId = 'dev-1', ctx = 'req' } = {}) =>
-    turn.apply({ restaurantId: 'r1', deviceId, staffId: 's1', route: routeUtterance(text, { surface: 'floor' }), ctx });
+  const say = async (text, { deviceId = 'dev-1', staffId = 's1', ctx = 'req' } = {}) =>
+    turn.apply({ restaurantId: 'r1', deviceId, staffId, route: routeUtterance(text, { surface: 'floor' }), ctx });
   const ids = (out) => out.say.map((s) => s.lineId);
 
   // The issue's "done when", minus the locked phone (that is the route test's job).
@@ -88,10 +88,35 @@ describe('draftTurn', () => {
     assert.equal(out.draft.lines.length, 1);
   });
 
-  it('keeps each device on its own draft', async () => {
-    await say('table 4 chalu karo', { deviceId: 'a' });
-    const other = await say('paneer tikka', { deviceId: 'b' });
+  it('keeps two people on two devices on their own drafts', async () => {
+    await say('table 4 chalu karo', { deviceId: 'a', staffId: 's1' });
+    const other = await say('paneer tikka', { deviceId: 'b', staffId: 's2' });
     assert.deepEqual(ids(other), ['draft_no_table']);
+  });
+
+  it('#264 bug 1: the same person carries on from another device', async () => {
+    await say('table 4 chalu karo', { deviceId: 'a' });
+    await say('paneer tikka', { deviceId: 'a' });
+    const other = await say('do naan', { deviceId: 'b' });
+    assert.deepEqual(ids(other), ['draft_line_added']);
+    assert.deepEqual(other.draft.lines.map((l) => l.name), ['Paneer Tikka', 'Naan']);
+    assert.equal(other.draft.tableNumber, 4);
+  });
+
+  it('reopening the same table on another device picks up that draft', async () => {
+    await say('table 4 chalu karo', { deviceId: 'a' });
+    await say('paneer tikka', { deviceId: 'a' });
+    const other = await say('table 4 chalu karo', { deviceId: 'b' });
+    assert.deepEqual(other.draft.lines.map((l) => l.name), ['Paneer Tikka']);
+  });
+
+  it('a shared login opening a different table starts its own order', async () => {
+    await say('table 4 chalu karo', { deviceId: 'a' });
+    await say('paneer tikka', { deviceId: 'a' });
+    const other = await say('table 7 chalu karo', { deviceId: 'b' });
+    assert.equal(other.draft.tableNumber, 7);
+    assert.deepEqual(other.draft.lines, []);
+    assert.equal((await say('do naan', { deviceId: 'a' })).draft.tableNumber, 4);
   });
 
   it('opens the table and takes the order in one sentence', async () => {

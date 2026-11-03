@@ -36,6 +36,33 @@ export function makeDraftStore({
 }) {
   const expiry = () => new Date(now().getTime() + ttlMs);
 
+  /** This person's open draft, wherever they started it. Reads only. */
+  async function forStaff(restaurantId, staffId) {
+    if (!staffId) return null;
+    const doc = await VoiceDraft.findOne({ restaurantId, staffId: String(staffId), active: true, status: 'open' })
+      .sort({ updatedAt: -1 }).lean();
+    return plain(doc);
+  }
+
+  /**
+   * Move this person's open draft to the device they are now speaking on. One
+   * conditional update, so it cannot take a draft that is mid-punch.
+   */
+  async function adopt(restaurantId, deviceId, staffId) {
+    try {
+      const doc = await VoiceDraft.findOneAndUpdate(
+        { restaurantId, staffId: String(staffId), active: true, status: 'open' },
+        { $set: { deviceId, expiresAt: expiry() } },
+        { new: true, sort: { updatedAt: -1 } },
+      ).lean();
+      return plain(doc);
+    } catch (err) {
+      // This device gained a draft in the same instant; that one is the live one.
+      if (err?.code === 11000) return plain(await VoiceDraft.findOne({ restaurantId, deviceId, active: true }).lean());
+      throw err;
+    }
+  }
+
   async function active(restaurantId, deviceId) {
     const doc = await VoiceDraft.findOne({ restaurantId, deviceId, active: true }).lean();
     // A punch that never finished (the process died mid-call) would otherwise pin
@@ -123,5 +150,5 @@ export function makeDraftStore({
     return plain(doc);
   }
 
-  return { active, open, saveLines, abandon, beginPunch, finishPunch, failPunch, recentlyPunched };
+  return { active, forStaff, adopt, open, saveLines, abandon, beginPunch, finishPunch, failPunch, recentlyPunched };
 }

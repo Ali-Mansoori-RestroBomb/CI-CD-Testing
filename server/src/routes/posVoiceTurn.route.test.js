@@ -76,6 +76,98 @@ describe('POST /restaurants/:rid/pos/voice/turn', () => {
     .set('Authorization', `Bearer ${token}`)
     .send({ deviceId: 'captain-phone', transcript, ...extra });
 
+  describe('#264 bug 1: the draft follows the signed-in person across devices', () => {
+    const turnOn = (deviceId, transcript) => turn(transcript, { deviceId });
+    const drafts = () => request(app)
+      .get(`/api/v1/restaurants/${restaurant._id}/pos/voice/draft`)
+      .set('Authorization', `Bearer ${token}`);
+
+    test('started on the phone, visible and editable on the tablet, punched from either', async () => {
+      await turnOn('phone', 'table number char chalu kar do');
+      await turnOn('phone', 'paneer tikka');
+
+      // Looking does not move it: only the second device speaking does.
+      const seen = await drafts();
+      assert.equal(seen.status, 200);
+      assert.equal(seen.body.draft.tableNumber, 4);
+      assert.deepEqual(seen.body.draft.lines.map((l) => l.name), ['Paneer Tikka']);
+      const held = await VoiceDraft.findOne({ restaurantId: restaurant._id, active: true }).lean();
+      assert.equal(held.deviceId, 'phone');
+
+      const added = await turnOn('tablet', 'char naan');
+      assert.equal(added.status, 200);
+      assert.deepEqual(added.body.draft.lines.map((l) => [l.name, l.qty]), [['Paneer Tikka', 1], ['Naan', 4]]);
+
+      const removed = await turnOn('phone', 'naan hata do');
+      assert.deepEqual(removed.body.draft.lines.map((l) => [l.name, l.qty]), [['Paneer Tikka', 1], ['Naan', 3]]);
+
+      const punched = await turnOn('tablet', 'punch kar do');
+      assert.equal(punched.status, 200);
+      assert.equal(await Order.countDocuments({ restaurantId: restaurant._id }), 1);
+      assert.equal((await drafts()).body.draft, null);
+    });
+
+    test('a shared login: another phone opening a different table starts its own order', async () => {
+      await turnOn('phone-a', 'table number char chalu kar do');
+      await turnOn('phone-a', 'paneer tikka');
+      await Table.create({ restaurantId: restaurant._id, tableNumber: 7, tableType: 'dine_in', isActive: true, qrToken: `q7-${Date.now()}` });
+      const res = await turnOn('phone-b', 'table number saat chalu kar do');
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+      assert.equal(res.body.draft.tableNumber, 7);
+      assert.equal(await VoiceDraft.countDocuments({ restaurantId: restaurant._id, active: true }), 2);
+      const a = await turnOn('phone-a', 'char naan');
+      assert.equal(a.body.draft.tableNumber, 4, 'the first captain keeps their table');
+    });
+
+    test('one person\'s draft is not another person\'s', async () => {
+      await turnOn('phone', 'table number char chalu kar do');
+      await turnOn('phone', 'paneer tikka');
+      await VoiceDraft.updateOne({ restaurantId: restaurant._id, active: true }, { $set: { staffId: 'someone-else' } });
+      assert.equal((await drafts()).body.draft, null);
+      const res = await turnOn('tablet', 'char naan');
+      assert.equal(res.body.draft, undefined, 'a new device with no table open has nothing to add to');
+    });
+
+    test('with the flag off there is nothing to read', async () => {
+      await Restaurant.updateOne({ _id: restaurant._id }, { $set: { 'flags.posVoiceServerDraft': false } });
+      const res = await drafts();
+      assert.equal(res.status, 403);
+      assert.equal(res.body.code, 'C1_FLAG_OFF');
+    });
+  });
+
+  describe('a web mic hears everything, so only speech addressed to Chotu is applied', () => {
+    const asleep = (transcript) => turn(transcript).set('x-chotu-listen', 'asleep');
+
+    test('counter chatter touches nothing', async () => {
+      await turn('table number char chalu kar do');
+      const res = await asleep('do paneer tikka');
+      assert.equal(res.status, 200);
+      assert.deepEqual(res.body.speak, []);
+      const held = await VoiceDraft.findOne({ restaurantId: restaurant._id, active: true }).lean();
+      assert.equal(held.lines.length, 0);
+    });
+
+    test('a bare "chotu" applies nothing and keeps the words for the client', async () => {
+      const res = await asleep('Chotu');
+      assert.deepEqual(res.body.speak, []);
+      assert.equal(res.body.transcript, 'Chotu');
+      assert.equal(await VoiceDraft.countDocuments({ restaurantId: restaurant._id }), 0);
+    });
+
+    test('"chotu <command>" is applied, without the wake word landing in the order', async () => {
+      await asleep('suno chotu table number char chalu kar do');
+      const res = await asleep('chotu do paneer tikka');
+      assert.deepEqual(res.body.draft.lines.map((l) => [l.name, l.qty]), [['Paneer Tikka', 2]]);
+    });
+
+    test('a device that decided for itself is not second-guessed', async () => {
+      await turn('table number char chalu kar do');
+      const res = await turn('paneer tikka');
+      assert.deepEqual(res.body.draft.lines.map((l) => l.name), ['Paneer Tikka']);
+    });
+  });
+
   test('done when: four spoken turns make one correct order, with one ack per line', async () => {
     const lines = [];
     for (const t of ['table number char chalu kar do', 'paneer tikka', 'char naan', 'punch kar do']) {

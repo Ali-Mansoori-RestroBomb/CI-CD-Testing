@@ -1,4 +1,6 @@
 import { guestWindowFor } from '../services/voice/guest/guestWindow.js';
+import { detectWake } from '../services/voice/wakeWord.js';
+import { project } from '../services/voice/draft/draftTurn.js';
 import { randomUUID } from 'node:crypto';
 import { parseTurnRequest, buildTurnResponse } from '../services/voice/turnContract.js';
 import { routeUtterance } from '../services/voice/voiceRouter.js';
@@ -19,6 +21,7 @@ export function makePosVoiceTurnController({
   getStt,
   loadRestaurant,
   draftTurn,
+  draftStore = null,
   turnLog,
   speak,
   scopeGate = null,
@@ -28,7 +31,7 @@ export function makePosVoiceTurnController({
 }) {
   const fail = (res, err) => res.status(err.status).json({ error: err.message, code: err.code });
 
-  async function runTurn(req, { deviceId, audio, transcript: heard, turnId, restaurant = null }) {
+  async function runTurn(req, { deviceId, audio, transcript: heard, turnId, asleep = false, restaurant = null }) {
     const restaurantId = req.params.restaurantId;
     let transcript = heard;
     if (transcript === null) {
@@ -54,12 +57,22 @@ export function makePosVoiceTurnController({
       if (answered) return answer([{ lineId: 'ack_ok' }]);
     }
 
-    const route = routeUtterance(transcript, { surface });
+    // A mic that hears everything: only speech addressed to Chotu gets applied, and a
+    // bare "chotu" has nothing to apply. The response's transcript stays whole so the
+    // client can open its attention window from it.
+    let said = transcript;
+    if (asleep) {
+      const { wake, rest } = detectWake(transcript);
+      if (!wake || !rest) return answer([]);
+      said = rest;
+    }
+
+    const route = routeUtterance(said, { surface });
 
     // C9 before anything is applied: a turn outside what the app shows this
     // person is refused, spoken, and audited — the draft is never touched.
     if (scopeGate) {
-      const gated = await scopeGate.check(req, { transcript, route });
+      const gated = await scopeGate.check(req, { transcript: said, route });
       if (gated.refusal) return answer([{ lineId: 'floor_scope_refusal', params: gated.refusal.decision }]);
     }
 
@@ -68,7 +81,7 @@ export function makePosVoiceTurnController({
     });
     if (logMiss) {
       for (const m of out.misses) {
-        await logMiss(restaurantId, { surface, transcript, ...m }).catch(() => {});
+        await logMiss(restaurantId, { surface, transcript: said, ...m }).catch(() => {});
       }
     }
     const response = await answer(out.say, out.draft);
@@ -133,5 +146,23 @@ export function makePosVoiceTurnController({
     } catch (err) { next(err); }
   }
 
-  return { postTurn };
+  /**
+   * What this person has on the go, for a screen to show. Reads only: looking at a
+   * draft from a second device must not move it there. It moves when they speak.
+   */
+  async function getDraft(req, res, next) {
+    try {
+      if (String(req.user?.restaurantId) !== String(req.params.restaurantId)) {
+        return res.status(403).json({ error: 'Forbidden' });
+      }
+      const restaurant = await loadRestaurant(req.params.restaurantId);
+      if (restaurant?.flags?.posVoiceServerDraft !== true) {
+        return res.status(403).json({ error: 'Server draft is not enabled for this store', code: 'C1_FLAG_OFF' });
+      }
+      const draft = await draftStore.forStaff(req.params.restaurantId, req.user?.id);
+      res.json({ draft: project(draft) });
+    } catch (err) { next(err); }
+  }
+
+  return { postTurn, getDraft };
 }
