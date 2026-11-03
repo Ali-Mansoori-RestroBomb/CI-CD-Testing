@@ -31,13 +31,14 @@ import { businessToday } from '../../../utils/businessDay.js';
 import LuckyBillCounter from '../../../components/LuckyBillCounter.jsx';
 import OrderScreen from './OrderScreen.jsx';
 import useSlingPosVoice from '../voice/useSlingPosVoice.js';
+import { ASK_ELSEWHERE } from '../voice/askElsewhere.js';
+import { voiceAgentOn } from '../voice/voiceGate.js';
 import { resolveWakeConfig } from '../voice/wakeConfig.js';
 import { wakeEngineFor } from '../voice/wakeWord.js';
 import { playEarcon } from '../voice/earcon.js';
 import { numberFromSpeech } from '../voice/posVoiceLogic.js';
 import { pendingOpenKey } from '../../../components/sling/GlobalVoiceMic.jsx';
 import { speakText } from '../../../services/slingSpeaker.js';
-import { hasPlanFeature } from '../../../config/plans.js';
 import SuperFlashScreen from './SuperFlashScreen.jsx';
 import RunningOrderSheet from './RunningOrderSheet.jsx';
 import SettleSheet from './SettleSheet.jsx';
@@ -398,7 +399,7 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange, onHeader
   }
 
   /* ── Sling voice on the GRID: "chotu table 4 ka order le" ─────────────── */
-  const posVoiceEnabled = hasPlanFeature(restaurant, 'posVoice');
+  const posVoiceEnabled = voiceAgentOn(restaurant);
   // Sticky voice session: once ON it stays on — across grid ⇄ OrderScreen handoffs
   // AND page reloads (persisted per store) — until the operator turns it OFF.
   const [voiceSticky, setVoiceSticky] = useState(() => {
@@ -444,8 +445,11 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange, onHeader
     gridSpeak(`Table ${tableNo} ka bill — settle karo`);
   }, [gridSpeak]);
 
-  const handleGridVoice = useCallback(({ action, transcript }) => {
+  const handleGridVoice = useCallback(({ action, transcript, kind }) => {
     if (!action) return;
+    // Server-decided: an answer to a permitted question, or a C9 refusal.
+    if (action.action === 'speak') { gridSpeak(action.text || ''); return; }
+    if (kind === 'question') { gridSpeak(ASK_ELSEWHERE); return; }
     if (action.action === 'wake_only') {
       playEarcon(880, 120);
       gridSpeak('Haan boliye — table number ya order');

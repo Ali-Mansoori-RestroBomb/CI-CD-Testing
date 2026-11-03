@@ -6,6 +6,25 @@ import { renderLine } from '../voice/lines.js';
 // intents are where a question lands when it was not a command at all
 // ("aaj kitna sale hua" parses as add_item). They get the ask check too.
 const FALLBACK_INTENTS = new Set(['add_item', 'add_multi']);
+// "kitna hua" is this cart's total, but so does "aaj ka sale kitna hua" parse: without
+// this a report question reached the cart total, passed the orders check, and a
+// manager with Reports removed was still answered (#266 bug 7). A read of the cart
+// stays a read of the cart unless the words are about the business.
+const READ_INTENTS = new Set(['query_total', 'query_order']);
+const BUSINESS_DOMAINS = new Set(['sales', 'money', 'staff', 'stock']);
+// A status or availability reading is narrower than an ask, so once allowed it keeps
+// its own answer. It is still judged: a chef may not ask for table 4's bill.
+const OWN_ANSWER_KINDS = new Set(['order_status', 'availability', 'wake', 'none']);
+
+function askIn(transcript, route) {
+  if (route.kind !== 'command') return classifyAsk(transcript);
+  if (FALLBACK_INTENTS.has(route.intent)) return classifyAsk(transcript);
+  if (READ_INTENTS.has(route.intent)) {
+    const ask = classifyAsk(transcript);
+    return ask && BUSINESS_DOMAINS.has(ask.domain) ? ask : null;
+  }
+  return null;
+}
 
 /**
  * The C9 gate both voice controllers run an utterance through, after routing
@@ -28,26 +47,28 @@ export function makeScopeGate({ loadRestaurant, audit }) {
   }
 
   /**
-   * @returns {Promise<{ scope: object, refusal: null | { speak: string, decision: object } }>}
+   * @returns {Promise<{ scope: object, refusal: null | { speak: string, decision: object }, ask: null | object }>}
    *   refusal null = go ahead. The scope comes back so the caller can judge
-   *   follow-on steps (a retried sentence, the LLM fallback) against it.
+   *   follow-on steps (a retried sentence, the LLM fallback) against it. `ask` set
+   *   means this was a permitted question, to be answered and not acted on.
    */
   async function check(req, { transcript, route }) {
     const scope = await scopeFor(req);
-    const freeText = route.kind !== 'command' || FALLBACK_INTENTS.has(route.intent);
 
     let decision = null;
     let kind = null;
-    const ask = freeText ? classifyAsk(transcript) : null;
+    const ask = askIn(transcript, route);
     if (ask) {
       kind = 'ask';
       decision = decideAsk(scope, ask, { outletId: req.params.restaurantId });
-    }
-    if ((!decision || decision.allowed) && route.kind === 'command') {
+      // A permitted question is not judged as an order: "pancake ki recipe batao"
+      // parses as add_item, and a manager without punch was refused for asking it.
+      if (decision.allowed) return { scope, refusal: null, ask: OWN_ANSWER_KINDS.has(route.kind) ? null : ask };
+    } else if (route.kind === 'command') {
       kind = 'intent';
       decision = decideIntent(scope, route.intent);
     }
-    if (!decision || decision.allowed) return { scope, refusal: null };
+    if (!decision || decision.allowed) return { scope, refusal: null, ask: null };
 
     const speak = renderLine('floor_scope_refusal', decision).text;
     await audit({
@@ -63,7 +84,7 @@ export function makeScopeGate({ loadRestaurant, audit }) {
       reason: decision.reason,
       redirectTo: decision.redirectTo || null,
     }).catch((err) => console.error('[chotu] scope audit failed:', err.message));
-    return { scope, refusal: { speak, decision } };
+    return { scope, refusal: { speak, decision }, ask: null };
   }
 
   return { check };

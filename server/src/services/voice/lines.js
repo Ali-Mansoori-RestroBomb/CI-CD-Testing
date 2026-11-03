@@ -82,6 +82,10 @@ export const LINES = {
     return 'Yeh main nahi bata sakta.';
   } },
 
+  // A permitted question answered from the app's own numbers. Live TTS, with the
+  // bundled ack as the fallback; the text still goes back with it for the screen.
+  chotu_answer: { device: false, fallback: 'ack_not_understood', text: (p) => p.text },
+
   // F6 (#176): what to suggest for what the GUEST asked the captain. Live TTS —
   // dish names — with the bundled ack as the fallback when TTS is down.
   floor_guest_suggest: { device: false, fallback: 'ack_ok', text: (p) =>
