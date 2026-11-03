@@ -11,7 +11,8 @@
  * `wages` inside staff (payroll is owner-only), `walkaway` inside money.
  */
 
-const QUESTION_CUE = /\b(kitna|kitni|kitne|kya|kaise|kaisa|kaisi|kaun|kaunsa|kab|kahan|kyun|kyu|how|what|which|why|when)\b/;
+// "batao" is how a question is usually put on the floor ("is hafte ka report batao").
+const QUESTION_CUE = /\b(kitna|kitni|kitne|kya|kaise|kaisa|kaisi|kaun|kaunsa|kab|kahan|kyun|kyu|how|what|which|why|when|batao|bataiye|bata|dikhao|sunao)\b/;
 
 // Domains where a bare mention is already an ask: nobody orders a dish called
 // "sale" or "salary", so these do not need a question word ("Is hafte ka sale?").
@@ -25,6 +26,9 @@ const SENSITIVE = [
 const EVERYDAY = [
   // "Table 4 wale chale gaye" is a statement; only asked about does it become walk-away money.
   { domain: 'money', topic: 'walkaway', rx: /\b(chali gayi|chale gaye|chala gaya|walk ?away|walkout)\b/ },
+  // Not in SENSITIVE: "business lunch" is a dish name, so these need the question word.
+  { domain: 'sales', rx: /\b(business|dhandha|dhanda|report|reports|profit|munafa|aamdani|earning|earnings)\b|\baaj\b.*\b(total|kitna (hua|bana|aaya))\b/ },
+  { domain: 'money', rx: /\b(cash register|drawer)\b|\bkitna cash\b/ },
   { domain: 'tables', topic: 'bill', rx: /\b(bill)\b/ },
   { domain: 'tables', topic: 'wait', rx: /\b(wait|intezaar|intezar|khali|jagah)\b|\b\d+ log\b|\bkitne log\b/ },
   { domain: 'stock', rx: /\b(stock|khatam|bacha|bachi|bache|inventory)\b/ },

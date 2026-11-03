@@ -9,6 +9,7 @@ import { createManualOrder } from './order.controller.js';
 import { createSarvamProvider } from '../services/voice/providers/sarvam.js';
 import { synthesizeCached } from '../services/voice/tts.instance.js';
 import { makeScopeGate } from '../services/chotu/voiceGate.js';
+import { askAnswerer } from '../services/chotu/askAnswer.instance.js';
 import { replyIntent } from '../services/voice/dialog/replyIntent.js';
 import { makeDraftStore } from '../services/voice/draft/draftStore.js';
 import { makeTurnLog } from '../services/voice/draft/turnLog.js';
@@ -83,5 +84,6 @@ export default makePosVoiceTurnController({
   speak: makeSpeaker({ synthesize: synthesizeCached }),
   scopeGate,
   dialogReply,
+  askAnswerer,
   logMiss: (rid, m) => VoiceMiss.create({ restaurantId: rid, ...m }),
 });

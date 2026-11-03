@@ -55,6 +55,7 @@ import { useIsNarrow } from '../../../hooks/useIsNarrow.js';
 import { fetchCartUpsell } from '../../../api/brain.js';
 import { speakText } from '../../../services/slingSpeaker.js';
 import useSlingPosVoice from '../voice/useSlingPosVoice.js';
+import { ASK_ELSEWHERE } from '../voice/askElsewhere.js';
 import { resolveWakeConfig } from '../voice/wakeConfig.js';
 import { wakeEngineFor } from '../voice/wakeWord.js';
 import { isAffirmative, isNegative, variantFromSpeech, normSpeech, isVariantQuestion, settleTurn, resolveOfferFromSpeech, resolveCartLineByPhrase } from '../voice/posVoiceLogic.js';
@@ -909,7 +910,7 @@ export default function OrderScreen({
   }, [restaurantId]);
 
   // Stable dispatcher — reads FRESH closures via handlersRef (same pattern as fast keys).
-  const handleVoiceAction = useCallback(({ action, transcript }) => {
+  const handleVoiceAction = useCallback(({ action, transcript, kind }) => {
     const h = handlersRef.current;
     // Armed punch confirm: the next utterance is a yes/no, not a command.
     if (awaitingPunchRef.current) {
@@ -1021,6 +1022,7 @@ export default function OrderScreen({
         return;
       }
     }
+    if (kind === 'question') { speak(ASK_ELSEWHERE); return; }
     if (!action) return;
     switch (action.action) {
       case 'add_line': {
