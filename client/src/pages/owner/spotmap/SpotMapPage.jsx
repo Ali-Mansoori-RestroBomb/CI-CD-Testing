@@ -411,7 +411,7 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange, onHeader
   // Compound "table 4 pe do cappuccino" — the order half rides into the OrderScreen.
   const [voiceThen, setVoiceThen] = useState(null);
   const gridVoiceRef = useRef({});
-  gridVoiceRef.current = { tables, tapSpot, handleBill };
+  gridVoiceRef.current = { tables, sheet, handleBill };
 
   const gridSpeak = useCallback((text) => {
     speakText(restaurantId, text); // shared mouth — queues behind other Sling lines
@@ -423,12 +423,17 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange, onHeader
     if (!t) { gridSpeak(`Table ${tableNo} nahi mila`); return; }
     playEarcon();
     if (then) setVoiceThen(then); // "table 4 pe do cappuccino" — OrderScreen runs the order part
-    g.tapSpot(t);
+    // A running table opens the order screen too, not the bill: saying a table's number
+    // is how a captain starts an order, and on the bill sheet the rest of the sentence
+    // was dropped, so a table with an order could not take another by voice (#264 bug 3).
+    // The round joins the running session just as "+ Add items" does; the bill has its
+    // own command ("table 4 ka bill").
+    setOrdering(t);
     if (!t.status || t.status === 'free') {
       // Compound gets its own add-ack from the OrderScreen — don't ask twice.
       gridSpeak(then ? `Table ${tableNo} khol diya` : `Table ${tableNo} khol diya — kya order hai?`);
     } else {
-      gridSpeak(`Table ${tableNo} ka bill khola`);
+      gridSpeak(then ? `Table ${tableNo} mein add kar raha hoon` : `Table ${tableNo} ka order chal raha hai — aur kya add karun?`);
     }
   }, [gridSpeak]);
 
@@ -461,6 +466,14 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange, onHeader
       return;
     }
     if (action.action === 'open_counter') { gridSpeak('Counter ke liye tile tap karo'); return; }
+    // Dishes spoken while a running table's bill is open are that table's next round.
+    const openSheet = gridVoiceRef.current.sheet;
+    if (openSheet && (action.action === 'add_line' || action.action === 'add_multi')) {
+      setVoiceThen(action);
+      setOrdering(openSheet);
+      setSheet(null);
+      return;
+    }
     if (['add_line', 'add_multi', 'punch', 'remove_line', 'hold_order', 'set_mode', 'set_customer', 'apply_offer', 'cancel_order', 'add_note', 'set_qty'].includes(action.action)) {
       gridSpeak('Pehle table kholo — boliye: table number');
       return;
