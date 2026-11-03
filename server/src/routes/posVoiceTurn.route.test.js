@@ -177,6 +177,8 @@ describe('POST /restaurants/:rid/pos/voice/turn', () => {
       const res = await turn('paneer tikka');
       assert.deepEqual(res.body.draft.lines.map((l) => l.name), ['Paneer Tikka']);
     });
+  });
+
   test('#264 bug 3: a table that already has an order takes another by voice, in the same session', async () => {
     for (const t of ['table number char chalu kar do', 'paneer tikka', 'punch kar do']) {
       assert.equal((await turn(t)).status, 200, t);
