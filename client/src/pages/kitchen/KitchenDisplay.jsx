@@ -72,6 +72,7 @@ export default function KitchenDisplay() {
   const hubMode = isHubOrigin();
   const cloudKitchen = useKitchenOrders({
     restaurantId: hubMode ? null : restaurantId, railMode, activeStation, socket,
+    trackPayment: kitchenSettings?.kds?.ticketColors?.enabled === true || kitchenSettings?.kds?.unpaidRing === true,
   });
   const hubKitchen = useHubOrders(socket);
 

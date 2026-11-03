@@ -4,7 +4,9 @@
  * same element and it did not take the press over for scrolling; on a kitchen TV
  * (air mouse that reports as touch, a board that scrolls past 4 orders) that is
  * how taps vanished at Benne Podi (2026-10-08). Here a press counts if it is
- * released on the same item within `slopPx`, however long it was held.
+ * released on the same item, within `slopPx` or anywhere still on the button
+ * (`inside`: a finger stays captured by its button, so only the caller can see
+ * that), however long it was held.
  *
  * Kept free of React and the DOM so every rule is unit-tested.
  */
@@ -20,12 +22,12 @@ export function createPressTracker({ slopPx = 30, clickDedupeMs = 700, onLost } 
       if (active) loseIt('replaced');
       active = { id, x, y };
     },
-    up(id, x, y, t) {
+    up(id, x, y, t, { inside = false } = {}) {
       const a = active; active = null;
       // Prune dedupe entries that can no longer match a click, so a long session stays bounded.
       for (const [hid, h] of handledAt) if (t - h > clickDedupeMs) handledAt.delete(hid);
       if (!a) return false;
-      if (a.id !== id || Math.hypot(x - a.x, y - a.y) > slopPx) { loseIt('moved'); return false; }
+      if (a.id !== id || (!inside && Math.hypot(x - a.x, y - a.y) > slopPx)) { loseIt('moved'); return false; }
       handledAt.set(id, t);
       return true;
     },

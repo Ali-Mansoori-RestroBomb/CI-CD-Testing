@@ -1,19 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { kdsDone, kdsDoneMany, kdsUndo, kdsServe } from '../../../api/kds.js';
 
 export const UNDO_MS = 10000;
-/** How long a tap keeps its row locked waiting for the board to refresh after it landed. */
-export const REFRESH_WAIT_MS = 8000;
 const isTimeout = (err) => err?.code === 'ECONNABORTED' || /timeout/i.test(err?.message || '');
 const messageOf = (err, fallback) => (isTimeout(err)
   ? "Didn't reach the kitchen server — tap again"
   : err?.response?.data?.error || err?.message || fallback);
-/** Resolve when `p` settles or after `ms`, whichever is first — never rejects. */
-const settleWithin = (p, ms) => Promise.race([
-  Promise.resolve(p).catch(() => {}),
-  new Promise((r) => setTimeout(r, ms)),
-]);
-
 // pending[orderId] is 'all' (All done / Served in flight — the whole card waits) or
 // an array of row indexes in flight (only those rows wait; the rest stay tappable).
 const addBusy = (cur, rows) => (rows === 'all' ? 'all' : cur === 'all' ? 'all' : [...new Set([...(cur || []), ...rows])]);
@@ -28,16 +20,22 @@ const removeBusy = (cur, rows) => {
  * the ticket that was tapped — a banner at the top of a scrolled TV page is
  * invisible, which is how Benne Podi's taps looked dead.
  *
- * `orders` (the board's current order list) is only used to prune `errors`/
- * `undo` for ids that have left the board — fix round 1 item 6: a `done-many`
- * failure otherwise sat in state forever, ready to resurface on an unrelated
- * order id that later re-entered the board.
+ * `orders` (the board's current order list) prunes `errors`/`undo` for ids that
+ * have left the board — fix round 1 item 6: a `done-many` failure otherwise sat in
+ * state forever, ready to resurface on an unrelated order id that later re-entered
+ * the board.
+ *
+ * A tap never waits for the list. A row looks done while its save is in flight, is
+ * free again on the server's reply, and that reply already holds the updated order:
+ * `boardOrders` lays it over the list until the list catches up, so reloading up to
+ * 200 orders on a slow TV cannot freeze the row (Part 1 of the KDS touch fix).
  */
 export default function useUnifiedKds({ restaurantId, fetchOrders, station, orders }) {
   const [pending, setPending] = useState({});       // orderId -> true
   const [batchPending, setBatchPending] = useState({}); // batchKey -> true
   const [errors, setErrors] = useState({});         // orderId -> message
   const [undo, setUndo] = useState({});             // orderId -> itemIndexes[]
+  const [landed, setLanded] = useState({});         // orderId -> the server's reply to the last tap
   const timers = useRef({});
   const mountedRef = useRef(true);
   // Set true in the effect body, not only by useRef's initial value: StrictMode
@@ -68,6 +66,39 @@ export default function useUnifiedKds({ restaurantId, fetchOrders, station, orde
       return Object.keys(next).length === Object.keys(m).length ? m : next;
     });
   }, [orders]);
+
+  // Drop a reply once the list has caught up with it. A list older than the reply
+  // was fetched before the tap landed, and showing it would untick the row.
+  useEffect(() => {
+    const listed = new Map((orders || []).map((o) => [String(o._id), o]));
+    setLanded((m) => {
+      const next = {};
+      for (const [id, reply] of Object.entries(m)) {
+        const o = listed.get(id);
+        if (o?.updatedAt && reply.updatedAt && new Date(o.updatedAt) < new Date(reply.updatedAt)) next[id] = reply;
+      }
+      return Object.keys(next).length === Object.keys(m).length ? m : next;
+    });
+  }, [orders]);
+
+  const boardOrders = useMemo(() => {
+    if (!Object.keys(landed).length) return orders;
+    return (orders || []).map((o) => (landed[String(o._id)] ? { ...o, ...landed[String(o._id)] } : o));
+  }, [orders, landed]);
+
+  const land = useCallback((reply) => {
+    if (!reply?._id || !mountedRef.current) return;
+    setLanded((m) => {
+      // Two quick taps can answer out of order: the older reply must not untick a row.
+      const held = m[String(reply._id)];
+      if (held?.updatedAt && reply.updatedAt && new Date(reply.updatedAt) < new Date(held.updatedAt)) return m;
+      return { ...m, [String(reply._id)]: reply };
+    });
+  }, []);
+  // In the background: the reply has already updated the board.
+  const refresh = useCallback(() => {
+    if (mountedRef.current) Promise.resolve(fetchOrders()).catch(() => {});
+  }, [fetchOrders]);
 
   const setFor = (setter, id, value) => setter((m) => {
     const next = { ...m };
@@ -110,15 +141,14 @@ export default function useUnifiedKds({ restaurantId, fetchOrders, station, orde
       // order is ready — don't dangle a button that can only ever 409.
       const aggregatorReady = res?.status === 'ready' && (res?.source === 'swiggy' || res?.source === 'zomato');
       if (touched.length && !aggregatorReady) offerUndo(id, touched);
-      // Wait for the board to show the tick — but not forever: a slow refresh
-      // must not keep the row locked (the tap itself has already landed).
-      if (mountedRef.current) await settleWithin(fetchOrders(), REFRESH_WAIT_MS);
+      land(res);
+      refresh();
     } catch (err) {
       if (mountedRef.current) setFor(setErrors, id, messageOf(err, 'Could not mark done — try again'));
     } finally {
       if (mountedRef.current) clearBusy(id, rows);
     }
-  }, [restaurantId, fetchOrders, station, offerUndo]);
+  }, [restaurantId, station, offerUndo, land, refresh]);
 
   const undoTap = useCallback(async (orderId) => {
     const itemIndexes = undo[orderId];
@@ -128,12 +158,12 @@ export default function useUnifiedKds({ restaurantId, fetchOrders, station, orde
     setFor(setUndo, orderId, undefined);
     setFor(setErrors, orderId, undefined);
     try {
-      await kdsUndo(restaurantId, orderId, itemIndexes);
-      if (mountedRef.current) await settleWithin(fetchOrders(), REFRESH_WAIT_MS);
+      land(await kdsUndo(restaurantId, orderId, itemIndexes));
+      refresh();
     } catch (err) {
       if (mountedRef.current) setFor(setErrors, orderId, messageOf(err, 'Could not undo'));
     }
-  }, [restaurantId, fetchOrders, undo]);
+  }, [restaurantId, undo, land, refresh]);
 
   // Fix round 1 item 2: Served now goes through this hook (same per-order
   // pending + error treatment as every other tap) instead of
@@ -144,14 +174,14 @@ export default function useUnifiedKds({ restaurantId, fetchOrders, station, orde
     setFor(setErrors, id, undefined);
     markBusy(id, 'all');
     try {
-      await kdsServe(restaurantId, id);
-      if (mountedRef.current) await settleWithin(fetchOrders(), REFRESH_WAIT_MS);
+      land(await kdsServe(restaurantId, id));
+      refresh();
     } catch (err) {
       if (mountedRef.current) setFor(setErrors, id, messageOf(err, 'Could not mark served — try again'));
     } finally {
       if (mountedRef.current) clearBusy(id, 'all');
     }
-  }, [restaurantId, fetchOrders]);
+  }, [restaurantId, land, refresh]);
 
   const doneMany = useCallback(async (entries, batchKey) => {
     if (batchKey) setFor(setBatchPending, batchKey, true);
@@ -159,13 +189,14 @@ export default function useUnifiedKds({ restaurantId, fetchOrders, station, orde
     try {
       const res = await kdsDoneMany(restaurantId, entries.map(({ orderId, itemIndex }) => ({ orderId, itemIndex })), station === 'All' ? null : station);
       for (const f of res?.failed || []) setFor(setErrors, f.orderId, f.error);
-      if (mountedRef.current) await settleWithin(fetchOrders(), REFRESH_WAIT_MS);
+      (res?.orders || []).forEach(land);
+      refresh();
     } catch (err) {
       for (const e of entries) setFor(setErrors, e.orderId, messageOf(err, 'Could not mark done — try again'));
     } finally {
       if (batchKey && mountedRef.current) setFor(setBatchPending, batchKey, undefined);
     }
-  }, [restaurantId, fetchOrders, station]);
+  }, [restaurantId, station, land, refresh]);
 
-  return { pending, batchPending, errors, undo, done, undoTap, serve, doneMany };
+  return { boardOrders, pending, batchPending, errors, undo, done, undoTap, serve, doneMany };
 }

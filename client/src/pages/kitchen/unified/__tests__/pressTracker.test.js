@@ -19,6 +19,20 @@ describe('pressTracker', () => {
     expect(t.up('o1:0', 140, 100, 200)).toBe(false);
     expect(t.lostCount()).toBe(1);
   });
+  it('a finger that slides further but lifts on the same button is still a tap', () => {
+    const t = createPressTracker();
+    t.down('o1:0', 10, 10);
+    expect(t.up('o1:0', 150, 12, 100, { inside: true })).toBe(true);
+    expect(t.lostCount()).toBe(0);
+  });
+
+  it('sliding off the button past the slop is still not a tap, so a finger can back out', () => {
+    const t = createPressTracker();
+    t.down('o1:0', 10, 10);
+    expect(t.up('o1:0', 150, 300, 100, { inside: false })).toBe(false);
+    expect(t.lostCount()).toBe(1);
+  });
+
   it('drift within the slop on a long press is still a tap (no time limit)', () => {
     const t = createPressTracker();
     t.down('o1:0', 100, 100, 0);
