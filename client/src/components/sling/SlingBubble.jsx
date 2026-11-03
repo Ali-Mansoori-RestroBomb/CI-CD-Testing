@@ -3,6 +3,8 @@ import { fetchFloorSignals, fetchUpsellRoi, speakLine } from '../../api/brain.js
 import { playB64 } from '../../services/slingSpeaker.js';
 import { useSocket } from '../../hooks/useSocket.js';
 import { useSlingCoachStore } from '../../store/slingCoachStore.js';
+import { useRestaurant } from '../../context/RestaurantContext.jsx';
+import Chotu from '../chotu/Chotu.jsx';
 
 // Sling console palette (its own dark-amber world, sits ON the app)
 const SL = {
@@ -66,6 +68,10 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(v, hi));
 
 export default function SlingBubble({ restaurantId }) {
   const socket = useSocket();
+  // C7, one face. Tier 'off' is exactly "no chotuNotes flag" (services/chotu/tier.js), so
+  // this is the whole gate: chotuFull only separates light from full, and light has the face.
+  // Flag off, this renders the orb every other store has always had.
+  const chotuFace = useRestaurant()?.flags?.chotuNotes === true;
   const coach = useSlingCoachStore((s) => s.coach);         // live cart-context from the take-order screen
   const addItem = useSlingCoachStore((s) => s.addHandler);   // one-tap: drop a suggestion into the cart
   const sizeUpItem = useSlingCoachStore((s) => s.sizeUpHandler); // one-tap: upgrade a cart line's variant
@@ -280,18 +286,20 @@ export default function SlingBubble({ restaurantId }) {
         }}
       >
         {ring}
-        {/* The bomb orb — always visible, the resting face of Sling. Bounces on each new message. */}
+        {/* The orb — always visible, the resting face of Sling. Bounces on each new message. */}
         <span
           key={announceId.current}
           style={{
             position: 'relative', width: 48, height: 48, borderRadius: '50%', flex: 'none',
-            background: `radial-gradient(125% 125% at 32% 26%, ${SL.acc2}, ${SL.acc})`,
+            background: chotuFace ? 'none' : `radial-gradient(125% 125% at 32% 26%, ${SL.acc2}, ${SL.acc})`,
             display: 'grid', placeItems: 'center', fontSize: 24, lineHeight: 1,
-            boxShadow: `inset 0 -3px 8px rgba(0,0,0,.25)`,
+            boxShadow: chotuFace ? 'none' : `inset 0 -3px 8px rgba(0,0,0,.25)`,
             animation: talk ? 'sling-bounce .6s cubic-bezier(.2,1.4,.4,1)' : 'sling-ring 2.8s infinite',
           }}
         >
-          💣
+          {chotuFace
+            ? <Chotu state={(flash || talk) ? 'alert' : justAdded ? 'happy' : coachSeed ? 'think' : 'idle'} size={48} />
+            : '💣'}
           {/* Unread badge sits on the orb even when collapsed, so you know it's holding something. */}
           {!expanded && unread > 0 && (
             <span style={{ position: 'absolute', top: -2, right: -2, minWidth: 18, height: 18, padding: '0 4px',

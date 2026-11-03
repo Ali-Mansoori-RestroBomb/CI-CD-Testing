@@ -181,6 +181,30 @@ a *second* app beside Chotu and the phone would never update. Set
 
 ---
 
+## 5. See the Chotu face on the bubble
+
+The bubble wears `<Chotu>` where `flags.chotuNotes` is on and keeps the old orb everywhere
+else. It is on for Sip & Kush on `restrobomb_test`, and the database is shared, so nobody needs
+to flip it again.
+
+1. In `server/.env`, set `MONGODB_URI_DEV` to the `restrobomb_test` connection string. `npm run
+   dev` then uses it and refuses to start without it. The plain `MONGODB_URI` is production.
+2. `cd server && npm run dev`, and confirm the log says `name=restrobomb_test [DEV DB`.
+3. Start the dashboard, pointing it at the port from `PORT` in `server/.env`:
+   ```bash
+   cd client && DEV_API_TARGET=http://127.0.0.1:8000 npm run dev
+   ```
+   Use `VITE_API_BASE_URL=/api/v1` and an empty `VITE_SOCKET_URL` in `client/.env` so calls go
+   through this proxy.
+4. Log in as the Sip & Kush owner. The face sits bottom-right on every owner page.
+
+**If the app says "Offline" and API calls return 403:** the proxy defaults to port 5000, and on a
+Mac that is AirPlay, not our server. Set `DEV_API_TARGET` as above.
+
+To turn the flag on anywhere else, use the exact store `_id`, as in section 2.
+
+---
+
 ## What cannot be tested without the hardware
 
 Everything above proves the server decides correctly. None of it proves Chotu is usable in a
