@@ -9,6 +9,8 @@ import { intentToAction } from '../services/voice/intentToAction.js';
 import { surfaceForRole } from '../services/voice/surfaceForRole.js';
 import { guestWindowFor } from '../services/voice/guest/guestWindow.js';
 import { decideIntent } from '../services/chotu/scope.js';
+import { normalizeRestaurantSpeech } from '../services/voice/speechNormalize.js';
+import { detectWake } from '../services/voice/wakeWord.js';
 
 /**
  * POS floor voice. STT → deterministic route (surface from the speaker's role, C3) →
@@ -16,7 +18,26 @@ import { decideIntent } from '../services/chotu/scope.js';
  * cart/punch handlers. Misses/ambiguities are logged for the per-restaurant learning
  * loop. TTS-out is NOT here — it reuses the Sling floor bubble's speakLine (POST /floor/voice/speak).
  */
-export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMiss, llm = null, promoter = null, dialogReply = null, scopeGate = null, askAnswerer = null }) {
+const NOT_HEARD = 'Theek se sunai nahi diya, ek baar phir boliye.';
+// 16 kHz mono 16-bit WAV: ~0.6 s of audio plus the header.
+const MIN_SPOKEN_WAV_BYTES = 44 + 16000 * 2 * 0.6;
+
+/**
+ * What to say when a dish could not be pinned down. Names the candidates when there
+ * are some (a choice is one word to answer), and repeats what was heard when there are
+ * none, so the captain can tell a mishearing from a dish that is not on the menu.
+ */
+export function clarifyText(action) {
+  const names = [...new Set((action?.candidates || []).map((c) => c?.name).filter(Boolean))].slice(0, 3);
+  if (names.length > 1) return `${names.join(' ya ')} — kaunsa?`;
+  if (names.length === 1) return `Kya aapne ${names[0]} bola? Naam ek baar phir boliye.`;
+  const phrase = String(action?.phrase || '').trim();
+  if (action?.reason === 'unresolved_category' && phrase) return `${phrase} naam ki category nahi mili, phir se boliye.`;
+  if (phrase) return `${phrase} menu mein nahi mila. Dish ka naam phir se boliye.`;
+  return 'Samajh nahi aaya, ek baar phir boliye.';
+}
+
+export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMiss, llm = null, promoter = null, dialogReply = null, scopeGate = null, askAnswerer = null, tableTab = null }) {
   // C3: the speaker's role picks the grammar. The endpoint's own surface is only
   // the fallback for a role C3 does not name (a custom role).
   const speakerSurface = (req) => surfaceForRole(req.user?.role, { fallback: 'floor' });
@@ -47,24 +68,47 @@ export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMi
     try {
       if (!assertTenant(req, res)) return;
       const surface = speakerSurface(req);
+      // The dashboard's global mic (no POS cart on screen) says so, so a cart question
+      // gets a floor answer instead of "open a table first".
+      const offPos = String(req.get?.('x-chotu-context') || '').toLowerCase() === 'off_pos';
+      // #267: said over Chotu's own voice. Until the client has judged it, it may be
+      // Chotu hearing himself, so nothing here may act on it unless it was addressed:
+      // no answer to a pending question, no miss logged, no LLM call.
+      const overChotu = String(req.get?.('x-chotu-barge-in') || '') === '1';
       const settings = await loadVoiceSettings(req.params.restaurantId);
       if (settings && settings.enabled === false) return res.status(403).json({ error: 'Voice disabled' });
       const audio = req.body;
       if (!audio || !audio.length) return res.status(400).json({ error: 'audio required' });
 
-      const { transcript } = await stt.transcribe(audio, { filename: 'utt.wav', contentType: 'audio/wav' });
+      const { transcript: rawTranscript } = await stt.transcribe(audio, { filename: 'utt.wav', contentType: 'audio/wav' });
+      // #267: restaurant vocabulary in one spelling ("tablet four" → "table 4") before
+      // anything routes it. The raw text is what goes back to the screen.
+      const transcript = normalizeRestaurantSpeech(rawTranscript);
+
+      // Nothing usable heard inside a conversation: say so, instead of going quiet and
+      // leaving the captain wondering whether Chotu heard them.
+      // A short blip (a clatter, a cough) is not worth a reply: only a clip long enough
+      // to have been someone talking earns the "say again".
+      if (!transcript) {
+        const action = audio.length >= MIN_SPOKEN_WAV_BYTES
+          ? { action: 'clarify', reason: 'not_heard', text: NOT_HEARD }
+          : { action: 'none', reason: 'empty' };
+        return res.json({ transcript: rawTranscript || '', kind: 'none', action });
+      }
 
       // An answer to a question Chotu asked THIS person ("ready hai?" → "ho gaya")
       // goes to the dialog spine first. Without this the spine could ask but never
       // hear back: "ho gaya" reached the POS parser, found no command, and came
       // back as `clarify` while the question kept re-asking. The spine itself
       // checks it is the person asked and that the reply window is open.
-      if (dialogReply) {
+      const addressed = detectWake(transcript).wake;
+      const quiet = overChotu && !addressed;
+      if (dialogReply && !quiet) {
         const answered = await dialogReply({
           restaurantId: req.params.restaurantId, staffId: req.user?.id, transcript,
         }).catch(() => null);
         if (answered) {
-          return res.json({ transcript, kind: 'dialog_reply', answered, action: { action: 'none', reason: 'answered' } });
+          return res.json({ transcript: rawTranscript, kind: 'dialog_reply', answered, action: { action: 'none', reason: 'answered' } });
         }
       }
       console.log('[REPEAT DEBUG] STT transcript:', transcript);
@@ -81,7 +125,7 @@ export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMi
         askAllowed = gated.ask || null;
         if (gated.refusal) {
           const text = gated.refusal.speak;
-          return res.json({ transcript, kind: 'refused', speak: text, action: { action: 'speak', text, reason: 'out_of_scope' } });
+          return res.json({ transcript: rawTranscript, kind: 'refused', speak: text, action: { action: 'speak', text, reason: 'out_of_scope' } });
         }
       }
       const inScope = (intent) => !scope || decideIntent(scope, intent).allowed;
@@ -90,8 +134,8 @@ export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMi
       // answer from the app's own numbers goes to the Brain for those who may ask it.
       if (askAllowed) {
         const text = await answerPermittedAsk(req, transcript, askAllowed);
-        if (text) return res.json({ transcript, kind: 'answer', speak: text, action: { action: 'speak', text, reason: 'ask' } });
-        return res.json({ transcript, kind: 'question', question: transcript, action: { action: 'none', reason: 'ask' } });
+        if (text) return res.json({ transcript: rawTranscript, kind: 'answer', speak: text, action: { action: 'speak', text, reason: 'ask' } });
+        return res.json({ transcript: rawTranscript, kind: 'question', question: transcript, action: { action: 'none', reason: 'ask' } });
       }
 
       // "Table 4 ka order kahan hai" — answered here rather than dispatched as an
@@ -99,7 +143,7 @@ export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMi
       // which is the single most repeated wasted trip in service.
       if (route.kind === 'order_status') {
         const spoken = await answerTableStatus(req.params.restaurantId, route.tableNumber);
-        return res.json({ transcript, kind: 'order_status', speak: spoken });
+        return res.json({ transcript: rawTranscript, kind: 'order_status', speak: spoken });
       }
 
       let menu = null; let index = null; let catIndex = null;
@@ -169,6 +213,16 @@ export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMi
 
   return act;
 }
+        // #267: a read of a table's bill is answered from the table itself, not
+        // redirected to a screen. Without a table, a screen that holds a cart
+        // answers from it; off the POS there is no cart, so the floor is the answer.
+        if ((r.intent === 'query_total' || r.intent === 'query_order') && tableTab) {
+          const want = r.intent === 'query_total' ? 'total' : 'order';
+          const text = r.table != null
+            ? await tableTab.forTable(req.params.restaurantId, r.table, want).catch(() => null)
+            : offPos ? await tableTab.floor(req.params.restaurantId).catch(() => null) : null;
+          if (text) return { action: 'speak', text, reason: 'table_read' };
+        }
         const needsItem = (r.intent === 'add_item' || r.intent === 'remove_item' || r.intent === 'set_quantity') && r.itemPhrase;
         const resolved = needsItem ? index.resolve(r.itemPhrase) : undefined;
         const act = intentToAction(r.intent, { qty: r.qty, resolved, itemPhrase: r.itemPhrase, table: r.table, name: r.name, phone: r.phone, method: r.method, target: r.target, note: r.note });
@@ -203,7 +257,7 @@ export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMi
 
       // Bare acknowledgements ("Haan.") are conversation noise, not vocabulary misses.
       const FILLER_ONLY = /^\s*(haan|haa|ha|han|haanji|ok|okay|yes|hmm+|pakka|theek(\s+hai)?)\s*[.!]?\s*$/i;
-      if (action.action === 'clarify' && !FILLER_ONLY.test(transcript)) {
+      if (action.action === 'clarify' && !FILLER_ONLY.test(transcript) && !quiet) {
         await logMiss(req.params.restaurantId, {
           surface,
           transcript,
@@ -212,7 +266,7 @@ export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMi
           candidates: action.candidates || [],
         }).catch(() => {});
       }
-      if (action.action === 'add_multi') {
+      if (action.action === 'add_multi' && !quiet) {
         for (const ln of action.lines.filter((l) => l.clarify)) {
           await logMiss(req.params.restaurantId, { surface, transcript, itemPhrase: ln.phrase || '', outcome: 'miss', candidates: ln.candidates || [] }).catch(() => {});
         }
@@ -227,7 +281,7 @@ export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMi
         (action.action === 'add_multi' && action.lines.every((l) => l.clarify));
       // The LLM is handed only in-scope tools: it can only add/remove lines, so it
       // runs only for someone who may punch.
-      if (detMissed && llm && inScope('add_item')) {
+      if (detMissed && llm && inScope('add_item') && !quiet) {
         await ensureMenu();
         const parsed = await llm.parse(transcript, menu);
         if (parsed) {
@@ -248,6 +302,10 @@ export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMi
         }
       }
 
+      // #267: every clarify carries the line to say, so no screen is left to make one up
+      // (one said just "?" when there were no candidates).
+      if (action?.action === 'clarify' && !action.text) action = { ...action, text: clarifyText(action) };
+
       // "Sling, <question>" already routes to kind:'question' — forward the text so the
       // client hands it to the SAME brain ask flow that powers the floor bubble.
       // F6 (#176): opening a table opens the guest-listening window on the phone.
@@ -255,7 +313,7 @@ export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMi
         ? guestWindowFor({ enabled: settings?.guestAssist === true, table: action.table })
         : null;
       res.json({
-        transcript, kind: route.kind, action,
+        transcript: rawTranscript, kind: route.kind, action,
         question: route.kind === 'question' ? route.question : undefined,
         ...(guestWindow ? { guestWindow } : {}),
       });

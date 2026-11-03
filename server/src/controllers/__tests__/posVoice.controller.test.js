@@ -178,7 +178,8 @@ test('"ho gaya" to a question Chotu asked goes to the dialog spine, not the POS 
   await ctrl.postUtterance(req, res, () => {});
   assert.equal(get().payload.kind, 'dialog_reply');
   assert.equal(get().payload.answered.questionId, 'q1');
-  assert.deepEqual(seen[0], { restaurantId: 'r1', staffId: 'chef1', transcript: 'Ho gaya.' });
+  // The spine hears the normalized transcript (#267); replyIntent folds case anyway.
+  assert.deepEqual(seen[0], { restaurantId: 'r1', staffId: 'chef1', transcript: 'ho gaya.' });
 });
 
 test('no open question for this person → the utterance is an ordinary POS command', async () => {
@@ -348,4 +349,100 @@ test('a real dish that merely contains a reply word still resolves', async () =>
   await ctrl.postUtterance(req, res, () => {});
   assert.equal(get().payload.action.action, 'add_line');
   assert.equal(get().payload.action.itemId, 's1');
+});
+
+// ── #267 ────────────────────────────────────────────────────────────────────
+function mkWith(transcript, extra = {}) {
+  return makePosVoiceController({
+    stt: { transcribe: async () => ({ transcript }) },
+    loadMenu: async () => MENU,
+    loadVoiceSettings: async () => ({ enabled: true }),
+    logMiss: async () => {},
+    ...extra,
+  });
+}
+const tabStub = (calls = []) => ({
+  forTable: async (rid, table, want) => { calls.push({ rid, table, want }); return `T${table}:${want}`; },
+  floor: async (rid) => { calls.push({ rid, floor: true }); return 'FLOOR'; },
+});
+
+test('#267 a table\'s total is answered from the table, not redirected to a screen', async () => {
+  const calls = [];
+  const ctrl = mkWith('Table 4 ka total kitna hai?', { tableTab: tabStub(calls) });
+  const { req, res, get } = reqres();
+  await ctrl.postUtterance(req, res, () => {});
+  assert.deepEqual(get().payload.action, { action: 'speak', text: 'T4:total', reason: 'table_read' });
+  assert.deepEqual(calls, [{ rid: 'r1', table: 4, want: 'total' }]);
+  assert.equal(get().payload.transcript, 'Table 4 ka total kitna hai?', 'the raw transcript goes back to the screen');
+});
+
+test('#267 STT mishearings of "table" and English numbers are put right before routing', async () => {
+  const calls = [];
+  const ctrl = mkWith('Tablet four pe kya order hai', { tableTab: tabStub(calls) });
+  const { req, res, get } = reqres();
+  await ctrl.postUtterance(req, res, () => {});
+  assert.equal(get().payload.action.text, 'T4:order');
+});
+
+test('#267 off the POS, "total kitna hua" gets the floor, not "Fast POS pe dikhta hai"', async () => {
+  const ctrl = mkWith('total kitna hua', { tableTab: tabStub() });
+  const { req, res, get } = reqres();
+  req.get = (h) => (h.toLowerCase() === 'x-chotu-context' ? 'off_pos' : undefined);
+  await ctrl.postUtterance(req, res, () => {});
+  assert.deepEqual(get().payload.action, { action: 'speak', text: 'FLOOR', reason: 'table_read' });
+});
+
+test('#267 on the POS, "total kitna hua" stays the cart\'s total for the screen to read', async () => {
+  const ctrl = mkWith('total kitna hua', { tableTab: tabStub() });
+  const { req, res, get } = reqres();
+  await ctrl.postUtterance(req, res, () => {});
+  assert.equal(get().payload.action.action, 'speak_total');
+});
+
+test('#267 every clarify carries a line to say', async () => {
+  const ctrl = mkWith('coffee');
+  const { req, res, get } = reqres();
+  await ctrl.postUtterance(req, res, () => {});
+  const a = get().payload.action;
+  assert.equal(a.action, 'clarify');
+  assert.match(a.text, /Cold Coffee ya Filter Coffee — kaunsa\?/);
+});
+
+test('#267 an unheard clip long enough to be speech asks again; a blip stays silent', async () => {
+  const long = mkWith('');
+  const r1 = reqres(Buffer.alloc(44 + 16000 * 2));
+  await long.postUtterance(r1.req, r1.res, () => {});
+  assert.equal(r1.get().payload.action.action, 'clarify');
+  assert.equal(r1.get().payload.action.reason, 'not_heard');
+
+  const blip = mkWith('');
+  const r2 = reqres(Buffer.alloc(2000));
+  await blip.postUtterance(r2.req, r2.res, () => {});
+  assert.equal(r2.get().payload.action.action, 'none');
+});
+
+test('#267 a clip said over Chotu touches nothing unless it was addressed to him', async () => {
+  const replies = []; const misses = [];
+  const over = (r) => { r.req.get = (h) => (h.toLowerCase() === 'x-chotu-barge-in' ? '1' : undefined); return r; };
+
+  // Chotu's own "ready hai?" coming back through the mic must not answer the question.
+  const echo = mkWith('Americano ready hai', {
+    dialogReply: async (a) => { replies.push(a); return { questionId: 'q1' }; },
+    logMiss: async (_r, m) => { misses.push(m); },
+  });
+  const r1 = over(reqres());
+  await echo.postUtterance(r1.req, r1.res, () => {});
+  assert.equal(replies.length, 0);
+  assert.notEqual(r1.get().payload.kind, 'dialog_reply');
+
+  const unknownDish = mkWith('xyzzy plover', { logMiss: async (_r, m) => { misses.push(m); } });
+  const r2 = over(reqres());
+  await unknownDish.postUtterance(r2.req, r2.res, () => {});
+  assert.equal(misses.length, 0, 'no miss logged for what may be an echo');
+
+  // Addressed: the captain cut in, so it is handled normally.
+  const addressed = mkWith('chotu ho gaya', { dialogReply: async (a) => { replies.push(a); return { questionId: 'q1' }; } });
+  const r3 = over(reqres());
+  await addressed.postUtterance(r3.req, r3.res, () => {});
+  assert.equal(r3.get().payload.kind, 'dialog_reply');
 });

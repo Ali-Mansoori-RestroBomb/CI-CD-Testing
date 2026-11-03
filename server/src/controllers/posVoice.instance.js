@@ -9,6 +9,7 @@ import { replyIntent } from '../services/voice/dialog/replyIntent.js';
 import ChotuScopeAudit from '../models/ChotuScopeAudit.js';
 import { makeScopeGate } from '../services/chotu/voiceGate.js';
 import { askAnswerer } from '../services/chotu/askAnswer.instance.js';
+import { tableTab } from '../services/voice/tableTab.instance.js';
 
 const loadMenu = (rid) =>
   MenuItem.find({ restaurantId: rid }).select('_id name category priceVariants aliases').lean();
@@ -49,7 +50,7 @@ try {
   const llm = createLlmFallback(); // null without an OPENAI/ANTHROPIC/CLAUDE key → tier off
   if (llm) console.log(`[pos-voice] LLM fallback active (${llm.provider})`);
   const promoter = createAliasPromoter({ VoiceMiss, MenuItem });
-  controller = makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMiss, llm, promoter, dialogReply, scopeGate, askAnswerer });
+  controller = makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMiss, llm, promoter, dialogReply, scopeGate, askAnswerer, tableTab });
 } catch (err) {
   console.warn('[pos-voice] disabled:', err.message);
   const unavailable = (req, res) => res.status(503).json({ error: 'Voice not configured (SARVAM_API_KEY missing)' });

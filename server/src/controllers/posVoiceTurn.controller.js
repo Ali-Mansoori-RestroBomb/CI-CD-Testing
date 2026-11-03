@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { parseTurnRequest, buildTurnResponse } from '../services/voice/turnContract.js';
 import { routeUtterance } from '../services/voice/voiceRouter.js';
 import { surfaceForRole } from '../services/voice/surfaceForRole.js';
+import { normalizeRestaurantSpeech } from '../services/voice/speechNormalize.js';
 
 /**
  * POS floor voice, server-draft edition (F3, #172; contract C1).
@@ -28,6 +29,7 @@ export function makePosVoiceTurnController({
   dialogReply = null,
   askAnswerer = null,
   logMiss = null,
+  tableTab = null,
   newTurnId = randomUUID,
 }) {
   const fail = (res, err) => res.status(err.status).json({ error: err.message, code: err.code });
@@ -42,9 +44,14 @@ export function makePosVoiceTurnController({
       transcript = String(transcript || '').trim();
     }
 
+    // #267: what goes back is what was heard; what gets routed has the restaurant
+    // vocabulary put back in one spelling ("tablet four" → "table 4").
+    const heardRaw = transcript;
     const answer = async (say, draft = null) =>
-      buildTurnResponse({ turnId, transcript: transcript || null, speak: await speak(say), draft });
+      buildTurnResponse({ turnId, transcript: heardRaw || null, speak: await speak(say), draft });
 
+    if (!transcript) return answer([{ lineId: 'ack_not_understood' }]);
+    transcript = normalizeRestaurantSpeech(transcript);
     if (!transcript) return answer([{ lineId: 'ack_not_understood' }]);
 
     // C3: the speaker's role picks the grammar.
@@ -83,6 +90,20 @@ export function makePosVoiceTurnController({
           : null;
         return answer([{ lineId: 'chotu_answer', params: { text: text || 'Iska jawab abhi mere paas nahi hai.' } }]);
       }
+    }
+
+    // #267: "table 4 ka total kitna hai" is read off that table, and "total kitna hua"
+    // with no order on the go is about the floor — answered, not "pehle table boliye".
+    if (tableTab && route.kind === 'command' && (route.intent === 'query_total' || route.intent === 'query_order')) {
+      const want = route.intent === 'query_total' ? 'total' : 'order';
+      let text = null;
+      if (route.table != null) {
+        text = await tableTab.forTable(restaurantId, route.table, want).catch(() => null);
+      } else if (draftStore) {
+        const [held] = await draftStore.forStaff(restaurantId, req.user?.id).catch(() => [null]);
+        if (!held) text = await tableTab.floor(restaurantId).catch(() => null);
+      }
+      if (text) return answer([{ lineId: 'chotu_answer', params: { text } }]);
     }
 
     const out = await draftTurn.apply({

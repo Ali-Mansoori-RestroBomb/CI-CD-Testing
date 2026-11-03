@@ -247,4 +247,30 @@ describe('posVoiceTurn controller', () => {
     const { body } = await json('table 9 chalu karo'); // findTable knows only table 4
     assert.equal(body.guestWindow, undefined);
   });
+
+  // ── #267 ──────────────────────────────────────────────────────────────────
+  const tab = {
+    forTable: async (_r, n, want) => `Table ${n} ${want}`,
+    floor: async () => 'Abhi 2 table chal rahe hain',
+  };
+
+  it('#267 reads a named table\'s bill instead of asking for a table', async () => {
+    build({ tableTab: tab, draftStore: { forStaff: async () => [] } });
+    const { body } = await json('Tablet four ka total kitna hai');
+    assert.equal(heard(body.speak), 'Table 4 total');
+    assert.equal(body.transcript, 'Tablet four ka total kitna hai', 'the raw transcript goes back');
+  });
+
+  it('#267 with no order on the go, "total kitna hua" is the floor', async () => {
+    build({ tableTab: tab, draftStore: { forStaff: async () => [] } });
+    const { body } = await json('total kitna hua');
+    assert.equal(heard(body.speak), 'Abhi 2 table chal rahe hain');
+  });
+
+  it('#267 with an order on the go, "total kitna hua" still reads that order', async () => {
+    let floorAsked = false;
+    build({ tableTab: { ...tab, floor: async () => { floorAsked = true; return 'x'; } }, draftStore: { forStaff: async () => [{ _id: 'd1' }] } });
+    await json('total kitna hua');
+    assert.equal(floorAsked, false);
+  });
 });
