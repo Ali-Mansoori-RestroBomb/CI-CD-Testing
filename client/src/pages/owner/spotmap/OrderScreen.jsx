@@ -59,7 +59,7 @@ import { ASK_ELSEWHERE } from '../voice/askElsewhere.js';
 import { voiceAgentOn } from '../voice/voiceGate.js';
 import { resolveWakeConfig } from '../voice/wakeConfig.js';
 import { wakeEngineFor } from '../voice/wakeWord.js';
-import { isAffirmative, isNegative, variantFromSpeech, normSpeech, isVariantQuestion, settleTurn, resolveOfferFromSpeech, resolveCartLineByPhrase } from '../voice/posVoiceLogic.js';
+import { isAffirmative, isNegative, suggestionToAccept, CONFIRM_PUNCH, variantFromSpeech, normSpeech, isVariantQuestion, settleTurn, resolveOfferFromSpeech, resolveCartLineByPhrase } from '../voice/posVoiceLogic.js';
 import { playEarcon } from '../voice/earcon.js';
 import { useSlingCoachStore } from '../../../store/slingCoachStore.js';
 import { flattenBillOrders } from './useSpotMapData.js';
@@ -915,7 +915,7 @@ export default function OrderScreen({
     const h = handlersRef.current;
     // Armed punch confirm: the next utterance is a yes/no, not a command.
     if (awaitingPunchRef.current) {
-      if (isAffirmative(transcript)) { awaitingPunchRef.current = false; h.punch?.(); return; }
+      if (isAffirmative(transcript, CONFIRM_PUNCH)) { awaitingPunchRef.current = false; h.punch?.(); return; }
       if (isNegative(transcript)) { awaitingPunchRef.current = false; speak('Theek hai, cancel'); return; }
       return;
     }
@@ -1009,19 +1009,19 @@ export default function OrderScreen({
     }
     if (pa) pendingAddonRef.current = null;
 
-    // Upsell loop: "haan" with a pending bubble suggestion accepts THAT suggestion —
-    // sizeup goes through sizeUpHandler, adds through addHandler; combo needs taps.
+    // Upsell loop: a bare "haan" right after Chotu offered a suggestion accepts THAT
+    // suggestion — sizeup goes through sizeUpHandler, adds through addHandler; combo
+    // needs taps. Not logged as a voice correction: "haan" is not a name for the dish,
+    // and two of those would teach the store it is one.
     const store = useSlingCoachStore.getState();
-    if (store.coach?.suggestions?.length && isAffirmative(transcript)) {
-      const sug = store.coach.suggestions.find((x) => x.kind === 'sizeup' || x.menuItemId);
-      if (sug) {
-        if (sug.kind === 'sizeup') store.sizeUpHandler?.(sug);
-        else store.addHandler?.(sug);
-        playEarcon();
-        speak(sug.kind === 'sizeup' ? 'Size badha diya' : `${sug.name} add kiya`);
-        if (sug.menuItemId) logVoiceCorrection(transcript, '', sug.menuItemId);
-        return;
-      }
+    const sug = suggestionToAccept({ coach: store.coach, askedKey: store.askedKey, askedAt: store.askedAt, transcript });
+    if (sug) {
+      store.clearAsked();
+      if (sug.kind === 'sizeup') store.sizeUpHandler?.(sug);
+      else store.addHandler?.(sug);
+      playEarcon();
+      speak(sug.kind === 'sizeup' ? 'Size badha diya' : `${sug.name} add kiya`);
+      return;
     }
     if (kind === 'question') { speak(ASK_ELSEWHERE); return; }
     if (!action) return;
@@ -1250,7 +1250,7 @@ export default function OrderScreen({
       default:
         break;
     }
-  }, [speak, logVoiceCorrection]);
+  }, [speak]);
 
   const {
     voiceOn: slingVoiceOn, muted: slingVoiceMuted, awake: slingAwake, lastHeard: slingLastHeard,

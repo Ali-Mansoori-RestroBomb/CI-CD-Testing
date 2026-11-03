@@ -25,7 +25,7 @@ import { rupees2 } from '../../utils/money.js';
 import useSlingPosVoice from './voice/useSlingPosVoice.js';
 import { resolveWakeConfig } from './voice/wakeConfig.js';
 import { wakeEngineFor } from './voice/wakeWord.js';
-import { resolveAddAction, isAffirmative, isNegative } from './voice/posVoiceLogic.js';
+import { resolveAddAction, isAffirmative, isNegative, suggestionToAccept, CONFIRM_PUNCH } from './voice/posVoiceLogic.js';
 import { ASK_ELSEWHERE } from './voice/askElsewhere.js';
 import { voiceAgentOn } from './voice/voiceGate.js';
 import { playEarcon } from './voice/earcon.js';
@@ -696,18 +696,21 @@ setSelectedTableId('');
   const handleVoiceAction = useCallback(({ action, transcript, kind }) => {
     // While armed for punch confirmation, the next utterance is a yes/no, not a command.
     if (awaitingPunchRef.current) {
-      if (isAffirmative(transcript)) { awaitingPunchRef.current = false; placeOrder(); return; }
+      if (isAffirmative(transcript, CONFIRM_PUNCH)) { awaitingPunchRef.current = false; placeOrder(); return; }
       if (isNegative(transcript)) { awaitingPunchRef.current = false; speak('Theek hai, cancel'); return; }
       return; // ignore ambiguous speech while armed
     }
-    // The upsell loop: Sling suggested "chai bhi", staff asked the customer, customer said
-    // haan. A "haan" with a PENDING bubble suggestion accepts THAT suggestion (no re-naming).
-    const coach = useSlingCoachStore.getState().coach;
-    const addSuggestion = useSlingCoachStore.getState().addHandler;
-    if (coach?.suggestions?.length && addSuggestion && isAffirmative(transcript)) {
-      addSuggestion(coach.suggestions[0]);
+    // The upsell loop: Sling suggested "chai bhi" out loud, staff asked the customer,
+    // customer said haan. Only a bare yes right after that offer accepts it. Not logged
+    // as a voice correction: "haan" is not a name for the dish.
+    const coachStore = useSlingCoachStore.getState();
+    const sug = coachStore.addHandler && suggestionToAccept({
+      coach: coachStore.coach, askedKey: coachStore.askedKey, askedAt: coachStore.askedAt, transcript,
+    });
+    if (sug) {
+      coachStore.clearAsked();
+      coachStore.addHandler(sug);
       playEarcon();
-      logCorrection(transcript, '', coach.suggestions[0].menuItemId);
       return;
     }
     if (kind === 'question') { speak(ASK_ELSEWHERE); return; }
