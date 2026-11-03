@@ -204,7 +204,12 @@ export default function SlingBubble({ restaurantId }) {
     clearTimeout(speakTimerRef.current);
     speakTimerRef.current = setTimeout(() => {
       lastSpokeRef.current = line;
-      speakLine(restaurantId, line).then((r) => r?.audioBase64 && playAudioB64(r.audioBase64)).catch(() => {});
+      speakLine(restaurantId, line).then((r) => {
+        if (!r?.audioBase64) return;
+        playAudioB64(r.audioBase64);
+        // It has now been offered out loud, so a "haan" can be its answer.
+        if (p) useSlingCoachStore.getState().markAsked(p.name);
+      }).catch(() => {});
     }, 900);
     return () => clearTimeout(speakTimerRef.current);
     // depend on stable keys (name/id), not the object refs that change every poll

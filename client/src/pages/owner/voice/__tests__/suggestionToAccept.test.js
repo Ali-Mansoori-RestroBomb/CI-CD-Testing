@@ -1,0 +1,66 @@
+import { describe, it, expect } from 'vitest';
+import { isAffirmative, suggestionToAccept, SUGGESTION_ANSWER_MS } from '../posVoiceLogic.js';
+
+const chai = { menuItemId: 'm1', name: 'Masala Chai' };
+const coach = { seedName: 'Omelette', suggestions: [chai] };
+const NOW = 1_000_000;
+const asked = { coach, askedKey: 'Masala Chai', askedAt: NOW - 3000, now: NOW };
+
+describe('suggestionToAccept (#264 bug 2)', () => {
+  // Every one of these put a dish on the bill on the test store (voicemisses, 28-31 Oct).
+  for (const transcript of [
+    'Hold karo.', 'Order repeat karo.', 'Punch kar do. Haan.', 'Paanch karo paanch.',
+    'Okay. It will appear in your order.', 'Do omelette kar do.', 'Table five ko hold karo',
+    'Haan boss main sun raha hun chalo shuru karen.',
+  ]) {
+    it(`"${transcript}" is not an answer`, () => {
+      expect(suggestionToAccept({ ...asked, transcript })).toBe(null);
+    });
+  }
+
+  for (const transcript of ['Haan.', 'haan ji', 'yes', 'okay', 'theek hai', 'haan add kar do', 'kar do', 'haan laga do', 'ji haan']) {
+    it(`"${transcript}" right after the offer accepts it`, () => {
+      expect(suggestionToAccept({ ...asked, transcript })).toBe(chai);
+    });
+  }
+
+  it('a yes means nothing if Chotu never said the suggestion out loud', () => {
+    expect(suggestionToAccept({ coach, askedKey: null, askedAt: 0, transcript: 'Haan.', now: NOW })).toBe(null);
+  });
+
+  it('a yes means nothing once the offer has gone stale', () => {
+    expect(suggestionToAccept({ ...asked, askedAt: NOW - SUGGESTION_ANSWER_MS - 1, transcript: 'Haan.' })).toBe(null);
+  });
+
+  it('a yes to one offer does not accept a different suggestion now on the bubble', () => {
+    expect(suggestionToAccept({ ...asked, askedKey: 'Cold Coffee', transcript: 'Haan.' })).toBe(null);
+  });
+
+  it('a no is a no', () => {
+    expect(suggestionToAccept({ ...asked, transcript: 'nahi' })).toBe(null);
+    expect(suggestionToAccept({ ...asked, transcript: 'haan nahi' })).toBe(null);
+  });
+
+  it('skips a combo, which needs taps, and takes a size-up', () => {
+    const sizeup = { kind: 'sizeup', name: 'Latte → Large' };
+    const c = { suggestions: [{ kind: 'combo', name: 'Meal' }, sizeup] };
+    expect(suggestionToAccept({ coach: c, askedKey: sizeup.name, askedAt: NOW - 100, transcript: 'haan', now: NOW })).toBe(sizeup);
+  });
+});
+
+describe('isAffirmative, the answer to "punch kar doon?"', () => {
+  it('still takes the ways people actually confirm', () => {
+    for (const t of ['haan', 'haan ji', 'yes', 'confirm', 'confirm karo', 'theek hai', 'kar do', 'karo', 'punch kar do', 'haan punch kar do', 'Punch kar do. Haan.', 'settle karo', 'done']) {
+      expect(isAffirmative(t), t).toBe(true);
+    }
+  });
+  it('does not punch an order on a sentence that merely has "karo" in it', () => {
+    for (const t of ['hold karo', 'order repeat karo', 'do naan add karo', 'table 5 ko hold karo', 'Okay. It will appear in your order.']) {
+      expect(isAffirmative(t), t).toBe(false);
+    }
+  });
+  it('a no wins', () => {
+    expect(isAffirmative('nahi kar do')).toBe(false);
+    expect(isAffirmative('mat karo')).toBe(false);
+  });
+});

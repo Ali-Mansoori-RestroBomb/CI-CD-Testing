@@ -3,7 +3,6 @@
 // server action descriptor into a concrete cart operation. No I/O, no React.
 import { foldToken, editDistanceLe } from './phoneticLite.js';
 
-const AFFIRM = new Set(['haan', 'haan ji', 'ha', 'haa', 'han', 'haanji', 'pakka', 'yes', 'ok', 'okay', 'confirm', 'confirm karo', 'theek', 'theek hai', 'sahi', 'kar do', 'karo', 'done']);
 const NEGATE = new Set(['nahi', 'nahin', 'nai', 'no', 'cancel', 'cancel karo', 'ruko', 'ruk', 'mat', 'mat karo', 'rehne do', 'rahne do', 'galat']);
 
 const norm = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
@@ -15,8 +14,47 @@ const anyTokenIn = (text, set) => {
 
 function isNegativeRaw(transcript) { return anyTokenIn(transcript, NEGATE); }
 
+const YES_WORDS = new Set(['haan', 'ha', 'haa', 'han', 'haanji', 'pakka', 'yes', 'ok', 'okay', 'confirm', 'theek', 'sahi', 'done', 'bilkul']);
+// Words that can sit around a yes without changing what it means. Anything else in the
+// sentence means it is not a yes: "karo" alone used to count, so "hold karo" answered
+// a pending "punch kar doon?" with yes, and "order repeat karo" accepted a suggestion.
+const YES_COMPANIONS = new Set(['hai', 'ji', 'kar', 'karo', 'kardo', 'do', 'de', 'dijiye', 'bhai', 'boss', 'sir', 'chotu', 'chhotu', 'please']);
+const CONFIRM_ACTION_WORDS = new Set(['punch', 'settle', 'order']);
+const ADD_WORDS = new Set(['add', 'daal', 'daalo', 'dalo', 'laga', 'lagao', 'le', 'lo']);
+
+/** Every word is yes or sits around one, and something in it actually says yes. */
+function saysOnlyYes(transcript, allowedExtra) {
+  const words = norm(transcript).split(' ').filter(Boolean);
+  if (!words.length) return false;
+  if (!words.every((w) => YES_WORDS.has(w) || YES_COMPANIONS.has(w) || allowedExtra.has(w))) return false;
+  const hasDoVerb = words.includes('karo') || words.includes('kardo') || (words.includes('kar') && words.includes('do'));
+  return hasDoVerb || words.some((w) => YES_WORDS.has(w) || ADD_WORDS.has(w));
+}
+
 // "nahi kar do" must never read as yes — negatives win.
-export function isAffirmative(transcript) { return anyTokenIn(transcript, AFFIRM) && !isNegativeRaw(transcript); }
+export function isAffirmative(transcript) {
+  return saysOnlyYes(transcript, CONFIRM_ACTION_WORDS) && !isNegativeRaw(transcript);
+}
+
+/** How long after Chotu says a suggestion aloud a "haan" still answers it. */
+export const SUGGESTION_ANSWER_MS = 25000;
+
+/**
+ * Which pending suggestion this sentence accepts, if any (#264 bug 2).
+ *
+ * A dish goes on the bill only if Chotu just offered it out loud AND the sentence is
+ * nothing but a yes. Being on the bubble is not an offer: a suggestion sits there for
+ * as long as the cart does, and the mic hears the whole counter meanwhile, which is
+ * how "Haan." in passing put a Masala Chai nobody asked for on the order.
+ */
+export function suggestionToAccept({ coach, askedKey, askedAt, transcript, now = Date.now() }) {
+  const sug = (coach?.suggestions || []).find((x) => x.kind === 'sizeup' || x.menuItemId);
+  if (!sug || !askedKey || askedKey !== sug.name) return null;
+  if (!askedAt || now - askedAt > SUGGESTION_ANSWER_MS) return null;
+  if (isNegativeRaw(transcript) || !saysOnlyYes(transcript, ADD_WORDS)) return null;
+  return sug;
+}
+
 export function isNegative(transcript) { return isNegativeRaw(transcript); }
 
 /** Exported for the OrderScreen add-on matcher. */
