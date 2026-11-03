@@ -82,6 +82,9 @@ export const LINES = {
     return 'Yeh main nahi bata sakta.';
   } },
 
+  // A draft followed its person to this device: say which table the words land on.
+  draft_table_moved: { device: false, fallback: 'ack_ok', text: (p) => `Table ${p.tableNumber} ka order.` },
+
   // F6 (#176): what to suggest for what the GUEST asked the captain. Live TTS —
   // dish names — with the bundled ack as the fallback when TTS is down.
   floor_guest_suggest: { device: false, fallback: 'ack_ok', text: (p) =>

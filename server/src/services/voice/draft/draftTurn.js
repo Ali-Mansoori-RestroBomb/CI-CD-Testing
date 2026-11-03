@@ -24,20 +24,38 @@ import { spokenDishName } from '../lines.js';
  *   newLineId?: () => string,
  * }} deps
  */
+// These end an order for good, so they are only ever heard from the device holding it.
+const FINAL_INTENTS = new Set(['punch', 'cancel_order']);
+
 export function makeDraftTurn({ store, loadMenu, findTable, punch, newLineId = randomUUID }) {
+  /**
+   * The draft follows the person: start on the phone, carry on from the tablet (#264
+   * bug 1). But floor logins are often shared, so "the same account" may be a second
+   * captain, and it must never cost the first one their order:
+   *  - saying the table's number picks up that table's draft;
+   *  - with exactly one draft open, other speech carries on with it, and is told which
+   *    table it landed on;
+   *  - punch and cancel never move a draft: those happen on a device holding it;
+   *  - opening another table, or several drafts open, moves nothing and guesses nothing.
+   */
+  async function followPerson(restaurantId, deviceId, staffId, route, say) {
+    if (route.kind !== 'command' || FINAL_INTENTS.has(route.intent)) return null;
+    const theirs = await store.forStaff(restaurantId, staffId);
+    if (route.intent === 'open_table') {
+      const same = theirs.find((d) => Number(d.tableNumber) === Number(route.table));
+      return same ? store.adopt(same, deviceId) : null;
+    }
+    if (theirs.length !== 1) return null;
+    const moved = await store.adopt(theirs[0], deviceId);
+    if (moved) say.push({ lineId: 'draft_table_moved', params: { tableNumber: moved.tableNumber } });
+    return moved;
+  }
+
   async function apply({ restaurantId, deviceId, staffId, surface = 'floor', route, ctx }) {
     const say = [];
     const misses = [];
     let draft = await store.active(restaurantId, deviceId);
-    // The draft follows the person: start on the phone, carry on from the tablet
-    // (#264 bug 1). Except when this device is opening a different table. Shared logins
-    // are common on the floor, and that is a second captain starting their own order,
-    // not the first one carrying on with theirs.
-    if (!draft && staffId) {
-      const theirs = await store.forStaff(restaurantId, String(staffId));
-      const openingAnother = route.intent === 'open_table' && Number(route.table) !== Number(theirs?.tableNumber);
-      if (theirs && !openingAnother) draft = await store.adopt(restaurantId, deviceId, String(staffId));
-    }
+    if (!draft && staffId) draft = await followPerson(restaurantId, deviceId, String(staffId), route, say);
 
     let menu = null;
     let index = null;

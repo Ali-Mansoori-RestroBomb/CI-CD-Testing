@@ -101,7 +101,11 @@ describe('POST /restaurants/:rid/pos/voice/turn', () => {
       const removed = await turnOn('phone', 'naan hata do');
       assert.deepEqual(removed.body.draft.lines.map((l) => [l.name, l.qty]), [['Paneer Tikka', 1], ['Naan', 3]]);
 
-      const punched = await turnOn('tablet', 'punch kar do');
+      // The phone took it back by speaking last, so the tablet may not punch it unseen.
+      await turnOn('tablet', 'punch kar do');
+      assert.equal(await Order.countDocuments({ restaurantId: restaurant._id }), 0);
+
+      const punched = await turnOn('phone', 'punch kar do');
       assert.equal(punched.status, 200);
       assert.equal(await Order.countDocuments({ restaurantId: restaurant._id }), 1);
       assert.equal((await drafts()).body.draft, null);
@@ -146,6 +150,13 @@ describe('POST /restaurants/:rid/pos/voice/turn', () => {
       assert.deepEqual(res.body.speak, []);
       const held = await VoiceDraft.findOne({ restaurantId: restaurant._id, active: true }).lean();
       assert.equal(held.lines.length, 0);
+    });
+
+    test('overheard speech is not kept', async () => {
+      const res = await asleep('mere bhai ka phone number nau aath saat').set('x-chotu-turn-id', 'overheard-1');
+      assert.equal(res.status, 200);
+      assert.equal(res.body.transcript, 'mere bhai ka phone number nau aath saat', 'the live answer still has it');
+      assert.equal(await VoiceTurn.countDocuments({ turnId: 'overheard-1' }), 0);
     });
 
     test('a bare "chotu" applies nothing and keeps the words for the client', async () => {

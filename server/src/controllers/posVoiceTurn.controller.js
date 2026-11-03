@@ -141,7 +141,12 @@ export function makePosVoiceTurnController({
         if (err.status && err.code) return fail(res, err);
         throw err;
       }
-      if (clientTurnId) await turnLog.finish(rid, deviceId, clientTurnId, response);
+      if (clientTurnId) {
+        // Speech not addressed to Chotu goes back to the mic that sent it and no further:
+        // it is other people's conversation, and it must not sit in the turn log.
+        if (parsed.asleep && !response.speak.length) await turnLog.drop(rid, deviceId, clientTurnId).catch(() => {});
+        else await turnLog.finish(rid, deviceId, clientTurnId, response);
+      }
       res.json(response);
     } catch (err) { next(err); }
   }
@@ -159,7 +164,7 @@ export function makePosVoiceTurnController({
       if (restaurant?.flags?.posVoiceServerDraft !== true) {
         return res.status(403).json({ error: 'Server draft is not enabled for this store', code: 'C1_FLAG_OFF' });
       }
-      const draft = await draftStore.forStaff(req.params.restaurantId, req.user?.id);
+      const [draft] = await draftStore.forStaff(req.params.restaurantId, req.user?.id);
       res.json({ draft: project(draft) });
     } catch (err) { next(err); }
   }

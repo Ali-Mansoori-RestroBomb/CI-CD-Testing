@@ -5,6 +5,7 @@
 // VoiceDraftCard. The screen's cart is not involved.
 import axios from '../../../api/axiosInstance.js';
 import { useVoiceDraftStore } from '../../../store/voiceDraftStore.js';
+import { useAuthStore } from '../../../store/authStore.js';
 import { isAwake, refreshAttention, speakText } from '../../../services/slingSpeaker.js';
 
 const DEVICE_KEY = 'chotu_device_id';
@@ -15,12 +16,15 @@ function mintId(prefix) {
   return `${prefix}-${rand}`;
 }
 
+// Per person as well as per browser: two people signing in on one tablet must not
+// share an id, or the second would carry on with the first one's order.
 export function deviceId() {
+  const key = `${DEVICE_KEY}:${useAuthStore.getState().user?.id || 'anon'}`;
   try {
-    const held = localStorage.getItem(DEVICE_KEY);
+    const held = localStorage.getItem(key);
     if (held) return held;
     const minted = mintId('web');
-    localStorage.setItem(DEVICE_KEY, minted);
+    localStorage.setItem(key, minted);
     return minted;
   } catch {
     return mintId('web');

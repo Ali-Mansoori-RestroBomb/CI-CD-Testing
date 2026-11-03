@@ -36,29 +36,29 @@ export function makeDraftStore({
 }) {
   const expiry = () => new Date(now().getTime() + ttlMs);
 
-  /** This person's open draft, wherever they started it. Reads only. */
+  /** This person's open drafts, newest first, wherever they started them. Reads only. */
   async function forStaff(restaurantId, staffId) {
-    if (!staffId) return null;
-    const doc = await VoiceDraft.findOne({ restaurantId, staffId: String(staffId), active: true, status: 'open' })
+    if (!staffId) return [];
+    const docs = await VoiceDraft.find({ restaurantId, staffId: String(staffId), active: true, status: 'open' })
       .sort({ updatedAt: -1 }).lean();
-    return plain(doc);
+    return docs.map(plain);
   }
 
   /**
-   * Move this person's open draft to the device they are now speaking on. One
-   * conditional update, so it cannot take a draft that is mid-punch.
+   * Move one open draft to the device its person is now speaking on. One conditional
+   * update, so it cannot take a draft that is mid-punch.
    */
-  async function adopt(restaurantId, deviceId, staffId) {
+  async function adopt(draft, deviceId) {
     try {
       const doc = await VoiceDraft.findOneAndUpdate(
-        { restaurantId, staffId: String(staffId), active: true, status: 'open' },
+        { _id: draft._id, active: true, status: 'open' },
         { $set: { deviceId, expiresAt: expiry() } },
-        { new: true, sort: { updatedAt: -1 } },
+        { new: true },
       ).lean();
       return plain(doc);
     } catch (err) {
       // This device gained a draft in the same instant; that one is the live one.
-      if (err?.code === 11000) return plain(await VoiceDraft.findOne({ restaurantId, deviceId, active: true }).lean());
+      if (err?.code === 11000) return plain(await VoiceDraft.findOne({ restaurantId: draft.restaurantId, deviceId, active: true }).lean());
       throw err;
     }
   }

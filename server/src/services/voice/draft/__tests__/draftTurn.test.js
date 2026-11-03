@@ -98,7 +98,7 @@ describe('draftTurn', () => {
     await say('table 4 chalu karo', { deviceId: 'a' });
     await say('paneer tikka', { deviceId: 'a' });
     const other = await say('do naan', { deviceId: 'b' });
-    assert.deepEqual(ids(other), ['draft_line_added']);
+    assert.deepEqual(ids(other), ['draft_table_moved', 'draft_line_added'], 'told which table it landed on');
     assert.deepEqual(other.draft.lines.map((l) => l.name), ['Paneer Tikka', 'Naan']);
     assert.equal(other.draft.tableNumber, 4);
   });
@@ -108,6 +108,20 @@ describe('draftTurn', () => {
     await say('paneer tikka', { deviceId: 'a' });
     const other = await say('table 4 chalu karo', { deviceId: 'b' });
     assert.deepEqual(other.draft.lines.map((l) => l.name), ['Paneer Tikka']);
+  });
+
+  it('a shared login cannot punch or cancel another device\'s order', async () => {
+    await say('table 4 chalu karo', { deviceId: 'a' });
+    await say('paneer tikka', { deviceId: 'a' });
+    assert.deepEqual(ids(await say('punch kar do', { deviceId: 'b' })), ['draft_no_table']);
+    assert.equal(store.drafts[0].status, 'open');
+    assert.equal(store.drafts[0].deviceId, 'a');
+  });
+
+  it('with several drafts open, a dish with no table goes nowhere', async () => {
+    await say('table 4 chalu karo', { deviceId: 'a' });
+    await say('table 7 chalu karo', { deviceId: 'b' });
+    assert.deepEqual(ids(await say('do naan', { deviceId: 'c' })), ['draft_no_table']);
   });
 
   it('a shared login opening a different table starts its own order', async () => {
