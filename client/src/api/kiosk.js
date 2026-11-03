@@ -22,11 +22,3 @@ export async function updateKioskSettings(rid, body) {
   return data;
 }
 
-/**
- * Upload a kiosk background image (base64 data URL) via the shared public
- * photo-upload endpoint (same one menu/offer images use). Returns the hosted URL.
- */
-export async function uploadKioskBackground(dataUrl) {
-  const { data } = await axios.post('/public/upload-photo', { image: dataUrl });
-  return data.url;
-}
