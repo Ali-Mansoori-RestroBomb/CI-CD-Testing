@@ -26,6 +26,7 @@ import useSlingPosVoice from './voice/useSlingPosVoice.js';
 import { resolveWakeConfig } from './voice/wakeConfig.js';
 import { wakeEngineFor } from './voice/wakeWord.js';
 import { resolveAddAction, isAffirmative, isNegative } from './voice/posVoiceLogic.js';
+import { ASK_ELSEWHERE } from './voice/askElsewhere.js';
 import { voiceAgentOn } from './voice/voiceGate.js';
 import { playEarcon } from './voice/earcon.js';
 import { useSlingCoachStore } from '../../store/slingCoachStore.js';
@@ -692,7 +693,7 @@ setSelectedTableId('');
     axios.post(`/restaurants/${restaurantId}/pos/voice/correction`, { transcript, itemPhrase, chosenItemId }).catch(() => {});
   }, [restaurantId]);
 
-  const handleVoiceAction = useCallback(({ action, transcript }) => {
+  const handleVoiceAction = useCallback(({ action, transcript, kind }) => {
     // While armed for punch confirmation, the next utterance is a yes/no, not a command.
     if (awaitingPunchRef.current) {
       if (isAffirmative(transcript)) { awaitingPunchRef.current = false; placeOrder(); return; }
@@ -709,7 +710,10 @@ setSelectedTableId('');
       logCorrection(transcript, '', coach.suggestions[0].menuItemId);
       return;
     }
+    if (kind === 'question') { speak(ASK_ELSEWHERE); return; }
     if (!action) return;
+    // Server-decided: an answer to a permitted question, or a C9 refusal.
+    if (action.action === 'speak') { speak(action.text || ''); return; }
     switch (action.action) {
 
 
