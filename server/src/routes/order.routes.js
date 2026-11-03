@@ -22,6 +22,7 @@ import posVoice from '../controllers/posVoice.instance.js';
 import posVoiceTurn from '../controllers/posVoiceTurn.instance.js';
 import posVoiceGuest from '../controllers/posVoiceGuest.instance.js';
 import { TURN_ROUTE } from '../services/voice/turnContract.js';
+import { requireVoiceSpine } from '../middleware/voiceSpine.middleware.js';
 
 const router = express.Router();
 router.use(validateObjectId('restaurantId', 'orderId'));
@@ -219,6 +220,7 @@ router.post(
   '/:restaurantId/kds/voice/utterance',
   requireKitchen,
   requireActivePlan,
+  requireVoiceSpine,
   express.raw({ type: 'audio/wav', limit: '2mb' }),
   kdsVoice.postUtterance
 );
@@ -226,6 +228,7 @@ router.post(
   '/:restaurantId/kds/voice/callout',
   requireKitchen,
   requireActivePlan,
+  requireVoiceSpine,
   express.json({ limit: '256kb' }),
   kdsVoice.postCallout
 );
@@ -239,6 +242,7 @@ router.post(
   requireOrdersTableMap,
   requireActivePlan,
   requirePlanFeature('posVoice'),
+  requireVoiceSpine,
   express.raw({ type: 'audio/wav', limit: '2mb' }),
   posVoice.postUtterance
 );
@@ -251,6 +255,7 @@ router.post(
   requireOrdersTableMap,
   requireActivePlan,
   requirePlanFeature('posVoice'),
+  requireVoiceSpine,
   express.raw({ type: 'audio/wav', limit: '2mb' }),
   posVoiceTurn.postTurn
 );
@@ -262,6 +267,7 @@ router.post(
   requireOrdersTableMap,
   requireActivePlan,
   requirePlanFeature('posVoice'),
+  requireVoiceSpine,
   express.raw({ type: 'audio/wav', limit: '2mb' }),
   posVoiceGuest.postGuest
 );
@@ -270,6 +276,7 @@ router.post(
   requireOrdersTableMap,
   requireActivePlan,
   requirePlanFeature('posVoice'),
+  requireVoiceSpine,
   express.json({ limit: '64kb' }),
   posVoice.postCorrection
 );

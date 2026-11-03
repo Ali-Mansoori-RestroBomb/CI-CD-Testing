@@ -1,3 +1,4 @@
+import { requireVoiceSpine } from '../middleware/voiceSpine.middleware.js';
 import express from 'express';
 import { requireOwner, requireOwnerOrManager, authenticate } from '../middleware/auth.middleware.js';
 import { requireActivePlan, requirePlanFeature } from '../middleware/planFeatures.js';
@@ -175,6 +176,6 @@ router.get('/:restaurantId/floor/upsell-roi', authenticate, brainController.getU
 // Context-aware cart upsell — coach suggestions from the brain (time/weather/menu aware).
 router.post('/:restaurantId/floor/cart-upsell', authenticate, brainController.getCartUpsell);
 // Sling speaks — TTS a coach/floor line to the earphone.
-router.post('/:restaurantId/floor/voice/speak', authenticate, brainController.speakLine);
+router.post('/:restaurantId/floor/voice/speak', authenticate, requireVoiceSpine, brainController.speakLine);
 
 export default router;

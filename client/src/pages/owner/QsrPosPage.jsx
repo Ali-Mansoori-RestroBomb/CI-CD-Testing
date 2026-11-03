@@ -27,6 +27,7 @@ import { resolveWakeConfig } from './voice/wakeConfig.js';
 import { wakeEngineFor } from './voice/wakeWord.js';
 import { resolveAddAction, isAffirmative, isNegative } from './voice/posVoiceLogic.js';
 import { ASK_ELSEWHERE } from './voice/askElsewhere.js';
+import { voiceAgentOn } from './voice/voiceGate.js';
 import { playEarcon } from './voice/earcon.js';
 import { useSlingCoachStore } from '../../store/slingCoachStore.js';
 import { speakText } from '../../services/slingSpeaker.js';
@@ -678,7 +679,7 @@ setSelectedTableId('');
   }, [placing, cart, restaurantId, isTakeaway, customerName, customerPhone, captureCustomer, isCafe, orderMode, selectedTableId, tables, labels, fetchTables, billing, delivery, deliveryFee]);
 
   // ── Sling voice (Fast POS ears) ─────────────────────────────────────────────
-  const voiceEnabled = hasPlanFeature(restaurant, 'posVoice');
+  const voiceEnabled = voiceAgentOn(restaurant);
   const awaitingPunchRef = useRef(false);
   const voiceSelectedTableIdRef = useRef('');
   const voiceItemPhraseRef = useRef('');
