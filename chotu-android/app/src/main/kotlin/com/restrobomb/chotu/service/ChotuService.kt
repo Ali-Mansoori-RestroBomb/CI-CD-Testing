@@ -398,11 +398,11 @@ class ChotuService : LifecycleService() {
     @Volatile private var turnRouteRetryAt = 0L
 
     private fun applyTurn(result: TurnResult.Spoken, speaker: com.restrobomb.chotu.data.Person) {
-        android.util.Log.i(TAG, "turn: ${result.whispers.map { it.lineId }} transcript=${result.transcript}")
+        android.util.Log.i(TAG, "turn: ${result.whispers.map { it.lineId }}")
         result.guestWindow?.let { (table, maxSec) ->
             guestWindow.open(table, speaker.staffId, System.currentTimeMillis(), maxSec)
         }
-        if (result.closedOrder) guestWindow.close()
+        if (result.guestWindowClosed) guestWindow.close()
         result.whispers.forEach { onWhisperFor(speaker, it) }
     }
 
@@ -617,7 +617,7 @@ private fun startMic() {
         action: VoiceAction?,
         speaker: com.restrobomb.chotu.data.Person? = null,
     ) {
-        android.util.Log.i(TAG, "action=${action?.action} transcript=${action?.transcript}")
+        android.util.Log.i(TAG, "action=${action?.action}")
         if (action == null) return
 
         // F6 (#176): manage the guest window for table and floor actions.

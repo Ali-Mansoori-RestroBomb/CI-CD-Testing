@@ -6,6 +6,9 @@ import { parseTurnRequest, buildTurnResponse } from '../services/voice/turnContr
 import { routeUtterance } from '../services/voice/voiceRouter.js';
 import { surfaceForRole } from '../services/voice/surfaceForRole.js';
 
+// The order is over, or this table opened with no guest listening: the mic stops.
+const ENDS_GUEST_WINDOW = new Set(['draft_punched', 'draft_already_punched', 'draft_cancelled', 'draft_table_opened']);
+
 /**
  * POS floor voice, server-draft edition (F3, #172; contract C1).
  *
@@ -100,6 +103,10 @@ export function makePosVoiceTurnController({
       ? guestWindowFor({ enabled: restaurant?.flags?.posVoiceGuestAssist === true, table: opened.params?.tableNumber })
       : null;
     if (guestWindow) response.guestWindow = guestWindow;
+    // Said outright, and judged from what was decided, not from the lines sent: with TTS
+    // down "order cancel kar diya" goes out as a generic ack, and a phone reading the
+    // line ids would keep listening to the guests.
+    if (!guestWindow && out.say.some((l) => ENDS_GUEST_WINDOW.has(l.lineId))) response.guestWindowClosed = true;
     return response;
   }
 

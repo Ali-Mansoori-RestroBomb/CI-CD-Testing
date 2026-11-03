@@ -15,10 +15,9 @@ sealed class TurnResult {
         val whispers: List<Whisper>,
         val transcript: String? = null,
         val guestWindow: Pair<Int, Int>? = null,
-    ) : TurnResult() {
-        /** This turn finished the order, so nothing more is being taken at this table. */
-        val closedOrder: Boolean get() = whispers.any { it.lineId == "draft_punched" || it.lineId == "draft_cancelled" }
-    }
+        /** The server says the guest mic must stop. Never worked out from the lines, which TTS failure can swap. */
+        val guestWindowClosed: Boolean = false,
+    ) : TurnResult()
 
     /** This store does not use the server draft: fall back to the utterance route. */
     object DraftOff : TurnResult()
@@ -41,6 +40,7 @@ fun turnResultOf(status: Int, body: String?): TurnResult {
             whispers = whispers,
             transcript = json.optString("transcript").takeIf { it.isNotEmpty() && it != "null" },
             guestWindow = guestWindowOf(json),
+            guestWindowClosed = json.optBoolean("guestWindowClosed", false),
         )
     }
     return when (json?.optString("code")) {

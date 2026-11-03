@@ -17,13 +17,14 @@ class TurnResultTest {
         assertEquals(listOf("draft_line_added", "ack_ok"), r.whispers.map { it.lineId })
         assertEquals("QQ==", r.whispers[0].audio)
         assertEquals("paneer tikka", r.transcript)
-        assertFalse(r.closedOrder)
     }
 
     @Test
-    fun aPunchClosesTheOrder() {
-        val r = turnResultOf(200, """{"turnId":"t","speak":[{"mode":"tts","lineId":"draft_punched","text":"x","audio":"QQ=="}]}""")
-        assertTrue((r as TurnResult.Spoken).closedOrder)
+    fun theGuestMicStopsOnlyWhenTheServerSaysSo() {
+        val closed = turnResultOf(200, """{"turnId":"t","speak":[{"mode":"device","lineId":"ack_ok"}],"guestWindowClosed":true}""")
+        assertTrue((closed as TurnResult.Spoken).guestWindowClosed)
+        val open = turnResultOf(200, """{"turnId":"t","speak":[{"mode":"tts","lineId":"draft_line_added","audio":"QQ=="}]}""")
+        assertFalse((open as TurnResult.Spoken).guestWindowClosed)
     }
 
     @Test
