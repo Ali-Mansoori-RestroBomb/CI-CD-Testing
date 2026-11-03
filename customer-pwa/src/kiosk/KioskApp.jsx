@@ -29,7 +29,7 @@ import { loadCustomerForRestaurant, saveCustomerForRestaurant } from '../orderSt
 import { debug } from '../debug.js';
 import { clearKioskSessionFlag } from '../layouts/KioskSessionLayout.jsx';
 import { useIdleReset } from './useIdleReset.js';
-import { initialKioskStage, idleEnabled, showExitHotspot, autoResetSecondsFor, shouldRedirectSelfPay, resolveUsual, cartItemIds, loyaltyPreview, resolveCurated, redeemPreview, effectivePaymentMode, giveUpAction, kioskCheckoutConfig } from './kioskMode.js';
+import { initialKioskStage, idleEnabled, showExitHotspot, holdsScreen, autoResetSecondsFor, shouldRedirectSelfPay, resolveUsual, cartItemIds, loyaltyPreview, resolveCurated, redeemPreview, effectivePaymentMode, giveUpAction, kioskCheckoutConfig } from './kioskMode.js';
 import { recordSelfOrder } from '../layouts/counterWallet.js';
 import { savePendingPayment } from '../layouts/pwaPay.js';
 import { usePaymentGateway } from '../hooks/usePaymentGateway.js';
@@ -42,6 +42,7 @@ import { useKioskConfig } from './useKioskConfig.js';
 import { useKioskMenu } from './useKioskMenu.js';
 import { kioskBillTotals, kioskPresetCharges } from './kioskTotals.js';
 import ExitPinOverlay from './ExitPinOverlay.jsx';
+import { useKioskScreenLock, releaseKioskScreen } from './useKioskScreenLock.js';
 import './kiosk-theme.css';
 import AttractScreen from './screens/AttractScreen.jsx';
 import OrderTypeScreen from './screens/OrderTypeScreen.jsx';
@@ -127,6 +128,7 @@ function buildKioskOrderPayload({ restaurantId, tableToken, orderType, cartItems
 export default function KioskApp({ mode = 'tablet' }) {
   const { restaurantId } = useParams();
   const { config, loading: configLoading, error: configError } = useKioskConfig(restaurantId);
+  useKioskScreenLock(holdsScreen(mode, config));
   const cart = useKioskCart();
 
   const [stage, setStage] = useState(() => initialKioskStage(mode));
@@ -283,6 +285,7 @@ export default function KioskApp({ mode = 'tablet' }) {
   const handleExit = useCallback(() => {
     clearKioskSessionFlag();
     setExitPinOpen(false);
+    releaseKioskScreen();
     window.location.href = '/';
   }, []);
 

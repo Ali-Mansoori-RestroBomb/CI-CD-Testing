@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { resolveCounterExperience, initialKioskStage, idleEnabled, showExitHotspot, autoResetSecondsFor, shouldRedirectSelfPay, resolveUsual, cartItemIds, loyaltyPreview, resolveCurated, redeemPreview } from '../kioskMode.js';
+import { resolveCounterExperience, initialKioskStage, idleEnabled, showExitHotspot, autoResetSecondsFor, shouldRedirectSelfPay, resolveUsual, cartItemIds, loyaltyPreview, resolveCurated, redeemPreview, holdsScreen } from '../kioskMode.js';
 
 describe('resolveCounterExperience', () => {
   it('kiosk when set', () => expect(resolveCounterExperience({ selfOrderExperience: 'kiosk' })).toBe('kiosk'));
@@ -87,5 +87,16 @@ describe('redeemPreview', () => {
     expect(redeemPreview(40, 360, 0.5, 50)).toEqual({ points: 0, amount: 0 });
     // no per-point value → nothing
     expect(redeemPreview(146, 360, 0, 50)).toEqual({ points: 0, amount: 0 });
+  });
+});
+
+describe('holdsScreen', () => {
+  it('only an owner-launched kiosk on a store with it on', () => {
+    expect(holdsScreen('tablet', { screenLock: true })).toBe(true);
+    expect(holdsScreen('tablet', { screenLock: false })).toBe(false);
+    expect(holdsScreen('tablet', null)).toBe(false);
+  });
+  it("never a customer's own phone", () => {
+    expect(holdsScreen('phone', { screenLock: true })).toBe(false);
   });
 });
