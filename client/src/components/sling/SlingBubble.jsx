@@ -5,6 +5,8 @@ import { useSocket } from '../../hooks/useSocket.js';
 import { useSlingCoachStore } from '../../store/slingCoachStore.js';
 import { useRestaurant } from '../../context/RestaurantContext.jsx';
 import Chotu from '../chotu/Chotu.jsx';
+import { useAuthStore } from '../../store/authStore.js';
+import { readyNoticeForViewer, READY_NOTICE_EVENT } from './globalVoiceDecision.js';
 
 // Sling console palette (its own dark-amber world, sits ON the app)
 const SL = {
@@ -151,6 +153,24 @@ export default function SlingBubble({ restaurantId }) {
     handlers.forEach(([evt, fn]) => socket.on(evt, fn));
     return () => { handlers.forEach(([evt, fn]) => socket.off(evt, fn)); clearTimeout(flashTimer.current); };
   }, [socket, load, announce]);
+
+  // #265 RDY-01: "Table 10 ka Omelette ready hai." — only on the screen of the
+  // captain it is meant for (readyNoticeForViewer). It lands after the generic
+  // order:ready flash above, so the specific line is the one left showing.
+  const viewerId = useAuthStore((s) => s.user?.id);
+  const viewerRole = useAuthStore((s) => s.user?.role);
+  useEffect(() => {
+    if (!socket) return undefined;
+    const onReady = (notice) => {
+      if (!readyNoticeForViewer(notice, { userId: viewerId, role: viewerRole })) return;
+      setFlash(`🍽️ ${notice.text}`);
+      announce();
+      clearTimeout(flashTimer.current);
+      flashTimer.current = setTimeout(() => setFlash(null), 8000);
+    };
+    socket.on(READY_NOTICE_EVENT, onReady);
+    return () => { socket.off(READY_NOTICE_EVENT, onReady); };
+  }, [socket, announce, viewerId, viewerRole]);
 
   // New cart suggestion while taking an order → pop the orb open with the coach line.
   const coachSeed = coach?.seedName || '';
