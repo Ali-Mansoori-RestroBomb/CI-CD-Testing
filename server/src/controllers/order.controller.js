@@ -1788,6 +1788,9 @@ export async function markCafeItemsDone(req, res, next) {
         const pushCtx = await getOrderPushContext(order);
         sendPushForOrder(order._id, 'Order ready!', 'Your order is ready for pickup.', pushCtx)
           .catch((err) => console.error('[push]', err.message));
+        // Same signal as PATCH /status (#265): the dashboard's ready alerts listen
+        // for order:ready, and the cafe board's DONE ALL never sent it.
+        if (io) io.to(`restaurant:${restaurantId}`).emit('order:ready', order.toObject ? order.toObject() : order);
         import('../services/voice/dialog/readyNotice.js')
           .then(({ announceReady }) => announceReady(order, { readyBy: req.user?.id }))
           .catch(() => {});

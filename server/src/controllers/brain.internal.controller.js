@@ -18,6 +18,11 @@ import IngredientV2 from '../models/v2/Ingredient.js';
 import { isInventoryV2 } from '../services/v2/inventoryFlag.js';
 import { applyStockChange, createIngredient as createIngredientV2 } from '../services/v2/stockLedger.service.js';
 import { dishCostMap } from '../services/dishCostMap.js';
+import Order from '../models/Order.js';
+import { computeTodaySummary } from '../utils/todaySummary.js';
+import { LIVE_STATUSES } from '../utils/orderRollup.js';
+import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
+import { resolveWindow } from './todayReport.controller.js';
 
 /**
  * v2 ingredient lookup for the Brain's stock writes. Ids arrive already
@@ -465,6 +470,70 @@ export async function createIngredient(req, res, next) {
       );
     }
     res.json({ ingredient_id: String(ing._id), name: ing.name, unit: ing.unit, minimumStock, currentStock: initialStock });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * GET /internal/restaurants/:restaurantId/sales-summary?date=YYYY-MM-DD | preset= | from=&to=
+ *
+ * #265 Bug 6. "Aaj ka sale kitna hua?" answered with the DASHBOARD's figure,
+ * not one the brain works out for itself: the same window (restaurant
+ * timezone + business day, resolveWindow) and the same rule for what counts as
+ * a sale (a settled bill, computeTodaySummary/settledMatch). The brain used to
+ * count only served/delivered orders, so a paid counter bill — which keeps its
+ * `received`/`ready` status — was invisible and a cafe's day came back ₹0.
+ *
+ * `open` is what has been punched in the window and not yet paid, so Chotu can
+ * say "₹X aaya, ₹Y abhi baaki" instead of leaving the running tables out
+ * silently. A day with no sales is a real 0 with available:true; anything that
+ * stops the figure being computed is an error status, never a zero.
+ */
+export async function getSalesSummary(req, res, next) {
+  try {
+    const { restaurantId } = req.params;
+    const restaurant = await Restaurant.findById(restaurantId)
+      .select('settings.timezone settings.businessDayStart').lean();
+    if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
+
+    const timezone = restaurant.settings?.timezone || 'Asia/Kolkata';
+    const offset = businessDayOffsetMinutes(restaurant);
+    const win = resolveWindow(req.query || {}, timezone, offset);
+    if (win.error) return res.status(400).json({ error: win.error });
+
+    const rid = new mongoose.Types.ObjectId(String(restaurantId));
+    const [summary, openAgg] = await Promise.all([
+      computeTodaySummary(rid, { start: win.start, end: win.end }),
+      Order.aggregate([
+        {
+          $match: {
+            restaurantId: rid,
+            'internal.isInternal': { $ne: true },
+            status: { $in: LIVE_STATUSES },
+            'payment.status': { $ne: 'paid' },
+            createdAt: { $gte: win.start, $lt: win.end },
+          },
+        },
+        { $group: { _id: null, orders: { $sum: 1 }, amount: { $sum: { $ifNull: ['$total', 0] } } } },
+      ]),
+    ]);
+
+    res.json({
+      available: true,
+      timezone,
+      fromYmd: win.fromYmd,
+      toYmd: win.toYmd,
+      mode: win.mode,
+      preset: win.preset,
+      label: win.label,
+      isLive: win.isLive,
+      // Settled bills only — the same number as the dashboard's Today card.
+      totals: summary.totals,
+      byPayment: summary.byPayment,
+      byChannel: summary.byChannel,
+      open: { orders: openAgg[0]?.orders || 0, amount: openAgg[0]?.amount || 0 },
+    });
   } catch (err) {
     next(err);
   }

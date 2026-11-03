@@ -51,5 +51,11 @@ router.get(
   validateObjectId('restaurantId'),
   brainInternal.getDishCosts
 );
+// #265: the dashboard's own sales figure for "aaj ka sale kitna hua?".
+router.get(
+  '/restaurants/:restaurantId/sales-summary',
+  validateObjectId('restaurantId'),
+  brainInternal.getSalesSummary
+);
 
 export default router;

@@ -526,7 +526,7 @@ export default function OwnerLayout() {
   // Sling voice ear, reachable from any owner page (rides beside the bell). Route-gated
   // off Fast POS, where the POS surface owns the mic — one shared on/off flag.
   const voiceMicEl = restaurant ? (
-    <GlobalVoiceMic restaurant={restaurant} onQuestion={handleAskFromSpotlight} />
+    <GlobalVoiceMic restaurant={restaurant} onQuestion={handleAskFromSpotlight} canAsk={askBarShown} />
   ) : null;
   const headerRightEl = (voiceMicEl || bellEl) ? (
     <div className="flex items-center gap-2">{voiceMicEl}{bellEl}</div>
