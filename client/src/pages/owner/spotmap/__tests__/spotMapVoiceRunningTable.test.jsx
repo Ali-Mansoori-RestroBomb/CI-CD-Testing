@@ -11,6 +11,7 @@ vi.mock('../../../../context/RestaurantContext.jsx', () => ({
   useRestaurant: () => ({
     _id: 'r1',
     plan: { tier: 'growth', isActive: true, featureOverrides: { posVoice: true } },
+    flags: { posVoiceSpine: true },
     settings: { fastPos: {}, categoryColors: {}, discounts: [], charges: [], fastOrderMode: 'dine_in' },
     paymentConfig: { upiId: null },
   }),

@@ -468,7 +468,8 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange, onHeader
     if (action.action === 'open_counter') { gridSpeak('Counter ke liye tile tap karo'); return; }
     // Dishes spoken while a running table's bill is open are that table's next round.
     const openSheet = gridVoiceRef.current.sheet;
-    if (openSheet && (action.action === 'add_line' || action.action === 'add_multi')) {
+    const namesADish = action.action === 'add_line' || (action.action === 'add_multi' && action.lines?.some((l) => !l.clarify));
+    if (openSheet && namesADish) {
       setVoiceThen(action);
       setOrdering(openSheet);
       setSheet(null);
