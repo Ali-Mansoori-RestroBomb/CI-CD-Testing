@@ -57,7 +57,7 @@ import { speakText } from '../../../services/slingSpeaker.js';
 import useSlingPosVoice from '../voice/useSlingPosVoice.js';
 import { resolveWakeConfig } from '../voice/wakeConfig.js';
 import { wakeEngineFor } from '../voice/wakeWord.js';
-import { isAffirmative, isNegative, suggestionToAccept, variantFromSpeech, normSpeech, isVariantQuestion, settleTurn, resolveOfferFromSpeech, resolveCartLineByPhrase } from '../voice/posVoiceLogic.js';
+import { isAffirmative, isNegative, suggestionToAccept, CONFIRM_PUNCH, variantFromSpeech, normSpeech, isVariantQuestion, settleTurn, resolveOfferFromSpeech, resolveCartLineByPhrase } from '../voice/posVoiceLogic.js';
 import { playEarcon } from '../voice/earcon.js';
 import { useSlingCoachStore } from '../../../store/slingCoachStore.js';
 import { flattenBillOrders } from './useSpotMapData.js';
@@ -913,7 +913,7 @@ export default function OrderScreen({
     const h = handlersRef.current;
     // Armed punch confirm: the next utterance is a yes/no, not a command.
     if (awaitingPunchRef.current) {
-      if (isAffirmative(transcript, ['punch', 'order'])) { awaitingPunchRef.current = false; h.punch?.(); return; }
+      if (isAffirmative(transcript, CONFIRM_PUNCH)) { awaitingPunchRef.current = false; h.punch?.(); return; }
       if (isNegative(transcript)) { awaitingPunchRef.current = false; speak('Theek hai, cancel'); return; }
       return;
     }

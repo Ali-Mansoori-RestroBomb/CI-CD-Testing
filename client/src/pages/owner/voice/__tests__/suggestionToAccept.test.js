@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { isAffirmative, suggestionToAccept, SUGGESTION_ANSWER_MS } from '../posVoiceLogic.js';
+import { isAffirmative, isNegative, suggestionToAccept, settleTurn, SUGGESTION_ANSWER_MS, CONFIRM_PUNCH, CONFIRM_SETTLE } from '../posVoiceLogic.js';
 
 const chai = { menuItemId: 'm1', name: 'Masala Chai' };
 const coach = { seedName: 'Omelette', suggestions: [chai] };
@@ -49,28 +49,44 @@ describe('suggestionToAccept (#264 bug 2)', () => {
 });
 
 describe('isAffirmative, the answer to a pending yes/no', () => {
-  const PUNCH = ['punch', 'order'];
   it('takes the ways people actually confirm', () => {
-    for (const t of ['haan', 'haan ji', 'hanji', 'yes', 'confirm', 'confirm karo', 'theek hai', 'thik hai', 'theek hai na', 'kar do', 'kar dijiye', 'karo', 'done', 'achha', 'chalega', 'haan chalega', 'haan bhaiya', 'haan yaar', 'haan madam', 'haan bhej do']) {
+    for (const t of ['haan', 'haan ji', 'hanji', 'yes', 'confirm', 'confirm karo', 'theek hai', 'thik hai', 'theek hai na', 'kar do', 'kar dijiye', 'karo', 'done', 'chalega', 'haan chalega', 'haan bhaiya', 'haan yaar', 'haan madam']) {
       expect(isAffirmative(t), t).toBe(true);
     }
-    for (const t of ['punch kar do', 'haan punch kar do', 'Punch kar do. Haan.', 'punch karo', 'order karo']) {
-      expect(isAffirmative(t, PUNCH), t).toBe(true);
+    for (const t of ['punch kar do', 'haan punch kar do', 'Punch kar do. Haan.', 'punch karo', 'order karo', 'haan bhej do', 'bhej do', 'achha', 'ji']) {
+      expect(isAffirmative(t, CONFIRM_PUNCH), t).toBe(true);
     }
-    expect(isAffirmative('settle karo', ['settle'])).toBe(true);
+    expect(isAffirmative('settle karo', CONFIRM_SETTLE)).toBe(true);
   });
   it('does not fire on a sentence that merely has "karo" in it', () => {
     for (const t of ['hold karo', 'order repeat karo', 'do naan add karo', 'table 5 ko hold karo', 'Okay. It will appear in your order.']) {
-      expect(isAffirmative(t, PUNCH), t).toBe(false);
+      expect(isAffirmative(t, CONFIRM_PUNCH), t).toBe(false);
     }
   });
   it('"do karo" means make it two, not yes', () => {
-    for (const t of ['do karo', 'do kar do', 'do']) expect(isAffirmative(t, PUNCH), t).toBe(false);
+    for (const t of ['do karo', 'do kar do', 'do']) expect(isAffirmative(t, CONFIRM_PUNCH), t).toBe(false);
+  });
+  it('"na" means no, unless it is a tag on the end', () => {
+    for (const about of [[], CONFIRM_PUNCH, CONFIRM_SETTLE]) {
+      for (const t of ['na', 'na karo', 'na kar do', 'na chalega', 'naa karo']) {
+        expect(isAffirmative(t, about), `${t} ${about}`).toBe(false);
+      }
+    }
+    expect(isNegative('na karo')).toBe(true);
+    expect(isNegative('theek hai na')).toBe(false);
   });
   it('confirming one thing does not confirm another', () => {
-    expect(isAffirmative('punch karo', ['settle'])).toBe(false);
-    expect(isAffirmative('settle karo', PUNCH)).toBe(false);
+    expect(isAffirmative('punch karo', CONFIRM_SETTLE)).toBe(false);
+    expect(isAffirmative('settle karo', CONFIRM_PUNCH)).toBe(false);
     expect(isAffirmative('order karo')).toBe(false);
+  });
+  it('money and cancels need more than a nod', () => {
+    for (const about of [[], CONFIRM_SETTLE]) {
+      for (const t of ['achha', 'ji', 'bill', 'bill karo', 'de do', 'bhej do x']) {
+        expect(isAffirmative(t, about), t).toBe(false);
+      }
+    }
+    expect(settleTurn({ step: 'confirm', method: 'cash', tries: 0 }, 'bill karo', { total: 100 }).done).not.toBe(true);
   });
   it('a no wins', () => {
     expect(isAffirmative('nahi kar do')).toBe(false);

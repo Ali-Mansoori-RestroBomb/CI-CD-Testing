@@ -25,7 +25,7 @@ import { rupees2 } from '../../utils/money.js';
 import useSlingPosVoice from './voice/useSlingPosVoice.js';
 import { resolveWakeConfig } from './voice/wakeConfig.js';
 import { wakeEngineFor } from './voice/wakeWord.js';
-import { resolveAddAction, isAffirmative, isNegative, suggestionToAccept } from './voice/posVoiceLogic.js';
+import { resolveAddAction, isAffirmative, isNegative, suggestionToAccept, CONFIRM_PUNCH } from './voice/posVoiceLogic.js';
 import { playEarcon } from './voice/earcon.js';
 import { useSlingCoachStore } from '../../store/slingCoachStore.js';
 import { speakText } from '../../services/slingSpeaker.js';
@@ -694,7 +694,7 @@ setSelectedTableId('');
   const handleVoiceAction = useCallback(({ action, transcript }) => {
     // While armed for punch confirmation, the next utterance is a yes/no, not a command.
     if (awaitingPunchRef.current) {
-      if (isAffirmative(transcript, ['punch', 'order'])) { awaitingPunchRef.current = false; placeOrder(); return; }
+      if (isAffirmative(transcript, CONFIRM_PUNCH)) { awaitingPunchRef.current = false; placeOrder(); return; }
       if (isNegative(transcript)) { awaitingPunchRef.current = false; speak('Theek hai, cancel'); return; }
       return; // ignore ambiguous speech while armed
     }
