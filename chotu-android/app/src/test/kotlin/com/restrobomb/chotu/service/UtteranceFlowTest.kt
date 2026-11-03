@@ -27,6 +27,16 @@ class UtteranceFlowTest {
     }
 
     @Test
+    fun aHeadsetPressNobodySpokeAfterAddressesNothingLater() {
+        val posts = mutableListOf<FloatArray>()
+        val f = flow(posts)
+        f.onWake(nowMs = 0)
+        f.disarm()
+        f.onSpeechEnd(FloatArray(16000), nowMs = 1200)
+        assertEquals(0, posts.size)
+    }
+
+    @Test
     fun speechWithNoPrecedingWakeIsDropped() {
         // Ambient conversation must never reach the server. That is both the cost
         // leak and the false-command risk — a passing customer must not punch an order.

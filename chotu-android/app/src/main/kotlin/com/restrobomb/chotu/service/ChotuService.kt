@@ -105,6 +105,10 @@ class ChotuService : LifecycleService() {
         syncRoster()
     }
 
+    private var headsetButton: com.restrobomb.chotu.audio.HeadsetButton? = null
+    @Volatile private var pressPending = false
+    private val pushToTalk = PushToTalk(waitMs = PRESS_WAIT_MS)
+
     private fun buildPipeline() {
         player = com.restrobomb.chotu.audio.Player(
             playClip = { tag ->
@@ -151,6 +155,9 @@ class ChotuService : LifecycleService() {
         identifySpeaker = { pcm, here -> identifyAmong(pcm, here) }
 
         startAudio()
+        // The wake word's fallback (#161). Android delivers these on the main thread and
+        // the capture belongs to the mic thread, so a press is only noted here.
+        headsetButton = com.restrobomb.chotu.audio.HeadsetButton(this) { pressPending = true }
     }
 
     /** Which audio path voice arrives on right now — prints are compared like for like. */
@@ -522,6 +529,10 @@ private fun startMic() {
             }
             return
         }
+        if (pressPending) {
+            pressPending = false
+            onHeadsetPress(now)
+        }
         wake?.feed(frame, now)
         if (lastSco is com.restrobomb.chotu.audio.ScoState.On && player?.isSpeaking != true) {
             bandProbe.feed(frame)?.let { v ->
@@ -556,9 +567,29 @@ private fun startMic() {
             return
         }
 
-        if (player?.isSpeaking == true) ttsDuringCapture = true
+        val chotuTalking = player?.isSpeaking == true
+        if (chotuTalking) ttsDuringCapture = true
         frame.forEach { captured.add(it) }
         val rms = kotlin.math.sqrt(frame.sumOf { (it * it).toDouble() } / frame.size)
+        when (pushToTalk.onFrame(speech = rms >= SILENCE_RMS && !chotuTalking, nowMs = now)) {
+            PushToTalk.Frame.WAITING -> {
+                // Keep only a moment of lead-in, so the wait does not use up the time
+                // allowed for the speech itself.
+                val extra = captured.size - PRESS_LEAD_IN_SAMPLES
+                if (extra > 0) captured.subList(0, extra).clear()
+                return
+            }
+            PushToTalk.Frame.NOTHING_SAID -> {
+                android.util.Log.i(TAG, "headset press: nothing said, nothing sent")
+                capturing = false
+                captured.clear()
+                // The press was for one utterance that never came. Left armed, the next
+                // thing overheard would go to the order as if addressed to Chotu.
+                flow?.disarm()
+                return
+            }
+            PushToTalk.Frame.NORMAL -> Unit
+        }
         quietFrames = if (rms < SILENCE_RMS) quietFrames + 1 else 0
 
         val tooLong = captured.size > MODEL_RATE * MAX_UTTERANCE_SEC
@@ -567,6 +598,18 @@ private fun startMic() {
             flow?.onSpeechEnd(captured.toFloatArray(), System.currentTimeMillis(), heardChotu = ttsDuringCapture)
             captured.clear()
         }
+    }
+
+    /** Runs on the mic thread. Same path as a wake word, plus waiting for the first word. */
+    private fun onHeadsetPress(now: Long) {
+        // Already listening, or the person muted Chotu: a press must not undo that.
+        if (capturing || state == ServiceState.Muted || !pushToTalk.press(now)) return
+        android.util.Log.i(TAG, "headset press: listening")
+        flow?.onWake(now + PRESS_WAIT_MS) // Armed for the wait as well as the speech.
+        pushToTalk.startWaiting(now)
+        startCapture(emptyList())
+        // The screen is off and in a pocket: this is the only sign the press registered.
+        lifecycleScope.launch(Dispatchers.IO) { player?.play(Whisper(mode = "device", lineId = "ack_ok")) }
     }
 
     private fun startCapture(preRoll: List<FloatArray>) {
@@ -629,6 +672,8 @@ private fun startMic() {
 
 
     private fun stopPipeline() {
+        headsetButton?.release(); headsetButton = null
+        pressPending = false
         stopAudio()
         wake?.close(); wake = null
         presences.values.forEach { it.socket.disconnect() }
@@ -734,6 +779,8 @@ private fun startMic() {
     }
 
     companion object {
+        private const val PRESS_WAIT_MS = 5_000L
+        private const val PRESS_LEAD_IN_SAMPLES = MODEL_RATE / 2
         const val CHANNEL_ID = "chotu_status"
         const val NOTIFICATION_ID = 1001
         const val ACTION_START = "com.restrobomb.chotu.START"

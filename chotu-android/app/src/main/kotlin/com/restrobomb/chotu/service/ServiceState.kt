@@ -31,7 +31,7 @@ fun notificationTextFor(state: ServiceState): String = when (state) {
     ServiceState.Idle -> "Chotu is off"
     ServiceState.Connecting -> "Connecting…"
     // Names the phrase: staff forget it, and there is nowhere else to look.
-    ServiceState.Listening -> "Listening for \"Suno Chotu\""
+    ServiceState.Listening -> "Listening for \"Suno Chotu\", or press the earpiece button"
     // Says what is missing AND that Chotu still works — a solo counter with no
     // earpiece is a real setup, not an error.
     is ServiceState.ListeningOnPhone -> when {

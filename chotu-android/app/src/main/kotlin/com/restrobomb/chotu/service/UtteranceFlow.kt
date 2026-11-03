@@ -31,6 +31,11 @@ class UtteranceFlow(
         armedUntil = nowMs + armedMs
     }
 
+    /** The arming will not be used: nobody spoke after a headset press. */
+    fun disarm() {
+        armed = false
+    }
+
     /**
      * The person started answering a question Chotu just asked. Arms exactly like
      * a wake — one answer, one utterance — because in that window the addressee is
