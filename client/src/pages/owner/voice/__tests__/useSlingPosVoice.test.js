@@ -266,3 +266,13 @@ test('#267 bargeIn:false keeps the old hard echo guard', async () => {
     assert.equal(posted.length, 0);
   } finally { vi.unstubAllGlobals(); }
 });
+
+test('"not heard" is said once, so noise cannot keep Chotu talking', async () => {
+  const notHeard = { transcript: '', kind: 'none', action: { action: 'clarify', reason: 'not_heard', text: 'phir boliye' } };
+  const { actions, utter } = setup({ requireWake: false, responses: [notHeard, notHeard, notHeard] });
+  await act(async () => { await Promise.resolve(); });
+  await act(async () => { await utter(); });
+  await act(async () => { await utter(); });
+  await act(async () => { await utter(); });
+  assert.equal(actions.length, 1);
+});

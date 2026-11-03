@@ -166,7 +166,7 @@ export default function SlingBubble({ restaurantId }) {
     if (!socket) return undefined;
     const onReady = (notice) => {
       if (!readyNoticeForViewer(notice, { userId: viewerId, role: viewerRole })) return;
-      setFlash(`🍽️ ${notice.text}`);
+      setFlash(notice.text);
       announce();
       clearTimeout(flashTimer.current);
       flashTimer.current = setTimeout(() => setFlash(null), 8000);

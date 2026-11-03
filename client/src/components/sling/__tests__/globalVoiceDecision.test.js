@@ -51,7 +51,7 @@ test('floor: open_table, open_counter, order-ish guidance and the number jump', 
   assert.deepEqual(decideGlobalVoice({ role: 'captain', action: { action: 'open_table', table: 4, then: { action: 'add_line' } } }), { type: 'open_table', table: 4, then: { action: 'add_line' } });
   assert.deepEqual(decideGlobalVoice({ role: 'captain', action: { action: 'open_counter' } }), { type: 'open_counter' });
   assert.deepEqual(decideGlobalVoice({ role: 'captain', action: { action: 'add_line' } }), { type: 'speak', text: LINES.openTableFirst });
-  assert.deepEqual(decideGlobalVoice({ role: 'owner', action: { action: 'speak_total' } }), { type: 'speak', text: LINES.onFastPos });
+  assert.deepEqual(decideGlobalVoice({ role: 'owner', action: { action: 'speak_total' } }), { type: 'speak', text: LINES.whichTable });
   assert.equal(decideGlobalVoice({ role: 'captain', action: { action: 'none' }, transcript: 'table 7' }).type, 'open_table');
 });
 
@@ -89,4 +89,10 @@ test('floor: a question with a number in it never opens that table', () => {
 
 test('floor: "order cancel karo" away from a table asks for the table first (#276)', () => {
   assert.deepEqual(decideGlobalVoice({ role: 'captain', action: { action: 'cancel_order' } }), { type: 'speak', text: LINES.openTableFirst });
+});
+
+test('not heard is said aloud, to a chef too', () => {
+  const action = { action: 'clarify', reason: 'not_heard', text: 'phir boliye' };
+  assert.deepEqual(decideGlobalVoice({ role: 'captain', action }), { type: 'speak', text: 'phir boliye' });
+  assert.deepEqual(decideGlobalVoice({ role: 'kitchen', action }), { type: 'speak', text: 'phir boliye' });
 });

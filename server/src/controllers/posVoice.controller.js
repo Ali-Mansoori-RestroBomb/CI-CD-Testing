@@ -143,7 +143,7 @@ export function makePosVoiceController({ stt, loadMenu, loadVoiceSettings, logMi
       // which is the single most repeated wasted trip in service.
       if (route.kind === 'order_status') {
         const spoken = await answerTableStatus(req.params.restaurantId, route.tableNumber);
-        return res.json({ transcript: rawTranscript, kind: 'order_status', speak: spoken });
+        return res.json({ transcript: rawTranscript, kind: 'order_status', speak: spoken, action: { action: 'speak', text: spoken, reason: 'order_status' } });
       }
 
       let menu = null; let index = null; let catIndex = null;

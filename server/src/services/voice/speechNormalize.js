@@ -16,14 +16,20 @@
 // "table" as heard through accents and noise.
 const TABLE_VARIANTS = /\b(tablet|tabel|tebal|tebel|tebul|tabal|taibal|teble|tabul|tebil|tabil|tavel|tewal)\b/g;
 
-// Spelled-out English numbers, but ONLY straight after table/token/number, where they
-// cannot be anything else. "do" (=2 in Hindi) and "for" elsewhere are left alone.
+// Spelled-out English numbers, but ONLY straight after table/token/number. "to" and "too"
+// are out on purpose: "table to kholo" is Hindi, and reading it as table 2 opens the wrong
+// table. "for" counts unless a number follows it: "table for two" is a party, not table 4.
+// "do" (=2 in Hindi) and "for" elsewhere are left alone.
 const AFTER_SLOT = '(table|token|number|no)';
 const EN_NUMBERS = {
-  one: 1, won: 1, two: 2, to: 2, too: 2, three: 3, tree: 3, four: 4, for: 4, fore: 4,
+  one: 1, won: 1, two: 2, three: 3, tree: 3, four: 4, for: 4, fore: 4,
   five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12,
 };
-const SLOT_NUMBER = new RegExp(`\\b${AFTER_SLOT}\\s+(${Object.keys(EN_NUMBERS).join('|')})\\b`, 'g');
+const SPOKEN_COUNT = `\\d|${Object.keys(EN_NUMBERS).filter((w) => w !== 'for' && w !== 'fore').join('|')}`;
+const SLOT_NUMBER = new RegExp(
+  `\\b${AFTER_SLOT}\\s+(${Object.keys(EN_NUMBERS).join('|')})\\b(?!\\s+(?:${SPOKEN_COUNT}))`,
+  'g',
+);
 
 // Devanagari words a translit pass occasionally leaves untouched on short clips.
 const DEVANAGARI = {

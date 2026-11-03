@@ -455,6 +455,7 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange, onHeader
     if (!action) return;
     // Server-decided: an answer to a permitted question, or a C9 refusal.
     if (action.action === 'speak') { gridSpeak(action.text || ''); return; }
+    if (action.reason === 'not_heard' && action.text) { gridSpeak(action.text); return; }
     if (kind === 'question') { gridSpeak(ASK_ELSEWHERE); return; }
     if (action.action === 'wake_only') {
       playEarcon(880, 120);
