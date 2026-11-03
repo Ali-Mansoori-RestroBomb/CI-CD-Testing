@@ -198,7 +198,8 @@ describe('POST /restaurants/:rid/pos/voice/turn', () => {
     test('a cancel closes it, though the line goes out as a generic clip', async () => {
       await turn('table number char chalu kar do');
       await turn('paneer tikka');
-      const res = await turn('poora order cancel karo');
+      await turn('poora order cancel karo'); // Chotu asks first: there is food on it.
+      const res = await turn('haan');
       assert.equal(res.status, 200);
       assert.ok(res.body.speak.every((w) => w.lineId !== 'draft_cancelled'), 'keyless: swapped for a bundled clip');
       assert.equal(res.body.guestWindowClosed, true);
