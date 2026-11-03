@@ -71,7 +71,10 @@ export default function SlingBubble({ restaurantId }) {
   // C7, one face. Tier 'off' is exactly "no chotuNotes flag" (services/chotu/tier.js), so
   // this is the whole gate: chotuFull only separates light from full, and light has the face.
   // Flag off, this renders the orb every other store has always had.
-  const chotuFace = useRestaurant()?.flags?.chotuNotes === true;
+  const restaurant = useRestaurant();
+  const chotuFace = restaurant?.flags?.chotuNotes === true;
+  // The voice master switch silences the bubble too (no voice anywhere, QA case FLAG-1).
+  const voiceOn = restaurant?.flags?.posVoiceSpine === true;
   const coach = useSlingCoachStore((s) => s.coach);         // live cart-context from the take-order screen
   const addItem = useSlingCoachStore((s) => s.addHandler);   // one-tap: drop a suggestion into the cart
   const sizeUpItem = useSlingCoachStore((s) => s.sizeUpHandler); // one-tap: upgrade a cart line's variant
@@ -183,7 +186,7 @@ export default function SlingBubble({ restaurantId }) {
   const coachKey = coach?.suggestions?.[0]?.name || '';
   const sigKey = signals[0]?.id || '';
   useEffect(() => {
-    if (!speakOn || !restaurantId) return;
+    if (!speakOn || !voiceOn || !restaurantId) return;
     let line = null;
     const p = coach?.suggestions?.[0];
     if (p) {
@@ -204,12 +207,17 @@ export default function SlingBubble({ restaurantId }) {
     clearTimeout(speakTimerRef.current);
     speakTimerRef.current = setTimeout(() => {
       lastSpokeRef.current = line;
-      speakLine(restaurantId, line).then((r) => r?.audioBase64 && playAudioB64(r.audioBase64)).catch(() => {});
+      speakLine(restaurantId, line).then((r) => {
+        if (!r?.audioBase64) return;
+        playAudioB64(r.audioBase64);
+        // It has now been offered out loud, so a "haan" can be its answer.
+        if (p) useSlingCoachStore.getState().markAsked(p.name);
+      }).catch(() => {});
     }, 900);
     return () => clearTimeout(speakTimerRef.current);
     // depend on stable keys (name/id), not the object refs that change every poll
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [speakOn, coachKey, sigKey, restaurantId]);
+  }, [speakOn, voiceOn, coachKey, sigKey, restaurantId]);
 
   const onPointerDown = (e) => {
     if (e.target.closest('button')) return;
@@ -359,10 +367,10 @@ export default function SlingBubble({ restaurantId }) {
         <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 5, fontFamily: 'monospace', fontSize: 9.5, letterSpacing: '.1em', color: SL.ink2 }}>
           <span style={{ width: 6, height: 6, borderRadius: '50%', background: SEV.crit, animation: 'sling-dot 2.4s infinite' }} />LIVE
         </span>
-        <button onClick={toggleSpeak} aria-label={speakOn ? 'Mute Sling' : 'Sling bole'} title={speakOn ? 'Awaaz band karo' : 'Sling bole — kaan mein'}
+        {voiceOn && <button onClick={toggleSpeak} aria-label={speakOn ? 'Mute Sling' : 'Sling bole'} title={speakOn ? 'Awaaz band karo' : 'Sling bole — kaan mein'}
           style={{ background: 'none', border: 0, color: speakOn ? SL.acc2 : SL.ink2, cursor: 'pointer', fontSize: 15, marginLeft: 6, lineHeight: 1 }}>
           {speakOn ? '🔊' : '🔇'}
-        </button>
+        </button>}
         <button onClick={() => setOpen(false)} aria-label="Minimise" style={{ background: 'none', border: 0, color: SL.ink2, cursor: 'pointer', fontSize: 18, marginLeft: 4, lineHeight: 1 }}>–</button>
       </div>
       <div style={{ padding: 8, display: 'flex', flexDirection: 'column', gap: 7, maxHeight: 320, overflowY: 'auto' }}>

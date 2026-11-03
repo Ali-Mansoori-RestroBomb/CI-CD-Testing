@@ -56,7 +56,7 @@ describe('POST /restaurants/:rid/pos/voice/turn', () => {
       segment: 'cafe',
       owner: { name: 'O', email: `o${Math.random().toString(36).slice(2)}@x.com`, phone: '0', passwordHash: 'h' },
       plan: { tier: 'growth', isActive: true, featureOverrides: { posVoice: true } },
-      flags: { posVoiceServerDraft: true },
+      flags: { posVoiceSpine: true, posVoiceServerDraft: true },
       settings: { printerType: 'none', kot: { enabled: false } },
     });
     await Table.create({ restaurantId: restaurant._id, tableNumber: 4, tableType: 'dine_in', isActive: true, qrToken: `q4-${Date.now()}` });
