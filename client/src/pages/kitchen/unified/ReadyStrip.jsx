@@ -40,7 +40,7 @@ export default function ReadyStrip({ orders, serveStep, readyClearMinutes, onSer
               <span className="rounded bg-green-600 px-2 py-0.5 font-mono font-bold text-white">{chipLabel(o)}</span>
               {undoable?.(o._id) && (
                 <PressButton tracker={tracker} isScreen={isScreen} id={`${o._id}:strip-undo`} onTap={() => onUndo?.(o._id)}
-                  className={`${BTN} border border-gray-300 bg-white text-gray-700`}>
+                  className={`${BTN} border border-gray-300 bg-white text-gray-700 active:bg-gray-200`}>
                   Undo
                 </PressButton>
               )}
@@ -50,7 +50,7 @@ export default function ReadyStrip({ orders, serveStep, readyClearMinutes, onSer
                 // keyboard/D-pad focusable, the click handler itself no-ops.
                 <PressButton tracker={tracker} isScreen={isScreen} id={`${o._id}:served`} ignore={busy}
                   aria-disabled={busy ? 'true' : undefined} onTap={() => onServed(o)}
-                  className={`${BTN} bg-green-700 text-white aria-disabled:opacity-60`}>
+                  className={`${BTN} bg-green-700 text-white active:bg-green-900 aria-disabled:opacity-60`}>
                   {busy ? 'Saving…' : 'Served'}
                 </PressButton>
               )}

@@ -27,7 +27,7 @@ export default function BatchStrip({ rows, onMake, pending, tracker, isScreen })
               ignore={busy}
               aria-disabled={busy ? 'true' : undefined}
               onTap={() => onMake(b.entries, b.key)}
-              className="flex h-11 min-h-[44px] max-w-[20rem] shrink-0 items-center gap-2 rounded-md bg-white px-3 text-left shadow-sm hover:bg-amber-100 focus:outline-none focus-visible:ring-4 focus-visible:ring-primary-400 aria-disabled:opacity-60">
+              className="flex h-11 min-h-[44px] max-w-[20rem] shrink-0 items-center gap-2 rounded-md bg-white px-3 text-left shadow-sm hover:bg-amber-100 active:bg-amber-200 focus:outline-none focus-visible:ring-4 focus-visible:ring-primary-400 aria-disabled:opacity-60">
               <span className="shrink-0 font-bold">
                 {busy ? 'Saving…' : `${b.name}${b.variantLabel ? ` ${b.variantLabel}` : ''} ×${b.total}`}
               </span>

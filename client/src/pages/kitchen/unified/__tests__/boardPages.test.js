@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { computeBoardPages, BOARD_DEFAULTS, MIN_SLOT_ROWS, newOnPages, edgeTarget, pageOf, rowPx } from '../boardPages.js';
+import { computeBoardPages, BOARD_DEFAULTS, MIN_SLOT_ROWS, newOnPages, edgeTarget, pageOf, rowPx, nameLines, NAME_MAX_LINES } from '../boardPages.js';
 
 // A 960×540 TV inside KdsDeviceLayout (3vw/3vh overscan): 902×507 for the board,
 // minus the 48 px top row and its 8 px gap → an 902×451 grid region.
@@ -83,8 +83,8 @@ describe('computeBoardPages', () => {
     }
   });
 
-  it('a big monitor gets more columns and rows; a phone gets one column', () => {
-    expect(computeBoardPages({ width: 1800, height: 900, cards: [] })).toMatchObject({ cols: 8, rows: 4 });
+  it('a big monitor gets wider cards and more rows, 5 columns at most; a phone gets one column', () => {
+    expect(computeBoardPages({ width: 1800, height: 900, cards: [] })).toMatchObject({ cols: 5, rows: 4 });
     expect(computeBoardPages({ width: 360, height: 600, cards: [] }).cols).toBe(1);
   });
 
@@ -150,5 +150,81 @@ describe('edgeTarget', () => {
     expect(edgeTarget(short, 'right', 1)).toBe('a');
     expect(edgeTarget(short, 'left', 1)).toBe('b');
     expect(edgeTarget([], 'left', 0)).toBeNull();
+  });
+});
+
+describe('long dish names', () => {
+  // 10 px a character, so the wrap below can be worked out by hand.
+  const measure = (t) => t.length * 10;
+
+  it('a name that fits stays one plain row', () => {
+    expect(nameLines('1× Cold Milk', 184, measure)).toBe(1);
+    expect(rowPx({ text: '1× Cold Milk' }, 220, BOARD_DEFAULTS, measure)).toBe(BOARD_DEFAULTS.rowHeight);
+  });
+
+  it('wraps by word, as the browser does, not by counting characters', () => {
+    // 18 characters a line: "1× Benne Garlic" / "Masala Dosa".
+    expect(nameLines('1× Benne Garlic Masala Dosa', 184, measure)).toBe(2);
+    // Word wrap wastes space: 26 characters, but no two of these fit on a line.
+    expect(nameLines('Aaaaaaaaaaaaa Bbbbbbbbbbbbb', 184, measure)).toBe(2);
+  });
+
+  it('a word wider than the line breaks across lines by itself', () => {
+    expect(nameLines('A'.repeat(40), 184, measure)).toBe(3);
+  });
+
+  it('stops counting at the three lines the card shows', () => {
+    expect(nameLines('word '.repeat(60).trim(), 184, measure)).toBe(NAME_MAX_LINES);
+  });
+
+  it('a wrapped row costs its real height', () => {
+    expect(rowPx({ text: '1× Benne Garlic Masala Dosa' }, 220, BOARD_DEFAULTS, measure)).toBe(8 + 2 * 24 + BOARD_DEFAULTS.rowGap);
+  });
+
+  it('a wrapped name plus a note costs both', () => {
+    expect(rowPx({ text: '1× Benne Garlic Masala Dosa', noteChars: 8 }, 220, BOARD_DEFAULTS, measure)).toBe(8 + 2 * 24 + 20 + BOARD_DEFAULTS.rowGap);
+  });
+
+  it('never hides a dish: long names that do not fit go behind "+N more"', () => {
+    const long = { text: 'x '.repeat(60).trim() }; // 3 lines each
+    const { pages } = computeBoardPages({ width: 900, height: 450, cards: [{ id: 'a', rows: [long, long, long, long] }], measure });
+    const [c] = pages[0];
+    expect(c.visibleRows + c.moreCount).toBe(4);
+    expect(c.moreCount).toBeGreaterThan(1);
+  });
+
+  it('a card always shows at least one dish when one fits, even if only one is left over', () => {
+    const tall = { text: 'x '.repeat(60).trim(), noteChars: 0 };
+    const { pages } = computeBoardPages({ width: 900, height: 450, cards: [{ id: 'a', rows: [tall, tall] }], measure });
+    expect(pages[0][0]).toMatchObject({ visibleRows: 1, moreCount: 1 });
+  });
+
+  it('short names still fit three to a card on the smallest slot', () => {
+    const short = { text: '1× Tea' };
+    const { pages } = computeBoardPages({ width: 900, height: 450, cards: [{ id: 'a', rows: [short, short, short] }], measure });
+    expect(pages[0][0]).toMatchObject({ visibleRows: 3, moreCount: 0 });
+  });
+});
+
+describe('cards per row', () => {
+  const cards = Array.from({ length: 12 }, (_, i) => ({ id: `c${i}`, rowCount: 1 }));
+
+  it('never more than 5, however wide the screen', () => {
+    for (const width of [1250, 1440, 1920, 3840]) {
+      expect(computeBoardPages({ width, height: 800, cards }).cols).toBe(5);
+    }
+  });
+
+  it('the extra width goes to the cards', () => {
+    expect(computeBoardPages({ width: 1250, height: 800, cards }).slotW).toBeCloseTo((1250 - 4 * 8) / 5);
+  });
+
+  it('a narrower screen still gets fewer, so no card goes below the minimum width', () => {
+    expect(computeBoardPages({ width: 900, height: 450, cards }).cols).toBe(4);
+  });
+
+  it('a page holds what the capped grid holds', () => {
+    const { rows, pages } = computeBoardPages({ width: 1440, height: 450, cards });
+    expect(pages[0].length).toBe(5 * rows);
   });
 });

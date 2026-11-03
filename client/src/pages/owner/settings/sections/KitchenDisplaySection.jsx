@@ -16,6 +16,7 @@ import { useState, useEffect } from 'react';
 import axios from '../../../../api/axiosInstance.js';
 import Card from '../../../../components/ui/Card.jsx';
 import Input from '../../../../components/ui/Input.jsx';
+import { TICKET_BUCKETS, TICKET_PALETTE, DEFAULT_TICKET_COLORS } from '../../../kitchen/unified/ticketColors.js';
 
 function Toggle({ checked, onChange, label }) {
   return (
@@ -57,6 +58,8 @@ function readFromRestaurant(restaurant) {
     autoFireBuffer: kitchen.autoFireBufferMinutes ?? 3,
     stationSplit: kds.stationSplit !== false,
     serveStep: kds.serveStep === true,
+    ticketColors: kds.ticketColors || {},
+    unpaidRing: kds.unpaidRing === true,
     stations: kitchen.stations || [],
   };
 }
@@ -77,6 +80,8 @@ export default function KitchenDisplaySection({ restaurant, refetch, notify }) {
   const [savedAutoFireBuffer, setSavedAutoFireBuffer] = useState(initial.autoFireBuffer);
   const [stationSplit, setStationSplit] = useState(initial.stationSplit);
   const [serveStep, setServeStep] = useState(initial.serveStep);
+  const [ticketColors, setTicketColors] = useState(initial.ticketColors);
+  const [unpaidRing, setUnpaidRing] = useState(initial.unpaidRing);
   const [stations, setStations] = useState(initial.stations);
 
   useEffect(() => {
@@ -91,6 +96,8 @@ export default function KitchenDisplaySection({ restaurant, refetch, notify }) {
     setSavedAutoFireBuffer(next.autoFireBuffer);
     setStationSplit(next.stationSplit);
     setServeStep(next.serveStep);
+    setTicketColors(next.ticketColors);
+    setUnpaidRing(next.unpaidRing);
     setStations(next.stations);
   }, [restaurant]);
 
@@ -130,6 +137,24 @@ export default function KitchenDisplaySection({ restaurant, refetch, notify }) {
     const prev = stationSplit;
     setStationSplit(next);
     save({ kds: { stationSplit: next } }, () => setStationSplit(prev));
+  };
+
+  const handleUnpaidRingToggle = (next) => {
+    const prev = unpaidRing;
+    setUnpaidRing(next);
+    save({ kds: { unpaidRing: next } }, () => setUnpaidRing(prev));
+  };
+
+  const handleTicketColorsToggle = (next) => {
+    const prev = ticketColors;
+    setTicketColors({ ...prev, enabled: next });
+    save({ kds: { ticketColors: { enabled: next } } }, () => setTicketColors(prev));
+  };
+
+  const handleTicketColorPick = (bucket, name) => {
+    const prev = ticketColors;
+    setTicketColors({ ...prev, [bucket]: name });
+    save({ kds: { ticketColors: { [bucket]: name } } }, () => setTicketColors(prev));
   };
 
   const handleServeStepToggle = (next) => {
@@ -250,6 +275,43 @@ export default function KitchenDisplaySection({ restaurant, refetch, notify }) {
         >
           <Toggle checked={serveStep} onChange={handleServeStepToggle} label="Serve step" />
         </Row>
+
+        <Row
+          title="Ring around unpaid tickets"
+          explanation="A solid red ring around every ticket not paid yet, for every order type. It goes when the order is marked paid."
+        >
+          <Toggle checked={unpaidRing} onChange={handleUnpaidRingToggle} label="Ring around unpaid tickets" />
+        </Row>
+
+        <Row
+          title="Ticket colours"
+          explanation="Colours each ticket by order type and shows PAID or NOT PAID, so the kitchen can sort tickets at a glance."
+        >
+          <Toggle checked={ticketColors.enabled === true} onChange={handleTicketColorsToggle} label="Ticket colours" />
+        </Row>
+        {ticketColors.enabled === true && (
+          <div className="space-y-2 pb-1">
+            {TICKET_BUCKETS.map(({ key, label }) => {
+              const picked = ticketColors[key] || DEFAULT_TICKET_COLORS[key];
+              return (
+                <div key={key} className="flex flex-wrap items-center gap-2">
+                  <span className="w-32 text-sm text-gray-700">{label}</span>
+                  {Object.entries(TICKET_PALETTE).map(([name, hex]) => (
+                    <button
+                      key={name}
+                      type="button"
+                      aria-label={`${label}: ${name}`}
+                      aria-pressed={picked === name}
+                      onClick={() => handleTicketColorPick(key, name)}
+                      style={{ backgroundColor: hex }}
+                      className={`h-8 w-8 rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 ${picked === name ? 'ring-2 ring-gray-900 ring-offset-2' : ''}`}
+                    />
+                  ))}
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     </Card>
   );

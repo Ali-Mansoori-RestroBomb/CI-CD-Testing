@@ -78,3 +78,53 @@ describe('settings.kitchen.kds', () => {
     assert.equal(doc.settings.kitchen.kds.stationSplit, false);
   });
 });
+
+describe('settings.kitchen.kds.ticketColors', () => {
+  test('a store that never set it has none at all', async () => {
+    const r = await seed({});
+    const doc = await Restaurant.findById(r._id).lean();
+    assert.equal(doc.settings.kitchen.kds.ticketColors, undefined);
+  });
+
+  test('saves one colour at a time, merged, without touching the other kds options', async () => {
+    const r = await seed({ kds: { batchSameItems: true } });
+    const id = r._id.toString();
+    await patch(id, 'owner', { settings: { kitchen: { kds: { ticketColors: { enabled: true } } } } });
+    await patch(id, 'owner', { settings: { kitchen: { kds: { ticketColors: { dineIn: 'green' } } } } });
+    const { doc } = await patch(id, 'owner', { settings: { kitchen: { kds: { ticketColors: { takeaway: 'red' } } } } });
+    assert.deepEqual(doc.settings.kitchen.kds.ticketColors, { enabled: true, dineIn: 'green', takeaway: 'red' });
+    assert.equal(doc.settings.kitchen.kds.batchSameItems, true);
+  });
+
+  test('a colour not on the palette is refused and nothing is written', async () => {
+    const r = await seed({ kds: { ticketColors: { enabled: true, dineIn: 'blue' } } });
+    const { res, doc } = await patch(r._id.toString(), 'owner', { settings: { kitchen: { kds: { ticketColors: { dineIn: 'url(evil)' } } } } });
+    assert.equal(res.statusCode, 400);
+    assert.equal(doc.settings.kitchen.kds.ticketColors.dineIn, 'blue');
+  });
+
+  test('an unknown bucket is ignored', async () => {
+    const r = await seed({});
+    const { doc } = await patch(r._id.toString(), 'owner', { settings: { kitchen: { kds: { ticketColors: { enabled: true, vip: 'red' } } } } });
+    assert.deepEqual(doc.settings.kitchen.kds.ticketColors, { enabled: true });
+  });
+});
+
+describe('settings.kitchen.kds.unpaidRing', () => {
+  test('absent until set, then saves and turns off without touching ticket colours', async () => {
+    const r = await seed({ kds: { ticketColors: { enabled: true } } });
+    assert.equal((await Restaurant.findById(r._id).lean()).settings.kitchen.kds.unpaidRing, undefined);
+    const on = await patch(r._id.toString(), 'owner', { settings: { kitchen: { kds: { unpaidRing: true } } } });
+    assert.equal(on.doc.settings.kitchen.kds.unpaidRing, true);
+    assert.equal(on.doc.settings.kitchen.kds.ticketColors.enabled, true);
+    const off = await patch(r._id.toString(), 'owner', { settings: { kitchen: { kds: { unpaidRing: false } } } });
+    assert.equal(off.doc.settings.kitchen.kds.unpaidRing, false);
+  });
+
+  test('a non-boolean is ignored', async () => {
+    const r = await seed({});
+    const { doc } = await patch(r._id.toString(), 'owner', { settings: { kitchen: { kds: { unpaidRing: 'yes' } } } });
+    assert.equal(doc.settings.kitchen.kds.unpaidRing, undefined);
+  });
+});
+

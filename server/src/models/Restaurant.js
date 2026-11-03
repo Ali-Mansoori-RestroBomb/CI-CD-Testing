@@ -3,6 +3,8 @@ import { planCacheInvalidation } from './plugins/authCacheInvalidation.js';
 
 const { Schema } = mongoose;
 
+export const KDS_TICKET_COLORS = ['blue', 'red', 'violet', 'teal', 'orange', 'pink', 'green', 'slate'];
+
 const RestaurantSchema = new Schema(
   {
     name: { type: String, required: true },
@@ -261,6 +263,20 @@ const RestaurantSchema = new Schema(
           batchSameItems: { type: Boolean, default: false },
           stationSplit: { type: Boolean, default: true },
           serveStep: { type: Boolean, default: false },
+          // A solid ring around every unpaid ticket. No default, like ticketColors.
+          unpaidRing: { type: Boolean },
+          // Ticket colours by order type + a PAID / NOT PAID tag. No defaults on
+          // purpose: a store that never set this has no ticketColors at all, and its
+          // tickets look as they always did. client .../unified/ticketColors.js holds
+          // the same names; change one, change the other.
+          ticketColors: {
+            enabled: { type: Boolean },
+            dineIn: { type: String, enum: KDS_TICKET_COLORS },
+            takeaway: { type: String, enum: KDS_TICKET_COLORS },
+            counter: { type: String, enum: KDS_TICKET_COLORS },
+            delivery: { type: String, enum: KDS_TICKET_COLORS },
+            aggregator: { type: String, enum: KDS_TICKET_COLORS },
+          },
         },
         stations: {
           type: [{

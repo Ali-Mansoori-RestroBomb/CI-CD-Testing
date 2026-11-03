@@ -3,7 +3,7 @@ import { isStale, isOutdated } from '../utils/kdsScreenHealth.js';
 import { isRestaurantOpen } from '../utils/operatingHours.js';
 import { UPSELL_SURFACES } from '../utils/upsellSurface.js';
 import mongoose from 'mongoose';
-import Restaurant from '../models/Restaurant.js';
+import Restaurant, { KDS_TICKET_COLORS } from '../models/Restaurant.js';
 import MenuItem from '../models/MenuItem.js';
 import PrintJob from '../models/PrintJob.js';
 import { validateSlug } from '../utils/slug.js';
@@ -358,8 +358,19 @@ export async function patchMe(req, res, next) {
             }
             kds.readyClearMinutes = n;
           }
-          for (const key of ['batchSameItems', 'stationSplit', 'serveStep']) {
+          for (const key of ['batchSameItems', 'stationSplit', 'serveStep', 'unpaidRing']) {
             if (typeof k.kds[key] === 'boolean') kds[key] = k.kds[key];
+          }
+          if (k.kds.ticketColors && typeof k.kds.ticketColors === 'object') {
+            const colors = { ...(cur.ticketColors || {}) };
+            if (typeof k.kds.ticketColors.enabled === 'boolean') colors.enabled = k.kds.ticketColors.enabled;
+            for (const bucket of ['dineIn', 'takeaway', 'counter', 'delivery', 'aggregator']) {
+              const name = k.kds.ticketColors[bucket];
+              if (name === undefined) continue;
+              if (!KDS_TICKET_COLORS.includes(name)) return res.status(400).json({ error: 'That ticket colour is not available' });
+              colors[bucket] = name;
+            }
+            kds.ticketColors = colors;
           }
           validKitchen.kds = kds;
         }

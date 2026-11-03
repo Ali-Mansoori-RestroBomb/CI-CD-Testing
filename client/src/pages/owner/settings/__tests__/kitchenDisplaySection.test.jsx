@@ -49,6 +49,31 @@ describe('KitchenDisplaySection', () => {
     expect(screen.getByRole('switch', { name: /serve step/i })).toHaveAttribute('aria-checked', 'false');
   });
 
+  it('the unpaid ring is off until turned on, and saves only its own key', async () => {
+    render(<KitchenDisplaySection restaurant={withEverything} refetch={vi.fn()} notify={vi.fn()} />);
+    const sw = screen.getByRole('switch', { name: /ring around unpaid/i });
+    expect(sw).toHaveAttribute('aria-checked', 'false');
+    await userEvent.click(sw);
+    await waitFor(() => expect(patch).toHaveBeenCalledWith('/restaurants/me', { settings: { kitchen: { kds: { unpaidRing: true } } } }));
+  });
+
+  it('ticket colours are off, with no pickers, until turned on', async () => {
+    render(<KitchenDisplaySection restaurant={withEverything} refetch={vi.fn()} notify={vi.fn()} />);
+    expect(screen.getByRole('switch', { name: /ticket colours/i })).toHaveAttribute('aria-checked', 'false');
+    expect(screen.queryByRole('button', { name: /dine-in: green/i })).toBeNull();
+    await userEvent.click(screen.getByRole('switch', { name: /ticket colours/i }));
+    await waitFor(() => expect(patch).toHaveBeenCalledWith('/restaurants/me', { settings: { kitchen: { kds: { ticketColors: { enabled: true } } } } }));
+    expect(screen.getByRole('button', { name: /dine-in: blue/i })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('picking a colour saves only that bucket', async () => {
+    const r = { ...withEverything, settings: { kitchen: { ...withEverything.settings.kitchen, kds: { ...withEverything.settings.kitchen.kds, ticketColors: { enabled: true } } } } };
+    render(<KitchenDisplaySection restaurant={r} refetch={vi.fn()} notify={vi.fn()} />);
+    await userEvent.click(screen.getByRole('button', { name: /takeaway: green/i }));
+    await waitFor(() => expect(patch).toHaveBeenCalledWith('/restaurants/me', { settings: { kitchen: { kds: { ticketColors: { takeaway: 'green' } } } } }));
+    expect(screen.getByRole('button', { name: /takeaway: green/i })).toHaveAttribute('aria-pressed', 'true');
+  });
+
   it('turning batching on saves settings.kitchen.kds.batchSameItems only', async () => {
     render(<KitchenDisplaySection restaurant={withEverything} refetch={vi.fn()} notify={vi.fn()} />);
     await userEvent.click(screen.getByRole('switch', { name: /batch same items/i }));

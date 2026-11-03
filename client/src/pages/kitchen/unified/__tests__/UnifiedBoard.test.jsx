@@ -44,6 +44,92 @@ describe('UnifiedBoard under StrictMode', () => {
   });
 });
 
+describe('UnifiedBoard: a tap responds without waiting for the list', () => {
+  beforeEach(() => vi.clearAllMocks());
+  const T0 = '2026-11-04T10:00:00.000Z';
+  const T1 = '2026-11-04T10:00:05.000Z';
+  const T2 = '2026-11-04T10:00:09.000Z';
+  const rowOf = (name) => screen.getByRole('button', { name: new RegExp(name) });
+  const twoLines = (extra = {}) => order('o1', [line('Dosa'), line('Chai')], { updatedAt: T0, ...extra });
+  const tickedReply = () => ({ _id: 'o1', status: 'preparing', updatedAt: T1, items: [line('Dosa', { preparedQty: 1 }), line('Chai')], kdsTouched: [0] });
+
+  it('the row looks done the moment it is tapped, before the server answers', async () => {
+    let answer;
+    kdsDone.mockImplementationOnce(() => new Promise((r) => { answer = r; }));
+    renderBoard({ orders: [twoLines()] });
+    fireEvent.click(rowOf('Dosa'));
+    expect(rowOf('Dosa').className).toMatch(/line-through/);
+    expect(rowOf('Chai').className).not.toMatch(/line-through/);
+    await act(async () => { answer(tickedReply()); });
+  });
+
+  it('a list that never comes back does not hold the row: it frees on the server reply and stays done', async () => {
+    kdsDone.mockResolvedValueOnce(tickedReply());
+    const fetchOrders = vi.fn(() => new Promise(() => {})); // the reload never finishes
+    renderBoard({ orders: [twoLines()], fetchOrders });
+    fireEvent.click(rowOf('Dosa'));
+    await waitFor(() => expect(screen.queryByText(/saving/i)).toBeNull());
+    expect(fetchOrders).toHaveBeenCalled();
+    expect(rowOf('Dosa')).toBeDisabled(); // done, from the reply alone
+    expect(rowOf('Chai')).not.toBeDisabled();
+  });
+
+  it('a failed save puts the row back and says why on the card', async () => {
+    kdsDone.mockRejectedValueOnce({ response: { data: { error: 'Kitchen says no' } } });
+    renderBoard({ orders: [twoLines()] });
+    fireEvent.click(rowOf('Dosa'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Kitchen says no');
+    expect(rowOf('Dosa').className).not.toMatch(/line-through/);
+    expect(rowOf('Dosa')).not.toBeDisabled();
+  });
+
+  it('a list fetched before the tap does not undo it', async () => {
+    kdsDone.mockResolvedValueOnce(tickedReply());
+    const { rerender } = renderBoard({ orders: [twoLines()] });
+    fireEvent.click(rowOf('Dosa'));
+    await waitFor(() => expect(rowOf('Dosa')).toBeDisabled());
+    rerender(<UnifiedBoard restaurantId="r1" settings={S} fetchOrders={vi.fn()} updateStatus={vi.fn()} labels={{}} orders={[twoLines()]} />);
+    expect(rowOf('Dosa')).toBeDisabled();
+  });
+
+  it('a newer list wins, so another screen undoing it shows here', async () => {
+    kdsDone.mockResolvedValueOnce(tickedReply());
+    const { rerender } = renderBoard({ orders: [twoLines()] });
+    fireEvent.click(rowOf('Dosa'));
+    await waitFor(() => expect(rowOf('Dosa')).toBeDisabled());
+    rerender(<UnifiedBoard restaurantId="r1" settings={S} fetchOrders={vi.fn()} updateStatus={vi.fn()} labels={{}} orders={[twoLines({ updatedAt: T2 })]} />);
+    await waitFor(() => expect(rowOf('Dosa')).not.toBeDisabled());
+  });
+
+  it('two replies arriving out of order: the older one does not untick a row', async () => {
+    let first; let second;
+    kdsDone.mockImplementationOnce(() => new Promise((r) => { first = r; }));
+    kdsDone.mockImplementationOnce(() => new Promise((r) => { second = r; }));
+    renderBoard({ orders: [twoLines()], fetchOrders: vi.fn(() => new Promise(() => {})) });
+    fireEvent.click(rowOf('Dosa'));
+    fireEvent.click(rowOf('Chai'));
+    await act(async () => { second({ _id: 'o1', status: 'preparing', updatedAt: T2, items: [line('Dosa', { preparedQty: 1 }), line('Chai', { preparedQty: 1 })], kdsTouched: [1] }); });
+    await act(async () => { first(tickedReply()); }); // T1, older, Chai not yet done in it
+    await waitFor(() => expect(screen.queryByText(/saving/i)).toBeNull());
+    expect(rowOf('Chai')).toBeDisabled();
+    expect(rowOf('Dosa')).toBeDisabled();
+  });
+
+  it('All done takes the order off the grid on the reply, without the list', async () => {
+    kdsDone.mockResolvedValueOnce({ _id: 'o1', status: 'ready', readyAt: new Date().toISOString(), updatedAt: T1, items: [line('Dosa', { preparedQty: 1 }), line('Chai', { preparedQty: 1 })], kdsTouched: [0, 1] });
+    renderBoard({ orders: [twoLines({ status: 'preparing' })], fetchOrders: vi.fn(() => new Promise(() => {})) });
+    fireEvent.click(screen.getByRole('button', { name: /all done/i }));
+    await waitFor(() => expect(screen.queryByTestId('kds-card-o1')).toBeNull());
+  });
+
+  it('every board button shows a pressed look', () => {
+    renderBoard({ orders: [order('o1', [line('Dosa')]), order('o2', [line('Chai')])] });
+    for (const name of [/Dosa/, /all done/i]) {
+      expect(screen.getAllByRole('button', { name })[0].className).toMatch(/active:/);
+    }
+  });
+});
+
 describe('UnifiedBoard', () => {
   beforeEach(() => vi.clearAllMocks());
   afterEach(() => vi.useRealTimers());

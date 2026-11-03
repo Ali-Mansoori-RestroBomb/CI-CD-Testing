@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import Alert from '../../../components/ui/Alert.jsx';
 import { buildBoard } from './boardModel.js';
 import { computeBoardPages, newOnPages, edgeTarget } from './boardPages.js';
+import { measureRowText } from './measureRowText.js';
 import useUnifiedKds from './useUnifiedKds.js';
 import TicketCard from './TicketCard.jsx';
 import ReadyStrip from './ReadyStrip.jsx';
@@ -15,6 +16,7 @@ export const CLOCK_MS = 15000;
 
 const TOP_BTN = 'h-12 min-h-[48px] shrink-0 rounded-lg px-3 text-sm font-bold focus:outline-none focus-visible:ring-4 focus-visible:ring-primary-400';
 const PAGE_BTN = `${TOP_BTN} bg-gray-900 text-white aria-disabled:bg-gray-300 aria-disabled:text-gray-500`;
+const PAGE_BTN_LIVE = 'active:bg-gray-600'; // not at the first / last page, where the button does nothing
 const navIn = (el) => [...el.querySelectorAll('[data-kds-nav]:not([disabled])')];
 const byAttr = (root, attr, v) => [...root.querySelectorAll(`[${attr}]`)].find((el) => el.getAttribute(attr) === v);
 
@@ -27,7 +29,10 @@ const COUNTDOWN_PX = 44; // CourseCountdown: mt-2 + py-2 + one text-sm line
 const ERROR_PX = 28;     // TicketCard error: mt-1 + py-1 + one text-xs line
 const pageCard = (card, hasError) => ({
   id: String(card.order._id),
-  rows: card.rows.map((r) => ({ noteChars: r.instructions ? r.instructions.length : 0 })),
+  rows: card.rows.map((r) => ({
+    text: `${r.quantity}× ${r.name}${r.variantLabel ? ` ${r.variantLabel}` : ''}`,
+    noteChars: r.instructions ? r.instructions.length : 0,
+  })),
   extraPx: (card.waitingCourse ? COUNTDOWN_PX : 0) + (hasError ? ERROR_PX : 0),
 });
 
@@ -59,14 +64,14 @@ export default function UnifiedBoard({
     const id = setInterval(() => setNow(Date.now()), CLOCK_MS);
     return () => clearInterval(id);
   }, []);
-  const board = useMemo(
-    () => buildBoard(orders, { settings, station, railMode, autoFireBufferMinutes, now }),
-    [orders, settings, station, railMode, autoFireBufferMinutes, now],
-  );
-  // `orders` is handed to the hook only so it can prune stale errors/undo
-  // offers for ids that have left the board (fix round 1 item 6) — it never
-  // drives a fetch itself.
+  // `orders` is handed to the hook so it can prune stale errors/undo offers for ids
+  // that have left the board (fix round 1 item 6) and lay a tap's reply over the
+  // list — it never drives a fetch itself.
   const kds = useUnifiedKds({ restaurantId, fetchOrders, station, orders });
+  const board = useMemo(
+    () => buildBoard(kds.boardOrders, { settings, station, railMode, autoFireBufferMinutes, now }),
+    [kds.boardOrders, settings, station, railMode, autoFireBufferMinutes, now],
+  );
   const boardRef = useRef(null);
   const gridRef = useRef(null);
   const measured = useBoardViewport(gridRef);
@@ -75,7 +80,7 @@ export default function UnifiedBoard({
   const errors = kds.errors;
   const layout = useMemo(
     () => computeBoardPages({
-      width: size.width, height: size.height,
+      width: size.width, height: size.height, measure: measureRowText,
       cards: board.cards.map((c) => pageCard(c, !!errors[c.order._id])),
     }),
     [size.width, size.height, board.cards, errors],
@@ -143,6 +148,8 @@ export default function UnifiedBoard({
   const goTo = (p) => setPage(Math.max(0, Math.min(lastPage, p)));
   const cardProps = (card) => ({
     card,
+    colors: settings?.ticketColors,
+    unpaidRing: settings?.unpaidRing === true,
     tracker: boardTracker,
     isScreen,
     pending: kds.pending[card.order._id],
@@ -177,7 +184,7 @@ export default function UnifiedBoard({
               {['All', ...board.stations].map((s) => (
                 <button key={s} type="button" role="tab" data-kds-nav={`tab:${s}`} aria-selected={station === s}
                   onClick={() => { setStation(s); setPage(0); }}
-                  className={`${TOP_BTN} ${station === s ? 'bg-gray-900 text-white' : 'bg-gray-100 text-gray-800'}`}>
+                  className={`${TOP_BTN} ${station === s ? 'bg-gray-900 text-white active:bg-gray-600' : 'bg-gray-100 text-gray-800 active:bg-gray-300'}`}>
                   {s}
                 </button>
               ))}
@@ -186,7 +193,7 @@ export default function UnifiedBoard({
           {fresh && (
             <PressButton tracker={boardTracker} isScreen={isScreen} id="page:new"
               onTap={() => goTo(fresh.page)}
-              className={`${TOP_BTN} bg-amber-500 text-gray-900`}>
+              className={`${TOP_BTN} bg-amber-500 text-gray-900 active:bg-amber-600`}>
               +{fresh.count} new · page {fresh.page + 1}
             </PressButton>
           )}
@@ -194,7 +201,7 @@ export default function UnifiedBoard({
             <PressButton tracker={boardTracker} isScreen={isScreen} id="page:prev"
               ignore={current === 0} aria-disabled={current === 0 ? 'true' : undefined}
               onTap={() => goTo(current - 1)}
-              className={PAGE_BTN}>
+              className={`${PAGE_BTN} ${current === 0 ? '' : PAGE_BTN_LIVE}`}>
               ◀ Prev
             </PressButton>
             <span className="whitespace-nowrap text-sm font-bold text-gray-900">
@@ -203,7 +210,7 @@ export default function UnifiedBoard({
             <PressButton tracker={boardTracker} isScreen={isScreen} id="page:next"
               ignore={current === lastPage} aria-disabled={current === lastPage ? 'true' : undefined}
               onTap={() => goTo(current + 1)}
-              className={PAGE_BTN}>
+              className={`${PAGE_BTN} ${current === lastPage ? '' : PAGE_BTN_LIVE}`}>
               Next ▶
             </PressButton>
           </div>
@@ -346,7 +353,7 @@ function FullTicket({ children, onClose, boardRef, id, isScreen }) {
       <div ref={ref} className="flex max-h-full w-full max-w-xl flex-col gap-2 overflow-y-auto">
         {children}
         <PressButton tracker={boardTracker} isScreen={isScreen} id="more:close" onTap={onClose}
-          className="min-h-[56px] w-full shrink-0 rounded-lg bg-white text-center text-lg font-bold text-gray-900 focus:outline-none focus-visible:ring-[6px] focus-visible:ring-primary-400">
+          className="min-h-[56px] w-full shrink-0 rounded-lg bg-white text-center text-lg font-bold text-gray-900 active:bg-gray-200 focus:outline-none focus-visible:ring-[6px] focus-visible:ring-primary-400">
           Close
         </PressButton>
       </div>
