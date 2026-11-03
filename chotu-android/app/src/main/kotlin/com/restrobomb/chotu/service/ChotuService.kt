@@ -105,6 +105,12 @@ class ChotuService : LifecycleService() {
         syncRoster()
     }
 
+    private var headsetButton: com.restrobomb.chotu.audio.HeadsetButton? = null
+    @Volatile private var pressedAt = 0L
+    /** From the press itself, before the player has started: the ack is not the person talking. */
+    @Volatile private var pressAckPlaying = false
+    private val pushToTalk = PushToTalk(waitMs = PRESS_WAIT_MS)
+
     private fun buildPipeline() {
         player = com.restrobomb.chotu.audio.Player(
             playClip = { tag ->
@@ -151,6 +157,9 @@ class ChotuService : LifecycleService() {
         identifySpeaker = { pcm, here -> identifyAmong(pcm, here) }
 
         startAudio()
+        // The wake word's fallback (#161). Android delivers these on the main thread and
+        // the capture belongs to the mic thread, so a press is only noted here.
+        headsetButton = com.restrobomb.chotu.audio.HeadsetButton(this) { pressedAt = System.currentTimeMillis() }
     }
 
     /** Which audio path voice arrives on right now — prints are compared like for like. */
@@ -178,6 +187,7 @@ class ChotuService : LifecycleService() {
         capturing = false
         captured.clear()
         beforeEnrol = state.takeUnless { it is ServiceState.Enrolling }
+        abandonCapture()
         enrolling = p to com.restrobomb.chotu.speaker.EnrolCollector()
         enrolDeadline = System.currentTimeMillis() + ENROL_TIMEOUT_MS
         updateState(ServiceState.Enrolling(p.name.ifBlank { "your" }, 0))
@@ -542,6 +552,13 @@ private fun startMic() {
 
     private fun onFrame(frame: FloatArray) {
         val now = System.currentTimeMillis()
+        // Taken first, so a press while enrolling or muted is dropped rather than firing
+        // when frames next reach here, long after anyone meant it.
+        val pressAt = pressedAt
+        if (pressAt != 0L) {
+            pressedAt = 0L
+            if (enrolling == null && now - pressAt < PRESS_STALE_MS) onHeadsetPress(now)
+        }
         enrolling?.let { (p, collector) ->
             // While a voiceprint is being recorded, nothing else listens: the
             // person is talking to enrol, not addressing Chotu.
@@ -591,9 +608,31 @@ private fun startMic() {
             return
         }
 
-        if (player?.isSpeaking == true) ttsDuringCapture = true
+        val chotuTalking = player?.isSpeaking == true || pressAckPlaying
+        if (chotuTalking) ttsDuringCapture = true
         frame.forEach { captured.add(it) }
         val rms = kotlin.math.sqrt(frame.sumOf { (it * it).toDouble() } / frame.size)
+        when (pushToTalk.onFrame(speech = rms >= SILENCE_RMS && !chotuTalking, nowMs = now)) {
+            PushToTalk.Frame.WAITING -> {
+                // Keep only a moment of lead-in, so the wait does not use up the time
+                // allowed for the speech itself.
+                val extra = captured.size - PRESS_LEAD_IN_SAMPLES
+                if (extra > 0) captured.subList(0, extra).clear()
+                return
+            }
+            PushToTalk.Frame.NOTHING_SAID -> {
+                android.util.Log.i(TAG, "headset press: nothing said, nothing sent")
+                capturing = false
+                captured.clear()
+                // The press was for one utterance that never came. Left armed, the next
+                // thing overheard would go to the order as if addressed to Chotu.
+                flow?.disarm()
+                return
+            }
+            // Armed here, not at the press, so the window is the same as after a wake word.
+            PushToTalk.Frame.STARTED -> flow?.onWake(now)
+            PushToTalk.Frame.NORMAL -> Unit
+        }
         quietFrames = if (rms < SILENCE_RMS) quietFrames + 1 else 0
 
         val tooLong = captured.size > MODEL_RATE * MAX_UTTERANCE_SEC
@@ -602,6 +641,31 @@ private fun startMic() {
             flow?.onSpeechEnd(captured.toFloatArray(), System.currentTimeMillis(), heardChotu = ttsDuringCapture)
             captured.clear()
         }
+    }
+
+    /** Runs on the mic thread. Same path as a wake word, plus waiting for the first word. */
+    private fun onHeadsetPress(now: Long) {
+        // Already listening, or the person muted Chotu: a press must not undo that.
+        if (capturing || state == ServiceState.Muted || !pushToTalk.press(now)) return
+        android.util.Log.i(TAG, "headset press: listening")
+        pushToTalk.startWaiting(now)
+        startCapture(emptyList())
+        // The screen is off and in a pocket: this is the only sign the press registered.
+        pressAckPlaying = true
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                player?.play(Whisper(mode = "device", lineId = "ack_ok"))
+            } finally {
+                pressAckPlaying = false
+            }
+        }
+    }
+
+    /** Mute, enrolment or stop cut a capture off: nothing it armed may outlive it. */
+    private fun abandonCapture() {
+        pushToTalk.cancel()
+        flow?.disarm()
+        capturing = false
     }
 
     private fun startCapture(preRoll: List<FloatArray>) {
@@ -664,6 +728,9 @@ private fun startMic() {
 
 
     private fun stopPipeline() {
+        headsetButton?.release(); headsetButton = null
+        pressedAt = 0L
+        abandonCapture()
         stopAudio()
         wake?.close(); wake = null
         presences.values.forEach { it.socket.disconnect() }
@@ -692,6 +759,7 @@ private fun startMic() {
             }
             ACTION_MUTE -> {
                 mic?.stop(); mic = null
+                abandonCapture()
                 updateState(ServiceState.Muted)
             }
             ACTION_UNMUTE -> {
@@ -769,6 +837,8 @@ private fun startMic() {
     }
 
     companion object {
+        private const val PRESS_WAIT_MS = 5_000L
+        private const val PRESS_STALE_MS = 1_000L
         private const val TURN_ROUTE_RETRY_MS = 5 * 60 * 1000L
         const val CHANNEL_ID = "chotu_status"
         const val NOTIFICATION_ID = 1001
@@ -793,6 +863,7 @@ private fun startMic() {
 
         private const val TAG = "ChotuService"
         private const val MODEL_RATE = 16000
+        private const val PRESS_LEAD_IN_SAMPLES = MODEL_RATE / 2
         /** Conservative until measured in a real kitchen; metrics.md's 0.30 is superseded. */
         private const val WAKE_THRESHOLD = 0.7f
         private const val SILENCE_RMS = 0.01
