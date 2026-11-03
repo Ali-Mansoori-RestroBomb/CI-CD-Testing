@@ -55,6 +55,7 @@ describe('flags.posVoiceSpine is the master switch for every voice route', () =>
     ['POS correction', () => post('/pos/voice/correction').send({ transcript: 'x', chosenItemId: 'y' })],
     ['KDS utterance', () => post('/kds/voice/utterance').set('Content-Type', 'audio/wav').send(wav)],
     ['KDS callout', () => post('/kds/voice/callout').send({ orderId: 'z' })],
+    ['spoken line', () => post('/floor/voice/speak').send({ text: 'Haan boss' })],
   ];
 
   for (const [name, call] of CALLS) {
