@@ -266,3 +266,13 @@ test('a spoken server reply rides through to onAction as `speak`', async () => {
   assert.equal(actions[0].speak, 'Yeh main nahi bata sakta.');
   assert.equal(actions[0].kind, 'refused');
 });
+
+test('"not heard" is said once, so noise cannot keep Chotu talking', async () => {
+  const notHeard = { transcript: '', kind: 'none', action: { action: 'clarify', reason: 'not_heard', text: 'phir boliye' } };
+  const { actions, utter } = setup({ requireWake: false, responses: [notHeard, notHeard, notHeard] });
+  await act(async () => { await Promise.resolve(); });
+  await act(async () => { await utter(); });
+  await act(async () => { await utter(); });
+  await act(async () => { await utter(); });
+  assert.equal(actions.length, 1);
+});

@@ -22,6 +22,8 @@ import { detectWake } from './posVoiceLogic.js';
 import { shouldSend } from './wakeGate.js';
 import { playEarcon } from './earcon.js';
 
+const NOT_HEARD_QUIET_MS = 20000;
+
 async function defaultCreateVad({ onSpeechEnd, onSpeechStart }) {
   const { MicVAD } = await import('@ricky0123/vad-web');
   const vad = await MicVAD.new({
@@ -82,6 +84,7 @@ export default function useSlingPosVoice({
   const wakeReadyRef = useRef(false); // is the on-device wake engine live? (else fallback)
   const mutedRef = useRef(false);
   const ttsAtStartRef = useRef(false); // was Sling talking when this utterance began?
+  const lastNotHeardRef = useRef(0);
   const spokenAtStartRef = useRef(''); // …and saying what (to recognise its own echo)
   // Biometric on → the on-device fire is PROBATIONARY (permits the send, opens no session);
   // the session opens only after verifySpeaker confirms an enrolled voice, so a stranger's
@@ -190,6 +193,14 @@ console.debug('[sling-voice] result:', res?.transcript, res?.action);
       // A server-draft turn was applied and spoken on the server's say: nothing left
       // for a screen to do, and a screen acting on it would do it twice.
       if (res.kind === 'turn') return;
+      // Nothing usable heard. Say so once: in a loud kitchen every clatter is speech-length,
+      // and answering each one keeps Chotu talking and the conversation open indefinitely.
+      if (res.action?.reason === 'not_heard') {
+        if (Date.now() - lastNotHeardRef.current < NOT_HEARD_QUIET_MS) return;
+        lastNotHeardRef.current = Date.now();
+        onAction({ action: res.action, transcript: res.transcript, kind: res.kind });
+        return;
+      }
       // An understood command keeps the conversation open without re-waking.
       if (res.action?.action && res.action.action !== 'none') refreshAttention();
       onAction({ action: res.action, transcript: res.transcript, kind: res.kind, question: res.question, speak: res.speak });

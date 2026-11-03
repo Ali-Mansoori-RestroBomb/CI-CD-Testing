@@ -120,3 +120,19 @@ describe('askAnswer detail (#267)', () => {
     assert.equal(await say('galla mein kitna cash hai', { domain: 'money', kind: 'fact' }), null);
   });
 });
+
+describe('askAnswer detail stays in its lane', () => {
+  const a = makeAskAnswerer({
+    salesFor: async () => ({ revenue: 100, orders: 5, aov: 20, topItems: [{ name: 'Cappuccino', qty: 3 }], byPayment: {}, pipeline: {} }),
+    suggestFor: async () => null, parseMenuAsk: () => [], waitFor: async () => null,
+  });
+  it('the orders domain does not reach top sellers, which are a sales report', async () => {
+    assert.equal(await a.answer({ restaurantId: 'r1', ask: { domain: 'orders', kind: 'fact' }, transcript: 'sabse zyada order kya hai' }), null);
+  });
+  it('the sales domain does', async () => {
+    assert.match(await a.answer({ restaurantId: 'r1', ask: { domain: 'sales', kind: 'fact' }, transcript: 'aaj sabse zyada kya bika' }), /Cappuccino/);
+  });
+  it('another period is not answered with today', async () => {
+    assert.equal(await a.answer({ restaurantId: 'r1', ask: { domain: 'orders', kind: 'fact' }, transcript: 'do din pehle kitne order the' }), null);
+  });
+});

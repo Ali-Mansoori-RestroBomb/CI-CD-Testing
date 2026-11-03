@@ -46,6 +46,9 @@ export function decideGlobalVoice({ role, canAsk = false, action = null, kind, t
   if (!action) return { type: 'none' };
   if (action.action === 'wake_only') return { type: 'speak', text: LINES.wake, earcon: true };
 
+  // Whoever was talking. Above the kitchen rules, which would otherwise leave a chef in silence.
+  if (action.action === 'clarify' && action.reason === 'not_heard' && action.text) return { type: 'speak', text: action.text };
+
   if (kitchen) {
     // A chef is never sent to Fast POS. "None" with a reason that is not a
     // miss means the grammar understood a ticket command — point at the board.

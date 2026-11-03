@@ -25,6 +25,17 @@ describe('normalizeRestaurantSpeech (#267)', () => {
     assert.equal(n('parsal kar do'), 'parcel kar do');
   });
 
+  it('leaves Hindi "to" alone: "table to kholo" is not table 2', () => {
+    assert.equal(n('table to kholo'), 'table to kholo');
+    assert.equal(n('table too kholo'), 'table too kholo');
+  });
+
+  it('"table for two" is a party, not table 4', () => {
+    assert.equal(n('table for two'), 'table for two');
+    assert.equal(n('table for 4 log'), 'table for 4 log');
+    assert.equal(n('table for ka total'), 'table 4 ka total');
+  });
+
   it('never turns a quantity into a punch', () => {
     assert.equal(n('roti panch kar do'), 'roti panch kar do');
   });

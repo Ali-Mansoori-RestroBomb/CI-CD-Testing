@@ -56,7 +56,7 @@ export function partySizeIn(transcript) {
 // Anything that compares ("kal se zyada"), reaches back further ("pichhle hafte"), or is
 // about the cash drawer rather than takings stays unanswered — a wrong number is worse.
 const COMPARISON = /\bse (zyada|jyada|kam)\b|\b(compare|comparison|vs|versus|mukable|mukabla)\b/;
-const OTHER_PERIOD = /\b(pichhle|pichle|pichla|last|parso|parson|agle|next)\b/;
+const OTHER_PERIOD = /\b(pichhle|pichle|pichla|last|parso|parson|agle|next|pehle|pahle|beete|guzre|ago)\b/;
 const DRAWER = /\b(register|drawer|galla|gallah|tijori)\b/;
 const TOP_ITEMS = /\b(sabse zyada|sabse jyada|sabse jada|top|best ?seller|most)\b/;
 const PAYMENT = /\b(cash|upi|card|online)\b/;
@@ -91,6 +91,9 @@ export function makeAskAnswerer({ salesFor, suggestFor, parseMenuAsk, waitFor })
     if (!period) return null;
     const s = await salesFor(restaurantId, period.preset);
     if (!s) return null;
+    // What sells best is a sales report, so the orders domain does not reach it: asked as
+    // "sabse zyada order kya hai", a captain would hear what the app shows only in Reports.
+    if (wantsTop && !money) return null;
     if (wantsTop) {
       const top = (s.topItems || []).slice(0, 3);
       if (!top.length) return `${period.say} abhi tak kuch nahi bika.`;

@@ -109,3 +109,8 @@ test('#267 a table read answered by the server is spoken off the POS', () => {
     { type: 'speak', text: 'Table 4 ka bill ₹540 hai.' },
   );
 });
+
+test('not heard is said aloud to a chef too', () => {
+  const action = { action: 'clarify', reason: 'not_heard', text: 'phir boliye' };
+  assert.deepEqual(decideGlobalVoice({ role: 'kitchen', action }), { type: 'speak', text: 'phir boliye' });
+});
