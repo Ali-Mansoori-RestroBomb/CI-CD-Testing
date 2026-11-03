@@ -8,6 +8,48 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
+/** How one spoken turn went, under contract C1: the server applied it, or it did not. */
+sealed class TurnResult {
+    /** Applied. The phone's only job left is to say these lines. */
+    data class Spoken(
+        val whispers: List<Whisper>,
+        val transcript: String? = null,
+        val guestWindow: Pair<Int, Int>? = null,
+        /** The server says the guest mic must stop. Never worked out from the lines, which TTS failure can swap. */
+        val guestWindowClosed: Boolean = false,
+    ) : TurnResult()
+
+    /** This store does not use the server draft: fall back to the utterance route. */
+    object DraftOff : TurnResult()
+
+    /** flags.posVoiceSpine is off: no voice at all for this store. */
+    object VoiceOff : TurnResult()
+
+    /** It did not go through, and the captain needs to hear that. */
+    object Failed : TurnResult()
+}
+
+/** Pure, so what each answer from the server means is testable. */
+fun turnResultOf(status: Int, body: String?): TurnResult {
+    val json = try { body?.let { JSONObject(it) } } catch (_: Exception) { null }
+    if (status in 200..299) {
+        if (json == null) return TurnResult.Failed
+        val speak = json.optJSONArray("speak")
+        val whispers = (0 until (speak?.length() ?: 0)).mapNotNull { i -> speak?.optJSONObject(i)?.let(::whisperFrom) }
+        return TurnResult.Spoken(
+            whispers = whispers,
+            transcript = json.optString("transcript").takeIf { it.isNotEmpty() && it != "null" },
+            guestWindow = guestWindowOf(json),
+            guestWindowClosed = json.optBoolean("guestWindowClosed", false),
+        )
+    }
+    return when (json?.optString("code")) {
+        "VOICE_SPINE_OFF" -> TurnResult.VoiceOff
+        "C1_FLAG_OFF" -> TurnResult.DraftOff
+        else -> TurnResult.Failed
+    }
+}
+
 /** What the server decided the utterance meant. */
 data class VoiceAction(
     val action: String,
@@ -65,6 +107,47 @@ class UtterancePoster(
         } finally {
             conn.disconnect()
         }
+    }
+
+    /**
+     * The pocket case (#166, contract C1): send the sound, say what comes back. Nothing
+     * here touches the WebView, so it keeps working with the screen locked.
+     *
+     * Retried once on a dropped link with the SAME turn id, which the server replays
+     * rather than applies: a doubled "punch kar do" must not be two orders.
+     */
+    fun postTurn(pcm: FloatArray, deviceId: String, turnId: String = java.util.UUID.randomUUID().toString()): TurnResult {
+        val cookie = sessionCookie() ?: run {
+            Log.w(TAG, "not signed in on the dashboard — turn dropped")
+            return TurnResult.Failed
+        }
+        val wav = encodeWav(pcm, MODEL_SAMPLE_RATE)
+        repeat(2) { attempt ->
+            val url = URL("$baseUrl/api/v1/restaurants/$restaurantId/pos/voice/turn")
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = timeoutMs
+                readTimeout = timeoutMs
+                setRequestProperty("Content-Type", "audio/wav")
+                setRequestProperty("Cookie", sessionCookieHeader(cookie))
+                setRequestProperty("x-chotu-device-id", deviceId)
+                setRequestProperty("x-chotu-turn-id", turnId)
+            }
+            try {
+                conn.outputStream.use { it.write(wav) }
+                val status = conn.responseCode
+                val stream = if (status in 200..299) conn.inputStream else conn.errorStream
+                val body = stream?.bufferedReader()?.use { it.readText() }
+                if (status !in 200..299) Log.w(TAG, "turn rejected: HTTP $status")
+                return turnResultOf(status, body)
+            } catch (e: Exception) {
+                Log.w(TAG, "turn post failed (attempt ${attempt + 1}): ${e.message}")
+            } finally {
+                conn.disconnect()
+            }
+        }
+        return TurnResult.Failed
     }
 
     /**

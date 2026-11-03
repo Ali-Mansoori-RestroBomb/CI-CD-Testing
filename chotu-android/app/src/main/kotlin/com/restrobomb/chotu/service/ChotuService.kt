@@ -387,7 +387,42 @@ class ChotuService : LifecycleService() {
             sessionCookie = { cookieFor(speaker) },
             restaurantId = speaker.restaurantId,
         )
+        // Stores on the server draft work with the screen locked. Others answer that they
+        // are not, and the phone asks again later in case the store has been switched over.
+        if (System.currentTimeMillis() >= turnRouteRetryAt) {
+            when (val result = poster.postTurn(pcm, config.deviceId)) {
+                is TurnResult.Spoken -> { applyTurn(result, speaker); return }
+                TurnResult.VoiceOff -> { onVoiceOff(); return }
+                TurnResult.Failed -> {
+                    // It may not have gone through: silence would read as "done".
+                    player?.play(Whisper(mode = "device", lineId = "ack_not_understood"))
+                    return
+                }
+                TurnResult.DraftOff -> turnRouteRetryAt = System.currentTimeMillis() + TURN_ROUTE_RETRY_MS
+            }
+        }
         applyAction(poster.post(pcm), speaker)
+    }
+
+    /** When to next try the server draft on a store that said it does not use it. */
+    @Volatile private var turnRouteRetryAt = 0L
+
+    private fun applyTurn(result: TurnResult.Spoken, speaker: com.restrobomb.chotu.data.Person) {
+        android.util.Log.i(TAG, "turn: ${result.whispers.map { it.lineId }}")
+        result.guestWindow?.let { (table, maxSec) ->
+            guestWindow.open(table, speaker.staffId, System.currentTimeMillis(), maxSec)
+        }
+        if (result.guestWindowClosed) guestWindow.close()
+        result.whispers.forEach { onWhisperFor(speaker, it) }
+    }
+
+    /** The store's voice master switch is off: stop listening, and say why on the notification. */
+    private fun onVoiceOff() {
+        android.util.Log.i(TAG, "voice is off for this store — stopping")
+        lifecycleScope.launch(Dispatchers.Main) {
+            stopPipeline()
+            updateState(ServiceState.Failed("Voice is off for this store. Ask the owner to turn it on."))
+        }
     }
 
     /**
@@ -646,7 +681,7 @@ private fun startMic() {
         action: VoiceAction?,
         speaker: com.restrobomb.chotu.data.Person? = null,
     ) {
-        android.util.Log.i(TAG, "action=${action?.action} transcript=${action?.transcript}")
+        android.util.Log.i(TAG, "action=${action?.action}")
         if (action == null) return
 
         // F6 (#176): manage the guest window for table and floor actions.
@@ -804,6 +839,7 @@ private fun startMic() {
     companion object {
         private const val PRESS_WAIT_MS = 5_000L
         private const val PRESS_STALE_MS = 1_000L
+        private const val TURN_ROUTE_RETRY_MS = 5 * 60 * 1000L
         const val CHANNEL_ID = "chotu_status"
         const val NOTIFICATION_ID = 1001
         const val ACTION_START = "com.restrobomb.chotu.START"

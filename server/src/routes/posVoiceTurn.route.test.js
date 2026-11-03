@@ -194,6 +194,51 @@ describe('POST /restaurants/:rid/pos/voice/turn', () => {
     assert.equal(orders[1].items[0].name, 'Naan');
   });
 
+  describe('the guest mic is told to stop outright, keyless as TTS-down is', () => {
+    test('a cancel closes it, though the line goes out as a generic clip', async () => {
+      await turn('table number char chalu kar do');
+      await turn('paneer tikka');
+      await turn('poora order cancel karo'); // Chotu asks first: there is food on it.
+      const res = await turn('haan');
+      assert.equal(res.status, 200);
+      assert.ok(res.body.speak.every((w) => w.lineId !== 'draft_cancelled'), 'keyless: swapped for a bundled clip');
+      assert.equal(res.body.guestWindowClosed, true);
+    });
+
+    test('a punch closes it', async () => {
+      await turn('table number char chalu kar do');
+      await turn('paneer tikka');
+      assert.equal((await turn('punch kar do')).body.guestWindowClosed, true);
+    });
+
+    test('a table opened with no guest assist closes any earlier one', async () => {
+      assert.equal((await turn('table number char chalu kar do')).body.guestWindowClosed, true);
+    });
+
+    test('a table opened with guest assist opens one instead', async () => {
+      await Restaurant.updateOne({ _id: restaurant._id }, { $set: { 'flags.posVoiceGuestAssist': true } });
+      const res = await turn('table number char chalu kar do');
+      assert.ok(res.body.guestWindow);
+      assert.equal(res.body.guestWindowClosed, undefined);
+    });
+
+    test('one sentence that opens the table and punches it does not open a mic for a finished order', async () => {
+      await Restaurant.updateOne({ _id: restaurant._id }, { $set: { 'flags.posVoiceGuestAssist': true } });
+      await turn('table number char chalu kar do');
+      await turn('paneer tikka');
+      const res = await turn('table 4 pe punch kar do');
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+      assert.equal(await Order.countDocuments({ restaurantId: restaurant._id }), 1, 'it did punch');
+      assert.equal(res.body.guestWindow, undefined);
+      assert.equal(res.body.guestWindowClosed, true);
+    });
+
+    test('taking the order leaves it open', async () => {
+      await turn('table number char chalu kar do');
+      assert.equal((await turn('paneer tikka')).body.guestWindowClosed, undefined);
+    });
+  });
+
   test('done when: four spoken turns make one correct order, with one ack per line', async () => {
     const lines = [];
     for (const t of ['table number char chalu kar do', 'paneer tikka', 'char naan', 'punch kar do']) {
