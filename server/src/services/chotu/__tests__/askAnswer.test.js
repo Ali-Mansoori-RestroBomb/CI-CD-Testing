@@ -79,3 +79,44 @@ describe('askAnswer', () => {
     assert.equal(partySizeIn('kitna wait hai'), null);
   });
 });
+
+// ── #267: the narrower business questions, answered directly ────────────────
+describe('askAnswer detail (#267)', () => {
+  const summary = {
+    revenue: 12340, orders: 45, aov: 274.22,
+    byPayment: { cash: { orders: 20, revenue: 5000 }, upi: { orders: 25, revenue: 7340 }, card: { orders: 0, revenue: 0 } },
+    topItems: [{ name: 'Cappuccino', qty: 30 }, { name: 'Sandwich', qty: 12 }, { name: 'Brownie', qty: 9 }],
+    pipeline: { received: 2, preparing: 1, ready: 0 },
+  };
+  const a = () => answerer({ salesFor: async () => summary });
+  const say = (t, ask) => a().answer({ restaurantId: 'r1', ask, transcript: t });
+
+  it('names the top sellers', async () => {
+    assert.equal(await say('Aaj sabse zyada kya bika?', { domain: 'sales', kind: 'fact' }),
+      'Aaj sabse zyada Cappuccino bika, 30 plate, phir Sandwich aur Brownie.');
+  });
+
+  it('reads one tender', async () => {
+    assert.equal(await say('aaj cash kitna aaya', { domain: 'sales', kind: 'fact' }), 'Aaj cash mein ₹5,000 aaya, 20 bill.');
+    assert.equal(await say('UPI se kitna mila', { domain: 'money', kind: 'fact' }), 'Aaj UPI mein ₹7,340 aaya, 25 bill.');
+  });
+
+  it('says a tender with nothing in it took nothing', async () => {
+    assert.equal(await say('card se kitna aaya', { domain: 'money', kind: 'fact' }), 'Aaj card mein koi payment nahi aaya.');
+  });
+
+  it('counts orders without any money in it', async () => {
+    assert.equal(await say('aaj kitne order aaye', { domain: 'orders', kind: 'fact' }),
+      'Aaj abhi tak 45 order settle hue. Abhi 3 kitchen mein hain.');
+  });
+
+  it('gives the average bill', async () => {
+    assert.equal(await say('average bill kitna hai', { domain: 'money', kind: 'fact' }), 'Aaj average bill ₹274 hai, 45 order par.');
+  });
+
+  it('still refuses comparisons, older periods and the cash drawer', async () => {
+    assert.equal(await say('kal se zyada cash aaya kya', { domain: 'sales', kind: 'fact' }), null);
+    assert.equal(await say('pichhle hafte sabse zyada kya bika', { domain: 'sales', kind: 'fact' }), null);
+    assert.equal(await say('galla mein kitna cash hai', { domain: 'money', kind: 'fact' }), null);
+  });
+});

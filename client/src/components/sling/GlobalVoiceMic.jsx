@@ -12,7 +12,8 @@
 // Order commands with no table context off-POS get a spoken nudge to open a table.
 import { useCallback, useEffect, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import useSlingPosVoice from '../../pages/owner/voice/useSlingPosVoice.js';
+import axios from '../../api/axiosInstance.js';
+import useSlingPosVoice, { utteranceHeaders } from '../../pages/owner/voice/useSlingPosVoice.js';
 import { resolveWakeConfig } from '../../pages/owner/voice/wakeConfig.js';
 import { wakeEngineFor } from '../../pages/owner/voice/wakeWord.js';
 import { createEmbedder, verifyOwner } from '../../pages/owner/voice/speakerEmbed.js';
@@ -25,6 +26,15 @@ import { voiceAgentOn } from '../../pages/owner/voice/voiceGate.js';
 import { serverDraftOn, postTurn } from '../../pages/owner/voice/serverDraft.js';
 
 const FAST_POS_PATH = '/qsr-pos';
+
+// Same endpoint the POS mic posts to, marked as coming from off the POS: with no cart
+// on screen, "total kitna hua" is answered from the floor instead of redirected (#267).
+async function postOffPosUtterance(restaurantId, wavBlob, opts) {
+  const { data } = await axios.post(`/restaurants/${restaurantId}/pos/voice/utterance`, wavBlob, {
+    headers: { ...utteranceHeaders(opts), 'x-chotu-context': 'off_pos' },
+  });
+  return data;
+}
 export const voiceFlagKey = (rid) => `sling_voice_on:${rid}`;
 export const pendingOpenKey = (rid) => `sling_pending_open:${rid}`;
 
@@ -133,7 +143,7 @@ export default function GlobalVoiceMic({ restaurant, onQuestion, canAsk = false 
     autoStart: persistedOn && !onFastPos,
     createWakeEngine: wakeFactory,
     verifySpeaker,
-    ...(serverDraftOn(restaurant) ? { postUtterance: postTurn } : {}),
+    postUtterance: serverDraftOn(restaurant) ? postTurn : postOffPosUtterance,
   });
 
   // #265 RDY-01: the kitchen marked an order ready — Chotu tells the captain who

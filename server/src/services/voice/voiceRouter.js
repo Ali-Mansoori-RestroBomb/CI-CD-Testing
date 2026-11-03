@@ -15,6 +15,7 @@
 import { parseAvailability } from './commandGrammar.js';
 import { parseOrderStatusQuery } from './orderStatusAnswer.js';
 import { matchCommand } from './commandGrammar.js';
+import { parseTableReadQuery } from './tableTab.js';
 
 const WAKE_WORDS = ['sling', 'shling', 'sting', 'slink']; // wake word + common ASR near-misses
 
@@ -65,6 +66,14 @@ export function routeUtterance(transcript, { surface = 'kitchen' } = {}) {
   // meanings, and the wrong one opens a cart.
   const availability = parseAvailability(text);
   if (availability) return { kind: 'availability', status: availability.status };
+
+  // "table 4 ka total kitna hai" / "table 4 pe kya order hai" — a READ of one table's
+  // bill (#267). Ahead of the status check, which would otherwise take "kitna" as
+  // "how long" and answer with a cooking time.
+  if (surface === 'floor') {
+    const read = parseTableReadQuery(text);
+    if (read) return { kind: 'command', intent: read.want === 'total' ? 'query_total' : 'query_order', table: read.tableNumber };
+  }
 
   const statusQuery = parseOrderStatusQuery(text);
   if (statusQuery) return { kind: 'order_status', tableNumber: statusQuery.tableNumber };

@@ -51,10 +51,77 @@ export function partySizeIn(transcript) {
   return WORD_NUMBERS[m[1]] ?? null;
 }
 
+// #267 (improve 3): the narrower business questions a manager actually asks on the floor.
+// Each reads the same Today-report rollup as the whole-store figure, for one period.
+// Anything that compares ("kal se zyada"), reaches back further ("pichhle hafte"), or is
+// about the cash drawer rather than takings stays unanswered — a wrong number is worse.
+const COMPARISON = /\bse (zyada|jyada|kam)\b|\b(compare|comparison|vs|versus|mukable|mukabla)\b/;
+const OTHER_PERIOD = /\b(pichhle|pichle|pichla|last|parso|parson|agle|next)\b/;
+const DRAWER = /\b(register|drawer|galla|gallah|tijori)\b/;
+const TOP_ITEMS = /\b(sabse zyada|sabse jyada|sabse jada|top|best ?seller|most)\b/;
+const PAYMENT = /\b(cash|upi|card|online)\b/;
+const ORDER_COUNT = /\b(kitne|kitna|kitni|how many)\b.*\b(order|orders|bill|bills)\b|\b(order|orders|bill|bills)\b.*\b(kitne|kitna|kitni)\b/;
+const AVERAGE = /\b(average|avg|aov|ausat)\b/;
+
+/** The one period a question means; null when it reaches somewhere this does not answer. */
+export function askPeriod(transcript) {
+  const t = normalize(transcript);
+  if (OTHER_PERIOD.test(t) || COMPARISON.test(t)) return null;
+  if (/\b(kal|yesterday)\b/.test(t)) return { preset: 'yesterday', say: 'Kal' };
+  if (/\b(hafte|hafta|week)\b/.test(t)) return { preset: 'this_week', say: 'Is hafte' };
+  if (/\b(mahine|mahina|month)\b/.test(t)) return { preset: 'this_month', say: 'Is mahine' };
+  return { preset: 'today', say: 'Aaj' };
+}
+
+const PAY_LABEL = { cash: 'cash', upi: 'UPI', card: 'card', online: 'online' };
+
 const RECIPE = /\b(recipe|recipes|ingredient|ingredients)\b|\bkaise ban|\bkya kya daal/;
 
 export function makeAskAnswerer({ salesFor, suggestFor, parseMenuAsk, waitFor }) {
+  /** Top dishes, a tender's takings, the order count or the average bill — or null. */
+  async function detail(restaurantId, transcript, { money }) {
+    const t = normalize(transcript);
+    if (DRAWER.test(t)) return null;
+    const wantsTop = TOP_ITEMS.test(t);
+    const tender = (t.match(PAYMENT) || [])[1];
+    const wantsCount = ORDER_COUNT.test(t);
+    const wantsAvg = AVERAGE.test(t);
+    if (!wantsTop && !tender && !wantsCount && !wantsAvg) return null;
+    const period = askPeriod(transcript);
+    if (!period) return null;
+    const s = await salesFor(restaurantId, period.preset);
+    if (!s) return null;
+    if (wantsTop) {
+      const top = (s.topItems || []).slice(0, 3);
+      if (!top.length) return `${period.say} abhi tak kuch nahi bika.`;
+      const [first, ...rest] = top;
+      const tail = rest.length ? `, phir ${rest.map((i) => i.name).join(' aur ')}` : '';
+      return `${period.say} sabse zyada ${first.name} bika, ${first.qty} plate${tail}.`;
+    }
+    // Takings by tender and the average bill are money; an order count is not.
+    if (tender && money) {
+      const row = s.byPayment?.[tender] || { orders: 0, revenue: 0 };
+      if (!row.orders) return `${period.say} ${PAY_LABEL[tender]} mein koi payment nahi aaya.`;
+      return `${period.say} ${PAY_LABEL[tender]} mein ${rupees(row.revenue)} aaya, ${row.orders} bill.`;
+    }
+    if (wantsAvg && money) {
+      if (!s.orders) return `${period.say} abhi tak koi bill settle nahi hua.`;
+      return `${period.say} average bill ${rupees(s.aov ?? s.revenue / s.orders)} hai, ${s.orders} order par.`;
+    }
+    if (wantsCount) {
+      const soFar = period.preset === 'today' ? ' abhi tak' : '';
+      const live = s.pipeline && period.preset === 'today'
+        ? (s.pipeline.received || 0) + (s.pipeline.preparing || 0)
+        : 0;
+      const kitchen = live ? ` Abhi ${live} kitchen mein hain.` : '';
+      return `${period.say}${soFar} ${s.orders || 0} order settle hue.${kitchen}`;
+    }
+    return null;
+  }
+
   async function sales(restaurantId, transcript) {
+    const narrow = await detail(restaurantId, transcript, { money: true });
+    if (narrow) return narrow;
     const period = salesPeriod(transcript);
     if (!period) return null;
     const { revenue, orders } = await salesFor(restaurantId, period.preset);
@@ -89,6 +156,8 @@ export function makeAskAnswerer({ salesFor, suggestFor, parseMenuAsk, waitFor })
   async function answer({ restaurantId, ask, transcript }) {
     if (ask.kind === 'advice') return null;
     if (ask.domain === 'sales') return sales(restaurantId, transcript);
+    if (ask.domain === 'money' && ask.topic !== 'walkaway') return detail(restaurantId, transcript, { money: true });
+    if (ask.domain === 'orders') return detail(restaurantId, transcript, { money: false });
     if (ask.domain === 'menu') return menu(restaurantId, transcript);
     if (ask.domain === 'tables' && ask.topic === 'wait') return wait(restaurantId, transcript);
     return null;

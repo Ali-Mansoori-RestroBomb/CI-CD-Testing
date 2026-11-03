@@ -78,4 +78,51 @@ class PlayerTest {
         assertTrue(duringPlayback)
         assertFalse("must clear once the line finishes", p.isSpeaking)
     }
+
+    // ── #267 barge-in ─────────────────────────────────────────────────────────
+
+    @Test
+    fun aBargeInStopsTheLineAndDropsEverythingQueuedBehindIt() {
+        val played = mutableListOf<String>()
+        var stops = 0
+        lateinit var p: Player
+        p = Player(
+            playClip = { tag ->
+                played.add(tag)
+                if (tag == "asset:ask_item_ready") {
+                    // While this line plays, two more arrive, then the captain cuts in.
+                    p.play(Whisper("device", "ack_ok"))
+                    p.play(Whisper("device", "escalate_no_answer"))
+                    assertTrue(p.interrupt())
+                }
+            },
+            hasAsset = { true },
+            stopClip = { stops++ },
+        )
+        p.play(Whisper("device", "ask_item_ready"))
+        assertEquals(listOf("asset:ask_item_ready"), played)
+        assertEquals(1, stops)
+        assertFalse(p.isSpeaking)
+    }
+
+    @Test
+    fun interruptingSilenceIsANoOp() {
+        var stops = 0
+        val p = Player(playClip = {}, hasAsset = { true }, stopClip = { stops++ })
+        assertFalse(p.interrupt())
+        assertEquals(0, stops)
+    }
+
+    @Test
+    fun chotuSpeaksAgainAfterABargeIn() {
+        val played = mutableListOf<String>()
+        lateinit var p: Player
+        p = Player(
+            playClip = { tag -> played.add(tag); if (tag == "asset:ask_item_ready") p.interrupt() },
+            hasAsset = { true },
+        )
+        p.play(Whisper("device", "ask_item_ready"))
+        p.play(Whisper("device", "ack_ok"))
+        assertEquals(listOf("asset:ask_item_ready", "asset:ack_ok"), played)
+    }
 }

@@ -12,7 +12,8 @@ import { numberFromSpeech } from '../../pages/owner/voice/posVoiceLogic.js';
 export const LINES = Object.freeze({
   wake: 'Haan boliye',
   openTableFirst: 'Pehle table kholo — boliye: table chaar ka order le',
-  onFastPos: 'Ye Fast POS pe dikhta hai — table kholiye',
+  // #267: only reached if the server had nothing to read. Ask which table; no other screen.
+  whichTable: 'Kaunsa table? Boliye — table chaar ka total kitna hai',
   kitchenUseBoard: 'Kitchen screen pe ticket ka DONE dabaiye',
   cannotAskHere: 'Yeh main yahan nahi bata sakta.',
 });
@@ -42,6 +43,8 @@ export function decideGlobalVoice({ role, canAsk = false, action = null, kind, t
   }
   if (!action) return { type: 'none' };
   if (action.action === 'wake_only') return { type: 'speak', text: LINES.wake, earcon: true };
+  // #267: Chotu did not catch it, whoever was talking. Say so and ask again.
+  if (action.action === 'clarify' && action.reason === 'not_heard' && action.text) return { type: 'speak', text: action.text };
 
   if (kitchen) {
     // A chef is never sent to Fast POS. "None" with a reason that is not a
@@ -54,7 +57,7 @@ export function decideGlobalVoice({ role, canAsk = false, action = null, kind, t
   switch (action.action) {
     case 'open_table': return { type: 'open_table', table: action.table, then: action.then || null };
     case 'open_counter': return { type: 'open_counter' };
-    case 'speak_total': case 'speak_order': return { type: 'speak', text: LINES.onFastPos };
+    case 'speak_total': case 'speak_order': return { type: 'speak', text: LINES.whichTable };
     default:
       if (ORDERISH.has(action.action)) return { type: 'speak', text: LINES.openTableFirst };
       // A question, however it is worded, is not a table number.
