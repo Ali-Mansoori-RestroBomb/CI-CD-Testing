@@ -18,7 +18,8 @@
  */
 import { useState, useEffect } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import { getKioskSettings, updateKioskSettings, uploadKioskBackground } from '../../../../api/kiosk.js';
+import { getKioskSettings, updateKioskSettings } from '../../../../api/kiosk.js';
+import { uploadImage } from '../../../../api/uploadImage.js';
 
 const IconCopy = (
   <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" width="16" height="16" aria-hidden="true">
@@ -127,18 +128,13 @@ export default function KioskSettingsSection({ restaurant, notify }) {
     if (!file) return;
     setUploadingBg(true);
     try {
-      const dataUrl = await new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(reader.result);
-        reader.onerror = () => reject(new Error('Could not read that file'));
-        reader.readAsDataURL(file);
-      });
-      const url = await uploadKioskBackground(dataUrl);
+      const url = await uploadImage(file);
       const { kiosk: updated } = await updateKioskSettings(rid, { backgroundImageUrl: url });
       setKiosk(updated);
       notify?.('success', 'Background image saved');
     } catch (err) {
-      notify?.('error', err?.response?.data?.error || 'Upload failed');
+      // uploadImage's message says why; a failed settings save carries the server's.
+      notify?.('error', err?.response?.data?.error || err?.message || 'Upload failed');
     } finally {
       setUploadingBg(false);
     }
