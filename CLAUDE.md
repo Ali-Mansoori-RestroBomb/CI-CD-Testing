@@ -73,6 +73,7 @@ Requires `.env.e2e` in `e2e/` with `E2E_BASE_URL_DASHBOARD`, `E2E_BASE_URL_PWA`,
 - `CLAUDE_API_KEY` — Anthropic SDK for AI mood/chat/digest (Growth+ features)
 - `CLAUDE_DAILY_MAX_CALLS` — optional in-memory daily cap on Claude API calls
 - `BRAIN_URL` — Sling brain service URL (default `http://127.0.0.1:8080`)
+- `WHATSAPP_AUTH_KEY_ROWS` — WhatsApp instances whose signal keys live in `WhatsappAuthKey` rows: `all` or a comma list of instance keys (`platform`, `restaurant_<id>`). Unset, keys stay on `WhatsappAuthState.keys`, and each key change rewrites that record (up to 7.7 MB) into the oplog, which was most of the Atlas disk. Listing an instance moves its keys on next link, keeping the old copy; removing it moves the newest keys back. Change with `pm2 reload <app> --update-env`.
 - `PAYMENT_ENCRYPTION_KEY` — **64-char hex (32 bytes)** AES-256-GCM key for secrets-at-rest. Used by Dyno token-in-path auth, payment-gateway credentials, superadmin token rotation. Generate: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`
 - `PRINT_AGENT_{WINDOWS|ANDROID}_{VERSION|URL}` — drives `GET /print-agent/version`
 - `PUBLIC_API_BASE_URL` / `API_BASE_URL` — embedded in pairing QR payload (falls back to `https://api.restrobomb.com`)
