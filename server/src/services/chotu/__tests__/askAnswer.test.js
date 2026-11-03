@@ -66,6 +66,13 @@ describe('askAnswer', () => {
     assert.equal(salesPeriod('is mahine ki bikri').preset, 'this_month');
   });
 
+  it('does not answer a narrower question with the whole-store figure', () => {
+    for (const t of [
+      'pichhle hafte ka sale', 'last month ka sale', 'parso ka sale', 'kal se zyada bika kya',
+      'paneer tikka kitna bika', 'aaj kitni chai biki', 'aaj cash kitna aaya',
+    ]) assert.equal(salesPeriod(t), null, t);
+  });
+
   it('reads a party size in digits or words', () => {
     assert.equal(partySizeIn('4 log ke liye'), 4);
     assert.equal(partySizeIn('chaar log ke liye'), 4);

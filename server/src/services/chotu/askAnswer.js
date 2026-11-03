@@ -19,10 +19,24 @@ function normalize(text) {
   return String(text || '').toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
 }
 
-/** Which period the question means. Null when it compares two, which is not a lookup. */
+// The words of a plain "how much did the whole store sell" question. Anything else in
+// the sentence narrows it to something this figure does not answer: a dish ("paneer
+// tikka kitna bika"), a tender ("aaj cash kitna aaya"), another period ("pichhle hafte",
+// "parso", "last month"), a comparison ("kal se zyada").
+const WHOLE_STORE_WORDS = new Set([
+  'aaj', 'kal', 'today', 'yesterday', 'is', 'this', 'hafte', 'hafta', 'week', 'mahine', 'mahina', 'month',
+  'ka', 'ki', 'ke', 'mein', 'me', 'hamara', 'hamari', 'apna', 'apni', 'abhi', 'ab', 'tak',
+  'kitna', 'kitni', 'kitne', 'kya', 'how', 'much', 'what', 'hua', 'hui', 'hue', 'hai', 'tha', 'thi', 'was', 'bana', 'aaya', 'gaya',
+  'sale', 'sales', 'total', 'business', 'dhandha', 'dhanda', 'bikri', 'revenue', 'kamai', 'kamaya', 'collection',
+  'galla', 'turnover', 'report', 'reports', 'bika', 'biki',
+  'batao', 'bataiye', 'bata', 'do', 'dikhao', 'sunao', 'chotu', 'chhotu', 'sling', 'suno', 'bhai', 'boss', 'sir',
+]);
+
+/** Which period the question means. Null when it is not the whole store for one period. */
 export function salesPeriod(transcript) {
-  const t = normalize(transcript);
-  if (/\b(zyada|jyada|kam|compare|versus|vs)\b|\bse\b.*\b(badha|ghata)\b/.test(t)) return null;
+  const words = normalize(transcript).split(' ').filter(Boolean);
+  if (!words.every((w) => WHOLE_STORE_WORDS.has(w))) return null;
+  const t = words.join(' ');
   if (/\b(kal|yesterday)\b/.test(t)) return { preset: 'yesterday', say: 'Kal' };
   if (/\b(hafte|hafta|week)\b/.test(t)) return { preset: 'this_week', say: 'Is hafte' };
   if (/\b(mahine|mahina|month)\b/.test(t)) return { preset: 'this_month', say: 'Is mahine' };

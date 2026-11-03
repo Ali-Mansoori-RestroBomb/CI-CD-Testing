@@ -78,8 +78,27 @@ describe('#266 bug 7: a manager whose Reports tick was removed', () => {
   });
 });
 
+describe('wrong-domain report questions', () => {
+  it('"stock report batao" is a stock question, not a sales one', async () => {
+    assert.equal((await run('manager', 'stock report batao', ['inventory'])).outcome, 'asked');
+  });
+  it('"staff report batao" is a staff question, not a sales one', async () => {
+    assert.equal((await run('manager', 'staff report batao', ['team'])).outcome, 'asked');
+  });
+  for (const said of ['kal ka total', 'kal kitna hua', 'is hafte ka total kitna hai']) {
+    it(`"${said}" is the business, not this cart`, async () => {
+      assert.equal((await run('manager', said, NO_REPORTS)).outcome, 'refused');
+      assert.equal((await run('manager', said)).outcome, 'asked');
+    });
+  }
+});
+
 describe('order speech is still order speech', () => {
-  for (const said of ['do paneer tikka', 'ek business lunch', 'teen masala chai', 'cash se settle karo', 'bill print karo']) {
+  for (const said of [
+    'do paneer tikka', 'ek business lunch', 'teen masala chai', 'cash se settle karo', 'bill print karo',
+    'Do veg burger?', 'Ek special thali?', 'do veg burger add karo?', 'Do business lunch?', 'do veg burger batao',
+    'Kya special hai. Do Americano add karo.',
+  ]) {
     it(`"${said}" is not an ask`, async () => {
       assert.equal((await run('captain', said)).outcome, 'acted');
     });
