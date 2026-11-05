@@ -56,6 +56,7 @@ import {
 import { subscribeOrderStatus, subscribeTableSession, subscribeGroupCart, subscribeTableOrderReady, subscribeMenuAvailability } from '../orderSocket.js';
 import { tryRegisterPushForOrder, isPermissionDenied, getIOSFirstStandaloneKey } from '../utils/push.js';
 import { isIOS, isStandalone } from '../utils/device.js';
+import { isValidPhone } from '../utils/phone.js';
 import ReturningCustomerView from '../components/returning/ReturningCustomerView.jsx';
 import GoodbyeView from '../components/menu/GoodbyeView.jsx';
 import OrderConfirmation from '../components/menu/OrderConfirmation.jsx';
@@ -785,7 +786,9 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     const rid = tableInfo?.restaurantId;
     if (!rid || !menu?.repeatCustomer) return;
     const phone = (customerPhone || '').trim();
-    if (!phone) return;
+    // customerPhone changes on every keystroke; identify only once the number is a
+    // complete mobile, or the server saves a Customer per prefix ("0", "08", "085"...).
+    if (!isValidPhone(phone)) return;
     const sessKey = `rb_brain_ident_${rid}_${phone}`;
     try {
       if (typeof sessionStorage === 'undefined') return;
