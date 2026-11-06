@@ -5,6 +5,7 @@ import MarketingBroadcast from '../models/MarketingBroadcast.js';
 import WhatsappOptIn from '../models/WhatsappOptIn.js';
 import WhatsappInstance from '../models/WhatsappInstance.js';
 import Order from '../models/Order.js';
+import Customer from '../models/Customer.js';
 import Voucher from '../models/Voucher.js';
 import { issueVoucher } from './voucher.service.js';
 import { AI_MODELS } from './claudeClient.js';
@@ -17,7 +18,7 @@ import { normalizePhone } from './whatsapp/phone.js';
  * Marketing Kit re-engagement: owner broadcasts + automatic win-back.
  * All sends go through the owner's own WhatsApp instance via the gateway,
  * which enforces the anti-ban policy (jittered gaps, warmup, daily caps).
- * Broadcasts/win-back target ONLY opted-in phones.
+ * Broadcasts/win-back target every customer who has not opted out.
  */
 
 const LAPSED_DAYS = 30;
@@ -28,31 +29,44 @@ const WINBACK_RESEND_GUARD_DAYS = 45;
 const defaultSend = (args) => whatsappGateway.whatsappSend(args);
 
 /**
- * Opted-in phones keyed by their 91-prefixed form → the phone as stored.
- * The Kit stores bare 10 digits and POS/settle stores 91-prefixed, so one
- * person can hold a record in each form; an 'out' in either form wins.
+ * Messageable phones keyed by their 91-prefixed form → { phone as stored, lastSeenAt }.
+ *
+ * Consent is opt-OUT (see consent.service isOptedIn): every customer on the
+ * Customers page is messageable unless they opted out, plus anyone who opted
+ * in without becoming a Customer yet (e.g. a Kit review). The Kit stores bare
+ * 10 digits and POS/settle stores 91-prefixed, so one person can hold a record
+ * in each form; an 'out' in either form wins.
  */
-async function optedInPhones(restaurantId) {
-  const rows = await WhatsappOptIn.find({ restaurantId, status: { $in: ['in', 'out'] } }).select('phone status').lean();
+async function audiencePhones(restaurantId) {
+  const [rows, customers] = await Promise.all([
+    WhatsappOptIn.find({ restaurantId, status: { $in: ['in', 'out'] } }).select('phone status').lean(),
+    Customer.find({ restaurantId, phone: { $nin: [null, ''] } }).select('phone lastSeenAt').lean(),
+  ]);
   const optedOut = new Set(rows.filter((r) => r.status === 'out').map((r) => normalizePhone(r.phone)));
   const byKey = new Map();
-  for (const r of rows) {
-    const key = normalizePhone(r.phone);
-    if (r.status === 'in' && !optedOut.has(key) && !byKey.has(key)) byKey.set(key, r.phone);
-  }
+  const add = (phone, lastSeenAt = null) => {
+    const key = normalizePhone(phone);
+    if (key.length < 10 || optedOut.has(key)) return;
+    const prev = byKey.get(key);
+    if (!prev) byKey.set(key, { phone, lastSeenAt });
+    else if (lastSeenAt && (!prev.lastSeenAt || lastSeenAt > prev.lastSeenAt)) prev.lastSeenAt = lastSeenAt;
+  };
+  for (const r of rows) if (r.status === 'in') add(r.phone);
+  for (const c of customers) add(c.phone, c.lastSeenAt || null);
   return byKey;
 }
 
 /**
- * Per-phone activity profile: { phone, scans, lastScanAt }, opted-in only.
+ * Per-phone activity profile: { phone, scans, lastScanAt }, messageable only.
  * `scans` counts visits from every surface: Kit scans, Kit reviews (page-load
  * scans often carry no phone — identity comes later in the review flow), and
  * orders (a POS store's diners never scan the Kit QRs; one visit per day ordered).
- * An opted-in phone with no recorded activity is still in the audience,
- * with scans 0 and lastScanAt null.
+ * The Customer record's lastSeenAt also feeds lastScanAt (imported customers
+ * have no orders here). A phone with no recorded activity is still in the
+ * audience, with scans 0 and lastScanAt null.
  */
 async function scanProfiles(restaurantId) {
-  const optIn = await optedInPhones(restaurantId);
+  const audience = await audiencePhones(restaurantId);
   const [scanRows, reviewRows, orderRows] = await Promise.all([
     MarketingScan.aggregate([
       { $match: { restaurantId, phone: { $ne: '' } } },
@@ -73,7 +87,7 @@ async function scanProfiles(restaurantId) {
       { $group: { _id: '$_id.phone', scans: { $sum: 1 }, lastScanAt: { $max: '$lastScanAt' } } },
     ]),
   ]);
-  const byKey = new Map([...optIn].map(([key, phone]) => [key, { phone, scans: 0, lastScanAt: null }]));
+  const byKey = new Map([...audience].map(([key, a]) => [key, { phone: a.phone, scans: 0, lastScanAt: a.lastSeenAt }]));
   for (const r of [...scanRows, ...reviewRows, ...orderRows]) {
     const prev = byKey.get(normalizePhone(r._id));
     if (!prev) continue;

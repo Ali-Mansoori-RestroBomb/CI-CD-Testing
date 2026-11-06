@@ -107,6 +107,32 @@ describe('marketingCampaign.service', () => {
     assert.deepEqual(await svc.audienceCounts(mixed._id), { all: 1, regulars: 1, lapsed: 0 });
   });
 
+  // WhatsApp consent is opt-OUT (consent.service isOptedIn): a customer on the
+  // Customers page is messageable unless they said STOP. "Everyone" must match.
+  test('Everyone = every customer on the Customers page, minus opt-outs', async () => {
+    const crm = await Restaurant.create({
+      name: 'CRM Cafe',
+      owner: { name: 'O', email: 'crm-campaign@test.com', phone: '9999999953', passwordHash: 'x' },
+      plan: { tier: 'growth', isActive: true },
+    });
+    const Customer = (await import('../models/Customer.js')).default;
+    const cust = (phone, lastAgoDays) => Customer.collection.insertOne({
+      restaurantId: crm._id, phone, name: 'C', orderCount: 1, lastSeenAt: new Date(Date.now() - lastAgoDays * DAY),
+    });
+    await cust('9300000001', 2);                 // no consent record → messageable
+    await cust('919300000002', 50);              // no consent record, last seen 50d ago → lapsed
+    await cust('9300000003', 1);                 // opted out (91-form record) → excluded
+    await cust('919300000004', 1);               // also explicit opt-in (bare form) → counted once
+    await cust('', 1);                           // no usable phone → excluded
+    await WhatsappOptIn.create({ restaurantId: crm._id, phone: '919300000003', status: 'out', source: 'stop_keyword' });
+    await WhatsappOptIn.create({ restaurantId: crm._id, phone: '9300000004', status: 'in', source: 'marketing_kit' });
+    await WhatsappOptIn.create({ restaurantId: crm._id, phone: '9300000009', status: 'in', source: 'marketing_kit' }); // opted in, not a Customer yet
+
+    assert.deepEqual(await svc.audienceCounts(crm._id), { all: 4, regulars: 0, lapsed: 1 });
+    const lapsed = await svc.resolveAudience(crm._id, 'lapsed');
+    assert.deepEqual(lapsed.map((r) => r.phone), ['919300000002']);
+  });
+
   test('generateBroadcastDraft uses injected claude', async () => {
     const claude = { messages: { create: async () => ({ content: [{ type: 'text', text: 'Namaste! Weekend pe 20% off — aa jao!' }] }) } };
     const msg = await svc.generateBroadcastDraft(
