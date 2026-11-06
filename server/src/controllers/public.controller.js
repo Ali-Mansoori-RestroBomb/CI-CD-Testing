@@ -2052,7 +2052,9 @@ export async function identifyCustomer(req, res, next) {
       return res.status(400).json({ error: 'phone required' });
     }
     const normalized = normalizePhoneForLookup(rawPhone);
-    if (!normalized) {
+    // A half-typed number ("0", "08", "085"...) must never become a Customer: older
+    // customer-app builds call identify on every keystroke.
+    if (!normalized || !isValidPhone(rawPhone)) {
       return res.status(400).json({ error: 'valid phone required' });
     }
     const restaurant = await Restaurant.findById(restaurantId).select('name isSuspended plan').lean();
