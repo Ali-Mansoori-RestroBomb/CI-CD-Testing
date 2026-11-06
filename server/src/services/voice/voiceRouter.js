@@ -88,6 +88,12 @@ export function routeUtterance(transcript, { surface = 'kitchen' } = {}) {
   }
 
   const cmd = matchCommand(text, { surface });
+  console.log('[KDS VOICE DEBUG]', {
+  transcript,
+  normalized: text,
+  surface,
+  result: cmd,
+});
   if (cmd.intent) return toCommand(cmd);
   return { kind: 'unknown', text };
 }

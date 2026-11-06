@@ -121,7 +121,9 @@ export function emitToBoards(io, rid, event, payload) {
 let orderPunchedHook = (rid, order) => {
   import('../services/voice/dialog/onOrderPunched.js')
     .then(({ onOrderPunched }) => onOrderPunched(rid, order))
-    .catch(() => {});
+    .catch((err) => {
+  console.error('[voice-dialog] order-punch hook failed:', err);
+});
 };
 
 /** Test seam: swap the new-ticket hook. Returns the previous one. */

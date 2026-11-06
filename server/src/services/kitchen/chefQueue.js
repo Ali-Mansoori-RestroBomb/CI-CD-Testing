@@ -16,7 +16,7 @@
 
 const DONE = new Set(['ready', 'served', 'delivered']);
 const CANCELLED = new Set(['cancelled', 'rejected']);
-const OUTCOMES = new Set(['done', 'cancelled']);
+const OUTCOMES = new Set(['done', 'cancelled', 'skipped']);
 
 /** Order status → how its queue entries close. null means "still cooking". */
 export function outcomeForStatus(status) {
@@ -34,6 +34,7 @@ const view = (e) => ({
   itemIds: e.itemIds || [],
   enqueuedAt: e.enqueuedAt,
   startedAt: e.startedAt ?? null,
+  pausedAt: e.pausedAt ?? null,
 });
 
 /** Open entries (already in seq order) → one { chefId, inProgress, waiting } per chef. */
@@ -119,6 +120,28 @@ export function createChefQueue({ store, now = () => Date.now(), log = console, 
     return true;
   }
 
+async function pauseStationRaw({ orderId, stationName }) {
+  if (!orderId || !stationName) return false;
+
+  const paused = await store.pauseOne(
+    { orderId: String(orderId), stationName },
+    new Date(now()),
+  );
+
+  return !!paused;
+}
+
+async function resumeStationRaw({ orderId, stationName }) {
+  if (!orderId || !stationName) return false;
+
+  const resumed = await store.resumeOne({
+    orderId: String(orderId),
+    stationName,
+  });
+
+  return !!resumed;
+}
+
   async function closeOrderRaw({ orderId }, outcome) {
     if (!OUTCOMES.has(outcome) || !orderId) return 0;
     const closed = await store.closeAllForOrder(String(orderId), outcome, new Date(now()));
@@ -140,6 +163,13 @@ export function createChefQueue({ store, now = () => Date.now(), log = console, 
     enqueue: soft('enqueue', false, enqueueRaw),
     promote: soft('promote', null, promoteRaw),
     closeStation: soft('closeStation', false, closeStationRaw),
+    skipStation: soft(
+  'skipStation',
+  false,
+  (args) => closeStationRaw(args, 'skipped'),
+),
+    pauseStation: soft('pauseStation', false, pauseStationRaw),
+    resumeStation: soft('resumeStation', false, resumeStationRaw),
     closeOrder: soft('closeOrder', 0, closeOrderRaw),
     queueFor,
     queuesFor,

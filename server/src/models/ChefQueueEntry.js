@@ -20,13 +20,14 @@ const ChefQueueEntrySchema = new Schema({
   label: { type: String, default: null },
   state: {
     type: String,
-    enum: ['waiting', 'in_progress', 'done', 'cancelled'],
+    enum: ['waiting', 'in_progress', 'done', 'cancelled', 'skipped'],
     default: 'waiting',
   },
   /** Position in the chef's queue. Time-based with gaps, so K2 can insert between. */
   seq: { type: Number, required: true },
   enqueuedAt: { type: Date, required: true },
   startedAt: { type: Date, default: null },
+pausedAt: { type: Date, default: null },
   closedAt: { type: Date, default: null },
 });
 

@@ -2,6 +2,7 @@ import { randomUUID } from 'crypto';
 import { UPSELL_SURFACES } from '../utils/upsellSurface.js';
 import mongoose from 'mongoose';
 import Restaurant from '../models/Restaurant.js';
+import Staff from '../models/Staff.js';
 import MenuItem from '../models/MenuItem.js';
 import PrintJob from '../models/PrintJob.js';
 import { validateSlug } from '../utils/slug.js';
@@ -531,7 +532,69 @@ export async function patchMe(req, res, next) {
             if (pk) s.printerKey = pk; else delete s.printerKey;
             return true;
           });
-          if (k.stations.length === 0) k.stations = undefined;
+          // Issue #261: Validate assigned kitchen staff before saving stations.
+          for (const station of k.stations) {
+            if (station.staffIds === undefined) {
+  const existingStations = current.settings?.kitchen?.stations || [];
+
+  const existingStation = existingStations.find((existing) => {
+    if (station._id && existing._id) {
+      return String(station._id) === String(existing._id);
+    }
+
+    return existing.name === station.name;
+  });
+
+  station.staffIds = Array.isArray(existingStation?.staffIds)
+    ? existingStation.staffIds.map(String)
+    : [];
+}
+
+            if (!Array.isArray(station.staffIds)) {
+              return res.status(400).json({
+                error: 'Assigned chefs must be an array',
+              });
+            }
+
+            const staffIds = station.staffIds.map(String);
+
+            if (
+              staffIds.some((id) => !mongoose.isValidObjectId(id)) ||
+              new Set(staffIds).size !== staffIds.length
+            ) {
+              return res.status(400).json({
+                error: 'Invalid or duplicate assigned chef ID',
+              });
+            }
+
+            if (staffIds.length > station.chefCount) {
+              return res.status(400).json({
+                error: 'Assigned chefs cannot exceed station chef count',
+              });
+            }
+
+            if (staffIds.length > 0) {
+              const validStaff = await Staff.countDocuments({
+                _id: { $in: staffIds },
+                restaurantId,
+                role: 'kitchen',
+                isActive: true,
+              });
+
+              if (validStaff !== staffIds.length) {
+                return res.status(400).json({
+                  error: 'Assigned chefs must be active kitchen staff from this restaurant',
+                });
+              }
+            }
+
+            station.staffIds = staffIds;
+          }
+
+          if (k.stations.length === 0) {
+            k.stations = undefined;
+          }
+
         }
         k.autoFireBufferMinutes = Math.max(1, Math.min(15, Number(k.autoFireBufferMinutes) || 3));
       }

@@ -78,8 +78,11 @@ export default function KitchenDisplay() {
   // Smart mode is off on a hub origin (see `smartMode` above), so at most one of the
   // three sources below is live: the per-order list, the smart-mode plan, or the hub.
   const cloudKitchen = useKitchenOrders({
-    restaurantId: hubMode || smartMode ? null : restaurantId, railMode, activeStation, socket,
-  });
+  restaurantId: hubMode ? null : restaurantId,
+  railMode,
+  activeStation,
+  socket,
+});
   const hubKitchen = useHubOrders(socket);
 
   const orders = hubMode ? hubKitchen.orders : cloudKitchen.orders;
@@ -147,16 +150,12 @@ export default function KitchenDisplay() {
 
   // flags.posVoiceSpine is the master switch: off means no voice on this screen either.
   const voiceEnabled = smartMode && !!restaurant?.settings?.kds?.voice?.enabled && restaurant?.flags?.posVoiceSpine === true;
-  const onVoiceCommand = useCallback((intent) => {
-    if (intent !== 'done') return; // v1: only 'done' mutates; next/skip re-rank on refetch
-    let nextTicket = null;
-    for (const lane of plan?.lanes || []) { for (const t of lane.tickets || []) if (t.isNext) nextTicket = t; }
-    if (!nextTicket) return;
-    const ns = getNextStatus(nextTicket.status, nextTicket.orderType);
-    if (ns) updateStatus(nextTicket.id, ns);
-  }, [plan, updateStatus]);
+  const onVoiceCommand = useCallback(() => {
+  // Voice command status changes are handled by the backend dialog runner.
+  // The frontend must not independently update a ticket based on isNext.
+}, []);
   const { voiceOn, muted, lastHeard, toggleMute, start } = useKdsVoice({
-    restaurantId, plan, enabled: voiceEnabled, onCommand: onVoiceCommand,
+    restaurantId, plan, enabled: voiceEnabled, socket, onCommand: onVoiceCommand,
   });
 
   const { pendingOrder, secondsRemaining, dismiss } = useAggregatorRing({ screen: 'kds' });
@@ -215,7 +214,7 @@ export default function KitchenDisplay() {
   ) : null;
 
   // Adaptive board (Sling) — ranked lanes + optional voice control
-  if (smartMode) {
+ if (smartMode && !counterMode && !cafeMakeNext) {
     return (
       <>
         <PullIndicator state={pull.state} distance={pull.distance} />
@@ -270,6 +269,32 @@ export default function KitchenDisplay() {
     return (
       <>
         <PullIndicator state={pull.state} distance={pull.distance} />
+        {voiceEnabled && (
+  <div className="mb-3 flex items-center gap-3 text-sm">
+    {!voiceOn ? (
+      <button
+        type="button"
+        onClick={start}
+        className="rounded-lg bg-primary-600 px-3 py-1.5 font-semibold text-white"
+      >
+        Start voice
+      </button>
+    ) : (
+      <button
+        type="button"
+        onClick={toggleMute}
+        className={`rounded-lg px-3 py-1.5 font-semibold ${
+          muted ? 'bg-gray-200 text-gray-600' : 'bg-green-100 text-green-700'
+        }`}
+      >
+        {muted ? 'Muted' : 'Listening…'}
+      </button>
+    )}
+    {lastHeard && (
+      <span className="text-gray-500">heard: "{lastHeard}"</span>
+    )}
+  </div>
+)}
         <CafeView
           orders={orders} cafeMakeNext={cafeMakeNext} loading={loading} error={error}
           labels={labels} counterMode={counterMode} chefCount={chefCount} boardV2={boardV2}

@@ -24,19 +24,28 @@ export function createWhisperService({ io, synthesize, now = () => Date.now() })
   }
 
   async function build(lineId, params) {
-    const rendered = renderLine(lineId, params);
-    if (rendered.mode === 'device') return { mode: 'device', lineId, params };
-    try {
-      const audio = await synthesize(rendered.text);
-      if (audio) return { mode: 'tts', lineId, text: rendered.text, audio };
-    } catch (err) {
-      if (!hasDeviceFallback(lineId)) throw err;
-    }
-    // Live TTS failed or returned nothing: a generic bundled clip beats silence —
-    // an unasked question cannot be answered.
-    if (hasDeviceFallback(lineId)) return { mode: 'device', lineId, params, text: rendered.text };
-    throw new Error(`no audio for ${lineId}`);
+  const rendered = renderLine(lineId, params);
+
+  if (rendered.mode === 'device') {
+    return { mode: 'device', lineId, params };
   }
+
+  try {
+    const audio = await synthesize(rendered.text);
+
+    if (audio) {
+      return { mode: 'tts', lineId, text: rendered.text, audio };
+    }
+  } catch (err) {
+    if (!hasDeviceFallback(lineId, params)) throw err;
+  }
+
+  if (hasDeviceFallback(lineId, params)) {
+    return { mode: 'device', lineId, params, text: rendered.text };
+  }
+
+  throw new Error(`no audio for ${lineId}`);
+}
 
   function emit(staffId, payload) {
     io.to(`staff:${staffId}`).emit('voice:whisper', payload);

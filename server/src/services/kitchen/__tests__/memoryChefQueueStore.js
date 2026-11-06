@@ -15,7 +15,7 @@ export function createMemoryChefQueueStore({ beforeMark = async () => {} } = {})
     rows,
     async insertWaiting(e) {
       if (rows.some((r) => r.restaurantId === e.restaurantId && r.orderId === e.orderId && r.stationName === e.stationName)) return false;
-      rows.push({ ...e, itemIds: [...(e.itemIds || [])], id: `q${++n}`, _n: n, state: 'waiting', startedAt: null, closedAt: null });
+      rows.push({ ...e, itemIds: [...(e.itemIds || [])], id: `q${++n}`, _n: n, state: 'waiting', startedAt: null,  pausedAt: null, closedAt: null });
       return true;
     },
     async findInProgress(restaurantId, chefId) {
@@ -33,6 +33,29 @@ export function createMemoryChefQueueStore({ beforeMark = async () => {} } = {})
       row.startedAt = startedAt;
       return 'ok';
     },
+async pauseOne({ orderId, stationName }, pausedAt) {
+  const row = rows.find((r) =>
+    r.orderId === orderId &&
+    r.stationName === stationName &&
+    r.state === 'in_progress' &&
+    !r.pausedAt
+  );
+  if (!row) return null;
+  row.pausedAt = pausedAt;
+  return copy(row);
+},
+
+async resumeOne({ orderId, stationName }) {
+  const row = rows.find((r) =>
+    r.orderId === orderId &&
+    r.stationName === stationName &&
+    r.state === 'in_progress' &&
+    r.pausedAt
+  );
+  if (!row) return null;
+  row.pausedAt = null;
+  return copy(row);
+},
     async closeOne({ orderId, stationName }, outcome, closedAt) {
       const row = rows.find((r) => r.orderId === orderId && r.stationName === stationName && OPEN.has(r.state));
       if (!row) return null;
