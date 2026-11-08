@@ -20,6 +20,25 @@ export function autoPresetCharges(settingsCharges, chargeType, subtotal) {
     .map((c) => ({ name: c.name, amount: presetAmount(c, subtotal), source: 'preset' }));
 }
 
+/**
+ * Which presets an EXISTING order gets when its bill is re-priced (a later round
+ * on a token). It must be the set the order was punched with, or a round quietly
+ * changes the charges: a kiosk dine-in token used to pick up the takeaway
+ * packaging the moment a captain added a round from the POS.
+ *
+ * Mirrors the two punch rules in order.controller.js: the kiosk charges by the
+ * customer's dine-in / takeaway choice; a staff counter punch charges as takeaway.
+ *
+ * @param {{ orderType?: string, intake?: string, isTakeaway?: boolean }} order
+ * @returns {'takeaway'|'delivery'|'dine_in'}
+ */
+export function presetChargeTypeForOrder(order) {
+  if (order?.orderType === 'delivery') return 'delivery';
+  if (order?.orderType !== 'counter') return 'dine_in';
+  if (order?.intake === 'kiosk') return order?.isTakeaway === true ? 'takeaway' : 'dine_in';
+  return 'takeaway';
+}
+
 /** What one preset comes to on this subtotal. */
 export function presetAmount(c, subtotal) {
   if (c.type === 'percent') return Math.round(subtotal * (Number(c.value) || 0)) / 100;

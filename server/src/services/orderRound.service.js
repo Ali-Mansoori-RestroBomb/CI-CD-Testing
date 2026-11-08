@@ -6,7 +6,7 @@
  * no changes: settling a token tab is settling one counter order, exactly as it
  * always was.
  */
-import { autoPresetCharges } from '../utils/presetCharges.js';
+import { autoPresetCharges, presetChargeTypeForOrder } from '../utils/presetCharges.js';
 import Order from '../models/Order.js';
 import { buildOrderItems } from './orderItems.service.js';
 import { routeOrderDeduction } from './v2/stockRouter.js';
@@ -76,7 +76,13 @@ export async function addRoundToOrder(order, restaurant, { items } = {}) {
     .reduce((sum, i) => sum + (Number(i.price) || 0) * (Number(i.quantity) || 0), 0);
 
   const adhocCharges = (order.charges || []).filter((c) => c.source === 'adhoc');
-  const presetCharges = autoPresetCharges(restaurant?.settings?.charges, 'takeaway', liveSubtotal);
+  //    Re-priced as the token was punched: a kiosk dine-in token never takes the
+  //    takeaway presets (packaging) just because a captain added a round.
+  const presetCharges = autoPresetCharges(
+    restaurant?.settings?.charges,
+    presetChargeTypeForOrder(order),
+    liveSubtotal,
+  );
   order.charges = [...presetCharges, ...adhocCharges];
 
   const { appliedCombos } = await resolveOrderCombos(
