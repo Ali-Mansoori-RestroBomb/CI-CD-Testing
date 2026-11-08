@@ -292,3 +292,82 @@ describe('autoCloseOverdueDrawers', () => {
     assert.ok(!after.autoClosed);
   });
 });
+
+// A drawer is filed under the business day it TRADED on, not the moment it was
+// opened. 9 Teas Virar (day starts 09:00) closes ~23:30 and opens the next drawer
+// straight away; dated by its opening, every day's drawer landed one day early.
+describe('drawer date follows its trading day', () => {
+  const ist = (s) => new Date(s + '+05:30');
+  const sale = (createdAt, total = 50, status = 'served') => ({ createdAt: ist(createdAt), total, status });
+  const day = (instant) => svc.businessDateIST(instant, 540);
+
+  it('a drawer opened at 23:33 that trades all next day takes the next day', () => {
+    const at = svc.tradingDayAnchor({
+      orders: [sale('2026-11-04T10:15'), sale('2026-11-04T13:00'), sale('2026-11-04T19:40')],
+      shiftStart: ist('2026-11-03T23:33'), shiftEnd: ist('2026-11-04T23:32'), offsetMin: 540,
+    });
+    assert.equal(day(at), '2026-11-04');
+  });
+
+  it('a normal day drawer keeps its own start as the date', () => {
+    const shiftStart = ist('2026-11-07T09:00');
+    const at = svc.tradingDayAnchor({
+      orders: [sale('2026-11-07T11:00'), sale('2026-11-07T18:00')],
+      shiftStart, shiftEnd: ist('2026-11-07T23:53'), offsetMin: 540,
+    });
+    assert.equal(+at, +shiftStart);
+  });
+
+  it('a drawer opened at 08:19, before the 09:00 day start, takes that same day', () => {
+    const at = svc.tradingDayAnchor({
+      orders: [sale('2026-11-02T08:40'), sale('2026-11-02T12:00'), sale('2026-11-02T20:00')],
+      shiftStart: ist('2026-11-01T23:36'), shiftEnd: ist('2026-11-02T23:04'), offsetMin: 540,
+    });
+    assert.equal(day(at), '2026-11-02');
+  });
+
+  it('a few late-night sales after opening do not outweigh the next day', () => {
+    const at = svc.tradingDayAnchor({
+      orders: [sale('2026-11-05T23:55', 500), sale('2026-11-06T12:00'), sale('2026-11-06T16:00')],
+      shiftStart: ist('2026-11-05T23:50'), shiftEnd: ist('2026-11-07T00:06'), offsetMin: 540,
+    });
+    assert.equal(day(at), '2026-11-06');
+  });
+
+  it('cancelled bills do not decide the day', () => {
+    const at = svc.tradingDayAnchor({
+      orders: [sale('2026-11-03T23:40', 50, 'cancelled'), sale('2026-11-03T23:45', 50, 'cancelled'), sale('2026-11-04T12:00')],
+      shiftStart: ist('2026-11-03T23:33'), shiftEnd: ist('2026-11-04T23:32'), offsetMin: 540,
+    });
+    assert.equal(day(at), '2026-11-04');
+  });
+
+  it('a drawer with no sales takes the day at the middle of its time open', () => {
+    const at = svc.tradingDayAnchor({
+      orders: [], shiftStart: ist('2026-11-05T23:50'), shiftEnd: ist('2026-11-07T00:06'), offsetMin: 540,
+    });
+    assert.equal(day(at), '2026-11-06');
+  });
+
+  it('a bill with no time is skipped instead of failing the close', () => {
+    const shiftStart = ist('2026-11-07T09:00');
+    const at = svc.tradingDayAnchor({
+      orders: [{ total: 50, status: 'served' }, sale('2026-11-07T12:00')],
+      shiftStart, shiftEnd: ist('2026-11-07T23:00'), offsetMin: 540,
+    });
+    assert.equal(+at, +shiftStart);
+  });
+
+  it('closing the drawer saves the trading day as its date', async () => {
+    const r = await seedRestaurant('09:00', false);
+    await Order.create({ restaurantId: r._id, orderNumber: 'V-1', orderType: 'counter', total: 80, paymentMethod: 'cash', status: 'served', createdAt: ist('2026-11-04T11:00') });
+    await Order.create({ restaurantId: r._id, orderNumber: 'V-2', orderType: 'counter', total: 40, paymentMethod: 'cash', status: 'served', createdAt: ist('2026-11-04T18:00') });
+
+    const fields = await svc.buildCloseReportFields(r._id, {
+      shiftStart: ist('2026-11-03T23:33'), shiftEnd: ist('2026-11-04T23:32'), openingFloat: 30, actualCash: 150,
+    });
+    assert.equal(day(fields.shiftDate), '2026-11-04');
+    assert.equal(+fields.openedAt, +ist('2026-11-03T23:33'), 'the open time itself is untouched');
+    assert.equal(fields.paymentSummary.cash.expected, 150);
+  });
+});

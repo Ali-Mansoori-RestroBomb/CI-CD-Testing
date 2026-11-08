@@ -68,6 +68,46 @@ export function businessDateIST(instant, offsetMin = 0) {
 }
 
 /**
+ * The instant a closed drawer is filed under (`shiftDate`): a moment inside the
+ * business day it actually TRADED on, which is not always the day it was opened.
+ * 9 Teas Virar closes ~23:30 and opens the next drawer straight away; dated by its
+ * opening, each day's drawer landed on the day before in the Master Register (one
+ * date twice, the next day "never opened", sales beside the wrong cash count).
+ *
+ * The day with the most live (not cancelled) bills wins, ties going to the bigger
+ * takings, then the earlier day. A drawer with no bills takes the day at the
+ * middle of its time open. When that day is the one the drawer started in, the
+ * start itself is returned, so an ordinary drawer is dated exactly as before.
+ *
+ * @param {{ orders: object[], shiftStart: Date, shiftEnd: Date, offsetMin?: number }} args
+ * @returns {Date}
+ */
+export function tradingDayAnchor({ orders = [], shiftStart, shiftEnd, offsetMin = 0 }) {
+  const start = new Date(shiftStart);
+  if (Number.isNaN(+start)) return shiftStart;
+  const startDay = businessDateIST(start, offsetMin);
+  const days = new Map(); // date -> { count, takings, first }
+  for (const o of orders) {
+    if (o.status === 'cancelled' || o.status === 'rejected') continue;
+    const at = new Date(o.createdAt);
+    if (Number.isNaN(+at)) continue; // a bill with no usable time can't vote; never fail a close over it
+    const d = businessDateIST(at, offsetMin);
+    const b = days.get(d) || { count: 0, takings: 0, first: at };
+    b.count += 1;
+    b.takings += Number(o.total) || 0;
+    if (at < b.first) b.first = at;
+    days.set(d, b);
+  }
+  if (days.size === 0) {
+    const mid = new Date((+start + +new Date(shiftEnd)) / 2);
+    return businessDateIST(mid, offsetMin) === startDay ? start : mid;
+  }
+  const [bestDay, best] = [...days.entries()].sort(([da, a], [db, b]) =>
+    (b.count - a.count) || (b.takings - a.takings) || da.localeCompare(db))[0];
+  return bestDay === startDay ? start : best.first;
+}
+
+/**
  * Compute the full close-report fields for [shiftStart, shiftEnd]. Caller adds closedBy/openedBy.
  *
  * `opsDateInstant`, when given, is a REAL instant (never a synthesised
@@ -191,7 +231,8 @@ export async function buildCloseReportFields(restaurantId, { shiftStart, shiftEn
   return {
     restaurantId,
     status: 'closed',
-    shiftDate: shiftStart,
+    // Filed under the day it traded on, not the day it was opened (see tradingDayAnchor).
+    shiftDate: tradingDayAnchor({ orders, shiftStart, shiftEnd, offsetMin: businessDayOffsetMinutes(restaurantDoc) }),
     openedAt: shiftStart,
     closedAt: shiftEnd,
     openingFloat,
