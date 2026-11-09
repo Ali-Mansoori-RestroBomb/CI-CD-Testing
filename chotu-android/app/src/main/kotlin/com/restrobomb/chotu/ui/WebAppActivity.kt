@@ -1,5 +1,11 @@
 package com.restrobomb.chotu.ui
 
+import com.restrobomb.chotu.update.UpdateInstaller
+import android.app.ProgressDialog
+import java.io.File
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
+import com.restrobomb.chotu.update.UpdateChecker
 import android.annotation.SuppressLint
 import android.os.Bundle
 import android.content.Intent
@@ -36,7 +42,10 @@ class WebAppActivity : AppCompatActivity() {
     private var loadedUrl: String? = null
     /** One automatic trip to Setup per failed address — never a loop. */
     private var setupShownFor: String? = null
-
+    private var pendingUpdateApk: File? = null
+    private var pendingUpdateVersion: String? = null
+    private var awaitingInstallPermission = false
+    private var updateDownloadInProgress = false
     /** Registered up front: an ActivityResult launcher cannot be created after onStart. */
     private val permissionRequest =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { _ ->
@@ -127,7 +136,191 @@ class WebAppActivity : AppCompatActivity() {
 
         setContentView(web)
         load()
+        checkForUpdates()
     }
+
+private fun checkForUpdates() {
+    lifecycleScope.launch {
+        try {
+            val currentVersion = packageManager
+                .getPackageInfo(packageName, 0)
+                .versionName ?: return@launch
+
+            val update = UpdateChecker().check(
+                serverUrl = config.serverUrl,
+                currentVersion = currentVersion
+            )
+
+            if (update != null && !isFinishing && !isDestroyed) {
+                android.util.Log.i(
+                    "ChotuUpdate",
+                    "Update available: ${update.latestVersion}"
+                )
+
+                val updateDialog = androidx.appcompat.app.AlertDialog.Builder(this@WebAppActivity)
+    .setTitle("Chotu update available")
+    .setMessage(
+        "Version ${update.latestVersion} is available. " +
+            "Your current version is $currentVersion."
+    )
+    .setPositiveButton("UPDATE NOW", null)
+    .setNegativeButton("LATER", null)
+    .create()
+
+updateDialog.setOnShowListener {
+    updateDialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE)
+        ?.apply {
+            setTextColor(android.graphics.Color.WHITE)
+            setOnClickListener {
+                updateDialog.dismiss()
+                downloadAndInstallUpdate(
+                    update.downloadUrl,
+                    update.latestVersion
+                )
+            }
+        }
+
+    updateDialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_NEGATIVE)
+        ?.setTextColor(android.graphics.Color.WHITE)
+}
+
+updateDialog.show()
+            }
+        } catch (e: Exception) {
+            android.util.Log.w(
+                "ChotuUpdate",
+                "Update check failed: ${e.message}",
+                e
+            )
+        }
+    }
+}
+
+private fun downloadAndInstallUpdate(
+    downloadUrl: String,
+    expectedVersion: String
+) {
+    if (updateDownloadInProgress) return
+
+    updateDownloadInProgress = true
+
+    val progressDialog = ProgressDialog(this).apply {
+        setTitle("Downloading Chotu update")
+        setMessage("Preparing download...")
+        setProgressStyle(ProgressDialog.STYLE_HORIZONTAL)
+        max = 100
+        progress = 0
+        setCancelable(false)
+        show()
+    }
+
+    lifecycleScope.launch {
+        try {
+            val result = UpdateInstaller.download(
+                activity = this@WebAppActivity,
+                downloadUrl = downloadUrl,
+                expectedVersion = expectedVersion,
+                onProgress = { progress ->
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) {
+                            progressDialog.progress = progress
+                            progressDialog.setMessage(
+                                "Downloading Chotu update... $progress%"
+                            )
+                        }
+                    }
+                }
+            )
+
+            if (!UpdateInstaller.validateApk(
+                    this@WebAppActivity,
+                    result.file,
+                    expectedVersion
+                )
+            ) {
+                result.file.delete()
+                throw IllegalStateException(
+                    "Downloaded APK is invalid or has an unexpected version."
+                )
+            }
+
+            pendingUpdateApk = result.file
+            pendingUpdateVersion = expectedVersion
+
+            progressDialog.dismiss()
+
+            if (!UpdateInstaller.hasInstallPermission(
+                    this@WebAppActivity
+                )
+            ) {
+                awaitingInstallPermission = true
+
+                Toast.makeText(
+                    this@WebAppActivity,
+                    "Allow Chotu to install updates, then return to Chotu.",
+                    Toast.LENGTH_LONG
+                ).show()
+
+                UpdateInstaller.requestInstallPermission(
+                    this@WebAppActivity
+                )
+            } else {
+                launchPendingUpdate()
+            }
+
+        } catch (e: Exception) {
+            android.util.Log.e(
+                "ChotuUpdate",
+                "Update download failed",
+                e
+            )
+
+            if (!isFinishing && !isDestroyed) {
+                android.app.AlertDialog.Builder(this@WebAppActivity)
+                    .setTitle("Update failed")
+                    .setMessage(e.message ?: "Unable to download the update.")
+                    .setPositiveButton("OK", null)
+                    .show()
+            }
+        } finally {
+            progressDialog.dismiss()
+            updateDownloadInProgress = false
+        }
+    }
+}
+
+private fun launchPendingUpdate() {
+    val apk = pendingUpdateApk ?: return
+    val version = pendingUpdateVersion ?: return
+
+    if (!apk.exists()) {
+        pendingUpdateApk = null
+        pendingUpdateVersion = null
+        return
+    }
+
+    if (!UpdateInstaller.validateApk(this, apk, version)) {
+        apk.delete()
+        pendingUpdateApk = null
+        pendingUpdateVersion = null
+
+        Toast.makeText(
+            this,
+            "Update APK validation failed.",
+            Toast.LENGTH_LONG
+        ).show()
+        return
+    }
+
+    if (!UpdateInstaller.install(this, apk)) {
+        Toast.makeText(
+            this,
+            "Unable to open Android installer. Check installation permission.",
+            Toast.LENGTH_LONG
+        ).show()
+    }
+}
+
 
     private fun load() {
         loadedUrl = config.serverUrl
@@ -184,9 +377,23 @@ class WebAppActivity : AppCompatActivity() {
     }
 
     override fun onResume() {
-        super.onResume()
-        live = this
+    super.onResume()
+    live = this
+
+    if (awaitingInstallPermission) {
+        awaitingInstallPermission = false
+
+        if (UpdateInstaller.hasInstallPermission(this)) {
+            launchPendingUpdate()
+        } else {
+            Toast.makeText(
+                this,
+                "Installation permission was not granted.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
     }
+}
 
     override fun onPause() {
         if (live === this) live = null
