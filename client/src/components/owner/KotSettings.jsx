@@ -13,10 +13,37 @@ export default function KotSettings({ restaurant, onSettingsSaved }) {
 
   const [kotEnabled, setKotEnabled] = useState(kot.enabled !== false);
   const [printForTakeaway, setPrintForTakeaway] = useState(kot.printForTakeaway ?? true);
+  // Whether an order the customer placed in the app also prints a bill. Not part
+  // of settings.kot — it governs the BILL — but it belongs beside the KOT
+  // toggles, because "what comes out of the printer" is one question to an owner.
+  const [skipAppBill, setSkipAppBill] = useState(
+    restaurant?.settings?.billPrint?.skipForAppOrders === true,
+  );
   const [saving, setSaving] = useState(false);
   const [testBusy, setTestBusy] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+
+  async function saveAppBill(next) {
+    setSaving(true);
+    setError('');
+    try {
+      await axios.patch('/restaurants/me', { settings: { billPrint: { skipForAppOrders: next } } });
+      setSuccess('App order setting saved');
+      onSettingsSaved?.();
+      setTimeout(() => setSuccess(''), 2000);
+    } catch (err) {
+      setError(err.response?.data?.error || 'Failed to save app order setting');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function handleSkipAppBillChange(e) {
+    const next = e.target.checked;
+    setSkipAppBill(next);
+    saveAppBill(next);
+  }
 
   async function save(next) {
     setSaving(true);
@@ -111,6 +138,33 @@ export default function KotSettings({ restaurant, onSettingsSaved }) {
       </div>
       <p className="text-xs text-gray-500 mt-1">
         When unchecked, takeaway and counter orders skip the KOT. Dine-in KOT is unaffected.
+      </p>
+
+      {/* Bill for app orders */}
+      <div className="mt-4 border-t border-gray-100 pt-3 flex items-center justify-between">
+        <label
+          htmlFor="skip-app-bill"
+          className="text-sm text-gray-700 select-none cursor-pointer"
+        >
+          Skip the bill for app orders
+        </label>
+        <label className="relative inline-flex cursor-pointer items-center">
+          <input
+            id="skip-app-bill"
+            type="checkbox"
+            className="sr-only peer"
+            aria-label="Skip the bill for app orders"
+            checked={skipAppBill}
+            disabled={saving}
+            onChange={handleSkipAppBillChange}
+          />
+          <div className="w-11 h-6 bg-gray-200 peer-checked:bg-orange-500 rounded-full peer peer-checked:after:translate-x-full after:absolute after:left-[2px] after:top-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all" />
+        </label>
+      </div>
+      <p className="text-xs text-gray-500 mt-1">
+        When on, an order placed by a customer in the app prints only its kitchen
+        ticket. The customer already has the bill on their phone. Kiosk orders and
+        anything your staff punch still print a bill as usual.
       </p>
 
       {/* Test print button */}

@@ -299,6 +299,13 @@ export async function patchMe(req, res, next) {
         }
         incoming.paperWidth = w;
       }
+      if (incoming.billPrint && typeof incoming.billPrint === 'object') {
+        const out = {};
+        if (typeof incoming.billPrint.skipForAppOrders === 'boolean') {
+          out.skipForAppOrders = incoming.billPrint.skipForAppOrders;
+        }
+        incoming.billPrint = { ...(current?.settings?.billPrint || {}), ...out };
+      }
       if (incoming.billLayout && typeof incoming.billLayout === 'object') {
         const bl = incoming.billLayout; const out = {};
         for (const k of ['showLogo', 'showGSTIN', 'showCustomerInfo', 'showCharges', 'showRoundOff']) {

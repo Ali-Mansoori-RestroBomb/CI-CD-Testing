@@ -624,6 +624,21 @@ const RestaurantSchema = new Schema(
         }],
         default: [],
       },
+      /**
+       * Whether an order the CUSTOMER placed in the app also prints a bill.
+       *
+       * The kitchen ticket is the only thing most cafes want from an app order:
+       * the customer already has the bill on their phone, and a second slip at
+       * the counter is paper nobody collects. Off by default, so every outlet
+       * keeps printing exactly what it prints today; La Tinns asked 2026-11-11.
+       *
+       * App orders only — intake self_qr / qr_dinein / online. A KIOSK order is
+       * deliberately NOT covered: that customer is standing at the counter and
+       * expects the slip in their hand.
+       */
+      billPrint: {
+        skipForAppOrders: { type: Boolean, default: false },
+      },
       billLayout: {
         showLogo: { type: Boolean, default: true },
         showGSTIN: { type: Boolean, default: true },
