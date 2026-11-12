@@ -146,10 +146,19 @@ private fun checkForUpdates() {
                 .getPackageInfo(packageName, 0)
                 .versionName ?: return@launch
 
-            val update = UpdateChecker().check(
-                serverUrl = config.serverUrl,
-                currentVersion = currentVersion
-            )
+            val apiServerUrl = config.serverUrl
+    .replace(":5173", ":5000")
+    .trimEnd('/')
+
+android.util.Log.i(
+    "ChotuUpdate",
+    "Checking updates using: $apiServerUrl"
+)
+
+val update = UpdateChecker().check(
+    serverUrl = apiServerUrl,
+    currentVersion = currentVersion
+)
 
             if (update != null && !isFinishing && !isDestroyed) {
                 android.util.Log.i(
