@@ -387,6 +387,47 @@ place. Every other row renders nothing at all.
 
 ---
 
+## 9. The notebook took over the Brain page (#214)
+
+`/chotu` now has **two levels**, not fourteen tabs:
+
+| Level | What is on it |
+|---|---|
+| **Aaj** | Chotu's score and its reasons, Goals, Abhi dhyaan do (≤3), Kya hua (the stream), Pichhle din |
+| **Gehrai mein** | The twelve Brain panels, embedded and unchanged: Daily Pulse, Goals, Ask, Prep Sheet, Inventory, Bottlenecks, Menu Doctor, Offers, Churn, Forecast, Complaints, Staff, Pricing |
+
+The Ask bar sits on both — asking is the one thing you always do.
+
+**Nothing was deleted.** `/brain` still resolves: for a store with `flags.chotuNotes` on it
+redirects to `/chotu?view=more`, carrying a `?tab=` through, so an old bookmark or a deep link
+into one panel lands where that panel now lives. For a store **without** Chotu — which is every
+store in production today — `/brain` renders exactly the page it always did, with its own title
+and its own sidebar entry. `BrainRouteGate` is the switch, and while the restaurant is still
+loading it renders Brain rather than guessing and bouncing the owner somewhere they did not ask
+for.
+
+The sidebar follows the same rule: the Business → Brain entry is retired once Chotu is on
+(`retiredByFlag`), because a second entry competing with Chotu's is the thing the notebook
+existed to remove. With the flag off it is untouched.
+
+**The goals gap this closed:** goal create/edit lives in `ChotuGoalsPanel`, which was reachable
+only from `/brain`. An owner on the notebook could see their goals and had no way to make one —
+and notes point at goals. The Goals section now shows for any owner on full Chotu even with no
+goals at all, carrying "Goal banao" (or "Badlo") straight to `?view=more&tab=goals`. A manager
+sees no Goals section and no link, because goals are owner-only (B7.3) and a link to something
+you may not create is worse than none.
+
+```bash
+cd client && npx vitest run src/pages/owner/__tests__/brainFoldIn.test.jsx \
+  src/pages/owner/__tests__/chotuNotebook.test.jsx \
+  src/layouts/__tests__/chotuNav.test.jsx
+```
+
+**Still open:** #216 (the Goals UI ticket) is not closed by this. The panel it describes already
+existed on Brain; all that changed is that the notebook can now reach it.
+
+---
+
 ## What cannot be tested without the hardware
 
 Everything above proves the server decides correctly. None of it proves Chotu is usable in a

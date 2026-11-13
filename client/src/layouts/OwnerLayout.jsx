@@ -106,7 +106,7 @@ const NAV_GROUPS = [
     { to: '/tables', label: 'Tables', cafeLabel: 'Spots', qsrLabel: 'Counter', hideForCloudKitchen: true, roles: ['owner', 'manager', 'cashier'] },
   ]},
   { section: 'Business', links: [
-    { to: '/brain', label: 'Brain', feature: 'brainAsk', roles: ['owner', 'manager'] },
+    { to: '/brain', label: 'Brain', feature: 'brainAsk', retiredByFlag: 'chotuNotes', roles: ['owner', 'manager'] },
     { to: '/analytics', label: 'Analytics', feature: 'analytics', roles: ['owner'] },
     { to: '/menu-doctor', label: 'Menu Doctor', feature: 'menuMatrix', roles: ['owner'] },
     { to: '/inventory', label: 'Inventory', feature: 'inventory', roles: ['owner', 'manager', 'cashier'] },
@@ -243,6 +243,11 @@ export function buildSidebarGroups(restaurant, role, permissions) {
       // `restaurant` is still loading — a flagged-off feature flashing visible
       // for one frame before narrowing is exactly what "ships dark" rules out.
       .filter((l) => !l.flag || [].concat(l.flag).some((f) => !!restaurant?.flags?.[f]))
+      // The inverse: a link that is RETIRED by a flag rather than revealed by
+      // one. Brain is folded into the notebook once Chotu is on (#214) — the
+      // route still resolves and redirects, so no bookmark dies; it just stops
+      // being a second entry in the sidebar competing with Chotu's.
+      .filter((l) => !l.retiredByFlag || !restaurant?.flags?.[l.retiredByFlag])
       .filter((l) => !(isCafe && l.hideForCafe))
       .filter((l) => !(isCloudKitchen && l.hideForCloudKitchen))
       .filter((l) => !(isQsr && l.hideForQsr))

@@ -11,7 +11,7 @@
 // Everything here is read-only (v1): notes and deep links. The old Brain tabs stay
 // reachable at /brain so no existing link dies.
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useAuthStore } from '../../store/authStore.js';
 import { useRestaurant } from '../../context/RestaurantContext.jsx';
 import Chotu from '../../components/chotu/Chotu.jsx';
@@ -20,6 +20,7 @@ import ChotuDayScore from '../../components/chotu/ChotuDayScore.jsx';
 import ChotuMoodCalendar from '../../components/chotu/ChotuMoodCalendar.jsx';
 import ChotuGoalRing from '../../components/chotu/ChotuGoalRing.jsx';
 import BrainAskInline from '../../components/brain/BrainAskInline.jsx';
+import BrainPage from './BrainPage.jsx';
 import {
   fetchToday, fetchNotes, fetchDays, markNoteRead, markNoteDone, snoozeNote,
 } from '../../api/chotu.js';
@@ -39,10 +40,23 @@ function heroState({ attention, day }) {
   return 'idle';
 }
 
+/** The two levels. `more` is the old Brain, embedded. */
+const VIEWS = [
+  { key: 'aaj', label: 'Aaj' },
+  { key: 'more', label: 'Gehrai mein' },
+];
+
 export default function ChotuNotebook() {
   const restaurant = useRestaurant();
   const restaurantId = restaurant?._id;
   const role = useAuthStore((s) => s.user?.role);
+  // In the URL so /brain can redirect into the right level and a bookmark survives.
+  const [params, setParams] = useSearchParams();
+  const view = params.get('view') === 'more' ? 'more' : 'aaj';
+  const deepTab = params.get('tab') || 'pulse';
+  const setView = useCallback((next) => {
+    setParams(next === 'aaj' ? {} : { view: next }, { replace: true });
+  }, [setParams]);
 
   const [today, setToday] = useState(null);
   const [days, setDays] = useState([]);
@@ -144,17 +158,47 @@ export default function ChotuNotebook() {
         )}
       </header>
 
+      <div className="flex gap-1 rounded-xl bg-gray-100 p-1" role="tablist" aria-label="Chotu">
+        {VIEWS.map((v) => (
+          <button
+            key={v.key}
+            type="button"
+            role="tab"
+            aria-selected={view === v.key}
+            onClick={() => setView(v.key)}
+            className={`flex-1 rounded-lg px-3 py-1.5 text-sm font-medium transition ${
+              view === v.key ? 'bg-white text-gray-900 shadow-sm ring-1 ring-black/5' : 'text-gray-500 hover:text-gray-900'
+            }`}
+          >
+            {v.label}
+          </button>
+        ))}
+      </div>
+
+      {view === 'more' ? <BrainPage embedded initialTab={deepTab} /> : (
+      <>
       <section aria-labelledby="aaj-ka-din" className="rounded-xl border border-gray-200 bg-white p-4">
         <h2 id="aaj-ka-din" className="mb-2 text-sm font-semibold text-gray-900">Aaj ka din</h2>
         <ChotuDayScore day={today?.day} />
       </section>
 
-      {!!goals.length && (
+      {role === 'owner' && today?.tier === 'full' && (
         <section aria-labelledby="goals" className="rounded-xl border border-gray-200 bg-white p-4">
-          <h2 id="goals" className="mb-3 text-sm font-semibold text-gray-900">Goals</h2>
-          <div className="space-y-3">
-            {goals.map((g) => <ChotuGoalRing key={g.id} goal={g} />)}
+          <div className="mb-3 flex items-center justify-between">
+            <h2 id="goals" className="text-sm font-semibold text-gray-900">Goals</h2>
+            {/* Without this there is no way to MAKE one from here, and the notes
+                that point at a goal would point at something you cannot create. */}
+            <Link to="/chotu?view=more&tab=goals" className="text-xs font-medium text-gray-600 underline">
+              {goals.length ? 'Badlo' : 'Goal banao'}
+            </Link>
           </div>
+          {goals.length ? (
+            <div className="space-y-3">
+              {goals.map((g) => <ChotuGoalRing key={g.id} goal={g} />)}
+            </div>
+          ) : (
+            <p className="text-sm text-gray-500">Abhi koi goal nahi. Ek rakhoge to Chotu uske hisaab se batayega.</p>
+          )}
         </section>
       )}
 
@@ -233,6 +277,9 @@ export default function ChotuNotebook() {
         <h2 id="mood" className="mb-3 text-sm font-semibold text-gray-900">Pichhle din</h2>
         <ChotuMoodCalendar days={days} />
       </section>
+
+      </>
+      )}
 
       {/* Bottom on a phone, in the flow on a desktop: asking is the one thing you do
           here, and on a phone it should be under your thumb. */}
