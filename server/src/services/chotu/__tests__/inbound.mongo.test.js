@@ -29,7 +29,8 @@ const oid = () => new mongoose.Types.ObjectId();
 const ist = (s) => new Date(`${s}:00+05:30`);
 const OWNER_PHONE = '+91 98765 43210';
 const OWNER_NORM = '919876543210';
-const MGR_PHONE = '9111111111';
+const MGR_PHONE = '9111111111';          // as stored: an owner typed ten digits
+const MGR_JID = '919111111111';          // as it arrives: a jid is international
 const NIGHT = ist('2026-11-12T23:30');
 
 let sent;
@@ -71,7 +72,7 @@ beforeEach(async () => {
 describe('resolveSender', () => {
   it('finds the owner however their phone was typed', async () => {
     const r = await store();
-    const out = await resolveSender('98765 43210', NIGHT);
+    const out = await resolveSender(OWNER_NORM, NIGHT);
     assert.deepEqual(out.map((t) => [String(t.restaurant._id), t.role]), [[String(r._id), 'owner']]);
     assert.equal(String(out[0].staffId), String(r._id), 'the owner IS the restaurant id');
   });
@@ -79,7 +80,7 @@ describe('resolveSender', () => {
   it('finds a manager by their own phone', async () => {
     const r = await store();
     const m = await manager(r);
-    const out = await resolveSender(MGR_PHONE, NIGHT);
+    const out = await resolveSender(MGR_JID, NIGHT);
     assert.deepEqual(out.map((t) => t.role), ['manager']);
     assert.equal(String(out[0].staffId), String(m._id));
   });
@@ -105,12 +106,26 @@ describe('resolveSender', () => {
   it('a deactivated manager is nobody', async () => {
     const r = await store({ owner: { name: 'x', email: 'x@y.test', phone: '9000000000' } });
     await manager(r, { isActive: false });
-    assert.deepEqual(await resolveSender(MGR_PHONE, NIGHT), []);
+    assert.deepEqual(await resolveSender(MGR_JID, NIGHT), []);
   });
 
   it('a stranger is nobody', async () => {
     await store();
     assert.deepEqual(await resolveSender('919000000001', NIGHT), []);
+  });
+
+  it('a ten-digit FOREIGN number is not silently made Indian', async () => {
+    // +65 9123 4567 is ten digits in full, and `normalizePhone` would prepend
+    // 91 to it — landing on the Indian mobile 65912-34567. An inbound number
+    // is taken exactly as the jid carried it, so these stay two people.
+    await store({ owner: { name: 'x', email: 'x@y.test', phone: '6591234567' } });
+    assert.deepEqual(await resolveSender('6591234567', NIGHT), [], 'the Singapore sender is a stranger');
+    assert.equal((await resolveSender('916591234567', NIGHT)).length, 1, 'the Indian owner still resolves');
+  });
+
+  it('a bare ten-digit owner phone still matches the international jid', async () => {
+    await store({ owner: { name: 'x', email: 'x@y.test', phone: '9876543210' } });
+    assert.equal((await resolveSender(OWNER_NORM, NIGHT)).length, 1);
   });
 });
 
@@ -164,7 +179,7 @@ describe('handleInbound', () => {
     const r = await store();
     const m = await manager(r);
     await handleInbound({ id: 'A', phone: OWNER_NORM, text: '5', now: NIGHT }, deps());
-    await handleInbound({ id: 'B', phone: MGR_PHONE, text: '2', now: NIGHT }, deps());
+    await handleInbound({ id: 'B', phone: MGR_JID, text: '2', now: NIGHT }, deps());
     const day = await dayOf(r);
     const by = new Map(day.replies.map((x) => [String(x.staffId), x.value]));
     assert.equal(by.get(String(r._id)), 5);

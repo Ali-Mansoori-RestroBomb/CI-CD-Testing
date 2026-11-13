@@ -15,8 +15,16 @@
  *   - the message id is remembered, so a redelivery cannot score twice.
  *   - the parser (replyParser.js) answers "help" to anything it is not sure of.
  *
- * Owner beats manager on the same phone, matching deliver.js: a person who is
- * both is heard once, as the owner.
+ * Owner beats manager on the same phone, matching deliver.js line 194, which
+ * drops any manager whose phone is an owner's anywhere in the sweep. Two people
+ * never share a number, so this only ever affects ONE human: somebody who owns
+ * one store and manages another. deliver.js already never sends them that
+ * second store's manager notes, so there is nothing here for inbound to miss —
+ * but the two sides have to agree. Change one and you must change the other,
+ * or a stop will stop a store that is still sending.
+ *
+ * (That a working owner-and-manager hears nothing as the manager is a real gap,
+ * and it is deliver.js's — B4.3, #209 — not this file's.)
  */
 import Restaurant from '../../models/Restaurant.js';
 import Staff from '../../models/Staff.js';
@@ -57,16 +65,34 @@ export function __resetSeen() { seen.clear(); }
 const tzOf = (r) => r?.settings?.timezone || 'Asia/Kolkata';
 
 /**
+ * The sender's number, exactly as the JID carried it.
+ *
+ * Deliberately NOT `normalizePhone`. That one is written for numbers an Indian
+ * owner TYPED, so it prepends `91` to anything ten digits long — and a jid is
+ * always already international. Run it on inbound digits and a Singapore
+ * number (+65 9123 4567: ten digits in all) becomes `916591234567`, which is
+ * also what the Indian mobile 65912-34567 normalises to. Two different people,
+ * one key, and the stranger gets to score that owner's day and send `stop` on
+ * their behalf. The same holds for Denmark (+45) and Norway (+47).
+ *
+ * So: the inbound side is taken literally, the STORED side is normalised (an
+ * owner may well have typed a bare ten-digit number), and the two are compared.
+ */
+const inboundMsisdn = (phone) => String(phone ?? '').replace(/\D/g, '');
+
+/**
  * Every outlet this phone speaks for, as the person Chotu would message.
  *
  * Only outlets with Chotu on are loaded at all, which is a handful of documents
  * platform-wide — cheap enough to compare phones in JS, and phones are stored
  * however they were typed ('+91 98765 43210'), so an equality query would miss.
  *
+ * @param {string} phone the sender's number as the jid carried it (international digits)
  * @returns {Promise<Array<{ restaurant, staffId, role: 'owner'|'manager' }>>}
  */
 export async function resolveSender(phone, now = new Date()) {
-  const want = normalizePhone(phone);
+  // `phone` comes off a jid: full international digits, never a local form.
+  const want = inboundMsisdn(phone);
   if (!want) return [];
   const outlets = (await Restaurant.find({ 'flags.chotuNotes': true }).lean())
     .filter((r) => chotuTier(r, now) !== 'off');
