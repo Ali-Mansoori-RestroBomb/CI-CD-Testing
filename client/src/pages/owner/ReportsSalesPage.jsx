@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, Fragment } from 'react';
 import { useAuthStore } from '../../store/authStore.js';
+import ChotuStrip from '../../components/chotu/ChotuStrip.jsx';
 import { fetchSalesReport, downloadSalesReportCsv } from '../../api/reports.js';
 
 const TYPES = [
@@ -223,6 +224,7 @@ export default function ReportsSalesPage() {
 
   return (
     <div className="space-y-5 px-4 pb-8 max-md:px-0">
+      <ChotuStrip screen="reports" />
       {/* Report-type switcher — segmented control; scrolls horizontally on mobile (7 types) */}
       <div className="flex flex-wrap gap-1 rounded-xl bg-gray-100 p-1 max-md:flex-nowrap max-md:overflow-x-auto max-md:[&::-webkit-scrollbar]:hidden">
         {TYPES.map((t) => {

@@ -254,6 +254,59 @@ To undo a `stop` while testing:
 
 ---
 
+## 7. Strips and marks (#217, #218)
+
+A strip is the same note the notebook shows, one line, on the one screen where you could do
+something about it. **It is hidden when empty**, which is the normal state — a strip that is
+always there stops being read within a week.
+
+```bash
+cd server && node --test --test-timeout=180000 src/routes/chotuStrip.test.js \
+  src/services/chotu/__tests__/screens.test.js
+cd client && npx vitest run src/components/chotu/__tests__/chotuStrip.test.jsx \
+  src/components/chotu/__tests__/chotuMark.test.jsx \
+  src/pages/owner/__tests__/chotuStripWiring.test.jsx
+```
+
+**The five screens**, and which notes reach them:
+
+| Screen | Page | Notes it shows |
+|---|---|---|
+| `reports` | Reports → Sales | `sales`, `money`, `walkaway`, `review_radar`, `leak_watch` |
+| `inventory` | Inventory (both the unified page and the legacy one) | `stock` |
+| `cash` | Cash Register | `cash`, `bill` |
+| `menu` | Menu | `menu` |
+| `tables` | Table map **and** Waitlist — one screen, two pages | `tables`, `wait`, `orders` |
+
+**POS and KDS get no strip, ever.** They are used under time pressure, where a banner reads as
+something broken rather than as advice. `chotuStripWiring.test.jsx` walks every page file and
+fails if one appears there.
+
+A note may name its `screen` outright; when it does not, its `topic` decides. A topic that maps
+to no screen (`wages`, `staff`) shows no strip anywhere — those notes live in the notebook and
+on WhatsApp only.
+
+**To see one**, insert a note for yourself on `restrobomb_test`:
+
+```js
+db.chotunotes.insertOne({
+  restaurantId: ObjectId('69a9a9afd8c7faa0e4f76bf3'), staffId: ObjectId('69a9a9afd8c7faa0e4f76bf3'),
+  role: 'owner', kind: 'alert', topic: 'stock', severity: 'attention',
+  body: 'Paneer 600 g bacha, 7:40 tak chalega.', lang: 'hinglish',
+  businessDay: '2026-11-13', dedupeKey: 'manual-test-1', status: 'unread',
+  delivered: { app: null, whatsapp: null }, createdAt: new Date(), updatedAt: new Date(),
+})
+```
+
+Open Inventory and it is there; open Reports and it is not. Add `refType: 'ingredient'` and a
+real `refId` and it also comes back in `marks` — nothing renders those yet (see below).
+
+**Known, and deliberate:** no note source writes `refType` / `refId` until B9 (#220-#227), so
+`marks` is always empty today and `<ChotuMark>` is not yet placed on any row. The component and
+its endpoint are built and tested; the first source that names a row is what lights them up.
+
+---
+
 ## What cannot be tested without the hardware
 
 Everything above proves the server decides correctly. None of it proves Chotu is usable in a

@@ -7,6 +7,7 @@ import ChotuDay from '../../models/ChotuDay.js';
 import ChotuGoal from '../../models/ChotuGoal.js';
 import { businessDayKey } from '../../utils/analyticsPeriod.js';
 import { businessDayOffsetMinutes } from '../../utils/operatingHours.js';
+import { isScreen, screenOf, topicsFor } from './screens.js';
 
 const oid = (v) => new mongoose.Types.ObjectId(String(v));
 
@@ -121,6 +122,62 @@ export async function buildToday({ restaurant, staffId, tier }, now = new Date()
       id: String(g._id), type: g.type, title: g.title, target: g.target ?? null, unit: g.unit ?? null,
       startDay: g.startDay, endDay: g.endDay, progress: g.progress,
     })),
+  };
+}
+
+
+/** Most urgent first, then newest. The strip shows exactly one note. */
+const SEVERITY_RANK = Object.freeze({ urgent: 0, attention: 1, info: 2 });
+/** A screen with more unread than this is a backlog; the strip says so and stops counting. */
+export const MAX_STRIP_SCAN = 60;
+
+/**
+ * B8.1 (#217) — one screen's strip and its marks, in one read.
+ *
+ * ONE note, never a list: a strip that stacks is a second inbox, and the
+ * notebook is already the inbox. `more` is how many others are waiting, so the
+ * strip can admit to the queue instead of hiding it.
+ *
+ * `marks` are the same notes seen from the other end: a note that names a row
+ * (`refType` + `refId`) puts a mark on that row, and the mark opens that note.
+ * The strip note itself is included when it names a row — the two are one
+ * note, shown twice (C6).
+ *
+ * Read-only. Nothing here marks anything read: opening a screen is not reading
+ * a note, and a strip that cleared itself on sight would be unreadable.
+ */
+export async function buildStrip({ restaurantId, staffId, screen }, now = new Date()) {
+  if (!isScreen(screen)) throw new Error(`unknown screen: ${screen}`);
+  const topics = topicsFor(screen);
+  const rows = await ChotuNote.find({
+    restaurantId: oid(restaurantId),
+    staffId: oid(staffId),
+    // $and, not a spread: `unreadFilter` is itself an `$or`, and two `$or`
+    // keys in one object literal means the second silently wins — which would
+    // put read and done notes back on the strip.
+    $and: [
+      unreadFilter(now),
+      // A note that named this screen, or one that never named a screen and
+      // whose topic lands here. `screenOf` re-checks both, so a stored screen
+      // we no longer wire cannot slip in through its topic.
+      { $or: [{ screen }, { screen: null, topic: { $in: topics } }, { screen: { $exists: false }, topic: { $in: topics } }] },
+    ],
+  }).sort({ createdAt: -1, _id: -1 }).limit(MAX_STRIP_SCAN).lean();
+
+  const mine = rows.filter((r) => screenOf(r) === screen);
+  const ranked = [...mine].sort((a, b) => {
+    const s = (SEVERITY_RANK[a.severity] ?? 9) - (SEVERITY_RANK[b.severity] ?? 9);
+    return s !== 0 ? s : new Date(b.createdAt) - new Date(a.createdAt);
+  });
+  const top = ranked[0] || null;
+
+  return {
+    screen,
+    note: top ? toNoteDto(top, now) : null,
+    more: Math.max(0, mine.length - 1),
+    marks: mine
+      .filter((n) => n.refType && n.refId)
+      .map((n) => ({ refType: n.refType, refId: String(n.refId), noteId: String(n._id), severity: n.severity })),
   };
 }
 
