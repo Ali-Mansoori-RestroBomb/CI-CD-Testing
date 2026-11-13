@@ -13,13 +13,33 @@ const SUGGESTED_QUESTIONS = [
   'Show me my peak hours',
 ];
 
-export default function BrainAskInline({ restaurantId }) {
+/**
+ * `screen` (B6.2, #213) is where the question was asked from — the follower's
+ * mini chat passes the current path.
+ *
+ * What it does today, precisely: it gives that screen its OWN conversation, by
+ * keying the session on it. Ask something on Reports and follow up there and
+ * the thread holds; walk to Menu and you start a fresh one instead of
+ * continuing a conversation about numbers.
+ *
+ * What it does NOT do: tell the model which screen you are standing on. That
+ * needs a field on POST /brain/ask and a matching one in the Python agent, and
+ * neither exists yet. The separation is real; the awareness is not.
+ */
+export default function BrainAskInline({ restaurantId, screen = null }) {
   const { streamAsk, confirmAction, abort } = useAskStream(restaurantId);
   const [input, setInput] = useState('');
   const [streaming, setStreaming] = useState(false);
   const [error, setError] = useState(null);
   const [pending, setPending] = useState(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
+
+  /**
+   * One id for the ask AND its confirmation. They must match: a confirm sent
+   * to a different session than the question it answers finds no pending
+   * action, and a write the owner approved would quietly do nothing.
+   */
+  const sessionId = screen ? `${SESSION_ID}:${screen}` : SESSION_ID;
 
   const historyRef = useRef([]);
   const [messages, setMessages] = useState([]);
@@ -93,7 +113,7 @@ export default function BrainAskInline({ restaurantId }) {
         await streamAsk({
           question: text,
           conversationHistory: historyRef.current.slice(0, -1),
-          sessionId: SESSION_ID,
+          sessionId,
           onSse: (ev) => {
             if (ev.type === 'token' && ev.data?.text) {
               appendStreamChar(ev.data.text);
@@ -173,7 +193,7 @@ export default function BrainAskInline({ restaurantId }) {
         actionId: pending.id,
         tool: pending.tool,
         params: pending.params,
-        sessionId: SESSION_ID,
+        sessionId,
       });
       setPending(null);
       const ok = data?.success !== false && data?.result?.success !== false;

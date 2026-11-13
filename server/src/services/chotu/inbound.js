@@ -37,6 +37,7 @@ import { businessDayKey } from '../../utils/analyticsPeriod.js';
 import { businessDayOffsetMinutes } from '../../utils/operatingHours.js';
 import { chotuTier } from './tier.js';
 import { parseReply } from './replyParser.js';
+import { routeForDarkWeek } from './darkWeek.js';
 import { INBOUND_REPLY, pickLang } from './composer/templates.js';
 
 const TAG = '[chotu-inbound]';
@@ -171,7 +172,9 @@ export async function handleInbound({ id = null, phone, text, now = new Date() }
   const reply = INBOUND_REPLY[intent][lang];
   // A reply to a message the person sent a moment ago: no opt-in to check, and
   // quiet hours do not apply — they are the one awake and typing.
-  const res = await send({
+  // B11 (#229): diverted with the notes, so a reply during the dark week does
+  // not WhatsApp a real person either.
+  const res = await send(routeForDarkWeek({
     instanceKey: PLATFORM_INSTANCE_KEY,
     restaurantId: targets[0].restaurant._id,
     to: phone,
@@ -179,7 +182,10 @@ export async function handleInbound({ id = null, phone, text, now = new Date() }
     payload: { text: reply },
     requireOptIn: false,
     allowQuietHours: true,
-  });
+  }, {
+    role: targets[0].role,
+    restaurantName: targets[0].restaurant?.name,
+  }, { log: () => {} }));
   return done({
     outcome, intent, value, restaurantIds,
     reply: res?.status === 'sent' ? reply : null,

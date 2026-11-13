@@ -41,8 +41,21 @@ const mkStore = (name, extra = {}) => Restaurant.create({
  * Settled bills, inserted raw: Order's pre-save stamps tokenMintedAt with the
  * real clock, which would file every fixture on today.
  */
+/**
+ * Every fixture bill needs its own `orderNumber`, even though nothing here
+ * reads one.
+ *
+ * Orders carry a UNIQUE index on (restaurantId, orderNumber), and importing
+ * the model after `mongoose.connect` schedules that index to build in the
+ * background. Two bills with no order number are a duplicate `null` pair, so
+ * this file was racing its own index build: inserts win and it passes, the
+ * index wins and the whole suite dies on E11000. Alone it usually won; in a
+ * long run it usually lost, which is exactly the shape that gets written off
+ * as "flaky infra" and left alone.
+ */
+let billNo = 0;
 const sales = (restaurantId, at, total, extra = {}) => Order.collection.insertOne({
-  restaurantId, orderType: 'counter', status: 'served', total,
+  restaurantId, orderNumber: `FIX-${++billNo}`, orderType: 'counter', status: 'served', total,
   payment: { status: 'paid', paidAt: at }, tokenMintedAt: at, createdAt: at, updatedAt: at,
   ...extra,
 });
