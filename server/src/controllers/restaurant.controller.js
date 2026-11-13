@@ -1557,20 +1557,16 @@ export async function unlockInventory(req, res, next) {
     const supplied = String(req.body?.password ?? '');
     if (!supplied) return res.status(400).json({ error: 'Password required' });
 
-    const { comparePassword } = await import('../services/auth.service.js');
     let ok = false;
 
     if (lock.mode === 'pin') {
+      const { comparePassword } = await import('../services/auth.service.js');
       ok = !!lock.pinHash && await comparePassword(supplied, lock.pinHash);
     } else {
-      // Account mode — check against whoever is actually calling.
-      if (req.user.role === 'owner') {
-        ok = !!restaurant.owner?.passwordHash && await comparePassword(supplied, restaurant.owner.passwordHash);
-      } else {
-        const Staff = (await import('../models/Staff.js')).default;
-        const staff = await Staff.findById(req.user.id).select('passwordHash').lean();
-        ok = !!staff?.passwordHash && await comparePassword(supplied, staff.passwordHash);
-      }
+      // Account mode — check against whoever is actually calling. Shared with
+      // the cancel gate (accountPassword.service.js) so the two cannot drift.
+      const { verifyOwnAccountPassword } = await import('../services/accountPassword.service.js');
+      ok = await verifyOwnAccountPassword(req.user, supplied);
     }
 
     if (!ok) return res.status(401).json({ error: 'Incorrect password' });

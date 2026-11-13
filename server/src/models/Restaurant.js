@@ -725,6 +725,17 @@ const RestaurantSchema = new Schema(
         /** How long one unlock lasts before staff must re-authenticate. */
         ttlMinutes: { type: Number, default: 15, min: 1, max: 240 },
       },
+      /**
+       * Require a password before an order or a line can be cancelled.
+       *
+       * OFF by default — an outlet that has not asked keeps today's behaviour,
+       * where any floor or billing role cancels freely. On, it narrows cancelling
+       * to owner and manager AND demands that person's own account password every
+       * single time. No grant, no window: see cancelLock.middleware.js for why.
+       */
+      cancelLock: {
+        enabled: { type: Boolean, default: false },
+      },
       categoryOrder: { type: [String], default: undefined },
       categoryColors: { type: Map, of: String, default: undefined },
       fastKeys: { type: Map, of: String, default: undefined },
