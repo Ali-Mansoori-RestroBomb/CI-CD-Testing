@@ -185,6 +185,24 @@ export function receiptCols(restaurant) {
   return COLS_BY_MM[restaurant?.settings?.paperWidth] ?? RECEIPT_WIDTH;
 }
 
+/**
+ * The variant worth printing beside a dish — a SIZE the customer chose, never the
+ * seating zone.
+ *
+ * AC / non-AC is a pricing zone derived from the table, not something anyone
+ * ordered, so "(AC)" after every line is noise on a bill and meaningless to the
+ * kitchen. La Tinns asked for it gone 2026-11-13; their menu carries no AC
+ * pricing at all any more, yet the label still rode along on every line.
+ * Matched on the KEY, so a real size that happens to be labelled "AC" still
+ * prints, and any other variant (Large, Half) is untouched.
+ */
+const ZONE_VARIANT_KEYS = new Set(['ac', 'non_ac']);
+export function printableVariant(it) {
+  if (!it?.variantLabel) return '';
+  if (ZONE_VARIANT_KEYS.has(String(it.variantKey || '').toLowerCase())) return '';
+  return it.variantLabel;
+}
+
 function sepLine(cols = RECEIPT_WIDTH) {
   return bufLine('-'.repeat(cols));
 }
@@ -577,7 +595,7 @@ export function buildEscPosTokenSlip(order, restaurant, opts = {}) {
   parts.push(sepLine(cols));
 
   for (const it of lines) {
-    const label = `${it.quantity} x ${it.name}${it.variantLabel ? ` (${it.variantLabel})` : ''}`;
+    const label = `${it.quantity} x ${it.name}${printableVariant(it) ? ` (${printableVariant(it)})` : ''}`;
     for (const row of wrapText(label, cols)) parts.push(bufLine(row));
     for (const m of it.selectedModifiers || []) {
       if (m?.label) parts.push(bufLine(`   + ${m.label}`));

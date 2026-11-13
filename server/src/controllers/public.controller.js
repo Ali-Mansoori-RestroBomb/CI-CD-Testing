@@ -725,7 +725,7 @@ export async function getPublicMenu(req, res, next) {
   try {
     const { restaurantId } = req.params;
     const restaurant = await Restaurant.findById(restaurantId)
-      .select('name isSuspended plan.tier segment settings.deliveryEnabled settings.deliveryCharge settings.minOrderValue settings.gstRatePercent settings.charges settings.timezone settings.serviceSlots settings.takeawayEnabled settings.avgPrepMinutes settings.upsell.aggressiveness settings.upsell.maxSuggestionsPerOrder settings.upsell.enabled settings.upsell.surfaces settings.smartFeatures.upsell plan.featureOverrides.upsell settings.customerAnnouncement settings.operatingHours settings.zonePricing settings.pwaCustomerCapture settings.selfOrderQr banners paymentConfig flags.offersOnMenu flags.compactMenuRows flags.categoryJumpBar flags.pwaOrderConfirm flags.pwaGeofence')
+      .select('name isSuspended plan.tier segment settings.deliveryEnabled settings.deliveryCharge settings.minOrderValue settings.gstRatePercent settings.charges settings.timezone settings.serviceSlots settings.takeawayEnabled settings.avgPrepMinutes settings.upsell.aggressiveness settings.upsell.maxSuggestionsPerOrder settings.upsell.enabled settings.upsell.surfaces settings.smartFeatures.upsell plan.featureOverrides.upsell settings.customerAnnouncement settings.operatingHours settings.zonePricing settings.pwaCustomerCapture settings.categoryOrder settings.selfOrderQr banners paymentConfig flags.offersOnMenu flags.compactMenuRows flags.categoryJumpBar flags.pwaOrderConfirm flags.pwaGeofence')
       .lean();
     if (!restaurant) {
       return res.status(404).json({ error: 'Restaurant not found' });
@@ -893,6 +893,10 @@ export async function getPublicMenu(req, res, next) {
       settings: {
         zonePricing: restaurant.settings?.zonePricing ?? undefined,
         pwaCustomerCapture: restaurant.settings?.pwaCustomerCapture ?? 'optional',
+        // The owner's own category order, so the customer app can show the menu
+        // in the sequence they arranged in the dashboard instead of a built-in
+        // guess. Absent or empty means "no preference" — the app falls back.
+        categoryOrder: restaurant.settings?.categoryOrder ?? [],
         selfOrderPaymentMode: restaurant.settings?.selfOrderQr?.paymentMode ?? 'counter',
         selfOrderExperience: restaurant.settings?.selfOrderQr?.experience ?? 'standard',
         compactMenuRows: restaurant.flags?.compactMenuRows === true,

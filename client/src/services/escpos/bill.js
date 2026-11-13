@@ -16,8 +16,13 @@ function header(p, restaurant) {
 function items(p, list) {
   p.align('left').line(rule());
   let subtotal = 0;
-  // One line per dish, not one per punch — see billLines.js.
-  for (const it of mergeBillLines(list)) {
+  // One line per dish, not one per punch — see billLines.js. Voided lines are
+  // dropped here, not inside mergeBillLines: that helper keeps them so they can
+  // never absorb a live sale, and other callers still want to see them. Only
+  // the printed BILL hides them, which is what the server has always done
+  // (printer.service.js). Fast POS prints through this path instead, so it
+  // listed cancelled dishes on the customer's bill — priced right, but there.
+  for (const it of mergeBillLines(list).filter((i) => i?.billAdjustment?.voided !== true)) {
     const qty = Number(it.quantity) || 1;
     const price = Number(it.price) || 0;
     const amt = qty * price;

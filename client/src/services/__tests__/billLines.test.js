@@ -66,3 +66,33 @@ describe('the offline session bill printed from a tablet', () => {
     expect(text).toContain('6 x Fulka Roti Ghee');
   });
 });
+
+describe('a cancelled dish on a printed bill', () => {
+  // La Tinns, 2026-11-13: Fast POS listed cancelled dishes on the customer's
+  // bill. The money was right — they are excluded from the total — but the
+  // customer still read a line for something they never got. The server has
+  // always dropped them (printer.service.js); this path had not.
+  const voided = (extra = {}) => ({ ...roti(2), billAdjustment: { voided: true, reason: 'other' }, ...extra });
+
+  it('leaves the cancelled line off the bill', () => {
+    const bill = {
+      invoiceNumber: 'ORD-0031', tableNumber: 4,
+      orders: [{ items: [roti(1), voided()] }],
+    };
+    const text = new TextDecoder('latin1').decode(buildSessionBillBytes(bill, { name: 'La Tinns' }));
+    expect(text).toContain('1 x Fulka Roti Ghee');
+    expect((text.match(/Fulka Roti Ghee/g) || []).length).toBe(1);
+  });
+
+  it('a bill of nothing but cancelled dishes lists no dishes', () => {
+    const bill = { invoiceNumber: 'ORD-0032', orders: [{ items: [voided()] }] };
+    const text = new TextDecoder('latin1').decode(buildSessionBillBytes(bill, { name: 'La Tinns' }));
+    expect(text).not.toContain('Fulka Roti Ghee');
+  });
+
+  it('mergeBillLines still keeps voided lines — only the printed bill hides them', () => {
+    // Other callers rely on seeing them, and a voided line must never merge into
+    // a live one. The filter belongs to the bill, not to the helper.
+    expect(mergeBillLines([roti(1), voided()])).toHaveLength(2);
+  });
+});
