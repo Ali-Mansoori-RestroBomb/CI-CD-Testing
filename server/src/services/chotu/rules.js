@@ -16,6 +16,13 @@
 export const RULES = Object.freeze({
   /** Morning + night + 2 urgent. The person may lower it, never raise it. */
   dailyCap: 4,
+  /**
+   * What "kam" / "less" (B5.2, #211) buys: the night check-in and one urgent
+   * alert. The daily roll-ups stop entirely — somebody asking for fewer
+   * messages is asking to stop hearing the routine ones, not to hear the same
+   * routine later.
+   */
+  lessCap: 2,
   urgentCap: 2,
   quietHours: Object.freeze({ start: '23:30', end: '08:30' }),
   dedupeHours: 24,
@@ -61,10 +68,15 @@ function inQuietHours(minute, prefs) {
   return start < end ? minute >= start && minute < end : minute >= start || minute < end;
 }
 
+/** The person's own cap, never above the default, and lower again if they asked for less. */
 function capFor(prefs) {
+  const ceiling = prefs?.volume === 'less' ? RULES.lessCap : RULES.dailyCap;
   const own = Number(prefs?.dailyCap);
-  return Number.isInteger(own) && own >= 0 ? Math.min(own, RULES.dailyCap) : RULES.dailyCap;
+  return Number.isInteger(own) && own >= 0 ? Math.min(own, ceiling) : ceiling;
 }
+
+/** Roll-ups a person who asked for less does not get at all. */
+const ROUTINE_KINDS = new Set(['morning', 'monday']);
 
 /**
  * @param {{
@@ -72,8 +84,8 @@ function capFor(prefs) {
  *     audience: 'owner'|'manager', topic: string, dedupeKey: string, level?: number,
  *     tier: 'full'|'light', readInApp?: boolean }>,
  *   people: Array<{ personKey: string, role: 'owner'|'manager', outletIds: string[], tz: string,
- *     prefs?: { whatsapp?: boolean, mutedTopics?: string[], quietHours?: {start?: string, end?: string},
- *       dailyCap?: number } }>,
+ *     prefs?: { whatsapp?: boolean, volume?: 'normal'|'less', mutedTopics?: string[],
+ *       quietHours?: {start?: string, end?: string}, dailyCap?: number } }>,
  *   history?: Array<{ personKey: string, kind: string, at: Date, items?: Array<{ dedupeKey: string, level?: number }> }>,
  *   now: Date,
  * }} input
@@ -143,6 +155,7 @@ export function planDeliveries({ items = [], people = [], history = [], now }) {
     for (const m of ordered) {
       const reason = (() => {
         if (prefs.whatsapp === false) return 'whatsapp_off';
+        if (prefs.volume === 'less' && ROUTINE_KINDS.has(m.kind)) return 'less';
         // The night check-in window is exempt: close + 30 min can be 01:30.
         if (m.kind !== 'night' && inQuietHours(minute, prefs)) return 'quiet_hours';
         if (m.kind === 'alert' && urgent >= RULES.urgentCap) return 'urgent_cap';

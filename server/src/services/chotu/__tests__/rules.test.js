@@ -111,6 +111,67 @@ describe('suppression', () => {
     assert.equal(heldFor(out, i.id), 'whatsapp_off');
   });
 
+  // B5.2 (#211): "kam" is only worth saying if it changes what arrives.
+  describe('volume: less', () => {
+    const less = (personKey, outletIds) => owner(personKey, outletIds, { volume: 'less' });
+
+    test('the morning roll-up stops', () => {
+      const i = item({ kind: 'morning' });
+      const out = plan({ items: [i], people: [less('owner:A', ['A'])], now: ist(DAY, '09:00') });
+      assert.equal(out.messages.length, 0);
+      assert.equal(heldFor(out, i.id), 'less');
+    });
+
+    test('so does Monday', () => {
+      const i = item({ kind: 'monday' });
+      const out = plan({ items: [i], people: [less('owner:A', ['A'])], now: ist(DAY, '09:00') });
+      assert.equal(heldFor(out, i.id), 'less');
+    });
+
+    test('the night check-in still comes — that is the one Chotu asks a question in', () => {
+      const i = item({ kind: 'night' });
+      const out = plan({ items: [i], people: [less('owner:A', ['A'])], now: ist(DAY, '22:30') });
+      assert.equal(out.messages.length, 1);
+      assert.equal(out.messages[0].kind, 'night');
+    });
+
+    test('an urgent alert still comes', () => {
+      const i = item({ kind: 'alert', topic: 'stock' });
+      const out = plan({ items: [i], people: [less('owner:A', ['A'])] });
+      assert.equal(out.messages.length, 1);
+    });
+
+    test('the cap drops to two: a night and one alert already spent the day', () => {
+      const i = item({ kind: 'alert' });
+      const out = plan({
+        items: [i],
+        people: [less('owner:A', ['A'])],
+        history: [sent('owner:A', 'night', ist(DAY, '01:00')), sent('owner:A', 'alert', ist(DAY, '11:00'))],
+      });
+      assert.equal(out.messages.length, 0);
+      assert.equal(heldFor(out, i.id), 'cap');
+      // At normal volume the same day still has room.
+      const normal = plan({
+        items: [item({ kind: 'alert' })],
+        people: [owner('owner:A', ['A'])],
+        history: [sent('owner:A', 'night', ist(DAY, '01:00')), sent('owner:A', 'alert', ist(DAY, '11:00'))],
+      });
+      assert.equal(normal.messages.length, 1);
+    });
+
+    test('a person who asked for less may still ask for even less', () => {
+      const i = item({ kind: 'alert' });
+      const out = plan({ items: [i], people: [owner('owner:A', ['A'], { volume: 'less', dailyCap: 0 })] });
+      assert.equal(heldFor(out, i.id), 'cap');
+    });
+
+    test('normal volume is unchanged', () => {
+      const i = item({ kind: 'morning' });
+      const out = plan({ items: [i], people: [owner('owner:A', ['A'], { volume: 'normal' })], now: ist(DAY, '09:00') });
+      assert.equal(out.messages.length, 1);
+    });
+  });
+
   test('in a bundle, only the read item drops; the rest still go', () => {
     const read = item({ outletId: 'A', readInApp: true });
     const fresh = item({ outletId: 'B' });

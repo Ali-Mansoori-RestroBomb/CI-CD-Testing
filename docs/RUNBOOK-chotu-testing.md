@@ -207,6 +207,53 @@ To turn the flag on anywhere else, use the exact store `_id`, as in section 2.
 
 ---
 
+## 6. WhatsApp inbound — the 1-5 reply (#210, #211)
+
+Chotu's night check-in asks "aaj ka din kaisa raha? 1 se 5 bhejo." This is the ear that hears
+the answer. It reads ONLY the platform number — a store's own linked number carries e-bills to
+customers, and a customer replying "4" to their bill is talking about their food.
+
+**Without a phone**, the suites cover the whole path:
+
+```bash
+cd server
+node --test --test-timeout=120000 src/services/whatsapp/inbound.test.js \
+  src/services/whatsapp/sessionManagerInbound.test.js \
+  src/services/chotu/__tests__/replyParser.test.js \
+  src/services/chotu/__tests__/inboundListener.test.js \
+  src/services/chotu/__tests__/inbound.mongo.test.js
+```
+
+`replyParser.test.js` is a table over 60-odd real replies — digits, `ek`..`paanch`, Devanagari,
+`4/5`, `band karo`, `kam karo`, and the sentences that must NOT score the day.
+
+**With a phone**, against `restrobomb_test` and Sip & Kush only:
+
+1. The platform number must be linked (superadmin → WhatsApp) and the server must be the one
+   holding the lease — `npm run dev` sets `WHATSAPP_DISABLE_BOOT=1`, so inbound is deaf there.
+   Run `USE_DEV_DB=1 DISABLE_CRONS=1 node server.js` instead and watch for
+   `[chotu] inbound listener attached`.
+2. Message the platform number from the **owner's own phone**, as stored on the restaurant.
+3. Each reply logs one `[chotu-inbound] {...}` line with its outcome:
+
+| You send | Outcome | What changed |
+|---|---|---|
+| `4` | `scored` | `ChotuDay.replies` for that outlet's business day; shows in the notebook's Pichhle din |
+| `band karo` | `stopped` | `ChotuPrefs.whatsapp = false` — `rules.js` then holds everything as `whatsapp_off` |
+| `kam` | `quieter` | `ChotuPrefs.volume = 'less'` — morning and Monday stop, night and one alert stay |
+| anything else | `helped` | nothing; one help line goes back |
+| a number we do not know | `unknown_sender` | nothing, and **no reply at all** |
+
+Two things that look like bugs and are not: a reply from a number that is not an owner or an
+active manager of a Chotu-on store gets silence (we do not message strangers), and after a
+`stop` the only thing Chotu ever says back is another stop confirmation — a score sent then is
+still recorded, silently.
+
+To undo a `stop` while testing:
+`db.chotuprefs.updateOne({ restaurantId: ..., staffId: ... }, { $set: { whatsapp: true, volume: 'normal' } })`.
+
+---
+
 ## What cannot be tested without the hardware
 
 Everything above proves the server decides correctly. None of it proves Chotu is usable in a

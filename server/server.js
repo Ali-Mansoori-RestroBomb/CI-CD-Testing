@@ -13,6 +13,7 @@ import { Server } from 'socket.io';
 import connectDB from './src/config/db.js';
 import { bootWhatsapp } from './src/services/whatsapp/boot.js';
 import { sessionManager } from './src/services/whatsapp/sessionManager.js';
+import { startChotuInbound } from './src/services/chotu/inboundListener.js';
 import app from './src/app.js';
 import { attachOrderSocket } from './src/sockets/order.socket.js';
 import { attachFinderSocket } from './src/sockets/finder.socket.js';
@@ -132,6 +133,11 @@ connectDB().then(() => {
     } else {
       bootWhatsapp().catch((e) => console.error('[whatsapp] boot reconnect failed:', e.message));
     }
+    // Chotu's inbound ear (B5.1, #210). Same worker, because it listens to the
+    // sessions this one owns. It writes nothing for a store without
+    // `flags.chotuNotes`, so subscribing everywhere costs nothing.
+    startChotuInbound();
+    console.log('[chotu] inbound listener attached');
   }
   // Chotu's ask/re-ask tick. It follows the cron gate EXCEPT against the dev
   // database: DISABLE_CRONS exists to stop a laptop double-firing against prod,
