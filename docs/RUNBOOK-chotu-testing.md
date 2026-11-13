@@ -307,6 +307,59 @@ its endpoint are built and tested; the first source that names a row is what lig
 
 ---
 
+## 8. The note sources (B9)
+
+A source is handed the outlet and the day and returns note SPECS; `sources/runner.js` writes
+them. It touches no database itself, so each one can be read and argued with as a question about
+the shop rather than as a Mongo write. Adding a source to `sources/index.js` is the whole wiring —
+everything it emits is a ChotuNote (C6), so it reaches the notebook, the strip, the mark and
+WhatsApp with no further work.
+
+The runner runs at the START of each slot, before `deliverSlot` reads its candidates. Get that
+order wrong and every source-written note is a slot late.
+
+```bash
+cd server && node --test --test-timeout=240000 \
+  src/services/chotu/__tests__/goalPace.test.js \
+  src/services/chotu/__tests__/stockToManager.test.js \
+  src/services/chotu/__tests__/walkawayCost.test.js \
+  src/services/chotu/__tests__/sources.mongo.test.js
+```
+
+| Source | Ticket | Slot | Who | What it says |
+|---|---|---|---|---|
+| `goal_pace` | #223 | morning | owner | "Is hafte 2 lakh: ₹80,000 hua, ₹1,20,000 baaki. 4 din mein roz ₹30,000 chahiye." |
+| `stock_manager` | #226 | sweep | **manager** | "Paneer khatam ho gaya." — escalates to the owner after 60 min unacted (B3.2) |
+| `walkaway_cost` | #227 | night, monday | owner | "Aaj 7 party bina khaye chali gayi — takreeban ₹8,400 ka nuksan." |
+| `review_radar` | #219 | sweep | owner | lives in `places.service.js`, riding the Google refresh the sweep already pays for |
+
+**Three things that look like bugs and are not:**
+
+- **A walk-away note with no rupee figure.** A cost needs a real average bill and a real average
+  party size. With no settled bills the note says how many parties left and names no money at
+  all. A made-up number in the one note designed to be persuasive is how Chotu stops being
+  believed.
+- **One missing `partySize` drops the whole note to a per-party basis.** Half a per-head sum is
+  worse than an honest per-party one. `facts.basis` says which was used: `per_head`, `per_bill`
+  or `none`.
+- **Stock alerts go to the manager and NOT to the owner.** The manager can send someone for
+  paneer; the owner can only worry. The owner hears it an hour later, through the escalation
+  ladder, and as follow-through rather than the same alert again.
+
+**To watch one fire**, on `restrobomb_test`, set a revenue goal from the notebook and force a
+morning slot, or drop an ingredient below its par and wait for a sweep. Each slot logs one
+`[chotu-source] {...}` line per outlet with `written` / `duplicate` / `failed`.
+
+Re-running a slot writes nothing twice: every spec carries a `dedupeKey`, and the unique index is
+(restaurantId, staffId, businessDay, dedupeKey). That is what keeps the 15-minute sweep from
+sending the same paneer alert four times an hour.
+
+**Marks are live now.** `stock_manager` is the first source to name a row (`refType: 'ingredient'`),
+so a manager on the Inventory page sees a dot beside that ingredient which opens the note in
+place. Every other row renders nothing at all.
+
+---
+
 ## What cannot be tested without the hardware
 
 Everything above proves the server decides correctly. None of it proves Chotu is usable in a

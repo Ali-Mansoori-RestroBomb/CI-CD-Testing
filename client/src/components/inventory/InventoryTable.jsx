@@ -9,6 +9,8 @@ import {
   acceptAllSuggestedPars,
 } from '../../api/unifiedInventory.js';
 import { useSocket } from '../../hooks/useSocket.js';
+import ChotuMark from '../chotu/ChotuMark.jsx';
+import { useChotuStrip } from '../chotu/useChotuStrip.js';
 
 const NUM_INPUT = '[appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none [-moz-appearance:textfield] w-20 rounded-md border border-gray-300 px-2 py-1 text-sm';
 
@@ -79,6 +81,8 @@ function CurrentStockCell({ row, onSave, saving }) {
 }
 
 export default function InventoryTable({ restaurantId, rows, brainEnabled, parEnabled, onRefresh }) {
+  // One request for the page; a row with no note of its own renders nothing.
+  const { markFor } = useChotuStrip('inventory');
   const [error, setError] = useState('');
   const [savingId, setSavingId] = useState(null);
   const [acceptingId, setAcceptingId] = useState(null);
@@ -184,7 +188,12 @@ export default function InventoryTable({ restaurantId, rows, brainEnabled, parEn
               {filtered.map((row) => (
                 <tr key={row._id} className="border-b border-gray-100 hover:bg-gray-50/60">
                   <td className="px-4 py-3">
-                    <div className="font-medium text-gray-900">{row.name}</div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-medium text-gray-900">{row.name}</span>
+                      {/* B8.1 (#217): nothing at all unless Chotu has a note about
+                          THIS ingredient — which is almost every row, almost every day. */}
+                      <ChotuMark note={markFor('ingredient', row._id)} />
+                    </div>
                     <div className="text-xs text-gray-500">{row.category}</div>
                   </td>
                   <td className="px-4 py-3">

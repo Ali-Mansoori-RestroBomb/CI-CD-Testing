@@ -142,9 +142,13 @@ describe('GET /chotu/strip', () => {
     const refId = new mongoose.Types.ObjectId();
     const n = await note(rest, rest._id, { refType: 'ingredient', refId, severity: 'urgent' });
     const res = await get(rest, jwt, '?screen=inventory');
-    assert.deepEqual(res.body.marks, [{
-      refType: 'ingredient', refId: String(refId), noteId: String(n._id), severity: 'urgent',
-    }]);
+    assert.equal(res.body.marks.length, 1);
+    assert.equal(res.body.marks[0].refType, 'ingredient');
+    assert.equal(res.body.marks[0].refId, String(refId));
+    // The whole note rides along: a mark opens it without a second request.
+    assert.equal(res.body.marks[0].note.id, String(n._id));
+    assert.equal(res.body.marks[0].note.body, n.body);
+    assert.equal(res.body.marks[0].note.severity, 'urgent');
     assert.equal(res.body.note.id, String(n._id), 'the strip note and the mark are one note (C6)');
   });
 

@@ -175,9 +175,11 @@ export async function buildStrip({ restaurantId, staffId, screen }, now = new Da
     screen,
     note: top ? toNoteDto(top, now) : null,
     more: Math.max(0, mine.length - 1),
+    // The whole note, not a pointer to one: a mark OPENS its note, and a second
+    // round trip per marked row would make a table of them unusable.
     marks: mine
       .filter((n) => n.refType && n.refId)
-      .map((n) => ({ refType: n.refType, refId: String(n.refId), noteId: String(n._id), severity: n.severity })),
+      .map((n) => ({ refType: n.refType, refId: String(n.refId), note: toNoteDto(n, now) })),
   };
 }
 

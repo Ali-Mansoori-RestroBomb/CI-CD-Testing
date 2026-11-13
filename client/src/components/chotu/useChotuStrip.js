@@ -47,7 +47,16 @@ export function useChotuStrip(screen) {
     }
   }, [data.note?.id, restaurantId, load]);
 
-  return { ...data, dismiss, reload: load };
+  /**
+   * The note marking one row, or undefined. A row with no note renders no mark
+   * at all, which is the answer for almost every row on almost every day.
+   */
+  const markFor = useCallback(
+    (refType, refId) => data.marks.find((m) => m.refType === refType && String(m.refId) === String(refId))?.note,
+    [data.marks],
+  );
+
+  return { ...data, markFor, dismiss, reload: load };
 }
 
 export default useChotuStrip;

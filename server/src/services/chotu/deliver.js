@@ -41,6 +41,7 @@ import { chotuTier } from './tier.js';
 import { localParts } from './clock.js';
 import { effectiveStatus } from './notes.service.js';
 import { noteToItem, buildPeople, buildHistory, firstOutletId } from './deliverPlan.js';
+import { runSources } from './sources/runner.js';
 
 /** B4.1 retakes a claim after 15 min; stop starting sends well before that. */
 export const SEND_BUDGET_MS = 10 * 60e3;
@@ -58,6 +59,7 @@ const DEFAULT_DEPS = Object.freeze({
   clock: () => Date.now(),
   log: console.log,
   refreshReviews: refreshGoogleData,
+  sources: runSources,
 });
 
 /**
@@ -120,7 +122,7 @@ async function managersWithPerms(outletIds) {
  * @returns {Promise<{ failed: Array<{ restaurantId, key, error }>, outcomes: object[] }>}
  */
 export async function deliverSlot({ slot, runs = [], now = new Date() }, deps = {}) {
-  const { send, compose, clock, log, refreshReviews } = { ...DEFAULT_DEPS, ...deps };
+  const { send, compose, clock, log, refreshReviews, sources } = { ...DEFAULT_DEPS, ...deps };
   const start = clock();
   const kind = KIND_OF_SLOT[slot];
   if (!kind) throw new TypeError(`deliverSlot: unknown slot ${JSON.stringify(slot)}`);
@@ -156,6 +158,10 @@ export async function deliverSlot({ slot, runs = [], now = new Date() }, deps = 
   for (const run of runs) {
     const r = run.restaurant;
     try {
+      // B9: the sources write this slot's notes first, so the read below sees
+      // them. A source that throws is logged and skipped inside runSources —
+      // one bad query must not cost the slot its other notes, or the message.
+      await sources({ slot, restaurant: r, businessDay: run.businessDay, tier: chotuTier(r, now), now }, { log });
       if (slot === 'sweep') {
         if (r.settings?.marketing?.googlePlaceId && chotuTier(r, now) === 'full') {
           try {
