@@ -91,6 +91,12 @@ const NAV_GROUPS = [
     // same reason Ops carries it: this must never become somebody's home screen.
     { to: '/voice-enroll', label: 'Chotu voice', flag: ['posVoiceBiometric', 'posVoiceSpine'], notLanding: true, roles: ['owner', 'manager', 'supervisor', 'kitchen', 'cashier', 'captain'] },
   ]},
+  // #215: Chotu sits right after Live because that is when you look at him — during
+  // service, not when reviewing the business. Gated on the per-outlet flag, so a
+  // store without Chotu sees no empty section.
+  { section: 'Chotu', links: [
+    { to: '/chotu', label: 'Notebook', flag: 'chotuNotes', roles: ['owner', 'manager'] },
+  ] },
   { section: 'Menu & Spots', cafeSection: 'Menu & Spots', cloudSection: 'Menu', qsrSection: 'Menu & Counter', links: [
     { to: '/menu', label: 'Menu', roles: ['owner', 'manager'] },
     { to: '/menu/upsell', label: 'Waiter upsell', cafeLabel: 'Counter upsell', hideForQsr: true, feature: 'upsell', roles: ['owner', 'manager'] },
