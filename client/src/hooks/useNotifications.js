@@ -12,6 +12,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNotificationStore } from '../store/notificationStore.js';
 import { playTone, isMuted, setMuted as setSoundMuted } from '../services/notificationSounds.js';
 import { shouldPlayAlertTone } from './notificationAlert.js';
+import { startRing, stopRing } from '../services/ringAlert.js';
 import { useAuthStore } from '../store/authStore.js';
 import * as notifApi from '../api/notifications.js';
 import { useSocket } from './useSocket.js';
@@ -100,7 +101,15 @@ export function useNotifications(restaurantId) {
         muteAll: settings?.muteAll,
         deviceMuted: isMuted(),
       })) {
-        playTone(typeConfig?.tone ?? 'soft', { volume: typeConfig?.volume ?? 0.7 });
+        // `ring` means keep going until a person deals with it — a counter
+        // order placed in the customer app is missed entirely by a half-second
+        // chime during service. Off by default; only a type the owner has
+        // switched on rings (NOTIFICATION_DEFAULTS).
+        if (typeConfig?.ring === true) {
+          startRing({ id: doc._id, volume: typeConfig?.volume ?? 1 });
+        } else {
+          playTone(typeConfig?.tone ?? 'soft', { volume: typeConfig?.volume ?? 0.7 });
+        }
       }
     };
 
@@ -114,6 +123,9 @@ export function useNotifications(restaurantId) {
     return () => {
       socket.off('notification:new', onNew);
       socket.off('notification:updated', onUpdated);
+      // A bell must never outlive the screen that started it. Without this a
+      // navigation away leaves it ringing with nothing listening for the stop.
+      stopRing();
     };
   }, [socket, restaurantId, settings, currentUserId]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -164,6 +176,9 @@ export function useNotifications(restaurantId) {
   // Public actions
   // -----------------------------------------------------------------------
   const markRead = useCallback((notifId) => {
+    // Answering the bell is what stops it. Scoped to this id, so clearing an old
+    // notification cannot silence an order that arrived a second ago.
+    stopRing({ id: notifId });
     markReadLocal(notifId);
     notifApi.markRead(restaurantId, notifId).catch(() => {});
     delete lastAlertRef.current[notifId];
@@ -177,6 +192,7 @@ export function useNotifications(restaurantId) {
   // reload because the server never actually wrote it, with no explanation
   // either way. Now: roll back to what it actually was, and say why.
   const markAllRead = useCallback(() => {
+    stopRing();
     const prevItems = useNotificationStore.getState().items;
     markAllReadLocal();
     setError('');
