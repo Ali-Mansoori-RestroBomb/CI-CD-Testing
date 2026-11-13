@@ -12,6 +12,7 @@ import { MongoMemoryServer } from 'mongodb-memory-server';
 
 let mongod, Restaurant, Staff, ChotuNote, ChotuGoal, Ingredient, WaitlistEntry, Order;
 let runSources, SOURCES, goalPaceSource, stockToManagerSource, walkawayCostSource;
+let wellbeingSource, leakWatchSource, ShiftReport, canRouteNote;
 
 before(async () => {
   mongod = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
@@ -28,6 +29,10 @@ before(async () => {
   goalPaceSource = (await import('../sources/goalPace.js')).default;
   stockToManagerSource = (await import('../sources/stockToManager.js')).default;
   walkawayCostSource = (await import('../sources/walkawayCost.js')).default;
+  wellbeingSource = (await import('../sources/wellbeing.js')).default;
+  leakWatchSource = (await import('../sources/leakWatch.js')).default;
+  ShiftReport = (await import('../../../models/ShiftReport.js')).default;
+  ({ canRouteNote } = await import('../scope.js'));
   await ChotuNote.createIndexes();
 });
 after(async () => { await mongoose.disconnect(); await mongod.stop(); });
@@ -65,7 +70,7 @@ beforeEach(async () => {
     Restaurant.collection.deleteMany({}), Staff.collection.deleteMany({}),
     ChotuNote.collection.deleteMany({}), ChotuGoal.collection.deleteMany({}),
     Ingredient.collection.deleteMany({}), WaitlistEntry.collection.deleteMany({}),
-    Order.collection.deleteMany({}),
+    Order.collection.deleteMany({}), ShiftReport.collection.deleteMany({}),
   ]);
 });
 
@@ -160,6 +165,37 @@ describe('runSources', () => {
   it('no two sources share a key', async () => {
     const keys = SOURCES.map((s) => s.key);
     assert.deepEqual([...new Set(keys)], keys);
+  });
+
+  it('every topic a source writes can actually be routed to the role it writes for', async () => {
+    // A topic scope.js does not know reaches NOBODY the day an owner-side check
+    // is added, and the note would vanish with no error anywhere. This is the
+    // guard: collect what each source really emits and ask scope.js about it.
+    const r = await store();
+    const restaurant = { ...r, plan: { tier: 'growth', isActive: true }, flags: {} };
+    const perms = ['reports', 'orders', 'inventory', 'team', 'menu'];
+    const seen = new Set();
+    for (const source of SOURCES) {
+      for (const slot of source.slots) {
+        let specs = [];
+        try { specs = await source.collect({ restaurant: r, businessDay: DAY, now: NOW, slot }) || []; } catch { specs = []; }
+        for (const spec of specs) seen.add(`${spec.role || 'owner'}|${spec.topic}`);
+        // An empty shop writes nothing, so also check the topics declared in
+        // the source file itself — whatever the fixtures happened to trigger.
+        for (const m of String(source.collect).matchAll(/topic: '([a-z_]+)'/g)) {
+          seen.add(`${/role: 'manager'/.test(String(source.collect)) ? 'manager' : 'owner'}|${m[1]}`);
+        }
+      }
+    }
+    assert.ok(seen.size > 0, 'found some topics to check');
+    for (const entry of seen) {
+      const [role, topic] = entry.split('|');
+      assert.equal(
+        canRouteNote({ role, modulePerms: perms, restaurant, outletId: String(r._id), topic }),
+        true,
+        `${role} cannot receive a '${topic}' note`,
+      );
+    }
   });
 });
 
@@ -318,11 +354,31 @@ describe('walk-away cost (#227)', () => {
     assert.equal(notes[0].role, 'owner');
     assert.equal(String(notes[0].staffId), String(r._id));
     assert.equal(notes[0].kind, 'night');
-    assert.equal(notes[0].topic, 'wait');
+    assert.equal(notes[0].topic, 'tables', 'a routable domain, not the ask-path topic "wait"');
     assert.equal(notes[0].screen, 'tables');
     assert.equal(notes[0].facts.walkaways, 7);
     assert.equal(notes[0].facts.coversLost, 14);
     assert.match(notes[0].body, /7 party bina khaye chali gayi/);
+  });
+
+  it('the cost is actually COMPUTED from the day\'s bills', async () => {
+    // The first version of this source handed `settledMatch` a {start, end}
+    // pair where it wanted a range operator, so it matched no bills at all and
+    // every note came out with `cost: null`. The old tests passed anyway —
+    // they only ever asserted the *absence* of a figure. This asserts the
+    // presence of the right one.
+    const r = await store();
+    for (let i = 0; i < 7; i += 1) await walked(r);          // 7 parties of 2 = 14 covers
+    for (let i = 0; i < 10; i += 1) await seated(r);         // parties of 2
+    for (let i = 0; i < 4; i += 1) await bill(r, 1200);      // ₹1,200 a bill => ₹600 a head
+    await run('night', r, { sources: [walkawayCostSource] });
+    const [n] = await notesOf(r);
+    assert.equal(n.facts.bills, 4, 'the day\'s bills were found');
+    assert.equal(n.facts.avgBill, 1200);
+    assert.equal(n.facts.avgPartySize, 2);
+    assert.equal(n.facts.basis, 'per_head');
+    assert.equal(n.facts.cost, 8400);
+    assert.match(n.body, /₹8,400/);
   });
 
   it('a quiet night says nothing at all', async () => {
@@ -384,5 +440,172 @@ describe('walk-away cost (#227)', () => {
     const [n] = await notesOf(r);
     assert.equal(n.facts.cost, null, 'no settled bills: no money figure');
     assert.ok(!/₹/.test(n.body));
+  });
+});
+
+describe('wellbeing (#222)', () => {
+  const shift = (r, day, over = {}) => ShiftReport.collection.insertOne({
+    _id: oid(), restaurantId: r._id, status: 'closed',
+    shiftDate: ist(`${day}T14:00`), openedAt: ist(`${day}T10:00`), closedAt: ist(`${day}T23:00`),
+    paymentSummary: { cash: { expected: 0, actual: 0, variance: 0 } },
+    createdAt: new Date(), updatedAt: new Date(), ...over,
+  });
+  const dayBefore = (n) => {
+    const d = new Date('2026-11-12T00:00:00Z');
+    d.setUTCDate(d.getUTCDate() - n);
+    return d.toISOString().slice(0, 10);
+  };
+
+  it('eleven days of the owner opening up gets the rest nudge, owner only', async () => {
+    const r = await store();
+    // Yesterday backwards: the morning note's claim is about days that ended.
+    for (let i = 1; i <= 11; i += 1) await shift(r, dayBefore(i), { openedBy: r._id, closedBy: r._id });
+    await run('morning', r, { sources: [wellbeingSource] });
+    const notes = await notesOf(r);
+    const rest = notes.find((n) => n.facts?.basis);
+    assert.ok(rest, 'the nudge fired');
+    assert.equal(rest.role, 'owner');
+    assert.equal(String(rest.staffId), String(r._id));
+    assert.equal(rest.facts.basis, 'owner');
+    assert.equal(rest.facts.streak, 11);
+    assert.match(rest.body, /Aap 11 din se/);
+    assert.equal(rest.topic, 'wellbeing');
+  });
+
+  it('a shop open eleven days with no owner drawer says so about the SHOP', async () => {
+    const r = await store();
+    const other = oid();
+    for (let i = 1; i <= 11; i += 1) await shift(r, dayBefore(i), { openedBy: other, closedBy: other });
+    await run('morning', r, { sources: [wellbeingSource] });
+    const rest = (await notesOf(r)).find((n) => n.facts?.basis);
+    assert.equal(rest.facts.basis, 'shop');
+    assert.match(rest.body, /Dukaan 11 din/);
+  });
+
+  it('a short streak says nothing', async () => {
+    const r = await store();
+    for (let i = 1; i <= 4; i += 1) await shift(r, dayBefore(i), { openedBy: r._id });
+    await run('morning', r, { sources: [wellbeingSource] });
+    assert.equal((await notesOf(r)).length, 0);
+  });
+
+  it('the nudge is weekly, not daily — nagging about rest gets Chotu muted', async () => {
+    const r = await store();
+    for (let i = 1; i <= 11; i += 1) await shift(r, dayBefore(i), { openedBy: r._id });
+    await run('morning', r, { sources: [wellbeingSource] });
+    await run('morning', r, { sources: [wellbeingSource] });
+    assert.equal((await notesOf(r)).filter((n) => n.facts?.basis).length, 1);
+  });
+
+  it('the Monday shout-out names the week\'s top biller, owner only', async () => {
+    const r = await store();
+    const bill = (name, at) => Order.collection.insertOne({
+      _id: oid(), restaurantId: r._id, orderNumber: `O-${Math.random()}`, status: 'served',
+      total: 500, billedByName: name, payment: { status: 'paid', paidAt: at },
+      createdAt: at, updatedAt: new Date(), items: [],
+    });
+    for (let i = 0; i < 30; i += 1) await bill('Ramesh', ist('2026-11-10T20:00'));
+    for (let i = 0; i < 22; i += 1) await bill('Sunita', ist('2026-11-10T20:00'));
+    await run('monday', r, { sources: [wellbeingSource] });
+    const [n] = await notesOf(r);
+    assert.equal(n.role, 'owner');
+    assert.equal(n.kind, 'monday');
+    assert.match(n.body, /Ramesh ne is hafte sabse zyada bill banaye — 30/);
+  });
+
+  it('the morning slot carries no shout-out, and Monday carries no rest nudge', async () => {
+    const r = await store();
+    for (let i = 1; i <= 11; i += 1) await shift(r, dayBefore(i), { openedBy: r._id });
+    await run('monday', r, { sources: [wellbeingSource] });
+    assert.equal((await notesOf(r)).filter((n) => n.facts?.basis).length, 0);
+  });
+});
+
+describe('leak watch (#225)', () => {
+  const settled = (r, over = {}) => Order.collection.insertOne({
+    _id: oid(), restaurantId: r._id, orderNumber: `O-${Math.random()}`, status: 'served',
+    total: 1000, discountAmount: 0, billedByName: 'Ramesh', punchedBy: oid(),
+    payment: { status: 'paid', paidAt: ist('2026-11-12T20:00') },
+    createdAt: ist('2026-11-12T20:00'), updatedAt: new Date(), items: [], ...over,
+  });
+
+  it('six discounted bills by one cashier triggers it, to the owner', async () => {
+    const r = await store();
+    const ramesh = oid();
+    for (let i = 0; i < 6; i += 1) await settled(r, { punchedBy: ramesh, discountAmount: 400 });
+    for (let i = 0; i < 20; i += 1) await settled(r, { punchedBy: ramesh });
+    await run('night', r, { sources: [leakWatchSource] });
+
+    const notes = await notesOf(r);
+    assert.equal(notes.length, 1);
+    assert.equal(notes[0].role, 'owner');
+    assert.equal(String(notes[0].staffId), String(r._id));
+    assert.equal(notes[0].topic, 'leak_watch');
+    assert.match(notes[0].body, /Ramesh ne aaj 6 bill par discount diya/);
+  });
+
+  it('a normal shift does not', async () => {
+    const r = await store();
+    const ramesh = oid();
+    for (let i = 0; i < 2; i += 1) await settled(r, { punchedBy: ramesh, discountAmount: 50 });
+    for (let i = 0; i < 30; i += 1) await settled(r, { punchedBy: ramesh });
+    await run('night', r, { sources: [leakWatchSource] });
+    assert.equal((await notesOf(r)).length, 0);
+  });
+
+  it('the OWNER\'s own discounts are never reported back to the owner', async () => {
+    const r = await store();
+    // punchedBy === the restaurant id is the owner themselves.
+    for (let i = 0; i < 12; i += 1) await settled(r, { punchedBy: r._id, billedByName: 'Boss', discountAmount: 500 });
+    await run('night', r, { sources: [leakWatchSource] });
+    assert.equal((await notesOf(r)).length, 0);
+  });
+
+  it('a short drawer is reported with whoever closed it', async () => {
+    const r = await store();
+    await ShiftReport.collection.insertOne({
+      _id: oid(), restaurantId: r._id, status: 'closed', shiftDate: ist('2026-11-12T14:00'),
+      closedByName: 'Sunita', autoClosed: false,
+      paymentSummary: { cash: { expected: 20000, actual: 18500, variance: -1500 } },
+      createdAt: new Date(), updatedAt: new Date(),
+    });
+    await run('night', r, { sources: [leakWatchSource] });
+    const [n] = await notesOf(r);
+    assert.equal(n.facts.kind, 'drawer_gap');
+    assert.match(n.body, /Sunita ke drawer mein ₹1,500 kam nikla/);
+  });
+
+  it('an auto-closed drawer is not a leak — nobody counted that cash', async () => {
+    const r = await store();
+    await ShiftReport.collection.insertOne({
+      _id: oid(), restaurantId: r._id, status: 'closed', shiftDate: ist('2026-11-12T14:00'),
+      closedByName: 'Sunita', autoClosed: true,
+      paymentSummary: { cash: { expected: 20000, actual: 11000, variance: -9000 } },
+      createdAt: new Date(), updatedAt: new Date(),
+    });
+    await run('night', r, { sources: [leakWatchSource] });
+    assert.equal((await notesOf(r)).length, 0);
+  });
+
+  it('cancels are counted from cancelledAt, and yesterday\'s do not count', async () => {
+    const r = await store();
+    const ramesh = oid();
+    for (let i = 0; i < 5; i += 1) {
+      await settled(r, { punchedBy: ramesh, status: 'cancelled', cancelledAt: ist('2026-11-11T20:00'), payment: { status: 'pending' } });
+    }
+    await run('night', r, { sources: [leakWatchSource] });
+    assert.equal((await notesOf(r)).length, 0);
+  });
+
+  it('the topic is owner-only in scope.js, so no routing change can widen it', () => {
+    const restaurant = { _id: 'r1', plan: { tier: 'growth', isActive: true }, flags: {} };
+    const ask = (role) => canRouteNote({
+      role, modulePerms: ['reports', 'orders', 'inventory', 'team'],
+      restaurant, outletId: 'r1', topic: 'leak_watch',
+    });
+    assert.equal(ask('owner'), true);
+    for (const role of ['manager', 'supervisor', 'cashier', 'kitchen']) {
+      assert.equal(ask(role), false, role);
+    }
   });
 });

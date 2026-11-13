@@ -331,7 +331,34 @@ cd server && node --test --test-timeout=240000 \
 | `goal_pace` | #223 | morning | owner | "Is hafte 2 lakh: ₹80,000 hua, ₹1,20,000 baaki. 4 din mein roz ₹30,000 chahiye." |
 | `stock_manager` | #226 | sweep | **manager** | "Paneer khatam ho gaya." — escalates to the owner after 60 min unacted (B3.2) |
 | `walkaway_cost` | #227 | night, monday | owner | "Aaj 7 party bina khaye chali gayi — takreeban ₹8,400 ka nuksan." |
+| `wellbeing` | #222 | morning, monday | owner | "Aap 11 din se ek din bhi nahi ruke." / a win / the week's top biller |
+| `leak_watch` | #225 | night | owner | "Ramesh ne aaj 6 bill par discount diya — ₹2,400." |
 | `review_radar` | #219 | sweep | owner | lives in `places.service.js`, riding the Google refresh the sweep already pays for |
+
+**Two rules a new source must obey, both pinned by tests in `sources.mongo.test.js`:**
+
+1. **`topic` must be something `scope.js` routes.** That means a DOMAIN (`sales`, `stock`,
+   `tables`, `menu`, `orders`, `kitchen`, `staff`, `money`) or an entry in `TOPIC_NEEDS`
+   (`wages`, `leak_watch`, `review_radar`, `wellbeing`). A topic nothing routes reaches nobody
+   the day an owner-side scope check is added, and the note vanishes with no error anywhere.
+   `wait` is an **ask-path** topic, not a note topic — the walk-away note uses `tables`.
+2. **`settledMatch`'s second argument is a Mongo RANGE OPERATOR**, `{ $gte: start, $lt: end }`.
+   Hand it a `{ start, end }` pair and it builds `tokenMintedAt: { start, end }`, which matches
+   nothing: the source then reports a day with no bills and no error. `businessWindow`'s `end` is
+   the NEXT day's first instant, so it is always `$lt`, never `$lte`.
+
+**Leak watch, specifically.** Detection is the easy half; the routing is the point. `leak_watch`
+is owner-only in `scope.js`, the owner's own discounts are never reported back to the owner, and
+an unnamed till is never accused. An auto-closed drawer reports nothing — `autoClosed` mirrors
+actual to expected, so its variance is zero by construction and reporting it would be reporting
+the cron rather than the till.
+
+**Wellbeing, specifically.** The rest nudge counts drawers the OWNER opened or closed when there
+are any, and the shop simply being open when there are none — and the wording changes with the
+basis (`facts.basis` is `owner` or `shop`), because "you have not rested" and "the shop has not
+closed" are different claims. An owner who opened four drawers and then took a break is **not**
+told they have not rested, however long the shop stayed open. The nudge is weekly, never daily:
+nagging about rest is the fastest way to get Chotu muted.
 
 **Three things that look like bugs and are not:**
 

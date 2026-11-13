@@ -155,10 +155,15 @@ export const walkawayCostSource = {
     if (!start || !end) return [];
 
     const [entries, billRows] = await Promise.all([
-      WaitlistEntry.find({ restaurantId: restaurant._id, createdAt: { $gte: start, $lte: end } })
+      WaitlistEntry.find({ restaurantId: restaurant._id, createdAt: { $gte: start, $lt: end } })
         .select('status cancelReason partySize quotedWaitMinutes seatedAt cancelledAt createdAt').lean(),
       Order.aggregate([
-        { $match: settledMatch({ restaurantId: restaurant._id }, { start, end }) },
+        // `settledMatch`'s second argument is a Mongo RANGE OPERATOR, not a
+        // {start, end} pair — hand it the latter and it builds
+        // `tokenMintedAt: { start, end }`, which matches nothing at all and
+        // silently reports a day with no bills. `end` is the next day's first
+        // instant, so it is `$lt`, never `$lte`.
+        { $match: settledMatch({ restaurantId: restaurant._id }, { $gte: start, $lt: end }) },
         { $group: { _id: null, bills: { $sum: 1 }, revenue: { $sum: '$total' } } },
       ]),
     ]);
@@ -176,7 +181,10 @@ export const walkawayCostSource = {
     return [{
       role: 'owner',
       kind: slot === 'monday' ? 'monday' : 'night',
-      topic: 'wait',
+      // `tables`, not `wait`: note topics are the DOMAINS scope.js routes by
+      // (`wait` is an ask-path topic), and a topic nothing routes reaches
+      // nobody the day an owner-side scope check is added.
+      topic: 'tables',
       severity: note.severity,
       body: note.body,
       facts: note.facts,
