@@ -79,11 +79,22 @@ const TAB_REGISTRY = [
     Panel: PricingSuggestionsPanel },
 ];
 
-export default function BrainPage() {
+/**
+ * The twelve panels.
+ *
+ * `embedded` renders them WITHOUT the page's own title, for the notebook's
+ * "Gehrai mein" view (B7.1): once Chotu's page is the face, a second "Brain"
+ * heading inside it reads as a different product. Standalone — a store with
+ * `flags.chotuNotes` off, which is every store today — nothing changes.
+ *
+ * `initialTab` lets a caller land on one panel, so the notebook's Goals
+ * section can reach goal editing directly.
+ */
+export default function BrainPage({ embedded = false, initialTab = 'pulse' }) {
   const restaurantId = useAuthStore((s) => s.user?.restaurantId);
   const user = useAuthStore((s) => s.user);
   const [restaurant, setRestaurant] = useState(null);
-  const [activeTab, setActiveTab] = useState('pulse');
+  const [activeTab, setActiveTab] = useState(initialTab);
   const [loadingRestaurant, setLoadingRestaurant] = useState(true);
 
   useEffect(() => {
@@ -130,14 +141,16 @@ export default function BrainPage() {
 
   return (
     <div className="flex flex-col h-full">
-      <div className="px-4 pt-4 pb-2 md:px-6">
-        <h1 className="text-xl font-bold text-gray-900">Brain</h1>
-        <p className="text-sm text-gray-500 mt-0.5">AI-powered intelligence for your restaurant</p>
-      </div>
+      {!embedded && (
+        <div className="px-4 pt-4 pb-2 md:px-6">
+          <h1 className="text-xl font-bold text-gray-900">Brain</h1>
+          <p className="text-sm text-gray-500 mt-0.5">AI-powered intelligence for your restaurant</p>
+        </div>
+      )}
 
       <BrainTabBar tabs={tabBarTabs} activeTab={activeTab} onTabChange={setActiveTab} />
 
-      <div className="flex-1 overflow-y-auto p-4 md:p-6">
+      <div className={embedded ? 'flex-1 pt-4' : 'flex-1 overflow-y-auto p-4 md:p-6'}>
         {activeTab === 'goals' && goalsAllowed ? (
           <ChotuGoalsPanel restaurantId={restaurantId} />
         ) : !featureAllowed ? (
