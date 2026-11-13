@@ -1,67 +1,74 @@
 import { describe, it, expect } from 'vitest';
 import { sortMenuCategories } from '../categoryOrder.js';
 
-/**
- * La Tinns, 2026-11-13: 31 categories on the customer app came out in an order
- * nobody chose, because the app sorted cafe menus by a built-in guess and
- * ignored the arrangement the owner had already made in the dashboard.
- */
+/** The built-in cafe-ish heuristic, standing in for the real one. */
+const priority = (c) => ({ Breakfast: 1, Soup: 2, Mains: 3, Drinks: 9 }[c] ?? 50);
+
 describe('sortMenuCategories', () => {
-  const cafePriority = (c) => (c === 'Beverages' ? 0 : 99);
-
-  it("follows the owner's order when there is one", () => {
-    const out = sortMenuCategories(['Salad', 'Breakfast', 'Soup'], {
-      ownerOrder: ['Breakfast', 'Soup', 'Salad'],
-      segment: 'cafe',
-      cafePriority,
-    });
-    expect(out).toEqual(['Breakfast', 'Soup', 'Salad']);
+  it("follows the owner's arrangement exactly", () => {
+    expect(
+      sortMenuCategories(['Drinks', 'Soup', 'Breakfast'], {
+        ownerOrder: ['Breakfast', 'Soup', 'Salad', 'Drinks'],
+      })
+    ).toEqual(['Breakfast', 'Soup', 'Drinks']);
   });
 
-  it("beats the cafe guess — that is the whole bug", () => {
-    const out = sortMenuCategories(['Beverages', 'Breakfast'], {
-      ownerOrder: ['Breakfast', 'Beverages'],
-      segment: 'cafe',
-      cafePriority,
-    });
-    expect(out).toEqual(['Breakfast', 'Beverages']);
-  });
-
-  it('shows a category the owner never placed, after the placed ones', () => {
-    // A dish added this morning must be orderable this morning.
-    const out = sortMenuCategories(['Breakfast', 'Specials', 'Soup'], {
-      ownerOrder: ['Breakfast', 'Soup'],
-    });
-    expect(out).toEqual(['Breakfast', 'Soup', 'Specials']);
+  it('keeps a category the owner never placed, after the placed ones', () => {
+    // A dish added this morning must still be orderable this morning.
+    expect(
+      sortMenuCategories(['Pizza', 'Soup', 'Breakfast'], {
+        ownerOrder: ['Breakfast', 'Soup'],
+      })
+    ).toEqual(['Breakfast', 'Soup', 'Pizza']);
   });
 
   it('sorts several unplaced categories alphabetically among themselves', () => {
-    const out = sortMenuCategories(['Zeta', 'Alpha', 'Breakfast'], { ownerOrder: ['Breakfast'] });
-    expect(out).toEqual(['Breakfast', 'Alpha', 'Zeta']);
+    expect(
+      sortMenuCategories(['Waffles', 'Pizza', 'Breakfast'], { ownerOrder: ['Breakfast'] })
+    ).toEqual(['Breakfast', 'Pizza', 'Waffles']);
   });
 
-  it('ignores an owner entry for a category that is not on the menu today', () => {
-    const out = sortMenuCategories(['Soup'], { ownerOrder: ['Breakfast', 'Soup', 'Salad'] });
-    expect(out).toEqual(['Soup']);
+  it('ignores a non-string entry in the owner order rather than throwing', () => {
+    expect(
+      sortMenuCategories(['Soup', 'Breakfast'], { ownerOrder: [null, 'Breakfast', 7, 'Soup'] })
+    ).toEqual(['Breakfast', 'Soup']);
   });
 
-  it('falls back to the cafe guess when the owner has arranged nothing', () => {
-    const out = sortMenuCategories(['Breakfast', 'Beverages'], { segment: 'cafe', cafePriority });
-    expect(out).toEqual(['Beverages', 'Breakfast']);
+  it('falls back to the built-in priority when the owner has arranged nothing', () => {
+    expect(sortMenuCategories(['Drinks', 'Mains', 'Breakfast'], { priority })).toEqual([
+      'Breakfast',
+      'Mains',
+      'Drinks',
+    ]);
   });
 
-  it('falls back to alphabetical for a non-cafe with no arrangement', () => {
-    expect(sortMenuCategories(['Starters', 'Breads'], {})).toEqual(['Breads', 'Starters']);
+  it('an empty owner order is the same as none — no outlet moves by upgrading', () => {
+    expect(sortMenuCategories(['Drinks', 'Breakfast'], { ownerOrder: [], priority })).toEqual([
+      'Breakfast',
+      'Drinks',
+    ]);
   });
 
-  it('never mutates the list it was handed', () => {
-    const keys = ['Soup', 'Breakfast'];
-    sortMenuCategories(keys, { ownerOrder: ['Breakfast', 'Soup'] });
-    expect(keys).toEqual(['Soup', 'Breakfast']);
+  it('leaves equal-priority categories in the order they arrived (stable)', () => {
+    const same = () => 5;
+    expect(sortMenuCategories(['Zeta', 'Alpha', 'Mid'], { priority: same })).toEqual([
+      'Zeta',
+      'Alpha',
+      'Mid',
+    ]);
   });
 
-  it('survives an empty or malformed arrangement', () => {
-    expect(sortMenuCategories(['B', 'A'], { ownerOrder: [] })).toEqual(['A', 'B']);
-    expect(sortMenuCategories(['B', 'A'], { ownerOrder: null })).toEqual(['A', 'B']);
+  it('sorts alphabetically with neither an owner order nor a priority', () => {
+    expect(sortMenuCategories(['Zeta', 'Alpha'])).toEqual(['Alpha', 'Zeta']);
+  });
+
+  it('never mutates the array it was given', () => {
+    const keys = ['Drinks', 'Breakfast'];
+    sortMenuCategories(keys, { ownerOrder: ['Breakfast', 'Drinks'] });
+    expect(keys).toEqual(['Drinks', 'Breakfast']);
+  });
+
+  it('survives undefined keys', () => {
+    expect(sortMenuCategories(undefined, { ownerOrder: ['A'] })).toEqual([]);
   });
 });

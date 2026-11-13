@@ -84,6 +84,7 @@ import { resolvePwaPayAction, savePendingPayment } from './pwaPay.js';
 import { getLabels } from '../utils/labels.js';
 import usePullToRefresh from '../hooks/usePullToRefresh.js';
 import PullIndicator from '../components/PullIndicator.jsx';
+import { customerCaptureRequired, missingCustomerDetails } from '../utils/customerCapture.js';
 
 export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp = false, counterOnly = false }) {
   const { restaurantId, tableToken } = useParams();
@@ -1174,6 +1175,20 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     const placeWithoutOffer = options?.placeWithoutOffer === true;
 
     if (!tableInfo || cart.length === 0) return;
+
+    // Mandatory customer capture (settings.pwaCustomerCapture). Gated HERE and
+    // not only in the cart because the chat/waiter widget places orders without
+    // ever opening it — this is the one function every app order passes through.
+    const missingDetails = missingCustomerDetails({
+      required: customerCaptureRequired(menu?.settings),
+      name: customerName,
+      phone: customerPhone?.trim() ? customerPhone : deliveryPhone,
+      isValidPhone,
+    });
+    if (missingDetails) {
+      setError(missingDetails.message);
+      return;
+    }
 
     // Self-order QR payment mode gates how a counter order pays. 'counter' (the
     // default) always pays at the counter (cash); 'online' forces pre-pay; 'both'

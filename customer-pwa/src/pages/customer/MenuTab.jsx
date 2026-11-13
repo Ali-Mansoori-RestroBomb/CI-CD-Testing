@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { RECOMMENDED_CATEGORY, ALL_CATEGORY, getCafeCategoryPriority, getCafeCategoryDisplayLabel } from '../../constants/menu.js';
 import { useCustomerSession } from '../../context/CustomerSessionContext.jsx';
 import { offerCartLines } from '../../utils/offerToCart.js';
+import { sortMenuCategories } from '../../utils/categoryOrder.js';
 
 const CATEGORY_PRIORITY = {
   starter: 1, starters: 1, appetizer: 1, appetizers: 1, snacks: 1,
@@ -173,14 +174,18 @@ export default function MenuTab() {
   /** Compact rows carry their own bottom divider, so the 20px list gap would double-space them. */
   const itemListClass = compactRows ? '' : 'space-y-5';
   const isCafe = segment === 'cafe';
+  /**
+   * The owner's own arrangement (settings.categoryOrder) wins; with none set
+   * the built-in heuristic runs exactly as before, so no other outlet moves.
+   */
+  const ownerCategoryOrder = menu?.settings?.categoryOrder;
   const categoryKeys = useMemo(
     () =>
-      Object.keys(itemsByCategory).sort((a, b) =>
-        isCafe
-          ? getCafeCategoryPriority(a) - getCafeCategoryPriority(b)
-          : getCategoryPriority(a) - getCategoryPriority(b)
-      ),
-    [itemsByCategory, isCafe]
+      sortMenuCategories(Object.keys(itemsByCategory), {
+        ownerOrder: ownerCategoryOrder,
+        priority: isCafe ? getCafeCategoryPriority : getCategoryPriority,
+      }),
+    [itemsByCategory, isCafe, ownerCategoryOrder]
   );
 
   const mealGap = useMemo(() => {

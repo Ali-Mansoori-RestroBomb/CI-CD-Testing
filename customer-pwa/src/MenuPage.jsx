@@ -871,8 +871,7 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
   const categoryKeys = useMemo(
     () => sortMenuCategories(Object.keys(itemsByCategory), {
       ownerOrder: menu?.settings?.categoryOrder,
-      segment: menu?.segment,
-      cafePriority: getCafeCategoryPriority,
+      priority: menu?.segment === 'cafe' ? getCafeCategoryPriority : undefined,
     }),
     [itemsByCategory, menu?.segment, menu?.settings?.categoryOrder],
   );

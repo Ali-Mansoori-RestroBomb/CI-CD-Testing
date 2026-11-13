@@ -5,6 +5,7 @@ import { getUpsellCheckoutSuggestions, trackUpsell, getComboProgress, validateOf
 import ComboProgressBanner from '../../components/menu/ComboProgressBanner.jsx';
 import { getItemBadge } from '../../components/menu/UpsellCard.jsx';
 import { isValidPhone } from '../../utils/phone.js';
+import { customerCaptureRequired, missingCustomerDetails } from '../../utils/customerCapture.js';
 import ServingArrangement from '../../components/cart/ServingArrangement.jsx';
 import OrderConfirmSheet, { orderDestination } from '../../components/cart/OrderConfirmSheet.jsx';
 
@@ -73,7 +74,11 @@ export default function CartPage() {
   const [promoValidating, setPromoValidating] = useState(false);
   const [promoError, setPromoError] = useState('');
   const [validatedDiscount, setValidatedDiscount] = useState(null); // { label, discountAmount }
-  const [customerSectionOpen, setCustomerSectionOpen] = useState(!customerName && !customerPhone);
+  /** settings.pwaCustomerCapture === 'mandatory' — no name/number, no order. */
+  const captureRequired = customerCaptureRequired(menu?.settings);
+  const [customerSectionOpen, setCustomerSectionOpen] = useState(
+    captureRequired || (!customerName && !customerPhone)
+  );
   const [checkoutSuggestions, setCheckoutSuggestions] = useState([]);
   const [comboProgress, setComboProgress] = useState([]);
   const [showContinueWithoutComboModal, setShowContinueWithoutComboModal] = useState(false);
@@ -673,12 +678,14 @@ export default function CartPage() {
               onClick={() => setCustomerSectionOpen((o) => !o)}
               className="flex w-full items-center justify-between px-4 py-3 text-left text-sm font-medium text-gray-700 hover:bg-gray-50"
             >
-              <span>Your details</span>
+              <span>Your details{captureRequired ? ' · required' : ''}</span>
               <span className="text-gray-400">{customerSectionOpen ? '▼' : '▶'}</span>
             </button>
             {customerSectionOpen && (
               <div className="border-t border-gray-100 px-4 pb-4 pt-2">
-                <label className="mb-1 block text-xs font-medium text-gray-600">Name</label>
+                <label className="mb-1 block text-xs font-medium text-gray-600">
+                  Name{captureRequired ? ' *' : ''}
+                </label>
                 <input
                   type="text"
                   placeholder="Name"
@@ -686,7 +693,9 @@ export default function CartPage() {
                   onChange={(e) => setCustomerName(e.target.value)}
                   className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
                 />
-                <label className="mb-1 mt-2 block text-xs font-medium text-gray-600">Phone</label>
+                <label className="mb-1 mt-2 block text-xs font-medium text-gray-600">
+                  Phone{captureRequired ? ' *' : ''}
+                </label>
                 <input
                   type="tel"
                   placeholder="Phone"
@@ -840,6 +849,20 @@ export default function CartPage() {
                   }
                   if (customerPhone?.trim() && !isValidPhone(customerPhone)) {
                     setError('Enter a valid 10-digit mobile number.');
+                    return;
+                  }
+                  // Mandatory capture. A delivery order already carries its own
+                  // number, so that one counts — the point is that SOME number
+                  // reaches the counter, not which field it was typed into.
+                  const missingDetails = missingCustomerDetails({
+                    required: captureRequired,
+                    name: customerName,
+                    phone: customerPhone?.trim() ? customerPhone : deliveryPhone,
+                    isValidPhone,
+                  });
+                  if (missingDetails) {
+                    setError(missingDetails.message);
+                    setCustomerSectionOpen(true);
                     return;
                   }
                   if (incompleteCombo) {

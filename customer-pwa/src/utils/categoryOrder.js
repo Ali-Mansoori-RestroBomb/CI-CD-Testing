@@ -12,14 +12,19 @@
  * placed ones, alphabetically among its peers. A dish added this morning must
  * still be orderable this morning, before anyone has touched the arrangement.
  *
- * @param {string[]} keys          category names present on today's menu
+ * With no owner order the built-in `priority` runs EXACTLY as it did before
+ * this function existed — same comparator, no alphabetical tiebreak. Every
+ * outlet that has not arranged its menu must see no change at all, and sort is
+ * stable, so equal priorities keep the order they arrived in.
+ *
+ * @param {string[]} keys  category names present on today's menu
  * @param {object}   opts
- * @param {string[]} [opts.ownerOrder]    settings.categoryOrder, if any
- * @param {string}   [opts.segment]       restaurant segment ('cafe', ...)
- * @param {(c: string) => number} [opts.cafePriority]  legacy cafe heuristic
+ * @param {string[]} [opts.ownerOrder]   settings.categoryOrder, if any
+ * @param {(c: string) => number} [opts.priority]  the built-in heuristic to
+ *   fall back on (cafe or general) — omitted, categories sort alphabetically
  * @returns {string[]} a new array; `keys` is never mutated
  */
-export function sortMenuCategories(keys, { ownerOrder, segment, cafePriority } = {}) {
+export function sortMenuCategories(keys, { ownerOrder, priority } = {}) {
   const list = [...(keys || [])];
   const owner = Array.isArray(ownerOrder) ? ownerOrder.filter((c) => typeof c === 'string') : [];
 
@@ -31,8 +36,8 @@ export function sortMenuCategories(keys, { ownerOrder, segment, cafePriority } =
     return list.sort((a, b) => rankOf(a) - rankOf(b) || a.localeCompare(b));
   }
 
-  if (segment === 'cafe' && typeof cafePriority === 'function') {
-    return list.sort((a, b) => cafePriority(a) - cafePriority(b));
+  if (typeof priority === 'function') {
+    return list.sort((a, b) => priority(a) - priority(b));
   }
 
   return list.sort((a, b) => a.localeCompare(b));
