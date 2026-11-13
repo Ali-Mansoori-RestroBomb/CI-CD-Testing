@@ -37,10 +37,10 @@ export function createWhisperService({ io, synthesize, now = () => Date.now() })
       return { mode: 'tts', lineId, text: rendered.text, audio };
     }
   } catch (err) {
-    if (!hasDeviceFallback(lineId, params)) throw err;
+    if (!hasDeviceFallback(lineId)) throw err;
   }
 
-  if (hasDeviceFallback(lineId, params)) {
+  if (hasDeviceFallback(lineId)) {
     return { mode: 'device', lineId, params, text: rendered.text };
   }
 

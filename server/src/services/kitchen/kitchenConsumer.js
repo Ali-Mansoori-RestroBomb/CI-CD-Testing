@@ -69,7 +69,7 @@ export function createKitchenConsumer({
       // that is noise, not escalation. With no second human to tell, this is
       // null and the machine SURFACEs the dropped thread on screen instead.
       escalateTo: String(headChefId) === String(assignee) ? null : headChefId,
-      firstAskAt: now(),
+      firstAskAt: now() + remainingSec * 1000,
     });
   }
 
