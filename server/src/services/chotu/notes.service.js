@@ -123,3 +123,57 @@ export async function buildToday({ restaurant, staffId, tier }, now = new Date()
     })),
   };
 }
+
+/** The calendar never reaches back further than this — months, not years. */
+export const MAX_DAY_WINDOW = 92;
+/** What it asks for when nobody says: five weeks, so a month is always whole on screen. */
+export const DEFAULT_DAY_WINDOW = 35;
+
+const YMD = /^\d{4}-\d{2}-\d{2}$/;
+
+/** A real calendar date in YYYY-MM-DD, not merely the right shape ("2026-13-01" is not). */
+export function isBusinessDay(s) {
+  if (typeof s !== 'string' || !YMD.test(s)) return false;
+  const [y, m, d] = s.split('-').map(Number);
+  return m >= 1 && m <= 12 && d >= 1 && d <= new Date(Date.UTC(y, m, 0)).getUTCDate();
+}
+
+/** Days between two YYYY-MM-DD strings, inclusive of both ends. */
+function spanDays(from, to) {
+  const ms = Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`);
+  return Math.floor(ms / 86400000) + 1;
+}
+
+/** `from`/`to` for the mood calendar, or an error string the caller turns into a 400. */
+export function dayWindow({ from, to, today }) {
+  if (from === undefined && to === undefined) {
+    const start = new Date(Date.parse(`${today}T00:00:00Z`) - (DEFAULT_DAY_WINDOW - 1) * 86400000);
+    return { from: start.toISOString().slice(0, 10), to: today };
+  }
+  if (!isBusinessDay(from) || !isBusinessDay(to)) return { error: 'from and to must be YYYY-MM-DD dates' };
+  const span = spanDays(from, to);
+  if (span < 1) return { error: 'from must not be after to' };
+  if (span > MAX_DAY_WINDOW) return { error: `at most ${MAX_DAY_WINDOW} days` };
+  return { from, to };
+}
+
+/**
+ * The mood calendar (B7.1, #214): a ring for a day Chotu scored himself, filled for
+ * a day THIS person answered. `/today` carries only today, so the calendar reads its
+ * own window — and a reply belongs to one person, so the owner's 4 is never shown as
+ * the manager's.
+ */
+export async function listDays({ restaurant, staffId, from, to }) {
+  const rows = await ChotuDay
+    .find({ restaurantId: oid(restaurant._id), businessDay: { $gte: from, $lte: to } })
+    .select('businessDay score reasons replies')
+    .sort({ businessDay: -1 })
+    .lean();
+  const me = String(staffId);
+  return rows.map((d) => ({
+    businessDay: d.businessDay,
+    score: d.score ?? null,
+    reasons: (d.reasons || []).map((r) => ({ key: r.key, text: r.text })),
+    myReply: (d.replies || []).find((r) => String(r.staffId) === me)?.value ?? null,
+  }));
+}

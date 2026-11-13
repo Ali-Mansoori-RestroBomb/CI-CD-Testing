@@ -55,6 +55,7 @@ router.patch('/:restaurantId/chotu/goals/:id', ...chotuGoalsGate, validateObject
 router.post('/:restaurantId/chotu/goals/:id/archive', ...chotuGoalsGate, validateObjectId('id'), ctrl.archiveGoal);
 router.get('/:restaurantId/chotu/tier', ...chotuGate, ctrl.getTier);
 router.get('/:restaurantId/chotu/today', ...chotuGate, ctrl.getToday);
+router.get('/:restaurantId/chotu/days', ...chotuGate, ctrl.getDays);
 router.get('/:restaurantId/chotu/notes', ...chotuGate, ctrl.listNotes);
 router.post('/:restaurantId/chotu/notes/:id/read', ...chotuGate, validateObjectId('id'), ctrl.markRead);
 router.post('/:restaurantId/chotu/notes/:id/snooze', ...chotuGate, validateObjectId('id'), ctrl.snooze);

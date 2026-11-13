@@ -124,6 +124,7 @@ const FinderInsightsPage = lazy(() => import('./pages/superadmin/FinderInsightsP
 const WhatsappAdminPage = lazy(() => import('./pages/superadmin/WhatsappAdminPage.jsx'));
 const GroupsPage = lazy(() => import('./pages/superadmin/GroupsPage.jsx'));
 const BrainPage = lazy(() => import('./pages/owner/BrainPage.jsx'));
+const ChotuNotebook = lazy(() => import('./pages/owner/ChotuNotebook.jsx'));
 const GroupHome = lazy(() => import('./pages/group/GroupHome.jsx'));
 const GroupReports = lazy(() => import('./pages/group/GroupReports.jsx'));
 const GroupFinance = lazy(() => import('./pages/group/GroupFinance.jsx'));
@@ -227,6 +228,7 @@ function App() {
           <Route index element={<Navigate to="/dashboard" replace />} />
           <Route path="dashboard" element={<Dashboard />} />
           <Route path="brain" element={<Suspense fallback={<PageLoader />}><BrainPage /></Suspense>} />
+          <Route path="chotu" element={<Suspense fallback={<PageLoader />}><ChotuNotebook /></Suspense>} />
           <Route path="analytics" element={<Suspense fallback={<PageLoader />}><AnalyticsPage /></Suspense>} />
           <Route path="menu-doctor" element={<MenuDoctor />} />
           <Route path="menu" element={<MenuManager />} />
