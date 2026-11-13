@@ -10,11 +10,15 @@
 import goalPaceSource from './goalPace.js';
 import stockToManagerSource from './stockToManager.js';
 import walkawayCostSource from './walkawayCost.js';
+import wellbeingSource from './wellbeing.js';
+import leakWatchSource from './leakWatch.js';
 
 export const SOURCES = Object.freeze([
   goalPaceSource,       // B9.5 (#223)
   stockToManagerSource, // B9.8 (#226)
   walkawayCostSource,   // B9.9 (#227)
+  wellbeingSource,      // B9.4 (#222)
+  leakWatchSource,      // B9.7 (#225)
 ]);
 
 export { runSources } from './runner.js';
