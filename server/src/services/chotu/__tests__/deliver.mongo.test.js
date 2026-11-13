@@ -103,6 +103,57 @@ const outcomesOf = (res, outcome) => res.outcomes.filter((o) => o.outcome === ou
 const outcomeLines = (lines) => lines.filter((l) => l.startsWith('[chotu-deliver] {'))
   .map((l) => JSON.parse(l.slice('[chotu-deliver] '.length)));
 
+describe('deliverSlot runs the B9 sources first', () => {
+  // The sources write this slot's notes; the candidate read happens after. Get
+  // the order wrong and every source-written note is a slot late — the morning
+  // goal line would arrive with tomorrow's morning.
+  it('a note a source writes in this slot is delivered in this slot', async () => {
+    const r = await store();
+    const { deps, composes } = fakes();
+    const res = await deliverSlot({
+      slot: 'morning',
+      runs: [{ restaurant: r, key: DAY, businessDay: DAY }],
+      now: MORNING,
+    }, {
+      ...deps,
+      sources: async ({ restaurant, businessDay }) => {
+        await ChotuNote.create({
+          restaurantId: restaurant._id, staffId: restaurant._id, role: 'owner', kind: 'morning',
+          topic: 'sales', source: 'test_source', severity: 'info', body: 'Source ne likha.',
+          lang: 'hinglish', businessDay, dedupeKey: 'from-source',
+        });
+        return { written: 1, duplicate: 0, failed: [] };
+      },
+    });
+    assert.equal(outcomesOf(res, 'sent').length, 1);
+    assert.deepEqual(composes[0].message.items.map((i) => i.body), ['Source ne likha.']);
+  });
+
+  it('is called once per run, with that run\'s day and the slot', async () => {
+    const r = await store();
+    const { deps } = fakes();
+    const calls = [];
+    await deliverSlot({
+      slot: 'night', runs: [{ restaurant: r, key: DAY, businessDay: DAY }], now: MORNING,
+    }, { ...deps, sources: async (ctx) => { calls.push(ctx); return { written: 0, duplicate: 0, failed: [] }; } });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].slot, 'night');
+    assert.equal(calls[0].businessDay, DAY);
+    assert.equal(String(calls[0].restaurant._id), String(r._id));
+    assert.equal(calls[0].tier, 'full');
+  });
+
+  it('a source layer that throws costs that outlet its slot, not the process', async () => {
+    const r = await store();
+    const { deps } = fakes();
+    const res = await deliverSlot({
+      slot: 'morning', runs: [{ restaurant: r, key: DAY, businessDay: DAY }], now: MORNING,
+    }, { ...deps, sources: async () => { throw new Error('sources exploded'); } });
+    assert.equal(res.failed.length, 1);
+    assert.match(res.failed[0].error, /sources exploded/);
+  });
+});
+
 describe('deliverSlot', () => {
     it('review radar: a new low-star review is available to the same sweep', async () => {
     const r = await store({
