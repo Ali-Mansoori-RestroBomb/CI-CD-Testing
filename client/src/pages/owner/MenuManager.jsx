@@ -9,6 +9,7 @@ import Card from '../../components/ui/Card.jsx';
 import Button from '../../components/ui/Button.jsx';
 import Alert from '../../components/ui/Alert.jsx';
 import PageHeader from '../../components/ui/PageHeader.jsx';
+import ChotuStrip from '../../components/chotu/ChotuStrip.jsx';
 import EmptyState from '../../components/ui/EmptyState.jsx';
 import Skeleton from '../../components/ui/Skeleton.jsx';
 import { IconMenu, IconDocument } from '../../components/icons/index.jsx';
@@ -333,6 +334,7 @@ export default function MenuManager() {
           ) : null
         }
       />
+      <ChotuStrip screen="menu" />
 
       {wizardVendor && restaurant?._id && (
         <ItemMappingWizard

@@ -4,6 +4,7 @@ import PageHeader from '../../components/ui/PageHeader.jsx';
 import Alert from '../../components/ui/Alert.jsx';
 import Skeleton from '../../components/ui/Skeleton.jsx';
 import InventoryAlertBanner from '../../components/owner/InventoryAlertBanner.jsx';
+import ChotuStrip from '../../components/chotu/ChotuStrip.jsx';
 import { useAuthStore } from '../../store/authStore.js';
 import { useRestaurant } from '../../context/RestaurantContext.jsx';
 import { hasPlanFeature } from '../../config/plans.js';
@@ -106,6 +107,7 @@ export default function UnifiedInventoryPage() {
         title="Inventory"
         subtitle={isUnifiedView && data?.date ? `As of ${data.date}` : 'Manage stock, ingredients, suppliers, recipes, and purchase orders'}
       />
+      <ChotuStrip screen="inventory" />
 
       <InventoryAlertBanner restaurantId={restaurantId} />
       <InventoryOfferSuggestions restaurantId={restaurantId} />

@@ -7,6 +7,7 @@ import { useSocket } from '../../hooks/useSocket.js';
 import { hasPlanFeature } from '../../config/plans.js';
 import Alert from '../../components/ui/Alert.jsx';
 import PageHeader from '../../components/ui/PageHeader.jsx';
+import ChotuStrip from '../../components/chotu/ChotuStrip.jsx';
 import Badge from '../../components/ui/Badge.jsx';
 import Button from '../../components/ui/Button.jsx';
 import Input from '../../components/ui/Input.jsx';
@@ -600,6 +601,7 @@ export default function TableMapPage() {
         title={labels.tableMap}
         description={`${labels.tables} and their current order status. Refreshes every 20s.`}
       />
+      <ChotuStrip screen="tables" />
 
       {error && (
         <Alert variant="error" className="mb-6" onDismiss={() => setError('')}>

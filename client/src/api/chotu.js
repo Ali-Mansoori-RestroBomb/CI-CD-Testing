@@ -25,6 +25,13 @@ export const fetchNotes = (restaurantId, { status, topic, before, limit } = {}) 
 export const fetchDays = (restaurantId, { from, to } = {}) =>
   axios.get(`${base(restaurantId)}/days`, { params: { from, to } }).then((r) => r.data);
 
+/**
+ * B8.1 (#217) — one screen's strip and its marks, in one call.
+ * `{ screen, note|null, more, marks[] }`. `note: null` means show nothing.
+ */
+export const fetchStrip = (restaurantId, screen) =>
+  axios.get(`${base(restaurantId)}/strip`, { params: { screen } }).then((r) => r.data);
+
 export const markNoteRead = (restaurantId, id) =>
   axios.post(`${base(restaurantId)}/notes/${id}/read`).then((r) => r.data);
 

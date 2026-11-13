@@ -12,6 +12,7 @@ import Alert from '../../components/ui/Alert.jsx';
 import Skeleton from '../../components/ui/Skeleton.jsx';
 import StatCard from '../../components/ui/StatCard.jsx';
 import InventoryAlertBanner from '../../components/owner/InventoryAlertBanner.jsx';
+import ChotuStrip from '../../components/chotu/ChotuStrip.jsx';
 import DailyStockTab from './DailyStockTab.jsx';
 
 const TABS = [
@@ -181,6 +182,7 @@ export default function InventoryPage() {
     <div>
       <PageHeader title="Inventory" subtitle="Manage stock, ingredients, suppliers, recipes, and purchase orders" />
       <InventoryAlertBanner restaurantId={restaurantId} />
+      <ChotuStrip screen="inventory" />
       <InventoryOfferSuggestions restaurantId={restaurantId} />
       <div className="mb-6 flex gap-1 overflow-x-auto border-b border-gray-200">
         {TABS.map((t) => (

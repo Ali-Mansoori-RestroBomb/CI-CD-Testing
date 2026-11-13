@@ -4,6 +4,7 @@ import * as notes from '../services/chotu/notes.service.js';
 import * as goals from '../services/chotu/goals.service.js';
 import { businessDayKey } from '../utils/analyticsPeriod.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
+import { isScreen } from '../services/chotu/screens.js';
 
 // Chotu notes. B1.3 adds the notes API here; the tier probe comes first so the
 // client can decide what to render before it asks for anything else.
@@ -56,6 +57,15 @@ export async function getDays(req, res, next) {
     if (win.error) return res.status(400).json({ error: win.error });
     const days = await notes.listDays({ restaurant, staffId: req.user.id, from: win.from, to: win.to });
     res.json({ from: win.from, to: win.to, days });
+  } catch (err) { next(err); }
+}
+
+/** GET /chotu/strip?screen= — one screen's strip and its marks (B8.1). */
+export async function getStrip(req, res, next) {
+  try {
+    const { screen } = req.query;
+    if (!isScreen(screen)) return res.status(400).json({ error: 'Unknown screen' });
+    res.json(await notes.buildStrip({ ...who(req), screen }));
   } catch (err) { next(err); }
 }
 
