@@ -7,6 +7,7 @@ import { IconAttendance } from '../icons/index.jsx';
 
 const VERDICT_LABEL = {
   outside_fence: { text: 'Refused — too far', variant: 'danger' },
+  low_accuracy: { text: 'Refused — location too vague', variant: 'danger' },
   no_location: { text: 'No location', variant: 'warning' },
   ok: { text: 'In range', variant: 'neutral' },
 };

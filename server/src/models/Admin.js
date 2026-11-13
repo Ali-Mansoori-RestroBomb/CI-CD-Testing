@@ -1,5 +1,6 @@
 // server/src/models/Admin.js
 import mongoose from 'mongoose';
+import { ADMIN_PERMISSIONS } from '../config/adminPermissions.js';
 const { Schema } = mongoose;
 
 const AdminSchema = new Schema(
@@ -15,7 +16,7 @@ const AdminSchema = new Schema(
     },
     permissions: {
       type: [String],
-      enum: ['dashboard', 'leads', 'restaurants', 'complaints', 'alerts', 'support_queue', 'payments', 'revenue', 'admin_management', 'finder_analytics', 'content', 'content_publish'],
+      enum: ADMIN_PERMISSIONS,
       default: [],
     },
     isActive: { type: Boolean, default: true },

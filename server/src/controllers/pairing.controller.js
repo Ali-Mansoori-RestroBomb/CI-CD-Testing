@@ -241,21 +241,48 @@ export async function claimKdsPairing(req, res, next) {
     );
 
     if (claimed) {
+      const row = {
+        token: claimed.agentToken,
+        deviceId: String(deviceId),
+        platform: 'android_tv',
+        screen: 'kitchen',
+        createdAt: now,
+        lastSeenAt: null,
+      };
+      if (claimed.deviceLabel) row.deviceLabel = claimed.deviceLabel;
+      const version = String(appVersion || '').slice(0, 64);
+      if (version) row.version = version;
+      /**
+       * REPLACE any row this outlet already holds for the same deviceId, in one
+       * atomic pipeline update. A TV keeps its deviceId across an unpair, and a
+       * plain $push left the old row behind: two rows with one deviceId, so the
+       * dashboard listed the screen twice (one forever "offline") and anything
+       * matched by deviceId hit whichever came first. Pull-then-push as two writes
+       * would leave a window with no row at all; $pull and $push on one path in a
+       * single update document are a conflict, hence the pipeline.
+       *
+       * Pipeline stages do no casting and treat a "$..." string as a field path,
+       * so every value from the request goes in through $literal. Scoped to this
+       * restaurant: a TV re-paired to a different outlet leaves the old outlet's
+       * row for that owner to revoke.
+       */
       await Restaurant.updateOne(
         { _id: claimed.restaurantId },
-        {
-          $push: {
+        [{
+          $set: {
             kdsDevices: {
-              token: claimed.agentToken,
-              deviceId,
-              deviceLabel: claimed.deviceLabel,
-              platform: 'android_tv',
-              version: String(appVersion || '').slice(0, 64) || undefined,
-              createdAt: now,
-              lastSeenAt: null,
+              $concatArrays: [
+                {
+                  $filter: {
+                    input: { $ifNull: ['$kdsDevices', []] },
+                    cond: { $ne: ['$$this.deviceId', { $literal: String(deviceId) }] },
+                  },
+                },
+                [{ $literal: row }],
+              ],
             },
           },
-        },
+        }],
       );
       return res.json({
         token: claimed.agentToken,
@@ -333,6 +360,12 @@ export function getAgentVersion(req, res) {
     chotu: {
       latest: process.env.CHOTU_ANDROID_VERSION || '0.0.0',
       url: process.env.CHOTU_ANDROID_URL || null,
+    },
+    // The Android staff attendance app (print-agent-android/staff-app). Same route,
+    // its own key: its UpdateChecker reads `staffApp` and never another device's APK.
+    staffApp: {
+      latest: process.env.PRINT_AGENT_STAFF_APP_VERSION || '0.0.0',
+      url: process.env.PRINT_AGENT_STAFF_APP_URL || null,
     },
   });
 }

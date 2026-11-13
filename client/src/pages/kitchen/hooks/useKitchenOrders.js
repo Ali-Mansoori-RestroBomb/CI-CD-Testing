@@ -12,12 +12,12 @@ export const KITCHEN_REFETCH_COALESCE_MS = 400;
  * Benne Podi Ahmedabad's KDS hung through a 40-order bulk settle that reloaded
  * the whole board 40 times in a minute.
  */
-export function kitchenFingerprint(o) {
+export function kitchenFingerprint(o, { trackPayment = false } = {}) {
   if (!o) return null;
-  return JSON.stringify([o.status, o.items || [], o.waveProgress || [], o.station || null]);
+  return JSON.stringify([o.status, o.items || [], o.waveProgress || [], o.station || null, trackPayment ? o.payment?.status ?? null : null]);
 }
 
-export default function useKitchenOrders({ restaurantId, railMode, activeStation, socket }) {
+export default function useKitchenOrders({ restaurantId, railMode, activeStation, socket, trackPayment = false }) {
   const [orders, setOrders] = useState([]);
   const [cafeMakeNext, setCafeMakeNext] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -102,10 +102,11 @@ export default function useKitchenOrders({ restaurantId, railMode, activeStation
         // Terminal status: remove this order from local state now
         setOrders((prev) => prev.filter((o) => String(o._id) !== String(payload._id)));
       } else {
-        // Already on the board and nothing the kitchen sees changed (payment,
-        // customer, print): skip. Otherwise reload, coalesced with the burst.
+        // Already on the board and nothing the kitchen sees changed (customer, print,
+        // and payment unless the board shows it): skip. Otherwise reload, coalesced
+        // with the burst.
         const onBoard = payload?._id && ordersRef.current.find((o) => String(o._id) === String(payload._id));
-        if (onBoard && kitchenFingerprint(onBoard) === kitchenFingerprint(payload)) return;
+        if (onBoard && kitchenFingerprint(onBoard, { trackPayment }) === kitchenFingerprint(payload, { trackPayment })) return;
         scheduleFetch();
       }
     });
@@ -116,7 +117,7 @@ export default function useKitchenOrders({ restaurantId, railMode, activeStation
     });
     return () => { if (timer) clearTimeout(timer); socket.off('order:new'); socket.off('order:updated'); socket.off('menu:stock_update'); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [socket, restaurantId, fetchOrders]);
+  }, [socket, restaurantId, fetchOrders, trackPayment]);
 
   // Initial fetch
   useEffect(() => { fetchOrders(); }, [fetchOrders]);

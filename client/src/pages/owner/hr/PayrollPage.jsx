@@ -312,6 +312,9 @@ function PayrollLineRow({ line, expanded, onToggle, showDownloads, onPayslip }) 
           <span className="min-w-0">
             <span className="block truncate font-medium text-gray-900">{line.name || FORMER_STAFF_LABEL}</span>
             <span className="block truncate text-xs text-gray-500">{line.designation || '—'}</span>
+            {line.penaltyDeducted > 0 && (
+              <span className="block text-xs text-danger-600">Ops penalties −{formatMoney(line.penaltyDeducted)}</span>
+            )}
             {isHeld(line)
               ? <Badge variant="warning" className="mt-1">Held</Badge>
               : isBlocked(line) && <Badge variant="danger" className="mt-1">Blocked</Badge>}
@@ -417,6 +420,13 @@ function PayrollLinesTable({ run, expandedStaffId, onToggle, showDownloads, onPa
               <span>{formatMoney(run.totals?.deductions)}</span>
               <span>{formatMoney(run.totals?.advanceRecovered)}</span>
               <span>{formatMoney(run.totals?.netPay)}</span>
+            </div>
+          )}
+
+          {run.totals?.penalties > 0 && (
+            <div className="flex items-center justify-between border-t border-gray-200 bg-surface-50 px-4 py-2 text-sm text-gray-700">
+              <span>Total ops penalties (taken from net pay)</span>
+              <span className="font-semibold text-danger-600">−{formatMoney(run.totals.penalties)}</span>
             </div>
           )}
         </div>

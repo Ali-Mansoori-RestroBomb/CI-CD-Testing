@@ -19,6 +19,60 @@ const baseProps = {
 
 beforeEach(() => { axios.post.mockClear(); axios.patch.mockClear(); });
 
+describe('MenuItemDrawer image upload', () => {
+  const pick = (file) => fireEvent.change(screen.getByLabelText(/^dish photo$/i), { target: { files: [file] } });
+  const renderDrawer = (onSaved = vi.fn()) => {
+    const item = { _id: 'm1', name: 'Dal', category: 'Starters', price: 180, isVeg: true, priceVariants: [] };
+    render(<MenuItemDrawer {...baseProps} mode="edit" item={item} onClose={() => {}} onSaved={onSaved} />);
+    return onSaved;
+  };
+
+  it('says why a photo was refused, beside the upload button', async () => {
+    renderDrawer();
+    pick(new File([new Uint8Array(6 * 1024 * 1024)], 'big.jpg', { type: 'image/jpeg' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('This photo is 6.0 MB. The limit is 5 MB');
+    expect(alert.closest('[data-image-field]')).not.toBeNull();
+    expect(axios.post).not.toHaveBeenCalled();
+  });
+
+  it('tells them the limit before they pick', () => {
+    renderDrawer();
+    expect(screen.getByText(/up to 5 MB/i)).toBeInTheDocument();
+  });
+
+  it('Save waits for the upload, so a dish is never saved without its photo', async () => {
+    const onSaved = renderDrawer();
+    let finish;
+    axios.post.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    pick(new File([new Uint8Array(1000)], 'dal.jpg', { type: 'image/jpeg' }));
+    await waitFor(() => expect(axios.post).toHaveBeenCalledWith('/public/upload-photo', expect.anything(), expect.anything()));
+
+    const save = screen.getByRole('button', { name: /^save$/i });
+    expect(save).toBeDisabled();
+    fireEvent.submit(save.closest('form'));
+    expect(axios.patch).not.toHaveBeenCalled();
+
+    finish({ data: { url: 'https://cdn/dal.jpg' } });
+    await waitFor(() => expect(save).not.toBeDisabled());
+    fireEvent.submit(save.closest('form'));
+    await waitFor(() => expect(axios.patch).toHaveBeenCalled());
+    expect(axios.patch.mock.calls[0][1].imageUrl).toBe('https://cdn/dal.jpg');
+    expect(onSaved).toHaveBeenCalled();
+  });
+
+  it('a new pick clears the old reason', async () => {
+    renderDrawer();
+    pick(new File([new Uint8Array(6 * 1024 * 1024)], 'big.jpg', { type: 'image/jpeg' }));
+    await screen.findByRole('alert');
+    axios.post.mockResolvedValueOnce({ data: { url: 'https://cdn/ok.jpg' } });
+    pick(new File([new Uint8Array(1000)], 'ok.jpg', { type: 'image/jpeg' }));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    await waitFor(() => expect(axios.post).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByRole('button', { name: /^save$/i })).not.toBeDisabled());
+  });
+});
+
 describe('MenuItemDrawer', () => {
   it('renders nothing when closed', () => {
     const { container } = render(<MenuItemDrawer {...baseProps} open={false} mode="create" item={null} onClose={() => {}} onSaved={() => {}} />);

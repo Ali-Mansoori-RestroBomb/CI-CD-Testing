@@ -14,6 +14,7 @@ import GroupMember from '../models/GroupMember.js';
 import Session from '../models/Session.js';
 import ChainAuditLog from '../models/ChainAuditLog.js';
 import { comparePassword, hashPassword } from '../services/auth.service.js';
+import { saveGroupMemberPushSubscription, removeGroupMemberPushSubscriptions } from '../services/push.service.js';
 import { listOwners } from '../services/groupOwner.service.js';
 
 /**
@@ -154,5 +155,50 @@ export async function listMyHistory(req, res, next) {
       .limit(limit)
       .lean();
     res.json({ entries });
+  } catch (err) { next(err); }
+}
+
+/** The member a chain token names: groupMemberId inside a branch, id in the console. */
+function tokenMemberId(req) {
+  const id = req.user?.groupMemberId || req.user?.id;
+  return id && mongoose.isValidObjectId(String(id)) ? String(id) : null;
+}
+
+function isValidSubscription(sub) {
+  return !!sub && typeof sub.endpoint === 'string' && /^https:\/\//.test(sub.endpoint)
+    && typeof sub.keys?.p256dh === 'string' && !!sub.keys.p256dh
+    && typeof sub.keys?.auth === 'string' && !!sub.keys.auth;
+}
+
+/**
+ * Register THIS device for the caller's web push (bill reminders).
+ * memberId and groupId come from the token only; anything in the body naming
+ * either is ignored.
+ */
+export async function subscribeMyPush(req, res, next) {
+  try {
+    const memberId = tokenMemberId(req);
+    const groupId = req.user?.groupId;
+    if (!memberId || !groupId) return res.status(403).json({ error: 'Forbidden' });
+    const { subscription } = req.body || {};
+    if (!isValidSubscription(subscription)) {
+      return res.status(400).json({ error: 'A valid push subscription is required.' });
+    }
+    await saveGroupMemberPushSubscription(groupId, memberId, subscription);
+    res.json({ ok: true });
+  } catch (err) { next(err); }
+}
+
+/** Remove this member's row for one endpoint; other devices and members are untouched. */
+export async function unsubscribeMyPush(req, res, next) {
+  try {
+    const memberId = tokenMemberId(req);
+    if (!memberId) return res.status(403).json({ error: 'Forbidden' });
+    const endpoint = req.body?.endpoint;
+    if (typeof endpoint !== 'string' || !endpoint) {
+      return res.status(400).json({ error: 'endpoint is required.' });
+    }
+    await removeGroupMemberPushSubscriptions(memberId, endpoint);
+    res.json({ ok: true });
   } catch (err) { next(err); }
 }

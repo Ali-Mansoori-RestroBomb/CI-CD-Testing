@@ -28,6 +28,10 @@ const EntrySchema = new Schema(
     /** Computed at lock and then FROZEN. If a duty timing changes in March,
      *  February's lateness must stay what it was. */
     lateMinutes: { type: Number, default: null },
+    /** Minutes before dutyStart / before dutyEnd / after dutyEnd. Null = not measured. */
+    earlyArrivalMinutes: { type: Number, default: null },
+    earlyExitMinutes: { type: Number, default: null },
+    lateExitMinutes: { type: Number, default: null },
     /** Set at lock when this row failed validation. A day locks even when
      *  incomplete — refusing would leave the register permanently open, which
      *  is worse — so the bad rows are marked instead. */

@@ -149,6 +149,16 @@ export const MODULES = [
     ],
   },
   {
+    key: 'bills',
+    label: 'Bills & reminders',
+    hint: 'Rent, electricity and other recurring bills',
+    // ONE segment, named for the module — see the `hr` note above.
+    segments: [
+      { key: 'bills', label: 'Bills' },
+    ],
+    actions: [],
+  },
+  {
     key: 'settings',
     label: 'Settings',
     hint: 'Restaurant settings, printers, payments, data',
@@ -213,6 +223,8 @@ export const MODULE_NAV_PATHS = {
   // unmapped would hide /hr/* from a from-scratch custom role with no way to
   // grant it.
   hr: ['/hr/attendance', '/hr/people'],
+  // The Bills page (utility-bills plan, client task) lives at /bills.
+  bills: ['/bills'],
   settings: ['/settings', '/connect/import', '/support', '/launchpad'],
   // task-7 review, Minor 14: this was `[]` while only the builder API existed
   // (restaurant-operations Task 4), before the UI (Task 7) landed. Left empty

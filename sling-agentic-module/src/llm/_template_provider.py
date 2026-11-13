@@ -32,7 +32,7 @@ import time
 import structlog
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 
-from src.llm.base import LLMProvider, LLMResponse, compute_cost
+from src.llm.base import Attachment, LLMProvider, LLMResponse, compute_cost
 
 log = structlog.get_logger()
 
@@ -99,7 +99,25 @@ class TemplateProvider(LLMProvider):
         max_tokens: int = 1024,
         model: str | None = None,
         temperature: float = 0.3,
+        attachments: list[Attachment] | None = None,
+        response_schema: dict | None = None,
     ) -> LLMResponse:
+        # The router calls every provider with these two kwargs unconditionally
+        # (see router.py's generate()), so any concrete provider must at least
+        # accept them even if -- like this template -- it doesn't support them
+        # yet. Reject loudly rather than silently ignoring, following the
+        # pattern in anthropic_provider.py / openai_compatible_provider.py.
+        # Copy GeminiProvider instead of this template if your provider DOES
+        # need to support attachments/response_schema.
+        if attachments:
+            raise NotImplementedError(
+                f"{self.provider_name()} does not support attachments."
+            )
+        if response_schema is not None:
+            raise NotImplementedError(
+                f"{self.provider_name()} does not support response_schema."
+            )
+
         resolved_model = model or self._default_model
         start = time.monotonic()
 

@@ -33,12 +33,20 @@ import { runHealthScoreCron } from './healthScore.service.js';
 import { runAlertCron } from './alertCron.service.js';
 import { runOverdueCron, runMrrSnapshotCron } from './overdueCron.service.js';
 import { runCashRegisterReminderSweep } from './cashRegisterReminder.service.js';
+import { runSupportChatSweep } from './supportCron.js';
+import { sendEmail, isEmailConfigured } from './email.service.js';
 import Session from '../models/Session.js';
 import { getNextToken } from './token.service.js';
 import { businessDayKey } from '../utils/analyticsPeriod.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
+import { autoCloseOverdueDrawers } from './drawerClose.service.js';
 import { lockYesterdayForAllRestaurants } from './attendanceDayLock.service.js';
 import { purgeExpiredSelfies } from './selfiePurge.service.js';
+import { sweepStale } from './menuExtraction/runner.js';
+import { closeAllRestaurants } from './opsCloseDay.service.js';
+import { runAllReminders } from './opsReminder.service.js';
+import { runBillReminders } from './bills/billReminder.service.js';
+import { purgeOldExtractionFiles } from './menuExtraction/purge.js';
 import { sweepStaleExtractions } from './v2/billExtraction.service.js';
 
 const FORTY_EIGHT_HOURS_MS = 48 * 60 * 60 * 1000;
@@ -200,6 +208,81 @@ export function startAttendanceLockCron() {
   console.log('[cron] Attendance lock cron started (00:20 Asia/Kolkata)');
 }
 
+/** Every 5 min: close any drawer left open past its business-day boundary.
+ *  The close is stamped AT the boundary; a 05:00 trigger floor inside the
+ *  sweep keeps midnight-day outlets that trade late from being pre-empted. */
+export function startDrawerAutoCloseCron() {
+  cron.schedule(
+    '*/5 * * * *',
+    async () => {
+      try {
+        const closed = await autoCloseOverdueDrawers(new Date());
+        if (closed.length) console.log(`[drawer-autoclose] closed ${closed.length} drawer(s)`);
+      } catch (err) {
+        console.error('[drawer-autoclose] sweep failed:', err.message);
+      }
+    },
+    { timezone: 'Asia/Kolkata' }
+  );
+  console.log('[cron] Drawer auto day-close cron started (every 5 min)');
+}
+
+/** 00:45 IST - after the 00:20 attendance lock, so the day's attendance is final
+ *  before it is used to excuse anyone. Per-store flag-gated inside the sweep. */
+export function startOpsCloseDayCron() {
+  cron.schedule(
+    '45 0 * * *',
+    async () => {
+      try {
+        const { stores, closed } = await closeAllRestaurants(new Date());
+        if (closed) console.log(`[ops-close-day] closed ${closed} day(s) across ${stores} store(s)`);
+      } catch (err) {
+        console.error('[ops-close-day] sweep failed:', err.message);
+      }
+    },
+    { timezone: 'Asia/Kolkata' }
+  );
+  console.log('[cron] Ops close-day cron started (00:45 Asia/Kolkata)');
+}
+
+/** Every 5 min: "due in 15 minutes" and "overdue" pushes for Ops items, to the
+ *  phones of whoever the item is assigned to (managers too at overdue). Per-store
+ *  gated on flags.staffApp + flags.ops inside the sweep. */
+export function startOpsReminderCron() {
+  cron.schedule(
+    '*/5 * * * *',
+    async () => {
+      try {
+        const { sent } = await runAllReminders(new Date());
+        if (sent) console.log(`[ops-reminder] sent ${sent} reminder(s)`);
+      } catch (err) {
+        console.error('[ops-reminder] sweep failed:', err.message);
+      }
+    },
+    { timezone: 'Asia/Kolkata' }
+  );
+  console.log('[cron] Ops reminder cron started (every 5 min Asia/Kolkata)');
+}
+
+/** Utility-bill reminders. Every 15 min so a store's 09:00 (in its own
+ *  timezone) is caught within the quarter hour; BillReminderLog makes each
+ *  reminder once-only however often this runs. */
+export function startBillReminderCron(io = null) {
+  cron.schedule(
+    '*/15 * * * *',
+    async () => {
+      try {
+        const { sent } = await runBillReminders(new Date(), io);
+        if (sent) console.log(`[bills-reminder] sent ${sent} reminder(s)`);
+      } catch (err) {
+        console.error('[bills-reminder] sweep failed:', err.message);
+      }
+    },
+    { timezone: 'Asia/Kolkata' }
+  );
+  console.log('[cron] Bill reminder cron started (every 15 min Asia/Kolkata)');
+}
+
 /** 03:40 IST — off the 00:20 attendance lock and the other nightly jobs.
  *  Deliberately NOT plan-gated, same reasoning as the attendance lock: this is
  *  a data-retention obligation (DPDP Act 2023), not a paid feature, so it must
@@ -220,6 +303,40 @@ export function startSelfiePurgeCron() {
     { timezone: 'Asia/Kolkata' }
   );
   console.log('[cron] Selfie purge cron started (03:40 Asia/Kolkata)');
+}
+
+/** Photo → menu: fail files stuck >10 min (process restart mid-job), every 5 min. */
+export function startMenuExtractionSweepCron() {
+  const run = async () => {
+    try {
+      const n = await sweepStale();
+      if (n) console.log(`[menu-extraction] marked ${n} stuck file(s) interrupted`);
+    } catch (err) {
+      console.error('[menu-extraction] sweep failed:', err.message);
+    }
+  };
+  run(); // once at boot: anything 'extracting' from before this process is dead
+  cron.schedule('*/5 * * * *', run);
+  console.log('[cron] Menu extraction sweep cron started (every 5 min)');
+}
+
+/** Photo → menu: delete source images 30 days after the job last changed. */
+export function startMenuExtractionPurgeCron() {
+  cron.schedule(
+    '50 3 * * *',
+    async () => {
+      try {
+        const r = await purgeOldExtractionFiles();
+        if (r.deleted || r.failed) {
+          console.log(`[menu-extraction-purge] jobs=${r.jobs} deleted=${r.deleted} failed=${r.failed}`);
+        }
+      } catch (err) {
+        console.error('[menu-extraction-purge] run failed:', err.message);
+      }
+    },
+    { timezone: 'Asia/Kolkata' }
+  );
+  console.log('[cron] Menu extraction purge cron started (03:50 Asia/Kolkata)');
 }
 
 /** Supplier bills: fail reads stuck >10 min (process restart mid-read), every 5 min. */
@@ -286,82 +403,110 @@ export function startMoodPresetsCron() {
 const COURSE_LABELS = { 1: 'Starters', 2: 'Main Course', 3: 'Rice/Bread', 4: 'Desserts', 5: 'Beverages' };
 
 /**
- * Wave auto-fire: every 30s, find done_cooking waves past their buffer and advance them.
+ * One wave auto-fire pass: find done_cooking waves past their buffer and advance them.
+ *
+ * Each order is processed and saved inside its OWN try/catch. The save is a
+ * Mongoose document save, which filters on `__v` — and a unified-board tap
+ * (kds.controller.js) bumps `__v` on every write, so a tap landing between this
+ * read and this save throws a VersionError. That is expected and harmless (the
+ * wave is still done_cooking and is picked up on the next 30s pass), but it must
+ * not abort the loop: one throw used to skip every remaining order in every
+ * store for that pass.
+ */
+export async function runWaveFire(io, now = new Date()) {
+  const railRestaurants = await Restaurant.find({
+    'settings.kitchen.railModeEnabled': true,
+    isSuspended: { $ne: true },
+  }).select('_id settings.kitchen.autoFireBufferMinutes').lean();
+  if (!railRestaurants.length) return;
+
+  const restaurantIds = railRestaurants.map((r) => r._id);
+  const bufferByRestaurant = Object.fromEntries(
+    railRestaurants.map((r) => [r._id.toString(), (r.settings?.kitchen?.autoFireBufferMinutes ?? 3) * 60 * 1000])
+  );
+
+  const orders = await Order.find({
+    restaurantId: { $in: restaurantIds },
+    status: 'preparing',
+    'waveProgress.status': 'done_cooking',
+  });
+
+  for (const order of orders) {
+    try {
+      await fireDueWavesForOrder(io, order, bufferByRestaurant, now);
+    } catch (err) {
+      console.error('[wave-fire] order', order._id?.toString(), 'skipped this pass —', err.message);
+    }
+  }
+}
+
+async function fireDueWavesForOrder(io, order, bufferByRestaurant, now) {
+  const buffer = bufferByRestaurant[order.restaurantId.toString()] ?? 3 * 60 * 1000;
+  let changed = false;
+  const pushes = [];
+  for (const wave of order.waveProgress) {
+    if (wave.status !== 'done_cooking' || !wave.completedAt) continue;
+    if (now.getTime() - new Date(wave.completedAt).getTime() < buffer) continue;
+
+    wave.status = 'served';
+    wave.servedAt = now;
+    changed = true;
+
+    const nextWave = order.waveProgress.find((w) => w.status === 'queued');
+    if (nextWave) {
+      nextWave.status = 'active';
+      nextWave.firedAt = now;
+      const nextLabel = COURSE_LABELS[nextWave.courseOrder] || 'Next course';
+      const prevLabel = COURSE_LABELS[wave.courseOrder] || 'course';
+      pushes.push([`Enjoy your ${prevLabel.toLowerCase()}!`, `${nextLabel} is now being prepared.`]);
+    } else {
+      order.status = 'ready';
+      order.readyAt = now;
+      pushes.push(['Enjoy your meal!', 'All courses are ready.']);
+    }
+  }
+  if (!changed) return;
+  order.markModified('waveProgress');
+  await order.save();
+  // Pushes only after the save landed — a failed save must not tell the guest
+  // their next course is cooking when it is not.
+  for (const [title, body] of pushes) {
+    const pushCtx = await getOrderPushContext(order);
+    sendPushForOrder(order._id, title, body, pushCtx)
+      .catch((err) => console.error('[push]', err.message));
+  }
+  if (io) {
+    const payload = await enrichOrderPayloadWithQueuePosition(order);
+    emitToBoards(io, order.restaurantId, 'order:updated', payload);
+    io.of('/customer').to(`order:${order._id}`).emit('order:updated', payload);
+    if (order.status === 'ready') {
+      io.to(`restaurant:${order.restaurantId}`).emit('order:ready', payload);
+      // Chotu tells the captain a course is ready. This sat inline here before main
+      // extracted runWaveFire; the course cron is one of the four ready paths that
+      // must announce (#265 bug 4), so it has to survive the extraction.
+      import('./voice/dialog/readyNotice.js')
+        .then(({ announceReady }) => announceReady(order))
+        .catch(() => {});
+      if (order.sessionId) {
+        io.of('/customer').to(`session:${order.sessionId}`).emit('order:ready_at_table', {
+          orderNumber: order.orderNumber,
+          tableNumber: order.tableNumber,
+          status: 'ready',
+        });
+      }
+    }
+  }
+}
+
+/**
+ * Wave auto-fire: every 30s, run `runWaveFire`.
  * Uses setInterval since node-cron doesn't support sub-minute scheduling.
  */
 export function startWaveFireInterval(io) {
   const INTERVAL_MS = 30_000;
   setInterval(async () => {
     try {
-      const railRestaurants = await Restaurant.find({
-        'settings.kitchen.railModeEnabled': true,
-        isSuspended: { $ne: true },
-      }).select('_id settings.kitchen.autoFireBufferMinutes').lean();
-      if (!railRestaurants.length) return;
-
-      const restaurantIds = railRestaurants.map((r) => r._id);
-      const bufferByRestaurant = Object.fromEntries(
-        railRestaurants.map((r) => [r._id.toString(), (r.settings?.kitchen?.autoFireBufferMinutes ?? 3) * 60 * 1000])
-      );
-
-      const orders = await Order.find({
-        restaurantId: { $in: restaurantIds },
-        status: 'preparing',
-        'waveProgress.status': 'done_cooking',
-      });
-
-      const now = new Date();
-      for (const order of orders) {
-        const buffer = bufferByRestaurant[order.restaurantId.toString()] ?? 3 * 60 * 1000;
-        let changed = false;
-        for (const wave of order.waveProgress) {
-          if (wave.status !== 'done_cooking' || !wave.completedAt) continue;
-          if (now.getTime() - new Date(wave.completedAt).getTime() < buffer) continue;
-
-          wave.status = 'served';
-          wave.servedAt = now;
-          changed = true;
-
-          const nextWave = order.waveProgress.find((w) => w.status === 'queued');
-          if (nextWave) {
-            nextWave.status = 'active';
-            nextWave.firedAt = now;
-            const nextLabel = COURSE_LABELS[nextWave.courseOrder] || 'Next course';
-            const prevLabel = COURSE_LABELS[wave.courseOrder] || 'course';
-            const pushCtx = await getOrderPushContext(order);
-            sendPushForOrder(order._id, `Enjoy your ${prevLabel.toLowerCase()}!`, `${nextLabel} is now being prepared.`, pushCtx)
-              .catch((err) => console.error('[push]', err.message));
-          } else {
-            order.status = 'ready';
-            order.readyAt = now;
-            const pushCtx = await getOrderPushContext(order);
-            sendPushForOrder(order._id, 'Enjoy your meal!', 'All courses are ready.', pushCtx)
-              .catch((err) => console.error('[push]', err.message));
-          }
-        }
-        if (changed) {
-          order.markModified('waveProgress');
-          await order.save();
-          if (io) {
-            const payload = await enrichOrderPayloadWithQueuePosition(order);
-            emitToBoards(io, order.restaurantId, 'order:updated', payload);
-            io.of('/customer').to(`order:${order._id}`).emit('order:updated', payload);
-            if (order.status === 'ready') {
-              io.to(`restaurant:${order.restaurantId}`).emit('order:ready', payload);
-              import('./voice/dialog/readyNotice.js')
-                .then(({ announceReady }) => announceReady(order))
-                .catch(() => {});
-              if (order.sessionId) {
-                io.of('/customer').to(`session:${order.sessionId}`).emit('order:ready_at_table', {
-                  orderNumber: order.orderNumber,
-                  tableNumber: order.tableNumber,
-                  status: 'ready',
-                });
-              }
-            }
-          }
-        }
-      }
+      await runWaveFire(io);
     } catch (err) {
       console.error('[wave-fire] Auto-fire interval error:', err);
     }
@@ -1634,4 +1779,20 @@ export function startChotuGoalProgressCron() {
   }, { timezone: 'Asia/Kolkata' });
 
   console.log('[cron] Chotu goal progress scheduled daily at 2 AM IST');
+}
+
+/** Support chat: flag tickets unclaimed past SUPPORT_STALE_MINUTES (default 10); close resolved > 7 days. */
+export function startSupportChatCron() {
+  cron.schedule('* * * * *', async () => {
+    try {
+      await runSupportChatSweep({
+        staleMinutes: Number(process.env.SUPPORT_STALE_MINUTES) || 10,
+        alertEmail: isEmailConfigured() ? (process.env.SUPPORT_ALERT_EMAIL || '') : '',
+        send: sendEmail,
+      });
+    } catch (err) {
+      console.error('[cron] support chat sweep failed:', err.message);
+    }
+  });
+  console.log('[cron] Support chat sweep started (every minute)');
 }

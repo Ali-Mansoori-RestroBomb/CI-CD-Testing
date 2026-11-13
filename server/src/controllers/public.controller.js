@@ -725,7 +725,7 @@ export async function getPublicMenu(req, res, next) {
   try {
     const { restaurantId } = req.params;
     const restaurant = await Restaurant.findById(restaurantId)
-      .select('name isSuspended plan.tier segment settings.deliveryEnabled settings.deliveryCharge settings.minOrderValue settings.gstRatePercent settings.timezone settings.serviceSlots settings.takeawayEnabled settings.avgPrepMinutes settings.upsell.aggressiveness settings.upsell.maxSuggestionsPerOrder settings.upsell.enabled settings.upsell.surfaces settings.smartFeatures.upsell plan.featureOverrides.upsell settings.customerAnnouncement settings.operatingHours settings.zonePricing settings.pwaCustomerCapture settings.selfOrderQr banners paymentConfig flags.offersOnMenu flags.compactMenuRows flags.categoryJumpBar')
+      .select('name isSuspended plan.tier segment settings.deliveryEnabled settings.deliveryCharge settings.minOrderValue settings.gstRatePercent settings.charges settings.timezone settings.serviceSlots settings.takeawayEnabled settings.avgPrepMinutes settings.upsell.aggressiveness settings.upsell.maxSuggestionsPerOrder settings.upsell.enabled settings.upsell.surfaces settings.smartFeatures.upsell plan.featureOverrides.upsell settings.customerAnnouncement settings.operatingHours settings.zonePricing settings.pwaCustomerCapture settings.categoryOrder settings.hideUnavailableOnApp settings.selfOrderQr banners paymentConfig flags.offersOnMenu flags.compactMenuRows flags.categoryJumpBar flags.pwaOrderConfirm flags.pwaGeofence')
       .lean();
     if (!restaurant) {
       return res.status(404).json({ error: 'Restaurant not found' });
@@ -839,9 +839,17 @@ export async function getPublicMenu(req, res, next) {
     // always applied fresh on each request. A newly-activated or expired override will show up
     // within at most 60 seconds (the override resolver's TTL), which is the spec's requirement.
     const priceOverrides = await getActivePriceOverrides(restaurantId);
+    // A dish the outlet has switched off is hidden outright when they ask for
+    // that (settings.hideUnavailableOnApp) — done HERE rather than in the app so
+    // the list, the search, the category tabs, the combo builder and the
+    // recommendations cannot disagree, and so an invisible dish cannot be
+    // ordered either. Slot-limited dishes are untouched: see the model note.
+    const visibleItems = restaurant.settings?.hideUnavailableOnApp === true
+      ? itemsWithSlotInfo.filter((i) => i.isAvailable !== false)
+      : itemsWithSlotInfo;
     const itemsOut = priceOverrides.size === 0
-      ? itemsWithSlotInfo
-      : itemsWithSlotInfo.map((item) => {
+      ? visibleItems
+      : visibleItems.map((item) => {
           const override = priceOverrides.get(String(item._id));
           return override !== undefined ? { ...item, offerPrice: override } : item;
         });
@@ -855,6 +863,9 @@ export async function getPublicMenu(req, res, next) {
     res.json({
       restaurantName: restaurant.name,
       items: itemsOut,
+      // Zero-day stores (instant onboarding) go live before their menu exists.
+      // Derived, not stored: the first item ends it with nothing to remember.
+      menuPending: items.length === 0,
       banners: activeBanners,
       activeOffers: activeOffersSafe,
       ...(menuOffers ? { menuOffers } : {}),
@@ -866,6 +877,13 @@ export async function getPublicMenu(req, res, next) {
       deliveryCharge: restaurant.settings?.deliveryCharge ?? 0,
       minOrderValue: restaurant.settings?.minOrderValue ?? 0,
       gstRatePercent: restaurant.settings?.gstRatePercent ?? null,
+      // Preset charges that apply by themselves ("Packaging 10%" on takeaway). The
+      // kiosk adds them to the total it quotes (kioskTotals.js) — the server adds
+      // the same ones to a kiosk order (utils/presetCharges.js). Manual-only and
+      // disabled presets are not the customer's business.
+      autoCharges: (restaurant.settings?.charges || [])
+        .filter((c) => c && c.enabled !== false && c.autoApplyTo && c.autoApplyTo !== 'none')
+        .map((c) => ({ name: c.name, type: c.type, value: c.value, autoApplyTo: c.autoApplyTo, ...(c.type === 'slab' ? { slabs: c.slabs || [] } : {}) })),
       takeawayEnabled: restaurant.settings?.takeawayEnabled ?? false,
       segment: restaurant.segment ?? null,
       rush,
@@ -883,10 +901,16 @@ export async function getPublicMenu(req, res, next) {
       settings: {
         zonePricing: restaurant.settings?.zonePricing ?? undefined,
         pwaCustomerCapture: restaurant.settings?.pwaCustomerCapture ?? 'optional',
+        // The owner's own category order, so the customer app can show the menu
+        // in the sequence they arranged in the dashboard instead of a built-in
+        // guess. Absent or empty means "no preference" — the app falls back.
+        categoryOrder: restaurant.settings?.categoryOrder ?? [],
         selfOrderPaymentMode: restaurant.settings?.selfOrderQr?.paymentMode ?? 'counter',
         selfOrderExperience: restaurant.settings?.selfOrderQr?.experience ?? 'standard',
         compactMenuRows: restaurant.flags?.compactMenuRows === true,
         categoryJumpBar: restaurant.flags?.categoryJumpBar === true,
+        pwaOrderConfirm: restaurant.flags?.pwaOrderConfirm === true,
+        pwaGeofence: restaurant.flags?.pwaGeofence === true,
       },
     });
   } catch (err) {
@@ -2040,7 +2064,9 @@ export async function identifyCustomer(req, res, next) {
       return res.status(400).json({ error: 'phone required' });
     }
     const normalized = normalizePhoneForLookup(rawPhone);
-    if (!normalized) {
+    // A half-typed number ("0", "08", "085"...) must never become a Customer: older
+    // customer-app builds call identify on every keystroke.
+    if (!normalized || !isValidPhone(rawPhone)) {
       return res.status(400).json({ error: 'valid phone required' });
     }
     const restaurant = await Restaurant.findById(restaurantId).select('name isSuspended plan').lean();
@@ -3040,7 +3066,7 @@ export async function attachOrderContact(req, res, next) {
 export async function getKioskConfig(req, res, next) {
   try {
     const { restaurantId } = req.params;
-    const restaurant = await Restaurant.findById(restaurantId).select('name plan settings.kiosk settings.serviceModel settings.selfOrderQr settings.loyalty settings.whatsappOrderAlerts').lean();
+    const restaurant = await Restaurant.findById(restaurantId).select('name plan flags.kioskScreenLock settings.kiosk settings.serviceModel settings.selfOrderQr settings.loyalty settings.whatsappOrderAlerts').lean();
     if (!restaurant) return res.status(404).json({ error: 'Restaurant not found' });
 
     // Self-order QR payment mode + experience are surfaced even when the tablet
@@ -3082,6 +3108,7 @@ export async function getKioskConfig(req, res, next) {
       askName: kiosk.askName ?? true,
       askPhone: kiosk.askPhone ?? true,
       autoResetSeconds: kiosk.autoResetSeconds ?? 15,
+      screenLock: restaurant.flags?.kioskScreenLock === true,
       brandColor: kiosk.brandColor ?? null, // hex — attract bg + kiosk accents
       backgroundImageUrl: kiosk.backgroundImageUrl ?? null, // attract-screen graphic
       dineInLabel: restaurant.settings?.serviceModel?.dineInLabel ?? 'Dine-in',

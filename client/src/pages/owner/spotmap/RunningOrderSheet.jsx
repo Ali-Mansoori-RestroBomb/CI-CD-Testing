@@ -70,6 +70,17 @@ function VoidItemForm({ item, isSettled, restaurantId, onSuccess, onCancel }) {
       if (data.code === 'REFUND_ROLE_REQUIRED') {
         setRefund(false);
         setError(message || 'Only a manager or higher can approve a refund.');
+      } else if (data.code === 'CANCEL_ROLE') {
+        // The outlet restricts cancelling to owner and manager. No password this
+        // person can type will help, so do not offer the box.
+        setNeedsPassword(false);
+        setError(message || 'Only the owner or a manager can cancel here.');
+      } else if (status === 423) {
+        // settings.cancelLock — a password on EVERY cancel, settled or not.
+        setNeedsPassword(true);
+        setError(data.code === 'CANCEL_PASSWORD'
+          ? 'Incorrect password.'
+          : 'Enter your password to cancel the item.');
       } else if (status === 403) {
         // Server says password required (order is session-settled).
         setNeedsPassword(true);
@@ -196,7 +207,13 @@ function VoidItemForm({ item, isSettled, restaurantId, onSuccess, onCancel }) {
  *   - Touch targets ≥44px height; explicit text colours (no grey-on-grey).
  *   - No emoji — inline SVG only.
  */
-function CancelModal({ settled, onConfirm, onDismiss, busy }) {
+/**
+ * `settled` means "a password is required": either the order is session-settled,
+ * or the outlet locks every cancel (settings.cancelLock). `error` is rendered
+ * HERE because the sheet's own error line sits behind this overlay — a prompt
+ * nobody can see is the same as no prompt.
+ */
+function CancelModal({ settled, onConfirm, onDismiss, busy, error }) {
   const [reason, setReason] = useState('');
   const [password, setPassword] = useState('');
 
@@ -220,7 +237,7 @@ function CancelModal({ settled, onConfirm, onDismiss, busy }) {
             </div>
             <div className="text-xs text-gray-500 mt-0.5">
               Restores inventory
-              {settled ? ' · Password required (order was settled)' : ''}
+              {settled ? ' · Password required' : ''}
             </div>
           </div>
           <button
@@ -233,7 +250,9 @@ function CancelModal({ settled, onConfirm, onDismiss, busy }) {
           </button>
         </div>
 
-        {/* Password field — only for settled orders */}
+        {error && <div className="mb-2 text-xs font-bold text-red-600">{error}</div>}
+
+        {/* Password field — when the server has asked for one */}
         {settled && (
           <div className="mb-3">
             <label
@@ -334,6 +353,9 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
   const [showCancel,  setShowCancel]  = useState(false);
   const [cancelBusy,  setCancelBusy]  = useState(false);
   const [cancelError, setCancelError] = useState('');
+  // Revealed when the server says a password is needed — either because the
+  // order is settled, or because the outlet locks every cancel.
+  const [needsCancelPassword, setNeedsCancelPassword] = useState(false);
   // Which item's VoidItemForm is currently open (by itemId). Only one at a time.
   const [voidingItemId, setVoidingItemId] = useState(null);
   // itemId currently being incremented via the + button, plus any add error.
@@ -405,8 +427,12 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
       setShowCancel(false);
       onClose();
     } catch (err) {
-      const msg = err?.response?.data?.error || 'Failed to cancel order';
-      setCancelError(msg);
+      const data = err?.response?.data || {};
+      const msg = data.error || 'Failed to cancel order';
+      // settings.cancelLock asks for a password on every cancel; the modal only
+      // shows its field once it knows one is wanted.
+      if (err?.response?.status === 423) setNeedsCancelPassword(true);
+      setCancelError(data.code === 'CANCEL_PASSWORD' ? 'Incorrect password.' : msg);
     } finally {
       setCancelBusy(false);
     }
@@ -860,10 +886,11 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
 
       {showCancel && (
         <CancelModal
-          settled={settled}
+          settled={settled || needsCancelPassword}
+          error={cancelError}
           busy={cancelBusy}
           onConfirm={handleConfirmCancel}
-          onDismiss={() => { setShowCancel(false); setCancelError(''); }}
+          onDismiss={() => { setShowCancel(false); setCancelError(''); setNeedsCancelPassword(false); }}
         />
       )}
     </>

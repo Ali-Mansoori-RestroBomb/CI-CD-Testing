@@ -70,6 +70,11 @@ describe('un-hiding it is itself gated', () => {
     expect(stationsCard()).toBeNull();
   });
 
+  it('shows for a unified-KDS store with the rail and kitchenBoardV2 off (stations are edited here)', () => {
+    show({ railModeEnabled: false }, { unifiedKds: true });
+    expect(stationsCard()).toBeTruthy();
+  });
+
   it('still shows for a rail store with the flag off — unchanged for them', () => {
     show({ railModeEnabled: true }, {});
     expect(stationsCard()).toBeTruthy();

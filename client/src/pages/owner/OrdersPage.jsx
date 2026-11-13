@@ -11,6 +11,7 @@ import { businessToday } from '../../utils/businessDay.js';
 import { hasPlanFeature } from '../../config/plans.js';
 import { getCustomerLoyalty } from '../../api/customers.js';
 import { approveOrder, rejectOrder } from '../../api/orders.js';
+import LocationNotSharedTag from '../../components/orders/LocationNotSharedTag.jsx';
 import Badge from '../../components/ui/Badge.jsx';
 import Alert from '../../components/ui/Alert.jsx';
 import PageHeader from '../../components/ui/PageHeader.jsx';
@@ -848,6 +849,7 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
                   {order.tableNumber && (
                     <span className="ml-2 text-[12px] text-gray-400">· Table {order.tableNumber}</span>
                   )}
+                  <LocationNotSharedTag order={order} className="ml-2 align-middle" />
                   <p className="text-[12px] text-gray-400 mt-0.5 line-clamp-2 break-words" title={truncateItems(order.items, Infinity)}>{truncateItems(order.items)}</p>
                 </div>
                 <div className="flex items-center gap-2 shrink-0 max-md:w-full max-md:flex-wrap max-md:justify-end" onClick={(e) => e.stopPropagation()}>

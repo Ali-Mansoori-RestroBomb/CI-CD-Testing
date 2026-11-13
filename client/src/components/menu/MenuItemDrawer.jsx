@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import axios from '../../api/axiosInstance.js';
+import { uploadImage } from '../../api/uploadImage.js';
 import Button from '../ui/Button.jsx';
 import Input from '../ui/Input.jsx';
 import Alert from '../ui/Alert.jsx';
@@ -141,6 +142,7 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
   const [dirty, setDirty] = useState(false);
   const [error, setError] = useState('');
   const [uploadingImage, setUploadingImage] = useState(false);
+  const [imageError, setImageError] = useState('');
   const [showCustomization, setShowCustomization] = useState(flags.isCafeOrQsr);
   const [showVisibility, setShowVisibility] = useState(false);
   const [showKitchen, setShowKitchen] = useState(flags.isRestroLike || flags.isCloudKitchen);
@@ -174,6 +176,7 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
     if (!open) return;
     setForm(seedFromItem(item, mode));
     setError('');
+    setImageError('');
     setDirty(false);
     const openAll = mode === 'edit' || (mode === 'create' && item);
     setShowCustomization(flags.isCafeOrQsr || !!openAll);
@@ -297,36 +300,17 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
     const file = e.target?.files?.[0];
     e.target.value = ''; // allow re-selecting the same file after an error
     if (!file) return;
-    // Clear, specific reasons up-front — don't silently drop the file.
-    if (file.type && !file.type.startsWith('image/')) {
-      setError(`That file is not an image (${file.type}). Please choose an image file.`);
-      return;
-    }
-    if (file.size > 8 * 1024 * 1024) {
-      setError(`Image is too large (${(file.size / (1024 * 1024)).toFixed(1)} MB). Maximum allowed is 8 MB.`);
-      return;
-    }
-    setError('');
+    setImageError('');
     setUploadingImage(true);
-    const reader = new FileReader();
-    reader.onerror = () => {
-      setError('Could not read that file. Please try a different image.');
-      setUploadingImage(false);
-    };
-    reader.onload = () => {
-      const dataUrl = reader.result;
-      axios
-        .post('/public/upload-photo', { image: dataUrl })
-        .then(({ data }) => patchForm((p) => ({ ...p, imageUrl: data.url || '' })))
-        // Surface the server's specific reason (too large / not an image / corrupt …).
-        .catch((err) => setError(err.response?.data?.error || 'Image upload failed. Please try again.'))
-        .finally(() => setUploadingImage(false));
-    };
-    reader.readAsDataURL(file);
+    uploadImage(file)
+      .then((url) => patchForm((p) => ({ ...p, imageUrl: url })))
+      .catch((err) => setImageError(err.message))
+      .finally(() => setUploadingImage(false));
   };
 
   const handleSubmit = (e) => {
     e.preventDefault();
+    if (uploadingImage) return; // saving now would store the dish without its photo
     setError('');
     let price = Number(form.price) || 0;
     let priceVariants = undefined;
@@ -849,8 +833,8 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
               )}
             </div>
 
-            <div>
-              <label className="mb-1 block text-sm font-medium text-gray-700">Image</label>
+            <div data-image-field>
+              <label className="mb-1 block text-sm font-medium text-gray-700" htmlFor="dish-photo">Image</label>
               <div className="flex items-center gap-3">
                 {uploadingImage ? (
                   <Skeleton className="h-20 w-20 shrink-0 rounded-lg" />
@@ -867,14 +851,18 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
                   </div>
                 )}
                 <input
+                  id="dish-photo"
                   type="file"
                   accept="image/*"
+                  aria-label="Dish photo"
                   onChange={handleImageUpload}
                   disabled={uploadingImage}
                   className="text-sm"
                 />
                 {uploadingImage && <span className="text-sm text-gray-500">Uploading…</span>}
               </div>
+              <p className="mt-1 text-xs text-gray-500">JPG, PNG or WEBP, up to 5 MB.</p>
+              {imageError && <p role="alert" className="mt-1 text-sm text-red-600">{imageError}</p>}
             </div>
 
             <div className="flex flex-wrap gap-4">
@@ -1321,7 +1309,7 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
           <div className="flex gap-2 border-t border-gray-200 bg-white px-5 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
             {/* An item sellable in no channel would exist but be unreachable —
                 the owner already has "unavailable" for taking it off sale. */}
-            <Button type="submit" disabled={form.serviceTypes.length === 0}>
+            <Button type="submit" disabled={form.serviceTypes.length === 0 || uploadingImage}>
               {editingId ? 'Save' : 'Add'}
             </Button>
             <Button type="button" variant="secondary" onClick={requestClose}>Cancel</Button>

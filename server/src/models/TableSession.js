@@ -73,6 +73,8 @@ const TableSessionSchema = new Schema(
     payment: {
       status: { type: String, enum: ['unpaid', 'paid', 'partial'], default: 'unpaid' },
       gatewayOrderId: { type: String },
+      /** When the gateway order was created: only orders placed at/before this are covered by the payment. */
+      gatewayOrderCreatedAt: { type: Date },
       gatewayPaymentId: { type: String },
       method: { type: String },
       paidAt: { type: Date },

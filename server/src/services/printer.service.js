@@ -185,6 +185,24 @@ export function receiptCols(restaurant) {
   return COLS_BY_MM[restaurant?.settings?.paperWidth] ?? RECEIPT_WIDTH;
 }
 
+/**
+ * The variant worth printing beside a dish — a SIZE the customer chose, never the
+ * seating zone.
+ *
+ * AC / non-AC is a pricing zone derived from the table, not something anyone
+ * ordered, so "(AC)" after every line is noise on a bill and meaningless to the
+ * kitchen. La Tinns asked for it gone 2026-11-13; their menu carries no AC
+ * pricing at all any more, yet the label still rode along on every line.
+ * Matched on the KEY, so a real size that happens to be labelled "AC" still
+ * prints, and any other variant (Large, Half) is untouched.
+ */
+const ZONE_VARIANT_KEYS = new Set(['ac', 'non_ac']);
+export function printableVariant(it) {
+  if (!it?.variantLabel) return '';
+  if (ZONE_VARIANT_KEYS.has(String(it.variantKey || '').toLowerCase())) return '';
+  return it.variantLabel;
+}
+
 function sepLine(cols = RECEIPT_WIDTH) {
   return bufLine('-'.repeat(cols));
 }
@@ -577,7 +595,7 @@ export function buildEscPosTokenSlip(order, restaurant, opts = {}) {
   parts.push(sepLine(cols));
 
   for (const it of lines) {
-    const label = `${it.quantity} x ${it.name}${it.variantLabel ? ` (${it.variantLabel})` : ''}`;
+    const label = `${it.quantity} x ${it.name}${printableVariant(it) ? ` (${printableVariant(it)})` : ''}`;
     for (const row of wrapText(label, cols)) parts.push(bufLine(row));
     for (const m of it.selectedModifiers || []) {
       if (m?.label) parts.push(bufLine(`   + ${m.label}`));
@@ -667,6 +685,61 @@ export function buildEscPosCalibration(restaurant) {
  * (failed-print alerts): proof it prints again, with no order content a busy
  * kitchen could mistake for a ticket.
  */
+/**
+ * The slip the kitchen gets when a seating moves to another table.
+ *
+ * Without it the kitchen plates for a table nobody is sitting at any more. The
+ * dishes are on it deliberately: the line cook is not looking up an order
+ * number mid-service, they are looking for "whose pasta is this" — La Tinns
+ * asked for the items on it for exactly that reason (2026-11-13).
+ *
+ * It is NOT a KOT. Nothing here should be cooked again, so it says MOVED and
+ * carries no quantities to prepare — only what is already in hand and where it
+ * now has to go.
+ *
+ * @param {{ from: string|number, to: string|number, items: {name: string, quantity: number}[] }} move
+ * @param {object} restaurant
+ * @param {Date} [at]
+ */
+export function buildEscPosTableTransfer(move, restaurant, at = new Date()) {
+  const cols = receiptCols(restaurant);
+  let when;
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      hour: 'numeric', minute: '2-digit', hour12: true, timeZone: restaurant?.settings?.timezone || 'Asia/Kolkata',
+    }).formatToParts(at);
+    const get = (t) => parts.find((p) => p.type === t)?.value || '';
+    when = `${get('hour')}:${get('minute')} ${get('dayPeriod').toUpperCase()}`.replace(/[^\x20-\x7E]/g, '');
+  } catch {
+    when = `${at.toISOString().slice(11, 16)} UTC`;
+  }
+  const parts = [
+    bufInit(),
+    bufAlign(1), bufBold(true), bufDoubleHeight(true),
+    bufLine('TABLE MOVED'),
+    bufDoubleHeight(false), bufBold(false), bufAlign(0),
+    sepLine(cols),
+    bufBold(true), bufDoubleHeight(true),
+    bufLine(`FROM ${move?.from ?? '?'}  TO ${move?.to ?? '?'}`),
+    bufDoubleHeight(false), bufBold(false),
+    sepLine(cols),
+  ];
+  const items = (move?.items || []).filter((i) => i && i.name);
+  if (items.length === 0) {
+    // A seating can move before anything is ordered. Say so plainly rather than
+    // print a slip that looks like the items were lost.
+    parts.push(bufLine('No dishes on this table yet.'));
+  } else {
+    parts.push(bufLine('Already ordered - do NOT cook again:'));
+    for (const it of items) {
+      const label = `${Number(it.quantity) || 1} x ${it.name}${printableVariant(it) ? ` (${printableVariant(it)})` : ''}`;
+      for (const row of wrapText(label, cols)) parts.push(bufLine(row));
+    }
+  }
+  parts.push(sepLine(cols), bufLine(when), bufCut());
+  return Buffer.concat(parts);
+}
+
 export function buildEscPosRerouteStopped(restaurant, printerKey, at = new Date()) {
   const cols = receiptCols(restaurant);
   // Built from parts, not a locale string: some ICU builds put U+202F before

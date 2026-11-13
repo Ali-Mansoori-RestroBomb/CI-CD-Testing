@@ -180,7 +180,8 @@ test('closeShift nets only approved + non-voided + cash + in-window expenses', a
   const res = { statusCode: 200, status(c) { this.statusCode = c; return this; }, json(d) { body = d; return this; } };
   const req = {
     params: { restaurantId: RID },
-    body: { openingFloat: 500, actualCash: 1050 },
+    // openedAt: no open drawer here, so the legacy ad-hoc path needs the client's window (409 without it)
+    body: { openingFloat: 500, actualCash: 1050, openedAt: new Date(Date.now() - 3600e3).toISOString() },
     user: { id: new mongoose.Types.ObjectId().toString(), name: 'Owner', role: 'owner', restaurantId: RID },
   };
   await closeShift(req, res, (e) => { throw e; });

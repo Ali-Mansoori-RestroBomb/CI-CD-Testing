@@ -47,6 +47,23 @@ describe('AppLayout alertBar', () => {
     expect(wrap.className).toMatch(/md:pl-\[var\(--rb-content-left\)\]/);
   });
 
+  // A banner above the shell used to sit on top of a `min-h-screen` shell, so
+  // every page was at least one screen PLUS the banner — the document always
+  // scrolled by the banner's height (the paged kitchen board, which is sized to
+  // the window, showed it most). The banners and the shell now share one
+  // min-h-screen column, and the shell takes the rest of it.
+  it('banners and shell share one screen-high column: the shell is flex-1, not min-h-screen', () => {
+    const { container } = renderWith({ alertBar: <div>printer alert</div> });
+    const main = container.querySelector('main');
+    const shell = main.parentElement;
+    expect(shell.className).toMatch(/\bflex-1\b/);
+    expect(shell.className).not.toMatch(/\bmin-h-screen\b/);
+    const column = shell.parentElement;
+    expect(column.className).toMatch(/\bmin-h-screen\b/);
+    expect(column.className).toMatch(/\bflex-col\b/);
+    expect(column.contains(screen.getByText('printer alert'))).toBe(true);
+  });
+
   it('renders no wrapper when no alert bar is given', () => {
     const { container } = renderWith({});
     expect(screen.getByText('orders page')).toBeInTheDocument();

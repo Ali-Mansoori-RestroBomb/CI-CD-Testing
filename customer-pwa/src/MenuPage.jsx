@@ -40,6 +40,7 @@ import {
 } from './orderStorage.js';
 import { subscribeOrderStatus, subscribeTableSession, subscribeGroupCart } from './orderSocket.js';
 import { tryRegisterPushForOrder } from './utils/push.js';
+import { sortMenuCategories } from './utils/categoryOrder.js';
 import { MOOD_OPTIONS, RECOMMENDED_CATEGORY, ALL_CATEGORY, getCafeCategoryPriority } from './constants/menu.js';
 import {
   WhoDiningModal,
@@ -867,13 +868,14 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
     (acc[item.category] = acc[item.category] || []).push(item);
     return acc;
   }, {});
-  const categoryKeys = useMemo(() => {
-    const keys = Object.keys(itemsByCategory);
-    if (menu?.segment === 'cafe') {
-      return [...keys].sort((a, b) => getCafeCategoryPriority(a) - getCafeCategoryPriority(b));
-    }
-    return keys.sort((a, b) => a.localeCompare(b));
-  }, [itemsByCategory, menu?.segment]);
+  const categoryKeys = useMemo(
+    () => sortMenuCategories(Object.keys(itemsByCategory), {
+      ownerOrder: menu?.settings?.categoryOrder,
+      segment: menu?.segment,
+      cafePriority: getCafeCategoryPriority,
+    }),
+    [itemsByCategory, menu?.segment, menu?.settings?.categoryOrder],
+  );
   const todaysSpecials = itemsFilteredByVeg.filter((item) => item.isTodaysSpecial);
   const chefSpecials = itemsFilteredByVeg.filter((item) => item.isChefSpecial);
   const recommendedFilteredBySearch =

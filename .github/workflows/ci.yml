@@ -31,3 +31,11 @@ jobs:
         run: |
           source .venv/bin/activate
           pytest tests/test_boundary.py -v --tb=short
+
+      - name: LLM router / Gemini provider suite (no network; live test excluded)
+        working-directory: sling-agentic-module
+        run: |
+          source .venv/bin/activate
+          pytest tests/test_llm_base_contract.py tests/test_provider_kwarg_rejection.py \
+                 tests/test_gemini_provider.py tests/test_router_vision.py \
+                 -v --tb=short

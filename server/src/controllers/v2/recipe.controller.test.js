@@ -379,6 +379,55 @@ describe('saveRecipe', () => {
     assert.equal(r.code, 400);
   });
 
+  it('REFUSES a line unit that cannot convert to the ingredient\'s stock unit — nothing written', async () => {
+    // "500 g" of a piece ingredient deducts 500 pieces; "1 kg" of a g ingredient
+    // deducts 1 g. toBaseQuantity falls through to factor 1 for both, silently.
+    const bun = await Ingredient.create({ restaurantId: RID, name: 'Bun', unit: 'piece', stock: 0 });
+    const sugar = await Ingredient.create({ restaurantId: RID, name: 'Sugar', unit: 'g', stock: 0 });
+    const dish = await MenuItem.create({ restaurantId: RID, category: 'Snacks', name: 'Burger', price: 120 });
+    for (const line of [
+      { ingredientId: String(bun._id), qty: 500, unit: 'g' },
+      { ingredientId: String(sugar._id), qty: 1, unit: 'kg' },
+      { ingredientId: String(sugar._id), qty: 1, unit: 'ml' },
+    ]) {
+      const r = res();
+      await ctrl.saveRecipe(req({ scope: 'item', match: String(dish._id) }, { lines: [line] }), r, (e) => { throw e; });
+      assert.equal(r.code, 400, `${line.unit}`);
+      assert.match(r.body.error, /miscounted/);
+    }
+    assert.equal(await Recipe.countDocuments({ restaurantId: RID }), 0);
+  });
+
+  it('refuses the whole rule when only one of its lines has a bad unit', async () => {
+    const milk = await Ingredient.create({ restaurantId: RID, name: 'Milk', unit: 'litre', stock: 0 });
+    const bun = await Ingredient.create({ restaurantId: RID, name: 'Bun', unit: 'piece', stock: 0 });
+    const dish = await MenuItem.create({ restaurantId: RID, category: 'Snacks', name: 'Combo', price: 120 });
+    const r = res();
+    await ctrl.saveRecipe(req({ scope: 'item', match: String(dish._id) }, { lines: [
+      { ingredientId: String(milk._id), qty: 200, unit: 'ml' },
+      { ingredientId: String(bun._id), qty: 1, unit: 'kg' },
+    ] }), r, (e) => { throw e; });
+    assert.equal(r.code, 400);
+    assert.match(r.body.error, /Bun is counted in piece/);
+    assert.equal(await Recipe.countDocuments({ restaurantId: RID }), 0);
+  });
+
+  it('accepts units that convert, the stock unit itself, and a blank unit', async () => {
+    const milk = await Ingredient.create({ restaurantId: RID, name: 'Milk', unit: 'litre', stock: 0 });
+    const sugar = await Ingredient.create({ restaurantId: RID, name: 'Sugar', unit: 'g', stock: 0 });
+    const eggs = await Ingredient.create({ restaurantId: RID, name: 'Eggs', unit: 'dozen', stock: 0 });
+    const dish = await MenuItem.create({ restaurantId: RID, category: 'Snacks', name: 'Cake', price: 120 });
+    const r = res();
+    await ctrl.saveRecipe(req({ scope: 'item', match: String(dish._id) }, { lines: [
+      { ingredientId: String(milk._id), qty: 200, unit: 'ml' },
+      { ingredientId: String(sugar._id), qty: 20, unit: 'g' },
+      { ingredientId: String(eggs._id), qty: 0.5 },
+    ] }), r, (e) => { throw e; });
+    assert.equal(r.code, 200, JSON.stringify(r.body));
+    const saved = await Recipe.findOne({ restaurantId: RID }).lean();
+    assert.deepEqual(saved.lines.map((l) => l.unit), ['ml', 'g', 'dozen']);
+  });
+
   it('an empty line list DELETES the rule rather than storing an empty one', async () => {
     // A rule with no lines is indistinguishable from no rule at deduction time,
     // but it counts as coverage — so leaving it behind would report a dish as
@@ -537,5 +586,92 @@ describe('deleteRecipe', () => {
     await ctrl.deleteRecipe(req({ scope: 'production', match: String(mix._id) }), r, (e) => { throw e; });
     assert.equal(r.code, 400);
     assert.equal(await Recipe.countDocuments({ restaurantId: RID, scope: 'production' }), 1);
+  });
+});
+
+// A shared category rule (every Cake Bowl gets a brownie, a tub and whipped
+// cream) must not stop one dish in that category from carrying extras of its
+// own (the Triple Chocolate one also takes dark chocolate syrup). The engine
+// stacks item + category; these pin the editor endpoints that let an owner
+// reach and see both.
+describe('category rule plus a dish\'s own extras', () => {
+  async function cakeBowls() {
+    const ing = async (name, unit) => Ingredient.create({ restaurantId: RID, name, unit, stock: 100 });
+    const brownie = await ing('Brownie', 'piece');
+    const tub = await ing('Bowl tub', 'piece');
+    const cream = await ing('Whipped cream', 'g');
+    const syrup = await ing('Dark chocolate syrup', 'ml');
+    const sizes = [{ key: 'regular', label: 'Regular', price: 150 }, { key: 'large', label: 'Large', price: 220 }];
+    const plain = await MenuItem.create({ restaurantId: RID, category: 'Cake Bowl', name: 'Cake Bowl', price: 150, priceVariants: sizes });
+    const triple = await MenuItem.create({ restaurantId: RID, category: 'Cake Bowl', name: 'Triple Chocolate Cake Bowl', price: 180, priceVariants: sizes });
+    await Recipe.create({ restaurantId: RID, scope: 'category', match: 'Cake Bowl', lines: [
+      { ingredientId: brownie._id, qty: 1, unit: 'piece', variants: [{ key: 'large', label: 'Large', qty: 2 }] },
+      { ingredientId: tub._id, qty: 1, unit: 'piece' },
+      { ingredientId: cream._id, qty: 30, unit: 'g' },
+    ] });
+    return { brownie, tub, cream, syrup, plain, triple };
+  }
+
+  it('lists every dish as a rule target, so a category-covered dish can still be opened', async () => {
+    const { plain, triple } = await cakeBowls();
+    const r = res();
+    await ctrl.listRecipes(req(), r, (e) => { throw e; });
+    assert.deepEqual(r.body.coverage.uncovered, []);
+    const dishes = r.body.targets.dishes;
+    assert.deepEqual(dishes.map((d) => d.name), ['Cake Bowl', 'Triple Chocolate Cake Bowl']);
+    assert.equal(dishes.find((d) => d.menuItemId === String(triple._id)).category, 'Cake Bowl');
+    assert.equal(dishes.find((d) => d.menuItemId === String(plain._id)).hasOwnRule, false);
+  });
+
+  it('a dish rule reports the category lines that also deduct, by name', async () => {
+    const { triple } = await cakeBowls();
+    const r = res();
+    await ctrl.getRecipe(req({ scope: 'item', match: String(triple._id) }), r, (e) => { throw e; });
+    assert.equal(r.body.exists, false);
+    assert.equal(r.body.fromCategory.name, 'Cake Bowl');
+    assert.deepEqual(r.body.fromCategory.lines.map((l) => l.name), ['Brownie', 'Bowl tub', 'Whipped cream']);
+    assert.deepEqual(r.body.fromCategory.lines[0].variants, [{ key: 'large', label: 'Large', qty: 2 }]);
+  });
+
+  it('a dish whose category has no rule reports no category lines', async () => {
+    const dish = await MenuItem.create({ restaurantId: RID, category: 'Shakes', name: 'Oreo shake', price: 120 });
+    const r = res();
+    await ctrl.getRecipe(req({ scope: 'item', match: String(dish._id) }), r, (e) => { throw e; });
+    assert.equal(r.body.fromCategory, null);
+  });
+
+  it('saving the dish\'s extras leaves the category rule alone, and both deduct', async () => {
+    const { syrup, triple, plain } = await cakeBowls();
+    const r = res();
+    await ctrl.saveRecipe(req({ scope: 'item', match: String(triple._id) }, {
+      lines: [{ ingredientId: String(syrup._id), qty: 15, unit: 'ml', variants: [{ key: 'large', label: 'Large', qty: 25 }] }],
+    }), r, (e) => { throw e; });
+    assert.equal(r.code, 200);
+    assert.equal((await Recipe.findOne({ scope: 'category', match: 'Cake Bowl' }).lean()).lines.length, 3);
+
+    const t = res();
+    await ctrl.previewDeduction(req({}, { menuItemId: String(triple._id), variantKey: 'large', orderType: 'dine_in' }), t, (e) => { throw e; });
+    assert.deepEqual(t.body.lines.map((l) => [l.name, l.qty]), [
+      ['Bowl tub', 1], ['Brownie', 2], ['Dark chocolate syrup', 25], ['Whipped cream', 30],
+    ]);
+
+    const p = res();
+    await ctrl.previewDeduction(req({}, { menuItemId: String(plain._id), variantKey: 'regular', orderType: 'dine_in' }), p, (e) => { throw e; });
+    assert.deepEqual(p.body.lines.map((l) => l.name), ['Bowl tub', 'Brownie', 'Whipped cream']);
+  });
+
+  it('with the category rule cleared, a dish rule keeps every per-size and conditioned line it was given', async () => {
+    const { brownie, tub, cream, syrup, triple } = await cakeBowls();
+    await ctrl.deleteRecipe(req({ scope: 'category', match: 'Cake Bowl' }), res(), (e) => { throw e; });
+    const r = res();
+    await ctrl.saveRecipe(req({ scope: 'item', match: String(triple._id) }, { lines: [
+      { ingredientId: String(brownie._id), qty: 1, unit: 'piece', variants: [{ key: 'regular', label: 'Regular', qty: 1 }, { key: 'large', label: 'Large', qty: 2 }] },
+      { ingredientId: String(cream._id), qty: 30, unit: 'g', when: { variantKey: 'large' } },
+      { ingredientId: String(syrup._id), qty: 15, unit: 'ml' },
+      { ingredientId: String(tub._id), qty: 1, unit: 'piece', when: { orderType: 'delivery' } },
+    ] }), r, (e) => { throw e; });
+    assert.equal(r.code, 200);
+    assert.deepEqual(r.body.lines.map((l) => l.name), ['Brownie', 'Whipped cream', 'Dark chocolate syrup', 'Bowl tub']);
+    assert.equal(r.body.fromCategory, null);
   });
 });

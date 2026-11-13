@@ -140,3 +140,53 @@ describe('RecipeLineRow', () => {
     expect(screen.getByTestId('condition-order-type')).toBeInTheDocument();
   });
 });
+
+describe('RecipeLineRow — units', () => {
+  const renderRow = (lineOver, ingredients) => {
+    const onChange = vi.fn();
+    render(<RecipeLineRow
+      line={{ ...line, ...lineOver }}
+      ingredients={ingredients}
+      variantOptions={[]}
+      onChange={onChange}
+      onRemove={vi.fn()}
+    />);
+    return { onChange };
+  };
+  const options = () => Array.from(screen.getByTestId('line-unit').querySelectorAll('option')).map((o) => o.value);
+
+  it('offers only units that convert to the ingredient\'s stock unit', () => {
+    renderRow({ unit: 'litre' }, [{ _id: 'i1', name: 'Milk', unit: 'litre' }]);
+    expect(options()).toEqual(['ml', 'litre']);
+    expect(screen.getByTestId('line-unit')).toHaveValue('litre');
+    expect(screen.queryByTestId('line-unit-warning')).not.toBeInTheDocument();
+  });
+
+  it('a piece ingredient offers piece alone — no g, no free text', () => {
+    renderRow({ ingredientId: 'i2', unit: 'piece' }, [{ _id: 'i2', name: 'Bun', unit: 'piece' }]);
+    expect(options()).toEqual(['piece']);
+  });
+
+  it('a g ingredient offers g alone — kg would be counted as grams', () => {
+    renderRow({ ingredientId: 'i3', unit: 'g' }, [{ _id: 'i3', name: 'Sugar', unit: 'g' }]);
+    expect(options()).toEqual(['g']);
+  });
+
+  it('a saved line in a unit that miscounts is shown, marked, and explained', () => {
+    renderRow({ ingredientId: 'i2', name: 'Bun', unit: 'g' }, [{ _id: 'i2', name: 'Bun', unit: 'piece' }]);
+    expect(options()).toEqual(['piece', 'g']);
+    expect(screen.getByTestId('line-unit')).toHaveValue('g');
+    expect(screen.getByTestId('line-unit-warning')).toHaveTextContent(/Bun is counted in piece/);
+  });
+
+  it('picking a working unit sends it', async () => {
+    const { onChange } = renderRow({ ingredientId: 'i2', name: 'Bun', unit: 'g' }, [{ _id: 'i2', name: 'Bun', unit: 'piece' }]);
+    await userEvent.selectOptions(screen.getByTestId('line-unit'), 'piece');
+    expect(onChange.mock.calls.at(-1)[0].unit).toBe('piece');
+  });
+
+  it('a blank unit shows the stock unit, not the first option', () => {
+    renderRow({ unit: '' }, [{ _id: 'i1', name: 'Rice', unit: 'kg' }]);
+    expect(screen.getByTestId('line-unit')).toHaveValue('kg');
+  });
+});

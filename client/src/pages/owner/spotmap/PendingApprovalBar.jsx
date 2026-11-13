@@ -14,6 +14,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import axios from '../../../api/axiosInstance.js';
 import { approveOrder, rejectOrder } from '../../../api/orders.js';
+import LocationNotSharedTag from '../../../components/orders/LocationNotSharedTag.jsx';
 import { useSocket } from '../../../hooks/useSocket.js';
 
 // ── Inline SVG icons ──────────────────────────────────────────────────────────
@@ -118,6 +119,10 @@ function OrderCard({ order, restaurantId, onRefetch, onChange }) {
           {spotLabel}
         </span>
       </div>
+
+      {/* flags.pwaGeofence (9 Teas #15): placed without the phone's location —
+          a photo of the table QR works from anywhere, so check the table first. */}
+      <LocationNotSharedTag order={order} className="self-start" />
 
       {/* Items summary */}
       <p className="text-xs text-gray-600 leading-tight line-clamp-2">{itemsSummary}</p>

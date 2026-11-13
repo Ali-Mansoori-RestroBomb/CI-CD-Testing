@@ -6,6 +6,7 @@ import ComboProgressBanner from '../../components/menu/ComboProgressBanner.jsx';
 import { getItemBadge } from '../../components/menu/UpsellCard.jsx';
 import { isValidPhone } from '../../utils/phone.js';
 import ServingArrangement from '../../components/cart/ServingArrangement.jsx';
+import OrderConfirmSheet, { orderDestination } from '../../components/cart/OrderConfirmSheet.jsx';
 
 function PencilIcon({ className = 'h-4 w-4' }) {
   return (
@@ -224,6 +225,14 @@ export default function CartPage() {
   };
 
   const displayTotal = orderType === 'delivery' ? total : subtotal;
+
+  // flags.pwaOrderConfirm (9 Teas #14): "Place order" first shows a confirmation
+  // sheet; the order is only sent from its "Confirm order". `confirmFor` holds the
+  // options the place call will carry (e.g. placeWithoutOffer from the combo prompt).
+  const confirmOn = menu?.settings?.pwaOrderConfirm === true;
+  const [confirmFor, setConfirmFor] = useState(null);
+  const placeNow = (options) => (options ? handlePlaceOrder(undefined, undefined, options) : handlePlaceOrder());
+  const requestPlace = (options) => (confirmOn ? setConfirmFor(options || {}) : placeNow(options));
 
   if (cart.length === 0) {
     return (
@@ -836,7 +845,7 @@ export default function CartPage() {
                   if (incompleteCombo) {
                     setShowContinueWithoutComboModal(true);
                   } else {
-                    handlePlaceOrder();
+                    requestPlace();
                   }
                 }}
                 disabled={!canPlaceDelivery || placing}
@@ -848,6 +857,21 @@ export default function CartPage() {
           })()}
         </div>
       </div>
+
+      {confirmFor && (
+        <OrderConfirmSheet
+          lines={cart}
+          noteFor={(line) => instructions[line.menuItemId?.toString?.() ?? line.menuItemId] ?? line.instructions ?? ''}
+          destination={orderDestination({ orderType, tableInfo, isCounter, isTakeaway })}
+          total={displayTotal}
+          onBack={() => setConfirmFor(null)}
+          onConfirm={() => {
+            const opts = confirmFor;
+            setConfirmFor(null);
+            placeNow(opts?.placeWithoutOffer ? opts : undefined);
+          }}
+        />
+      )}
 
       {showContinueWithoutComboModal && incompleteCombo && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-4 safe-area-inset-bottom sm:items-center sm:p-0" role="dialog" aria-modal="true" aria-labelledby="continue-without-combo-title">
@@ -871,7 +895,7 @@ export default function CartPage() {
                 type="button"
                 onClick={() => {
                   setShowContinueWithoutComboModal(false);
-                  handlePlaceOrder(undefined, undefined, { placeWithoutOffer: true });
+                  requestPlace({ placeWithoutOffer: true });
                 }}
                 disabled={placing}
                 className="flex-1 rounded-xl bg-primary-600 px-4 py-3 text-sm font-semibold text-white hover:bg-primary-700 disabled:opacity-60"

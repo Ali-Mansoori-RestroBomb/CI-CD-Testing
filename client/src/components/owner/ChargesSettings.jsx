@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 
 function newCharge() {
   return { name: '', type: 'flat', value: 0, autoApplyTo: 'none' };
@@ -16,6 +16,29 @@ export default function ChargesSettings({ settings = {}, onSave }) {
     setCharges((prev) =>
       prev.map((c, i) => (i === idx ? { ...c, [field]: value } : c))
     );
+  };
+
+  // A slab charge (type 'slab') is a fixed amount picked by the bill's item total —
+  // "1–100 → ₹10, 101–150 → ₹15 …". Its rows live on the charge as `slabs`.
+  const changeType = (idx, type) => {
+    setCharges((prev) => prev.map((c, i) => (i === idx
+      ? { ...c, type, ...(type === 'slab' ? { value: 0, slabs: c.slabs || [] } : {}) }
+      : c)));
+  };
+  const updateSlab = (idx, row, field, value) => {
+    setCharges((prev) => prev.map((c, i) => (i === idx
+      ? { ...c, slabs: (c.slabs || []).map((sl, r) => (r === row ? { ...sl, [field]: Number(value) } : sl)) }
+      : c)));
+  };
+  const addSlab = (idx) => {
+    setCharges((prev) => prev.map((c, i) => {
+      if (i !== idx) return c;
+      const last = (c.slabs || [])[(c.slabs || []).length - 1];
+      return { ...c, slabs: [...(c.slabs || []), { upTo: last ? last.upTo + 100 : 100, amount: 0 }] };
+    }));
+  };
+  const removeSlab = (idx, row) => {
+    setCharges((prev) => prev.map((c, i) => (i === idx ? { ...c, slabs: (c.slabs || []).filter((_, r) => r !== row) } : c)));
   };
 
   const removeCharge = (idx) => {
@@ -54,7 +77,8 @@ export default function ChargesSettings({ settings = {}, onSave }) {
               </thead>
               <tbody>
                 {charges.map((charge, idx) => (
-                  <tr key={idx} className="border-b border-gray-100">
+                  <Fragment key={idx}>
+                  <tr className="border-b border-gray-100">
                     <td className="py-2 pr-2">
                       <input
                         type="text"
@@ -67,21 +91,26 @@ export default function ChargesSettings({ settings = {}, onSave }) {
                     <td className="py-2 pr-2">
                       <select
                         value={charge.type}
-                        onChange={(e) => updateCharge(idx, 'type', e.target.value)}
+                        onChange={(e) => changeType(idx, e.target.value)}
                         className="rounded border border-gray-200 px-2 py-1 text-sm"
                       >
                         <option value="flat">Flat</option>
                         <option value="percent">Percent</option>
+                        <option value="slab">By bill amount</option>
                       </select>
                     </td>
                     <td className="py-2 pr-2">
-                      <input
-                        type="number"
-                        min={0}
-                        value={charge.value}
-                        onChange={(e) => updateCharge(idx, 'value', Number(e.target.value))}
-                        className="w-20 rounded border border-gray-200 px-2 py-1 text-sm"
-                      />
+                      {charge.type === 'slab' ? (
+                        <span className="text-xs text-gray-500">Slabs below</span>
+                      ) : (
+                        <input
+                          type="number"
+                          min={0}
+                          value={charge.value}
+                          onChange={(e) => updateCharge(idx, 'value', Number(e.target.value))}
+                          className="w-20 rounded border border-gray-200 px-2 py-1 text-sm"
+                        />
+                      )}
                     </td>
                     <td className="py-2 pr-2">
                       <select
@@ -121,6 +150,58 @@ export default function ChargesSettings({ settings = {}, onSave }) {
                       </button>
                     </td>
                   </tr>
+                  {charge.type === 'slab' && (
+                    <tr className="border-b border-gray-100">
+                      <td colSpan={5} className="pb-3 pl-2">
+                        <p className="mb-1.5 text-xs text-gray-500">
+                          Item total (before GST) up to ₹X pays ₹Y. Above the last slab, the last amount applies.
+                        </p>
+                        <div className="space-y-1.5">
+                          {(charge.slabs || []).map((sl, row) => (
+                            <div key={row} className="flex items-center gap-2 text-sm">
+                              <span className="text-gray-500">Up to ₹</span>
+                              <input
+                                type="number"
+                                min={1}
+                                aria-label={`Slab ${row + 1} up to`}
+                                value={sl.upTo}
+                                onChange={(e) => updateSlab(idx, row, 'upTo', e.target.value)}
+                                className="w-20 rounded border border-gray-200 px-2 py-1"
+                              />
+                              <span className="text-gray-500">pays ₹</span>
+                              <input
+                                type="number"
+                                min={0}
+                                aria-label={`Slab ${row + 1} amount`}
+                                value={sl.amount}
+                                onChange={(e) => updateSlab(idx, row, 'amount', e.target.value)}
+                                className="w-20 rounded border border-gray-200 px-2 py-1"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => removeSlab(idx, row)}
+                                aria-label={`Remove slab ${row + 1}`}
+                                className="rounded p-1 text-gray-400 hover:text-red-500"
+                              >
+                                <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                  <line x1="18" y1="6" x2="6" y2="18" />
+                                  <line x1="6" y1="6" x2="18" y2="18" />
+                                </svg>
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => addSlab(idx)}
+                          className="mt-1.5 rounded border border-dashed border-gray-300 px-2 py-1 text-xs text-gray-600 hover:border-gray-400"
+                        >
+                          Add slab
+                        </button>
+                      </td>
+                    </tr>
+                  )}
+                  </Fragment>
                 ))}
               </tbody>
             </table>

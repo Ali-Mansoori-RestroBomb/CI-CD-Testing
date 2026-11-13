@@ -7,8 +7,10 @@ import Alert from '../../components/ui/Alert.jsx';
 import Button from '../../components/ui/Button.jsx';
 import DynoIntegrationPanel from '../../components/superadmin/DynoIntegrationPanel.jsx';
 import FlagsCard from './FlagsCard.jsx';
+import MenuImportTab from './menuExtraction/MenuImportTab.jsx';
+import ResetOwnerPasswordButton from './quickCreate/ResetOwnerPasswordButton.jsx';
 
-const TABS = ['Overview', 'Timeline', 'Dashboard', 'Notes'];
+const TABS = ['Overview', 'Timeline', 'Dashboard', 'Notes', 'Menu import'];
 
 function formatDate(d) {
   if (!d) return '—';
@@ -70,6 +72,9 @@ function OverviewTab({ detail, onRefetch }) {
             <div className="flex justify-between"><dt className="text-gray-400">Phone</dt><dd className="text-gray-800">{owner.phone || '—'}</dd></div>
             <div className="flex justify-between"><dt className="text-gray-400">Last Login</dt><dd className="text-gray-800">{formatDate(r.ownerLastLoginAt)}</dd></div>
           </dl>
+          <div className="mt-3">
+            <ResetOwnerPasswordButton restaurantId={r._id} />
+          </div>
         </div>
       </div>
 
@@ -334,6 +339,7 @@ export default function RestaurantDetailPage() {
       {tab === 1 && <TimelineTab restaurantId={id} />}
       {tab === 2 && <DashboardTab detail={detail} />}
       {tab === 3 && <NotesTab restaurantId={id} />}
+      {tab === 4 && <MenuImportTab restaurantId={id} />}
     </div>
   );
 }

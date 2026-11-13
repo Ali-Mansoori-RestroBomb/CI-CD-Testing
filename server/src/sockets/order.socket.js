@@ -10,7 +10,7 @@ import { attachVoiceSession, createVoiceSessionStore } from './voiceSession.sock
 import { getSpine } from '../services/voice/dialog/spine.instance.js';
 import { getVoiceOutput } from '../services/voice/voicePrefs.js';
 import { hasPlanFeature } from '../config/plans.js';
-import { staffRoom, agentRoom, agentKeyRoom, kdsRoom, emitToBoards } from './rooms.js';
+import { staffRoom, supportRoom, agentRoom, agentKeyRoom, kdsRoom, emitToBoards } from './rooms.js';
 import { isStrictIpv4 } from '../utils/ipv4.js';
 import { notifyPrintFailed, notifyPrintOk } from '../services/printAlerts.service.js';
 
@@ -242,6 +242,10 @@ export function attachOrderSocket(io) {
         // is not in. See STAFF_ONLY_ROOM.
         socket.join(staffRoom(rid));
       }
+
+      // Support chat replies: owner and manager only (2026-10-02 spec), never
+      // kitchen/cashier — those sessions share staffRoom.
+      if (payload.role === 'owner' || payload.role === 'manager') socket.join(supportRoom(rid));
 
       // Screen rooms carry the aggregator ring broadcasts — same gate.
       attachScreenRooms(socket, rid);

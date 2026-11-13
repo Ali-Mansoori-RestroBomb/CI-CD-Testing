@@ -31,6 +31,9 @@ export async function compressImage(file, { maxSide = COMPRESS_MAX_SIDE, quality
     canvas.height = h;
     const ctx = canvas.getContext('2d');
     if (!ctx) return file;
+    // JPEG has no transparency: without this, a transparent PNG's background turns black.
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, w, h);
     ctx.drawImage(bitmap, 0, 0, w, h);
     bitmap.close?.();
 

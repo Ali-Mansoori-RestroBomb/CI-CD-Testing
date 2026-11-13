@@ -104,4 +104,10 @@
 .rb-clear-bottom-nav { bottom: 1rem; }
 @media (max-width: 767.98px) {
   .rb-clear-bottom-nav { bottom: calc(var(--rb-bottom-nav-h) + 1rem + env(safe-area-inset-bottom)); }
+/* Scoped: CredentialsCard adds this class to <body> only while it is mounted,
+   so every other browser print of the dashboard prints normally. */
+@media print {
+  body.print-credentials-card * { visibility: hidden; }
+  body.print-credentials-card .credentials-card, body.print-credentials-card .credentials-card * { visibility: visible; }
+  body.print-credentials-card .credentials-card { position: absolute; left: 0; top: 0; width: 105mm; }
 }

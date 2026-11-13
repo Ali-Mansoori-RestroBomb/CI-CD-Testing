@@ -3,6 +3,8 @@
 For the person standing in the restaurant. No laptop, no cable, no technical knowledge assumed.
 Takes about ten minutes the first time, five once you have done it twice.
 
+Version 1.1 is a plain app window (no browser bar, no web-link verification); hardware check of 1.1 is pending.
+
 Engineering setup lives in `RUNBOOK-android-tv-kds-pilot.md` — you do not need it.
 
 ---

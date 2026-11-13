@@ -49,6 +49,27 @@ describe('CategoryEditor', () => {
     expect(screen.getByLabelText('Section 2 name')).toHaveValue('Alpha prep');
   });
 
+  it('each section has a Due by time input; setting it emits dueBy and keeps the key', () => {
+    const onChange = vi.fn();
+    render(<CategoryEditor value={TWO_SECTIONS} onChange={onChange} />);
+    const due = screen.getByLabelText('Section 2 due by');
+    expect(due).toHaveValue('');
+    fireEvent.change(due, { target: { value: '10:00' } });
+    expect(onChange).toHaveBeenCalledWith([
+      expect.objectContaining({ key: 'zebra', order: 0 }),
+      expect.objectContaining({ key: 'alpha', label: 'Alpha prep', order: 1, dueBy: '10:00' }),
+    ]);
+  });
+
+  it('shows an existing dueBy and a blank clears it to an empty string', () => {
+    const onChange = vi.fn();
+    render(<CategoryEditor value={[{ ...TWO_SECTIONS[0], dueBy: '09:30' }, TWO_SECTIONS[1]]} onChange={onChange} />);
+    const due = screen.getByLabelText('Section 1 due by');
+    expect(due).toHaveValue('09:30');
+    fireEvent.change(due, { target: { value: '' } });
+    expect(onChange.mock.calls[0][0][0]).toEqual(expect.objectContaining({ key: 'zebra', dueBy: '' }));
+  });
+
   it('Add section appends one with a generated key distinct from existing keys', async () => {
     const onChange = vi.fn();
     const user = userEvent.setup();

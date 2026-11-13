@@ -33,8 +33,11 @@ const SUBSTITUTIONS = {
   ':rid': [OID],
   ':mid': [OID],
   ':tid': [OID],
+  ':id': [OID],
   ':expenseId': [OID],
   ':taskId': [OID],
+  ':ruleId': [OID],
+  ':caseId': [OID],
 };
 
 function expand(pathname) {

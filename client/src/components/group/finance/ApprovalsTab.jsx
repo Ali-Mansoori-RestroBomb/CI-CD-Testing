@@ -97,6 +97,7 @@ export default function ApprovalsTab() {
                           <div className="flex items-baseline gap-2">
                             <span className="font-mono text-sm font-semibold tabular-nums text-ledger-ink">{inr(exp.amount)}</span>
                             <span className="text-sm text-ledger-ink">{exp.categoryName || exp.subCategory || exp.type}</span>
+                            {exp.isCredit && <span className="ml-2 rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700">Credit</span>}
                           </div>
                           <p className="mt-0.5 text-xs text-ledger-muted">
                             {exp.paidTo || '—'} · {exp.occurredAt ? new Date(exp.occurredAt).toLocaleDateString('en-IN') : '—'} · logged by {exp.loggedByName || '—'}

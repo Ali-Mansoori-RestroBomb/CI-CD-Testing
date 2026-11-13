@@ -3,6 +3,8 @@ import { planCacheInvalidation } from './plugins/authCacheInvalidation.js';
 
 const { Schema } = mongoose;
 
+export const KDS_TICKET_COLORS = ['blue', 'red', 'violet', 'teal', 'orange', 'pink', 'green', 'slate'];
+
 const RestaurantSchema = new Schema(
   {
     name: { type: String, required: true },
@@ -11,9 +13,22 @@ const RestaurantSchema = new Schema(
     groupId: { type: Schema.Types.ObjectId, ref: 'RestaurantGroup', default: null, index: true },
     owner: {
       name: { type: String, required: true },
-      email: { type: String, required: true, unique: true },
+      // Optional since instant onboarding (2026-10-02): many owners have no
+      // email to hand. Uniqueness is a partial index below — a field-level
+      // `unique` would collide on every absent value.
+      email: {
+        type: String,
+        set: (v) => {
+          if (v == null) return undefined;
+          const t = String(v).trim();
+          return t === '' ? undefined : t;
+        },
+      },
       phone: { type: String, required: true },
       passwordHash: { type: String, required: true },
+      // Set when an admin generated the password (they have seen it). Login
+      // reports it; the owner may skip, and is asked again next login.
+      mustChangePassword: { type: Boolean, default: false },
       otpCode: { type: String },
       otpExpiresAt: { type: Date },
       otpAttempts: { type: Number, default: 0 },
@@ -149,6 +164,10 @@ const RestaurantSchema = new Schema(
       roomServiceEnabled: { type: Boolean, default: false },
       /** When true, dine-in QR orders enter pending_approval status and require owner/manager accept before reaching kitchen */
       pwaOrderApproval: { type: Boolean, default: false },
+      // Location check radius for customer-app orders (flags.pwaGeofence). An order
+      // is refused only when the phone is provably outside: distance - GPS accuracy
+      // > this. 150 m because indoor phone GPS is often 50-100 m off.
+      pwaGeofenceMeters: { type: Number, default: 150, min: 30, max: 5000 },
       takeawayEnabled: { type: Boolean, default: false },
       avgPrepMinutes: { type: Number, default: 8 },
       upsell: {
@@ -233,6 +252,32 @@ const RestaurantSchema = new Schema(
         batchItems: { type: Boolean, default: true },
         autoFireBufferMinutes: { type: Number, default: 3 },
         mode: { type: String, enum: ['kds', 'kot_only'], default: 'kds' },
+        /**
+         * Unified kitchen board (flags.unifiedKds) — spec 2026-10-07-unified-kds-design.
+         * batchSameItems is a NEW field on purpose: the old batchItems defaults true
+         * and is stored true on most stores, so reusing it would switch batching on
+         * for everyone the day they move to the new board.
+         */
+        kds: {
+          readyClearMinutes: { type: Number, default: 3, min: 1, max: 60 },
+          batchSameItems: { type: Boolean, default: false },
+          stationSplit: { type: Boolean, default: true },
+          serveStep: { type: Boolean, default: false },
+          // A solid ring around every unpaid ticket. No default, like ticketColors.
+          unpaidRing: { type: Boolean },
+          // Ticket colours by order type + a PAID / NOT PAID tag. No defaults on
+          // purpose: a store that never set this has no ticketColors at all, and its
+          // tickets look as they always did. client .../unified/ticketColors.js holds
+          // the same names; change one, change the other.
+          ticketColors: {
+            enabled: { type: Boolean },
+            dineIn: { type: String, enum: KDS_TICKET_COLORS },
+            takeaway: { type: String, enum: KDS_TICKET_COLORS },
+            counter: { type: String, enum: KDS_TICKET_COLORS },
+            delivery: { type: String, enum: KDS_TICKET_COLORS },
+            aggregator: { type: String, enum: KDS_TICKET_COLORS },
+          },
+        },
         stations: {
           type: [{
             name: { type: String, required: true },
@@ -474,12 +519,17 @@ const RestaurantSchema = new Schema(
       // using the register (shiftReports feature). Owner-toggleable.
       cashRegister: {
         remindersEnabled: { type: Boolean, default: true },
+        // Close a drawer left open past the business-day boundary without anyone
+        // tapping Close. Off by default: outlets may open before their day starts.
+        autoDayClose: { type: Boolean, default: false },
         // Fixed change-money float kept in the till. Shown separately in the Cash-position
         // panel; NOT part of either running pool total (cash-in-hand / cash-in-bank). Owner-set once.
         fixedFloat: { type: Number, default: 0, min: 0 },
         // Which Quick-add buttons the drawer shows. pettyCash also hides the
         // in-modal petty toggle; salary adds a Salary / Wages shortcut.
+        // enabled: false hides the whole Quick-add card (9 Teas, 2026-10-22).
         quickAdd: {
+          enabled: { type: Boolean, default: true },
           pettyCash: { type: Boolean, default: true },
           salary: { type: Boolean, default: false },
         },
@@ -577,12 +627,62 @@ const RestaurantSchema = new Schema(
         type: [{
           _id: false,
           name: { type: String, required: true },
-          type: { type: String, enum: ['flat', 'percent'], default: 'flat' },
+          type: { type: String, enum: ['flat', 'percent', 'slab'], default: 'flat' },
           value: { type: Number, required: true },
+          /**
+           * type 'slab': a fixed amount picked by the item subtotal (Benne Podi's
+           * packaging card, "1–100 → ₹10 … 901–2000 → ₹100"). Sorted by upTo;
+           * see utils/presetCharges.js slabAmount. `value` is 0 for a slab.
+           */
+          slabs: {
+            type: [{ _id: false, upTo: { type: Number, required: true }, amount: { type: Number, required: true } }],
+            default: undefined,
+          },
           autoApplyTo: { type: String, enum: ['none', 'takeaway', 'delivery', 'dine_in', 'all'], default: 'none' },
           enabled: { type: Boolean, default: true },
         }],
         default: [],
+      },
+      /**
+       * Whether an order the CUSTOMER placed in the app also prints a bill.
+       *
+       * The kitchen ticket is the only thing most cafes want from an app order:
+       * the customer already has the bill on their phone, and a second slip at
+       * the counter is paper nobody collects. Off by default, so every outlet
+       * keeps printing exactly what it prints today; La Tinns asked 2026-11-11.
+       *
+       * App orders only — intake self_qr / qr_dinein / online. A KIOSK order is
+       * deliberately NOT covered: that customer is standing at the counter and
+       * expects the slip in their hand.
+       */
+      /**
+       * Whether a dish the outlet has switched OFF is still shown to customers.
+       *
+       * Default false keeps today's behaviour: the app lists it greyed out with
+       * an "Unavailable" badge, so a regular knows the dish exists and is simply
+       * sold out. A cafe with whole categories switched off wants the opposite —
+       * La Tinns had five categories entirely unavailable (2026-11-13), which
+       * read as a broken menu rather than a sold-out one.
+       *
+       * Applied server-side so every customer surface agrees at once: list,
+       * search, category tabs, combo builder and the recommendations. A dish
+       * nobody can see is also a dish nobody can order.
+       *
+       * Only `isAvailable === false` (switched off / sold out). A dish outside
+       * its service slot still shows with its "from 8 AM" badge — that one is
+       * about WHEN, and hiding it would just puzzle a customer at breakfast.
+       */
+      hideUnavailableOnApp: { type: Boolean, default: false },
+      /**
+       * Print a slip to the kitchen when a seating moves to another table.
+       *
+       * Off by default — an outlet that has never asked should not suddenly get
+       * a new slip per transfer. It lists the dishes already ordered and says
+       * plainly not to cook them again (buildEscPosTableTransfer).
+       */
+      printTableTransfer: { type: Boolean, default: false },
+      billPrint: {
+        skipForAppOrders: { type: Boolean, default: false },
       },
       billLayout: {
         showLogo: { type: Boolean, default: true },
@@ -644,6 +744,17 @@ const RestaurantSchema = new Schema(
         /** How long one unlock lasts before staff must re-authenticate. */
         ttlMinutes: { type: Number, default: 15, min: 1, max: 240 },
       },
+      /**
+       * Require a password before an order or a line can be cancelled.
+       *
+       * OFF by default — an outlet that has not asked keeps today's behaviour,
+       * where any floor or billing role cancels freely. On, it narrows cancelling
+       * to owner and manager AND demands that person's own account password every
+       * single time. No grant, no window: see cancelLock.middleware.js for why.
+       */
+      cancelLock: {
+        enabled: { type: Boolean, default: false },
+      },
       categoryOrder: { type: [String], default: undefined },
       categoryColors: { type: Map, of: String, default: undefined },
       fastKeys: { type: Map, of: String, default: undefined },
@@ -686,6 +797,17 @@ const RestaurantSchema = new Schema(
         // `distance - accuracy > fenceMeters`, that is a fence which accepts a
         // mark from the next town while still reading as switched on.
         fenceMeters: { type: Number, default: 10, min: 1, max: 200 },
+        // Minutes after dutyStart before a staff-app mark counts as late.
+        graceMinutes: { type: Number, default: 10, min: 0, max: 60 },
+      },
+
+      /**
+       * Ops incentives: nothing before this date is ever judged. No default on
+       * purpose - unset means "not started", and a default would materialise a
+       * date on every restaurant.
+       */
+      opsIncentives: {
+        judgeFrom: { type: String, match: /^\d{4}-\d{2}-\d{2}$/ },
       },
 
       /**
@@ -758,6 +880,9 @@ const RestaurantSchema = new Schema(
         enum: ['identity', 'menu', 'launchpad', 'live'],
         default: 'identity',
       },
+      source: { type: String, enum: ['self', 'admin_full', 'admin_quick'] },
+      createdByAdmin: { type: Schema.Types.ObjectId, ref: 'Admin' },
+      firstOwnerLoginAt: { type: Date },
       completedSteps: [{
         type: String,
         enum: ['restaurant', 'menu', 'tables', 'qr', 'address', 'printer', 'testOrder'],
@@ -801,6 +926,8 @@ const RestaurantSchema = new Schema(
       razorpay: {
         keyId: { type: String },
         keySecretEncrypted: { type: String },
+        webhookSecretEncrypted: { type: String },
+        /** @deprecated plaintext; read as a fallback only. New saves go to webhookSecretEncrypted. */
         webhookSecret: { type: String },
       },
       cashfree: {
@@ -1018,6 +1145,26 @@ const RestaurantSchema = new Schema(
          */
         screen: { type: String, enum: ['kitchen', 'pickup'], default: 'kitchen' },
         lastSeenAt: { type: Date },
+        /**
+         * What the screen last reported about itself on /kds/bootstrap (once a
+         * minute). appVersion is null on the 1.0.0 Chrome-hosted app, which does
+         * not identify itself. lostTaps counts presses the board saw start but
+         * never complete (see client pressTracker.js) since lostTapsSince.
+         */
+        health: {
+          appVersion: { type: String, maxlength: 32 },
+          webView: { type: String, maxlength: 16 },
+          lostTaps: { type: Number, default: 0 },
+          // lostTaps split by why the press was lost (pressTracker.js). Their sum
+          // can be below lostTaps: a pre-1.1-web client reports only a total.
+          lostByReason: {
+            replaced: { type: Number, default: 0 },
+            moved: { type: Number, default: 0 },
+            cancel: { type: Number, default: 0 },
+          },
+          lostTapsSince: { type: Date },
+          reportedAt: { type: Date },
+        },
         createdAt: { type: Date, default: Date.now },
       }],
       default: undefined,
@@ -1110,6 +1257,11 @@ const RestaurantSchema = new Schema(
        *  nothing until this is switched on for it. New feature, ships dark,
        *  Sip & Kush first; see src/scripts/set-store-flag.js. */
       hrms: { type: Boolean, default: false },
+      /** Staff phone app: self attendance, Ops, leave/advance requests. Stacks on
+       *  top of `hrms`. New feature, ships dark. */
+      staffApp: { type: Boolean, default: false },
+      // Recurring outlet bills (rent, electricity...) with reminders. Not plan-gated.
+      utilityBills: { type: Boolean, default: false },
       unifiedInventory: { type: Boolean, default: false },
       unifiedInventoryPage: { type: Boolean, default: false },
       spotMapOrdering: { type: Boolean, default: false },
@@ -1149,6 +1301,34 @@ const RestaurantSchema = new Schema(
       pickupBoard: { type: Boolean, default: false },
       /** Extended "9 Teas-style" daily cash report: GRAND TOTAL SALE + Float-kept/Cash-to-bank. Per-store opt-in. */
       dailyReportBankOut: { type: Boolean, default: false },
+      /**
+       * Cash / UPI chips in Super Flash's cart footer. A chip ARMS a method and
+       * the existing Pay button confirms — two taps for the common single-method
+       * sale instead of four through SettleSheet. Pay with nothing armed still
+       * opens the sheet, which remains the only route to split, discount, promo
+       * code, UPI QR and customer capture. See client/.../spotmap/fastPay.js.
+       */
+      fastPayChips: { type: Boolean, default: false },
+      /**
+       * A "Best sellers" block above the first category in Super Flash's grid,
+       * read from the `settings.frequentItemIds` the 00:30 cron already writes
+       * (top 6 by quantity over 7 days). No new data and no owner setup; the
+       * block hides itself below 3 live dishes. See spotmap/pinnedBestsellers.js.
+       */
+      pinnedBestsellers: { type: Boolean, default: false },
+      /**
+       * Flash + Super Flash POS: Super Flash's item rows become Flash POS's photo
+       * tiles (bigger tap targets), and every successful punch on either screen
+       * shows "Order punched" with the token to call out, plus a beep. See
+       * client/.../spotmap/punchAck.jsx.
+       */
+      flashTilesPunchAck: { type: Boolean, default: false },
+      /** Supplier credit (udhaar) dues, supplier payments and the purchase ledger.
+       *  Spec: docs/superpowers/specs/2026-10-07-supplier-credit-and-purchase-ledger-design.md */
+      supplierCredit: { type: Boolean, default: false },
+      /** Cash envelope: cash moved out of the drawer at close waits here until
+       *  deposited at the bank. Spec: docs/superpowers/specs/2026-10-07-cash-envelope-design.md */
+      cashEnvelope: { type: Boolean, default: false },
       /** Cutover marker for the v2 inventory rewrite (Slice 2+). Set manually by a human after
        *  reading migrate-inventory-v2.js's report — the migration script itself never sets this.
        *  Its presence is also what migrate-inventory-v2.js's runMigration refuses to re-run against. */
@@ -1199,6 +1379,25 @@ const RestaurantSchema = new Schema(
        * back without the other.
        */
       categoryJumpBar: { type: Boolean, default: false },
+      /**
+       * Customer app: a "confirm your order" sheet (table, items, sizes, total)
+       * before an order is placed. 9 Teas #14, 2026-10-23. Off = one-tap ordering.
+       */
+      pwaOrderConfirm: { type: Boolean, default: false },
+      /**
+       * Hold the kiosk machine's screen on the kiosk: full screen on the first tap and
+       * again on the next tap if someone leaves it, back button blocked, and only the
+       * exit PIN leaves properly. OFF = the kiosk runs as a normal browser page. A web
+       * page cannot stop Home or the app switcher; that needs a device-level lock.
+       */
+      kioskScreenLock: { type: Boolean, default: false },
+      /**
+       * Customer-app orders carry the phone's location; the server refuses one placed
+       * provably outside settings.pwaGeofenceMeters of Restaurant.location and flags
+       * one with no location ('no_location') for staff. Stops "photo of the table QR,
+       * order from home" fakes. Skipped when the store has no location. 9 Teas #15.
+       */
+      pwaGeofence: { type: Boolean, default: false },
       /**
        * The kitchen-board changes that are visible without anyone opting in: the
        * Queue Board splitting on chef capacity, station tabs on the plain board,
@@ -1281,6 +1480,12 @@ const RestaurantSchema = new Schema(
        */
       tvKds: { type: Boolean, default: false },
       /**
+       * One kitchen board for every store (spec 2026-10-07-unified-kds-design):
+       * card per order, item taps, self-clearing Ready strip, options in
+       * settings.kitchen.kds. OFF everywhere by default — Sip & Kush first.
+       */
+      unifiedKds: { type: Boolean, default: false },
+      /**
        * The daily register (Slice 4 of the inventory v2 rewrite) ships DARK —
        * spec §5.3. A second gate on top of `inventoryV2`: purchase orders,
        * Suppliers and this register are enabled per outlet, because shipping
@@ -1305,6 +1510,9 @@ const RestaurantSchema = new Schema(
       supplierBillsV2: { type: Boolean, default: false },
       /** Operations processes: the Ops tab, its builder and daily runs. Per-store opt-in. */
       ops: { type: Boolean, default: false },
+      /** Ops incentives and penalties: outcome ledger, rules, cases. Stacks on `ops`.
+       *  Ships dark; flip per outlet with src/scripts/set-store-flag.js. */
+      opsIncentives: { type: Boolean, default: false },
       /** The LAN hub (offline Phase 2). Off everywhere until switched on per outlet —
        *  see docs/superpowers/specs/2026-09-02-offline-hub-design.md §14. */
       offlineHub: { type: Boolean, default: false },
@@ -1455,6 +1663,14 @@ const RestaurantSchema = new Schema(
     },
   },
   { timestamps: true }
+);
+
+/** owner.email is optional; unique only among stores that have one. */
+RestaurantSchema.index(
+  { 'owner.email': 1 },
+  // Named to match migrate-owner-email-index.js — Mongoose's default name
+  // ('owner.email_1') made boot autoIndex fail with code 85 on migrated DBs.
+  { unique: true, partialFilterExpression: { 'owner.email': { $type: 'string' } }, name: 'owner.email_partial_unique' }
 );
 
 /** Multikey index on printAgents[].token for fast socket-auth lookup.

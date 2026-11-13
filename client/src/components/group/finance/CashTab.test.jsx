@@ -51,4 +51,33 @@ describe('CashTab', () => {
     expect((await screen.findAllByText('Bandra')).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/39,000/).length).toBeGreaterThan(0);
   });
+
+  it('does not render an Envelope column when no branch reports a balance', async () => {
+    render(
+      <MemoryRouter>
+        <CashTab range={{ from: '2026-07-12', to: '2026-07-12' }} />
+      </MemoryRouter>
+    );
+    await screen.findAllByText('Bandra');
+    expect(screen.queryByText('Envelope (now)')).not.toBeInTheDocument();
+  });
+
+  it('renders an Envelope column only when at least one branch reports a balance, with "—" for branches that do not', async () => {
+    getGroupCash.mockResolvedValue({
+      ...payload,
+      combined: { ...payload.combined, envelopeBalance: 1200 },
+      branches: [
+        { ...payload.branches[0], envelopeBalance: 1200 },
+        { restaurantId: 'r2', name: 'Andheri', access: 'full', live: true, cashSales: 1000, cashOutExpense: 0, cashOutWithdrawal: 0, cashInDeposit: 0, netCash: 1000, envelopeBalance: null },
+      ],
+    });
+    render(
+      <MemoryRouter>
+        <CashTab range={{ from: '2026-07-12', to: '2026-07-12' }} />
+      </MemoryRouter>
+    );
+    expect((await screen.findAllByText('Envelope (now)')).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/1,200/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText('—').length).toBeGreaterThan(0);
+  });
 });

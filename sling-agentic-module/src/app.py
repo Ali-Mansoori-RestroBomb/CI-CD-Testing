@@ -152,6 +152,7 @@ from src.routes.awareness import router as awareness_router
 from src.routes.floor import router as floor_router
 from src.routes import connect_ingest
 from src.routes.finder import router as finder_router
+from src.routes.menu_extract import router as menu_extract_router
 
 app.include_router(mood_router, tags=["brain"])
 app.include_router(marketing_router, tags=["brain"])
@@ -181,6 +182,7 @@ app.include_router(awareness_router, tags=["brain"])
 app.include_router(floor_router, tags=["brain"])
 app.include_router(connect_ingest.router)
 app.include_router(finder_router)
+app.include_router(menu_extract_router, tags=["brain"])
 
 _ask_registered = sorted(
     {getattr(r, "path", "") for r in app.routes if getattr(r, "path", "") in ("/brain/ask", "/brain/ask/confirm")}

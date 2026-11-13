@@ -5,6 +5,18 @@
 import { resolveZonePrice } from './zonePrice.js';
 
 /**
+ * The real size row for a selected size. The app stores a chosen size as
+ * {key,label,price} — without that size's zonePrices — so resolving against the
+ * stored object fell back to the non-AC price on an AC table (9 Teas, 2026-10-22:
+ * cart ₹99, bill ₹110). Look the size up on the item by key; keep the passed
+ * object only when no size matches.
+ */
+function sizeRow(pv, selectedVariant) {
+  if (!selectedVariant) return pv[0];
+  return pv.find((v) => v?.key === selectedVariant.key) || selectedVariant;
+}
+
+/**
  * Compute the zone-resolved effective price for a menu item.
  *
  * Supports two item models:
@@ -31,8 +43,8 @@ export function computeEffectivePrice(item, tableZone, globalZoneCfg, selectedVa
     const isLegacyKeys = pv.some((v) => v?.key === 'ac' || v?.key === 'non_ac');
     let row;
     if (pv.length > 0 && !isLegacyKeys) {
-      // Size variants: use selected or first
-      row = selectedVariant || pv[0];
+      // Size variants: the selected size's real row, or the first size
+      row = sizeRow(pv, selectedVariant);
     } else {
       // No-size item (or legacy keys — safe fallback to item level)
       row = item;
@@ -75,7 +87,7 @@ export function computeBasePrice(item, tableZone, globalZoneCfg, selectedVariant
 
   if (item.zonePricingMode !== undefined) {
     const isLegacyKeys = pv.some((v) => v?.key === 'ac' || v?.key === 'non_ac');
-    const row = (pv.length > 0 && !isLegacyKeys) ? (selectedVariant || pv[0]) : item;
+    const row = (pv.length > 0 && !isLegacyKeys) ? sizeRow(pv, selectedVariant) : item;
     return resolveZonePrice(row, { zone: tableZone, mode: item.zonePricingMode, globalZoneCfg });
   }
 
@@ -91,4 +103,26 @@ export function computeBasePrice(item, tableZone, globalZoneCfg, selectedVariant
   if (selectedVariant?.price != null) return Number(selectedVariant.price);
   const first = pv[0];
   return first?.price != null ? Number(first.price) : Number(item.price) || 0;
+}
+
+/**
+ * Whether the customer gets a size picker for this item.
+ *
+ * Legacy zone items carry their AC / non-AC prices AS variants (variantType 'zone',
+ * or keys 'ac' / 'non_ac'); at a zoned table the TABLE chooses between those, so
+ * there is nothing to pick. Real sizes (pizza 6"/8"/10") are the customer's choice
+ * at every table. This used to be "no picker whenever the table has a zone", which
+ * at 9 Teas — every table AC or non-AC — meant a pizza could only be ordered at its
+ * first size (2026-10-22).
+ *
+ * @param {Object} item
+ * @param {'ac'|'non_ac'|null} tablePriceZone
+ * @param {{ deliveryOnly?: boolean }} [opts]
+ */
+export function canChooseSize(item, tablePriceZone, { deliveryOnly = false } = {}) {
+  const pv = Array.isArray(item?.priceVariants) ? item.priceVariants : [];
+  const legacyZone = item?.variantType === 'zone' || pv.some((v) => v?.key === 'ac' || v?.key === 'non_ac');
+  if (tablePriceZone) return !legacyZone;
+  if (deliveryOnly && item?.variantType === 'zone') return false;
+  return true;
 }

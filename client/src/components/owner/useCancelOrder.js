@@ -59,8 +59,20 @@ export function useCancelOrder({ restaurantId, onCancelled }) {
       setTarget(null);
     } catch (err) {
       const status = err?.response?.status;
+      const code = err?.response?.data?.code;
       const msg = err?.response?.data?.error || 'Failed to cancel order';
-      if (status === 403) {
+      if (code === 'CANCEL_ROLE') {
+        // The outlet restricts cancelling to owner and manager. A password field
+        // would be cruel here: no password this person can type will help.
+        setNeedsPassword(false);
+        setError(msg);
+      } else if (status === 423) {
+        // The outlet asks for a password on EVERY cancel, settled or not
+        // (settings.cancelLock). CANCEL_LOCKED = none sent yet,
+        // CANCEL_PASSWORD = wrong one; both want the same field on screen.
+        setNeedsPassword(true);
+        setError(code === 'CANCEL_PASSWORD' ? 'Incorrect password.' : 'Enter your password to cancel.');
+      } else if (status === 403) {
         // Session-settled — reveal the password field and prompt a re-submit.
         setNeedsPassword(true);
         setError('This order is settled — enter your password to cancel.');

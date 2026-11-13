@@ -7,6 +7,7 @@ import * as selfOrderQrController from '../controllers/selfOrderQr.controller.js
 import { exportData } from '../controllers/dataExport.controller.js';
 import { auditMiddleware } from '../middleware/audit.middleware.js';
 import sessionsRouter from './sessions.routes.js';
+import { requireCancelPassword } from '../middleware/cancelLock.middleware.js';
 import { cancelOrder, voidOrderItem, decrementOrderItem, addOrderRound, updateOrderCustomer } from '../controllers/order.controller.js';
 import kioskRoutes from './kiosk.routes.js';
 import { listPosDevices, setPosDeviceArea } from '../controllers/posDevices.controller.js';
@@ -114,8 +115,11 @@ router.delete('/me/data', requireOwner, (_req, res) => res.status(501).json({ er
 // Spot-map cancel/void: floor + billing staff (owner/manager/supervisor/cashier) — NOT
 // captain, who can touch a running order every other way below but does not write off a
 // bill. Settled orders still require the acting user's password inside the controller.
-router.post('/:restaurantId/orders/:orderId/cancel', requireOrderCancel, requireActivePlan, cancelOrder);
-router.post('/:restaurantId/orders/:orderId/items/:itemId/cancel', requireOrderCancel, requireActivePlan, voidOrderItem);
+// requireCancelPassword runs AFTER the role gate and the plan gate, so an outlet
+// with the lock off pays nothing and a logged-out caller still gets 401 rather
+// than a password prompt.
+router.post('/:restaurantId/orders/:orderId/cancel', requireOrderCancel, requireActivePlan, requireCancelPassword, cancelOrder);
+router.post('/:restaurantId/orders/:orderId/items/:itemId/cancel', requireOrderCancel, requireActivePlan, requireCancelPassword, voidOrderItem);
 // "−" on the spot sheet — remove one unit (undo an accidental extra).
 router.post('/:restaurantId/orders/:orderId/items/:itemId/decrement', requireTableMapOrBilling, requireActivePlan, decrementOrderItem);
 

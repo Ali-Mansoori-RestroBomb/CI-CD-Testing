@@ -63,6 +63,16 @@ describe('admin logins', () => {
   }
 
   describe('superadminLogin', () => {
+    // The dashboard stores the login response as the user, and its route
+    // guard and sidebar read `permissions` from it. Without them a non-root
+    // admin landed on "No access" until a reload fetched /auth/me.
+    test('returns the permissions the session carries', async () => {
+      await makeAdmin('tech', 'support', ['dashboard', 'support_chat']);
+      const res = await signIn(ctrl.superadminLogin, 'tech');
+      assert.equal(res._status, 200);
+      assert.deepEqual(res._body.user.permissions, ['dashboard', 'support_chat']);
+    });
+
     test('refuses a writer holding only content', async () => {
       await makeAdmin('writer', 'support', ['content']);
       const res = await signIn(ctrl.superadminLogin, 'writer');

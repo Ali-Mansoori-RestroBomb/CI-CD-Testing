@@ -1,5 +1,5 @@
 // client/src/pages/kitchen/KitchenDisplay.jsx
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import axios from '../../api/axiosInstance.js';
 import { useAuthStore } from '../../store/authStore.js';
 import { useSocket } from '../../hooks/useSocket.js';
@@ -18,8 +18,11 @@ import { useHubOrders } from '../../services/hubOrders.js';
 import RailView from './RailView.jsx';
 import CafeView from './CafeView.jsx';
 import KdsBoard from './KdsBoard.jsx';
+import UnifiedBoard from './unified/UnifiedBoard.jsx';
+import { useFillHeight } from './unified/useBoardViewport.js';
 import KdsOrderHeadline from './components/KdsOrderHeadline.jsx';
 import OrderAge from './components/OrderAge.jsx';
+import { kdsDeviceSession } from '../../utils/kdsDeviceToken.js';
 import { getLabels } from '../../utils/labels.js';
 import { sortByUrgency, getNextStatus, statusVariant } from './kitchenUtils.js';
 import useAggregatorRing from '../../hooks/useAggregatorRing.js';
@@ -44,6 +47,9 @@ export default function KitchenDisplay() {
   // Gates the board changes that are visible without anyone opting in — see
   // flags.kitchenBoardV2 in the Restaurant schema for what is and is not behind it.
   const boardV2 = restaurant?.flags?.kitchenBoardV2 === true;
+  // One board for every store, replacing the rail / cafe / plain boards below
+  // for flagged outlets only — see Restaurant.flags.unifiedKds.
+  const unified = restaurant?.flags?.unifiedKds === true;
 
   // The adaptive (Sling) board is opt-in per store. Off — which is every store that
   // has not been switched over — the rail / cafe / fallback boards below are exactly
@@ -78,11 +84,9 @@ export default function KitchenDisplay() {
   // Smart mode is off on a hub origin (see `smartMode` above), so at most one of the
   // three sources below is live: the per-order list, the smart-mode plan, or the hub.
   const cloudKitchen = useKitchenOrders({
-  restaurantId: hubMode ? null : restaurantId,
-  railMode,
-  activeStation,
-  socket,
-});
+    restaurantId: hubMode ? null : restaurantId, railMode, activeStation, socket,
+    trackPayment: kitchenSettings?.kds?.ticketColors?.enabled === true || kitchenSettings?.kds?.unpaidRing === true,
+  });
   const hubKitchen = useHubOrders(socket);
 
   const orders = hubMode ? hubKitchen.orders : cloudKitchen.orders;
@@ -134,6 +138,8 @@ export default function KitchenDisplay() {
   // Installed tills have no browser refresh; the board is also the screen most hurt
   // by a dropped socket event on mobile data.
   const pull = usePullToRefresh(refreshBoards);
+  const fitRef = useRef(null);
+  const fitHeight = useFillHeight(fitRef, { enabled: unified });
 
   const cloudActions = useKitchenActions({ restaurantId, fetchOrders: refreshBoards, setError });
   const { updateStatus, markWaveDone, markBatchDone, markCafeItemsDone, assignRider, kitchenReject, bulkStart } = hubMode
@@ -212,6 +218,37 @@ export default function KitchenDisplay() {
       Menu updated — {availabilityToast.count} item{availabilityToast.count > 1 ? 's' : ''} changed availability
     </div>
   ) : null;
+
+  // Unified board (flags.unifiedKds) — one board for every store; replaces the
+  // rail / cafe / plain boards below for flagged outlets only.
+  if (unified) {
+    return (
+      <>
+        <PullIndicator state={pull.state} distance={pull.distance} />
+        {/* The unified board fits the screen and pages instead of scrolling: this
+            box runs from where it starts to the bottom of the window (less the
+            surrounding padding), and the board fills it. */}
+        <div ref={fitRef} data-testid="kds-unified-fit" className="flex min-h-0 flex-col overflow-hidden"
+          style={fitHeight ? { height: `${fitHeight}px` } : undefined}>
+        {/* In the page flow, above the cards — floating, it covered the last ticket. */}
+        <div className="shrink-0"><AudioUnlockBanner inline /></div>
+        <div className="min-h-0 flex-1">
+        <UnifiedBoard
+          orders={orders} restaurantId={restaurantId}
+          settings={{ readyClearMinutes: 3, batchSameItems: false, stationSplit: true, serveStep: false, ...(kitchenSettings?.kds || {}) }}
+          railMode={railMode} autoFireBufferMinutes={kitchenSettings?.autoFireBufferMinutes ?? 3}
+          fetchOrders={fetchOrders} updateStatus={updateStatus}
+          readOnly={hubMode} onReadOnlyTap={hubActionBlocked}
+          loading={loading} error={error} labels={labels}
+          isScreen={!!kdsDeviceSession(user)}
+        />
+        </div>
+        </div>
+        <AggregatorRingModal order={pendingOrder} secondsRemaining={secondsRemaining} onResolved={dismiss} />
+        {availabilityToastEl}
+      </>
+    );
+  }
 
   // Adaptive board (Sling) — ranked lanes + optional voice control
  if (smartMode && !counterMode && !cafeMakeNext) {

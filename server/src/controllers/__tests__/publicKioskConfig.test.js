@@ -90,3 +90,14 @@ test('returns 404 for an unknown restaurantId', async () => {
   expect(res.status).toBe(404);
   expect(res.body.error).toBeTruthy();
 });
+
+test('screenLock follows flags.kioskScreenLock, off by default', async () => {
+  const off = await seedRestaurant();
+  const offRes = await request(makeApp()).get(`/api/v1/public/restaurants/${off}/kiosk-config`);
+  expect(offRes.body.screenLock).toBe(false);
+
+  const on = await seedRestaurant();
+  await Restaurant.updateOne({ _id: on }, { $set: { 'flags.kioskScreenLock': true } });
+  const onRes = await request(makeApp()).get(`/api/v1/public/restaurants/${on}/kiosk-config`);
+  expect(onRes.body.screenLock).toBe(true);
+});

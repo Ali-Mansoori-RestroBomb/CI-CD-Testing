@@ -24,7 +24,7 @@ function assertRestaurantMatch(req) {
 
 /** Refused first, then flagged, then clean. The owner opens this screen to find
  *  the exceptions; making them scroll for them would defeat it. */
-const VERDICT_RANK = { outside_fence: 0, no_location: 1, ok: 2 };
+const VERDICT_RANK = { outside_fence: 0, low_accuracy: 0, mock_location: 0, no_location: 1, ok: 2 };
 
 /**
  * The marks behind a day's register, or one person's marks over a window.

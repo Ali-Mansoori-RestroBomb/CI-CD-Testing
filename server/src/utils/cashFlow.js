@@ -3,13 +3,15 @@ import Order from '../models/Order.js';
 import Expense from '../models/Expense.js';
 import { LIVE_STATUSES } from './orderRollup.js';
 import { tenderProjectStages } from './paymentTender.js';
+import { supplierCashOut } from '../services/supplierCredit/supplierCashOut.js';
 
 // Cash-flow snapshot for one restaurant over a [start, end) window:
 //   cashSales        — Order.total for live, cash/manual-paid orders
 //   cashOutExpense    — Expense(type:'expense', paymentMode:'cash') not rejected/voided
 //   cashOutWithdrawal — Expense(type:'withdrawal', paymentMode:'cash') not rejected/voided
 //   cashInDeposit     — Expense(type:'deposit', paymentMode:'cash') not rejected/voided
-//   netCash           — cashSales + cashInDeposit - cashOutExpense - cashOutWithdrawal
+//   cashOutSupplier   — SupplierPayment(mode:'cash', outlet-scoped) not voided — drawer + reserve
+//   netCash           — cashSales + cashInDeposit - cashOutExpense - cashOutWithdrawal - cashOutSupplier
 export async function computeCashFlow(restaurantId, { start, end }) {
   const rid = new mongoose.Types.ObjectId(String(restaurantId));
 
@@ -34,12 +36,16 @@ export async function computeCashFlow(restaurantId, { start, end }) {
   const cashOutWithdrawal = byType.withdrawal || 0;
   const cashInDeposit = byType.deposit || 0;
 
+  const sup = await supplierCashOut(rid, { from: start, to: end });
+  const cashOutSupplier = sup.drawer + sup.reserve;
+
   const r2 = (n) => Math.round((n || 0) * 100) / 100;
   return {
     cashSales: r2(cashSales),
     cashOutExpense: r2(cashOutExpense),
     cashOutWithdrawal: r2(cashOutWithdrawal),
     cashInDeposit: r2(cashInDeposit),
-    netCash: r2(cashSales + cashInDeposit - cashOutExpense - cashOutWithdrawal),
+    cashOutSupplier: r2(cashOutSupplier),
+    netCash: r2(cashSales + cashInDeposit - cashOutExpense - cashOutWithdrawal - cashOutSupplier),
   };
 }

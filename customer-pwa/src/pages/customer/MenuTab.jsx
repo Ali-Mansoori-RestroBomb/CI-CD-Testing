@@ -50,6 +50,7 @@ import MenuItemCard from '../../components/menu/MenuItemCard.jsx';
 import CategoryIconGrid from '../../components/menu/CategoryIconGrid.jsx';
 import CuratedSection from '../../components/menu/CuratedSection.jsx';
 import OffersStrip from '../../components/menu/OffersStrip.jsx';
+import MenuComingSoon from '../../components/MenuComingSoon.jsx';
 
 export default function MenuTab() {
   const navigate = useNavigate();
@@ -76,6 +77,7 @@ export default function MenuTab() {
     suggestionIds,
     tablePriceZone,
     showVariantSelector,
+    getVariantPrice,
     getShowVariantSelectorForItem,
     getEffectiveZoneForItem,
     selectedVariantByItem,
@@ -464,6 +466,12 @@ export default function MenuTab() {
     [setActiveCategory]
   );
 
+  // Day-zero store (instant onboarding): live before its menu exists.
+  // Must stay after every hook above.
+  if (menu?.menuPending) {
+    return <MenuComingSoon restaurantName={menu.restaurantName || restaurantName} />;
+  }
+
   return (
     <div data-testid="menu-tab">
       {isCounter && comboTemplates.length > 0 && (
@@ -685,6 +693,7 @@ export default function MenuTab() {
                     isBestseller={!!b}
                     orderCount={b?.orderCount}
                     tablePriceZone={getEffectiveZoneForItem ? (getEffectiveZoneForItem(item) ?? tablePriceZone) : tablePriceZone}
+                    priceForVariant={getVariantPrice ? (v) => getVariantPrice(item, v) : undefined}
                     onAddToCart={addToCart}
                     onSetInstruction={(id, value) => setCartInstruction(id, value)}
                     onVariantSelect={handleVariantSelectLocal}
@@ -781,6 +790,7 @@ export default function MenuTab() {
                       isBestseller={!!b}
                       orderCount={b?.orderCount}
                       tablePriceZone={tablePriceZone}
+                      priceForVariant={getVariantPrice ? (v) => getVariantPrice(item, v) : undefined}
                       onAddToCart={addToCart}
                       onSetInstruction={(id, value) => setCartInstruction(id, value)}
                       onVariantSelect={handleVariantSelectLocal}
@@ -840,6 +850,7 @@ export default function MenuTab() {
                         isBestseller={!!b}
                         orderCount={b?.orderCount}
                         tablePriceZone={getEffectiveZoneForItem ? (getEffectiveZoneForItem(item) ?? tablePriceZone) : tablePriceZone}
+                        priceForVariant={getVariantPrice ? (v) => getVariantPrice(item, v) : undefined}
                         onAddToCart={addToCart}
                         onSetInstruction={(id, value) => setCartInstruction(id, value)}
                         onVariantSelect={handleVariantSelectLocal}
@@ -906,6 +917,7 @@ export default function MenuTab() {
                         isBestseller={!!b}
                         orderCount={b?.orderCount}
                         tablePriceZone={getEffectiveZoneForItem ? (getEffectiveZoneForItem(item) ?? tablePriceZone) : tablePriceZone}
+                        priceForVariant={getVariantPrice ? (v) => getVariantPrice(item, v) : undefined}
                         onAddToCart={addToCart}
                         onSetInstruction={(id, value) => setCartInstruction(id, value)}
                         onVariantSelect={handleVariantSelectLocal}

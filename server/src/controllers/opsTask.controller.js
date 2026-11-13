@@ -46,12 +46,24 @@ export function transitionProblem(task, action, body = {}) {
  */
 export function visibleTo(tasks, user) {
   if (user?.role === 'owner' || user?.role === 'manager') return tasks;
-  const me = String(user?.id || '');
-  return tasks.filter((t) => {
-    const a = t.assignee || {};
-    if (a.kind === 'staff') return String(a.staffId || '') === me;
-    return a.role === user?.role;
-  });
+  return tasks.filter((t) => assignedToUser(t.assignee, user));
+}
+
+/**
+ * Is this assignee the caller — by name, or by a role they hold? The one
+ * "mine" rule, shared by the task list, the staff app's My Ops, and the
+ * checklist tick gate.
+ */
+export function assignedToUser(assignee, user) {
+  const a = assignee || {};
+  if (a.kind === 'staff') return String(a.staffId || '') === String(user?.id || '');
+  return a.role === user?.role;
+}
+
+/** An assignee that names nobody: no person, and a role of none. */
+export function isUnassigned(assignee) {
+  const a = assignee || {};
+  return a.kind === 'staff' ? !a.staffId : !a.role;
 }
 
 /**

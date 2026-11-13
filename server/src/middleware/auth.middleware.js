@@ -1,8 +1,50 @@
 import { createHash } from 'crypto';
+import mongoose from 'mongoose';
+import Admin from '../models/Admin.js';
 import { verifyToken } from '../services/auth.service.js';
 import { getActiveSession, touchLastActive } from '../services/authCache.js';
 import { enforceModulePermissions, CUSTOM_ROLE } from './modulePermissions.middleware.js';
 import { clearAuthCookie, AUTH_COOKIE, CMS_AUTH_COOKIE, RIDER_COOKIE } from '../services/cookieAuth.js';
+
+/**
+ * Admin tokens have no Session row to revoke, so without this a deactivated admin
+ * keeps working until the token expires (8 h). One indexed _id read per admin
+ * request — admin traffic is small — so deactivation takes effect at once.
+ */
+export async function isActiveAdmin(id) {
+  if (!mongoose.isValidObjectId(id)) return false;
+  const admin = await Admin.findById(id).select('isActive').lean();
+  return admin?.isActive === true;
+}
+
+/**
+ * Where a staff-app token (`app: 'staff'`, issued by a `client: 'staff_app'`
+ * login with a 30-day life) may be used: the staff app's own routes, the
+ * dashboard endpoints the app calls itself (client/src/api/staffApp.js — Ops
+ * today/ticks/photo/tasks/cases, staff names, one day of the attendance
+ * register) and sign-out, pinned to exactly `/restaurants/sessions/logout`
+ * (a wider `sessions/*` would let the token reach any router mounted under
+ * /restaurants with :restaurantId='sessions'). Sign-in never reaches
+ * `authenticate`, and the app calls no other `/auth/*` route. Anything else is
+ * a 403 (Ruling R29).
+ * Case-insensitive and trailing-slash tolerant because Express routing is.
+ */
+const R = '/api/v1/restaurants/[^/]+';
+const STAFF_APP_TOKEN_PATHS = [
+  '/api/v1/restaurants/sessions/logout',
+  `${R}/staff-app(/.*)?`,
+  `${R}/ops/(today|photo)`,
+  `${R}/ops/runs/[^/]+/entries/[^/]+(/undo)?`,
+  `${R}/ops/tasks(/[^/]+(/(submit|review))?)?`,
+  `${R}/ops/cases(/[^/]+/(decide|reverse))?`,
+  `${R}/staff/names`,
+  `${R}/hr/attendance/\\d{4}-\\d{2}-\\d{2}`,
+].map((p) => new RegExp(`^${p}/?$`, 'i'));
+
+export function staffAppTokenAllows(originalUrl) {
+  const path = String(originalUrl || '').split('?')[0];
+  return STAFF_APP_TOKEN_PATHS.some((re) => re.test(path));
+}
 
 export async function authenticate(req, res, next) {
   try {
@@ -40,6 +82,13 @@ export async function authenticate(req, res, next) {
       }
       touchLastActive(tokenHash);
       req.tokenHash = tokenHash;
+    } else if (!(await isActiveAdmin(decoded.id))) {
+      clearAuthCookie(res, sessionCookie);
+      return res.status(401).json({ error: 'Account deactivated' });
+    }
+
+    if (decoded.app === 'staff' && !staffAppTokenAllows(req.originalUrl)) {
+      return res.status(403).json({ error: 'This sign-in only works in the staff app' });
     }
 
     req.user = {
@@ -237,6 +286,14 @@ export const requireOpsAccess = [
   requireRestaurantRole('owner', 'manager', 'supervisor', 'kitchen', 'cashier', 'captain', 'accountant'),
   enforceModulePermissions,
 ];
+
+/**
+ * Utility bills (bills.routes.js): viewing the calendar, editing one month's
+ * amount/date and marking a bill paid. Owner/manager, plus a custom role with
+ * the `bills` tick (requireRestaurantRole defers that role to the allow-list).
+ * Template changes, unpay and skip use `requireRestaurantOwner` instead.
+ */
+export const requireBillsAccess = [authenticate, requireRestaurantRole('owner', 'manager'), enforceModulePermissions];
 
 /** Any authenticated user with restaurantId (for GET /me). */
 export function requireRestaurantAuth(req, res, next) {

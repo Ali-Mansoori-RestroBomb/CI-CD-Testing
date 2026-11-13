@@ -1,6 +1,7 @@
 import Ingredient from '../../models/v2/Ingredient.js';
 import StockLog from '../../models/v2/StockLog.js';
 import Recipe from '../../models/v2/Recipe.js';
+import { sameUnit } from '../../utils/unitConvert.js';
 import { createIngredient } from '../../services/v2/stockLedger.service.js';
 import { assertRestaurantMatch } from './stock.controller.js';
 import { suggestHsn, isValidGstRate, isValidHsn, gstDefaultsEnabled } from '../../services/v2/gstDefaults.js';
@@ -147,9 +148,20 @@ export async function updateIngredient(req, res, next) {
     if (gst.error) return bad(res, gst.error);
 
     const existing = await Ingredient.findOne({ _id: req.params.ingredientId, restaurantId })
-      .select('cost')
+      .select('cost unit')
       .lean();
     if (!existing) return res.status(404).json({ error: 'Ingredient not found' });
+
+    // Every recipe line on this ingredient is a number in its stock unit (or in a
+    // unit converted into it). Changing kg → g or kg → piece re-reads all of them
+    // in the new unit, silently — 0.2 kg per dish becomes 0.2 g. Only a spelling
+    // change (kg → Kgs) is safe once a recipe uses the ingredient.
+    if (b.unit !== undefined && !sameUnit(existing.unit, String(b.unit).trim())) {
+      const usedBy = await Recipe.countDocuments({ restaurantId, 'lines.ingredientId': existing._id });
+      if (usedBy > 0) {
+        return bad(res, `This ingredient is used in ${usedBy} recipe${usedBy === 1 ? '' : 's'}, so its unit cannot change from ${existing.unit} — every recipe quantity would be misread. Create a new ingredient in the new unit instead.`);
+      }
+    }
 
     const set = {};
     for (const key of [

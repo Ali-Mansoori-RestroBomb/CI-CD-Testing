@@ -10,6 +10,7 @@ import Restaurant from '../models/Restaurant.js';
 import * as attendance from '../controllers/attendance.controller.js';
 import * as people from '../controllers/staffEmployment.controller.js';
 import * as adjustments from '../controllers/staffAdjustment.controller.js';
+import * as requests from '../controllers/hrRequests.controller.js';
 import * as payroll from '../controllers/payroll.controller.js';
 import * as kiosks from '../controllers/hrKiosk.controller.js';
 import * as selfMark from '../controllers/selfMark.controller.js';
@@ -61,6 +62,16 @@ router.get('/:restaurantId/hr/people', ...gate(...requireOwnerOrManager), people
 // wage — because the distinction is per-field, which a route gate cannot make.
 router.put('/:restaurantId/hr/people/:staffId', ...gate(...requireOwnerOrManager), people.upsertEmployment);
 
+// Staff-app leave/advance requests, decided from the dashboard. The same service
+// functions as the app's team routes; this is how an owner (who never opens the
+// staff app) decides when an outlet has no manager. Self-decide stays refused.
+router.get('/:restaurantId/hr/leave-requests', ...gate(...requireOwnerOrManager), requests.listLeave);
+router.post('/:restaurantId/hr/leave-requests/:id/approve', ...gate(...requireOwnerOrManager), validateObjectId('id'), requests.approveLeave);
+router.post('/:restaurantId/hr/leave-requests/:id/reject', ...gate(...requireOwnerOrManager), validateObjectId('id'), requests.rejectLeave);
+router.get('/:restaurantId/hr/advance-requests', ...gate(...requireOwnerOrManager), requests.listAdvance);
+router.post('/:restaurantId/hr/advance-requests/:id/approve', ...gate(...requireOwnerOrManager), validateObjectId('id'), requests.approveAdvance);
+router.post('/:restaurantId/hr/advance-requests/:id/reject', ...gate(...requireOwnerOrManager), validateObjectId('id'), requests.rejectAdvance);
+
 // Pay adjustments (C1). `moduleForPath` resolves `/hr/adjustments` to the `hr`
 // module because it keys off the FIRST path segment after the restaurant id —
 // no config change needed, and routeCoverage passes unaltered.
@@ -75,6 +86,7 @@ router.post('/:restaurantId/hr/adjustments/:id/approve', ...gate(...requireOwner
 router.post('/:restaurantId/hr/adjustments/:id/reject', ...gate(...requireOwner), validateObjectId('id'), adjustments.rejectAdjustment);
 router.post('/:restaurantId/hr/adjustments/:id/void', ...gate(...requireOwner), validateObjectId('id'), adjustments.voidAdjustment);
 router.post('/:restaurantId/hr/adjustments/:id/mark-paid', ...gate(...requireOwner), validateObjectId('id'), adjustments.markIncentivePaid);
+router.post('/:restaurantId/hr/adjustments/:id/mark-settled', ...gate(...requireOwner), validateObjectId('id'), adjustments.markPenaltySettled);
 
 /**
  * Payroll (C3). OWNER-ONLY, every route, INCLUDING THE READS.

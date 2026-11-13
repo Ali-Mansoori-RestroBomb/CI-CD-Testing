@@ -327,6 +327,25 @@ describe('OpsBuilder — sections (task-5)', () => {
     })));
   });
 
+  it('a section due-by time set in the builder is sent on save; a blank is sent as an empty string', async () => {
+    const user = userEvent.setup();
+    listOpsProcesses.mockResolvedValue({ processes: [{
+      ...PROCESS,
+      categories: DEFAULT_CATEGORIES.map((c) => (c.key === 'closing' ? { ...c, dueBy: '23:00' } : c)),
+    }] });
+    render(<OpsBuilder restaurantId="r1" />);
+    await screen.findByDisplayValue('Opening photo');
+    fireEvent.change(screen.getByLabelText('Section 1 due by'), { target: { value: '10:00' } });
+    await user.click(screen.getByRole('button', { name: /save daily operations/i }));
+    await waitFor(() => expect(updateOpsProcess).toHaveBeenCalledWith('r1', 'p1', expect.objectContaining({
+      categories: [
+        expect.objectContaining({ key: 'opening', dueBy: '10:00' }),
+        expect.objectContaining({ key: 'during', dueBy: '' }),
+        expect.objectContaining({ key: 'closing', dueBy: '23:00' }),
+      ],
+    })));
+  });
+
   it('adding a section in the builder and saving sends it with a generated key', async () => {
     const user = userEvent.setup();
     render(<OpsBuilder restaurantId="r1" />);
