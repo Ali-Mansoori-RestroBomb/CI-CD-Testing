@@ -1,5 +1,5 @@
 // client/src/pages/owner/voice/__tests__/posVoiceLogic.test.js
-import { describe, it } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import assert from 'node:assert/strict';
 import { isAffirmative, isNegative, resolveAddAction, variantFromSpeech, detectWake, numberFromSpeech, isVariantQuestion } from '../posVoiceLogic.js';
 import { parsePaymentMethod, settleTurn, resolveOfferFromSpeech, resolveCartLineByPhrase } from '../posVoiceLogic.js';
@@ -222,4 +222,29 @@ describe('resolveCartLineByPhrase', () => {
     assert.equal(resolveCartLineByPhrase(CART, 'noodles'), null);
     assert.equal(resolveCartLineByPhrase(CART, ''), null);
   });
+});
+
+it('recognizes custom phrase after Suno', () => {
+  expect(detectWake('suno ajay table 4', 'ajay')).toMatchObject({
+    wake: true,
+    rest: 'table 4',
+  });
+});
+
+it('recognizes custom phrase after Suniye', () => {
+  expect(detectWake('suniye ajay table 4', 'ajay')).toMatchObject({
+    wake: true,
+    rest: 'table 4',
+  });
+});
+
+it('recognizes custom phrase after Hey', () => {
+  expect(detectWake('hey ajay table 4', 'ajay')).toMatchObject({
+    wake: true,
+    rest: 'table 4',
+  });
+});
+
+it('continues recognizing Chotu', () => {
+  expect(detectWake('suno chotu', 'ajay').wake).toBe(true);
 });

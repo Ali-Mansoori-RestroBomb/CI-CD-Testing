@@ -190,6 +190,57 @@ export async function patchMe(req, res, next) {
     }
     if (req.body.settings && typeof req.body.settings === 'object') {
       const incoming = { ...req.body.settings };
+      // Custom wake-word configuration is owner-only.
+if (incoming.customWakeWord !== undefined) {
+  const existing = current.settings?.customWakeWord || {};
+  const requested = incoming.customWakeWord || {};
+
+  if (req.user?.role !== 'owner') {
+    const changed =
+      String(requested.phrase ?? existing.phrase ?? '').trim() !==
+        String(existing.phrase ?? '').trim() ||
+      Boolean(requested.enabled ?? existing.enabled) !==
+        Boolean(existing.enabled);
+
+    if (changed) {
+      return res.status(403).json({
+        error: 'Only the restaurant owner can configure the custom wake word.',
+      });
+    }
+
+    delete incoming.customWakeWord;
+  } else {
+    const phrase = String(requested.phrase ?? existing.phrase ?? '').trim();
+    const enabled = Boolean(requested.enabled ?? existing.enabled);
+    const phraseChanged =
+      phrase !== String(existing.phrase ?? '').trim();
+
+    if (phrase.length > 40) {
+      return res.status(400).json({
+        error: 'Wake phrase must be 40 characters or fewer.',
+      });
+    }
+
+    if (enabled && !phrase) {
+  return res.status(400).json({
+    error: 'Enter a wake phrase before enabling it.',
+  });
+}
+
+    incoming.customWakeWord = {
+      phrase,
+      enabled,
+      status: phraseChanged
+        ? 'pending'
+        : (existing.status || 'not_configured'),
+      modelUrl: phraseChanged ? '' : (existing.modelUrl || ''),
+      threshold: phraseChanged
+        ? 0.5
+        : (existing.threshold ?? 0.5),
+    };
+  }
+}
+
       /**
        * Payroll rules are NOT editable here.
        *
