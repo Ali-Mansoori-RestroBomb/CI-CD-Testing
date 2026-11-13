@@ -725,7 +725,7 @@ export async function getPublicMenu(req, res, next) {
   try {
     const { restaurantId } = req.params;
     const restaurant = await Restaurant.findById(restaurantId)
-      .select('name isSuspended plan.tier segment settings.deliveryEnabled settings.deliveryCharge settings.minOrderValue settings.gstRatePercent settings.charges settings.timezone settings.serviceSlots settings.takeawayEnabled settings.avgPrepMinutes settings.upsell.aggressiveness settings.upsell.maxSuggestionsPerOrder settings.upsell.enabled settings.upsell.surfaces settings.smartFeatures.upsell plan.featureOverrides.upsell settings.customerAnnouncement settings.operatingHours settings.zonePricing settings.pwaCustomerCapture settings.categoryOrder settings.selfOrderQr banners paymentConfig flags.offersOnMenu flags.compactMenuRows flags.categoryJumpBar flags.pwaOrderConfirm flags.pwaGeofence')
+      .select('name isSuspended plan.tier segment settings.deliveryEnabled settings.deliveryCharge settings.minOrderValue settings.gstRatePercent settings.charges settings.timezone settings.serviceSlots settings.takeawayEnabled settings.avgPrepMinutes settings.upsell.aggressiveness settings.upsell.maxSuggestionsPerOrder settings.upsell.enabled settings.upsell.surfaces settings.smartFeatures.upsell plan.featureOverrides.upsell settings.customerAnnouncement settings.operatingHours settings.zonePricing settings.pwaCustomerCapture settings.categoryOrder settings.hideUnavailableOnApp settings.selfOrderQr banners paymentConfig flags.offersOnMenu flags.compactMenuRows flags.categoryJumpBar flags.pwaOrderConfirm flags.pwaGeofence')
       .lean();
     if (!restaurant) {
       return res.status(404).json({ error: 'Restaurant not found' });
@@ -839,9 +839,17 @@ export async function getPublicMenu(req, res, next) {
     // always applied fresh on each request. A newly-activated or expired override will show up
     // within at most 60 seconds (the override resolver's TTL), which is the spec's requirement.
     const priceOverrides = await getActivePriceOverrides(restaurantId);
+    // A dish the outlet has switched off is hidden outright when they ask for
+    // that (settings.hideUnavailableOnApp) — done HERE rather than in the app so
+    // the list, the search, the category tabs, the combo builder and the
+    // recommendations cannot disagree, and so an invisible dish cannot be
+    // ordered either. Slot-limited dishes are untouched: see the model note.
+    const visibleItems = restaurant.settings?.hideUnavailableOnApp === true
+      ? itemsWithSlotInfo.filter((i) => i.isAvailable !== false)
+      : itemsWithSlotInfo;
     const itemsOut = priceOverrides.size === 0
-      ? itemsWithSlotInfo
-      : itemsWithSlotInfo.map((item) => {
+      ? visibleItems
+      : visibleItems.map((item) => {
           const override = priceOverrides.get(String(item._id));
           return override !== undefined ? { ...item, offerPrice: override } : item;
         });

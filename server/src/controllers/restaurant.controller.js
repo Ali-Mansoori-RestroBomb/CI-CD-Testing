@@ -299,6 +299,14 @@ export async function patchMe(req, res, next) {
         }
         incoming.paperWidth = w;
       }
+      // This settings block has no whitelist (see the payroll note above), so a
+      // non-boolean would reach mongoose and be CAST: the string "false" is
+      // truthy and would switch dishes off the menu. Drop anything that is not
+      // already a boolean rather than let that happen silently.
+      if (incoming.hideUnavailableOnApp !== undefined
+        && typeof incoming.hideUnavailableOnApp !== 'boolean') {
+        delete incoming.hideUnavailableOnApp;
+      }
       if (incoming.billPrint && typeof incoming.billPrint === 'object') {
         const out = {};
         if (typeof incoming.billPrint.skipForAppOrders === 'boolean') {

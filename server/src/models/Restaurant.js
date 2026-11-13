@@ -636,6 +636,32 @@ const RestaurantSchema = new Schema(
        * deliberately NOT covered: that customer is standing at the counter and
        * expects the slip in their hand.
        */
+      /**
+       * Whether a dish the outlet has switched OFF is still shown to customers.
+       *
+       * Default false keeps today's behaviour: the app lists it greyed out with
+       * an "Unavailable" badge, so a regular knows the dish exists and is simply
+       * sold out. A cafe with whole categories switched off wants the opposite —
+       * La Tinns had five categories entirely unavailable (2026-11-13), which
+       * read as a broken menu rather than a sold-out one.
+       *
+       * Applied server-side so every customer surface agrees at once: list,
+       * search, category tabs, combo builder and the recommendations. A dish
+       * nobody can see is also a dish nobody can order.
+       *
+       * Only `isAvailable === false` (switched off / sold out). A dish outside
+       * its service slot still shows with its "from 8 AM" badge — that one is
+       * about WHEN, and hiding it would just puzzle a customer at breakfast.
+       */
+      hideUnavailableOnApp: { type: Boolean, default: false },
+      /**
+       * Print a slip to the kitchen when a seating moves to another table.
+       *
+       * Off by default — an outlet that has never asked should not suddenly get
+       * a new slip per transfer. It lists the dishes already ordered and says
+       * plainly not to cook them again (buildEscPosTableTransfer).
+       */
+      printTableTransfer: { type: Boolean, default: false },
       billPrint: {
         skipForAppOrders: { type: Boolean, default: false },
       },
