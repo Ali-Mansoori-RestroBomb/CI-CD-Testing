@@ -51,3 +51,8 @@ sling-agentic-module/.hypothesis/
 
 # Rollback snapshots written by the inventory backfills before --apply
 server/backfill-snapshots/
+
+# Chotu local signing credentials
+/chotu-android/keystore.properties
+/chotu-android/*.keystore
+/chotu-android/*.jks
