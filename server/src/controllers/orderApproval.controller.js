@@ -14,6 +14,7 @@
 import Order from '../models/Order.js';
 import Restaurant from '../models/Restaurant.js';
 import { printOrderReceipt, PRINT_RESTAURANT_FIELDS } from '../services/printer.service.js';
+import { shouldSkipAppBill } from '../utils/intake.js';
 import { printOrderKOT } from '../services/kot.service.js';
 import { sendPushForNewOrder } from '../services/push.service.js';
 import { routeOrderRestore } from '../services/v2/stockRouter.js';
@@ -89,7 +90,10 @@ export async function approveOrder(req, res, next) {
     sendPushForNewOrder(restaurantId, order).catch((err) =>
       console.error('[push] New-order notification failed:', err.message)
     );
-    await printOrderReceipt(order, restaurant);
+    // An outlet that holds app orders for approval prints the bill HERE, not at
+    // punch — which is exactly how La Tinns kept getting bills with
+    // skipForAppOrders on (2026-11-13). Same rule, one source.
+    if (!shouldSkipAppBill(order, restaurant)) await printOrderReceipt(order, restaurant);
     await printOrderKOT(order, restaurant, { triggeredBy: 'auto-punch' });
 
     return res.json(order);

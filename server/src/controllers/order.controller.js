@@ -28,14 +28,8 @@ import {
 } from '../services/printer.service.js';
 import { TENDER_METHODS } from '../utils/paymentTender.js';
 import { isValidPhone, isValidCustomerName } from '../utils/phone.js';
-import { resolveIntake } from '../utils/intake.js';
+import { resolveIntake, shouldSkipAppBill } from '../utils/intake.js';
 
-/**
- * The intakes that mean "the customer placed this in the app themselves".
- * Deliberately excludes 'kiosk' (that customer is at the counter waiting for the
- * slip) and 'pos' (staff punched it). See settings.billPrint.skipForAppOrders.
- */
-const APP_INTAKES = ['self_qr', 'qr_dinein', 'online'];
 import { autoPresetCharges } from '../utils/presetCharges.js';
 import { printOrderKOT, buildEscPosKOT } from '../services/kot.service.js';
 import { BILL_KEY } from '../utils/printerRoles.js';
@@ -971,9 +965,7 @@ export async function createOrder(req, res, next) {
           // picks up. Off by default — nothing changes for an outlet that has
           // not asked. Kiosk is NOT an app order here: that customer is at the
           // counter waiting for the slip.
-          const skipAppBill = restaurant.settings?.billPrint?.skipForAppOrders === true
-            && APP_INTAKES.includes(intake);
-          if (!skipAppBill) await printOrderReceipt(order, restaurant);
+          if (!shouldSkipAppBill(order, restaurant)) await printOrderReceipt(order, restaurant);
           await printOrderKOT(order, restaurant, { triggeredBy: 'auto-punch' });
         }
       } catch (bgErr) {

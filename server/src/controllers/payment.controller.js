@@ -17,6 +17,7 @@ import {
 } from '../services/payment.service.js';
 import { printOrderReceipt, PRINT_RESTAURANT_FIELDS } from '../services/printer.service.js';
 import { printOrderKOT } from '../services/kot.service.js';
+import { shouldSkipAppBill } from '../utils/intake.js';
 import { sendPushForNewOrder } from '../services/push.service.js';
 import { hasPlanFeature } from '../config/plans.js';
 import { computeSessionBill } from '../services/sessionBill.service.js';
@@ -81,7 +82,9 @@ async function runPunchEffects(order, restaurantId, io) {
     sendPushForNewOrder(restaurantId, order).catch((err) => console.error('[push] New-order notification failed:', err?.message));
   });
   if (restaurant) {
-    await step('receipt', () => printOrderReceipt(order, restaurant));
+    // Prepaid app orders reach the kitchen through here. Same rule as punch and
+    // approve: the customer already has the bill on their phone.
+    if (!shouldSkipAppBill(order, restaurant)) await step('receipt', () => printOrderReceipt(order, restaurant));
     await step('kot', () => printOrderKOT(order, restaurant, { triggeredBy: 'auto-punch' }));
     await step('save kotPrints', () => order.save());
   }
