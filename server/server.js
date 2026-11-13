@@ -14,6 +14,7 @@ import connectDB from './src/config/db.js';
 import { bootWhatsapp } from './src/services/whatsapp/boot.js';
 import { sessionManager } from './src/services/whatsapp/sessionManager.js';
 import { startChotuInbound } from './src/services/chotu/inboundListener.js';
+import { assertDarkWeekSane } from './src/services/chotu/darkWeek.js';
 import app from './src/app.js';
 import { attachOrderSocket } from './src/sockets/order.socket.js';
 import { attachFinderSocket } from './src/sockets/finder.socket.js';
@@ -138,6 +139,11 @@ connectDB().then(() => {
     // `flags.chotuNotes`, so subscribing everywhere costs nothing.
     startChotuInbound();
     console.log('[chotu] inbound listener attached');
+    // B11 (#229): a typo'd CHOTU_DARK_WEEK_TO fails OPEN — every message would
+    // go to its real recipient with no symptom until somebody's owner gets a
+    // WhatsApp. Refuse the start instead.
+    const darkWeekTo = assertDarkWeekSane();
+    if (darkWeekTo) console.log(`[chotu] DARK WEEK: every Chotu message goes to ${darkWeekTo}`);
   }
   // Chotu's ask/re-ask tick. It follows the cron gate EXCEPT against the dev
   // database: DISABLE_CRONS exists to stop a laptop double-firing against prod,

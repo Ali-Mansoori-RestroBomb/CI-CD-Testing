@@ -1,10 +1,13 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { useLocation } from 'react-router-dom';
 import { fetchFloorSignals, fetchUpsellRoi, speakLine } from '../../api/brain.js';
 import { playB64 } from '../../services/slingSpeaker.js';
 import { useSocket } from '../../hooks/useSocket.js';
 import { useSlingCoachStore } from '../../store/slingCoachStore.js';
 import { useRestaurant } from '../../context/RestaurantContext.jsx';
 import Chotu from '../chotu/Chotu.jsx';
+import { useChotuFollower } from '../chotu/useChotuFollower.js';
+import BrainAskInline from '../brain/BrainAskInline.jsx';
 import { useAuthStore } from '../../store/authStore.js';
 import { readyNoticeForViewer, READY_NOTICE_EVENT } from './globalVoiceDecision.js';
 
@@ -91,6 +94,18 @@ export default function SlingBubble({ restaurantId }) {
   const speakTimerRef = useRef(null); // debounce so rapid changes collapse to the settled line
   const [flash, setFlash] = useState(null);  // ephemeral live-event line (reacts instantly)
   const [pos, setPos] = useState(null);      // null = default bottom-right; else {left, top} of the PILL
+  // B6.2 (#213). Every rule below is gated on `chotuFace`: a store without
+  // Chotu gets the bubble it has always had, unchanged.
+  const { pathname } = useLocation();
+  const follower = useChotuFollower({ enabled: chotuFace, pathname, cartOpen: !!coach });
+  // The remembered drag position wins over the session one, once, on arrival.
+  const restoredPos = useRef(false);
+  useEffect(() => {
+    if (!chotuFace || restoredPos.current || !follower.pos) return;
+    restoredPos.current = true;
+    setPos(follower.pos);
+  }, [chotuFace, follower.pos]);
+  const [askOpen, setAskOpen] = useState(false);
   const [beat, setBeat] = useState(0);       // ticks every few seconds → rotates peek / feels alive
   const dragRef = useRef(null);
   const movedRef = useRef(false);
@@ -253,9 +268,16 @@ export default function SlingBubble({ restaurantId }) {
       const top = clamp(ev.clientY - offY, 6, window.innerHeight - el.offsetHeight - 6);
       setPos({ left, top });
     };
-    const up = () => {
+    const up = (ev) => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
+      // Moved on purpose: remember it. A follower you had to move once is one
+      // you would have to move every day otherwise.
+      if (chotuFace && movedRef.current) {
+        const left = clamp(ev.clientX - offX, 6, window.innerWidth - el.offsetWidth - 6);
+        const top = clamp(ev.clientY - offY, 6, window.innerHeight - el.offsetHeight - 6);
+        follower.savePos({ left, top });
+      }
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
@@ -293,7 +315,11 @@ export default function SlingBubble({ restaurantId }) {
     // cannot express). Once dragged it is pinned by left/top and must NOT also carry
     // a `bottom`, or the two together stretch it.
     const posStyle = pos ? { left: pos.left, top: pos.top } : { right: 20 };
-    const expanded = talk || hover;              // resting = just the orb; pops open to reveal the message
+    // Resting = just the orb; it pops open to reveal a message. With Chotu on,
+    // the once-per-screen peek (B6.2) also opens it — and `quiet` shuts every
+    // one of those paths on POS and the KDS, and while a cart is open, where
+    // the character is an orb and nothing else.
+    const expanded = follower.quiet ? false : (talk || hover || follower.peeking);
     const unread = signals.length + (coach ? coach.suggestions.length : 0);
     return (
       <div
@@ -310,7 +336,11 @@ export default function SlingBubble({ restaurantId }) {
           borderRadius: expanded ? 22 : 30, padding: expanded ? '8px 15px 8px 6px' : 6,
           color: SL.ink, boxShadow: '0 10px 30px -8px rgba(0,0,0,.5)', cursor: 'grab', userSelect: 'none',
           touchAction: 'none', maxWidth: expanded ? 340 : 60,
-          transition: 'gap .25s ease, padding .25s ease, max-width .3s cubic-bezier(.2,1.2,.3,1), border-color .3s, border-radius .25s',
+          // Tucked (B6.2): mostly off the edge and faded, so a character never
+          // sits over the field somebody is filling in.
+          transform: follower.tucked ? 'translateX(38%)' : 'none',
+          opacity: follower.tucked ? 0.45 : 1,
+          transition: 'gap .25s ease, padding .25s ease, max-width .3s cubic-bezier(.2,1.2,.3,1), border-color .3s, border-radius .25s, transform .3s ease, opacity .3s ease',
         }}
       >
         {ring}
@@ -391,9 +421,30 @@ export default function SlingBubble({ restaurantId }) {
           style={{ background: 'none', border: 0, color: speakOn ? SL.acc2 : SL.ink2, cursor: 'pointer', fontSize: 15, marginLeft: 6, lineHeight: 1 }}>
           {speakOn ? '🔊' : '🔇'}
         </button>}
+        {/* B6.2 (#213): the mini chat, wired to the same Ask the notebook uses.
+            Chotu stores only — elsewhere the console is the signals it always was. */}
+        {chotuFace && (
+          <button
+            onClick={() => setAskOpen((v) => !v)}
+            aria-label={askOpen ? 'Signals dikhao' : 'Chotu se poocho'}
+            aria-pressed={askOpen}
+            style={{ background: 'none', border: 0, color: askOpen ? SL.acc2 : SL.ink2, cursor: 'pointer',
+              fontFamily: 'monospace', fontSize: 10, letterSpacing: '.1em', marginLeft: 6 }}
+          >POOCHO</button>
+        )}
         <button onClick={() => setOpen(false)} aria-label="Minimise" style={{ background: 'none', border: 0, color: SL.ink2, cursor: 'pointer', fontSize: 18, marginLeft: 4, lineHeight: 1 }}>–</button>
       </div>
-      <div style={{ padding: 8, display: 'flex', flexDirection: 'column', gap: 7, maxHeight: 320, overflowY: 'auto' }}>
+      {chotuFace && askOpen && (
+        <div style={{ padding: 8, height: 300 }}>
+          {/* The screen is the context: asking "aaj kitna hua?" on the reports
+              page means something different from asking it on the menu. */}
+          <p style={{ fontFamily: 'monospace', fontSize: 9.5, letterSpacing: '.1em', color: SL.ink2, margin: '0 0 6px 2px' }}>
+            {pathname}
+          </p>
+          <BrainAskInline restaurantId={restaurantId} screen={pathname} />
+        </div>
+      )}
+      <div hidden={chotuFace && askOpen} style={{ padding: 8, display: 'flex', flexDirection: 'column', gap: 7, maxHeight: 320, overflowY: 'auto' }}>
         {flash && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, background: `${SL.acc}1c`, border: `1px solid ${SL.acc}44`,
             borderRadius: 11, padding: '9px 12px', fontSize: 13, fontWeight: 600 }}>

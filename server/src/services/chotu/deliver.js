@@ -42,6 +42,7 @@ import { localParts } from './clock.js';
 import { effectiveStatus } from './notes.service.js';
 import { noteToItem, buildPeople, buildHistory, firstOutletId } from './deliverPlan.js';
 import { runSources } from './sources/runner.js';
+import { routeForDarkWeek } from './darkWeek.js';
 
 /** B4.1 retakes a claim after 15 min; stop starting sends well before that. */
 export const SEND_BUDGET_MS = 10 * 60e3;
@@ -293,11 +294,16 @@ export async function deliverSlot({ slot, runs = [], now = new Date() }, deps = 
       if (!composed) { record({ ...base, restaurantId, noteIds: ids, outcome: 'nothing_to_send', reason: 'read_while_composing' }); continue; }
       if (!gate(person, items).ok) { record({ ...base, restaurantId, noteIds: ids, outcome: 'trial_owner_only', reason: 'trial_owner_only' }); continue; }
 
-      const res = await send({
+      // B11 (#229): while the dark week runs, every message goes to the one
+      // number instead, labelled with who it was for. Off, this is a no-op.
+      const res = await send(routeForDarkWeek({
         instanceKey: PLATFORM_INSTANCE_KEY, restaurantId, to: person.phone, kind: 'text',
         payload: { text: composed.text },
         ...(nightPassesQuiet(person, restaurantId) ? { allowQuietHours: true } : {}),
-      });
+      }, {
+        role: person.role,
+        restaurantName: outlets.get(String(restaurantId))?.name,
+      }, { log }));
       const status = ['sent', 'blocked', 'failed'].includes(res?.status) ? res.status : 'failed';
       if (status === 'sent') {
         // The moment it went, not the tick: the gateway's jitter can be 45 s a message.

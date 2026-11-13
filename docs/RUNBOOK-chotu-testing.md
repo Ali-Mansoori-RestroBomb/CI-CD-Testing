@@ -428,6 +428,95 @@ existed on Brain; all that changed is that the notebook can now reach it.
 
 ---
 
+## 10. The follower (#213)
+
+The character on every owner page. Its rules are mostly about staying quiet:
+
+| | |
+|---|---|
+| **Peek** | once per screen VISIT, eight seconds, then back to the orb. Not a timer that rotates forever — being read once is the goal, not looking alive |
+| **Tuck** | slides to the edge and fades while somebody is scrolling or typing, and comes back 1.2 s after they stop |
+| **Never** | on POS (`/pos`, `/qsr-pos`, `/take-order`, `/spot-map`), on the KDS (`/kitchen`, `/pickup-board`), or while a cart is open ANYWHERE |
+| **Position** | wherever you drag it is where it stays, across reloads and across screens |
+| **Mini chat** | "POOCHO" in the console header opens the same Ask the notebook uses |
+
+```bash
+cd client && npx vitest run src/components/chotu/__tests__/chotuFollower.test.jsx \
+  src/components/sling/__tests__/slingBubbleFollower.test.jsx
+```
+
+**A peek suppressed by a cart does not come back when the cart closes.** The moment it was for has
+passed, and a character popping out the instant an order is settled is exactly the jump-scare the
+rule exists to prevent. (The first version got this wrong; the test caught it.)
+
+**The mini chat's `screen`, precisely.** It gives each screen its own conversation — ask on
+Reports and follow up there and the thread holds; walk to Menu and you start fresh instead of
+continuing a conversation about numbers. It does **not** tell the model which screen you are
+standing on: that needs a field on `POST /brain/ask` and a matching one in the Python agent, and
+neither exists. The separation is real; the awareness is not.
+
+Everything above is gated on `flags.chotuNotes`. A store without Chotu gets the bubble it has
+always had, on every screen, unchanged.
+
+---
+
+## 11. The dark week (#229) — what is built, and what only you can run
+
+**#229 is not code.** It is seven days of Chotu running against Sip & Kush on `restrobomb_test`
+with WhatsApp going to one phone, and then fixing what that week finds. What is built here is the
+apparatus that makes it safe to start and possible to judge.
+
+### The safety valve
+
+```bash
+CHOTU_DARK_WEEK_TO="+91 9XXXXXXXXX" USE_DEV_DB=1 DISABLE_CRONS= node server.js
+```
+
+While that is set, **every** Chotu message — notes and inbound replies both — goes to that one
+number instead, with a line on top naming who it was really for and the number it would have gone
+to:
+
+```
+[DARK WEEK — Sip & Kush · owner · to 919876543210]
+Aaj 7 party bina khaye chali gayi — takreeban ₹8,400 ka nuksan.
+```
+
+Three things about it worth knowing:
+
+- **It does not touch the gateway.** The same gateway carries e-bills to customers; a redirect
+  that caught those would send a stranger's bill to your phone. Only Chotu's own send path asks.
+- **It silences nothing.** A held message teaches nothing. The point is to read what would have
+  gone out, in the order it would have gone, at the hour it would have gone.
+- **A typo refuses the start.** `CHOTU_DARK_WEEK_TO=true` would otherwise fail *open* — every
+  message to its real recipient, with no symptom until somebody's owner gets a WhatsApp. The
+  server now throws on anything that is not a phone number.
+
+### Judging it
+
+```bash
+USE_DEV_DB=1 node src/scripts/chotu-dark-week-check.js --store "Sip" --days 7
+```
+
+Read-only, and it exits non-zero when the week has not passed, so it can be a cron. It measures
+exactly the ticket's three conditions:
+
+| | How |
+|---|---|
+| zero wrong numbers | every note body run back through the composer's own digit guard against its `facts` |
+| zero cap breaches | what actually LEFT, per number per day, from `WhatsappSendLog` — not what the planner intended |
+| every day scored | a `ChotuDay` with an integer score for each business day, plus how many you answered 1-5 |
+
+**Run it daily, not once at the end.** A wrong number on day two is worth knowing on day two.
+
+### What is still yours
+
+Starting it, carrying the phone for seven days, and judging whether the notes were worth reading
+— which no script measures. The gate is "zero wrong numbers, zero cap breaches, every day
+scored"; everything above gets you a yes or a no on all three, and nothing above tells you
+whether Chotu was any good.
+
+---
+
 ## What cannot be tested without the hardware
 
 Everything above proves the server decides correctly. None of it proves Chotu is usable in a

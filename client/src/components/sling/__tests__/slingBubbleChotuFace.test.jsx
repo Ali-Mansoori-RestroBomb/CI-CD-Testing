@@ -9,6 +9,9 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, act, cleanup } from '@testing-library/react';
+// The bubble reads the current route now (B6.2, #213): the once-per-screen peek
+// and the POS/KDS silence are both decided by the pathname.
+import { MemoryRouter } from 'react-router-dom';
 
 let mockRestaurant = null;
 let mockCoach = null;
@@ -39,9 +42,13 @@ const store = ({ flag, tier = 'growth' }) => ({
   plan: { tier, isActive: true },
 });
 
-const draw = async () => {
+const draw = async (route = '/dashboard') => {
   let container;
-  await act(async () => { ({ container } = render(<SlingBubble restaurantId="r1" />)); });
+  await act(async () => {
+    ({ container } = render(
+      <MemoryRouter initialEntries={[route]}><SlingBubble restaurantId="r1" /></MemoryRouter>,
+    ));
+  });
   return container;
 };
 
