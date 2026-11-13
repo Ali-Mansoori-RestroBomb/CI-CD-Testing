@@ -57,10 +57,11 @@ export async function requireCancelPassword(req, res, next) {
       });
     }
 
-    // Never let it travel further than this check — the body is logged and
-    // echoed in places a password has no business reaching.
-    if (req.body && 'password' in req.body) delete req.body.password;
-
+    // The password deliberately stays on the body. cancelOrder has its own,
+    // older gate for SETTLED orders that reads req.body.password, and stripping
+    // it here made every settled cancel fail with "Password required" at any
+    // outlet that switched this lock on. Two gates now check the same field:
+    // this one for every cancel, that one for settled orders specifically.
     return next();
   } catch (err) {
     return next(err);

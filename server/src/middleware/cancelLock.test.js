@@ -92,8 +92,10 @@ describe('requireCancelPassword — password checking', () => {
 
     const good = await callWith('correct-horse');
     assert.equal(good.passed, true);
-    // The password must not travel on into the handler, which logs its body.
-    assert.equal('password' in good.r.body, false, 'password stripped before the controller sees it');
+    // It must still reach cancelOrder: that handler has its own older gate for
+    // SETTLED orders reading req.body.password, and stripping it here made every
+    // settled cancel fail with "Password required".
+    assert.equal(good.r.body.password, 'correct-horse', 'password left intact for the settled-order gate');
 
     Restaurant.findById = origFind;
     Staff.findById = origStaff;
