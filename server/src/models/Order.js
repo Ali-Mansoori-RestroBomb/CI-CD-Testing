@@ -407,6 +407,15 @@ const OrderSchema = new Schema(
             name: { type: String },
             quantity: { type: Number },
             variantLabel: { type: String },
+            /**
+             * The KEY, not just the label. printableVariant decides whether a
+             * variant prints by key (AC / non_ac are a seating zone and must
+             * never reach a ticket); a snapshot carrying only the label makes
+             * that undecidable. This schema is strict, so leaving it out
+             * stripped the key on save and every REPRINT — which replays this
+             * snapshot, not order.items — printed "AC" again.
+             */
+            variantKey: { type: String },
             modifiers: [String],
             specialInstructions: { type: String },
             stationName: { type: String },

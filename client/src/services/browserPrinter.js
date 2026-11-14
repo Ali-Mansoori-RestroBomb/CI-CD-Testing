@@ -7,6 +7,7 @@ import { createElement } from 'react';
 import { mergeBillLines } from './billLines.js';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { QRCodeSVG } from 'qrcode.react';
+import { printableVariant } from './printableVariant.js';
 
 /**
  * Restaurant logo for the top of a printed bill.
@@ -218,7 +219,8 @@ export function printOrderReceiptViaBrowser(order, restaurant, type = 'order') {
       const q = Number(item.quantity) || 0;
       const p = Number(item.price) || 0;
       totalQty += q;
-      const nm = item.variantLabel ? `${item.name} (${item.variantLabel})` : item.name;
+      const vl = printableVariant(item);
+      const nm = vl ? `${item.name} (${vl})` : item.name;
       const mods = (item.selectedModifiers || []).map((m) => m.label).filter(Boolean);
       return `<div class="row"><span>${q}× ${escapeHtml(nm)}</span><span>${formatMoney(q * p, currency)}</span></div>`
         + (mods.length ? `<div class="muted" style="padding-left:10px">${escapeHtml(mods.join(', '))}</div>` : '')
@@ -289,7 +291,8 @@ export function printInvoiceViaBrowser(bill, restaurant) {
       const q = Number(item.quantity) || 0;
       const p = Number(item.price) || 0;
       totalQty += q;
-      const nm = item.variantLabel ? `${item.name} (${item.variantLabel})` : item.name;
+      const vl = printableVariant(item);
+      const nm = vl ? `${item.name} (${vl})` : item.name;
       const mods = (item.selectedModifiers || []).map((m) => m.label).filter(Boolean);
       return `<div class="row"><span>${q}× ${escapeHtml(nm)}</span><span>${formatMoney(q * p, currency)}</span></div>`
         + (mods.length ? `<div class="muted" style="padding-left:10px">${escapeHtml(mods.join(', '))}</div>` : '')

@@ -1,5 +1,6 @@
 import PDFDocument from 'pdfkit';
 import { isItemVoided, mergeBillLines } from './sessionBill.service.js';
+import { printableVariant } from './printer.service.js';
 
 const SAC_CODE = '9963'; // Restaurant service
 
@@ -145,7 +146,8 @@ export function generateInvoicePdf({
     const rate = item.price || 0;
     const amount = qty * rate;
     itemsRunningTotal += amount;
-    const itemDisplayName = item.variantLabel ? `${item.name || 'Item'} (${item.variantLabel})` : (item.name || 'Item');
+    const pdfVariant = printableVariant(item);
+    const itemDisplayName = pdfVariant ? `${item.name || 'Item'} (${pdfVariant})` : (item.name || 'Item');
     const rowH = 20;
     if (zebra) { doc.rect(M, ty, RIGHT - M, rowH).fill(ZEBRA); }
     zebra = !zebra;
