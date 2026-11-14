@@ -1,5 +1,6 @@
 import axios from './axiosInstance.js';
 import { getDeviceId } from '../services/offlineDevice.js';
+import { stopRingForRef } from '../services/ringAlert.js';
 
 export async function markItemsServed(restaurantId, entries) {
   const { data } = await axios.post(`/restaurants/${restaurantId}/orders/mark-items-served`, { entries });
@@ -53,9 +54,16 @@ export async function cancelOrder(restaurantId, orderId, { reason = '', password
 
 /**
  * Approve a pending_approval order. Returns { order }.
+ *
+ * Silences the bell for THIS order. The ring exists so staff notice a customer's
+ * app order and accept or reject it, so accepting it is answering it — the
+ * alternative is a captain who has just tapped Accept hunting for a notification
+ * to stop the noise. Done here rather than in the three screens that approve
+ * (OrdersPage, OrderDetailDrawer, PendingApprovalBar) so a fourth cannot forget.
  */
 export async function approveOrder(restaurantId, orderId) {
   const { data } = await axios.patch(`/restaurants/${restaurantId}/orders/${orderId}/approve`, {});
+  stopRingForRef(orderId);
   return data;
 }
 
@@ -66,6 +74,8 @@ export async function approveOrder(restaurantId, orderId) {
  */
 export async function rejectOrder(restaurantId, orderId, reason) {
   const { data } = await axios.patch(`/restaurants/${restaurantId}/orders/${orderId}/reject`, { captainNote: reason });
+  // Rejecting is answering the bell too — see approveOrder.
+  stopRingForRef(orderId);
   return data;
 }
 

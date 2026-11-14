@@ -82,3 +82,47 @@ describe('ringAlert', () => {
     expect(() => startRing({ id: 'n1' })).not.toThrow();
   });
 });
+
+/**
+ * Answering the order stops its bell.
+ *
+ * The bell's whole purpose is "a customer order is waiting, accept or reject
+ * it". Accepting IS the answer, so the noise must stop then — not only when
+ * someone separately marks a notification read.
+ */
+describe('stopRingForRef — accepting the order silences its bell', () => {
+  it('stops the ring that belongs to this order', async () => {
+    const { startRing, isRinging, stopRingForRef } = await load();
+    startRing({ id: 'n1', ref: 'order-1' });
+    expect(isRinging()).toBe(true);
+    expect(stopRingForRef('order-1')).toBe(true);
+    expect(isRinging()).toBe(false);
+  });
+
+  it('leaves a bell that is about a DIFFERENT order ringing', async () => {
+    // Two orders waiting; dealing with one must not hide the other.
+    const { startRing, isRinging, stopRingForRef } = await load();
+    startRing({ id: 'n2', ref: 'order-2' });
+    expect(stopRingForRef('order-1')).toBe(false);
+    expect(isRinging()).toBe(true);
+  });
+
+  it('compares ids as strings, so an ObjectId works', async () => {
+    const { startRing, isRinging, stopRingForRef } = await load();
+    startRing({ id: 'n3', ref: '6af72a8dcc40cbe108d3da9f' });
+    expect(stopRingForRef({ toString: () => '6af72a8dcc40cbe108d3da9f' })).toBe(true);
+    expect(isRinging()).toBe(false);
+  });
+
+  it('is a no-op when nothing is ringing', async () => {
+    const { stopRingForRef } = await load();
+    expect(stopRingForRef('order-1')).toBe(false);
+  });
+
+  it('is a no-op for a ring started without a ref', async () => {
+    const { startRing, isRinging, stopRingForRef } = await load();
+    startRing({ id: 'n4' });
+    expect(stopRingForRef('order-1')).toBe(false);
+    expect(isRinging()).toBe(true);
+  });
+});

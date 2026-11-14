@@ -106,7 +106,7 @@ export function useNotifications(restaurantId) {
         // chime during service. Off by default; only a type the owner has
         // switched on rings (NOTIFICATION_DEFAULTS).
         if (typeConfig?.ring === true) {
-          startRing({ id: doc._id, volume: typeConfig?.volume ?? 1 });
+          startRing({ id: doc._id, ref: doc.refId, volume: typeConfig?.volume ?? 1 });
         } else {
           playTone(typeConfig?.tone ?? 'soft', { volume: typeConfig?.volume ?? 0.7 });
         }

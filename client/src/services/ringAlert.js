@@ -30,6 +30,16 @@ let audio = null;
 let stopTimer = null;
 /** Which notification the current ring belongs to, so a later stop can be precise. */
 let ringingFor = null;
+/**
+ * What the ring is ABOUT — the notification's refId, i.e. the order.
+ *
+ * The bell exists so staff accept or reject a customer's order. Answering it IS
+ * accepting or rejecting; a captain who has just tapped Accept must not have to
+ * hunt for the notification to make the noise stop. Keyed by the order rather
+ * than by "whatever is ringing" so that accepting one order leaves a second,
+ * newer order still ringing for attention.
+ */
+let ringingRef = null;
 
 function ensureAudio(src) {
   if (!audio) {
@@ -44,18 +54,20 @@ function ensureAudio(src) {
 /**
  * Start ringing, or restart if already ringing.
  *
- * @param {{ id?: string, src?: string, maxMs?: number, volume?: number }} [opts]
- *   id — the notification this ring belongs to; pass the same id to stopRing to
- *        avoid a stale stop silencing a newer order's bell.
+ * @param {{ id?: string, ref?: string, src?: string, maxMs?: number, volume?: number }} [opts]
+ *   id  — the notification this ring belongs to; pass the same id to stopRing to
+ *         avoid a stale stop silencing a newer order's bell.
+ *   ref — what it is about (the order id), for stopRingForRef.
  * @returns {boolean} whether playback was started (a browser may refuse audio
  *   until the page has been interacted with — see useAudioUnlock).
  */
-export function startRing({ id = null, src = RING_SRC, maxMs = DEFAULT_MAX_MS, volume = 1 } = {}) {
+export function startRing({ id = null, ref = null, src = RING_SRC, maxMs = DEFAULT_MAX_MS, volume = 1 } = {}) {
   try {
     const el = ensureAudio(src);
     el.volume = Math.min(1, Math.max(0, Number(volume) || 1));
     el.currentTime = 0;
     ringingFor = id;
+    ringingRef = ref == null ? null : String(ref);
     // play() rejects when the tab has never been interacted with. Swallowed: a
     // silent failure here must not break the notification itself, which is still
     // shown on screen.
@@ -81,6 +93,7 @@ export function stopRing({ id } = {}) {
   clearTimeout(stopTimer);
   stopTimer = null;
   ringingFor = null;
+  ringingRef = null;
   if (!audio) return;
   try {
     audio.pause();
@@ -96,4 +109,21 @@ export function isRinging() {
 /** The notification the current ring belongs to, or null. */
 export function ringingNotificationId() {
   return ringingFor;
+}
+
+/**
+ * Stop the bell that is ringing ABOUT this thing — an order that has just been
+ * accepted or rejected.
+ *
+ * A no-op when the current ring is about something else, which is the point:
+ * dealing with one order must not silence a bell still asking about another.
+ *
+ * @param {string} refId  the order id
+ * @returns {boolean} whether a ring was stopped
+ */
+export function stopRingForRef(refId) {
+  if (refId == null || ringingRef == null) return false;
+  if (String(refId) !== ringingRef) return false;
+  stopRing();
+  return true;
 }
