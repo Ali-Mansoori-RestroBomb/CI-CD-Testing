@@ -1,4 +1,4 @@
-import { bufDoubleHeight, bufInverse, queuePrintJob, receiptCols } from './printer.service.js';
+import { bufDoubleHeight, bufInverse, queuePrintJob, receiptCols , printableVariant } from './printer.service.js';
 import MenuItem from '../models/MenuItem.js';
 import { splitKotByPrinter, applyKotCopies } from '../utils/kotRouting.js';
 import { areaPrintersFor } from '../utils/areaPrinters.js';
@@ -36,6 +36,11 @@ function snapshotFromOrderItems(orderItems) {
     name: it.name,
     quantity: it.quantity,
     variantLabel: it.variantLabel,
+    // The KEY has to travel with the label: printableVariant decides by key, and
+    // a snapshot that carries only the label makes "AC" indistinguishable from a
+    // real size called "AC" by the time the ticket is built. Dropping it here is
+    // what kept the zone printing on every KOT after printableVariant landed.
+    variantKey: it.variantKey,
     modifiers: (it.selectedModifiers || []).map((m) => m.label).filter(Boolean),
     // Per-item kitchen note is stored on OrderItem.instructions; keep the fallback for
     // pre-built snapshots that already carry `specialInstructions` (reprint replays).
@@ -150,8 +155,11 @@ export function buildEscPosKOT(order, restaurant, opts = {}) {
     parts.push(bufLine(line + tag));
     parts.push(bufDoubleHeight(false));
 
-    if (it.variantLabel) {
-      parts.push(bufLine(`    ${it.variantLabel}`));
+    // AC / non-AC is a PRICE ZONE, not something the kitchen cooks differently.
+    // printableVariant drops it by key, so a real size labelled "AC" still shows.
+    const kotVariant = printableVariant(it);
+    if (kotVariant) {
+      parts.push(bufLine(`    ${kotVariant}`));
     }
     if (Array.isArray(it.modifiers) && it.modifiers.length) {
       parts.push(bufLine(`    + ${it.modifiers.join(', ').slice(0, 44)}`));

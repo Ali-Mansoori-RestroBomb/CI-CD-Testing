@@ -38,3 +38,71 @@ describe('printableVariant', () => {
     assert.equal(printableVariant({ variantKey: 'Non_AC', variantLabel: 'Non-AC' }), '');
   });
 });
+
+/**
+ * The tests above all passed while every bill and KOT still printed "(AC)".
+ *
+ * printableVariant was defined and wired into two slips nobody was complaining
+ * about (the token slip and the table-transfer slip) and NOT into the three
+ * that print on every order: the bill body, the session invoice and the KOT.
+ * Testing the helper alone could never catch that, so these drive the builders.
+ */
+import { escPosOrderBody, buildEscPosSessionInvoice } from './printer.service.js';
+import { buildEscPosKOT } from './kot.service.js';
+
+const render = (buf) => new TextDecoder('latin1').decode(buf);
+const restaurant = { name: 'La Tinns', settings: { timezone: 'Asia/Kolkata', gstRatePercent: 5 } };
+
+const orderWith = (items) => ({
+  orderNumber: 'ORD-0081',
+  items,
+  createdAt: new Date('2026-11-13T15:19:41Z'),
+  tableNumber: 7,
+  orderType: 'dine_in',
+});
+
+describe('the zone label never reaches a printed slip', () => {
+  test('the bill body drops it', () => {
+    const out = render(escPosOrderBody(
+      orderWith([{ name: 'Water', quantity: 1, price: 60, variantKey: 'ac', variantLabel: 'AC' }]),
+      restaurant
+    ));
+    assert.match(out, /Water/);
+    assert.doesNotMatch(out, /\(AC\)/);
+  });
+
+  test('the bill body keeps a real size', () => {
+    const out = render(escPosOrderBody(
+      orderWith([{ name: 'Cold Cafe', quantity: 1, price: 180, variantKey: 'large', variantLabel: 'Large' }]),
+      restaurant
+    ));
+    assert.match(out, /\(Large\)/);
+  });
+
+  test('the KOT drops it', () => {
+    const out = render(buildEscPosKOT(
+      orderWith([{ name: 'Water', quantity: 1, variantKey: 'ac', variantLabel: 'AC' }]),
+      restaurant
+    ));
+    assert.match(out, /Water/);
+    // The cook does not plate differently for an air-conditioned table.
+    assert.doesNotMatch(out, /\bAC\b/);
+  });
+
+  test('the KOT keeps a real size — that one changes what is cooked', () => {
+    const out = render(buildEscPosKOT(
+      orderWith([{ name: 'Pizza', quantity: 1, variantKey: 'half', variantLabel: 'Half' }]),
+      restaurant
+    ));
+    assert.match(out, /Half/);
+  });
+
+  test('the session invoice drops it', () => {
+    const out = render(buildEscPosSessionInvoice({
+      restaurant,
+      orders: [orderWith([{ name: 'Water', quantity: 1, price: 60, variantKey: 'ac', variantLabel: 'AC' }])],
+      tableNumber: 7,
+    }));
+    assert.doesNotMatch(out, /\(AC\)/);
+  });
+});

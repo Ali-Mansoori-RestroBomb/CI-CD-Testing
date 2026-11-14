@@ -468,7 +468,8 @@ export function escPosOrderBody(order, restaurant, opts = {}) {
     const amount = qty * rate;
     itemsTotal += amount;
     totalQty += qty;
-    const itemName = item.variantLabel ? `${item.name || 'Item'} (${item.variantLabel})` : (item.name || 'Item');
+    const variantSuffix = printableVariant(item);
+    const itemName = variantSuffix ? `${item.name || 'Item'} (${variantSuffix})` : (item.name || 'Item');
     parts.push(...itemRows(itemName, qty, rate, amount, cols, money));
     const mods = (item.selectedModifiers || []).map((m) => m.label).filter(Boolean);
     if (mods.length) for (const l of wrapText(mods.join(', '), cols - 2)) parts.push(bufLine(`  ${l}`));
@@ -886,8 +887,9 @@ export function buildEscPosSessionInvoice({
     const amount = qty * rate;
     itemsRunningTotal += amount;
     totalQty += qty;
-    const itemDisplayName = item.variantLabel
-      ? `${item.name || 'Item'} (${item.variantLabel})`
+    const invoiceVariant = printableVariant(item);
+    const itemDisplayName = invoiceVariant
+      ? `${item.name || 'Item'} (${invoiceVariant})`
       : item.name || 'Item';
     parts.push(...itemRows(itemDisplayName, qty, rate, amount, cols, money));
     const mods = (item.selectedModifiers || []).map((m) => m.label).filter(Boolean);
