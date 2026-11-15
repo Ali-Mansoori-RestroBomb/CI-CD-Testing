@@ -12,7 +12,7 @@ import { MongoMemoryServer } from 'mongodb-memory-server';
 
 let mongod, Restaurant, Staff, ChotuNote, ChotuGoal, Ingredient, WaitlistEntry, Order;
 let runSources, SOURCES, goalPaceSource, stockToManagerSource, walkawayCostSource;
-let wellbeingSource, leakWatchSource, ShiftReport, canRouteNote;
+let wellbeingSource, leakWatchSource, trialExpirySource, ShiftReport, canRouteNote;
 
 before(async () => {
   mongod = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
@@ -31,6 +31,7 @@ before(async () => {
   walkawayCostSource = (await import('../sources/walkawayCost.js')).default;
   wellbeingSource = (await import('../sources/wellbeing.js')).default;
   leakWatchSource = (await import('../sources/leakWatch.js')).default;
+  trialExpirySource = (await import('../sources/trialExpiry.js')).default;
   ShiftReport = (await import('../../../models/ShiftReport.js')).default;
   ({ canRouteNote } = await import('../scope.js'));
   await ChotuNote.createIndexes();
@@ -607,5 +608,67 @@ describe('leak watch (#225)', () => {
     for (const role of ['manager', 'supervisor', 'cashier', 'kitchen']) {
       assert.equal(ask(role), false, role);
     }
+  });
+});
+
+
+
+describe('B10 trial expiry (#228)', () => {
+  it('does not notify while the 30-day trial is active', async () => {
+    const r = await store({
+      plan: {
+        chotuTrialEndsAt: new Date('2026-12-01T00:00:00.000Z'),
+      },
+    });
+
+    const out = await run('sweep', r, { sources: [trialExpirySource] });
+
+    assert.equal(out.written, 0);
+    assert.equal((await notesOf(r)).length, 0);
+  });
+
+  it('writes one owner-only alert after the 30-day trial expires', async () => {
+    const r = await store({
+      plan: {
+        chotuTrialEndsAt: new Date('2026-10-31T00:00:00.000Z'),
+      },
+    });
+
+    const out = await run('sweep', r, { sources: [trialExpirySource] });
+
+    assert.equal(out.written, 1);
+
+    const [note] = await notesOf(r);
+    assert.equal(note.role, 'owner');
+    assert.equal(String(note.staffId), String(r._id));
+    assert.equal(note.kind, 'alert');
+    assert.equal(note.topic, 'chotu_trial');
+    assert.equal(note.source, 'trial-expiry');
+    assert.equal(note.dedupeKey, 'chotu-trial-ended');
+    assert.match(note.body, /30-day trial khatam ho gaya/);
+  });
+
+  it('does not send the expiry note again on a later business day', async () => {
+    const r = await store({
+      plan: {
+        chotuTrialEndsAt: new Date('2026-10-31T00:00:00.000Z'),
+      },
+    });
+
+    await run('sweep', r, { sources: [trialExpirySource] });
+
+    const again = await runSources(
+      {
+        slot: 'sweep',
+        restaurant: r,
+        businessDay: '2026-11-13',
+        tier: 'light',
+        now: new Date('2026-11-13T22:30:00.000Z'),
+      },
+      { sources: [trialExpirySource], log: () => {} },
+    );
+
+    assert.equal(again.written, 0);
+    assert.equal((await notesOf(r)).length, 1);
   });
 });
