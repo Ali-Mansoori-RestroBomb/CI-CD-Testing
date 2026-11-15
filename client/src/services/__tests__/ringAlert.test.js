@@ -126,3 +126,46 @@ describe('stopRingForRef — accepting the order silences its bell', () => {
     expect(isRinging()).toBe(true);
   });
 });
+
+/**
+ * The bell was silent in production from the day it shipped, and every test
+ * above still passed: they stub `Audio`, so they prove the module calls play()
+ * and never that there is anything to play. `public/sounds/aggregator-ring.mp3`
+ * was committed as a 0-byte placeholder (11f52119) and stayed that way — both
+ * this bell and the aggregator ring loaded an empty file, `play()` rejected, and
+ * the rejection is deliberately swallowed so a dead speaker cannot break the
+ * notification itself. Nothing anywhere said a word.
+ *
+ * So this suite also checks the asset exists and has audio in it. An empty or
+ * truncated file is the one failure the stubs can never see.
+ */
+describe('the ring asset itself', () => {
+  // jsdom makes import.meta.url an http URL, so resolve from the Vitest root
+  // (client/) on the filesystem instead.
+  const ringPath = 'public/sounds/aggregator-ring.mp3';
+  const readRing = async () => {
+    const { readFileSync } = await import('node:fs');
+    const { resolve } = await import('node:path');
+    return readFileSync(resolve(process.cwd(), ringPath));
+  };
+
+  it('is present and is not an empty placeholder', async () => {
+    const bytes = await readRing();
+    // A second of listenable mono mp3 is several KB; anything under 1 KB is a stub.
+    expect(bytes.byteLength).toBeGreaterThan(1024);
+  });
+
+  it('is really an mp3, so the browser will decode it', async () => {
+    const bytes = await readRing();
+    // Either an ID3 tag or a raw MPEG frame sync (0xFF 0xEx/0xFx).
+    const id3 = bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33;
+    const frameSync = bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0;
+    expect(id3 || frameSync).toBe(true);
+  });
+
+  it('is the file ringAlert actually asks for', async () => {
+    const { startRing } = await load();
+    startRing({ id: 'n1' });
+    expect(instances[0].src).toBe(`/${ringPath.replace('public/', '')}`);
+  });
+});
