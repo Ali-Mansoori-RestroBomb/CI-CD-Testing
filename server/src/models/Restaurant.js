@@ -1380,6 +1380,17 @@ const RestaurantSchema = new Schema(
        */
       pwaGeofence: { type: Boolean, default: false },
       /**
+       * "Cash received" / "Return" on the settle sheet: the counter types the note
+       * the customer handed over and the sheet shows what to hand back. La Tinns,
+       * 2026-11-16 — they were doing ₹500 against a ₹493 bill in their heads.
+       *
+       * Purely a display aid. Nothing is stored and no figure the drawer, the
+       * day's cash position or the bill depends on changes — tendered and change
+       * net to exactly the bill amount. It is flag-gated anyway because it adds a
+       * block to a settle sheet that 20-odd other outlets use every day.
+       */
+      cashTendered: { type: Boolean, default: false },
+      /**
        * The kitchen-board changes that are visible without anyone opting in: the
        * Queue Board splitting on chef capacity, station tabs on the plain board,
        * and the Kitchen Stations editor outside rail mode. Each is small and

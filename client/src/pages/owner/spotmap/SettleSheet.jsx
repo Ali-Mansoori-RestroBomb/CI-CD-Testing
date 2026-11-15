@@ -50,6 +50,7 @@ import { computeSessionBill } from '../../../../../server/src/services/sessionBi
 import { printOrderReceiptViaBrowser } from '../../../services/browserPrinter.js';
 import { withLogoPrint } from '../../../services/logoPrint.js';
 import { mergeBillLines } from '../../../services/billLines.js';
+import { computeChange, tenderSuggestions } from '../../../utils/cashChange.js';
 
 // ─── Inline SVG Icons (no emoji) ─────────────────────────────────────────────
 
@@ -257,6 +258,14 @@ export default function SettleSheet({
   // A pre-selected offer (picked on the order screen) still applies — only the
   // in-sheet picker is hidden.
   const showOffersBlock = restaurant?.settings?.fastPos?.showOffersOnSettle ?? true;
+  /**
+   * flags.cashTendered — "Cash received" / "Return" under the payment chips.
+   * La Tinns, 2026-11-16: the counter was working out ₹500 against a ₹493 bill
+   * in their heads. Display only; nothing is sent to the server, because
+   * tendered minus change IS the bill amount and the drawer already knows it.
+   */
+  const cashTenderedOn = restaurant?.flags?.cashTendered === true;
+  const [cashTendered, setCashTendered] = useState('');
 
   // Live bill — refreshed after discount/charge apply (session only)
   const [bill, setBill] = useState(isSession ? initialBill : null);
@@ -383,6 +392,13 @@ export default function SettleSheet({
   // Pre-discount base for the struck-through "before" price.
   const preOfferTotal = grandTotal + (applyingNewDiscount ? replacedDiscount : 0);
   const payableTotal = Math.max(0, preOfferTotal - previewOfferDiscount - manualDiscountPreview);
+  // Cash-received maths. Kept out of the component (utils/cashChange.js) so the
+  // ₹500-against-₹493 case is pinned by tests rather than by reading the JSX.
+  const change = useMemo(() => computeChange(cashTendered, payableTotal), [cashTendered, payableTotal]);
+  const tenderChips = useMemo(() => tenderSuggestions(payableTotal), [payableTotal]);
+  useEffect(() => {
+    if (payMode !== 'cash') setCashTendered('');
+  }, [payMode]);
 
   // Cart/order mode has no server breakdown to read, and any discount applied here
   // moves the total — so back the tax out of the figure actually being charged.
@@ -1461,6 +1477,76 @@ export default function SettleSheet({
               ))}
             </div>
           </div>
+
+          {/* ── Cash received → change to return (flags.cashTendered) ─── */}
+          {cashTenderedOn && payMode === 'cash' && payableTotal > 0 && (
+            <div className="px-4 pt-2 pb-1">
+              <div className="rounded-2xl border border-gray-200 bg-gray-50 p-3">
+                <label
+                  htmlFor="cash-received"
+                  className="block text-xs font-black text-gray-500 uppercase tracking-wide mb-2"
+                >
+                  Cash received
+                </label>
+                {/* One tap for the note the customer is most likely to hand over. */}
+                <div className="flex gap-1.5 mb-2">
+                  {tenderChips.map((amt) => (
+                    <button
+                      key={amt}
+                      type="button"
+                      onClick={() => setCashTendered(String(amt))}
+                      aria-pressed={cashTendered === String(amt)}
+                      className={`flex-1 rounded-xl py-2 text-sm font-black tabular-nums transition-all border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60
+                        ${cashTendered === String(amt)
+                          ? 'border-blue-600 bg-blue-50 text-blue-700'
+                          : 'border-gray-200 bg-white text-gray-900 hover:bg-gray-50'
+                        }`}
+                      style={{ minHeight: 40 }}
+                    >
+                      {Number.isInteger(amt) ? rupee(amt) : rupees2(amt)}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  id="cash-received"
+                  type="text"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  value={cashTendered}
+                  onChange={(e) => setCashTendered(e.target.value)}
+                  placeholder="Type the amount handed over"
+                  aria-describedby="cash-change-result"
+                  className="w-full rounded-xl border border-gray-300 bg-white px-3 py-2 text-base font-bold tabular-nums text-gray-900 placeholder:font-normal placeholder:text-gray-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-500/40"
+                  style={{ minHeight: 44 }}
+                />
+                {/* aria-live so the figure is announced as it changes, not just drawn. */}
+                <div id="cash-change-result" aria-live="polite" className="mt-2 min-h-[28px]">
+                  {change.state === 'change' && change.change > 0 && (
+                    <div className="flex items-baseline justify-between">
+                      <span className="text-sm font-black text-gray-700">Return to customer</span>
+                      <span className="text-2xl font-black text-green-600 tabular-nums">
+                        {rupees2(change.change)}
+                      </span>
+                    </div>
+                  )}
+                  {change.state === 'change' && change.change === 0 && (
+                    <div className="text-sm font-black text-green-700">Exact amount — no change due</div>
+                  )}
+                  {change.state === 'short' && (
+                    <div className="flex items-baseline justify-between">
+                      <span className="text-sm font-black text-gray-700">Still to collect</span>
+                      <span className="text-lg font-black text-red-600 tabular-nums">
+                        {rupees2(change.shortBy)}
+                      </span>
+                    </div>
+                  )}
+                  {change.state === 'invalid' && (
+                    <div className="text-xs font-bold text-red-600">Enter the amount in rupees, numbers only.</div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* ── Split allocation rows ─────────────────────────────────── */}
           {payMode === 'split' && (
