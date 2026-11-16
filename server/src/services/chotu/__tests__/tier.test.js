@@ -14,6 +14,23 @@ test('the flag exists on Restaurant and defaults false', () => {
   assert.equal(Restaurant.schema.path('flags.chotuNotes').defaultValue, false);
 });
 
+test('B10: Chotu trial expiry date is defined in the Restaurant schema', () => {
+  assert.ok(Restaurant.schema.path('plan.chotuTrialEndsAt'));
+
+  const trialEnd = new Date('2026-12-16T00:00:00.000Z');
+  const restaurant = new Restaurant({
+    plan: {
+      tier: 'starter',
+      chotuTrialEndsAt: trialEnd,
+    },
+  });
+
+  assert.equal(
+    restaurant.plan.chotuTrialEndsAt.getTime(),
+    trialEnd.getTime()
+  );
+});
+
 test('chotuFull matches brainAsk on every plan tier', () => {
   for (const [k, f] of Object.entries(PLAN_FEATURES)) {
     assert.equal(f.chotuFull === true, f.brainAsk === true, k);
