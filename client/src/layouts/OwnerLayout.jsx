@@ -14,9 +14,14 @@ import { useWakeLock } from '../hooks/useWakeLock.js';
 import PlanExpiryBanner from '../components/PlanExpiryBanner.jsx';
 import GroupBanner from '../components/group/GroupBanner.jsx';
 import AskSpotlight from '../components/owner/AskSpotlight.jsx';
+import GlobalVoiceMic from '../components/sling/GlobalVoiceMic.jsx';
+import VoiceDraftCard from '../components/sling/VoiceDraftCard.jsx';
+import { voiceAgentOn } from '../pages/owner/voice/voiceGate.js';
+import { serverDraftOn } from '../pages/owner/voice/serverDraft.js';
 import AskPanel from '../components/owner/AskPanel.jsx';
 import AgentStatusPill from '../components/owner/AgentStatusPill.jsx';
 import PrinterModeMigrationBanner from '../components/owner/PrinterModeMigrationBanner.jsx';
+import SlingBubble from '../components/sling/SlingBubble.jsx';
 import PrintFailureBanner from '../components/PrintFailureBanner.jsx';
 import SupportChatWidget from '../components/support/SupportChatWidget.jsx';
 import { RestaurantProvider } from '../context/RestaurantContext.jsx';
@@ -82,6 +87,10 @@ const NAV_GROUPS = [
     // mobile tab bar. See `landingPathFor` below and
     // `opsNavFlag.test.jsx`'s landing-path-stability tests.
     { to: '/ops', label: 'Ops', flag: 'ops', notLanding: true, roles: ['owner', 'manager', 'supervisor', 'kitchen', 'cashier', 'captain', 'accountant'] },
+    // Every role, because every person who talks to Chotu needs a voiceprint —
+    // a chef most of all, and a chef cannot open Settings. notLanding for the
+    // same reason Ops carries it: this must never become somebody's home screen.
+    { to: '/voice-enroll', label: 'Chotu voice', flag: ['posVoiceBiometric', 'posVoiceSpine'], notLanding: true, roles: ['owner', 'manager', 'supervisor', 'kitchen', 'cashier', 'captain'] },
   ]},
   { section: 'Menu & Spots', cafeSection: 'Menu & Spots', cloudSection: 'Menu', qsrSection: 'Menu & Counter', links: [
     { to: '/menu', label: 'Menu', roles: ['owner', 'manager'] },
@@ -520,8 +529,19 @@ export default function OwnerLayout() {
     />
   ) : null;
 
+  // Sling voice ear, reachable from any owner page (rides beside the bell). Route-gated
+  // off Fast POS, where the POS surface owns the mic — one shared on/off flag.
+  const voiceMicEl = restaurant ? (
+    <GlobalVoiceMic restaurant={restaurant} onQuestion={handleAskFromSpotlight} canAsk={askBarShown} />
+  ) : null;
+  const headerRightEl = (voiceMicEl || bellEl) ? (
+    <div className="flex items-center gap-2">{voiceMicEl}{bellEl}</div>
+  ) : null;
+
   // Mobile top-app-bar actions: an Ask entry (when the Ask bar is available) + the bell.
   // The desktop AskSpotlight is hidden on mobile (see topBar below); this button replaces it.
+  // The mic deliberately stays out of here: the topBar is CSS-hidden on mobile but still
+  // mounted, so a second GlobalVoiceMic would put two wake-word listeners on one page.
   const mobileActions = (
     <>
       {askBarShown && (
@@ -590,6 +610,8 @@ export default function OwnerLayout() {
             />
           )}
           <PushNotificationPrompt />
+          {restaurant && <SlingBubble restaurantId={restaurant._id} />}
+          {voiceAgentOn(restaurant) && serverDraftOn(restaurant) && <VoiceDraftCard restaurantId={restaurant._id} />}
           <CashDrawerReminderModal restaurant={restaurant} userRole={role} />
           {/* Raised by the axios interceptor whenever a stock mutation returns 423. */}
           <InventoryUnlockPrompt />
@@ -608,14 +630,14 @@ export default function OwnerLayout() {
             userEmail={userEmail}
             planLabel={planLabel}
             agentStatusPill={<AgentStatusPill printerType={restaurant?.settings?.printerType} />}
-            headerRight={askBarShown ? null : bellEl}
+            headerRight={askBarShown ? null : headerRightEl}
             groupBar={<GroupBanner />}
             // Failed-print banner, only for stores with flags.printFailureAlerts.
             // Deliberately on every OwnerLayout page INCLUDING /kitchen: the
             // kitchen is who misses the tickets when the KOT printer stops
             // (list-only for the kitchen role; paired TVs use KdsDeviceLayout).
             alertBar={restaurant?.flags?.printFailureAlerts ? <PrintFailureBanner /> : null}
-            topBar={askBarShown ? <div className="hidden md:block"><AskSpotlight onAsk={handleAskFromSpotlight} rightSlot={bellEl} /></div> : null}
+            topBar={askBarShown ? <div className="hidden md:block"><AskSpotlight onAsk={handleAskFromSpotlight} rightSlot={headerRightEl} /></div> : null}
             ticker={
               restaurant && ['owner', 'manager', 'cashier'].includes(role) && (
                 <NotificationTicker

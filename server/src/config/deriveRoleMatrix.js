@@ -38,6 +38,7 @@ export const GUARD_ROLES = {
   // left 60 routes unrecognised, so the generator refused to run and the
   // shipped matrix silently under-reported what a role can reach.
   requirePosPunch: ['owner', 'manager', 'supervisor', 'cashier', 'captain'],
+  requireVoiceSpeaker: ['owner', 'manager', 'supervisor', 'captain', 'kitchen'],
   requireCashDrawerView: ['owner', 'manager', 'cashier', 'supervisor'],
   requireCashDrawerOps: ['owner', 'manager', 'supervisor'],
   requireInventoryAccess: ['owner', 'manager', 'cashier'],

@@ -18,6 +18,7 @@ const PUSH_ROLES = {
   order_punched:  ['owner', 'manager', 'supervisor', 'kitchen', 'cashier', 'captain'],
   bill_asked:     ['owner', 'manager', 'captain', 'supervisor', 'cashier'],
   waiter_call:    ['owner', 'manager', 'captain', 'supervisor', 'cashier'],
+  order_ready:    ['owner', 'manager', 'captain', 'supervisor', 'cashier'],
   low_stock:      ['owner', 'manager'],
   expiring_stock: ['owner', 'manager'],
   cash_register_open:  ['owner', 'manager', 'cashier'],

@@ -30,6 +30,16 @@ import { splitFlashLanes } from './flashLanes.js';
 import { businessToday } from '../../../utils/businessDay.js';
 import LuckyBillCounter from '../../../components/LuckyBillCounter.jsx';
 import OrderScreen from './OrderScreen.jsx';
+import useSlingPosVoice from '../voice/useSlingPosVoice.js';
+import { ASK_ELSEWHERE } from '../voice/askElsewhere.js';
+import { voiceAgentOn } from '../voice/voiceGate.js';
+import { serverDraftOn, postTurn } from '../voice/serverDraft.js';
+import { resolveWakeConfig } from '../voice/wakeConfig.js';
+import { wakeEngineFor } from '../voice/wakeWord.js';
+import { playEarcon } from '../voice/earcon.js';
+import { numberFromSpeech } from '../voice/posVoiceLogic.js';
+import { pendingOpenKey } from '../../../components/sling/GlobalVoiceMic.jsx';
+import { speakText } from '../../../services/slingSpeaker.js';
 import SuperFlashScreen from './SuperFlashScreen.jsx';
 import RunningOrderSheet from './RunningOrderSheet.jsx';
 import SettleSheet from './SettleSheet.jsx';
@@ -391,6 +401,126 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange, onHeader
       setSheet(t);
     }
   }
+
+  /* ── Sling voice on the GRID: "chotu table 4 ka order le" ─────────────── */
+  const posVoiceEnabled = voiceAgentOn(restaurant);
+  // Sticky voice session: once ON it stays on — across grid ⇄ OrderScreen handoffs
+  // AND page reloads (persisted per store) — until the operator turns it OFF.
+  const [voiceSticky, setVoiceSticky] = useState(() => {
+    try { return localStorage.getItem(`sling_voice_on:${restaurantId}`) === '1'; } catch { return false; }
+  });
+  const setVoicePersist = (on) => {
+    setVoiceSticky(on);
+    try { localStorage.setItem(`sling_voice_on:${restaurantId}`, on ? '1' : '0'); } catch { /* ignore */ }
+  };
+  // Compound "table 4 pe do cappuccino" — the order half rides into the OrderScreen.
+  const [voiceThen, setVoiceThen] = useState(null);
+  const gridVoiceRef = useRef({});
+  gridVoiceRef.current = { tables, sheet, handleBill };
+
+  const gridSpeak = useCallback((text) => {
+    speakText(restaurantId, text); // shared mouth — queues behind other Sling lines
+  }, [restaurantId]);
+
+  const openTableByVoice = useCallback((tableNo, then) => {
+    const g = gridVoiceRef.current;
+    const t = (g.tables || []).find((x) => String(x.tableNumber) === String(tableNo));
+    if (!t) { gridSpeak(`Table ${tableNo} nahi mila`); return; }
+    playEarcon();
+    if (then) setVoiceThen(then); // "table 4 pe do cappuccino" — OrderScreen runs the order part
+    // A running table opens the order screen too, not the bill: saying a table's number
+    // is how a captain starts an order, and on the bill sheet the rest of the sentence
+    // was dropped, so a table with an order could not take another by voice (#264 bug 3).
+    // The round joins the running session just as "+ Add items" does; the bill has its
+    // own command ("table 4 ka bill").
+    setOrdering(t);
+    if (!t.status || t.status === 'free') {
+      // Compound gets its own add-ack from the OrderScreen — don't ask twice.
+      gridSpeak(then ? `Table ${tableNo} khol diya` : `Table ${tableNo} khol diya — kya order hai?`);
+    } else {
+      gridSpeak(then ? `Table ${tableNo} mein add kar raha hoon` : `Table ${tableNo} ka order chal raha hai — aur kya add karun?`);
+    }
+  }, [gridSpeak]);
+
+  // "settle table 4" on the grid → jump straight to that table's SettleSheet.
+  const settleTableByVoice = useCallback((tableNo) => {
+    const g = gridVoiceRef.current;
+    if (tableNo == null) { gridSpeak('Kaunsa table? Table number boliye'); return; }
+    const t = (g.tables || []).find((x) => String(x.tableNumber) === String(tableNo));
+    if (!t) { gridSpeak(`Table ${tableNo} nahi mila`); return; }
+    if (!t.status || t.status === 'free') { gridSpeak(`Table ${tableNo} khaali hai`); return; }
+    playEarcon();
+    g.handleBill(t); // opens the SettleSheet (session mode) for this table
+    gridSpeak(`Table ${tableNo} ka bill — settle karo`);
+  }, [gridSpeak]);
+
+  const handleGridVoice = useCallback(({ action, transcript, kind }) => {
+    if (!action) return;
+    // Server-decided: an answer to a permitted question, or a C9 refusal.
+    if (action.action === 'speak') { gridSpeak(action.text || ''); return; }
+    if (action.reason === 'not_heard' && action.text) { gridSpeak(action.text); return; }
+    if (kind === 'question') { gridSpeak(ASK_ELSEWHERE); return; }
+    if (action.action === 'wake_only') {
+      playEarcon(880, 120);
+      gridSpeak('Haan boliye — table number ya order');
+      return;
+    }
+    if (action.action === 'open_table') {
+      openTableByVoice(action.table, action.then || null);
+      return;
+    }
+    // "settle table N" / "table N ka bill" → open that table's settle sheet.
+    if (action.action === 'confirm_settle') {
+      settleTableByVoice(action.table);
+      return;
+    }
+    if (action.action === 'open_counter') { gridSpeak('Counter ke liye tile tap karo'); return; }
+    // Dishes spoken while a running table's bill is open are that table's next round.
+    const openSheet = gridVoiceRef.current.sheet;
+    const namesADish = action.action === 'add_line' || (action.action === 'add_multi' && action.lines?.some((l) => !l.clarify));
+    if (openSheet && namesADish) {
+      setVoiceThen(action);
+      setOrdering(openSheet);
+      setSheet(null);
+      return;
+    }
+    if (['add_line', 'add_multi', 'punch', 'remove_line', 'hold_order', 'set_mode', 'set_customer', 'apply_offer', 'cancel_order', 'add_note', 'set_qty'].includes(action.action)) {
+      gridSpeak('Pehle table kholo — boliye: table number');
+      return;
+    }
+    // A bare "Chaar." on the grid (usually a retry after a miss) = table number.
+    const n = numberFromSpeech(transcript);
+    if (n != null) openTableByVoice(n, null);
+  }, [gridSpeak, openTableByVoice, settleTableByVoice]);
+
+  // Handoff from the global header mic: "table 4 ka order le" said on another page
+  // stashed a target + navigated here. Drain it once the grid's tables are loaded.
+  const pendingDrainedRef = useRef(false);
+  useEffect(() => {
+    if (pendingDrainedRef.current || ordering || !(tables || []).length) return;
+    let stash;
+    try { stash = localStorage.getItem(pendingOpenKey(restaurantId)); } catch { stash = null; }
+    if (!stash) return;
+    pendingDrainedRef.current = true;
+    try { localStorage.removeItem(pendingOpenKey(restaurantId)); } catch { /* ignore */ }
+    try {
+      const { table, then, ts } = JSON.parse(stash);
+      if (Date.now() - (ts || 0) > 30000) return; // stale — ignore
+      openTableByVoice(table, then || null);
+    } catch { /* ignore */ }
+  }, [tables, ordering, restaurantId, openTableByVoice]);
+
+  const {
+    voiceOn: gridVoiceOn, muted: gridVoiceMuted, awake: gridAwake, lastHeard: gridLastHeard,
+    toggleMute: toggleGridVoice, start: startGridVoice, stop: stopGridVoice,
+  } = useSlingPosVoice({
+    restaurantId,
+    enabled: !!posVoiceEnabled && !ordering,
+    onAction: handleGridVoice,
+    ...(serverDraftOn(restaurant) ? { postUtterance: postTurn } : {}),
+    autoStart: voiceSticky, // auto-resume when coming back from an OrderScreen handoff
+    createWakeEngine: wakeEngineFor(resolveWakeConfig(restaurant, import.meta.env)),
+  });
 
   function afterPunch() {
     setOrdering(null);
@@ -757,6 +887,9 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange, onHeader
             onPunched={(data) => { afterPunch(); notifyPunch(data); }}
             onBack={() => { setOrdering(null); setResumedCart(null); }}
             onHold={handleHold}
+            voiceAutoStart={voiceSticky}
+            voiceInitialAction={voiceThen}
+            onVoiceInitialDone={() => setVoiceThen(null)}
           />
           {punchPopup}
         </div>
@@ -804,7 +937,7 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange, onHeader
     const target = ordering.continueOrderId
       ? ordering
       : ordering.tableId
-        ? { tableId: ordering.tableId, label: `Spot ${ordering.tableNumber}`, isAc: ordering.isAc }
+        ? { tableId: ordering.tableId, tableNumber: ordering.tableNumber, label: `Spot ${ordering.tableNumber}`, isAc: ordering.isAc }
         : takeawayTarget;
     return (
       <div ref={fillRef} style={fillH ? { height: fillH } : undefined} className="flex flex-col">
@@ -824,6 +957,9 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange, onHeader
           initialCart={resumedCart ?? []}
           onPunched={afterPunch}
           onBack={() => { setOrdering(null); setResumedCart(null); }}
+          voiceAutoStart={voiceSticky}
+          voiceInitialAction={voiceThen}
+          onVoiceInitialDone={() => setVoiceThen(null)}
           onHold={handleHold}
         />
       </div>
@@ -912,6 +1048,28 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange, onHeader
         {loading ? (
           <div className="text-sm text-gray-500">Loading...</div>
         ) : (
+          <>
+          {posVoiceEnabled && (
+            <button
+              type="button"
+              onClick={() => {
+                if (!gridVoiceOn) { setVoicePersist(true); startGridVoice(); }
+                else { setVoicePersist(false); stopGridVoice(); } // real OFF — mic destroyed
+              }}
+              aria-label={gridVoiceOn ? 'Turn voice off' : 'Turn voice on'}
+              aria-pressed={gridVoiceOn && !gridVoiceMuted}
+              title={gridLastHeard || 'Sling voice — boliye: table number'}
+              className={`rb-clear-bottom-nav fixed left-4 z-40 flex items-center gap-2 rounded-full border px-4 py-3 shadow-lg transition-colors ${gridVoiceOn && !gridVoiceMuted
+                ? (gridAwake ? 'bg-green-100 border-green-400 text-green-700 animate-pulse' : 'bg-green-50 border-green-300 text-green-700')
+                : 'bg-white border-slate-300 text-slate-600 hover:bg-slate-50'}`}
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-5 h-5" aria-hidden="true">
+                <path d="M12 2a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z" />
+                <path d="M19 10v1a7 7 0 0 1-14 0v-1M12 19v3" />
+              </svg>
+              <span className="text-sm font-semibold max-w-[10rem] truncate">{gridVoiceOn && !gridVoiceMuted ? (gridAwake ? (gridLastHeard || 'Bolo…') : '"Chotu" bolo') : 'Voice'}</span>
+            </button>
+          )}
           <SpotGrid
             fullscreen={fullscreen}
             tables={filterSpots(tables, spotFilter)}
@@ -930,6 +1088,7 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange, onHeader
             shortLabels={!!restaurant?.flags?.spotMapShortLabels}
             largeTiles={!!restaurant?.flags?.spotMapLargeTiles}
           />
+          </>
         )}
         {takeawayBelow && takeawayTray}
       </div>

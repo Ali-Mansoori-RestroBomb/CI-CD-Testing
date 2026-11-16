@@ -8,7 +8,7 @@ const UpsellEventSchema = new Schema(
     type: { type: String, enum: ['shown', 'accepted', 'dismissed'], required: true },
     triggerItemId: { type: Schema.Types.ObjectId, ref: 'MenuItem' },
     suggestedItemId: { type: Schema.Types.ObjectId, ref: 'MenuItem' },
-    source: { type: String, enum: ['pairing', 'checkout_upsell', 'size_nudge', 'waiter'], default: 'pairing' },
+    source: { type: String, enum: ['pairing', 'checkout_upsell', 'size_nudge', 'waiter', 'sling_coach'], default: 'pairing' },
   },
   { timestamps: true }
 );

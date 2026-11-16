@@ -237,6 +237,19 @@ export const requireExpenseAccess = [authenticate, requireRestaurantRole('owner'
  */
 export const requirePosPunch = [authenticate, requireRestaurantRole('owner', 'manager', 'supervisor', 'cashier', 'captain'), enforceModulePermissions];
 
+/**
+ * Speaking to Chotu: POST /pos/voice/utterance — the web app's one global mic
+ * and the Chotu phone both post every utterance here, whoever is signed in.
+ *
+ * The floor guard plus the kitchen (#265). The controller already picks the
+ * chef's grammar from the role (C3, surfaceForRole) and scope.js decides what
+ * a chef may ask or do; the route guard was the only thing still assuming a
+ * chef never speaks, and it 403'd every kitchen utterance — including the
+ * chef's "ho gaya" answer to Chotu's own "ready hai?". Hearing is not acting:
+ * every write a voice action leads to still goes through its own route guard.
+ */
+export const requireVoiceSpeaker = [authenticate, requireRestaurantRole('owner', 'manager', 'supervisor', 'captain', 'kitchen'), enforceModulePermissions];
+
 /** Reading the open drawer and the day's report. */
 export const requireCashDrawerView = [authenticate, requireRestaurantRole('owner', 'manager', 'cashier', 'supervisor'), enforceModulePermissions];
 

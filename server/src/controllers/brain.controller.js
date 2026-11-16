@@ -6,8 +6,10 @@ import mongoose from 'mongoose';
 import MenuItem from '../models/MenuItem.js';
 import Offer from '../models/Offer.js';
 import Restaurant from '../models/Restaurant.js';
+import UpsellEvent from '../models/UpsellEvent.js';
 import { brain } from '../services/brainClient.js';
 import { checkAndIncrementBrainBudget } from '../services/brainBudget.js';
+import { getTts, synthesizeCached } from '../services/voice/tts.instance.js';
 
 /** Test seam: allows tests to stub the brain client without mocking the module. */
 let _brain = brain;
@@ -516,6 +518,111 @@ export async function getAdvisor(req, res, next) {
       return res.status(502).json({ error: 'Advisor temporarily unavailable' });
     }
     res.json(data);
+  } catch (err) {
+    next(err);
+  }
+}
+
+// Floor bubble — any authenticated staff of the restaurant; the role bucket (manager vs floor)
+// decides which hat's signals they get.
+export async function getFloorSignals(req, res, next) {
+  try {
+    const restaurantId = req.params.restaurantId;
+    if (req.user.restaurantId !== restaurantId) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    const role = ['owner', 'manager', 'supervisor'].includes(req.user.role) ? 'manager' : 'floor';
+    const data = await _brain.floorSignals(restaurantId, role);
+    res.json(data || { signals: [] });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * ROI receipt — "Sling made you ₹X this week." Counts upsells the operator accepted
+ * straight from Sling's coach (source=sling_coach, type=accepted) over the last N days
+ * and values them by the suggested item's current price. This is the proof loop: it's
+ * what turns Sling from a demo into something an owner enforces.
+ */
+export async function getUpsellRoi(req, res, next) {
+  try {
+    const restaurantId = req.params.restaurantId;
+    if (req.user.restaurantId !== restaurantId) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    const days = Math.min(90, Math.max(1, parseInt(req.query.days, 10) || 7));
+    const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+
+    const rows = await UpsellEvent.aggregate([
+      { $match: {
+          restaurantId: new mongoose.Types.ObjectId(restaurantId),
+          source: 'sling_coach', type: 'accepted', createdAt: { $gte: since },
+      } },
+      { $group: { _id: '$suggestedItemId', count: { $sum: 1 } } },
+    ]);
+
+    const ids = rows.map((r) => r._id).filter(Boolean);
+    const priceById = new Map();
+    if (ids.length) {
+      const items = await MenuItem.find({ _id: { $in: ids } }).select('_id price').lean();
+      items.forEach((m) => priceById.set(String(m._id), Number(m.price) || 0));
+    }
+
+    let accepted = 0;
+    let revenue = 0;
+    for (const r of rows) {
+      accepted += r.count;
+      revenue += (priceById.get(String(r._id)) || 0) * r.count;
+    }
+
+    res.json({ days, accepted, revenue: Math.round(revenue), since: since.toISOString() });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * Sling speaks — TTS a short Hinglish line to the operator's earphone. Used to voice the
+ * coach suggestion / floor nudge that's shown on screen. Returns { audioBase64 } WAV.
+ */
+export async function speakLine(req, res, next) {
+  try {
+    const restaurantId = req.params.restaurantId;
+    if (req.user.restaurantId !== restaurantId) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    const text = String(req.body?.text || '').slice(0, 300).trim();
+    if (!text) return res.status(400).json({ error: 'text required' });
+    if (!getTts()) return res.status(503).json({ error: 'Voice not configured (SARVAM_API_KEY missing)' });
+    const audioBase64 = await synthesizeCached(text);
+    res.json({ audioBase64 });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * Context-aware cart upsell — the coach's brain. Given the current cart, returns the
+ * top suggestions ranked by margin + slow-mover + converts + time-of-day + weather +
+ * basket-pair fit. Returns { suggestions: [] } on brain failure so the client falls
+ * back to its co-occurrence pairings.
+ */
+export async function getCartUpsell(req, res, next) {
+  try {
+    const restaurantId = req.params.restaurantId;
+    if (req.user.restaurantId !== restaurantId) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    const cartItemIds = Array.isArray(req.body?.cartItemIds)
+      ? req.body.cartItemIds.map(String).slice(0, 25)
+      : [];
+    const candidateIds = Array.isArray(req.body?.candidateIds)
+      ? req.body.candidateIds.map(String).slice(0, 40)
+      : null;
+    const hour = Number.isInteger(req.body?.hour) ? req.body.hour : null;
+    const data = await _brain.cartUpsell(restaurantId, cartItemIds, candidateIds, hour);
+    res.json(data || { suggestions: [] });
   } catch (err) {
     next(err);
   }

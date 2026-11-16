@@ -78,7 +78,9 @@ import {
 } from '../services/loyalty.service.js';
 import { recordRedemption } from '../services/offerRedemption.service.js';
 import { resolveZonePrice, resolveModifierPriceAdjust } from '../utils/zonePrice.js';
+import prepStats from '../services/kitchen/prepStats.instance.js';
 import { createNotification, orderNotificationType } from '../services/notification.service.js';
+import { serveReadyNotice } from '../services/kitchen/serveReadyNotice.js';
 import { emitToBoards } from '../sockets/rooms.js';
 import { decideFence } from '../services/selfMarkFence.service.js';
 import { isUnifiedKds, unifiedKitchenOrders, unifiedBoardStatusClause } from '../services/kds/kdsBoard.js';
@@ -1312,6 +1314,8 @@ export async function createManualOrder(req, res, next) {
       // renames themselves (or leaves) tomorrow must not rewrite who rang a
       // bill that already printed.
       billedByName: req.user?.name || undefined,
+      // Only a real id: an order must never fail to punch over who-told-whom.
+      punchedBy: mongoose.isValidObjectId(req.user?.id) ? req.user.id : undefined,
       customerName: customerName ? String(customerName).trim().slice(0, 100) : undefined,
       customerPhone: customerPhone ? String(customerPhone).trim().slice(0, 20) : undefined,
       items: orderItems,
@@ -1832,6 +1836,12 @@ export async function markCafeItemsDone(req, res, next) {
         const pushCtx = await getOrderPushContext(order);
         sendPushForOrder(order._id, 'Order ready!', 'Your order is ready for pickup.', pushCtx)
           .catch((err) => console.error('[push]', err.message));
+        // Same signal as PATCH /status (#265): the dashboard's ready alerts listen
+        // for order:ready, and the cafe board's DONE ALL never sent it.
+        if (io) io.to(`restaurant:${restaurantId}`).emit('order:ready', order.toObject ? order.toObject() : order);
+        import('../services/voice/dialog/readyNotice.js')
+          .then(({ announceReady }) => announceReady(order, { readyBy: req.user?.id }))
+          .catch(() => {});
       }
     }
 
@@ -3010,6 +3020,10 @@ export async function updateOrderStatus(req, res, next) {
       const payload = await emitOrderUpdatedWithQueuePosition(io, restaurantId, order);
       if (order.status === 'ready') {
         io.to(`restaurant:${restaurantId}`).emit('order:ready', payload);
+        // Chotu tells the captain who punched it (flag-gated inside).
+        import('../services/voice/dialog/readyNotice.js')
+          .then(({ announceReady }) => announceReady(order, { readyBy: req.user?.id }))
+          .catch(() => {});
         if (order.sessionId) {
           io.of('/customer').to(`session:${order.sessionId}`).emit('order:ready_at_table', {
             orderNumber: order.orderNumber,
@@ -3035,6 +3049,28 @@ export async function updateOrderStatus(req, res, next) {
         // Shared with the unified KDS tap routes (kds.controller.js) so the two
         // can never drift — see services/orderStatusEffects.js.
         await sendStatusTransitionAlerts(restaurantId, order);
+        if (order.status === 'ready') {
+          // Predictive-ETA learning: record actual prep time for this order's items.
+          if (order.preparingAt && order.readyAt) {
+            const actualSec = (new Date(order.readyAt).getTime() - new Date(order.preparingAt).getTime()) / 1000;
+            const seedSecFor = (id) => {
+              const line = (order.items || []).find((it) => String(it.menuItemId) === String(id));
+              return line && line.prepTime != null ? line.prepTime * 60 : 600;
+            };
+            prepStats
+              .recordOrderCompletion(restaurantId, order, actualSec, seedSecFor)
+              .catch((e) => console.error('[kds] prep-stats record failed:', e.message));
+          }
+          // Serve-ready floor ping (dine-in/room): notify floor staff in-app + push +
+          // real-time. Fires whether the cook said "ho gaya" by voice or tapped Ready.
+          if (order.orderType === 'dine_in') {
+            const { title: serveTitle, body: serveBody } = serveReadyNotice(order);
+            createNotification(io, {
+              restaurantId, type: 'order_ready', title: serveTitle, body: serveBody,
+              severity: 'info', refType: 'order', refId: order._id, deepLink: '/kitchen',
+            }).catch((err) => console.error('[kds] serve-ready notify failed:', err.message));
+          }
+        }
         if (order.status === 'served') {
           let serveBody = 'Tap to see what to try next.';
           try {
@@ -4058,6 +4094,11 @@ export async function settleCounterOrder(req, res, next) {
     // Respond as soon as the order is settled — the receipt print + e-bill are best-effort
     // side-effects (the print-agent queue is async anyway) and must not block the response.
     res.status(200).json(order);
+
+    // K1 (#174): a settled counter order is finished with the kitchen. Soft, deferred.
+    import('../services/kitchen/closeQueueForBilling.js')
+      .then(({ closeQueueForBilling }) => closeQueueForBilling({ restaurantId, orderIds: [order._id] }))
+      .catch((e) => console.error('[chef-queue] could not close queue entries on billing:', e.message));
 
     // Tell OTHER staff boards (SpotMap/TableMap lanes on other tills) this order
     // is now paid — without this they only learn via the 30s fallback poll.

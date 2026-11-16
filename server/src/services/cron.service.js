@@ -481,6 +481,12 @@ async function fireDueWavesForOrder(io, order, bufferByRestaurant, now) {
     io.of('/customer').to(`order:${order._id}`).emit('order:updated', payload);
     if (order.status === 'ready') {
       io.to(`restaurant:${order.restaurantId}`).emit('order:ready', payload);
+      // Chotu tells the captain a course is ready. This sat inline here before main
+      // extracted runWaveFire; the course cron is one of the four ready paths that
+      // must announce (#265 bug 4), so it has to survive the extraction.
+      import('./voice/dialog/readyNotice.js')
+        .then(({ announceReady }) => announceReady(order))
+        .catch(() => {});
       if (order.sessionId) {
         io.of('/customer').to(`session:${order.sessionId}`).emit('order:ready_at_table', {
           orderNumber: order.orderNumber,
@@ -1011,6 +1017,18 @@ export function startAwarenessProfileCron() {
       }
     } catch (e) {
       console.error('[cron] awareness profile cron error', e?.message);
+    }
+  }, { timezone: 'Asia/Kolkata' });
+}
+
+/** Hourly: reconcile due upsell suggestions across all restaurants (closes the relearning loop). */
+export function startUpsellReconcileCron() {
+  cron.schedule('0 * * * *', async () => {
+    try {
+      const res = await brain.reconcileUpsells();
+      if (res && res.resolved) console.log('[cron] upsell reconcile resolved', res.resolved);
+    } catch (e) {
+      console.error('[cron] upsell reconcile failed', e?.message);
     }
   }, { timezone: 'Asia/Kolkata' });
 }
@@ -1681,6 +1699,86 @@ export function startSessionCleanupCron() {
     }
   });
   console.log('[cron] Session cleanup cron started (3:00 AM IST / 21:30 UTC Sunday)');
+}
+
+
+/**
+ * Drives Chotu's open questions.
+ *
+ * Every 30 s rather than on a cron minute, because these are conversations: a
+ * chef who answers should not wait up to a minute for the next thing Chotu says,
+ * and a re-ask that lands 40 s late reads as Chotu being slow rather than patient.
+ *
+ * The runner itself is idempotent and bounded — it only touches questions whose
+ * nextAskAt has passed — so an overlapping tick cannot double-ask.
+ */
+export function startVoiceDialogTick() {
+  setInterval(async () => {
+    try {
+      const { getSpine } = await import('./voice/dialog/spine.instance.js');
+      const spine = getSpine();
+      if (!spine) return; // io not up yet
+      await spine.runner.tick();
+    } catch (err) {
+      console.error('[voice-dialog] tick failed:', err.message);
+    }
+  }, 30_000).unref?.();
+}
+
+// Chotu scheduler: tick every 5 min. The `running` guard keeps a slow tick
+// from overlapping the next one; runChotuTick isolates per-store failures.
+let chotuSchedulerRunning = false;
+export function startChotuSchedulerCron() {
+  cron.schedule('*/5 * * * *', async () => {
+    if (chotuSchedulerRunning) return;
+    chotuSchedulerRunning = true;
+    try {
+      const { runChotuTick } = await import('./chotu/schedulerRun.js');
+      await runChotuTick();
+    } catch (err) {
+      console.error('[chotu-scheduler] tick failed:', err.message);
+    } finally {
+      chotuSchedulerRunning = false;
+    }
+  });
+  console.log('[cron] Chotu scheduler started (every 5 min)');
+}
+
+export function startChotuGoalProgressCron() {
+  cron.schedule('0 2 * * *', async () => {
+    try {
+      const { default: ChotuGoal } = await import('../models/ChotuGoal.js');
+      const { recomputeGoalProgress } = await import('./chotu/goalProgress.service.js');
+
+      const { default: Restaurant } = await import('../models/Restaurant.js');
+      const { chotuTier } = await import('./chotu/tier.js');
+
+      const withGoals = await ChotuGoal.distinct('restaurantId', {
+        status: 'active',
+      });
+      // Same gate as the routes: a store switched off keeps its goals but costs no work.
+      const stores = await Restaurant.find({ _id: { $in: withGoals } }).select('flags plan settings').lean();
+      const restaurantIds = stores.filter((r) => chotuTier(r) === 'full').map((r) => r._id);
+
+      for (const restaurantId of restaurantIds) {
+        try {
+          const result = await recomputeGoalProgress(String(restaurantId));
+          console.log(
+            `[chotu-goals] Recomputed restaurant ${restaurantId}: ${result.processed} goals`,
+          );
+        } catch (err) {
+          console.error(
+            `[chotu-goals] Failed for restaurant ${restaurantId}:`,
+            err.message,
+          );
+        }
+      }
+    } catch (err) {
+      console.error('[chotu-goals] Nightly progress job failed:', err.message);
+    }
+  }, { timezone: 'Asia/Kolkata' });
+
+  console.log('[cron] Chotu goal progress scheduled daily at 2 AM IST');
 }
 
 /** Support chat: flag tickets unclaimed past SUPPORT_STALE_MINUTES (default 10); close resolved > 7 days. */

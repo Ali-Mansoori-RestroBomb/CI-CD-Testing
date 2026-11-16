@@ -17,17 +17,30 @@ log = structlog.get_logger()
 
 FORGOTTEN_TAB_MIN = 20     # a SLOT spot open this long is likely a forgotten/abandoned tab
 STALE_SEAT_MIN = 180       # a SEAT spot open this long is likely an unclosed session
+REENGAGE_MIN = 45          # a table sitting this long is a good "kuch aur chahiye?" upsell moment
+REENGAGE_MAX = 150         # beyond this they likely want the bill, not more food
+
+IST = timezone(timedelta(hours=5, minutes=30))
+_DAY_CACHE: dict = {}      # rid -> (expires_at, result) — day pace changes slowly; poll-safe
+
+
+_FORGOTTEN = [
+    "Arre ek spot kaafi der se khula pada hai — bhula toh nahi? Ek baar check kar lo!",
+    "Boss, ek open spot ko time ho gaya — dekho zara, close karna hai kya?",
+]
+_STALE = [
+    "Arre ek table kaafi der se open hai — session close karna bhool gaye kya? Dekh lo zara.",
+    "Boss, ek table ka session abhi tak khula — ek baar confirm kar lo, band karna hai?",
+]
 
 
 def interpret_open_spot(minutes_open: float, spot_kind: str | None) -> dict | None:
     if spot_kind == "slot" and minutes_open >= FORGOTTEN_TAB_MIN:
         m = round(minutes_open)
-        return {"kind": "forgotten_tab", "minutes": m,
-                "message": f"Spot {m} min se open — bhula toh nahi? Close karo."}
+        return {"kind": "forgotten_tab", "minutes": m, "message": _FORGOTTEN[m % len(_FORGOTTEN)]}
     if spot_kind == "seat" and minutes_open >= STALE_SEAT_MIN:
         m = round(minutes_open)
-        return {"kind": "stale_session", "minutes": m,
-                "message": f"Table {m} min se open — session close karna bhool gaye?"}
+        return {"kind": "stale_session", "minutes": m, "message": _STALE[m % len(_STALE)]}
     return None
 
 
@@ -65,11 +78,12 @@ async def compute_live_state(restaurant_id: str, now: datetime | None = None) ->
     profile = data["profile"]
     spot_kind = ((profile or {}).get("spotSemantics") or {}).get("kind") if profile else None
 
-    open_minutes = []
+    sessions = []
     for s in data["open_sessions"]:
         st = s.get("startedAt")
         if st:
-            open_minutes.append((now - _aware(st)).total_seconds() / 60.0)
+            sessions.append(((now - _aware(st)).total_seconds() / 60.0, s.get("tableId")))
+    open_minutes = [m for m, _ in sessions]
     open_spots = len(open_minutes)
     oldest = round(max(open_minutes), 1) if open_minutes else 0
 
@@ -79,6 +93,26 @@ async def compute_live_state(restaurant_id: str, now: datetime | None = None) ->
             a = interpret_open_spot(m, spot_kind)
             if a:
                 alerts.append(a)
+
+    # Re-engagement: tables sitting a moderate time = a "jaake pooch, kuch aur chahiye?" upsell
+    # moment (works for any dine-in venue — no profile needed). Take the oldest 2, with numbers.
+    cand = sorted([(m, tid) for m, tid in sessions if REENGAGE_MIN <= m <= REENGAGE_MAX and tid],
+                  reverse=True)[:6]
+    reengage = []
+    if cand:
+        db = _get_db()
+        nums = {}
+        if db is not None:
+            try:
+                rows = await db["tables"].find(
+                    {"_id": {"$in": [tid for _, tid in cand]}}, {"tableNumber": 1, "label": 1}
+                ).to_list(length=10)
+                for r in rows:
+                    n = r.get("tableNumber")
+                    nums[str(r["_id"])] = n if n not in (None,) else r.get("label")
+            except Exception:
+                pass
+        reengage = [{"number": nums.get(str(tid)), "minutes": round(m)} for m, tid in cand]
 
     baseline = None
     if profile:
@@ -92,5 +126,44 @@ async def compute_live_state(restaurant_id: str, now: datetime | None = None) ->
         "openSpots": open_spots, "oldestOpenSpotMinutes": oldest,
         "spotKindNow": spot_kind, "hourOrders": data["hour_orders"],
         "hourBaseline": round(baseline, 2) if baseline is not None else None,
-        "mode": mode, "alerts": alerts, "hasProfile": profile is not None,
+        "mode": mode, "alerts": alerts, "reengage": reengage, "hasProfile": profile is not None,
     }
+
+
+async def day_pace(restaurant_id: str, now: datetime | None = None) -> dict | None:
+    """
+    'Aaj billing kaisa chal raha' — today's orders so far vs the trailing 4 same-weekdays
+    up to the same time of day (IST). Cached 5 min so it's safe to call on every poll.
+    Returns None (no nag) unless there's a meaningful baseline.
+    """
+    now = now or datetime.now(timezone.utc)
+    cached = _DAY_CACHE.get(restaurant_id)
+    if cached and cached[0] > now:
+        return cached[1]
+    db = _get_db()
+    if db is None:
+        return None
+    rid = _parse_rid(restaurant_id)
+    ist_now = now.astimezone(IST)
+    ist_mid = ist_now.replace(hour=0, minute=0, second=0, microsecond=0)
+    day_start = ist_mid.astimezone(timezone.utc)
+    into = (ist_now - ist_mid).total_seconds()
+
+    today = await db["orders"].count_documents({"restaurantId": rid, "createdAt": {"$gte": day_start}})
+    prev = []
+    for k in range(1, 5):
+        ws = day_start - timedelta(days=7 * k)
+        we = ws + timedelta(seconds=into)
+        prev.append(await db["orders"].count_documents(
+            {"restaurantId": rid, "createdAt": {"$gte": ws, "$lt": we}}))
+    nonzero = [n for n in prev if n > 0]
+    avg = (sum(nonzero) / len(nonzero)) if nonzero else 0.0
+    ratio = (today / avg) if avg > 0 else None
+    result = {
+        "today": today, "avg": round(avg, 1), "ratio": round(ratio, 2) if ratio is not None else None,
+        # only nag when there's a real baseline (>=5 avg) and we're materially behind
+        "low": bool(avg >= 5 and ratio is not None and ratio < 0.6),
+        "pct": round((1 - ratio) * 100) if ratio is not None else None,
+    }
+    _DAY_CACHE[restaurant_id] = (now + timedelta(seconds=300), result)
+    return result

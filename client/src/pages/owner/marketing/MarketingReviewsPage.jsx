@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useAuthStore } from '../../../store/authStore.js';
 import { useRestaurant } from '../../../context/RestaurantContext.jsx';
 import PageHeader from '../../../components/ui/PageHeader.jsx';
@@ -29,12 +30,12 @@ async function copyText(text) {
 /** Where owners actually reply to reviews — their Business Profile, not the write-a-review page. */
 const GOOGLE_REVIEWS_MANAGE_URL = 'https://business.google.com/reviews';
 
-function GoogleReviewCard({ review, restaurantId, onError }) {
+function GoogleReviewCard({ review, restaurantId, onError, autoDraft = false }) {
   const [drafts, setDrafts] = useState(null);
   const [chosen, setChosen] = useState('');   // editable text of the selected reply
   const [state, setState] = useState('idle'); // idle | drafting | drafted | copied
 
-  async function handleDraft() {
+  const handleDraft = useCallback(async () => {
     setState('drafting');
     try {
       const data = await draftReviewReply(restaurantId, {
@@ -50,7 +51,11 @@ function GoogleReviewCard({ review, restaurantId, onError }) {
       setState('idle');
       onError(err?.response?.data?.error || 'Could not draft a reply.');
     }
-  }
+  }, [restaurantId, review.text, review.rating, review.author, onError]);
+
+  useEffect(() => {
+    if (autoDraft) handleDraft();
+  }, [autoDraft, handleDraft]);
 
   async function handleCopy() {
     await copyText(chosen);
@@ -116,6 +121,20 @@ export default function MarketingReviewsPage() {
   const user = useAuthStore((s) => s.user);
   const restaurant = useRestaurant();
   const restaurantId = user?.restaurantId;
+  const [searchParams] = useSearchParams();
+
+  const targetAuthor = searchParams.get('reviewAuthor');
+  const targetRating = searchParams.get('reviewRating');
+  const targetPublishedAt = searchParams.get('reviewPublishedAt');
+
+  const isTargetReview = (review) =>
+    !!targetAuthor &&
+    !!targetRating &&
+    !!targetPublishedAt &&
+    review.author === targetAuthor &&
+    String(review.rating) === targetRating &&
+    review.publishedAt &&
+    new Date(review.publishedAt).toISOString() === targetPublishedAt;
 
   const [data, setData] = useState(null);
   const [page, setPage] = useState(1);
@@ -157,7 +176,13 @@ export default function MarketingReviewsPage() {
         {data?.googleReviews?.length ? (
           <div className="space-y-3">
             {data.googleReviews.map((r, i) => (
-              <GoogleReviewCard key={i} review={r} restaurantId={restaurantId} onError={setError} />
+              <GoogleReviewCard
+                key={i}
+                review={r}
+                restaurantId={restaurantId}
+                onError={setError}
+                autoDraft={isTargetReview(r)}
+              />
             ))}
             <p className="text-xs text-gray-400">
               Updated {data.googleFetchedAt ? new Date(data.googleFetchedAt).toLocaleString('en-IN') : '—'}

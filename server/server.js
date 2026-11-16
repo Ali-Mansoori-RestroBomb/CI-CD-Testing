@@ -19,7 +19,56 @@ import { attachSupportSocket } from './src/sockets/support.socket.js';
 import { attachFinderSocket } from './src/sockets/finder.socket.js';
 import { setIO } from './src/sockets/io.js';
 import { setPrinterIo } from './src/services/printer.service.js';
-import { startComplaintEscalationCron, startWhatsAppReviewNudgeCron, startDigestCron, startMarketingWeeklyReportCron, startMarketingWinbackCron, startMoodPresetsCron, startPaymentTimeoutCron, startTableSessionIdleCron, startTokenRolloverCron, startAttendanceLockCron, startDrawerAutoCloseCron, startOpsCloseDayCron, startOpsReminderCron, startBillReminderCron, startSelfiePurgeCron, startMenuExtractionSweepCron, startMenuExtractionPurgeCron, startBillExtractionSweepCron, startWaveFireInterval, startDelayNotificationCron, startCooccurrenceCron, startStockResetCron, startFrequentItemsCron, startPeakHourPrepWhatsAppCron, startDailyPulseCron, startAwarenessProfileCron, startDeadHourOfferCron, startChurnScanCron, startPrepPredictorCron, startHealthScoreCron, startAlertCron, startOverdueCron, startMrrSnapshotCron, startDailyStockReminderCron, startCashRegisterReminderCron, startInventoryAlertScanCron, startSessionCleanupCron, startAggregatorPollingCron, startAggregatorReconcileCron, startDynoStalePendingCron, startManualAvailabilityExpiryCron, startOrphanRecipeCleanupCron, startMissedRegisterCron, startSupportChatCron } from './src/services/cron.service.js';
+import {
+  startComplaintEscalationCron,
+  startWhatsAppReviewNudgeCron,
+  startDigestCron,
+  startMarketingWeeklyReportCron,
+  startMarketingWinbackCron,
+  startMoodPresetsCron,
+  startPaymentTimeoutCron,
+  startTableSessionIdleCron,
+  startTokenRolloverCron,
+  startAttendanceLockCron,
+  startDrawerAutoCloseCron,
+  startOpsCloseDayCron,
+  startOpsReminderCron,
+  startBillReminderCron,
+  startSelfiePurgeCron,
+  startMenuExtractionSweepCron,
+  startMenuExtractionPurgeCron,
+  startBillExtractionSweepCron,
+  startWaveFireInterval,
+  startDelayNotificationCron,
+  startCooccurrenceCron,
+  startStockResetCron,
+  startFrequentItemsCron,
+  startPeakHourPrepWhatsAppCron,
+  startDailyPulseCron,
+  startAwarenessProfileCron,
+  startDeadHourOfferCron,
+  startChurnScanCron,
+  startPrepPredictorCron,
+  startHealthScoreCron,
+  startAlertCron,
+  startOverdueCron,
+  startMrrSnapshotCron,
+  startDailyStockReminderCron,
+  startCashRegisterReminderCron,
+  startInventoryAlertScanCron,
+  startSessionCleanupCron,
+  startAggregatorPollingCron,
+  startAggregatorReconcileCron,
+  startDynoStalePendingCron,
+  startManualAvailabilityExpiryCron,
+  startOrphanRecipeCleanupCron,
+  startMissedRegisterCron,
+  startSupportChatCron,
+  startUpsellReconcileCron,
+  startVoiceDialogTick,
+  startChotuSchedulerCron,
+  startChotuGoalProgressCron,
+} from './src/services/cron.service.js';
 import { attachRedirectInvalidation } from './src/services/printRedirect.service.js';
 import { startNotificationCron } from './src/services/notificationCron.service.js';
 
@@ -88,6 +137,7 @@ connectDB().then(() => {
   // id itself is unsafe to gate on across a crash-respawn.
   const runCrons = (!cluster.isWorker || process.env.IS_CRON_WORKER === '1') && !cronsDisabled;
   if (runCrons) {
+    startChotuGoalProgressCron();
     startComplaintEscalationCron();
     startWhatsAppReviewNudgeCron();
     startDigestCron();
@@ -105,6 +155,7 @@ connectDB().then(() => {
     startPeakHourPrepWhatsAppCron();
     startDailyPulseCron();
     startAwarenessProfileCron();
+    startUpsellReconcileCron();
     startDeadHourOfferCron();
     startChurnScanCron();
     startPrepPredictorCron();
@@ -143,6 +194,12 @@ connectDB().then(() => {
       bootWhatsapp().catch((e) => console.error('[whatsapp] boot reconnect failed:', e.message));
     }
   }
+  // Chotu's ask/re-ask tick. It follows the cron gate EXCEPT against the dev
+  // database: DISABLE_CRONS exists to stop a laptop double-firing against prod,
+  // and without the tick a local phone test creates questions nobody ever hears.
+  const isPrimary = !cluster.isWorker || cluster.worker.id === 1;
+  if (runCrons || (isPrimary && process.env.USE_DEV_DB === '1')) startVoiceDialogTick();
+  if (runCrons) startChotuSchedulerCron();
   server.listen(PORT, () => {
     console.log(`Server running on port ${PORT}`);
   });

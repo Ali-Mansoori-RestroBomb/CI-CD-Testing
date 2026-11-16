@@ -1,6 +1,7 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { lazy, Suspense, useState, useEffect } from 'react';
 import { useAuthStore } from './store/authStore.js';
+import { notifyNativeSession } from './services/chotuNative.js';
 import { useRestaurant } from './context/RestaurantContext.jsx';
 import { kitchenDisplayEnabled } from './utils/kitchenDisplay.js';
 import { captureKdsDeviceToken } from './utils/kdsDeviceToken.js';
@@ -46,6 +47,7 @@ const RoomOrdersPage = lazy(() => import('./pages/owner/RoomOrdersPage.jsx'));
 const ReviewsPage = lazy(() => import('./pages/owner/ReviewsPage.jsx'));
 const ComplaintsPage = lazy(() => import('./pages/owner/ComplaintsPage.jsx'));
 const OpsPage = lazy(() => import('./pages/owner/OpsPage.jsx'));
+const VoiceEnrollPage = lazy(() => import('./pages/owner/VoiceEnrollPage.jsx'));
 const AttendancePage = lazy(() => import('./pages/owner/hr/AttendancePage.jsx'));
 const PeoplePage = lazy(() => import('./pages/owner/hr/PeoplePage.jsx'));
 const AdjustmentsPage = lazy(() => import('./pages/owner/hr/AdjustmentsPage.jsx'));
@@ -180,6 +182,13 @@ function App() {
     // device token off a URL, however that URL reached it.
     captureKdsDeviceToken({ user: useAuthStore.getState().user });
     useAuthStore.getState().restoreSession().finally(() => setReady(true));
+  }, []);
+
+  // Inside the Chotu Android app, voice starts only once the app knows who signed
+  // in. A no-op in a normal browser.
+  useEffect(() => {
+    notifyNativeSession(useAuthStore.getState().user);
+    return useAuthStore.subscribe((s) => notifyNativeSession(s.user));
   }, []);
 
   if (!ready) {
@@ -322,6 +331,7 @@ function App() {
           />
           <Route path="prep-today" element={<PrepToday />} />
           <Route path="ops" element={<OpsPage />} />
+          <Route path="voice-enroll" element={<VoiceEnrollPage />} />
           <Route path="hr/attendance" element={<AttendancePage />} />
           <Route path="hr/people" element={<PeoplePage />} />
           <Route path="hr/adjustments" element={<AdjustmentsPage />} />

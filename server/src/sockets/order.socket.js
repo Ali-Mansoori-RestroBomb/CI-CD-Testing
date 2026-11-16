@@ -5,10 +5,16 @@ import { RIDER_COOKIE } from '../services/cookieAuth.js';
 import WaitlistEntry from '../models/WaitlistEntry.js';
 import Restaurant from '../models/Restaurant.js';
 import PrintJob from '../models/PrintJob.js';
+import StaffVoiceSession from '../models/StaffVoiceSession.js';
+import { attachVoiceSession, createVoiceSessionStore } from './voiceSession.socket.js';
+import { getSpine } from '../services/voice/dialog/spine.instance.js';
+import { getVoiceOutput } from '../services/voice/voicePrefs.js';
 import { hasPlanFeature } from '../config/plans.js';
 import { staffRoom, supportRoom, agentRoom, agentKeyRoom, kdsRoom, emitToBoards } from './rooms.js';
 import { isStrictIpv4 } from '../utils/ipv4.js';
 import { notifyPrintFailed, notifyPrintOk } from '../services/printAlerts.service.js';
+
+const voiceSessionStore = createVoiceSessionStore(StaffVoiceSession);
 
 let _io = null;
 
@@ -243,6 +249,25 @@ export function attachOrderSocket(io) {
 
       // Screen rooms carry the aggregator ring broadcasts — same gate.
       attachScreenRooms(socket, rid);
+
+      // Chotu's person-centric spine. The rooms above address a SCREEN; this
+      // addresses the PERSON holding the phone. Registration is opt-in from the
+      // client, so a staff member who never sends voice:register is unaffected.
+      if (payload.id) {
+        attachVoiceSession(socket, {
+          staffId: String(payload.id),
+          restaurantId: rid,
+          sessions: voiceSessionStore,
+          prefs: { get: ({ restaurantId: r, staffId: st }) => getVoiceOutput(r, st) },
+          // F2 (#179): while this person is talking, routine whispers wait. The
+          // spine is resolved per event, not here — getSpine() is null until the
+          // first tick after boot, and a socket can connect before that.
+          speaking: {
+            markSpeaking: (sid, ms) => getSpine()?.whisperer.markSpeaking(sid, ms),
+            flushDeferred: (sid) => getSpine()?.whisperer.flushDeferred(sid) ?? 0,
+          },
+        });
+      }
       return;
     }
 
@@ -651,6 +676,7 @@ export function attachOrderSocket(io) {
 export function emitOrderNew(io, restaurantId, order) {
   if (order?.dataOrigin?.kind && order.dataOrigin.kind !== 'native') return;
   if (!io || !restaurantId) return;
+  // Chotu's kitchen question is opened inside emitToBoards, for every punch path.
   emitToBoards(io, restaurantId, 'order:new', order);
 }
 

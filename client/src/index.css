@@ -90,6 +90,22 @@
   .snake-border::before { animation: none; background: #ef4444; }
 }
 
+/**
+ * Fixed overlays anchored to the bottom of the screen must clear the mobile bottom
+ * nav (`MobileBottomNav`, `fixed bottom-0 z-40 md:hidden`, ~52px plus the home
+ * indicator). Without this they land ON the nav: Sling's bubble wins on z-index and
+ * covers the "More" tab, while the SpotMap voice button loses — same z-40, later in
+ * the DOM — and all but an 11px sliver disappears behind opaque white.
+ *
+ * The nav is content-sized rather than fixed-height, so if its icon or label metrics
+ * change, --rb-bottom-nav-h changes with them.
+ */
+:root { --rb-bottom-nav-h: 3.25rem; }
+.rb-clear-bottom-nav { bottom: 1rem; }
+@media (max-width: 767.98px) {
+  .rb-clear-bottom-nav { bottom: calc(var(--rb-bottom-nav-h) + 1rem + env(safe-area-inset-bottom)); }
+}
+
 /* Scoped: CredentialsCard adds this class to <body> only while it is mounted,
    so every other browser print of the dashboard prints normally. */
 @media print {

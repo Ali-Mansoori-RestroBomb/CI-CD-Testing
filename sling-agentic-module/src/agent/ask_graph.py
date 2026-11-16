@@ -31,6 +31,7 @@ from src.tools.owner_tools import (
     query_reviews,
     query_time_patterns,
     query_top_items,
+    sales_summary,
     update_item_availability,
     update_item_price,
 )
@@ -85,8 +86,21 @@ async def tool_query_orders(
     dish_name: str | None = None,
     category: str | None = None,
 ) -> str:
-    """Query restaurant orders: totals, revenue, optional group_by day|weekday|hour|dish|category."""
+    """Query restaurant orders: counts and breakdowns, optional group_by day|weekday|hour|dish|category. Times are YYYY-MM-DD or ISO in the restaurant's local time; a date-only time_end covers that whole day. For a plain "how much did we sell" figure prefer tool_sales_summary. If available is false, the data could not be read — say so, never ₹0."""
     result = await query_orders(restaurant_id, time_start, time_end, group_by, dish_name, category)
+    return json.dumps(result, default=str)
+
+
+@langchain_tool
+async def tool_sales_summary(
+    restaurant_id: str,
+    date: str | None = None,
+    preset: str | None = None,
+    from_date: str | None = None,
+    to_date: str | None = None,
+) -> str:
+    """Sales / revenue / collection for a day or period — the exact figure on the dashboard. USE THIS for "aaj ka sale kitna hua", "kal kitna bika", "is hafte ki kamai", "how much did we make". No args = today. date=YYYY-MM-DD for one day; preset=today|yesterday|this_week|this_month|last_7|last_30; or from_date+to_date (YYYY-MM-DD). totals.revenue = money from settled bills; open = punched but not yet paid. If available is false, the figure could not be read — say so; never report it as ₹0."""
+    result = await sales_summary(restaurant_id, date, preset, from_date, to_date)
     return json.dumps(result, default=str)
 
 
@@ -263,6 +277,7 @@ async def tool_create_ingredient(
 
 
 ALL_LC_TOOLS = [
+    tool_sales_summary,
     tool_query_orders,
     tool_query_top_items,
     tool_query_item_performance,

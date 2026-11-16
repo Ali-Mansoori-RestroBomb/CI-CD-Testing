@@ -1,3 +1,4 @@
+import ChotuGoalsPanel from './ChotuGoalsPanel.jsx';
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import api from '../../api/axiosInstance.js';
 import { useAuthStore } from '../../store/authStore.js';
@@ -28,6 +29,9 @@ const TAB_REGISTRY = [
     desc: 'AI-generated daily business report with revenue, orders, and action items.',
     endpoint: (rid) => `/restaurants/${rid}/brain/pulse`,
     Panel: PulsePanelFull },
+  { id: 'goals', label: 'Goals', group: 'Today', ownerChotuOnly: true,
+    desc: 'Create and track up to three Chotu goals.',
+    inline: true },
   { id: 'ask', label: 'Ask', group: 'Today', feature: 'brainAsk',
     desc: 'Natural language queries about your restaurant operations.',
     inline: true },
@@ -77,6 +81,7 @@ const TAB_REGISTRY = [
 
 export default function BrainPage() {
   const restaurantId = useAuthStore((s) => s.user?.restaurantId);
+  const user = useAuthStore((s) => s.user);
   const [restaurant, setRestaurant] = useState(null);
   const [activeTab, setActiveTab] = useState('pulse');
   const [loadingRestaurant, setLoadingRestaurant] = useState(true);
@@ -89,9 +94,22 @@ export default function BrainPage() {
       .finally(() => setLoadingRestaurant(false));
   }, [restaurantId]);
 
+  // Ask the server, not a second copy of the tier rule. No flag means no request
+  // and no tab: a store with Chotu off must not see anything change.
+  const [goalsAllowed, setGoalsAllowed] = useState(false);
+  const canAskTier = user?.role === 'owner' && restaurant?.flags?.chotuNotes === true;
+  useEffect(() => {
+    if (!canAskTier) return;
+    api.get(`/restaurants/${restaurantId}/chotu/tier`)
+      .then((r) => setGoalsAllowed(r.data?.tier === 'full'))
+      .catch(() => setGoalsAllowed(false));
+  }, [canAskTier, restaurantId]);
+
   const tabBarTabs = useMemo(
-    () => TAB_REGISTRY.map(({ id, label, group }) => ({ id, label, group })),
-    []
+    () => TAB_REGISTRY
+      .filter((t) => !t.ownerChotuOnly || goalsAllowed)
+      .map(({ id, label, group }) => ({ id, label, group })),
+    [goalsAllowed]
   );
 
   const activeEntry = TAB_REGISTRY.find((t) => t.id === activeTab);
@@ -120,7 +138,9 @@ export default function BrainPage() {
       <BrainTabBar tabs={tabBarTabs} activeTab={activeTab} onTabChange={setActiveTab} />
 
       <div className="flex-1 overflow-y-auto p-4 md:p-6">
-        {!featureAllowed ? (
+        {activeTab === 'goals' && goalsAllowed ? (
+          <ChotuGoalsPanel restaurantId={restaurantId} />
+        ) : !featureAllowed ? (
           <BrainUpgradePrompt
             featureLabel={activeEntry?.label || activeTab}
             featureDescription={activeEntry?.desc || ''}

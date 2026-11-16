@@ -1,7 +1,7 @@
 import mongoose from 'mongoose';
 
 const NOTIF_TYPES = [
-  'pwa_order', 'order_punched', 'bill_asked', 'waiter_call', 'low_stock', 'expiring_stock',
+  'pwa_order', 'order_punched', 'bill_asked', 'waiter_call', 'order_ready', 'low_stock', 'expiring_stock',
   'cash_register_open', 'cash_register_close', 'marketing_lead', 'voucher_expiring',
   // Assigned tasks. This is a HARD enum: Notification.create with an unlisted
   // type throws, and createNotification rethrows everything except a duplicate

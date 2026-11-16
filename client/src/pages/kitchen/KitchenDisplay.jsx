@@ -12,10 +12,12 @@ import usePullToRefresh from '../../hooks/usePullToRefresh.js';
 import PullIndicator from '../../components/ui/PullIndicator.jsx';
 import useKitchenOrders from './hooks/useKitchenOrders.js';
 import useKitchenActions from './hooks/useKitchenActions.js';
+import useKdsPlan from './useKdsPlan.js';
 import { isHubOrigin } from '../../services/hubOrigin.js';
 import { useHubOrders } from '../../services/hubOrders.js';
 import RailView from './RailView.jsx';
 import CafeView from './CafeView.jsx';
+import KdsBoard from './KdsBoard.jsx';
 import UnifiedBoard from './unified/UnifiedBoard.jsx';
 import { useFillHeight } from './unified/useBoardViewport.js';
 import KdsOrderHeadline from './components/KdsOrderHeadline.jsx';
@@ -26,6 +28,7 @@ import { sortByUrgency, getNextStatus, statusVariant } from './kitchenUtils.js';
 import useAggregatorRing from '../../hooks/useAggregatorRing.js';
 import AggregatorRingModal from '../../components/aggregator/AggregatorRingModal.jsx';
 import AudioUnlockBanner from '../../components/aggregator/AudioUnlockBanner.jsx';
+import useKdsVoice from './voice/useKdsVoice.js';
 
 export default function KitchenDisplay() {
   const user = useAuthStore((s) => s.user);
@@ -48,6 +51,15 @@ export default function KitchenDisplay() {
   // for flagged outlets only — see Restaurant.flags.unifiedKds.
   const unified = restaurant?.flags?.unifiedKds === true;
 
+  // The adaptive (Sling) board is opt-in per store. Off — which is every store that
+  // has not been switched over — the rail / cafe / fallback boards below are exactly
+  // what they were, so turning voice on for one pilot store cannot change anyone
+  // else's kitchen screen.
+  // The hub (offline LAN server) has no plan endpoint — a smart board there falls back
+  // to the hub's plain order list rather than rendering an empty plan.
+  const hubMode = isHubOrigin();
+  const smartMode = !hubMode && restaurant?.settings?.kds?.mode === 'smart';
+
   // All useState hooks declared unconditionally (React rules of hooks)
   const [activeStation, setActiveStation] = useState('All');
   const [riders, setRiders] = useState([]);
@@ -69,7 +81,8 @@ export default function KitchenDisplay() {
   // reconnect event. `useHubOrders` is the mirror image: it no-ops off a hub origin.
   // Off a hub origin this whole block reduces to exactly what it was before — one
   // hook doing nothing, the other doing everything, same as always.
-  const hubMode = isHubOrigin();
+  // Smart mode is off on a hub origin (see `smartMode` above), so at most one of the
+  // three sources below is live: the per-order list, the smart-mode plan, or the hub.
   const cloudKitchen = useKitchenOrders({
     restaurantId: hubMode ? null : restaurantId, railMode, activeStation, socket,
     trackPayment: kitchenSettings?.kds?.ticketColors?.enabled === true || kitchenSettings?.kds?.unpaidRing === true,
@@ -111,13 +124,24 @@ export default function KitchenDisplay() {
   // stay sourced from `cloudKitchen` in every mode rather than being duplicated.
   const { tick, stockMap } = cloudKitchen;
 
+  // Only one of the two cloud data sources actually talks to the server: both hooks
+  // no-op on a null restaurantId, so a smart-mode board does not also pull the
+  // full order list every 15s (and vice versa).
+  const { plan, loading: planLoading, error: planError, refetch: refetchPlan } =
+    useKdsPlan({ restaurantId: smartMode ? restaurantId : null, socket });
+
+  const refreshBoards = useCallback(() => {
+    fetchOrders();
+    if (smartMode) refetchPlan();
+  }, [fetchOrders, refetchPlan, smartMode]);
+
   // Installed tills have no browser refresh; the board is also the screen most hurt
   // by a dropped socket event on mobile data.
-  const pull = usePullToRefresh(fetchOrders);
+  const pull = usePullToRefresh(refreshBoards);
   const fitRef = useRef(null);
   const fitHeight = useFillHeight(fitRef, { enabled: unified });
 
-  const cloudActions = useKitchenActions({ restaurantId, fetchOrders, setError });
+  const cloudActions = useKitchenActions({ restaurantId, fetchOrders: refreshBoards, setError });
   const { updateStatus, markWaveDone, markBatchDone, markCafeItemsDone, assignRider, kitchenReject, bulkStart } = hubMode
     ? {
         updateStatus: hubActionBlocked, markWaveDone: hubActionBlocked, markBatchDone: hubActionBlocked,
@@ -125,6 +149,20 @@ export default function KitchenDisplay() {
         bulkStart: hubActionBlocked,
       }
     : cloudActions;
+
+  const onAdvance = useCallback((orderId, nextStatus) => {
+    updateStatus(orderId, nextStatus);
+  }, [updateStatus]);
+
+  // flags.posVoiceSpine is the master switch: off means no voice on this screen either.
+  const voiceEnabled = smartMode && !!restaurant?.settings?.kds?.voice?.enabled && restaurant?.flags?.posVoiceSpine === true;
+  const onVoiceCommand = useCallback(() => {
+  // Voice command status changes are handled by the backend dialog runner.
+  // The frontend must not independently update a ticket based on isNext.
+}, []);
+  const { voiceOn, muted, lastHeard, toggleMute, start } = useKdsVoice({
+    restaurantId, plan, enabled: voiceEnabled, socket, onCommand: onVoiceCommand,
+  });
 
   const { pendingOrder, secondsRemaining, dismiss } = useAggregatorRing({ screen: 'kds' });
   const ringOverlay = (
@@ -212,6 +250,38 @@ export default function KitchenDisplay() {
     );
   }
 
+  // Adaptive board (Sling) — ranked lanes + optional voice control
+ if (smartMode && !counterMode && !cafeMakeNext) {
+    return (
+      <>
+        <PullIndicator state={pull.state} distance={pull.distance} />
+        {voiceEnabled && (
+          <div className="mb-3 flex items-center gap-3 text-sm">
+            {!voiceOn ? (
+              <button type="button" onClick={start} className="rounded-lg bg-primary-600 px-3 py-1.5 font-semibold text-white">
+                Start voice
+              </button>
+            ) : (
+              <button type="button" onClick={toggleMute} className={`rounded-lg px-3 py-1.5 font-semibold ${muted ? 'bg-gray-200 text-gray-600' : 'bg-green-100 text-green-700'}`}>
+                {muted ? 'Muted' : 'Listening…'}
+              </button>
+            )}
+            {lastHeard && <span className="text-gray-500">heard: "{lastHeard}"</span>}
+          </div>
+        )}
+        <KdsBoard
+          plan={plan}
+          loading={planLoading}
+          error={planError || error}
+          onAdvance={onAdvance}
+          labels={labels}
+        />
+        {ringOverlay}
+        {availabilityToastEl}
+      </>
+    );
+  }
+
   // Rail mode
   if (railMode) {
     return (
@@ -236,6 +306,32 @@ export default function KitchenDisplay() {
     return (
       <>
         <PullIndicator state={pull.state} distance={pull.distance} />
+        {voiceEnabled && (
+  <div className="mb-3 flex items-center gap-3 text-sm">
+    {!voiceOn ? (
+      <button
+        type="button"
+        onClick={start}
+        className="rounded-lg bg-primary-600 px-3 py-1.5 font-semibold text-white"
+      >
+        Start voice
+      </button>
+    ) : (
+      <button
+        type="button"
+        onClick={toggleMute}
+        className={`rounded-lg px-3 py-1.5 font-semibold ${
+          muted ? 'bg-gray-200 text-gray-600' : 'bg-green-100 text-green-700'
+        }`}
+      >
+        {muted ? 'Muted' : 'Listening…'}
+      </button>
+    )}
+    {lastHeard && (
+      <span className="text-gray-500">heard: "{lastHeard}"</span>
+    )}
+  </div>
+)}
         <CafeView
           orders={orders} cafeMakeNext={cafeMakeNext} loading={loading} error={error}
           labels={labels} counterMode={counterMode} chefCount={chefCount} boardV2={boardV2}

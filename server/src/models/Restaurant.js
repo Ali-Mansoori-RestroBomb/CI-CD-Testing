@@ -291,6 +291,14 @@ const RestaurantSchema = new Schema(
              */
             printerKey: { type: String, default: undefined },
             /**
+             * The chefs actually on this station. `chefCount` above is a capacity
+             * number used for ETA maths; this is identity — it is what lets Chotu
+             * whisper a tandoor ticket to Ramesh rather than at a screen. Empty
+             * means nothing routes for this station, which is the safe default
+             * until the roster UI (S3) exists.
+             */
+            staffIds: { type: [{ type: Schema.Types.ObjectId, ref: 'Staff' }], default: [] },
+            /**
              * Whole menu categories this station cooks, by name. Courses are too
              * blunt on a real menu — nearly every cafe dish is course 5 — so this
              * is the layer that can tell a latte from a sandwich. Additive with
@@ -301,6 +309,17 @@ const RestaurantSchema = new Schema(
             menuItemIds: { type: [Schema.Types.ObjectId], default: undefined },
           }],
           default: undefined,
+        },
+      },
+      kds: {
+        mode: { type: String, enum: ['normal', 'smart'], default: 'normal' },
+        targets: {
+          prepMinutes: { type: Number, default: 15 },
+          amberMin: { type: Number, default: 5 },
+        },
+        voice: {
+          enabled: { type: Boolean, default: false },
+          speaker: { type: String, enum: ['rohan', 'priya'], default: 'rohan' },
         },
       },
       /**
@@ -1418,6 +1437,50 @@ const RestaurantSchema = new Schema(
        * punches are never closed this way; dine-in is closed by markBillDone.
        */
       settleClosesOrder: { type: Boolean, default: false },
+      posVoiceWakeWord: { type: Boolean, default: false },
+      posVoiceBiometric: { type: Boolean, default: false },
+      /**
+       * The master switch for Chotu's voice. OFF means no voice anywhere for this
+       * store: every voice route answers 403 (voiceSpine.middleware.js) and no mic
+       * renders (client voiceGate.js), whatever the plan or settings say. ON also
+       * arms the person-centric spine: per-staff sessions, directed whisper, the
+       * dialog manager. With no station staffIds assigned nothing routes even
+       * when it is on.
+       */
+      posVoiceSpine: { type: Boolean, default: false },
+      /**
+       * Chotu F3 (#172, contract C1): the captain's order draft lives on the
+       * server and is spoken into through POST /pos/voice/turn, so it keeps
+       * working with the phone locked. OFF everywhere — without it the device
+       * keeps using /pos/voice/utterance and the screen-side cart, unchanged.
+       */
+      posVoiceServerDraft: { type: Boolean, default: false },
+      /**
+       * Chotu K1 (#174): keep a per-chef work queue — what each chef is cooking
+       * now and what is waiting behind it — filled from punched orders. Needs
+       * posVoiceSpine too (the spine picks the chef). OFF everywhere; nothing on
+       * the launch path reads it.
+       */
+      posVoiceKitchenQueue: { type: Boolean, default: false },
+      /**
+       * Fail CLOSED when nobody is enrolled, instead of letting an unenrolled
+       * voice through on L1 alone. For counters that trade from a roadside or a
+       * crowded floor, where the mic hears strangers all day and the biometric
+       * is the only thing between a passing conversation and the till. OFF by
+       * default: elsewhere a new hire should be able to work on day one.
+       */
+      posVoiceRequireEnrollment: { type: Boolean, default: false },
+      /**
+       * F6 (#176): Chotu listens, without the wake word, between "table chalu
+       * kar do" and the punch, and whispers menu suggestions for what the GUEST
+       * asks. Guest speech is transcribed and discarded, never stored.
+       *
+       * Must NOT be on in a real service until the DPDP notice at the table
+       * exists (a product decision). Deliberately absent from the superadmin
+       * FLAG_WHITELIST: the only way on is scripts/enable-guest-assist.js, which
+       * refuses any database but restrobomb_test.
+       */
+      posVoiceGuestAssist: { type: Boolean, default: false },
       /**
        * Android TV kitchen-screen pairing (Settings → Kitchen & printing →
        * Kitchen screens). OFF everywhere by default per the standing rollout
@@ -1465,6 +1528,14 @@ const RestaurantSchema = new Schema(
        *  see docs/superpowers/specs/2026-09-02-offline-hub-design.md §14. */
       offlineHub: { type: Boolean, default: false },
       /**
+       * Chotu notes (Track B): the notebook, strips and WhatsApp notes. Ships DARK;
+       * Sip & Kush first via set-store-flag.js. Whether a store gets light or full
+       * comes from the `chotuFull` plan feature, not from this flag.
+       */
+      chotuNotes: { type: Boolean, default: false },
+      /** Chotu WhatsApp full mode (B4.3): off = trial, owner's own summaries to the owner's own mobile only. */
+      chotuWhatsappFull: { type: Boolean, default: false },
+      /**
        * Failed-print alert banner + one-tap reprint. A failed agent ack (or a job
        * queued with no agent connected) raises `print:failed` to staff screens,
        * and /print-jobs/* lists, reprints and dismisses those jobs. OFF means no
@@ -1473,6 +1544,38 @@ const RestaurantSchema = new Schema(
        */
       printFailureAlerts: { type: Boolean, default: false },
     },
+    // Per-staff/owner voice biometric enrollments (Sling voice L2 gate). `vector` is a
+    // non-reversible speaker embedding (never raw audio); delivered to the client for
+    // on-device cosine compare. Owner self-enroll first; staffId links a staff member.
+    voiceEnrollments: [{
+      label: { type: String, required: true },
+      staffId: { type: Schema.Types.ObjectId, ref: 'Staff', default: null },
+      vector: { type: [Number], required: true },
+      dim: { type: Number, required: true },
+      /**
+       * Which audio channel this voiceprint was captured on ('sco16k', 'mic16k', …).
+       *
+       * Speaker verification fails on MISMATCH, not on bandwidth: a print taken on
+       * a clean 16 kHz phone mic will false-reject when the same person is verified
+       * over an 8 kHz Bluetooth SCO link. Recording the channel lets one person hold
+       * a print per headset and be matched against the right one. 'unknown' is the
+       * legacy value for prints captured before this existed.
+       */
+      channel: { type: String, default: 'unknown' },
+      enrolledAt: { type: Date, default: Date.now },
+    }],
+    /**
+     * Where Chotu speaks, per PERSON (the owner too — their id is the restaurant's,
+     * which is why this lives here and not on Staff). Follows whoever logs in,
+     * not the phone. auto = earpiece when one is linked, else the loudspeaker;
+     * earpiece = private, the quiet call speaker when none is linked;
+     * speaker = phone mic + loudspeaker even with a headset paired (solo counter).
+     */
+    voicePrefs: [{
+      _id: false,
+      staffId: { type: Schema.Types.ObjectId, required: true },
+      output: { type: String, enum: ['auto', 'earpiece', 'speaker'], default: 'auto' },
+    }],
     /**
      * Printer reroutes set from the failed-print banner (flags.printFailureAlerts):
      * while one is active (expiresAt > now), NEW jobs for `fromKey` are queued to

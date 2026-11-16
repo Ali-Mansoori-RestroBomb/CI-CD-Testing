@@ -8,6 +8,7 @@ import {
   requireRestaurantRole,
   requireOwnerOrManager,
   requirePosPunch,
+  requireVoiceSpeaker,
 } from '../middleware/auth.middleware.js';
 import { kdsScreenOr } from '../middleware/deviceAuth.middleware.js';
 import { requireActivePlan, requirePlanFeature } from '../middleware/planFeatures.js';
@@ -16,6 +17,13 @@ import { coalesceRead } from '../services/readCoalescer.js';
 import * as orderController from '../controllers/order.controller.js';
 import { approveOrder, rejectOrder } from '../controllers/orderApproval.controller.js';
 import * as kdsController from '../controllers/kds.controller.js';
+import { getKitchenQueues } from '../controllers/kitchenQueue.controller.js';
+import kdsVoice from '../controllers/kdsVoice.instance.js';
+import posVoice from '../controllers/posVoice.instance.js';
+import posVoiceTurn from '../controllers/posVoiceTurn.instance.js';
+import posVoiceGuest from '../controllers/posVoiceGuest.instance.js';
+import { TURN_ROUTE } from '../services/voice/turnContract.js';
+import { requireVoiceSpine } from '../middleware/voiceSpine.middleware.js';
 
 const router = express.Router();
 router.use(validateObjectId('restaurantId', 'orderId'));
@@ -31,6 +39,15 @@ router.get(
   requireKitchen,
   requireActivePlan,
   orderController.ordersSummary
+);
+// Chotu K1 (#174): each chef's work queue. Staff only — deliberately NOT behind
+// kdsScreenOr: a TV lifted from the kitchen has no business reading who is
+// cooking what (see routes/kdsRouteScope.test.js).
+router.get(
+  '/:restaurantId/orders/kitchen/queues',
+  requireKitchen,
+  requireActivePlan,
+  getKitchenQueues
 );
 // Order list also feeds the QSR counter view on TablesPage (cashier) → include cashier.
 // Also the board itself: a paired Android TV reads this with a device token
@@ -218,6 +235,89 @@ router.patch(
   [authenticate, requireRestaurantRole('owner', 'manager', 'cashier', 'kitchen', 'supervisor')],
   requireActivePlan,
   rejectOrder
+);
+
+router.get(
+  '/:restaurantId/kds/plan',
+  requireKitchen,
+  requireActivePlan,
+  kdsController.getKdsPlan
+);
+
+router.post(
+  '/:restaurantId/kds/voice/utterance',
+  requireKitchen,
+  requireActivePlan,
+  requireVoiceSpine,
+  express.raw({ type: 'audio/wav', limit: '2mb' }),
+  kdsVoice.postUtterance
+);
+router.post(
+  '/:restaurantId/kds/voice/callout',
+  requireKitchen,
+  requireActivePlan,
+  requireVoiceSpine,
+  express.json({ limit: '256kb' }),
+  kdsVoice.postCallout
+);
+
+// POS floor voice (Sling ears). Same-gate as Fast POS + the posVoice plan feature.
+// The security boundary for money/kitchen is the underlying action route (/orders/manual,
+// settle) which the client calls — voice only returns an action to apply. TTS-out reuses
+// the Sling bubble's /floor/voice/speak, so there is no callout route here.
+// requireVoiceSpeaker, not requireOrdersTableMap: the kitchen speaks here too
+// (#265) — the controller gives a chef the kitchen grammar (C3).
+router.post(
+  '/:restaurantId/pos/voice/utterance',
+  requireVoiceSpeaker,
+  requireActivePlan,
+  requirePlanFeature('posVoice'),
+  requireVoiceSpine,
+  express.raw({ type: 'audio/wav', limit: '2mb' }),
+  posVoice.postUtterance
+);
+// C1 turn (F3, #172): the device sends what was said; the server applies it to
+// the draft it holds and answers with what to say back. Same gates as the
+// utterance route; flags.posVoiceServerDraft is checked in the controller so a
+// store without it gets a coded 403 rather than a missing route.
+router.post(
+  TURN_ROUTE,
+  requireOrdersTableMap,
+  requireActivePlan,
+  requirePlanFeature('posVoice'),
+  requireVoiceSpine,
+  express.raw({ type: 'audio/wav', limit: '2mb' }),
+  posVoiceTurn.postTurn
+);
+// What this person's server draft holds now, so a second device can show it (#264).
+router.get(
+  '/:restaurantId/pos/voice/draft',
+  requireOrdersTableMap,
+  requireActivePlan,
+  requirePlanFeature('posVoice'),
+  requireVoiceSpine,
+  posVoiceTurn.getDraft
+);
+// F6 guest-assist (#176): un-addressed speech inside the window between "table
+// chalu kar do" and the punch. Same gates as the turn route; the flag is checked
+// in the controller (404 before any STT when off). Stores nothing.
+router.post(
+  '/:restaurantId/pos/voice/guest',
+  requireOrdersTableMap,
+  requireActivePlan,
+  requirePlanFeature('posVoice'),
+  requireVoiceSpine,
+  express.raw({ type: 'audio/wav', limit: '2mb' }),
+  posVoiceGuest.postGuest
+);
+router.post(
+  '/:restaurantId/pos/voice/correction',
+  requireOrdersTableMap,
+  requireActivePlan,
+  requirePlanFeature('posVoice'),
+  requireVoiceSpine,
+  express.json({ limit: '64kb' }),
+  posVoice.postCorrection
 );
 
 export default router;

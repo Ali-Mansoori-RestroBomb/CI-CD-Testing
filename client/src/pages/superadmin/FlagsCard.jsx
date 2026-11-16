@@ -8,6 +8,8 @@ const FLAGS = [
   { key: 'openItems', label: 'Fast POS: open items (typed name + price)' },
   { key: 'unifiedInventoryPage', label: 'Unified inventory page' },
   { key: 'inventoryHome', label: 'Inventory home (Direction D task tiles)' },
+  { key: 'posVoiceSpine', label: 'Chotu: voice master switch (off = no voice anywhere)' },
+  { key: 'posVoiceServerDraft', label: 'Chotu: server-side voice order draft (pocket mode)' },
 ];
 
 export default function FlagsCard({ restaurant, onToggle }) {

@@ -24,6 +24,7 @@ const UNGOVERNED_BY_DESIGN = [
   /^\/[^/]+\/staff\/(names|push-subscribe|push-unsubscribe)$/, // lookups + own-device alerts
   /^\/[^/]+\/staff-app(\/|$)/,  // staff phone app — self-service, scoped to the caller's own Staff row by staffAppGate; module ticks would blank it for the people it exists for
   /^\/[^/]+\/notifications(\/|$)/, // dashboard bell — every staff member needs this regardless of ticks
+  /^\/[^/]+\/chotu(\/|$)/,         // Chotu notes — the caller's own notes; topic scope is applied when a note is written (B3.3)
 ];
 
 describe('route coverage', () => {

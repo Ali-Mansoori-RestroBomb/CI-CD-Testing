@@ -12,6 +12,7 @@
  */
 import { useState, useEffect, useMemo } from 'react';
 import axios from '../../../../api/axiosInstance.js';
+import { listStaff } from '../../../../api/staff.js';
 import Card from '../../../../components/ui/Card.jsx';
 import Button from '../../../../components/ui/Button.jsx';
 import Input from '../../../../components/ui/Input.jsx';
@@ -59,10 +60,18 @@ export default function KitchenAbsorbedSection({ restaurant, refetch, notify }) 
   const boardV2 = restaurant?.flags?.kitchenBoardV2 === true;
   const [autoFireBuffer, setAutoFireBuffer] = useState(3);
   const [stations, setStations] = useState([]);
+  const [kitchenStaff, setKitchenStaff] = useState([]);
+  const [staffLoading, setStaffLoading] = useState(false);
   const [saving, setSaving] = useState(false);
-
   const [editIdx, setEditIdx] = useState(null);
-  const [editForm, setEditForm] = useState({ name: '', courseOrders: [], categories: [], menuItemIds: [], chefCount: 2 });
+  const [editForm, setEditForm] = useState({
+  name: '',
+  courseOrders: [],
+  categories: [],
+  menuItemIds: [],
+  chefCount: 2,
+  staffIds: [],
+});
   // The menu, so a station can claim categories and dishes by name rather than by
   // course number. Courses cannot tell a latte from a sandwich on a cafe menu —
   // nearly everything there is course 5.
@@ -76,6 +85,36 @@ export default function KitchenAbsorbedSection({ restaurant, refetch, notify }) 
       .then(({ data }) => setMenuItems(Array.isArray(data) ? data : []))
       .catch(() => setMenuItems([]));
   }, [restaurant?._id]);
+
+useEffect(() => {
+  const id = restaurant?._id;
+  if (!id) return;
+
+  let cancelled = false;
+  setStaffLoading(true);
+
+  listStaff(id)
+    .then(({ data }) => {
+      if (cancelled) return;
+
+      const staff = Array.isArray(data) ? data : [];
+      setKitchenStaff(
+        staff.filter(
+          (member) => member.role === 'kitchen' && member.isActive !== false,
+        ),
+      );
+    })
+    .catch(() => {
+      if (!cancelled) setKitchenStaff([]);
+    })
+    .finally(() => {
+      if (!cancelled) setStaffLoading(false);
+    });
+
+  return () => {
+    cancelled = true;
+  };
+}, [restaurant?._id]);
 
   // First-seen order, which the endpoint already sorts by category.
   const categoryOptions = useMemo(
@@ -104,8 +143,8 @@ export default function KitchenAbsorbedSection({ restaurant, refetch, notify }) 
     try {
       await axios.patch('/restaurants/me', {
         settings: {
-          takeawayEnabled,
-          kitchen: {
+  takeawayEnabled,
+  kitchen: {
             mode: kitchenMode,
             railModeEnabled: railEnabled,
             autoFireBufferMinutes: Number(autoFireBuffer) || 3,
@@ -130,7 +169,7 @@ export default function KitchenAbsorbedSection({ restaurant, refetch, notify }) 
   const addStation = () => {
     setEditIdx(-1);
     setDishQuery('');
-    setEditForm({ name: '', courseOrders: [], categories: [], menuItemIds: [], chefCount: 2 });
+    setEditForm({ name: '', courseOrders: [], categories: [], menuItemIds: [], staffIds: [], chefCount: 2 });
   };
 
   const startEditStation = (idx) => {
@@ -142,6 +181,7 @@ export default function KitchenAbsorbedSection({ restaurant, refetch, notify }) 
       courseOrders: [...(s.courseOrders || [])],
       categories: [...(s.categories || [])],
       menuItemIds: (s.menuItemIds || []).map(String),
+      staffIds: (s.staffIds || []).map(String),
       chefCount: s.chefCount,
     });
   };
@@ -158,6 +198,7 @@ export default function KitchenAbsorbedSection({ restaurant, refetch, notify }) 
       courseOrders: editForm.courseOrders,
       categories: editForm.categories,
       menuItemIds: editForm.menuItemIds,
+      staffIds: editForm.staffIds,
       chefCount: Math.max(1, Number(editForm.chefCount) || 2),
     };
     if (editIdx === -1) {
@@ -482,9 +523,66 @@ export default function KitchenAbsorbedSection({ restaurant, refetch, notify }) 
                     min="1"
                     max="20"
                     value={editForm.chefCount}
-                    onChange={(e) => setEditForm((p) => ({ ...p, chefCount: e.target.value }))}
-                  />
-                </div>
+                    onChange={(e) => {
+  const count = Math.max(1, Number(e.target.value) || 1);
+  setEditForm((prev) => ({
+    ...prev,
+    chefCount: e.target.value,
+    staffIds: prev.staffIds.slice(0, count),
+  }));
+}}/></div>
+<div className="mb-4">
+  <label className="mb-2 block text-sm font-medium text-gray-700">
+    Assign chefs to this station
+  </label>
+
+  <p className="mb-2 text-xs text-gray-500">
+    Select up to {Math.max(1, Number(editForm.chefCount) || 2)} active kitchen staff members.
+  </p>
+
+  {staffLoading ? (
+    <p className="text-sm text-gray-500">Loading kitchen staff...</p>
+  ) : kitchenStaff.length === 0 ? (
+    <p className="text-sm text-amber-700">
+      No active kitchen staff found. Add kitchen staff from Team Settings first.
+    </p>
+  ) : (
+    <div className="space-y-2">
+      {kitchenStaff.map((member) => {
+        const staffId = String(member._id);
+        const selected = editForm.staffIds.includes(staffId);
+        const limitReached =
+          !selected &&
+          editForm.staffIds.length >= Math.max(1, Number(editForm.chefCount) || 2);
+
+        return (
+          <label
+            key={staffId}
+            className="flex items-center gap-2 rounded-lg border border-gray-200 bg-white p-2 text-sm"
+          >
+            <input
+              type="checkbox"
+              checked={selected}
+              disabled={limitReached}
+              onChange={() => {
+                setEditForm((prev) => ({
+                  ...prev,
+                  staffIds: selected
+                    ? prev.staffIds.filter((id) => id !== staffId)
+                    : [...prev.staffIds, staffId],
+                }));
+              }}
+            />
+            <span className="font-medium text-gray-800">
+              {member.name || member.fullName || member.email || 'Unnamed chef'}
+            </span>
+          </label>
+        );
+      })}
+    </div>
+  )}
+</div>
+
                 <div className="flex gap-2">
                   <Button size="sm" onClick={saveStation}>
                     {editIdx === -1 ? 'Add' : 'Save'}

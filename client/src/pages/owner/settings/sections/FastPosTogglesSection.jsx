@@ -9,6 +9,7 @@
  * Every save sends the COMPLETE fastPos sub-object so no field is dropped.
  */
 import { useState, useEffect } from 'react';
+import VoiceEnrollPanel from '../../../../components/sling/VoiceEnrollPanel.jsx';
 
 /**
  * Which home Fast POS renders. Values are the long-standing settings.fastOrderMode
@@ -235,6 +236,8 @@ export default function FastPosTogglesSection({ restaurant, save, refetch }) {
           </label>
         </div>
       </div>
+
+      {restaurant?.flags?.posVoiceBiometric && <VoiceEnrollPanel />}
     </div>
   );
 }

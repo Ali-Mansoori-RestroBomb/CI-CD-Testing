@@ -2,6 +2,10 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 
+// Where this dev server forwards the API. Overridable because several worktrees
+// run a server at once and they cannot all hold one port.
+const apiTarget = process.env.DEV_API_TARGET || 'http://localhost:5000';
+
 export default defineConfig({
   plugins: [
     react(),
@@ -61,6 +65,21 @@ export default defineConfig({
   ],
   server: {
     port: 5173,
-    proxy: {},
+    /**
+     * Dev-only proxy so ONE origin serves the app, the API and the socket —
+     * which is how production is shaped, and what testing on a real device
+     * needs. A phone cannot reach `localhost:5000`, and the Chotu Android app
+     * deliberately holds a single serverUrl for the WebView, /auth/socket-token
+     * and /pos/voice/utterance alike.
+     *
+     * Only relative paths route through here, so a setup with an absolute
+     * VITE_API_BASE_URL is unaffected. For device testing set
+     * VITE_API_BASE_URL=/api/v1 and leave VITE_SOCKET_URL empty.
+     */
+    proxy: {
+      '/api': { target: apiTarget, changeOrigin: true },
+      '/socket.io': { target: apiTarget, ws: true, changeOrigin: true },
+      '/uploads': { target: apiTarget, changeOrigin: true },
+    },
   },
 });
