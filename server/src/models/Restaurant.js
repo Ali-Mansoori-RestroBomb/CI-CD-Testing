@@ -97,6 +97,17 @@ const RestaurantSchema = new Schema(
        * nothing. Absent on every store that has not visited the Smart Features
        * screen, which is what makes the layer safe to deploy.
        */
+            customWakeWord: {
+        phrase: { type: String, default: '' },
+        enabled: { type: Boolean, default: false },
+        status: {
+          type: String,
+          enum: ['not_configured', 'pending', 'training', 'ready', 'failed'],
+          default: 'not_configured',
+        },
+        modelUrl: { type: String, default: '' },
+        threshold: { type: Number, default: 0.5 },
+      },
       smartFeatures: { type: Schema.Types.Mixed },
       deliveryEnabled: { type: Boolean, default: false },
       deliveryCharge: { type: Number, default: 0 },

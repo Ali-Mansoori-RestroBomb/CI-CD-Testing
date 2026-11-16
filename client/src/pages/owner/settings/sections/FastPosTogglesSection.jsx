@@ -31,6 +31,13 @@ export default function FastPosTogglesSection({ restaurant, save, refetch }) {
   const [punchScreen, setPunchScreen] = useState(fp.punchScreen ?? 'standard');
   const [posMode, setPosMode] = useState(restaurant?.settings?.fastOrderMode || 'both');
   const [saving, setSaving] = useState(false);
+    // Custom wake phrase settings
+  const customWake = restaurant?.settings?.customWakeWord || {};
+  const [wakePhrase, setWakePhrase] = useState(customWake.phrase || '');
+  const [wakeEnabled, setWakeEnabled] = useState(!!customWake.enabled);
+  const [wakeSamples, setWakeSamples] = useState([]);
+  const [recordingWake, setRecordingWake] = useState(false);
+  const [wakeError, setWakeError] = useState('');
 
   useEffect(() => {
     const f = restaurant?.settings?.fastPos || {};
@@ -94,6 +101,114 @@ export default function FastPosTogglesSection({ restaurant, save, refetch }) {
     if (field === 'tableTimeLimitMinutes') setTableLimit(n);
     else setPrepBuffer(n);
     persist({ [field]: n });
+  };
+
+    // Recognize one spoken wake phrase using browser speech recognition.
+  const recognizeWakeSample = () =>
+    new Promise((resolve, reject) => {
+      const SpeechRecognition =
+        window.SpeechRecognition || window.webkitSpeechRecognition;
+
+      if (!SpeechRecognition) {
+        reject(new Error('Speech recognition is not supported. Please use Chrome or type the phrase.'));
+        return;
+      }
+
+      const recognition = new SpeechRecognition();
+      recognition.lang = 'en-IN';
+      recognition.continuous = false;
+      recognition.interimResults = false;
+      recognition.maxAlternatives = 1;
+
+      let received = false;
+
+      recognition.onresult = (event) => {
+        const result = event.results?.[0]?.[0]?.transcript?.trim();
+        if (result) {
+          received = true;
+          resolve(result);
+        }
+      };
+
+      recognition.onerror = (event) => {
+        reject(new Error(`Microphone recognition failed: ${event.error}`));
+      };
+
+      recognition.onend = () => {
+        if (!received) reject(new Error('No phrase detected. Please try again.'));
+      };
+
+      recognition.start();
+    });
+
+  const recordWakePhrase = async () => {
+    setWakeError('');
+    setWakeSamples([]);
+    setRecordingWake(true);
+
+    const samples = [];
+
+    try {
+      for (let i = 0; i < 4; i += 1) {
+        const spoken = await recognizeWakeSample();
+        samples.push(spoken);
+        setWakeSamples([...samples]);
+      }
+
+      // Use the most frequently recognized version as the suggested phrase.
+      const counts = new Map();
+
+      samples.forEach((sample) => {
+        const key = sample.toLowerCase().trim();
+        counts.set(key, (counts.get(key) || 0) + 1);
+      });
+
+      const best = [...counts.entries()].sort((a, b) => b[1] - a[1])[0];
+      const selected = samples.find(
+        (sample) => sample.toLowerCase().trim() === best[0]
+      );
+
+      setWakePhrase(selected || samples[0]);
+    } catch (error) {
+      setWakeError(error.message || 'Could not record the phrase.');
+    } finally {
+      setRecordingWake(false);
+    }
+  };
+
+  const saveCustomWakePhrase = async () => {
+    const phrase = wakePhrase.trim();
+
+    if (wakeEnabled && !phrase) {
+      setWakeError('Enter or record a wake phrase first.');
+      return;
+    }
+
+    if (phrase.length > 40) {
+      setWakeError('Wake phrase must be 40 characters or fewer.');
+      return;
+    }
+
+    setWakeError('');
+    setSaving(true);
+
+    try {
+      if (save) {
+        await save({
+          settings: {
+            customWakeWord: {
+              phrase,
+              enabled: wakeEnabled,
+            },
+          },
+        });
+      }
+    } catch (error) {
+      setWakeError(error?.response?.data?.error || 'Could not save wake phrase.');
+    } finally {
+      refetch?.();
+      setSaving(false);
+    }
   };
 
   return (
@@ -235,6 +350,99 @@ export default function FastPosTogglesSection({ restaurant, save, refetch }) {
             />
           </label>
         </div>
+      </div>
+
+      {/* Custom wake phrase */}
+      <div className="space-y-3 rounded-lg border border-orange-200 bg-orange-50/50 p-4">
+        <div>
+          <h3 className="text-sm font-semibold text-slate-800">
+            Custom POS Wake Phrase
+          </h3>
+          <p className="mt-1 text-xs text-slate-500">
+            Add one extra phrase to activate the Fast POS voice assistant.
+            Your existing Chotu wake phrase will continue to work.
+          </p>
+        </div>
+
+        <label className="flex items-center gap-2 text-sm text-slate-700">
+          <input
+            type="checkbox"
+            checked={wakeEnabled}
+            disabled={saving || recordingWake}
+            onChange={(e) => setWakeEnabled(e.target.checked)}
+            className="h-4 w-4 rounded text-orange-600"
+          />
+          Enable custom wake phrase
+        </label>
+
+        <label className="block">
+          <span className="mb-1 block text-xs font-medium text-slate-700">
+            Type your wake phrase
+          </span>
+          <input
+            type="text"
+            maxLength={40}
+            value={wakePhrase}
+            disabled={saving || recordingWake}
+            onChange={(e) => setWakePhrase(e.target.value)}
+            placeholder="Example: Buttler or Hey Mitra"
+            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-orange-500 focus:outline-none focus:ring-1 focus:ring-orange-500"
+          />
+        </label>
+
+        <div className="rounded-lg border border-slate-200 bg-white p-3">
+          <p className="text-sm font-medium text-slate-700">
+            Or record using microphone
+          </p>
+          <p className="mt-1 text-xs text-slate-500">
+            Speak your chosen phrase four times. We'll use the most
+            frequently recognized result.
+          </p>
+
+          <button
+            type="button"
+            onClick={recordWakePhrase}
+            disabled={recordingWake || saving}
+            className="mt-3 rounded-lg bg-slate-800 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+          >
+            {recordingWake
+              ? `Recording ${wakeSamples.length + 1} of 4...`
+              : '🎙 Record phrase 4 times'}
+          </button>
+
+          {wakeSamples.length > 0 && (
+            <div className="mt-3 space-y-1">
+              <p className="text-xs font-medium text-slate-600">
+                Recognized samples:
+              </p>
+              {wakeSamples.map((sample, index) => (
+                <p key={index} className="text-xs text-slate-600">
+                  {index + 1}. {sample}
+                </p>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {wakeError && (
+          <p role="alert" className="text-sm text-red-600">
+            {wakeError}
+          </p>
+        )}
+
+        <p className="text-xs text-slate-500">
+          Demo mode: microphone samples identify the phrase through browser
+          speech recognition. They do not train a new acoustic model.
+        </p>
+
+        <button
+          type="button"
+          onClick={saveCustomWakePhrase}
+          disabled={saving || recordingWake}
+          className="w-full rounded-lg bg-orange-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-orange-700 disabled:opacity-50"
+        >
+          {saving ? 'Saving...' : 'Save Custom Wake Phrase'}
+        </button>
       </div>
 
       {restaurant?.flags?.posVoiceBiometric && <VoiceEnrollPanel />}
