@@ -59,6 +59,7 @@ const TOPIC_NEEDS = Object.freeze({
   // through `noteTopics` and be routable to nobody at all — and a rest nudge
   // forwarded to staff reads as surveillance coming from software.
   wellbeing: OWNER_ONLY,
+  chotu_trial: OWNER_ONLY,
 });
 
 /** "How do I grow sales?" is the AI-insights surface: Reports > AI insights, on a plan with brainAsk. */

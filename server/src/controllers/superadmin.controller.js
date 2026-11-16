@@ -452,6 +452,8 @@ export async function createRestaurant(req, res, next) {
     }
     const billingInterval = ['monthly', 'yearly'].includes(restBillingInterval) ? restBillingInterval : 'monthly';
     const plan = { tier: planTier, billingInterval, isActive: false };
+    // B10: Chotu Full trial runs for 30 days from restaurant provisioning.
+    plan.chotuTrialEndsAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
     const trialDays = Number(restTrialDays);
     if (trialDays > 0) {
       plan.trialEndsAt = new Date(Date.now() + trialDays * 24 * 60 * 60 * 1000);
