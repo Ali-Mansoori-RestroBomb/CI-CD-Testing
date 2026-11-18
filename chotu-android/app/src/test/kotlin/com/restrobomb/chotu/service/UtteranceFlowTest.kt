@@ -211,8 +211,18 @@ class UtterancePosterAuthTest {
     }
 
     @org.junit.Test
-    fun signedOutDropsTheUtteranceWithoutANetworkCall() {
-        val poster = UtterancePoster(baseUrl = "http://127.0.0.1:1", sessionCookie = { null }, restaurantId = "r1")
-        org.junit.Assert.assertNull(poster.post(FloatArray(160)))
+    fun signedOutDropsTheTurnWithoutANetworkCall() {
+        val poster = UtterancePoster(
+            baseUrl = "http://127.0.0.1:1",
+            sessionCookie = { null },
+            restaurantId = "r1",
+        )
+
+        val result = poster.postTurn(
+            pcm = FloatArray(160),
+            deviceId = "test-device",
+        )
+
+        org.junit.Assert.assertEquals(TurnResult.Failed, result)
     }
 }

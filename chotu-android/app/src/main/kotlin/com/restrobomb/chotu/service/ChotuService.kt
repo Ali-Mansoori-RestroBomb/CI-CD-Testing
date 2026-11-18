@@ -151,7 +151,7 @@ class ChotuService : LifecycleService() {
         )
 
         flow = UtteranceFlow(
-            post = { pcm -> lifecycleScope.launch(Dispatchers.IO) { postUtterance(pcm) } },
+            post = { pcm -> lifecycleScope.launch(Dispatchers.IO){ postUtterance(pcm) } },
             isWakeReady = { wake?.ready == true },
             isSpeaking = { player?.isSpeaking == true },
             postGuest = { pcm -> lifecycleScope.launch(Dispatchers.IO) { postGuest(pcm) } },
@@ -381,7 +381,6 @@ class ChotuService : LifecycleService() {
 
     /** Slice C plugs voiceprint identification in here. */
     private var identifySpeaker: ((FloatArray, List<com.restrobomb.chotu.data.Person>) -> com.restrobomb.chotu.data.Person?)? = null
-
     private fun postUtterance(pcm: FloatArray) {
         val speaker = speakerOf(pcm)
         if (speaker == null) {
@@ -389,30 +388,26 @@ class ChotuService : LifecycleService() {
             askWho()
             return
         }
+
         val poster = UtterancePoster(
             baseUrl = config.serverUrl,
             sessionCookie = { cookieFor(speaker) },
             restaurantId = speaker.restaurantId,
         )
-        // Stores on the server draft work with the screen locked. Others answer that they
-        // are not, and the phone asks again later in case the store has been switched over.
-        if (System.currentTimeMillis() >= turnRouteRetryAt) {
-            when (val result = poster.postTurn(pcm, config.deviceId)) {
-                is TurnResult.Spoken -> { applyTurn(result, speaker); return }
-                TurnResult.VoiceOff -> { onVoiceOff(); return }
-                TurnResult.Failed -> {
-                    // It may not have gone through: silence would read as "done".
-                    player?.play(Whisper(mode = "device", lineId = "ack_not_understood"))
-                    return
-                }
-                TurnResult.DraftOff -> turnRouteRetryAt = System.currentTimeMillis() + TURN_ROUTE_RETRY_MS
+
+        when (val result = poster.postTurn(pcm, config.deviceId)) {
+            is TurnResult.Spoken -> applyTurn(result, speaker)
+            TurnResult.VoiceOff -> onVoiceOff()
+            TurnResult.DraftOff -> {
+                android.util.Log.w(TAG, "server draft is disabled; legacy action route is not used")
+                player?.play(Whisper(mode = "device", lineId = "ack_not_understood"))
+            }
+            TurnResult.Failed -> {
+                android.util.Log.w(TAG, "server turn failed")
+                player?.play(Whisper(mode = "device", lineId = "ack_not_understood"))
             }
         }
-        applyAction(poster.post(pcm), speaker)
     }
-
-    /** When to next try the server draft on a store that said it does not use it. */
-    @Volatile private var turnRouteRetryAt = 0L
 
     private fun applyTurn(result: TurnResult.Spoken, speaker: com.restrobomb.chotu.data.Person) {
         android.util.Log.i(TAG, "turn: ${result.whispers.map { it.lineId }}")
@@ -683,57 +678,6 @@ private fun startMic() {
         preRoll.forEach { f -> f.forEach { captured.add(it) } }
     }
 
-
-    private fun applyAction(
-        action: VoiceAction?,
-        speaker: com.restrobomb.chotu.data.Person? = null,
-    ) {
-        android.util.Log.i(TAG, "action=${action?.action}")
-        if (action == null) return
-
-        // F6 (#176): manage the guest window for table and floor actions.
-        when (action.action) {
-            "open_table" -> {
-                val gw = guestWindowOf(action.raw)
-                if (gw != null && speaker != null) {
-                    guestWindow.open(
-                        gw.first,
-                        speaker.staffId,
-                        System.currentTimeMillis(),
-                        gw.second,
-                    )
-                } else {
-                    guestWindow.close()
-                }
-            }
-            "punch", "cancel_order" -> guestWindow.close()
-        }
-
-        // Navigation actions use the existing navigation flow.
-        val nav = com.restrobomb.chotu.ui.navForAction(action, config.restaurantId)
-        if (nav != null) {
-            val navigationScript =
-                com.restrobomb.chotu.ui.stashAndNavigateScript(nav, config.restaurantId)
-            com.restrobomb.chotu.ui.WebAppActivity.runScript(this, navigationScript)
-            return
-        }
-
-        // Forward cart and other non-navigation actions to the existing POS handler.
-        val rawAction = action.raw?.optJSONObject("action")
-            ?: org.json.JSONObject().put("action", action.action)
-
-        val payload = org.json.JSONObject()
-            .put("action", rawAction)
-            .put("transcript", action.transcript ?: "")
-            .toString()
-
-        val script =
-            "window.dispatchEvent(new CustomEvent('chotu:action',{detail:JSON.parse(${org.json.JSONObject.quote(payload)})}));"
-
-        com.restrobomb.chotu.ui.WebAppActivity.runScript(this, script)
-    }
-
-
     private fun stopPipeline() {
         headsetButton?.release(); headsetButton = null
         pressedAt = 0L
@@ -846,7 +790,6 @@ private fun startMic() {
     companion object {
         private const val PRESS_WAIT_MS = 5_000L
         private const val PRESS_STALE_MS = 1_000L
-        private const val TURN_ROUTE_RETRY_MS = 5 * 60 * 1000L
         const val CHANNEL_ID = "chotu_status"
         const val NOTIFICATION_ID = 1001
         const val ACTION_START = "com.restrobomb.chotu.START"
