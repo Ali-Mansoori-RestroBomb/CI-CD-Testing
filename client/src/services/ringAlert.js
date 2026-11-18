@@ -41,6 +41,72 @@ let ringingFor = null;
  */
 let ringingRef = null;
 
+/**
+ * Whether the browser refused to play the bell.
+ *
+ * Autoplay permission is granted PER ELEMENT, not per page: an <audio> element
+ * that was never played inside a user gesture gets `play()` rejected with
+ * NotAllowedError, however much the person has clicked elsewhere. This used to be
+ * swallowed — `p.catch(() => {})` — so a dashboard whose bell could not sound
+ * looked identical to one that was simply quiet. La Tinns ran that way for days
+ * (2026-11-17), with the order banner on screen and nothing audible, on Chrome
+ * desktop as well as iPad.
+ *
+ * Now it is state the UI can see, so the "Enable sound" prompt can come back.
+ */
+let blocked = false;
+const blockedListeners = new Set();
+
+function setBlocked(value) {
+  if (blocked === value) return;
+  blocked = value;
+  for (const fn of blockedListeners) {
+    try { fn(value); } catch { /* a bad listener must not stop the others */ }
+  }
+}
+
+/** Whether the last attempt to ring was refused by the browser. */
+export function isRingBlocked() {
+  return blocked;
+}
+
+/** Subscribe to blocked-state changes. Returns an unsubscribe function. */
+export function subscribeRingBlocked(fn) {
+  blockedListeners.add(fn);
+  return () => blockedListeners.delete(fn);
+}
+
+/**
+ * Prime the bell's OWN element so a later socket-driven ring is allowed.
+ *
+ * MUST be called from inside a user gesture (click/tap/keydown). Playing muted
+ * and immediately stopping is what marks this element as user-activated; the
+ * person hears nothing.
+ *
+ * The bug this exists to fix: the previous unlock played a throwaway
+ * `new Audio()` and recorded "unlocked" forever, while the bell rang on a
+ * different element that had never been activated. Primed one, rang the other.
+ *
+ * @returns {Promise<boolean>} whether the element is now unlocked
+ */
+export async function unlockRing({ src = RING_SRC } = {}) {
+  try {
+    const el = ensureAudio(src);
+    const wasMuted = el.muted;
+    el.muted = true;
+    await el.play();
+    el.pause();
+    el.currentTime = 0;
+    el.muted = wasMuted;
+    setBlocked(false);
+    return true;
+  } catch {
+    // Called outside a gesture, or no audio device. Leave `blocked` alone: only a
+    // real ring attempt should claim the bell is broken.
+    return false;
+  }
+}
+
 function ensureAudio(src) {
   if (!audio) {
     audio = new Audio(src);
@@ -68,11 +134,16 @@ export function startRing({ id = null, ref = null, src = RING_SRC, maxMs = DEFAU
     el.currentTime = 0;
     ringingFor = id;
     ringingRef = ref == null ? null : String(ref);
-    // play() rejects when the tab has never been interacted with. Swallowed: a
-    // silent failure here must not break the notification itself, which is still
-    // shown on screen.
+    // play() rejects when THIS element has never been played inside a user
+    // gesture. Still never thrown — the notification itself must survive a dead
+    // speaker — but no longer swallowed either: it is recorded so the UI can ask
+    // for a tap instead of the bell failing in silence.
     const p = el.play();
-    if (p && typeof p.catch === 'function') p.catch(() => {});
+    if (p && typeof p.then === 'function') {
+      p.then(() => setBlocked(false)).catch((err) => {
+        if (err?.name === 'NotAllowedError') setBlocked(true);
+      });
+    }
     clearTimeout(stopTimer);
     stopTimer = setTimeout(() => stopRing(), maxMs);
     return true;

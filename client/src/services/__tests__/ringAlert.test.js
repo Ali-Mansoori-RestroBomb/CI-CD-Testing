@@ -169,3 +169,109 @@ describe('the ring asset itself', () => {
     expect(instances[0].src).toBe(`/${ringPath.replace('public/', '')}`);
   });
 });
+
+/**
+ * Autoplay permission is granted PER ELEMENT. These pin the fault that left La
+ * Tinns silent on 2026-11-17 with the order banner visible on screen: the unlock
+ * primed a throwaway element, the bell rang on a different one, the rejection was
+ * swallowed, and the "Enable sound" prompt had already hidden itself.
+ *
+ * Proven in their own Chrome 158 before this was written:
+ *   play() with no prior gesture -> NotAllowedError
+ *   play() after priming THAT element -> plays
+ */
+describe('permission to actually make a sound', () => {
+  /** An Audio whose play() refuses until the element has been played once. */
+  function installGatedAudio() {
+    const state = { activated: false, playCalls: 0, instances: [] };
+    class GatedAudio {
+      constructor(src) {
+        this.src = src; this.loop = false; this.volume = 1;
+        this.muted = false; this.paused = true; this.currentTime = 0;
+        state.instances.push(this);
+      }
+      play() {
+        state.playCalls += 1;
+        // Muted playback is always allowed, and is what grants the element
+        // activation for later unmuted playback — exactly the browser rule.
+        if (this.muted) { state.activated = true; this.paused = false; return Promise.resolve(); }
+        if (!state.activated) {
+          const err = new Error("play() failed because the user didn't interact with the document first.");
+          err.name = 'NotAllowedError';
+          return Promise.reject(err);
+        }
+        this.paused = false;
+        return Promise.resolve();
+      }
+      pause() { this.paused = true; }
+    }
+    vi.stubGlobal('Audio', GatedAudio);
+    return state;
+  }
+
+  it('reports blocked when the browser refuses, instead of swallowing it', async () => {
+    installGatedAudio();
+    const { startRing, isRingBlocked } = await load();
+    expect(isRingBlocked()).toBe(false);
+    startRing({ id: 'n1' });
+    await vi.waitFor(() => expect(isRingBlocked()).toBe(true));
+  });
+
+  it('unlocking primes the SAME element the bell rings on', async () => {
+    const state = installGatedAudio();
+    const { unlockRing, startRing, isRingBlocked } = await load();
+
+    expect(await unlockRing()).toBe(true);
+    // One element total — priming a second would be the original bug.
+    expect(state.instances).toHaveLength(1);
+
+    startRing({ id: 'n1' });
+    await Promise.resolve();
+    expect(isRingBlocked()).toBe(false);
+    expect(state.instances[0].paused).toBe(false);
+  });
+
+  it('leaves the bell unmuted and rewound after priming', async () => {
+    const state = installGatedAudio();
+    const { unlockRing } = await load();
+    await unlockRing();
+    expect(state.instances[0].muted).toBe(false);
+    expect(state.instances[0].currentTime).toBe(0);
+  });
+
+  it('tells subscribers the moment a ring is refused', async () => {
+    installGatedAudio();
+    const { startRing, subscribeRingBlocked } = await load();
+    const seen = [];
+    subscribeRingBlocked((v) => seen.push(v));
+    startRing({ id: 'n1' });
+    await vi.waitFor(() => expect(seen).toContain(true));
+  });
+
+  it('clears blocked once a ring really plays', async () => {
+    installGatedAudio();
+    const { startRing, unlockRing, isRingBlocked } = await load();
+    startRing({ id: 'n1' });
+    await vi.waitFor(() => expect(isRingBlocked()).toBe(true));
+    await unlockRing();
+    startRing({ id: 'n2' });
+    await vi.waitFor(() => expect(isRingBlocked()).toBe(false));
+  });
+
+  it('never throws out of startRing, however the browser refuses', async () => {
+    installGatedAudio();
+    const { startRing } = await load();
+    expect(() => startRing({ id: 'n1' })).not.toThrow();
+  });
+
+  it('unsubscribing stops the callbacks', async () => {
+    installGatedAudio();
+    const { startRing, subscribeRingBlocked } = await load();
+    const seen = [];
+    const off = subscribeRingBlocked((v) => seen.push(v));
+    off();
+    startRing({ id: 'n1' });
+    await Promise.resolve(); await Promise.resolve();
+    expect(seen).toHaveLength(0);
+  });
+});

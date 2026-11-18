@@ -48,6 +48,7 @@ import ParkedTray from './ParkedTray.jsx';
 import MoveToTableModal from '../../../components/owner/MoveToTableModal.jsx';
 import PendingApprovalBar from './PendingApprovalBar.jsx';
 import { usePunchAck, punchAckOn } from './punchAck.jsx';
+import AudioUnlockBanner from '../../../components/aggregator/AudioUnlockBanner.jsx';
 
 // Fill the viewport from the wrapper's own top down to the bottom edge.
 // Robust to the AskSpotlight bar, plan banners, and page padding above this page
@@ -969,6 +970,13 @@ export default function SpotMapPage({ fullscreen = false, onFlowChange, onHeader
   // ── Home: spot grid ──────────────────────────────────────────────────────
   return (
     <div ref={fillRef} style={fillH ? { height: fillH } : undefined} className="flex flex-col -mx-4 px-2 py-2 md:mx-0 md:p-3">
+      {/* "Enable sound" prompt. This screen is the one a counter actually sits on
+          all day, and it was the one screen WITHOUT the banner — so when the bell
+          was refused here there was no way to grant it. Inline rather than
+          floating: the corner belongs to the spot grid. Renders nothing once the
+          browser has let a bell through. */}
+      <AudioUnlockBanner inline />
+
       {/* Pending-approval notification bar — renders nothing when empty */}
       <PendingApprovalBar restaurantId={restaurantId} onChange={refresh} />
 
