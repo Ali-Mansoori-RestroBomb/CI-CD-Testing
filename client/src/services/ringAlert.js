@@ -92,12 +92,23 @@ export function subscribeRingBlocked(fn) {
 export async function unlockRing({ src = RING_SRC } = {}) {
   try {
     const el = ensureAudio(src);
-    const wasMuted = el.muted;
-    el.muted = true;
+    const prevVolume = el.volume;
+    const prevMuted = el.muted;
+    // NOT muted. A muted play() is permitted WITHOUT user activation in every
+    // major browser, so priming muted would resolve happily while unmuted
+    // playback stayed blocked — reporting success for the exact failure this
+    // function exists to detect, and worse than the bug it replaced, because it
+    // would then stop listening for a gesture that does count.
+    //
+    // Near-zero volume instead: inaudible to a person, still "audible" to the
+    // autoplay policy, so resolving is real proof that the bell may sound.
+    el.muted = false;
+    el.volume = 0.0001;
     await el.play();
     el.pause();
     el.currentTime = 0;
-    el.muted = wasMuted;
+    el.volume = prevVolume;
+    el.muted = prevMuted;
     setBlocked(false);
     return true;
   } catch {

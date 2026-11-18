@@ -181,33 +181,74 @@ describe('the ring asset itself', () => {
  *   play() after priming THAT element -> plays
  */
 describe('permission to actually make a sound', () => {
-  /** An Audio whose play() refuses until the element has been played once. */
+  /**
+   * An Audio that follows the real browser rules, not a convenient subset:
+   *
+   *   - a MUTED play() always resolves, and grants NOTHING. This is the trap:
+   *     priming muted looks like success everywhere while unmuted playback stays
+   *     blocked.
+   *   - an UNMUTED play() resolves only inside a user gesture, or after one has
+   *     already granted this element activation.
+   *   - activation is per element, and is granted by the unmuted play, not by
+   *     the gesture merely happening.
+   */
   function installGatedAudio() {
-    const state = { activated: false, playCalls: 0, instances: [] };
+    const state = { inGesture: false, playCalls: 0, instances: [] };
     class GatedAudio {
       constructor(src) {
         this.src = src; this.loop = false; this.volume = 1;
         this.muted = false; this.paused = true; this.currentTime = 0;
+        this._activated = false;
         state.instances.push(this);
       }
       play() {
         state.playCalls += 1;
-        // Muted playback is always allowed, and is what grants the element
-        // activation for later unmuted playback — exactly the browser rule.
-        if (this.muted) { state.activated = true; this.paused = false; return Promise.resolve(); }
-        if (!state.activated) {
-          const err = new Error("play() failed because the user didn't interact with the document first.");
-          err.name = 'NotAllowedError';
-          return Promise.reject(err);
+        if (this.muted) { this.paused = false; return Promise.resolve(); }
+        if (this._activated || state.inGesture) {
+          this._activated = true;
+          this.paused = false;
+          return Promise.resolve();
         }
-        this.paused = false;
-        return Promise.resolve();
+        const err = new Error("play() failed because the user didn't interact with the document first.");
+        err.name = 'NotAllowedError';
+        return Promise.reject(err);
       }
       pause() { this.paused = true; }
     }
     vi.stubGlobal('Audio', GatedAudio);
     return state;
   }
+
+  it('priming OUTSIDE a gesture reports failure rather than a false success', async () => {
+    // The regression this guards: priming muted would resolve here and claim the
+    // bell is ready, so the hook would stop waiting for a gesture that counts.
+    const state = installGatedAudio();
+    const { unlockRing, startRing, isRingBlocked } = await load();
+    state.inGesture = false;
+    expect(await unlockRing()).toBe(false);
+    startRing({ id: 'n1' });
+    await vi.waitFor(() => expect(isRingBlocked()).toBe(true));
+  });
+
+  it('primes audibly-but-silently, never muted', async () => {
+    const state = installGatedAudio();
+    const { unlockRing } = await load();
+    state.inGesture = true;
+    await unlockRing();
+    const el = state.instances[0];
+    expect(el._activated).toBe(true);   // only an UNMUTED play sets this
+    expect(el.muted).toBe(false);
+  });
+
+  it('puts the volume back after priming, so the bell is not left at a whisper', async () => {
+    const state = installGatedAudio();
+    const { unlockRing, startRing } = await load();
+    state.inGesture = true;
+    await unlockRing();
+    expect(state.instances[0].volume).toBe(1);
+    startRing({ id: 'n1', volume: 1 });
+    expect(state.instances[0].volume).toBe(1);
+  });
 
   it('reports blocked when the browser refuses, instead of swallowing it', async () => {
     installGatedAudio();
@@ -221,6 +262,7 @@ describe('permission to actually make a sound', () => {
     const state = installGatedAudio();
     const { unlockRing, startRing, isRingBlocked } = await load();
 
+    state.inGesture = true;
     expect(await unlockRing()).toBe(true);
     // One element total — priming a second would be the original bug.
     expect(state.instances).toHaveLength(1);
@@ -234,6 +276,7 @@ describe('permission to actually make a sound', () => {
   it('leaves the bell unmuted and rewound after priming', async () => {
     const state = installGatedAudio();
     const { unlockRing } = await load();
+    state.inGesture = true;
     await unlockRing();
     expect(state.instances[0].muted).toBe(false);
     expect(state.instances[0].currentTime).toBe(0);
@@ -249,10 +292,11 @@ describe('permission to actually make a sound', () => {
   });
 
   it('clears blocked once a ring really plays', async () => {
-    installGatedAudio();
+    const state = installGatedAudio();
     const { startRing, unlockRing, isRingBlocked } = await load();
     startRing({ id: 'n1' });
     await vi.waitFor(() => expect(isRingBlocked()).toBe(true));
+    state.inGesture = true;
     await unlockRing();
     startRing({ id: 'n2' });
     await vi.waitFor(() => expect(isRingBlocked()).toBe(false));
