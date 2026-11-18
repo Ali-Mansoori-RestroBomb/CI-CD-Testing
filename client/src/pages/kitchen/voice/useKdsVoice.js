@@ -57,6 +57,7 @@ export default function useKdsVoice({
   const vadRef = useRef(null);
   const mutedRef = useRef(false);
   const lastNextRef = useRef(null);
+  const currentNextRef = useRef(null);
   useEffect(() => { mutedRef.current = muted; }, [muted]);
 
   const onSpeechEnd = useCallback(async (float32) => {
@@ -87,16 +88,31 @@ if (res?.kind === 'command' && res?.intent) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoStart]);
 
-  // Speak a callout when the cook-next order changes.
+    // Speak only the callout for the currently selected MAKE NEXT ticket.
+  // Ignore late audio responses when the next ticket has changed.
   useEffect(() => {
-    if (!enabled || (!voiceOn && !autoStart)) return;
-    const nextId = nextTicketId(plan);
-    if (nextId && nextId !== lastNextRef.current) {
-      lastNextRef.current = nextId;
-      fetchCallout(restaurantId, nextId).then((r) => r?.audioBase64 && playAudio(r.audioBase64)).catch(() => {});
-    }
-  }, [plan, enabled, voiceOn, autoStart, restaurantId, fetchCallout, playAudio]);
+    const shouldAnnounce = enabled && (voiceOn || autoStart);
+    const nextId = shouldAnnounce ? nextTicketId(plan) : null;
 
+    currentNextRef.current = nextId;
+
+    if (!nextId) {
+      lastNextRef.current = null;
+      return;
+    }
+
+    if (nextId === lastNextRef.current) return;
+
+    lastNextRef.current = nextId;
+
+    fetchCallout(restaurantId, nextId)
+      .then((r) => {
+        if (currentNextRef.current === nextId && r?.audioBase64) {
+          playAudio(r.audioBase64);
+        }
+      })
+      .catch(() => {});
+  }, [plan, enabled, voiceOn, autoStart, restaurantId, fetchCallout, playAudio]);
   // Receive Chotu's spoken prompts on the existing authenticated socket.
   useEffect(() => {
     if (!socket) return;

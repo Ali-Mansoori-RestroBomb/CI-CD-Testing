@@ -1,4 +1,3 @@
-import { getSpine } from '../services/voice/dialog/spine.instance.js';
 import { routeUtterance } from '../services/voice/voiceRouter.js';
 import { buildCallout } from '../services/voice/callout.js';
 import { surfaceForRole } from '../services/voice/surfaceForRole.js';
@@ -13,7 +12,6 @@ export function makeKdsVoiceController({
   loadOrder,
   loadVoiceSettings,
   scopeGate = null,
-  loadSpine = getSpine,
 }) {
   function assertTenant(req, res) {
     if (String(req.user?.restaurantId) !== String(req.params.restaurantId)) {
@@ -42,38 +40,13 @@ export function makeKdsVoiceController({
         const { refusal } = await scopeGate.check(req, { transcript, route });
         if (refusal) return res.json({ transcript, kind: 'refused', speak: refusal.speak, intent: null });
       }
-            const intent = route.kind === 'command' ? route.intent : null;
-      let commandResult = null;
+      const intent = route.kind === 'command' ? route.intent : null;
 
-      if (intent && req.user?.role === 'kitchen') {
-        const spine = loadSpine();
-
-        if (!spine) {
-          return res.status(503).json({ error: 'Chotu voice service is not ready' });
-        }
-
-        commandResult = await spine.runner.onReply({
-          from: String(req.user.id),
-          intent,
-          woken: true,
-        });
-
-        if (!commandResult) {
-          return res.status(409).json({
-            transcript,
-            kind: 'command',
-            intent,
-            error: 'No open question for this chef',
-          });
-        }
-      }
-
-      return res.json({
-        transcript,
-        kind: route.kind,
-        intent,
-        commandAccepted: !!commandResult,
-      });
+return res.json({
+  transcript,
+  kind: route.kind,
+  intent,
+});
     } catch (err) {
       next(err);
     }
@@ -82,17 +55,42 @@ export function makeKdsVoiceController({
   async function postCallout(req, res, next) {
     try {
       if (!assertTenant(req, res)) return;
+
       const kds = await loadVoiceSettings(req.params.restaurantId);
       if (!(kds && kds.mode === 'smart' && kds.voice && kds.voice.enabled)) {
         return res.status(403).json({ error: 'Voice disabled' });
       }
+
       const { orderId } = req.body || {};
-      if (!orderId) return res.status(400).json({ error: 'orderId required' });
+      if (!orderId) {
+        return res.status(400).json({ error: 'orderId required' });
+      }
+
+      const isEligible = (order) =>
+        order && ['received', 'preparing'].includes(order.status);
+
+      // Never announce an order that is no longer in the kitchen queue.
       const order = await loadOrder(req.params.restaurantId, orderId);
-      if (!order) return res.status(404).json({ error: 'Order not found' });
+      if (!order) {
+        return res.status(404).json({ error: 'Order not found' });
+      }
+      if (!isEligible(order)) {
+        return res.status(409).json({ error: 'Order is no longer in the kitchen queue' });
+      }
+
       const text = buildCallout(order);
       const { audio } = await tts.synthesize(text);
-      res.json({ text, audioBase64: Buffer.from(audio).toString('base64') });
+
+      // Check again because the order may have changed while TTS was generating.
+      const latestOrder = await loadOrder(req.params.restaurantId, orderId);
+      if (!isEligible(latestOrder)) {
+        return res.status(409).json({ error: 'Order is no longer in the kitchen queue' });
+      }
+
+      return res.json({
+        text,
+        audioBase64: Buffer.from(audio).toString('base64'),
+      });
     } catch (err) {
       next(err);
     }
