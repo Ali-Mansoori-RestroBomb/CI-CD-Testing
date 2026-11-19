@@ -170,6 +170,65 @@ describe('chef queue', () => {
     const one = await queue.queuesFor('r1', 'c2');
     assert.deepEqual(one.map((c) => c.chefId), ['c2']);
   });
+
+  it('pauses and resumes the current ticket without promoting the next', async () => {
+    const { queue } = harness();
+
+    await queue.enqueue(ticket('o1'));
+    await queue.enqueue(ticket('o2'));
+
+    assert.equal(
+      await queue.pauseStation({ orderId: 'o1', stationName: 'Tandoor' }),
+      true
+    );
+
+    let q = await queue.queueFor('r1', 'c1');
+    assert.equal(q.inProgress.orderId, 'o1');
+    assert.ok(q.inProgress.pausedAt);
+    assert.deepEqual(ids(q.waiting), ['o2']);
+
+    assert.equal(
+      await queue.resumeStation({ orderId: 'o1', stationName: 'Tandoor' }),
+      true
+    );
+
+    q = await queue.queueFor('r1', 'c1');
+    assert.equal(q.inProgress.orderId, 'o1');
+    assert.equal(q.inProgress.pausedAt, null);
+  });
+
+  it('skips the current ticket and promotes the next one', async () => {
+    const { queue } = harness();
+
+    await queue.enqueue(ticket('o1'));
+    await queue.enqueue(ticket('o2'));
+
+    assert.equal(
+      await queue.skipStation({ orderId: 'o1', stationName: 'Tandoor' }),
+      true
+    );
+
+    const q = await queue.queueFor('r1', 'c1');
+    assert.equal(q.inProgress.orderId, 'o2');
+    assert.deepEqual(q.waiting, []);
+  });
+
+  it('does not skip a ticket twice', async () => {
+    const { queue } = harness();
+
+    await queue.enqueue(ticket('o1'));
+
+    assert.equal(
+      await queue.skipStation({ orderId: 'o1', stationName: 'Tandoor' }),
+      true
+    );
+
+    assert.equal(
+      await queue.skipStation({ orderId: 'o1', stationName: 'Tandoor' }),
+      false
+    );
+  });
+
 });
 
 describe('outcomeForStatus', () => {

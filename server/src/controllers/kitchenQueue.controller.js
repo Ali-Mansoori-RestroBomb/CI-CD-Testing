@@ -1,8 +1,27 @@
-
 import mongoose from 'mongoose';
 import Restaurant from '../models/Restaurant.js';
 import Staff from '../models/Staff.js';
 import { getChefQueue } from '../services/kitchen/chefQueue.instance.js';
+
+async function getEnabledQueue(req, res) {
+  const { restaurantId } = req.params;
+
+  if (String(req.user?.restaurantId) !== String(restaurantId)) {
+    res.status(403).json({ error: 'Forbidden' });
+    return null;
+  }
+
+  const restaurant = await Restaurant.findById(restaurantId)
+    .select('flags.posVoiceKitchenQueue')
+    .lean();
+
+  if (restaurant?.flags?.posVoiceKitchenQueue !== true) {
+    res.status(404).json({ error: 'Not found' });
+    return null;
+  }
+
+  return { restaurantId, chefId: String(req.user.id) };
+}
 
 export async function getKitchenQueues(req, res, next) {
   try {
@@ -20,7 +39,6 @@ export async function getKitchenQueues(req, res, next) {
       return res.status(404).json({ error: 'Not found' });
     }
 
-    // Kitchen staff can only access their own queue.
     const chefId = req.user.role === 'kitchen'
       ? String(req.user.id)
       : req.query.chefId || null;
@@ -47,6 +65,59 @@ export async function getKitchenQueues(req, res, next) {
         name: names.get(String(queue.chefId)) ?? null,
       })),
     });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function kitchenVoiceAction(req, res, next) {
+  try {
+    const context = await getEnabledQueue(req, res);
+    if (!context) return;
+
+    if (req.user.role !== 'kitchen') {
+      return res.status(403).json({ error: 'Kitchen staff only' });
+    }
+
+    const { action } = req.body || {};
+    const queue = getChefQueue();
+    const current = await queue.queueFor(
+      context.restaurantId,
+      context.chefId,
+    );
+
+    if (!current.inProgress) {
+      return res.status(409).json({ error: 'No active kitchen ticket' });
+    }
+
+    const ticket = current.inProgress;
+    const args = {
+      orderId: ticket.orderId,
+      stationName: ticket.stationName,
+    };
+
+    let success = false;
+
+    if (action === 'pause') {
+      success = await queue.pauseStation(args);
+    } else if (action === 'resume') {
+      success = await queue.resumeStation(args);
+    } else if (action === 'skip') {
+      success = await queue.skipStation(args);
+    } else {
+      return res.status(400).json({ error: 'Unsupported kitchen action' });
+    }
+
+    if (!success) {
+      return res.status(409).json({ error: 'Kitchen ticket could not be updated' });
+    }
+
+    const updated = await queue.queueFor(
+      context.restaurantId,
+      context.chefId,
+    );
+
+    return res.json({ success: true, action, queue: updated });
   } catch (err) {
     next(err);
   }

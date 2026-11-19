@@ -17,13 +17,16 @@ import { coalesceRead } from '../services/readCoalescer.js';
 import * as orderController from '../controllers/order.controller.js';
 import { approveOrder, rejectOrder } from '../controllers/orderApproval.controller.js';
 import * as kdsController from '../controllers/kds.controller.js';
-import { getKitchenQueues } from '../controllers/kitchenQueue.controller.js';
 import kdsVoice from '../controllers/kdsVoice.instance.js';
 import posVoice from '../controllers/posVoice.instance.js';
 import posVoiceTurn from '../controllers/posVoiceTurn.instance.js';
 import posVoiceGuest from '../controllers/posVoiceGuest.instance.js';
 import { TURN_ROUTE } from '../services/voice/turnContract.js';
 import { requireVoiceSpine } from '../middleware/voiceSpine.middleware.js';
+import {
+  getKitchenQueues,
+  kitchenVoiceAction,
+} from '../controllers/kitchenQueue.controller.js';
 
 const router = express.Router();
 router.use(validateObjectId('restaurantId', 'orderId'));
@@ -48,6 +51,12 @@ router.get(
   requireKitchen,
   requireActivePlan,
   getKitchenQueues
+);
+router.post(
+  '/:restaurantId/orders/kitchen/voice-action',
+  requireKitchen,
+  requireActivePlan,
+  kitchenVoiceAction
 );
 // Order list also feeds the QSR counter view on TablesPage (cashier) → include cashier.
 // Also the board itself: a paired Android TV reads this with a device token
