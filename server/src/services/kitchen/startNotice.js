@@ -36,6 +36,26 @@ export async function onChefPromoted(entry, { now = Date.now, getSpine = null, p
       console.error('[chef-queue] start re-time failed:', err.message);
     }
 
+// Chhod do: the KDS explicitly announces the promoted ticket.
+// Remove any older deferred start notice so it cannot play later.
+if (entry.promotionReason === 'skipped') {
+  try {
+    const spineGetter =
+      getSpine || (await import('../voice/dialog/spine.instance.js')).getSpine;
+
+    const spine = spineGetter();
+
+    spine?.whisperer?.discardDeferred?.(
+      entry.chefId,
+      'queue_start_next',
+    );
+  } catch (err) {
+    console.error('[chef-queue] stale start notice cleanup failed:', err.message);
+  }
+
+  return;
+}
+
     try {
       const r = await Restaurant.findById(entry.restaurantId).select('flags.posVoiceSpine flags.posVoiceKitchenQueue').lean();
       if (r?.flags?.posVoiceSpine !== true || r?.flags?.posVoiceKitchenQueue !== true) return;

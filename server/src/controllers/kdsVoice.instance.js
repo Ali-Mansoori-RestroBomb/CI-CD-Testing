@@ -9,7 +9,7 @@ import { makeScopeGate } from '../services/chotu/voiceGate.js';
 const ACTIVE = ['received', 'preparing', 'ready', 'out_for_delivery'];
 const loadOrder = (rid, oid) =>
   Order.findOne({ _id: oid, restaurantId: rid, status: { $in: ACTIVE } })
-    .select('tableNumber tokenNumber orderNumber items')
+    .select('tableNumber tokenNumber orderNumber items status')
     .lean();
 const loadVoiceSettings = (rid) =>
   Restaurant.findById(rid).select('settings.kds').lean().then((r) => r?.settings?.kds || null);
