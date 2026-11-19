@@ -1,5 +1,5 @@
 // client/src/pages/kitchen/KitchenDisplay.jsx
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import axios from '../../api/axiosInstance.js';
 import { useAuthStore } from '../../store/authStore.js';
 import { useSocket } from '../../hooks/useSocket.js';
@@ -147,13 +147,71 @@ export default function KitchenDisplay() {
   const onAdvance = useCallback((orderId, nextStatus) => {
     updateStatus(orderId, nextStatus);
   }, [updateStatus]);
-
   // flags.posVoiceSpine is the master switch: off means no voice on this screen either.
-  const voiceEnabled = smartMode && !!restaurant?.settings?.kds?.voice?.enabled && restaurant?.flags?.posVoiceSpine === true;
-  const onVoiceCommand = useCallback(() => {
-  // Voice command status changes are handled by the backend dialog runner.
-  // The frontend must not independently update a ticket based on isNext.
-}, []);
+  const voiceEnabled =
+    smartMode &&
+    !!restaurant?.settings?.kds?.voice?.enabled &&
+    restaurant?.flags?.posVoiceSpine === true;
+
+  // Prevent duplicate voice actions while a request is pending.
+  const voiceActionInFlightRef = useRef(false);
+  const lastVoiceDoneTicketRef = useRef(null);
+
+  const onVoiceCommand = useCallback(async (intent) => {
+    if (voiceActionInFlightRef.current) return;
+
+    if (!['done', 'hold', 'skip'].includes(intent)) return;
+
+    voiceActionInFlightRef.current = true;
+
+    try {
+      if (intent === 'hold' || intent === 'skip') {
+        await axios.post(
+          `/restaurants/${restaurantId}/orders/kitchen/voice-action`,
+          { action: intent === 'hold' ? 'pause' : 'skip' }
+        );
+        return;
+      }
+
+      let nextTicket = null;
+
+      for (const lane of plan?.lanes || []) {
+        for (const ticket of lane.tickets || []) {
+          if (ticket.isNext) {
+            nextTicket = ticket;
+            break;
+          }
+        }
+        if (nextTicket) break;
+      }
+
+      if (!nextTicket) {
+        setError('No MAKE NEXT ticket is available.');
+        return;
+      }
+
+      const ticketId = String(nextTicket.id);
+
+      if (lastVoiceDoneTicketRef.current === ticketId) return;
+
+      lastVoiceDoneTicketRef.current = ticketId;
+
+      try {
+        await updateStatus(nextTicket.id, 'ready');
+      } catch (error) {
+        lastVoiceDoneTicketRef.current = null;
+        throw error;
+      }
+    } catch (error) {
+      setError(
+        error.response?.data?.error ||
+        'Could not process the kitchen voice command.'
+      );
+    } finally {
+      voiceActionInFlightRef.current = false;
+    }
+  }, [restaurantId, plan, updateStatus, setError]);
+
   const { voiceOn, muted, lastHeard, toggleMute, start } = useKdsVoice({
     restaurantId, plan, enabled: voiceEnabled, socket, onCommand: onVoiceCommand,
   });
