@@ -211,4 +211,36 @@ describe('getDailyReport', () => {
     assert.equal(res.body.dining.unpaid, 400, 'no-payment order is unpaid');
     assert.equal(res.body.dining.online, 200, 'only an explicit online payment is online');
   });
+
+  it('date is the drawer\'s business day, not the close instant (auto-closed at the boundary)', async () => {
+    const rid = new mongoose.Types.ObjectId();
+    const ridStr = String(rid);
+    const user = { restaurantId: ridStr, id: String(new mongoose.Types.ObjectId()), name: 'R' };
+    await mongoose.connection.collection('restaurants').insertOne({ _id: rid, name: 'Z', settings: { businessDayStart: '00:00' } });
+    // 28 Oct 00:00 IST = 27 Oct 18:30Z; closed at the next boundary, 29 Oct 00:00 IST.
+    const shift = await ShiftReport.create({
+      restaurantId: rid, status: 'closed', openingFloat: 0,
+      shiftDate: new Date('2026-10-27T18:30:00Z'),
+      openedAt: new Date('2026-10-27T18:30:00Z'), closedAt: new Date('2026-10-28T18:30:00Z'),
+    });
+    const res = mockRes();
+    await getDailyReport({ params: { restaurantId: ridStr }, user, query: { shiftId: String(shift._id) } }, res, (e) => { if (e) throw e; });
+    assert.equal(res.body.date, '2026-10-28');
+  });
+
+  it('date honours a 05:00 businessDayStart: 03:00 IST belongs to the previous day', async () => {
+    const rid = new mongoose.Types.ObjectId();
+    const ridStr = String(rid);
+    const user = { restaurantId: ridStr, id: String(new mongoose.Types.ObjectId()), name: 'R' };
+    await mongoose.connection.collection('restaurants').insertOne({ _id: rid, name: 'Z', settings: { businessDayStart: '05:00' } });
+    // 28 Oct 03:00 IST = 27 Oct 21:30Z -> business day 27 Oct.
+    const shift = await ShiftReport.create({
+      restaurantId: rid, status: 'closed', openingFloat: 0,
+      shiftDate: new Date('2026-10-27T21:30:00Z'),
+      openedAt: new Date('2026-10-27T21:30:00Z'), closedAt: new Date('2026-10-28T23:30:00Z'),
+    });
+    const res = mockRes();
+    await getDailyReport({ params: { restaurantId: ridStr }, user, query: { shiftId: String(shift._id) } }, res, (e) => { if (e) throw e; });
+    assert.equal(res.body.date, '2026-10-27');
+  });
 });

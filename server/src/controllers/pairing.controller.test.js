@@ -312,6 +312,29 @@ describe('pairing.controller — getAgentVersion', () => {
     assert.equal(res._json.posShell.latest, '0.0.0');
     assert.equal(res._json.posShell.url, null);
   });
+  // The staff attendance app (print-agent-android/staff-app) is a fifth device kind on
+  // this route. Its UpdateChecker reads `staffApp` and nothing else.
+  test('returns staffApp version info for the Android staff app', async () => {
+    process.env.PRINT_AGENT_STAFF_APP_VERSION = '1.3.0';
+    process.env.PRINT_AGENT_STAFF_APP_URL = 'https://cdn.example.com/staff-app.apk';
+
+    const res = mockRes();
+    await getAgentVersion({}, res, () => {});
+
+    assert.equal(res._json.staffApp.latest, '1.3.0');
+    assert.equal(res._json.staffApp.url, 'https://cdn.example.com/staff-app.apk');
+  });
+
+  test('staffApp defaults to 0.0.0/null when the env vars are unset', async () => {
+    delete process.env.PRINT_AGENT_STAFF_APP_VERSION;
+    delete process.env.PRINT_AGENT_STAFF_APP_URL;
+
+    const res = mockRes();
+    await getAgentVersion({}, res, () => {});
+
+    assert.equal(res._json.staffApp.latest, '0.0.0');
+    assert.equal(res._json.staffApp.url, null);
+  });
 
   test('returns chotu version info for the voice app (#164)', async () => {
     process.env.CHOTU_ANDROID_VERSION = '0.2.0';
@@ -350,4 +373,5 @@ describe('pairing.controller — getAgentVersion', () => {
     assert.equal(res._json.android.latest, '1.0.0');
     assert.equal(res._json.posShell.latest, '1.2.0');
   });
+
 });

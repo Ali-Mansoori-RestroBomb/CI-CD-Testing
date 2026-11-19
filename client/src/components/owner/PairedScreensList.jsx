@@ -20,8 +20,11 @@ export default function PairedScreensList({ devices = [], onRevoke, revokingId, 
   }
   return (
     <ul className="divide-y divide-gray-100">
-      {devices.map((d) => (
-        <li key={d.deviceId} className="flex items-center justify-between gap-3 py-2.5">
+      {/* Index in the key: two rows can share a deviceId (a TV re-paired before
+          the claim replaced its old row), and a duplicate key would make React
+          drop or reuse the wrong row. */}
+      {devices.map((d, i) => (
+        <li key={`${d.deviceId}:${i}`} className="flex items-center justify-between gap-3 py-2.5">
           <span className="min-w-0">
             <span className="text-sm font-medium text-gray-900">{d.deviceLabel}</span>
             <span className="ml-2 text-[12px] text-gray-400">{d.version ? `v${d.version}` : ''}</span>
@@ -39,6 +42,15 @@ export default function PairedScreensList({ devices = [], onRevoke, revokingId, 
               The label is the thing to read; this is the tie-breaker, so it sits
               on its own line in monospace rather than competing with it.
             */}
+            <span className="mt-0.5 block text-[12px] text-gray-500">
+              {d.stale
+                ? (d.lastSeenAt
+                  ? `Offline since ${new Date(d.lastSeenAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
+                  : 'Never connected')
+                : 'Online'}
+              {(d.health?.appVersion || d.version) ? ` · App ${d.health?.appVersion || d.version}` : ''}
+              {d.outdated ? ' · Update available' : ''}
+            </span>
             <span className="mt-0.5 block truncate font-mono text-[11px] text-gray-400">
               Screen id: {shortDeviceId(d.deviceId)}
             </span>

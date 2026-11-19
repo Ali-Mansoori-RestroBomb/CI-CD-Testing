@@ -25,7 +25,7 @@ export default function MobileBottomNav({ tabs, onMore }) {
       aria-label="Primary"
     >
       {tabs.map((t) => {
-        const Icon = ICON_MAP[t.to];
+        const Icon = t.icon || ICON_MAP[t.to];
         return (
           <NavLink
             key={t.to}

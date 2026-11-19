@@ -6,10 +6,10 @@
  * (manual close) and autoCloseOverdueDrawers (cron) both use it so the numbers
  * can never drift apart.
  *
- * autoCloseOverdueDrawers — a drawer left open past the business-day boundary
- * is closed automatically AT the boundary (not at cron time), so orders punched
- * after the boundary fall into the next drawer's window (openShift anchors
- * windowFrom to max(day start, last close)).
+ * autoCloseOverdueDrawers — where settings.cashRegister.autoDayClose is on, a
+ * drawer left open past the business-day boundary is closed automatically AT the
+ * boundary (not at cron time), so orders punched after the boundary fall into the
+ * next drawer's window (openShift anchors windowFrom to max(day start, last close)).
  */
 import mongoose from 'mongoose';
 import ShiftReport from '../models/ShiftReport.js';
@@ -19,14 +19,21 @@ import Restaurant from '../models/Restaurant.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
 import { orderTenderBuckets } from '../utils/paymentTender.js';
 import { sumGstCollected } from './gstCollected.service.js';
+import { supplierCashOut } from './supplierCredit/supplierCashOut.js';
 
-/** Most recent business-day start at or before `now` (server-local, like openShift). */
+const IST_OFFSET_MS = 330 * 60000; // IST has no DST
+const DAY_MS = 86400000;
+
+/**
+ * Most recent business-day start at or before `now`, in IST whatever the host
+ * clock says. `offsetMin` is minutes after IST midnight. The server runs in UTC:
+ * reading a 09:00 start through the host clock made it 14:30 IST, and the
+ * auto-close sweep shut drawers at that moment in the middle of service.
+ */
 export function businessDayStartFor(now, offsetMin) {
-  const dayStart = new Date(now);
-  dayStart.setHours(0, 0, 0, 0);
-  dayStart.setMinutes(dayStart.getMinutes() + (offsetMin || 0));
-  if (dayStart > now) dayStart.setDate(dayStart.getDate() - 1);
-  return dayStart;
+  const istMidnight = Math.floor((+now + IST_OFFSET_MS) / DAY_MS) * DAY_MS - IST_OFFSET_MS;
+  const dayStart = istMidnight + (offsetMin || 0) * 60000;
+  return new Date(dayStart > +now ? dayStart - DAY_MS : dayStart);
 }
 
 /**
@@ -34,13 +41,11 @@ export function businessDayStartFor(now, offsetMin) {
  * IST midnight the business day starts — same unit `businessDayOffsetMinutes`
  * returns).
  *
- * Deliberately NOT `businessDayStartFor`: that one reads `now` through the
- * host PROCESS's own local clock (`setHours`), so on a server not running in
- * IST it silently disagrees with `businessDayOffsetMinutes`, `todayIST()`
+ * Returns a date string where `businessDayStartFor` returns an instant. Both
+ * reason in IST explicitly, like `businessDayOffsetMinutes`, `todayIST()`
  * (opsAutoSatisfy.service.js) and every other "which day is this" answer in
- * the product — which all reason in IST explicitly, not in "whatever TZ this
- * box happens to be". This one does the same via `Intl`'s `timeZone` option,
- * which fixes the zone independent of the host's own timezone.
+ * the product — not in "whatever TZ this box happens to be". This one does it
+ * via `Intl`'s `timeZone` option.
  */
 export function businessDateIST(instant, offsetMin = 0) {
   const parts = new Intl.DateTimeFormat('en-CA', {
@@ -60,6 +65,46 @@ export function businessDateIST(instant, offsetMin = 0) {
   // businessDayStartFor encodes, applied here to an explicit IST instant.
   if (minutesOfDay < (offsetMin || 0)) day.setUTCDate(day.getUTCDate() - 1);
   return day.toISOString().slice(0, 10);
+}
+
+/**
+ * The instant a closed drawer is filed under (`shiftDate`): a moment inside the
+ * business day it actually TRADED on, which is not always the day it was opened.
+ * 9 Teas Virar closes ~23:30 and opens the next drawer straight away; dated by its
+ * opening, each day's drawer landed on the day before in the Master Register (one
+ * date twice, the next day "never opened", sales beside the wrong cash count).
+ *
+ * The day with the most live (not cancelled) bills wins, ties going to the bigger
+ * takings, then the earlier day. A drawer with no bills takes the day at the
+ * middle of its time open. When that day is the one the drawer started in, the
+ * start itself is returned, so an ordinary drawer is dated exactly as before.
+ *
+ * @param {{ orders: object[], shiftStart: Date, shiftEnd: Date, offsetMin?: number }} args
+ * @returns {Date}
+ */
+export function tradingDayAnchor({ orders = [], shiftStart, shiftEnd, offsetMin = 0 }) {
+  const start = new Date(shiftStart);
+  if (Number.isNaN(+start)) return shiftStart;
+  const startDay = businessDateIST(start, offsetMin);
+  const days = new Map(); // date -> { count, takings, first }
+  for (const o of orders) {
+    if (o.status === 'cancelled' || o.status === 'rejected') continue;
+    const at = new Date(o.createdAt);
+    if (Number.isNaN(+at)) continue; // a bill with no usable time can't vote; never fail a close over it
+    const d = businessDateIST(at, offsetMin);
+    const b = days.get(d) || { count: 0, takings: 0, first: at };
+    b.count += 1;
+    b.takings += Number(o.total) || 0;
+    if (at < b.first) b.first = at;
+    days.set(d, b);
+  }
+  if (days.size === 0) {
+    const mid = new Date((+start + +new Date(shiftEnd)) / 2);
+    return businessDateIST(mid, offsetMin) === startDay ? start : mid;
+  }
+  const [bestDay, best] = [...days.entries()].sort(([da, a], [db, b]) =>
+    (b.count - a.count) || (b.takings - a.takings) || da.localeCompare(db))[0];
+  return bestDay === startDay ? start : best.first;
 }
 
 /**
@@ -158,10 +203,14 @@ export async function buildCloseReportFields(restaurantId, { shiftStart, shiftEn
     else if (row._id === 'withdrawal') cashWithdrawalsTotal = row.total || 0;
     else if (row._id === 'deposit') cashDepositsTotal = row.total || 0;
   }
+  // Supplier payments (money movements, never expenses) paid from today's drawer.
+  const supplierOut = await supplierCashOut(restaurantId, { from: shiftStart, to: shiftEnd, inclusiveEnd: true });
+  const cashSupplierPaymentsTotal = supplierOut.drawer;
+
   // Discounts are NOT netted out here: settle writes the NET total onto each
   // order (distributeSessionTotals), so cashSales is already post-discount —
   // subtracting the session discountAmount again read as a false shortage.
-  const expectedCash = openingFloat + cashSales + cashDepositsTotal - cashExpensesTotal - cashWithdrawalsTotal;
+  const expectedCash = openingFloat + cashSales + cashDepositsTotal - cashExpensesTotal - cashWithdrawalsTotal - cashSupplierPaymentsTotal;
 
   // Ops-checklist signal only — NOT a ShiftReport field (callers must strip it
   // before spreading this object onto a document to save; see
@@ -182,7 +231,8 @@ export async function buildCloseReportFields(restaurantId, { shiftStart, shiftEn
   return {
     restaurantId,
     status: 'closed',
-    shiftDate: shiftStart,
+    // Filed under the day it traded on, not the day it was opened (see tradingDayAnchor).
+    shiftDate: tradingDayAnchor({ orders, shiftStart, shiftEnd, offsetMin: businessDayOffsetMinutes(restaurantDoc) }),
     openedAt: shiftStart,
     closedAt: shiftEnd,
     openingFloat,
@@ -195,6 +245,7 @@ export async function buildCloseReportFields(restaurantId, { shiftStart, shiftEn
         payIns: cashDepositsTotal,
         expenses: cashExpensesTotal,
         withdrawals: cashWithdrawalsTotal,
+        supplierPayments: cashSupplierPaymentsTotal,
       },
       card: { total: cardTotal },
       upi: { total: upiTotal },
@@ -212,8 +263,38 @@ export async function buildCloseReportFields(restaurantId, { shiftStart, shiftEn
 }
 
 /**
- * Close every drawer whose window started before the current business-day
- * boundary. Returns [{ restaurantId, reportId }] for the drawers closed.
+ * Earliest minutes-after-IST-midnight at which the sweep may auto-close. An
+ * outlet whose day starts at 00:00 still trades past midnight, so closing the
+ * moment the boundary passes would pre-empt a live shift; the trigger waits
+ * until this clock time. The drawer is still closed AT the boundary.
+ */
+export const DRAWER_AUTOCLOSE_FLOOR_MIN = 300;
+
+/**
+ * Close one open drawer AT `boundary` (never at cron time), flagged autoClosed.
+ * Claims the close atomically (`status: 'open'` in the filter) so the cron sweep and
+ * openShift can race on the same drawer safely. Returns the closed drawer, or null
+ * when it was no longer open (someone else closed it first).
+ */
+export async function autoCloseDrawer(drawer, boundary) {
+  const windowStart = drawer.windowFrom || drawer.openedAt || drawer.createdAt;
+  const { opsBusinessDate, ...fields } = await buildCloseReportFields(drawer.restaurantId, {
+    shiftStart: new Date(windowStart),
+    shiftEnd: boundary,
+    openingFloat: drawer.openingFloat || 0,
+    actualCash: null, // nobody counted the drawer — actual mirrors expected, variance 0
+    notes: 'Auto-closed at business-day end — the drawer was left open.',
+  });
+  return ShiftReport.findOneAndUpdate(
+    { _id: drawer._id, status: 'open' },
+    { $set: { ...fields, autoClosed: true, closedBy: null, closedByName: 'Auto day-close' } },
+    { new: true },
+  );
+}
+
+/**
+ * Close every drawer of an outlet with auto-close on that was opened before the
+ * current business-day boundary. Returns [{ restaurantId, reportId }] for the drawers closed.
  * Per-drawer failures are logged and skipped — one bad outlet never blocks the rest.
  */
 export async function autoCloseOverdueDrawers(now = new Date()) {
@@ -221,28 +302,18 @@ export async function autoCloseOverdueDrawers(now = new Date()) {
   const closed = [];
   for (const drawer of openDrawers) {
     try {
-      const rest = await Restaurant.findById(drawer.restaurantId).select('settings.businessDayStart').lean();
+      const rest = await Restaurant.findById(drawer.restaurantId).select('settings.businessDayStart settings.cashRegister.autoDayClose').lean();
       if (!rest) continue; // orphaned drawer (deleted account) — leave it alone
-      const boundary = businessDayStartFor(now, businessDayOffsetMinutes(rest));
-      const windowStart = drawer.windowFrom || drawer.openedAt || drawer.createdAt;
-      if (!windowStart || new Date(windowStart) >= boundary) continue; // current business day — not overdue
+      if (rest.settings?.cashRegister?.autoDayClose !== true) continue; // off unless the outlet turned it on
+      const offsetMin = businessDayOffsetMinutes(rest);
+      const boundary = businessDayStartFor(now, offsetMin);
+      // When it was opened, not windowFrom: a drawer opened before businessDayStartFor read IST can have today's open with a window reaching back into yesterday.
+      const opened = drawer.openedAt || drawer.windowFrom || drawer.createdAt;
+      if (!opened || new Date(opened) >= boundary) continue; // current business day — not overdue
+      // Trigger floor: hold off until DRAWER_AUTOCLOSE_FLOOR_MIN after IST midnight (the close itself stays at the boundary).
+      if (now < new Date(+boundary + Math.max(0, DRAWER_AUTOCLOSE_FLOOR_MIN - offsetMin) * 60000)) continue;
 
-      const fields = await buildCloseReportFields(drawer.restaurantId, {
-        shiftStart: new Date(windowStart),
-        shiftEnd: boundary,
-        openingFloat: drawer.openingFloat || 0,
-        actualCash: null, // nobody counted the drawer — actual mirrors expected, variance 0
-        notes: 'Auto-closed at business-day end — the drawer was left open.',
-      });
-      drawer.set({
-        ...fields,
-        autoClosed: true,
-        closedBy: null,
-        closedByName: 'Auto day-close',
-        openedBy: drawer.openedBy,
-        openedByName: drawer.openedByName,
-      });
-      await drawer.save();
+      if (!(await autoCloseDrawer(drawer, boundary))) continue; // already closed by someone else
       closed.push({ restaurantId: String(drawer.restaurantId), reportId: String(drawer._id) });
     } catch (err) {
       console.error(`[autoDayClose] failed for restaurant ${drawer.restaurantId}:`, err?.message);

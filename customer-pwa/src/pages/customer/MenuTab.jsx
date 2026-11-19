@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { RECOMMENDED_CATEGORY, ALL_CATEGORY, getCafeCategoryPriority, getCafeCategoryDisplayLabel } from '../../constants/menu.js';
 import { useCustomerSession } from '../../context/CustomerSessionContext.jsx';
 import { offerCartLines } from '../../utils/offerToCart.js';
+import { sortMenuCategories } from '../../utils/categoryOrder.js';
 
 const CATEGORY_PRIORITY = {
   starter: 1, starters: 1, appetizer: 1, appetizers: 1, snacks: 1,
@@ -50,6 +51,7 @@ import MenuItemCard from '../../components/menu/MenuItemCard.jsx';
 import CategoryIconGrid from '../../components/menu/CategoryIconGrid.jsx';
 import CuratedSection from '../../components/menu/CuratedSection.jsx';
 import OffersStrip from '../../components/menu/OffersStrip.jsx';
+import MenuComingSoon from '../../components/MenuComingSoon.jsx';
 
 export default function MenuTab() {
   const navigate = useNavigate();
@@ -76,6 +78,7 @@ export default function MenuTab() {
     suggestionIds,
     tablePriceZone,
     showVariantSelector,
+    getVariantPrice,
     getShowVariantSelectorForItem,
     getEffectiveZoneForItem,
     selectedVariantByItem,
@@ -171,14 +174,18 @@ export default function MenuTab() {
   /** Compact rows carry their own bottom divider, so the 20px list gap would double-space them. */
   const itemListClass = compactRows ? '' : 'space-y-5';
   const isCafe = segment === 'cafe';
+  /**
+   * The owner's own arrangement (settings.categoryOrder) wins; with none set
+   * the built-in heuristic runs exactly as before, so no other outlet moves.
+   */
+  const ownerCategoryOrder = menu?.settings?.categoryOrder;
   const categoryKeys = useMemo(
     () =>
-      Object.keys(itemsByCategory).sort((a, b) =>
-        isCafe
-          ? getCafeCategoryPriority(a) - getCafeCategoryPriority(b)
-          : getCategoryPriority(a) - getCategoryPriority(b)
-      ),
-    [itemsByCategory, isCafe]
+      sortMenuCategories(Object.keys(itemsByCategory), {
+        ownerOrder: ownerCategoryOrder,
+        priority: isCafe ? getCafeCategoryPriority : getCategoryPriority,
+      }),
+    [itemsByCategory, isCafe, ownerCategoryOrder]
   );
 
   const mealGap = useMemo(() => {
@@ -464,6 +471,12 @@ export default function MenuTab() {
     [setActiveCategory]
   );
 
+  // Day-zero store (instant onboarding): live before its menu exists.
+  // Must stay after every hook above.
+  if (menu?.menuPending) {
+    return <MenuComingSoon restaurantName={menu.restaurantName || restaurantName} />;
+  }
+
   return (
     <div data-testid="menu-tab">
       {isCounter && comboTemplates.length > 0 && (
@@ -685,6 +698,7 @@ export default function MenuTab() {
                     isBestseller={!!b}
                     orderCount={b?.orderCount}
                     tablePriceZone={getEffectiveZoneForItem ? (getEffectiveZoneForItem(item) ?? tablePriceZone) : tablePriceZone}
+                    priceForVariant={getVariantPrice ? (v) => getVariantPrice(item, v) : undefined}
                     onAddToCart={addToCart}
                     onSetInstruction={(id, value) => setCartInstruction(id, value)}
                     onVariantSelect={handleVariantSelectLocal}
@@ -781,6 +795,7 @@ export default function MenuTab() {
                       isBestseller={!!b}
                       orderCount={b?.orderCount}
                       tablePriceZone={tablePriceZone}
+                      priceForVariant={getVariantPrice ? (v) => getVariantPrice(item, v) : undefined}
                       onAddToCart={addToCart}
                       onSetInstruction={(id, value) => setCartInstruction(id, value)}
                       onVariantSelect={handleVariantSelectLocal}
@@ -840,6 +855,7 @@ export default function MenuTab() {
                         isBestseller={!!b}
                         orderCount={b?.orderCount}
                         tablePriceZone={getEffectiveZoneForItem ? (getEffectiveZoneForItem(item) ?? tablePriceZone) : tablePriceZone}
+                        priceForVariant={getVariantPrice ? (v) => getVariantPrice(item, v) : undefined}
                         onAddToCart={addToCart}
                         onSetInstruction={(id, value) => setCartInstruction(id, value)}
                         onVariantSelect={handleVariantSelectLocal}
@@ -906,6 +922,7 @@ export default function MenuTab() {
                         isBestseller={!!b}
                         orderCount={b?.orderCount}
                         tablePriceZone={getEffectiveZoneForItem ? (getEffectiveZoneForItem(item) ?? tablePriceZone) : tablePriceZone}
+                        priceForVariant={getVariantPrice ? (v) => getVariantPrice(item, v) : undefined}
                         onAddToCart={addToCart}
                         onSetInstruction={(id, value) => setCartInstruction(id, value)}
                         onVariantSelect={handleVariantSelectLocal}

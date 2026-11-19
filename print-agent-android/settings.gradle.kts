@@ -22,3 +22,6 @@ include(":tv-kds")
 // :tv-kds — a TWA needs HTTPS plus Digital Asset Links and therefore cannot load
 // http://192.168.x.x, which is the whole point of the offline hub.
 include(":pos-shell")
+// The staff attendance shell: a WebView on /staff-app with native location (mock
+// detection) and an FCM token behind a JavaScript bridge.
+include(":staff-app")

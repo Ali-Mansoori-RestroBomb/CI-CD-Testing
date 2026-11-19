@@ -17,6 +17,7 @@ export const GROUP_ROLE_PRESETS = {
     permissions: [
       'overview', 'reports', 'finance', 'finance:approve',
       'offers', 'offers:publish', 'operations', 'branches:enter',
+      'bills',
     ],
     branchRole: 'owner',
     branchPermissions: [],   // an owner is unrestricted inside a branch
@@ -66,6 +67,9 @@ export const GROUP_ROLE_PRESETS = {
       // and the branch tick are two different layers and both are needed.
       'operations',
       'branches:enter',
+      // Every branch's recurring bills on one calendar, Full: see, pay, and
+      // manage — so a head-office payment is approved straight away.
+      'bills',
     ],
     branchRole: 'custom',
     // `aggregator` is its own module, so it has to be granted deliberately.
@@ -76,7 +80,8 @@ export const GROUP_ROLE_PRESETS = {
     // whole assigned-tasks feature is unreachable for the one role it was
     // built for. Presets are SEEDS copied at member creation, not links —
     // adding it here does not move a COO who already exists.
-    branchPermissions: ['orders', 'inventory', 'team', 'reports', 'aggregator', 'ops'],
+    // `bills` lets a COO inside a branch open that branch's Bills page too.
+    branchPermissions: ['orders', 'inventory', 'team', 'reports', 'aggregator', 'ops', 'bills'],
   },
 
   rnd: {

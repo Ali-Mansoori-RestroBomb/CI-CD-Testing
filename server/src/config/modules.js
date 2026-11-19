@@ -124,9 +124,15 @@ export const MODULES = [
       { key: 'shifts', label: 'Cash register & shifts' },
     ],
     actions: [
-      { key: 'expense', label: 'Record expenses', match: [['POST', /^\/[^/]+\/expenses$/]] },
+      { key: 'expense', label: 'Record expenses', match: [
+        ['POST', /^\/[^/]+\/expenses$/],
+        ['POST', /^\/[^/]+\/expenses\/supplier-payments(\/preview|\/[^/]+\/apply-advance)?$/],
+        ['POST', /^\/[^/]+\/expenses\/envelope\/deposits$/],
+      ] },
       { key: 'approve', label: 'Approve / reject / void expenses', match: [
         ['POST', /^\/[^/]+\/expenses\/[^/]+\/(approve|reject|void)$/],
+        ['POST', /^\/[^/]+\/expenses\/supplier-payments\/[^/]+\/void$/],
+        ['POST', /^\/[^/]+\/expenses\/envelope\/deposits\/[^/]+\/void$/],
       ] },
     ],
   },
@@ -191,6 +197,17 @@ export const MODULES = [
         ['PATCH', /^\/[^/]+\/hr\/attendance\/[^/]+$/],
       ] },
     ],
+  },
+  {
+    key: 'bills',
+    label: 'Bills & reminders',
+    hint: 'Rent, electricity and other recurring bills',
+    // ONE segment, named for the module — every route is /:rid/bills/...,
+    // and `moduleForPath` keys off that first segment (see `hr` above).
+    segments: [
+      { key: 'bills', label: 'Bills' },
+    ],
+    actions: [],
   },
   {
     key: 'settings',

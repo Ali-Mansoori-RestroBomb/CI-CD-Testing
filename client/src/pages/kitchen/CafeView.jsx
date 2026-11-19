@@ -16,14 +16,33 @@ import OrderAge from './components/OrderAge.jsx';
 import { kdsCounterDisplay } from './kitchenUtils.js';
 import { markItemsServed } from '../../api/orders.js';
 
-export function ServeItemButton({ restaurantId, orderId, itemIndex, served, onServed }) {
+/** A refused serve must say so — an unhandled rejection left the button looking dead. */
+function serveErrorMessage(err) {
+  const why = err?.response?.data?.error || err?.message;
+  return why ? `Could not mark served — ${why}` : 'Could not mark served — try again';
+}
+
+/** Serve these lines; on failure report through onError and resolve false. */
+async function serveEntries(restaurantId, entries, onError) {
+  try {
+    await markItemsServed(restaurantId, entries);
+    return true;
+  } catch (err) {
+    onError?.(serveErrorMessage(err));
+    return false;
+  }
+}
+
+export function ServeItemButton({ restaurantId, orderId, itemIndex, served, onServed, onError }) {
   if (served) {
     return <span className="text-xs font-bold text-green-700 line-through">Served</span>;
   }
   return (
     <button
       className="shrink-0 rounded bg-green-600 px-2 py-1 text-xs font-bold text-white hover:bg-green-700"
-      onClick={async () => { await markItemsServed(restaurantId, [{ orderId, itemIndex }]); onServed?.(); }}
+      onClick={async () => {
+        if (await serveEntries(restaurantId, [{ orderId, itemIndex }], onError)) onServed?.();
+      }}
     >Serve</button>
   );
 }
@@ -44,6 +63,7 @@ export default function CafeView({
 }) {
   const [orderTypeFilter, setOrderTypeFilter] = useState('all');
   const [cafeViewMode, setCafeViewMode] = useState('make_next');
+  const [serveError, setServeError] = useState(null);
 
   const { batches, singles, queued, doneToday } = cafeMakeNext || {};
   const orderMap = useMemo(() => {
@@ -138,6 +158,7 @@ export default function CafeView({
       </div>
 
       {error && <Alert variant="error" className="mb-4">{error}</Alert>}
+      {serveError && <Alert variant="error" className="mb-4">{serveError}</Alert>}
 
       {stations.length > 0 && (
         <div className="mb-4 flex flex-wrap gap-2">
@@ -321,11 +342,14 @@ export default function CafeView({
                             {it.quantity}× {it.name}
                             {it.instructions && <span className="block text-xs font-normal text-gray-500">{it.instructions}</span>}
                           </span>
-                          <ServeItemButton restaurantId={restaurantId} orderId={order._id} itemIndex={i} served={!!it.served} onServed={fetchOrders} />
+                          <ServeItemButton restaurantId={restaurantId} orderId={order._id} itemIndex={i} served={!!it.served} onServed={() => { setServeError(null); fetchOrders(); }} onError={setServeError} />
                         </div>
                       ))}
                       <Button size="sm" className="mt-2 w-full min-h-[44px] bg-green-600 text-white font-bold"
-                        onClick={async () => { await markItemsServed(restaurantId, order.items.map((_, i) => ({ orderId: order._id, itemIndex: i })).filter((_, i) => !order.items[i].served)); fetchOrders(); }}>
+                        onClick={async () => {
+                          const entries = order.items.map((_, i) => ({ orderId: order._id, itemIndex: i })).filter((_, i) => !order.items[i].served);
+                          if (await serveEntries(restaurantId, entries, setServeError)) { setServeError(null); fetchOrders(); }
+                        }}>
                         DONE ALL
                       </Button>
                     </>
@@ -437,11 +461,14 @@ export default function CafeView({
                             {it.quantity}× {it.name}
                             {it.instructions && <span className="block text-xs font-normal text-gray-500">{it.instructions}</span>}
                           </span>
-                            <ServeItemButton restaurantId={restaurantId} orderId={order._id} itemIndex={i} served={!!it.served} onServed={fetchOrders} />
+                            <ServeItemButton restaurantId={restaurantId} orderId={order._id} itemIndex={i} served={!!it.served} onServed={() => { setServeError(null); fetchOrders(); }} onError={setServeError} />
                           </div>
                         ))}
                         <Button size="sm" className="mt-2 w-full min-h-[44px] bg-green-600 text-white font-bold"
-                          onClick={async () => { await markItemsServed(restaurantId, order.items.map((_, i) => ({ orderId: order._id, itemIndex: i })).filter((_, i) => !order.items[i].served)); fetchOrders(); }}>
+                          onClick={async () => {
+                          const entries = order.items.map((_, i) => ({ orderId: order._id, itemIndex: i })).filter((_, i) => !order.items[i].served);
+                          if (await serveEntries(restaurantId, entries, setServeError)) { setServeError(null); fetchOrders(); }
+                        }}>
                           DONE ALL
                         </Button>
                       </>

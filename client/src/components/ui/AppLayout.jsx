@@ -85,6 +85,8 @@ export const ICON_MAP = {
   '/hr/attendance': IconAttendance,
   '/hr/people': IconIdBadge,
   '/hr/adjustments': IconAdjustments,
+  '/hr/requests': IconClipboardList,
+  '/bills': IconClipboardList,
   '/hr/payroll': IconPayroll,
   '/inventory': IconClipboardList,
   '/daily-stock': IconDailyRegister,
@@ -164,7 +166,7 @@ function loadSectionState(groups) {
  * component can be upgraded; this satisfies the spec requirement.
  */
 function renderNavLink(link, onClose, collapsed) {
-  const Icon = ICON_MAP[link.to];
+  const Icon = link.icon || ICON_MAP[link.to];
   if (collapsed) {
     return (
       <NavLink
@@ -507,7 +509,11 @@ export default function AppLayout({ sidebarGroups, sidebarLinks, brandName = 'Re
   );
 
   return (
-    <>
+    // One screen-high column: the banners (offline, operational alerts) and the
+    // shell share it, and the shell takes the rest (flex-1). With the shell as its
+    // own min-h-screen below the banners, every page was a screen PLUS the
+    // banner, so the document always scrolled by the banner's height.
+    <div className="flex min-h-screen flex-col">
       <OfflineBanner />
       {/* Operational alerts (a printer that stopped printing). Rendered OUTSIDE
           <main> on purpose: the page scrolls the document, and main has
@@ -525,7 +531,7 @@ export default function AppLayout({ sidebarGroups, sidebarLinks, brandName = 'Re
         </div>
       )}
       <div
-      className="flex min-h-screen bg-surface-50"
+      className="flex flex-1 bg-surface-50"
       style={{ '--rb-content-left': sidebarCollapsed ? '4rem' : '16rem' }}
     >
       {/* Desktop sidebar */}
@@ -554,6 +560,7 @@ export default function AppLayout({ sidebarGroups, sidebarLinks, brandName = 'Re
         <MobileAppBar
           brandName={brandName}
           sidebarGroups={sidebarGroups}
+          sidebarLinks={sidebarLinks}
           actions={mobileActions}
           onMenu={bottomTabs?.length ? undefined : () => setMoreOpen(true)}
         />
@@ -579,6 +586,6 @@ export default function AppLayout({ sidebarGroups, sidebarLinks, brandName = 'Re
           or when a full-screen operating flow (Fast POS cart/settle) owns the bottom. */}
       {!bottomNavHidden && <MobileBottomNav tabs={bottomTabs} onMore={() => setMoreOpen(true)} />}
       </div>
-    </>
+    </div>
   );
 }

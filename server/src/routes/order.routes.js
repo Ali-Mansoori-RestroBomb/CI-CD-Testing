@@ -93,6 +93,31 @@ router.get(
   requireActivePlan,
   orderController.getOrderReceiptEscpos
 );
+// Unified kitchen board (flags.unifiedKds). Opened to a paired screen like every
+// board route — and with requireOrdersOps, the SAME rule for every role that can
+// see the board (spec §2.4): no more cashier-can-advance-but-not-tick.
+// `kds/done-many` has no `:orderId` and is registered BEFORE the
+// `/:restaurantId/orders/:orderId/...` routes below so nothing with a
+// single-segment `:orderId` param could ever shadow it.
+router.post(
+  '/:restaurantId/orders/kds/done-many',
+  kdsScreenOr(requireOrdersOps),
+  requireActivePlan,
+  kdsController.kdsDoneMany
+);
+router.post(
+  '/:restaurantId/orders/:orderId/kds/done',
+  kdsScreenOr(requireOrdersOps),
+  requireActivePlan,
+  kdsController.kdsDone
+);
+router.post(
+  '/:restaurantId/orders/:orderId/kds/undo',
+  kdsScreenOr(requireOrdersOps),
+  requireActivePlan,
+  kdsController.kdsUndo
+);
+
 // Status transitions drive both KDS and the QSR counter collect-payment flow (cashier).
 router.patch(
   '/:restaurantId/orders/:orderId/status',
@@ -139,7 +164,9 @@ router.post(
 );
 router.post(
   '/:restaurantId/orders/mark-items-served',
-  requireKitchen,
+  // The cafe board's Serve / DONE ALL buttons — a paired screen must reach this
+  // like the other board routes, or every tap on a TV 401s and looks dead.
+  kdsScreenOr(requireKitchen),
   requireActivePlan,
   orderController.markItemsServed
 );

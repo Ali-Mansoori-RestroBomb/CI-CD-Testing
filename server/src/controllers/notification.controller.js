@@ -8,6 +8,9 @@ export async function list(req, res, next) {
       restaurantId: req.params.restaurantId,
       status: req.query.status,
       limit: Number(req.query.limit) || 50,
+      // Required: hides rows whose audience excludes the caller (e.g. a
+      // penalty case about a manager, which only the owner may see).
+      role: req.user?.role || 'none',
     });
     res.json({ notifications });
   } catch (e) { next(e); }
@@ -15,14 +18,14 @@ export async function list(req, res, next) {
 
 export async function read(req, res, next) {
   try {
-    await svc.markRead(req.app.get('io'), req.params.id, req.params.restaurantId);
+    await svc.markRead(req.app.get('io'), req.params.id, req.params.restaurantId, req.user?.role || 'none');
     res.json({ ok: true });
   } catch (e) { next(e); }
 }
 
 export async function readAll(req, res, next) {
   try {
-    await svc.markAllRead(req.app.get('io'), req.params.restaurantId);
+    await svc.markAllRead(req.app.get('io'), req.params.restaurantId, req.user?.role || 'none');
     res.json({ ok: true });
   } catch (e) { next(e); }
 }

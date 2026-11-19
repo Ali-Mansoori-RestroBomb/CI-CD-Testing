@@ -11,6 +11,9 @@ export default function CategoryPicker({
 }) {
   const [open, setOpen] = useState(false);
   const [creating, setCreating] = useState(false);
+  // Filter only once the user types after opening. Opening a box that already holds a
+  // picked category must list every category, not just the one whose name is in the box.
+  const [typed, setTyped] = useState(false);
   const wrapRef = useRef(null);
 
   useEffect(() => {
@@ -21,10 +24,10 @@ export default function CategoryPicker({
 
   const kindCats = (categories || []).filter((c) => c && c.name && c.kind === kind && !c.archived);
   const q = (value || '').trim().toLowerCase();
-  const matches = q ? kindCats.filter((c) => c.name.toLowerCase().includes(q)) : kindCats;
+  const matches = typed && q ? kindCats.filter((c) => c.name.toLowerCase().includes(q)) : kindCats;
   const exact = kindCats.find((c) => c.name.trim().toLowerCase() === q);
 
-  const pick = (c) => { onChange({ name: c.name, categoryId: String(c._id) }); setOpen(false); };
+  const pick = (c) => { onChange({ name: c.name, categoryId: String(c._id) }); setOpen(false); setTyped(false); };
 
   const createNew = async () => {
     const name = (value || '').trim();
@@ -53,8 +56,8 @@ export default function CategoryPicker({
       {label}
       <input
         value={value || ''}
-        onChange={(e) => { onChange({ name: e.target.value, categoryId: '' }); setOpen(true); }}
-        onFocus={() => setOpen(true)}
+        onChange={(e) => { onChange({ name: e.target.value, categoryId: '' }); setOpen(true); setTyped(true); }}
+        onFocus={(e) => { setOpen(true); setTyped(false); e.target.select(); }}
         placeholder={placeholder}
         autoComplete="off"
         aria-label={label}
@@ -63,7 +66,7 @@ export default function CategoryPicker({
       {categoryId && exact && <span className="mt-0.5 block text-xs font-normal text-green-700">Saved category</span>}
       {open && (matches.length > 0 || ((value || '').trim() && !exact)) && (
         <ul role="listbox" className="absolute z-50 mt-1 max-h-56 w-full overflow-y-auto rounded-xl border border-gray-200 bg-white shadow-lg">
-          {matches.slice(0, 8).map((c) => (
+          {matches.map((c) => (
             <li key={c._id}>
               <button type="button" onMouseDown={(e) => { e.preventDefault(); pick(c); }}
                 className="w-full px-3 py-2 text-left text-sm font-normal hover:bg-gray-50">
@@ -71,7 +74,7 @@ export default function CategoryPicker({
               </button>
             </li>
           ))}
-          {(value || '').trim() && !exact && (
+          {typed && (value || '').trim() && !exact && (
             <li className="border-t border-gray-100">
               <button type="button" onMouseDown={(e) => { e.preventDefault(); createNew(); }} disabled={creating}
                 className="w-full px-3 py-2 text-left text-sm font-semibold text-blue-600 hover:bg-blue-50 disabled:opacity-50">

@@ -172,6 +172,53 @@ describe('addRoundToOrder', () => {
     assert.equal(order.total, 44);
   });
 
+  describe('preset charges follow the order the token was punched as', () => {
+    // Benne Podi: a packaging slab set to apply to takeaway only.
+    const packaging = { name: 'Packaging', type: 'slab', value: 0, enabled: true, autoApplyTo: 'takeaway',
+      slabs: [{ upTo: 100, amount: 10 }, { upTo: 2000, amount: 20 }] };
+    const dineInOnly = { name: 'Table service', type: 'flat', value: 5, enabled: true, autoApplyTo: 'dine_in' };
+
+    beforeEach(async () => {
+      restaurant.settings.charges = [packaging, dineInOnly];
+      await restaurant.save();
+    });
+
+    test('a kiosk dine-in token gets no takeaway charge when the captain adds a round', async () => {
+      const o = await openToken({ intake: 'kiosk', isTakeaway: false,
+        charges: [{ name: 'Table service', amount: 5, source: 'preset' }], total: 25 });
+
+      const { order } = await addRoundToOrder(o, restaurant.toObject(), {
+        items: [{ menuItemId: menuItem._id, quantity: 1 }],
+      });
+
+      assert.deepEqual(order.charges.map((c) => c.name), ['Table service']);
+      assert.equal(order.total, 45, '2 x Chai 20 + table service 5, no packaging');
+    });
+
+    test('a kiosk takeaway token keeps its packaging, re-slabbed on the new subtotal', async () => {
+      const o = await openToken({ intake: 'kiosk', isTakeaway: true,
+        charges: [{ name: 'Packaging', amount: 10, source: 'preset' }], total: 30 });
+
+      const { order } = await addRoundToOrder(o, restaurant.toObject(), {
+        items: [{ menuItemId: menuItem._id, quantity: 5 }],
+      });
+
+      assert.deepEqual(order.charges.map((c) => [c.name, c.amount]), [['Packaging', 20]]);
+      assert.equal(order.total, 140);
+    });
+
+    test('a staff-punched counter token is unchanged: it was charged as takeaway at punch', async () => {
+      const o = await openToken({ intake: 'pos', isTakeaway: false,
+        charges: [{ name: 'Packaging', amount: 10, source: 'preset' }], total: 30 });
+
+      const { order } = await addRoundToOrder(o, restaurant.toObject(), {
+        items: [{ menuItemId: menuItem._id, quantity: 1 }],
+      });
+
+      assert.deepEqual(order.charges.map((c) => c.name), ['Packaging']);
+    });
+  });
+
   test('a voided line stays out of the recomputed bill', async () => {
     const o = await openToken();
     o.items[0].billAdjustment = { voided: true, reason: 'other' };

@@ -62,6 +62,9 @@ export function ownsRestaurant(req) {
   return req.user?.restaurantId != null && String(req.user.restaurantId) === String(req.params.restaurantId);
 }
 
+/** Same pattern as CategorySchema.dueBy (models/OpsProcess.js). */
+const DUE_BY_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
 /**
  * Every task must point at a category this process actually has.
  *
@@ -90,6 +93,10 @@ function categoryProblem(doc) {
   // and (unlike this function's other messages) names no section by position.
   const blankLabelIndex = cats.findIndex((c) => !c.label || !String(c.label).trim());
   if (blankLabelIndex !== -1) return `Section ${blankLabelIndex + 1} needs a name before this can be saved.`;
+
+  // A bad due-by would otherwise fail in `doc.validate()` with Mongoose's raw
+  // "categories.0.dueBy: Path `dueBy` is invalid" text. '' = no deadline.
+  if (cats.some((c) => c.dueBy && !DUE_BY_RE.test(c.dueBy))) return 'Use a time like 09:30';
 
   const keys = cats.map((c) => c.key);
   if (new Set(keys).size !== keys.length) return 'Two sections cannot share a key.';

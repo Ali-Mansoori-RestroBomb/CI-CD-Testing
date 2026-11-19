@@ -9,7 +9,7 @@ import { slugify, ensureUniqueSlug } from '../utils/slug.js';
 import { generateTableToken, getQrUrlForToken, generateQRPdf, generateSingleTableQRPdf, generateWaitlistCounterQRPdf } from '../services/qr.service.js';
 import { generateInvoicePdf } from '../services/invoice.service.js';
 import { sendInvoiceEmail } from '../services/email.service.js';
-import { buildEscPosSessionInvoice, queuePrintJob, PRINT_RESTAURANT_FIELDS, PRINT_ORDER_FIELDS } from '../services/printer.service.js';
+import { buildEscPosSessionInvoice, buildEscPosTableTransfer, queuePrintJob, PRINT_RESTAURANT_FIELDS, PRINT_ORDER_FIELDS } from '../services/printer.service.js';
 import { areaPrintersFor } from '../utils/areaPrinters.js';
 import { BILL_KEY } from '../utils/printerRoles.js';
 import { sendEbillWhatsApp } from '../services/whatsapp/ebillDelivery.js';
@@ -2129,6 +2129,35 @@ export async function transferSession(req, res, next) {
           console.warn('[transfer] re-price failed for order', order?._id?.toString(), '(non-fatal):', e?.message);
         }
       }
+    }
+
+    // Tell the kitchen the seating moved, or they plate for a table nobody is
+    // sitting at. Opt-in (settings.printTableTransfer) so no outlet starts
+    // getting a slip it never asked for, and fire-and-forget: a printer fault
+    // must never fail a transfer that has already committed.
+    try {
+      const restForPrint = await Restaurant.findById(restaurantId).select('name settings').lean();
+      if (restForPrint?.settings?.printTableTransfer === true) {
+        // Re-queried, not reused: `movedOrders` above lives inside the
+        // zone-repricing branch and does not exist on a same-zone transfer,
+        // which is most of them.
+        const slipOrders = await Order.find(
+          { restaurantId, _id: { $in: movedOrderIds }, status: { $ne: 'cancelled' } },
+        ).select('items').lean();
+        const items = slipOrders.flatMap((o) => (o.items || [])
+          .filter((i) => i?.billAdjustment?.voided !== true)
+          .map((i) => ({ name: i.name, quantity: i.quantity, variantKey: i.variantKey, variantLabel: i.variantLabel })));
+        const buf = buildEscPosTableTransfer(
+          { from: sourceTable.tableNumber, to: targetTable.tableNumber, items },
+          restForPrint,
+        );
+        queuePrintJob(restaurantId, buf, {
+          type: 'kot',
+          label: `Table ${sourceTable.tableNumber} moved to ${targetTable.tableNumber}`,
+        }).catch((e) => console.warn('[transfer] slip not printed (non-fatal):', e?.message));
+      }
+    } catch (e) {
+      console.warn('[transfer] slip not built (non-fatal):', e?.message);
     }
 
     const io = req.app?.get?.('io');

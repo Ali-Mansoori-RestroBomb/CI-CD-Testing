@@ -29,6 +29,19 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 
 
+@dataclass(frozen=True)
+class Attachment:
+    """A binary input (image or PDF) attached to an LLM call.
+
+    Provider-neutral on purpose: callers hand over raw bytes and the provider
+    owns any encoding its API requires.
+    """
+
+    data: bytes
+    mime_type: str                 # e.g. "image/jpeg", "application/pdf"
+    filename: str | None = None    # diagnostics only; never sent to the API
+
+
 @dataclass
 class LLMResponse:
     """Unified response from any LLM provider."""
@@ -42,12 +55,61 @@ class LLMResponse:
     cost_usd: float
 
 
+class ProviderInputError(Exception):
+    """A deterministic caller/input rejection — never evidence of a provider outage.
+
+    The router excludes these from circuit-breaker failure accounting: retrying
+    them against a healthy provider would fail identically, and counting them
+    would let a caller's own mistakes take the provider offline for everyone.
+    """
+
+
+class AttachmentTooLargeError(ProviderInputError, ValueError):
+    """Attachments exceeded the provider's inline payload budget."""
+
+
+class UnsupportedParameterError(ProviderInputError, NotImplementedError):
+    """The provider does not support a parameter the caller passed (e.g.
+    `attachments` or `response_schema` on a text-only provider)."""
+
+
+class ResponseIncompleteError(ProviderInputError, RuntimeError):
+    """A response came back truncated (MAX_TOKENS) or blocked before completion.
+
+    Carries the usage the call actually consumed so the router can still
+    record that spend on the cost tracker even though the failure is a
+    caller/input error for circuit-breaker purposes.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        tokens_in: int = 0,
+        tokens_out: int = 0,
+        cost_usd: float = 0.0,
+    ):
+        super().__init__(message)
+        self.tokens_in = tokens_in
+        self.tokens_out = tokens_out
+        self.cost_usd = cost_usd
+
+
 class LLMProvider(ABC):
     """Abstract base class for LLM providers.
 
     Every provider (Anthropic, OpenAI-compatible, custom) must implement
     these three methods. The router dispatches to providers via this interface.
     """
+
+    @property
+    def supports_vision(self) -> bool:
+        """True if this provider's generate() accepts `attachments`.
+
+        Answers the narrow question "does THIS implementation take attachments",
+        not "is the vendor's API capable of vision".
+        """
+        return False
 
     @abstractmethod
     async def generate(
@@ -58,6 +120,8 @@ class LLMProvider(ABC):
         max_tokens: int = 1024,
         model: str | None = None,
         temperature: float = 0.3,
+        attachments: list[Attachment] | None = None,
+        response_schema: dict | None = None,
     ) -> LLMResponse:
         """Generate a completion. Implementations handle retries internally."""
 
@@ -90,6 +154,12 @@ PROVIDER_PRICING: dict[str, dict[str, dict[str, float]]] = {
         # "meta-llama/llama-3-70b": {"input": 0.59, "output": 0.79},
         # "mistralai/mistral-large": {"input": 2.00, "output": 6.00},
     },
+    # Google Gemini (via google-genai)
+    "gemini": {
+        "gemini-3.5-flash-lite": {"input": 0.30, "output": 2.50},
+        "gemini-3.6-flash": {"input": 1.50, "output": 7.50},
+        "gemini-2.5-flash-lite": {"input": 0.10, "output": 0.40},
+    },
 }
 
 # Default pricing for providers not in PROVIDER_PRICING or unknown models.
@@ -100,6 +170,9 @@ DEFAULT_PRICING: dict[str, float] = {"input": 0.0, "output": 0.0}
 PROVIDER_DEFAULT_PRICING: dict[str, dict[str, float]] = {
     "anthropic": {"input": 3.0, "output": 15.0},
     "openai_compatible": {"input": 0.0, "output": 0.0},
+    # Non-zero on purpose: an unlisted Gemini model must still cost something,
+    # or runaway spend becomes invisible to the router's session budget guard.
+    "gemini": {"input": 0.30, "output": 2.50},
 }
 
 

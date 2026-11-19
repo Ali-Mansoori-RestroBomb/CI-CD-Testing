@@ -82,6 +82,11 @@ apify-client>=1.7.0
 # Gemini LLM (vibe enrichment for Restaurant Finder)
 google-generativeai>=0.7
 
+# Gemini via the current SDK — used by src/llm/gemini_provider.py.
+# Distinct namespace from google-generativeai above (google.genai vs
+# google.generativeai), so the two coexist. See the 2026-08-10 provider spec.
+google-genai>=1.0
+
 # Optional: Langfuse tracing (disabled by default)
 # langfuse>=2.0.0
 supabase>=2.0

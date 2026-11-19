@@ -93,9 +93,8 @@
 
         <!--
           Directly under the field, because the cost of changing it is invisible
-          until the board is already on a wall: any origin other than the one in
-          asset_statements fails Digital Asset Links, and the TWA silently
-          degrades to a Custom Tab with a URL bar.
+          until the board is already on a wall: a wrong address pairs nothing
+          and the board cannot load.
         -->
         <TextView
             android:id="@+id/server_url_help"

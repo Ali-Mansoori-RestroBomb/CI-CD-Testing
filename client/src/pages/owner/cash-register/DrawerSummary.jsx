@@ -29,6 +29,7 @@ export default function DrawerSummary({ current }) {
         <Row label="Deposits" value={c.deposits} sign="+" tone="add" />
         <Row label="Expenses" value={c.expenses} sign="−" />
         <Row label="Personal use" value={c.withdrawals} sign="−" />
+        {c.supplierPayments > 0 && <Row label="Paid to suppliers" value={c.supplierPayments} sign="−" />}
       </div>
       {/* Info only — sales above are already NET of discounts (settle writes net
           totals onto orders), so this is never subtracted from expected cash. */}

@@ -26,6 +26,13 @@ describe('KDS socket refetches', () => {
     axios.get.mockResolvedValue({ data: { orders: [order], total: 1 } });
   });
 
+  it('kitchenFingerprint sees a payment change only when the board shows payment', () => {
+    const unpaid = { status: 'preparing', items: [], payment: { status: 'pending' } };
+    const paid = { ...unpaid, payment: { status: 'paid' } };
+    expect(kitchenFingerprint(paid)).toBe(kitchenFingerprint(unpaid));
+    expect(kitchenFingerprint(paid, { trackPayment: true })).not.toBe(kitchenFingerprint(unpaid, { trackPayment: true }));
+  });
+
   it('kitchenFingerprint ignores payment / customer changes, not status or items', () => {
     const paid = { ...order, payment: { status: 'paid' }, customerName: 'Asha' };
     expect(kitchenFingerprint(paid)).toBe(kitchenFingerprint(order));

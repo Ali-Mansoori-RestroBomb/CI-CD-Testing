@@ -4,8 +4,13 @@ const { Schema } = mongoose;
 
 /** `advance` — money out to the person, owed back.
  *  `repayment` — the person pays some of it back.
- *  `incentive` — money owed TO the person, paid out later. */
-export const ADJUSTMENT_KINDS = ['advance', 'repayment', 'incentive'];
+ *  `incentive` — money owed TO the person, paid out later.
+ *  `penalty` — money the person owes, deducted from wages. SYSTEM-ONLY: written
+ *  from Ops rule decisions, never recorded by hand (see RECORDABLE_KINDS). */
+export const ADJUSTMENT_KINDS = ['advance', 'repayment', 'incentive', 'penalty'];
+/** What a person may record by hand. Derived so a new kind is recordable
+ *  unless deliberately excluded here. */
+export const RECORDABLE_KINDS = ADJUSTMENT_KINDS.filter((k) => k !== 'penalty');
 /** `payroll` is C3's, and nothing writes it today. A pay-run recovery moves
  *  money through none of cash, upi or bank — it is deducted from wages before
  *  they are paid — and `paymentMode` is required, so without this entry the
@@ -52,6 +57,11 @@ const StaffAdjustmentSchema = new Schema(
     /** `incentive` only — null until it has actually been handed over. C3's
      *  pay run will set this; until then an owner marks it by hand. */
     paidAt: { type: Date, default: null },
+    /** `penalty` only — the Ops case that produced it; null for every other kind. */
+    opsCaseId: { type: Schema.Types.ObjectId, default: null },
+    /** `penalty` only — null until settled outside payroll (owner marks it by
+     *  hand). Payroll claims a penalty via `payRunId` instead. */
+    settledAt: { type: Date, default: null },
     /**
      * C3's idempotency key. Nothing writes it today.
      *
@@ -63,6 +73,9 @@ const StaffAdjustmentSchema = new Schema(
      * the collection it will point at does not exist.
      */
     payRunId: { type: Schema.Types.ObjectId, default: null },
+    /** `advance` only — the staff-app AdvanceRequest this row came from. Unique, so a
+     *  retried approval finds the row it already wrote instead of writing a second. */
+    advanceRequestId: { type: Schema.Types.ObjectId, default: null },
     recordedBy: {
       userId: { type: Schema.Types.ObjectId, default: null },
       name: { type: String, default: '' },
@@ -107,6 +120,18 @@ StaffAdjustmentSchema.index(
 );
 
 /**
+ * One adjustment per Ops case. `opsCases.service.js` writes a case's money as
+ * an upsert keyed on `opsCaseId`, and this is what makes a retried or raced
+ * apply land on the same row instead of charging the person twice.
+ * `partialFilterExpression` for the same reason as `payRunId` above: the field
+ * defaults to null and is present on every row.
+ */
+StaffAdjustmentSchema.index(
+  { opsCaseId: 1 },
+  { unique: true, partialFilterExpression: { opsCaseId: { $type: 'objectId' } } }
+);
+
+/**
  * The second line of defence `ledgerLock.service.js`'s own docblock promises:
  * "the write itself is additionally a compare-and-set, so the common case is
  * closed twice over." The lease guarding `payrollLedger.service.js` is a
@@ -134,6 +159,12 @@ StaffAdjustmentSchema.index(
 StaffAdjustmentSchema.index(
   { payRunId: 1, staffId: 1, kind: 1 },
   { unique: true, partialFilterExpression: { paymentMode: 'payroll' } }
+);
+
+// One adjustment per staff-app advance request: what makes a retried approval idempotent.
+StaffAdjustmentSchema.index(
+  { advanceRequestId: 1 },
+  { unique: true, partialFilterExpression: { advanceRequestId: { $type: 'objectId' } } }
 );
 
 export default mongoose.model('StaffAdjustment', StaffAdjustmentSchema);

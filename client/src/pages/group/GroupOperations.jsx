@@ -2,6 +2,10 @@ import { useState, useEffect, useCallback } from 'react';
 import { listGroupTasks, createGroupTask, getGroupCompliance, listGroupAwards, createGroupAward, listBranchStaff, reviewGroupTask, updateGroupTask, getGroupMe } from '../../api/group.js';
 import ComplianceReport, { TrendArrow } from '../../components/ops/ComplianceReport.jsx';
 import TaskList from '../../components/ops/TaskList.jsx';
+import PeopleReport from '../../components/ops/PeopleReport.jsx';
+import RuleBuilder from '../../components/ops/RuleBuilder.jsx';
+import CaseList from '../../components/ops/CaseList.jsx';
+import { listOpsCases } from '../../api/opsIncentives.js';
 
 /**
  * Operations across the chain.
@@ -134,7 +138,7 @@ function Composer({ branches, onCreate, busy }) {
   const [staff, setStaff] = useState([]);
   const [title, setTitle] = useState('');
   const [details, setDetails] = useState('');
-  const [who, setWho] = useState('role:manager');
+  const [who, setWho] = useState('');
   const [dueYmd, setDueYmd] = useState(todayYmd);
   const [proof, setProof] = useState('photo');
   const [error, setError] = useState('');
@@ -143,8 +147,8 @@ function Composer({ branches, onCreate, busy }) {
 
   useEffect(() => {
     // A person belongs to ONE outlet, so "All outlets" can only name a role.
-    if (!restaurantId || restaurantId === ALL_BRANCHES) { setStaff([]); setWho('role:manager'); return; }
-    setWho('role:manager');            // never carry a person across branches
+    if (!restaurantId || restaurantId === ALL_BRANCHES) { setStaff([]); setWho(''); return; }
+    setWho('');                        // never carry a person across branches
     listBranchStaff(restaurantId)
       .then((d) => setStaff(d?.staff || []))
       .catch(() => setStaff([]));      // roles still work if the list fails
@@ -153,6 +157,7 @@ function Composer({ branches, onCreate, busy }) {
   const submit = () => {
     if (!restaurantId) return setError('Choose which branch this is for.');
     if (!title.trim()) return setError('Give this task a title.');
+    if (!who) return setError('Choose who this is for.');
     const [kind, value] = who.split(':');
     setError('');
     const body = {
@@ -204,18 +209,19 @@ function Composer({ branches, onCreate, busy }) {
         <div className="flex-1">
           <label htmlFor="gt-role" className="block text-sm font-medium text-gray-700">Who?</label>
           <select id="gt-role" value={who} onChange={(e) => setWho(e.target.value)} className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm">
-            <optgroup label="A role">
-              {ROLES.map((r) => <option key={r} value={`role:${r}`}>{r.charAt(0).toUpperCase() + r.slice(1)}</option>)}
-            </optgroup>
+            <option value="">Choose a person or role</option>
             {staff.length ? (
-              <optgroup label="A person">
+              <optgroup label="People">
                 {staff.map((p) => <option key={p._id} value={`staff:${p._id}`}>{p.name || '(unnamed)'}</option>)}
               </optgroup>
             ) : null}
+            <optgroup label="Roles">
+              {ROLES.map((r) => <option key={r} value={`role:${r}`}>{r.charAt(0).toUpperCase() + r.slice(1)}</option>)}
+            </optgroup>
           </select>
           <p className="mt-1 text-xs text-gray-500">
             {isAll
-              ? 'For all outlets, choose a role — each outlet has its own people.'
+              ? 'To name a person, choose one branch.'
               : restaurantId
               ? 'A role reaches everyone who holds it. A person is told directly, and only them.'
               : 'Choose a branch first to name one of its people.'}
@@ -351,6 +357,10 @@ export default function GroupOperations() {
   const [date, setDate] = useState(todayYmd);
   const [data, setData] = useState(null);
   const [writable, setWritable] = useState([]);
+  const [allBranches, setAllBranches] = useState([]);
+  // Rules and decisions are written only with the full `operations` grant (or as chain owner); otherwise read-only.
+  const [canWriteOps, setCanWriteOps] = useState(false);
+  const [pendingCases, setPendingCases] = useState(0);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState('tasks');
@@ -425,8 +435,19 @@ export default function GroupOperations() {
 
   useEffect(() => {
     getGroupMe()
-      .then((me) => setWritable((me?.branches || []).filter((b) => b.access !== 'view')))
-      .catch(() => setWritable([]));
+      .then((me) => {
+        setAllBranches(me?.branches || []);
+        setWritable((me?.branches || []).filter((b) => b.access !== 'view'));
+        setCanWriteOps(me?.tier === 'owner' || (me?.member?.permissions || []).includes('operations'));
+      })
+      .catch(() => { setWritable([]); setAllBranches([]); setCanWriteOps(false); });
+  }, []);
+
+  // The Decisions badge is the COO's alert, so it is read on arrival, not when the tab is opened.
+  useEffect(() => {
+    listOpsCases({}, { status: 'pending' })
+      .then((d) => setPendingCases(typeof d?.pendingCount === 'number' ? d.pendingCount : 0))
+      .catch(() => setPendingCases(0));
   }, []);
 
   const handleCreate = (body) => {
@@ -467,7 +488,7 @@ export default function GroupOperations() {
           <h1 className="text-xl font-semibold text-gray-900">Operations</h1>
           <p className="text-sm text-gray-500">Work assigned into your branches, and what came back.</p>
         </div>
-        <div className={`flex items-center gap-2 ${tab === 'compliance' ? 'hidden' : ''}`}>
+        <div className={`flex items-center gap-2 ${['compliance', 'people', 'rules', 'decisions'].includes(tab) ? 'hidden' : ''}`}>
           <label htmlFor="gt-date" className="text-sm font-medium text-gray-700">Date</label>
           <input
             id="gt-date" type="date" value={date} onChange={(e) => setDate(e.target.value)}
@@ -476,7 +497,7 @@ export default function GroupOperations() {
         </div>
       </div>
 
-      <div className="mb-5 flex gap-2">
+      <div className="mb-5 flex flex-wrap gap-2">
         <button
           type="button"
           onClick={() => setTab('tasks')}
@@ -495,9 +516,47 @@ export default function GroupOperations() {
         >
           Compliance
         </button>
+        <button
+          type="button"
+          onClick={() => setTab('people')}
+          className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${
+            tab === 'people' ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+          }`}
+        >
+          People
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('rules')}
+          className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${
+            tab === 'rules' ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+          }`}
+        >
+          Rules
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('decisions')}
+          className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition ${
+            tab === 'decisions' ? 'bg-primary-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+          }`}
+        >
+          Decisions
+          {pendingCases > 0 && (
+            <span data-testid="decisions-badge" aria-label={`${pendingCases} waiting`} className="rounded-full bg-warning-500 px-2 py-0.5 text-xs font-bold text-white">
+              {pendingCases}
+            </span>
+          )}
+        </button>
       </div>
 
-      {tab === 'compliance' ? (
+      {tab === 'people' ? (
+        <PeopleReport scope={{}} branches={allBranches} />
+      ) : tab === 'rules' ? (
+        <RuleBuilder scope={{}} canWrite={canWriteOps} branches={allBranches} />
+      ) : tab === 'decisions' ? (
+        <CaseList scope={{}} canReverse={canWriteOps} canDecide={canWriteOps} branches={allBranches} onCount={setPendingCases} />
+      ) : tab === 'compliance' ? (
         <>
         <div className="mb-4 flex flex-wrap items-center gap-2">
           <label htmlFor="gc-from" className="text-sm font-medium text-gray-700">From</label>

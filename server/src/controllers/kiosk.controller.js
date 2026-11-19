@@ -1,5 +1,6 @@
 import bcrypt from 'bcryptjs';
 import Restaurant from '../models/Restaurant.js';
+import { hasPlanFeature } from '../config/plans.js';
 
 // Never leak the pin hash to the client — replace it with a boolean flag.
 const publicKiosk = (k) => {
@@ -20,14 +21,34 @@ function assertOwnRestaurant(req, res) {
   return true;
 }
 
+/**
+ * Whether kiosk self-pay ('self' / 'both') can actually collect money here.
+ * Only Razorpay works at the kiosk today (its checkout opens on the tablet); the
+ * on-screen UPI QR for other gateways is still a placeholder. And the order is only
+ * held for payment when dine-in pre-pay is on — under 'post_pay' the kiosk would
+ * silently fall back to pay-at-counter. reason: 'plan' | 'gateway' | 'post_pay' | null.
+ */
+export function kioskSelfPayStatus(r) {
+  if (!hasPlanFeature(r, 'onlinePayments')) return { ready: false, reason: 'plan' };
+  const pc = r?.paymentConfig || {};
+  if (!pc.onlinePaymentsEnabled || pc.activeGateway !== 'razorpay'
+    || !pc.razorpay?.keyId || !pc.razorpay?.keySecretEncrypted) {
+    return { ready: false, reason: 'gateway' };
+  }
+  if (!['pre_pay', 'both'].includes(pc.dineInPaymentMode)) return { ready: false, reason: 'post_pay' };
+  return { ready: true, reason: null };
+}
+
+const KIOSK_SELECT = 'settings.kiosk plan paymentConfig';
+
 export async function getKioskSettings(req, res, next) {
   try {
     if (!assertOwnRestaurant(req, res)) return;
     // No .lean() — we want a hydrated Mongoose doc so schema defaults apply for
     // restaurants whose settings.kiosk subdoc was never fully materialized.
-    const r = await Restaurant.findById(req.user.restaurantId).select('settings.kiosk');
+    const r = await Restaurant.findById(req.user.restaurantId).select(KIOSK_SELECT);
     if (!r) return res.status(404).json({ error: 'Restaurant not found' });
-    res.json({ kiosk: publicKiosk(r.settings?.kiosk || {}) });
+    res.json({ kiosk: publicKiosk(r.settings?.kiosk || {}), selfPay: kioskSelfPayStatus(r) });
   } catch (e) {
     next(e);
   }
@@ -42,6 +63,12 @@ export async function updateKioskSettings(req, res, next) {
       if (typeof b[k] === 'boolean') set[`settings.kiosk.${k}`] = b[k];
     }
     if (['counter', 'self', 'both'].includes(b.paymentMode)) {
+      if (b.paymentMode !== 'counter') {
+        const cur = await Restaurant.findById(req.user.restaurantId).select('plan paymentConfig').lean();
+        if (!kioskSelfPayStatus(cur).ready) {
+          return res.status(400).json({ error: 'Set up Razorpay with dine-in pre-pay in Payment settings before turning on kiosk self-pay' });
+        }
+      }
       set['settings.kiosk.paymentMode'] = b.paymentMode;
     }
     if (b.orderTypes && typeof b.orderTypes === 'object') {
@@ -65,9 +92,9 @@ export async function updateKioskSettings(req, res, next) {
     }
     // Hydrated fetch (no .lean()) so schema defaults fill in any field not yet
     // persisted — a partial PATCH still returns the full kiosk shape.
-    const r = await Restaurant.findById(req.user.restaurantId).select('settings.kiosk');
+    const r = await Restaurant.findById(req.user.restaurantId).select(KIOSK_SELECT);
     if (!r) return res.status(404).json({ error: 'Restaurant not found' });
-    res.json({ kiosk: publicKiosk(r.settings?.kiosk || {}) });
+    res.json({ kiosk: publicKiosk(r.settings?.kiosk || {}), selfPay: kioskSelfPayStatus(r) });
   } catch (e) {
     next(e);
   }

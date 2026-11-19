@@ -2,6 +2,7 @@ import webpush from 'web-push';
 import PushSubscriptionModel from '../models/PushSubscription.js';
 import MarketingPushSubscriptionModel from '../models/MarketingPushSubscription.js';
 import OwnerPushSubscriptionModel from '../models/OwnerPushSubscription.js';
+import GroupMemberPushSubscriptionModel from '../models/GroupMemberPushSubscription.js';
 import RiderPushSubscriptionModel from '../models/RiderPushSubscription.js';
 import Table from '../models/Table.js';
 
@@ -310,6 +311,57 @@ export async function sendPushToStaffUser(restaurantId, userId, { title, body, u
       await handleSendFailure(OwnerPushSubscriptionModel, doc, err, 'Staff user send', rid);
     }
   }
+}
+
+// ---------- Chain-console members ----------
+
+export async function saveGroupMemberPushSubscription(groupId, memberId, subscription) {
+  if (!groupId || !memberId) throw new Error('groupId and memberId are required');
+  if (!subscription?.endpoint || !subscription?.keys?.p256dh || !subscription?.keys?.auth) {
+    throw new Error('Invalid subscription object');
+  }
+  await GroupMemberPushSubscriptionModel.findOneAndUpdate(
+    { memberId, 'subscription.endpoint': subscription.endpoint },
+    {
+      $set: {
+        groupId,
+        memberId,
+        subscription: {
+          endpoint: subscription.endpoint,
+          keys: { p256dh: subscription.keys.p256dh, auth: subscription.keys.auth },
+        },
+      },
+    },
+    { upsert: true, new: true }
+  );
+}
+
+/** Web push to ONE chain member's devices. Same dead-endpoint handling as sendPushToStaffUser. */
+export async function sendPushToGroupMember(memberId, { title, body, url = '', tag = 'chain-alert' }) {
+  if (!isPushConfigured() || !memberId) return;
+  const subs = await GroupMemberPushSubscriptionModel.find({ memberId }).lean();
+  if (subs.length === 0) return;
+  const payload = JSON.stringify({ title, body, url, tag });
+  for (const doc of subs) {
+    try {
+      await webpush.sendNotification(
+        { endpoint: doc.subscription.endpoint, keys: doc.subscription.keys },
+        payload,
+        URGENT_PUSH_OPTIONS
+      );
+      await clearSendFailure(GroupMemberPushSubscriptionModel, doc);
+    } catch (err) {
+      await handleSendFailure(GroupMemberPushSubscriptionModel, doc, err, 'Group member send', String(memberId));
+    }
+  }
+}
+
+/** Remove one endpoint (unsubscribe) or, with no endpoint, every device for the member (deactivation). */
+export async function removeGroupMemberPushSubscriptions(memberId, endpoint = null) {
+  if (!memberId) return;
+  const filter = { memberId };
+  if (endpoint) filter['subscription.endpoint'] = endpoint;
+  await GroupMemberPushSubscriptionModel.deleteMany(filter);
 }
 
 /**

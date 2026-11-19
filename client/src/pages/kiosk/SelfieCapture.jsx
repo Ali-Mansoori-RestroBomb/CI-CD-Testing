@@ -32,7 +32,7 @@ const QUALITY = 0.7;
  * camera and a one-tap resend wired to someone else's id is exactly the
  * mistake this component exists to prevent.
  */
-export default function SelfieCapture({ title, busy, error, retryable = true, onCapture, onCancel }) {
+export default function SelfieCapture({ title, busy, error, retryable = true, facingMode = 'user', onCapture, onCancel }) {
   const videoRef = useRef(null);
   const streamRef = useRef(null);
   const lastBlobRef = useRef(null);
@@ -51,7 +51,7 @@ export default function SelfieCapture({ title, busy, error, retryable = true, on
     (async () => {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'user', width: { ideal: WIDTH }, height: { ideal: HEIGHT } },
+          video: { facingMode, width: { ideal: WIDTH }, height: { ideal: HEIGHT } },
           audio: false,
         });
         if (cancelled) { stream.getTracks().forEach((t) => t.stop()); return; }

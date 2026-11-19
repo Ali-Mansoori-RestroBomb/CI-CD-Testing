@@ -17,18 +17,22 @@ import OnlineDrawer from './OnlineDrawer.jsx';
 import EntriesList from './EntriesList.jsx';
 import QuickAdd from './QuickAdd.jsx';
 import CloseDrawerSheet from './CloseDrawerSheet.jsx';
+import EnvelopeCard from './EnvelopeCard.jsx';
 
 const money = (n) => `₹${(Number(n) || 0).toLocaleString('en-IN')}`;
 
 export default function CashRegisterPage() {
   const user = useAuthStore((s) => s.user);
   const restaurant = useRestaurant();
+  const showQuickAdd = restaurant?.settings?.cashRegister?.quickAdd?.enabled !== false;
   const rid = user?.restaurantId;
   const canOperate = ['owner', 'manager'].includes(user?.role);
+  const isOwner = user?.role === 'owner';
 
   const [loading, setLoading] = useState(true);
   const [current, setCurrent] = useState(null);
   const [error, setError] = useState('');
+  const [autoClosedNotice, setAutoClosedNotice] = useState(false);
   const [openingFloat, setOpeningFloat] = useState('');
   const [busy, setBusy] = useState(false);
   const [closing, setClosing] = useState(false); // toggles State C (Task 11)
@@ -78,8 +82,9 @@ export default function CashRegisterPage() {
   if (loading) return <div className="p-6"><Skeleton className="h-40" /></div>;
 
   const handleOpen = () => {
-    setBusy(true); setError('');
+    setBusy(true); setError(''); setAutoClosedNotice(false);
     openShift(rid, { openingFloat: openingFloat !== '' ? Number(openingFloat) : 0 })
+      .then(({ data }) => { if (data?.autoClosedPrevious) setAutoClosedNotice(true); })
       .then(refresh)
       .catch((e) => setError(e.response?.data?.error || 'Could not open the drawer'))
       .finally(() => setBusy(false));
@@ -107,6 +112,11 @@ export default function CashRegisterPage() {
     ? Math.floor((Date.now() - new Date(current.openedAt).getTime()) / 86400000)
     : 0;
 
+  // Same gating as the server (envelope.service isEnabled): both flags.
+  const envelopeCard = restaurant?.flags?.cashEnvelope && restaurant?.flags?.dailyReportBankOut
+    ? <EnvelopeCard rid={rid} canStart={isOwner} canVoid={canOperate} />
+    : null;
+
   return (
     <div>
       <PageHeader
@@ -116,9 +126,15 @@ export default function CashRegisterPage() {
       />
       <ChotuStrip screen="cash" />
       {error && <Alert variant="danger" className="mb-4">{error}</Alert>}
+      {autoClosedNotice && (
+        <Alert variant="info" className="mb-4">
+          Yesterday's drawer was left open — it was closed automatically at the end of its business day, uncounted.
+        </Alert>
+      )}
       {showReport && <DailyReport rid={rid} onClose={() => setShowReport(false)} />}
 
       {!current?.open ? (
+        <>
         <Card title="Drawer is closed" className="mx-auto max-w-md text-center">
           <label className="mb-1 block text-sm font-medium text-gray-700">Opening float (₹)</label>
           <Input type="number" min={0} inputMode="decimal" value={openingFloat}
@@ -138,6 +154,10 @@ export default function CashRegisterPage() {
             </div>
           )}
         </Card>
+        {/* The envelope outlives the drawer — staff deposit the cash to the bank
+            the morning after a close, often before the drawer is opened again. */}
+        {envelopeCard && <div className="mx-auto mt-4 max-w-md">{envelopeCard}</div>}
+        </>
       ) : (
         <div className="space-y-4">
           <div className="flex items-center justify-between">
@@ -185,12 +205,18 @@ export default function CashRegisterPage() {
             )
           )}
 
-          {/* Cash drawer · Online drawer · Quick add */}
-          <div className="grid gap-4 lg:grid-cols-3">
+          {/* Cash drawer · Online drawer · Quick add (a store can hide Quick add:
+              settings.cashRegister.quickAdd.enabled = false — 9 Teas, 2026-10-22) */}
+          <div className={`grid gap-4 ${showQuickAdd ? 'lg:grid-cols-3' : 'lg:grid-cols-2'}`}>
             <DrawerSummary current={current} />
             <OnlineDrawer digital={current.digital} digitalOut={current.digitalOut} byMethod={current.byMethod} />
-            <QuickAdd rid={rid} onAdded={refresh} pettyBalance={current?.pettyCash?.balance ?? null} drawerExpected={current?.open ? (current.cash?.expected ?? null) : null} />
+            {showQuickAdd && (
+              <QuickAdd rid={rid} onAdded={refresh} pettyBalance={current?.pettyCash?.balance ?? null} drawerExpected={current?.open ? (current.cash?.expected ?? null) : null} />
+            )}
           </div>
+
+          {/* Cash kept out of the drawer at close, waiting for a bank deposit */}
+          {envelopeCard}
 
           {/* Cash + Online = in-all total */}
           <div className="flex items-center justify-between rounded-2xl bg-gray-900 px-5 py-4">
@@ -220,7 +246,8 @@ export default function CashRegisterPage() {
 
       {closing && current?.open && (
         <CloseDrawerSheet rid={rid} current={current} bankOut={!!restaurant?.flags?.dailyReportBankOut}
-          onClose={() => setClosing(false)} onClosed={() => { setClosing(false); refresh(); }} />
+          onClose={() => setClosing(false)} onClosed={() => { setClosing(false); refresh(); }}
+          onStale={(msg) => { setClosing(false); setError(msg); refresh(); }} />
       )}
     </div>
   );

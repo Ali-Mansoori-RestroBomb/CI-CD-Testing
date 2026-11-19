@@ -23,6 +23,7 @@ import AgentStatusPill from '../components/owner/AgentStatusPill.jsx';
 import PrinterModeMigrationBanner from '../components/owner/PrinterModeMigrationBanner.jsx';
 import SlingBubble from '../components/sling/SlingBubble.jsx';
 import PrintFailureBanner from '../components/PrintFailureBanner.jsx';
+import SupportChatWidget from '../components/support/SupportChatWidget.jsx';
 import { RestaurantProvider } from '../context/RestaurantContext.jsx';
 import ShortcutsPanel from '../components/owner/ShortcutsPanel.jsx';
 import useGoToShortcuts from '../hooks/useGoToShortcuts.js';
@@ -115,6 +116,7 @@ const NAV_GROUPS = [
     { to: '/daily-stock', label: 'Daily register', flag: 'dailyRegisterV2', feature: 'inventory', notLanding: true, roles: ['owner', 'manager', 'cashier'] },
     { to: '/reports', label: 'Reports', roles: ['owner', 'manager', 'accountant'] },
     { to: '/expenses', label: 'Expenses & Withdrawal', roles: ['owner', 'manager', 'cashier', 'supervisor', 'accountant'] },
+    { to: '/bills', label: 'Bills', flag: 'utilityBills', roles: ['owner', 'manager'] },
     { to: '/payments', label: 'Payments', feature: 'onlinePayments', roles: ['owner'] },
   ]},
   { section: 'Team', links: [
@@ -127,6 +129,9 @@ const NAV_GROUPS = [
     { to: '/hr/attendance', label: 'Attendance', feature: 'hr', flag: 'hrms', roles: ['owner', 'manager'] },
     { to: '/hr/people', label: 'People', feature: 'hr', flag: 'hrms', roles: ['owner', 'manager'] },
     { to: '/hr/adjustments', label: 'Adjustments', feature: 'hr', flag: 'hrms', roles: ['owner', 'manager'] },
+    // Staff-app leave + advance requests; how an owner decides when the outlet has no manager.
+    // Requests are only raised from the staff app, so it needs flags.staffApp too.
+    { to: '/hr/requests', label: 'Requests', feature: 'hr', flag: ['hrms', 'staffApp'], roles: ['owner', 'manager'] },
     // Owner-only, unlike its three neighbours: the server refuses a manager on
     // every payroll endpoint including the GETs, because each line carries a
     // wage and `hr:view` cannot hide a column.
@@ -242,7 +247,8 @@ export function buildSidebarGroups(restaurant, role, permissions) {
       // Unlike the plan-feature filter above, this does NOT waive itself while
       // `restaurant` is still loading — a flagged-off feature flashing visible
       // for one frame before narrowing is exactly what "ships dark" rules out.
-      .filter((l) => !l.flag || [].concat(l.flag).some((f) => !!restaurant?.flags?.[f]))
+      // `flag` may name several per-outlet switches; all of them must be on.
+      .filter((l) => !l.flag || [].concat(l.flag).every((f) => !!restaurant?.flags?.[f]))
       // The inverse: a link that is RETIRED by a flag rather than revealed by
       // one. Brain is folded into the notebook once Chotu is on (#214) — the
       // route still resolves and redirects, so no bookmark dies; it just stops
@@ -654,6 +660,8 @@ export default function OwnerLayout() {
           />
         </RestaurantProvider>
       )}
+      {/* Self-gates on role (owner/manager) and path; deliberately outside the plan-expiry branch. */}
+      <SupportChatWidget />
     </ProtectedOwner>
   );
 }

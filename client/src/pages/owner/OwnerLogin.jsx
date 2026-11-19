@@ -232,7 +232,7 @@ export default function OwnerLogin() {
   const setAuth = useAuthStore((s) => s.setAuth);
   const setGroupSession = useAuthStore((s) => s.setGroupSession);
 
-  const [identity, setIdentity] = useState('');
+  const [identity, setIdentity] = useState(() => new URLSearchParams(location.search).get('u') || '');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -269,7 +269,11 @@ export default function OwnerLogin() {
       // OwnerLayout bounces an accountant off anything but reports and expenses,
       // so /dashboard would only cause an immediate second redirect.
       else if (role === 'accountant') navigate('/reports/pnl', { replace: true });
-      else navigate('/dashboard', { replace: true });
+      else {
+        const landing = data.quickOnboardingPending ? '/onboarding/menu' : '/dashboard';
+        if (data.mustChangePassword) navigate(`/set-password?next=${encodeURIComponent(landing)}`, { replace: true });
+        else navigate(landing, { replace: true });
+      }
     } catch (err) {
       setError(err.response?.data?.error || 'Could not sign you in. Please try again.');
       // Send them back to the field they need to correct.

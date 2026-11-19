@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import axios from '../../api/axiosInstance.js';
+import { uploadImage } from '../../api/uploadImage.js';
 import { useAuthStore } from '../../store/authStore.js';
 import Card from '../../components/ui/Card.jsx';
 import Button from '../../components/ui/Button.jsx';
@@ -178,6 +179,7 @@ export default function OffersPage() {
   const [editingIndex, setEditingIndex] = useState(null);
   const [form, setForm] = useState(emptyBanner());
   const [uploadingImage, setUploadingImage] = useState(false);
+  const [imageError, setImageError] = useState('');
   const [formError, setFormError] = useState('');
   const [offers, setOffers] = useState([]);
   const [offersLoading, setOffersLoading] = useState(false);
@@ -253,6 +255,7 @@ export default function OffersPage() {
     setEditingIndex(null);
     setShowForm(true);
     setFormError('');
+    setImageError('');
   };
 
   const openEdit = (index) => {
@@ -268,6 +271,7 @@ export default function OffersPage() {
     setEditingIndex(index);
     setShowForm(true);
     setFormError('');
+    setImageError('');
   };
 
   const closeForm = () => {
@@ -275,36 +279,19 @@ export default function OffersPage() {
     setEditingIndex(null);
     setForm(emptyBanner());
     setFormError('');
+    setImageError('');
   };
 
   const handleImageUpload = (e) => {
     const file = e.target?.files?.[0];
     e.target.value = ''; // allow re-selecting the same file after an error
     if (!file) return;
-    if (file.type && !file.type.startsWith('image/')) {
-      setFormError(`That file is not an image (${file.type}). Please choose an image file.`);
-      return;
-    }
-    if (file.size > 8 * 1024 * 1024) {
-      setFormError(`Image is too large (${(file.size / (1024 * 1024)).toFixed(1)} MB). Maximum allowed is 8 MB.`);
-      return;
-    }
-    setFormError('');
+    setImageError('');
     setUploadingImage(true);
-    const reader = new FileReader();
-    reader.onerror = () => {
-      setFormError('Could not read that file. Please try a different image.');
-      setUploadingImage(false);
-    };
-    reader.onload = () => {
-      const dataUrl = reader.result;
-      axios
-        .post('/public/upload-photo', { image: dataUrl })
-        .then(({ data }) => setForm((p) => ({ ...p, imageUrl: data.url || '' })))
-        .catch((err) => setFormError(err.response?.data?.error || 'Image upload failed. Please try again.'))
-        .finally(() => setUploadingImage(false));
-    };
-    reader.readAsDataURL(file);
+    uploadImage(file)
+      .then((url) => setForm((p) => ({ ...p, imageUrl: url })))
+      .catch((err) => setImageError(err.message))
+      .finally(() => setUploadingImage(false));
   };
 
   const validateForm = () => {
@@ -1461,6 +1448,8 @@ export default function OffersPage() {
                     />
                     {uploadingImage && <span className="text-sm text-gray-500">Uploading…</span>}
                   </div>
+                  <p className="mt-1 text-xs text-gray-500">JPG, PNG or WEBP, up to 5 MB.</p>
+                  {imageError && <p role="alert" className="mt-1 text-sm text-red-600">{imageError}</p>}
                   <Input
                     className="mt-2"
                     placeholder="Or paste image URL"

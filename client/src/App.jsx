@@ -21,6 +21,7 @@ import LandingPage from './pages/LandingPage.jsx';
 
 // Lazy: every page is its own chunk so the initial bundle stays small (fast first load).
 const ForgotPasswordPage = lazy(() => import('./pages/owner/ForgotPasswordPage.jsx'));
+const SetPasswordPage = lazy(() => import('./pages/owner/SetPasswordPage.jsx'));
 const OnboardingWizard = lazy(() => import('./pages/owner/OnboardingWizard.jsx'));
 const QuickIdentity = lazy(() => import('./pages/owner/onboarding/QuickIdentity.jsx'));
 const MenuFirst = lazy(() => import('./pages/owner/onboarding/MenuFirst.jsx'));
@@ -50,6 +51,8 @@ const VoiceEnrollPage = lazy(() => import('./pages/owner/VoiceEnrollPage.jsx'));
 const AttendancePage = lazy(() => import('./pages/owner/hr/AttendancePage.jsx'));
 const PeoplePage = lazy(() => import('./pages/owner/hr/PeoplePage.jsx'));
 const AdjustmentsPage = lazy(() => import('./pages/owner/hr/AdjustmentsPage.jsx'));
+const RequestsPage = lazy(() => import('./pages/owner/hr/RequestsPage.jsx'));
+const BillsPage = lazy(() => import('./pages/owner/bills/BillsPage.jsx'));
 const PayrollPage = lazy(() => import('./pages/owner/hr/PayrollPage.jsx'));
 const CustomersPage = lazy(() => import('./pages/owner/CustomersPage.jsx'));
 const SupportPage = lazy(() => import('./pages/owner/SupportPage.jsx'));
@@ -57,9 +60,12 @@ const RidersPage = lazy(() => import('./pages/owner/RidersPage.jsx'));
 const OrdersPage = lazy(() => import('./pages/owner/OrdersPage.jsx'));
 const ComplaintsQueue = lazy(() => import('./pages/superadmin/ComplaintsQueue.jsx'));
 const SupportQueuePage = lazy(() => import('./pages/superadmin/SupportQueuePage.jsx'));
+const SupportChatPage = lazy(() => import('./pages/superadmin/SupportChatPage.jsx'));
 const AlertsPage = lazy(() => import('./pages/superadmin/AlertsPage.jsx'));
 const LeadsPage = lazy(() => import('./pages/superadmin/LeadsPage.jsx'));
 const CreateRestaurantPage = lazy(() => import('./pages/superadmin/CreateRestaurantPage.jsx'));
+const QuickCreatePage = lazy(() => import('./pages/superadmin/QuickCreatePage.jsx'));
+const QuickMenuPage = lazy(() => import('./pages/superadmin/QuickMenuPage.jsx'));
 const CreateMarketingKitPage = lazy(() => import('./pages/superadmin/CreateMarketingKitPage.jsx'));
 const MarketingKitLeadsPage = lazy(() => import('./pages/superadmin/MarketingKitLeadsPage.jsx'));
 const RestaurantsPage = lazy(() => import('./pages/superadmin/RestaurantsPage.jsx'));
@@ -135,7 +141,9 @@ const GroupOffers = lazy(() => import('./pages/group/GroupOffers.jsx'));
 const GroupBranches = lazy(() => import('./pages/group/GroupBranches.jsx'));
 const GroupTeamPage = lazy(() => import('./pages/group/GroupTeamPage.jsx'));
 const GroupHistoryPage = lazy(() => import('./pages/group/GroupHistoryPage.jsx'));
+const GroupBills = lazy(() => import('./pages/group/GroupBills.jsx'));
 const KioskPage = lazy(() => import('./pages/kiosk/KioskPage.jsx'));
+const StaffAppRoutes = lazy(() => import('./pages/staffApp/StaffAppRoutes.jsx'));
 
 /**
  * An outlet on printed tickets has no board. /kitchen still resolves — it is
@@ -197,6 +205,7 @@ function App() {
       <Routes>
         <Route path="/landing" element={<LandingPage />} />
         <Route path="/login" element={<OwnerLogin />} />
+        <Route path="/set-password" element={<SetPasswordPage />} />
         <Route path="/forgot-password" element={<ForgotPasswordPage />} />
         {/* Self-serve signup is closed: restaurants are provisioned by
             RestroBomb, so this route only ever created accounts nobody
@@ -205,11 +214,20 @@ function App() {
         <Route path="/register" element={<Navigate to="/login" replace />} />
         <Route path="/superadmin/login" element={<SuperadminLogin />} />
         <Route path="/superadmin/change-password" element={<ChangePasswordPage />} />
+        {/* Deliberate redirect stub for an old bookmark: /superadmin/leads used to be a
+            real nav destination, now folded into Pipeline. Kept working but deliberately
+            NOT nested under SuperadminLayout, so it never needs a SUPERADMIN_NAV entry —
+            the nav registry↔router tests (superadminNav.routes.test.js) only require
+            routes inside the SuperadminLayout block to be registered. */}
+        <Route path="/superadmin/leads" element={<LeadsPage />} />
         {/* Chrome-free full-screen POS — outside OwnerLayout, provides its own auth + RestaurantProvider */}
         <Route path="/pos" element={<FullScreenPos />} />
         {/* HR self-marking kiosk — a paired counter tablet, no staff session, no
             dashboard chrome. Carries a device token (see api/hrKiosk.js), not a JWT. */}
         <Route path="/hr/kiosk" element={<KioskPage />} />
+        {/* Staff app screens (loaded by the Android shell) — own cookie session via GET /me,
+            no dashboard chrome and no dashboard auth store. */}
+        <Route path="/staff-app/*" element={<Suspense fallback={<PageLoader />}><StaffAppRoutes /></Suspense>} />
         {/* Group owner consolidated dashboard — cookie-based session, outside OwnerLayout */}
         <Route path="/group" element={<GroupLayout />}>
           <Route index element={<Suspense fallback={<PageLoader />}><GroupHome /></Suspense>} />
@@ -221,6 +239,7 @@ function App() {
           <Route path="branches" element={<Suspense fallback={<PageLoader />}><GroupBranches /></Suspense>} />
           <Route path="team" element={<Suspense fallback={<PageLoader />}><GroupTeamPage /></Suspense>} />
           <Route path="history" element={<Suspense fallback={<PageLoader />}><GroupHistoryPage /></Suspense>} />
+          <Route path="bills" element={<Suspense fallback={<PageLoader />}><GroupBills /></Suspense>} />
         </Route>
         {/* OwnerRoot picks the dashboard shell or, for a paired kitchen screen, the
             board's own shell. The child routes below are shared — a screen only ever
@@ -319,6 +338,8 @@ function App() {
           <Route path="hr/attendance" element={<AttendancePage />} />
           <Route path="hr/people" element={<PeoplePage />} />
           <Route path="hr/adjustments" element={<AdjustmentsPage />} />
+          <Route path="hr/requests" element={<RequestsPage />} />
+          <Route path="bills" element={<BillsPage />} />
           <Route path="hr/payroll" element={<PayrollPage />} />
           <Route path="shift-reports" element={<Navigate to="/reports/shifts" replace />} />
           <Route path="reports" element={<ReportsLayout />}>
@@ -354,15 +375,17 @@ function App() {
         <Route path="/superadmin" element={<SuperadminLayout />}>
           <Route index element={<SuperadminDashboard />} />
           <Route path="restaurants/new" element={<CreateRestaurantPage />} />
+          <Route path="restaurants/quick" element={<QuickCreatePage />} />
+          <Route path="restaurants/quick/:id/menu" element={<QuickMenuPage />} />
           <Route path="marketing-kits/new" element={<CreateMarketingKitPage />} />
           <Route path="marketing-kits/leads" element={<MarketingKitLeadsPage />} />
           <Route path="restaurants" element={<RestaurantsPage />} />
           <Route path="restaurants/:id" element={<RestaurantDetailPage />} />
           <Route path="complaints" element={<ComplaintsQueue />} />
           <Route path="support" element={<SupportQueuePage />} />
+          <Route path="support-chat" element={<SupportChatPage />} />
           <Route path="alerts" element={<AlertsPage />} />
           <Route path="pipeline" element={<PipelinePage />} />
-          <Route path="leads" element={<LeadsPage />} />
           <Route path="payments" element={<PaymentsPage />} />
           <Route path="revenue" element={<RevenuePage />} />
           <Route path="admins" element={<AdminManagementPage />} />

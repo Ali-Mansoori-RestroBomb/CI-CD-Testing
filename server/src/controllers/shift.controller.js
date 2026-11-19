@@ -6,7 +6,7 @@ import ExpenseCategory from '../models/ExpenseCategory.js';
 import Restaurant from '../models/Restaurant.js';
 import TableSession from '../models/TableSession.js';
 import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
-import { buildCloseReportFields, businessDayStartFor } from '../services/drawerClose.service.js';
+import { buildCloseReportFields, businessDayStartFor, autoCloseDrawer, businessDateIST } from '../services/drawerClose.service.js';
 import { markAutoSatisfied } from '../services/opsAutoSatisfy.service.js';
 import { lockDayForDrawerClose } from '../services/attendanceDayLock.service.js';
 import { orderTenderBuckets, isSplitTender } from '../utils/paymentTender.js';
@@ -14,6 +14,8 @@ import { sumGstCollected } from '../services/gstCollected.service.js';
 import { resolveWindow } from './todayReport.controller.js';
 import { buildGiveawayBreakdown } from '../services/giveawayReport.service.js';
 import { findCreditPOs } from '../services/creditPOs.service.js';
+import { supplierCashOut } from '../services/supplierCredit/supplierCashOut.js';
+import { envelopeDepositsTotal, getEnvelope } from '../services/cashEnvelope/envelope.service.js';
 
 function assertRestaurantMatch(req) {
   const restaurantId = req.params.restaurantId;
@@ -25,6 +27,8 @@ function assertRestaurantMatch(req) {
   return restaurantId;
 }
 
+const DRAWER_ALREADY_CLOSED = 'This drawer was already closed. Refresh to see it.';
+
 export async function closeShift(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
@@ -32,6 +36,14 @@ export async function closeShift(req, res, next) {
 
     // Prefer the currently-open drawer; fall back to the legacy ad-hoc window.
     const openDrawer = await ShiftReport.findOne({ restaurantId, status: 'open' });
+    // No open drawer and no client-supplied window: the drawer is already
+    // closed — by the automatic day-close (the cron can close a drawer under a cashier who is
+    // counting it) or by a colleague on another device. Writing an ad-hoc report now would invent a false
+    // variance and double-count revenue, so write nothing. Only old clients
+    // that send `openedAt` still get the legacy ad-hoc path below.
+    if (!openDrawer && !req.body.openedAt) {
+      return res.status(409).json({ error: DRAWER_ALREADY_CLOSED });
+    }
     // A REAL instant this drawer was actually opened at — as opposed to the
     // synthesised local-midnight marker used below when neither exists. Only
     // a genuine instant is safe to run through a business-day lens: the
@@ -77,8 +89,15 @@ export async function closeShift(req, res, next) {
 
     let report;
     if (openDrawer) {
-      openDrawer.set(reportFields);
-      report = await openDrawer.save();
+      // Claim the close atomically: if the cron / openShift auto-closed this
+      // drawer while the report was being built, the claim misses and the
+      // auto-close record is left exactly as it was.
+      report = await ShiftReport.findOneAndUpdate(
+        { _id: openDrawer._id, status: 'open' },
+        { $set: { ...reportFields, autoClosed: false } },
+        { new: true },
+      );
+      if (!report) return res.status(409).json({ error: DRAWER_ALREADY_CLOSED });
     } else {
       report = await ShiftReport.create(reportFields);
     }
@@ -194,17 +213,30 @@ export async function editCurrentShift(req, res, next) {
 export async function openShift(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
-    const existing = await ShiftReport.findOne({ restaurantId, status: 'open' }).lean();
-    if (existing) return res.status(409).json({ error: 'A drawer is already open. Close it before opening a new one.' });
-
+    const existing = await ShiftReport.findOne({ restaurantId, status: 'open' });
     const openingFloat = Math.max(0, Number(req.body?.openingFloat) || 0);
     const now = new Date();
+
+    const rest = await Restaurant.findById(restaurantId).select('settings.businessDayStart settings.cashRegister.autoDayClose').lean();
+    const dayStart = businessDayStartFor(now, businessDayOffsetMinutes(rest));
+
+    // With auto-close on, a drawer left open from a PREVIOUS business day is closed at the
+    // boundary so the cashier is not stuck. Otherwise any open drawer blocks a second one.
+    let autoClosedPrevious = null;
+    if (existing) {
+      // When it was opened, not windowFrom — same rule as autoCloseOverdueDrawers.
+      const existingOpened = existing.openedAt || existing.windowFrom || existing.createdAt;
+      if (rest?.settings?.cashRegister?.autoDayClose !== true || new Date(existingOpened) >= dayStart) {
+        return res.status(409).json({ error: 'A drawer is already open. Close it before opening a new one.' });
+      }
+      // null = the cron sweep (or another tap) closed it first — nothing left to do.
+      const closedDoc = await autoCloseDrawer(existing, dayStart);
+      if (closedDoc) autoClosedPrevious = { id: closedDoc._id, closedAt: closedDoc.closedAt };
+    }
 
     // Late open must not orphan the morning's sales: the register window starts at
     // the business-day start (or the previous drawer's close, whichever is later),
     // not at the moment the cashier taps "Open".
-    const rest = await Restaurant.findById(restaurantId).select('settings.businessDayStart').lean();
-    const dayStart = businessDayStartFor(now, businessDayOffsetMinutes(rest));
     const lastClose = await ShiftReport.findOne({ restaurantId, status: 'closed' })
       .sort({ closedAt: -1 }).select('closedAt').lean();
     let windowFrom = dayStart;
@@ -222,7 +254,7 @@ export async function openShift(req, res, next) {
         openedByName: req.user.name || req.user.email,
         openingFloat,
       });
-      res.status(201).json({ shift });
+      res.status(201).json(autoClosedPrevious ? { shift, autoClosedPrevious } : { shift });
     } catch (err) {
       // Partial-unique index lost a race → another drawer opened first.
       if (err?.code === 11000) return res.status(409).json({ error: 'A drawer is already open.' });
@@ -308,7 +340,7 @@ export async function getCurrentShift(req, res, next) {
 
     // All four window reads plus the restaurant's GST rate are independent —
     // fetch in one round trip, then tally in memory.
-    const [orders, expenses, discSessions, creditPOsRaw, restaurantDoc] = await Promise.all([
+    const [orders, expenses, discSessions, creditPOsRaw, restaurantDoc, supplierOut] = await Promise.all([
       Order.find({ restaurantId: rid, createdAt: { $gte: from, $lte: to }, 'internal.isInternal': { $ne: true } })
         .select('total paymentMethod payment.split payment.status orderType status orderNumber createdAt tableNumber items discountAmount sessionId charges appliedOffer appliedCombos manualDiscount').lean(),
       Expense.find({
@@ -322,6 +354,7 @@ export async function getCurrentShift(req, res, next) {
       }).select('discountAmount').lean(),
       findCreditPOs(rid, { from, to, toInclusive: true, receivedOnly: true }),
       Restaurant.findById(rid).select('settings.gstRatePercent').lean(),
+      supplierCashOut(rid, { from, to, inclusiveEnd: true }),
     ]);
     const gstRatePercent = restaurantDoc?.settings?.gstRatePercent;
     let cashSales = 0, upi = 0, card = 0, online = 0, unpaid = 0, revenue = 0, count = 0;
@@ -397,6 +430,18 @@ export async function getCurrentShift(req, res, next) {
         amount: amt, at: e.occurredAt, poId: e.poId ? String(e.poId) : null,
       });
     }
+
+    // Supplier payments — money movements, never expenses — paid in this window.
+    const supplierPaymentTotal = supplierOut.drawer;
+    for (const p of supplierOut.list) {
+      entries.push({
+        id: p.id, kind: 'supplier_payment', channel: p.mode === 'cash' ? 'cash' : 'online', mode: p.mode,
+        label: `Paid ${p.supplierName}`, title: `Paid ${p.supplierName}`, category: 'Supplier payment',
+        vendor: p.supplierName, note: p.cashSource === 'reserve' ? 'From reserve' : '', item: null,
+        amount: p.amount, at: p.at, poId: null,
+      });
+    }
+
     // Unified feed: sales (cash/online) + cash ledger movements, newest first.
     const allEntries = [...saleEntries, ...entries].sort((a, b) => new Date(b.at) - new Date(a.at));
 
@@ -408,7 +453,7 @@ export async function getCurrentShift(req, res, next) {
     // Discounts are NOT subtracted: settle writes the NET total onto each order
     // (distributeSessionTotals), so cashSales is already post-discount money.
     // `discounts` stays in the payload purely as give-away information.
-    const expected = openingFloat + cashSales + depositTotal - expenseTotal - withdrawalTotal;
+    const expected = openingFloat + cashSales + depositTotal - expenseTotal - withdrawalTotal - supplierPaymentTotal;
 
     // Credit POs received (unpaid) in window (fetched above) → non-cash notes.
     const creditPOs = creditPOsRaw.map((p) => ({
@@ -440,21 +485,22 @@ export async function getCurrentShift(req, res, next) {
       shiftId: String(shift._id),
       openedAt: shift.openedAt, openedByName: shift.openedByName || '',
       openingFloat,
-      cash: { sales: cashSales, discounts, deposits: depositTotal, expenses: expenseTotal, withdrawals: withdrawalTotal, expected },
+      cash: { sales: cashSales, discounts, deposits: depositTotal, expenses: expenseTotal, withdrawals: withdrawalTotal, supplierPayments: supplierPaymentTotal, expected },
       // `unpaid` = orders not yet settled (still cooking / open table) — money not collected,
       // so it's excluded from the online total and the "in all" collected total below.
       digital: {
         upi, card, online, unpaid,
         total: Math.round((upi + card + online) * 100) / 100,
-        // Net that should land in the bank = digital collected − digital paid out (UPI/card/bank).
-        netToBank: Math.round((upi + card + online - digitalExpenseTotal - digitalWithdrawalTotal) * 100) / 100,
+        // Net that should land in the bank = digital collected − digital paid out (UPI/card/bank/supplier).
+        netToBank: Math.round((upi + card + online - digitalExpenseTotal - digitalWithdrawalTotal - supplierOut.bank) * 100) / 100,
       },
       // Money paid OUT digitally (UPI/card/bank) in this shift window — recorded
       // for visibility; does not change cash `expected` or the collected totals.
       digitalOut: {
         expenses: Math.round(digitalExpenseTotal * 100) / 100,
         withdrawals: Math.round(digitalWithdrawalTotal * 100) / 100,
-        total: Math.round((digitalExpenseTotal + digitalWithdrawalTotal) * 100) / 100,
+        supplierPayments: supplierOut.bank,
+        total: Math.round((digitalExpenseTotal + digitalWithdrawalTotal + supplierOut.bank) * 100) / 100,
       },
       inAllTotal: Math.round((expected + upi + card + online) * 100) / 100,
       gstCollected: await sumGstCollected(orders, gstRatePercent),
@@ -507,7 +553,7 @@ export async function getDailyReport(req, res, next) {
 
     const from = shift.windowFrom || shift.openedAt || shift.createdAt;
     const to = shift.status === 'closed' ? (shift.closedAt || new Date()) : new Date();
-    const restaurant = await Restaurant.findById(rid).select('name flags').lean();
+    const restaurant = await Restaurant.findById(rid).select('name flags settings.businessDayStart').lean();
     const extendedReport = restaurant?.flags?.dailyReportBankOut === true;
 
     // ---- Sales (exclude cancelled) ----
@@ -570,6 +616,9 @@ export async function getDailyReport(req, res, next) {
       .map(([category, items]) => ({ category, items, subtotal: items.reduce((s, i) => s + i.amount, 0) }))
       .sort((a, b) => b.subtotal - a.subtotal);
 
+    // Supplier payments — money movements, never expenses — paid in this window.
+    const supplierOut = await supplierCashOut(rid, { from, to, inclusiveEnd: true });
+
     // Discounts / give-aways (incl. lucky free bills) on cash-settled bills in the window.
     // dining.cash counts orders at their FULL total, so the discount must be netted out —
     // otherwise a free bill would show as cash never collected and cause a false shortage.
@@ -584,7 +633,7 @@ export async function getDailyReport(req, res, next) {
     // Only CASH movements affect the physical drawer — UPI/card/bank expenses are shown in
     // the report but never reduce cash-in-hand.
     // No `- discounts`: order totals are already net of the bill's discount.
-    const cashInHand = Math.round((openingFloat + cashSales + cashDepositTotal - cashExpenseTotal - cashPersonalTotal) * 100) / 100;
+    const cashInHand = Math.round((openingFloat + cashSales + cashDepositTotal - cashExpenseTotal - cashPersonalTotal - supplierOut.drawer) * 100) / 100;
     const counted = shift.status === 'closed' ? (shift.paymentSummary?.cash?.actual ?? null) : null;
 
     // Internal / given-away (bogus punches) in the window — by dish, staff, reason.
@@ -593,6 +642,7 @@ export async function getDailyReport(req, res, next) {
     const cashBlock = {
       // CASH block reflects the physical-drawer math → cash-only movements.
       openingFloat, cashSales, discounts, deposits: cashDepositTotal, expenses: cashExpenseTotal, personalUse: cashPersonalTotal,
+      supplierPayments: supplierOut.drawer,
       cashInHand, cashInDrawer: counted, variance: counted != null ? Math.round((counted - cashInHand) * 100) / 100 : null,
     };
 
@@ -608,6 +658,27 @@ export async function getDailyReport(req, res, next) {
       } else {
         cashBlock.cashToBank = null;
       }
+
+      // Envelope lines only when the envelope is enabled (cashEnvelope AND
+      // dailyReportBankOut — the latter is `extendedReport` here). Off → neither key,
+      // and no extra query for outlets that never turned it on.
+      if (restaurant?.flags?.cashEnvelope === true) {
+        cashBlock.envelopeDeposited = await envelopeDepositsTotal(rid, { from, to, inclusiveEnd: true });
+        // The balance is a LIVE figure (now), not a snapshot at this shift's close —
+        // so it is only attached to the open shift or the outlet's most recent
+        // closed shift. A past report omits it rather than printing today's
+        // balance under an old date.
+        let isCurrentShift = shift.status === 'open';
+        if (!isCurrentShift && shift.status === 'closed') {
+          const latestClosed = await ShiftReport.findOne({ restaurantId, status: 'closed' })
+            .sort({ closedAt: -1 }).select('_id').lean();
+          isCurrentShift = !!latestClosed && String(latestClosed._id) === String(shift._id);
+        }
+        if (isCurrentShift) {
+          const envelope = await getEnvelope(rid);
+          if (envelope.started) cashBlock.envelopeBalance = envelope.balance;
+        }
+      }
     }
 
     // DIGITAL (UPI/Card) reconciliation — the mirror of the cash drawer, but its "drawer" is
@@ -621,15 +692,18 @@ export async function getDailyReport(req, res, next) {
       const salesIn = Math.round((dining.upi + dining.card + dining.online) * 100) / 100;
       const expenses = Math.round(digitalExpenseTotal * 100) / 100;
       const withdrawals = Math.round(digitalPersonalTotal * 100) / 100;
-      const netToBank = Math.round((salesIn - digitalExpenseTotal - digitalPersonalTotal) * 100) / 100;
-      return { upiSales, cardSales, onlineSales, salesIn, expenses, withdrawals, netToBank };
+      const supplierPayments = Math.round(supplierOut.bank * 100) / 100;
+      const netToBank = Math.round((salesIn - digitalExpenseTotal - digitalPersonalTotal - supplierOut.bank) * 100) / 100;
+      return { upiSales, cardSales, onlineSales, salesIn, expenses, withdrawals, supplierPayments, netToBank };
     })();
 
     res.json({
       hasData: true,
       extendedReport,
       restaurantName: restaurant?.name || '',
-      date: to,
+      // The drawer's business day (same anchor the Master Register uses), not the
+      // close instant — an auto-close at the boundary lands on the next calendar day.
+      date: businessDateIST(shift.shiftDate || from, businessDayOffsetMinutes(restaurant)),
       status: shift.status,
       openedAt: shift.openedAt,
       dining,
@@ -644,6 +718,7 @@ export async function getDailyReport(req, res, next) {
       internal,
       cash: cashBlock,
       digital,
+      supplierPayments: supplierOut.list.map((p) => ({ name: p.supplierName, amount: p.amount, mode: p.mode, fromReserve: p.cashSource === 'reserve' })),
     });
   } catch (err) { next(err); }
 }

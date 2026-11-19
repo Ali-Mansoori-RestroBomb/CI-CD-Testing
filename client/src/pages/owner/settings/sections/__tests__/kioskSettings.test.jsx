@@ -44,17 +44,38 @@ describe('KioskSettingsSection', () => {
     expect(selfBtn).toHaveAttribute('aria-pressed', 'false');
   });
 
-  it('disables Self and Both (real self-pay QR generation is not built yet) while keeping Counter selectable', async () => {
+  it('locks Self and Both until Razorpay is set up, and says what to set up', async () => {
+    getKioskSettings.mockResolvedValue({ kiosk: baseKiosk, selfPay: { ready: false, reason: 'gateway' } });
     render(<KioskSettingsSection restaurant={restaurant} notify={vi.fn()} />);
 
     const counterBtn = await screen.findByRole('button', { name: /payment mode counter/i });
-    const selfBtn = screen.getByRole('button', { name: /payment mode self/i });
-    const bothBtn = screen.getByRole('button', { name: /payment mode both/i });
-
     expect(counterBtn).toBeEnabled();
-    expect(selfBtn).toBeDisabled();
-    expect(bothBtn).toBeDisabled();
-    expect(screen.getAllByText(/coming soon/i).length).toBeGreaterThan(0);
+    expect(screen.getByRole('button', { name: /payment mode self/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /payment mode both/i })).toBeDisabled();
+    expect(screen.getByText(/set up Razorpay in Payment settings/i)).toBeInTheDocument();
+    expect(screen.queryByText(/coming soon/i)).not.toBeInTheDocument();
+  });
+
+  it('locks Self and Both when the server sends no self-pay status', async () => {
+    render(<KioskSettingsSection restaurant={restaurant} notify={vi.fn()} />);
+    expect(await screen.findByRole('button', { name: /payment mode self/i })).toBeDisabled();
+  });
+
+  it('unlocks Self and Both when self-pay is ready, and saves the pick', async () => {
+    getKioskSettings.mockResolvedValue({ kiosk: baseKiosk, selfPay: { ready: true, reason: null } });
+    updateKioskSettings.mockResolvedValue({ kiosk: { ...baseKiosk, paymentMode: 'both' }, selfPay: { ready: true, reason: null } });
+    const user = userEvent.setup();
+    render(<KioskSettingsSection restaurant={restaurant} notify={vi.fn()} />);
+
+    const bothBtn = await screen.findByRole('button', { name: /payment mode both/i });
+    expect(bothBtn).toBeEnabled();
+    expect(screen.getByRole('button', { name: /payment mode self/i })).toBeEnabled();
+    await user.click(bothBtn);
+
+    await waitFor(() =>
+      expect(updateKioskSettings).toHaveBeenCalledWith('r1', expect.objectContaining({ paymentMode: 'both' })),
+    );
+    await waitFor(() => expect(screen.getByRole('button', { name: /payment mode both/i })).toHaveAttribute('aria-pressed', 'true'));
   });
 
   it('clicking a disabled Self/Both option never calls updateKioskSettings', async () => {

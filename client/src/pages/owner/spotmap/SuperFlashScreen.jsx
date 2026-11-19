@@ -15,8 +15,46 @@ import { CART_SURFACES } from '../../../services/cartHandoff.js';
 import { evaluateOffers } from './offerEligibility.js';
 import { resolveAutoCombos } from './autoCombos.js';
 import { gstOnBase } from '../../../utils/orderBill.js';
+import { fastPayMethods, nextArmedMethod, resolvePayAction } from './fastPay.js';
 
 const rupee = (n) => `₹${Math.round(Number(n) || 0)}`;
+
+const METHOD_LABEL = { cash: 'Cash', upi: 'UPI' };
+
+/**
+ * The Cash / UPI chips (flags.fastPayChips). Tapping one ARMS it; Pay confirms.
+ * Rendered in both footers from one component so the desktop sidebar and the
+ * mobile bar cannot drift — the two Pay buttons already had to be kept in step
+ * by hand, and a chip row that armed on one and not the other would settle a
+ * bill by the wrong method depending on the width of the screen.
+ */
+function FastPayChips({ methods, armed, onArm, disabled, size = 'md' }) {
+  if (!methods.length) return null;
+  const pad = size === 'sm' ? 'px-3 py-2 text-xs' : 'px-4 py-2.5 text-sm';
+  return (
+    <div className="flex gap-2" role="group" aria-label="Payment method">
+      {methods.map((m) => {
+        const on = armed === m;
+        return (
+          <button
+            key={m}
+            type="button"
+            onClick={() => onArm(nextArmedMethod(armed, m))}
+            disabled={disabled}
+            aria-pressed={on}
+            className={`flex-1 rounded-xl font-extrabold transition active:scale-[0.99] motion-reduce:transition-none disabled:opacity-50 disabled:cursor-not-allowed ${pad} ${
+              on
+                ? 'bg-slate-900 text-white shadow-md'
+                : 'border border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+            }`}
+          >
+            {METHOD_LABEL[m] || m}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 function BackIcon({ className = 'w-4 h-4' }) {
   return (
@@ -161,6 +199,9 @@ export default function SuperFlashScreen({
   // item-count/total in that bar reveals this small review panel so a wrong
   // pick can be corrected there too, mirroring the desktop sidebar's list.
   const [showMobileCart, setShowMobileCart] = useState(false);
+  /** Armed fast-pay method (flags.fastPayChips). null = Pay opens SettleSheet,
+   *  which is what every store without the flag always does. */
+  const [armedMethod, setArmedMethod] = useState(null);
   // Cart lineKey whose note input is open — mirrors OrderScreen.jsx's own
   // editingNoteLine (a single global id works fine since only one line's
   // note can be open at once, desktop sidebar and mobile sheet included).
@@ -378,6 +419,10 @@ export default function SuperFlashScreen({
       setCustomerPhone('');
       setSkipKot(false);
       setShowSettle(false);
+      // Disarm on success only. A failed punch keeps the chip lit so the
+      // cashier retries the same method rather than re-picking it, and a
+      // half-finished sale never silently becomes an unpaid one.
+      setArmedMethod(null);
       onPunched?.(data);
     } catch (e) {
       alert(e?.response?.data?.error || 'Failed to punch order');
@@ -385,6 +430,23 @@ export default function SuperFlashScreen({
       placingRef.current = false;
       setPlacing(false);
     }
+  };
+
+  /** Chips this store shows — empty unless flags.fastPayChips is on. */
+  const payMethods = fastPayMethods(restaurant);
+
+  /**
+   * The Pay button. With a chip armed it punches straight through with that
+   * method, calling the SAME `punch` SettleSheet's onConfirm calls, so pricing,
+   * offers, auto-combos, GST and the e-bill path are byte-identical either way.
+   * With nothing armed — and at every store without the flag — it opens the
+   * sheet exactly as before.
+   */
+  const handlePay = () => {
+    const action = resolvePayAction({ restaurant, armed: armedMethod, isEmpty: cart.length === 0 });
+    if (action.kind === 'punch') return punch({ paymentMethod: action.paymentMethod });
+    if (action.kind === 'sheet') setShowSettle(true);
+    return undefined;
   };
 
   return (
@@ -592,12 +654,18 @@ export default function SuperFlashScreen({
                 <span className="text-sm font-bold uppercase tracking-wide text-slate-500">Total</span>
                 <span className="text-2xl font-black tabular-nums tracking-tight text-slate-900">{rupee(payableTotal)}</span>
               </div>
+              <FastPayChips
+                methods={payMethods}
+                armed={armedMethod}
+                onArm={setArmedMethod}
+                disabled={placing}
+              />
               <button
-                onClick={() => setShowSettle(true)}
+                onClick={handlePay}
                 disabled={placing}
                 className="w-full rounded-2xl bg-gradient-to-b from-blue-600 to-blue-700 py-4 text-lg font-extrabold text-white shadow-md transition hover:from-blue-700 hover:to-blue-800 active:scale-[0.99] motion-reduce:transition-none disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                {placing ? 'Punching…' : 'Pay'}
+                {placing ? 'Punching…' : armedMethod ? `Pay · ${METHOD_LABEL[armedMethod]}` : 'Pay'}
               </button>
             </div>
           )}
@@ -649,26 +717,39 @@ export default function SuperFlashScreen({
               </div>
             )}
             <div
-              className="md:hidden fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white px-4 py-2.5 flex items-center gap-3 shadow-[0_-4px_16px_rgba(12,10,9,0.08)]"
+              className="md:hidden fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white px-4 py-2.5 flex flex-col gap-2 shadow-[0_-4px_16px_rgba(12,10,9,0.08)]"
               style={{ paddingBottom: 'calc(0.625rem + env(safe-area-inset-bottom))' }}
             >
-              <button
-                type="button"
-                onClick={() => setShowMobileCart((v) => !v)}
-                aria-label="View cart"
-                aria-expanded={showMobileCart}
-                className="flex-1 text-left"
-              >
-                <div className="text-[10px] text-slate-400">{cart.length} items</div>
-                <div className="text-base font-black tabular-nums tracking-tight text-slate-900">{rupee(payableTotal)}</div>
-              </button>
-              <button
-                onClick={() => setShowSettle(true)}
+              {/* Chips get their own row above the total/Pay line. Squeezed in
+                  beside them they would each be well under the 44px minimum
+                  touch target at 390px, on the one control where a mis-tap
+                  settles by the wrong method. */}
+              <FastPayChips
+                methods={payMethods}
+                armed={armedMethod}
+                onArm={setArmedMethod}
                 disabled={placing}
-                className="rounded-xl bg-gradient-to-b from-blue-600 to-blue-700 px-6 py-2.5 text-sm font-extrabold text-white shadow-md transition hover:from-blue-700 hover:to-blue-800 active:scale-[0.99] motion-reduce:transition-none disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                {placing ? 'Punching…' : 'Pay'}
-              </button>
+                size="sm"
+              />
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setShowMobileCart((v) => !v)}
+                  aria-label="View cart"
+                  aria-expanded={showMobileCart}
+                  className="flex-1 text-left"
+                >
+                  <div className="text-[10px] text-slate-400">{cart.length} items</div>
+                  <div className="text-base font-black tabular-nums tracking-tight text-slate-900">{rupee(payableTotal)}</div>
+                </button>
+                <button
+                  onClick={handlePay}
+                  disabled={placing}
+                  className="rounded-xl bg-gradient-to-b from-blue-600 to-blue-700 px-6 py-2.5 text-sm font-extrabold text-white shadow-md transition hover:from-blue-700 hover:to-blue-800 active:scale-[0.99] motion-reduce:transition-none disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {placing ? 'Punching…' : armedMethod ? `Pay · ${METHOD_LABEL[armedMethod]}` : 'Pay'}
+                </button>
+              </div>
             </div>
           </>
         )}

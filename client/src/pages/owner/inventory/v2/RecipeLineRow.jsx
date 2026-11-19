@@ -1,4 +1,4 @@
-import UnitPicker from './UnitPicker.jsx';
+import { canConvertUnit, entryUnitOptions } from '../../../../utils/unitConvert.js';
 
 /**
  * One line of a rule: this dish consumes this much of this ingredient.
@@ -32,6 +32,21 @@ export default function RecipeLineRow({
   const offeredLabels = new Set(variantOptions.map((v) => norm(v.label)));
   const staleWhenKey = line.when?.variantKey && !offeredKeys.has(line.when.variantKey) ? line.when.variantKey : null;
   const variantGone = (v) => !offeredKeys.has(v.key) && !offeredLabels.has(norm(v.label));
+
+  // Only units the converter can turn into this ingredient's stock unit are
+  // offered — anything else is counted at factor 1 ("500 g" of a piece
+  // ingredient takes out 500 pieces), and the server refuses it on save. A unit
+  // saved before that check stays visible, marked, so the owner can see why
+  // the save is refused and pick a working one.
+  const stockUnit = ingredients.find((i) => i._id === line.ingredientId)?.unit || line.unit || '';
+  const unitOptions = entryUnitOptions(stockUnit);
+  const badUnit = line.unit && !canConvertUnit(line.unit, stockUnit) ? line.unit : null;
+  // A blank unit means "the stock unit" to the server, so show that — never
+  // the first option, which for a kg ingredient is g.
+  const effective = line.unit || stockUnit;
+  const unitValue = badUnit
+    || unitOptions.find((u) => canConvertUnit(u, effective) && canConvertUnit(effective, u))
+    || effective;
 
   return (
     <li className="rounded-xl border border-slate-200 bg-white p-3">
@@ -70,7 +85,17 @@ export default function RecipeLineRow({
 
         <div className="w-32">
           <label className="block text-xs font-medium text-slate-600" htmlFor={`unit-${line.ingredientId}`}>Unit</label>
-          <UnitPicker id={`unit-${line.ingredientId}`} value={line.unit} onChange={(unit) => set({ unit })} />
+          <select
+            id={`unit-${line.ingredientId}`}
+            data-testid="line-unit"
+            value={unitValue}
+            onChange={(e) => set({ unit: e.target.value })}
+            aria-invalid={badUnit ? true : undefined}
+            className={`mt-1 min-h-[44px] w-full rounded-lg border px-2 text-sm ${badUnit ? 'border-amber-500' : 'border-slate-200'}`}
+          >
+            {unitOptions.map((u) => <option key={u} value={u}>{u}</option>)}
+            {badUnit && !unitOptions.includes(badUnit) && <option value={badUnit}>{`${badUnit} (miscounts)`}</option>}
+          </select>
         </div>
 
         <button
@@ -82,6 +107,12 @@ export default function RecipeLineRow({
           Remove
         </button>
       </div>
+
+      {badUnit && (
+        <p data-testid="line-unit-warning" role="alert" className="mt-2 text-xs text-amber-700">
+          {`${line.name || 'This ingredient'} is counted in ${stockUnit}, so "${badUnit}" would be miscounted. Pick ${unitOptions.join(' or ')}.`}
+        </p>
+      )}
 
       {hasVariants && (
         <div className="mt-3">

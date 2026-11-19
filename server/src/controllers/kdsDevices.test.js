@@ -99,7 +99,7 @@ describe('kds-devices — list + revoke', () => {
     assert.equal(r.kdsDevices, undefined, 'premise: no schema default array');
     const res = await request(app).get('/kds-devices');
     assert.equal(res.status, 200, JSON.stringify(res.body));
-    assert.deepEqual(res.body, { devices: [], total: 0 });
+    assert.deepEqual({ devices: res.body.devices, total: res.body.total }, { devices: [], total: 0 });
   });
 
   test('lists a paired screen and marks it live within the staleness window', async () => {
@@ -230,7 +230,7 @@ describe('kds-devices — mounted through the real app.js', () => {
       .get('/api/v1/restaurants/me/kds-devices')
       .set('Authorization', `Bearer ${ownerToken}`);
     assert.equal(res.status, 200, JSON.stringify(res.body));
-    assert.deepEqual(res.body, { devices: [], total: 0 });
+    assert.deepEqual({ devices: res.body.devices, total: res.body.total }, { devices: [], total: 0 });
   });
 
   test('DELETE /api/v1/restaurants/me/kds-devices/:deviceId is reachable for an owner', async () => {

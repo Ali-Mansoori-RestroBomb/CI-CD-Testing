@@ -50,6 +50,7 @@ import DeliveryAreaSection from './sections/DeliveryAreaSection.jsx';
 import KitchenAbsorbedSection from './sections/KitchenAbsorbedSection.jsx';
 import BrowserPushSection from './sections/BrowserPushSection.jsx';
 import CashRegisterReminderSection from './sections/CashRegisterReminderSection.jsx';
+import CashRegisterAutoCloseSection from './sections/CashRegisterAutoCloseSection.jsx';
 import ActiveSessionsSection from './sections/ActiveSessionsSection.jsx';
 import CurrentPlanSection from './sections/CurrentPlanSection.jsx';
 import WhatsappSection from './sections/WhatsappSection.jsx';
@@ -58,6 +59,7 @@ import KioskSettingsSection from './sections/KioskSettingsSection.jsx';
 import WebAddressSection from './sections/WebAddressSection.jsx';
 import BusinessPageSection from './sections/BusinessPageSection.jsx';
 import KdsScreensSection from './sections/KdsScreensSection.jsx';
+import KitchenDisplaySection from './sections/KitchenDisplaySection.jsx';
 import HrSelfMarkingSection from './sections/HrSelfMarkingSection.jsx';
 
 // ---------------------------------------------------------------------------
@@ -576,6 +578,16 @@ export const SETTINGS_CATEGORIES = [
           <KdsScreensSection restaurant={restaurant} notify={notify} />
         ),
       },
+      {
+        // The ONE place every kitchen-screen behaviour lives (spec 2026-10-07-unified-kds).
+        // Gated like every new section: flags.unifiedKds, Sip & Kush first.
+        id: 'kitchen-display',
+        label: 'Kitchen display',
+        gate: (r) => r?.flags?.unifiedKds === true,
+        render: ({ restaurant, refetch, notify }) => (
+          <KitchenDisplaySection restaurant={restaurant} refetch={refetch} notify={notify} />
+        ),
+      },
     ],
   },
 
@@ -660,6 +672,18 @@ export const SETTINGS_CATEGORIES = [
             save={save}
             refetch={refetch}
             notify={notify}
+          />
+        ),
+      },
+      {
+        id: 'cash-register-auto-close',
+        label: 'Cash register auto-close',
+        gate: (r) => hasPlanFeature(r, 'shiftReports'),
+        render: ({ restaurant, save, refetch }) => (
+          <CashRegisterAutoCloseSection
+            restaurant={restaurant}
+            save={save}
+            refetch={refetch}
           />
         ),
       },

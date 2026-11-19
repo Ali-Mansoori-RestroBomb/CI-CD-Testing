@@ -5,6 +5,7 @@ import Recipe from '../../models/v2/Recipe.js';
 import { coverageFor } from '../../services/v2/recipeCoverage.js';
 import { sizesForScope, ruleTargets } from '../../services/v2/sizeOptions.js';
 import { collectOrderDeltas } from '../../services/v2/orderScopes.js';
+import { canConvertUnit, entryUnitOptions } from '../../utils/unitConvert.js';
 
 /**
  * Same shape as stock.controller.js's. Deliberately duplicated rather than
@@ -68,6 +69,7 @@ export async function listRecipes(req, res, next) {
       ruleTargets(restaurantId),
     ]);
     const nameOf = await matchNames(restaurantId, rules);
+    const ownRule = new Set(rules.filter((r) => r.scope === 'item').map((r) => String(r.match)));
     res.json({
       coverage,
       rules: rules.map((r) => ({
@@ -78,7 +80,10 @@ export async function listRecipes(req, res, next) {
         lineCount: (r.lines || []).length,
         yield: r.yield ?? 1,
       })),
-      targets,
+      targets: {
+        ...targets,
+        dishes: targets.dishes.map((d) => ({ ...d, hasOwnRule: ownRule.has(d.menuItemId) })),
+      },
     });
   } catch (err) { next(err); }
 }
@@ -90,7 +95,22 @@ export async function getRecipe(req, res, next) {
     const rule = await Recipe.findOne({ restaurantId, scope, match: match === '-' ? '' : match }).lean();
 
     const lines = rule?.lines || [];
-    const ids = lines.map((l) => l.ingredientId).filter(Boolean);
+
+    // A dish rule never REPLACES its category's rule — orderScopes.js adds both
+    // on every sale. Hand the editor the category's lines too, so the owner sees
+    // what the dish already takes and adds only the extras, instead of retyping
+    // the shared brownie/tub/cream here (deducted twice) or assuming that adding
+    // a syrup to one bowl wipes the shared lines (it does not).
+    let category = null;
+    if (scope === 'item' && mongoose.isValidObjectId(match)) {
+      const dish = await MenuItem.findOne({ restaurantId, _id: match }).select('category').lean();
+      if (dish?.category) {
+        category = await Recipe.findOne({ restaurantId, scope: 'category', match: dish.category }).lean();
+      }
+    }
+    const categoryLines = category?.lines || [];
+
+    const ids = [...lines, ...categoryLines].map((l) => l.ingredientId).filter(Boolean);
     const ings = ids.length
       ? await IngredientV2.find({ restaurantId, _id: { $in: ids } }).select('name unit').lean()
       : [];
@@ -99,6 +119,15 @@ export async function getRecipe(req, res, next) {
     // The sizes this rule can condition on. `when.variantKey` is compared
     // verbatim at deduction time (orderScopes.js `conditionHolds`), so offer
     // exactly the keys the menu sells — see services/v2/sizeOptions.js.
+    const lineOut = (l) => ({
+      ingredientId: String(l.ingredientId),
+      name: ingById.get(String(l.ingredientId))?.name || 'Deleted ingredient',
+      qty: l.qty,
+      unit: l.unit || ingById.get(String(l.ingredientId))?.unit || '',
+      variants: l.variants || null,
+      when: normaliseWhen(l.when),
+    });
+
     const variantOptions = await sizesForScope(restaurantId, scope, match === '-' ? '' : match);
 
     res.json({
@@ -107,14 +136,10 @@ export async function getRecipe(req, res, next) {
       match: match === '-' ? '' : match,
       yield: rule?.yield ?? 1,
       variantOptions,
-      lines: lines.map((l) => ({
-        ingredientId: String(l.ingredientId),
-        name: ingById.get(String(l.ingredientId))?.name || 'Deleted ingredient',
-        qty: l.qty,
-        unit: l.unit || ingById.get(String(l.ingredientId))?.unit || '',
-        variants: l.variants || null,
-        when: normaliseWhen(l.when),
-      })),
+      lines: lines.map(lineOut),
+      fromCategory: categoryLines.length
+        ? { name: category.match, lines: categoryLines.map(lineOut) }
+        : null,
     });
   } catch (err) { next(err); }
 }
@@ -189,11 +214,24 @@ export async function saveRecipe(req, res, next) {
     }
 
     const ids = incoming.map((l) => l.ingredientId);
-    const owned = await IngredientV2.find({ restaurantId, _id: { $in: ids } }).select('_id unit').lean();
+    const owned = await IngredientV2.find({ restaurantId, _id: { $in: ids } }).select('_id name unit').lean();
     if (owned.length !== new Set(ids.map(String)).size) {
       return bad(res, 'One of those ingredients does not belong to this outlet');
     }
     const unitById = new Map(owned.map((i) => [String(i._id), i.unit]));
+
+    // A line unit the converter cannot turn into the ingredient's stock unit is
+    // counted at factor 1 by every deduction path (toBaseQuantity) — "500 g" of a
+    // piece ingredient takes out 500 pieces, "1 kg" of a g ingredient takes out
+    // 1 g — with nothing but a console.warn. Refuse it here, where the owner can
+    // still fix it, rather than store a rule that miscounts every sale.
+    const ingById = new Map(owned.map((i) => [String(i._id), i]));
+    for (const l of incoming) {
+      const ing = ingById.get(String(l.ingredientId));
+      if (!canConvertUnit(l.unit, ing.unit)) {
+        return bad(res, `${ing.name} is counted in ${ing.unit}, so a line in "${String(l.unit).trim()}" would be miscounted. Use ${entryUnitOptions(ing.unit).join(' or ')}.`);
+      }
+    }
 
     const lines = incoming.map((l) => ({
       ingredientId: new mongoose.Types.ObjectId(l.ingredientId),

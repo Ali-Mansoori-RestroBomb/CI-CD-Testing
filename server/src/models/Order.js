@@ -154,6 +154,16 @@ const OrderSchema = new Schema(
      *   online     — aggregator / online-direct.
      */
     intake: { type: String, enum: ['pos', 'self_qr', 'kiosk', 'qr_dinein', 'online'], default: 'pos' },
+    /** Customer-app location check (flags.pwaGeofence). Absent when the check did not
+     *  run. 'no_location' = the phone shared no position: staff should check the table. */
+    locationCheck: {
+      type: new Schema({
+        verdict: { type: String, enum: ['ok', 'no_location'] },
+        distanceMeters: { type: Number },
+        accuracy: { type: Number },
+      }, { _id: false }),
+      default: undefined,
+    },
     tableId: { type: Schema.Types.ObjectId, ref: 'Table' },
     tableNumber: { type: Number },
     /**
@@ -325,6 +335,13 @@ const OrderSchema = new Schema(
       failedAt: { type: Date },
       failureReason: { type: String },
       attempts: { type: Number, default: 0 },
+      /**
+       * sha256 of the one-time token create-order hands the device that started this
+       * payment (kiosk / counter QR). /payments/abandon requires the token, so only that
+       * device can give up on the payment. Never selected by default — no order read
+       * may carry it.
+       */
+      clientTokenHash: { type: String, select: false },
       /** Split-tender lines copied from the session settle. Mirrors TableSession.payment.split. */
       split: {
         type: [{
@@ -397,6 +414,15 @@ const OrderSchema = new Schema(
             name: { type: String },
             quantity: { type: Number },
             variantLabel: { type: String },
+            /**
+             * The KEY, not just the label. printableVariant decides whether a
+             * variant prints by key (AC / non_ac are a seating zone and must
+             * never reach a ticket); a snapshot carrying only the label makes
+             * that undecidable. This schema is strict, so leaving it out
+             * stripped the key on save and every REPRINT — which replays this
+             * snapshot, not order.items — printed "AC" again.
+             */
+            variantKey: { type: String },
             modifiers: [String],
             specialInstructions: { type: String },
             stationName: { type: String },

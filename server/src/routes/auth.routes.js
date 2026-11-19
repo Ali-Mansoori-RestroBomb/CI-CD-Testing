@@ -1,7 +1,7 @@
 import express from 'express';
 import rateLimit from 'express-rate-limit';
 import * as authController from '../controllers/auth.controller.js';
-import { authenticate } from '../middleware/auth.middleware.js';
+import { authenticate, requireOwner } from '../middleware/auth.middleware.js';
 
 /**
  * Off against the dev database only.
@@ -46,6 +46,7 @@ router.post('/register', (req, res) =>
 router.post('/login', loginLimiter, authController.login);
 router.post('/forgot-password', otpLimiter, authController.requestPasswordReset);
 router.post('/reset-password', otpLimiter, authController.resetPasswordWithOtp);
+router.post('/owner/set-password', ...requireOwner, authController.setOwnerPassword);
 router.post('/superadmin/login', authController.superadminLogin);
 router.post('/kitchen/login', authController.kitchenLogin);
 router.get('/me', authenticate, authController.getMe);

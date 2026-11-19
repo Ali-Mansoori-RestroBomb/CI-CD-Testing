@@ -7,7 +7,7 @@
  * - renders the QR (from `qrValue`) + amount
  * - counts down from `timeoutSeconds`, calling `onFallback()` at 0
  * - calls `onPaid()` the moment `isPaid` becomes true
- * - offers a "Cancel / pay at counter" control that also calls `onFallback()`
+ * - offers a give-up control (`fallbackLabel`) that also calls `onFallback()`
  *
  * No `qrcode.react` dependency is present in this app, so the QR is a plain
  * placeholder box carrying the raw `qrValue` payload.
@@ -20,7 +20,7 @@ function formatCountdown(seconds) {
   return `${mins}:${String(secs).padStart(2, '0')}`;
 }
 
-export default function SelfPayQr({ qrDataUrl, qrValue, amount, timeoutSeconds, isPaid, onPaid, onFallback }) {
+export default function SelfPayQr({ qrDataUrl, qrValue, amount, timeoutSeconds, isPaid, onPaid, onFallback, fallbackLabel = 'Cancel / pay at counter instead' }) {
   const [secondsLeft, setSecondsLeft] = useState(timeoutSeconds);
   const settledRef = useRef(false);
 
@@ -89,7 +89,7 @@ export default function SelfPayQr({ qrDataUrl, qrValue, amount, timeoutSeconds, 
         onClick={handleFallback}
         className="rounded-xl px-6 py-3 text-sm font-semibold text-gray-500 underline"
       >
-        Cancel / pay at counter instead
+        {fallbackLabel}
       </button>
     </div>
   );

@@ -36,6 +36,42 @@ export function recoveryFor({ grossBeforeRecovery, advanceOutstanding, overRecov
 }
 
 /**
+ * Which Ops penalties this pay can carry, and how much they come to.
+ *
+ * PURE and exported for the same reason as `recoveryFor`: the draft previews
+ * it and approval (payrollLedger.service.js) re-runs it fresh, under the lease,
+ * against rows that may have been voided or settled in between.
+ *
+ * Eligible: `penalty`, approved, not voided, not settled by hand, not already
+ * claimed by a pay run. Oldest `occurredAt` first, `_id` breaking ties. Whole
+ * rows only, and it STOPS at the first row that does not fit — oldest first
+ * means oldest first; skipping ahead to a smaller, newer penalty would settle
+ * them out of order and leave the oldest debt riding for ever. Whatever does
+ * not fit stays unsettled for the next run, so `totalPaise` never exceeds
+ * `availablePaise` and net pay can never go below zero.
+ *
+ * Amounts are rupees snapped to paise (`toPaise`), like everywhere else here.
+ */
+export function penaltiesThatFit(rows, availablePaise) {
+  const available = Number.isFinite(availablePaise) ? toPaise(Math.max(0, availablePaise)) : 0;
+  const eligible = (rows || [])
+    .filter((r) => r.kind === 'penalty' && r.approval?.status === 'approved' && !r.voided?.isVoided
+      && r.settledAt == null && r.payRunId == null)
+    .sort((a, b) => (new Date(a.occurredAt).getTime() - new Date(b.occurredAt).getTime())
+      || String(a._id).localeCompare(String(b._id)));
+
+  const ids = [];
+  let totalPaise = 0;
+  for (const r of eligible) {
+    const next = toPaise(totalPaise + r.amount);
+    if (next > available) break;
+    ids.push(r._id);
+    totalPaise = next;
+  }
+  return { ids, totalPaise };
+}
+
+/**
  * A run's totals, over the lines it COMMITS — a held line (blocked at
  * approval, waiting for its blocker to be fixed) is a preview, not money the
  * run has agreed to move, so it is left out. On a draft no line is held and
@@ -52,6 +88,9 @@ export function totalsFor(lines) {
     deductions: sum((l) => l.deductions.reduce((s, d) => s + d.amount, 0)),
     incentives: sum((l) => l.earnings.incentives),
     advanceRecovered: sum((l) => l.advanceRecovered),
+    // "Ops penalties" — deducted AFTER recovery, so deliberately not part of
+    // `deductions` (which `grossBeforeRecovery` is already net of).
+    penalties: sum((l) => l.penaltyDeducted || 0),
     netPay: sum((l) => l.netPay),
     headcount: counted.length,
   };
@@ -298,6 +337,9 @@ export async function buildDraft({ restaurantId, period, rules: rawRules }) {
     const recovery = recoveryFor({
       grossBeforeRecovery: computed.gross, advanceOutstanding, overRecovered, rules,
     });
+    // Ops penalties come out of what is left AFTER advance recovery (and after
+    // any over-recovery is returned) — never below zero.
+    const penalties = penaltiesThatFit(rows, recovery.netPay);
 
     lines.push({
       staffId: employment.staffId,
@@ -312,6 +354,9 @@ export async function buildDraft({ restaurantId, period, rules: rawRules }) {
       deductions: computed.deductions,
       grossBeforeRecovery: computed.gross,
       ...recovery,
+      penaltyDeducted: penalties.totalPaise,
+      penaltyAdjustmentIds: penalties.ids,
+      netPay: toPaise(Math.max(0, recovery.netPay - penalties.totalPaise)),
       adjustmentIds: incentiveRows.map((r) => r._id),
       payable: computed.payable,
       blockers: computed.blockers.map((b) => ({ date: b.date ?? null, reason: b.reason })),

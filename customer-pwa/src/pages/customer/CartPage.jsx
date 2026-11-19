@@ -5,7 +5,9 @@ import { getUpsellCheckoutSuggestions, trackUpsell, getComboProgress, validateOf
 import ComboProgressBanner from '../../components/menu/ComboProgressBanner.jsx';
 import { getItemBadge } from '../../components/menu/UpsellCard.jsx';
 import { isValidPhone } from '../../utils/phone.js';
+import { customerCaptureRequired, missingCustomerDetails } from '../../utils/customerCapture.js';
 import ServingArrangement from '../../components/cart/ServingArrangement.jsx';
+import OrderConfirmSheet, { orderDestination } from '../../components/cart/OrderConfirmSheet.jsx';
 
 function PencilIcon({ className = 'h-4 w-4' }) {
   return (
@@ -72,7 +74,11 @@ export default function CartPage() {
   const [promoValidating, setPromoValidating] = useState(false);
   const [promoError, setPromoError] = useState('');
   const [validatedDiscount, setValidatedDiscount] = useState(null); // { label, discountAmount }
-  const [customerSectionOpen, setCustomerSectionOpen] = useState(!customerName && !customerPhone);
+  /** settings.pwaCustomerCapture === 'mandatory' — no name/number, no order. */
+  const captureRequired = customerCaptureRequired(menu?.settings);
+  const [customerSectionOpen, setCustomerSectionOpen] = useState(
+    captureRequired || (!customerName && !customerPhone)
+  );
   const [checkoutSuggestions, setCheckoutSuggestions] = useState([]);
   const [comboProgress, setComboProgress] = useState([]);
   const [showContinueWithoutComboModal, setShowContinueWithoutComboModal] = useState(false);
@@ -224,6 +230,14 @@ export default function CartPage() {
   };
 
   const displayTotal = orderType === 'delivery' ? total : subtotal;
+
+  // flags.pwaOrderConfirm (9 Teas #14): "Place order" first shows a confirmation
+  // sheet; the order is only sent from its "Confirm order". `confirmFor` holds the
+  // options the place call will carry (e.g. placeWithoutOffer from the combo prompt).
+  const confirmOn = menu?.settings?.pwaOrderConfirm === true;
+  const [confirmFor, setConfirmFor] = useState(null);
+  const placeNow = (options) => (options ? handlePlaceOrder(undefined, undefined, options) : handlePlaceOrder());
+  const requestPlace = (options) => (confirmOn ? setConfirmFor(options || {}) : placeNow(options));
 
   if (cart.length === 0) {
     return (
@@ -664,12 +678,14 @@ export default function CartPage() {
               onClick={() => setCustomerSectionOpen((o) => !o)}
               className="flex w-full items-center justify-between px-4 py-3 text-left text-sm font-medium text-gray-700 hover:bg-gray-50"
             >
-              <span>Your details</span>
+              <span>Your details{captureRequired ? ' · required' : ''}</span>
               <span className="text-gray-400">{customerSectionOpen ? '▼' : '▶'}</span>
             </button>
             {customerSectionOpen && (
               <div className="border-t border-gray-100 px-4 pb-4 pt-2">
-                <label className="mb-1 block text-xs font-medium text-gray-600">Name</label>
+                <label className="mb-1 block text-xs font-medium text-gray-600">
+                  Name{captureRequired ? ' *' : ''}
+                </label>
                 <input
                   type="text"
                   placeholder="Name"
@@ -677,7 +693,9 @@ export default function CartPage() {
                   onChange={(e) => setCustomerName(e.target.value)}
                   className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
                 />
-                <label className="mb-1 mt-2 block text-xs font-medium text-gray-600">Phone</label>
+                <label className="mb-1 mt-2 block text-xs font-medium text-gray-600">
+                  Phone{captureRequired ? ' *' : ''}
+                </label>
                 <input
                   type="tel"
                   placeholder="Phone"
@@ -833,10 +851,24 @@ export default function CartPage() {
                     setError('Enter a valid 10-digit mobile number.');
                     return;
                   }
+                  // Mandatory capture. A delivery order already carries its own
+                  // number, so that one counts — the point is that SOME number
+                  // reaches the counter, not which field it was typed into.
+                  const missingDetails = missingCustomerDetails({
+                    required: captureRequired,
+                    name: customerName,
+                    phone: customerPhone?.trim() ? customerPhone : deliveryPhone,
+                    isValidPhone,
+                  });
+                  if (missingDetails) {
+                    setError(missingDetails.message);
+                    setCustomerSectionOpen(true);
+                    return;
+                  }
                   if (incompleteCombo) {
                     setShowContinueWithoutComboModal(true);
                   } else {
-                    handlePlaceOrder();
+                    requestPlace();
                   }
                 }}
                 disabled={!canPlaceDelivery || placing}
@@ -848,6 +880,21 @@ export default function CartPage() {
           })()}
         </div>
       </div>
+
+      {confirmFor && (
+        <OrderConfirmSheet
+          lines={cart}
+          noteFor={(line) => instructions[line.menuItemId?.toString?.() ?? line.menuItemId] ?? line.instructions ?? ''}
+          destination={orderDestination({ orderType, tableInfo, isCounter, isTakeaway })}
+          total={displayTotal}
+          onBack={() => setConfirmFor(null)}
+          onConfirm={() => {
+            const opts = confirmFor;
+            setConfirmFor(null);
+            placeNow(opts?.placeWithoutOffer ? opts : undefined);
+          }}
+        />
+      )}
 
       {showContinueWithoutComboModal && incompleteCombo && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-4 safe-area-inset-bottom sm:items-center sm:p-0" role="dialog" aria-modal="true" aria-labelledby="continue-without-combo-title">
@@ -871,7 +918,7 @@ export default function CartPage() {
                 type="button"
                 onClick={() => {
                   setShowContinueWithoutComboModal(false);
-                  handlePlaceOrder(undefined, undefined, { placeWithoutOffer: true });
+                  requestPlace({ placeWithoutOffer: true });
                 }}
                 disabled={placing}
                 className="flex-1 rounded-xl bg-primary-600 px-4 py-3 text-sm font-semibold text-white hover:bg-primary-700 disabled:opacity-60"

@@ -8,10 +8,12 @@ import { GROUP_MEMBER_ROLE } from '../middleware/groupPermissions.middleware.js'
 import CustomRole from '../models/CustomRole.js';
 import AuditLog from '../models/AuditLog.js';
 import { slugify, ensureUniqueSlug } from '../utils/slug.js';
-import { hashPassword, comparePassword, signToken, generateOtp, DEFAULT_JWT_EXPIRY_MS } from '../services/auth.service.js';
+import { hashPassword, comparePassword, signToken, generateOtp, DEFAULT_JWT_EXPIRY_MS, expiryToMs } from '../services/auth.service.js';
 import { isEmailConfigured, sendPasswordResetOtp } from '../services/email.service.js';
 import { applySegmentTemplate } from '../config/plans.js';
 import { normalizePhoneForLookup } from '../models/Customer.js';
+import { normalizePhone } from '../utils/phone.js';
+import { ownerEmailRegexExact } from '../utils/ownerEmail.js';
 import { UAParser } from 'ua-parser-js';
 import Session from '../models/Session.js';
 import { setAuthCookie, AUTH_COOKIE, CMS_AUTH_COOKIE } from '../services/cookieAuth.js';
@@ -26,13 +28,6 @@ const DUMMY_HASH = '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy
 
 /** Shape-check for an id arriving from the client, before it reaches a query. */
 const OBJECT_ID_RE = /^[a-f\d]{24}$/i;
-
-/** Case-insensitive exact match for owner email (stored casing may vary). */
-function ownerEmailRegexExact(emailRaw) {
-  const trimmed = String(emailRaw).trim();
-  const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`^${escaped}$`, 'i');
-}
 
 function ownerOnboardingPhaseDoc(doc) {
   if (!doc?.onboarding?.phase) return 'live';
@@ -183,6 +178,12 @@ export async function register(req, res, next) {
 // accountant's chip silently fell back to 'owner'. The token itself is always
 // issued from staff.role in the DB, so this only affects the hint — but a list
 // that disagrees with the UI is a trap for the next person.
+// The staff phone app keeps a person signed in for a month (spec 2026-10-23) —
+// a counter tablet re-login every 24h is tolerable, a phone one is not. Only
+// `client: 'staff_app'` gets it; the dashboard keeps DEFAULT_JWT_EXPIRY.
+const STAFF_APP_JWT_EXPIRY = '30d';
+const STAFF_APP_REFUSAL = 'This app is for team members — use the dashboard';
+
 const RESTAURANT_ROLES = ['owner', 'manager', 'supervisor', 'kitchen', 'cashier', 'captain', 'accountant'];
 
 /**
@@ -210,6 +211,7 @@ export async function login(req, res, next) {
     if (!email || !password) {
       return res.status(400).json({ error: 'Email and password required' });
     }
+    const isStaffApp = req.body.client === 'staff_app';
     const roleHint = requestedRole && RESTAURANT_ROLES.includes(requestedRole) ? requestedRole : 'owner';
 
     // One field, either identity. The chip is a hint about which tab the user
@@ -221,7 +223,11 @@ export async function login(req, res, next) {
     if (restaurant) {
       ownerMatch = await comparePassword(password, restaurant.owner?.passwordHash || DUMMY_HASH);
     } else {
-      const phoneNorm = normalizePhoneForLookup(email);
+      // Strips +91 / leading 0 so a formatted number finds the 10-digit stored one
+      // (utils/phone.js). Customer.normalizePhoneForLookup is digits-only — NOT the
+      // same function — and is kept as an alternative for rows stored that way.
+      const phoneNorm = normalizePhone(email);
+      const phoneDigits = normalizePhoneForLookup(email);
       if (phoneNorm) {
         // A phone is NOT unique across restaurants — owners of two branches
         // share one number, and prod has three such groups (9 Teas Cafe and
@@ -230,7 +236,7 @@ export async function login(req, res, next) {
         // had happened. Check every candidate and refuse when more than one
         // answers to the password, exactly as the staff path does.
         const candidates = await Restaurant.find({
-          $or: [{ 'owner.phone': phoneNorm }, { 'owner.phone': email.trim() }],
+          $or: [{ 'owner.phone': phoneNorm }, { 'owner.phone': phoneDigits }, { 'owner.phone': email.trim() }],
         }).limit(10);
         const matches = [];
         for (const c of candidates) {
@@ -247,6 +253,8 @@ export async function login(req, res, next) {
       }
     }
     if (restaurant && ownerMatch) {
+      // Refused AFTER the password matched, so the copy is not an account oracle.
+      if (isStaffApp) return res.status(403).json({ error: STAFF_APP_REFUSAL });
       // The chip is a hint, not a gate. Staff have been issued their token from
       // the DB role for a while — and the screen says as much — but an owner who
       // left the tab on "Manager" was still turned away, so the promise on the
@@ -263,6 +271,12 @@ export async function login(req, res, next) {
           { _id: restaurant._id },
           { $set: { ownerLastLoginAt: new Date() } }
         ).catch(() => {});
+        // First owner sign-in, stamped once — drives the admin's "Owner signed in".
+        // Awaited (one indexed write) so the stamp is deterministic.
+        await Restaurant.updateOne(
+          { _id: restaurant._id, 'onboarding.firstOwnerLoginAt': { $exists: false } },
+          { $set: { 'onboarding.firstOwnerLoginAt': new Date() } }
+        );
       }
       await createSession(token, restaurant._id, 'Restaurant', restaurant._id, req);
       setAuthCookie(res, AUTH_COOKIE, token, DEFAULT_JWT_EXPIRY_MS);
@@ -274,6 +288,11 @@ export async function login(req, res, next) {
           role: 'owner',
         },
         onboardingPhase: ownerOnboardingPhaseDoc(restaurant),
+        // An admin generated this password and has seen it. Skippable; asked
+        // again on every login until changed.
+        mustChangePassword: restaurant.owner?.mustChangePassword === true,
+        quickOnboardingPending: restaurant.onboarding?.source === 'admin_quick'
+          && restaurant.onboarding?.phase === 'menu',
       });
     }
 
@@ -315,6 +334,7 @@ export async function login(req, res, next) {
       if (member && (await comparePassword(password, member.passwordHash))) {
         const chain = await RestaurantGroup.findById(member.groupId).select('isActive').lean();
         if (!chain || chain.isActive === false) return res.status(403).json({ error: 'Account deactivated.' });
+        if (isStaffApp) return res.status(403).json({ error: STAFF_APP_REFUSAL });
         const claims = buildGroupMemberToken(member);
         const token = signToken(claims);
         await createSession(token, member._id, 'RestaurantGroup', null, req);
@@ -379,9 +399,13 @@ export async function login(req, res, next) {
       // sessions, so a narrowed member is re-issued a token on next sign-in
       // rather than keeping stale access.
       modulePerms,
-    });
+      // Scopes the 30-day app token to the staff app's own routes (Ruling R29,
+      // `authenticate`): a token lifted off a phone must not be a month-long
+      // dashboard login.
+      ...(isStaffApp ? { app: 'staff' } : {}),
+    }, isStaffApp ? STAFF_APP_JWT_EXPIRY : undefined);
     await createSession(token, staff._id, 'Staff', staff.restaurantId, req);
-    setAuthCookie(res, AUTH_COOKIE, token, DEFAULT_JWT_EXPIRY_MS);
+    setAuthCookie(res, AUTH_COOKIE, token, isStaffApp ? expiryToMs(STAFF_APP_JWT_EXPIRY) : DEFAULT_JWT_EXPIRY_MS);
     return res.json({
       user: {
         id: staff._id,
@@ -478,6 +502,9 @@ async function adminLogin(req, res, next, { gate, backfillPermissions, cookieNam
       timestamp: new Date(),
     }).catch(() => {});
 
+    const permissions = admin.role === 'root'
+      ? ['dashboard', 'leads', 'restaurants', 'complaints', 'alerts', 'support_queue', 'payments', 'revenue', 'admin_management', 'onboarding', 'support_chat']
+      : (admin.permissions || []);
     const token = signToken(
       {
         id: admin._id.toString(),
@@ -488,9 +515,7 @@ async function adminLogin(req, res, next, { gate, backfillPermissions, cookieNam
         // platform audit row has silently shown an email address instead.
         displayName: admin.displayName || admin.username,
         role: admin.role,
-        permissions: admin.role === 'root'
-          ? ['dashboard', 'leads', 'restaurants', 'complaints', 'alerts', 'support_queue', 'payments', 'revenue', 'admin_management']
-          : (admin.permissions || []),
+        permissions,
       },
       '8h'
     );
@@ -503,6 +528,9 @@ async function adminLogin(req, res, next, { gate, backfillPermissions, cookieNam
         email: admin.email,
         displayName: admin.displayName,
         role: admin.role,
+        // The dashboard stores this object as the user; its sidebar and route
+        // guard read `permissions` from it. Same value the token carries.
+        permissions,
       },
       mustChangePassword: admin.mustChangePassword === true,
     });
@@ -729,4 +757,54 @@ export async function getSocketToken(req, res) {
 
 export async function kitchenLogin(req, res) {
   res.status(501).json({ error: 'Kitchen login in Phase 2' });
+}
+
+/**
+ * POST /auth/owner/set-password — owner replaces an admin-generated password; may add an email.
+ *
+ * Without a current password this is only allowed while `owner.mustChangePassword`
+ * is true (the admin-issued password the owner has not replaced yet). After that a
+ * signed-in counter tablet or a stolen cookie must not be able to lock the real
+ * owner out, so the current password is required — same rule as changeAdminPassword.
+ */
+export async function setOwnerPassword(req, res, next) {
+  try {
+    const { newPassword, email, currentPassword } = req.body || {};
+    if (typeof newPassword !== 'string' || newPassword.length < 8) {
+      return res.status(400).json({ error: 'Password must be at least 8 characters' });
+    }
+    const owner = await Restaurant.findById(req.user.restaurantId)
+      .select('owner.mustChangePassword owner.passwordHash')
+      .lean();
+    if (!owner) return res.status(404).json({ error: 'Restaurant not found' });
+    if (owner.owner?.mustChangePassword !== true) {
+      if (typeof currentPassword !== 'string' || !currentPassword) {
+        return res.status(400).json({ error: 'currentPassword required' });
+      }
+      const match = await comparePassword(currentPassword, owner.owner?.passwordHash || DUMMY_HASH);
+      if (!match) return res.status(401).json({ error: 'Current password incorrect' });
+    }
+    const set = {
+      'owner.passwordHash': await hashPassword(newPassword),
+      'owner.mustChangePassword': false,
+    };
+    const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+    if (cleanEmail) {
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) return res.status(400).json({ error: 'Email looks wrong' });
+      const taken = await Restaurant.exists({ 'owner.email': ownerEmailRegexExact(cleanEmail), _id: { $ne: req.user.restaurantId } });
+      if (taken) return res.status(409).json({ error: 'Email already registered' });
+      set['owner.email'] = cleanEmail;
+    }
+    // Conditional on what was checked above, so a concurrent change between the
+    // read and this write cannot be skipped past (flag cleared, or hash replaced).
+    const guard = owner.owner?.mustChangePassword === true
+      ? { 'owner.mustChangePassword': true }
+      : { 'owner.passwordHash': owner.owner?.passwordHash };
+    const r = await Restaurant.updateOne({ _id: req.user.restaurantId, ...guard }, { $set: set });
+    if (!r.matchedCount) return res.status(409).json({ error: 'Password was changed meanwhile. Please try again.' });
+    res.json({ ok: true });
+  } catch (err) {
+    if (err?.code === 11000) return res.status(409).json({ error: 'Email already registered' });
+    next(err);
+  }
 }

@@ -331,3 +331,27 @@ describe('CartPage place-order button when restaurant is closed', () => {
     expect(screen.getByText(/only the person who started the group/i)).toBeInTheDocument();
   });
 });
+
+// Instant onboarding: a store goes live before its menu exists. MenuTab is the
+// routed menu for dine-in, delivery and counter (SessionRoutes.jsx) — the gate
+// once lived only in the unrouted MenuPage.jsx, so diners saw an empty shell.
+describe('MenuTab day-zero store (menuPending)', () => {
+  it('shows "Menu coming soon" instead of the empty menu', () => {
+    ctxModule.__setCtx(buildMenuCtx({
+      restaurantName: 'Walk Cafe',
+      menu: { items: [], segment: null, isOpen: true, opensAt: null, menuPending: true, restaurantName: 'Walk Cafe' },
+    }));
+    render(<MemoryRouter><MenuTab /></MemoryRouter>);
+    expect(screen.getByText(/menu coming soon/i)).toBeInTheDocument();
+    expect(screen.getByText('Walk Cafe')).toBeInTheDocument();
+    expect(screen.getByText(/order with staff/i)).toBeInTheDocument();
+  });
+
+  it('renders the normal menu once items exist', () => {
+    ctxModule.__setCtx(buildMenuCtx({
+      menu: { items: [], segment: 'restro', isOpen: true, opensAt: null, menuPending: false },
+    }));
+    render(<MemoryRouter><MenuTab /></MemoryRouter>);
+    expect(screen.queryByText(/menu coming soon/i)).toBeNull();
+  });
+});

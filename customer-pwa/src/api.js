@@ -266,6 +266,18 @@ export function createPaymentOrder(restaurantId, { orderId, sessionId, amount })
     .then((r) => r.data);
 }
 
+/**
+ * Kiosk / counter-QR customer gave up paying: the server switches the order to
+ * pay-at-counter ('counter') or cancels it ('cancel') — or answers 'paid' when the
+ * payment landed after all. `clientToken` (create-order's one-time token) proves the caller
+ * is the device that started the payment.
+ */
+export function abandonSelfPay(restaurantId, orderId, action, clientToken) {
+  return api
+    .post(`/public/restaurants/${restaurantId}/payments/abandon`, { orderId, action, clientToken })
+    .then((r) => r.data);
+}
+
 export function verifyPayment(restaurantId, payload) {
   return api
     .post(`/public/restaurants/${restaurantId}/payments/verify`, payload)
@@ -286,14 +298,17 @@ export function getUpsellPairings(restaurantId, itemId, surface = 'pwa') {
 }
 
 /** Fire-and-forget upsell tracking for analytics. */
+// Returns the (never-rejecting) promise: callers chain .catch() on it, and the
+// item sheet's size nudge crashed on `undefined.catch` when this returned nothing.
 export function trackUpsell(restaurantId, { type, triggerItemId, suggestedItemId, source = 'pairing' }) {
-  api
+  return api
     .post(`/public/restaurants/${restaurantId}/upsell/track`, {
       type,
       triggerItemId: triggerItemId || undefined,
       suggestedItemId: suggestedItemId || undefined,
       source: ['pairing', 'checkout_upsell', 'size_nudge', 'waiter'].includes(source) ? source : 'pairing',
     })
+    .then(() => undefined)
     .catch(() => {});
 }
 

@@ -62,8 +62,11 @@ export default function AlertsPage() {
   const navigate = useNavigate();
 
   const fetchAlerts = () => {
-    api.get('/superadmin/alerts')
-      .then(({ data }) => setAlerts(data))
+    // limit: 200 mirrors the page's old hardcoded cap. Alerts is a small live triage queue
+    // (split into Critical/Warning sections client-side, not a browsable history), so there's
+    // no Prev/Next here — see task-12-report.md for why that's an intentional omission.
+    api.get('/superadmin/alerts', { params: { limit: 200 } })
+      .then(({ data }) => setAlerts(data.items))
       .catch(() => {})
       .finally(() => setLoading(false));
   };

@@ -10,7 +10,14 @@ const WhatsappIcon = ({ className }) => (
 );
 
 const money = (n) => `₹${(Number(n) || 0).toLocaleString('en-IN')}`;
-const dateStr = (d) => { try { return new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }); } catch { return ''; } };
+// A 'YYYY-MM-DD' business date is a calendar day, not an instant: format it in UTC so the
+// browser's timezone can't shift it. Anything else (older responses) is an instant.
+const dateStr = (d) => {
+  try {
+    const ymd = typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d);
+    return new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', ...(ymd ? { timeZone: 'UTC' } : {}) });
+  } catch { return ''; }
+};
 
 // Escape owner-entered strings (ingredient/vendor/category names) before they enter the
 // HTML string — this feeds innerHTML + a print window, so untrusted text must be neutralised.
@@ -29,8 +36,15 @@ function reportHtml(r) {
     g.items.map((i) => `<tr><td>${esc(i.name)}${i.qty ? ` <span class="q">${esc(i.qty)} ${esc(i.unit || '')}</span>` : ''}${modeTag(i.mode)}</td><td class="amt">${money(i.amount)}</td></tr>`).join('')
   )).join('');
   const puRows = (r.personalUse?.items || []).map((i) => row(`${esc(i.name)}${modeTag(i.mode)}`, money(i.amount))).join('');
+  const spRows = (r.supplierPayments || []).map((p) => row(
+    `${esc(p.name)}${modeTag(p.mode)}${p.fromReserve ? ' <span class="q">(from reserve)</span>' : ''}`,
+    money(p.amount),
+  )).join('');
   const c = r.cash || {};
   const d = r.digital || {};
+  // Envelope on (the server sends envelopeDeposited/envelopeBalance only then): the
+  // counted-minus-float amount goes into the envelope, not straight to the bank.
+  const envelopeOn = c.envelopeBalance != null || c.envelopeDeposited != null;
   const inc = r.internal || { total: { count: 0, cost: 0, menu: 0 }, byReason: [], byStaff: [], byDish: [], lines: [] };
   // One ledger grouped by give-away ticket: the header row says WHO gave it away and WHY, the
   // rows beneath say WHAT. The old by-dish / by-staff / by-reason tables each answered one axis
@@ -98,6 +112,7 @@ function reportHtml(r) {
             ${row('+ Deposits', money(c.deposits))}
             ${row('− Expenses', money(c.expenses))}
             ${row('− Personal use', money(c.personalUse))}
+            ${c.supplierPayments > 0 ? row('− Paid to suppliers', money(c.supplierPayments)) : ''}
             ${c.discounts ? row('<span class="q">Discounts given (in sales, not deducted)</span>', `<span class="q">${money(c.discounts)}</span>`) : ''}
             ${row('<b>Total</b>', `<b>${money(c.cashInHand)}</b>`, 'tot')}
             ${row('Cash in hand', c.cashInDrawer != null ? money(c.cashInDrawer) : '—')}
@@ -105,11 +120,17 @@ function reportHtml(r) {
             ${row('Excess cash', c.variance != null ? money(c.variance > 0 ? c.variance : 0) : '—')}
             ${r.extendedReport ? (
               row('Drawer (float kept for tomorrow)', c.retainedFloat != null ? money(c.retainedFloat) : '—')
-              + row('<b>Cash to bank</b>', c.cashToBank != null ? `<b>${money(c.cashToBank)}</b>` : '—', 'tot')
+              + row(`<b>${envelopeOn ? 'Cash to envelope (this close)' : 'Cash to bank'}</b>`, c.cashToBank != null ? `<b>${money(c.cashToBank)}</b>` : '—', 'tot')
             ) : ''}
+            ${c.envelopeDeposited > 0 ? row('Deposited to bank', money(c.envelopeDeposited)) : ''}
+            ${c.envelopeBalance != null ? row('Envelope balance (now)', money(c.envelopeBalance)) : ''}
           </tbody>
         </table>
-        ${(d.salesIn || d.expenses || d.withdrawals) ? `<table>
+        ${spRows ? `<table>
+          <thead><tr><th colspan="2">Supplier payments</th></tr></thead>
+          <tbody>${spRows}</tbody>
+        </table>` : ''}
+        ${(d.salesIn || d.expenses || d.withdrawals || d.supplierPayments) ? `<table>
           <thead><tr><th colspan="2">Digital (UPI / Card)</th></tr></thead>
           <tbody>
             ${row('UPI collected', money(d.upiSales))}
@@ -118,6 +139,7 @@ function reportHtml(r) {
             ${row('<b>Digital collected</b>', `<b>${money(d.salesIn)}</b>`)}
             ${row('− Digital expenses', money(d.expenses))}
             ${row('− Digital withdrawals', money(d.withdrawals))}
+            ${d.supplierPayments > 0 ? row('− Paid to suppliers (digital)', money(d.supplierPayments)) : ''}
             ${row('<b>Net to bank</b>', `<b>${money(d.netToBank)}</b>`, 'tot')}
           </tbody>
         </table>` : ''}

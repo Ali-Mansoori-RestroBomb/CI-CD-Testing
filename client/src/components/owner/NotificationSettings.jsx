@@ -43,6 +43,10 @@ const DEFAULT_TYPE = {
   volume: 0.7,
   tone: 'rising',
   reAlertMinutes: null,
+  // Keep ringing until someone marks it read, instead of one short tone. Off by
+  // default: right for a counter that would otherwise miss an order, and
+  // intolerable for a store that would not.
+  ring: false,
 };
 
 // ---------------------------------------------------------------------------
@@ -128,7 +132,7 @@ function TypeRow({ typeKey, row, onChange }) {
 
       {/* Controls grid */}
       <div className={`grid gap-x-4 gap-y-3 ${row.enabled ? '' : 'pointer-events-none opacity-40'}`}
-           style={{ gridTemplateColumns: 'auto 1fr auto auto auto' }}>
+           style={{ gridTemplateColumns: 'auto auto 1fr auto auto auto' }}>
 
         {/* Sound toggle */}
         <div className="flex items-center gap-1.5">
@@ -142,6 +146,17 @@ function TypeRow({ typeKey, row, onChange }) {
             onChange={(e) => onChange({ sound: e.target.checked })}
             label={`Sound for ${label}`}
           />
+        </div>
+
+        {/* Ring until answered */}
+        <div className="flex items-center gap-1.5">
+          <TogglePill
+            id={`${rowId}-ring`}
+            checked={row.ring === true}
+            onChange={(e) => onChange({ ring: e.target.checked })}
+            label={`Ring until answered for ${label}`}
+          />
+          <span className="text-xs text-slate-500 whitespace-nowrap">Ring till answered</span>
         </div>
 
         {/* Volume slider */}

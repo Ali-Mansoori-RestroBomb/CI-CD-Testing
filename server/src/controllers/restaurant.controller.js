@@ -1,7 +1,9 @@
 import { randomUUID } from 'crypto';
+import { isStale, isOutdated } from '../utils/kdsScreenHealth.js';
+import { isRestaurantOpen } from '../utils/operatingHours.js';
 import { UPSELL_SURFACES } from '../utils/upsellSurface.js';
 import mongoose from 'mongoose';
-import Restaurant from '../models/Restaurant.js';
+import Restaurant, { KDS_TICKET_COLORS } from '../models/Restaurant.js';
 import Staff from '../models/Staff.js';
 import MenuItem from '../models/MenuItem.js';
 import PrintJob from '../models/PrintJob.js';
@@ -15,6 +17,7 @@ import { applyAutoAvailability, clearStockDisables } from '../services/stockMuta
 import { buildEscPosOrderReceipt, buildEscPosCalibration, queuePrintJob, PRINT_RESTAURANT_FIELDS } from '../services/printer.service.js';
 import { buildEscPosKOTSample } from '../services/kot.service.js';
 import { disconnectKdsDevice, disconnectPrintAgent } from '../sockets/order.socket.js';
+import { sanitizePaymentConfig } from '../utils/paymentConfigSanitize.js';
 
 const CATEGORY_COLOR_PALETTE = ['#ef4444','#3b82f6','#22c55e','#f59e0b','#8b5cf6','#ec4899','#14b8a6','#94a3b8'];
 
@@ -30,6 +33,9 @@ const CATEGORY_COLOR_PALETTE = ['#ef4444','#3b82f6','#22c55e','#f59e0b','#8b5cf6
  * refused — 400 m away with ±20 m accuracy nets 380 m. */
 const HR_FENCE_MAX_METERS = 200;
 const HR_FENCE_DEFAULT_METERS = 10;
+/** Staff-app lateness grace (models/Restaurant.js: min 0, max 60, default 10). Owner-only to change. */
+const HR_GRACE_MAX_MINUTES = 60;
+const HR_GRACE_DEFAULT_MINUTES = 10;
 
 export async function getMe(req, res, next) {
   try {
@@ -59,6 +65,8 @@ export async function getMe(req, res, next) {
     // `staffEmployment.controller.js`'s `isOwner` check.
     const isOwner = req.user?.role === 'owner';
     if (!isOwner && out.settings) delete out.settings.payroll;
+    // Gateway credentials are write-only: see sanitizePaymentConfig.
+    if (out.paymentConfig) out.paymentConfig = sanitizePaymentConfig(out.paymentConfig);
     out.hasPrintAgentToken = !!out.printAgentToken;
     delete out.printAgentToken;
     // logoPrint is ~55 KB at stores with a receipt logo (base64 dataUrl + ESC/POS
@@ -254,12 +262,27 @@ if (incoming.customWakeWord !== undefined) {
        * 403 on an unrelated save would be a bug of its own.
        */
       delete incoming.payroll;
+      // Cash envelope's start/opening-balance/deposited-total now live on their
+      // own CashEnvelope collection (see services/cashEnvelope), not here — so
+      // this is defensive rather than load-bearing: the schema no longer has a
+      // settings.cashEnvelope field for a stray/stale block to clobber, but a
+      // settings screen resending the whole settings object should still never
+      // see a field it posted silently reappear in the response as if saved.
+      delete incoming.cashEnvelope;
       if (Array.isArray(incoming.charges)) {
+        // A slab preset carries its own amounts; keep only numeric rows, sorted.
+        const cleanSlabs = (rows) => (Array.isArray(rows) ? rows : [])
+          .map((x) => ({ upTo: Number(x?.upTo), amount: Number(x?.amount) }))
+          .filter((x) => Number.isFinite(x.upTo) && x.upTo > 0 && Number.isFinite(x.amount) && x.amount >= 0)
+          .sort((a, b) => a.upTo - b.upTo);
         incoming.charges = incoming.charges
           .filter((c) => c && typeof c.name === 'string' && c.name.trim()
-            && ['flat', 'percent'].includes(c.type) && Number.isFinite(Number(c.value)))
+            && (['flat', 'percent'].includes(c.type) ? Number.isFinite(Number(c.value))
+              : c.type === 'slab' && cleanSlabs(c.slabs).length > 0))
           .map((c) => ({
-            name: c.name.trim(), type: c.type, value: Number(c.value),
+            name: c.name.trim(), type: c.type,
+            value: c.type === 'slab' ? 0 : Number(c.value),
+            ...(c.type === 'slab' ? { slabs: cleanSlabs(c.slabs) } : {}),
             autoApplyTo: ['none', 'takeaway', 'delivery', 'dine_in', 'all'].includes(c.autoApplyTo) ? c.autoApplyTo : 'none',
             enabled: c.enabled !== false,
           }));
@@ -328,6 +351,21 @@ if (incoming.customWakeWord !== undefined) {
         }
         incoming.paperWidth = w;
       }
+      // This settings block has no whitelist (see the payroll note above), so a
+      // non-boolean would reach mongoose and be CAST: the string "false" is
+      // truthy and would switch dishes off the menu. Drop anything that is not
+      // already a boolean rather than let that happen silently.
+      if (incoming.hideUnavailableOnApp !== undefined
+        && typeof incoming.hideUnavailableOnApp !== 'boolean') {
+        delete incoming.hideUnavailableOnApp;
+      }
+      if (incoming.billPrint && typeof incoming.billPrint === 'object') {
+        const out = {};
+        if (typeof incoming.billPrint.skipForAppOrders === 'boolean') {
+          out.skipForAppOrders = incoming.billPrint.skipForAppOrders;
+        }
+        incoming.billPrint = { ...(current?.settings?.billPrint || {}), ...out };
+      }
       if (incoming.billLayout && typeof incoming.billLayout === 'object') {
         const bl = incoming.billLayout; const out = {};
         for (const k of ['showLogo', 'showGSTIN', 'showCustomerInfo', 'showCharges', 'showRoundOff']) {
@@ -377,6 +415,32 @@ if (incoming.customWakeWord !== undefined) {
         if (k.autoFireBufferMinutes !== undefined) validKitchen.autoFireBufferMinutes = k.autoFireBufferMinutes;
         if (Array.isArray(k.stations)) validKitchen.stations = k.stations;
         if (typeof k.batchItems === 'boolean') validKitchen.batchItems = k.batchItems;
+        if (k.kds && typeof k.kds === 'object') {
+          const cur = current?.settings?.kitchen?.kds || {};
+          const kds = { ...cur };
+          if (k.kds.readyClearMinutes !== undefined) {
+            const n = Math.round(Number(k.kds.readyClearMinutes));
+            if (!Number.isFinite(n) || n < 1 || n > 60) {
+              return res.status(400).json({ error: 'Ready clears after must be 1 to 60 minutes' });
+            }
+            kds.readyClearMinutes = n;
+          }
+          for (const key of ['batchSameItems', 'stationSplit', 'serveStep', 'unpaidRing']) {
+            if (typeof k.kds[key] === 'boolean') kds[key] = k.kds[key];
+          }
+          if (k.kds.ticketColors && typeof k.kds.ticketColors === 'object') {
+            const colors = { ...(cur.ticketColors || {}) };
+            if (typeof k.kds.ticketColors.enabled === 'boolean') colors.enabled = k.kds.ticketColors.enabled;
+            for (const bucket of ['dineIn', 'takeaway', 'counter', 'delivery', 'aggregator']) {
+              const name = k.kds.ticketColors[bucket];
+              if (name === undefined) continue;
+              if (!KDS_TICKET_COLORS.includes(name)) return res.status(400).json({ error: 'That ticket colour is not available' });
+              colors[bucket] = name;
+            }
+            kds.ticketColors = colors;
+          }
+          validKitchen.kds = kds;
+        }
         incoming.kitchen = { ...(current?.settings?.kitchen || {}), ...validKitchen };
       }
       if (incoming.upsell !== undefined) {
@@ -502,6 +566,26 @@ if (incoming.customWakeWord !== undefined) {
             }
             out.fenceMeters = n;
           }
+          if (hs.graceMinutes !== undefined) {
+            // Same shape as the fence: integers only (a fractional or junk value is
+            // refused, not rounded), and only a CHANGE is owner-gated because the
+            // section posts every field together.
+            // Only a number or a numeric string reaches Number(): it would turn
+            // true into 1, [10] into 10 and ' ' into 0.
+            const v = hs.graceMinutes;
+            const numeric = typeof v === 'number' || (typeof v === 'string' && /^\s*-?\d+(\.\d+)?\s*$/.test(v));
+            const g = numeric ? Number(v) : NaN;
+            if (!Number.isInteger(g) || g < 0 || g > HR_GRACE_MAX_MINUTES) {
+              return res.status(400).json({
+                error: `Grace minutes must be a whole number between 0 and ${HR_GRACE_MAX_MINUTES}`,
+              });
+            }
+            const storedGrace = storedHr.graceMinutes ?? HR_GRACE_DEFAULT_MINUTES;
+            if (g !== storedGrace && req.user?.role !== 'owner') {
+              return res.status(403).json({ error: 'Only the owner can change the grace minutes' });
+            }
+            out.graceMinutes = g;
+          }
         }
         // Merged onto what is stored: `settings` itself is merged shallowly
         // below, so a save carrying one field would otherwise drop the other.
@@ -511,6 +595,9 @@ if (incoming.customWakeWord !== undefined) {
         const validCr = {};
         if (typeof incoming.cashRegister.remindersEnabled === 'boolean') {
           validCr.remindersEnabled = incoming.cashRegister.remindersEnabled;
+        }
+        if (typeof incoming.cashRegister.autoDayClose === 'boolean') {
+          validCr.autoDayClose = incoming.cashRegister.autoDayClose;
         }
         incoming.cashRegister = { ...(current?.settings?.cashRegister || {}), ...validCr };
       }
@@ -702,7 +789,9 @@ if (incoming.customWakeWord !== undefined) {
         incomingPaymentConfig.upiQrImageUrl = req.body.paymentConfig.upiQrImageUrl.trim();
       }
       if (Object.keys(incomingPaymentConfig).length > 0) {
-        updates.paymentConfig = { ...(current?.paymentConfig || {}), ...incomingPaymentConfig };
+        // Dotted paths: never rewrite the whole subdocument from a stale read (that could
+        // clobber a gateway secret saved a moment earlier).
+        for (const [k, v] of Object.entries(incomingPaymentConfig)) updates[`paymentConfig.${k}`] = v;
       }
     }
     // Detect an auto-disable-on-zero-stock toggle so we can apply/clear it after saving.
@@ -719,6 +808,8 @@ if (incoming.customWakeWord !== undefined) {
     if (!restaurant) {
       return res.status(404).json({ error: 'Restaurant not found' });
     }
+    const patched = restaurant.toJSON();
+    if (patched.paymentConfig) patched.paymentConfig = sanitizePaymentConfig(patched.paymentConfig);
 
     // Toggled ON  → apply current stock levels (disable anything already at zero).
     // Toggled OFF → clear stock-driven disables so no dish is left stuck unavailable.
@@ -729,7 +820,7 @@ if (incoming.customWakeWord !== undefined) {
       );
     }
 
-    res.json(restaurant);
+    res.json(patched);
   } catch (err) {
     next(err);
   }
@@ -815,6 +906,7 @@ export async function getPaymentConfigOwner(req, res, next) {
       razorpay: {
         keyId: pc.razorpay?.keyId || '',
         keySecretSet: !!pc.razorpay?.keySecretEncrypted,
+        webhookSecretSet: !!(pc.razorpay?.webhookSecretEncrypted || pc.razorpay?.webhookSecret),
       },
       cashfree: {
         appId: pc.cashfree?.appId || '',
@@ -846,6 +938,7 @@ export async function updatePaymentConfig(req, res, next) {
 
     const body = req.body;
     const updates = {};
+    const unsets = {};
 
     if (body.onlinePaymentsEnabled !== undefined) {
       updates['paymentConfig.onlinePaymentsEnabled'] = !!body.onlinePaymentsEnabled;
@@ -873,6 +966,15 @@ export async function updatePaymentConfig(req, res, next) {
       }
       if (body.razorpay.keySecret) {
         updates['paymentConfig.razorpay.keySecretEncrypted'] = encryptSecret(body.razorpay.keySecret);
+      }
+      if (typeof body.razorpay.webhookSecret === 'string' && body.razorpay.webhookSecret !== '') {
+        // Not trimmed: whitespace would silently change the HMAC key and never match what the
+        // owner pasted into Razorpay. Refuse it so they re-enter it cleanly.
+        if (body.razorpay.webhookSecret !== body.razorpay.webhookSecret.trim()) {
+          return res.status(400).json({ error: 'Webhook secret must not start or end with spaces' });
+        }
+        updates['paymentConfig.razorpay.webhookSecretEncrypted'] = encryptSecret(body.razorpay.webhookSecret);
+        unsets['paymentConfig.razorpay.webhookSecret'] = '';
       }
     }
 
@@ -913,7 +1015,7 @@ export async function updatePaymentConfig(req, res, next) {
       return res.status(400).json({ error: 'No valid fields to update' });
     }
 
-    await Restaurant.updateOne({ _id: restaurantId }, { $set: updates });
+    await Restaurant.updateOne({ _id: restaurantId }, { $set: updates, ...(Object.keys(unsets).length ? { $unset: unsets } : {}) });
     // Return updated config (call getPaymentConfigOwner logic)
     const restaurant = await Restaurant.findById(restaurantId).select('paymentConfig').lean();
     const pc = restaurant.paymentConfig || {};
@@ -925,6 +1027,7 @@ export async function updatePaymentConfig(req, res, next) {
       razorpay: {
         keyId: pc.razorpay?.keyId || '',
         keySecretSet: !!pc.razorpay?.keySecretEncrypted,
+        webhookSecretSet: !!(pc.razorpay?.webhookSecretEncrypted || pc.razorpay?.webhookSecret),
       },
       cashfree: {
         appId: pc.cashfree?.appId || '',
@@ -1339,9 +1442,10 @@ export async function getKdsDevices(req, res, next) {
   try {
     const restaurantId = req.user?.restaurantId;
     if (!restaurantId) return res.status(404).json({ error: 'Restaurant not found' });
-    const r = await Restaurant.findById(restaurantId).select('kdsDevices').lean();
+    const r = await Restaurant.findById(restaurantId).select('kdsDevices settings.operatingHours settings.timezone').lean();
     if (!r) return res.status(404).json({ error: 'Restaurant not found' });
     const now = Date.now();
+    const latestVersion = process.env.PRINT_AGENT_KDS_VERSION || '0.0.0';
     const devices = (r.kdsDevices ?? []).map((d) => ({
       deviceId: d.deviceId,
       deviceLabel: d.deviceLabel || 'Kitchen screen',
@@ -1350,8 +1454,25 @@ export async function getKdsDevices(req, res, next) {
       screen: d.screen === 'pickup' ? 'pickup' : 'kitchen',
       lastSeenAt: d.lastSeenAt || null,
       connected: !!d.lastSeenAt && now - new Date(d.lastSeenAt).getTime() < AGENT_STALE_MS,
+      stale: isStale(d.lastSeenAt, now),
+      // A 1.0.0 (Chrome-hosted) screen reports no appVersion; fall back to the
+      // version it paired with so it is still asked to update.
+      outdated: isOutdated(d.health?.appVersion || d.version, latestVersion),
+      // The query is lean, so nothing is materialised here; the guard is for rows
+      // whose health subdoc is missing, empty, or partial (e.g. only lostTaps from a
+      // write that predates appVersion). No report yet means null.
+      health: (d.health?.reportedAt || d.health?.appVersion) ? {
+        appVersion: d.health.appVersion || null, webView: d.health.webView || null,
+        lostTaps: d.health.lostTaps || 0,
+        lostByReason: {
+          replaced: d.health.lostByReason?.replaced || 0,
+          moved: d.health.lostByReason?.moved || 0,
+          cancel: d.health.lostByReason?.cancel || 0,
+        },
+        reportedAt: d.health.reportedAt || null,
+      } : null,
     }));
-    res.json({ devices, total: devices.length });
+    res.json({ devices, total: devices.length, storeOpen: isRestaurantOpen(r), latestVersion });
   } catch (err) {
     next(err);
   }
@@ -1550,20 +1671,16 @@ export async function unlockInventory(req, res, next) {
     const supplied = String(req.body?.password ?? '');
     if (!supplied) return res.status(400).json({ error: 'Password required' });
 
-    const { comparePassword } = await import('../services/auth.service.js');
     let ok = false;
 
     if (lock.mode === 'pin') {
+      const { comparePassword } = await import('../services/auth.service.js');
       ok = !!lock.pinHash && await comparePassword(supplied, lock.pinHash);
     } else {
-      // Account mode — check against whoever is actually calling.
-      if (req.user.role === 'owner') {
-        ok = !!restaurant.owner?.passwordHash && await comparePassword(supplied, restaurant.owner.passwordHash);
-      } else {
-        const Staff = (await import('../models/Staff.js')).default;
-        const staff = await Staff.findById(req.user.id).select('passwordHash').lean();
-        ok = !!staff?.passwordHash && await comparePassword(supplied, staff.passwordHash);
-      }
+      // Account mode — check against whoever is actually calling. Shared with
+      // the cancel gate (accountPassword.service.js) so the two cannot drift.
+      const { verifyOwnAccountPassword } = await import('../services/accountPassword.service.js');
+      ok = await verifyOwnAccountPassword(req.user, supplied);
     }
 
     if (!ok) return res.status(401).json({ error: 'Incorrect password' });

@@ -55,6 +55,18 @@ describe('PairedScreensList', () => {
     expect(onRevoke).toHaveBeenCalledWith('91b0e4d5-aaaa');
   });
 
+  it('renders two rows sharing a deviceId without a React key clash', () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    render(<PairedScreensList devices={[
+      { deviceId: 'tv-dup', deviceLabel: 'Old row', connected: false },
+      { deviceId: 'tv-dup', deviceLabel: 'New row', connected: true },
+    ]} onRevoke={() => {}} />);
+    expect(screen.getByText('Old row')).toBeInTheDocument();
+    expect(screen.getByText('New row')).toBeInTheDocument();
+    expect(err.mock.calls.some((c) => String(c[0]).includes('same key'))).toBe(false);
+    err.mockRestore();
+  });
+
   it('says so when no screen is paired yet', () => {
     render(<PairedScreensList devices={[]} onRevoke={vi.fn()} />);
     expect(screen.getByText(/no kitchen screen paired/i)).toBeInTheDocument();

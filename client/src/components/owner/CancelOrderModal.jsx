@@ -24,7 +24,7 @@ export default function CancelOrderModal({ needsPassword, busy, error, onConfirm
           <div>
             <div id="cancel-order-title" className="text-base font-black text-gray-900">Cancel this order?</div>
             <div className="text-xs text-gray-500 mt-0.5">
-              Restores inventory{needsPassword ? ' · Password required (order was settled)' : ''}
+              Restores inventory{needsPassword ? ' · Password required' : ''}
             </div>
           </div>
           <button

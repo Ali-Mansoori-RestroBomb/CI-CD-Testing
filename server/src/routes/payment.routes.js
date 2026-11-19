@@ -23,5 +23,10 @@ router.post(
   '/restaurants/:restaurantId/payments/status',
   paymentController.confirmPaymentStatus
 );
+// Kiosk / counter-QR customer gave up paying: switch to pay-at-counter or cancel.
+router.post(
+  '/restaurants/:restaurantId/payments/abandon',
+  paymentController.abandonSelfPay
+);
 
 export default router;
