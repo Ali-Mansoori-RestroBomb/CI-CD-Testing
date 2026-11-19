@@ -39,6 +39,9 @@ vi.mock('../../components/owner/AgentStatusPill.jsx', () => ({ default: () => nu
 vi.mock('../../components/owner/PrinterModeMigrationBanner.jsx', () => ({ default: () => null }));
 vi.mock('../../context/RestaurantContext.jsx', () => ({
   RestaurantProvider: ({ children }) => <div>{children}</div>,
+  // SlingBubble reads the store for the Chotu face (voice-engine #214).
+  useRestaurant: () => null,
+  useRefetchRestaurant: () => () => {},
 }));
 vi.mock('../../config/plans.js', () => ({
   hasPlanFeature: () => true,
