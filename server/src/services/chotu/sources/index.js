@@ -13,6 +13,7 @@ import walkawayCostSource from './walkawayCost.js';
 import wellbeingSource from './wellbeing.js';
 import leakWatchSource from './leakWatch.js';
 import trialExpirySource from './trialExpiry.js';
+import brainInsightsSource from './brainInsights.js';
 
 export const SOURCES = Object.freeze([
   goalPaceSource,       // B9.5 (#223)
@@ -21,6 +22,7 @@ export const SOURCES = Object.freeze([
   wellbeingSource,      // B9.4 (#222)
   leakWatchSource,      // B9.7 (#225)
   trialExpirySource,     // B10 (#228)
+  brainInsightsSource,  //#314 Chotu-Notebook: Make Chotu's Notebook the Single Entry Point
 ]);
 
 export { runSources } from './runner.js';

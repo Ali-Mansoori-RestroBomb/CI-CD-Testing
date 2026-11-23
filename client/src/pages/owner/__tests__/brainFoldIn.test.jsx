@@ -6,7 +6,7 @@
  * Chotu — which is every store today — sees the page exactly as it was.
  */
 import { render, screen, act, waitFor } from '@testing-library/react';
-import { MemoryRouter, Routes, Route } from 'react-router-dom';
+import { MemoryRouter, Routes, Route, useNavigate, useLocation } from 'react-router-dom';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const { api, chotuApi, restaurant } = vi.hoisted(() => ({
@@ -50,8 +50,24 @@ beforeEach(() => {
   restaurant.current = { _id: 'r1', flags: { chotuNotes: true } };
 });
 
+function HistoryProbe() {
+  const navigate = useNavigate();
+  const location = useLocation();
+
+  return (
+    <div>
+      <output data-testid="current-url">
+        {location.pathname + location.search}
+      </output>
+      <button onClick={() => navigate(-1)}>Test Back</button>
+      <button onClick={() => navigate(1)}>Test Forward</button>
+    </div>
+  );
+}
+
 const draw = (path = '/chotu') => render(
   <MemoryRouter initialEntries={[path]}>
+    <HistoryProbe />
     <Routes>
       <Route path="/chotu" element={<ChotuNotebook />} />
       <Route path="/brain" element={<BrainRouteGate />} />
@@ -100,31 +116,125 @@ describe('the notebook holds two levels', () => {
     draw('/chotu?view=more&tab=churn');
     await waitFor(() => expect(screen.getByText('Churn')).toBeInTheDocument());
   });
+
+  it('supports browser Back and Forward between notebook levels', async () => {
+  draw();
+
+  await screen.findByRole('heading', { name: 'Aaj ka din' });
+
+  await act(async () => {
+    screen.getByRole('tab', { name: 'Gehrai mein' }).click();
+  });
+
+  await waitFor(() => {
+    expect(screen.getByTestId('current-url').textContent)
+      .toBe('/chotu?view=more');
+  });
+
+  await act(async () => {
+    screen.getByRole('button', { name: 'Test Back' }).click();
+  });
+
+  await waitFor(() => {
+    expect(screen.getByTestId('current-url').textContent).toBe('/chotu');
+    expect(screen.getByRole('tab', { name: 'Aaj' }))
+      .toHaveAttribute('aria-selected', 'true');
+  });
+
+  await act(async () => {
+    screen.getByRole('button', { name: 'Test Forward' }).click();
+  });
+
+  await waitFor(() => {
+    expect(screen.getByTestId('current-url').textContent)
+      .toBe('/chotu?view=more');
+    expect(screen.getByRole('tab', { name: 'Gehrai mein' }))
+      .toHaveAttribute('aria-selected', 'true');
+  });
 });
 
-describe('/brain after the fold-in', () => {
-  it('a store with Chotu on is carried into the deep level', async () => {
+it('supports browser Back and Forward between Brain panels', async () => {
+  draw('/chotu?view=more&tab=pulse');
+
+  await screen.findByText('Daily Pulse');
+
+  await act(async () => {
+    screen.getByRole('button', { name: 'Pricing' }).click();
+  });
+
+  await waitFor(() => {
+    expect(screen.getByTestId('current-url').textContent)
+      .toBe('/chotu?view=more&tab=pricing');
+  });
+
+  await act(async () => {
+    screen.getByRole('button', { name: 'Test Back' }).click();
+  });
+
+  await waitFor(() => {
+    expect(screen.getByTestId('current-url').textContent)
+      .toBe('/chotu?view=more&tab=pulse');
+  });
+
+  await act(async () => {
+    screen.getByRole('button', { name: 'Test Forward' }).click();
+  });
+
+  await waitFor(() => {
+    expect(screen.getByTestId('current-url').textContent)
+      .toBe('/chotu?view=more&tab=pricing');
+  });
+});
+});
+
+describe('/brain compatibility redirect', () => {
+  it('redirects to the Gehrai mein level', async () => {
     draw('/brain');
-    await waitFor(() => expect(screen.getByRole('tab', { name: 'Gehrai mein' })).toHaveAttribute('aria-selected', 'true'));
+
+    await waitFor(() =>
+      expect(screen.getByRole('tab', { name: 'Gehrai mein' }))
+        .toHaveAttribute('aria-selected', 'true')
+    );
   });
 
-  it('a deep link into one panel keeps its panel', async () => {
+  it('preserves the pricing deep link', async () => {
     draw('/brain?tab=pricing');
-    await waitFor(() => expect(screen.getByText('Pricing')).toBeInTheDocument());
+
+    await waitFor(() =>
+      expect(screen.getByText('Pricing')).toBeInTheDocument()
+    );
   });
 
-  it('a store WITHOUT Chotu gets the page exactly as it was', async () => {
+  it('preserves the pulse deep link', async () => {
+    draw('/brain?tab=pulse');
+
+    await waitFor(() =>
+      expect(screen.getByText('Daily Pulse')).toBeInTheDocument()
+    );
+  });
+
+  it('redirects even when Chotu is disabled', async () => {
     restaurant.current = { _id: 'r1', flags: { chotuNotes: false } };
     draw('/brain');
-    expect(await screen.findByRole('heading', { name: 'Brain' })).toBeInTheDocument();
-    expect(screen.queryByRole('tab', { name: 'Gehrai mein' })).not.toBeInTheDocument();
+
+    await waitFor(() =>
+      expect(screen.getByRole('tab', { name: 'Gehrai mein' }))
+        .toHaveAttribute('aria-selected', 'true')
+    );
+
+    expect(screen.queryByRole('heading', { name: 'Brain' }))
+      .not.toBeInTheDocument();
   });
 
-  it('while the restaurant is still loading it does NOT guess and bounce', async () => {
-    restaurant.current = null;
-    draw('/brain');
-    expect(await screen.findByRole('heading', { name: 'Brain' })).toBeInTheDocument();
-  });
+  it('redirects to the notebook while restaurant information is loading', async () => {
+  restaurant.current = null;
+  draw('/brain');
+
+  expect(await screen.findByText('Khol raha hoon…')).toBeInTheDocument();
+
+  expect(screen.queryByRole('heading', { name: 'Brain' }))
+    .not.toBeInTheDocument();
+});
 });
 
 describe('goals are reachable from the notebook', () => {
