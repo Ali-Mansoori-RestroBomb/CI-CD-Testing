@@ -162,53 +162,67 @@ export default function KitchenDisplay() {
   // Prevent duplicate voice actions while a request is pending.
   const voiceActionInFlightRef = useRef(false);
   const lastVoiceDoneTicketRef = useRef(null);
-
+  const announceNextTicketRef = useRef(null);
+  const announceTicketRef = useRef(null);
   const onVoiceCommand = useCallback(async (intent) => {
     if (voiceActionInFlightRef.current) return;
 
-    if (!['done', 'hold', 'skip'].includes(intent)) return;
+    if (!['done', 'hold', 'skip', 'next', 'repeat'].includes(intent)) return;
 
     voiceActionInFlightRef.current = true;
 
     try {
-      if (intent === 'hold' || intent === 'skip') {
-        await axios.post(
-          `/restaurants/${restaurantId}/orders/kitchen/voice-action`,
-          { action: intent === 'hold' ? 'pause' : 'skip' }
-        );
+      if (intent === 'next' || intent === 'repeat') {
+        await announceNextTicketRef.current?.();
         return;
       }
+      if (intent === 'hold') {
+  await axios.post(
+    `/restaurants/${restaurantId}/orders/kitchen/voice-action`,
+    { action: 'pause' }
+  );
+  return;
+}
 
-      let nextTicket = null;
+if (intent === 'skip') {
+  const { data } = await axios.post(
+    `/restaurants/${restaurantId}/orders/kitchen/voice-action`,
+    { action: 'skip' }
+  );
 
-      for (const lane of plan?.lanes || []) {
-        for (const ticket of lane.tickets || []) {
-          if (ticket.isNext) {
-            nextTicket = ticket;
-            break;
-          }
-        }
-        if (nextTicket) break;
+  const promotedOrderId = data?.queue?.inProgress?.orderId;
+
+  if (promotedOrderId) {
+    await announceTicketRef.current?.(promotedOrderId);
+  }
+
+  return;
+}
+
+      const { data } = await axios.post(
+        `/restaurants/${restaurantId}/orders/kitchen/voice-action`,
+        { action: 'done' }
+      );
+
+      const completedTicket = data?.completedTicket;
+
+      if (!completedTicket?.orderId) {
+        throw new Error('No active kitchen ticket was completed.');
       }
 
-      if (!nextTicket) {
-        setError('No MAKE NEXT ticket is available.');
-        return;
-      }
-
-      const ticketId = String(nextTicket.id);
+      const ticketId = String(completedTicket.orderId);
 
       if (lastVoiceDoneTicketRef.current === ticketId) return;
 
       lastVoiceDoneTicketRef.current = ticketId;
 
       try {
-        await updateStatus(nextTicket.id, 'ready');
+        await updateStatus(ticketId, 'ready');
       } catch (error) {
         lastVoiceDoneTicketRef.current = null;
         throw error;
       }
-    } catch (error) {
+  } catch (error) {
       setError(
         error.response?.data?.error ||
         'Could not process the kitchen voice command.'
@@ -218,10 +232,19 @@ export default function KitchenDisplay() {
     }
   }, [restaurantId, plan, updateStatus, setError]);
 
-  const { voiceOn, muted, lastHeard, toggleMute, start } = useKdsVoice({
+  const {
+  voiceOn,
+  muted,
+  lastHeard,
+  toggleMute,
+  start,
+  announceNextTicket,
+  announceTicket,
+} = useKdsVoice({
     restaurantId, plan, enabled: voiceEnabled, socket, onCommand: onVoiceCommand,
   });
-
+  announceNextTicketRef.current = announceNextTicket;
+  announceTicketRef.current = announceTicket;
   const { pendingOrder, secondsRemaining, dismiss } = useAggregatorRing({ screen: 'kds' });
   const ringOverlay = (
     <>

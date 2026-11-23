@@ -64,6 +64,34 @@ describe('K2 — start notice', () => {
     assert.equal(await askAt(), T + 600 * 1000);
   });
 
+it('does not automatically whisper after Chhod do, but still re-times the next dish', async () => {
+  const { entry, said, spine, askAt } = await setup();
+
+  const discarded = [];
+  spine.whisperer.discardDeferred = (staffId, lineId) => {
+    discarded.push({ staffId, lineId });
+    return 1;
+  };
+
+  await onChefPromoted(
+    { ...entry, promotionReason: 'skipped' },
+    {
+      now: () => T,
+      getSpine: () => spine,
+      prepLookup: async () => new Map(),
+    },
+  );
+
+  assert.equal(said.length, 0, 'skip must not trigger a second announcement');
+
+  assert.deepEqual(discarded, [{
+    staffId: entry.chefId,
+    lineId: 'queue_start_next',
+  }]);
+
+  assert.equal(await askAt(), T + 600 * 1000);
+});
+
   it('uses the dish\'s real prep time', async () => {
     const m5 = oid();
     const { entry, spine, askAt } = await setup({ itemIds: [m5] });

@@ -104,6 +104,8 @@ export async function kitchenVoiceAction(req, res, next) {
       success = await queue.resumeStation(args);
     } else if (action === 'skip') {
       success = await queue.skipStation(args);
+    } else if (action === 'done') {
+      success = await queue.closeStation(args, 'done');
     } else {
       return res.status(400).json({ error: 'Unsupported kitchen action' });
     }
@@ -117,7 +119,12 @@ export async function kitchenVoiceAction(req, res, next) {
       context.chefId,
     );
 
-    return res.json({ success: true, action, queue: updated });
+  return res.json({
+    success: true,
+    action,
+    completedTicket: action === 'done' ? ticket : null,
+    queue: updated,
+  });
   } catch (err) {
     next(err);
   }
