@@ -214,6 +214,44 @@ export default function OrderConfirmation({
   const currentStepIndex = Math.max(0, STEP_ORDER[effectiveStatus] ?? 0);
   const etaMinNum = etaMin != null ? Number(etaMin) : null;
 
+  // #311: staff rejected the order. Every status except pending_approval used to
+  // fall through to the green "Order confirmed!" view below, tracker, ETA and all,
+  // so a rejection read as a confirmation. Show the decline and its reason instead.
+  if (effectiveStatus === 'rejected') {
+    return (
+      <div className="min-h-screen bg-gray-50 p-4">
+        <div className="mx-auto max-w-md">
+          <div className="rounded-xl border border-red-200 bg-white p-6 shadow-sm" role="status">
+            <div className="mb-4 flex flex-col items-center">
+              <div className="flex h-16 w-16 items-center justify-center rounded-full bg-red-500 text-white" aria-hidden>
+                <svg className="h-8 w-8" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </div>
+              <h2 className="mt-3 text-xl font-semibold text-gray-900">Order declined</h2>
+              <p className="text-sm font-medium text-gray-500">{orderDisplayNo(orderResult)}</p>
+            </div>
+            {orderResult?.captainNote && (
+              <p className="mb-4 rounded-lg bg-red-50 px-4 py-3 text-center text-sm text-red-800">{orderResult.captainNote}</p>
+            )}
+            <p className="mb-5 text-center text-sm text-gray-600">
+              The restaurant couldn&apos;t take this order. You haven&apos;t been charged for it.
+            </p>
+            {typeof onOrderAgain === 'function' && (
+              <button
+                type="button"
+                onClick={onOrderAgain}
+                className="w-full rounded-lg bg-primary-600 py-2.5 text-sm font-semibold text-white hover:bg-primary-700"
+              >
+                Order again
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-gray-50 p-4">
       <div className="mx-auto max-w-md space-y-4">

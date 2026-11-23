@@ -7,7 +7,7 @@ import { printOrderKOT } from '../services/kot.service.js';
 import { sendPushForNewOrder } from '../services/push.service.js';
 import { slugify, ensureUniqueSlug } from '../utils/slug.js';
 import { getTableLimit, hasPlanFeature } from '../config/plans.js';
-import { restoreOrderStock } from './orderApproval.controller.js';
+import { restoreOrderStock, afterOrderRejected } from './orderApproval.controller.js';
 import { emitToBoards } from '../sockets/rooms.js';
 
 async function getRestaurantWithSlug(restaurantId, select = 'name slug') {
@@ -172,11 +172,9 @@ export async function rejectOrder(req, res, next) {
     }
     // Restore stock reserved at order-creation time (fixes latent stock-drop bug)
     await restoreOrderStock(order, restaurantId, { performedBy: staffId });
-    const io = req.app.get('io');
-    if (io) {
-      const payload = order.toObject();
-      io.of('/customer').to(`order:${orderId}`).emit('order:updated', payload);
-    }
+    await afterOrderRejected(req.app.get('io'), restaurantId, order, {
+      closedBy: staffId?.toString() || req.user?.role,
+    });
     res.json(order);
   } catch (err) {
     next(err);

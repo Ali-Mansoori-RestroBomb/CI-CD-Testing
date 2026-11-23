@@ -13,6 +13,7 @@
 
 import Order from '../models/Order.js';
 import Restaurant from '../models/Restaurant.js';
+import TableSession from '../models/TableSession.js';
 import { printOrderReceipt, PRINT_RESTAURANT_FIELDS } from '../services/printer.service.js';
 import { shouldSkipAppBill } from '../utils/intake.js';
 import { printOrderKOT } from '../services/kot.service.js';
@@ -47,6 +48,57 @@ export async function restoreOrderStock(order, restaurantId, opts = {}) {
       routeOrderRestore(order, restaurantId, { performedBy: opts.performedBy }));
   } catch (err) {
     console.error('[orderApproval] stock restore failed (non-fatal):', err.message);
+  }
+}
+
+/**
+ * Everything a reject owes the rest of the system once the order is `rejected`.
+ * Shared by this controller and roomService.rejectOrder.
+ *
+ * 1. Tell everyone. The dashboards / Fast POS / KDS board rooms get
+ *    `order:updated` too, not only the diner, so no screen keeps a stale ticket
+ *    until its next poll.
+ * 2. Free the spot. The spot map marks a table occupied by an open TableSession
+ *    (endedAt: null), not by order status. Rejecting the table's only order left
+ *    that session open with nothing live in it, and getActiveOrdersByTable reads
+ *    "open session, no active order" as 'pending_bill', so the table showed
+ *    "Bill asked" with the rejected amount (#311, Sip & Kush 2026-11-23). Same
+ *    rule as cancelOrder step 8: close it when no billable order remains.
+ *
+ *    Unlike cancelOrder this does NOT emit `session:closed`. The PWA treats that
+ *    as "your visit is over" and shows the goodbye screen. A diner whose first
+ *    order was declined should see the reason and be able to order again, and
+ *    the next order simply opens a new session.
+ *
+ * Non-fatal: the reject has already happened, so a failure here is logged rather
+ * than turned into a 500 for a request that did its job.
+ *
+ * @param {import('socket.io').Server|null} io
+ * @param {string} restaurantId
+ * @param {import('mongoose').Document} order - the rejected order
+ * @param {{ closedBy?: string }} [opts]
+ */
+export async function afterOrderRejected(io, restaurantId, order, opts = {}) {
+  if (io) {
+    const payload = order.toObject();
+    emitToBoards(io, restaurantId, 'order:updated', payload);
+    io.of('/customer').to(`order:${order._id}`).emit('order:updated', payload);
+  }
+  if (!order.sessionId) return;
+  try {
+    const billableRemaining = await Order.countDocuments({
+      restaurantId,
+      sessionId: order.sessionId,
+      status: { $nin: ['cancelled', 'rejected'] },
+    });
+    if (billableRemaining === 0) {
+      await TableSession.updateOne(
+        { _id: order.sessionId, endedAt: null },
+        { $set: { endedAt: new Date(), closedBy: opts.closedBy || 'reject' } },
+      );
+    }
+  } catch (err) {
+    console.error('[orderApproval] closing session after reject failed (non-fatal):', err.message);
   }
 }
 
@@ -139,12 +191,10 @@ export async function rejectOrder(req, res, next) {
     // Restore stock reserved at order-creation time
     await restoreOrderStock(order, restaurantId, { performedBy: staffId });
 
-    // Notify customer
-    const io = req.app.get('io');
-    if (io) {
-      const payload = order.toObject();
-      io.of('/customer').to(`order:${orderId}`).emit('order:updated', payload);
-    }
+    // Notify customer + boards, and free the table if nothing billable is left.
+    await afterOrderRejected(req.app.get('io'), restaurantId, order, {
+      closedBy: staffId?.toString() || req.user?.role,
+    });
 
     return res.json(order);
   } catch (err) {
