@@ -448,6 +448,40 @@ Rules over judged Ops outcomes that raise `OpsCase`s and, when applied, money. S
 
 **Money.** `StaffAdjustment` kind `penalty` is **system-only** (`RECORDABLE_KINDS` excludes it; hand-recording is a 400) and a case-born row **cannot be voided by hand** (409 "reverse the case instead"); undo via `POST .../cases/:caseId/reverse` (owner/chain, refused once settled by a pay run or by hand — the owner settles by hand with "Mark settled" in the outlet's Adjustments ledger, `POST /:rid/hr/adjustments/:id/mark-settled`; there is no chain route). Money is written only by `opsCases.service.js` (`ensureAdjustment`, keyed on unique `opsCaseId`). Payroll (`payrollRun.service.js`) deducts penalties **after advance recovery**, oldest first, **whole rows only**, never below 0, and **stops at the first row that does not fit** (`penaltiesThatFit`); what does not fit stays unsettled for the next run.
 
+### Assistance calls on the floor (#308)
+
+Spec: none — a bug fix. Gated by `Restaurant.flags.assistAlerts` (default off).
+
+A waiter / assistance call from the PWA used to be a `staff:call` socket event
+**nothing in `client/src` listened for**, plus a `Notification` row. Nothing was
+persisted, so the spot map and Fast POS had nothing to render. 27 of the
+platform's 39 waiter calls were La Tinns'; every one went unread.
+
+- `TableSession.assistanceRequestedAt` + `assistanceType` (`waiter|assistance`)
+  are stamped by `public.controller.js`'s `callStaff`, best-effort (a diner's
+  call must never 500 because the stamp failed) and **only when the flag is on**
+  — so switching it on at a store starts clean instead of surfacing a call from
+  three hours ago.
+- **Assistance is orthogonal to the tile's `status`, deliberately.** A table can
+  be Making AND calling a waiter; one enum cannot say both, and whichever won
+  would hide the other. `getActiveOrdersByTable` sends `assistanceRequested` as
+  a SIBLING of `status` (same shape as `billRequested`), `assistanceView` reads
+  it, `AssistBadge` paints it over the tile, and the `assist` filter chip
+  matches on the call rather than a status — so `spotCounts` increments `assist`
+  OUTSIDE the status else-chain, never instead of a status bucket.
+- Cleared by `POST /:rid/tables/:tableId/assistance/clear` (`clearAssistance`,
+  `requireOrdersTableMap` — answering a call is floor work, so a captain or
+  supervisor must reach it). `updateMany` over `$or: [{tableId}, {mergedTableIds}]`
+  because a merged group shows one shared tile. **Idempotent**: clearing a table
+  nobody called from is a 200 with `cleared: 0` — two waiters both tapping
+  Attended is the normal case, not an error.
+- Both the call and the clear emit `table:updated` through `emitToBoards`, which
+  the spot map already listens for, so the badge appears and goes without
+  waiting for the next poll.
+- Still open: nothing auto-clears a call when staff punch the table's next
+  order. Deliberate for now — a customer's own PWA order is not staff attending,
+  and only the explicit tap proves someone actually walked over.
+
 ### Print Agent System
 
 Spec: `docs/superpowers/specs/2026-05-06-print-agent-unification.md` + `2026-05-21-multi-device-pairing.md`.

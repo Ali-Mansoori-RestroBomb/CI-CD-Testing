@@ -11,8 +11,37 @@
 //   - AC/Non-AC section dividers: only when BOTH groups are non-empty
 
 import { useRef, useEffect } from 'react';
-import { statusColor, elapsedLabel, isOverdue, spotTileView } from './useSpotMapData.js';
+import { statusColor, elapsedLabel, isOverdue, spotTileView, assistanceView } from './useSpotMapData.js';
 import { PlusIcon } from './spotIcons.jsx';
+
+/**
+ * #308: a waiter / assistance call, shown ON TOP of whatever status the tile
+ * already has — a table can be Making and calling at the same time, so this
+ * never replaces the status line, it sits beside it.
+ *
+ * Violet: the status palette owns green / amber / blue / grey / orange, and a
+ * call must not read as any of them. `animate-pulse` is motion-safe so a
+ * reduce-motion setting gets a still badge rather than nothing.
+ */
+function AssistBadge({ assistance, tableNumber, large }) {
+  if (!assistance) return null;
+  const spoken = assistance.type === 'assistance' ? 'assistance requested' : 'waiter called';
+  return (
+    <span
+      aria-label={`Table ${tableNumber}: ${spoken}`}
+      className={`pointer-events-none absolute left-1 top-1 z-10 inline-flex items-center gap-1 rounded-full bg-violet-600 px-1.5 py-0.5 font-black leading-none text-white shadow-[0_2px_8px_-2px_rgba(124,58,237,0.7)] motion-safe:animate-pulse ${
+        large ? 'text-[10px]' : 'text-[9px]'
+      }`}
+    >
+      <svg className="h-2.5 w-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+        <path d="M5 11a7 7 0 0 0 14 0" />
+        <path d="M12 18v3" />
+      </svg>
+      {assistance.label}
+    </span>
+  );
+}
 
 function ParkedBadge({ count }) {
   if (!count) return null;
@@ -162,9 +191,10 @@ function SpotTileGrid({ tiles, onTapSpot, onDeleteSpot, highlightTableNumber, no
   /** Premium mobile tile (below md). Simplest free spot (number + status dot + label);
       active spots keep ₹ + overdue timer. Delete-X shows only in editMode. */
   const renderMobileTile = (t) => {
-    const { occupied, overdue, startedAt, color } = spotTileView(t, { now, limitMin, bufferMin });
+    const { occupied, overdue, startedAt, color, assistance } = spotTileView(t, { now, limitMin, bufferMin });
     return (
       <div key={t.tableId} className="relative">
+        <AssistBadge assistance={assistance} tableNumber={t.tableNumber} large={largeTiles} />
         <button
           onClick={() => onTapSpot(t)}
           className={`w-full text-left rounded-2xl bg-white shadow-[0_1px_2px_rgba(12,10,9,0.05),0_10px_22px_-16px_rgba(12,10,9,0.35)] transition active:scale-[0.98] motion-reduce:active:scale-100 cursor-pointer ${largeTiles ? 'p-3.5 min-h-[96px]' : 'p-3 min-h-[76px]'}`}
@@ -217,6 +247,7 @@ function SpotTileGrid({ tiles, onTapSpot, onDeleteSpot, highlightTableNumber, no
           String(t.tableNumber) === String(highlightTableNumber);
         return (
           <div key={t.tableId} className="relative">
+            <AssistBadge assistance={assistanceView(t)} tableNumber={t.tableNumber} large={largeTiles} />
             <button
               ref={isHighlighted ? highlightRef : null}
               onClick={() => onTapSpot(t)}
