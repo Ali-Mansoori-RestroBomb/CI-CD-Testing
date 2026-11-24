@@ -862,6 +862,49 @@ export async function postPrintInvoice(req, res, next) {
   }
 }
 
+/**
+ * Record that a bill slip was printed for this table, so the spot-map tile can
+ * show "Bill printed" (flags.tableBillStates). Called by the dashboard's
+ * printDispatcher after a successful print: five of its six print routes build
+ * ESC/POS bytes in the browser and never touch the server, so the server cannot
+ * learn of a print by watching its own print endpoints.
+ *
+ * Deliberately dumb and idempotent. No open session, or one already paid, is a
+ * 200 { stamped: false } rather than an error: the staff member did print
+ * something, there is just nothing to colour, and a reprint of a settled bill
+ * must not resurrect state. Re-printing an unpaid bill moves the timestamp
+ * forward (the latest slip is the one the customer holds). Matches tableId OR
+ * mergedTableIds so a linked child table finds its parent's session.
+ *
+ * The table:updated emit is NOT optional: SpotMapPage only has a 15-second poll
+ * behind its socket events, so without it the tile would sit unchanged for up to
+ * 15s after the print - the "status not updating" complaint all over again.
+ * Same event and payload shape as settle (markBillDone). Not flag-gated: with
+ * the flag off nothing reads billPrintedAt, so stamping it is harmless.
+ */
+export async function markBillPrinted(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { tableId } = req.params;
+    const stamped = await TableSession.findOneAndUpdate(
+      {
+        restaurantId,
+        endedAt: null,
+        $or: [{ tableId }, { mergedTableIds: tableId }],
+        'payment.status': { $ne: 'paid' },
+      },
+      { $set: { billPrintedAt: new Date() } },
+      { projection: { _id: 1 } },
+    ).lean();
+    if (!stamped) return res.json({ ok: true, stamped: false });
+    const io = req.app.get('io');
+    if (io) emitToBoards(io, restaurantId, 'table:updated', { tableId: String(tableId) });
+    return res.json({ ok: true, stamped: true });
+  } catch (err) {
+    next(err);
+  }
+}
+
 /** Raw ESC/POS session invoice for WebUSB (dashboard). Query: orderIds, sessionId — same as print-invoice. */
 export async function getInvoiceEscpos(req, res, next) {
   try {
