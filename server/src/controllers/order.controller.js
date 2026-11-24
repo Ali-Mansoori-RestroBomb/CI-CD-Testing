@@ -1376,6 +1376,10 @@ export async function createManualOrder(req, res, next) {
       if (off.clientTs) orderData.placedAt = new Date(off.clientTs);
     }
 
+    // Persisted, not just used to gate the print below: the kitchen-view reads
+    // (listOrders view=kitchen, getKdsPlan) filter on it (#313).
+    if (skipKot) orderData.kotSkipped = true;
+
     const order = new Order(orderData);
     if (isInternalPunch) {
       const { menuValue, costValue } = await computeInternalValues(orderItems, restaurantId);
@@ -2131,6 +2135,8 @@ export async function listOrders(req, res, next) {
       filter.status = filter.status
         ? { ...filter.status, $nin: ['pending_approval', 'rejected'] }
         : { $nin: ['pending_approval', 'rejected'] };
+      // "Skip KOT" punches are not the kitchen's to make (#313).
+      filter.kotSkipped = { $ne: true };
     }
     if (tableType === 'room') filter.tableType = 'room';
     else if (scope === 'dine_in') {
@@ -3779,7 +3785,10 @@ export async function addOrderRound(req, res, next) {
 
     let result;
     try {
-      result = await addRoundToOrder(order, restaurant, { items: req.body?.items });
+      result = await addRoundToOrder(order, restaurant, {
+        items: req.body?.items,
+        skipKot: req.body?.skipKot === true,
+      });
     } catch (e) {
       if (e.status) return res.status(e.status).json({ error: e.message });
       throw e;

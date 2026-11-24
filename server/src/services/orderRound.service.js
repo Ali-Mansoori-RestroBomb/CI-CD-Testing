@@ -24,9 +24,10 @@ const isVoided = (item) => item?.billAdjustment?.voided === true;
  * @param {object} restaurant                  Lean restaurant (settings + plan)
  * @param {object} payload
  * @param {Array}  payload.items               Raw cart lines for this round
+ * @param {boolean} [payload.skipKot]          Round rung with "Skip KOT" ticked
  * @returns {Promise<{ order, addedItems: Array, roundSeq: number }>}
  */
-export async function addRoundToOrder(order, restaurant, { items } = {}) {
+export async function addRoundToOrder(order, restaurant, { items, skipKot = false } = {}) {
   if (order.orderType !== 'counter') throw err(409, 'Only counter/token orders take rounds');
   if (order.payment?.status === 'paid') throw err(409, 'This token is already settled');
   if (order.status === 'cancelled' || order.status === 'rejected') throw err(409, 'This token is closed');
@@ -68,6 +69,9 @@ export async function addRoundToOrder(order, restaurant, { items } = {}) {
   }
   order.roundSeq = roundSeq;
   order.markModified('items');
+  // A token punched with "Skip KOT" is hidden from the kitchen board. A round the
+  // kitchen DOES have to cook brings it back — otherwise that food is never made (#313).
+  if (!skipKot && order.kotSkipped) order.kotSkipped = false;
 
   // 4. Recompute over the FULL item list. Preset charges are percentages of the
   //    subtotal, so a stale amount would undercharge; combos can now span rounds.

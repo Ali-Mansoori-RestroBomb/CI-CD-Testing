@@ -65,4 +65,19 @@ describe('useHubOrders — the board shows what the kitchen has to cook', () => 
     expect(result.current.orders[0].items[0].name).toBe('Item');
     expect(result.current.error).toBe('');
   });
+
+  it('an offline "Skip KOT" punch never reaches the board (#313)', async () => {
+    // The op payload IS the punch body, so the till's skipKot rides along. The cloud
+    // board filters on Order.kotSkipped; the hub board must apply the same rule.
+    route({
+      ops: [
+        OPS[0],
+        { ...OPS[0], clientOpId: 'p2', seq: 2, ref: 'A-2', payload: { ...OPS[0].payload, skipKot: true } },
+      ],
+    });
+    const { result } = renderHook(() => useHubOrders(null));
+    await waitFor(() => expect(axios.get.mock.calls.some(([u]) => String(u).includes('/hub/ops'))).toBe(true));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.orders.map((o) => o.offline.ref)).toEqual(['A-1']);
+  });
 });
