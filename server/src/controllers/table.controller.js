@@ -886,7 +886,10 @@ export async function markBillPrinted(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
     const { tableId } = req.params;
-    const stamped = await TableSession.findOneAndUpdate(
+    // updateMany, not findOneAndUpdate: on a merged table an absorbed child can carry a stray
+    // empty open session next to the parent's, and picking "one" of them is unspecified —
+    // the tile reads the parent's. Stamping the stray one too harms nothing.
+    const r = await TableSession.updateMany(
       {
         restaurantId,
         endedAt: null,
@@ -894,9 +897,8 @@ export async function markBillPrinted(req, res, next) {
         'payment.status': { $ne: 'paid' },
       },
       { $set: { billPrintedAt: new Date() } },
-      { projection: { _id: 1 } },
-    ).lean();
-    if (!stamped) return res.json({ ok: true, stamped: false });
+    );
+    if (!r.modifiedCount) return res.json({ ok: true, stamped: false });
     const io = req.app.get('io');
     if (io) emitToBoards(io, restaurantId, 'table:updated', { tableId: String(tableId) });
     return res.json({ ok: true, stamped: true });
@@ -975,7 +977,7 @@ export async function closeSession(req, res, next) {
     // Scoped to the session closed above (not the table): a merged seating's orders
     // hang off the session, and a table can carry earlier closed sessions.
     const liveOrders = await Order.countDocuments({
-      restaurantId, sessionId: session._id, status: { $ne: 'cancelled' },
+      restaurantId, sessionId: session._id, status: { $nin: ['cancelled', 'rejected'] },
     });
     // Nothing bought (scanned-but-never-ordered "Seated" tile, or the only round was
     // cancelled): no revenue to protect, so no stamps - they would write a

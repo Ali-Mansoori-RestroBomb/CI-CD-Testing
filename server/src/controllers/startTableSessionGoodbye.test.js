@@ -157,6 +157,27 @@ describe('startTableSession after a settle', () => {
     assert.equal(r.code, 201);
   });
 
+  it('creates a new session when the only order on the ended session was rejected (cancel auto-close shape)', async () => {
+    const s = await seed();
+    const { ownerToken, session } = await endedSession(s, { orderStatus: 'rejected' });
+    const r = await call(s.table, { ownerToken, sessionId: String(session._id) });
+    assert.equal(r.code, 201);
+    assert.equal(r.body.started, true);
+    assert.notEqual(r.body.closed, true);
+  });
+
+  it('creates a new session when the ended session holds only a rejected and a cancelled order', async () => {
+    const s = await seed();
+    const { ownerToken, session } = await endedSession(s, { orderStatus: 'rejected' });
+    await Order.create({
+      restaurantId: s.restaurant._id, tableId: s.table._id, sessionId: session._id, orderType: 'dine_in',
+      source: 'direct', status: 'cancelled', orderNumber: `ORD-${Math.floor(Math.random() * 9000 + 1000)}`,
+      items: [{ name: 'Chai', quantity: 1, price: 140, total: 140 }], subtotal: 140, total: 140,
+    });
+    const r = await call(s.table, { ownerToken });
+    assert.equal(r.code, 201);
+  });
+
   it('creates a new session when the ended session was closed by idle_timeout', async () => {
     const s = await seed();
     const { ownerToken, session } = await endedSession(s, { closedBy: 'idle_timeout' });

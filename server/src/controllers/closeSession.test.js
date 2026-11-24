@@ -69,6 +69,7 @@ describe('closeSession stamps payment, matching its own label', () => {
     const fresh = await TableSession.findById(session._id).lean();
     assert.ok(fresh.endedAt, 'session closed');
     assert.equal(fresh.payment?.status, 'paid', 'must actually be marked paid, matching the button label');
+    assert.equal(fresh.payment?.method, 'manual');
     assert.ok(fresh.payment?.paidAt, 'paidAt stamped');
   });
 
@@ -184,52 +185,57 @@ describe('closeSession clearing a table that never ordered', () => {
     assert.notEqual(o.payment?.status, 'paid');
     assert.notEqual(o.paymentMethod, 'manual');
   });
-});
 
-describe('closeSession on a table with orders is unchanged', () => {
-  let mongoServer, Restaurant, Table, TableSession, Order, closeSession;
-
-  before(async () => {
-    process.env.PAYMENT_ENCRYPTION_KEY = 'a'.repeat(64);
-    mongoServer = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
-    await mongoose.connect(mongoServer.getUri());
-    Restaurant = (await import('../models/Restaurant.js')).default;
-    Table = (await import('../models/Table.js')).default;
-    TableSession = (await import('../models/TableSession.js')).default;
-    Order = (await import('../models/Order.js')).default;
-    ({ closeSession } = await import('./table.controller.js'));
-  });
-  after(async () => { await mongoose.disconnect(); await mongoServer.stop(); });
-
-  test('still stamps payment paid/manual on the session and every live order', async () => {
-    await Promise.all([Restaurant.deleteMany({}), Table.deleteMany({}), TableSession.deleteMany({}), Order.deleteMany({})]);
-    const restaurant = await Restaurant.create({
-      name: 'Stamp Cafe', slug: 'stamp-' + Date.now() + Math.random().toString(36).slice(2, 6),
-      orderType: 'delivery',
-      owner: { name: 'O', email: `o${Math.random().toString(36).slice(2)}@x.com`, phone: '0', passwordHash: 'h' },
-      plan: { tier: 'starter', isActive: true },
-      settings: { timezone: 'Asia/Kolkata' },
+  // The close-then-count-then-stamp order is safe only because of two things nothing else
+  // pins: the `endedAt: null` clause in the close filter, and counting orders by SESSION.
+  describe('close ordering and session-scoped counting', () => {
+    const order = (sessionId, tableId, n, extra = {}) => Order.create({
+      restaurantId: restaurant._id, tableId, sessionId,
+      orderType: 'dine_in', tableType: 'dine_in', orderNumber: n, status: 'served',
+      items: [{ name: 'Thali', quantity: 1, price: 300 }], subtotal: 300, total: 300, ...extra,
     });
-    const table = await Table.create({ restaurantId: restaurant._id, tableNumber: 8, qrToken: `t-${Date.now()}` });
-    const session = await TableSession.create({ restaurantId: restaurant._id, tableId: table._id, endedAt: null });
-    await Order.create({
-      restaurantId: restaurant._id, tableId: table._id, sessionId: session._id,
-      orderType: 'dine_in', tableType: 'dine_in', orderNumber: 'ST-1', status: 'served',
-      items: [{ name: 'Thali', quantity: 1, price: 300 }], subtotal: 300, total: 300,
+
+    test('a second close of the same table 404s and re-stamps nothing', async () => {
+      await order(session._id, table._id, 'DC-1');
+      const first = mockRes();
+      await closeSession(mockReq(), first, (e) => { throw e; });
+      assert.equal(first.statusCode, 200);
+      const before = await TableSession.findById(session._id).lean();
+      const second = mockRes();
+      await closeSession(mockReq(), second, (e) => { throw e; });
+      assert.equal(second.statusCode, 404);
+      const after = await TableSession.findById(session._id).lean();
+      assert.equal(+after.endedAt, +before.endedAt);
+      assert.equal(+after.payment.paidAt, +before.payment.paidAt);
     });
-    const req = {
-      params: { restaurantId: restaurant._id.toString(), tableId: table._id.toString() },
-      user: { id: 'owner-1', role: 'owner', restaurantId: restaurant._id.toString() },
-      app: { get: () => null },
-    };
-    const res = { statusCode: 200, body: null, status(c) { this.statusCode = c; return this; }, json(b) { this.body = b; return this; } };
-    await closeSession(req, res, (e) => { throw e; });
-    const s = await TableSession.findById(session._id).lean();
-    assert.equal(s.payment.status, 'paid');
-    assert.equal(s.payment.method, 'manual');
-    assert.ok(s.payment.paidAt);
-    const o = await Order.findOne({ orderNumber: 'ST-1' }).lean();
-    assert.equal(o.payment.status, 'paid');
-    assert.equal(o.paymentMethod, 'manual');
+
+    test('an earlier CLOSED session with orders on the same table does not make an empty session count as bought', async () => {
+      const earlier = await TableSession.create({
+        restaurantId: restaurant._id, tableId: table._id, endedAt: new Date(Date.now() - 3600_000), closedBy: 'staff1',
+      });
+      await order(earlier._id, table._id, 'ES-1');
+      const res = mockRes();
+      await closeSession(mockReq(), res, (e) => { throw e; });
+      assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+      const fresh = await TableSession.findById(session._id).lean();
+      assert.ok(fresh.endedAt);
+      assert.notEqual(fresh.payment?.status, 'paid', 'empty session must not be stamped paid');
+      const old = await Order.findOne({ orderNumber: 'ES-1' }).lean();
+      assert.notEqual(old.payment?.paidAt?.getTime?.(), fresh.endedAt.getTime());
+      assert.notEqual(old.paymentMethod, 'manual', 'the earlier meal is not re-stamped');
+    });
+
+    test('a merged-table session counts the orders hanging off the session, not the table', async () => {
+      const child = await Table.create({ restaurantId: restaurant._id, tableNumber: 99, qrToken: `c-${Math.random()}` });
+      await TableSession.updateOne({ _id: session._id }, { $set: { mergedTableIds: [child._id] } });
+      await order(session._id, child._id, 'MG-1'); // order tagged to the child table
+      const res = mockRes();
+      await closeSession(mockReq(), res, (e) => { throw e; });
+      assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+      const fresh = await TableSession.findById(session._id).lean();
+      assert.equal(fresh.payment?.status, 'paid');
+      const o = await Order.findOne({ orderNumber: 'MG-1' }).lean();
+      assert.equal(o.payment?.status, 'paid');
+    });
   });
 });

@@ -103,6 +103,19 @@ describe('markBillPrinted', () => {
     assert.ok((await TableSession.findById(s._id).lean()).billPrintedAt instanceof Date);
   });
 
+  test('merged table with a stray empty child session: the parent session is stamped', async () => {
+    const { r, t } = await seed();
+    const child = await Table.create({ restaurantId: r._id, tableNumber: 8, qrToken: `k-${Math.random()}` });
+    const parent = await TableSession.create({
+      restaurantId: r._id, tableId: t._id, mergedTableIds: [child._id], endedAt: null,
+    });
+    const stray = await TableSession.create({ restaurantId: r._id, tableId: child._id, endedAt: null });
+    const { out } = await call(r, child._id);
+    assert.deepEqual(out.body, { ok: true, stamped: true });
+    assert.ok((await TableSession.findById(parent._id).lean()).billPrintedAt instanceof Date);
+    assert.ok((await TableSession.findById(stray._id).lean()).billPrintedAt instanceof Date);
+  });
+
   test('moves billPrintedAt forward on a second print', async () => {
     const { r, t } = await seed();
     const old = new Date(Date.now() - 60_000);

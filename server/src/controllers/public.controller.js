@@ -603,6 +603,8 @@ export async function startTableSession(req, res, next) {
       const last = await TableSession.findOne({
         restaurantId,
         $or: [{ tableId }, { mergedTableIds: tableId }],
+        // Selective: if the latest-ended session is outside the window, none is inside it.
+        endedAt: { $gte: new Date(Date.now() - POST_SETTLE_GOODBYE_WINDOW_MS) },
       })
         .sort({ endedAt: -1 })
         .select('_id endedAt closedBy ownerTokenHash')
@@ -618,7 +620,7 @@ export async function startTableSession(req, res, next) {
         const claimed =
           (providedSessionId != null && String(providedSessionId) === String(last._id)) ||
           (!!providedToken && !!last.ownerTokenHash && (await verifyOwnerToken(providedToken, last.ownerTokenHash)));
-        if (claimed && (await Order.exists({ sessionId: last._id, status: { $ne: 'cancelled' } }))) {
+        if (claimed && (await Order.exists({ sessionId: last._id, status: { $nin: ['cancelled', 'rejected'] } }))) {
           return res.status(200).json({
             started: false,
             closed: true,

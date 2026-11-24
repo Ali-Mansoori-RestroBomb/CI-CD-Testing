@@ -102,6 +102,8 @@ const TableSessionSchema = new Schema(
 
 TableSessionSchema.index({ restaurantId: 1, tableId: 1, endedAt: 1 });
 TableSessionSchema.index({ endedAt: 1, lastActivityAt: 1 });
+// Post-settle goodbye lookup ($or on tableId / mergedTableIds, latest endedAt); sparse in practice.
+TableSessionSchema.index({ restaurantId: 1, mergedTableIds: 1, endedAt: -1 });
 // PERF-011: the today report, the sales report and the waitlist's dining-time
 // learner all ask "this restaurant's sessions started in [from, to)". The only
 // restaurantId-led index continues with tableId, so each of those read every

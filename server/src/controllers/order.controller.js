@@ -270,7 +270,7 @@ export const CREATE_ORDER_RESTAURANT_FIELDS = [
 async function clearBillPrintedAtBestEffort(order, label) {
   if (!order.sessionId) return;
   try {
-    await TableSession.updateOne({ _id: order.sessionId }, { $unset: { billPrintedAt: 1 } });
+    await TableSession.updateOne({ _id: order.sessionId, restaurantId: order.restaurantId }, { $unset: { billPrintedAt: 1 } });
   } catch (e) {
     console.error(`[${label}] clear billPrintedAt failed (order already saved), session ${String(order.sessionId)}:`, e.message);
   }
@@ -866,8 +866,6 @@ export async function createOrder(req, res, next) {
 
     const order = new Order(orderData);
     await order.save();
-    // A new round means the printed bill is stale. Cleared HERE, after the save — not in
-    // upsertOpenSession, which runs before the order exists (a failed punch would wrongly clear it).
     await clearBillPrintedAtBestEffort(order, 'createOrder');
     await finalizeFirstCheck(session, order); // first round → record the session's check number (in the returned order)
 
@@ -1412,8 +1410,6 @@ export async function createManualOrder(req, res, next) {
     }
     await order.save();
     _mark('save');
-    // A new round means the printed bill is stale. Cleared HERE, after the save — not in
-    // upsertOpenSession, which runs before the order exists (a failed punch would wrongly clear it).
     await clearBillPrintedAtBestEffort(order, 'createManualOrder');
     await finalizeFirstCheck(session, order); // first round → record the session's check number
 
