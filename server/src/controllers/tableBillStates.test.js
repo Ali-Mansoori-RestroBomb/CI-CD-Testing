@@ -202,3 +202,75 @@ describe('tile status with tableBillStates off', () => {
     assert.equal(await statusOf(r._id, t), 'pending_bill');
   });
 });
+
+describe('a new round clears billPrintedAt', () => {
+  let app, MenuItem, supertest;
+
+  before(async () => {
+    process.env.PAYMENT_ENCRYPTION_KEY = process.env.PAYMENT_ENCRYPTION_KEY || 'a'.repeat(64);
+    const express = (await import('express')).default;
+    supertest = (await import('supertest')).default;
+    MenuItem = (await import('../models/MenuItem.js')).default;
+    const { createOrder, createManualOrder } = await import('./order.controller.js');
+    const io = { to: () => ({ emit: () => {} }), of: () => ({ to: () => ({ emit: () => {} }) }) };
+    app = express();
+    app.use(express.json());
+    // createOrder = customer app (unauthenticated); createManualOrder = the till.
+    app.post('/test/orders', (req, _res, next) => { req.app.set('io', io); next(); }, createOrder);
+    app.post('/test/:restaurantId/orders/manual', (req, _res, next) => {
+      req.user = { id: 'test-owner', role: 'owner', restaurantId: req.params.restaurantId };
+      req.app.set('io', io);
+      next();
+    }, createManualOrder);
+    app.use((err, _req, res, _next) => res.status(err.status || 500).json({ error: err.message }));
+  });
+
+  // A table whose bill has been printed and is still in the customer's hand.
+  async function seedPrintedBill() {
+    const r = await seedRestaurant();
+    const t = await seedTable(r._id);
+    const s = await seedSession(r._id, t._id, { billPrintedAt: new Date() });
+    await seedOrder(r._id, t._id, s._id);
+    const menuItem = await MenuItem.create({
+      restaurantId: r._id, name: 'Dose', price: 150, category: 'Dose', isAvailable: true,
+    });
+    assert.equal(await statusOf(r._id, t), 'bill_printed');
+    return { r, t, s, menuItem };
+  }
+
+  async function printedAt(sessionId) {
+    return (await TableSession.findById(sessionId).lean()).billPrintedAt;
+  }
+
+  it('punching an order into a session with billPrintedAt set unsets it', async () => {
+    const { r, t, s, menuItem } = await seedPrintedBill();
+    const res = await supertest(app)
+      .post(`/test/${r._id}/orders/manual`)
+      .send({ tableId: String(t._id), items: [{ menuItemId: String(menuItem._id), quantity: 1 }] });
+    assert.equal(res.status, 201, JSON.stringify(res.body));
+    assert.equal(await printedAt(s._id), undefined);
+  });
+
+  it('the tile goes back to the live order status after that punch', async () => {
+    const { r, t, menuItem } = await seedPrintedBill();
+    const res = await supertest(app)
+      .post(`/test/${r._id}/orders/manual`)
+      .send({ tableId: String(t._id), items: [{ menuItemId: String(menuItem._id), quantity: 1 }] });
+    assert.equal(res.status, 201, JSON.stringify(res.body));
+    const placed = await Order.findById(res.body._id).lean();
+    assert.equal(await statusOf(r._id, t), placed.status);
+    assert.notEqual(placed.status, 'served');
+  });
+
+  it('punching through createOrder (the customer app path) also unsets billPrintedAt', async () => {
+    const { r, t, s, menuItem } = await seedPrintedBill();
+    const res = await supertest(app)
+      .post('/test/orders')
+      .send({
+        restaurantId: String(r._id), tableToken: t.qrToken,
+        items: [{ menuItemId: String(menuItem._id), quantity: 1, price: 150 }],
+      });
+    assert.equal(res.status, 201, JSON.stringify(res.body));
+    assert.equal(await printedAt(s._id), undefined);
+  });
+});

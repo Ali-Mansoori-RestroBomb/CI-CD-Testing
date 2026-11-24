@@ -851,6 +851,9 @@ export async function createOrder(req, res, next) {
 
     const order = new Order(orderData);
     await order.save();
+    // A new round means the printed bill is stale. Cleared HERE, after the save — not in
+    // upsertOpenSession, which runs before the order exists (a failed punch would wrongly clear it).
+    if (order.sessionId) await TableSession.updateOne({ _id: order.sessionId }, { $unset: { billPrintedAt: 1 } });
     await finalizeFirstCheck(session, order); // first round → record the session's check number (in the returned order)
 
     // Loyalty redeem — deduct points now that the discounted order is persisted.
@@ -1394,6 +1397,9 @@ export async function createManualOrder(req, res, next) {
     }
     await order.save();
     _mark('save');
+    // A new round means the printed bill is stale. Cleared HERE, after the save — not in
+    // upsertOpenSession, which runs before the order exists (a failed punch would wrongly clear it).
+    if (order.sessionId) await TableSession.updateOne({ _id: order.sessionId }, { $unset: { billPrintedAt: 1 } });
     await finalizeFirstCheck(session, order); // first round → record the session's check number
 
     // A LATER round joins a bill that already exists, and GST is charged once over
