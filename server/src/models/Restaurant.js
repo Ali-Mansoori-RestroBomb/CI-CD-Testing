@@ -1265,6 +1265,9 @@ const RestaurantSchema = new Schema(
       unifiedInventory: { type: Boolean, default: false },
       unifiedInventoryPage: { type: Boolean, default: false },
       spotMapOrdering: { type: Boolean, default: false },
+      // Spot-map tile vocabulary: Seated / Bill due / Bill asked / Bill printed
+      // instead of one catch-all pending_bill. Default off.
+      tableBillStates: { type: Boolean, default: false },
       /** Standalone /waitlist page. The queue UI has only ever lived inside Table
        *  map, which is hidden for cafe — so a cafe on Growth+ had the waitlist
        *  feature and no door to it. Off everywhere until switched on per outlet. */

@@ -63,6 +63,16 @@ const TableSessionSchema = new Schema(
     endedAt: { type: Date },
     closedBy: { type: String },
     billRequestedAt: { type: Date },
+    /**
+     * A bill was printed for this seating without taking payment — the slip is in
+     * the customer's hands and the money is not in yet. Stamped by
+     * POST /tables/:tableId/bill-printed after a successful print on any route
+     * (the server never sees most of them — printDispatcher prints locally in five
+     * of its six modes). Unset again when a new round joins the session, because
+     * the table is eating again and the kitchen signal takes the tile back.
+     * Settling ends the session, so this is never read on a closed one.
+     */
+    billPrintedAt: { type: Date },
     /** Hash of the ownerToken issued at creation (`sha256:<hex>`, or bcrypt `$2…` for sessions
      *  opened before PERF-032); used to prove session ownership on resume. utils/ownerToken.js. */
     ownerTokenHash: { type: String },

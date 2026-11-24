@@ -2702,10 +2702,10 @@ export async function getActiveOrdersByTable(req, res, next) {
       // Only the three settings this endpoint reads — `settings` whole is the
       // biggest field on the restaurant and was shipped on every poll.
       Restaurant.findById(restaurantId)
-        .select('settings.avgDiningDurationMinutes settings.turnoverBufferMinutes settings.requireTableOccupancy')
+        .select('settings.avgDiningDurationMinutes settings.turnoverBufferMinutes settings.requireTableOccupancy flags.tableBillStates')
         .lean(),
       Table.find({ restaurantId, isActive: true }).sort({ tableNumber: 1 }).select('_id tableNumber label capacity orderingEnabled tableType floorOrWing isAc').lean(),
-      TableSession.find({ restaurantId, endedAt: null }).select('tableId startedAt billRequestedAt payment manualDiscount mergedTableIds').lean(),
+      TableSession.find({ restaurantId, endedAt: null }).select('tableId startedAt billRequestedAt billPrintedAt payment manualDiscount mergedTableIds').lean(),
       WaitlistEntry.find({ restaurantId, status: 'waiting' }).sort({ createdAt: 1 }).lean(),
       getLearnedAvgDiningMinutes(restaurantId),
       getSmartAvgDining(restaurantId),
@@ -2818,13 +2818,25 @@ export async function getActiveOrdersByTable(req, res, next) {
         (sum, o) => sum + (o.items || []).reduce((s, it) => s + (prepMap.get(String(it.menuItemId)) || 0), 0),
         0,
       );
-      let status = activeOrder ? activeOrder.status : 'pending_bill';
-      if (latestOrder?.status === 'pending_approval') status = 'pending_captain';
       // Primary session: the one containing the most recent order, or the
       // most recently started if there are no orders (e.g. an empty ghost session).
       const primarySession = latestOrder?.sessionId
         ? (tableSessions.find((s) => s._id.toString() === latestOrder.sessionId.toString()) ?? tableSessions[0])
         : tableSessions.reduce((a, b) => (a.startedAt > b.startedAt ? a : b));
+      // Flag off: the single legacy catch-all. Flag on: derive the honest state
+      // from facts — a live order beats everything (a new round takes the tile
+      // back), a printed bill beats "asked" (later, more actionable fact), and
+      // a session with only cancelled/no orders is just seated.
+      let status;
+      if (!activeOrder && restaurant?.flags?.tableBillStates) {
+        status = primarySession.billPrintedAt ? 'bill_printed'
+          : primarySession.billRequestedAt ? 'bill_asked'
+          : sessionOrders.length ? 'bill_due'
+          : 'seated';
+      } else {
+        status = activeOrder ? activeOrder.status : 'pending_bill';
+      }
+      if (latestOrder?.status === 'pending_approval') status = 'pending_captain';
       const isRoom = table.tableType === 'room';
       const base = {
         tableId: table._id,
