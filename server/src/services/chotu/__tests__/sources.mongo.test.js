@@ -13,6 +13,7 @@ import { MongoMemoryServer } from 'mongodb-memory-server';
 let mongod, Restaurant, Staff, ChotuNote, ChotuGoal, Ingredient, WaitlistEntry, Order;
 let runSources, SOURCES, goalPaceSource, stockToManagerSource, walkawayCostSource;
 let wellbeingSource, leakWatchSource, trialExpirySource, ShiftReport, canRouteNote;
+let createBrainInsightsSource;
 
 before(async () => {
   mongod = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
@@ -32,6 +33,7 @@ before(async () => {
   wellbeingSource = (await import('../sources/wellbeing.js')).default;
   leakWatchSource = (await import('../sources/leakWatch.js')).default;
   trialExpirySource = (await import('../sources/trialExpiry.js')).default;
+  ({ createBrainInsightsSource } = await import('../sources/brainInsights.js'));
   ShiftReport = (await import('../../../models/ShiftReport.js')).default;
   ({ canRouteNote } = await import('../scope.js'));
   await ChotuNote.createIndexes();
@@ -125,6 +127,117 @@ describe('runSources', () => {
     assert.equal(again.written, 0);
     assert.equal(again.duplicate, 1);
     assert.equal((await notesOf(r)).length, 1);
+  });
+
+  it('persists Brain insights as ChotuNotes and deduplicates repeated morning runs', async () => {
+    const r = await store();
+
+    const empty = async () => null;
+    const fakeBrain = {
+      pulse: async () => ({ highlights: ['Revenue improved today'] }),
+      inventoryAlerts: async () => ({ low_stock: ['Tomatoes running low'] }),
+      getPrepPrediction: empty,
+      bottlenecks: empty,
+      menuDoctor: empty,
+      offerSuggestions: empty,
+      churnReport: empty,
+      forecast: empty,
+      complaintPatterns: empty,
+      staffInsights: empty,
+      pricingSuggestions: empty,
+    };
+
+    const source = createBrainInsightsSource(fakeBrain);
+
+    const first = await run('morning', r, { sources: [source] });
+
+    assert.equal(first.written, 2);
+
+    const notes = await notesOf(r);
+    assert.equal(notes.length, 2);
+    assert.ok(notes.every((n) => n.source === 'brain_insights'));
+    assert.ok(notes.every((n) => n.kind === 'morning'));
+    assert.ok(notes.every((n) => String(n.staffId) === String(r._id)));
+
+    const second = await run('morning', r, { sources: [source] });
+
+    assert.equal(second.written, 0);
+    assert.equal(second.duplicate, 2);
+    assert.equal((await notesOf(r)).length, 2);
+  });
+
+  it('keeps successful Brain insights when one Brain endpoint fails', async () => {
+    const r = await store();
+    const empty = async () => null;
+
+    const fakeBrain = {
+      pulse: async () => {
+        throw new Error('Pulse service unavailable');
+      },
+      inventoryAlerts: async () => ({
+        low_stock: ['Milk stock is running low'],
+      }),
+      getPrepPrediction: empty,
+      bottlenecks: empty,
+      menuDoctor: empty,
+      offerSuggestions: empty,
+      churnReport: empty,
+      forecast: empty,
+      complaintPatterns: empty,
+      staffInsights: empty,
+      pricingSuggestions: empty,
+    };
+
+    const source = createBrainInsightsSource(fakeBrain);
+    const out = await run('morning', r, { sources: [source] });
+
+    assert.equal(out.written, 1);
+
+    const notes = await notesOf(r);
+    assert.equal(notes.length, 1);
+    assert.match(notes[0].body, /Milk stock is running low/);
+  });
+
+  it('does not affect existing Chotu notes when Brain is unavailable', async () => {
+    const r = await store();
+
+    const existingSource = {
+      key: 'existing_chotu',
+      slots: ['morning'],
+      minTier: 'full',
+      collect: async () => [{
+        kind: 'morning',
+        topic: 'sales',
+        body: 'Existing Chotu note',
+        dedupeKey: 'existing-chotu-note',
+      }],
+    };
+
+    await run('morning', r, { sources: [existingSource] });
+
+    const unavailable = async () => null;
+    const fakeBrain = {
+      pulse: unavailable,
+      inventoryAlerts: unavailable,
+      getPrepPrediction: unavailable,
+      bottlenecks: unavailable,
+      menuDoctor: unavailable,
+      offerSuggestions: unavailable,
+      churnReport: unavailable,
+      forecast: unavailable,
+      complaintPatterns: unavailable,
+      staffInsights: unavailable,
+      pricingSuggestions: unavailable,
+    };
+
+    const brainSource = createBrainInsightsSource(fakeBrain);
+    const out = await run('morning', r, { sources: [brainSource] });
+
+    assert.equal(out.written, 0);
+
+    const notes = await notesOf(r);
+    assert.equal(notes.length, 1);
+    assert.equal(notes[0].body, 'Existing Chotu note');
   });
 
   it('a source that throws is logged and skipped — the others still get their slot', async () => {

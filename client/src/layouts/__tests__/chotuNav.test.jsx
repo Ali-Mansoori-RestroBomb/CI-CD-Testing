@@ -45,28 +45,28 @@ describe('OwnerLayout — the Chotu section', () => {
     }
   });
 
-  // Brain is folded into the notebook's "Gehrai mein" level (#214). The ROUTE
-  // still resolves — BrainRouteGate redirects it — so no bookmark or deep link
-  // dies; it stops being a second sidebar entry competing with Chotu's.
-  it('retires the Brain nav entry once Chotu is on', () => {
-    const groups = buildSidebarGroups(store({ chotuNotes: true }), 'owner');
-    const everyLink = groups.flatMap((g) => g.links).map((l) => l.to);
-    expect(everyLink).not.toContain('/brain');
-    expect(everyLink).toContain('/chotu');
-  });
+  it('never shows Brain as a separate sidebar entry', () => {
+    for (const r of [
+      store({ chotuNotes: true }),
+      store({ chotuNotes: false }),
+      store(),
+    ]) {
+      const everyLink = buildSidebarGroups(r, 'owner')
+        .flatMap((g) => g.links)
+        .map((l) => l.to);
 
-  it('leaves Brain exactly where it was for a store without Chotu', () => {
-    for (const r of [store({ chotuNotes: false }), store()]) {
-      const everyLink = buildSidebarGroups(r, 'owner').flatMap((g) => g.links).map((l) => l.to);
-      expect(everyLink).toContain('/brain');
-      expect(everyLink).not.toContain('/chotu');
+      expect(everyLink).not.toContain('/brain');
     }
   });
 
-  it('a manager keeps the same rule', () => {
-    const on = buildSidebarGroups(store({ chotuNotes: true }), 'manager').flatMap((g) => g.links).map((l) => l.to);
-    const off = buildSidebarGroups(store({ chotuNotes: false }), 'manager').flatMap((g) => g.links).map((l) => l.to);
-    expect(on).not.toContain('/brain');
-    expect(off).toContain('/brain');
+    it('never shows Brain separately for managers either', () => {
+    for (const flag of [true, false]) {
+      const links = buildSidebarGroups(
+        store({ chotuNotes: flag }),
+        'manager'
+      ).flatMap((g) => g.links).map((l) => l.to);
+
+      expect(links).not.toContain('/brain');
+    }
   });
 });

@@ -55,8 +55,8 @@ export default function ChotuNotebook() {
   const view = params.get('view') === 'more' ? 'more' : 'aaj';
   const deepTab = params.get('tab') || 'pulse';
   const setView = useCallback((next) => {
-    setParams(next === 'aaj' ? {} : { view: next }, { replace: true });
-  }, [setParams]);
+  setParams(next === 'aaj' ? {} : { view: next });
+}, [setParams]);
 
   const [today, setToday] = useState(null);
   const [days, setDays] = useState([]);
@@ -132,9 +132,6 @@ export default function ChotuNotebook() {
     return (
       <div className="p-4">
         <p className="text-sm text-gray-700">{error}</p>
-        <Link to="/brain" className="mt-2 inline-block text-sm font-medium text-gray-900 underline">
-          Purana Brain page kholo
-        </Link>
       </div>
     );
   }
@@ -281,11 +278,10 @@ export default function ChotuNotebook() {
       </>
       )}
 
-      {/* Bottom on a phone, in the flow on a desktop: asking is the one thing you do
-          here, and on a phone it should be under your thumb. */}
-      <div className="rb-clear-bottom-nav fixed inset-x-0 bottom-0 z-30 border-t border-gray-200 bg-white p-3 md:static md:border-0 md:p-0">
-        <BrainAskInline restaurantId={restaurantId} />
-      </div>
+      {/* Keep Ask Your Restaurant in the notebook flow on every screen size. */}
+<div className="rb-clear-bottom-nav relative z-10 border-t border-gray-200 bg-white p-3 md:border-0 md:p-0">
+  <BrainAskInline restaurantId={restaurantId} />
+</div>
     </div>
   );
 }

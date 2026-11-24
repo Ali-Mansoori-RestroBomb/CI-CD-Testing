@@ -6,7 +6,6 @@ import { hasPlanFeature } from '../../config/plans.js';
 import BrainTabBar from '../../components/brain/BrainTabBar.jsx';
 import BrainSectionPanel from '../../components/brain/BrainSectionPanel.jsx';
 import BrainUpgradePrompt from '../../components/brain/BrainUpgradePrompt.jsx';
-import BrainAskInline from '../../components/brain/BrainAskInline.jsx';
 import PulsePanelFull from '../../components/brain/PulsePanelFull.jsx';
 import ChurnReportPanel from '../../components/brain/ChurnReportPanel.jsx';
 import MenuDoctorPanel from '../../components/brain/MenuDoctorPanel.jsx';
@@ -18,6 +17,7 @@ import ComplaintPatternsPanel from '../../components/brain/ComplaintPatternsPane
 import RevenueForecastPanel from '../../components/brain/RevenueForecastPanel.jsx';
 import PricingSuggestionsPanel from '../../components/brain/PricingSuggestionsPanel.jsx';
 import InventoryAlertsPanel from '../../components/brain/InventoryAlertsPanel.jsx';
+import { useSearchParams } from 'react-router-dom';
 
 /**
  * Tab registry — each entry drives the tab bar, plan gating, data fetch,
@@ -31,9 +31,6 @@ const TAB_REGISTRY = [
     Panel: PulsePanelFull },
   { id: 'goals', label: 'Goals', group: 'Today', ownerChotuOnly: true,
     desc: 'Create and track up to three Chotu goals.',
-    inline: true },
-  { id: 'ask', label: 'Ask', group: 'Today', feature: 'brainAsk',
-    desc: 'Natural language queries about your restaurant operations.',
     inline: true },
   { id: 'prep', label: 'Prep Sheet', group: 'Today', feature: 'inventory',
     desc: 'AI-predicted prep quantities by time slot for today.',
@@ -94,7 +91,23 @@ export default function BrainPage({ embedded = false, initialTab = 'pulse' }) {
   const restaurantId = useAuthStore((s) => s.user?.restaurantId);
   const user = useAuthStore((s) => s.user);
   const [restaurant, setRestaurant] = useState(null);
-  const [activeTab, setActiveTab] = useState(initialTab);
+  const [params, setParams] = useSearchParams();
+  const [standaloneTab, setStandaloneTab] = useState(initialTab);
+
+  const activeTab = embedded
+    ? (params.get('tab') || initialTab)
+    : standaloneTab;
+
+  const setActiveTab = useCallback((nextTab) => {
+    if (embedded) {
+      const next = new URLSearchParams(params);
+      next.set('view', 'more');
+      next.set('tab', nextTab);
+      setParams(next);
+    } else {
+      setStandaloneTab(nextTab);
+    }
+  }, [embedded, params, setParams]);
   const [loadingRestaurant, setLoadingRestaurant] = useState(true);
 
   useEffect(() => {
@@ -158,10 +171,6 @@ export default function BrainPage({ embedded = false, initialTab = 'pulse' }) {
             featureLabel={activeEntry?.label || activeTab}
             featureDescription={activeEntry?.desc || ''}
           />
-        ) : activeEntry?.inline ? (
-          <div className="h-[calc(100vh-220px)]">
-            <BrainAskInline restaurantId={restaurantId} />
-          </div>
         ) : (
           <BrainSectionPanel
             key={activeTab}

@@ -107,7 +107,6 @@ const NAV_GROUPS = [
     { to: '/tables', label: 'Tables', cafeLabel: 'Spots', qsrLabel: 'Counter', hideForCloudKitchen: true, roles: ['owner', 'manager', 'cashier'] },
   ]},
   { section: 'Business', links: [
-    { to: '/brain', label: 'Brain', feature: 'brainAsk', retiredByFlag: 'chotuNotes', roles: ['owner', 'manager'] },
     { to: '/analytics', label: 'Analytics', feature: 'analytics', roles: ['owner'] },
     { to: '/menu-doctor', label: 'Menu Doctor', feature: 'menuMatrix', roles: ['owner'] },
     { to: '/inventory', label: 'Inventory', feature: 'inventory', roles: ['owner', 'manager', 'cashier'] },
