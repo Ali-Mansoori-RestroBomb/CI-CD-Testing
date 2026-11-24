@@ -220,7 +220,7 @@ function SpotTileGrid({ tiles, onTapSpot, onDeleteSpot, highlightTableNumber, no
             <button
               ref={isHighlighted ? highlightRef : null}
               onClick={() => onTapSpot(t)}
-              className={`w-full text-left rounded-xl bg-white border-2 cursor-pointer transition-opacity active:opacity-80 ${largeTiles ? 'p-3.5 min-h-[104px]' : 'p-3 min-h-[84px]'}${
+              className={`w-full text-left rounded-xl bg-white border-2 cursor-pointer transition-opacity active:opacity-80${c.dashed ? ' border-dashed' : ''} ${largeTiles ? 'p-3.5 min-h-[104px]' : 'p-3 min-h-[84px]'}${
                 isHighlighted
                   ? ' ring-2 ring-blue-500 ring-offset-2 motion-safe:animate-pulse'
                   : overdue
@@ -228,7 +228,7 @@ function SpotTileGrid({ tiles, onTapSpot, onDeleteSpot, highlightTableNumber, no
                     : ''
               }`}
               style={{
-                borderColor: '#e5e7eb',
+                borderColor: c.dashed ? c.border : '#e5e7eb',
                 borderTopWidth: 7,
                 borderTopColor: c.border,
                 background: c.tint,

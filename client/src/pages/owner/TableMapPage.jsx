@@ -35,15 +35,28 @@ const BADGE_VARIANT = {
   preparing: 'warning',
   ready: 'info',
   pending_bill: 'neutral',
+  seated: 'neutral',
+  bill_due: 'neutral',
+  bill_asked: 'neutral',
+  bill_printed: 'info',
   pending_captain: 'warning',
 };
 
 function getStatusLabel(status) {
   if (status === 'free') return 'Free';
   if (status === 'pending_bill') return 'Pending bill';
+  if (status === 'seated') return 'Seated';
+  if (status === 'bill_due') return 'Bill due';
+  if (status === 'bill_asked') return 'Bill asked';
+  if (status === 'bill_printed') return 'Bill printed';
   if (status === 'pending_captain') return 'Pending captain';
   return status.replace(/_/g, ' ');
 }
+
+// pending_bill is the flag-off value; with flags.tableBillStates the server
+// sends bill_due / bill_printed instead, so the settle button gates on all three.
+// seated is deliberately absent - it gets its own Clear table action.
+const BILL_GATE_STATUSES = ['pending_bill', 'bill_due', 'bill_printed'];
 
 const BILL_WAITING_THRESHOLD_MIN = 3;
 function billWaitingMinutes(billRequestedAt) {
@@ -80,7 +93,7 @@ function TableTile({
   const canMarkBillDone =
     table.hasOpenSession &&
     table.sessionPaymentStatus !== 'paid' &&
-    (billRequested || table.status === 'pending_bill');
+    (billRequested || BILL_GATE_STATUSES.includes(table.status));
   const orderingEnabled = table.orderingEnabled !== false;
   const borderColor = billRequested
     ? 'border-amber-400 border-l-amber-500'
@@ -90,6 +103,10 @@ function TableTile({
         preparing: 'border-l-amber-500',
         ready: 'border-l-blue-500',
         pending_bill: 'border-l-gray-500',
+        seated: 'border-l-gray-400',
+        bill_due: 'border-l-gray-500',
+        bill_asked: 'border-l-gray-500',
+        bill_printed: 'border-l-violet-500',
         pending_captain: 'border-l-purple-500',
       }[table.status] || 'border-l-gray-400';
   const bgClass = billRequested ? 'bg-amber-50 ring-1 ring-amber-200' : 'bg-white';
@@ -190,7 +207,7 @@ function TableTile({
           })()}
         </p>
       )}
-      {table.status === 'pending_bill' && !billRequested && (
+      {BILL_GATE_STATUSES.includes(table.status) && !billRequested && (
         <p className="mt-1 text-xs text-gray-500">Session open — close after billing</p>
       )}
       <div className="mt-3 flex flex-wrap gap-2">
