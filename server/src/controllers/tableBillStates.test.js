@@ -297,7 +297,8 @@ describe('a new round clears billPrintedAt', () => {
     assert.equal(res.status, 201, JSON.stringify(res.body));
     assert.ok(await Order.findById(res.body._id), 'order exists');
     assert.ok(await printedAt(s._id), 'stamp left in place');
-    assert.match(logged, /clear billPrintedAt failed/);
+    assert.match(logged, /\[createManualOrder\] clear billPrintedAt failed/);
+    assert.doesNotMatch(logged, /async function|=>/);
     assert.match(logged, new RegExp(String(s._id)));
   });
 });
