@@ -119,6 +119,42 @@ describe('a live order only beats a printed bill when it is a NEW round', () => 
     assert.equal(await statusOf(r._id, t), 'received');
   });
 
+  // Pins that `activeOrder` is the NEWEST active order. Swapping `.find()` for the
+  // oldest active order — or for `latestOrder` — passes every other test in this
+  // describe and silently breaks the rule: a genuine new round would hide behind a
+  // bill printed before it.
+  it('two live orders straddling the print: the newer one takes the tile back', async () => {
+    const r = await seedRestaurant();
+    const t = await seedTable(r._id);
+    const printedAt = new Date(Date.now() - 10 * 60 * 1000);
+    const s = await seedSession(r._id, t._id, { billPrintedAt: printedAt });
+    await seedOrder(r._id, t._id, s._id, {
+      status: 'received',
+      createdAt: new Date(printedAt.getTime() - 20 * 60 * 1000),
+    });
+    await seedOrder(r._id, t._id, s._id, {
+      status: 'received',
+      createdAt: new Date(printedAt.getTime() + 5 * 60 * 1000),
+    });
+    assert.equal(await statusOf(r._id, t), 'received');
+  });
+
+  it('two live orders both predating the print: still bill_printed', async () => {
+    const r = await seedRestaurant();
+    const t = await seedTable(r._id);
+    const printedAt = new Date();
+    const s = await seedSession(r._id, t._id, { billPrintedAt: printedAt });
+    await seedOrder(r._id, t._id, s._id, {
+      status: 'received',
+      createdAt: new Date(printedAt.getTime() - 30 * 60 * 1000),
+    });
+    await seedOrder(r._id, t._id, s._id, {
+      status: 'preparing',
+      createdAt: new Date(printedAt.getTime() - 5 * 60 * 1000),
+    });
+    assert.equal(await statusOf(r._id, t), 'bill_printed');
+  });
+
   it('with no printed bill a live order still wins, as before', async () => {
     const r = await seedRestaurant();
     const t = await seedTable(r._id);

@@ -2862,9 +2862,14 @@ export async function getActiveOrdersByTable(req, res, next) {
        * the tile right when it is.
        */
       const printedAt = restaurant?.flags?.tableBillStates ? primarySession.billPrintedAt : null;
-      const isNewRound = activeOrder && printedAt
-        ? new Date(activeOrder.createdAt) > new Date(printedAt)
-        : !!activeOrder;
+      // `activeOrder` is the NEWEST active order (orders are sorted newest-first and
+      // `.find()` takes the first match), so this asks "was ANY live order punched after
+      // the print?" — which is the right quantifier. The oldest would hide a genuine new
+      // round behind a bill printed before it.
+      // A same-millisecond tie resolves to `bill_printed` (`>` is strict). That is a
+      // choice, not an accident: the print is the later fact in the only ordering we can
+      // observe. Do not "fix" it to `>=`.
+      const isNewRound = !!activeOrder && (!printedAt || new Date(activeOrder.createdAt) > new Date(printedAt));
       let status;
       if (!isNewRound && restaurant?.flags?.tableBillStates) {
         status = printedAt ? 'bill_printed'

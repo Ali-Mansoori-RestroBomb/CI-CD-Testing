@@ -29,7 +29,10 @@ things that are not true:
    inference was wrong. The 309/324 figure is real, but it describes the
    `billRequestedAt` field, not what the tile renders: a table whose orders are
    still live shows *Making*, and settle both serves its orders and ends the
-   session, so such a table never reaches the "Bill asked" branch at all. The
+   session, so such a table almost never reaches the "Bill asked" branch — and
+   only when something outside the spot map (the Orders page, a kitchen screen)
+   marks an order served first. The same re-measurement found 3 such orders
+   against 66 live ones. The
    order-less sessions above are the real phantom-tile problem, and they are
    enough to justify `seated` on their own. See §7.2's precedence note for what
    this same measurement error nearly cost #304.
@@ -233,9 +236,15 @@ let status = activeOrder ? activeOrder.status : 'pending_bill';
 Becomes, **only when the flag is on** (see 7.6):
 
 ```js
+const printedAt = primarySession.billPrintedAt;
+// A live order outranks a printed bill ONLY if it was punched AFTER the print.
+// "activeOrder ? activeOrder.status : …" is the tempting shape and it is WRONG —
+// see the precedence note below.
+const isNewRound = !!activeOrder && (!printedAt || new Date(activeOrder.createdAt) > new Date(printedAt));
+
 let status =
-  activeOrder                 ? activeOrder.status      // received | preparing | ready
-: primarySession.billPrintedAt? 'bill_printed'
+  isNewRound                  ? activeOrder.status      // received | preparing | ready
+: printedAt                   ? 'bill_printed'
 : primarySession.billRequestedAt ? 'bill_asked'
 : sessionOrders.length        ? 'bill_due'
 :                               'seated';
@@ -526,6 +535,15 @@ Stated so nobody treats them as oversights:
   (§5), so it cannot ride the offline drain.
 - **A paid-but-open session** keeps the `bill_due` tile (§7.2). No store uses
   online payment today.
+- **A dish still genuinely in the kitchen can read `bill_printed`.** This is the
+  deliberate cost of the precedence rule: an order punched BEFORE the bill was
+  printed does not outrank it, so a table waiting on one more dish shows the
+  bill signal rather than the kitchen signal — and leaves the **Running** filter
+  and `spotCounts.running` for the Bill bucket. The trade is that a printed bill
+  is the more actionable fact for the floor, and the same argument already makes
+  `bill_printed` beat `bill_asked`. It is invisible today precisely because
+  nothing on the spot map marks an order served (so every live order predates
+  every print), but it becomes live behaviour the day a served action ships.
 
 ### 7.7 Rollout
 
