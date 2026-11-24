@@ -2542,8 +2542,12 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
         onStartNew={!goodbyeClosedOnLoad ? undefined : () => {
           // Escape hatch: forget this phone's session and ask for a fresh one.
           const rid = tableInfo?.restaurantId?._id ?? tableInfo?.restaurantId;
-          clearTableSessionId(rid, effectiveTableToken);
-          clearOwnerToken(rid, effectiveTableToken);
+          // clearSession, not just the two ids: it also drops the stored order list and the
+          // who-dining flag, which the new session must not inherit. The mount-time effect
+          // that loaded them won't re-run, so the in-memory copies are reset here too.
+          clearSession(rid, effectiveTableToken);
+          setSessionOrders([]);
+          setCustomerBill(null);
           setTableSessionId(null);
           setGoodbyeClosedOnLoad(false);
           setView('menu');

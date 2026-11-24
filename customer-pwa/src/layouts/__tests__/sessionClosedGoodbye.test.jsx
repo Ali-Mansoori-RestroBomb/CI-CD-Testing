@@ -109,6 +109,8 @@ describe('a settled session', () => {
   });
 
   it('"Start a new order" clears stored session data and opens a session', async () => {
+    localStorage.setItem('tableos_session_R1_TOK8', JSON.stringify({ orders: [{ orderId: 'O-OLD', orderNumber: 'ORD-1' }] }));
+    localStorage.setItem('tableos_who_dining_done_R1_TOK8', '1');
     await act(async () => { renderDineIn(); });
     const btn = await screen.findByRole('button', { name: /start a new order/i }, { timeout: 5000 });
     await act(async () => { fireEvent.click(btn); });
@@ -117,6 +119,9 @@ describe('a settled session', () => {
     expect(last).toEqual({ token: 'TOK8' });
     expect(localStorage.getItem('tableos_table_session_id_R1_TOK8')).toBe('S-NEW');
     expect(localStorage.getItem('tableos_owner_token_R1_TOK8')).toBe('OT-NEW');
+    // The settled meal's order list and who-dining flag must not carry into the new session.
+    expect(localStorage.getItem('tableos_session_R1_TOK8')).toBeNull();
+    expect(keysWith('who_dining')).toEqual([]);
   });
 });
 
