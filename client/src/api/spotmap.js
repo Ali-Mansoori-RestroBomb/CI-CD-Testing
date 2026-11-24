@@ -56,3 +56,16 @@ export async function getPendingWaitlistGuest(restaurantId, tableId) {
   );
   return res.data?.guest ?? null;
 }
+
+/**
+ * End a Seated table's session (somebody scanned the QR and never ordered).
+ * The server only stamps endedAt/closedBy when the session has no live orders;
+ * it never records a paid session for a table that bought nothing.
+ * POST /restaurants/:restaurantId/tables/:tableId/close-session
+ */
+export async function clearTableSession(restaurantId, tableId) {
+  const res = await axiosInstance.post(
+    `/restaurants/${restaurantId}/tables/${tableId}/close-session`
+  );
+  return res.data;
+}

@@ -81,6 +81,7 @@ function TableTile({
   onTakeOrder,
   onBillDone,
   billDoneLoading,
+  onClearTable,
   mergedGroupLabel,
   showOccupiedToggle,
   onToggleOccupied,
@@ -226,6 +227,18 @@ function TableTile({
             disabled={billDoneLoading}
           >
             Bill done
+          </Button>
+        )}
+        {table.status === 'seated' && onClearTable && (
+          <Button
+            size="sm"
+            variant="secondary"
+            className="flex-1 min-w-0"
+            onClick={() => onClearTable(table.tableId)}
+            loading={billDoneLoading}
+            disabled={billDoneLoading}
+          >
+            Clear table
           </Button>
         )}
         {onTakeOrder && (
@@ -437,6 +450,25 @@ export default function TableMapPage() {
       .then(() => fetchTables())
       .catch(() => setError('Failed to update table'))
       .finally(() => setOccupancyTogglingId(null));
+  };
+
+  // Seated = QR scanned, nothing ordered. Ends the session without recording a
+  // paid one (the server only does that when there are no live orders).
+  const handleClearTable = (tableId) => {
+    if (!restaurantId) return;
+    if (!window.confirm('Clear this table? This ends the session - nothing was ordered.')) return;
+    const id = tableId?.toString?.() ?? tableId;
+    setBillDoneTableId(id);
+    setError('');
+    axios
+      .post(`/restaurants/${restaurantId}/tables/${id}/close-session`)
+      .then(() => {
+        setBillDoneSuccess('Table cleared.');
+        setTimeout(() => setBillDoneSuccess(''), 4000);
+        fetchTables();
+      })
+      .catch((err) => setError(err.response?.data?.error || 'Failed to clear table'))
+      .finally(() => setBillDoneTableId(null));
   };
 
   const openBillDonePrompt = (tableId) => {
@@ -1243,6 +1275,7 @@ export default function TableMapPage() {
                       isCafe={isCafe}
                       onTakeOrder={!isCashier ? (id) => navigate(`/take-order?tableId=${id}`) : undefined}
                       onBillDone={!isCashier ? openBillDonePrompt : undefined}
+                      onClearTable={!isCashier ? handleClearTable : undefined}
                       billDoneLoading={billDoneTableId === (t.tableId?.toString?.() ?? t.tableId)}
                       mergedGroupLabel={tableToMergedLabel.get(t.tableId?.toString?.() ?? t.tableId)}
                       showOccupiedToggle={requireTableOccupancy && !isCashier}
@@ -1272,6 +1305,7 @@ export default function TableMapPage() {
                     isCafe={isCafe}
                     onTakeOrder={!isCashier ? (id) => navigate(`/take-order?tableId=${id}`) : undefined}
                     onBillDone={!isCashier ? openBillDonePrompt : undefined}
+                      onClearTable={!isCashier ? handleClearTable : undefined}
                     billDoneLoading={billDoneTableId === (t.tableId?.toString?.() ?? t.tableId)}
                     mergedGroupLabel={tableToMergedLabel.get(t.tableId?.toString?.() ?? t.tableId)}
                     showOccupiedToggle={requireTableOccupancy && !isCashier}

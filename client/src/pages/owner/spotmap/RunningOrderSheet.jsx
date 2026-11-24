@@ -2,7 +2,7 @@ import { useState, useRef } from 'react';
 import { statusColor } from './useSpotMapData.js';
 import { PlusIcon, MinusIcon, ReceiptIcon, XIcon, ArrowRightIcon, MergeIcon } from './spotIcons.jsx';
 import { cancelOrder as cancelOrderApi, voidOrderItem, addSpotItem, decrementOrderItem } from '../../../api/orders.js';
-import { transferTableSession, previewTableTransfer } from '../../../api/spotmap.js';
+import { transferTableSession, previewTableTransfer, clearTableSession } from '../../../api/spotmap.js';
 import { removeOp } from '../../../services/offlineOutbox.js';
 import { useRestaurant } from '../../../context/RestaurantContext.jsx';
 import { gstOnBase } from '../../../utils/orderBill.js';
@@ -362,6 +362,7 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
   const [addingItemId, setAddingItemId] = useState(null);
   const [removingItemId, setRemovingItemId] = useState(null);
   const [addError, setAddError] = useState('');
+  const [clearBusy, setClearBusy] = useState(false);
   const [showTransfer, setShowTransfer] = useState(false);
   const [showMerge, setShowMerge] = useState(false);
   const [transferTarget, setTransferTarget] = useState('');
@@ -477,6 +478,23 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
       setAddError(err?.response?.data?.error || 'Failed to remove one. Try again.');
     } finally {
       setRemovingItemId(null);
+    }
+  }
+
+  async function handleClearTable() {
+    // Ends a customer's session, so confirm first (same window.confirm the
+    // delete-spot action in SpotMapPage uses).
+    if (!window.confirm(`Clear Spot ${table.tableNumber}? This ends the session — nothing was ordered.`)) return;
+    setClearBusy(true);
+    setAddError('');
+    try {
+      await clearTableSession(restaurantId, table.tableId);
+      onTransferred?.();
+      onClose();
+    } catch (err) {
+      setAddError(err?.response?.data?.error || 'Failed to clear table. Try again.');
+    } finally {
+      setClearBusy(false);
     }
   }
 
@@ -715,6 +733,18 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
               <ReceiptIcon className="w-5 h-5" />
               Bill
             </button>
+            {table.status === 'seated' && (
+              <button
+                onClick={handleClearTable}
+                disabled={clearBusy}
+                aria-label="Clear table"
+                className="flex-1 flex flex-col items-center gap-1 bg-red-50 text-red-700 rounded-xl max-sm:rounded-2xl py-3 text-sm font-extrabold border border-red-200 hover:bg-red-100 transition-colors disabled:opacity-60 max-sm:shadow-sm"
+                style={{ minHeight: 52 }}
+              >
+                <XIcon className="w-5 h-5" />
+                Clear table
+              </button>
+            )}
             {freeTables.length > 0 && (
               <button
                 onClick={() => { setShowTransfer((v) => !v); setShowMerge(false); setTransferError(''); setTransferTarget(''); setTransferIsMerge(false); setTransferPreview(null); }}

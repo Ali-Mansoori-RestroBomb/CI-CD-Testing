@@ -1,5 +1,5 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 // Mock axiosInstance so cancelOrder API calls are intercepted
 vi.mock('../../../../api/axiosInstance.js', () => ({
@@ -236,5 +236,56 @@ describe('RunningOrderSheet — merge into a running table', () => {
     );
     expect(screen.queryByRole('button', { name: /transfer to another table/i })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /merge tables/i })).toBeInTheDocument();
+  });
+});
+
+describe('Clear table', () => {
+  const seatedTable = { tableId: 't9', tableNumber: 9, status: 'seated', runningTotal: 0, items: [] };
+  const renderSheet = (table, props = {}) =>
+    render(<RunningOrderSheet table={table} restaurantId="r1" onAddItems={() => {}} onBill={() => {}} onClose={() => {}} {...props} />);
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it('shows a Clear table button when the table status is seated', () => {
+    renderSheet(seatedTable);
+    expect(screen.getByRole('button', { name: /clear table/i })).toBeInTheDocument();
+  });
+
+  it('does NOT show it for bill_due, bill_printed or a live order', () => {
+    for (const status of ['bill_due', 'bill_printed', 'preparing', 'pending_bill']) {
+      const { unmount } = renderSheet({ ...unsettledTable, status });
+      expect(screen.queryByRole('button', { name: /clear table/i })).toBeNull();
+      unmount();
+    }
+  });
+
+  it('calls clearTableSession and then onClose on confirm', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const onClose = vi.fn();
+    const onTransferred = vi.fn();
+    renderSheet(seatedTable, { onClose, onTransferred });
+    fireEvent.click(screen.getByRole('button', { name: /clear table/i }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(axios.post).toHaveBeenCalledWith('/restaurants/r1/tables/t9/close-session');
+    expect(onTransferred).toHaveBeenCalled();
+  });
+
+  it('does not call it when the confirmation is dismissed', () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const onClose = vi.fn();
+    renderSheet(seatedTable, { onClose });
+    fireEvent.click(screen.getByRole('button', { name: /clear table/i }));
+    expect(axios.post).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('shows the server error and stays open when the call fails', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    axios.post.mockRejectedValueOnce({ response: { data: { error: 'Table has an order' } } });
+    const onClose = vi.fn();
+    renderSheet(seatedTable, { onClose });
+    fireEvent.click(screen.getByRole('button', { name: /clear table/i }));
+    expect(await screen.findByText('Table has an order')).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
   });
 });
