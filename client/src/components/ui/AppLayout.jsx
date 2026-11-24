@@ -464,6 +464,15 @@ export default function AppLayout({ sidebarGroups, sidebarLinks, brandName = 'Re
         </button>
       </div>
 
+      {/* #102: the collapsed rail's header row has no room beside the logo and
+          the expand button, and simply dropping headerRight left the stores
+          without an Ask bar — and EVERY cashier, whose bell lives here too —
+          with no way to reach notifications at all once they collapsed the
+          sidebar. Give it its own row instead of stretching the header. */}
+      {sidebarCollapsed && headerRight && (
+        <div className="flex justify-center border-b border-gray-100 py-2">{headerRight}</div>
+      )}
+
       {/* Nav */}
       <nav className={`flex-1 overflow-y-auto py-2 ${sidebarCollapsed ? 'px-1' : 'px-3'}`}>
         {buildDesktopNav()}

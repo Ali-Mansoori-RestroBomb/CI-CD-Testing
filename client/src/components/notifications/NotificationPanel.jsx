@@ -1,5 +1,6 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { PANEL_MARKER, BELL_MARKER } from './markers.js';
 
 /**
  * Formats a date string or Date object as a human-readable relative time.
@@ -114,11 +115,40 @@ export default function NotificationPanel({
 }) {
   const navigate = useNavigate();
   const panelRef = useRef(null);
+  // The panel hangs off the bell's right edge by default. Where the bell sits
+  // near the LEFT of the window — the sidebar header (stores without the Ask
+  // bar, and every cashier) and the collapsed rail — a 20rem panel anchored
+  // that way runs off the left of the screen. Measure once on open and hang it
+  // off the left edge instead when it would. Skipped under jsdom, which
+  // reports every rect as zero-width.
+  const [alignLeft, setAlignLeft] = useState(false);
+  useLayoutEffect(() => {
+    const el = panelRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width > 0 && rect.left < 8) setAlignLeft(true);
+  }, []);
 
-  // Click-outside handler — closes the panel when clicking outside the panel.
+  // Click-outside handler — closes the panel when clicking outside it.
+  //
+  // #102: the bell is mounted in MORE THAN ONE layout slot at once (OwnerLayout
+  // puts the same element in the desktop header/sidebar and in the mobile app
+  // bar; all but one are CSS-hidden — `md:hidden` / `hidden md:flex` — but every
+  // one of them is still in the DOM). They share a single controlled `open`, so
+  // opening the panel mounts several panels, each installing this listener.
+  //
+  // Testing only our own `panelRef` made a click inside the VISIBLE panel count
+  // as "outside" for the hidden one, which called onClose on `mousedown` — the
+  // button unmounted mid-gesture and its `click` never fired. That is why
+  // "Mark all read" and the mute toggle did nothing and the unread count never
+  // cleared. So: a click inside ANY panel, or on ANY bell button, is not outside.
+  // The bell's own button is excluded so `click` can toggle the panel shut
+  // instead of mousedown closing it and the toggle immediately reopening it.
   useEffect(() => {
     function handleMouseDown(e) {
-      if (panelRef.current && !panelRef.current.contains(e.target)) {
+      const target = e.target;
+      if (target instanceof Element && target.closest(`[${PANEL_MARKER}], [${BELL_MARKER}]`)) return;
+      if (panelRef.current && !panelRef.current.contains(target)) {
         onClose();
       }
     }
@@ -138,9 +168,12 @@ export default function NotificationPanel({
   return (
     <div
       ref={panelRef}
+      {...{ [PANEL_MARKER]: '' }}
       role="dialog"
       aria-label="Notifications"
-      className="absolute right-0 top-full z-50 mt-2 w-80 max-w-[calc(100vw-1rem)] rounded-lg border border-gray-200 bg-white shadow-lg ring-1 ring-black/5"
+      className={`absolute top-full z-50 mt-2 w-80 max-w-[calc(100vw-1rem)] rounded-lg border border-gray-200 bg-white shadow-lg ring-1 ring-black/5 ${
+        alignLeft ? 'left-0' : 'right-0'
+      }`}
     >
       {/* Header row */}
       <div className="flex items-center gap-2 border-b border-gray-100 px-4 py-3">

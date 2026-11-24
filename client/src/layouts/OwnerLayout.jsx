@@ -534,8 +534,10 @@ export default function OwnerLayout() {
   const voiceMicEl = restaurant ? (
     <GlobalVoiceMic restaurant={restaurant} onQuestion={handleAskFromSpotlight} canAsk={askBarShown} />
   ) : null;
+  // flex-wrap so the same element fits both homes: a roomy top bar, and the
+  // 4rem collapsed sidebar rail, where mic + bell would otherwise overflow.
   const headerRightEl = (voiceMicEl || bellEl) ? (
-    <div className="flex items-center gap-2">{voiceMicEl}{bellEl}</div>
+    <div className="flex flex-wrap items-center justify-center gap-2">{voiceMicEl}{bellEl}</div>
   ) : null;
 
   // Mobile top-app-bar actions: an Ask entry (when the Ask bar is available) + the bell.
