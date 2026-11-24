@@ -139,6 +139,9 @@ export function getNextAction(order) {
   return null;
 }
 
+/** One size for every control in the desktop table's Action column (#312). */
+const ROW_PILL = 'inline-flex h-7 shrink-0 items-center whitespace-nowrap rounded-full px-3 text-[11px]';
+
 const INTERNAL_REASON_LABEL = {
   staff_meal: 'Staff meal', complimentary: 'Complimentary', tasting: 'Tasting', owner: 'Owner', remake: 'Remake',
 };
@@ -153,7 +156,7 @@ function OfflineBadge({ order }) {
   return (
     <span
       title="Punched offline — will sync when this device reconnects"
-      className="ml-1 inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-700"
+      className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-700"
     >
       <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"
         strokeLinecap="round" aria-hidden="true">
@@ -293,7 +296,7 @@ function EditedBadge({ order }) {
       title={summary}
       aria-label={summary}
       data-testid="order-edited-badge"
-      className="ml-1.5 inline-flex items-center gap-1 rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 ring-1 ring-inset ring-amber-200"
+      className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 ring-1 ring-inset ring-amber-200"
     >
       <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true">
         <path strokeLinecap="round" strokeLinejoin="round" d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
@@ -306,7 +309,7 @@ function EditedBadge({ order }) {
 function RoundsTag({ order }) {
   if (!order?._isGroup) return null;
   return (
-    <span className="ml-1.5 inline-flex items-center rounded-full bg-gray-100 px-1.5 py-0.5 text-[10px] font-bold text-gray-500">
+    <span className="inline-flex items-center rounded-full bg-gray-100 px-1.5 py-0.5 text-[10px] font-bold text-gray-500">
       {order._roundCount} rounds
     </span>
   );
@@ -1147,68 +1150,85 @@ export default function OrdersPage({ tableType, statusOptions, title = 'Orders',
                         <TotalCell order={order} />
                       </td>
                       <td className="px-4 py-3">
-                        <Badge variant={STATUS_COLORS[order.status] || 'neutral'}>
-                          {order.status?.replace(/_/g, ' ')}
-                        </Badge>
-                        <InternalBadge order={order} /><OfflineBadge order={order} /><RoundsTag order={order} /><EditedBadge order={order} />
-                        <DynoSyncStatus order={order} />
+                        {/* #312: the status badge always leads on its own line; any extra
+                            tags go on one line beneath it, instead of sitting inline when
+                            they happen to fit and wrapping when they don't. With no extras
+                            the second line is :empty and hidden, so the badge stays centred. */}
+                        <div className="flex flex-col items-start gap-1">
+                          <Badge variant={STATUS_COLORS[order.status] || 'neutral'} className="whitespace-nowrap">
+                            {order.status?.replace(/_/g, ' ')}
+                          </Badge>
+                          <div className="flex flex-wrap items-center gap-1 empty:hidden">
+                            <InternalBadge order={order} /><OfflineBadge order={order} /><RoundsTag order={order} /><EditedBadge order={order} />
+                            <DynoSyncStatus order={order} />
+                          </div>
+                        </div>
                       </td>
                       <td className="px-4 py-3">
-                        <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
-                          {order.intake === 'self_qr' && (
-                            <span className="inline-flex items-center rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-700 border border-indigo-200">
-                              Self-order
-                            </span>
-                          )}
-                          {action && (
-                            <button onClick={() => (action.kind === 'dispatch' ? dispatchOrder(order, action.early) : advanceOrder(order, action.next))}
-                              className="rounded-full bg-gray-900 px-3 py-1 text-[11px] font-medium text-white transition hover:bg-gray-800">
-                              {action.label}
-                            </button>
-                          )}
-                          {isCounterOrder(order) && !isCounterPaid(order) && (
-                            <button
-                              onClick={() => openSettleSheet(order)}
-                              className="rounded-full bg-green-600 px-3 py-1 text-[11px] font-medium text-white transition hover:bg-green-700"
-                              style={{ minHeight: 28 }}
-                            >
-                              Settle / Pay
-                            </button>
-                          )}
-                          {isCounterPaid(order) && (
-                            <span className="inline-flex items-center rounded-full bg-green-50 px-2.5 py-0.5 text-[11px] font-semibold text-green-700 border border-green-200">
-                              <svg className="mr-1 w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                                <path d="m9 12 2 2 4-4" />
-                                <circle cx="12" cy="12" r="10" />
-                              </svg>
-                              Paid
-                            </span>
-                          )}
-                          {order.orderType === 'delivery' && !order.delivery?.riderId &&
-                            ['received', 'preparing', 'ready'].includes(order.status) && (
-                            <select
-                              className="rounded-full bg-black/[0.04] px-2 py-1 text-[11px] text-gray-500"
-                              onChange={(e) => assignRider(order._id, e.target.value)}
-                              defaultValue="">
-                              <option value="">Assign rider</option>
-                              {riders.map((r) => <option key={r._id} value={r._id}>{r.name}</option>)}
-                            </select>
-                          )}
-                          {order.orderType === 'delivery' && order.delivery?.riderId && !order.delivery?.dispatchedAt && (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-1 text-[11px] text-amber-700">
-                              {order.delivery.riderName}
-                              <button
-                                type="button"
-                                onClick={() => assignRider(order._id, null)}
-                                aria-label={`Unassign ${order.delivery.riderName}`}
-                                className="text-amber-500 hover:text-amber-800">
-                                <svg className="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true">
-                                  <path d="M18 6 6 18M6 6l12 12" />
-                                </svg>
+                        {/* #312: the ⋮ used to trail whatever controls the row had, so it
+                            landed at a different x on every row. Controls sit left on one
+                            line at one height; the ⋮ gets its own fixed slot on the right,
+                            reserved even when a row has no menu. The controls wrap between
+                            pills, never inside one, so a narrow screen stacks them instead
+                            of widening the table. */}
+                        <div className="flex items-center justify-between gap-3" onClick={(e) => e.stopPropagation()}>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {order.intake === 'self_qr' && (
+                              <span className={`${ROW_PILL} border border-indigo-200 bg-indigo-50 font-semibold text-indigo-700`}>
+                                Self-order
+                              </span>
+                            )}
+                            {action && (
+                              <button onClick={() => (action.kind === 'dispatch' ? dispatchOrder(order, action.early) : advanceOrder(order, action.next))}
+                                className={`${ROW_PILL} bg-gray-900 font-medium text-white transition hover:bg-gray-800`}>
+                                {action.label}
                               </button>
-                            </span>
-                          )}
-                          <OrderRowMenu order={order} onCancel={cancel.open} />
+                            )}
+                            {isCounterOrder(order) && !isCounterPaid(order) && (
+                              <button
+                                onClick={() => openSettleSheet(order)}
+                                className={`${ROW_PILL} bg-green-600 font-medium text-white transition hover:bg-green-700`}
+                              >
+                                Settle / Pay
+                              </button>
+                            )}
+                            {isCounterPaid(order) && (
+                              <span className={`${ROW_PILL} gap-1 border border-green-200 bg-green-50 font-semibold text-green-700`}>
+                                <svg className="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                  <path d="m9 12 2 2 4-4" />
+                                  <circle cx="12" cy="12" r="10" />
+                                </svg>
+                                Paid
+                              </span>
+                            )}
+                            {order.orderType === 'delivery' && !order.delivery?.riderId &&
+                              ['received', 'preparing', 'ready'].includes(order.status) && (
+                              <select
+                                className="h-7 shrink-0 rounded-full bg-black/[0.04] px-2 text-[11px] text-gray-500"
+                                onChange={(e) => assignRider(order._id, e.target.value)}
+                                defaultValue="">
+                                <option value="">Assign rider</option>
+                                {riders.map((r) => <option key={r._id} value={r._id}>{r.name}</option>)}
+                              </select>
+                            )}
+                            {order.orderType === 'delivery' && order.delivery?.riderId && !order.delivery?.dispatchedAt && (
+                              <span className={`${ROW_PILL} gap-1 bg-amber-50 text-amber-700`}>
+                                {order.delivery.riderName}
+                                <button
+                                  type="button"
+                                  onClick={() => assignRider(order._id, null)}
+                                  aria-label={`Unassign ${order.delivery.riderName}`}
+                                  className="text-amber-500 hover:text-amber-800">
+                                  <svg className="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true">
+                                    <path d="M18 6 6 18M6 6l12 12" />
+                                  </svg>
+                                </button>
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex h-7 w-7 shrink-0 items-center justify-center">
+                            <OrderRowMenu order={order} onCancel={cancel.open} />
+                          </div>
                         </div>
                       </td>
                     </tr>
