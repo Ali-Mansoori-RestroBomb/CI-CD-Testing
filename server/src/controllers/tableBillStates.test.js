@@ -6,7 +6,7 @@
  *   cd server && MONGOMS_SYSTEM_BINARY=/opt/homebrew/bin/mongod \
  *     node --test src/controllers/tableBillStates.test.js
  */
-import { describe, it, before, after } from 'node:test';
+import { describe, it, before, after, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
@@ -272,5 +272,32 @@ describe('a new round clears billPrintedAt', () => {
       });
     assert.equal(res.status, 201, JSON.stringify(res.body));
     assert.equal(await printedAt(s._id), undefined);
+  });
+
+  it('a failing unset does not fail the punch (best-effort)', async () => {
+    const { r, t, s, menuItem } = await seedPrintedBill();
+    const log = mock.method(console, 'error', () => {});
+    // Fail only the clear itself; every other TableSession.updateOne must still work.
+    const realUpdateOne = TableSession.updateOne.bind(TableSession);
+    const stub = mock.method(TableSession, 'updateOne', (filter, update, ...rest) => (
+      update?.$unset?.billPrintedAt
+        ? Promise.reject(new Error('boom'))
+        : realUpdateOne(filter, update, ...rest)
+    ));
+    let res;
+    try {
+      res = await supertest(app)
+        .post(`/test/${r._id}/orders/manual`)
+        .send({ tableId: String(t._id), items: [{ menuItemId: String(menuItem._id), quantity: 1 }] });
+    } finally {
+      stub.mock.restore();
+    }
+    const logged = log.mock.calls.map((c) => c.arguments.join(' ')).join('\n');
+    log.mock.restore();
+    assert.equal(res.status, 201, JSON.stringify(res.body));
+    assert.ok(await Order.findById(res.body._id), 'order exists');
+    assert.ok(await printedAt(s._id), 'stamp left in place');
+    assert.match(logged, /clear billPrintedAt failed/);
+    assert.match(logged, new RegExp(String(s._id)));
   });
 });
