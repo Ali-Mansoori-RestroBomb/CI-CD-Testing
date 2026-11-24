@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import axios from '../../api/axiosInstance.js';
+import { clearTableSession } from '../../api/spotmap.js';
 import { useAuthStore } from '../../store/authStore.js';
 import { useRestaurant } from '../../context/RestaurantContext.jsx';
 import { useSocket } from '../../hooks/useSocket.js';
@@ -460,8 +461,7 @@ export default function TableMapPage() {
     const id = tableId?.toString?.() ?? tableId;
     setBillDoneTableId(id);
     setError('');
-    axios
-      .post(`/restaurants/${restaurantId}/tables/${id}/close-session`)
+    clearTableSession(restaurantId, id)
       .then(() => {
         setBillDoneSuccess('Table cleared.');
         setTimeout(() => setBillDoneSuccess(''), 4000);
