@@ -589,7 +589,17 @@ export async function startTableSession(req, res, next) {
     // with us" the moment they came back to order. A session with nothing
     // bought was never settled; requiring a real order is the only signal that
     // separates a settle from a clear. Do NOT simplify this to an endedAt check.
-    if (restaurant.flags?.tableBillStates === true) {
+    // Only when NOTHING is open on this table: the bug being fixed is a settled
+    // table flipping back to occupied, which cannot happen to a table that
+    // already has a live session — that phone should join it via the normal
+    // path below. This also keeps a merge (absorbed session ended closedBy
+    // 'merge', live successor carrying mergedTableIds) from earning a goodbye.
+    // Do not replace with a startedAt sort; an absorbed session can start later
+    // than the parent that absorbed it.
+    if (
+      restaurant.flags?.tableBillStates === true &&
+      !(await TableSession.exists({ restaurantId, endedAt: null, $or: [{ tableId }, { mergedTableIds: tableId }] }))
+    ) {
       const last = await TableSession.findOne({
         restaurantId,
         $or: [{ tableId }, { mergedTableIds: tableId }],

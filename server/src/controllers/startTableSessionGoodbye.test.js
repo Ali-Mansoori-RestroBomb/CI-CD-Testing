@@ -193,6 +193,7 @@ describe('startTableSession after a settle', () => {
     assert.equal(r.body.error, 'TABLE_NOT_OCCUPIED');
   });
 
+  // NOTE: the real guarantee is that the goodbye branch is read-only; this is not race-safety evidence.
   it('answers closed to BOTH of two concurrent calls from that session', async () => {
     const s = await seed();
     const { ownerToken, session } = await endedSession(s);
@@ -203,5 +204,43 @@ describe('startTableSession after a settle', () => {
     assert.equal(a.body.closed, true);
     assert.equal(b.body.closed, true);
     assert.equal(await countSessions(s), 1);
+  });
+
+  it('answers closed just inside the window (29 minutes)', async () => {
+    const s = await seed();
+    const { ownerToken } = await endedSession(s, { endedAgoMin: 29 });
+    const r = await call(s.table, { ownerToken });
+    assert.equal(r.body.closed, true);
+  });
+
+  it('joins the live session, no goodbye, when a newer open session exists on the table', async () => {
+    const s = await seed();
+    const { ownerToken } = await endedSession(s);
+    const live = await TableSession.create({
+      restaurantId: s.restaurant._id, tableId: s.table._id, startedAt: new Date(), lastActivityAt: new Date(),
+    });
+    const r = await call(s.table, { ownerToken });
+    assert.equal(r.code, 200);
+    assert.equal(r.body.started, false);
+    assert.notEqual(r.body.closed, true);
+    assert.equal(String(r.body.sessionId), String(live._id));
+    assert.equal(await countSessions(s), 2);
+  });
+
+  it('merge-shaped: absorbed table, closedBy merge, live successor carrying mergedTableIds -> no goodbye', async () => {
+    const s = await seed();
+    const parent = await Table.create({
+      restaurantId: s.restaurant._id, tableNumber: 9, qrToken: `tokp-${Math.random()}`, isActive: true, tableType: 'dine_in',
+    });
+    const { ownerToken } = await endedSession(s, { endedAgoMin: 1, closedBy: 'merge' });
+    const live = await TableSession.create({
+      restaurantId: s.restaurant._id, tableId: parent._id, mergedTableIds: [s.table._id],
+      startedAt: new Date(), lastActivityAt: new Date(),
+    });
+    const r = await call(s.table, { ownerToken });
+    // No goodbye. What follows is today's upsert, which matches only tableId
+    // (not mergedTableIds) — pre-existing behaviour, out of scope for this task.
+    assert.notEqual(r.body.closed, true);
+    assert.ok(live._id);
   });
 });
