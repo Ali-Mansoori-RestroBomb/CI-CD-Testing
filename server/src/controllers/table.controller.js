@@ -961,40 +961,33 @@ export async function closeSession(req, res, next) {
     }
     const now = new Date();
     const closedBy = req.user?.id?.toString() || req.user?._id?.toString() || 'owner';
-    const openSession = await TableSession.findOne(
-      { restaurantId, endedAt: null, $or: [{ tableId: table._id }, { mergedTableIds: table._id }] },
-      { _id: 1 },
-    ).lean();
-    if (!openSession) {
-      return res.status(404).json({ error: 'No open session for this table' });
-    }
-    // Scoped to the session found above (not the table): a merged seating's orders
-    // hang off the session, and a table can carry earlier closed sessions.
-    const liveOrders = await Order.countDocuments({
-      restaurantId, sessionId: openSession._id, status: { $ne: 'cancelled' },
-    });
-    const bought = liveOrders > 0;
+    // Close FIRST, atomically, with only endedAt/closedBy: once endedAt is set no
+    // punch can join this session (upsertOpenSession filters on endedAt: null), so
+    // the order count below can no longer miss an order that raced the close.
     const session = await TableSession.findOneAndUpdate(
-      { _id: openSession._id, restaurantId, endedAt: null },
-      { $set: bought
-        ? {
-          endedAt: now,
-          closedBy,
-          'payment.status': 'paid',
-          'payment.method': 'manual',
-          'payment.paidAt': now,
-        }
-        // Nothing was bought, so there is no revenue to protect: stamping it paid
-        // would write a zero-rupee settled session into the books. Staff clear
-        // scanned-but-never-ordered tables this way (the "Seated" tile).
-        : { endedAt: now, closedBy } },
+      { restaurantId, endedAt: null, $or: [{ tableId: table._id }, { mergedTableIds: table._id }] },
+      { $set: { endedAt: now, closedBy } },
       { new: true }
     );
     if (!session) {
       return res.status(404).json({ error: 'No open session for this table' });
     }
-    if (bought) {
-      // Money reports aggregate per ORDER, not per session — every order in the
+    // Scoped to the session closed above (not the table): a merged seating's orders
+    // hang off the session, and a table can carry earlier closed sessions.
+    const liveOrders = await Order.countDocuments({
+      restaurantId, sessionId: session._id, status: { $ne: 'cancelled' },
+    });
+    // Nothing bought (scanned-but-never-ordered "Seated" tile, or the only round was
+    // cancelled): no revenue to protect, so no stamps - they would write a
+    // zero-rupee settled session into the books.
+    if (liveOrders > 0) {
+      const stamped = await TableSession.findOneAndUpdate(
+        { _id: session._id },
+        { $set: { 'payment.status': 'paid', 'payment.method': 'manual', 'payment.paidAt': now } },
+        { new: true },
+      );
+      Object.assign(session, stamped ? { payment: stamped.payment } : {});
+      // Money reports aggregate per ORDER, not per session - every order in the
       // session needs the same stamp, same as markBillDone.
       await Order.updateMany(
         { restaurantId, sessionId: session._id, status: { $ne: 'cancelled' } },
