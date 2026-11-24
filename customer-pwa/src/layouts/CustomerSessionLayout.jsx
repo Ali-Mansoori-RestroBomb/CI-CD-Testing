@@ -148,6 +148,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   const [customerSuggestions, setCustomerSuggestions] = useState([]);
   const [menuSearchQuery, setMenuSearchQuery] = useState('');
   const [goodbyeRestaurantName, setGoodbyeRestaurantName] = useState('');
+  const [goodbyeClosedOnLoad, setGoodbyeClosedOnLoad] = useState(false); // goodbye from a closed start-session, not the socket
   const [sessionOrders, setSessionOrders] = useState([]);
   const [showPrePermissionModal, setShowPrePermissionModal] = useState(false);
   const [pendingPushOrderId, setPendingPushOrderId] = useState(null);
@@ -683,6 +684,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
           // The session this phone belongs to was settled. Say goodbye; store nothing.
           debug('SessionLayout', 'session already closed → goodbye');
           setGoodbyeRestaurantName(tableInfoRef.current?.restaurantName ?? '');
+          setGoodbyeClosedOnLoad(true);
           setView('goodbye');
           setLoading(false);
           return null;
@@ -2537,12 +2539,13 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
       <GoodbyeView
         restaurantName={goodbyeRestaurantName}
         onScanAgain={() => navigate('/', { replace: true })}
-        onStartNew={() => {
+        onStartNew={!goodbyeClosedOnLoad ? undefined : () => {
           // Escape hatch: forget this phone's session and ask for a fresh one.
           const rid = tableInfo?.restaurantId?._id ?? tableInfo?.restaurantId;
           clearTableSessionId(rid, effectiveTableToken);
           clearOwnerToken(rid, effectiveTableToken);
           setTableSessionId(null);
+          setGoodbyeClosedOnLoad(false);
           setView('menu');
           setLoading(true);
           setLoadAttempt((a) => a + 1);

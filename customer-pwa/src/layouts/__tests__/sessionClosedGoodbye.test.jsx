@@ -25,6 +25,7 @@ vi.mock('../../orderSocket.js', () => ({
   subscribeWaitlistEntry: vi.fn(() => () => {}),
 }));
 
+import { subscribeTableSession } from '../../orderSocket.js';
 import CustomerSessionLayout from '../CustomerSessionLayout.jsx';
 import { useCustomerSession } from '../../context/CustomerSessionContext.jsx';
 
@@ -116,5 +117,18 @@ describe('a settled session', () => {
     expect(last).toEqual({ token: 'TOK8' });
     expect(localStorage.getItem('tableos_table_session_id_R1_TOK8')).toBe('S-NEW');
     expect(localStorage.getItem('tableos_owner_token_R1_TOK8')).toBe('OT-NEW');
+  });
+});
+
+describe('the socket-driven goodbye', () => {
+  it('keeps today\'s behaviour: no "Start a new order" button', async () => {
+    postMock.mockImplementation(() => Promise.resolve({ data: { started: true, sessionId: 'S1' } }));
+    await act(async () => { renderDineIn(); });
+    await screen.findByText('Masala Chai', {}, { timeout: 5000 });
+    const onClosed = subscribeTableSession.mock.calls.at(-1)[2];
+    await act(async () => { onClosed({ restaurantName: '9 Teas' }); });
+    expect(await screen.findByText(/goodbye/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /scan again to order/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /start a new order/i })).not.toBeInTheDocument();
   });
 });
