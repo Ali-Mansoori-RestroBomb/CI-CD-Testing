@@ -46,6 +46,8 @@ import {
   loadTableSessionId,
   saveOwnerToken,
   getOwnerToken,
+  clearOwnerToken,
+  clearTableSessionId,
   saveCustomerForRestaurant,
   loadCustomerForRestaurant,
   saveLastSession,
@@ -220,6 +222,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
       setKioskMode(false);
     }
   }, []);
+  const tableInfoRef = useRef(null); // resolved table, readable from the bootstrap chain
   const sessionSuccessRef = useRef(false); // so we don't set tableOccupied when a parallel request already started
   const upsellShownCountRef = useRef(0);
   const cartRef = useRef(cart);
@@ -668,12 +671,22 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
       .then((data) => {
         debug('SessionLayout', 'resolveTable ok', { tableId: data?.tableId, restaurantName: data?.restaurantName });
         setTableInfo(data);
+        tableInfoRef.current = data;
         const rid = data?.restaurantId?._id ?? data?.restaurantId;
         const storedOwnerToken = rid && tableToken ? getOwnerToken(rid, tableToken) : null;
-        return startTableSession(tableToken, storedOwnerToken).then((sessionRes) => ({ ...data, sessionRes, rid }));
+        const storedSessionId = rid && tableToken ? loadTableSessionId(rid, tableToken) : null;
+        return startTableSession(tableToken, storedOwnerToken, storedSessionId).then((sessionRes) => ({ ...data, sessionRes, rid }));
       })
       .then(({ sessionRes, rid }) => {
         debug('SessionLayout', 'startTableSession ok', { started: sessionRes?.started, sessionId: sessionRes?.sessionId, isOwner: sessionRes?.isOwner });
+        if (sessionRes?.closed === true) {
+          // The session this phone belongs to was settled. Say goodbye; store nothing.
+          debug('SessionLayout', 'session already closed → goodbye');
+          setGoodbyeRestaurantName(tableInfoRef.current?.restaurantName ?? '');
+          setView('goodbye');
+          setLoading(false);
+          return null;
+        }
         const groupParam = searchParams.get('group')?.trim();
         if (sessionRes.started === true) {
           saveTableSessionId(rid, tableToken, sessionRes.sessionId);
@@ -2524,6 +2537,16 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
       <GoodbyeView
         restaurantName={goodbyeRestaurantName}
         onScanAgain={() => navigate('/', { replace: true })}
+        onStartNew={() => {
+          // Escape hatch: forget this phone's session and ask for a fresh one.
+          const rid = tableInfo?.restaurantId?._id ?? tableInfo?.restaurantId;
+          clearTableSessionId(rid, effectiveTableToken);
+          clearOwnerToken(rid, effectiveTableToken);
+          setTableSessionId(null);
+          setView('menu');
+          setLoading(true);
+          setLoadAttempt((a) => a + 1);
+        }}
       />
     );
   }

@@ -32,6 +32,8 @@ import {
   clearSession,
   saveTableSessionId,
   loadTableSessionId,
+  clearTableSessionId,
+  clearOwnerToken,
   saveWhoDiningDone,
   loadWhoDiningDone,
   isFreshSessionEntry,
@@ -100,6 +102,7 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
   const [customerSuggestions, setCustomerSuggestions] = useState([]);
   const [menuSearchQuery, setMenuSearchQuery] = useState('');
   const [goodbyeRestaurantName, setGoodbyeRestaurantName] = useState('');
+  const [startAttempt, setStartAttempt] = useState(0);
   const [sessionOrders, setSessionOrders] = useState([]);
   const [orderType, setOrderType] = useState(deliveryOnly ? 'delivery' : 'dine_in');
   const [deliveryAddress, setDeliveryAddress] = useState('');
@@ -276,9 +279,18 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
     resolveTable(tableToken)
       .then((data) => {
         setTableInfo(data);
-        return startTableSession(tableToken).then((sessionRes) => ({ ...data, sessionRes }));
+        const rid = data?.restaurantId?._id ?? data?.restaurantId;
+        const storedSessionId = rid ? loadTableSessionId(rid, tableToken) : null;
+        return startTableSession(tableToken, null, storedSessionId).then((sessionRes) => ({ ...data, sessionRes }));
       })
-      .then(({ restaurantId: rid, sessionRes }) => {
+      .then(({ restaurantId: rid, restaurantName, sessionRes }) => {
+        if (sessionRes?.closed === true) {
+          // Settled session: say goodbye and store nothing.
+          setGoodbyeRestaurantName(restaurantName ?? '');
+          setView('goodbye');
+          setLoading(false);
+          return;
+        }
         const groupParam = searchParams.get('group')?.trim();
         if (sessionRes.started === true) {
           saveTableSessionId(rid, tableToken, sessionRes.sessionId);
@@ -328,7 +340,7 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
         }
       })
       .finally(() => setLoading(false));
-  }, [restaurantId, tableToken, deliveryOnly]);
+  }, [restaurantId, tableToken, deliveryOnly, startAttempt]);
 
   useEffect(() => {
     if (!tableInfo?.restaurantId || !effectiveTableToken) return;
@@ -977,6 +989,15 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
       <GoodbyeView
         restaurantName={goodbyeRestaurantName}
         onScanAgain={() => navigate('/', { replace: true })}
+        onStartNew={() => {
+          // Escape hatch: forget this phone's session and ask for a fresh one.
+          const rid = tableInfo?.restaurantId?._id ?? tableInfo?.restaurantId;
+          clearTableSessionId(rid, effectiveTableToken);
+          clearOwnerToken(rid, effectiveTableToken);
+          setView('menu');
+          setLoading(true);
+          setStartAttempt((a) => a + 1);
+        }}
       />
     );
   }
