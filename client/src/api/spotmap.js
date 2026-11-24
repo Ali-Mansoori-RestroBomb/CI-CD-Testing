@@ -17,6 +17,20 @@ export async function transferTableSession(restaurantId, sourceTableId, targetTa
 }
 
 /**
+ * Record that a bill was printed for this table's open session (drives the
+ * "Bill printed" tile). Idempotent server-side; no open/unpaid session answers
+ * `stamped: false`.
+ * POST /restaurants/:restaurantId/tables/:tableId/bill-printed
+ * @returns {Promise<{ ok: boolean, stamped: boolean }>}
+ */
+export async function reportBillPrinted(restaurantId, tableId) {
+  const res = await axiosInstance.post(
+    `/restaurants/${restaurantId}/tables/${tableId}/bill-printed`
+  );
+  return res.data;
+}
+
+/**
  * Preview a transfer's zone re-pricing without committing.
  * POST /restaurants/:restaurantId/tables/:tableId/transfer-preview
  * @returns {Promise<{ zoneChanged:boolean, targetZone:string, oldTotal:number, newTotal:number, changedLines:Array }>}
