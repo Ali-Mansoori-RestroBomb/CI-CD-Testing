@@ -2844,9 +2844,30 @@ export async function getActiveOrdersByTable(req, res, next) {
       // from facts — a live order beats everything (a new round takes the tile
       // back), a printed bill beats "asked" (later, more actionable fact), and
       // a session with only cancelled/no orders is just seated.
+      /**
+       * A live order beats a printed bill ONLY when it is a NEW round — punched AFTER the
+       * slip was handed over. An order that PREDATES the print is the meal that bill
+       * covers, so the printed bill still governs the tile.
+       *
+       * This is not a nicety, and "any live order wins" is the obvious-looking rule that
+       * does not work. Measured on prod 2026-11-24: 96% of orders on currently-open tables
+       * sit in a LIVE status (`received`) from punch right through to settle, because
+       * settle is what flips spot-map orders to `served` and nothing on the spot map marks
+       * one served before then (La Tinns at that moment: 17 live, 0 served). So with the
+       * simpler rule, `bill_printed` could never once appear at the store that filed the
+       * ticket — printing a bill would leave the tile reading "Making" forever.
+       *
+       * Belt and braces with the `$unset` on punch (clearBillPrintedAtBestEffort): that
+       * clear is deliberately best-effort and may be lost, and this comparison still gets
+       * the tile right when it is.
+       */
+      const printedAt = restaurant?.flags?.tableBillStates ? primarySession.billPrintedAt : null;
+      const isNewRound = activeOrder && printedAt
+        ? new Date(activeOrder.createdAt) > new Date(printedAt)
+        : !!activeOrder;
       let status;
-      if (!activeOrder && restaurant?.flags?.tableBillStates) {
-        status = primarySession.billPrintedAt ? 'bill_printed'
+      if (!isNewRound && restaurant?.flags?.tableBillStates) {
+        status = printedAt ? 'bill_printed'
           : primarySession.billRequestedAt ? 'bill_asked'
           : sessionOrders.length ? 'bill_due'
           : 'seated';

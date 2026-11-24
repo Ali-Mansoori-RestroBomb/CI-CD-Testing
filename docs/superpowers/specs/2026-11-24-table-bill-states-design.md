@@ -16,12 +16,23 @@ things that are not true:
    records that a bill was printed, so there is no way to see which tables owe
    money. This is #304 as filed.
 
-2. **"Bill asked" is mostly a lie.** The tile says *Bill asked* for any open
-   session with no live order — whether the customer asked or not. At La Tinns
-   over 14 days, **309 of 324 sessions that had orders never set
-   `billRequestedAt`**, so almost every finished table displays "Bill asked"
-   having asked nothing. A further **329 sessions had no orders at all** (a QR
-   scan to read the menu) and showed the same label.
+2. **"Bill asked" is a lie on the tiles that show it.** The tile says *Bill
+   asked* for any open session with no live order — whether the customer asked
+   or not. At La Tinns over 14 days, **329 sessions had no orders at all** (a QR
+   scan to read the menu, then ordering from a waiter) and every one of them
+   displayed "Bill asked" to the floor. That is ~23 a day, and staff cleared
+   roughly 15 of them by hand.
+
+   **Correction, 2026-11-24 (during testing).** An earlier draft of this
+   section also claimed that "309 of 324 sessions that had orders never set
+   `billRequestedAt`, so almost every finished table displays Bill asked". That
+   inference was wrong. The 309/324 figure is real, but it describes the
+   `billRequestedAt` field, not what the tile renders: a table whose orders are
+   still live shows *Making*, and settle both serves its orders and ends the
+   session, so such a table never reaches the "Bill asked" branch at all. The
+   order-less sessions above are the real phantom-tile problem, and they are
+   enough to justify `seated` on their own. See §7.2's precedence note for what
+   this same measurement error nearly cost #304.
 
 3. **A settled table re-occupies itself.** `startTableSession` upserts on
    `{ restaurantId, tableId, endedAt: null }`. Once a session is settled that
@@ -237,9 +248,21 @@ Notes for the builder:
 - `pending_bill` **stays in the enum** and stays the flag-off value. `bill_due`
   and `bill_asked` are new values; do not rename `pending_bill`, because the
   offline hub's bundled client and any cached dashboard build still expect it.
-- The order of the branches is the behaviour the owner chose: a live order beats
-  everything (a new round takes the tile back to Making), and a printed bill
-  beats "asked" because it is the later and more actionable fact.
+- The order of the branches is the behaviour the owner chose: a NEW round takes
+  the tile back to Making, and a printed bill beats "asked" because it is the
+  later and more actionable fact.
+
+  **A live order only outranks a printed bill when it was punched AFTER the
+  print** (`activeOrder.createdAt > billPrintedAt`). "Any live order wins" is
+  the obvious-looking rule and it does not work: measured on prod 2026-11-24,
+  **96% of orders on currently-open tables sit in a live status (`received`)
+  from punch right through to settle** — settle is what flips spot-map orders to
+  `served`, and nothing on the spot map marks one served before then (La Tinns
+  at that moment: 17 live, 0 served). Under the simpler rule `bill_printed`
+  could never appear at the store that filed #304. Found by the owner in local
+  testing, after an earlier measurement of mine looked at order statuses
+  *after* settle — which is the one moment they are guaranteed to be `served`,
+  so it proved nothing.
 - `sessionOrders` already excludes cancelled orders. A session whose only order
   was cancelled therefore reads `seated`, which is right.
 - `primarySession` is already computed above this line and already handles

@@ -92,6 +92,54 @@ async function statusOf(rid, table) {
   return body.tables.find((t) => String(t.tableId) === String(table._id)).status;
 }
 
+describe('a live order only beats a printed bill when it is a NEW round', () => {
+  // Measured on prod 2026-11-24: 96% of orders on currently-open tables sit in a LIVE
+  // status (`received`) from punch until settle, because settle is what flips spot-map
+  // orders to `served` and nothing on the spot map marks an order served before then.
+  // La Tinns had 17 live / 0 served. So "any live order beats a printed bill" meant
+  // bill_printed could never appear at the store that filed the ticket.
+  it('a live order punched BEFORE the bill was printed does not hide bill_printed', async () => {
+    const r = await seedRestaurant();
+    const t = await seedTable(r._id);
+    const printedAt = new Date();
+    const s = await seedSession(r._id, t._id, { billPrintedAt: printedAt });
+    await seedOrder(r._id, t._id, s._id, {
+      status: 'received',
+      createdAt: new Date(printedAt.getTime() - 20 * 60 * 1000),
+    });
+    assert.equal(await statusOf(r._id, t), 'bill_printed');
+  });
+
+  it('a live order punched AFTER the bill was printed takes the tile back', async () => {
+    const r = await seedRestaurant();
+    const t = await seedTable(r._id);
+    const printedAt = new Date(Date.now() - 20 * 60 * 1000);
+    const s = await seedSession(r._id, t._id, { billPrintedAt: printedAt });
+    await seedOrder(r._id, t._id, s._id, { status: 'received', createdAt: new Date() });
+    assert.equal(await statusOf(r._id, t), 'received');
+  });
+
+  it('with no printed bill a live order still wins, as before', async () => {
+    const r = await seedRestaurant();
+    const t = await seedTable(r._id);
+    const s = await seedSession(r._id, t._id);
+    await seedOrder(r._id, t._id, s._id, { status: 'preparing' });
+    assert.equal(await statusOf(r._id, t), 'preparing');
+  });
+
+  it('flag off: a live order predating the print still shows pending_bill behaviour', async () => {
+    const r = await seedRestaurant({ tableBillStates: false });
+    const t = await seedTable(r._id);
+    const printedAt = new Date();
+    const s = await seedSession(r._id, t._id, { billPrintedAt: printedAt });
+    await seedOrder(r._id, t._id, s._id, {
+      status: 'received',
+      createdAt: new Date(printedAt.getTime() - 20 * 60 * 1000),
+    });
+    assert.equal(await statusOf(r._id, t), 'received');
+  });
+});
+
 describe('tile status with tableBillStates on', () => {
   it('a session with no orders is seated', async () => {
     const r = await seedRestaurant();
