@@ -103,3 +103,133 @@ describe('closeSession stamps payment, matching its own label', () => {
     assert.equal(res.body.totalRevenue, 300);
   });
 });
+
+// A table that bought nothing has no revenue to protect: stamping it paid writes a
+// zero-rupee settled session into the books. The describe above pins the stamp for
+// sessions with orders; this one pins the exemption for sessions without.
+describe('closeSession clearing a table that never ordered', () => {
+  let mongoServer, Restaurant, Table, TableSession, Order, closeSession;
+
+  before(async () => {
+    process.env.PAYMENT_ENCRYPTION_KEY = 'a'.repeat(64);
+    mongoServer = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
+    await mongoose.connect(mongoServer.getUri());
+    Restaurant = (await import('../models/Restaurant.js')).default;
+    Table = (await import('../models/Table.js')).default;
+    TableSession = (await import('../models/TableSession.js')).default;
+    Order = (await import('../models/Order.js')).default;
+    ({ closeSession } = await import('./table.controller.js'));
+  });
+  after(async () => { await mongoose.disconnect(); await mongoServer.stop(); });
+
+  let restaurant, table, session;
+  beforeEach(async () => {
+    await Promise.all([
+      Restaurant.deleteMany({}), Table.deleteMany({}), TableSession.deleteMany({}), Order.deleteMany({}),
+    ]);
+    restaurant = await Restaurant.create({
+      name: 'Clear Table Cafe', slug: 'clear-table-' + Date.now() + Math.random().toString(36).slice(2, 6),
+      orderType: 'delivery',
+      owner: { name: 'O', email: `o${Math.random().toString(36).slice(2)}@x.com`, phone: '0', passwordHash: 'h' },
+      plan: { tier: 'starter', isActive: true },
+      settings: { timezone: 'Asia/Kolkata' },
+    });
+    table = await Table.create({ restaurantId: restaurant._id, tableNumber: 7, qrToken: `t-${Date.now()}` });
+    session = await TableSession.create({ restaurantId: restaurant._id, tableId: table._id, endedAt: null });
+  });
+
+  function mockReq() {
+    return {
+      params: { restaurantId: restaurant._id.toString(), tableId: table._id.toString() },
+      user: { id: 'owner-1', role: 'owner', restaurantId: restaurant._id.toString() },
+      app: { get: () => null },
+    };
+  }
+  function mockRes() {
+    return { statusCode: 200, body: null, status(c) { this.statusCode = c; return this; }, json(b) { this.body = b; return this; } };
+  }
+  const cancelledOrder = () => Order.create({
+    restaurantId: restaurant._id, tableId: table._id, sessionId: session._id,
+    orderType: 'dine_in', tableType: 'dine_in', orderNumber: 'CT-1', status: 'cancelled',
+    items: [], subtotal: 90, total: 90,
+  });
+
+  test('sets endedAt and closedBy and leaves payment untouched', async () => {
+    const res = mockRes();
+    await closeSession(mockReq(), res, (e) => { throw e; });
+    assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+    const fresh = await TableSession.findById(session._id).lean();
+    assert.ok(fresh.endedAt, 'session closed');
+    assert.equal(fresh.closedBy, 'owner-1');
+    assert.notEqual(fresh.payment?.status, 'paid', 'a table that bought nothing is not a paid session');
+    assert.ok(!fresh.payment?.paidAt, 'no paidAt');
+    assert.ok(!fresh.payment?.method, 'no payment method');
+  });
+
+  test('writes no payment stamps when the only order was cancelled', async () => {
+    await cancelledOrder();
+    const res = mockRes();
+    await closeSession(mockReq(), res, (e) => { throw e; });
+    assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+    const fresh = await TableSession.findById(session._id).lean();
+    assert.ok(fresh.endedAt, 'session closed');
+    assert.notEqual(fresh.payment?.status, 'paid');
+    assert.ok(!fresh.payment?.paidAt);
+  });
+
+  test('does not mark that cancelled order paid', async () => {
+    await cancelledOrder();
+    await closeSession(mockReq(), mockRes(), (e) => { throw e; });
+    const o = await Order.findOne({ orderNumber: 'CT-1' }).lean();
+    assert.notEqual(o.payment?.status, 'paid');
+    assert.notEqual(o.paymentMethod, 'manual');
+  });
+});
+
+describe('closeSession on a table with orders is unchanged', () => {
+  let mongoServer, Restaurant, Table, TableSession, Order, closeSession;
+
+  before(async () => {
+    process.env.PAYMENT_ENCRYPTION_KEY = 'a'.repeat(64);
+    mongoServer = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
+    await mongoose.connect(mongoServer.getUri());
+    Restaurant = (await import('../models/Restaurant.js')).default;
+    Table = (await import('../models/Table.js')).default;
+    TableSession = (await import('../models/TableSession.js')).default;
+    Order = (await import('../models/Order.js')).default;
+    ({ closeSession } = await import('./table.controller.js'));
+  });
+  after(async () => { await mongoose.disconnect(); await mongoServer.stop(); });
+
+  test('still stamps payment paid/manual on the session and every live order', async () => {
+    await Promise.all([Restaurant.deleteMany({}), Table.deleteMany({}), TableSession.deleteMany({}), Order.deleteMany({})]);
+    const restaurant = await Restaurant.create({
+      name: 'Stamp Cafe', slug: 'stamp-' + Date.now() + Math.random().toString(36).slice(2, 6),
+      orderType: 'delivery',
+      owner: { name: 'O', email: `o${Math.random().toString(36).slice(2)}@x.com`, phone: '0', passwordHash: 'h' },
+      plan: { tier: 'starter', isActive: true },
+      settings: { timezone: 'Asia/Kolkata' },
+    });
+    const table = await Table.create({ restaurantId: restaurant._id, tableNumber: 8, qrToken: `t-${Date.now()}` });
+    const session = await TableSession.create({ restaurantId: restaurant._id, tableId: table._id, endedAt: null });
+    await Order.create({
+      restaurantId: restaurant._id, tableId: table._id, sessionId: session._id,
+      orderType: 'dine_in', tableType: 'dine_in', orderNumber: 'ST-1', status: 'served',
+      items: [{ name: 'Thali', quantity: 1, price: 300 }], subtotal: 300, total: 300,
+    });
+    const req = {
+      params: { restaurantId: restaurant._id.toString(), tableId: table._id.toString() },
+      user: { id: 'owner-1', role: 'owner', restaurantId: restaurant._id.toString() },
+      app: { get: () => null },
+    };
+    const res = { statusCode: 200, body: null, status(c) { this.statusCode = c; return this; }, json(b) { this.body = b; return this; } };
+    await closeSession(req, res, (e) => { throw e; });
+    const s = await TableSession.findById(session._id).lean();
+    assert.equal(s.payment.status, 'paid');
+    assert.equal(s.payment.method, 'manual');
+    assert.ok(s.payment.paidAt);
+    const o = await Order.findOne({ orderNumber: 'ST-1' }).lean();
+    assert.equal(o.payment.status, 'paid');
+    assert.equal(o.paymentMethod, 'manual');
+  });
+});

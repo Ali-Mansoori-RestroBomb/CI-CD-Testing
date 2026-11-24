@@ -945,6 +945,11 @@ export async function getInvoiceEscpos(req, res, next) {
  * collected on this path, so it stamps a single flat 'manual' payment for
  * the whole session — mirrors markBillDone's own non-split-tender fallback,
  * minus the split-tender UI this lightweight close never had.
+ *
+ * The exception: a session with no non-cancelled orders (the QR was scanned,
+ * nothing was ordered, or the only round was cancelled) has no revenue to
+ * protect, so it is closed with endedAt/closedBy only. Stamping it would put a
+ * zero-rupee "paid" session in the books.
  */
 export async function closeSession(req, res, next) {
   try {
@@ -956,31 +961,51 @@ export async function closeSession(req, res, next) {
     }
     const now = new Date();
     const closedBy = req.user?.id?.toString() || req.user?._id?.toString() || 'owner';
-    const session = await TableSession.findOneAndUpdate(
+    const openSession = await TableSession.findOne(
       { restaurantId, endedAt: null, $or: [{ tableId: table._id }, { mergedTableIds: table._id }] },
-      { $set: {
-        endedAt: now,
-        closedBy,
-        'payment.status': 'paid',
-        'payment.method': 'manual',
-        'payment.paidAt': now,
-      } },
+      { _id: 1 },
+    ).lean();
+    if (!openSession) {
+      return res.status(404).json({ error: 'No open session for this table' });
+    }
+    // Scoped to the session found above (not the table): a merged seating's orders
+    // hang off the session, and a table can carry earlier closed sessions.
+    const liveOrders = await Order.countDocuments({
+      restaurantId, sessionId: openSession._id, status: { $ne: 'cancelled' },
+    });
+    const bought = liveOrders > 0;
+    const session = await TableSession.findOneAndUpdate(
+      { _id: openSession._id, restaurantId, endedAt: null },
+      { $set: bought
+        ? {
+          endedAt: now,
+          closedBy,
+          'payment.status': 'paid',
+          'payment.method': 'manual',
+          'payment.paidAt': now,
+        }
+        // Nothing was bought, so there is no revenue to protect: stamping it paid
+        // would write a zero-rupee settled session into the books. Staff clear
+        // scanned-but-never-ordered tables this way (the "Seated" tile).
+        : { endedAt: now, closedBy } },
       { new: true }
     );
     if (!session) {
       return res.status(404).json({ error: 'No open session for this table' });
     }
-    // Money reports aggregate per ORDER, not per session — every order in the
-    // session needs the same stamp, same as markBillDone.
-    await Order.updateMany(
-      { restaurantId, sessionId: session._id, status: { $ne: 'cancelled' } },
-      { $set: {
-        paymentMethod: 'manual',
-        'payment.status': 'paid',
-        'payment.method': 'manual',
-        'payment.paidAt': now,
-      } },
-    );
+    if (bought) {
+      // Money reports aggregate per ORDER, not per session — every order in the
+      // session needs the same stamp, same as markBillDone.
+      await Order.updateMany(
+        { restaurantId, sessionId: session._id, status: { $ne: 'cancelled' } },
+        { $set: {
+          paymentMethod: 'manual',
+          'payment.status': 'paid',
+          'payment.method': 'manual',
+          'payment.paidAt': now,
+        } },
+      );
+    }
     const restaurant = await Restaurant.findById(restaurantId).select('name').lean();
     const restaurantName = restaurant?.name ?? '';
     const io = req.app.get('io');
