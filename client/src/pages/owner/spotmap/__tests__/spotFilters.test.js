@@ -48,6 +48,11 @@ describe('spot filters', () => {
     it('filterSpots("bill") drops a tile whose sessionPaymentStatus is paid', () => {
       expect(filterSpots(billTables, 'bill').map((t) => t.tableId)).not.toContain('e');
     });
+    it('pending_bill matches the bill filter regardless of sessionPaymentStatus (flag-off is unchanged)', () => {
+      const t = [{ tableId: 'p', status: 'pending_bill', sessionPaymentStatus: 'paid' }];
+      expect(filterSpots(t, 'bill').map((x) => x.tableId)).toEqual(['p']);
+      expect(spotCounts(t).bill).toBe(1);
+    });
     it('spotCounts counts seated under all but not bill, running or free', () => {
       expect(spotCounts([{ tableId: 'a', status: 'seated' }])).toEqual({ all: 1, free: 0, running: 0, bill: 0 });
     });

@@ -106,9 +106,13 @@ export function spotTileView(t, { now = Date.now(), limitMin = 30, bufferMin = 5
 const RUNNING_STATUSES = ['received', 'preparing', 'ready'];
 const isFreeSpot = (t) => !t.status || t.status === 'free';
 // "Money owed". pending_bill is the flag-off value (and what the offline hub's
-// bundled client still emits). A paid-but-open session owes nothing.
-const BILL_STATUSES = ['pending_bill', 'bill_due', 'bill_asked', 'bill_printed'];
-const isBillSpot = (t) => BILL_STATUSES.includes(t.status) && t.sessionPaymentStatus !== 'paid';
+// bundled client still emits): it matches exactly as it always did, with no paid
+// check, so flag-off stays byte-identical. Only the three new statuses exclude a
+// paid-but-open session, which owes nothing.
+const NEW_BILL_STATUSES = ['bill_due', 'bill_asked', 'bill_printed'];
+const isBillSpot = (t) =>
+  t.status === 'pending_bill' ||
+  (NEW_BILL_STATUSES.includes(t.status) && t.sessionPaymentStatus !== 'paid');
 
 /** Spot-grid filter definitions. Order drives the chip row. */
 export const SPOT_FILTERS = [

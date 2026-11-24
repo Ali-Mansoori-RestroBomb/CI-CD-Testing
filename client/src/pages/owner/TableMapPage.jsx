@@ -1275,7 +1275,7 @@ export default function TableMapPage() {
                       isCafe={isCafe}
                       onTakeOrder={!isCashier ? (id) => navigate(`/take-order?tableId=${id}`) : undefined}
                       onBillDone={!isCashier ? openBillDonePrompt : undefined}
-                      onClearTable={!isCashier ? handleClearTable : undefined}
+                    onClearTable={!isCashier ? handleClearTable : undefined}
                       billDoneLoading={billDoneTableId === (t.tableId?.toString?.() ?? t.tableId)}
                       mergedGroupLabel={tableToMergedLabel.get(t.tableId?.toString?.() ?? t.tableId)}
                       showOccupiedToggle={requireTableOccupancy && !isCashier}
@@ -1305,7 +1305,7 @@ export default function TableMapPage() {
                     isCafe={isCafe}
                     onTakeOrder={!isCashier ? (id) => navigate(`/take-order?tableId=${id}`) : undefined}
                     onBillDone={!isCashier ? openBillDonePrompt : undefined}
-                      onClearTable={!isCashier ? handleClearTable : undefined}
+                    onClearTable={!isCashier ? handleClearTable : undefined}
                     billDoneLoading={billDoneTableId === (t.tableId?.toString?.() ?? t.tableId)}
                     mergedGroupLabel={tableToMergedLabel.get(t.tableId?.toString?.() ?? t.tableId)}
                     showOccupiedToggle={requireTableOccupancy && !isCashier}
