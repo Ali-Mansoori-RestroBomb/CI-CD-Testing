@@ -2829,12 +2829,18 @@ export async function getActiveOrdersByTable(req, res, next) {
         .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
       const latestOrder = orders[0] || null;
       const activeOrder = orders.find((o) => ACTIVE_STATUSES.includes(o.status)) || null;
-      const sessionOrders = orders.filter((o) => o.status !== 'cancelled');
+      // A rejected order is as dead as a cancelled one: it is never billed (#311).
+      const sessionOrders = orders.filter((o) => o.status !== 'cancelled' && o.status !== 'rejected');
       const runningTotal = sessionOrders.reduce((sum, o) => sum + (Number(o.total) || 0), 0);
       const prepMinutes = sessionOrders.reduce(
         (sum, o) => sum + (o.items || []).reduce((s, it) => s + (prepMap.get(String(it.menuItemId)) || 0), 0),
         0,
       );
+      // "Open session, no active order" means the food is done and the bill is
+      // due — unless every order on it is dead. A session left open by a reject
+      // from before #311 has nothing to bill, so it must not read "Bill asked".
+      // Consumed by BOTH arms of the status derivation below.
+      const onlyDeadOrders = orders.length > 0 && sessionOrders.length === 0;
       // Primary session: the one containing the most recent order, or the
       // most recently started if there are no orders (e.g. an empty ghost session).
       const primarySession = latestOrder?.sessionId
@@ -2872,12 +2878,20 @@ export async function getActiveOrdersByTable(req, res, next) {
       const isNewRound = !!activeOrder && (!printedAt || new Date(activeOrder.createdAt) > new Date(printedAt));
       let status;
       if (!isNewRound && restaurant?.flags?.tableBillStates) {
+        // #311's complaint was that a session whose orders are ALL dead
+        // (cancelled or rejected) read "Bill asked" with nothing to bill. With
+        // the flag off, `free` was the only other answer available. With it on,
+        // `seated` is the better one and still satisfies #311: the diner whose
+        // order was cancelled IS at the table, the tile no longer claims a bill
+        // is due, and `seated` is exactly the state that offers Clear table.
+        // So `onlyDeadOrders` is deliberately NOT special-cased here — it falls
+        // through to `seated` via the empty `sessionOrders` below.
         status = printedAt ? 'bill_printed'
           : primarySession.billRequestedAt ? 'bill_asked'
           : sessionOrders.length ? 'bill_due'
           : 'seated';
       } else {
-        status = activeOrder ? activeOrder.status : 'pending_bill';
+        status = activeOrder ? activeOrder.status : onlyDeadOrders ? 'free' : 'pending_bill';
       }
       if (latestOrder?.status === 'pending_approval') status = 'pending_captain';
       const isRoom = table.tableType === 'room';

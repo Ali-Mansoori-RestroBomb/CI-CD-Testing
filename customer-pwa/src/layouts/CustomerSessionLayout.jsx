@@ -318,6 +318,9 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
         if (data.status === 'cancelled') {
           clearCurrentOrder(rid, tok);
           setOrderResult(null);
+        } else if (data.status === 'rejected') {
+          // Keep the order on screen so the declined view can show why (#311).
+          setOrderResult((prev) => (prev ? { ...prev, status: 'rejected', captainNote: data.captainNote ?? prev.captainNote } : prev));
         } else if (data.estimatedTime != null) {
           setOrderResult((prev) => (prev ? { ...prev, estimatedTime: data.estimatedTime } : prev));
         }
@@ -977,6 +980,9 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
       if (status === 'cancelled') {
         clearCurrentOrder(orderResult.restaurantId, orderResult.tableToken);
         setOrderResult(null);
+      } else if (status === 'rejected') {
+        // Keep the order on screen so the declined view can show why (#311).
+        setOrderResult((prev) => (prev ? { ...prev, status: 'rejected', captainNote: fullOrder?.captainNote ?? prev.captainNote } : prev));
       }
     });
     return cleanup;
@@ -2652,7 +2658,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
         customerName={customerName}
         customerPhone={customerPhone}
         onFeedbackComplete={handleFeedbackComplete}
-        onOrderAgain={handleOrderAgain}
+        onOrderAgain={(orderStatus ?? orderResult?.status) === 'rejected' ? handleClearCurrentOrderAndOrderAgain : handleOrderAgain}
         onViewBill={handleViewBill}
         sessionOrderCount={sessionOrders.length}
         quickAddItems={quickAddItems}
