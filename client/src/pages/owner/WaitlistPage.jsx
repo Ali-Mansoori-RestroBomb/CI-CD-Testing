@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { freeSpotsOf } from './waitlistSpots.js';
 import {
   getWaitlist,
   addWaitlistParty,
@@ -71,8 +72,10 @@ export default function WaitlistPage() {
 
   useEffect(() => { load(); }, [load]);
 
+  // #322 Bug 7: was `!s.isOccupied`, a property no payload has ever set — so
+  // every active table listed as free, occupied ones included. See waitlistSpots.js.
   const freeSpots = useMemo(
-    () => spots.filter((s) => !s.isOccupied && s.isActive !== false),
+    () => freeSpotsOf(spots),
     [spots]
   );
 

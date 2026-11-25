@@ -44,6 +44,7 @@ import {
   clearSession,
   saveTableSessionId,
   loadTableSessionId,
+  wipeTableStateForNewOccupancy,
   saveOwnerToken,
   getOwnerToken,
   clearOwnerToken,
@@ -724,6 +725,19 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
         }
         const groupParam = searchParams.get('group')?.trim();
         if (sessionRes.started === true) {
+          // #322 Bug 5: the server opened a NEW session on this table, so whatever
+          // this device still remembers belongs to the people who just left.
+          // Everything orderStorage keeps is keyed by restaurant + table, never by
+          // session, so without this the next effect re-hydrates the previous
+          // customer's order AND their un-submitted review prompt into this
+          // customer's view. Must run BEFORE setTableSessionId: the helper decides
+          // by comparing the stored id with the new one.
+          if (wipeTableStateForNewOccupancy(rid, tableToken, sessionRes.sessionId)) {
+            debug('SessionLayout', 'new occupancy → cleared the previous customer from this device');
+            setOrderResult(null);
+            setSessionOrders([]);
+            setReviewSubmitted(false);
+          }
           saveTableSessionId(rid, tableToken, sessionRes.sessionId);
           setTableSessionId(sessionRes.sessionId);
           if (sessionRes.ownerToken) saveOwnerToken(rid, tableToken, sessionRes.ownerToken);
