@@ -3013,7 +3013,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
             </div>
           )}
           <div
-            className="fixed left-2 right-2 z-[38] flex gap-2"
+            className="fixed left-2 right-2 z-[38] flex gap-2 overflow-x-clip"
             style={{
               bottom:
                 cart.length > 0 && !location.pathname.endsWith('/cart')
@@ -3025,7 +3025,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
               type="button"
               disabled={Date.now() < callCooldownUntil.waiter}
               onClick={() => handleStaffCall('waiter')}
-              className="flex-1 rounded-xl border border-primary-200 bg-white py-2.5 text-xs font-semibold text-primary-800 shadow-sm disabled:cursor-not-allowed disabled:opacity-50"
+              className="min-w-0 flex-1 truncate rounded-xl border border-primary-200 bg-white px-2 py-2.5 text-xs font-semibold text-primary-800 shadow-sm disabled:cursor-not-allowed disabled:opacity-50"
             >
               {Date.now() < callCooldownUntil.waiter
                 ? `Call waiter (${Math.ceil((callCooldownUntil.waiter - Date.now()) / 1000)}s)`
@@ -3035,7 +3035,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
               type="button"
               disabled={Date.now() < callCooldownUntil.assistance}
               onClick={() => handleStaffCall('assistance')}
-              className="flex-1 rounded-xl border border-amber-200 bg-amber-50 py-2.5 text-xs font-semibold text-amber-900 shadow-sm disabled:cursor-not-allowed disabled:opacity-50"
+              className="min-w-0 flex-1 truncate rounded-xl border border-amber-200 bg-amber-50 px-2 py-2.5 text-xs font-semibold text-amber-900 shadow-sm disabled:cursor-not-allowed disabled:opacity-50"
             >
               {Date.now() < callCooldownUntil.assistance
                 ? `Assistance (${Math.ceil((callCooldownUntil.assistance - Date.now()) / 1000)}s)`
@@ -3045,9 +3045,9 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
               <button
                 type="button"
                 onClick={() => setCategorySheetOpen(true)}
-                className="flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-gray-200 bg-white py-2.5 text-xs font-semibold text-gray-800 shadow-sm"
+                className="flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl border border-gray-200 bg-white px-2 py-2.5 text-xs font-semibold text-gray-800 shadow-sm"
               >
-                <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
+                <svg className="h-4 w-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 6h16M4 12h16M4 18h16" />
                 </svg>
                 Menu
