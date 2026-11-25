@@ -82,6 +82,7 @@ import { getOrders } from '../selfOrderWallet.js';
 import { resolveSelfOrderPay } from './selfOrderPay.js';
 import { resolvePwaPayAction, savePendingPayment } from './pwaPay.js';
 import { getLabels } from '../utils/labels.js';
+import { resolveMenuItem } from '../utils/resolveMenuItem.js';
 import usePullToRefresh from '../hooks/usePullToRefresh.js';
 import PullIndicator from '../components/PullIndicator.jsx';
 import { customerCaptureRequired, missingCustomerDetails } from '../utils/customerCapture.js';
@@ -408,7 +409,15 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   const getEffectiveZoneForItem = (item) =>
     tablePriceZone ?? (deliveryOnly && item?.variantType === 'zone' ? 'non_ac' : null);
 
-  const addToCart = (item, qty = 1, explicitPrice, variantKey, variantLabel, source, selectedModifiers) => {
+  const addToCart = (rawItem, qty = 1, explicitPrice, variantKey, variantLabel, source, selectedModifiers) => {
+    // Upsell suggestions arrive as { menuItemId, name, price } with no _id; resolve
+    // every add to the real menu item so the line always carries its menuItemId
+    // (and its zone/variant data). See utils/resolveMenuItem.js (#310).
+    const item = resolveMenuItem(rawItem, menuRef.current?.items);
+    if (!item) {
+      debug('cart', 'addToCart: dropped an item with no menu item id', rawItem);
+      return;
+    }
     let price = explicitPrice != null ? explicitPrice : getEffectivePrice(item);
     const mods = Array.isArray(selectedModifiers) ? selectedModifiers : [];
     const modifierTotal = mods.reduce((s, m) => s + (Number(m.priceAdjust) || 0), 0);
@@ -2950,7 +2959,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
                 source: 'pairing',
               });
             }
-            addToCart(item, 1, item.price, undefined, undefined, 'upsell');
+            addToCart(item, 1, undefined, undefined, undefined, 'upsell');
             setUpsellSuggestion(null);
           }}
           onDismiss={() => {
@@ -2978,7 +2987,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
                 key={item._id ?? item.menuItemId}
                 type="button"
                 onClick={() => {
-                  addToCart(item, 1, item.price, undefined, undefined, 'upsell');
+                  addToCart(item, 1, undefined, undefined, undefined, 'upsell');
                   setPostServeToast(null);
                 }}
                 className="flex-1 rounded-xl border border-primary-200 bg-primary-50 px-3 py-2 text-xs font-semibold text-primary-700"

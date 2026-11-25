@@ -752,7 +752,7 @@ export default function CartPage() {
                               source: 'checkout_upsell',
                             });
                           }
-                          addToCart(item, 1, item.price, undefined, undefined, 'checkout_upsell');
+                          addToCart(item, 1, undefined, undefined, undefined, 'checkout_upsell');
                         }}
                         className="mt-1.5 w-full rounded bg-primary-600 px-2 py-1 text-xs font-medium text-white active:scale-95"
                       >
@@ -801,7 +801,7 @@ export default function CartPage() {
                       source: 'checkout_upsell',
                     });
                   }
-                  addToCart(checkoutSuggestions[0], 1, checkoutSuggestions[0].price, undefined, undefined, 'checkout_upsell');
+                  addToCart(checkoutSuggestions[0], 1, undefined, undefined, undefined, 'checkout_upsell');
                 }}
                 className="shrink-0 rounded-xl bg-primary-600 px-4 py-2 text-sm font-semibold text-white active:scale-95"
               >
