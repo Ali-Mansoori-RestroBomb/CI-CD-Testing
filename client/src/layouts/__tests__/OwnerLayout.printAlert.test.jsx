@@ -51,6 +51,10 @@ vi.mock('../../components/owner/AgentStatusPill.jsx', () => ({ default: () => nu
 vi.mock('../../components/owner/PrinterModeMigrationBanner.jsx', () => ({ default: () => null }));
 vi.mock('../../context/RestaurantContext.jsx', () => ({
   RestaurantProvider: ({ children }) => <div>{children}</div>,
+  // SlingBubble (mounted inside the layout) calls this. Without it the mocked
+  // module has no useRestaurant, the call throws, and the whole layout fails to
+  // render — which is why both of these files were red on main.
+  useRestaurant: () => ({}),
 }));
 vi.mock('../../config/plans.js', () => ({
   hasPlanFeature: () => true,

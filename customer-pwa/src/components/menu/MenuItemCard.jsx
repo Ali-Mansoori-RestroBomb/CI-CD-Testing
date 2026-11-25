@@ -54,11 +54,16 @@ export default function MenuItemCard({
   onVariantSelect,
   onSeeReviews,
   onViewDetail,
+  // Test seam: jsdom reports every box as 0x0, so the measured clip below can
+  // never fire there. Only tests pass this.
+  descriptionClippedForTest,
   compact = false,
 }) {
   const itemId = item._id?.toString?.() ?? item._id;
   const [showInstructions, setShowInstructions] = useState(!!(instructions && instructions.trim()));
   const [badgesExpanded, setBadgesExpanded] = useState(false);
+  const descRef = useRef(null);
+  const [descClipped, setDescClipped] = useState(false);
   const [addPop, setAddPop] = useState(false);
   const [showUpgradeNudge, setShowUpgradeNudge] = useState(false);
   const upgradeNudgeTimerRef = useRef(null);
@@ -89,6 +94,25 @@ export default function MenuItemCard({
       if (upgradeNudgeTimerRef.current) clearTimeout(upgradeNudgeTimerRef.current);
     };
   }, []);
+
+  // #309: the description is clamped to two lines (one on a compact row), which
+  // hides the rest with no hint that it is there. Whether a given string clips
+  // depends on the card's width and the diner's font size, so measure the box
+  // rather than guessing from character count: scrollHeight exceeds clientHeight
+  // exactly when the clamp is cutting text off.
+  useEffect(() => {
+    const el = descRef.current;
+    if (!el) {
+      setDescClipped(false);
+      return undefined;
+    }
+    const measure = () => setDescClipped(el.scrollHeight > el.clientHeight + 1);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [item.description, compact]);
 
   const btnAnim = 'transition-transform duration-200 ease-out active:scale-95';
   const isUnavailable = item.isAvailable === false;
@@ -144,6 +168,10 @@ export default function MenuItemCard({
     : effectiveVariantForAdd;
   const effectivePriceFromVariant = effectiveVariant?.price ?? effectivePrice;
   const lineTotal = cartQty > 0 ? (effectiveVariant?.price ?? effectivePrice) * cartQty : 0;
+
+  // A card without onViewDetail (older callers) keeps its plain, non-interactive
+  // name rather than rendering a button that would throw on tap.
+  const openDetail = onViewDetail ? () => onViewDetail(item) : null;
 
   const handleAddClick = () => {
     if (!canAdd) return;
@@ -267,7 +295,17 @@ export default function MenuItemCard({
 
         {/* Content right */}
         <div className="min-w-0 flex-1">
-          <span className={`text-base font-semibold sm:text-lg ${isUnavailable ? 'text-gray-600' : 'text-gray-900'}`}>{item.name}</span>
+          {openDetail ? (
+            <button
+              type="button"
+              onClick={openDetail}
+              className={`text-left text-base font-semibold sm:text-lg ${isUnavailable ? 'text-gray-600' : 'text-gray-900'}`}
+            >
+              {item.name}
+            </button>
+          ) : (
+            <span className={`text-base font-semibold sm:text-lg ${isUnavailable ? 'text-gray-600' : 'text-gray-900'}`}>{item.name}</span>
+          )}
           <div className="mt-1 flex flex-wrap items-center gap-1.5">
             {visibleBadges.map((b) =>
               b.gradient ? (
@@ -300,9 +338,23 @@ export default function MenuItemCard({
             )}
           </div>
           {item.description && (
-            <p className={`mt-1 text-sm text-gray-500 ${compact ? 'line-clamp-1 sm:line-clamp-2' : 'line-clamp-2'}`}>
-              {item.description}
-            </p>
+            <>
+              <p
+                ref={descRef}
+                className={`mt-1 text-sm text-gray-500 ${compact ? 'line-clamp-1 sm:line-clamp-2' : 'line-clamp-2'}`}
+              >
+                {item.description}
+              </p>
+              {(descriptionClippedForTest ?? descClipped) && openDetail && (
+                <button
+                  type="button"
+                  onClick={openDetail}
+                  className="mt-0.5 text-xs font-medium text-primary-600 hover:underline"
+                >
+                  Read more
+                </button>
+              )}
+            </>
           )}
 
           {renderInlineSizes ? (
@@ -449,9 +501,11 @@ export default function MenuItemCard({
                 See reviews
               </button>
             )}
-            <button type="button" onClick={() => onViewDetail(item)} className="text-xs font-medium text-primary-600 hover:underline">
-              View
-            </button>
+            {openDetail && (
+              <button type="button" onClick={openDetail} className="text-xs font-medium text-primary-600 hover:underline">
+                View details
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setShowInstructions(true)}

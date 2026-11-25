@@ -391,6 +391,15 @@ const OrderSchema = new Schema(
     reviewPromptSentAt: { type: Date },
     printedAt: { type: Date },
     /**
+     * Staff ticked "Skip KOT" when punching: the kitchen is not making this one
+     * (already handed over, carried over from a verbal order, a repeat). It must
+     * stay off the kitchen board as well as the printer — the flag used to gate
+     * only the print, so the order still landed on the KDS / Pickup board
+     * (#313). Every kitchen-view read filters on it; a later round sent without
+     * the skip clears it so the kitchen sees food it does have to cook.
+     */
+    kotSkipped: { type: Boolean, default: false },
+    /**
      * Audit trail of KOT slips printed for this order.
      * - sequence: 1 = initial auto-print, 2..N = subsequent reprints
      * - itemSnapshot: items as they appeared on the slip (frozen at print time

@@ -1034,6 +1034,43 @@ export async function luckyBillNext(req, res, next) {
   } catch (err) { next(err); }
 }
 
+/**
+ * #308: staff attended a waiter / assistance call — take the badge off the tile.
+ *
+ * Covers EVERY open session on the table, merged seating included, by the same
+ * `$or` the rest of this controller uses: a merged group shows one shared tile,
+ * so clearing one of its sessions would leave the badge up.
+ *
+ * Idempotent: clearing a table nobody called from is a 200 with cleared 0, not
+ * a 404. Two waiters both tapping Attended is the normal case, not an error.
+ */
+export async function clearAssistance(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const { tableId } = req.params;
+
+    const table = await Table.findOne({ _id: tableId, restaurantId }).lean();
+    if (!table) return res.status(404).json({ error: 'Table not found' });
+
+    const result = await TableSession.updateMany(
+      {
+        restaurantId,
+        endedAt: null,
+        $or: [{ tableId: table._id }, { mergedTableIds: table._id }],
+        assistanceRequestedAt: { $ne: null },
+      },
+      { $unset: { assistanceRequestedAt: '', assistanceType: '' } },
+    );
+
+    const io = req.app.get('io');
+    if (io) emitToBoards(io, restaurantId, 'table:updated', { tableId: String(table._id) });
+
+    res.json({ ok: true, cleared: result.modifiedCount ?? 0 });
+  } catch (err) {
+    next(err);
+  }
+}
+
 export async function markBillDone(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);

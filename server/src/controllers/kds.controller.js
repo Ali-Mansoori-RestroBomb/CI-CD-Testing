@@ -222,7 +222,8 @@ export async function getKdsPlan(req, res, next) {
       return res.status(403).json({ error: 'Forbidden' });
     }
     const [orders, restaurant] = await Promise.all([
-      Order.find({ restaurantId, status: { $in: ACTIVE_STATUSES } })
+      // "Skip KOT" punches never reach the kitchen (#313) — same rule as listOrders view=kitchen.
+      Order.find({ restaurantId, status: { $in: ACTIVE_STATUSES }, kotSkipped: { $ne: true } })
         .sort({ createdAt: 1 })
         .limit(200)
         .lean(),

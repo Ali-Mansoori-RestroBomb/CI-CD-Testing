@@ -94,13 +94,31 @@ export function statusColor(status) {
   return COLORS[status] || COLORS.free;
 }
 
+/**
+ * #308: the waiter / assistance call on a tile, or null.
+ *
+ * Deliberately NOT a `status` value. A table can be Making AND calling a
+ * waiter; one enum cannot say both, and whichever won would hide the other.
+ *
+ * Keyed off `assistanceRequested`, which the server sends only when
+ * `flags.assistAlerts` is on — a bare timestamp on an older payload lights
+ * nothing. An unrecognised type reads as a waiter call rather than vanishing:
+ * a call we cannot label is still a call.
+ */
+export function assistanceView(t) {
+  if (!t?.assistanceRequested) return null;
+  return t.assistanceType === 'assistance'
+    ? { type: 'assistance', label: 'Help' }
+    : { type: 'waiter', label: 'Waiter' };
+}
+
 /** Derived view-state for a spot tile: occupied/overdue/startedAt + its status colour. */
 export function spotTileView(t, { now = Date.now(), limitMin = 30, bufferMin = 5 } = {}) {
   const color = statusColor(t.status);
   const occupied = !!t.status && t.status !== 'free';
   const startedAt = occupied && t.sessionStartedAt ? new Date(t.sessionStartedAt).getTime() : null;
   const overdue = startedAt ? isOverdue(startedAt, now, t.prepMinutes, limitMin, bufferMin) : false;
-  return { occupied, overdue, startedAt, color };
+  return { occupied, overdue, startedAt, color, assistance: assistanceView(t) };
 }
 
 const RUNNING_STATUSES = ['received', 'preparing', 'ready'];
@@ -120,16 +138,22 @@ export const SPOT_FILTERS = [
   { key: 'free',    label: 'Free',    match: isFreeSpot },
   { key: 'running', label: 'Running', match: (t) => RUNNING_STATUSES.includes(t.status) },
   { key: 'bill',    label: 'Bill',    match: isBillSpot },
+  // #308. Matches on the call, NOT on a status — a calling table keeps whatever
+  // status it already had, so this chip cuts across all the others.
+  { key: 'assist',  label: 'Assist',  match: (t) => !!t.assistanceRequested },
 ];
 
-/** Tally spots into { all, free, running, bill }. Null-safe. */
+/** Tally spots into { all, free, running, bill, assist }. Null-safe. */
 export function spotCounts(tables) {
-  const out = { all: 0, free: 0, running: 0, bill: 0 };
+  const out = { all: 0, free: 0, running: 0, bill: 0, assist: 0 };
   for (const t of tables || []) {
     out.all++;
     if (isFreeSpot(t)) out.free++;
     else if (RUNNING_STATUSES.includes(t.status)) out.running++;
     else if (isBillSpot(t)) out.bill++;
+    // #308: counted SEPARATELY, not in the else-chain above — a calling table
+    // is already counted in its own status bucket and must stay there.
+    if (t.assistanceRequested) out.assist++;
   }
   return out;
 }

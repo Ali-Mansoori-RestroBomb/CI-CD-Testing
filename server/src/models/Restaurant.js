@@ -1257,6 +1257,12 @@ const RestaurantSchema = new Schema(
        *  nothing until this is switched on for it. New feature, ships dark,
        *  Sip & Kush first; see src/scripts/set-store-flag.js. */
       hrms: { type: Boolean, default: false },
+      /**
+       * #308: show a waiter / assistance call from the PWA on the spot map and
+       * Fast POS. Off: `callStaff` stamps nothing, so turning it on later
+       * starts clean instead of surfacing a call from three hours ago.
+       */
+      assistAlerts: { type: Boolean, default: false },
       /** Staff phone app: self attendance, Ops, leave/advance requests. Stacks on
        *  top of `hrms`. New feature, ships dark. */
       staffApp: { type: Boolean, default: false },

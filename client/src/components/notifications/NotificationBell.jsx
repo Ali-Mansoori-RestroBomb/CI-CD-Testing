@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useNotifications } from '../../hooks/useNotifications.js';
 import NotificationPanel from './NotificationPanel.jsx';
+import { BELL_MARKER } from './markers.js';
 
 /**
  * NotificationBell
@@ -68,13 +69,15 @@ export default function NotificationBell({
       {/* Bell button */}
       <button
         type="button"
-        aria-label="Notifications"
+        {...{ [BELL_MARKER]: '' }}
+        aria-label={muted ? 'Notifications (muted)' : 'Notifications'}
         aria-expanded={open}
         aria-haspopup="true"
         onClick={() => setOpen((prev) => !prev)}
         className="relative cursor-pointer rounded-md p-1.5 text-gray-500 hover:bg-gray-100 hover:text-gray-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 transition-colors"
       >
-        {/* Inline SVG bell — no emoji */}
+        {/* Inline SVG bell — no emoji. Struck through while muted so the mute
+            toggle inside the panel is visible from the header (#102). */}
         <svg
           xmlns="http://www.w3.org/2000/svg"
           viewBox="0 0 24 24"
@@ -87,8 +90,20 @@ export default function NotificationBell({
           aria-hidden="true"
           focusable="false"
         >
-          <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
-          <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+          {muted ? (
+            <>
+              <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+              <path d="M18.63 13A17.9 17.9 0 0 1 18 8" />
+              <path d="M6.26 6.26A5.86 5.86 0 0 0 6 8c0 7-3 9-3 9h14" />
+              <path d="M18 8a6 6 0 0 0-9.33-5" />
+              <line x1="2" x2="22" y1="2" y2="22" />
+            </>
+          ) : (
+            <>
+              <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+              <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+            </>
+          )}
         </svg>
 
         {/* Unread-count badge */}

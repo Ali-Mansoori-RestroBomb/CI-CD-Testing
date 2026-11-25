@@ -7,6 +7,30 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 
+/**
+ * `safe-area-inset-top` / `safe-area-inset-bottom` are used as bare class names in
+ * 18 components (30 occurrences) and were NEVER DEFINED — not here, not as a Tailwind
+ * plugin (tailwind.config.js `plugins: []`). Every one of them was a no-op, so the
+ * fixed bottom bars had nothing holding them clear of the iPhone home bar, where iOS
+ * takes the touch for itself: the button looks fine and does not respond.
+ *
+ * `env()` is 0px on a device with no inset, so this changes nothing anywhere else.
+ *
+ * Deliberately NOT paired with `overflow-x: hidden` on html/body/#root. Any ancestor
+ * of a `position: sticky` element with a non-visible overflow becomes its containing
+ * scroller and the sticky never pins — the PWA has 13 files with sticky headers,
+ * including the category rail. That trap cost a review round on the website already.
+ * Clip on the child that overflows instead.
+ */
+@layer utilities {
+  .safe-area-inset-bottom {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  .safe-area-inset-top {
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+}
+
 @keyframes goodbyeIn {
   from {
     opacity: 0;

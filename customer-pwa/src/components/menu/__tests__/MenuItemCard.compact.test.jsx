@@ -82,7 +82,9 @@ describe('MenuItemCard — compact rows', () => {
 
   it('still shows the footer row when not compact', () => {
     renderCard({ compact: false, dishSummary: { reviewCount: 12, avgRating: 4.3 } });
-    expect(screen.getByText('View')).toBeTruthy();
+    // #309 renamed this from 'View' — a 4-character link did not read as
+    // 'the rest of the description is in here'.
+    expect(screen.getByText('View details')).toBeTruthy();
     expect(screen.getByLabelText('Add note')).toBeTruthy();
   });
 });

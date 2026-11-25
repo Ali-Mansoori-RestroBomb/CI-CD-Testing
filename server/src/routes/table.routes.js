@@ -154,6 +154,16 @@ router.post(
   requireActivePlan,
   tableController.closeSession
 );
+// #308. requireOrdersTableMap, not requireTableMapOrBilling: answering a waiter
+// call is floor work. A captain or supervisor with the table map is exactly who
+// walks over, and the narrower billing gate would have sent them a bare
+// "Forbidden" for clearing a badge.
+router.post(
+  '/:restaurantId/tables/:tableId/assistance/clear',
+  requireOrdersTableMap,
+  requireActivePlan,
+  tableController.clearAssistance
+);
 router.post(
   '/:restaurantId/tables/:tableId/bill-done',
   requireTableMapOrBilling,

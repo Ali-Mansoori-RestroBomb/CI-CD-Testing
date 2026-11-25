@@ -240,7 +240,9 @@ export function useHubOrders(socket) {
   }, [socket, fetchSince]);
 
   return {
-    orders: orders.filter((o) => BOARD_STATUSES.has(o.status)),
+    // A "Skip KOT" punch is not the kitchen's to make — same rule as the cloud board's
+    // Order.kotSkipped filter (#313). The op payload is the punch body, so the flag is here.
+    orders: orders.filter((o) => BOARD_STATUSES.has(o.status) && o.skipKot !== true),
     loading,
     error,
     fetchOrders: fetchSince,

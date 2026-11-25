@@ -84,6 +84,7 @@ import { getOrders } from '../selfOrderWallet.js';
 import { resolveSelfOrderPay } from './selfOrderPay.js';
 import { resolvePwaPayAction, savePendingPayment } from './pwaPay.js';
 import { getLabels } from '../utils/labels.js';
+import { resolveMenuItem } from '../utils/resolveMenuItem.js';
 import usePullToRefresh from '../hooks/usePullToRefresh.js';
 import PullIndicator from '../components/PullIndicator.jsx';
 import { customerCaptureRequired, missingCustomerDetails } from '../utils/customerCapture.js';
@@ -412,7 +413,15 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   const getEffectiveZoneForItem = (item) =>
     tablePriceZone ?? (deliveryOnly && item?.variantType === 'zone' ? 'non_ac' : null);
 
-  const addToCart = (item, qty = 1, explicitPrice, variantKey, variantLabel, source, selectedModifiers) => {
+  const addToCart = (rawItem, qty = 1, explicitPrice, variantKey, variantLabel, source, selectedModifiers) => {
+    // Upsell suggestions arrive as { menuItemId, name, price } with no _id; resolve
+    // every add to the real menu item so the line always carries its menuItemId
+    // (and its zone/variant data). See utils/resolveMenuItem.js (#310).
+    const item = resolveMenuItem(rawItem, menuRef.current?.items);
+    if (!item) {
+      debug('cart', 'addToCart: dropped an item with no menu item id', rawItem);
+      return;
+    }
     let price = explicitPrice != null ? explicitPrice : getEffectivePrice(item);
     const mods = Array.isArray(selectedModifiers) ? selectedModifiers : [];
     const modifierTotal = mods.reduce((s, m) => s + (Number(m.priceAdjust) || 0), 0);
@@ -2980,7 +2989,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
                 source: 'pairing',
               });
             }
-            addToCart(item, 1, item.price, undefined, undefined, 'upsell');
+            addToCart(item, 1, undefined, undefined, undefined, 'upsell');
             setUpsellSuggestion(null);
           }}
           onDismiss={() => {
@@ -3008,7 +3017,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
                 key={item._id ?? item.menuItemId}
                 type="button"
                 onClick={() => {
-                  addToCart(item, 1, item.price, undefined, undefined, 'upsell');
+                  addToCart(item, 1, undefined, undefined, undefined, 'upsell');
                   setPostServeToast(null);
                 }}
                 className="flex-1 rounded-xl border border-primary-200 bg-primary-50 px-3 py-2 text-xs font-semibold text-primary-700"
@@ -3043,7 +3052,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
             </div>
           )}
           <div
-            className="fixed left-2 right-2 z-[38] flex gap-2"
+            className="fixed left-2 right-2 z-[38] flex gap-2 overflow-x-clip"
             style={{
               bottom:
                 cart.length > 0 && !location.pathname.endsWith('/cart')
@@ -3055,7 +3064,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
               type="button"
               disabled={Date.now() < callCooldownUntil.waiter}
               onClick={() => handleStaffCall('waiter')}
-              className="flex-1 rounded-xl border border-primary-200 bg-white py-2.5 text-xs font-semibold text-primary-800 shadow-sm disabled:cursor-not-allowed disabled:opacity-50"
+              className="min-w-0 flex-1 truncate rounded-xl border border-primary-200 bg-white px-2 py-2.5 text-xs font-semibold text-primary-800 shadow-sm disabled:cursor-not-allowed disabled:opacity-50"
             >
               {Date.now() < callCooldownUntil.waiter
                 ? `Call waiter (${Math.ceil((callCooldownUntil.waiter - Date.now()) / 1000)}s)`
@@ -3065,7 +3074,7 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
               type="button"
               disabled={Date.now() < callCooldownUntil.assistance}
               onClick={() => handleStaffCall('assistance')}
-              className="flex-1 rounded-xl border border-amber-200 bg-amber-50 py-2.5 text-xs font-semibold text-amber-900 shadow-sm disabled:cursor-not-allowed disabled:opacity-50"
+              className="min-w-0 flex-1 truncate rounded-xl border border-amber-200 bg-amber-50 px-2 py-2.5 text-xs font-semibold text-amber-900 shadow-sm disabled:cursor-not-allowed disabled:opacity-50"
             >
               {Date.now() < callCooldownUntil.assistance
                 ? `Assistance (${Math.ceil((callCooldownUntil.assistance - Date.now()) / 1000)}s)`
@@ -3075,9 +3084,9 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
               <button
                 type="button"
                 onClick={() => setCategorySheetOpen(true)}
-                className="flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-gray-200 bg-white py-2.5 text-xs font-semibold text-gray-800 shadow-sm"
+                className="flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl border border-gray-200 bg-white px-2 py-2.5 text-xs font-semibold text-gray-800 shadow-sm"
               >
-                <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
+                <svg className="h-4 w-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 6h16M4 12h16M4 18h16" />
                 </svg>
                 Menu
