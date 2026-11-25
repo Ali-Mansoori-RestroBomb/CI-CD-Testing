@@ -1782,6 +1782,11 @@ export async function joinWaitlist(req, res, next) {
     }
 
     const { guestName, partySize, phone } = req.body || {};
+    // #322 Bug 6: same guard as the staff-side create. A guest who mistypes their
+    // own number never gets the "your table is ready" message.
+    if (phone != null && String(phone).trim() && !isValidPhone(phone)) {
+      return res.status(400).json({ error: 'Enter a valid 10-digit mobile number.' });
+    }
     const viewToken = crypto.randomBytes(16).toString('hex');
     const entry = await WaitlistEntry.create({
       restaurantId,
