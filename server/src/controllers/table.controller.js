@@ -259,8 +259,14 @@ export async function list(req, res, next) {
     // free-table picker and the server agree on what "free" means. Additive: one
     // query over a small collection, and existing consumers can ignore it.
     const openSessions = await TableSession.find({ restaurantId, endedAt: null })
-      .select('tableId').lean();
-    const occupied = new Set(openSessions.map((s) => String(s.tableId)));
+      .select('tableId mergedTableIds').lean();
+    // #322 Bug 7: a table absorbed into someone else's merged seating carries no
+    // session of its own, so counting only `tableId` left it looking free and the
+    // waitlist offered it as a spot to seat a new party on. Occupancy is the
+    // server's knowledge — the picker must not have to reconstruct it.
+    const occupied = new Set(
+      openSessions.flatMap((s) => [String(s.tableId), ...(s.mergedTableIds || []).map(String)])
+    );
     const tablesWithQrUrl = tables.map((t) => ({
       ...t,
       hasOpenSession: occupied.has(String(t._id)),

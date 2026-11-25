@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { isValidPhone } from '../utils/phone.js';
 import WaitlistEntry from '../models/WaitlistEntry.js';
 import Table from '../models/Table.js';
 import TableSession from '../models/TableSession.js';
@@ -67,6 +68,14 @@ export async function create(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
     const { guestName, partySize, priority, priorityNote, phone } = req.body || {};
+    // #322 Bug 6: the waitlist took any string at all — negatives, all-zeros,
+    // anything — while `isValidPhone` already guarded every other contact field
+    // on the platform (orders, customers). An unreachable number is worse than a
+    // blank one: the "your table is ready" WhatsApp silently goes nowhere and
+    // the party is left standing. Blank stays allowed; nonsense does not.
+    if (phone != null && String(phone).trim() && !isValidPhone(phone)) {
+      return res.status(400).json({ error: 'Enter a valid 10-digit mobile number.' });
+    }
     const viewToken = generateViewToken();
     const entry = await WaitlistEntry.create({
       restaurantId,
