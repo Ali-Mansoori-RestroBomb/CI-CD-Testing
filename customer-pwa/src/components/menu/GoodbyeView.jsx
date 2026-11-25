@@ -1,10 +1,12 @@
 import { useEffect } from 'react';
 
-export default function GoodbyeView({ restaurantName, onScanAgain }) {
+export default function GoodbyeView({ restaurantName, onScanAgain, onStartNew }) {
   useEffect(() => {
+    // With a "Start a new order" escape hatch on screen, do not yank the page away.
+    if (onStartNew) return undefined;
     const t = setTimeout(onScanAgain, 4000);
     return () => clearTimeout(t);
-  }, [onScanAgain]);
+  }, [onScanAgain, onStartNew]);
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-gray-50 p-4">
@@ -23,6 +25,15 @@ export default function GoodbyeView({ restaurantName, onScanAgain }) {
         >
           Scan again to order
         </button>
+        {onStartNew && (
+          <button
+            type="button"
+            onClick={onStartNew}
+            className="mt-3 w-full rounded-lg border border-gray-300 py-3 font-medium text-gray-800"
+          >
+            Start a new order
+          </button>
+        )}
       </div>
     </div>
   );

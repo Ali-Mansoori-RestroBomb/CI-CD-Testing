@@ -83,6 +83,10 @@ const COLORS = {
   preparing:   { key: 'making',   label: 'Making',     dot: '#f59e0b', border: '#f59e0b', tint: '#fffbeb', text: '#b45309' },
   ready:       { key: 'ready',    label: 'Ready',      dot: '#3b82f6', border: '#3b82f6', tint: '#eff6ff', text: '#1d4ed8' },
   pending_bill:{ key: 'bill',     label: 'Bill asked', dot: '#6b7280', border: '#6b7280', tint: '#ffffff', text: '#374151' },
+  seated:      { key: 'seated',   label: 'Seated',     dot: '#9ca3af', border: '#9ca3af', tint: '#ffffff', text: '#6b7280', dashed: true },
+  bill_due:    { key: 'bill',     label: 'Bill due',   dot: '#6b7280', border: '#6b7280', tint: '#ffffff', text: '#374151' },
+  bill_asked:  { key: 'bill',     label: 'Bill asked', dot: '#6b7280', border: '#6b7280', tint: '#ffffff', text: '#374151' },
+  bill_printed:{ key: 'bill',     label: 'Bill printed', dot: '#8b5cf6', border: '#8b5cf6', tint: '#f5f3ff', text: '#6d28d9' },
   takeaway:    { key: 'takeaway', label: 'Takeaway',   dot: '#fb923c', border: '#fb923c', tint: '#fff7ed', text: '#c2410c' },
 };
 
@@ -119,13 +123,21 @@ export function spotTileView(t, { now = Date.now(), limitMin = 30, bufferMin = 5
 
 const RUNNING_STATUSES = ['received', 'preparing', 'ready'];
 const isFreeSpot = (t) => !t.status || t.status === 'free';
+// "Money owed". pending_bill is the flag-off value (and what the offline hub's
+// bundled client still emits): it matches exactly as it always did, with no paid
+// check, so flag-off stays byte-identical. Only the three new statuses exclude a
+// paid-but-open session, which owes nothing.
+const NEW_BILL_STATUSES = ['bill_due', 'bill_asked', 'bill_printed'];
+const isBillSpot = (t) =>
+  t.status === 'pending_bill' ||
+  (NEW_BILL_STATUSES.includes(t.status) && t.sessionPaymentStatus !== 'paid');
 
 /** Spot-grid filter definitions. Order drives the chip row. */
 export const SPOT_FILTERS = [
   { key: 'all',     label: 'All',     match: () => true },
   { key: 'free',    label: 'Free',    match: isFreeSpot },
   { key: 'running', label: 'Running', match: (t) => RUNNING_STATUSES.includes(t.status) },
-  { key: 'bill',    label: 'Bill',    match: (t) => t.status === 'pending_bill' },
+  { key: 'bill',    label: 'Bill',    match: isBillSpot },
   // #308. Matches on the call, NOT on a status — a calling table keeps whatever
   // status it already had, so this chip cuts across all the others.
   { key: 'assist',  label: 'Assist',  match: (t) => !!t.assistanceRequested },
@@ -138,7 +150,7 @@ export function spotCounts(tables) {
     out.all++;
     if (isFreeSpot(t)) out.free++;
     else if (RUNNING_STATUSES.includes(t.status)) out.running++;
-    else if (t.status === 'pending_bill') out.bill++;
+    else if (isBillSpot(t)) out.bill++;
     // #308: counted SEPARATELY, not in the else-chain above — a calling table
     // is already counted in its own status bucket and must stay there.
     if (t.assistanceRequested) out.assist++;

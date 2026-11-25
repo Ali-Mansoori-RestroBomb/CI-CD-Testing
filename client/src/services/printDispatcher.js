@@ -8,6 +8,7 @@ import { buildBillBytes, buildSessionBillBytes } from './escpos/bill.js';
 import { printViaLocalAgent, toBase64 } from './localAgent.js';
 import { isHubOrigin } from './hubOrigin.js';
 import { withLogoPrint } from './logoPrint.js';
+import { reportBillPrinted } from '../api/spotmap.js';
 
 /**
  * Manual print dispatch.
@@ -19,7 +20,24 @@ import { withLogoPrint } from './logoPrint.js';
  *   - source:     'kot-reprint' | 'bill-print' | 'invoice-print' | 'receipt-print'
  * @returns { dispatchedVia: 'agent' | 'local-agent' | 'hub' | 'web-bluetooth' | 'browser-print', message: string }
  */
-export async function dispatchPrint({ restaurant, order, bill, type, source }) {
+export async function dispatchPrint(args) {
+  const result = await dispatchPrintInner(args);
+  // Only the agent route reaches the server, so the "bill printed" bookkeeping is
+  // reported here, once, for every route. Reached only when the print succeeded
+  // (a throw above skips it). Fire-and-forget: a bill that reached the printer is
+  // not undone by a bookkeeping miss, and nothing here may change the result.
+  const { restaurant, order, bill, type } = args;
+  if (type === 'invoice' || type === 'bill') {
+    const tableId = bill?.tableId || order?.tableId;
+    const restaurantId = restaurant?._id || restaurant?.id;
+    if (tableId && restaurantId) {
+      (async () => reportBillPrinted(restaurantId, tableId))().catch(() => {});
+    }
+  }
+  return result;
+}
+
+async function dispatchPrintInner({ restaurant, order, bill, type, source }) {
   const printerType = restaurant?.settings?.printerType;
   const restaurantId = restaurant?._id || restaurant?.id;
 

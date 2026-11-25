@@ -533,6 +533,10 @@ export async function resolveTable(req, res, next) {
   }
 }
 
+// How long after a settle a returning phone is still told "thanks for dining
+// with us" instead of being handed a fresh session. See spec §7.5.
+const POST_SETTLE_GOODBYE_WINDOW_MS = 30 * 60 * 1000;
+
 export async function startTableSession(req, res, next) {
   try {
     const token = req.body?.token ?? req.query?.token;
@@ -541,7 +545,7 @@ export async function startTableSession(req, res, next) {
     }
     const table = await Table.findOne({ qrToken: token, isActive: true }).populate(
       'restaurantId',
-      'name isSuspended settings'
+      'name isSuspended settings flags'
     );
     if (!table || !table.restaurantId) {
       return res.status(404).json({ error: 'Table not found' });
@@ -567,6 +571,67 @@ export async function startTableSession(req, res, next) {
     }
     const restaurantId = table.restaurantId._id;
     const tableId = table._id;
+    // Post-settle goodbye (spec §7.5). The upsert below matches only an OPEN
+    // session, so once a table is settled it matches nothing and a customer's
+    // phone (reload, reopen, waking tab) would create a brand-new open session
+    // and flip the table back to occupied with zero orders. Answer "closed"
+    // instead, and create nothing.
+    //
+    // Why all four conditions, and why conditions 1 and 2 in particular:
+    // `endedAt` is set by three things and two are identical in the data —
+    // markBillDone (a real settle), closeSession (staff "clear this table":
+    // same endedAt/closedBy/paid stamps) and the idle cron (closedBy
+    // 'idle_timeout'). Over a measured fortnight, 75 sessions were genuine
+    // post-settle re-occupies, but 213 order-less sessions were ended by a
+    // person via closeSession and 115 by the idle cron. All 328 are a customer
+    // who scanned, is STILL SITTING at the table and has not ordered yet — and
+    // the idle cron ends precisely the session whose ownerToken that phone
+    // holds. An endedAt-only rule would tell all of them "Thanks for dining
+    // with us" the moment they came back to order. A session with nothing
+    // bought was never settled; requiring a real order is the only signal that
+    // separates a settle from a clear. Do NOT simplify this to an endedAt check.
+    // Only when NOTHING is open on this table: the bug being fixed is a settled
+    // table flipping back to occupied, which cannot happen to a table that
+    // already has a live session — that phone should join it via the normal
+    // path below. This also keeps a merge (absorbed session ended closedBy
+    // 'merge', live successor carrying mergedTableIds) from earning a goodbye.
+    // Do not replace with a startedAt sort; an absorbed session can start later
+    // than the parent that absorbed it.
+    if (
+      restaurant.flags?.tableBillStates === true &&
+      !(await TableSession.exists({ restaurantId, endedAt: null, $or: [{ tableId }, { mergedTableIds: tableId }] }))
+    ) {
+      const last = await TableSession.findOne({
+        restaurantId,
+        $or: [{ tableId }, { mergedTableIds: tableId }],
+        // Selective: if the latest-ended session is outside the window, none is inside it.
+        endedAt: { $gte: new Date(Date.now() - POST_SETTLE_GOODBYE_WINDOW_MS) },
+      })
+        .sort({ endedAt: -1 })
+        .select('_id endedAt closedBy ownerTokenHash')
+        .lean();
+      // Cheap conditions first (1, 4); the order query only runs if they hold.
+      if (
+        last?.endedAt &&
+        last.closedBy !== 'idle_timeout' &&
+        Date.now() - new Date(last.endedAt).getTime() <= POST_SETTLE_GOODBYE_WINDOW_MS
+      ) {
+        const providedToken = req.body?.ownerToken;
+        const providedSessionId = req.body?.sessionId;
+        const claimed =
+          (providedSessionId != null && String(providedSessionId) === String(last._id)) ||
+          (!!providedToken && !!last.ownerTokenHash && (await verifyOwnerToken(providedToken, last.ownerTokenHash)));
+        if (claimed && (await Order.exists({ sessionId: last._id, status: { $nin: ['cancelled', 'rejected'] } }))) {
+          return res.status(200).json({
+            started: false,
+            closed: true,
+            sessionId: last._id,
+            tableId,
+            restaurantId,
+          });
+        }
+      }
+    }
     // Generate ownerToken+hash before the upsert so we can include it in
     // $setOnInsert and detect whether we created vs found an existing session.
     const ownerToken = crypto.randomBytes(32).toString('hex');

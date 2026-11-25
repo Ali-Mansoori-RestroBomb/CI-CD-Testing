@@ -21,9 +21,11 @@ export function resolveTable(token) {
   return api.get('/public/tables/resolve', { params: { token } }).then((r) => r.data);
 }
 
-export function startTableSession(token, ownerToken = null) {
+export function startTableSession(token, ownerToken = null, sessionId = null) {
   const body = { token };
   if (ownerToken) body.ownerToken = ownerToken;
+  // Only one phone in a party holds the ownerToken; the rest identify the session by id.
+  if (sessionId) body.sessionId = sessionId;
   return api.post('/public/tables/start-session', body).then((r) => r.data);
 }
 

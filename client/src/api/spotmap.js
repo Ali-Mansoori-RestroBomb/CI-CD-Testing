@@ -17,6 +17,20 @@ export async function transferTableSession(restaurantId, sourceTableId, targetTa
 }
 
 /**
+ * Record that a bill was printed for this table's open session (drives the
+ * "Bill printed" tile). Idempotent server-side; no open/unpaid session answers
+ * `stamped: false`.
+ * POST /restaurants/:restaurantId/tables/:tableId/bill-printed
+ * @returns {Promise<{ ok: boolean, stamped: boolean }>}
+ */
+export async function reportBillPrinted(restaurantId, tableId) {
+  const res = await axiosInstance.post(
+    `/restaurants/${restaurantId}/tables/${tableId}/bill-printed`
+  );
+  return res.data;
+}
+
+/**
  * Preview a transfer's zone re-pricing without committing.
  * POST /restaurants/:restaurantId/tables/:tableId/transfer-preview
  * @returns {Promise<{ zoneChanged:boolean, targetZone:string, oldTotal:number, newTotal:number, changedLines:Array }>}
@@ -41,6 +55,19 @@ export async function getPendingWaitlistGuest(restaurantId, tableId) {
     `/restaurants/${restaurantId}/tables/${tableId}/pending-waitlist-guest`
   );
   return res.data?.guest ?? null;
+}
+
+/**
+ * End a Seated table's session (somebody scanned the QR and never ordered).
+ * The server only stamps endedAt/closedBy when the session has no live orders;
+ * it never records a paid session for a table that bought nothing.
+ * POST /restaurants/:restaurantId/tables/:tableId/close-session
+ */
+export async function clearTableSession(restaurantId, tableId) {
+  const res = await axiosInstance.post(
+    `/restaurants/${restaurantId}/tables/${tableId}/close-session`
+  );
+  return res.data;
 }
 
 /**

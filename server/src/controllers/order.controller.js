@@ -261,6 +261,21 @@ export const CREATE_ORDER_RESTAURANT_FIELDS = [
   'paymentConfig', 'plan', 'location',
 ].join(' ');
 
+/**
+ * A new round makes the printed bill stale, so the tile must leave "Bill printed".
+ * Best-effort: the order is already saved, so a failed bookkeeping write must never
+ * 500 the punch (staff would re-punch and duplicate it). A stale billPrintedAt is
+ * cosmetic and self-corrects on the next print or settle.
+ */
+async function clearBillPrintedAtBestEffort(order, label) {
+  if (!order.sessionId) return;
+  try {
+    await TableSession.updateOne({ _id: order.sessionId, restaurantId: order.restaurantId }, { $unset: { billPrintedAt: 1 } });
+  } catch (e) {
+    console.error(`[${label}] clear billPrintedAt failed (order already saved), session ${String(order.sessionId)}:`, e.message);
+  }
+}
+
 export async function createOrder(req, res, next) {
   try {
     const {
@@ -851,6 +866,7 @@ export async function createOrder(req, res, next) {
 
     const order = new Order(orderData);
     await order.save();
+    await clearBillPrintedAtBestEffort(order, 'createOrder');
     await finalizeFirstCheck(session, order); // first round → record the session's check number (in the returned order)
 
     // Loyalty redeem — deduct points now that the discounted order is persisted.
@@ -1398,6 +1414,7 @@ export async function createManualOrder(req, res, next) {
     }
     await order.save();
     _mark('save');
+    await clearBillPrintedAtBestEffort(order, 'createManualOrder');
     await finalizeFirstCheck(session, order); // first round → record the session's check number
 
     // A LATER round joins a bill that already exists, and GST is charged once over
@@ -2708,10 +2725,10 @@ export async function getActiveOrdersByTable(req, res, next) {
       // Only the three settings this endpoint reads — `settings` whole is the
       // biggest field on the restaurant and was shipped on every poll.
       Restaurant.findById(restaurantId)
-        .select('settings.avgDiningDurationMinutes settings.turnoverBufferMinutes settings.requireTableOccupancy flags.assistAlerts')
+        .select('settings.avgDiningDurationMinutes settings.turnoverBufferMinutes settings.requireTableOccupancy flags.tableBillStates flags.assistAlerts')
         .lean(),
       Table.find({ restaurantId, isActive: true }).sort({ tableNumber: 1 }).select('_id tableNumber label capacity orderingEnabled tableType floorOrWing isAc').lean(),
-      TableSession.find({ restaurantId, endedAt: null }).select('tableId startedAt billRequestedAt assistanceRequestedAt assistanceType payment manualDiscount mergedTableIds').lean(),
+      TableSession.find({ restaurantId, endedAt: null }).select('tableId startedAt billRequestedAt billPrintedAt assistanceRequestedAt assistanceType payment manualDiscount mergedTableIds').lean(),
       WaitlistEntry.find({ restaurantId, status: 'waiting' }).sort({ createdAt: 1 }).lean(),
       getLearnedAvgDiningMinutes(restaurantId),
       getSmartAvgDining(restaurantId),
@@ -2829,14 +2846,61 @@ export async function getActiveOrdersByTable(req, res, next) {
       // "Open session, no active order" means the food is done and the bill is
       // due — unless every order on it is dead. A session left open by a reject
       // from before #311 has nothing to bill, so it must not read "Bill asked".
+      // Consumed by BOTH arms of the status derivation below.
       const onlyDeadOrders = orders.length > 0 && sessionOrders.length === 0;
-      let status = activeOrder ? activeOrder.status : onlyDeadOrders ? 'free' : 'pending_bill';
-      if (latestOrder?.status === 'pending_approval') status = 'pending_captain';
       // Primary session: the one containing the most recent order, or the
       // most recently started if there are no orders (e.g. an empty ghost session).
       const primarySession = latestOrder?.sessionId
         ? (tableSessions.find((s) => s._id.toString() === latestOrder.sessionId.toString()) ?? tableSessions[0])
         : tableSessions.reduce((a, b) => (a.startedAt > b.startedAt ? a : b));
+      // Flag off: the single legacy catch-all. Flag on: derive the honest state
+      // from facts — a live order beats everything (a new round takes the tile
+      // back), a printed bill beats "asked" (later, more actionable fact), and
+      // a session with only cancelled/no orders is just seated.
+      /**
+       * A live order beats a printed bill ONLY when it is a NEW round — punched AFTER the
+       * slip was handed over. An order that PREDATES the print is the meal that bill
+       * covers, so the printed bill still governs the tile.
+       *
+       * This is not a nicety, and "any live order wins" is the obvious-looking rule that
+       * does not work. Measured on prod 2026-11-24: 96% of orders on currently-open tables
+       * sit in a LIVE status (`received`) from punch right through to settle, because
+       * settle is what flips spot-map orders to `served` and nothing on the spot map marks
+       * one served before then (La Tinns at that moment: 17 live, 0 served). So with the
+       * simpler rule, `bill_printed` could never once appear at the store that filed the
+       * ticket — printing a bill would leave the tile reading "Making" forever.
+       *
+       * Belt and braces with the `$unset` on punch (clearBillPrintedAtBestEffort): that
+       * clear is deliberately best-effort and may be lost, and this comparison still gets
+       * the tile right when it is.
+       */
+      const printedAt = restaurant?.flags?.tableBillStates ? primarySession.billPrintedAt : null;
+      // `activeOrder` is the NEWEST active order (orders are sorted newest-first and
+      // `.find()` takes the first match), so this asks "was ANY live order punched after
+      // the print?" — which is the right quantifier. The oldest would hide a genuine new
+      // round behind a bill printed before it.
+      // A same-millisecond tie resolves to `bill_printed` (`>` is strict). That is a
+      // choice, not an accident: the print is the later fact in the only ordering we can
+      // observe. Do not "fix" it to `>=`.
+      const isNewRound = !!activeOrder && (!printedAt || new Date(activeOrder.createdAt) > new Date(printedAt));
+      let status;
+      if (!isNewRound && restaurant?.flags?.tableBillStates) {
+        // #311's complaint was that a session whose orders are ALL dead
+        // (cancelled or rejected) read "Bill asked" with nothing to bill. With
+        // the flag off, `free` was the only other answer available. With it on,
+        // `seated` is the better one and still satisfies #311: the diner whose
+        // order was cancelled IS at the table, the tile no longer claims a bill
+        // is due, and `seated` is exactly the state that offers Clear table.
+        // So `onlyDeadOrders` is deliberately NOT special-cased here — it falls
+        // through to `seated` via the empty `sessionOrders` below.
+        status = printedAt ? 'bill_printed'
+          : primarySession.billRequestedAt ? 'bill_asked'
+          : sessionOrders.length ? 'bill_due'
+          : 'seated';
+      } else {
+        status = activeOrder ? activeOrder.status : onlyDeadOrders ? 'free' : 'pending_bill';
+      }
+      if (latestOrder?.status === 'pending_approval') status = 'pending_captain';
       const isRoom = table.tableType === 'room';
       const base = {
         tableId: table._id,

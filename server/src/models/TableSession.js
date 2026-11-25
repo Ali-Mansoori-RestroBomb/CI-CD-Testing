@@ -64,6 +64,16 @@ const TableSessionSchema = new Schema(
     closedBy: { type: String },
     billRequestedAt: { type: Date },
     /**
+     * A bill was printed for this seating without taking payment — the slip is in
+     * the customer's hands and the money is not in yet. Stamped by
+     * POST /tables/:tableId/bill-printed after a successful print on any route
+     * (the server never sees most of them — printDispatcher prints locally in five
+     * of its six modes). Unset again when a new round joins the session, because
+     * the table is eating again and the kitchen signal takes the tile back.
+     * Settling ends the session, so this is never read on a closed one.
+     */
+    billPrintedAt: { type: Date },
+    /**
      * #308: a waiter / assistance call from the customer PWA.
      *
      * Deliberately NOT folded into the tile's `status` enum: a table that is
@@ -104,6 +114,8 @@ const TableSessionSchema = new Schema(
 
 TableSessionSchema.index({ restaurantId: 1, tableId: 1, endedAt: 1 });
 TableSessionSchema.index({ endedAt: 1, lastActivityAt: 1 });
+// Post-settle goodbye lookup ($or on tableId / mergedTableIds, latest endedAt); sparse in practice.
+TableSessionSchema.index({ restaurantId: 1, mergedTableIds: 1, endedAt: -1 });
 // PERF-011: the today report, the sales report and the waitlist's dining-time
 // learner all ask "this restaurant's sessions started in [from, to)". The only
 // restaurantId-led index continues with tableId, so each of those read every

@@ -136,6 +136,18 @@ router.post(
   requirePlanFeature('invoice'),
   tableController.postPrintInvoice
 );
+// Deliberately NO requirePlanFeature('invoice') here, unlike every bill route
+// around it: recording that a restaurant printed a slip for its own table is
+// bookkeeping, not the invoice feature. On a base-tier store the server bill
+// routes are plan-gated shut and its only working printer route is
+// browser_print, which makes no other server call - gating this would stop the
+// stamp firing for exactly the stores that print locally. (spec §7.3)
+router.post(
+  '/:restaurantId/tables/:tableId/bill-printed',
+  requireTableMapOrBilling,
+  requireActivePlan,
+  tableController.markBillPrinted
+);
 router.post(
   '/:restaurantId/tables/:tableId/close-session',
   requireTableMapOrBilling,
