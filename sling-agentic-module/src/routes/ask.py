@@ -63,6 +63,7 @@ class AskRequest(BaseModel):
     session_id: str = Field("default")
     resume_session_id: str | None = Field(None, description="Resume a previous session by its ID")
     conversation_history: list[dict] | None = None
+    notebook_context: dict | None = None
 
 
 class ConfirmRequest(BaseModel):
@@ -88,7 +89,9 @@ async def ask_route(req: AskRequest):
             async for event in run_sling_agent(
                 restaurant_id=req.restaurant_id, question=req.question,
                 restaurant_name=req.restaurant_name, segment=req.segment,
-                session_id=req.session_id, conversation_history=req.conversation_history,
+                session_id=req.session_id,
+                conversation_history=req.conversation_history,
+                notebook_context=req.notebook_context,
             ):
                 yield event
         except Exception as exc:
