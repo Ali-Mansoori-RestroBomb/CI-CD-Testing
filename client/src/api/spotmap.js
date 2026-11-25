@@ -42,3 +42,21 @@ export async function getPendingWaitlistGuest(restaurantId, tableId) {
   );
   return res.data?.guest ?? null;
 }
+
+/**
+ * #308: mark a waiter / assistance call as attended.
+ * POST /restaurants/:restaurantId/tables/:tableId/assistance/clear
+ *
+ * Idempotent on the server — two waiters both tapping Attended is the normal
+ * case, and the second gets a 200 with `cleared: 0`, not an error.
+ *
+ * @param {string} restaurantId
+ * @param {string} tableId
+ * @returns {Promise<{ ok: boolean, cleared: number }>}
+ */
+export async function clearAssistance(restaurantId, tableId) {
+  const res = await axiosInstance.post(
+    `/restaurants/${restaurantId}/tables/${tableId}/assistance/clear`,
+  );
+  return res.data;
+}

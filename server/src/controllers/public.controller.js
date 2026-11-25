@@ -5,6 +5,7 @@ import client, { AI_MODELS } from '../services/claudeClient.js';
 import Table from '../models/Table.js';
 import TableSession from '../models/TableSession.js';
 import Restaurant from '../models/Restaurant.js';
+import { emitToBoards } from '../sockets/rooms.js';
 import MenuItem from '../models/MenuItem.js';
 import Offer from '../models/Offer.js';
 import Order from '../models/Order.js';
@@ -2839,6 +2840,26 @@ export async function callStaff(req, res, next) {
       .lean();
     if (!session) return res.status(404).json({ error: 'Session not found' });
     const restaurantId = session.restaurantId;
+    // #308: persist the call so it survives a refresh and a shift change.
+    // Before this, a waiter call was a socket event nothing listened for plus a
+    // notification row — 27 of La Tinns' calls were raised and every one went
+    // unread, because the floor has no reason to be looking at the bell.
+    //
+    // Gated: with the flag off nothing is stamped, so switching it on at a store
+    // starts clean rather than surfacing a call from three hours ago. Stamping
+    // is best-effort — a diner's call must never 500 because this write failed.
+    const assistRestaurant = await Restaurant.findById(restaurantId).select('flags.assistAlerts').lean();
+    const assistOn = assistRestaurant?.flags?.assistAlerts === true;
+    if (assistOn) {
+      try {
+        await TableSession.updateOne(
+          { _id: session._id, restaurantId, endedAt: null },
+          { $set: { assistanceRequestedAt: new Date(), assistanceType: type } },
+        );
+      } catch (e) {
+        console.error('[assist] stamp failed', e);
+      }
+    }
     const tableNum = session.tableId?.tableNumber ?? session.tableId?.label ?? '?';
     const io = req.app.get('io');
     const payload = {
@@ -2851,6 +2872,9 @@ export async function callStaff(req, res, next) {
     };
     if (io) {
       io.to(`restaurant:${restaurantId}`).emit('staff:call', payload);
+      // #308: the spot map and Fast POS poll, but a diner waving at a screen
+      // deserves better than the next poll tick.
+      if (assistOn) emitToBoards(io, restaurantId, 'table:updated', { tableId: String(session.tableId?._id ?? session.tableId) });
     }
     try {
       await createNotification(io, {

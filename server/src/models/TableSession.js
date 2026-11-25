@@ -63,6 +63,18 @@ const TableSessionSchema = new Schema(
     endedAt: { type: Date },
     closedBy: { type: String },
     billRequestedAt: { type: Date },
+    /**
+     * #308: a waiter / assistance call from the customer PWA.
+     *
+     * Deliberately NOT folded into the tile's `status` enum: a table that is
+     * "Making" can also be calling a waiter, and collapsing the two would make
+     * one hide the other. The spot tile reads this as a separate badge.
+     *
+     * Cleared when staff attend — explicitly from the running sheet, or
+     * implicitly by punching the table's next order. Dies with the session.
+     */
+    assistanceRequestedAt: { type: Date },
+    assistanceType: { type: String, enum: ['waiter', 'assistance'] },
     /** Hash of the ownerToken issued at creation (`sha256:<hex>`, or bcrypt `$2…` for sessions
      *  opened before PERF-032); used to prove session ownership on resume. utils/ownerToken.js. */
     ownerTokenHash: { type: String },

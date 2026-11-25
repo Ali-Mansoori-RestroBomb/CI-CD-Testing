@@ -1,8 +1,8 @@
 import { useState, useRef } from 'react';
-import { statusColor } from './useSpotMapData.js';
+import { statusColor, elapsedLabel } from './useSpotMapData.js';
 import { PlusIcon, MinusIcon, ReceiptIcon, XIcon, ArrowRightIcon, MergeIcon } from './spotIcons.jsx';
 import { cancelOrder as cancelOrderApi, voidOrderItem, addSpotItem, decrementOrderItem } from '../../../api/orders.js';
-import { transferTableSession, previewTableTransfer } from '../../../api/spotmap.js';
+import { transferTableSession, previewTableTransfer, clearAssistance } from '../../../api/spotmap.js';
 import { removeOp } from '../../../services/offlineOutbox.js';
 import { useRestaurant } from '../../../context/RestaurantContext.jsx';
 import { gstOnBase } from '../../../utils/orderBill.js';
@@ -362,6 +362,9 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
   const [addingItemId, setAddingItemId] = useState(null);
   const [removingItemId, setRemovingItemId] = useState(null);
   const [addError, setAddError] = useState('');
+  // #308: attending the waiter / assistance call this table raised.
+  const [assistBusy, setAssistBusy] = useState(false);
+  const [assistError, setAssistError] = useState('');
   const [showTransfer, setShowTransfer] = useState(false);
   const [showMerge, setShowMerge] = useState(false);
   const [transferTarget, setTransferTarget] = useState('');
@@ -383,6 +386,21 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
     storedTotal: grandTotal,
     gstRatePercent: restaurant?.settings?.gstRatePercent,
   });
+
+  async function handleAttended() {
+    setAssistBusy(true);
+    setAssistError('');
+    try {
+      await clearAssistance(restaurantId, table.tableId);
+      // Refetch rather than hide locally: the badge belongs to the session, and
+      // a merged group shares one, so the whole board needs the new truth.
+      onItemsChanged?.();
+    } catch (err) {
+      setAssistError(err?.response?.data?.error || 'Could not clear the call. Try again.');
+    } finally {
+      setAssistBusy(false);
+    }
+  }
 
   async function handleConfirmCancel({ reason, password }) {
     setCancelBusy(true);
@@ -557,6 +575,34 @@ export default function RunningOrderSheet({ table, restaurantId, onAddItems, onB
               {c.label.toUpperCase()}
             </span>
           </div>
+
+          {/* #308: the open waiter / assistance call. Sits under the header
+              rather than in the action row, which is already four buttons
+              wide — and a call is news, not another routine action. */}
+          {table.assistanceRequested && (
+            <div className="flex items-center gap-2 border-y border-violet-200 bg-violet-50 px-4 py-2.5">
+              <svg className="h-4 w-4 shrink-0 text-violet-700" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+                <path d="M5 11a7 7 0 0 0 14 0" />
+                <path d="M12 18v3" />
+              </svg>
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-sm font-extrabold text-violet-900">
+                  {table.assistanceType === 'assistance' ? 'Assistance requested' : 'Waiter called'}
+                  {table.assistanceRequestedAt ? ` · ${elapsedLabel(new Date(table.assistanceRequestedAt).getTime(), Date.now())} ago` : ''}
+                </div>
+                {assistError && <p className="text-xs text-red-600" role="alert">{assistError}</p>}
+              </div>
+              <button
+                onClick={handleAttended}
+                disabled={assistBusy}
+                className="shrink-0 rounded-full bg-violet-600 px-3 py-1.5 text-xs font-extrabold text-white transition hover:bg-violet-700 disabled:opacity-50"
+                style={{ minHeight: 36 }}
+              >
+                {assistBusy ? 'Clearing…' : 'Attended'}
+              </button>
+            </div>
+          )}
 
           {/* Item lines */}
           <div className="px-4 pt-3 pb-1">

@@ -2702,16 +2702,17 @@ export async function getActiveOrdersByTable(req, res, next) {
       // Only the three settings this endpoint reads — `settings` whole is the
       // biggest field on the restaurant and was shipped on every poll.
       Restaurant.findById(restaurantId)
-        .select('settings.avgDiningDurationMinutes settings.turnoverBufferMinutes settings.requireTableOccupancy')
+        .select('settings.avgDiningDurationMinutes settings.turnoverBufferMinutes settings.requireTableOccupancy flags.assistAlerts')
         .lean(),
       Table.find({ restaurantId, isActive: true }).sort({ tableNumber: 1 }).select('_id tableNumber label capacity orderingEnabled tableType floorOrWing isAc').lean(),
-      TableSession.find({ restaurantId, endedAt: null }).select('tableId startedAt billRequestedAt payment manualDiscount mergedTableIds').lean(),
+      TableSession.find({ restaurantId, endedAt: null }).select('tableId startedAt billRequestedAt assistanceRequestedAt assistanceType payment manualDiscount mergedTableIds').lean(),
       WaitlistEntry.find({ restaurantId, status: 'waiting' }).sort({ createdAt: 1 }).lean(),
       getLearnedAvgDiningMinutes(restaurantId),
       getSmartAvgDining(restaurantId),
       getMenuPrepTimes(restaurantId),
     ]);
     const settings = restaurant?.settings || {};
+    const assistOn = restaurant?.flags?.assistAlerts === true;
     const avgDiningMin =
       learnedAvgDining != null
         ? learnedAvgDining
@@ -2846,6 +2847,15 @@ export async function getActiveOrdersByTable(req, res, next) {
         hasOpenSession: true,
         billRequested: !!primarySession.billRequestedAt,
         ...(primarySession.billRequestedAt && { billRequestedAt: primarySession.billRequestedAt }),
+        // #308: orthogonal to `status` on purpose — a table that is Making can
+        // also be calling a waiter, and one enum cannot say both.
+        ...(assistOn && primarySession.assistanceRequestedAt
+          ? {
+              assistanceRequested: true,
+              assistanceRequestedAt: primarySession.assistanceRequestedAt,
+              assistanceType: primarySession.assistanceType || 'waiter',
+            }
+          : {}),
         sessionPaymentStatus: primarySession.payment?.status === 'paid' ? 'paid' : 'unpaid',
         _customerId: latestOrder?.customerId,
         customerName: latestOrder?.customerName || null,
