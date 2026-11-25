@@ -5,6 +5,7 @@ const OWNER_TOKEN_PREFIX = 'tableos_owner_token_';
 const WHO_DINING_DONE_PREFIX = 'tableos_who_dining_done_';
 const CUSTOMER_PREFIX = 'tableos_customer_';
 const ADDRESSES_PREFIX = 'tableos_addresses_';
+const DELIVERY_DRAFT_PREFIX = 'tableos_delivery_draft_';
 const LAST_SESSION_KEY = 'tableos_last_session';
 const MAX_SAVED_ADDRESSES = 3;
 
@@ -433,5 +434,86 @@ export function deleteSavedAddress(restaurantId, index) {
     localStorage.setItem(addressesKey(restaurantId), JSON.stringify(updated));
   } catch (e) {
     console.warn('deleteSavedAddress failed', e);
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * Delivery draft (#321 Bug 3, #322 Bug 4)
+ *
+ * The details a customer is part-way through typing. Distinct from
+ * `saveAddress`, which is the deliberate "remember this address" list: the
+ * draft is written on every change, unticked, and is what makes a refresh or a
+ * tab change non-destructive.
+ *
+ * Before this existed the six fields were plain `useState('')`, so switching
+ * from More to Menu and back lost everything the customer had typed.
+ * ------------------------------------------------------------------ */
+
+function deliveryDraftKey(restaurantId) {
+  return `${DELIVERY_DRAFT_PREFIX}${restaurantId}`;
+}
+
+const DRAFT_LIMITS = {
+  address: 300, landmark: 100, pinCode: 10, phone: 20,
+  customerName: 120, customerPhone: 20,
+};
+
+/**
+ * @param {string} restaurantId
+ * @returns {{ address?: string, landmark?: string, pinCode?: string, phone?: string,
+ *             coords?: [number, number], customerName?: string, customerPhone?: string }}
+ */
+export function getDeliveryDraft(restaurantId) {
+  try {
+    if (!restaurantId) return {};
+    const raw = localStorage.getItem(deliveryDraftKey(restaurantId));
+    if (!raw) return {};
+    const data = JSON.parse(raw);
+    return data && typeof data === 'object' && !Array.isArray(data) ? data : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Store the draft, keeping only fields that actually carry something. A blank
+ * field is DROPPED rather than written as '' — a half-filled form must never
+ * overwrite a good stored value with an empty string. A draft left with nothing
+ * worth keeping removes the key instead of leaving `{}` behind.
+ *
+ * @param {string} restaurantId
+ * @param {object} draft
+ */
+export function saveDeliveryDraft(restaurantId, draft) {
+  try {
+    if (!restaurantId || !draft || typeof draft !== 'object') return;
+    const out = {};
+    for (const [field, limit] of Object.entries(DRAFT_LIMITS)) {
+      const v = draft[field];
+      if (v == null) continue;
+      const trimmed = String(v).trim();
+      if (trimmed) out[field] = trimmed.slice(0, limit);
+    }
+    const c = draft.coords;
+    if (Array.isArray(c) && c.length >= 2 && Number.isFinite(Number(c[0])) && Number.isFinite(Number(c[1]))) {
+      out.coords = [Number(c[0]), Number(c[1])];
+    }
+    if (Object.keys(out).length === 0) {
+      localStorage.removeItem(deliveryDraftKey(restaurantId));
+      return;
+    }
+    localStorage.setItem(deliveryDraftKey(restaurantId), JSON.stringify(out));
+  } catch (e) {
+    console.warn('saveDeliveryDraft failed', e);
+  }
+}
+
+/** @param {string} restaurantId */
+export function clearDeliveryDraft(restaurantId) {
+  try {
+    if (!restaurantId) return;
+    localStorage.removeItem(deliveryDraftKey(restaurantId));
+  } catch (e) {
+    console.warn('clearDeliveryDraft failed', e);
   }
 }
