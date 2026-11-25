@@ -435,3 +435,42 @@ export function deleteSavedAddress(restaurantId, index) {
     console.warn('deleteSavedAddress failed', e);
   }
 }
+
+/**
+ * #322 Bug 5 — clear this device's memory of a table when a DIFFERENT session
+ * takes it over.
+ *
+ * Everything this module stores for a dine-in table is keyed by
+ * `restaurantId + tableToken`, never by session. Nothing about settling a
+ * session removed it, so when the next customer scanned the same QR the layout
+ * re-hydrated `loadCurrentOrder` and `loadSession` straight back into view:
+ * someone else's items, and their un-submitted review prompt. On a shared
+ * tablet that is a genuine cross-customer leak; on one handset it is exactly
+ * what the ticket describes.
+ *
+ * Returns true only when it actually wiped something, so the caller can log it
+ * and tests can tell a wipe from a no-op.
+ *
+ * Deliberately conservative: it wipes ONLY when a session id is already stored
+ * AND the new one differs. A first-ever scan (nothing stored) and a refresh of
+ * the same session both leave the device untouched — losing a live customer's
+ * own order to an over-eager wipe would be a worse bug than the one being fixed.
+ *
+ * @param {string} restaurantId
+ * @param {string} tableToken
+ * @param {string} newSessionId  the session the server just reported
+ * @returns {boolean} whether anything was cleared
+ */
+export function wipeTableStateForNewOccupancy(restaurantId, tableToken, newSessionId) {
+  try {
+    if (!restaurantId || !tableToken || !newSessionId) return false;
+    const previous = loadTableSessionId(restaurantId, tableToken);
+    if (!previous || String(previous) === String(newSessionId)) return false;
+    clearCurrentOrder(restaurantId, tableToken);
+    clearSession(restaurantId, tableToken);
+    return true;
+  } catch (e) {
+    console.warn('wipeTableStateForNewOccupancy failed', e);
+    return false;
+  }
+}
