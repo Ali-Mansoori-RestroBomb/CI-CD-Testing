@@ -615,11 +615,35 @@ export async function getPendingWaitlistGuest(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
     const { tableId } = req.params;
+    // #322 Bug 7b: the prefill must belong to the SESSION the cart is for, not
+    // merely to the table. The tile shows the name off the session's latest
+    // order while this returned the most recently seated party within an hour,
+    // so once two parties touched one table the two disagreed — Party 1's name
+    // on the spot, Party 2's in the cart.
+    //
+    // PR for Bug 7 stops two parties landing on one table in the first place.
+    // This closes the residual: a seating that PREDATES the open session belongs
+    // to whoever sat here before, and is never this cart's guest.
+    const openSession = await TableSession.findOne({
+      restaurantId,
+      endedAt: null,
+      $or: [{ tableId }, { mergedTableIds: tableId }],
+    })
+      .select('startedAt')
+      .sort({ startedAt: -1 })
+      .lean();
+    const windowStart = new Date(Date.now() - WAITLIST_GUEST_SUGGESTION_WINDOW_MS);
+    // With a session open, the floor is whichever bound is LATER: never suggest a
+    // party seated before this session began. With no session yet (the captain is
+    // punching the first order), the hour window stands on its own.
+    const since = openSession?.startedAt && openSession.startedAt > windowStart
+      ? openSession.startedAt
+      : windowStart;
     const entry = await WaitlistEntry.findOne({
       restaurantId,
       tableId,
       status: 'seated',
-      seatedAt: { $gte: new Date(Date.now() - WAITLIST_GUEST_SUGGESTION_WINDOW_MS) },
+      seatedAt: { $gte: since },
     })
       .sort({ seatedAt: -1 })
       .select('guestName phone seatedAt')
