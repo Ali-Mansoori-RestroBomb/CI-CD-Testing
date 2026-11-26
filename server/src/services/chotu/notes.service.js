@@ -77,6 +77,61 @@ export async function listNotes({ restaurantId, staffId, status, topic, before, 
   return { notes, nextBefore };
 }
 
+// Only these source-defined primitive facts may enter an Ask Chotu context.
+const ASK_FACT_KEYS = new Set([
+  'brainPanel', 'category',
+  'target', 'value', 'remaining', 'daysTotal', 'daysElapsed', 'daysLeft',
+  'perDay', 'expected', 'state', 'goalId',
+  'kind', 'name', 'discounted', 'discountTotal', 'bills', 'share',
+  'cancelled', 'removed', 'variance', 'closedByName',
+  'ingredient', 'have', 'par', 'unit',
+  'trialDays', 'trialEndsAt',
+  'walkaways', 'coversLost', 'cost', 'basis', 'avgBill',
+  'avgPartySize', 'quoteErrorMinutes',
+  'streak', 'netSales', 'weekdayMedian', 'over', 'runnerUp',
+]);
+
+function askSafeFacts(facts) {
+  if (!facts || typeof facts !== 'object' || Array.isArray(facts)) return {};
+
+  return Object.fromEntries(
+    Object.entries(facts)
+      .filter(([key]) => ASK_FACT_KEYS.has(key))
+      .filter(([, value]) =>
+        value === null ||
+        typeof value === 'string' ||
+        (typeof value === 'number' && Number.isFinite(value)) ||
+        typeof value === 'boolean' ||
+        value instanceof Date
+      )
+      .map(([key, value]) => [
+        key,
+        value instanceof Date ? value.toISOString()
+          : typeof value === 'string' ? value.slice(0, 200)
+          : value,
+      ])
+  );
+}
+
+/**
+ * Ask-only lookup. A note is available only to its recipient on its outlet.
+ * Unlike the normal Notebook DTO, this returns a curated subset of facts.
+ */
+export async function getNoteForAsk({ restaurantId, staffId, noteId }, now = new Date()) {
+  const note = await ChotuNote.findOne({
+    _id: oid(noteId),
+    restaurantId: oid(restaurantId),
+    staffId: oid(staffId),
+  }).lean();
+
+  if (!note) return null;
+
+  return {
+    ...toNoteDto(note, now),
+    facts: askSafeFacts(note.facts),
+  };
+}
+
 export async function actOnNote({ restaurantId, staffId, noteId, action, minutes }, now = new Date()) {
   const owner = { _id: oid(noteId), restaurantId: oid(restaurantId), staffId: oid(staffId) };
   let set;

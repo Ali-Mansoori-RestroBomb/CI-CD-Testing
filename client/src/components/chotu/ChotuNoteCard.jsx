@@ -20,7 +20,7 @@ export function noteAge(createdAt, now = Date.now()) {
   return `${Math.floor(hours / 24)} din`;
 }
 
-export default function ChotuNoteCard({ note, onRead, onDone, onSnooze, compact = false }) {
+export default function ChotuNoteCard({ note, onRead, onDone, onSnooze, onAsk, compact = false }) {
   const tone = SEVERITY[note.severity] || SEVERITY.info;
   const unread = note.status === 'unread';
 
@@ -51,6 +51,13 @@ export default function ChotuNoteCard({ note, onRead, onDone, onSnooze, compact 
               Dekho
             </Link>
           )}
+          <button
+            type="button"
+            onClick={() => onAsk?.(note)}
+            className="rounded-lg border border-blue-200 px-3 py-1.5 text-xs font-semibold text-blue-700"
+          >
+          Ask about this
+          </button>
           {note.status !== 'done' && (
             <button type="button" onClick={() => onDone?.(note)} className="rounded-lg border border-gray-300 px-3 py-1.5 text-xs font-semibold text-gray-700">
               Ho gaya

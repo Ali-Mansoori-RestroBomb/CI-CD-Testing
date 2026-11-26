@@ -20,6 +20,7 @@ describe('brain advisor proxy', () => {
     const req = {
       user: { role: 'owner', restaurantId: '69a9a9afd8c7faa0e4f76bf3' },
       params: { restaurantId: '69a9a9afd8c7faa0e4f76bf3' },
+      query: {},
     };
     const res = mockRes();
     ctrl.__setBrainForTest?.({

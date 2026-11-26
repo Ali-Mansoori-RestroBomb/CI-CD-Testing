@@ -33,7 +33,13 @@ let redisFailedOnce = false;
 async function getRedis() {
   if (redisFailedOnce) return null;
   if (redisClient) return redisClient;
-  const client = createClient({ url: process.env.REDIS_URL || 'redis://localhost:6379' });
+  const client = createClient({
+    url: process.env.REDIS_URL || 'redis://localhost:6379',
+    socket: {
+      connectTimeout: 2000,
+      reconnectStrategy: false,
+    },
+  });
   client.on('error', () => {});
   try {
     await client.connect();

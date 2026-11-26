@@ -26,7 +26,12 @@ const SUGGESTED_QUESTIONS = [
  * needs a field on POST /brain/ask and a matching one in the Python agent, and
  * neither exists yet. The separation is real; the awareness is not.
  */
-export default function BrainAskInline({ restaurantId, screen = null }) {
+export default function BrainAskInline({
+  restaurantId,
+  screen = null,
+  noteId = null,
+  notebookContext = null,
+}) {
   const { streamAsk, confirmAction, abort } = useAskStream(restaurantId);
   const [input, setInput] = useState('');
   const [streaming, setStreaming] = useState(false);
@@ -45,6 +50,8 @@ export default function BrainAskInline({ restaurantId, screen = null }) {
   const [messages, setMessages] = useState([]);
   const streamTextRef = useRef('');
   const scrollRef = useRef(null);
+  const inputRef = useRef(null);
+  const previousNoteIdRef = useRef(noteId);
 
   const pushUser = useCallback((text) => {
     historyRef.current = [...historyRef.current, { role: 'user', content: text }];
@@ -114,6 +121,8 @@ export default function BrainAskInline({ restaurantId, screen = null }) {
           question: text,
           conversationHistory: historyRef.current.slice(0, -1),
           sessionId,
+          noteId,
+          notebookContext,
           onSse: (ev) => {
             if (ev.type === 'token' && ev.data?.text) {
               appendStreamChar(ev.data.text);
@@ -161,7 +170,7 @@ export default function BrainAskInline({ restaurantId, screen = null }) {
         setStreaming(false);
       }
     },
-    [streaming, streamAsk, pushUser, appendStreamChar, finalizeAssistant]
+  [streaming, streamAsk, pushUser, appendStreamChar, finalizeAssistant, noteId, notebookContext]
   );
 
   // Cleanup on unmount
@@ -175,6 +184,15 @@ export default function BrainAskInline({ restaurantId, screen = null }) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
   }, [messages, streaming]);
+
+// Focus Ask when a Notebook note is selected.
+useEffect(() => {
+  if (noteId && noteId !== previousNoteIdRef.current) {
+    inputRef.current?.focus();
+  }
+
+  previousNoteIdRef.current = noteId;
+}, [noteId]);
 
   const onSubmit = (e) => {
     e.preventDefault();
@@ -248,7 +266,14 @@ export default function BrainAskInline({ restaurantId, screen = null }) {
             Clear
           </button>
         )}
-      </div>
+            </div>
+
+      {/* Show which Notebook note is selected for Ask */}
+      {noteId && (
+        <div className="mb-3 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-800">
+          Asking about a selected Notebook note. Its context will be included with your next question.
+        </div>
+      )}
 
       {/* Scrollable message area */}
       <div
@@ -324,6 +349,7 @@ export default function BrainAskInline({ restaurantId, screen = null }) {
       >
         <div className="flex items-end gap-2 rounded-2xl border border-zinc-200/90 bg-zinc-50/80 p-1.5 pl-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.6)] focus-within:border-zinc-300 focus-within:bg-white focus-within:ring-2 focus-within:ring-zinc-900/5">
           <input
+            ref={inputRef}
             type="text"
             value={input}
             onChange={(e) => setInput(e.target.value)}

@@ -84,7 +84,11 @@ function buildQuery(params = {}) {
  */
 async function streamPost(path, data, req, res) {
   const controller = new AbortController();
-  req.on('close', () => controller.abort());
+  const onResponseClose = () => {
+    if (!res.writableEnded) controller.abort();
+  };
+
+  res.on('close', onResponseClose);
   // Abort only if the brain goes SILENT for BRAIN_STREAM_IDLE_MS — reset on every chunk below.
   let idleTimer = null;
   const armIdle = () => {
@@ -143,6 +147,7 @@ async function streamPost(path, data, req, res) {
     console.error('[brainClient] streamPost error:', err.message);
   } finally {
     if (idleTimer) clearTimeout(idleTimer);
+    res.off('close', onResponseClose);
   }
 }
 

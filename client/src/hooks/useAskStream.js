@@ -1,6 +1,6 @@
 import { useCallback, useRef } from 'react';
 
-const baseURL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/v1';
+const baseURL = import.meta.env.VITE_API_BASE_URL || '/api/v1';
 
 /** Parse one SSE block (event + data lines). Strips CR; CRLF frames from sse-starlette are normalized before split. */
 export function parseSseBlock(block) {
@@ -37,7 +37,14 @@ export function useAskStream(restaurantId) {
   }, []);
 
   const streamAsk = useCallback(
-    async ({ question, conversationHistory, sessionId = 'owner-dashboard', onSse }) => {
+    async ({
+  question,
+  conversationHistory,
+  sessionId = 'owner-dashboard',
+  noteId,
+  notebookContext,
+  onSse,
+}) => {
       if (!restaurantId || !question?.trim()) return;
       abortRef.current?.abort();
       const ac = new AbortController();
@@ -54,6 +61,8 @@ export function useAskStream(restaurantId) {
           question: question.trim(),
           sessionId,
           conversationHistory: Array.isArray(conversationHistory) ? conversationHistory : [],
+          ...(noteId ? { noteId } : {}),
+          ...(notebookContext ? { notebookContext } : {}),
         }),
         signal: ac.signal,
       });

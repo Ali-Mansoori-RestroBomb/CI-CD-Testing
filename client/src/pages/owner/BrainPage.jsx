@@ -164,8 +164,14 @@ export default function BrainPage({ embedded = false, initialTab = 'pulse' }) {
       <BrainTabBar tabs={tabBarTabs} activeTab={activeTab} onTabChange={setActiveTab} />
 
       <div className={embedded ? 'flex-1 pt-4' : 'flex-1 overflow-y-auto p-4 md:p-6'}>
-        {activeTab === 'goals' && goalsAllowed ? (
-          <ChotuGoalsPanel restaurantId={restaurantId} />
+        {activeTab === 'goals' ? (
+          goalsAllowed ? (
+            <ChotuGoalsPanel restaurantId={restaurantId} />
+          ) : (
+            <div className="flex items-center justify-center h-32 text-sm text-gray-500">
+              Loading goals...
+            </div>
+          )
         ) : !featureAllowed ? (
           <BrainUpgradePrompt
             featureLabel={activeEntry?.label || activeTab}

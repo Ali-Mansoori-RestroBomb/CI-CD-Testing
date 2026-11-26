@@ -10,6 +10,7 @@ import UpsellEvent from '../models/UpsellEvent.js';
 import { brain } from '../services/brainClient.js';
 import { checkAndIncrementBrainBudget } from '../services/brainBudget.js';
 import { getTts, synthesizeCached } from '../services/voice/tts.instance.js';
+import { getNoteForAsk } from '../services/chotu/notes.service.js';
 
 /** Test seam: allows tests to stub the brain client without mocking the module. */
 let _brain = brain;
@@ -42,9 +43,27 @@ function assertOwnerOrManagerAccess(req) {
 export async function askOwner(req, res, next) {
   try {
     const restaurantId = assertOwnerOrManagerAccess(req);
-    const { question, sessionId, conversationHistory } = req.body ?? {};
+    const { question, sessionId, conversationHistory, noteId, notebookContext } = req.body ?? {};
     if (!question || typeof question !== 'string') {
       return res.status(400).json({ error: 'question required' });
+    }
+
+    let selectedNote = null;
+
+    if (noteId !== undefined && noteId !== null && noteId !== '') {
+      if (typeof noteId !== 'string' || !/^[a-f\d]{24}$/i.test(noteId)) {
+        return res.status(400).json({ error: 'Invalid noteId' });
+      }
+
+      selectedNote = await getNoteForAsk({
+        restaurantId,
+        staffId: req.user.id,
+        noteId,
+      });
+
+      if (!selectedNote) {
+        return res.status(404).json({ error: 'Note not found' });
+      }
     }
 
     const restaurant = await Restaurant.findById(restaurantId).select('name segment plan').lean();
@@ -61,7 +80,36 @@ export async function askOwner(req, res, next) {
       });
     }
 
-    await brain.ask(
+    const safeNotebookContext = {};
+
+if (notebookContext && typeof notebookContext === 'object' && !Array.isArray(notebookContext)) {
+  if (['aaj', 'more'].includes(notebookContext.active_view)) {
+    safeNotebookContext.active_view = notebookContext.active_view;
+  }
+
+  if (typeof notebookContext.active_panel === 'string') {
+    safeNotebookContext.active_panel = notebookContext.active_panel.slice(0, 80);
+  }
+
+  if (typeof notebookContext.business_day === 'string') {
+    safeNotebookContext.business_day = notebookContext.business_day.slice(0, 20);
+  }
+
+  if (notebookContext.daily_summary && typeof notebookContext.daily_summary === 'object') {
+    safeNotebookContext.daily_summary = {
+      score: Number.isFinite(notebookContext.daily_summary.score)
+        ? notebookContext.daily_summary.score
+        : null,
+      reasons: Array.isArray(notebookContext.daily_summary.reasons)
+        ? notebookContext.daily_summary.reasons.filter((v) => typeof v === 'string').slice(0, 8)
+        : [],
+      myReply: typeof notebookContext.daily_summary.myReply === 'string'
+        ? notebookContext.daily_summary.myReply.slice(0, 300)
+        : null,
+    };
+  }
+}
+    await _brain.ask(
       {
         restaurant_id: restaurantId,
         question: question.trim().slice(0, 500),
@@ -69,6 +117,27 @@ export async function askOwner(req, res, next) {
         segment: RESTAURANT_SEGMENT_LABEL(restaurant.segment),
         session_id: typeof sessionId === 'string' && sessionId ? sessionId : 'default',
         conversation_history: Array.isArray(conversationHistory) ? conversationHistory.slice(-12) : undefined,
+        notebook_context:
+          Object.keys(safeNotebookContext).length > 0 || selectedNote
+            ? {
+              ...safeNotebookContext,
+              ...(selectedNote
+                ? {
+                  selected_note: {
+                    id: selectedNote.id,
+                    title: selectedNote.title,
+                    body: selectedNote.body,
+                    kind: selectedNote.kind,
+                    topic: selectedNote.topic,
+                    source: selectedNote.source,
+                    deepLink: selectedNote.deepLink,
+                    businessDay: selectedNote.businessDay,
+                    facts: selectedNote.facts,
+                  },
+                }
+              : {}),
+          }
+        : undefined,
       },
       req,
       res
