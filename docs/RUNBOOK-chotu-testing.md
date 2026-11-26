@@ -588,4 +588,4 @@ Rollback: disable the relevant approved outlet feature flags; revert the reviewe
 Do not change production flags or data without explicit authorization.
 
 ### Issue #316 status
-Local automated and manual verification is recorded above. Final combined frontend regression and diff review remain pending. No production rollout, commit or push has been performed.
+Local automated and manual verification is recorded above. Final combined frontend regression completed: 106 tests passed across six files. Final diff was reviewed, and implementation was committed as `6b25bab96` and pushed to `vansh/chotu-security-316`. Production rollout remains pending review and explicit approval.
