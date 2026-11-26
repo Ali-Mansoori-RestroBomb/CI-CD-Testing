@@ -55,6 +55,8 @@ import {
   getSavedAddresses,
   saveAddress,
   deleteSavedAddress,
+  getDeliveryDraft,
+  saveDeliveryDraft,
 } from '../orderStorage.js';
 import { subscribeOrderStatus, subscribeTableSession, subscribeGroupCart, subscribeTableOrderReady, subscribeMenuAvailability } from '../orderSocket.js';
 import { tryRegisterPushForOrder, isPermissionDenied, getIOSFirstStandaloneKey } from '../utils/push.js';
@@ -128,8 +130,10 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   const [instructions, setInstructions] = useState({});
   const [customerNote, setCustomerNote] = useState('');
   const [courseOverrides, setCourseOverrides] = useState({});
-  const [customerName, setCustomerName] = useState('');
-  const [customerPhone, setCustomerPhone] = useState('');
+  // #321/#322: seed from the stored draft so a refresh or a tab change is not
+  // destructive. Lazy initialiser — localStorage is read once, on mount.
+  const [customerName, setCustomerName] = useState(() => getDeliveryDraft(restaurantId).customerName || '');
+  const [customerPhone, setCustomerPhone] = useState(() => getDeliveryDraft(restaurantId).customerPhone || '');
   const [usualHistory, setUsualHistory] = useState(null);
   const [usualLoading, setUsualLoading] = useState(false);
   const [placing, setPlacing] = useState(false);
@@ -160,11 +164,28 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
   const [pushModalFromWelcomeStrip, setPushModalFromWelcomeStrip] = useState(false);
   const [showIOSWelcomeStrip, setShowIOSWelcomeStrip] = useState(false);
   const [orderType, setOrderType] = useState(deliveryOnly ? 'delivery' : 'dine_in');
-  const [deliveryAddress, setDeliveryAddress] = useState('');
-  const [deliveryLandmark, setDeliveryLandmark] = useState('');
-  const [deliveryPhone, setDeliveryPhone] = useState('');
-  const [deliveryPinCode, setDeliveryPinCode] = useState('');
-  const [deliveryCoords, setDeliveryCoords] = useState(null);
+  const [deliveryAddress, setDeliveryAddress] = useState(() => getDeliveryDraft(restaurantId).address || '');
+  const [deliveryLandmark, setDeliveryLandmark] = useState(() => getDeliveryDraft(restaurantId).landmark || '');
+  const [deliveryPhone, setDeliveryPhone] = useState(() => getDeliveryDraft(restaurantId).phone || '');
+  const [deliveryPinCode, setDeliveryPinCode] = useState(() => getDeliveryDraft(restaurantId).pinCode || '');
+  const [deliveryCoords, setDeliveryCoords] = useState(() => getDeliveryDraft(restaurantId).coords || null);
+
+  // #321 Bug 3 / #322 Bug 4: write the draft back on every change, so a refresh,
+  // a tab change or a reopened PWA finds the details still there. Deliberately
+  // separate from `saveAddress`, which is the deliberate "remember this address"
+  // list the customer opts into with a tick — this one is never asked for.
+  useEffect(() => {
+    if (!restaurantId) return;
+    saveDeliveryDraft(restaurantId, {
+      address: deliveryAddress,
+      landmark: deliveryLandmark,
+      pinCode: deliveryPinCode,
+      phone: deliveryPhone,
+      coords: deliveryCoords,
+      customerName,
+      customerPhone,
+    });
+  }, [restaurantId, deliveryAddress, deliveryLandmark, deliveryPinCode, deliveryPhone, deliveryCoords, customerName, customerPhone]);
   const [deliveryFeeInfo, setDeliveryFeeInfo] = useState(null);
   const [deliveryCheckLoading, setDeliveryCheckLoading] = useState(false);
   const [saveAddressChecked, setSaveAddressChecked] = useState(false);
@@ -2349,6 +2370,13 @@ export default function CustomerSessionLayout({ deliveryOnly: deliveryOnlyProp =
     groupMemberCount,
     smartBarExpanded,
     setSmartBarExpanded,
+    // #321 Bug 2: MorePage destructures `setMenuChatOpen` and calls it when Ask AI
+    // is tapped. The context never provided it, so it was `undefined` and every tap
+    // threw "setMenuChatOpen is not a function" — Ask AI simply did nothing.
+    // Expanding the smart bar IS opening the chat on this layout; `menuChatOpen`
+    // is the matching getter MorePage's siblings already read.
+    menuChatOpen: smartBarExpanded,
+    setMenuChatOpen: setSmartBarExpanded,
     menuChatMessages,
     menuChatInput,
     setMenuChatInput,

@@ -3,6 +3,42 @@ import { useCustomerSession } from '../../context/CustomerSessionContext.jsx';
 import GroupOrderJoin from '../../components/menu/GroupOrderJoin.jsx';
 import DeliverySection from '../../components/menu/DeliverySection.jsx';
 
+/**
+ * #321 Bug 1 — this used to be declared INSIDE MorePage's render body.
+ *
+ * A component defined during render gets a new function identity on every
+ * render, so React cannot match it to the previous tree: it unmounts the whole
+ * subtree and mounts a fresh one. Every keystroke in a delivery field therefore
+ * destroyed the <input> it was typed into and the caret went with it — the
+ * customer had to tap the box again after every single character.
+ *
+ * It must stay at module scope. Moving it back inside, even "temporarily",
+ * brings the bug straight back and no test of MorePage's markup would notice.
+ */
+function CardRow({ icon, label, children, defaultOpen }) {
+  const [open, setOpen] = useState(!!defaultOpen);
+  return (
+    <div className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        className="flex w-full items-center gap-3 px-4 py-3.5 text-left"
+      >
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-gray-100 text-gray-600">
+          {icon}
+        </span>
+        <span className="flex-1 font-medium text-gray-900">{label}</span>
+        <span className="text-gray-400">
+          <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d={open ? 'M5 15l7-7 7 7' : 'M9 5l7 7-7 7'} />
+          </svg>
+        </span>
+      </button>
+      {open && children && <div className="border-t border-gray-100 px-4 pb-4 pt-2">{children}</div>}
+    </div>
+  );
+}
+
 export default function MorePage() {
   const ctx = useCustomerSession();
   const {
@@ -49,30 +85,6 @@ export default function MorePage() {
   } = ctx;
 
   const canLeaveGroup = !isGroupStarter || groupMemberCount <= 1;
-
-  const CardRow = ({ icon, label, children, defaultOpen }) => {
-  const [open, setOpen] = useState(!!defaultOpen);
-  return (
-    <div className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
-      <button
-        type="button"
-        onClick={() => setOpen((o) => !o)}
-        className="flex w-full items-center gap-3 px-4 py-3.5 text-left"
-      >
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-gray-100 text-gray-600">
-          {icon}
-        </span>
-        <span className="flex-1 font-medium text-gray-900">{label}</span>
-        <span className="text-gray-400">
-          <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d={open ? 'M5 15l7-7 7 7' : 'M9 5l7 7-7 7'} />
-          </svg>
-        </span>
-      </button>
-      {open && children && <div className="border-t border-gray-100 px-4 pb-4 pt-2">{children}</div>}
-    </div>
-  );
-};
 
   return (
     <div className="min-h-screen bg-gray-50 p-4">
