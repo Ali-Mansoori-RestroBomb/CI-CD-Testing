@@ -19,6 +19,7 @@ import PrintFailureBanner from '../../../components/PrintFailureBanner.jsx';
 import SpotMapPage from './SpotMapPage.jsx';
 import CashDrawerReminderModal from '../../../components/CashDrawerReminderModal.jsx';
 import { useWakeLock } from '../../../hooks/useWakeLock.js';
+import { useNotifications } from '../../../hooks/useNotifications.js';
 import { kitchenDisplayEnabled } from '../../../utils/kitchenDisplay.js';
 import { loggedOutLandingPath } from '../../../utils/kdsDeviceToken.js';
 import {
@@ -132,6 +133,27 @@ export default function FullScreenPos() {
     const unsub = onFullscreenChange(() => setIsFs(isFullscreen()));
     return unsub;
   }, []);
+
+  // The customer-order siren. This screen sits OUTSIDE OwnerLayout (App.jsx), and
+  // OwnerLayout was the only caller of useNotifications — so on /pos nothing
+  // listened for `notification:new` and nothing ever rang. La Tinns had the
+  // pwa_order siren switched on and heard it on every dashboard page, then
+  // silence the moment the counter went full screen. SpotMapPage still showed the
+  // yellow "Enable sound" prompt here, so the screen offered to unlock a sound
+  // that nothing would ever play.
+  //
+  // Exactly one instance per screen: /pos and OwnerLayout are separate routes and
+  // never mount together, and nothing under this tree renders an uncontrolled
+  // NotificationBell. Two live instances would double-ring, and each one's effect
+  // cleanup calls the module-global stopRing(), so one could silence the other.
+  //
+  // Answering the siren here is approving or rejecting the order in the pending
+  // bar (api/orders.js stops the ring for that order); otherwise it gives up on
+  // its own after a minute (ringAlert.js DEFAULT_MAX_MS).
+  //
+  // Called before the auth early-returns below (rules of hooks); every effect in
+  // it guards on the id, so it is inert until the restaurant has loaded.
+  useNotifications(restaurant?._id);
 
   // Mirror ProtectedOwner's auth guard — replicate OwnerLayout's no-auth behaviour exactly.
   // `loggedOutLandingPath` is that guard's own answer, shared rather than copied: the copy
