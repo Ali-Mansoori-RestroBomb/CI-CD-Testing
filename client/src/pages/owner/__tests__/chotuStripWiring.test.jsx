@@ -1,9 +1,9 @@
 /**
- * B8.2 (#218) — which screens carry a strip, and which must never.
+ * B8.2 (#218) - which screens carry a strip, and which must never.
  *
  * Read off the sources rather than rendered, deliberately. The claim is about
  * the whole set of screens, and these pages each pull in a dozen fetches and a
- * socket to render at all — a test that mounted them would be testing those,
+ * socket to render at all - a test that mounted them would be testing those,
  * not this. What has to stay true is simple and structural: one strip per
  * screen, the right screen key, and POS and KDS clean.
  */
@@ -64,7 +64,7 @@ describe('B8.2 strip wiring', () => {
   }
 
   for (const file of MUST_STAY_CLEAN) {
-    it(`${file} is untouched — POS and KDS get the orb only`, () => {
+    it(`${file} is untouched - POS and KDS get the orb only`, () => {
       expect(read(file)).not.toMatch(/ChotuStrip/);
     });
   }
@@ -86,7 +86,7 @@ describe('B8.2 strip wiring', () => {
   it('nothing outside those seven pages carries a strip', () => {
     const found = walk(resolve(SRC, 'pages'))
       .filter((p) => /<ChotuStrip\b/.test(readFileSync(p, 'utf8')))
-      .map((p) => p.slice(SRC.length + 1))
+      .map((p) => p.slice(SRC.length + 1).replace(/\\/g, "/"))
       .sort();
     expect(found).toEqual(Object.keys(WIRED).sort());
   });

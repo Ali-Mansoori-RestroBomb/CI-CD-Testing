@@ -536,3 +536,56 @@ kitchen, and that is a different question.
 
 The first four are blocked on headsets being in hand. That is the only thing on this page
 that money and a phone call fix.
+---
+
+## 12. CHO-005 / Issue #316 - Unified Chotu security and regression record
+
+### Scope and safety
+Local #316 verification used the development database (`tableos`). No production rollout or production outlet changes were performed. Existing Fast POS Chotu and kitchen voice flows must remain protected.
+
+### Security and plan gates
+- Owner/manager access and outlet matching were checked.
+- Brain Ask verifies the authenticated user's restaurant against the requested restaurant.
+- Notebook note retrieval is scoped by restaurant and staff identity.
+- Chotu Off/Light/Full tiers and Brain feature gates have automated test coverage.
+- Cross-tenant and unauthorized access cases have automated test coverage.
+
+### Gehrai mein panels manually checked
+Daily Pulse, Goals, Prep Sheet, Inventory, Kitchen Bottlenecks, Menu Doctor, Offers, Churn, Revenue Forecast, Complaints, Staff Insights and Pricing.
+
+Observations:
+- Goals displayed an unusual `INR12` suffix.
+- Menu Doctor showed 100% margins; ingredient-cost accuracy needs validation.
+- Staff Insights showed a blank metric for the test chef.
+- Offer recovery amounts are estimates; offer activation was not tested.
+- Empty states confirm rendering, not independent validation of every calculation.
+
+### Ask Chotu and Notebook
+- Two local top-item/revenue questions returned restaurant-specific answers through `tool_query_top_items`.
+- Owner and manager Notebook context and selected-note tests passed.
+- Foreign staff and foreign-outlet note access was rejected before calling the Brain client.
+- Not every Ask tool, confirmation flow or action path has been tested.
+
+### Automated verification already completed
+- Combined Node run: 152 passed, 0 failed.
+- Chotu tier, route gate and notes: 35 passed.
+- Brain cross-tenant tests: 4 passed.
+- Brain Ask security and route gates: 6 passed.
+- Brain Notebook controller: 4 passed.
+- Ask answer service: 21 passed.
+- Brain fold-in frontend: 16 passed.
+- Five Chotu Notebook/strip/component frontend suites: 90 passed.
+
+Final combined frontend regression and final diff review are still required.
+
+### Rollout and rollback
+Production rollout is NOT performed.
+
+Before rollout, obtain approval for exact outlet IDs, verify tier and feature overrides, deploy through the reviewed release process, and re-run security and regression checks.
+
+Rollback: disable the relevant approved outlet feature flags; revert the reviewed deployment if needed; verify Fast POS Chotu and kitchen voice flows; record the affected outlet IDs and deployment version.
+
+Do not change production flags or data without explicit authorization.
+
+### Issue #316 status
+Local automated and manual verification is recorded above. Final combined frontend regression and diff review remain pending. No production rollout, commit or push has been performed.
