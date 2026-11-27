@@ -1,5 +1,6 @@
 import { useCallback } from 'react';
 import { ALL_CATEGORY, RECOMMENDED_CATEGORY, getCafeCategoryDisplayLabel } from '../../constants/menu.js';
+import { CategoryIcon, AllCategoriesIcon, ForYouIcon, iconKeyFor } from './categoryIcons.jsx';
 
 const CATEGORY_EMOJI_MAP = {
   starters: '🥘',
@@ -31,7 +32,13 @@ function getEmojiForCategory(categoryName) {
   return '🍽';
 }
 
-export default function CategoryIconGrid({ categoryKeys, activeCategory, onCategoryChange, segment, hasRecommendations }) {
+/**
+ * `icons` is settings.categoryIcons from the public menu: present (even `{}`)
+ * only with flags.categoryIcons on, and its presence is what switches to the
+ * new row — full names on up to two lines in same-size tiles, with drawn icons
+ * (the owner's pick, else guessed from the name). Absent: the old row exactly.
+ */
+export default function CategoryIconGrid({ categoryKeys, activeCategory, onCategoryChange, segment, hasRecommendations, icons }) {
   const displayLabel = (cat) => (segment === 'cafe' ? getCafeCategoryDisplayLabel(cat) : cat);
   const handleClick = useCallback(
     (cat) => {
@@ -75,6 +82,49 @@ export default function CategoryIconGrid({ categoryKeys, activeCategory, onCateg
       </button>
     );
   };
+
+  if (icons && typeof icons === 'object') {
+    // Every tile is the same width and reserves two lines for its name, so a
+    // one-word category and "Classic Fresh Juice" line up instead of the row
+    // going ragged. A name longer than two lines ends in an ellipsis; the full
+    // name is still the button's accessible name and its tooltip.
+    const renderIconTab = (key, iconNode, label) => {
+      const isActive = activeCategory === key;
+      return (
+        <button
+          key={key}
+          type="button"
+          onClick={() => handleClick(key)}
+          title={label}
+          className={`flex w-[72px] shrink-0 flex-col items-center gap-1.5 rounded-2xl px-0.5 pb-1.5 pt-2 transition-colors duration-200 active:scale-95 ${
+            isActive ? 'bg-primary-50 text-primary-800 ring-1 ring-primary-300' : 'text-gray-700 hover:bg-gray-50'
+          }`}
+          aria-pressed={isActive}
+          aria-label={`Jump to ${label}`}
+        >
+          <span
+            className={`flex h-11 w-11 items-center justify-center rounded-full ${
+              isActive ? 'bg-primary-100 text-primary-600' : 'bg-gray-100 text-gray-600'
+            }`}
+          >
+            {iconNode}
+          </span>
+          <span className="line-clamp-2 min-h-[2.5em] w-full break-words text-center text-[11px] font-medium leading-[1.25]">
+            {label}
+          </span>
+        </button>
+      );
+    };
+    return (
+      <section className="border-b border-gray-100 bg-white px-3 py-3" aria-label="Quick categories">
+        <div className="flex gap-1 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {renderIconTab(ALL_CATEGORY, <AllCategoriesIcon />, 'All')}
+          {categoryKeys.map((cat) => renderIconTab(cat, <CategoryIcon icon={iconKeyFor(cat, icons)} />, displayLabel(cat)))}
+          {hasRecommendations && renderIconTab(RECOMMENDED_CATEGORY, <ForYouIcon />, 'For you')}
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section className="border-b border-gray-100 bg-white px-4 py-3" aria-label="Quick categories">

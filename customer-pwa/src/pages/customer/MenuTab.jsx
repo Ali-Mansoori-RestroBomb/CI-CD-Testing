@@ -625,6 +625,7 @@ export default function MenuTab() {
           onCategoryChange={handleCategoryChange}
           segment={segment}
           hasRecommendations={customerSuggestions.length > 0}
+          icons={menu?.settings?.categoryIcons}
         />
 
         {usualLoading && (

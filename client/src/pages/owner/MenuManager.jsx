@@ -52,6 +52,21 @@ export default function MenuManager() {
   const [bulkApplying, setBulkApplying] = useState(false);
   const [deleteConfirmId, setDeleteConfirmId] = useState(null);
   const [drawer, setDrawer] = useState({ open: false, mode: 'create', item: null });
+  // Customer-app category icons (flags.categoryIcons): name → icon key, seeded
+  // from the restaurant and replaced by each save's reply.
+  const categoryIconsOn = restaurant?.flags?.categoryIcons === true;
+  const [categoryIcons, setCategoryIcons] = useState({});
+  useEffect(() => {
+    const map = {};
+    for (const r of restaurant?.settings?.categoryIcons || []) {
+      if (r && typeof r.category === 'string' && typeof r.icon === 'string') map[r.category] = r.icon;
+    }
+    setCategoryIcons(map);
+  }, [restaurant?.settings?.categoryIcons]);
+  const pickCategoryIcon = async (category, icon) => {
+    const { data } = await axios.put(`/restaurants/${restaurantId}/menu/category-icon`, { category, icon });
+    setCategoryIcons(data?.categoryIcons || {});
+  };
   const [collapsed, setCollapsed] = useState(() => new Set());
   const deleteConfirmTimerRef = useRef(null);
   const csvFileInputRef = useRef(null);
@@ -558,6 +573,7 @@ export default function MenuManager() {
             collapsed={collapsed.has(category)}
             onToggleCollapse={toggleCollapse}
             cardProps={cardProps}
+            iconProps={categoryIconsOn ? { icons: categoryIcons, onPick: pickCategoryIcon } : undefined}
           />
         ))
       )}

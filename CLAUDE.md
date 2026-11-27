@@ -173,6 +173,8 @@ No auth — customers identified by name/phone in `localStorage` (per-restaurant
 - **PWA:** `vite-plugin-pwa` in `vite.config.js`; installable via `InstallPrompt.jsx`
 - **Debug:** `debug.js` — logger gated by `localStorage.setItem('__rb_debug', '1')`
 
+**Category icon row** (`CategoryIconGrid.jsx`, `flags.categoryIcons`, default off): full category names on up to two lines in same-size tiles, with drawn icons instead of emoji. The public menu sends `settings.categoryIcons` (name → icon key, `{}` when nothing is picked) only with the flag on, and its presence is what switches the row. Owners change an icon from the dashboard Menu page (`PUT /:rid/menu/category-icon`, one category per call, 404 while the flag is off); a category with no pick gets one guessed from its name. Stored as `settings.categoryIcons: [{ category, icon }]` (a list, because a Map key cannot hold "St. Patrick"). The icon keys live in `server/src/utils/categoryIcons.js` and the drawings in two identical files, `customer-pwa/src/components/menu/categoryIcons.jsx` and `client/src/components/menu/categoryIcons.jsx`; `server/src/utils/categoryIcons.test.js` fails if the three drift.
+
 ### Fleet PWA (`fleet-pwa/src/`)
 Rider app: phone+password → JWT → delivery orders → update status. API at `/api/v1/rider/*`.
 

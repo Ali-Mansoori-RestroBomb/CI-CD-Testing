@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { CATEGORY_ICON_KEYS, toCategoryIconMap } from '../utils/categoryIcons.js';
 import { orderCategories } from '../utils/categoryOrder.js';
 import MenuItem from '../models/MenuItem.js';
 import { buildMenuItemPayload, upsertMenuItemPayloads } from '../services/menuImport.service.js';
@@ -96,6 +97,47 @@ export async function listItems(req, res, next) {
     }
 
     res.json(finalItems);
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * PUT /:restaurantId/menu/category-icon  { category, icon | null }
+ *
+ * Sets (or with `icon: null` clears) the customer-app icon of ONE category.
+ * One pipeline update drops that category's row and appends the new one, so two
+ * managers changing different categories at once never overwrite each other —
+ * which a whole-list PATCH through /restaurants/me would. The name and icon go
+ * in as $literal so a category called "$settings" is a string, not a field path.
+ * 404 while flags.categoryIcons is off, like the store has no such feature.
+ */
+export async function setCategoryIcon(req, res, next) {
+  try {
+    const restaurantId = assertRestaurantMatch(req);
+    const category = typeof req.body?.category === 'string' ? req.body.category.trim() : '';
+    if (!category || category.length > 80) {
+      return res.status(400).json({ error: 'category is required (at most 80 characters)' });
+    }
+    const icon = req.body?.icon ?? null;
+    if (icon !== null && !CATEGORY_ICON_KEYS.includes(icon)) {
+      return res.status(400).json({ error: 'Unknown icon' });
+    }
+    const gate = await Restaurant.findById(restaurantId).select('flags.categoryIcons').lean();
+    if (gate?.flags?.categoryIcons !== true) return res.status(404).json({ error: 'Not found' });
+
+    const kept = {
+      $filter: {
+        input: { $ifNull: ['$settings.categoryIcons', []] },
+        cond: { $ne: ['$$this.category', { $literal: category }] },
+      },
+    };
+    const next = icon === null
+      ? kept
+      : { $slice: [{ $concatArrays: [kept, [{ $literal: { category, icon } }]] }, -200] };
+    await Restaurant.updateOne({ _id: restaurantId }, [{ $set: { 'settings.categoryIcons': next } }]);
+    const after = await Restaurant.findById(restaurantId).select('settings.categoryIcons').lean();
+    res.json({ categoryIcons: toCategoryIconMap(after?.settings?.categoryIcons) });
   } catch (err) {
     next(err);
   }

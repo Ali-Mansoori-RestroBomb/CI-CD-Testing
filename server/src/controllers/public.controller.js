@@ -1,4 +1,5 @@
 import bcrypt from 'bcryptjs';
+import { toCategoryIconMap } from '../utils/categoryIcons.js';
 import { hashOwnerToken, verifyOwnerToken } from '../utils/ownerToken.js';
 import crypto from 'crypto';
 import client, { AI_MODELS } from '../services/claudeClient.js';
@@ -802,7 +803,7 @@ export async function getPublicMenu(req, res, next) {
   try {
     const { restaurantId } = req.params;
     const restaurant = await Restaurant.findById(restaurantId)
-      .select('name isSuspended plan.tier segment settings.deliveryEnabled settings.deliveryCharge settings.minOrderValue settings.gstRatePercent settings.charges settings.timezone settings.serviceSlots settings.takeawayEnabled settings.avgPrepMinutes settings.upsell.aggressiveness settings.upsell.maxSuggestionsPerOrder settings.upsell.enabled settings.upsell.surfaces settings.smartFeatures.upsell plan.featureOverrides.upsell settings.customerAnnouncement settings.operatingHours settings.zonePricing settings.pwaCustomerCapture settings.categoryOrder settings.hideUnavailableOnApp settings.selfOrderQr banners paymentConfig flags.offersOnMenu flags.compactMenuRows flags.categoryJumpBar flags.pwaOrderConfirm flags.pwaGeofence')
+      .select('name isSuspended plan.tier segment settings.deliveryEnabled settings.deliveryCharge settings.minOrderValue settings.gstRatePercent settings.charges settings.timezone settings.serviceSlots settings.takeawayEnabled settings.avgPrepMinutes settings.upsell.aggressiveness settings.upsell.maxSuggestionsPerOrder settings.upsell.enabled settings.upsell.surfaces settings.smartFeatures.upsell plan.featureOverrides.upsell settings.customerAnnouncement settings.operatingHours settings.zonePricing settings.pwaCustomerCapture settings.categoryOrder settings.hideUnavailableOnApp settings.selfOrderQr banners paymentConfig flags.offersOnMenu flags.compactMenuRows flags.categoryJumpBar flags.categoryIcons settings.categoryIcons flags.pwaOrderConfirm flags.pwaGeofence')
       .lean();
     if (!restaurant) {
       return res.status(404).json({ error: 'Restaurant not found' });
@@ -986,6 +987,11 @@ export async function getPublicMenu(req, res, next) {
         selfOrderExperience: restaurant.settings?.selfOrderQr?.experience ?? 'standard',
         compactMenuRows: restaurant.flags?.compactMenuRows === true,
         categoryJumpBar: restaurant.flags?.categoryJumpBar === true,
+        // Present (even empty) only with flags.categoryIcons on — its presence is
+        // what switches the app to the new full-name icon row.
+        categoryIcons: restaurant.flags?.categoryIcons === true
+          ? toCategoryIconMap(restaurant.settings?.categoryIcons)
+          : undefined,
         pwaOrderConfirm: restaurant.flags?.pwaOrderConfirm === true,
         pwaGeofence: restaurant.flags?.pwaGeofence === true,
       },

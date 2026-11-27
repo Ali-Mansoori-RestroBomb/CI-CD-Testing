@@ -145,6 +145,16 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
   const [imageError, setImageError] = useState('');
   const [showCustomization, setShowCustomization] = useState(flags.isCafeOrQsr);
   const [showVisibility, setShowVisibility] = useState(false);
+  // Category is picked from the ones that already exist; "+ New category"
+  // swaps in a name box. A free-text box with browser suggestions used to sit
+  // here: the suggestions were easy to miss (phones especially) and a typo made
+  // a new category without anyone noticing.
+  const categoryOptions = [...new Set(
+    [...(categories || []), item?.category]
+      .map((c) => (typeof c === 'string' ? c : c?.name))
+      .filter((c) => typeof c === 'string' && c.trim()),
+  )].sort((a, b) => a.localeCompare(b));
+  const [addingCategory, setAddingCategory] = useState(categoryOptions.length === 0);
   const [showKitchen, setShowKitchen] = useState(flags.isRestroLike || flags.isCloudKitchen);
   const editingId = mode === 'edit' ? item?._id : null;
   // Ingredients for the per-size packet picker (#11). Fetched lazily — only an
@@ -175,6 +185,7 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
   useEffect(() => {
     if (!open) return;
     setForm(seedFromItem(item, mode));
+    setAddingCategory(categoryOptions.length === 0);
     setError('');
     setImageError('');
     setDirty(false);
@@ -351,8 +362,14 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
       if (!isNaN(acPrice)) itemZonePrices = [{ zone: 'ac', price: acPrice }];
     }
 
+    // A "new" category that is an existing one apart from case or spacing
+    // ("desserts", "Desserts ") is the existing one — never a near-duplicate.
+    const typedCategory = String(form.category || '').trim().replace(/\s+/g, ' ');
+    const category = categoryOptions.find((c) => c.toLowerCase() === typedCategory.toLowerCase()) ?? typedCategory;
+
     const payload = {
       ...form,
+      category,
       price,
       prepTime: Number(form.prepTime) || 10,
       sortOrder: Number(form.sortOrder) || 0,
@@ -500,21 +517,57 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
 
             {/* Section 1 — Essentials */}
             <div>
-              <label htmlFor="menu-item-category" className="mb-1 block text-sm font-medium text-gray-700">Category</label>
-              <input
-                id="menu-item-category"
-                list="category-list"
-              value={form.category}
-              onChange={(e) => patchForm((p) => ({ ...p, category: e.target.value }))}
-                placeholder={flags.isCafe ? 'Select or type e.g. Coffee, Snacks' : flags.isCloudKitchen ? 'Select or type e.g. Combos, Sides' : 'Select or type e.g. Starters'}
-              required
-                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary-500 focus:ring-2 focus:ring-primary-500"
-              />
-              <datalist id="category-list">
-                {[...new Set(categories)].filter(Boolean).sort().map((c) => (
-                  <option key={c} value={c} />
-                ))}
-              </datalist>
+              {addingCategory ? (
+                <>
+                  <div className="mb-1 flex items-center justify-between gap-2">
+                    <label htmlFor="menu-item-category" className="block text-sm font-medium text-gray-700">New category name</label>
+                    {categoryOptions.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => { setAddingCategory(false); patchForm((p) => ({ ...p, category: '' })); }}
+                        className="text-xs font-medium text-primary-600 hover:underline"
+                      >
+                        Back to list
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    id="menu-item-category"
+                    value={form.category}
+                    onChange={(e) => patchForm((p) => ({ ...p, category: e.target.value }))}
+                    placeholder={flags.isCafe ? 'e.g. Coffee, Snacks' : flags.isCloudKitchen ? 'e.g. Combos, Sides' : 'e.g. Starters'}
+                    maxLength={80}
+                    required
+                    autoFocus={categoryOptions.length > 0}
+                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-primary-500 focus:ring-2 focus:ring-primary-500"
+                  />
+                </>
+              ) : (
+                <>
+                  <label htmlFor="menu-item-category" className="mb-1 block text-sm font-medium text-gray-700">Category</label>
+                  <select
+                    id="menu-item-category"
+                    value={categoryOptions.includes(form.category) ? form.category : ''}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      if (v === '__new__') {
+                        setAddingCategory(true);
+                        patchForm((p) => ({ ...p, category: '' }));
+                        return;
+                      }
+                      patchForm((p) => ({ ...p, category: v }));
+                    }}
+                    required
+                    className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm focus:border-primary-500 focus:ring-2 focus:ring-primary-500"
+                  >
+                    <option value="">Choose a category</option>
+                    {categoryOptions.map((c) => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                    <option value="__new__">+ New category</option>
+                  </select>
+                </>
+              )}
             </div>
             <Input
               label="Name"

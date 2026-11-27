@@ -82,7 +82,8 @@ describe('MenuItemDrawer', () => {
   it('creates a new item (POST) with the entered fields', async () => {
     const onSaved = vi.fn();
     render(<MenuItemDrawer {...baseProps} mode="create" item={null} onClose={() => {}} onSaved={onSaved} />);
-    await userEvent.type(screen.getByLabelText(/category/i), 'Starters');
+    // Category is a selector of the existing categories now (categoryPickers.test.jsx).
+    await userEvent.selectOptions(screen.getByLabelText(/category/i), 'Starters');
     await userEvent.type(screen.getByLabelText(/^name$/i), 'Paneer Tikka');
     await userEvent.type(screen.getByLabelText('Price (₹)'), '220');
     fireEvent.submit(screen.getByRole('button', { name: /^add$/i }).closest('form'));
