@@ -32,6 +32,8 @@ const CANONICAL_SECTION_IDS = [
   'pwa-approval',
   'pwa-customer-capture',
   'stock-availability',
+  // Switch for settings.hideUnavailableOnApp (existed server-side since 2026-11-13).
+  'hide-unavailable',
   'upsell',
   'fast-pos-toggles',
   'category-colours',

@@ -42,6 +42,7 @@ import TableSessionsSection from './sections/TableSessionsSection.jsx';
 import PwaApprovalSection from './sections/PwaApprovalSection.jsx';
 import PwaCustomerCaptureSection from './sections/PwaCustomerCaptureSection.jsx';
 import StockAvailabilitySection from './sections/StockAvailabilitySection.jsx';
+import HideUnavailableSection from './sections/HideUnavailableSection.jsx';
 import UpsellSection from './sections/UpsellSection.jsx';
 import FastPosTogglesSection from './sections/FastPosTogglesSection.jsx';
 import ZonePricingSection from './sections/ZonePricingSection.jsx';
@@ -374,6 +375,18 @@ export const SETTINGS_CATEGORIES = [
         label: 'Out-of-stock dishes',
         render: ({ restaurant, refetch, notify, save }) => (
           <StockAvailabilitySection
+            restaurant={restaurant}
+            refetch={refetch}
+            notify={notify}
+            save={save}
+          />
+        ),
+      },
+      {
+        id: 'hide-unavailable',
+        label: 'Switched-off dishes in the customer app',
+        render: ({ restaurant, refetch, notify, save }) => (
+          <HideUnavailableSection
             restaurant={restaurant}
             refetch={refetch}
             notify={notify}

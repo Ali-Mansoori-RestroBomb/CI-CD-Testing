@@ -757,6 +757,18 @@ const RestaurantSchema = new Schema(
       },
       categoryOrder: { type: [String], default: undefined },
       categoryColors: { type: Map, of: String, default: undefined },
+      /**
+       * Owner-chosen icon per menu category for the customer app's category row
+       * (flags.categoryIcons). A list, not a Map: category names are free text,
+       * and a Map key may not contain '.' or start with '$' ("St. Patrick").
+       * `icon` is a key from utils/categoryIcons.js, never markup. Written only
+       * by menu.controller.js setCategoryIcon, one category at a time. A
+       * category with no row gets an icon guessed from its name.
+       */
+      categoryIcons: {
+        type: [{ _id: false, category: { type: String }, icon: { type: String } }],
+        default: undefined,
+      },
       fastKeys: { type: Map, of: String, default: undefined },
       discounts: {
         type: [{
@@ -1388,6 +1400,14 @@ const RestaurantSchema = new Schema(
        * back without the other.
        */
       categoryJumpBar: { type: Boolean, default: false },
+      /**
+       * Customer app: the round-icon category row shows each category's FULL
+       * name (two lines, every tile the same size) with a drawn icon the owner
+       * can change from the dashboard Menu page. Off = today's row: emoji from a
+       * word list and names cut at ~8 characters ("Break..."). Also gates
+       * PUT /menu/category-icon (404 while off).
+       */
+      categoryIcons: { type: Boolean, default: false },
       /**
        * Customer app: a "confirm your order" sheet (table, items, sizes, total)
        * before an order is placed. 9 Teas #14, 2026-10-23. Off = one-tap ordering.

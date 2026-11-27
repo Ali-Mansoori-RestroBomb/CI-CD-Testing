@@ -31,6 +31,7 @@ router.post(
 );
 
 router.get('/:restaurantId/menu/categories', requireOwnerOrManager, requireActivePlan, menuController.listCategories);
+router.put('/:restaurantId/menu/category-icon', requireOwnerOrManager, requireActivePlan, menuController.setCategoryIcon);
 router.get('/:restaurantId/menu/upsell-intelligence', requireOwnerOrManager, requireActivePlan, requirePlanFeature('upsell'), menuController.getUpsellIntelligence);
 router.get('/:restaurantId/menu/intelligence', requireOwnerOrManager, requireActivePlan, requirePlanFeature('analytics'), menuController.getMenuIntelligence);
 router.post('/:restaurantId/menu/intelligence/pairing', requireOwnerOrManager, requireActivePlan, requirePlanFeature('analytics'), menuController.applyMenuPairing);
