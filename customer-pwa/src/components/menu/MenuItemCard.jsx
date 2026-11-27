@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { SPICE_LABELS } from '../../constants/menu.js';
+import { DishInfoLine } from './DishInfo.jsx';
 
 const MAX_VISIBLE_BADGES = 3;
 const SIZE_VARIANT_TYPES = ['serving', 'piece', 'portion'];
@@ -356,6 +357,7 @@ export default function MenuItemCard({
               )}
             </>
           )}
+          <DishInfoLine item={item} />
 
           {renderInlineSizes ? (
             <>

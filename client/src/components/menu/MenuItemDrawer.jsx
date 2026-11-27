@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import AllergenNutritionFields from './AllergenNutritionFields.jsx';
 import axios from '../../api/axiosInstance.js';
 import { uploadImage } from '../../api/uploadImage.js';
 import Button from '../ui/Button.jsx';
@@ -33,6 +34,8 @@ const BLANK = {
   variantType: '',
   ingredients: '',
   allergens: '',
+  // flags.allergensNutrition: the chips + note + nutrition editor's state.
+  dishInfo: { allergens: [], note: '', nutrition: {} },
   tasteProfile: '',
   unavailableReason: '',
   isTodaysSpecial: false,
@@ -82,6 +85,11 @@ function seedFromItem(item, mode) {
     variantType: item.variantType || '',
     ingredients: item.ingredients || '',
     allergens: Array.isArray(item.allergens) ? item.allergens.join(', ') : (item.allergens || ''),
+    dishInfo: {
+      allergens: Array.isArray(item.allergens) ? [...item.allergens] : [],
+      note: item.allergenNote || '',
+      nutrition: item.nutrition ? { ...item.nutrition } : {},
+    },
     tasteProfile: item.tasteProfile || '',
     unavailableReason: isEdit ? (item.unavailableReason || '') : '',
     isTodaysSpecial: item.isTodaysSpecial === true,
@@ -145,6 +153,8 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
   const [imageError, setImageError] = useState('');
   const [showCustomization, setShowCustomization] = useState(flags.isCafeOrQsr);
   const [showVisibility, setShowVisibility] = useState(false);
+  const dishInfoOn = restaurant?.flags?.allergensNutrition === true;
+  const [showDishInfo, setShowDishInfo] = useState(false);
   // Category is picked from the ones that already exist; "+ New category"
   // swaps in a name box. A free-text box with browser suggestions used to sit
   // here: the suggestions were easy to miss (phones especially) and a typo made
@@ -185,6 +195,8 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
   useEffect(() => {
     if (!open) return;
     setForm(seedFromItem(item, mode));
+    // Open the section when the dish already has something in it.
+    setShowDishInfo(Boolean(item && ((item.allergens || []).length || item.allergenNote || item.nutrition)));
     setAddingCategory(categoryOptions.length === 0);
     setError('');
     setImageError('');
@@ -378,7 +390,12 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
       priceVariants: priceVariants && priceVariants.length > 0 ? priceVariants : undefined,
       variantType: form.variantType && ['portion', 'zone', 'serving', 'piece', 'custom'].includes(form.variantType) ? form.variantType : undefined,
       ingredients: form.ingredients?.trim() || undefined,
-      allergens: form.allergens ? form.allergens.split(',').map((a) => a.trim()).filter(Boolean) : undefined,
+      allergens: dishInfoOn
+        ? form.dishInfo.allergens
+        : (form.allergens ? form.allergens.split(',').map((a) => a.trim()).filter(Boolean) : undefined),
+      // Sent only with the feature on, so a store without it never touches them.
+      ...(dishInfoOn ? { allergenNote: form.dishInfo.note, nutrition: form.dishInfo.nutrition } : {}),
+      dishInfo: undefined,
       tasteProfile: form.tasteProfile?.trim() || undefined,
       unavailableReason: form.unavailableReason?.trim()?.slice(0, 100) || undefined,
       isTodaysSpecial: !!form.isTodaysSpecial,
@@ -1267,6 +1284,34 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
               </div>
             )}
 
+            {/* Section — Allergens & nutrition (flags.allergensNutrition) */}
+            {dishInfoOn && (
+              <div className="border-t border-gray-200 pt-4">
+                <button
+                  type="button"
+                  onClick={() => setShowDishInfo((v) => !v)}
+                  aria-expanded={showDishInfo}
+                  className="flex w-full items-center gap-2 text-left text-sm font-semibold text-gray-800"
+                >
+                  <svg className={`h-4 w-4 transition-transform ${showDishInfo ? 'rotate-90' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
+                  </svg>
+                  Allergens &amp; nutrition
+                  {form.dishInfo.allergens.length > 0 && (
+                    <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">{form.dishInfo.allergens.length}</span>
+                  )}
+                </button>
+                {showDishInfo && (
+                  <div className="mt-3 rounded-lg border border-gray-100 bg-surface-50/50 p-4">
+                    <AllergenNutritionFields
+                      value={form.dishInfo}
+                      onChange={(next) => patchForm((p) => ({ ...p, dishInfo: next }))}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Section 4 — Kitchen and Stock */}
             <div className="border-t border-gray-200 pt-4">
               <button
@@ -1335,12 +1380,14 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
                   onChange={(e) => patchForm((p) => ({ ...p, ingredients: e.target.value }))}
                   placeholder="e.g. Paneer, tomatoes, spices"
                 />
-                <Input
-                  label="Allergens (optional, comma-separated)"
-                  value={form.allergens}
-                  onChange={(e) => patchForm((p) => ({ ...p, allergens: e.target.value }))}
-                  placeholder="e.g. Dairy, Nuts"
-                />
+                {!dishInfoOn && (
+                  <Input
+                    label="Allergens (optional, comma-separated)"
+                    value={form.allergens}
+                    onChange={(e) => patchForm((p) => ({ ...p, allergens: e.target.value }))}
+                    placeholder="e.g. Dairy, Nuts"
+                  />
+                )}
                 <Input
                   label="Taste profile (optional)"
                   value={form.tasteProfile}

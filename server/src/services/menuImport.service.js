@@ -1,4 +1,5 @@
 import MenuItem from '../models/MenuItem.js';
+import { normalizeAllergens } from '../utils/dishInfo.js';
 
 export function parseBool(val, defaultValue = false) {
   if (val == null || val === '') return defaultValue;
@@ -91,7 +92,8 @@ export function buildMenuItemPayload(row, restaurantId) {
 
   const ingredients = getRowVal(row, 'ingredients') || undefined;
   const allergensRaw = getRowVal(row, 'allergens');
-  const allergens = allergensRaw ? allergensRaw.split(',').map((a) => a.trim()).filter(Boolean) : undefined;
+  const allergensList = allergensRaw ? normalizeAllergens(allergensRaw) : [];
+  const allergens = allergensList.length ? allergensList : undefined;
   const tasteProfile = getRowVal(row, 'tasteProfile', 'taste_profile') || undefined;
   const isTodaysSpecial = parseBool(row.isTodaysSpecial ?? row.is_todays_special ?? row.todays_special, false);
   const isChefSpecial = parseBool(row.isChefSpecial ?? row.is_chef_special ?? row.chef_special, false);

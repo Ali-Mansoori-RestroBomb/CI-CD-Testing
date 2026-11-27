@@ -165,7 +165,28 @@ const MenuItemSchema = new Schema(
     avgRating: { type: Number, default: 0 },
     reviewCount: { type: Number, default: 0 },
     ingredients: { type: String },
+    /**
+     * Keys from utils/dishInfo.js ALLERGEN_KEYS (normalised on every write), or
+     * a value outside that list kept as written. Shown in the customer app only
+     * with Restaurant.flags.allergensNutrition.
+     */
     allergens: { type: [String], default: undefined },
+    /** "May contain traces of nuts" — cross-contact the allergen list cannot say. */
+    allergenNote: { type: String },
+    /** Per serving; every field optional. Validated by utils/dishInfo.js normalizeNutrition. */
+    nutrition: {
+      type: new mongoose.Schema({
+        servingSize: String,
+        calories: Number,
+        protein: Number,
+        carbs: Number,
+        fat: Number,
+        sugar: Number,
+        fibre: Number,
+        sodium: Number,
+      }, { _id: false }),
+      default: undefined,
+    },
     tasteProfile: { type: String },
     courseOrder: { type: Number, default: 3, min: 1, max: 5 },
     stationName: { type: String },

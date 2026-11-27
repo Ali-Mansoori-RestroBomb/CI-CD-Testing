@@ -1,6 +1,7 @@
 import { Component, useState, useMemo, useEffect, useRef } from 'react';
 import { modifierGroupsForVariant } from '../../utils/variantModifiers.js';
 import { SPICE_LABELS } from '../../constants/menu.js';
+import { DishInfoPanel } from './DishInfo.jsx';
 import { trackUpsell } from '../../api.js';
 
 /** Catches render errors in the detail sheet so RouteErrorBoundary does not take over the whole menu. */
@@ -209,6 +210,7 @@ function ItemDetailSheetInner({
           {description && (
             <p className="mb-3 text-sm text-gray-600">{description}</p>
           )}
+          <DishInfoPanel item={item} />
           {variantsArray.length > 0 && showVariantSelector ? (
             <div className="mb-3">
               <p className="text-xs font-medium text-gray-600">Choose option</p>
