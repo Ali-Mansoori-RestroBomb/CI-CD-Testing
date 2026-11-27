@@ -54,6 +54,8 @@ export function isItemVoided(item) {
  * MIRRORED IN `client/src/services/billLines.js`, which prints the same bill
  * from a tablet during an outage. Change one, change the other.
  */
+// A kitchen note is deliberately not part of the key: it is on the KOT, not the
+// bill, so two lines differing only by a note are the same sale (see billLines.js).
 function billLineKey(item) {
   return JSON.stringify([
     item.menuItemId ? String(item.menuItemId) : (item.name || ''),
@@ -61,7 +63,6 @@ function billLineKey(item) {
     item.variantLabel || '',
     Number(item.price) || 0,
     (item.selectedModifiers || []).map((m) => [m?.label ?? '', m?.priceAdjust ?? '']),
-    item.instructions || '',
     item.taxExempt === true,
     item.billAdjustment ?? null,
   ]);

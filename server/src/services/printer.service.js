@@ -473,7 +473,7 @@ export function escPosOrderBody(order, restaurant, opts = {}) {
     parts.push(...itemRows(itemName, qty, rate, amount, cols, money));
     const mods = (item.selectedModifiers || []).map((m) => m.label).filter(Boolean);
     if (mods.length) for (const l of wrapText(mods.join(', '), cols - 2)) parts.push(bufLine(`  ${l}`));
-    if (item.instructions) for (const l of wrapText(`Note: ${item.instructions}`, cols - 2)) parts.push(bufLine(`  ${l}`));
+    // No kitchen note on a bill: it is for the cook and prints on the KOT only.
   }
 
   // ── Totals ──
@@ -894,7 +894,7 @@ export function buildEscPosSessionInvoice({
     parts.push(...itemRows(itemDisplayName, qty, rate, amount, cols, money));
     const mods = (item.selectedModifiers || []).map((m) => m.label).filter(Boolean);
     if (mods.length) for (const l of wrapText(mods.join(', '), cols - 2)) parts.push(bufLine(`  ${l}`));
-    if (item.instructions) for (const l of wrapText(`Note: ${item.instructions}`, cols - 2)) parts.push(bufLine(`  ${l}`));
+    // No kitchen note on a bill: it is for the cook and prints on the KOT only.
   }
 
   parts.push(sepLine(cols));

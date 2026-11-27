@@ -36,10 +36,15 @@ describe('merging identical bill lines', () => {
     expect(mergeBillLines([roti(1), roti(1, { price: 30 })])).toHaveLength(2);
   });
 
-  it('does not merge across a variant, a note or a modifier', () => {
+  it('does not merge across a variant or a modifier', () => {
     expect(mergeBillLines([roti(1), roti(1, { variantLabel: 'Half' })])).toHaveLength(2);
-    expect(mergeBillLines([roti(1), roti(1, { instructions: 'no ghee' })])).toHaveLength(2);
     expect(mergeBillLines([roti(1), roti(1, { selectedModifiers: [{ label: 'Extra butter' }] })])).toHaveLength(2);
+  });
+
+  it('merges across a kitchen note — the note is for the KOT, not the bill', () => {
+    const lines = mergeBillLines([roti(1), roti(1, { instructions: 'no ghee' })]);
+    expect(lines).toHaveLength(1);
+    expect(lines[0].quantity).toBe(2);
   });
 
   it('leaves a voided line alone rather than absorbing it', () => {
