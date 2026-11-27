@@ -6,6 +6,7 @@ import Table from '../models/Table.js';
 import TableSession from '../models/TableSession.js';
 import Restaurant from '../models/Restaurant.js';
 import { emitToBoards } from '../sockets/rooms.js';
+import { isDrinkingWater } from '../utils/drinkingWater.js';
 import MenuItem from '../models/MenuItem.js';
 import Offer from '../models/Offer.js';
 import Order from '../models/Order.js';
@@ -227,7 +228,14 @@ export async function getBestsellers(req, res, next) {
         },
       },
     ];
-    const raw = await Order.aggregate(pipeline);
+    // Water is never a bestseller. Bottled water is the most-ordered line at many
+    // outlets because nearly every table adds one, so it took the top slot and, in
+    // its category, the per-category winner. Dropped HERE — before the top-10 and
+    // the per-category pick — so the next real dish takes its place rather than
+    // leaving a gap. This list feeds every bestseller surface in the PWA (strip,
+    // badge, "Selling fast", smart bar, kiosk curated), so one filter covers all.
+    // See utils/drinkingWater.js for why it is an allow-list, not includes('water').
+    const raw = (await Order.aggregate(pipeline)).filter((r) => !isDrinkingWater(r.name));
     const byId = new Map();
     const byCategory = new Map();
     raw.forEach((r) => {
@@ -270,6 +278,9 @@ export async function getBestsellers(req, res, next) {
       for (const m of manualItems) {
         const id = m._id.toString();
         if (usedIds.has(id)) continue;
+        // Same rule for an owner's hand-pin. None of the 46 water items on prod is
+        // pinned today; this keeps "never" true if one ever is.
+        if (isDrinkingWater(m.name)) continue;
         usedIds.add(id);
         bestsellers.unshift({
           menuItemId: id,
