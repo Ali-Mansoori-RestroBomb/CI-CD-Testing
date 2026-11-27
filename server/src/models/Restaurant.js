@@ -1401,6 +1401,14 @@ const RestaurantSchema = new Schema(
        */
       categoryJumpBar: { type: Boolean, default: false },
       /**
+       * Customer app shows each dish's allergens, "may contain" note and
+       * nutrition (calories, protein ...) on the dish card and detail sheet,
+       * and the dashboard dish form gets the allergen chips + nutrition fields.
+       * Off: the public menu sends none of them and the form keeps its old
+       * free-text allergens box.
+       */
+      allergensNutrition: { type: Boolean, default: false },
+      /**
        * Customer app: the round-icon category row shows each category's FULL
        * name (two lines, every tile the same size) with a drawn icon the owner
        * can change from the dashboard Menu page. Off = today's row: emoji from a

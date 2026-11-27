@@ -803,7 +803,7 @@ export async function getPublicMenu(req, res, next) {
   try {
     const { restaurantId } = req.params;
     const restaurant = await Restaurant.findById(restaurantId)
-      .select('name isSuspended plan.tier segment settings.deliveryEnabled settings.deliveryCharge settings.minOrderValue settings.gstRatePercent settings.charges settings.timezone settings.serviceSlots settings.takeawayEnabled settings.avgPrepMinutes settings.upsell.aggressiveness settings.upsell.maxSuggestionsPerOrder settings.upsell.enabled settings.upsell.surfaces settings.smartFeatures.upsell plan.featureOverrides.upsell settings.customerAnnouncement settings.operatingHours settings.zonePricing settings.pwaCustomerCapture settings.categoryOrder settings.hideUnavailableOnApp settings.selfOrderQr banners paymentConfig flags.offersOnMenu flags.compactMenuRows flags.categoryJumpBar flags.categoryIcons settings.categoryIcons flags.pwaOrderConfirm flags.pwaGeofence')
+      .select('name isSuspended plan.tier segment settings.deliveryEnabled settings.deliveryCharge settings.minOrderValue settings.gstRatePercent settings.charges settings.timezone settings.serviceSlots settings.takeawayEnabled settings.avgPrepMinutes settings.upsell.aggressiveness settings.upsell.maxSuggestionsPerOrder settings.upsell.enabled settings.upsell.surfaces settings.smartFeatures.upsell plan.featureOverrides.upsell settings.customerAnnouncement settings.operatingHours settings.zonePricing settings.pwaCustomerCapture settings.categoryOrder settings.hideUnavailableOnApp settings.selfOrderQr banners paymentConfig flags.offersOnMenu flags.compactMenuRows flags.categoryJumpBar flags.categoryIcons settings.categoryIcons flags.allergensNutrition flags.pwaOrderConfirm flags.pwaGeofence')
       .lean();
     if (!restaurant) {
       return res.status(404).json({ error: 'Restaurant not found' });
@@ -827,7 +827,7 @@ export async function getPublicMenu(req, res, next) {
         // fell back to legacy — and for an item with no priceVariants (Jalaram's
         // explicit-zone items have none) that resolves to the flat base price on
         // every table, AC or not. See publicMenuZonePricing.test.js.
-        .select('name description price priceVariants zonePrices zonePricingMode modifierGroups variantType category isVeg isJain isVegan spiceLevel prepTime imageUrl isAvailable unavailableReason isTodaysSpecial isChefSpecial isLimitedTime limitedUntil availableInSlots courseOrder stationName')
+        .select('name description price priceVariants zonePrices zonePricingMode modifierGroups variantType category isVeg isJain isVegan spiceLevel prepTime imageUrl isAvailable unavailableReason isTodaysSpecial isChefSpecial isLimitedTime limitedUntil availableInSlots courseOrder stationName allergens allergenNote nutrition')
         .lean(),
       // Date range is all Mongo can express; dailyWindow (happy hour) and days-of-week
       // are IST computations, so they are filtered in JS — exactly as offer.controller,
@@ -922,9 +922,15 @@ export async function getPublicMenu(req, res, next) {
     // the list, the search, the category tabs, the combo builder and the
     // recommendations cannot disagree, and so an invisible dish cannot be
     // ordered either. Slot-limited dishes are untouched: see the model note.
-    const visibleItems = restaurant.settings?.hideUnavailableOnApp === true
+    const shownItems = restaurant.settings?.hideUnavailableOnApp === true
       ? itemsWithSlotInfo.filter((i) => i.isAvailable !== false)
       : itemsWithSlotInfo;
+    // Allergens, the "may contain" note and nutrition reach customers only with
+    // flags.allergensNutrition on. Off, they are stripped here so a store that
+    // has typed them in (or imported them) never shows them half-finished.
+    const visibleItems = restaurant.flags?.allergensNutrition === true
+      ? shownItems
+      : shownItems.map(({ allergens: _a, allergenNote: _n, nutrition: _nu, ...rest }) => rest);
     const itemsOut = priceOverrides.size === 0
       ? visibleItems
       : visibleItems.map((item) => {

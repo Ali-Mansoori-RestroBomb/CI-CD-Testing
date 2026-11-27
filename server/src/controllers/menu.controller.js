@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { normalizeAllergens, normalizeNutrition, normalizeAllergenNote } from '../utils/dishInfo.js';
 import { CATEGORY_ICON_KEYS, toCategoryIconMap } from '../utils/categoryIcons.js';
 import { orderCategories } from '../utils/categoryOrder.js';
 import MenuItem from '../models/MenuItem.js';
@@ -343,6 +344,8 @@ function normalizeModifierGroups(arr) {
 export async function createItem(req, res, next) {
   try {
     const restaurantId = assertRestaurantMatch(req);
+    const nutritionIn = normalizeNutrition(req.body?.nutrition);
+    if (!nutritionIn.ok) return res.status(400).json({ error: nutritionIn.error });
     const {
       category,
       name,
@@ -385,7 +388,9 @@ export async function createItem(req, res, next) {
       sortOrder: Number(sortOrder) || 0,
       imageUrl: imageUrl || undefined,
       ingredients: ingredients ? String(ingredients).trim() : undefined,
-      allergens: Array.isArray(allergens) ? allergens.filter((a) => String(a).trim()).map((a) => String(a).trim()) : undefined,
+      allergens: (() => { const a = normalizeAllergens(allergens); return a.length ? a : undefined; })(),
+      allergenNote: normalizeAllergenNote(req.body.allergenNote) ?? undefined,
+      nutrition: nutritionIn.value ?? undefined,
       tasteProfile: tasteProfile ? String(tasteProfile).trim() : undefined,
       stockTrackingEnabled: req.body.stockTrackingEnabled === true,
       dailyStock: Number(req.body.dailyStock) || 0,
@@ -505,6 +510,20 @@ export async function updateItem(req, res, next) {
     if (!stUpdate.ok) return res.status(400).json({ error: stUpdate.error });
 
     const unset = {};
+    // Allergens / note / nutrition: present in the body = replace; empty = remove.
+    if (updates.nutrition !== undefined) {
+      const n = normalizeNutrition(updates.nutrition);
+      if (!n.ok) return res.status(400).json({ error: n.error });
+      if (n.value) filtered.nutrition = n.value; else unset.nutrition = 1;
+    }
+    if (filtered.allergens !== undefined) {
+      const a = normalizeAllergens(filtered.allergens);
+      if (a.length) filtered.allergens = a; else { delete filtered.allergens; unset.allergens = 1; }
+    }
+    if (updates.allergenNote !== undefined) {
+      const note = normalizeAllergenNote(updates.allergenNote);
+      if (note) filtered.allergenNote = note; else unset.allergenNote = 1;
+    }
     if (stUpdate.action === 'set') {
       filtered.serviceTypes = stUpdate.value;
       filtered.takeawayOnly = deriveTakeawayOnly(stUpdate.value);
