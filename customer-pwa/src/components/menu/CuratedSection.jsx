@@ -1,8 +1,14 @@
 /**
  * Hero "Curated for you" section — merges recommendations + bestsellers + specials.
  * Large horizontal scroll cards (140x140 image) with badges.
+ *
+ * `onViewDetail(item)` opens the same ItemDetailSheet the main menu list uses.
+ * The photo, the name and a "View details" link all open it: before this the only
+ * thing a customer could tap on a strip card was ADD, and the card carries no
+ * description, so they had to add a dish to find out what it was. Without the
+ * prop (older callers) the card renders as it always did.
  */
-export default function CuratedSection({ items = [], getEffectivePrice, onAddToCart, compact = false }) {
+export default function CuratedSection({ items = [], getEffectivePrice, onAddToCart, onViewDetail, compact = false }) {
   if (!items?.length) return null;
 
   const priceFor = (item) =>
@@ -34,21 +40,36 @@ export default function CuratedSection({ items = [], getEffectivePrice, onAddToC
               {/* Compact hangs the Add button off the photo's bottom edge, so the card
                   loses a whole ~40px row and a third card peeks in on a phone. */}
               <div data-testid="curated-media" className="relative">
-                {item.imageUrl ? (
-                  <img
-                    src={item.imageUrl}
-                    alt=""
-                    className={`w-full object-cover ${compact ? 'h-[112px]' : 'h-[140px]'}`}
-                  />
-                ) : (
-                  <div
-                    className={`flex w-full items-center justify-center bg-gradient-to-br from-orange-50 to-amber-50 text-3xl ${
-                      compact ? 'h-[112px]' : 'h-[140px]'
-                    }`}
-                  >
-                    🍽️
-                  </div>
-                )}
+                {(() => {
+                  const media = item.imageUrl ? (
+                    <img
+                      src={item.imageUrl}
+                      alt=""
+                      className={`w-full object-cover ${compact ? 'h-[112px]' : 'h-[140px]'}`}
+                    />
+                  ) : (
+                    <div
+                      className={`flex w-full items-center justify-center bg-gradient-to-br from-orange-50 to-amber-50 text-3xl ${
+                        compact ? 'h-[112px]' : 'h-[140px]'
+                      }`}
+                    >
+                      🍽️
+                    </div>
+                  );
+                  // A sibling of the compact ADD button, never its parent: a button
+                  // inside a button is invalid, and ADD sits on top so a tap there
+                  // adds without also opening the sheet.
+                  return onViewDetail ? (
+                    <button
+                      type="button"
+                      onClick={() => onViewDetail(item)}
+                      aria-label={`See details of ${item.name}`}
+                      className="block w-full"
+                    >
+                      {media}
+                    </button>
+                  ) : media;
+                })()}
                 {compact && (
                   <button
                     type="button"
@@ -60,7 +81,17 @@ export default function CuratedSection({ items = [], getEffectivePrice, onAddToC
                 )}
               </div>
               <div className={`flex flex-1 flex-col ${compact ? 'p-2' : 'p-3'}`}>
-                <span className="font-semibold text-gray-900 truncate">{item.name}</span>
+                {onViewDetail ? (
+                  <button
+                    type="button"
+                    onClick={() => onViewDetail(item)}
+                    className="truncate text-left font-semibold text-gray-900"
+                  >
+                    {item.name}
+                  </button>
+                ) : (
+                  <span className="font-semibold text-gray-900 truncate">{item.name}</span>
+                )}
                 <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
                   {orderCount > 0 && (
                     <span className="inline-flex items-center gap-0.5 rounded-full bg-gradient-to-r from-orange-500 to-amber-500 px-1.5 py-0.5 font-medium text-white">
@@ -76,6 +107,15 @@ export default function CuratedSection({ items = [], getEffectivePrice, onAddToC
                   )}
                 </div>
                 <p className="mt-1 font-semibold text-gray-900">₹{priceFor(item)}</p>
+                {onViewDetail && (
+                  <button
+                    type="button"
+                    onClick={() => onViewDetail(item)}
+                    className="mt-0.5 self-start text-xs font-medium text-primary-600 hover:underline"
+                  >
+                    View details
+                  </button>
+                )}
                 {!compact && (
                   <button
                     type="button"

@@ -657,6 +657,13 @@ export default function MenuTab() {
           items={curatedItems}
           getEffectivePrice={getEffectivePrice}
           onAddToCart={addToCart}
+          // Same opener as the main list's cards: resolveItemForDetail merges the
+          // strip's partial row with the full menu item, so the sheet gets sizes,
+          // add-ons and the full description.
+          onViewDetail={(it) => {
+            setSelectedItemDetail(resolveItemForDetail(it));
+            setDetailSheetQty(1);
+          }}
           compact={compactRows}
         />
 
