@@ -79,6 +79,53 @@ export default function CartPage() {
   const [customerSectionOpen, setCustomerSectionOpen] = useState(
     captureRequired || (!customerName && !customerPhone)
   );
+  // A detail the customer still has to fill before ordering: which box, and why.
+  // Shown under that box (red outline + message), and the box is scrolled into
+  // view and focused — the old banner sat at the top of the cart while the
+  // customer was at the Place order button at the bottom. `seq` changes on
+  // every tap so a second tap scrolls back even if the field is unchanged.
+  const [fieldError, setFieldError] = useState(null); // { field: 'name'|'phone'|'deliveryPhone', message, seq }
+  const nameInputRef = useRef(null);
+  const phoneInputRef = useRef(null);
+  const deliveryPhoneInputRef = useRef(null);
+  const fieldErrorSeqRef = useRef(0);
+  const flagField = (field, message) => {
+    setError('');
+    if (field !== 'deliveryPhone') setCustomerSectionOpen(true);
+    fieldErrorSeqRef.current += 1;
+    setFieldError({ field, message, seq: fieldErrorSeqRef.current });
+  };
+  const clearFieldError = (field) => setFieldError((fe) => (fe?.field === field ? null : fe));
+  useEffect(() => {
+    if (!fieldError) return undefined;
+    // After the folded details box has opened and rendered.
+    const id = requestAnimationFrame(() => {
+      const el = {
+        name: nameInputRef.current,
+        phone: phoneInputRef.current,
+        deliveryPhone: deliveryPhoneInputRef.current,
+      }[fieldError.field];
+      if (!el) return;
+      el.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+      el.focus?.({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fieldError?.seq]);
+  const invalidProps = (field) => (fieldError?.field === field
+    ? { 'aria-invalid': 'true', 'aria-describedby': `cart-${field}-error` }
+    : {});
+  const inputTone = (field) => (fieldError?.field === field
+    ? 'border-red-500 bg-red-50 ring-2 ring-red-200 focus:border-red-500 focus:outline-none focus:ring-red-300'
+    : 'border-gray-300');
+  const fieldMessage = (field) => (fieldError?.field === field ? (
+    <p id={`cart-${field}-error`} role="alert" className="mt-1 flex items-center gap-1 text-xs font-medium text-red-600">
+      <svg className="h-3.5 w-3.5 shrink-0" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+        <path fillRule="evenodd" d="M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0Zm-8-4.25a.75.75 0 0 1 .75.75v3.5a.75.75 0 0 1-1.5 0V6.5a.75.75 0 0 1 .75-.75ZM10 14a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z" clipRule="evenodd" />
+      </svg>
+      {fieldError.message}
+    </p>
+  ) : null);
   const [checkoutSuggestions, setCheckoutSuggestions] = useState([]);
   const [comboProgress, setComboProgress] = useState([]);
   const [showContinueWithoutComboModal, setShowContinueWithoutComboModal] = useState(false);
@@ -419,12 +466,16 @@ export default function CartPage() {
               </button>
             </div>
             <input
+              ref={deliveryPhoneInputRef}
               type="tel"
               placeholder="Phone *"
+              aria-label="Delivery phone"
               value={deliveryPhone}
-              onChange={(e) => setDeliveryPhone(e.target.value)}
-              className="mt-2 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+              onChange={(e) => { clearFieldError('deliveryPhone'); setDeliveryPhone(e.target.value); }}
+              className={`mt-2 w-full scroll-mt-24 rounded-lg border px-3 py-2 text-sm ${inputTone('deliveryPhone')}`}
+              {...invalidProps('deliveryPhone')}
             />
+            {fieldMessage('deliveryPhone')}
             {deliveryFeeInfo?.deliverable === true && deliveryFeeInfo?.totalDeliveryFee != null && deliveryFeeInfo.totalDeliveryFee > 0 && (
               <p className="mt-2 text-sm text-gray-600">
                 {deliveryFeeInfo.surcharge > 0 ? (
@@ -683,26 +734,37 @@ export default function CartPage() {
             </button>
             {customerSectionOpen && (
               <div className="border-t border-gray-100 px-4 pb-4 pt-2">
-                <label className="mb-1 block text-xs font-medium text-gray-600">
+                <label htmlFor="cart-customer-name" className="mb-1 block text-xs font-medium text-gray-600">
                   Name{captureRequired ? ' *' : ''}
                 </label>
                 <input
+                  id="cart-customer-name"
+                  ref={nameInputRef}
                   type="text"
                   placeholder="Name"
+                  autoComplete="name"
                   value={customerName}
-                  onChange={(e) => setCustomerName(e.target.value)}
-                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                  onChange={(e) => { clearFieldError('name'); setCustomerName(e.target.value); }}
+                  className={`w-full scroll-mt-24 rounded-lg border px-3 py-2 text-sm ${inputTone('name')}`}
+                  {...invalidProps('name')}
                 />
-                <label className="mb-1 mt-2 block text-xs font-medium text-gray-600">
+                {fieldMessage('name')}
+                <label htmlFor="cart-customer-phone" className="mb-1 mt-2 block text-xs font-medium text-gray-600">
                   Phone{captureRequired ? ' *' : ''}
                 </label>
                 <input
+                  id="cart-customer-phone"
+                  ref={phoneInputRef}
                   type="tel"
+                  inputMode="tel"
                   placeholder="Phone"
+                  autoComplete="tel"
                   value={customerPhone}
-                  onChange={(e) => setCustomerPhone(e.target.value)}
-                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                  onChange={(e) => { clearFieldError('phone'); setCustomerPhone(e.target.value); }}
+                  className={`w-full scroll-mt-24 rounded-lg border px-3 py-2 text-sm ${inputTone('phone')}`}
+                  {...invalidProps('phone')}
                 />
+                {fieldMessage('phone')}
               </div>
             )}
           </div>
@@ -842,13 +904,14 @@ export default function CartPage() {
                 type="button"
                 onClick={() => {
                   setError('');
+                  setFieldError(null);
                   // Validate contact numbers before ordering (no OTP, but format must be real).
                   if (deliveryPhone?.trim() && !isValidPhone(deliveryPhone)) {
-                    setError('Enter a valid 10-digit delivery mobile number.');
+                    flagField('deliveryPhone', 'Enter a valid 10-digit delivery mobile number.');
                     return;
                   }
                   if (customerPhone?.trim() && !isValidPhone(customerPhone)) {
-                    setError('Enter a valid 10-digit mobile number.');
+                    flagField('phone', 'Enter a valid 10-digit mobile number.');
                     return;
                   }
                   // Mandatory capture. A delivery order already carries its own
@@ -861,8 +924,12 @@ export default function CartPage() {
                     isValidPhone,
                   });
                   if (missingDetails) {
-                    setError(missingDetails.message);
-                    setCustomerSectionOpen(true);
+                    // A delivery order with no number at all: the box to fill is
+                    // the delivery phone, which is where that customer types it.
+                    const field = missingDetails.field === 'phone' && orderType === 'delivery' && !customerPhone?.trim()
+                      ? 'deliveryPhone'
+                      : missingDetails.field;
+                    flagField(field, missingDetails.message);
                     return;
                   }
                   if (incompleteCombo) {
