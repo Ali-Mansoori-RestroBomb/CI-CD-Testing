@@ -18,8 +18,12 @@
  *
  * Strict on purpose. Merging is a convenience for the reader, so anything that
  * could make two lines genuinely different sales — a different price, a
- * variant, a modifier, a kitchen note, a line adjustment — keeps them apart.
- * Hiding a real difference behind a bigger number is far worse than a long bill.
+ * variant, a modifier, a line adjustment — keeps them apart. Hiding a real
+ * difference behind a bigger number is far worse than a long bill.
+ *
+ * A kitchen note is NOT a difference on the bill: it is for the cook, it is on
+ * the KOT, and the bill no longer prints it, so "Paneer Handi" and "Paneer Handi
+ * (grated paneer)" are the same sale at the same price and print as one line.
  */
 function billLineKey(item) {
   return JSON.stringify([
@@ -28,7 +32,6 @@ function billLineKey(item) {
     item.variantLabel || '',
     Number(item.price) || 0,
     (item.selectedModifiers || []).map((m) => [m?.label ?? '', m?.priceAdjust ?? '']),
-    item.instructions || '',
     item.taxExempt === true,
     item.billAdjustment ?? null,
   ]);

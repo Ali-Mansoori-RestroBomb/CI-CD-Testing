@@ -223,8 +223,8 @@ export function printOrderReceiptViaBrowser(order, restaurant, type = 'order') {
       const nm = vl ? `${item.name} (${vl})` : item.name;
       const mods = (item.selectedModifiers || []).map((m) => m.label).filter(Boolean);
       return `<div class="row"><span>${q}× ${escapeHtml(nm)}</span><span>${formatMoney(q * p, currency)}</span></div>`
-        + (mods.length ? `<div class="muted" style="padding-left:10px">${escapeHtml(mods.join(', '))}</div>` : '')
-        + (item.instructions ? `<div class="muted" style="padding-left:10px">Note: ${escapeHtml(item.instructions)}</div>` : '');
+        + (mods.length ? `<div class="muted" style="padding-left:10px">${escapeHtml(mods.join(', '))}</div>` : '');
+        // No kitchen note on a bill: it is for the cook and prints on the KOT only.
     })
     .join('');
 
@@ -295,8 +295,8 @@ export function printInvoiceViaBrowser(bill, restaurant) {
       const nm = vl ? `${item.name} (${vl})` : item.name;
       const mods = (item.selectedModifiers || []).map((m) => m.label).filter(Boolean);
       return `<div class="row"><span>${q}× ${escapeHtml(nm)}</span><span>${formatMoney(q * p, currency)}</span></div>`
-        + (mods.length ? `<div class="muted" style="padding-left:10px">${escapeHtml(mods.join(', '))}</div>` : '')
-        + (item.instructions ? `<div class="muted" style="padding-left:10px">Note: ${escapeHtml(item.instructions)}</div>` : '');
+        + (mods.length ? `<div class="muted" style="padding-left:10px">${escapeHtml(mods.join(', '))}</div>` : '');
+        // No kitchen note on a bill: it is for the cook and prints on the KOT only.
     })
     .join('');
 

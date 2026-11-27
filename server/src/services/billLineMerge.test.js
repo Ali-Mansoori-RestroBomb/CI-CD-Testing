@@ -15,6 +15,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { escPosOrderBody, buildEscPosSessionInvoice } from './printer.service.js';
+import { buildEscPosKOT } from './kot.service.js';
 
 const REST = {
   name: 'Jalaram Kathiyawadi',
@@ -68,15 +69,17 @@ describe('a bill prints one line per dish, not one per punch', () => {
     assert.equal(occurrences(text, 'Fulka Roti Ghee'), 2, 'two prices are two different sales');
   });
 
-  test('a dish carrying a note is never folded into one without', () => {
+  test('a kitchen note never prints on the bill, and does not split the dish', () => {
+    // The note is for the cook: it prints on the KOT, not on the customer's bill.
     const text = escPosOrderBody(ROUNDS[0], REST, {
       sessionOrders: [round(1, [
         { name: 'Paneer Handi', price: 330, quantity: 1 },
         { name: 'Paneer Handi', price: 330, quantity: 1, instructions: 'Greted paneer' },
       ])],
     }).toString('latin1');
-    assert.equal(occurrences(text, 'Paneer Handi'), 2, 'the kitchen note must stay attached');
-    assert.match(text, /Note: Greted paneer/);
+    assert.equal(occurrences(text, 'Paneer Handi'), 1, 'same dish, same price — one line, qty 2');
+    assert.doesNotMatch(text, /Greted paneer/);
+    assert.doesNotMatch(text, /Note:/);
   });
 
   test('a voided line is left exactly as it is', () => {
@@ -102,5 +105,26 @@ describe('the settled dine-in invoice merges the same way', () => {
     }).toString('latin1');
     assert.equal(occurrences(text, 'Fulka Roti Ghee'), 1);
     assert.match(text, /ITEMS: 2\s+QTY: 7\s+AMT: 354\.00/);
+  });
+});
+
+describe('kitchen notes: on the KOT, never on the bill', () => {
+  const noted = [round(1, [{ name: 'Paneer Handi', price: 330, quantity: 1, instructions: 'Less spicy' }])];
+  const GST = { taxableValue: 330, cgstPercent: 2.5, sgstPercent: 2.5, cgstAmount: 8.25, sgstAmount: 8.25, totalTax: 16.5, grandTotal: 347 };
+  const SUMMARY = { rawSubtotal: 330, offerDiscountTotal: 0, manualDiscountAmount: 0, charges: [], roundOff: 0.5, replacedOfferApplied: false };
+
+  test('the table bill does not print the note', () => {
+    const text = buildEscPosSessionInvoice({
+      restaurant: REST, table: { tableNumber: 5 }, orders: noted,
+      gstBreakdown: GST, invoiceNumber: 'ORD-0099', paymentInfo: { status: 'paid', method: 'cash' },
+      billSummary: SUMMARY,
+    }).toString('latin1');
+    assert.match(text, /Paneer Handi/);
+    assert.doesNotMatch(text, /Less spicy/);
+  });
+
+  test('the KOT still carries it for the cook', () => {
+    const text = buildEscPosKOT(noted[0], REST).toString('latin1');
+    assert.match(text, /Less spicy/i);
   });
 });
