@@ -454,22 +454,32 @@ export default function MenuTab() {
     return () => observer.disconnect();
   }, [categoryKeys.length, isScrolled]);
 
+  /**
+   * A category tap switches the menu to show only that category, so the section
+   * to scroll to only exists AFTER React re-renders. The old code scrolled on
+   * tap: the first tap happened to find the section in the full list, and
+   * every later tap found nothing and left the customer at the top (Dec 2026).
+   * So a tap records where to go, and the effect below scrolls once the new
+   * view is on screen. `n` makes tapping the same category twice scroll again.
+   */
+  const [jumpTarget, setJumpTarget] = useState(null);
   const handleCategoryChange = useCallback(
     (cat) => {
       setActiveCategory(cat);
       if (cat && cat !== ALL_CATEGORY && cat !== RECOMMENDED_CATEGORY) {
-        const id = `section-${cat.replace(/\s+/g, '-')}`;
-        requestAnimationFrame(() => {
-          const el = document.getElementById(id);
-          if (!el) return;
-          const stickyHeight = document.querySelector('[data-sticky-header]')?.offsetHeight || 120;
-          const top = el.getBoundingClientRect().top + window.scrollY - stickyHeight - 8;
-          window.scrollTo({ top, behavior: 'smooth' });
-        });
+        setJumpTarget((prev) => ({ cat, n: (prev?.n || 0) + 1 }));
       }
     },
     [setActiveCategory]
   );
+  useEffect(() => {
+    if (!jumpTarget) return;
+    const el = document.getElementById(`section-${jumpTarget.cat.replace(/\s+/g, '-')}`);
+    if (!el) return;
+    const stickyHeight = document.querySelector('[data-sticky-header]')?.offsetHeight || 120;
+    const top = el.getBoundingClientRect().top + window.scrollY - stickyHeight - 8;
+    window.scrollTo({ top, behavior: 'smooth' });
+  }, [jumpTarget]);
 
   // Day-zero store (instant onboarding): live before its menu exists.
   // Must stay after every hook above.
@@ -900,7 +910,7 @@ export default function MenuTab() {
             const visibleItems = isExpCat ? items : items.slice(0, VISIBLE_LIMIT);
             const hasMore = items.length > VISIBLE_LIMIT && !isExpCat;
             return (
-              <section className="mb-10 sm:mb-12">
+              <section id={`section-${cat.replace(/\s+/g, '-')}`} className="mb-10 sm:mb-12">
                 <h2 className="mb-6 border-l-4 border-primary-500 pl-3 text-xl font-bold text-gray-900 sm:mb-8 sm:text-2xl">{cat}<span className="ml-2 text-sm font-normal text-gray-500">({items.length})</span></h2>
                 <div className={itemListClass}>
                   {visibleItems.map((item) => {
