@@ -19,6 +19,13 @@ import { useSocket } from './useSocket.js';
 
 const RE_ALERT_INTERVAL_MS = 30_000;
 
+/**
+ * After a reconnect, alerts newer than this that arrived while the screen was
+ * offline still ring. Older ones only show in the bell: ringing for an order from
+ * an hour ago would send staff to a table that was served long since.
+ */
+export const CATCH_UP_MS = 15 * 60 * 1000;
+
 export function useNotifications(restaurantId) {
   // Who is signed in on THIS device — used to stay silent for the ID that
   // punched the order while every other session still beeps.
@@ -49,6 +56,10 @@ export function useNotifications(restaurantId) {
   // Tracks the last time a tone was played per notification _id.
   // Seeded when a notification:new event arrives (or when a re-alert fires).
   const lastAlertRef = useRef({});
+
+  // Whether the current socket has connected before, so a reconnect can be told
+  // apart from the first connect (the mount fetch below covers the first one).
+  const connectedOnceRef = useRef({ socket: null, seen: false });
 
   // -----------------------------------------------------------------------
   // Mount: hydrate items + settings from the API.
@@ -117,12 +128,40 @@ export function useNotifications(restaurantId) {
       applyUpdate(payload);
     };
 
+    // Catch-up after a reconnect. `notification:new` is pushed only to screens
+    // connected at that moment, so an order placed while this screen was offline
+    // (a Wi-Fi drop, a locked phone, a refused token) never rang here: the order
+    // list caught up from its own timer, the siren did not. Fetch what was missed
+    // and alert for it exactly as if it had just arrived.
+    if (connectedOnceRef.current.socket !== socket) {
+      connectedOnceRef.current = { socket, seen: socket.connected === true };
+    }
+    const onConnect = () => {
+      if (!connectedOnceRef.current.seen) {
+        connectedOnceRef.current.seen = true;
+        return;
+      }
+      notifApi.fetchNotifications(restaurantId).then((list) => {
+        if (!Array.isArray(list)) return;
+        const known = new Set(useNotificationStore.getState().items.map((i) => String(i._id)));
+        const now = Date.now();
+        const missed = list.filter((n) => n?.status === 'unread'
+          && !known.has(String(n._id))
+          && now - new Date(n.createdAt).getTime() <= CATCH_UP_MS);
+        // Oldest first, so the newest order is the one left ringing.
+        missed.sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
+        for (const doc of missed) onNew(doc);
+      }).catch(() => {});
+    };
+
     socket.on('notification:new', onNew);
     socket.on('notification:updated', onUpdated);
+    socket.on('connect', onConnect);
 
     return () => {
       socket.off('notification:new', onNew);
       socket.off('notification:updated', onUpdated);
+      socket.off('connect', onConnect);
       // A bell must never outlive the screen that started it. Without this a
       // navigation away leaves it ringing with nothing listening for the stop.
       stopRing();

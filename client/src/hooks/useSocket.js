@@ -4,6 +4,7 @@ import { useAuthStore } from '../store/authStore.js';
 import { kdsDeviceSession } from '../utils/kdsDeviceToken.js';
 import api from '../api/axiosInstance.js';
 import { isHubOrigin, socketUrl } from '../services/hubOrigin.js';
+import { keepSocketAuthFresh } from '../services/socketAuth.js';
 
 /**
  * A RELATIVE `VITE_API_BASE_URL` ('/api/v1') means the app, the API and the socket
@@ -70,11 +71,17 @@ export function useSocket() {
     if (!user) return;
     let cancelled = false;
     let s;
+    let stopKeepingFresh = null;
+    const fetchToken = () => api.get('/auth/socket-token').then(({ data }) => data.token);
 
-    api.get('/auth/socket-token')
-      .then(({ data }) => {
+    fetchToken()
+      .then((token) => {
         if (cancelled) return;
-        s = io(SOCKET_URL, { auth: { token: data.token } });
+        s = io(SOCKET_URL, { auth: { token } });
+        // The token lasts 15 minutes and every reconnect reuses it; without this
+        // the first reconnect after that is refused and the screen goes deaf for
+        // good — no new-order siren — until someone reloads. See socketAuth.js.
+        stopKeepingFresh = keepSocketAuthFresh(s, fetchToken);
         setSocket(s);
       })
       .catch((err) => {
@@ -83,6 +90,7 @@ export function useSocket() {
 
     return () => {
       cancelled = true;
+      if (stopKeepingFresh) stopKeepingFresh();
       if (s) s.disconnect();
       setSocket(null);
     };
