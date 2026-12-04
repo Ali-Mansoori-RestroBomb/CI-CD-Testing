@@ -48,6 +48,10 @@ export default function CategoryIconGrid({ categoryKeys, activeCategory, onCateg
         return;
       }
       if (cat === RECOMMENDED_CATEGORY) return;
+      // The menu scrolls to the category itself once it has re-rendered
+      // (MenuTab handleCategoryChange). Scrolling here too would measure the
+      // page as it was BEFORE the tap and fight that scroll.
+      if (onCategoryChange) return;
       const id = `section-${cat.replace(/\s+/g, '-')}`;
       const el = document.getElementById(id);
       if (!el) return;
