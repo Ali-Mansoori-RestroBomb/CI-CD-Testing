@@ -19,7 +19,16 @@ const REPORT = {
       items: [
         { ymd: '2026-10-20', label: 'Clean counter', outcome: 'done', doneAt: '2026-10-20T05:30:00.000Z', photoUrls: ['https://x/p1.jpg'], caseIds: [] },
         { ymd: '2026-10-19', label: 'Open till', outcome: 'late', doneAt: '2026-10-19T05:30:00.000Z', photoUrls: [], caseIds: [] },
-        { ymd: '2026-10-18', label: 'Count cash', outcome: 'missed', doneAt: null, photoUrls: [], caseIds: ['c1'], penalty: 500 },
+        {
+          ymd: '2026-10-18',
+          label: 'Count cash',
+          outcome: 'missed',
+          doneAt: null,
+          photoUrls: [],
+          caseIds: ['c1'],
+          penalty: 500,
+          caseAdjustments: [{ caseId: 'c1', effect: 'penalty', amount: 500 }],
+        },
         { ymd: '2026-10-17', label: 'Wipe tables', outcome: 'sent_back', doneAt: null, photoUrls: [], caseIds: [] },
       ],
     },
@@ -62,6 +71,7 @@ describe('PeopleReport', () => {
     }
     expect(within(list).getByText('Clean counter')).toBeInTheDocument();
     expect(within(list).getByText('₹500')).toBeInTheDocument();
+    expect(within(list).getByText('(Case: c1)')).toBeInTheDocument();
     expect(within(list).getByRole('link', { name: /photo/i })).toHaveAttribute('href', 'https://x/p1.jpg');
   });
 
