@@ -49,6 +49,8 @@ export default function GlobalVoiceMic({ restaurant, onQuestion, canAsk = false 
   const location = useLocation();
   const enabledPlan = voiceAgentOn(restaurant);
   const onFastPos = location.pathname.startsWith(FAST_POS_PATH);
+  const onKitchen = location.pathname === '/kitchen' ||
+  location.pathname.startsWith('/kitchen/');
 
   const persistedOn = (() => {
     try { return localStorage.getItem(voiceFlagKey(restaurantId)) === '1'; } catch { return false; }
@@ -138,9 +140,9 @@ export default function GlobalVoiceMic({ restaurant, onQuestion, canAsk = false 
   const { voiceOn, awake, lastHeard, start, stop } = useSlingPosVoice({
     restaurantId,
     // Route-gated: yield the mic to the POS surface on Fast POS.
-    enabled: !!enabledPlan && !!restaurantId && !onFastPos,
+    enabled: !!enabledPlan && !!restaurantId && !onFastPos && !onKitchen,
     onAction: handleAction,
-    autoStart: persistedOn && !onFastPos,
+    autoStart: persistedOn && !onFastPos && !onKitchen,
     createWakeEngine: wakeFactory,
     verifySpeaker,
     postUtterance: serverDraftOn(restaurant) ? postTurn : postOffPosUtterance,
@@ -178,7 +180,7 @@ export default function GlobalVoiceMic({ restaurant, onQuestion, canAsk = false 
   };
 
   // On Fast POS the POS mic renders its own control — hide this one to avoid two.
-  if (onFastPos) return null;
+  if (onFastPos || onKitchen) return null;
 
   const active = voiceOn;
   return (

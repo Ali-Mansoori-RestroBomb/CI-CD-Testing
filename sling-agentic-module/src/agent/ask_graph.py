@@ -8,7 +8,8 @@ from collections.abc import AsyncGenerator
 from typing import Any
 
 import structlog
-from langchain_anthropic import ChatAnthropic
+import os
+from src.agent.sling_llm import build_ask_llm
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import tool as langchain_tool
 from sse_starlette.event import ServerSentEvent
@@ -346,7 +347,10 @@ async def ask_tier2(
     """Tier 2: tool loop with optional write actions (confirm in UI)."""
     yield sse_event("status", {"type": "thinking", "message": "Analyzing your question..."})
 
-    if not settings.anthropic_api_key:
+    openai_key = settings.openai_api_key or os.environ.get("OPENAI_API_KEY", "")
+    anthropic_key = settings.anthropic_api_key
+
+    if not openai_key and not anthropic_key:
         yield sse_event("token", {"text": "AI is not configured for this environment."})
         yield sse_event("done", {"total_tokens": 0, "tools_used": [], "follow_ups": []})
         return
@@ -359,11 +363,8 @@ async def ask_tier2(
         if classification.get("entity"):
             context_note += f"\nEntity: {classification['entity']}"
 
-    model = ChatAnthropic(
-        model=settings.smart_model,
-        api_key=settings.anthropic_api_key,
-        max_tokens=600,
-    )
+    model_name = settings.openai_ops_model if openai_key else settings.smart_model
+    model = build_ask_llm(model_name)
     model_with_tools = model.bind_tools(ALL_LC_TOOLS)
 
     messages: list = [SystemMessage(content=system_prompt + context_note)]

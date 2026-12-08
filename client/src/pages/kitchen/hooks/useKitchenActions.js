@@ -1,22 +1,28 @@
 import axios from '../../../api/axiosInstance.js';
 
 export default function useKitchenActions({ restaurantId, fetchOrders, setError }) {
-  const updateStatus = (orderId, status, version) => {
-    setError('');
-    const body = { status };
-    if (version != null) body.version = version;
-    axios
-      .patch(`/restaurants/${restaurantId}/orders/${orderId}/status`, body)
-      .then(() => fetchOrders())
-      .catch((err) => {
-        if (err.response?.status === 409) {
-          fetchOrders();
-          setError('Order was already updated by another user');
-        } else {
-          setError(err.response?.data?.error || 'Update failed');
-        }
-      });
-  };
+const updateStatus = (orderId, status, version) => {
+  setError('');
+
+  const body = { status };
+  if (version != null) body.version = version;
+
+  return axios
+    .patch(`/restaurants/${restaurantId}/orders/${orderId}/status`, body)
+    .then((response) => {
+      return Promise.resolve(fetchOrders()).then(() => response);
+    })
+    .catch((err) => {
+      if (err.response?.status === 409) {
+        fetchOrders();
+        setError('Order was already updated by another user');
+      } else {
+        setError(err.response?.data?.error || 'Update failed');
+      }
+      throw err;
+    });
+};
+
 
   const markWaveDone = (orderId, courseOrder, version) => {
     setError('');

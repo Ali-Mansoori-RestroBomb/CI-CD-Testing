@@ -244,3 +244,27 @@ describe('B3.3 note routing', () => {
     assert.equal(canReceiveNote({ noteTopics: ['stock'] }, ''), false);
   });
 });
+
+describe('B10 trial expiry note scope (#228)', () => {
+  const restaurant = {
+    _id: 'r1',
+    plan: { tier: 'growth', isActive: true },
+  };
+
+  it('allows the owner to receive the Chotu trial expiry note', () => {
+    assert.equal(
+      canRouteNote({ role: 'owner', restaurant, outletId: 'r1', topic: 'chotu_trial' }),
+      true,
+    );
+  });
+
+  it('blocks managers and other staff from receiving the Chotu trial expiry note', () => {
+    for (const role of ['manager', 'supervisor', 'cashier', 'captain', 'kitchen']) {
+      assert.equal(
+        canRouteNote({ role, restaurant, outletId: 'r1', topic: 'chotu_trial' }),
+        false,
+        role,
+      );
+    }
+  });
+});

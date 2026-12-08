@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { NOTE_LANGS } from '../../../models/ChotuNote.js';
-import { NIGHT_QUESTION, renderTemplate, nightBody, nightGentleLine, pickLang } from '../composer/templates.js';
+import { NIGHT_QUESTION, INBOUND_REPLY, renderTemplate, nightBody, nightGentleLine, pickLang } from '../composer/templates.js';
 import { checkDigits } from '../composer/digitGuard.js';
 
 const KINDS = ['morning', 'night', 'monday', 'alert'];
@@ -125,4 +125,23 @@ test('night: the deep link travels inside nightBody and the message is body + ge
     const expected = [body, nightGentleLine({ lang, audience }), NIGHT_QUESTION[audience][lang]].filter(Boolean).join('\n');
     assert.equal(renderTemplate({ kind: 'night', lang, audience, items }), expected);
   }
+});
+
+// B5.2 (#211): the four lines Chotu says back to an inbound reply.
+test('INBOUND_REPLY: every intent in every language, one line, no emoji', () => {
+  for (const intent of ['score', 'stop', 'less', 'help']) {
+    for (const lang of NOTE_LANGS) {
+      const line = INBOUND_REPLY[intent][lang];
+      assert.equal(typeof line, 'string', `${intent}/${lang}`);
+      assert.ok(line.trim().length > 0, `${intent}/${lang} is empty`);
+      assert.ok(!EMOJI.test(line), `${intent}/${lang} has an emoji`);
+      assert.ok(!line.includes('\n'), `${intent}/${lang} is more than one line`);
+    }
+  }
+});
+
+test('the help line names both of the only two preferences inbound can change', () => {
+  assert.match(INBOUND_REPLY.help.hinglish, /1 se 5/);
+  assert.match(INBOUND_REPLY.help.hinglish, /kam/);
+  assert.match(INBOUND_REPLY.help.hinglish, /stop/);
 });

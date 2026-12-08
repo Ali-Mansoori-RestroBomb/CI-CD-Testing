@@ -41,6 +41,8 @@ import { chotuTier } from './tier.js';
 import { localParts } from './clock.js';
 import { effectiveStatus } from './notes.service.js';
 import { noteToItem, buildPeople, buildHistory, firstOutletId } from './deliverPlan.js';
+import { runSources } from './sources/runner.js';
+import { routeForDarkWeek } from './darkWeek.js';
 
 /** B4.1 retakes a claim after 15 min; stop starting sends well before that. */
 export const SEND_BUDGET_MS = 10 * 60e3;
@@ -58,6 +60,7 @@ const DEFAULT_DEPS = Object.freeze({
   clock: () => Date.now(),
   log: console.log,
   refreshReviews: refreshGoogleData,
+  sources: runSources,
 });
 
 /**
@@ -120,7 +123,7 @@ async function managersWithPerms(outletIds) {
  * @returns {Promise<{ failed: Array<{ restaurantId, key, error }>, outcomes: object[] }>}
  */
 export async function deliverSlot({ slot, runs = [], now = new Date() }, deps = {}) {
-  const { send, compose, clock, log, refreshReviews } = { ...DEFAULT_DEPS, ...deps };
+  const { send, compose, clock, log, refreshReviews, sources } = { ...DEFAULT_DEPS, ...deps };
   const start = clock();
   const kind = KIND_OF_SLOT[slot];
   if (!kind) throw new TypeError(`deliverSlot: unknown slot ${JSON.stringify(slot)}`);
@@ -156,6 +159,10 @@ export async function deliverSlot({ slot, runs = [], now = new Date() }, deps = 
   for (const run of runs) {
     const r = run.restaurant;
     try {
+      // B9: the sources write this slot's notes first, so the read below sees
+      // them. A source that throws is logged and skipped inside runSources —
+      // one bad query must not cost the slot its other notes, or the message.
+      await sources({ slot, restaurant: r, businessDay: run.businessDay, tier: chotuTier(r, now), now }, { log });
       if (slot === 'sweep') {
         if (r.settings?.marketing?.googlePlaceId && chotuTier(r, now) === 'full') {
           try {
@@ -287,11 +294,16 @@ export async function deliverSlot({ slot, runs = [], now = new Date() }, deps = 
       if (!composed) { record({ ...base, restaurantId, noteIds: ids, outcome: 'nothing_to_send', reason: 'read_while_composing' }); continue; }
       if (!gate(person, items).ok) { record({ ...base, restaurantId, noteIds: ids, outcome: 'trial_owner_only', reason: 'trial_owner_only' }); continue; }
 
-      const res = await send({
+      // B11 (#229): while the dark week runs, every message goes to the one
+      // number instead, labelled with who it was for. Off, this is a no-op.
+      const res = await send(routeForDarkWeek({
         instanceKey: PLATFORM_INSTANCE_KEY, restaurantId, to: person.phone, kind: 'text',
         payload: { text: composed.text },
         ...(nightPassesQuiet(person, restaurantId) ? { allowQuietHours: true } : {}),
-      });
+      }, {
+        role: person.role,
+        restaurantName: outlets.get(String(restaurantId))?.name,
+      }, { log }));
       const status = ['sent', 'blocked', 'failed'].includes(res?.status) ? res.status : 'failed';
       if (status === 'sent') {
         // The moment it went, not the tick: the gateway's jitter can be 45 s a message.

@@ -72,7 +72,11 @@ export function createChefQueue({ store, now = () => Date.now(), log = console, 
   // one entry that was closed under it. Five is more than any real race needs.
   // `justEnqueued` is the ticket enqueue just inserted: it starting at once is
   // not news to the chef, so it is not announced.
-  async function promoteRaw(restaurantId, chefId, { justEnqueued = null } = {}) {
+  async function promoteRaw(
+  restaurantId,
+  chefId,
+  { justEnqueued = null, promotionReason = null } = {},
+) {
     for (let i = 0; i < 5; i += 1) {
       if (await store.findInProgress(restaurantId, chefId)) return null;
       const next = await store.findFirstWaiting(restaurantId, chefId);
@@ -82,7 +86,15 @@ export function createChefQueue({ store, now = () => Date.now(), log = console, 
       if (res === 'ok') {
         const fresh = justEnqueued
           && next.orderId === justEnqueued.orderId && next.stationName === justEnqueued.stationName;
-        if (!fresh) notify({ ...view(next), restaurantId, chefId, startedAt });
+        if (!fresh) {
+  notify({
+    ...view(next),
+    restaurantId,
+    chefId,
+    startedAt,
+    promotionReason,
+  });
+}
         return next.id;
       }
       if (res === 'taken') return null; // another close won — that is the point of the index
@@ -116,7 +128,8 @@ export function createChefQueue({ store, now = () => Date.now(), log = console, 
     if (!OUTCOMES.has(outcome) || !orderId || !stationName) return false;
     const closed = await store.closeOne({ orderId: String(orderId), stationName }, outcome, new Date(now()));
     if (!closed) return false;
-    await promoteRaw(closed.restaurantId, closed.chefId);
+    await promoteRaw(closed.restaurantId, closed.chefId, {
+  promotionReason: outcome,});
     return true;
   }
 

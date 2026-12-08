@@ -20,6 +20,34 @@ export const NIGHT_QUESTION = Object.freeze({
   }),
 });
 
+/**
+ * B5.2 (#211) — the four things Chotu says back to an inbound reply, and the
+ * only things he says back. One line each: an inbound answer is a moment the
+ * person is holding the phone, and a paragraph there reads as a bot.
+ */
+export const INBOUND_REPLY = Object.freeze({
+  score: Object.freeze({
+    hinglish: 'Likh liya. Shukriya.',
+    en: 'Noted. Thank you.',
+    hi: 'लिख लिया। धन्यवाद।',
+  }),
+  stop: Object.freeze({
+    hinglish: 'Theek hai, ab WhatsApp par nahi bhejunga. Notebook app mein khuli rahegi.',
+    en: "Done, no more WhatsApp messages. The notebook stays open in the app.",
+    hi: 'ठीक है, अब WhatsApp पर नहीं भेजूँगा। नोटबुक ऐप में खुली रहेगी।',
+  }),
+  less: Object.freeze({
+    hinglish: 'Theek hai, ab kam bhejunga — sirf zaroori baatein.',
+    en: 'Done, fewer messages from now on — only what matters.',
+    hi: 'ठीक है, अब कम भेजूँगा — सिर्फ़ ज़रूरी बातें।',
+  }),
+  help: Object.freeze({
+    hinglish: 'Din ka jawab 1 se 5 bhejo. Kam messages ke liye "kam", band karne ke liye "stop".',
+    en: 'Reply 1 to 5 to rate the day. Send "less" for fewer messages, "stop" to stop them.',
+    hi: 'दिन का जवाब 1 से 5 भेजो। कम messages के लिए "कम", बंद करने के लिए "stop"।',
+  }),
+});
+
 const WORDING = Object.freeze({
   hinglish: {
     greeting: (name) => (name ? `Good morning ${name}.` : 'Good morning.'),

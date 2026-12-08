@@ -6,7 +6,6 @@ import { hasPlanFeature } from '../../config/plans.js';
 import BrainTabBar from '../../components/brain/BrainTabBar.jsx';
 import BrainSectionPanel from '../../components/brain/BrainSectionPanel.jsx';
 import BrainUpgradePrompt from '../../components/brain/BrainUpgradePrompt.jsx';
-import BrainAskInline from '../../components/brain/BrainAskInline.jsx';
 import PulsePanelFull from '../../components/brain/PulsePanelFull.jsx';
 import ChurnReportPanel from '../../components/brain/ChurnReportPanel.jsx';
 import MenuDoctorPanel from '../../components/brain/MenuDoctorPanel.jsx';
@@ -18,6 +17,7 @@ import ComplaintPatternsPanel from '../../components/brain/ComplaintPatternsPane
 import RevenueForecastPanel from '../../components/brain/RevenueForecastPanel.jsx';
 import PricingSuggestionsPanel from '../../components/brain/PricingSuggestionsPanel.jsx';
 import InventoryAlertsPanel from '../../components/brain/InventoryAlertsPanel.jsx';
+import { useSearchParams } from 'react-router-dom';
 
 /**
  * Tab registry — each entry drives the tab bar, plan gating, data fetch,
@@ -31,9 +31,6 @@ const TAB_REGISTRY = [
     Panel: PulsePanelFull },
   { id: 'goals', label: 'Goals', group: 'Today', ownerChotuOnly: true,
     desc: 'Create and track up to three Chotu goals.',
-    inline: true },
-  { id: 'ask', label: 'Ask', group: 'Today', feature: 'brainAsk',
-    desc: 'Natural language queries about your restaurant operations.',
     inline: true },
   { id: 'prep', label: 'Prep Sheet', group: 'Today', feature: 'inventory',
     desc: 'AI-predicted prep quantities by time slot for today.',
@@ -79,11 +76,38 @@ const TAB_REGISTRY = [
     Panel: PricingSuggestionsPanel },
 ];
 
-export default function BrainPage() {
+/**
+ * The twelve panels.
+ *
+ * `embedded` renders them WITHOUT the page's own title, for the notebook's
+ * "Gehrai mein" view (B7.1): once Chotu's page is the face, a second "Brain"
+ * heading inside it reads as a different product. Standalone — a store with
+ * `flags.chotuNotes` off, which is every store today — nothing changes.
+ *
+ * `initialTab` lets a caller land on one panel, so the notebook's Goals
+ * section can reach goal editing directly.
+ */
+export default function BrainPage({ embedded = false, initialTab = 'pulse' }) {
   const restaurantId = useAuthStore((s) => s.user?.restaurantId);
   const user = useAuthStore((s) => s.user);
   const [restaurant, setRestaurant] = useState(null);
-  const [activeTab, setActiveTab] = useState('pulse');
+  const [params, setParams] = useSearchParams();
+  const [standaloneTab, setStandaloneTab] = useState(initialTab);
+
+  const activeTab = embedded
+    ? (params.get('tab') || initialTab)
+    : standaloneTab;
+
+  const setActiveTab = useCallback((nextTab) => {
+    if (embedded) {
+      const next = new URLSearchParams(params);
+      next.set('view', 'more');
+      next.set('tab', nextTab);
+      setParams(next);
+    } else {
+      setStandaloneTab(nextTab);
+    }
+  }, [embedded, params, setParams]);
   const [loadingRestaurant, setLoadingRestaurant] = useState(true);
 
   useEffect(() => {
@@ -130,25 +154,29 @@ export default function BrainPage() {
 
   return (
     <div className="flex flex-col h-full">
-      <div className="px-4 pt-4 pb-2 md:px-6">
-        <h1 className="text-xl font-bold text-gray-900">Brain</h1>
-        <p className="text-sm text-gray-500 mt-0.5">AI-powered intelligence for your restaurant</p>
-      </div>
+      {!embedded && (
+        <div className="px-4 pt-4 pb-2 md:px-6">
+          <h1 className="text-xl font-bold text-gray-900">Brain</h1>
+          <p className="text-sm text-gray-500 mt-0.5">AI-powered intelligence for your restaurant</p>
+        </div>
+      )}
 
       <BrainTabBar tabs={tabBarTabs} activeTab={activeTab} onTabChange={setActiveTab} />
 
-      <div className="flex-1 overflow-y-auto p-4 md:p-6">
-        {activeTab === 'goals' && goalsAllowed ? (
-          <ChotuGoalsPanel restaurantId={restaurantId} />
+      <div className={embedded ? 'flex-1 pt-4' : 'flex-1 overflow-y-auto p-4 md:p-6'}>
+        {activeTab === 'goals' ? (
+          goalsAllowed ? (
+            <ChotuGoalsPanel restaurantId={restaurantId} />
+          ) : (
+            <div className="flex items-center justify-center h-32 text-sm text-gray-500">
+              Loading goals...
+            </div>
+          )
         ) : !featureAllowed ? (
           <BrainUpgradePrompt
             featureLabel={activeEntry?.label || activeTab}
             featureDescription={activeEntry?.desc || ''}
           />
-        ) : activeEntry?.inline ? (
-          <div className="h-[calc(100vh-220px)]">
-            <BrainAskInline restaurantId={restaurantId} />
-          </div>
         ) : (
           <BrainSectionPanel
             key={activeTab}

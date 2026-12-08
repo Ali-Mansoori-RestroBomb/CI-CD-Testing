@@ -58,6 +58,62 @@ describe('notes.service', () => {
     assert.deepEqual(notes.map((n) => n.title), ['new', 'old']);
   });
 
+test('getNoteForAsk returns the recipient note with only approved facts', async () => {
+  const n = await ChotuNote.create(base({
+    title: 'Sales insight',
+    source: 'brain-insights',
+    facts: {
+      brainPanel: 'pulse',
+      category: 'sales',
+      value: 1200,
+      secret: 'must not pass',
+      internalObject: { token: 'must not pass' },
+    },
+  }));
+
+  const result = await svc.getNoteForAsk({
+    restaurantId: String(rid),
+    staffId: String(me),
+    noteId: String(n._id),
+  });
+
+  assert.equal(result.id, String(n._id));
+  assert.equal(result.title, 'Sales insight');
+  assert.deepEqual(result.facts, {
+    brainPanel: 'pulse',
+    category: 'sales',
+    value: 1200,
+  });
+  assert.equal('staffId' in result, false);
+  assert.equal('secret' in result.facts, false);
+});
+
+test('getNoteForAsk cannot return another staff member or outlet note', async () => {
+  const staffNote = await ChotuNote.create(base({
+    staffId: other,
+    title: 'Private staff note',
+    facts: { value: 10 },
+  }));
+  const outletNote = await ChotuNote.create(base({
+    restaurantId: otherRid,
+    staffId: other,
+    title: 'Other outlet note',
+    facts: { value: 20 },
+  }));
+
+  assert.equal(await svc.getNoteForAsk({
+    restaurantId: String(rid),
+    staffId: String(me),
+    noteId: String(staffNote._id),
+  }), null);
+
+  assert.equal(await svc.getNoteForAsk({
+    restaurantId: String(rid),
+    staffId: String(me),
+    noteId: String(outletNote._id),
+  }), null);
+});
+
   test('listNotes status=unread includes expired snoozes', async () => {
     const now = new Date();
     await seedAt(T(1), { title: 'u' });

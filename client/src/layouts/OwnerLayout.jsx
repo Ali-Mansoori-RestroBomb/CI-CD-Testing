@@ -92,6 +92,12 @@ const NAV_GROUPS = [
     // same reason Ops carries it: this must never become somebody's home screen.
     { to: '/voice-enroll', label: 'Chotu voice', flag: ['posVoiceBiometric', 'posVoiceSpine'], notLanding: true, roles: ['owner', 'manager', 'supervisor', 'kitchen', 'cashier', 'captain'] },
   ]},
+  // #215: Chotu sits right after Live because that is when you look at him — during
+  // service, not when reviewing the business. Gated on the per-outlet flag, so a
+  // store without Chotu sees no empty section.
+  { section: 'Chotu', links: [
+    { to: '/chotu', label: 'Notebook', flag: 'chotuNotes', roles: ['owner', 'manager'] },
+  ] },
   { section: 'Menu & Spots', cafeSection: 'Menu & Spots', cloudSection: 'Menu', qsrSection: 'Menu & Counter', links: [
     { to: '/menu', label: 'Menu', roles: ['owner', 'manager'] },
     { to: '/menu/upsell', label: 'Waiter upsell', cafeLabel: 'Counter upsell', hideForQsr: true, feature: 'upsell', roles: ['owner', 'manager'] },
@@ -101,7 +107,6 @@ const NAV_GROUPS = [
     { to: '/tables', label: 'Tables', cafeLabel: 'Spots', qsrLabel: 'Counter', hideForCloudKitchen: true, roles: ['owner', 'manager', 'cashier'] },
   ]},
   { section: 'Business', links: [
-    { to: '/brain', label: 'Brain', feature: 'brainAsk', roles: ['owner', 'manager'] },
     { to: '/analytics', label: 'Analytics', feature: 'analytics', roles: ['owner'] },
     { to: '/menu-doctor', label: 'Menu Doctor', feature: 'menuMatrix', roles: ['owner'] },
     { to: '/inventory', label: 'Inventory', feature: 'inventory', roles: ['owner', 'manager', 'cashier'] },
@@ -243,6 +248,11 @@ export function buildSidebarGroups(restaurant, role, permissions) {
       // for one frame before narrowing is exactly what "ships dark" rules out.
       // `flag` may name several per-outlet switches; all of them must be on.
       .filter((l) => !l.flag || [].concat(l.flag).every((f) => !!restaurant?.flags?.[f]))
+      // The inverse: a link that is RETIRED by a flag rather than revealed by
+      // one. Brain is folded into the notebook once Chotu is on (#214) — the
+      // route still resolves and redirects, so no bookmark dies; it just stops
+      // being a second entry in the sidebar competing with Chotu's.
+      .filter((l) => !l.retiredByFlag || !restaurant?.flags?.[l.retiredByFlag])
       .filter((l) => !(isCafe && l.hideForCafe))
       .filter((l) => !(isCloudKitchen && l.hideForCloudKitchen))
       .filter((l) => !(isQsr && l.hideForQsr))

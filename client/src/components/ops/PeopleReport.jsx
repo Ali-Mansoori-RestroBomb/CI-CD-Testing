@@ -104,10 +104,33 @@ function PersonRow({ person, chain, open, onToggle }) {
                 {it.ymd}{it.doneAt ? ` · done ${timeOf(it.doneAt)}` : ''}
               </p>
               {(it.penalty > 0 || it.incentive > 0) && (
-                <p className="mt-1 flex flex-wrap gap-x-3 text-xs">
-                  {it.penalty > 0 && <span className="text-danger-700">Penalty <b>{inr(it.penalty)}</b></span>}
-                  {it.incentive > 0 && <span className="text-success-700">Incentive <b>{inr(it.incentive)}</b></span>}
-                </p>
+                <div className="mt-1 flex flex-wrap gap-x-3 text-xs">
+                  {it.penalty > 0 && (
+                    <span className="text-danger-700">
+                      Penalty <b>{inr(it.penalty)}</b>
+                      {(it.caseAdjustments || [])
+                        .filter((a) => a.effect === 'penalty')
+                        .map((a) => (
+                          <span key={a.caseId} className="ml-1 text-gray-500">
+                            (Case: {a.caseId})
+                          </span>
+                        ))}
+                    </span>
+                  )}
+
+                  {it.incentive > 0 && (
+                    <span className="text-success-700">
+                      Incentive <b>{inr(it.incentive)}</b>
+                      {(it.caseAdjustments || [])
+                        .filter((a) => a.effect === 'incentive')
+                        .map((a) => (
+                          <span key={a.caseId} className="ml-1 text-gray-500">
+                            (Case: {a.caseId})
+                          </span>
+                        ))}
+                    </span>
+                  )}
+                </div>
               )}
               {it.photoUrls?.length > 0 && (
                 <div className="mt-2 flex flex-wrap gap-2">

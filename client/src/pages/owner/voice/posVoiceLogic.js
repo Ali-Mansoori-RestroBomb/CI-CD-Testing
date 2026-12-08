@@ -119,18 +119,72 @@ export function numberFromSpeech(transcript) {
 /** → { wake, rest } — rest is the transcript after the wake word (for wake-only detection). */
 const isWakeTok = (t) => WAKE_WORDS.has(t) || WAKE_FOLDS.has(foldToken(t));
 
-export function detectWake(transcript) {
-  const toks = norm(transcript).split(' ').filter(Boolean);
-  const scan = Math.min(3, toks.length);
-  for (let i = 0; i < scan; i++) {
-    if (isWakeTok(toks[i])) {
-      // Consume the whole leading wake run ("suno chotu" → strip both).
-      let j = i + 1;
-      while (j < toks.length && isWakeTok(toks[j])) j += 1;
-      return { wake: true, rest: toks.slice(j).join(' ') };
+export function detectWake(transcript, customWakePhrase = '') {
+  const text = norm(transcript);
+  const toks = text.split(' ').filter(Boolean);
+
+  // Recognize the custom phrase before generic Chotu wake tokens.
+  const custom = norm(customWakePhrase);
+  if (custom) {
+    const phraseTokens = custom.split(' ').filter(Boolean);
+    const phraseLength = phraseTokens.length;
+
+    // Allow natural ways of addressing the assistant.
+    const allowedPrefixes = new Set([
+      'suno',
+      'suniye',
+      'hey',
+      'hello',
+      'hi',
+      'ok',
+      'okay',
+      'please',
+      'zara',
+    ]);
+
+    for (let i = 0; i <= Math.min(2, toks.length - phraseLength); i++) {
+      const prefixes = toks.slice(0, i);
+
+      if (!prefixes.every((word) => allowedPrefixes.has(word))) {
+        continue;
+      }
+
+      const candidate = toks.slice(i, i + phraseLength);
+
+      if (candidate.join(' ') === custom) {
+        return {
+          wake: true,
+          rest: toks.slice(i + phraseLength).join(' '),
+          matchedPhrase: custom,
+        };
+      }
     }
   }
-  return { wake: false, rest: toks.join(' ') };
+
+  // Preserve existing Chotu wake-word behaviour.
+  const scan = Math.min(3, toks.length);
+
+  for (let i = 0; i < scan; i++) {
+    if (isWakeTok(toks[i])) {
+      let j = i + 1;
+
+      while (j < toks.length && isWakeTok(toks[j])) {
+        j += 1;
+      }
+
+      return {
+        wake: true,
+        rest: toks.slice(j).join(' '),
+        matchedPhrase: toks.slice(i, j).join(' '),
+      };
+    }
+  }
+
+  return {
+    wake: false,
+    rest: text,
+    matchedPhrase: '',
+  };
 }
 
 // Hindi portion words → variant-label words ("aadha kar do" answers a Half/Full ask).

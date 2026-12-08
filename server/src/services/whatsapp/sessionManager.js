@@ -4,6 +4,7 @@ import { makeWASocket, DisconnectReason, fetchLatestBaileysVersion } from '@whis
 import WhatsappInstance from '../../models/WhatsappInstance.js';
 import { useMongoAuthState, clearMongoAuthState } from './mongoAuthState.js';
 import { OWNER_TOKEN, HEARTBEAT_MS, acquireInstanceLease, renewLeases, releaseInstanceLease } from './instanceLock.js';
+import { readUpsert } from './inbound.js';
 
 // Reconnect circuit-breaker: reconnect-storming (especially on conflict/replaced) is exactly
 // the abnormal behavior WhatsApp temp-bans numbers for — so back off exponentially and, after
@@ -142,6 +143,14 @@ export class SessionManager extends EventEmitter {
     await this._setStatus(instanceKey, 'connecting');
 
     sock.ev.on('creds.update', () => { saveCreds().catch(() => {}); });
+    // Inbound (B5.1, #210). The manager only READS the envelope and re-emits;
+    // what a reply means belongs to Chotu, not to the socket layer (C8).
+    sock.ev.on('messages.upsert', (upsert) => {
+      if (this.sockets.get(instanceKey) !== sock) return; // a replaced socket's late events
+      let messages = [];
+      try { messages = readUpsert(upsert); } catch { return; }
+      for (const m of messages) this.emit('inbound', { instanceKey, message: m });
+    });
     sock.ev.on('connection.update', async (u) => {
       // Ignore events from a socket that's already been replaced for this key.
       if (this.sockets.get(instanceKey) !== sock) return;

@@ -153,17 +153,98 @@ export default function KitchenDisplay() {
   const onAdvance = useCallback((orderId, nextStatus) => {
     updateStatus(orderId, nextStatus);
   }, [updateStatus]);
-
   // flags.posVoiceSpine is the master switch: off means no voice on this screen either.
-  const voiceEnabled = smartMode && !!restaurant?.settings?.kds?.voice?.enabled && restaurant?.flags?.posVoiceSpine === true;
-  const onVoiceCommand = useCallback(() => {
-  // Voice command status changes are handled by the backend dialog runner.
-  // The frontend must not independently update a ticket based on isNext.
-}, []);
-  const { voiceOn, muted, lastHeard, toggleMute, start } = useKdsVoice({
+  const voiceEnabled =
+    smartMode &&
+    !!restaurant?.settings?.kds?.voice?.enabled &&
+    restaurant?.flags?.posVoiceSpine === true;
+
+  // Prevent duplicate voice actions while a request is pending.
+  const voiceActionInFlightRef = useRef(false);
+  const lastVoiceDoneTicketRef = useRef(null);
+  const announceNextTicketRef = useRef(null);
+  const announceTicketRef = useRef(null);
+  const onVoiceCommand = useCallback(async (intent) => {
+    if (voiceActionInFlightRef.current) return;
+
+    if (!['done', 'hold', 'skip', 'next', 'repeat'].includes(intent)) return;
+
+    voiceActionInFlightRef.current = true;
+
+    try {
+      if (intent === 'next' || intent === 'repeat') {
+        await announceNextTicketRef.current?.();
+        return;
+      }
+      if (intent === 'hold') {
+  await axios.post(
+    `/restaurants/${restaurantId}/orders/kitchen/voice-action`,
+    { action: 'pause' }
+  );
+  return;
+}
+
+if (intent === 'skip') {
+  const { data } = await axios.post(
+    `/restaurants/${restaurantId}/orders/kitchen/voice-action`,
+    { action: 'skip' }
+  );
+
+  const promotedOrderId = data?.queue?.inProgress?.orderId;
+
+  if (promotedOrderId) {
+    await announceTicketRef.current?.(promotedOrderId);
+  }
+
+  return;
+}
+
+      const { data } = await axios.post(
+        `/restaurants/${restaurantId}/orders/kitchen/voice-action`,
+        { action: 'done' }
+      );
+
+      const completedTicket = data?.completedTicket;
+
+      if (!completedTicket?.orderId) {
+        throw new Error('No active kitchen ticket was completed.');
+      }
+
+      const ticketId = String(completedTicket.orderId);
+
+      if (lastVoiceDoneTicketRef.current === ticketId) return;
+
+      lastVoiceDoneTicketRef.current = ticketId;
+
+      try {
+        await updateStatus(ticketId, 'ready');
+      } catch (error) {
+        lastVoiceDoneTicketRef.current = null;
+        throw error;
+      }
+  } catch (error) {
+      setError(
+        error.response?.data?.error ||
+        'Could not process the kitchen voice command.'
+      );
+    } finally {
+      voiceActionInFlightRef.current = false;
+    }
+  }, [restaurantId, plan, updateStatus, setError]);
+
+  const {
+  voiceOn,
+  muted,
+  lastHeard,
+  toggleMute,
+  start,
+  announceNextTicket,
+  announceTicket,
+} = useKdsVoice({
     restaurantId, plan, enabled: voiceEnabled, socket, onCommand: onVoiceCommand,
   });
-
+  announceNextTicketRef.current = announceNextTicket;
+  announceTicketRef.current = announceTicket;
   const { pendingOrder, secondsRemaining, dismiss } = useAggregatorRing({ screen: 'kds' });
   const ringOverlay = (
     <>

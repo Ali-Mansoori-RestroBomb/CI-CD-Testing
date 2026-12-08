@@ -14,6 +14,7 @@ import Input from '../../components/ui/Input.jsx';
 import Alert from '../../components/ui/Alert.jsx';
 import Badge from '../../components/ui/Badge.jsx';
 import PageHeader from '../../components/ui/PageHeader.jsx';
+import ChotuStrip from '../../components/chotu/ChotuStrip.jsx';
 import EmptyState from '../../components/ui/EmptyState.jsx';
 import { SkeletonCard } from '../../components/ui/Skeleton.jsx';
 import { IconClock, IconQr } from '../../components/icons/index.jsx';
@@ -142,6 +143,8 @@ export default function WaitlistPage() {
           </>
         }
       />
+
+      <ChotuStrip screen="tables" />
 
       {error && <Alert variant="error" className="mb-4" onClose={() => setError('')}>{error}</Alert>}
 

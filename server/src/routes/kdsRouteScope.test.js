@@ -254,6 +254,15 @@ describe('KDS device route scope', () => {
     assertRefused(res, 'GET /orders/kitchen/queues');
   });
 
+  test("the board cannot invoke kitchen voice actions", async () => {
+    const res = await auth(
+      request(app)
+        .post(`/api/v1/restaurants/${restaurant._id}/orders/kitchen/voice-action`)
+        .send({ action: 'skip' })
+    );
+    assertRefused(res, 'POST /orders/kitchen/voice-action');
+  });
+
   test('the board cannot change settings', async () => {
     const res = await auth(request(app).patch('/api/v1/restaurants/me').send({ name: 'Pwned' }));
     assertRefused(res, 'PATCH /restaurants/me');

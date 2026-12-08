@@ -13,7 +13,25 @@ const SUGGESTED_QUESTIONS = [
   'Show me my peak hours',
 ];
 
-export default function BrainAskInline({ restaurantId }) {
+/**
+ * `screen` (B6.2, #213) is where the question was asked from — the follower's
+ * mini chat passes the current path.
+ *
+ * What it does today, precisely: it gives that screen its OWN conversation, by
+ * keying the session on it. Ask something on Reports and follow up there and
+ * the thread holds; walk to Menu and you start a fresh one instead of
+ * continuing a conversation about numbers.
+ *
+ * What it does NOT do: tell the model which screen you are standing on. That
+ * needs a field on POST /brain/ask and a matching one in the Python agent, and
+ * neither exists yet. The separation is real; the awareness is not.
+ */
+export default function BrainAskInline({
+  restaurantId,
+  screen = null,
+  noteId = null,
+  notebookContext = null,
+}) {
   const { streamAsk, confirmAction, abort } = useAskStream(restaurantId);
   const [input, setInput] = useState('');
   const [streaming, setStreaming] = useState(false);
@@ -21,10 +39,19 @@ export default function BrainAskInline({ restaurantId }) {
   const [pending, setPending] = useState(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
 
+  /**
+   * One id for the ask AND its confirmation. They must match: a confirm sent
+   * to a different session than the question it answers finds no pending
+   * action, and a write the owner approved would quietly do nothing.
+   */
+  const sessionId = screen ? `${SESSION_ID}:${screen}` : SESSION_ID;
+
   const historyRef = useRef([]);
   const [messages, setMessages] = useState([]);
   const streamTextRef = useRef('');
   const scrollRef = useRef(null);
+  const inputRef = useRef(null);
+  const previousNoteIdRef = useRef(noteId);
 
   const pushUser = useCallback((text) => {
     historyRef.current = [...historyRef.current, { role: 'user', content: text }];
@@ -93,7 +120,9 @@ export default function BrainAskInline({ restaurantId }) {
         await streamAsk({
           question: text,
           conversationHistory: historyRef.current.slice(0, -1),
-          sessionId: SESSION_ID,
+          sessionId,
+          noteId,
+          notebookContext,
           onSse: (ev) => {
             if (ev.type === 'token' && ev.data?.text) {
               appendStreamChar(ev.data.text);
@@ -141,7 +170,7 @@ export default function BrainAskInline({ restaurantId }) {
         setStreaming(false);
       }
     },
-    [streaming, streamAsk, pushUser, appendStreamChar, finalizeAssistant]
+  [streaming, streamAsk, pushUser, appendStreamChar, finalizeAssistant, noteId, notebookContext]
   );
 
   // Cleanup on unmount
@@ -155,6 +184,15 @@ export default function BrainAskInline({ restaurantId }) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
   }, [messages, streaming]);
+
+// Focus Ask when a Notebook note is selected.
+useEffect(() => {
+  if (noteId && noteId !== previousNoteIdRef.current) {
+    inputRef.current?.focus();
+  }
+
+  previousNoteIdRef.current = noteId;
+}, [noteId]);
 
   const onSubmit = (e) => {
     e.preventDefault();
@@ -173,7 +211,7 @@ export default function BrainAskInline({ restaurantId }) {
         actionId: pending.id,
         tool: pending.tool,
         params: pending.params,
-        sessionId: SESSION_ID,
+        sessionId,
       });
       setPending(null);
       const ok = data?.success !== false && data?.result?.success !== false;
@@ -228,7 +266,14 @@ export default function BrainAskInline({ restaurantId }) {
             Clear
           </button>
         )}
-      </div>
+            </div>
+
+      {/* Show which Notebook note is selected for Ask */}
+      {noteId && (
+        <div className="mb-3 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-800">
+          Asking about a selected Notebook note. Its context will be included with your next question.
+        </div>
+      )}
 
       {/* Scrollable message area */}
       <div
@@ -304,6 +349,7 @@ export default function BrainAskInline({ restaurantId }) {
       >
         <div className="flex items-end gap-2 rounded-2xl border border-zinc-200/90 bg-zinc-50/80 p-1.5 pl-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.6)] focus-within:border-zinc-300 focus-within:bg-white focus-within:ring-2 focus-within:ring-zinc-900/5">
           <input
+            ref={inputRef}
             type="text"
             value={input}
             onChange={(e) => setInput(e.target.value)}

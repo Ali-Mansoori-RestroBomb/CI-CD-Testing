@@ -2,6 +2,9 @@ import { NOTE_STATUSES, NOTE_LANGS } from '../models/ChotuNote.js';
 import ChotuPrefs, { PREF_VOLUMES } from '../models/ChotuPrefs.js';
 import * as notes from '../services/chotu/notes.service.js';
 import * as goals from '../services/chotu/goals.service.js';
+import { businessDayKey } from '../utils/analyticsPeriod.js';
+import { businessDayOffsetMinutes } from '../utils/operatingHours.js';
+import { isScreen } from '../services/chotu/screens.js';
 
 // Chotu notes. B1.3 adds the notes API here; the tier probe comes first so the
 // client can decide what to render before it asks for anything else.
@@ -42,6 +45,28 @@ export function snooze(req, res, next) {
     return res.status(400).json({ error: 'minutes must be an integer from 15 to 1440' });
   }
   return act(req, res, next, 'snooze', minutes);
+}
+
+/** GET /chotu/days?from&to — the mood calendar's window (B7.1). */
+export async function getDays(req, res, next) {
+  try {
+    const restaurant = req.chotuRestaurant;
+    const tz = restaurant?.settings?.timezone || 'Asia/Kolkata';
+    const today = businessDayKey(new Date(), tz, businessDayOffsetMinutes(restaurant));
+    const win = notes.dayWindow({ from: req.query.from, to: req.query.to, today });
+    if (win.error) return res.status(400).json({ error: win.error });
+    const days = await notes.listDays({ restaurant, staffId: req.user.id, from: win.from, to: win.to });
+    res.json({ from: win.from, to: win.to, days });
+  } catch (err) { next(err); }
+}
+
+/** GET /chotu/strip?screen= — one screen's strip and its marks (B8.1). */
+export async function getStrip(req, res, next) {
+  try {
+    const { screen } = req.query;
+    if (!isScreen(screen)) return res.status(400).json({ error: 'Unknown screen' });
+    res.json(await notes.buildStrip({ ...who(req), screen }));
+  } catch (err) { next(err); }
 }
 
 /** GET /chotu/today — one payload for the notebook. */

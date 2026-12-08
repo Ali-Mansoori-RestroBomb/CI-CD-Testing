@@ -66,15 +66,98 @@ test('penalties/incentives sum APPLIED cases with evidence in range; unsettled i
   assert.equal(p.items[0].caseIds.length, 6 - 1); // all cases whose evidence names this outcome
 });
 
-test('CSV: header, comma escaped, formula-injection guarded', () => {
+test('applied case amount is attributed once to latest in-range evidence date', () => {
+  const oct20 = out({ _id: 'o20', ymd: '2026-10-20', label: 'First evidence' });
+  const oct22 = out({ _id: 'o22', ymd: '2026-10-22', label: 'Latest in range' });
+
+  const cases = [
+    {
+      _id: 'case-boundary',
+      staffId: 's1',
+      effect: 'penalty',
+      status: 'applied',
+      amount: 300,
+      evidence: [
+        { outcomeId: 'o25', ymd: '2026-10-25' },
+        { outcomeId: 'o20', ymd: '2026-10-20' },
+      ],
+    },
+    {
+      _id: 'case-incentive',
+      staffId: 's1',
+      effect: 'incentive',
+      status: 'applied',
+      amount: 75,
+      evidence: [
+        { outcomeId: 'o20', ymd: '2026-10-20' },
+        { outcomeId: 'o22', ymd: '2026-10-22' },
+      ],
+    },
+  ];
+
   const rep = buildPeopleReport({
-    outcomes: [out({ label: 'Wipe, then "mop"', staffName: '=cmd()', outcome: 'late', doneAt: new Date('2026-10-20T10:00:00Z') })],
-    cases: [], adjustments: [],
+    outcomes: [oct20, oct22],
+    cases,
+    adjustments: [],
+    range: { from: '2026-10-17', to: '2026-10-23' },
   });
+
+  const p = rep.people[0];
+  const first = p.items.find((i) => i.ymd === '2026-10-20');
+  const latest = p.items.find((i) => i.ymd === '2026-10-22');
+
+  assert.equal(p.penalties, 300);
+  assert.equal(p.incentives, 75);
+  assert.equal(first.penalty, 300);
+  assert.equal(first.incentive, 0);
+  assert.equal(latest.penalty, 0);
+  assert.equal(latest.incentive, 75);
+
+  assert.deepEqual(first.caseAdjustments, [
+    { caseId: 'case-boundary', effect: 'penalty', amount: 300 },
+  ]);
+  assert.deepEqual(latest.caseAdjustments, [
+    { caseId: 'case-incentive', effect: 'incentive', amount: 75 },
+  ]);
+
+  assert.equal(p.items.reduce((sum, i) => sum + i.penalty, 0), p.penalties);
+  assert.equal(p.items.reduce((sum, i) => sum + i.incentive, 0), p.incentives);
+});
+
+
+test('CSV: exports attributed case ID and amount, escapes commas, guards formulas', () => {
+  const csvOutcome = out({
+    _id: 'csv-outcome',
+    label: 'Wipe, then "mop"',
+    staffName: '=cmd()',
+    outcome: 'late',
+    doneAt: new Date('2026-10-20T10:00:00Z'),
+  });
+
+  const rep = buildPeopleReport({
+    outcomes: [csvOutcome],
+    cases: [{
+      _id: 'csv-case',
+      staffId: 's1',
+      effect: 'penalty',
+      status: 'applied',
+      amount: 50,
+      evidence: [{ outcomeId: 'csv-outcome', ymd: '2026-10-20' }],
+    }],
+    adjustments: [],
+  });
+
   rep.people[0].branchName = 'Main';
   const rows = peopleCsvRows(rep);
-  assert.deepEqual(rows[0], ['Date', 'Branch', 'Person', 'Role', 'Item', 'Outcome', 'Done at', 'Penalty ₹', 'Incentive ₹']);
+
+  assert.deepEqual(rows[0], [
+    'Date', 'Branch', 'Person', 'Role', 'Item', 'Outcome',
+    'Done at', 'Case ID', 'Penalty ₹', 'Incentive ₹',
+  ]);
   assert.equal(rows[1][1], 'Main');
   assert.equal(rows[1][4], 'Wipe, then "mop"');
   assert.equal(rows[1][2], "'=cmd()");
+  assert.equal(rows[1][7], 'csv-case');
+  assert.equal(rows[1][8], '50');
+  assert.equal(rows[1][9], '');
 });

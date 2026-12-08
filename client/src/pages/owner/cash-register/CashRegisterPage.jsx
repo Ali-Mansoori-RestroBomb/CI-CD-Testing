@@ -4,6 +4,7 @@ import { useSocket } from '../../../hooks/useSocket.js';
 import { useRestaurant } from '../../../context/RestaurantContext.jsx';
 import { hasPlanFeature } from '../../../config/plans.js';
 import PageHeader from '../../../components/ui/PageHeader.jsx';
+import ChotuStrip from '../../../components/chotu/ChotuStrip.jsx';
 import DailyReport from './DailyReport.jsx';
 import Card from '../../../components/ui/Card.jsx';
 import Button from '../../../components/ui/Button.jsx';
@@ -123,6 +124,7 @@ export default function CashRegisterPage() {
         description="Open the drawer, run the day, count & close"
         actions={<Button variant="secondary" onClick={() => setShowReport(true)}>Daily report</Button>}
       />
+      <ChotuStrip screen="cash" />
       {error && <Alert variant="danger" className="mb-4">{error}</Alert>}
       {autoClosedNotice && (
         <Alert variant="info" className="mb-4">

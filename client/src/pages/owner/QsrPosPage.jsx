@@ -922,12 +922,25 @@ if (!action.then) {
 
 
 
+    // Custom wake phrase configuration for Fast POS demo
+  const customWake = restaurant?.settings?.customWakeWord || {};
+  const customWakeEnabled =
+    !!customWake.enabled && !!customWake.phrase?.trim();
+
   const { voiceOn, muted, lastHeard, toggleMute, start: startVoice } = useSlingPosVoice({
     restaurantId,
     enabled: !!voiceEnabled,
     onAction: handleVoiceAction,
     autoStart: false,
-    createWakeEngine: wakeEngineFor(resolveWakeConfig(restaurant, import.meta.env)),
+
+    // Use transcript detection for the custom phrase.
+    // The existing ONNX model continues to handle Chotu by default.
+    customWakePhrase: customWakeEnabled ? customWake.phrase : '',
+
+    createWakeEngine: customWakeEnabled
+      ? undefined
+      : wakeEngineFor(resolveWakeConfig(restaurant, import.meta.env)),
+
     ...(serverDraftOn(restaurant) ? { postUtterance: postTurn } : {}),
   });
 

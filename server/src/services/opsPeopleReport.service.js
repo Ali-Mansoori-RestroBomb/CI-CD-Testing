@@ -63,20 +63,38 @@ export function buildPeopleReport({ outcomes = [], cases = [], adjustments = [],
     });
   }
 
-  // Applied money: person totals by the range rule; per-row figure goes on the
-  // case's LAST evidence line (the one that tripped it) so a case never counts twice.
+    // Applied money: include a case once when any evidence is in range, and
+  // attribute its full amount to the latest in-range evidence date.
   for (const c of cases) {
     if (c.status !== 'applied') continue;
     const p = byStaff.get(sid(c.staffId));
     if (!p) continue;
-    const ev = c.evidence || [];
-    if (!ev.some((e) => inRange(e.ymd))) continue;
+
+    const inRangeEvidence = (c.evidence || [])
+      .filter((e) => inRange(e.ymd))
+      .sort((a, b) => String(a.ymd).localeCompare(String(b.ymd))
+        || String(sid(a.outcomeId) ?? '').localeCompare(String(sid(b.outcomeId) ?? '')));
+    if (!inRangeEvidence.length) continue;
+
     const amt = caseAmount(c);
-    const field = c.effect === 'incentive' ? 'incentives' : 'penalties';
-    p[field] = money(p[field] + amt);
-    const last = sid(ev[ev.length - 1]?.outcomeId);
-    const item = p.items.find((i) => i._id === last);
-    if (item) item[c.effect === 'incentive' ? 'incentive' : 'penalty'] = money(item[c.effect === 'incentive' ? 'incentive' : 'penalty'] + amt);
+    const isIncentive = c.effect === 'incentive';
+
+    const attributedOutcomeId = sid(inRangeEvidence[inRangeEvidence.length - 1].outcomeId);
+    const item = p.items.find((i) => i._id === attributedOutcomeId);
+
+    if (item) {
+      const field = isIncentive ? 'incentives' : 'penalties';
+      p[field] = money(p[field] + amt);
+
+      const amountField = isIncentive ? 'incentive' : 'penalty';
+      item[amountField] = money(item[amountField] + amt);
+      item.caseAdjustments ||= [];
+      item.caseAdjustments.push({
+        caseId: sid(c._id),
+        effect: amountField,
+        amount: amt,
+      });
+    }
   }
 
   for (const a of adjustments) {
@@ -97,7 +115,7 @@ export function buildPeopleReport({ outcomes = [], cases = [], adjustments = [],
 /** User-entered text starting with = + - @ would run as a formula in Excel/Sheets. */
 const guard = (v) => (typeof v === 'string' && /^[=+\-@\t\r]/.test(v) ? `'${v}` : v);
 
-export const PEOPLE_CSV_HEADER = ['Date', 'Branch', 'Person', 'Role', 'Item', 'Outcome', 'Done at', 'Penalty ₹', 'Incentive ₹'];
+export const PEOPLE_CSV_HEADER = ['Date', 'Branch', 'Person', 'Role', 'Item', 'Outcome', 'Done at', 'Case ID', 'Penalty ₹', 'Incentive ₹'];
 
 /** One line per person per item per day. Cells are guarded, not yet CSV-escaped (see toCsv). */
 export function peopleCsvRows(report) {
@@ -107,6 +125,7 @@ export function peopleCsvRows(report) {
       rows.push([
         i.ymd, guard(p.branchName ?? ''), guard(p.name ?? ''), guard(p.role ?? ''), guard(i.label ?? ''), i.outcome,
         i.doneAt ? new Date(i.doneAt).toISOString() : '',
+        guard((i.caseAdjustments || []).map((a) => a.caseId).filter(Boolean).join('; ')),
         i.penalty || '', i.incentive || '',
       ].map((c) => (c === '' || c == null ? '' : String(c))));
     }

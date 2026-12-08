@@ -6,8 +6,8 @@ import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import request from 'supertest';
 
-describe('GET /restaurants/:rid/orders/kitchen/queues', () => {
-  let mongod, app, Restaurant, Session, ChefQueueEntry, signToken, getChefQueue, __resetChefQueue;
+describe('kitchen queue routes', () => {
+  let mongod, app, Restaurant, Staff, Session, ChefQueueEntry, signToken, getChefQueue, __resetChefQueue;
   let restaurant, token;
 
   async function issueOwnerToken(r) {
@@ -16,12 +16,39 @@ describe('GET /restaurants/:rid/orders/kitchen/queues', () => {
     return jwt;
   }
 
+  async function issueKitchenToken(r) {
+    const staff = await Staff.create({
+      restaurantId: r._id,
+      email: `kitchen-${Math.random().toString(36).slice(2)}@x.com`,
+      passwordHash: 'unused',
+      name: 'Raju',
+      role: 'kitchen',
+    });
+
+    const jwt = signToken({
+      id: String(staff._id),
+      role: 'kitchen',
+      restaurantId: String(r._id),
+      email: staff.email,
+    });
+
+    await Session.create({
+      userId: staff._id,
+      userModel: 'Staff',
+      restaurantId: r._id,
+      tokenHash: crypto.createHash('sha256').update(jwt).digest('hex'),
+    });
+
+    return { jwt, chefId: staff._id };
+  }
+
   before(async () => {
     process.env.PAYMENT_ENCRYPTION_KEY = 'a'.repeat(64);
     process.env.JWT_SECRET = 'x'.repeat(40);
     mongod = await MongoMemoryServer.create({ instance: { launchTimeout: 60000 } });
     await mongoose.connect(mongod.getUri());
     Restaurant = (await import('../models/Restaurant.js')).default;
+    Staff = (await import('../models/Staff.js')).default;
     Session = (await import('../models/Session.js')).default;
     ChefQueueEntry = (await import('../models/ChefQueueEntry.js')).default;
     ({ signToken } = await import('../services/auth.service.js'));
@@ -43,7 +70,14 @@ describe('GET /restaurants/:rid/orders/kitchen/queues', () => {
     token = await issueOwnerToken(restaurant);
   });
 
-  const get = (path) => request(app).get(path).set('Authorization', `Bearer ${token}`);
+    const get = (path) => request(app).get(path).set('Authorization', `Bearer ${token}`);
+
+  const post = (path, jwt, body) =>
+    request(app)
+      .post(path)
+      .set('Authorization', `Bearer ${jwt}`)
+      .send(body);
+
   const url = (rid = restaurant._id) => `/api/v1/restaurants/${rid}/orders/kitchen/queues`;
 
   test('shows each chef with what is in progress and what is waiting, by name', async () => {
@@ -93,8 +127,158 @@ describe('GET /restaurants/:rid/orders/kitchen/queues', () => {
     assert.equal(res.status, 403);
   });
 
-  test('no token, no queues', async () => {
+    test('no token, no queues', async () => {
     const res = await request(app).get(url());
     assert.equal(res.status, 401);
+  });
+
+  test('skip closes only the current chef ticket and promotes their next ticket', async () => {
+    const { jwt, chefId } = await issueKitchenToken(restaurant);
+
+    const otherChefId = new mongoose.Types.ObjectId();
+
+    const currentOrderId = new mongoose.Types.ObjectId();
+    const nextOrderId = new mongoose.Types.ObjectId();
+    const otherOrderId = new mongoose.Types.ObjectId();
+
+    const q = getChefQueue();
+
+    // Two tickets for the authenticated chef.
+    await q.enqueue({
+      restaurantId: restaurant._id,
+      chefId,
+      orderId: currentOrderId,
+      stationName: 'Tandoor',
+      items: [{ name: 'Naan', qty: 2 }],
+      label: 'Table 1',
+    });
+
+    await q.enqueue({
+      restaurantId: restaurant._id,
+      chefId,
+      orderId: nextOrderId,
+      stationName: 'Tandoor',
+      items: [{ name: 'Roti', qty: 2 }],
+      label: 'Table 2',
+    });
+
+    // A separate chef must remain unaffected.
+    await q.enqueue({
+      restaurantId: restaurant._id,
+      chefId: otherChefId,
+      orderId: otherOrderId,
+      stationName: 'Grill',
+      items: [{ name: 'Paneer Tikka', qty: 1 }],
+      label: 'Table 3',
+    });
+
+    const res = await post(url().replace('/queues', '/voice-action'), jwt, {
+      action: 'skip',
+    });
+
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(res.body.success, true);
+    assert.equal(res.body.action, 'skip');
+
+    // The API must return the promoted ticket for Chotu to announce.
+    assert.equal(
+      String(res.body.queue.inProgress.orderId),
+      String(nextOrderId),
+    );
+
+    // Verify the actual database states.
+    const [skipped, promoted, other] = await Promise.all([
+      ChefQueueEntry.findOne({ restaurantId: restaurant._id, chefId, orderId: currentOrderId }),
+      ChefQueueEntry.findOne({ restaurantId: restaurant._id, chefId, orderId: nextOrderId }),
+      ChefQueueEntry.findOne({ restaurantId: restaurant._id, chefId: otherChefId, orderId: otherOrderId }),
+    ]);
+
+    assert.equal(skipped.state, 'skipped');
+    assert.equal(promoted.state, 'in_progress');
+    assert.equal(other.state, 'in_progress');
+  });
+
+  test('done closes only the current chef ticket and promotes their next ticket', async () => {
+    const { jwt, chefId } = await issueKitchenToken(restaurant);
+
+    const otherChefId = new mongoose.Types.ObjectId();
+
+    const currentOrderId = new mongoose.Types.ObjectId();
+    const nextOrderId = new mongoose.Types.ObjectId();
+
+    const q = getChefQueue();
+
+    // Current active ticket for the authenticated chef.
+    await q.enqueue({
+      restaurantId: restaurant._id,
+      chefId,
+      orderId: currentOrderId,
+      stationName: 'Tandoor',
+      items: [{ name: 'Naan', qty: 2 }],
+      label: 'Table 1',
+    });
+
+    // Next waiting ticket for the same chef.
+    await q.enqueue({
+      restaurantId: restaurant._id,
+      chefId,
+      orderId: nextOrderId,
+      stationName: 'Tandoor',
+      items: [{ name: 'Roti', qty: 2 }],
+      label: 'Table 2',
+    });
+
+    // Another chef is working on the same order at a different station.
+    await q.enqueue({
+      restaurantId: restaurant._id,
+      chefId: otherChefId,
+      orderId: currentOrderId,
+      stationName: 'Grill',
+      items: [{ name: 'Paneer Tikka', qty: 1 }],
+      label: 'Table 1',
+    });
+
+    const res = await post(url().replace('/queues', '/voice-action'), jwt, {
+      action: 'done',
+    });
+
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.equal(res.body.success, true);
+    assert.equal(res.body.action, 'done');
+
+    // The API must identify the exact ticket that was completed.
+    assert.equal(
+      String(res.body.completedTicket.orderId),
+      String(currentOrderId),
+    );
+
+    // The next waiting ticket must become active for this chef.
+    assert.equal(
+      String(res.body.queue.inProgress.orderId),
+      String(nextOrderId),
+    );
+
+    // Verify the actual database states.
+    const [completed, promoted, otherChefTicket] = await Promise.all([
+      ChefQueueEntry.findOne({
+        restaurantId: restaurant._id,
+        chefId,
+        orderId: currentOrderId,
+      }),
+      ChefQueueEntry.findOne({
+        restaurantId: restaurant._id,
+        chefId,
+        orderId: nextOrderId,
+      }),
+      ChefQueueEntry.findOne({
+        restaurantId: restaurant._id,
+        chefId: otherChefId,
+        orderId: currentOrderId,
+      }),
+    ]);
+
+    assert.equal(completed.state, 'done');
+    assert.equal(promoted.state, 'in_progress');
+    assert.equal(otherChefTicket.state, 'in_progress');
   });
 });

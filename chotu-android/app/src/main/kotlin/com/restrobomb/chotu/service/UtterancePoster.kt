@@ -19,7 +19,7 @@ sealed class TurnResult {
         val guestWindowClosed: Boolean = false,
     ) : TurnResult()
 
-    /** This store does not use the server draft: fall back to the utterance route. */
+    /** This store does not use the server draft. The legacy utterance route is not used. */
     object DraftOff : TurnResult()
 
     /** flags.posVoiceSpine is off: no voice at all for this store. */
@@ -35,7 +35,9 @@ fun turnResultOf(status: Int, body: String?): TurnResult {
     if (status in 200..299) {
         if (json == null) return TurnResult.Failed
         val speak = json.optJSONArray("speak")
-        val whispers = (0 until (speak?.length() ?: 0)).mapNotNull { i -> speak?.optJSONObject(i)?.let(::whisperFrom) }
+        val whispers = (0 until (speak?.length() ?: 0)).mapNotNull { i ->
+            speak?.optJSONObject(i)?.let(::whisperFrom)
+        }
         return TurnResult.Spoken(
             whispers = whispers,
             transcript = json.optString("transcript").takeIf { it.isNotEmpty() && it != "null" },
@@ -50,21 +52,12 @@ fun turnResultOf(status: Int, body: String?): TurnResult {
     }
 }
 
-/** What the server decided the utterance meant. */
-data class VoiceAction(
-    val action: String,
-    val transcript: String? = null,
-    val table: Int? = null,
-    val raw: JSONObject? = null,
-)
-
 /**
- * Posts one captured utterance to the existing POS voice endpoint and returns the
- * action to apply.
+ * Posts native captured audio to the server-owned C1 turn endpoint.
  *
- * Reuses `POST /restaurants/:rid/pos/voice/utterance` — the same endpoint the web
- * client has used since B.1 — so the phone gets the whole grammar, the menu
- * resolution ladder and the LLM fallback for free, with no server work at all.
+ * The server applies the turn and returns the lines for the phone to speak.
+ * Retried once on a dropped link with the SAME turn id, which the server replays
+ * rather than applies: a doubled "punch kar do" must not be two orders.
  */
 class UtterancePoster(
     private val baseUrl: String,
@@ -78,45 +71,15 @@ class UtterancePoster(
     private val restaurantId: String,
     private val timeoutMs: Int = 10_000,
 ) {
-    fun post(pcm: FloatArray): VoiceAction? {
-        val cookie = sessionCookie() ?: run {
-            Log.w(TAG, "not signed in on the dashboard — utterance dropped")
-            return null
-        }
-        val wav = encodeWav(pcm, MODEL_SAMPLE_RATE)
-        val url = URL("$baseUrl/api/v1/restaurants/$restaurantId/pos/voice/utterance")
-        val conn = (url.openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            doOutput = true
-            connectTimeout = timeoutMs
-            readTimeout = timeoutMs
-            setRequestProperty("Content-Type", "audio/wav")
-            setRequestProperty("Cookie", sessionCookieHeader(cookie))
-        }
-        return try {
-            conn.outputStream.use { it.write(wav) }
-            if (conn.responseCode !in 200..299) {
-                Log.w(TAG, "utterance rejected: HTTP ${conn.responseCode}")
-                return null
-            }
-            parse(conn.inputStream.bufferedReader().use { it.readText() })
-        } catch (e: Exception) {
-            // A dropped kitchen wifi must cost one unheard command, not the service.
-            Log.w(TAG, "utterance post failed: ${e.message}")
-            null
-        } finally {
-            conn.disconnect()
-        }
-    }
-
     /**
      * The pocket case (#166, contract C1): send the sound, say what comes back. Nothing
      * here touches the WebView, so it keeps working with the screen locked.
-     *
-     * Retried once on a dropped link with the SAME turn id, which the server replays
-     * rather than applies: a doubled "punch kar do" must not be two orders.
      */
-    fun postTurn(pcm: FloatArray, deviceId: String, turnId: String = java.util.UUID.randomUUID().toString()): TurnResult {
+    fun postTurn(
+        pcm: FloatArray,
+        deviceId: String,
+        turnId: String = java.util.UUID.randomUUID().toString(),
+    ): TurnResult {
         val cookie = sessionCookie() ?: run {
             Log.w(TAG, "not signed in on the dashboard — turn dropped")
             return TurnResult.Failed
@@ -173,7 +136,8 @@ class UtterancePoster(
                 Log.w(TAG, "guest post: HTTP ${conn.responseCode}")
                 return null
             }
-            JSONObject(conn.inputStream.bufferedReader().use { it.readText() }).optBoolean("suggested", false)
+            JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                .optBoolean("suggested", false)
         } catch (e: Exception) {
             Log.w(TAG, "guest post failed: ${e.message}")
             null
@@ -182,21 +146,9 @@ class UtterancePoster(
         }
     }
 
-    private fun parse(body: String): VoiceAction? = try {
-        val json = JSONObject(body)
-        val action = json.optJSONObject("action")
-        VoiceAction(
-            action = action?.optString("action") ?: json.optString("kind", "none"),
-            transcript = json.optString("transcript").takeIf { it.isNotEmpty() },
-            table = action?.optInt("table")?.takeIf { it > 0 },
-            raw = json,
-        )
-    } catch (e: Exception) {
-        Log.w(TAG, "unparseable voice response: ${e.message}")
-        null
+    private companion object {
+        const val TAG = "ChotuPost"
     }
-
-    private companion object { const val TAG = "ChotuPost" }
 }
 
 /** The Cookie header for one utterance post. Pure, so the auth contract is testable. */

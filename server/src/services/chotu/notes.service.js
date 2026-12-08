@@ -7,6 +7,7 @@ import ChotuDay from '../../models/ChotuDay.js';
 import ChotuGoal from '../../models/ChotuGoal.js';
 import { businessDayKey } from '../../utils/analyticsPeriod.js';
 import { businessDayOffsetMinutes } from '../../utils/operatingHours.js';
+import { isScreen, screenOf, topicsFor } from './screens.js';
 
 const oid = (v) => new mongoose.Types.ObjectId(String(v));
 
@@ -76,6 +77,61 @@ export async function listNotes({ restaurantId, staffId, status, topic, before, 
   return { notes, nextBefore };
 }
 
+// Only these source-defined primitive facts may enter an Ask Chotu context.
+const ASK_FACT_KEYS = new Set([
+  'brainPanel', 'category',
+  'target', 'value', 'remaining', 'daysTotal', 'daysElapsed', 'daysLeft',
+  'perDay', 'expected', 'state', 'goalId',
+  'kind', 'name', 'discounted', 'discountTotal', 'bills', 'share',
+  'cancelled', 'removed', 'variance', 'closedByName',
+  'ingredient', 'have', 'par', 'unit',
+  'trialDays', 'trialEndsAt',
+  'walkaways', 'coversLost', 'cost', 'basis', 'avgBill',
+  'avgPartySize', 'quoteErrorMinutes',
+  'streak', 'netSales', 'weekdayMedian', 'over', 'runnerUp',
+]);
+
+function askSafeFacts(facts) {
+  if (!facts || typeof facts !== 'object' || Array.isArray(facts)) return {};
+
+  return Object.fromEntries(
+    Object.entries(facts)
+      .filter(([key]) => ASK_FACT_KEYS.has(key))
+      .filter(([, value]) =>
+        value === null ||
+        typeof value === 'string' ||
+        (typeof value === 'number' && Number.isFinite(value)) ||
+        typeof value === 'boolean' ||
+        value instanceof Date
+      )
+      .map(([key, value]) => [
+        key,
+        value instanceof Date ? value.toISOString()
+          : typeof value === 'string' ? value.slice(0, 200)
+          : value,
+      ])
+  );
+}
+
+/**
+ * Ask-only lookup. A note is available only to its recipient on its outlet.
+ * Unlike the normal Notebook DTO, this returns a curated subset of facts.
+ */
+export async function getNoteForAsk({ restaurantId, staffId, noteId }, now = new Date()) {
+  const note = await ChotuNote.findOne({
+    _id: oid(noteId),
+    restaurantId: oid(restaurantId),
+    staffId: oid(staffId),
+  }).lean();
+
+  if (!note) return null;
+
+  return {
+    ...toNoteDto(note, now),
+    facts: askSafeFacts(note.facts),
+  };
+}
+
 export async function actOnNote({ restaurantId, staffId, noteId, action, minutes }, now = new Date()) {
   const owner = { _id: oid(noteId), restaurantId: oid(restaurantId), staffId: oid(staffId) };
   let set;
@@ -122,4 +178,116 @@ export async function buildToday({ restaurant, staffId, tier }, now = new Date()
       startDay: g.startDay, endDay: g.endDay, progress: g.progress,
     })),
   };
+}
+
+
+/** Most urgent first, then newest. The strip shows exactly one note. */
+const SEVERITY_RANK = Object.freeze({ urgent: 0, attention: 1, info: 2 });
+/** A screen with more unread than this is a backlog; the strip says so and stops counting. */
+export const MAX_STRIP_SCAN = 60;
+
+/**
+ * B8.1 (#217) — one screen's strip and its marks, in one read.
+ *
+ * ONE note, never a list: a strip that stacks is a second inbox, and the
+ * notebook is already the inbox. `more` is how many others are waiting, so the
+ * strip can admit to the queue instead of hiding it.
+ *
+ * `marks` are the same notes seen from the other end: a note that names a row
+ * (`refType` + `refId`) puts a mark on that row, and the mark opens that note.
+ * The strip note itself is included when it names a row — the two are one
+ * note, shown twice (C6).
+ *
+ * Read-only. Nothing here marks anything read: opening a screen is not reading
+ * a note, and a strip that cleared itself on sight would be unreadable.
+ */
+export async function buildStrip({ restaurantId, staffId, screen }, now = new Date()) {
+  if (!isScreen(screen)) throw new Error(`unknown screen: ${screen}`);
+  const topics = topicsFor(screen);
+  const rows = await ChotuNote.find({
+    restaurantId: oid(restaurantId),
+    staffId: oid(staffId),
+    // $and, not a spread: `unreadFilter` is itself an `$or`, and two `$or`
+    // keys in one object literal means the second silently wins — which would
+    // put read and done notes back on the strip.
+    $and: [
+      unreadFilter(now),
+      // A note that named this screen, or one that never named a screen and
+      // whose topic lands here. `screenOf` re-checks both, so a stored screen
+      // we no longer wire cannot slip in through its topic.
+      { $or: [{ screen }, { screen: null, topic: { $in: topics } }, { screen: { $exists: false }, topic: { $in: topics } }] },
+    ],
+  }).sort({ createdAt: -1, _id: -1 }).limit(MAX_STRIP_SCAN).lean();
+
+  const mine = rows.filter((r) => screenOf(r) === screen);
+  const ranked = [...mine].sort((a, b) => {
+    const s = (SEVERITY_RANK[a.severity] ?? 9) - (SEVERITY_RANK[b.severity] ?? 9);
+    return s !== 0 ? s : new Date(b.createdAt) - new Date(a.createdAt);
+  });
+  const top = ranked[0] || null;
+
+  return {
+    screen,
+    note: top ? toNoteDto(top, now) : null,
+    more: Math.max(0, mine.length - 1),
+    // The whole note, not a pointer to one: a mark OPENS its note, and a second
+    // round trip per marked row would make a table of them unusable.
+    marks: mine
+      .filter((n) => n.refType && n.refId)
+      .map((n) => ({ refType: n.refType, refId: String(n.refId), note: toNoteDto(n, now) })),
+  };
+}
+
+/** The calendar never reaches back further than this — months, not years. */
+export const MAX_DAY_WINDOW = 92;
+/** What it asks for when nobody says: five weeks, so a month is always whole on screen. */
+export const DEFAULT_DAY_WINDOW = 35;
+
+const YMD = /^\d{4}-\d{2}-\d{2}$/;
+
+/** A real calendar date in YYYY-MM-DD, not merely the right shape ("2026-13-01" is not). */
+export function isBusinessDay(s) {
+  if (typeof s !== 'string' || !YMD.test(s)) return false;
+  const [y, m, d] = s.split('-').map(Number);
+  return m >= 1 && m <= 12 && d >= 1 && d <= new Date(Date.UTC(y, m, 0)).getUTCDate();
+}
+
+/** Days between two YYYY-MM-DD strings, inclusive of both ends. */
+function spanDays(from, to) {
+  const ms = Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`);
+  return Math.floor(ms / 86400000) + 1;
+}
+
+/** `from`/`to` for the mood calendar, or an error string the caller turns into a 400. */
+export function dayWindow({ from, to, today }) {
+  if (from === undefined && to === undefined) {
+    const start = new Date(Date.parse(`${today}T00:00:00Z`) - (DEFAULT_DAY_WINDOW - 1) * 86400000);
+    return { from: start.toISOString().slice(0, 10), to: today };
+  }
+  if (!isBusinessDay(from) || !isBusinessDay(to)) return { error: 'from and to must be YYYY-MM-DD dates' };
+  const span = spanDays(from, to);
+  if (span < 1) return { error: 'from must not be after to' };
+  if (span > MAX_DAY_WINDOW) return { error: `at most ${MAX_DAY_WINDOW} days` };
+  return { from, to };
+}
+
+/**
+ * The mood calendar (B7.1, #214): a ring for a day Chotu scored himself, filled for
+ * a day THIS person answered. `/today` carries only today, so the calendar reads its
+ * own window — and a reply belongs to one person, so the owner's 4 is never shown as
+ * the manager's.
+ */
+export async function listDays({ restaurant, staffId, from, to }) {
+  const rows = await ChotuDay
+    .find({ restaurantId: oid(restaurant._id), businessDay: { $gte: from, $lte: to } })
+    .select('businessDay score reasons replies')
+    .sort({ businessDay: -1 })
+    .lean();
+  const me = String(staffId);
+  return rows.map((d) => ({
+    businessDay: d.businessDay,
+    score: d.score ?? null,
+    reasons: (d.reasons || []).map((r) => ({ key: r.key, text: r.text })),
+    myReply: (d.replies || []).find((r) => String(r.staffId) === me)?.value ?? null,
+  }));
 }

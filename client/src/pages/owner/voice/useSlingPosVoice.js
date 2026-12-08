@@ -63,6 +63,7 @@ async function defaultCreateWakeEngine() {
 
 export default function useSlingPosVoice({
   restaurantId, enabled, onAction,
+  customWakePhrase = '',
   createVad = defaultCreateVad,
   postUtterance = defaultPostUtterance,
   createWakeEngine = defaultCreateWakeEngine,
@@ -166,7 +167,10 @@ console.debug('[sling-voice] result:', res?.transcript, res?.action);
       }
       if (res.transcript) setLastHeard(res.transcript);
       if (requireWake) {
-        const { wake: wakeHeard, rest } = detectWake(res.transcript);
+        const { wake: wakeHeard, rest } = detectWake(
+  res.transcript,
+  customWakePhrase
+);
         const wasAwake = isAwake();
         if (wakeHeard) {
           // L2 biometric: verify the wake utterance is an enrolled voice before opening a
@@ -256,7 +260,7 @@ console.debug('[sling-voice] result:', res?.transcript, res?.action);
     } catch (err) {
       console.error('[sling-voice] mic/VAD start failed:', err?.message || err);
     }
-  }, [enabled, createVad, createWakeEngine, onSpeechEnd, onSpeechStart, bargeIn]);
+  }, [enabled, createVad, createWakeEngine, onSpeechEnd, onSpeechStart, bargeIn, customWakePhrase]);
 
   useEffect(() => {
     if (autoStart && enabled) start();

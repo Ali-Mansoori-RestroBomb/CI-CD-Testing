@@ -30,9 +30,10 @@ const loadOrder = async (rid, oid) =>
   oid === 'o1'
     ? {
         _id: 'o1',
+        status: 'preparing',
         tableNumber: 4,
         items: [{ name: 'Americano', quantity: 1 }],
-      }
+    }
     : null;
 
 const loadVoiceSettings = async () => ({
