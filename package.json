@@ -1,0 +1,18 @@
+{
+  "name": "restrobomb-lint-tools",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "lint": "npm run lint:js && npm run lint:py",
+    "lint:js": "node scripts/lint-js.mjs",
+    "lint:py": "ruff check server sling-agentic-module tools"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.0.0",
+    "eslint": "^9.0.0",
+    "eslint-plugin-react": "^7.37.5",
+    "eslint-plugin-react-hooks": "^7.0.0",
+    "globals": "^16.0.0",
+    "typescript-eslint": "^8.0.0"
+  }
+}

@@ -21,6 +21,7 @@
   },
   "scripts": {
     "start": "node src/main.js",
+    "lint": "eslint .",
     "build:bundle": "node installer/bundle.js",
     "build:exe": "npm run build:bundle && pkg . --compress GZip && node installer/requireAdministrator.js",
     "build:setup": "node installer/build.js",
