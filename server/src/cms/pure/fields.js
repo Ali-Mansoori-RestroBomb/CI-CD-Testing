@@ -9,6 +9,7 @@
  */
 console.log(1)
 export const FIELD_TYPES = ['text', 'textarea', 'url', 'image', 'group', 'list', 'locked', 'cell'];
+console.log(1);
 
 function positive(n, what) {
   if (!Number.isInteger(n) || n < 1) throw new Error(`${what} must be a whole number of at least 1`);

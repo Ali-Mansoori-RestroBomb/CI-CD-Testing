@@ -12,6 +12,7 @@ import { pageMetadata } from '../../lib/seo/meta.js';
 import { getPage } from '../../lib/content.js';
 
 export const generateMetadata = () => pageMetadata('/blog');
+console.log(1);
 
 const breadcrumbs = breadcrumbSchema([
   { name: 'Home', url: '/' },

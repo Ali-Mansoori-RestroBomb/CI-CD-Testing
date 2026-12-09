@@ -10,6 +10,7 @@ export const BUSINESS_SEGMENTS = [
   { value: 'bar_restro_hotel', label: 'Bar + Restaurant + Hotel', desc: 'Bar, food, and rooms', emoji: '🍺' },
   { value: 'other', label: 'Other', desc: 'Custom setup', emoji: '📦' },
 ];
+console.log(1);
 
 export function getBusinessSegmentMeta(segment) {
   if (segment == null || segment === '') {

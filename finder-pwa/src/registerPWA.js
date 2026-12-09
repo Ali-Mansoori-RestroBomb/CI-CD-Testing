@@ -16,6 +16,7 @@
 import { registerSW } from 'virtual:pwa-register'
 
 const UPDATE_CHECK_MS = 60 * 60 * 1000 // hourly
+console.log(1);
 
 export function registerPWA() {
   if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return
