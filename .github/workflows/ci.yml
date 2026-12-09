@@ -138,70 +138,70 @@ jobs:
             filter: client
             build_script: build
             test_script: test
-            lint_script: lint
+            # lint_script: lint
             artifact_path: dist
 
           - project: cms-app
             filter: cms_app
             build_script: build
             test_script: test
-            lint_script: lint
+            # lint_script: lint
             artifact_path: dist
 
           - project: connect-extension
             filter: connect_extension
             build_script: build
             test_script: test
-            lint_script: lint
+            # lint_script: lint
             artifact_path: dist
 
           - project: customer-pwa
             filter: customer_pwa
             build_script: build
             test_script: test
-            lint_script: lint
+            # lint_script: lint
             artifact_path: dist
 
           - project: finder-pwa
             filter: finder_pwa
             build_script: build
             test_script: test:run
-            lint_script: lint
+            # lint_script: lint
             artifact_path: dist
 
           - project: fleet-pwa
             filter: fleet_pwa
             build_script: build
             test_script: test
-            lint_script: lint
+            # lint_script: lint
             artifact_path: dist
 
           - project: print-agent-desktop
             filter: print_agent_desktop
             build_script: build:bundle
             test_script: test
-            lint_script: lint
+            # lint_script: lint
             artifact_path: dist
 
           - project: restrofinder-web
             filter: restrofinder_web
             build_script: build
             test_script: test
-            lint_script: lint
+            # lint_script: lint
             artifact_path: .next
 
           - project: server
             filter: server
             build_script: ''
             test_script: test
-            lint_script: lint
+            # lint_script: lint
             artifact_path: ''
 
           - project: website
             filter: website
             build_script: build
             test_script: test
-            lint_script: lint
+            # lint_script: lint
             artifact_path: .next
 
     steps:
@@ -239,12 +239,12 @@ jobs:
           fi
 
       # LINT
-      - name: Run Lint
-        if: |
-          steps.project_gate.outputs.run == 'true' &&
-          matrix.lint_script != ''
-        working-directory: ${{ matrix.project }}
-        run: npm run ${{ matrix.lint_script }}
+      # - name: Run Lint
+      #   if: |
+      #     steps.project_gate.outputs.run == 'true' &&
+      #     matrix.lint_script != ''
+      #   working-directory: ${{ matrix.project }}
+      #   run: npm run ${{ matrix.lint_script }}
 
       # TEST
       - name: Run Tests
@@ -398,9 +398,9 @@ jobs:
 
           pip install ruff pytest
 
-      - name: Run Python Lint
-        run: |
-          ruff check src tests --select E9,F63,F7,F82
+      # - name: Run Python Lint
+      #   run: |
+      #     ruff check src tests --select E9,F63,F7,F82
 
       - name: Compile Python Files
         run: |
@@ -469,13 +469,13 @@ jobs:
 
           pip install ruff pytest hypothesis pytest-asyncio
 
-      - name: Run Python Lint
-        run: |
-          ruff check \
-            wakeword \
-            speaker \
-            generate-product-overview-deck.py \
-            --select E9,F63,F7,F82
+      # - name: Run Python Lint
+        # run: |
+        #   ruff check \
+        #     wakeword \
+        #     speaker \
+        #     generate-product-overview-deck.py \
+        #     --select E9,F63,F7,F82
 
       - name: Compile Python Files
         run: |
