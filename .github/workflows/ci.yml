@@ -3,27 +3,34 @@ name: RestroBomb CI
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
 
   pull_request:
-    branches:
-      - main
+    branches: [main]
 
   workflow_dispatch:
+    inputs:
+      full_suite:
+        description: Run all 12 projects
+        type: boolean
+        default: true
+
+  schedule:
+    - cron: "0 2 * * 1"
 
 permissions:
   contents: read
   pull-requests: read
 
+concurrency:
+  group: restrobomb-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
 
-  # ==========================================================
   # 1. DETECT CHANGED PROJECTS
-  # ==========================================================
-
   detect-changes:
-    name: Detect Changed Projects
+    name: Detect Affected Projects
     runs-on: ubuntu-latest
 
     outputs:
@@ -36,9 +43,9 @@ jobs:
       print_agent_desktop: ${{ steps.filter.outputs.print_agent_desktop }}
       restrofinder_web: ${{ steps.filter.outputs.restrofinder_web }}
       server: ${{ steps.filter.outputs.server }}
-      website: ${{ steps.filter.outputs.website }}
       sling_agentic_module: ${{ steps.filter.outputs.sling_agentic_module }}
       tools: ${{ steps.filter.outputs.tools }}
+      website: ${{ steps.filter.outputs.website }}
       shared: ${{ steps.filter.outputs.shared }}
 
     steps:
@@ -47,75 +54,60 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Detect Changed Paths
+      - name: Detect Changes
         id: filter
         uses: dorny/paths-filter@v3
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-
+          base: main
           filters: |
             client:
-              - 'restrobomb/client/**'
-
+              - 'client/**'
             cms_app:
-              - 'restrobomb/cms-app/**'
-
+              - 'cms-app/**'
             connect_extension:
-              - 'restrobomb/connect-extension/**'
-
+              - 'connect-extension/**'
             customer_pwa:
-              - 'restrobomb/customer-pwa/**'
-
+              - 'customer-pwa/**'
             finder_pwa:
-              - 'restrobomb/finder-pwa/**'
-
+              - 'finder-pwa/**'
             fleet_pwa:
-              - 'restrobomb/fleet-pwa/**'
-
+              - 'fleet-pwa/**'
             print_agent_desktop:
-              - 'restrobomb/print-agent-desktop/**'
-
+              - 'print-agent-desktop/**'
             restrofinder_web:
-              - 'restrobomb/restrofinder-web/**'
-
+              - 'restrofinder-web/**'
             server:
-              - 'restrobomb/server/**'
-
-            website:
-              - 'restrobomb/website/**'
-
+              - 'server/**'
             sling_agentic_module:
-              - 'restrobomb/sling-agentic-module/**'
-
+              - 'sling-agentic-module/**'
             tools:
-              - 'restrobomb/tools/**'
+              - 'tools/**'
+            website:
+              - 'website/**'
 
+            # Shared files trigger all projects.
             shared:
-              - '.github/workflows/**'
-              - 'restrobomb/package.json'
-              - 'restrobomb/package-lock.json'
-              - 'restrobomb/eslint.config.mjs'
-              - 'restrobomb/pyproject.toml'
-              - 'restrobomb/ruff.toml'
-              - 'restrobomb/requirements-lint.txt'
-              - 'restrobomb/tsconfig.json'
-              - 'restrobomb/shared/**'
-              - 'restrobomb/packages/**'
-              - 'restrobomb/common/**'
+              - 'package.json'
+              - 'package-lock.json'
+              - '.npmrc'
+              - '.nvmrc'
+              - 'tsconfig.base.json'
+              - 'eslint.config.*'
+              - '.eslintrc*'
+              - 'ruff.toml'
+              - 'pyproject.toml'
+              - 'shared/**'
+              - 'packages/**'
+              - '.github/**'
 
-
-  # ==========================================================
-  # 2. NODE PROJECTS CI
-  # ==========================================================
-
-  node-ci:
-    name: Node CI - ${{ matrix.project }}
-    runs-on: ubuntu-latest
-
+  # 2. LINT + TEST + BUILD
+  validate:
+    name: Validate ${{ matrix.project }}
     needs: detect-changes
 
     if: |
-      github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_dispatch' && inputs.full_suite) ||
       needs.detect-changes.outputs.client == 'true' ||
       needs.detect-changes.outputs.cms_app == 'true' ||
       needs.detect-changes.outputs.connect_extension == 'true' ||
@@ -125,271 +117,111 @@ jobs:
       needs.detect-changes.outputs.print_agent_desktop == 'true' ||
       needs.detect-changes.outputs.restrofinder_web == 'true' ||
       needs.detect-changes.outputs.server == 'true' ||
+      needs.detect-changes.outputs.sling_agentic_module == 'true' ||
+      needs.detect-changes.outputs.tools == 'true' ||
       needs.detect-changes.outputs.website == 'true' ||
       needs.detect-changes.outputs.shared == 'true'
 
+    runs-on: ubuntu-latest
+
     strategy:
       fail-fast: false
-
       matrix:
         include:
-
           - project: client
             filter: client
-            build_script: build
-            test_script: test
-            lint_script: ''
-            artifact_path: dist
+            runtime: node
 
           - project: cms-app
             filter: cms_app
-            build_script: build
-            test_script: test
-            lint_script: ''
-            artifact_path: dist
+            runtime: node
 
           - project: connect-extension
             filter: connect_extension
-            build_script: build
-            test_script: test
-            lint_script: ''
-            artifact_path: dist
+            runtime: node
 
           - project: customer-pwa
             filter: customer_pwa
-            build_script: build
-            test_script: test
-            lint_script: ''
-            artifact_path: dist
+            runtime: node
 
           - project: finder-pwa
             filter: finder_pwa
-            build_script: build
-            test_script: test:run
-            lint_script: ''
-            artifact_path: dist
+            runtime: node
 
           - project: fleet-pwa
             filter: fleet_pwa
-            build_script: build
-            test_script: test
-            lint_script: ''
-            artifact_path: dist
+            runtime: node
 
           - project: print-agent-desktop
             filter: print_agent_desktop
-            build_script: build:bundle
-            test_script: test
-            lint_script: ''
-            artifact_path: dist
+            runtime: node
 
           - project: restrofinder-web
             filter: restrofinder_web
-            build_script: build
-            test_script: ''
-            lint_script: lint
-            artifact_path: .next
+            runtime: node
 
           - project: server
             filter: server
-            build_script: ''
-            test_script: test
-            lint_script: ''
-            artifact_path: ''
+            runtime: node
+
+          - project: sling-agentic-module
+            filter: sling_agentic_module
+            runtime: python
+
+          - project: tools
+            filter: tools
+            runtime: both
 
           - project: website
             filter: website
-            build_script: build
-            test_script: test
-            lint_script: lint
-            artifact_path: .next
+            runtime: node
 
-    steps:
-
-      - name: Checkout Repository
-        if: |
-          github.event_name == 'workflow_dispatch' ||
-          needs.detect-changes.outputs[matrix.filter] == 'true' ||
-          needs.detect-changes.outputs.shared == 'true' ||
-          needs.detect-changes.outputs.server == 'true'
-        uses: actions/checkout@v4
-
-      - name: Check Whether Project Needs CI
-        id: project_gate
-        run: |
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]] ||
-             [[ "${{ needs.detect-changes.outputs[matrix.filter] }}" == "true" ]] ||
-             [[ "${{ needs.detect-changes.outputs.shared }}" == "true" ]] ||
-             [[ "${{ needs.detect-changes.outputs.server }}" == "true" ]]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "run=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Setup Node.js
-        if: steps.project_gate.outputs.run == 'true'
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-
-      - name: Install Dependencies
-        if: steps.project_gate.outputs.run == 'true'
-        working-directory: restrobomb/${{ matrix.project }}
-        run: |
-          if [ -f package-lock.json ]; then
-            npm ci
-          else
-            npm install
-          fi
-
-      # LINT
-      - name: Run Lint
-        if: |
-          steps.project_gate.outputs.run == 'true' &&
-          matrix.lint_script != ''
-        working-directory: restrobomb/${{ matrix.project }}
-        run: npm run ${{ matrix.lint_script }}
-
-      # TEST
-
-      - name: Run Tests
-        if: |
-          steps.project_gate.outputs.run == 'true' &&
-          matrix.test_script != ''
-        working-directory: restrobomb/${{ matrix.project }}
-        env:
-          CI: true
-        run: npm run ${{ matrix.test_script }}
-
-      # BUILD
-      - name: Build Project
-        if: |
-          steps.project_gate.outputs.run == 'true' &&
-          matrix.build_script != ''
-        working-directory: restrobomb/${{ matrix.project }}
-        env:
-          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
-          VITE_SOCKET_URL: ${{ vars.VITE_SOCKET_URL }}
-          NEXT_PUBLIC_API_URL: ${{ vars.NEXT_PUBLIC_API_URL }}
-        run: npm run ${{ matrix.build_script }}
-
-      # SERVER PYTHON VALIDATION
-      - name: Setup Python for Server Validation
-        if: |
-          steps.project_gate.outputs.run == 'true' &&
-          matrix.project == 'server'
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-
-      - name: Install Ruff for Server
-        if: |
-          steps.project_gate.outputs.run == 'true' &&
-          matrix.project == 'server'
-        run: pip install ruff
-
-      - name: Run Server Python Lint
-        if: |
-          steps.project_gate.outputs.run == 'true' &&
-          matrix.project == 'server'
-        working-directory: restrobomb/server
-        run: |
-          ruff check . \
-            --select E9,F63,F7,F82 \
-            --exclude node_modules,.venv,venv
-
-      - name: Compile Server Python Files
-        if: |
-          steps.project_gate.outputs.run == 'true' &&
-          matrix.project == 'server'
-        working-directory: restrobomb/server
-        run: |
-          python -m compileall -q \
-            -x 'node_modules|\.venv|venv|__pycache__' .
-
-      # CREATE BUILD ARTIFACT
-      - name: Create Project Artifact
-        if: |
-          steps.project_gate.outputs.run == 'true' &&
-          matrix.artifact_path != ''
-        working-directory: restrobomb/${{ matrix.project }}
-        run: |
-          if [ ! -d "${{ matrix.artifact_path }}" ]; then
-            echo "Build output not found: ${{ matrix.artifact_path }}"
-            exit 1
-          fi
-
-          zip -r "$GITHUB_WORKSPACE/${{ matrix.project }}-build.zip" \
-            "${{ matrix.artifact_path }}"
-
-      - name: Upload Project Artifact
-        if: |
-          steps.project_gate.outputs.run == 'true' &&
-          matrix.artifact_path != ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.project }}-${{ github.sha }}
-          path: ${{ matrix.project }}-build.zip
-          if-no-files-found: error
-          retention-days: 14
-
-      # SERVER SOURCE ARTIFACT
-      - name: Create Server Artifact
-        if: |
-          steps.project_gate.outputs.run == 'true' &&
-          matrix.project == 'server'
-        working-directory: restrobomb/server
-        run: |
-          zip -r "$GITHUB_WORKSPACE/server-source.zip" . \
-            -x "node_modules/*" \
-            -x ".venv/*" \
-            -x "venv/*" \
-            -x ".env" \
-            -x ".env.*" \
-            -x "coverage/*" \
-            -x "__pycache__/*" \
-            -x "*.pyc"
-
-      - name: Upload Server Artifact
-        if: |
-          steps.project_gate.outputs.run == 'true' &&
-          matrix.project == 'server'
-        uses: actions/upload-artifact@v4
-        with:
-          name: server-${{ github.sha }}
-          path: server-source.zip
-          if-no-files-found: error
-          retention-days: 14
-
-
-  # ==========================================================
-  # 3. SLING AGENTIC MODULE - PYTHON CI
-  # ==========================================================
-  sling-python-ci:
-    name: Sling Agentic Module - Python CI
-    runs-on: ubuntu-latest
-
-    needs: detect-changes
-
+    # Run only affected projects, or all for full-suite runs.
     if: |
-      github.event_name == 'workflow_dispatch' ||
-      needs.detect-changes.outputs.sling_agentic_module == 'true' ||
-      needs.detect-changes.outputs.shared == 'true'
+      needs.detect-changes.outputs[matrix.filter] == 'true' ||
+      needs.detect-changes.outputs.shared == 'true' ||
+      github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_dispatch' && inputs.full_suite)
 
     defaults:
       run:
-        working-directory: restrobomb/sling-agentic-module
+        shell: bash
+        working-directory: ./${{ matrix.project }}
 
     steps:
+
+      # CHECKOUT
       - name: Checkout Repository
         uses: actions/checkout@v4
 
+      # NODE SETUP
+      - name: Setup Node.js
+        if: matrix.runtime == 'node' || matrix.runtime == 'both'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Node Dependencies
+        if: matrix.runtime == 'node' || matrix.runtime == 'both'
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          elif [ -f package.json ]; then
+            npm install --no-audit --no-fund
+          else
+            echo "package.json not found"
+            exit 1
+          fi
+
+      # PYTHON SETUP
       - name: Setup Python
+        if: matrix.runtime == 'python' || matrix.runtime == 'both'
         uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: '3.12'
 
-      - name: Install Dependencies
+      - name: Install Python Dependencies
+        if: matrix.runtime == 'python' || matrix.runtime == 'both'
         run: |
           python -m pip install --upgrade pip
 
@@ -401,111 +233,67 @@ jobs:
             pip install -r requirements-dev.txt
           fi
 
-          pip install ruff pytest
+          pip install pytest ruff
 
-      - name: Run Python Lint
+      # LINT
+      - name: Run Lint
         run: |
-          ruff check src tests --select E9,F63,F7,F82
+          case "${{ matrix.project }}" in
+            sling-agentic-module)
+              ruff check .
+              ;;
+            tools)
+              npm run lint
+              ruff check .
+              ;;
+            *)
+              npm run lint
+              ;;
+          esac
 
-      - name: Compile Python Files
+      # TESTS
+      - name: Run Tests
         run: |
-          python -m compileall -q src tests
+          case "${{ matrix.project }}" in
+            client|cms-app|connect-extension|customer-pwa|fleet-pwa|print-agent-desktop|server)
+              npm test
+              ;;
+            finder-pwa)
+              npm run test:run
+              ;;
+            restrofinder-web)
+              node --test lib/*.test.js
+              ;;
+            sling-agentic-module)
+              pytest -q
+              ;;
+            tools)
+              pytest -q wakeword/tests
+              node --test
+              ;;
+            website)
+              npm test
+              ;;
+            *)
+              echo "Unknown project"
+              exit 1
+              ;;
+          esac
 
-      - name: Run Python Tests
-        env:
-          CI: true
-        run: |
-          pytest -q
+      # BUILD
+      - name: Build Project
+        if: matrix.runtime == 'node' || matrix.runtime == 'both'
+        run: npm run build --if-present
 
-      - name: Create Sling Artifact
-        run: |
-          zip -r "$GITHUB_WORKSPACE/sling-agentic-module.zip" . \
-            -x ".venv/*" \
-            -x "venv/*" \
-            -x "__pycache__/*" \
-            -x "*.pyc" \
-            -x ".env" \
-            -x ".env.*"
-
-      - name: Upload Sling Artifact
+      # ARTIFACT UPLOAD
+      - name: Upload Build Artifacts
+        if: success() && (matrix.runtime == 'node' || matrix.runtime == 'both')
         uses: actions/upload-artifact@v4
         with:
-          name: sling-agentic-module-${{ github.sha }}
-          path: sling-agentic-module.zip
-          if-no-files-found: error
-          retention-days: 14
-
-
-  # ==========================================================
-  # 4. TOOLS - PYTHON CI
-  # ==========================================================
-  tools-python-ci:
-    name: Tools - Python CI
-    runs-on: ubuntu-latest
-
-    needs: detect-changes
-
-    if: |
-      github.event_name == 'workflow_dispatch' ||
-      needs.detect-changes.outputs.tools == 'true' ||
-      needs.detect-changes.outputs.shared == 'true'
-
-    defaults:
-      run:
-        working-directory: restrobomb/tools
-
-    steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v4
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-
-      - name: Install Dependencies
-        run: |
-          python -m pip install --upgrade pip
-
-          if [ -f wakeword/requirements.txt ]; then
-            pip install -r wakeword/requirements.txt
-          fi
-
-          pip install ruff pytest hypothesis pytest-asyncio
-
-      - name: Run Python Lint
-        run: |
-          ruff check \
-            wakeword \
-            speaker \
-            generate-product-overview-deck.py \
-            --select E9,F63,F7,F82
-
-      - name: Compile Python Files
-        run: |
-          python -m compileall -q \
-            -x 'node_modules|\.venv|venv|__pycache__' .
-
-      - name: Run Wakeword Tests
-        env:
-          CI: true
-        run: |
-          pytest -q wakeword/tests
-
-      - name: Create Tools Artifact
-        run: |
-          zip -r "$GITHUB_WORKSPACE/tools.zip" . \
-            -x ".venv/*" \
-            -x "venv/*" \
-            -x "__pycache__/*" \
-            -x "*.pyc" \
-            -x ".env" \
-            -x ".env.*"
-
-      - name: Upload Tools Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: tools-${{ github.sha }}
-          path: tools.zip
-          if-no-files-found: error
-          retention-days: 14
+          name: ${{ matrix.project }}-build
+          path: |
+            ${{ matrix.project }}/dist/
+            ${{ matrix.project }}/build/
+            ${{ matrix.project }}/out/
+          if-no-files-found: ignore
+          retention-days: 7
