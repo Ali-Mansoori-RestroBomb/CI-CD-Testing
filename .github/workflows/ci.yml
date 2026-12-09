@@ -1,280 +1,418 @@
-name: Monorepo CI
+
+name: RestroBomb Monorepo CI
 
 on:
   push:
     branches: [main]
   pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+
+  # ==========================================
+  # 1. DETECT AFFECTED PROJECTS
+  # ==========================================
   detect:
-    name: Detect affected projects
+    name: Detect Affected Projects
     runs-on: ubuntu-latest
+
     outputs:
-      projects: ${{ steps.detect.outputs.projects }}
+      node_projects: ${{ steps.detect.outputs.node_projects }}
+      python_projects: ${{ steps.detect.outputs.python_projects }}
+
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Find changed projects
+      - name: Detect changed projects
         id: detect
         shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CURRENT_SHA: ${{ github.sha }}
         run: |
-          projects=(client cms-app connect-extension customer-pwa finder-pwa fleet-pwa print-agent-desktop restrofinder-web server sling-agentic-module tools website)
+          set -euo pipefail
 
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            base="${{ github.event.pull_request.base.sha }}"
-          elif [ "${{ github.event.before }}" != "" ] && [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ]; then
-            base="${{ github.event.before }}"
-          else
-            base="HEAD^"
-          fi
-
-          changed=""
-          if git rev-parse "$base" >/dev/null 2>&1; then
-            changed="$(git diff --name-only "$base" HEAD)"
-          else
-            changed="$(git diff-tree --no-commit-id --name-only -r HEAD)"
-          fi
+          projects=(
+            client
+            cms-app
+            connect-extension
+            customer-pwa
+            finder-pwa
+            fleet-pwa
+            print-agent-desktop
+            restrofinder-web
+            server
+            sling-agentic-module
+            tools/wakeword
+            website
+          )
 
           affected=()
-          for project in "${projects[@]}"; do
-            if printf '%s\n' "$changed" | grep -qE "(^|/)restrobomb/$project/|(^|/)restrobomb/(package-lock\.json|package\.json|eslint\.config\.mjs|pyproject\.toml|requirements-lint\.txt)$"; then
-              affected+=("$project")
-            fi
-          done
+          run_all=false
 
-          if printf '%s\n' "$changed" | grep -qE "^\.github/workflows/|^restrobomb/package(-lock)?\.json$|^restrobomb/eslint\.config\.mjs$|^restrobomb/pyproject\.toml$"; then
+          # Manual runs and first pushes validate everything.
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] ||
+             [ -z "${BEFORE_SHA:-}" ] ||
+             [ "$BEFORE_SHA" = "0000000000000000000000000000000000000000" ]; then
+            run_all=true
+          fi
+
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            BASE="$PR_BASE_SHA"
+          else
+            BASE="$BEFORE_SHA"
+          fi
+
+          if [ "$run_all" = false ]; then
+            if ! git rev-parse "$BASE" >/dev/null 2>&1; then
+              run_all=true
+            else
+              changed=$(git diff --name-only "$BASE...$CURRENT_SHA")
+            fi
+          fi
+
+          if [ "$run_all" = false ]; then
+            while IFS= read -r file; do
+              [ -z "$file" ] && continue
+
+              # Workflow changes affect every project.
+              if [[ "$file" == .github/workflows/* ]]; then
+                run_all=true
+                break
+              fi
+
+              # Changes outside the monorepo may affect CI.
+              if [[ "$file" != restrobomb/* ]]; then
+                run_all=true
+                break
+              fi
+
+              relative="${file#restrobomb/}"
+              matched=false
+
+              for project in "${projects[@]}"; do
+                if [[ "$relative" == "$project/"* ]]; then
+                  affected+=("$project")
+                  matched=true
+
+                  # Backend/API changes can affect every frontend.
+                  if [[ "$project" == "server" ]]; then
+                    run_all=true
+                  fi
+
+                  break
+                fi
+              done
+
+              # Root dependencies, shared code and unknown paths
+              # conservatively trigger all projects.
+              if [ "$matched" = false ]; then
+                run_all=true
+                break
+              fi
+
+            done <<< "$changed"
+          fi
+
+          if [ "$run_all" = true ]; then
             affected=("${projects[@]}")
           fi
 
-          if [ "${#affected[@]}" -eq 0 ]; then
-            affected=(--none--)
-          fi
+          # Remove duplicates.
+          mapfile -t affected < <(
+            printf '%s\n' "${affected[@]}" | sort -u
+          )
 
-          json="["
+          node_projects=()
+          python_projects=()
+
           for project in "${affected[@]}"; do
-            if [ "$project" = "--none--" ]; then
-              continue
+            directory="restrobomb/$project"
+
+            # Ignore deleted projects.
+            [ -d "$directory" ] || continue
+
+            # Detect Node projects from their package.json.
+            if [ -f "$directory/package.json" ]; then
+              node_projects+=("$project")
             fi
 
-            if [[ "$project" =~ ^(sling-agentic-module|tools)$ ]]; then
-              language="python"
-            else
-              language="node"
+            # Detect Python projects from actual Python files.
+            if find "$directory" \
+              -type d \( -name node_modules -o -name .venv -o -name __pycache__ \) -prune \
+              -o -type f -name "*.py" -print | grep -q .; then
+              python_projects+=("$project")
             fi
-
-            [ "$json" = "[" ] || json="${json},"
-            json="${json}{\"name\":\"$project\",\"language\":\"$language\"}"
           done
-          json="${json}]"
 
-          echo "projects=$json" >> "$GITHUB_OUTPUT"
-          echo "Affected projects: $json"
+          node_json=$(
+            printf '%s\n' "${node_projects[@]}" |
+            jq -Rsc 'split("\n") | map(select(length > 0)) |
+              map({path: ., id: gsub("/"; "-")})'
+          )
 
+          python_json=$(
+            printf '%s\n' "${python_projects[@]}" |
+            jq -Rsc 'split("\n") | map(select(length > 0)) |
+              map({path: ., id: gsub("/"; "-")})'
+          )
+
+          echo "node_projects=$node_json" >> "$GITHUB_OUTPUT"
+          echo "python_projects=$python_json" >> "$GITHUB_OUTPUT"
+
+          echo "Affected Node projects: $node_json"
+          echo "Affected Python projects: $python_json"
+
+
+  # ==========================================
+  # 2. NODE PROJECTS
+  # ==========================================
   node:
-    name: Node - ${{ matrix.project.name }}
+    name: Node - ${{ matrix.project.path }}
     needs: detect
-    if: needs.detect.outputs.projects != '[]'
+
+    if: needs.detect.outputs.node_projects != '[]'
+
     runs-on: ubuntu-latest
+
     strategy:
       fail-fast: false
       matrix:
-        project: ${{ fromJSON(needs.detect.outputs.projects) }}
-        exclude:
-          - project:
-              name: sling-agentic-module
-              language: python
-          - project:
-              name: tools
-              language: python
-    steps:
-      - uses: actions/checkout@v4
+        project: ${{ fromJSON(needs.detect.outputs.node_projects) }}
 
-      - uses: actions/setup-node@v4
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
         with:
           node-version: 20
-          cache: npm
-          cache-dependency-path: restrobomb/${{ matrix.project.name }}/package-lock.json
 
       - name: Install dependencies
-        working-directory: restrobomb/${{ matrix.project.name }}
+        working-directory: restrobomb/${{ matrix.project.path }}
         run: |
-          if [ -f package-lock.json ]; then npm ci; else npm install; fi
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
 
-      - name: Lint if configured
-        working-directory: restrobomb/${{ matrix.project.name }}
-        shell: bash
+      # --------------------------
+      # LINT
+      # --------------------------
+      - name: Lint
+        working-directory: restrobomb/${{ matrix.project.path }}
         env:
           VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
           VITE_SOCKET_URL: ${{ vars.VITE_SOCKET_URL }}
           NEXT_PUBLIC_API_URL: ${{ vars.NEXT_PUBLIC_API_URL }}
         run: |
-          if node -e "const p=require('./package.json'); process.exit(p.scripts?.lint ? 0 : 1)"; then
+          if node -e "process.exit(require('./package.json').scripts?.lint ? 0 : 1)"; then
             npm run lint
           else
-            echo "No lint script - skipped"
-          fi
-          if [ "${{ matrix.project.name }}" = "server" ] && find . -type f -name "*.py" -not -path "./node_modules/*" | grep -q .; then
-            python -m pip install ruff
-            ruff check .
+            echo "No lint script configured. Skipping."
           fi
 
-      - name: Test if configured
-        working-directory: restrobomb/${{ matrix.project.name }}
-        shell: bash
+      # --------------------------
+      # TEST
+      # --------------------------
+      - name: Run tests
+        working-directory: restrobomb/${{ matrix.project.path }}
+        env:
+          CI: true
         run: |
-          if node -e "const p=require('./package.json'); process.exit(p.scripts?.test ? 0 : 1)"; then
+          if node -e "process.exit(require('./package.json').scripts?.test ? 0 : 1)"; then
             npm test
           else
-            echo "No test script - skipped"
+            echo "No test script configured. Skipping."
           fi
 
-      - name: Build if configured
-        working-directory: restrobomb/${{ matrix.project.name }}
-        shell: bash
+      # --------------------------
+      # BUILD
+      # --------------------------
+      - name: Build project
+        working-directory: restrobomb/${{ matrix.project.path }}
         env:
           VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
           VITE_SOCKET_URL: ${{ vars.VITE_SOCKET_URL }}
           NEXT_PUBLIC_API_URL: ${{ vars.NEXT_PUBLIC_API_URL }}
         run: |
-          if node -e "const p=require('./package.json'); process.exit(p.scripts?.build ? 0 : 1)"; then
+          if node -e "process.exit(require('./package.json').scripts?.build ? 0 : 1)"; then
             npm run build
-          elif node -e "const p=require('./package.json'); process.exit(p.scripts?.['build:bundle'] ? 0 : 1)"; then
+          elif node -e "process.exit(require('./package.json').scripts?.['build:bundle'] ? 0 : 1)"; then
             npm run build:bundle
           else
-            echo "No build script - packaging source"
+            echo "No build script configured. Skipping."
           fi
 
-      - name: Create artifact
+      # --------------------------
+      # CREATE ARTIFACT
+      # --------------------------
+      - name: Create ZIP artifact
         working-directory: restrobomb
-        shell: bash
+        env:
+          PROJECT: ${{ matrix.project.path }}
+          PROJECT_ID: ${{ matrix.project.id }}
         run: |
           mkdir -p "$GITHUB_WORKSPACE/artifacts"
-          zip -qry "$GITHUB_WORKSPACE/artifacts/${{ matrix.project.name }}.zip" "${{ matrix.project.name }}" \
-            -x "${{ matrix.project.name }}/node_modules/*" \
-               "${{ matrix.project.name }}/.env" \
-               "${{ matrix.project.name }}/.env.*" \
-               "${{ matrix.project.name }}/.git/*" \
-               "${{ matrix.project.name }}/dist/*" \
-               "${{ matrix.project.name }}/out/*" \
-               "${{ matrix.project.name }}/build/*"
 
-          if [ -d "${{ matrix.project.name }}/dist" ]; then
-            zip -qry "$GITHUB_WORKSPACE/artifacts/${{ matrix.project.name }}.zip" "${{ matrix.project.name }}/dist"
-          fi
-          if [ -d "${{ matrix.project.name }}/out" ]; then
-            zip -qry "$GITHUB_WORKSPACE/artifacts/${{ matrix.project.name }}.zip" "${{ matrix.project.name }}/out"
-          fi
-          if [ -d "${{ matrix.project.name }}/build" ]; then
-            zip -qry "$GITHUB_WORKSPACE/artifacts/${{ matrix.project.name }}.zip" "${{ matrix.project.name }}/build"
-          fi
+          ARCHIVE="$GITHUB_WORKSPACE/artifacts/${PROJECT_ID}.zip"
 
-      - uses: actions/upload-artifact@v4
+          # Package source without dependencies or secrets.
+          zip -qry "$ARCHIVE" "$PROJECT" \
+            -x "$PROJECT/node_modules/*" \
+               "$PROJECT/.git/*" \
+               "$PROJECT/.env*" \
+               "$PROJECT/coverage/*" \
+               "$PROJECT/.next/cache/*" \
+               "$PROJECT/dist/*" \
+               "$PROJECT/build/*" \
+               "$PROJECT/out/*"
+
+          # Include generated build output when available.
+          for folder in dist build out .next; do
+            if [ -d "$PROJECT/$folder" ]; then
+              zip -qry "$ARCHIVE" "$PROJECT/$folder"
+            fi
+          done
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.project.name }}
-          path: artifacts/${{ matrix.project.name }}.zip
+          name: node-${{ matrix.project.id }}
+          path: artifacts/${{ matrix.project.id }}.zip
           if-no-files-found: error
           retention-days: 14
 
+
+  # ==========================================
+  # 3. PYTHON PROJECTS
+  # ==========================================
   python:
-    name: Python - ${{ matrix.project.name }}
+    name: Python - ${{ matrix.project.path }}
     needs: detect
-    if: needs.detect.outputs.projects != '[]'
+
+    if: needs.detect.outputs.python_projects != '[]'
+
     runs-on: ubuntu-latest
+
     strategy:
       fail-fast: false
       matrix:
-        project: ${{ fromJSON(needs.detect.outputs.projects) }}
-        exclude:
-          - project:
-              name: client
-              language: node
-          - project:
-              name: cms-app
-              language: node
-          - project:
-              name: connect-extension
-              language: node
-          - project:
-              name: customer-pwa
-              language: node
-          - project:
-              name: finder-pwa
-              language: node
-          - project:
-              name: fleet-pwa
-              language: node
-          - project:
-              name: print-agent-desktop
-              language: node
-          - project:
-              name: restrofinder-web
-              language: node
-          - project:
-              name: server
-              language: node
-          - project:
-              name: website
-              language: node
-    steps:
-      - uses: actions/checkout@v4
+        project: ${{ fromJSON(needs.detect.outputs.python_projects) }}
 
-      - uses: actions/setup-python@v5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
         with:
           python-version: "3.11"
 
-      - name: Install lint and test dependencies
+      - name: Install dependencies
         working-directory: restrobomb
-        shell: bash
+        env:
+          PROJECT: ${{ matrix.project.path }}
         run: |
           python -m pip install --upgrade pip
-          python -m pip install ruff
-          if [ "${{ matrix.project.name }}" = "tools" ] && [ -f tools/wakeword/requirements.txt ]; then
-            python -m pip install -r tools/wakeword/requirements.txt
-          fi
-          if [ -f "${{ matrix.project.name }}/requirements.txt" ]; then
-            python -m pip install -r "${{ matrix.project.name }}/requirements.txt"
-          fi
-          if [ -f "${{ matrix.project.name }}/requirements-dev.txt" ]; then
-            python -m pip install -r "${{ matrix.project.name }}/requirements-dev.txt"
+          python -m pip install ruff pytest
+
+          if [ -f "$PROJECT/requirements.txt" ]; then
+            python -m pip install -r "$PROJECT/requirements.txt"
           fi
 
-      - name: Lint if configured
+          if [ -f "$PROJECT/requirements-dev.txt" ]; then
+            python -m pip install -r "$PROJECT/requirements-dev.txt"
+          fi
+
+      # --------------------------
+      # LINT
+      # --------------------------
+      - name: Python lint
         working-directory: restrobomb
+        env:
+          PROJECT: ${{ matrix.project.path }}
         run: |
-          if [ -f pyproject.toml ] || [ -f "${{ matrix.project.name }}/pyproject.toml" ] || find "${{ matrix.project.name }}" -maxdepth 2 -name "*.py" | grep -q .; then
-            ruff check "${{ matrix.project.name }}"
+          if [ -f pyproject.toml ] ||
+             [ -f "$PROJECT/pyproject.toml" ] ||
+             [ -f ruff.toml ] ||
+             [ -f "$PROJECT/ruff.toml" ]; then
+
+            ruff check "$PROJECT"
           else
-            echo "No Python lint configuration or code - skipped"
+            echo "No Ruff configuration found. Skipping lint."
           fi
 
-      - name: Test if configured
+      # --------------------------
+      # TEST
+      # --------------------------
+      - name: Run Python tests
         working-directory: restrobomb
+        env:
+          PROJECT: ${{ matrix.project.path }}
         run: |
-          if [ "${{ matrix.project.name }}" = "tools" ] && [ -d tools/wakeword/tests ]; then
-            python -m pytest tools/wakeword/tests
-          elif [ -d "${{ matrix.project.name }}/tests" ]; then
-            python -m pytest "${{ matrix.project.name }}/tests"
+          if [ -d "$PROJECT/tests" ]; then
+            python -m pytest "$PROJECT/tests" -q
+          elif find "$PROJECT" \
+            -type d \( -name .venv -o -name __pycache__ \) -prune \
+            -o -type f \( -name "test_*.py" -o -name "*_test.py" \) -print |
+            grep -q .; then
+
+            mapfile -t test_files < <(
+              find "$PROJECT" \
+                -type d \( -name .venv -o -name __pycache__ \) -prune \
+                -o -type f \( -name "test_*.py" -o -name "*_test.py" \) -print
+            )
+
+            python -m pytest "${test_files[@]}" -q
           else
-            echo "No Python tests directory - skipped"
+            echo "No Python tests found. Skipping."
           fi
 
-      - name: Create artifact
+      # --------------------------
+      # BUILD / VALIDATION
+      # --------------------------
+      - name: Validate Python compilation
         working-directory: restrobomb
-        shell: bash
+        env:
+          PROJECT: ${{ matrix.project.path }}
+        run: |
+          python -m compileall -q "$PROJECT"
+
+      # --------------------------
+      # CREATE ARTIFACT
+      # --------------------------
+      - name: Create ZIP artifact
+        working-directory: restrobomb
+        env:
+          PROJECT: ${{ matrix.project.path }}
+          PROJECT_ID: ${{ matrix.project.id }}
         run: |
           mkdir -p "$GITHUB_WORKSPACE/artifacts"
-          zip -qry "$GITHUB_WORKSPACE/artifacts/${{ matrix.project.name }}.zip" "${{ matrix.project.name }}" \
-            -x "${{ matrix.project.name }}/.venv/*" "${{ matrix.project.name }}/.venv.bak/*" "${{ matrix.project.name }}/__pycache__/*" "${{ matrix.project.name }}/.env*"
 
-      - uses: actions/upload-artifact@v4
+          zip -qry "$GITHUB_WORKSPACE/artifacts/${PROJECT_ID}.zip" "$PROJECT" \
+            -x "$PROJECT/.venv/*" \
+               "$PROJECT/.venv.bak/*" \
+               "$PROJECT/__pycache__/*" \
+               "$PROJECT/.pytest_cache/*" \
+               "$PROJECT/.env*" \
+               "$PROJECT/.git/*"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.project.name }}
-          path: artifacts/${{ matrix.project.name }}.zip
+          name: python-${{ matrix.project.id }}
+          path: artifacts/${{ matrix.project.id }}.zip
           if-no-files-found: error
           retention-days: 14
