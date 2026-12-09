@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { getOrders } from '../selfOrderWallet.js';
 import { recordSelfOrder } from '../layouts/counterWallet.js';
+// /1
 
 beforeEach(() => localStorage.clear());
 
