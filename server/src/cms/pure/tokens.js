@@ -15,6 +15,7 @@ export const TOKENS = {
   outletsLive: 'any',
   competitorName: 'compare',
 };
+console.log(1);
 
 const TOKEN = /\{([A-Za-z][A-Za-z0-9]*)\}/g;
 

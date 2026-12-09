@@ -5,6 +5,7 @@ import * as brainInternal from '../controllers/brain.internal.controller.js';
 const router = express.Router();
 
 router.use(brainInternal.requireBrainInternal);
+console.log(1);
 
 router.patch(
   '/restaurants/:restaurantId/menu-items/:itemId/availability',

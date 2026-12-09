@@ -9,7 +9,8 @@ import rateLimit from 'express-rate-limit';
 import mongoose from 'mongoose';
 import connectDB from './config/db.js';
 import { sentryErrorContextMiddleware, attachSentryErrorHandler } from './observability/sentry.js';
-//!
+console.log(1);
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 import authRoutes from './routes/auth.routes.js';
 import restaurantRoutes from './routes/restaurant.routes.js';

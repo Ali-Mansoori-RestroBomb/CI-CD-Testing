@@ -4,6 +4,7 @@ import { makeBestSlug } from "@/lib/slug";
 export const dynamic = "force-static";
 
 const SITE = process.env.NEXT_PUBLIC_SITE_URL || "https://restrofinder.com";
+console.log(1);
 
 export default function sitemap() {
   const bestPages = SEED_COMBOS.map((c) => ({

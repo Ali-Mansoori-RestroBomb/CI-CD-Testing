@@ -23,6 +23,7 @@ import { getPage } from '../lib/content.js';
 import { pageMetadata } from '../lib/seo/meta.js';
 
 export const generateMetadata = () => pageMetadata('/');
+console.log(1);
 
 const homeBreadcrumbs = breadcrumbSchema([{ name: 'Home', url: '/' }]);
 
