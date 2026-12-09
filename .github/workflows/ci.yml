@@ -260,13 +260,57 @@ jobs:
       - name: Build Project
         if: |
           steps.project_gate.outputs.run == 'true' &&
-          matrix.build_script != ''
+          matrix.build_script != '' &&
+          matrix.project != 'website'
         working-directory: ${{ matrix.project }}
         env:
           VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
           VITE_SOCKET_URL: ${{ vars.VITE_SOCKET_URL }}
           NEXT_PUBLIC_API_URL: ${{ vars.NEXT_PUBLIC_API_URL }}
-        run: npm run ${{ matrix.build_script }}
+        shell: bash
+        run: |
+          if [ "${{ matrix.project }}" = "restrofinder-web" ]; then
+            RESTROFINDER_SKIP_CATALOG=1 npm run ${{ matrix.build_script }}
+          else
+            npm run ${{ matrix.build_script }}
+          fi
+
+      - name: Build Website with CMS Stub
+        if: |
+          steps.project_gate.outputs.run == 'true' &&
+          matrix.project == 'website'
+        working-directory: website
+        env:
+          NEXT_PUBLIC_API_URL: ${{ vars.NEXT_PUBLIC_API_URL }}
+        run: |
+          node scripts/stub-cms.mjs > "$RUNNER_TEMP/website-stub-cms.log" 2>&1 &
+          stub_pid=$!
+          trap 'kill "$stub_pid" 2>/dev/null || true' EXIT
+
+          ready=false
+          for attempt in {1..20}; do
+            if curl --silent --fail \
+              -H 'x-cms-build-token: stub' \
+              http://127.0.0.1:4545/pages > /dev/null; then
+              ready=true
+              break
+            fi
+            if ! kill -0 "$stub_pid" 2>/dev/null; then
+              cat "$RUNNER_TEMP/website-stub-cms.log"
+              exit 1
+            fi
+            sleep 1
+          done
+
+          if [ "$ready" != true ]; then
+            cat "$RUNNER_TEMP/website-stub-cms.log"
+            echo "CMS stub did not become ready"
+            exit 1
+          fi
+
+          CMS_BUILD_URL=http://127.0.0.1:4545 \
+          CMS_BUILD_TOKEN=stub \
+          npm run ${{ matrix.build_script }}
 
       # SERVER PYTHON VALIDATION
       - name: Setup Python for Server Validation

@@ -15,7 +15,11 @@ let _closeRegistered = false;
 
 async function getDb() {
   if (!_client) {
-    _client = new MongoClient(process.env.MONGODB_URI);
+    const uri = process.env.MONGODB_URI;
+    if (!uri) {
+      throw new Error("MONGODB_URI is required to build RestroFinder's programmatic pages");
+    }
+    _client = new MongoClient(uri);
     await _client.connect();
     // Ensure the connection closes when the Next.js build process exits,
     // preventing the process from hanging after static generation completes.
@@ -69,6 +73,8 @@ export const SEED_COMBOS = [
  * Cuisine regex: same pattern — "South Indian" matches "South Indian restaurant".
  */
 export async function topPicks(cuisine, area, limit = 12) {
+  if (process.env.RESTROFINDER_SKIP_CATALOG === "1") return [];
+
   const d = await getDb();
   const rx = (s) => new RegExp(s.split(" ").join(".*"), "i");
 

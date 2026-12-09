@@ -47,7 +47,7 @@ PATH="/Users/dashdub/.nvm/versions/node/v22.12.0/bin:$PATH" npm run build
 # Outputs static files to out/
 ```
 
-Build requires `MONGODB_URI` to generate the 5 programmatic `/best/[slug]` pages from the live catalog. If `MONGODB_URI` is missing the build fails with a MongoClient connection error.
+Build requires `MONGODB_URI` to generate the 5 programmatic `/best/[slug]` pages from the live catalog. `RESTROFINDER_SKIP_CATALOG=1` is reserved for CI build validation without database access; those generated pages contain no restaurant picks. Do not set it for production builds.
 
 **Build must use Node 22.** Node 25+ (arm64 Homebrew default) has rollup native-bin incompatibilities with Next.js 16.
 
