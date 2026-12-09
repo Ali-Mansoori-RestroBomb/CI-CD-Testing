@@ -1,0 +1,7 @@
+<resources>
+    <color name="primary">#EA580C</color>
+    <color name="background">#0F172A</color>
+    <color name="text">#F8FAFC</color>
+    <color name="banner">#B45309</color>
+    <color name="banner_text">#FFFFFF</color>
+</resources>

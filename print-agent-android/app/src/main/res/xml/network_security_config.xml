@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Trusts the bundled Let's Encrypt ISRG Root X1 alongside the system CAs.
+
+  Why: on some Android versions (Conscrypt path-builder, particularly in OkHttp's
+  TLS code path), the device picks a chain through the long-expired DST Root CA X3
+  cross-sign instead of the direct ISRG Root X1 path. This surfaces as
+  `CertificateExpiredException` referencing a cross-sign cert that's been gone
+  since 2024-2026, even though the server's current leaf + R13 + ISRG Root X1
+  chain is fully valid.
+
+  Bundling ISRG Root X1 directly lets the path-builder find the short valid path
+  regardless of what's cached or stale in the device's trust store. System CAs
+  remain trusted so unrelated HTTPS calls (auto-update probe, etc.) keep working.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="@raw/isrg_root_x1" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

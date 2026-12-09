@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+  <rect width="1200" height="630" fill="#FAFAF9"/>
+  <!-- Gold radial accent -->
+  <radialGradient id="glow" cx="70%" cy="30%" r="50%">
+    <stop offset="0%" stop-color="#A16207" stop-opacity="0.08"/>
+    <stop offset="100%" stop-color="#A16207" stop-opacity="0"/>
+  </radialGradient>
+  <rect width="1200" height="630" fill="url(#glow)"/>
+  <!-- Gold rule -->
+  <rect x="96" y="160" width="64" height="3" fill="#A16207"/>
+  <!-- Eyebrow -->
+  <text x="96" y="210" font-family="Georgia, serif" font-size="22" font-weight="600" fill="#A16207" letter-spacing="4">RESTROFINDER — BY RESTROBOMB</text>
+  <!-- Headline -->
+  <text x="96" y="310" font-family="Georgia, serif" font-size="80" font-weight="700" fill="#1C1917">Nobody pays to be #1</text>
+  <text x="96" y="405" font-family="Georgia, serif" font-size="80" font-weight="700" fill="#1C1917">here.</text>
+  <!-- Sub -->
+  <text x="96" y="470" font-family="system-ui, sans-serif" font-size="28" fill="#44403C">Mumbai's honest restaurant finder. No paid rankings, ever.</text>
+  <!-- URL -->
+  <text x="96" y="560" font-family="system-ui, sans-serif" font-size="20" fill="#A16207" font-weight="500">restrofinder.com</text>
+</svg>

@@ -1,0 +1,414 @@
+[
+  {
+    "category": "Sushi",
+    "course": 2,
+    "name": "Fresh California",
+    "price": 250,
+    "description": "Crisp cucumber, avocado & carrot. Creamy finish.",
+    "variantType": "piece",
+    "variants": [
+      {
+        "key": "4pcs",
+        "label": "4 Pcs",
+        "price": 250
+      },
+      {
+        "key": "8pcs",
+        "label": "8 Pcs",
+        "price": 360
+      }
+    ],
+    "jain": true
+  },
+  {
+    "category": "Sushi",
+    "course": 2,
+    "name": "Crispy Tempura",
+    "price": 240,
+    "description": "Crispy carrots & cucumber wrapped in golden tempura. Crunchy & healthy finish.",
+    "variantType": "piece",
+    "variants": [
+      {
+        "key": "4pcs",
+        "label": "4 Pcs",
+        "price": 240
+      },
+      {
+        "key": "8pcs",
+        "label": "8 Pcs",
+        "price": 350
+      }
+    ],
+    "jain": true
+  },
+  {
+    "category": "Sushi",
+    "course": 2,
+    "name": "Fresh Avacado Asparagus",
+    "price": 250,
+    "description": "Tender asparagus, carrots & creamy avocado.",
+    "variantType": "piece",
+    "variants": [
+      {
+        "key": "4pcs",
+        "label": "4 Pcs",
+        "price": 250
+      },
+      {
+        "key": "8pcs",
+        "label": "8 Pcs",
+        "price": 360
+      }
+    ],
+    "jain": true
+  },
+  {
+    "category": "Sushi",
+    "course": 2,
+    "name": "Spicy Paneer Sushi",
+    "price": 220,
+    "description": "Paneer mixed with TAP's signature spices, with cucumber wrapped in golden tempura.",
+    "variantType": "piece",
+    "variants": [
+      {
+        "key": "4pcs",
+        "label": "4 Pcs",
+        "price": 220
+      },
+      {
+        "key": "8pcs",
+        "label": "8 Pcs",
+        "price": 330
+      }
+    ],
+    "jain": true
+  },
+  {
+    "category": "Sushi",
+    "course": 2,
+    "name": "Classique Crispy Avacado",
+    "price": 240,
+    "description": "Creamy avocado & crispy cucumber, wrapped in tempura.",
+    "variantType": "piece",
+    "variants": [
+      {
+        "key": "4pcs",
+        "label": "4 Pcs",
+        "price": 240
+      },
+      {
+        "key": "8pcs",
+        "label": "8 Pcs",
+        "price": 350
+      }
+    ],
+    "jain": true
+  },
+  {
+    "category": "Sushi",
+    "course": 2,
+    "name": "Snacki Sushi",
+    "price": 230,
+    "description": "Crunchy Kurkure with creamy avocado, rolled in crunchy tempura.",
+    "variantType": "piece",
+    "variants": [
+      {
+        "key": "4pcs",
+        "label": "4 Pcs",
+        "price": 230
+      },
+      {
+        "key": "8pcs",
+        "label": "8 Pcs",
+        "price": 340
+      }
+    ],
+    "jain": true
+  },
+  {
+    "category": "Sushi",
+    "course": 2,
+    "name": "Fiery Ava-Jalapeño Sushi",
+    "price": 250,
+    "description": "Creamy avocado with cucumber and fiery jalapeño.",
+    "variantType": "piece",
+    "variants": [
+      {
+        "key": "4pcs",
+        "label": "4 Pcs",
+        "price": 250
+      },
+      {
+        "key": "8pcs",
+        "label": "8 Pcs",
+        "price": 360
+      }
+    ],
+    "jain": true
+  },
+  {
+    "category": "Sushi",
+    "course": 2,
+    "name": "Vibrant Edamame Mix",
+    "price": 220,
+    "description": "A colourful mix of edamame, cucumber, capsicum and baby corn.",
+    "variantType": "piece",
+    "variants": [
+      {
+        "key": "4pcs",
+        "label": "4 Pcs",
+        "price": 220
+      },
+      {
+        "key": "8pcs",
+        "label": "8 Pcs",
+        "price": 330
+      }
+    ],
+    "jain": true
+  },
+  {
+    "category": "TAP's Specials",
+    "course": 2,
+    "name": "The Volcano",
+    "price": 270,
+    "description": "Cucumber, asparagus and creamy avocado paired with jalapeños and TAP special sauces.",
+    "variantType": "piece",
+    "variants": [
+      {
+        "key": "4pcs",
+        "label": "4 Pcs",
+        "price": 270
+      },
+      {
+        "key": "8pcs",
+        "label": "8 Pcs",
+        "price": 390
+      }
+    ],
+    "jain": true
+  },
+  {
+    "category": "TAP's Specials",
+    "course": 2,
+    "name": "Fuyu Maki Tempura",
+    "price": 280,
+    "description": "Avocado cheese, asparagus & jalapeño wrapped in golden tempura.",
+    "variantType": "piece",
+    "variants": [
+      {
+        "key": "4pcs",
+        "label": "4 Pcs",
+        "price": 280
+      },
+      {
+        "key": "8pcs",
+        "label": "8 Pcs",
+        "price": 400
+      }
+    ],
+    "jain": true
+  },
+  {
+    "category": "Dimsums",
+    "course": 1,
+    "name": "Crystal Veg",
+    "price": 250,
+    "description": "5 pcs · Classic crystal wrapper, garden vegetable filling.",
+    "jain": true
+  },
+  {
+    "category": "Dimsums",
+    "course": 1,
+    "name": "Cheese Corn Capsicum",
+    "price": 270,
+    "description": "5 pcs · Sweet corn, crunchy capsicum, melted cheese.",
+    "jain": true
+  },
+  {
+    "category": "Dimsums",
+    "course": 1,
+    "name": "Broccoli Cheese",
+    "price": 290,
+    "description": "5 pcs · Creamy cheese, crunchy broccoli.",
+    "jain": true
+  },
+  {
+    "category": "Dimsums",
+    "course": 1,
+    "name": "Chow Chow Spicy",
+    "price": 270,
+    "description": "5 pcs · Spicy flavours, mix vegetables.",
+    "jain": true
+  },
+  {
+    "category": "Dimsums",
+    "course": 1,
+    "name": "Spinach Cream",
+    "price": 280,
+    "description": "5 pcs · Artisan fold, cream cheese, fresh spinach. Chef's special.",
+    "jain": true
+  },
+  {
+    "category": "Dimsums",
+    "course": 1,
+    "name": "Gourment 4 Cheese Chilli",
+    "price": 300,
+    "description": "5 pcs · Four cheese blend, jalapeño heat.",
+    "jain": true
+  },
+  {
+    "category": "Dimsums",
+    "course": 1,
+    "name": "Edamame Truffle",
+    "price": 300,
+    "description": "5 pcs · Young edamame, truffle mix, gourmet finish.",
+    "jain": true
+  },
+  {
+    "category": "Dimsums",
+    "course": 1,
+    "name": "Water Chestnut & Corn",
+    "price": 250,
+    "description": "5 pcs · Juicy water chestnut, sweet corn, flavourful sauces.",
+    "jain": true
+  },
+  {
+    "category": "Dimsums",
+    "course": 1,
+    "name": "Spicy Mushroom",
+    "price": 270,
+    "description": "5 pcs · Chopped mushrooms, spicy flavours.",
+    "jain": true
+  },
+  {
+    "category": "Dimsums",
+    "course": 1,
+    "name": "Mushroom Truffle Cheese",
+    "price": 280,
+    "description": "5 pcs · Wild mushroom, truffle cheese, umami forward.",
+    "jain": true
+  },
+  {
+    "category": "Laphing",
+    "course": 1,
+    "name": "Wai Wai Laphing",
+    "price": 150,
+    "description": "Crispy Wai Wai noodles, soya chunks & chilli oil.",
+    "jain": true
+  },
+  {
+    "category": "Vietnamese Roll",
+    "course": 2,
+    "name": "Paneer Vietnamese Roll",
+    "price": 200,
+    "description": "Paneer, capsicum, cucumber & crispy lettuce mixed with creamy sauces.",
+    "jain": true
+  },
+  {
+    "category": "Vietnamese Roll",
+    "course": 2,
+    "name": "Ava-Jalapeño Vietnamese Roll",
+    "price": 220,
+    "description": "Fresh lettuce, crispy cucumber and spicy jalapeño mixed with sauces.",
+    "jain": true
+  },
+  {
+    "category": "Vietnamese Roll",
+    "course": 2,
+    "name": "Ava-Asparagus Vietnamese Roll",
+    "price": 250,
+    "description": "Fresh lettuce, creamy avocado and crispy asparagus paired with flavourful sauces.",
+    "jain": true
+  },
+  {
+    "category": "Vietnamese Roll",
+    "course": 2,
+    "name": "Golden Crunch Vietnamese Roll",
+    "price": 270,
+    "description": "Fresh lettuce, creamy avocado and cheesy pops paired with flavourful sauces.",
+    "jain": true
+  },
+  {
+    "category": "Vietnamese Roll",
+    "course": 2,
+    "name": "Exotic Vietnamese Roll",
+    "price": 280,
+    "description": "Crispy baby corn paired with cucumber, English cabbage, green capsicum and lettuce with a mix of creamy sauces. Chef's special.",
+    "jain": true
+  },
+  {
+    "category": "Platters",
+    "course": 2,
+    "name": "Sushi Platter (16 Pcs)",
+    "price": 850,
+    "description": "Any 4 different sushi from our menu, except TAP's Specials.",
+    "choose": [
+      {
+        "what": "sushi",
+        "n": 4
+      }
+    ],
+    "jain": true
+  },
+  {
+    "category": "Platters",
+    "course": 2,
+    "name": "Sushi Platter (20 Pcs)",
+    "price": 1000,
+    "description": "Any 5 different sushi from our menu, except TAP's Specials.",
+    "choose": [
+      {
+        "what": "sushi",
+        "n": 5
+      }
+    ],
+    "jain": true
+  },
+  {
+    "category": "Platters",
+    "course": 2,
+    "name": "Dimsum Platter (10 Pcs)",
+    "price": 500,
+    "description": "2 pieces each of any 5 varieties of dimsum.",
+    "choose": [
+      {
+        "what": "dimsum",
+        "n": 5
+      }
+    ],
+    "jain": true
+  },
+  {
+    "category": "Platters",
+    "course": 2,
+    "name": "Sushi Dimsum Combo",
+    "price": 730,
+    "description": "Any 2 different sushi (4 pcs) except TAP's Specials, plus 1 dimsum of choice (5 pcs).",
+    "choose": [
+      {
+        "what": "sushi",
+        "n": 2
+      },
+      {
+        "what": "dimsum",
+        "n": 1
+      }
+    ],
+    "jain": true
+  },
+  {
+    "category": "Platters",
+    "course": 2,
+    "name": "Laphing Sushi Combo",
+    "price": 370,
+    "description": "Any sushi (4 pcs) except TAP's Specials, plus Wai Wai Laphing.",
+    "choose": [
+      {
+        "what": "sushi",
+        "n": 1
+      }
+    ],
+    "jain": true
+  }
+]

@@ -1,0 +1,11 @@
+# RestroFinder
+
+> RestroFinder is an AI restaurant concierge for Mumbai. Tell it your craving, vibe, occasion, budget, or area and it recommends where to eat — grounded in real place data (ratings, signature dishes, area, and honest distance), with alternatives and what to order.
+
+## Core
+- [Concierge chat](https://app.restrofinder.com/chat): Conversational AI that finds a restaurant by craving, vibe, occasion, budget, or area, and answers questions about a place.
+- [Home](https://app.restrofinder.com/): Browse by vibe and discover places near you.
+
+## Notes
+- Coverage is Mumbai and its suburbs.
+- Recommendations are grounded in real venue data; the assistant does not invent dishes, ratings, or places.

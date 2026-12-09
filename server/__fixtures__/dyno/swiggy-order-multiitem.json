@@ -1,0 +1,17 @@
+{
+  "order_id": "SW-12346",
+  "customer": {
+    "name": "Priya Singh",
+    "phone": "+919988776655",
+    "address": "23, MG Road"
+  },
+  "items": [
+    { "item_id": "sw_item_101", "name": "Masala Dosa", "quantity": 1, "unit_price": 120.00 },
+    { "item_id": "sw_item_202", "name": "Filter Coffee", "quantity": 2, "unit_price": 40.00 },
+    { "item_id": "sw_item_303", "name": "Idli Sambar", "quantity": 1, "unit_price": 80.00 }
+  ],
+  "subtotal": 280.00,
+  "delivery_charge": 35.00,
+  "total": 315.00,
+  "placed_at": "2026-04-17T11:30:00+05:30"
+}

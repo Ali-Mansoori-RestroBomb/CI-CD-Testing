@@ -1,0 +1,10 @@
+export default function SectionHeading({ eyebrow, title, sub, align = 'center' }) {
+  const alignCls = align === 'center' ? 'text-center mx-auto' : 'text-left';
+  return (
+    <div className={`max-w-2xl ${alignCls} mb-12 md:mb-16`}>
+      {eyebrow && <p className="mb-4 text-[12px] font-medium uppercase tracking-[.17em] text-low">{eyebrow}</p>}
+      <h2 className="text-[34px] font-semibold leading-[1.05] tracking-[-.035em] text-hi md:text-[44px]">{title}</h2>
+      {sub && <p className="mt-5 text-lg text-mid">{sub}</p>}
+    </div>
+  );
+}

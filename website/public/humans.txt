@@ -1,0 +1,13 @@
+/* TEAM */
+Founder: Sahil Shah
+Location: India
+
+Contact: hello@restrobomb.com
+
+/* SITE */
+Last update: 2026-05-24
+Standards: HTML5, CSS3, ES2024, JSON-LD, OpenGraph, llms.txt
+Components: Next.js 16, React 19, Tailwind CSS 4, Framer Motion 12, Plausible Analytics
+
+/* THANKS */
+Thanks to: every restaurant owner who told us what was actually broken.

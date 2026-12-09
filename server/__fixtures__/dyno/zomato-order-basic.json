@@ -1,0 +1,13 @@
+{
+  "orderId": "ZM-98765",
+  "customerInfo": {
+    "customerName": "Arjun Rao",
+    "customerPhone": "+919123456789",
+    "deliveryAddress": "12, Park Lane"
+  },
+  "orderItems": [
+    { "itemId": "zo_item_501", "itemName": "Chicken Biryani", "quantity": 1, "itemPrice": 280.00 }
+  ],
+  "orderTotal": { "subTotal": 280.00, "deliveryFee": 25.00, "grandTotal": 305.00 },
+  "placedOn": "2026-04-17T12:45:00+05:30"
+}

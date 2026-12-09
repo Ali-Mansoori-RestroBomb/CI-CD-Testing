@@ -1,0 +1,452 @@
+RestroBomb — Restaurant vs Cafe Feature Split                                 
+                                                                                
+  ---                                                                           
+  RESTAURANT FEATURES
+
+  Target: Full-service restaurants, bar-restaurants, hotel restaurants
+
+  ---
+  ORDERING & TABLE MANAGEMENT
+
+  1. QR Scan-to-Order (Table-linked)
+  - Pain: Waiter takes order late, misses items, forgets special instructions —
+  especially during peak hours
+  - Customer scans table QR → full-course menu → order sent directly to kitchen
+
+  2. Table Sessions
+  - Pain: Multiple rounds of ordering from the same table get mixed up — kitchen
+   doesn't know which order belongs to which table at bill time
+  - One session per table → all orders in that session aggregated into one final
+   bill
+
+  3. Top-Up Ordering (Multiple orders per session)
+  - Pain: Customer wants to order dessert 30 min after starters but has to call
+  waiter again
+  - Same QR stays active for entire session — customer orders again from their
+  phone anytime
+
+  4. Table Map (Visual Floor Plan)
+  - Pain: Manager walking the floor has no dashboard view of which tables are
+  occupied, waiting for bill, or free
+  - Drag-and-drop floor map showing live session status per table
+
+  5. Table Merging
+  - Pain: Large groups need two tables pushed together — billing becomes a mess
+  across two sessions
+  - Merge 2+ physical tables into one logical session, consolidated bill
+
+  6. Manual Order Creation (Staff)
+  - Pain: Elderly customers or those without smartphones can't use the QR —
+  staff have no quick way to place orders
+  - Staff Take Order page: browse menu, select table, place order on behalf of
+  customer
+
+  7. Bill Request
+  - Pain: Customers raise hands and wait 5-10 min just to ask for the bill —
+  creates frustration at the end of an otherwise good meal
+  - "Call for Bill" button in PWA → instant alert on staff dashboard with table
+  number
+
+  8. Split Bill
+  - Pain: Friend groups argue over who owes what — one person ends up paying and
+   chasing others
+  - Session bill split by person/items from dashboard — each person's share
+  calculated cleanly
+
+  9. GST Invoice PDF + Email
+  - Pain: Business diners need GST invoice for reimbursement — restaurant has no
+   way to generate one on the spot
+  - PDFKit invoice with GSTIN, legal name, HSN code, state-wise tax — emailed or
+   printed on demand
+
+  ---
+  KITCHEN & OPERATIONS
+
+  10. Wave KDS / Course Firing
+  - Pain: All courses (starters + mains + desserts) come out at the same time —
+  starters are cold by the time mains arrive
+  - Items tagged with courseOrder (1=Starter, 2=Main, etc.) — kitchen fires next
+   course only after previous is served
+  - Auto-fire after configurable buffer (default 3 min) via cron every 30
+  seconds
+
+  11. Customer Course Tracking
+  - Pain: Customer has no idea if their main course is being made or if the
+  kitchen forgot
+  - PWA shows which course is currently being prepared — live sync via socket
+
+  12. Kitchen Stations (Pro+)
+  - Pain: A 200-cover restaurant has grill, cold kitchen, and tandoor — all
+  orders going to one screen creates noise and missed items
+  - Define stations (Grill, Cold, Tandoor) mapped to course numbers — each
+  station sees only their relevant items
+
+  13. WhatsApp Kitchen Alerts (Pro+)
+  - Pain: Kitchen is loud, KDS screen is far — new orders go unnoticed for
+  minutes
+  - WhatsApp message fires to kitchen number every time a new order is received
+
+  14. KDS Urgency Sorting + Beep
+  - Pain: Kitchen staff process orders in arrival order — a 45-min old order
+  could be getting cold while a new one is being made
+  - Orders sorted by time remaining (ETA countdown), overdue orders highlighted
+  red, browser beep alert
+
+  15. Adaptive ETA
+  - Pain: "Ready in 15 min" is meaningless when kitchen has 20 tickets queued —
+  customers plan their time around wrong estimates
+  - ETA calculated from queue depth × avgPrepMinutes × station chefCount —
+  updates dynamically
+
+  16. Delay Push Notification
+  - Pain: When order is overdue, customer has no idea — they start calling for
+  the waiter
+  - If order is 10+ minutes past ETA and still preparing → push notification to
+  customer automatically
+
+  ---
+  WAITLIST (Growth+)
+
+  17. Digital Waitlist with QR Counter
+  - Pain: Walk-in customers crowd the entrance asking "how long is the wait?" —
+  no system, staff guessing
+  - Customer scans waitlist QR → joins queue from phone → sees live position and
+   estimated wait
+  - Wait time calculated from avgDiningDurationMinutes × occupied tables
+
+  18. Smart Seating Suggestions
+  - Pain: Staff seat the next party based on instinct — wrong table size chosen
+  repeatedly wastes capacity
+  - Engine suggests best-fit table based on party size and current occupancy
+
+  19. WhatsApp "Your Table is Ready" Nudge
+  - Pain: Customers waiting outside miss their turn because there's no
+  notification — they have to keep checking
+  - WhatsApp message sent when their position reaches the front of the queue
+
+  ---
+  DELIVERY (Growth+)
+
+  20. Delivery Order Flow
+  - Pain: Restaurants taking delivery orders by phone — wrong address, no
+  tracking, disputes over delivery time
+  - Customer places delivery order on PWA with address → kitchen prepares →
+  rider assigned
+
+  21. Rider Management
+  - Pain: Owner has multiple riders but no system to assign or track who is
+  delivering what
+  - Create rider accounts, assign to delivery orders, track status
+  (out_for_delivery → delivered)
+
+  22. Fleet PWA (Rider App)
+  - Pain: Riders get delivery info via WhatsApp — no structured handoff, no
+  status update mechanism
+  - Dedicated installable PWA for riders: login → see assigned orders → mark as
+  delivered
+
+  ---
+  GROUP ORDERING (Growth+)
+
+  23. Shared Group Cart
+  - Pain: 4 people at a table place 4 separate orders — kitchen sees 4 small
+  orders instead of one coordinated ticket, leading to staggered serving
+  - One person starts group, shares 6-digit code → everyone adds to same cart →
+  single consolidated order placed
+
+  ---
+  ROOM SERVICE (Pro+ / Hotels)
+
+  24. Room Service Order Flow
+  - Pain: Hotel guests call the front desk for room service — calls get dropped
+  or misheard, wrong items delivered
+  - Room QR → guest orders from phone → order goes to pending_approval state
+
+  25. Captain Approval Queue
+  - Pain: Hotel management wants to vet room service requests before they hit
+  kitchen (e.g., alcohol, special dietary, billing verification)
+  - Captain sees pending queue → approves/rejects → approved orders flow to
+  kitchen
+
+  ---
+  ANALYTICS (Growth+)
+
+  26. Revenue Analytics
+  - Pain: Owner counts cash at end of day with no trend data — doesn't know if
+  Tuesday is always slow or this week is an anomaly
+  - Revenue charts by day/week/month, breakdown by order type
+
+  27. Customer Segments
+  - Pain: No idea if the restaurant is building a loyal base or surviving on
+  walk-ins only
+  - New vs. returning split, group size distribution, visit frequency
+
+  28. Dish Performance
+  - Pain: Menu hasn't changed in 2 years — nobody knows which dishes are
+  actually ordered and which are dead weight
+  - Top items by orders and revenue, bottom items flagged
+
+  29. Profitability Analytics (Pro+)
+  - Pain: The best-selling dish might have the worst margin — nobody checks
+  because calculating per-dish cost is complex
+  - Dish profitability using recipe cost vs. selling price, ranked by margin %
+
+  30. Menu Matrix (Pro+)
+  - Pain: No framework to make menu decisions — owners add/remove dishes based
+  on personal taste not data
+  - BCG-style 4-quadrant matrix: Stars, Plowhorses, Puzzles, Dogs — with action
+  recommendation per quadrant
+
+  ---
+  AI FEATURES (Growth+)
+
+  31. Mood Engine (AI Suggestions)
+  - Pain: Customers stare at 80-item menus — decision paralysis leads to
+  ordering the same safe dish every time, lower basket value
+  - Customer picks mood → AI suggests 6 relevant items personalized to that
+  emotional context
+
+  32. AI Waiter / Menu Chat
+  - Pain: "Is this dish spicy?" or "What do you recommend for two people
+  sharing?" — no one to ask during peak service
+  - Conversational Claude AI knows the full menu — answers questions, makes
+  recommendations, nudges re-orders
+
+  33. Weekly AI Business Digest
+  - Pain: Owners have no time to analyze data — they run on instinct and are
+  surprised by slow months
+  - Every Monday 8 AM: Claude generates Observation → Analysis → Action →
+  Expected Lift from last week's data
+
+  ---
+  INVENTORY (Growth+)
+
+  34. Ingredients + Supplier Management
+  - Pain: Chef realizes mid-service that a key ingredient is out — emergency run
+   to the market
+  - Ingredient tracking with par level and reorder alerts; supplier contacts for
+   quick ordering
+
+  35. Recipe-linked Cost Tracking
+  - Pain: Owner sets menu prices based on what feels right — no idea of actual
+  food cost %
+  - Link items to recipes → ingredient quantities → auto food cost calculation
+  per dish
+
+  36. Purchase Orders
+  - Pain: Ordering from suppliers happens over WhatsApp with no record —
+  disputes over what was ordered and received
+  - Create PO → supplier → receive stock → inventory auto-updated
+
+  37. Waste Logging
+  - Pain: Food waste is a major cost leak in restaurants — no one tracks it so
+  it never gets fixed
+  - Log waste by ingredient with reason → dashboard shows waste value and trends
+
+  38. Purchase Suggestions (Pro+)
+  - Pain: Knowing what to order and how much requires manually cross-referencing
+   sales velocity with current stock
+  - System calculates projected depletion rate from sales → suggests reorder
+  quantities per ingredient
+
+  ---
+  SHIFT MANAGEMENT (Growth+)
+
+  39. Shift Reports
+  - Pain: End-of-day reconciliation is done by counting cash and comparing to
+  gut feel — errors and theft go unnoticed
+  - Close shift → snapshot of total orders, revenue by payment method, top
+  items, voids
+  - Historical shift comparison to catch anomalies
+
+  ---
+  CAFE FEATURES
+
+  Target: Cafes, coffee shops, quick-service counters
+
+  ---
+  ORDERING
+
+  1. Counter-Style QR Ordering
+  - Pain: Cafe queues at the counter are long — one staff member takes order +
+  processes payment + calls out name — bottleneck
+  - Customer scans QR at counter or table → orders from phone → staff just
+  focuses on making the item
+
+  2. Takeaway Flag
+  - Pain: Cafe staff can't distinguish between "I'll wait here" and "I'll pick
+  it up at the counter" orders
+  - isTakeaway toggle on order — KDS shows takeaway badge so staff calls
+  customer name at counter
+
+  ---
+  CAFE KDS (Counter Display)
+
+  3. Item-Level Quantity Tracking (Cafe Mode KDS)
+  - Pain: In a cafe, a barista is making 12 coffees at once — full-order based
+  KDS doesn't fit this workflow, items get skipped
+  - preparedQty tracks how many of each line item are done (e.g. 2/3 lattes
+  prepared)
+  - markCafeItemsDone endpoint lets barista tick off individual quantities —
+  item marked complete when preparedQty === quantity ordered
+
+  4. No Wave / No Course Firing
+  - Pain: Course firing logic (Starter → Main → Dessert) is irrelevant for a
+  cafe — a cold brew and a croissant should come together
+  - cafeMode: true disables wave/course separation — all items treated as one
+  batch
+
+  5. Speed-First KDS Layout
+  - Pain: Restaurant KDS showing table number, course, ETA countdown is visual
+  noise for a barista — they need item name + quantity only
+  - Cafe KDS simplified view: item name, quantity, customer name/number —
+  designed for 5-second glance
+
+  ---
+  SIZE & UPSELL
+
+  6. Size Nudge
+  - Pain: Customer orders a Regular coffee without knowing a Large is just ₹20
+  more — cafe loses easy revenue
+  - When customer selects an item with size variants, a prompt shows the size
+  upgrade with price delta
+  - "Make it a Large for just ₹20 more?" — nudge shown in item detail sheet
+
+  7. Upsell Pairings (Cafe-tuned)
+  - Pain: "Would you like a pastry with your coffee?" — no one asks this in a
+  self-service cafe
+  - Co-occurrence engine learns: customers who order Cappuccino often order
+  Croissant → shows as suggestion during ordering
+
+  ---
+  OPERATIONS
+
+  8. Shift Reports
+  - Pain: Cafe owner or manager needs to hand over the register at end of each
+  shift — no structured summary, disputes over cash float
+  - Close shift → report: total orders, cash vs. card breakdown, top items,
+  voids
+  - Multiple shifts per day supported (morning, afternoon, evening)
+
+  9. Daily Stock Reset + Stock Tracking
+  - Pain: Cafe makes 50 croissants each morning — by 11 AM they're sold out but
+  menu still shows them, customers get disappointed
+  - Set dailyStock = 50 → as orders come in, stockRemaining decrements → item
+  auto-marked sold-out
+  - Midnight cron resets all daily stocks automatically
+
+  10. Service Slots
+  - Pain: Breakfast menu items (avocado toast, pancakes) are still showing at 4
+  PM — customer orders, then gets told it's not available
+  - Define time slots (Breakfast: 7AM–11AM, Snacks: 11AM–5PM) → items only
+  visible during their slot
+
+  ---
+  MARKETING
+
+  11. Web Push — Marketing Blasts (Growth+)
+  - Pain: Cafe's regular customers don't know about today's special or a new
+  seasonal drink until they walk in
+  - Customers who subscribed to push at any past visit get broadcast
+  notifications: "Today's special: Pumpkin Spice Latte ☕"
+
+  12. Promotional Banners on Menu
+  - Pain: Cafe has a new loyalty offer or a weekend combo — no way to show it
+  prominently when customer opens the digital menu
+  - Banner carousel at top of PWA menu: image + title + link, scheduled
+  (startAt/endAt)
+
+  13. Repeat Customer Recognition
+  - Pain: The regular who orders the same oat milk latte every day gets no
+  acknowledgement — no personalized experience
+  - Phone number recognized across visits → "Welcome back!" + their last order
+  shown → one-tap reorder
+
+  ---
+  ANALYTICS (Growth+)
+
+  14. Revenue & Sales Analytics
+  - Pain: Cafe owner checks daily sales on POS printout — no week-on-week trend,
+   no peak hour visibility
+  - Revenue dashboard: daily/weekly trends, peak hours, top-selling items
+
+  15. Size Breakdown Analytics
+  - Pain: Should the cafe add a new size? Nobody tracks whether Regular or Large
+   sells more and by how much
+  - Size-level breakdown per item: Regular 40%, Medium 35%, Large 25% — informs
+  pricing and menu decisions
+
+  16. Upsell Analytics
+  - Pain: No idea if upsell nudges are increasing basket size or just annoying
+  customers
+  - Track shown / accepted / rejected per pairing — conversion rate tells owner
+  which pairings to keep
+
+  ---
+  CUSTOMER EXPERIENCE
+
+  17. Cinematic Onboarding (New Customer)
+  - Pain: First-time customer opens QR link, sees a plain form asking for name —
+   zero brand impression
+  - Full-screen branded welcome → name collection → directly to menu (no mood/AI
+   suggestions in basic cafe flow)
+
+  18. Returning Customer Fast Lane
+  - Pain: Regular customer scans QR and has to fill name/phone again every visit
+  - localStorage recognizes returning customer → straight to menu → last order
+  visible for quick reorder
+
+  19. Review Collection
+  - Pain: Cafe has 4.1 on Google because nobody remembers to leave reviews — the
+   experience was good, just not top of mind
+  - Review prompt shown post-order on PWA — low friction (star + optional text)
+  - WhatsApp review nudge sent 30 min after order fulfilled
+
+  20. Complaint Tracking
+  - Pain: Customer complains about a cold drink to the barista — barista says
+  sorry, nothing is logged — same issue repeats next week
+  - Complaint submitted from PWA → logged on dashboard → manager resolves →
+  auto-escalated to platform if ignored 48h
+
+  ---
+  Side-by-Side Summary
+
+  ┌─────────────┬───────────────────────────┬──────────────────────────────┐
+  │  Feature    │        Restaurant         │             Cafe             │
+  │    Area     │                           │                              │
+  ├─────────────┼───────────────────────────┼──────────────────────────────┤
+  │ Ordering    │ Table QR → session →      │ Counter QR → single batch    │
+  │ style       │ multi-round               │                              │
+  ├─────────────┼───────────────────────────┼──────────────────────────────┤
+  │ KDS model   │ Course-based (Wave        │ Item-quantity based (Cafe    │
+  │             │ firing)                   │ Mode)                        │
+  ├─────────────┼───────────────────────────┼──────────────────────────────┤
+  │ Bill flow   │ Session close → GST       │ Shift close → cash           │
+  │             │ invoice → email           │ reconciliation               │
+  ├─────────────┼───────────────────────────┼──────────────────────────────┤
+  │ Wait        │ Digital Waitlist +        │ Not needed (counter service) │
+  │ management  │ Seating engine            │                              │
+  ├─────────────┼───────────────────────────┼──────────────────────────────┤
+  │ Group       │ Shared cart (4 people, 1  │ Not applicable               │
+  │ ordering    │ table)                    │                              │
+  ├─────────────┼───────────────────────────┼──────────────────────────────┤
+  │ Delivery    │ Rider fleet + Fleet PWA   │ Typically off                │
+  ├─────────────┼───────────────────────────┼──────────────────────────────┤
+  │ Room        │ Captain approval queue    │ Not applicable               │
+  │ service     │                           │                              │
+  ├─────────────┼───────────────────────────┼──────────────────────────────┤
+  │ Upsell      │ Course add-ons, beverage  │ Size upgrade nudge, snack    │
+  │             │ pairings                  │ pairings                     │
+  ├─────────────┼───────────────────────────┼──────────────────────────────┤
+  │ AI features │ Mood engine, full menu    │ Basic upsell intelligence,   │
+  │             │ chat, weekly digest       │ repeat recognition           │
+  ├─────────────┼───────────────────────────┼──────────────────────────────┤
+  │             │ Profitability, Menu       │ Size breakdown, shift        │
+  │ Analytics   │ Matrix, Dish performance  │ comparison, upsell           │
+  │             │                           │ conversion                   │
+  ├─────────────┼───────────────────────────┼──────────────────────────────┤
+  │             │ Slow service, course      │ Queue at counter, stock      │
+  │ Core pain   │ coordination, table chaos │ sellouts, no repeat          │
+  │             │                           │ recognition                  │
+  └─────────────┴───────────────────────────┴──────────────────────────────┘
+

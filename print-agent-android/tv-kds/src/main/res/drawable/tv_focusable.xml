@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The D-pad focus ring. Same job as the KDS board's own :focus-visible outline
+  (client/src/index.css, Task 6) and the same colour, so focus looks identical
+  whether the operator is on the pairing screen or on the board.
+-->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_focused="true">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/surface" />
+            <stroke android:width="3dp" android:color="@color/primary" />
+            <corners android:radius="6dp" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@color/surface" />
+            <stroke android:width="3dp" android:color="@color/surface" />
+            <corners android:radius="6dp" />
+        </shape>
+    </item>
+</selector>

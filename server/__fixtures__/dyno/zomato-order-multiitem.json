@@ -1,0 +1,14 @@
+{
+  "orderId": "ZM-98766",
+  "customerInfo": {
+    "customerName": "Neha Shah",
+    "customerPhone": "+919876500000",
+    "deliveryAddress": "Unit 7, Riverside"
+  },
+  "orderItems": [
+    { "itemId": "zo_item_501", "itemName": "Chicken Biryani", "quantity": 2, "itemPrice": 280.00 },
+    { "itemId": "zo_item_602", "itemName": "Gulab Jamun", "quantity": 4, "itemPrice": 50.00 }
+  ],
+  "orderTotal": { "subTotal": 760.00, "deliveryFee": 35.00, "grandTotal": 795.00 },
+  "placedOn": "2026-04-17T13:10:00+05:30"
+}

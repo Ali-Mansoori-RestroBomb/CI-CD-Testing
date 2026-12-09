@@ -1,0 +1,13 @@
+{
+  "_comment": "Tenant name in production -> how the brand is written on the site. Presentation only: this file can never add a customer or remove one, it only changes how a real one is spelled. `npm run stats` applies it and prints anything it did not recognise, so a newly onboarded outlet shows up as unmapped rather than silently appearing in ALL CAPS. Keep it to collapsing a chain's outlets, fixing casing, and correcting a typo in the tenant record — not to shortening or rebranding somebody's restaurant.",
+
+  "9 Teas Cafe": "9 Teas",
+  "9 Teas Nalasopara": "9 Teas",
+  "9 Teas Vasai (Evershine)": "9 Teas",
+  "9 Teas Virar": "9 Teas",
+
+  "KEBABJI": "Kebabji",
+  "Kill your cravings": "Kill Your Cravings",
+
+  "Maa Cold Coc and Fruit Salad": "Maa Cold Coco"
+}

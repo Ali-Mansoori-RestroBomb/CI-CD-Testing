@@ -1,0 +1,11 @@
+# Generated corpora, checkpoints, envs — never committed. Only scripts + the final .onnx
+# (which lands in client/public/wake/) + metrics.md are tracked.
+data/
+runs/
+.venv/
+*.wav
+*.pt
+__pycache__/
+voices/
+*.log
+data/real/
