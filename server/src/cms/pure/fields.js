@@ -7,7 +7,7 @@
  * a mistake in one should stop the server at import, not surface later as a
  * form that can never be saved.
  */
-
+console.log(1)
 export const FIELD_TYPES = ['text', 'textarea', 'url', 'image', 'group', 'list', 'locked', 'cell'];
 
 function positive(n, what) {
