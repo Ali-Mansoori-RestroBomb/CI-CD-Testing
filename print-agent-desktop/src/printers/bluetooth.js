@@ -27,11 +27,11 @@ const CHUNK_SIZE = 180;
 
 /**
  * Scan for BLE peripherals advertising printer-like services (or with printer-ish names).
- * @param {{ scanSeconds?: number }} opts
+ * @param {{ scanSeconds?: number, nobleOverride?: object }} opts
  * @returns {Promise<Array<{ id, name, address, rssi }>>}
  */
-export async function discoverBluetoothPrinters({ scanSeconds = 8 } = {}) {
-  const noble = getNoble();
+export async function discoverBluetoothPrinters({ scanSeconds = 8, nobleOverride } = {}) {
+  const noble = nobleOverride || getNoble();
   const found = new Map();
   return new Promise((resolve, reject) => {
     const onDiscover = (peripheral) => {

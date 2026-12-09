@@ -13,9 +13,23 @@ describe('bluetooth driver — API surface', () => {
     assert.ok(Array.isArray(bt.KNOWN_PRINTER_SERVICE_UUIDS));
     assert.ok(bt.KNOWN_PRINTER_SERVICE_UUIDS.length > 0);
   });
-  test('discoverBluetoothPrinters returns a promise', () => {
-    const p = bt.discoverBluetoothPrinters({ scanSeconds: 0 });
+  test('discoverBluetoothPrinters returns a promise and stops scanning', async () => {
+    const listeners = new Map();
+    let stopped = false;
+    const fakeNoble = {
+      state: 'poweredOn',
+      on(event, fn) { listeners.set(event, fn); },
+      removeListener(event, fn) {
+        if (listeners.get(event) === fn) listeners.delete(event);
+      },
+      startScanning(_uuids, _allowDuplicates, callback) { callback?.(null); },
+      stopScanning() { stopped = true; },
+    };
+
+    const p = bt.discoverBluetoothPrinters({ scanSeconds: 0, nobleOverride: fakeNoble });
     assert.ok(p && typeof p.then === 'function');
+    assert.deepEqual(await p, []);
+    assert.equal(stopped, true);
   });
 });
 
@@ -39,9 +53,12 @@ test('printToBluetooth re-discovers by deviceId when noble cache is empty', asyn
     stopScanning() {},
   };
 
-  const { printToBluetooth } = await import(`../src/printers/bluetooth.js?bust=${Date.now()}`);
-  await printToBluetooth('target-id', Buffer.from([0x1b, 0x40]), { nobleOverride: fakeNoble });
-  // No throw — rediscovery succeeded.
+  const { printToBluetooth, closeAllBluetoothConnections } = await import(`../src/printers/bluetooth.js?bust=${Date.now()}`);
+  try {
+    await printToBluetooth('target-id', Buffer.from([0x1b, 0x40]), { nobleOverride: fakeNoble });
+  } finally {
+    closeAllBluetoothConnections();
+  }
 });
 
 test('printToBluetooth keeps connection alive and reuses on next print within 5 min', async () => {
