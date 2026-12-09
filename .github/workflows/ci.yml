@@ -247,6 +247,13 @@ jobs:
       #   run: npm run ${{ matrix.lint_script }}
 
       # TEST
+      - name: Build Print Agent executable for tests
+        if: |
+          steps.project_gate.outputs.run == 'true' &&
+          matrix.project == 'print-agent-desktop'
+        working-directory: print-agent-desktop
+        run: npm run build:exe
+
       - name: Run Tests
         if: |
           steps.project_gate.outputs.run == 'true' &&
