@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { dirname, join, relative } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
 import { PRICE_FROM, PRICE_LINE, IN_EVERY_PLAN, WHY_QUOTED, PRICING_FAQS, TIERS } from '../data/pricing.js';
 
 /**
@@ -52,7 +52,7 @@ const stripComments = (src) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s
 
 const sources = ['app', 'components', 'data', 'lib']
   .flatMap((d) => walk(join(root, d)))
-  .map((f) => relative(root, f))
+  .map((f) => relative(root, f).split(sep).join('/'))
   .filter((f) => !f.endsWith('.test.js'))
   .map((f) => [f, stripComments(readFileSync(join(root, f), 'utf8'))]);
 
