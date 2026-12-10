@@ -5,7 +5,7 @@
  *
  * The helpers throw on a malformed call. A schema is developer-owned code;
  * a mistake in one should stop the server at import, not surface later as a
- * form that can never be saved.
+ * form that can never be saved. ...
  */
 export const FIELD_TYPES = ['text', 'textarea', 'url', 'image', 'group', 'list', 'locked', 'cell'];
 

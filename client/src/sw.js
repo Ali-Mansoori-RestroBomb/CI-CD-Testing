@@ -9,7 +9,7 @@ precacheAndRoute(self.__WB_MANIFEST);
 // (PDF, canvas, charts, menu editor, settings) are cached the first time a screen
 // actually pulls one. So a till that only takes orders never downloads them, while a
 // device that has opened those screens still works offline afterwards.
-// Clean this comment (For CI/CD)
+// Clean this comment (For CI/CD) --
 // CacheFirst is safe here because the filenames are content-hashed — a given URL's
 // bytes never change, and a new build produces new URLs.
 registerRoute(
