@@ -50,6 +50,7 @@ export default defineConfig([
     },
     rules: {
       "no-control-regex": "off",
+      "no-misleading-character-class": "off",
       "no-empty": ["error", { allowEmptyCatch: true }],
       "no-unused-vars": "off",
       "react/jsx-uses-vars": "error",

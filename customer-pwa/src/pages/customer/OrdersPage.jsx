@@ -7,7 +7,11 @@ import BillView from '../../BillView.jsx';
 /** Compute GST breakdown from session orders and restaurant GST % (for bill summary). */
 function computeGstBreakdown(orders, gstRatePercent) {
   if (!orders?.length) return null;
-  const taxableValue = orders.reduce((sum, o) => sum + (Number(o.subtotal) ?? Number(o.total) ?? 0), 0);
+  const taxableValue = orders.reduce((sum, order) => {
+    const subtotal = Number(order.subtotal);
+    const total = Number(order.total);
+    return sum + (Number.isFinite(subtotal) ? subtotal : (Number.isFinite(total) ? total : 0));
+  }, 0);
   if (taxableValue <= 0) return null;
   const rate = Number(gstRatePercent);
   if (!Number.isFinite(rate) || rate <= 0) return null;

@@ -137,7 +137,7 @@ jobs:
             filter: client
             build_script: build
             test_script: test
-            # lint_script: lint
+            lint_script: lint
             artifact_path: dist
 
           - project: cms-app
@@ -158,7 +158,7 @@ jobs:
             filter: customer_pwa
             build_script: build
             test_script: test
-            # lint_script: lint
+            lint_script: lint
             artifact_path: dist
 
           - project: finder-pwa
@@ -172,7 +172,7 @@ jobs:
             filter: fleet_pwa
             build_script: build
             test_script: test
-            # lint_script: lint
+            lint_script: lint
             artifact_path: dist
 
           - project: print-agent-desktop
@@ -238,12 +238,12 @@ jobs:
           fi
 
       # LINT
-      # - name: Run Lint
-      #   if: |
-      #     steps.project_gate.outputs.run == 'true' &&
-      #     matrix.lint_script != ''
-      #   working-directory: ${{ matrix.project }}
-      #   run: npm run ${{ matrix.lint_script }}
+      - name: Run Lint
+        if: |
+          steps.project_gate.outputs.run == 'true' &&
+          matrix.lint_script != ''
+        working-directory: ${{ matrix.project }}
+        run: npm run ${{ matrix.lint_script }}
 
       # TEST
       - name: Build Print Agent executable for tests

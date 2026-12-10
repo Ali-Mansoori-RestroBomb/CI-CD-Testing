@@ -114,7 +114,6 @@ let _ctx = null;
 function getCtx() {
   try {
     if (!_ctx || _ctx.state === 'closed') {
-      /* global window */
       const Ctor = window.AudioContext || window.webkitAudioContext;
       if (!Ctor) return null;
       _ctx = new Ctor();

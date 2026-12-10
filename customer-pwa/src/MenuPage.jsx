@@ -314,7 +314,7 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
         }
         if (isFreshSessionEntry()) {
           setView('whoDining');
-        } else if (loadWhoDiningDone(rid, tableToken)) {
+        } else if (loadWhoDiningDone(restaurantId, tableToken)) {
           setView('menu');
         } else {
           setView('whoDining');
@@ -986,7 +986,11 @@ export default function MenuPage({ deliveryOnly = false } = {}) {
     let billGstBreakdown = null;
     const gstRate = menu?.gstRatePercent;
     if (session.orders?.length && gstRate > 0) {
-      const taxableValue = session.orders.reduce((s, o) => s + (Number(o.subtotal) ?? Number(o.total) ?? 0), 0);
+      const taxableValue = session.orders.reduce((sum, order) => {
+        const subtotal = Number(order.subtotal);
+        const total = Number(order.total);
+        return sum + (Number.isFinite(subtotal) ? subtotal : (Number.isFinite(total) ? total : 0));
+      }, 0);
       if (taxableValue > 0) {
         const halfRate = gstRate / 2;
         const cgstAmount = (taxableValue * halfRate) / 100;

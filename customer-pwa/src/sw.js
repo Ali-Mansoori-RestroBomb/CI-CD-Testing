@@ -1,4 +1,3 @@
-/* global self */
 /// <reference lib="webworker" />
 import { precacheAndRoute } from 'workbox-precaching';
 
