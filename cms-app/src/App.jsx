@@ -8,7 +8,7 @@ import StaticPagesPage from './editor/StaticPagesPage.jsx';
 import StaticPageEditorPage from './editor/StaticPageEditorPage.jsx';
 import BlogPostsPage from './editor/BlogPostsPage.jsx';
 import BlogEditorPage from './editor/BlogEditorPage.jsx';
-// CI-CD Trigger for CMS
+// CI-CD Trigger for CMS 1
 export function CmsRoutes() {
   return (
     <Routes>

@@ -17,7 +17,7 @@ from fastapi import FastAPI
 # .env + restart silently did nothing. override=False → a real/systemd env var
 # still wins (rollback-safe). Skipped under pytest so the suite's env stays
 # controlled. pydantic-settings still reads .env independently for `settings`.
-# CI-CD Trigger 
+# CI-CD Trigger 1
 
 if "pytest" not in sys.modules:
     from pathlib import Path
