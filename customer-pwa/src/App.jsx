@@ -17,7 +17,7 @@ const BusinessPage = lazy(() => import('./pages/business/BusinessPage.jsx'));
 
 function HomeOrLanding() {
   if (isStandalone()) return <PWAHomePage />;
-  // <slug>.restrobomb.com opens that restaurant's business page (contact, menu
+  // <slug>.restrobomb.com opens that restaurant's business page (contact, menu m,
   // and prices, policies) — the link a payment gateway reviews. Unknown slug →
   // the generic landing page, as before.
   const slug = typeof window !== 'undefined' ? hostSlug(window.location.hostname) : null;
