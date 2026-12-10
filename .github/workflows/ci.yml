@@ -141,7 +141,7 @@ jobs:
           - project: client
             filter: client
             build_script: build
-            test_script: ''
+            test_script: test
             lint_script: lint
             artifact_path: dist
 
@@ -197,7 +197,7 @@ jobs:
           - project: server
             filter: server
             build_script: ''
-            test_script: ''
+            test_script: test
             lint_script: lint
             artifact_path: ''
 
