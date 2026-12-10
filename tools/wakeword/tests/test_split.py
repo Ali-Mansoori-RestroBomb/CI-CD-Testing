@@ -1,7 +1,7 @@
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from dataset import split_by_source
+from source_split import split_by_source
 
 
 def test_holdout_sources_are_entirely_in_val():

@@ -1,0 +1,6 @@
+-r requirements-lint.txt
+numpy>=1.24
+soundfile>=0.12
+scipy>=1.10
+pyyaml>=6.0
+pytest
