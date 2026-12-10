@@ -9,7 +9,6 @@ export function login(phone, password, restaurantId) {
   }).then((r) => r.json());
 }
 console.log(1);
-console.log(1);
 
 export function checkAuth() {
   return fetch(`${baseURL}/rider/me`, {
