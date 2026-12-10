@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import os
 import sys
-# Clean this comment
 import structlog
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
@@ -18,6 +17,8 @@ from fastapi import FastAPI
 # .env + restart silently did nothing. override=False → a real/systemd env var
 # still wins (rollback-safe). Skipped under pytest so the suite's env stays
 # controlled. pydantic-settings still reads .env independently for `settings`.
+# CI-CD Trigger 
+
 if "pytest" not in sys.modules:
     from pathlib import Path
     from dotenv import load_dotenv

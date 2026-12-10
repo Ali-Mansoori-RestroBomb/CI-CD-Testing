@@ -43,7 +43,7 @@ export const metadata = {
     description: "Mumbai's honest restaurant finder. No paid rankings.",
   },
 };
-//Clean this comment
+// CI-CD Trigger for CMS
 export default function RootLayout({ children }) {
   return (
     <html

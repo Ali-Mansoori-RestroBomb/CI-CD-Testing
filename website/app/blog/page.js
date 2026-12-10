@@ -10,7 +10,7 @@ import StructuredData from '../../components/StructuredData';
 import { breadcrumbSchema } from '../../lib/seo/schema';
 import { pageMetadata } from '../../lib/seo/meta.js';
 import { getPage } from '../../lib/content.js';
-//Clean this comment
+// CI-CD Trigger for CMS
 export const generateMetadata = () => pageMetadata('/blog');
 
 const breadcrumbs = breadcrumbSchema([

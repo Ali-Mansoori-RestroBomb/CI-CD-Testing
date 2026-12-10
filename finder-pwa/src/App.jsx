@@ -24,7 +24,7 @@ import { getPendingCheckins } from './lib/intent'
 import { track } from './lib/track'
 import { finderStorage } from './storage/finderStorage'
 import { getConsent } from './lib/consent'
-//Clean this comment
+// CI-CD Trigger for CMS
 // Paths that must be accessible before consent is given (so the user can read
 // the policy linked from the consent screen, and OAuth redirects still land).
 // The claim route is for RESTAURANT OWNERS, not diners — it must never be
