@@ -1,7 +1,7 @@
 /**
  * Rider delivery alerts. Modelled on client/src/utils/ownerPush.js, but the VAPID
  * key comes from the server (GET /rider/push-config) — the Fleet app has no
- * build-time env of its own.nnjjj
+ * build-time env of its own
  */
 
 function urlBase64ToUint8Array(base64String) {

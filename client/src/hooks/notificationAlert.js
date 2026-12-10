@@ -5,7 +5,7 @@
  * session receives every alert. The person who just punched an order does not
  * need a beep telling them what they did a half-second ago — but the kitchen
  * display very much does.
- * jjj
+ * 
  * So the notification is always shown visually; only the tone is suppressed, and
  * only on the session whose user placed it.
  *

@@ -242,16 +242,11 @@ GitHub Repository (RestroBomb Monorepo)
           Download Artifacts
                   |
                   v
-          Staging Deployment
+          Staging Deployment (Smoke Tests)
                   |
                   v
-             Smoke Tests
-                  |
-                  v
-         Production Deployment
-                  |
-                  v
-          Monitoring / Rollback
+         Production Configure & Deployment
+                 
 ```
 
 ---
