@@ -1,131 +1,244 @@
-# name: Monorepo CD
+name: RestroBomb CD
 
-# on:
-#   workflow_run:
-#     workflows: ["Monorepo CI"]
-#     types: [completed]
-#   workflow_dispatch:
-#     inputs:
-#       run_id:
-#         description: "Monorepo CI run ID to deploy"
-#         required: true
-#         type: string
+on:
+  workflow_run:
+    workflows: ["RestroBomb CI"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "RestroBomb CI run ID to deploy"
+        required: true
+        type: string
 
-# permissions:
-#   contents: read
+permissions:
+  contents: read
+  actions: read
 
-# jobs:
-#   deploy:
-#     name: Deploy affected artifacts to production
-#     if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main') }}
-#     runs-on: ubuntu-latest
-#     environment: production
-#     steps:
-#       - name: Download CI artifacts
-#         uses: actions/download-artifact@v4
-#         if: github.event_name == 'workflow_run'
-#         with:
-#           run-id: ${{ github.event.workflow_run.id }}
-#           github-token: ${{ secrets.GITHUB_TOKEN }}
-#           path: artifacts
+jobs:
+  deploy:
+    name: Deploy affected artifacts to production
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.event != 'pull_request') }}
+    runs-on: ubuntu-latest
+    environment: production
 
-#       - name: Download CI artifacts for manual deploy
-#         uses: actions/download-artifact@v4
-#         if: github.event_name == 'workflow_dispatch'
-#         with:
-#           run-id: ${{ inputs.run_id }}
-#           github-token: ${{ secrets.GITHUB_TOKEN }}
-#           path: artifacts
+    steps:
+      # Validate manually supplied run_id before downloading any artifacts
+      - name: Validate manual CI run
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ inputs.run_id }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -e
 
-#       - name: Validate production SSH settings
-#         shell: bash
-#         env:
-#           PROD_HOST: ${{ secrets.PROD_HOST }}
-#           PROD_USERNAME: ${{ secrets.PROD_USERNAME }}
-#           PROD_SSH_KEY: ${{ secrets.PROD_SSH_KEY }}
-#         run: |
-#           test -n "$PROD_HOST" || (echo "Missing PROD_HOST secret" && exit 1)
-#           test -n "$PROD_USERNAME" || (echo "Missing PROD_USERNAME secret" && exit 1)
-#           test -n "$PROD_SSH_KEY" || (echo "Missing PROD_SSH_KEY secret" && exit 1)
+          # Ensure the input is a numeric run ID
+          if ! [[ "$RUN_ID" =~ ^[0-9]+$ ]]; then
+            echo "Error: run_id '$RUN_ID' must be a numeric workflow run ID."
+            exit 1
+          fi
 
-#       - name: Configure and deploy
-#         uses: appleboy/scp-action@v1
-#         with:
-#           host: ${{ secrets.PROD_HOST }}
-#           username: ${{ secrets.PROD_USERNAME }}
-#           key: ${{ secrets.PROD_SSH_KEY }}
-#           port: ${{ secrets.PROD_SSH_PORT || 22 }}
-#           source: "artifacts/*/*.zip"
-#           target: "/tmp/restrobomb-artifacts/"
-#           strip_components: 1
-#           overwrite: true
+          # Fetch the workflow run details from GitHub API
+          run_json="$(gh api "repos/${REPO}/actions/runs/${RUN_ID}")"
 
-#       - name: Deploy to production
-#         uses: appleboy/ssh-action@v1
-#         with:
-#           host: ${{ secrets.PROD_HOST }}
-#           username: ${{ secrets.PROD_USERNAME }}
-#           key: ${{ secrets.PROD_SSH_KEY }}
-#           port: ${{ secrets.PROD_SSH_PORT || 22 }}
-#           script: |
-#             set -e
-#             DEPLOY_PATH="${{ vars.PROD_DEPLOY_PATH }}"
-#             test -n "$DEPLOY_PATH" || DEPLOY_PATH="/var/www/restrobomb"
-#             mkdir -p "$DEPLOY_PATH" /tmp/restrobomb-deploy
-#             find /tmp/restrobomb-artifacts -maxdepth 1 -name "*.zip" -print0 |
-#               while IFS= read -r -d '' archive; do
-#                 project="$(basename "$archive" .zip)"
-#                 staging="/tmp/restrobomb-deploy/$project"
-#                 rm -rf "$staging"
-#                 mkdir -p "$staging"
-#                 unzip -q "$archive" -d "$staging"
+          workflow_name="$(echo "$run_json" | jq -r '.name // ""')"
+          status="$(echo "$run_json" | jq -r '.status // ""')"
+          conclusion="$(echo "$run_json" | jq -r '.conclusion // ""')"
+          head_branch="$(echo "$run_json" | jq -r '.head_branch // ""')"
+          event="$(echo "$run_json" | jq -r '.event // ""')"
 
-#                 project_root="$DEPLOY_PATH"
-#                 if [ -d "$staging/$project" ]; then
-#                   project_root="$DEPLOY_PATH/$project"
-#                   mkdir -p "$project_root"
-#                   rsync -a --delete \
-#                     --exclude 'node_modules/' --exclude '.git/' --exclude '.env' --exclude '.env.*' \
-#                     "$staging/$project/" "$project_root/"
-#                 else
-#                   mkdir -p "$project_root"
-#                   rsync -a --delete \
-#                     --exclude 'node_modules/' --exclude '.git/' --exclude '.env' --exclude '.env.*' \
-#                     "$staging/" "$project_root/"
-#                 fi
-#               done
+          echo "CI Run $RUN_ID -> workflow='$workflow_name', status='$status', conclusion='$conclusion', branch='$head_branch', event='$event'"
 
-#             if [ -d "$DEPLOY_PATH/server" ]; then
-#               cd "$DEPLOY_PATH/server"
-#               npm ci --omit=dev
-#               pm2 restart restrobomb-api --update-env || pm2 start server.js --name restrobomb-api
-#               pm2 save
-#             fi
+          if [ "$workflow_name" != "RestroBomb CI" ]; then
+            echo "Error: Run $RUN_ID belongs to '$workflow_name', expected 'RestroBomb CI'."
+            exit 1
+          fi
 
-#             # Optional static-site targets (leave repository variables unset when not used)
-#             if [ -d "$DEPLOY_PATH/website/out" ] && [ -n "${{ vars.PROD_WEBSITE_DIR }}" ]; then
-#               mkdir -p "${{ vars.PROD_WEBSITE_DIR }}"
-#               rsync -a --delete "$DEPLOY_PATH/website/out/" "${{ vars.PROD_WEBSITE_DIR }}/"
-#             fi
-#             if [ -d "$DEPLOY_PATH/client/dist" ] && [ -n "${{ vars.PROD_CLIENT_DIR }}" ]; then
-#               mkdir -p "${{ vars.PROD_CLIENT_DIR }}"
-#               rsync -a --delete "$DEPLOY_PATH/client/dist/" "${{ vars.PROD_CLIENT_DIR }}/"
-#             fi
-#             if [ -d "$DEPLOY_PATH/customer-pwa/dist" ] && [ -n "${{ vars.PROD_CUSTOMER_PWA_DIR }}" ]; then
-#               mkdir -p "${{ vars.PROD_CUSTOMER_PWA_DIR }}"
-#               rsync -a --delete "$DEPLOY_PATH/customer-pwa/dist/" "${{ vars.PROD_CUSTOMER_PWA_DIR }}/"
-#             fi
-#             if [ -d "$DEPLOY_PATH/cms-app/dist" ] && [ -n "${{ vars.PROD_CMS_DIR }}" ]; then
-#               mkdir -p "${{ vars.PROD_CMS_DIR }}"
-#               rsync -a --delete "$DEPLOY_PATH/cms-app/dist/" "${{ vars.PROD_CMS_DIR }}/"
-#             fi
-#             if [ -d "$DEPLOY_PATH/finder-pwa/dist" ] && [ -n "${{ vars.PROD_FINDER_PWA_DIR }}" ]; then
-#               mkdir -p "${{ vars.PROD_FINDER_PWA_DIR }}"
-#               rsync -a --delete "$DEPLOY_PATH/finder-pwa/dist/" "${{ vars.PROD_FINDER_PWA_DIR }}/"
-#             fi
-#             if [ -d "$DEPLOY_PATH/fleet-pwa/dist" ] && [ -n "${{ vars.PROD_FLEET_PWA_DIR }}" ]; then
-#               mkdir -p "${{ vars.PROD_FLEET_PWA_DIR }}"
-#               rsync -a --delete "$DEPLOY_PATH/fleet-pwa/dist/" "${{ vars.PROD_FLEET_PWA_DIR }}/"
-#             fi
+          if [ "$status" != "completed" ] || [ "$conclusion" != "success" ]; then
+            echo "Error: Run $RUN_ID must be completed with conclusion 'success' (got status='$status', conclusion='$conclusion')."
+            exit 1
+          fi
 
-#             rm -rf /tmp/restrobomb-deploy
+          if [ "$head_branch" != "main" ] || [ "$event" = "pull_request" ]; then
+            echo "Error: Run $RUN_ID must be triggered from 'main' (got branch='$head_branch', event='$event')."
+            exit 1
+          fi
+
+      - name: Download CI artifacts
+        uses: actions/download-artifact@v4
+        if: github.event_name == 'workflow_run'
+        with:
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: artifacts
+
+      - name: Download CI artifacts for manual deploy
+        uses: actions/download-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: artifacts
+
+      - name: Prepare deployment artifacts
+        id: prepare
+        shell: bash
+        run: |
+          set -e
+          rm -rf deploy-artifacts
+          mkdir -p artifacts deploy-artifacts
+          has_artifacts=false
+
+          # Unpack only the deployable projects that have a CI artifact
+          for project in website client customer-pwa server; do
+            # Match the exact ZIP filename produced by RestroBomb CI
+            case "$project" in
+              server)
+                zip_name="server-source.zip"
+                ;;
+              *)
+                zip_name="${project}-build.zip"
+                ;;
+            esac
+
+            # CI uploads each artifact under "<project>-<sha>/<zip_name>"
+            archive="$(find artifacts -maxdepth 2 -path "artifacts/${project}-*/${zip_name}" -print -quit)"
+
+            if [ -n "$archive" ]; then
+              staging="/tmp/unpack-${project}"
+              rm -rf "$staging"
+              mkdir -p "$staging" "deploy-artifacts/${project}"
+              unzip -q "$archive" -d "$staging"
+
+              if [ "$project" = "website" ]; then
+                # Website uses Next.js static export (out/) only
+                if [ ! -d "$staging/out" ]; then
+                  echo "Error: Website artifact ($archive) is missing the 'out/' directory."
+                  exit 1
+                fi
+                cp -a "$staging/out/." "deploy-artifacts/${project}/"
+              elif [ "$project" = "client" ] || [ "$project" = "customer-pwa" ]; then
+                # Client and Customer PWA output static builds into dist/
+                if [ ! -d "$staging/dist" ]; then
+                  echo "Error: ${project} artifact ($archive) is missing the 'dist/' directory."
+                  exit 1
+                fi
+                cp -a "$staging/dist/." "deploy-artifacts/${project}/"
+              else
+                # Server artifact is zipped from the server/ root directory
+                cp -a "$staging/." "deploy-artifacts/${project}/"
+              fi
+
+              rm -rf "$staging"
+              has_artifacts=true
+              echo "Prepared $project from $archive"
+            else
+              echo "No CI artifact found for $project; skipping."
+            fi
+          done
+
+          echo "has_artifacts=${has_artifacts}" >> "$GITHUB_OUTPUT"
+
+      - name: Skip deployment when no artifacts exist
+        if: steps.prepare.outputs.has_artifacts != 'true'
+        shell: bash
+        run: echo "No deployable artifacts found. Skipping SCP and SSH deployment."
+
+      - name: Validate production SSH settings
+        if: steps.prepare.outputs.has_artifacts == 'true'
+        shell: bash
+        env:
+          PROD_HOST: ${{ secrets.PROD_HOST }}
+          PROD_USERNAME: ${{ secrets.PROD_USERNAME }}
+          PROD_SSH_KEY: ${{ secrets.PROD_SSH_KEY }}
+        run: |
+          test -n "$PROD_HOST" || (echo "Missing PROD_HOST secret" && exit 1)
+          test -n "$PROD_USERNAME" || (echo "Missing PROD_USERNAME secret" && exit 1)
+          test -n "$PROD_SSH_KEY" || (echo "Missing PROD_SSH_KEY secret" && exit 1)
+
+      - name: Upload artifacts to production server
+        if: steps.prepare.outputs.has_artifacts == 'true'
+        uses: appleboy/scp-action@v1
+        with:
+          host: ${{ secrets.PROD_HOST }}
+          username: ${{ secrets.PROD_USERNAME }}
+          key: ${{ secrets.PROD_SSH_KEY }}
+          port: ${{ secrets.PROD_SSH_PORT || 22 }}
+          source: "deploy-artifacts/*"
+          target: "/tmp/restrobomb-artifacts/"
+          strip_components: 1
+          overwrite: true
+
+      - name: Deploy to production
+        if: steps.prepare.outputs.has_artifacts == 'true'
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ secrets.PROD_HOST }}
+          username: ${{ secrets.PROD_USERNAME }}
+          key: ${{ secrets.PROD_SSH_KEY }}
+          port: ${{ secrets.PROD_SSH_PORT || 22 }}
+          script: |
+            set -e
+
+            DEPLOY_PATH="/var/www/restrobomb"
+            ARTIFACT_PATH="/tmp/restrobomb-artifacts"
+
+            # Always remove temporary artifacts when the script exits
+            trap 'rm -rf "$ARTIFACT_PATH"' EXIT
+
+            mkdir -p "$DEPLOY_PATH"
+
+            # 1. Deploy Marketing Website (static export)
+            if [ -d "$ARTIFACT_PATH/website" ]; then
+              mkdir -p "$DEPLOY_PATH/website/out"
+              rsync -avz --delete \
+                "$ARTIFACT_PATH/website/" \
+                "$DEPLOY_PATH/website/out/"
+            fi
+
+            # 2. Deploy Owner Dashboard
+            if [ -d "$ARTIFACT_PATH/client" ]; then
+              mkdir -p "$DEPLOY_PATH/client/dist"
+              rsync -avz --delete \
+                "$ARTIFACT_PATH/client/" \
+                "$DEPLOY_PATH/client/dist/"
+            fi
+
+            # 3. Deploy Customer PWA
+            if [ -d "$ARTIFACT_PATH/customer-pwa" ]; then
+              mkdir -p "$DEPLOY_PATH/customer-pwa/dist"
+              rsync -avz --delete \
+                "$ARTIFACT_PATH/customer-pwa/" \
+                "$DEPLOY_PATH/customer-pwa/dist/"
+            fi
+
+            # 4. Deploy Express API (only when server artifact exists)
+            if [ -d "$ARTIFACT_PATH/server" ]; then
+              mkdir -p "$DEPLOY_PATH/server"
+
+              # Sync server files while preserving runtime files, dependencies, uploads, and git metadata
+              rsync -avz --delete \
+                --exclude='.env' \
+                --exclude='.env.*' \
+                --exclude='node_modules/' \
+                --exclude='uploads/' \
+                --exclude='.git/' \
+                "$ARTIFACT_PATH/server/" \
+                "$DEPLOY_PATH/server/"
+
+              cd "$DEPLOY_PATH/server"
+
+              # Install production dependencies
+              npm ci --omit=dev
+
+              # Restart or start API using PM2
+              pm2 restart restrobomb-api --update-env || \
+                pm2 start server.js --name restrobomb-api
+
+              pm2 save
+
+              # Verify API process inside the server deployment block
+              pm2 describe restrobomb-api
+            fi

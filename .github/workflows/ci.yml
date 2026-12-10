@@ -213,7 +213,7 @@ jobs:
             build_script: build
             test_script: test
             lint_script: lint
-            artifact_path: .next
+            artifact_path: out
 
     steps:
 

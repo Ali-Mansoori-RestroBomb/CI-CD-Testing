@@ -8,7 +8,7 @@ export function login(phone, password, restaurantId) {
     body: JSON.stringify({ phone: String(phone).trim(), password, ...(restaurantId && { restaurantId }) }),
   }).then((r) => r.json());
 }
-// CI-CD Trigger 1
+// CI-CD Trigger 12
 
 export function checkAuth() {
   return fetch(`${baseURL}/rider/me`, {
