@@ -13,6 +13,7 @@ from sse_starlette.event import ServerSentEvent
 
 from src.config.settings import settings
 from src.prompts.ask_prompts import CLARIFICATION_RESPONSE, SYNTHESIS_SYSTEM
+from src.services.training_data_service import FEATURE_ASK_TIER1, log_training_example
 from src.tools.owner_tools import (
     query_category_breakdown,
     query_item_performance,

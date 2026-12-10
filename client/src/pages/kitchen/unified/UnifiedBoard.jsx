@@ -110,7 +110,7 @@ export default function UnifiedBoard({
       const next = new Set(prev); ids.forEach((id) => next.add(id));
       return next;
     });
-  }, [loading, error, layout, onPage, seen === null]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [loading, error, layout, onPage, seen === null]);
   const freshPages = seen ? newOnPages(layout.pages, seen, current) : [];
   // ONE badge, whatever the number of pages: the total, naming the earliest page.
   const fresh = freshPages.length

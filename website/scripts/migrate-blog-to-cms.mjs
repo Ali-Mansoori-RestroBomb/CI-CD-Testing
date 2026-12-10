@@ -104,7 +104,7 @@ export function plainText(input) {
     // "(url)" half of "[Text](url)" before the generic punctuation strip
     // below turns the remaining brackets into text of their own.
     .replace(/\]\([^)]*\)/g, ']')
-    .replace(/[#*_`>|\[\]()-]/g, ' ')
+    .replace(/[#*_`>|[\]()-]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
     .toLowerCase();

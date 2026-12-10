@@ -29,7 +29,7 @@ export default function FastKeysSection({ save, restaurant }) {
       )
       .catch(() => {})
       .finally(() => setLoading(false));
-  }, [restaurantId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [restaurantId]);
 
   if (loading) {
     return <p className="text-sm text-slate-400">Loading menu items...</p>;

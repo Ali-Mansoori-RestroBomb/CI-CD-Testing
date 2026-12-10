@@ -369,7 +369,7 @@ function PrintFailureBannerInner({ restaurantId, floating, className }) {
     for (const part of chunk(ids, RETRY_CHUNK)) {
       try {
         const body = action === 'reroute' ? { jobIds: part, toKey: opts.toKey } : { jobIds: part };
-        // eslint-disable-next-line no-await-in-loop -- sequential on purpose: one batch at a time
+
         const { data } = await axios.post(`/restaurants/${restaurantId}/print-jobs/${action}`, body);
         retried += Number(action === 'reroute' ? data?.rerouted : data?.retried) || 0;
         skipped += Number(data?.skipped) || 0;

@@ -41,9 +41,12 @@ export default function PlanMatrix({ segments, footer }) {
   const [active, setActive] = useState('restaurant');
 
   useEffect(() => {
-    const wanted = new URLSearchParams(window.location.search).get('plan');
-    if (segments.some((t) => t.key === wanted)) setActive(wanted);
-  }, []);
+    const frame = requestAnimationFrame(() => {
+      const wanted = new URLSearchParams(window.location.search).get('plan');
+      if (segments.some((t) => t.key === wanted)) setActive(wanted);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [segments]);
 
   const segment = segments.find((t) => t.key === active) ?? segments[0];
   const { tiers, groups } = segment;

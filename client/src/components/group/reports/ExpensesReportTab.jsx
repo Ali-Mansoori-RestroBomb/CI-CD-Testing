@@ -14,7 +14,7 @@ export default function ExpensesReportTab({ range }) {
     try { setData(await getGroupExpenseReport(range.from, range.to)); }
     catch (e) { setError(e?.response?.data?.error || 'Failed to load report'); }
     finally { setLoading(false); }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+
   }, [range.from, range.to]);
   useEffect(() => { load(); }, [load]);
 

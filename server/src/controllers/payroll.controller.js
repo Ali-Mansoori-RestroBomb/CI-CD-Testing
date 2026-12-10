@@ -480,7 +480,7 @@ export async function approveRun(req, res, next) {
       // Sequential, not Promise.all: each call takes a lease and does two or
       // three round trips, and a store's whole team is twenty people. Parallel
       // leases would buy milliseconds and lose the readable failure.
-      // eslint-disable-next-line no-await-in-loop
+
       const applied = await applyLedgerForLine({
         restaurantId, payRunId: run._id, line, rules: run.rulesSnapshot, actor,
       });

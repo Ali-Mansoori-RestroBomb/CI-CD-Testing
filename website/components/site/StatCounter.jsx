@@ -30,13 +30,13 @@ export default function StatCounter({ value, suffix = '', label, liveKey }) {
     if (!seen) return undefined;
     const start = current.current;
     if (start === target) return undefined;
+    let raf;
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       current.current = target;
-      setDisplay(target);
-      return undefined;
+      raf = requestAnimationFrame(() => setDisplay(target));
+      return () => cancelAnimationFrame(raf);
     }
     const ms = start === 0 ? 1200 : 800;
-    let raf;
     const t0 = performance.now();
     const tick = (now) => {
       const t = Math.min((now - t0) / ms, 1);

@@ -173,7 +173,7 @@ const announceTicket = useCallback(async (orderId) => {
       vadRef.current?.destroy?.();
       vadRef.current = null;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+
   }, [autoStart]);
 
   // Automatically announce a newly selected MAKE NEXT ticket.

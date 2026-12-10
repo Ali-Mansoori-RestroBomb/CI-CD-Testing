@@ -254,7 +254,7 @@ export default function AdvisorCard({ restaurantId }) {
         <ul className="mb-2 space-y-1.5">
           {acknowledgments.map((ack, i) => (
             <li
-              // eslint-disable-next-line react/no-array-index-key
+
               key={i}
               className="flex items-start gap-2 rounded-xl bg-emerald-50 px-3 py-2 text-sm text-emerald-800"
             >

@@ -42,7 +42,7 @@ async function goToPage(targetPage) {
   for (let p = 1; p < targetPage; p++) {
     const nextBtn = screen.getByRole('button', { name: 'Next' });
     fireEvent.click(nextBtn);
-    // eslint-disable-next-line no-await-in-loop
+
     await waitFor(() => {
       expect(paramsOf(mockAxiosGet.mock.calls.at(-1))?.page).toBe(p + 1);
     });

@@ -401,7 +401,7 @@ function BatchDraftPanel({
     if (allDone && groupStates.length > 0) {
       onClose?.();
     }
-  }, [allDone]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [allDone]);
 
   if (pendingGroups.length === 0) return null;
 
@@ -840,7 +840,7 @@ function PurchaseOrdersSection({ restaurantId, restaurantName, prefillItems }) {
         );
       }
     }
-  }, [loading, ingredients, suppliers]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [loading, ingredients, suppliers]);
 
   const resetForm = () => {
     setForm({ supplierId: '', items: [], notes: '' });

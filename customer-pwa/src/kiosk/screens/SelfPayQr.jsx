@@ -42,7 +42,7 @@ export default function SelfPayQr({ qrDataUrl, qrValue, amount, timeoutSeconds, 
       });
     }, 1000);
     return () => clearInterval(intervalId);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+
   }, [timeoutSeconds]);
 
   // Payment success, reported by the parent via `isPaid`.

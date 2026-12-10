@@ -243,7 +243,7 @@ function ConciergeChat() {
       { slug: rec.pick.slug, name: rec.pick.name },
       ...((rec.backups || []).filter((b) => b?.slug).map((b) => ({ slug: b.slug, name: b.name }))),
     ]
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+
   }, [])
 
   // Persist the conversation (debounced ~400ms) so a refresh restores it.
@@ -323,7 +323,7 @@ function ConciergeChat() {
       navigate(location.pathname, { replace: true, state: null })
     }, 0)
     return () => clearTimeout(t)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+
   }, [])
 
   // As-you-type name suggestions are intentionally disabled: the dropdown competed
@@ -347,29 +347,25 @@ function ConciergeChat() {
   // as its own honestly-labeled rail. Far places never render without this tap.
   async function handleWiden(card) {
     track('refine_used', { kind: 'widen', area: card?.tierInfo?.area })
-    try {
-      const wcoords = sessionGeoRef.current
-        || (geo.lat && geo.lng ? { lat: geo.lat, lng: geo.lng } : null)
-      const data = await post('/recommend', {
-        rawQuery: lastUserTextRef.current || 'more options',
-        context: {
-          area: card?.tierInfo?.area || undefined,
-          ...(!card?.tierInfo?.area && wcoords ? { lat: wcoords.lat, lng: wcoords.lng } : {}),
-        },
-        sessionId: finderStorage.getSessionId(),
-        widen: 1,
-      })
-      if (data?.pick) {
-        setMsgs(m => [...m, { role: 'assistant', card: data },
-                      { role: 'assistant', content: 'further out, but worth it — scroll down' }])
-        // the new rail lands below the fold — take the diner to it
-        requestAnimationFrame(() => scrollToBottom?.())
-        return 1 + (data.backups?.length || 0)
-      }
-      return 0                       // the CTA card shows the empty state
-    } catch (e) {
-      throw e                        // the CTA card shows tap-to-retry
+    const wcoords = sessionGeoRef.current
+      || (geo.lat && geo.lng ? { lat: geo.lat, lng: geo.lng } : null)
+    const data = await post('/recommend', {
+      rawQuery: lastUserTextRef.current || 'more options',
+      context: {
+        area: card?.tierInfo?.area || undefined,
+        ...(!card?.tierInfo?.area && wcoords ? { lat: wcoords.lat, lng: wcoords.lng } : {}),
+      },
+      sessionId: finderStorage.getSessionId(),
+      widen: 1,
+    })
+    if (data?.pick) {
+      setMsgs(m => [...m, { role: 'assistant', card: data },
+                    { role: 'assistant', content: 'further out, but worth it — scroll down' }])
+      // the new rail lands below the fold — take the diner to it
+      requestAnimationFrame(() => scrollToBottom?.())
+      return 1 + (data.backups?.length || 0)
     }
+    return 0                       // the CTA card shows the empty state
   }
 
   // Show-more (live-test ask 2026-06-11): fetch the next page for the SAME ask
@@ -660,7 +656,7 @@ function ConciergeChat() {
   function handleChipTap(text) {
     if (text === HELP_CHIP) {
       setMsgs(m => [...m, { role: 'assistant', content:
-        "easy — bas type karo jaise: 'sasta pizza aas-paas', 'date night in Bandra under ₹1500', 'group ke saath decide karna hai'. Cards aane ke baad swipe karo, ya poochho \'why this?\' / \'2nd wala kaisa hai?\'." }])
+        "easy — bas type karo jaise: 'sasta pizza aas-paas', 'date night in Bandra under ₹1500', 'group ke saath decide karna hai'. Cards aane ke baad swipe karo, ya poochho 'why this?' / '2nd wala kaisa hai?'." }])
       return
     }
     sendMessage(text)

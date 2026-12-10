@@ -33,7 +33,7 @@ export default function useCartHandoff(surface, payload, onRestore) {
   const signature = JSON.stringify(payload ?? null);
   useEffect(() => {
     publishPendingCart(surface, payload);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+
   }, [surface, signature]);
 
   // Leaving the screen: whatever was in the cart is no longer in flight, and a

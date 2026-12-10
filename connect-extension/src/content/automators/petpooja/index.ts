@@ -1,4 +1,4 @@
-import type { Automator, ExportRequest } from '../types';
+import type { Automator } from '../types';
 import type { ExportEnvelope } from '../../../shared/types';
 import { SELECTORS, firstMatch } from './selectors';
 
@@ -15,7 +15,7 @@ export function createPetpoojaAutomator(): Automator {
       return firstMatch(SELECTORS.userMenu) !== null;
     },
 
-    async triggerExport(_req: ExportRequest): Promise<ExportEnvelope[]> {
+    async triggerExport(): Promise<ExportEnvelope[]> {
       // TODO(petpooja-dom): implemented against the real DOM on Day 1 of execution.
       // Until then this throws a typed "needs live DOM" signal so the worker falls
       // back to the CSV-upload path and reports telemetry.

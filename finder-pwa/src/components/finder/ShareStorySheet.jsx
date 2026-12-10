@@ -72,7 +72,7 @@ export function ShareStorySheet({ open, onClose, doc, defaultTag }) {
   // Reset tag when a fresh doc / defaultTag arrives.
   useEffect(() => {
     if (open) setTag(defaultTag || deriveDefault(doc))
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+
   }, [open, doc?.slug])
 
   function buildOpts() {
@@ -106,7 +106,7 @@ export function ShareStorySheet({ open, onClose, doc, defaultTag }) {
       cancelled = true
       clearTimeout(id)
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+
   }, [open, tag, doc?.slug])
 
   if (!open || !doc) return null

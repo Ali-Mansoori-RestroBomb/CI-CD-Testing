@@ -44,7 +44,7 @@ export default function PaymentScreen({ paymentMode, total, onCounter, onSelfPay
     } else if (paymentMode === 'self') {
       onSelfPay?.();
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+
   }, [paymentMode]);
 
   if (paymentMode !== 'both') {

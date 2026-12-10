@@ -47,7 +47,7 @@ export default function KdsScreensSection({ restaurant, notify }) {
       cancelled = true;
       clearTimeout(timer);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- one poll loop for the section's lifetime
+
   }, []);
 
   /**

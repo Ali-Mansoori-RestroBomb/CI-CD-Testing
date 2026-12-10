@@ -71,7 +71,7 @@ export default function ClaimRoute() {
           setPhase('form')
         }
       })
-  }, [receiptId, restaurantIdFromURL]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [receiptId, restaurantIdFromURL])
 
   async function handleSubmit(e) {
     e.preventDefault()

@@ -183,7 +183,7 @@ describe('CustomerSessionLayout — the indicator vs the order-ready banner', ()
   function expectIndicatorAfterBanner() {
     const banner = screen.getByRole('alert');
     const indicator = screen.getByTestId('pull-indicator');
-    // eslint-disable-next-line no-bitwise
+
     expect(banner.compareDocumentPosition(indicator) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   }
 

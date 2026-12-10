@@ -97,7 +97,7 @@ export function ResultRail({ picks = [], tierLabel, widenAvailable, onWiden, onM
     cardRefs.current.forEach((el) => { if (el) observer.observe(el) })
 
     return () => { observer.disconnect() }
-  }, [picks, source]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [picks, source])
 
   if (!picks || picks.length === 0) return null
 

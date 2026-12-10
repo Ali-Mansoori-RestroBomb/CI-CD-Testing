@@ -113,7 +113,7 @@ export default function PairKitchenScreenModal({ open, onClose, onPaired, restau
       cancelled = true;
       clearTimeout(timer);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- onPaired/onClose intentionally
+
     // excluded: they're event callbacks, not poll inputs, and including them would restart
     // the 3s cadence on every parent render instead of only when a new session starts.
   }, [session]);

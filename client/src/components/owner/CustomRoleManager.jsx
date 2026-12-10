@@ -27,7 +27,7 @@ export default function CustomRoleManager({ restaurantId, roleOptions, onChanged
       setError(err.response?.data?.error || 'Could not load roles');
     }
   };
-  useEffect(() => { if (restaurantId) load(); }, [restaurantId]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (restaurantId) load(); }, [restaurantId]);
 
   // From scratch is the default: it is what "create my own role" means, and it
   // grants nothing until areas are ticked.

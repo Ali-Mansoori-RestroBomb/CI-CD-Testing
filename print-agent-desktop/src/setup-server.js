@@ -78,7 +78,7 @@ export function startSetupServer(onComplete) {
 
   app.get('/api/printers', async (req, res) => {
     try {
-      const printers = await detectPrinters();
+      const printers = await detectWindowsPrinters();
       res.json({ printers });
     } catch (err) {
       res.status(500).json({ error: err.message });

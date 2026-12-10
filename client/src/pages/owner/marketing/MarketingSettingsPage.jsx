@@ -45,7 +45,7 @@ function GoogleBusinessConnect({ restaurantId }) {
     searchParams.delete('google');
     setSearchParams(searchParams, { replace: true });
     load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+
   }, []);
 
   async function handleConnect() {

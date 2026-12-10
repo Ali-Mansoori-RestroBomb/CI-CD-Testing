@@ -200,7 +200,7 @@ export default function CaseList({ scope = {}, canReverse = false, canDecide = t
       })
       .catch((err) => { setCases([]); setLoadError(err?.response?.data?.error || 'Could not load decisions.'); });
   // onCount is a setter from the parent; a changing identity must not refetch.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+
   }, [rid, status, api]);
 
   useEffect(() => { load(); }, [load]);

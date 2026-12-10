@@ -151,8 +151,11 @@ export default function FrameSequence({
   // Swapping to the other set restarts the story rather than dropping the
   // visitor into the middle of it.
   useEffect(() => {
-    setStep(0);
-    setPrev(-1);
+    const frame = requestAnimationFrame(() => {
+      setStep(0);
+      setPrev(-1);
+    });
+    return () => cancelAnimationFrame(frame);
   }, [activeSequence]);
 
   useEffect(() => {

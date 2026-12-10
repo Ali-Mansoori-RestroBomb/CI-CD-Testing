@@ -116,7 +116,7 @@ export default function useKitchenOrders({ restaurantId, railMode, activeStation
       }
     });
     return () => { if (timer) clearTimeout(timer); socket.off('order:new'); socket.off('order:updated'); socket.off('menu:stock_update'); };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+
   }, [socket, restaurantId, fetchOrders, trackPayment]);
 
   // Initial fetch

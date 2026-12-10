@@ -292,7 +292,7 @@ export default function MarketingReviewPage() {
     if (claimState === 'ready' && phone.trim() && awayRef.current.awayMs >= MIN_AWAY_MS) {
       handleClaim();
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+
   }, [claimState]);
 
   useEffect(() => {

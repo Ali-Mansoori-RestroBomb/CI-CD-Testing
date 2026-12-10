@@ -1,5 +1,6 @@
 "use client";
 import { useState, useEffect } from "react";
+import Link from "next/link";
 import Button from "../ui/Button";
 import { BRAND } from "@/content/copy";
 
@@ -25,12 +26,12 @@ export default function Header() {
       <div className="mx-auto flex max-w-6xl items-center justify-between px-5 py-4 sm:px-6">
         {/* Logo lockup — two SIBLING links (never nest <a> inside <a>) */}
         <div className="flex items-baseline gap-2">
-          <a
+          <Link
             href="/"
             className="text-xl font-extrabold tracking-tight text-[var(--color-ink)] rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-lime)]"
           >
             Restro<span className="text-lime-glow">Finder</span>
-          </a>
+          </Link>
           <span className="hidden text-xs text-[var(--color-ink-dim)] sm:inline">
             by{" "}
             <a

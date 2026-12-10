@@ -146,7 +146,7 @@ export default function HowItWorks() {
                         </div>
                         <h4 className="mt-3 text-xl font-extrabold leading-snug text-[var(--color-ink)]">The one place locals quietly love</h4>
                         <p className="mt-2 text-[13px] leading-relaxed text-[var(--color-ink-dim)]">Why it won: best naan in the area — flaky &amp; charred just right. Order the dal too.</p>
-                        <p className="mt-3 text-[12px] font-bold text-[var(--color-lime)]">+ 1 hidden gem you'd never have found →</p>
+                        <p className="mt-3 text-[12px] font-bold text-[var(--color-lime)]">+ 1 hidden gem you&apos;d never have found →</p>
                       </div>
                       <p className="mt-3 text-center text-[13px] text-[var(--color-ink-dim)]">One pick. The dishes to order. And exactly why.</p>
                     </motion.div>

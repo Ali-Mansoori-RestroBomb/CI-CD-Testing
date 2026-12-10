@@ -230,7 +230,7 @@ async function reprintJobs(req, restaurantId, ids, { toKey } = {}) {
     const $set = { retriedAt: new Date() };
     if (actor) $set.retriedBy = actor;
     const staleBefore = new Date(Date.now() - STALE_PENDING_MS);
-    // eslint-disable-next-line no-await-in-loop -- one ticket at a time, on purpose
+
     const claimed = await PrintJob.findOneAndUpdate(
       {
         _id,
@@ -244,7 +244,7 @@ async function reprintJobs(req, restaurantId, ids, { toKey } = {}) {
     if (!claimed) { skipped += 1; continue; }
     let copy;
     try {
-      // eslint-disable-next-line no-await-in-loop
+
       const bytes = Buffer.from(claimed.payload, 'base64');
       copy = await queuePrintJob(restaurantId,
         // A rerouted copy says whose ticket it is. A job that already carries
@@ -260,7 +260,7 @@ async function reprintJobs(req, restaurantId, ids, { toKey } = {}) {
     } catch (err) {
       // No copy was queued: release the claim so the job can be retried.
       console.error(`[printJobs] reprint of ${claimed._id} failed:`, err.message);
-      // eslint-disable-next-line no-await-in-loop
+
       await PrintJob.updateOne(
         { _id: claimed._id, retryJobId: null },
         { $unset: { retriedAt: 1, retriedBy: 1 } }
@@ -273,7 +273,7 @@ async function reprintJobs(req, restaurantId, ids, { toKey } = {}) {
     done += 1;
     resolvedIds.push(String(claimed._id));
     try {
-      // eslint-disable-next-line no-await-in-loop
+
       await PrintJob.updateOne(
         { _id: claimed._id },
         { $set: { retryJobId: copy._id, ...(toKey ? { reroutedTo: toKey } : {}) } }
@@ -481,16 +481,16 @@ const MAX_CAS_ATTEMPTS = 3;
  */
 async function casRedirects(restaurantId, fields, decide) {
   for (let attempt = 0; attempt < MAX_CAS_ATTEMPTS; attempt += 1) {
-    // eslint-disable-next-line no-await-in-loop
+
     const doc = await loadIfEnabled(restaurantId, fields);
     if (!doc) return { notEnabled: true };
-    // eslint-disable-next-line no-await-in-loop
+
     const decision = await decide(doc);
     if (decision.status || decision.unchanged) return { ...decision, doc };
     const rev = Number(doc.printRedirectsRev) || 0;
     // A doc from before this field existed has no rev: match that as 0.
     const revFilter = rev ? { printRedirectsRev: rev } : { printRedirectsRev: { $in: [0, null] } };
-    // eslint-disable-next-line no-await-in-loop
+
     const r = await Restaurant.updateOne(
       { _id: restaurantId, ...revFilter },
       { $set: { printRedirects: decision.list }, $inc: { printRedirectsRev: 1 } }

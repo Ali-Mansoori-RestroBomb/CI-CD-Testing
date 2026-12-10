@@ -121,7 +121,7 @@ export default function ItemPickerSheet({ item, effectivePrice, zoneVariant, cha
   const linePrice = useMemo(() => {
     if (showVariantPicker && selectedVariant) return priceOfVariant(selectedVariant);
     return Number(effectivePrice) || 0;
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+
   }, [showVariantPicker, selectedVariant, effectivePrice, spotZone, item?.zonePricingMode, globalZoneCfg]);
 
   // The variant key/label to attach to the cart line

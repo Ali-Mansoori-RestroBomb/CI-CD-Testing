@@ -89,7 +89,6 @@ describe('app orders: bill print is optional, KOT is not', () => {
     const { default: supertest } = await import('supertest');
     const res = await supertest(app).post('/test/orders').send({
       restaurantId: restaurant._id.toString(),
-      tableId: (body.tableId || counter._id).toString(),
       items: [{ menuItemId: menuItem._id.toString(), quantity: 1 }],
       customerName: 'Guest',
       ...body,

@@ -139,7 +139,7 @@ export default function RecipeEditorSheet({ target, restaurantId, ingredients, o
       .catch((e) => { if (alive) setError(e?.response?.data?.error || 'Could not open this recipe'); })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+
   }, [restaurantId, scope, target.id]);
 
   const dirty = JSON.stringify(toPayload(lines)) !== savedRef.current;

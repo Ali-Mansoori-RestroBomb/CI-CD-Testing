@@ -29,7 +29,7 @@ describe('coalesced board reads (e2e)', () => {
     app.use((req, _res, next) => { req.user = { restaurantId: req.get('x-test-rid'), role: 'owner' }; next(); });
     app.get('/:restaurantId/orders', coalesceRead('orders', { ttlMs: 60000 }), listOrders);
     app.get('/:restaurantId/orders/active-by-table', coalesceRead('active-by-table', { ttlMs: 60000 }), getActiveOrdersByTable);
-    // eslint-disable-next-line no-unused-vars
+
     app.use((err, _req, res, _next) => res.status(err.status || 500).json({ error: err.message }));
   });
   after(async () => { await mongoose.disconnect(); await mongoServer.stop(); });

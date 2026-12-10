@@ -63,7 +63,7 @@ export default function TokenScreen({
       });
     }, 1000);
     return () => clearInterval(intervalId);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+
   }, [autoResetSeconds]);
 
   const handleDone = () => {

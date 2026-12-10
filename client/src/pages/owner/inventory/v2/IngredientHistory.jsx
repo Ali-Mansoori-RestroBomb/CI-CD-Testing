@@ -36,7 +36,7 @@ export default function IngredientHistory({ restaurantId, ingredientId, unit }) 
     }
   }
 
-  useEffect(() => { load(); }, [restaurantId, ingredientId, filter]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { load(); }, [restaurantId, ingredientId, filter]);
 
   return (
     <div className="mt-4 border-t border-slate-100 pt-3">

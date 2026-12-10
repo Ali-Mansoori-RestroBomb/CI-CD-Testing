@@ -37,8 +37,14 @@
     "systray2": "^2.1.4"
   },
   "devDependencies": {
+    "@eslint/js": "^9.39.5",
     "@yao-pkg/pkg": "^5.16.1",
     "esbuild": "^0.28.0",
-    "resedit": "^3.1.0"
+    "eslint": "^9.39.5",
+    "eslint-plugin-react": "^7.37.5",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "globals": "^16.5.0",
+    "resedit": "^3.1.0",
+    "typescript-eslint": "^8.75.0"
   }
 }

@@ -492,7 +492,7 @@ export default function SettleSheet({
     if (isSession && !initialBill) {
       refetchBill();
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+
   }, []); // run once on mount
 
   // ── Apply discount ──────────────────────────────────────────────────────────

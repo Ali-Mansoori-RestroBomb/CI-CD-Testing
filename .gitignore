@@ -7,6 +7,7 @@ build/
 .env.local
 .env.*.local
 server/uploads/
+.ruff-runtime/
 
 # Python (sling-agentic-module)
 .venv/

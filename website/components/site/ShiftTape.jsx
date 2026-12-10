@@ -89,8 +89,8 @@ export default function ShiftTape() {
   useEffect(() => {
     if (!playing) return undefined;
     if (shown >= SCENE.length) {
-      setPlaying(false);
-      return undefined;
+      const frame = requestAnimationFrame(() => setPlaying(false));
+      return () => cancelAnimationFrame(frame);
     }
     timer.current = setTimeout(() => setShown((n) => n + 1), BEAT_MS);
     return () => clearTimeout(timer.current);

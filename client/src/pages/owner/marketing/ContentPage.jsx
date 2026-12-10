@@ -114,7 +114,7 @@ export default function ContentPage() {
   useEffect(() => { fetchPlan(); }, [fetchPlan]);
 
   async function handleGenerate() {
-    // eslint-disable-next-line no-alert
+
     if (data?.plan && !window.confirm('This replaces this month\'s calendar with 12 fresh posts. Continue?')) return;
     setGenerating(true);
     setError('');

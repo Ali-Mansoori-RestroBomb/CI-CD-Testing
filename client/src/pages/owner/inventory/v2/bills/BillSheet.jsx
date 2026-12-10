@@ -82,7 +82,7 @@ export default function BillSheet({ rid, billId, onClose, onChanged, extractionE
         .catch((err) => { if (alive) showError(err, 'Could not load this bill'); });
     }
     return () => { alive = false; };
-  }, [rid, billId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [rid, billId]);
 
   const [stalled, setStalled] = useState(false);
   useEffect(() => {
@@ -98,7 +98,7 @@ export default function BillSheet({ rid, billId, onClose, onChanged, extractionE
       } catch { /* keep polling */ }
     }, 3000);
     return () => clearInterval(t);
-  }, [bill?.status, bill?._id, rid]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [bill?.status, bill?._id, rid]);
 
   const status = bill?.status || 'draft';
   const editable = EDITABLE.has(status);

@@ -270,7 +270,7 @@ export async function getFirstPulse(req, res) {
 
 export async function getDpa(req, res) {
   const version = req.query.version || 'v0.1';
-  const safeVersion = String(version).replace(/[^a-z0-9.\-]/gi, '');
+  const safeVersion = String(version).replace(/[^a-z0-9.-]/gi, '');
   try {
     const md = fs.readFileSync(path.join(REPO_ROOT, 'docs', 'legal', `dpa-${safeVersion}.md`), 'utf8');
     res.setHeader('X-DPA-Version', safeVersion);

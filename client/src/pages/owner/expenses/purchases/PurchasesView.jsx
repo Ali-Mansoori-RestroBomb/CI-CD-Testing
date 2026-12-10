@@ -21,7 +21,7 @@ export default function PurchasesView({ load, showBranch = false, title = 'Purch
   const fetchPage = useCallback(() => {
     setError('');
     load({ ...params, page }).then(setData).catch((e) => setError(e?.response?.data?.error || 'Could not load purchases'));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+
   }, [range.from, range.to, item, mode, page, load]);
   useEffect(() => { const t = setTimeout(fetchPage, item ? 300 : 0); return () => clearTimeout(t); }, [fetchPage, item]);
 

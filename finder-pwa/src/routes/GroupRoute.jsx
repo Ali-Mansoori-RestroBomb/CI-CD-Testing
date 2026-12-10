@@ -90,7 +90,7 @@ export default function GroupRoute() {
         else setError(e.message || 'could not load the group.')
       })
     return () => { alive = false }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+
   }, [code])
 
   // ── Notify when the group lands on a pick (real-time, via socket re-GET) ──
@@ -131,7 +131,7 @@ export default function GroupRoute() {
       sock.close()
       socketRef.current = null
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+
   }, [phase, code])
 
   const me = useMemo(

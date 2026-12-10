@@ -52,7 +52,7 @@ export default function OG() {
             maxWidth: 800,
           }}
         >
-          Mumbai's honest restaurant finder. No paid rankings, ever.
+          Mumbai&apos;s honest restaurant finder. No paid rankings, ever.
         </div>
         <div
           style={{

@@ -41,9 +41,9 @@ test('CSV: header-only file → non-empty headers, rows:[]', async () => {
 
 test('CSV: UTF-8 BOM is stripped from first header', async () => {
   const out = await parseFile({ filepath: fx('bom.csv'), mime: 'text/csv', maxRows: 100 });
-  // The BOM character ﻿ must NOT appear in the first header
+  // The BOM character \uFEFF must NOT appear in the first header
   expect(out.headers[0]).toBe('a');
-  expect(out.headers[0]).not.toContain('﻿');
+  expect(out.headers[0]).not.toContain('\uFEFF');
   expect(out.rows.length).toBe(1);
 });
 

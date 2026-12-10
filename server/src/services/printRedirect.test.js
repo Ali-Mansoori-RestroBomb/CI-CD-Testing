@@ -112,7 +112,7 @@ describe('the lookup is cached per restaurant', () => {
     Restaurant.findById = function counted(...args) { reads += 1; return orig.apply(this, args); };
     try {
       for (let i = 0; i < 5; i += 1) {
-        // eslint-disable-next-line no-await-in-loop
+
         await queuePrintJob(restaurant._id, Buffer.from('x'), { type: 'kot', printerKey: 'kot-kitchen' });
       }
       assert.equal(reads, 1, 'cached after the first job');

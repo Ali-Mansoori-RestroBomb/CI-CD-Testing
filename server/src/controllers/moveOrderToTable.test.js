@@ -79,7 +79,7 @@ describe('moving a takeaway order to a free table', () => {
     assert.ok(fresh.sessionId, 'order must be attached to a session');
     const session = await TableSession.findById(fresh.sessionId).lean();
     assert.equal(String(session.tableId), String(table._id));
-    assert.equal(session.endedAt, null ?? undefined);
+    assert.ok(!session.endedAt, 'session should remain open');
   });
 
   test('carries the customer across so the table shows who is sitting there', async () => {

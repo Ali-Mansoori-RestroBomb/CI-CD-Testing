@@ -133,7 +133,7 @@ export default function ReceiptDesigner({ settings = {}, restaurant = {}, logoPr
     let alive = true;
     loadLogoPrint(restaurant).then((lp) => { if (alive && lp) setLogoPrint((prev) => prev ?? lp); });
     return () => { alive = false; };
-  }, [restaurant?._id, restaurant?.hasLogoPrint]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [restaurant?._id, restaurant?.hasLogoPrint]);
 
   const [layout, setLayout] = useState(() => ({
     ...DEFAULT_BILL_LAYOUT,

@@ -20,7 +20,7 @@ describe('marketing review generate/submit routes', () => {
     app = express();
     app.use(express.json());
     app.use('/api/v1/public', marketingRoutes);
-    // eslint-disable-next-line no-unused-vars
+
     app.use((err, req, res, next) => res.status(err.status || 500).json({ error: err.message }));
 
     const r = await Restaurant.create({

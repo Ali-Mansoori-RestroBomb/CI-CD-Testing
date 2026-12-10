@@ -89,7 +89,10 @@ function Countdown({ seconds }) {
 
   useEffect(() => {
     if (!onScreen || reduced || state === 'stopped' || state === 'done') return undefined;
-    if (state === 'idle') setState('running');
+    let frame;
+    if (state === 'idle') {
+      frame = requestAnimationFrame(() => setState('running'));
+    }
     const t = setInterval(() => {
       setLeft((n) => {
         if (n <= 1) {
@@ -99,7 +102,10 @@ function Countdown({ seconds }) {
         return n - 1;
       });
     }, 1000);
-    return () => clearInterval(t);
+    return () => {
+      clearInterval(t);
+      if (frame) cancelAnimationFrame(frame);
+    };
   }, [onScreen, reduced, state]);
 
   const reset = () => {

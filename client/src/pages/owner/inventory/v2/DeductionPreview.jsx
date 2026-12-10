@@ -36,7 +36,7 @@ export default function DeductionPreview({ restaurantId, menuItemId, sizes = [],
       // (now-gone) size would be shown next to a chip it no longer matches.
       invalidate();
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+
   }, [sizes]);
 
   // A result on screen describes one specific size + order-type combination.

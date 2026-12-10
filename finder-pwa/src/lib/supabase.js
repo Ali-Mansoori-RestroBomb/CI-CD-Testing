@@ -24,6 +24,6 @@ export const supabase = isSupabaseConfigured
   : null
 
 if (!isSupabaseConfigured && import.meta.env.DEV) {
-  // eslint-disable-next-line no-console
+
   console.warn('[supabase] VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY not set — auth disabled. See docs/finder/PHASE_6_OAUTH_SETUP.md')
 }

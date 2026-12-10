@@ -1,6 +1,8 @@
 // Blog posts data for RestroBomb marketing website
 // Each post.Content is a React component rendered directly on the blog page
 
+import Link from 'next/link';
+
 const linkClass = "text-orange-600 hover:text-orange-700 underline underline-offset-2 font-medium";
 
 export const BLOG_POSTS = {
@@ -1987,9 +1989,9 @@ export const BLOG_POSTS = {
             </p>
             <p>
               Ready to transform your cafe&rsquo;s service experience? Start with{" "}
-              <a href="/" className={linkClass}>
+              <Link href="/" className={linkClass}>
                 RestroBomb
-              </a>{" "}
+              </Link>{" "}
               and see the difference in your first week.
             </p>
           </section>

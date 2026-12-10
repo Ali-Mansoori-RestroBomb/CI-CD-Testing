@@ -205,7 +205,7 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
     setShowCustomization(flags.isCafeOrQsr || !!openAll);
     setShowVisibility(!!openAll);
     setShowKitchen(flags.isRestroLike || flags.isCloudKitchen || !!openAll);
-  }, [open, item, mode]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [open, item, mode]);
 
   // Esc closes (with dirty guard).
   useEffect(() => {
@@ -213,7 +213,7 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
     const onKey = (e) => { if (e.key === 'Escape') requestClose(); };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [open, dirty]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [open, dirty]);
 
   // Focus management: move focus into the dialog on open, trap Tab within it,
   // and restore focus to the previously focused element on close.
@@ -245,7 +245,7 @@ export default function MenuItemDrawer({ open, mode, item, restaurant, categorie
       panel?.removeEventListener('keydown', onKeyDown);
       if (previouslyFocused && typeof previouslyFocused.focus === 'function') previouslyFocused.focus();
     };
-  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [open]);
 
   const patchForm = (u) => { setDirty(true); setForm(u); };
 

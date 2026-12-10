@@ -58,7 +58,7 @@ export default function StaticPageEditorPage() {
       if (p.route === '@shared') setTab('content');
     });
     refreshRevisions();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+
   }, [id]);
 
   const preview = previewState(page, previewBuild);

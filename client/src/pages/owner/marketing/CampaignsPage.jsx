@@ -76,7 +76,7 @@ export default function CampaignsPage() {
         if (!winback) setWinback(d.winback);
       })
       .catch(() => setError('Could not load campaigns.'));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+
   }, [restaurantId]);
 
   useEffect(() => { fetchData(); }, [fetchData]);
@@ -99,7 +99,7 @@ export default function CampaignsPage() {
 
   async function handleSend() {
     const targeted = data?.audienceCounts?.[audience] ?? 0;
-    // eslint-disable-next-line no-alert
+
     if (!window.confirm(`Send this to ${targeted} customer${targeted === 1 ? '' : 's'} on WhatsApp?`)) return;
     setSending(true);
     setError('');

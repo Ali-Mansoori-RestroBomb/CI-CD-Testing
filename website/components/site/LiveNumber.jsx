@@ -17,12 +17,12 @@ export default function LiveNumber({ stat }) {
   useEffect(() => {
     const start = from.current;
     if (start === target) return undefined;
+    let raf;
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       from.current = target;
-      setShown(target);
-      return undefined;
+      raf = requestAnimationFrame(() => setShown(target));
+      return () => cancelAnimationFrame(raf);
     }
-    let raf;
     const t0 = performance.now();
     const tick = (now) => {
       const t = Math.min((now - t0) / 800, 1);

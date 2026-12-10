@@ -45,7 +45,7 @@ describe('stationForItem', () => {
 
 describe('splitKotByPrinter', () => {
   test('with NO station given a printer, prints one ticket exactly as before', () => {
-    const plain = STATIONS.map(({ printerKey, ...s }) => s);   // eslint-disable-line no-unused-vars
+    const plain = STATIONS.map(({ printerKey, ...s }) => s);
     const out = splitKotByPrinter(items, plain);
     assert.equal(out.length, 1);
     assert.equal(out[0].printerKey, DEFAULT_KOT_PRINTER);
@@ -227,7 +227,7 @@ describe('splitKotByPrinter — the fallback printer is per-area', () => {
 
   test('with no station routed at all, the single ticket uses the fallback key', () => {
     // An outlet with areas but no station printers still splits by area.
-    const plain = STATIONS_KATH.map(({ printerKey, ...s }) => s);   // eslint-disable-line no-unused-vars
+    const plain = STATIONS_KATH.map(({ printerKey, ...s }) => s);
     const out = splitKotByPrinter(LINES, plain, 'area-ac-hall-1');
     assert.equal(out.length, 1);
     assert.equal(out[0].printerKey, 'area-ac-hall-1');

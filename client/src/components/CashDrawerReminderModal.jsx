@@ -69,7 +69,7 @@ export default function CashDrawerReminderModal({ restaurant, userRole }) {
     }
     // OPEN: no drawer running while the outlet is open (or an order just arrived).
     setReminder(openNow && !dismissed('open', day) ? 'open' : null);
-  }, [enabled, restaurant]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [enabled, restaurant]);
 
   useEffect(() => {
     if (!enabled) { setReminder(null); return; }

@@ -84,7 +84,7 @@ export function useNotifications(restaurantId) {
     notifApi.fetchSettings(restaurantId).then((s) => {
       if (s) setSettings(s);
     }).catch(() => {});
-  }, [restaurantId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [restaurantId]);
 
   // -----------------------------------------------------------------------
   // Socket: subscribe to notification:new and notification:updated.
@@ -166,7 +166,7 @@ export function useNotifications(restaurantId) {
       // navigation away leaves it ringing with nothing listening for the stop.
       stopRing();
     };
-  }, [socket, restaurantId, settings, currentUserId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [socket, restaurantId, settings, currentUserId]);
 
   // -----------------------------------------------------------------------
   // Re-alert timer: every 30s, replay the tone for any unread item that
@@ -209,7 +209,7 @@ export function useNotifications(restaurantId) {
     }, RE_ALERT_INTERVAL_MS);
 
     return () => clearInterval(id);
-  }, [restaurantId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [restaurantId]);
 
   // -----------------------------------------------------------------------
   // Public actions

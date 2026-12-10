@@ -194,7 +194,7 @@ export default function PeopleReport({ scope = {}, branches = null }) {
       })
       .finally(() => { if (mine === seq.current) setLoading(false); });
   // `scope` is a fresh object per render in callers; key on the outlet id.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+
   }, [scope?.restaurantId, params]);
 
   const handleCsv = async () => {

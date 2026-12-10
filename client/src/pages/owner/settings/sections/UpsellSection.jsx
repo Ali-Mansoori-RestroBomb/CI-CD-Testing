@@ -85,7 +85,7 @@ export default function UpsellSection({ restaurant, refetch, notify }) {
       .then((res) => setMenuItems(Array.isArray(res.data) ? res.data : []))
       .catch(() => notify('error', 'Failed to load menu'))
       .finally(() => setLoading(false));
-  }, [restaurantId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [restaurantId]);
 
   useEffect(() => {
     if (!restaurant) return;

@@ -50,7 +50,7 @@ export default function FinderRoute() {
         setStep(data ? 'result' : 'error')
       })
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+
   }, [directQuery])
 
   // Structured-flow submit: build phrase, recommend, advance to result

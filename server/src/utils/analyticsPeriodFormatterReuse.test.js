@@ -10,7 +10,7 @@ const RealDTF = Intl.DateTimeFormat;
 let constructed = 0;
 function countConstructions() {
   constructed = 0;
-  // eslint-disable-next-line func-names
+
   const Counting = function (...args) { constructed += 1; return new RealDTF(...args); };
   Counting.prototype = RealDTF.prototype;
   Counting.supportedLocalesOf = RealDTF.supportedLocalesOf;

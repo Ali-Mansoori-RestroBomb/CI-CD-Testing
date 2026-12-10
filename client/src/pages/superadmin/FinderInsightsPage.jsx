@@ -47,7 +47,7 @@ export default function FinderInsightsPage() {
       .catch(() => { if (!cancelled) setError('Could not load — the finder analytics service may be unavailable.'); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [tab, days]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [tab, days]);
 
   return (
     <div className="space-y-5">

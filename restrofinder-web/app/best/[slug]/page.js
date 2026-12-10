@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import Link from "next/link";
 import { parseBestSlug, makeBestSlug } from "@/lib/slug";
 import { topPicks, SEED_COMBOS, closeDb } from "@/lib/catalog";
 import { itemListLd } from "@/lib/schema";
@@ -55,7 +56,7 @@ export default async function BestPage({ params }) {
       <main className="mx-auto max-w-4xl px-6 py-16">
         {/* Breadcrumb */}
         <nav aria-label="Breadcrumb" className="mb-6 text-sm text-[var(--color-secondary)]">
-          <a href="/" className="hover:text-[var(--color-accent)] transition-colors">RestroFinder</a>
+          <Link href="/" className="hover:text-[var(--color-accent)] transition-colors">RestroFinder</Link>
           <span className="mx-2 text-[var(--color-border)]">/</span>
           <span>Best {c} in {a}</span>
         </nav>

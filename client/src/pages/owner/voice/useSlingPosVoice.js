@@ -270,7 +270,7 @@ console.debug('[sling-voice] result:', res?.transcript, res?.action);
       wakeRef.current?.stop?.(); wakeRef.current = null; wakeReadyRef.current = false;
       setVoiceOn(false);
     };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+
   }, [autoStart, enabled]);
 
   // Hard OFF — destroys the mic (vs mute, which keeps it open but drops audio).

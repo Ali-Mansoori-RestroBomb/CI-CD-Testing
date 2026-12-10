@@ -3,21 +3,8 @@
  * Two identical halves translate -50% so the loop is seamless.
  * `items` render with a neon star separator; `tone` picks the band colour.
  */
-export default function Marquee({
-  items = [],
-  tone = "lime", // "lime" | "heat" | "ink"
-  reverse = false,
-  className = "",
-}) {
-  const bg =
-    tone === "heat"
-      ? "linear-gradient(90deg,#FF2E93,#FF7A1A)"
-      : tone === "ink"
-      ? "var(--color-bg-2)"
-      : "var(--color-lime)";
-  const fg = tone === "lime" ? "#0A0712" : tone === "heat" ? "#0A0712" : "var(--color-ink)";
-
-  const Row = ({ ariaHidden }) => (
+function MarqueeRow({ items, reverse, ariaHidden }) {
+  return (
     <div
       className={`flex shrink-0 items-center gap-6 px-3 animate-marquee ${reverse ? "marquee-rev" : ""}`}
       aria-hidden={ariaHidden}
@@ -34,6 +21,21 @@ export default function Marquee({
       ))}
     </div>
   );
+}
+
+export default function Marquee({
+  items = [],
+  tone = "lime", // "lime" | "heat" | "ink"
+  reverse = false,
+  className = "",
+}) {
+  const bg =
+    tone === "heat"
+      ? "linear-gradient(90deg,#FF2E93,#FF7A1A)"
+      : tone === "ink"
+      ? "var(--color-bg-2)"
+      : "var(--color-lime)";
+  const fg = tone === "lime" ? "#0A0712" : tone === "heat" ? "#0A0712" : "var(--color-ink)";
 
   return (
     <div
@@ -42,8 +44,8 @@ export default function Marquee({
       role="marquee"
       aria-label={items.join(", ")}
     >
-      <Row ariaHidden={false} />
-      <Row ariaHidden={true} />
+      <MarqueeRow items={items} reverse={reverse} ariaHidden={false} />
+      <MarqueeRow items={items} reverse={reverse} ariaHidden={true} />
     </div>
   );
 }

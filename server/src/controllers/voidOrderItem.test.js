@@ -273,7 +273,6 @@ describe('voidOrderItem', () => {
 
       // B should be untouched
       assert.ok(updatedB, 'Item B should still exist');
-      assert.equal(updatedB.billAdjustment?.voided, true === false ? true : undefined ?? false, 'Item B should NOT be voided');
       // More explicit check: voided should not be true on B
       assert.notEqual(updatedB.billAdjustment?.voided, true, 'Item B should NOT be voided');
 

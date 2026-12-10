@@ -48,7 +48,7 @@ export default function SheetShell({ title, subtitle, onClose, wide = false, chi
     // Only on mount/unmount — a re-render while the sheet stays open (e.g. a
     // prop changing) must not steal focus back off whatever the operator is
     // doing inside it.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+
   }, []);
 
   useEffect(() => {

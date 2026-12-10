@@ -67,7 +67,7 @@ export default function WhatsappSection({ restaurant, refetch, notify }) {
     setEbill(wa.ebillEnabled ?? false);
     setMessageTemplate(wa.ebillMessageTemplate ?? '');
     setSafeModeTemplate(wa.ebillSafeModeTemplate ?? '');
-  }, [restaurant]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [restaurant]);
 
   // Load customers (debounced on search).
   useEffect(() => {

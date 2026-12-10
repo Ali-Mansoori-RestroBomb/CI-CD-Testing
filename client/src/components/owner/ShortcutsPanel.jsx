@@ -53,7 +53,7 @@ export default function ShortcutsPanel({ open, onClose, groups, userId, onChange
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [capturing, custom, routes, userId, onChange]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [capturing, custom, routes, userId, onChange]);
 
   if (!open) return null;
 

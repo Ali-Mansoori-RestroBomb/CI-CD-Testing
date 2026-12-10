@@ -381,7 +381,7 @@ export default function OrderScreen({
       && !curated.some((c) => String(c.menuItemId) === String(s.menuItemId))
       && suggestable(s.menuItemId));
     return [...curated, ...auto].slice(0, 2);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+
   }, [rawPairings, cart, upsellEnabled, menuById, serviceTypesOn, serviceChannel]);
 
   const fullItem = (item) => (item?.priceVariants ? item : (item?._id != null && menuById.get(item._id)) || item);
@@ -473,7 +473,7 @@ export default function OrderScreen({
       return changed ? next : c;
     });
     // effectivePrice is derived from orderChannel; re-running on the channel is what we want.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+
   }, [orderChannel, menuById]);
 
   /** A takeaway-only dish in the cart pins the order to takeaway. */
@@ -647,7 +647,7 @@ export default function OrderScreen({
     document.addEventListener('keydown', handleKey);
     return () => document.removeEventListener('keydown', handleKey);
     // Intentionally empty deps: handler is stable; ref provides always-fresh values.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+
   }, []);
 
   /* ── upsell fetch effect ──────────────────────────────── */
@@ -686,7 +686,7 @@ export default function OrderScreen({
         source: 'pairing',
       });
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+
   }, [upsellSuggestions]);
 
   /* ── Sling coach bridge ────────────────────────────────── */
@@ -1292,7 +1292,7 @@ export default function OrderScreen({
     voiceInitialDoneRef.current = true;
     handleVoiceAction({ action: voiceInitialAction, transcript: '' });
     onVoiceInitialDone?.();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+
   }, [voiceInitialAction]);
 
   /* ── cart helpers ──────────────────────────────────────── */

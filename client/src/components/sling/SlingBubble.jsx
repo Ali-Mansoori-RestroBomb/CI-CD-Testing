@@ -251,7 +251,7 @@ export default function SlingBubble({ restaurantId }) {
     }, 900);
     return () => clearTimeout(speakTimerRef.current);
     // depend on stable keys (name/id), not the object refs that change every poll
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+
   }, [speakOn, voiceOn, coachKey, sigKey, restaurantId]);
 
   const onPointerDown = (e) => {

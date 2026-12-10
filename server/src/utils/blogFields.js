@@ -19,7 +19,7 @@ export function blogSlug(title) {
 /** "9 min read", counting prose words and ignoring markdown punctuation. */
 export function readTimeFor(body) {
   const words = String(body ?? '')
-    .replace(/[#*_>`\-\[\]()!|]/g, ' ')
+    .replace(/[#*_>`\-[\]()!|]/g, ' ')
     .split(/\s+/)
     .filter(Boolean).length;
   return `${Math.max(1, Math.ceil(words / WORDS_PER_MINUTE))} min read`;

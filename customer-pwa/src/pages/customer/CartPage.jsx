@@ -110,7 +110,7 @@ export default function CartPage() {
       el.focus?.({ preventScroll: true });
     });
     return () => cancelAnimationFrame(id);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+
   }, [fieldError?.seq]);
   const invalidProps = (field) => (fieldError?.field === field
     ? { 'aria-invalid': 'true', 'aria-describedby': `cart-${field}-error` }
@@ -158,7 +158,7 @@ export default function CartPage() {
       if (items.length > 0 && setLastCheckoutSuggestions) setLastCheckoutSuggestions(items);
       setComboProgress(comboData?.combos || []);
     });
-  }, [restaurantId, cartItemIdsKey, cart.length, !!upsellConfig]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [restaurantId, cartItemIdsKey, cart.length, !!upsellConfig]);
 
   useEffect(() => {
     if (!restaurantId || checkoutSuggestions.length === 0 || cart.length === 0 || checkoutShownTrackedRef.current) return;

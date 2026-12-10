@@ -196,7 +196,7 @@ function openPrintWindow(bodyHtml) {
  * Single order receipt or bill (Orders page).
  * @param {'order'|'bill'} type
  */
-export function printOrderReceiptViaBrowser(order, restaurant, type = 'order') { // eslint-disable-line no-unused-vars
+export function printOrderReceiptViaBrowser(order, restaurant, type = 'order') {
   if (!order) throw new Error('No order to print');
   const r = restaurant || {};
   const settings = r.settings || {};

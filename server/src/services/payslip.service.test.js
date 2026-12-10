@@ -66,7 +66,7 @@ describe('generatePayslipPdf', () => {
       line({ deductions: Array.from({ length: 8 }, (_, i) => ({ ruleKey: `r${i}`, label: `Rule ${i}`, basis: {}, days: 1, amount: 100 })) }),
     ];
     for (const l of shapes) {
-      // eslint-disable-next-line no-await-in-loop
+
       const buf = await generatePayslipPdf({ restaurant, period, line: l });
       assert.equal(buf.subarray(0, 4).toString(), '%PDF');
     }
