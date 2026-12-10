@@ -72,7 +72,8 @@ def test_build_request_shape_and_caching():
     doc = _doc()
     req = enrich_batch.build_anthropic_request(doc)
 
-    assert req["custom_id"] == "malvani-spot"  # slug — maps result back
+    assert req["custom_id"] == enrich_batch._custom_id(doc)
+    assert len(req["custom_id"]) == 32
     params = req["params"]
     assert params["max_tokens"] == 2200
     assert "haiku" in params["model"].lower()
@@ -96,7 +97,8 @@ def test_build_request_custom_id_uses_id_when_no_slug():
     doc = _doc()
     doc.pop("finderSlug")
     req = enrich_batch.build_anthropic_request(doc)
-    assert req["custom_id"] == "id-malvani-spot"
+    assert req["custom_id"] == enrich_batch._custom_id(doc)
+    assert len(req["custom_id"]) == 32
 
 
 # ── parse_batch_result ─────────────────────────────────────────────────────
@@ -131,8 +133,8 @@ def test_parse_unparseable_json_returns_none():
 async def test_run_batch_submits_polls_and_writes():
     docs = [_doc("aaa"), _doc("bbb")]
     results = [
-        _fake_individual_response("aaa"),
-        _fake_individual_response("bbb"),
+        _fake_individual_response(enrich_batch._custom_id(docs[0])),
+        _fake_individual_response(enrich_batch._custom_id(docs[1])),
     ]
     client = _fake_client(results)
     coll = MagicMock()
@@ -159,7 +161,9 @@ async def test_run_batch_submits_polls_and_writes():
 @pytest.mark.asyncio
 async def test_run_batch_polls_until_ended():
     docs = [_doc("aaa")]
-    client = _fake_client([_fake_individual_response("aaa")])
+    client = _fake_client([
+        _fake_individual_response(enrich_batch._custom_id(docs[0]))
+    ])
     # First two retrieves still in_progress, then ended.
     client.messages.batches.retrieve.side_effect = [
         SimpleNamespace(id="batch_abc", processing_status="in_progress"),
@@ -180,8 +184,8 @@ async def test_run_batch_polls_until_ended():
 async def test_run_batch_skips_errors_without_aborting():
     docs = [_doc("good"), _doc("bad")]
     results = [
-        _fake_individual_response("good"),
-        _fake_individual_response("bad", kind="errored"),
+        _fake_individual_response(enrich_batch._custom_id(docs[0])),
+        _fake_individual_response(enrich_batch._custom_id(docs[1]), kind="errored"),
     ]
     client = _fake_client(results)
     coll = MagicMock()
@@ -212,11 +216,11 @@ async def test_run_batch_empty_docs_is_noop():
 
 @pytest.mark.asyncio
 async def test_run_batch_slugless_doc_writes_by_id(tmp_path):
-    """A doc WITHOUT finderSlug (only _id) must be written with {"_id": ...},
-    NOT {"finderSlug": "<objid string>"} which would silently match zero docs."""
+    """A doc without finderSlug must use its real _id in the write filter."""
     doc = _doc("malvani-spot")
-    doc.pop("finderSlug")  # custom_id falls back to str(_id) == "id-malvani-spot"
-    client = _fake_client([_fake_individual_response("id-malvani-spot")])
+    doc.pop("finderSlug")  # custom_id is a stable hash of _id when no slug exists
+    custom_id = enrich_batch._custom_id(doc)
+    client = _fake_client([_fake_individual_response(custom_id)])
     coll = MagicMock()
     coll.update_one = AsyncMock(return_value=SimpleNamespace(matched_count=1))
 
@@ -240,6 +244,7 @@ async def test_run_resumes_inflight_batch_without_resubmitting(tmp_path, monkeyp
     """A checkpoint with an in-flight batch_id → run() RESUMES that batch
     (retrieve/results on the checkpointed id) and does NOT call batches.create."""
     checkpoint_path = str(tmp_path / "ckpt.json")
+    custom_id = enrich_batch._custom_id({"finderSlug": "aaa"})
     # Pre-seed the checkpoint as if a prior run crashed mid-poll.
     with open(checkpoint_path, "w") as f:
         json.dump(
@@ -247,7 +252,7 @@ async def test_run_resumes_inflight_batch_without_resubmitting(tmp_path, monkeyp
                 "batches": [
                     {
                         "batch_id": "batch_inflight",
-                        "id_to_filter": {"aaa": {"finderSlug": "aaa"}},
+                        "id_to_filter": {custom_id: {"finderSlug": "aaa"}},
                         "pending": True,
                     }
                 ],
@@ -256,7 +261,7 @@ async def test_run_resumes_inflight_batch_without_resubmitting(tmp_path, monkeyp
             f,
         )
 
-    client = _fake_client([_fake_individual_response("aaa")])
+    client = _fake_client([_fake_individual_response(custom_id)])
     client.messages.batches.retrieve.return_value = SimpleNamespace(
         id="batch_inflight", processing_status="ended"
     )

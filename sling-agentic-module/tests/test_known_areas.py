@@ -16,6 +16,9 @@ def test_known_areas_unions_area_and_subarea(monkeypatch):
     db = _FakeDB(["Bandra West", "Andheri"], ["Lokhandwala", "Andheri"])
     monkeypatch.setattr(locations, "_db", lambda: db)
     locations._known_cache.clear()
-    out = asyncio.get_event_loop().run_until_complete(locations.known_areas())
-    assert "bandra west" in out and "lokhandwala" in out
-    assert out.count("andheri") == 1
+    try:
+        out = asyncio.run(locations.known_areas())
+        assert "bandra west" in out and "lokhandwala" in out
+        assert out.count("andheri") == 1
+    finally:
+        locations._known_cache.clear()

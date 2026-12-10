@@ -164,8 +164,16 @@ def test_build_base_filter_area_only():
     f = build_base_filter(q)
     assert f["city"] == "mumbai"
     assert f["status"] == "active"
-    assert "$or" in f
-    assert any("area" in clause for clause in f["$or"])
+    area_clause = next(
+        clause["$or"]
+        for clause in f["$and"]
+        if "$or" in clause and any(
+            "area" in area_clause or "subArea" in area_clause
+            for area_clause in clause["$or"]
+        )
+    )
+    assert any("area" in clause for clause in area_clause)
+    assert any("subArea" in clause for clause in area_clause)
 
 
 def test_build_base_filter_budget_adds_tolerance():

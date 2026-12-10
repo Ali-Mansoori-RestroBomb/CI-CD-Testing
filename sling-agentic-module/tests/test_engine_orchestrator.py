@@ -12,6 +12,7 @@ def _events(gen):
     return asyncio.run(run())
 
 def _stub_all(monkeypatch, turn, anchor, result):
+    monkeypatch.setattr("src.services.finder.coverage._db", lambda: None)
     monkeypatch.setattr(O, "_grounding", lambda: _aw([]))
     monkeypatch.setattr(O, "_vibe", lambda: _aw({}))
     monkeypatch.setattr(O, "_taste_prefs", lambda dev: _aw([]))   # no taste-confirm in tests

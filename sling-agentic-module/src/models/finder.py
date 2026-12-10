@@ -2,7 +2,7 @@
 from typing import Optional, Literal, get_args
 import re as _re
 from pydantic import BaseModel, Field, model_validator, field_validator
-
+print(11)
 Occasion = Literal["date", "friends", "family", "solo", "drinks", "celebration"]
 PriceBand = Literal["value", "mid", "premium"]
 Dietary = Literal["veg", "non-veg", "jain", "vegan"]

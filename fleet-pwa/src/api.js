@@ -8,7 +8,7 @@ export function login(phone, password, restaurantId) {
     body: JSON.stringify({ phone: String(phone).trim(), password, ...(restaurantId && { restaurantId }) }),
   }).then((r) => r.json());
 }
-console.log(1);
+console.log(11);
 
 export function checkAuth() {
   return fetch(`${baseURL}/rider/me`, {

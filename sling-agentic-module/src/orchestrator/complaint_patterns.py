@@ -33,7 +33,12 @@ async def get_complaint_patterns(restaurant_id: str) -> dict:
     """Analyze complaint patterns and generate actionable recommendations."""
     db = _get_db()
     if db is None:
-        return {"patterns": [], "recommendations": [], "summary": "Database unavailable"}
+        return {
+            "patterns": [],
+            "recommendations": [],
+            "total_complaints": 0,
+            "summary": "Database unavailable",
+        }
 
     rid = _parse_rid(restaurant_id)
     complaints_col = db["complaints"]

@@ -48,6 +48,33 @@ def _daily_stock_entry(iid: ObjectId, opening: float) -> dict:
     return {"ingredientId": iid, "openingStock": opening}
 
 
+class _AggregateCursor:
+    def __init__(self, docs):
+        self._docs = docs
+
+    async def to_list(self, length=100):
+        return self._docs[:length]
+
+
+class _AggregatedStockLogs:
+    def __init__(self, results):
+        self._results = iter(results)
+
+    def aggregate(self, pipeline):
+        return _AggregateCursor(next(self._results))
+
+
+class _ExpectedStockDatabase(FakeDatabase):
+    def __init__(self, collections, stocklog_results):
+        super().__init__(collections)
+        self._stocklogs = _AggregatedStockLogs(stocklog_results)
+
+    def __getitem__(self, name):
+        if name == "stocklogs":
+            return self._stocklogs
+        return super().__getitem__(name)
+
+
 class TestConfidenceTiers:
     def test_insufficient_data_when_zero_weeks(self):
         assert _confidence(0) == "insufficient_data"
@@ -96,21 +123,31 @@ class TestGetExpectedStock:
             history.append(_stocklog(ing_id, -2.0, "consumption", when=now - timedelta(weeks=week + 1, hours=2)))
         today_consumed = [_stocklog(ing_id, -1.0, "consumption", when=now - timedelta(hours=1))]
 
-        db = FakeDatabase({
+        db = _ExpectedStockDatabase({
             "ingredients": [_ing("Paneer", 8.0, iid=ing_id)],
             "dailystocks": [{
                 "restaurantId": ObjectId(FAKE_RID),
                 "date": datetime(now.year, now.month, now.day),
                 "entries": [_daily_stock_entry(ing_id, 10.0)],
             }],
-            "stocklogs": history + today_consumed,
-        })
+        }, stocklog_results=[
+            [{"_id": ing_id, "total": sum(row["quantity"] for row in today_consumed)}],
+            [{
+                "_id": ing_id,
+                "total": sum(row["quantity"] for row in history),
+                "weeks": [
+                    {"year": row["createdAt"].isocalendar().year,
+                     "week": row["createdAt"].isocalendar().week}
+                    for row in history
+                ],
+            }],
+        ])
         with patch("src.orchestrator.expected_stock.get_mongo_client", return_value=FakeMongoClient(db)):
             result = await get_expected_stock(FAKE_RID, at_time=now)
 
         assert len(result["items"]) == 1
         item = result["items"][0]
-        assert item["confidence"] in ("high", "medium", "low")
+        assert item["confidence"] == "high"
         assert item["expected_stock_now"] is not None
         assert item["opening_stock"] == 10.0
 

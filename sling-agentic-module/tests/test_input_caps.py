@@ -4,9 +4,9 @@ from src.models.finder import RecommendRequest
 
 
 def test_rawquery_max_length():
-    RecommendRequest(rawQuery="a" * 200)             # 200 ok
+    RecommendRequest(rawQuery="a" * 300)             # 300 ok
     with pytest.raises(ValidationError):
-        RecommendRequest(rawQuery="a" * 201)          # 201 rejected
+        RecommendRequest(rawQuery="a" * 301)          # 301 rejected
 
 
 def test_rawquery_still_requires_nonempty():

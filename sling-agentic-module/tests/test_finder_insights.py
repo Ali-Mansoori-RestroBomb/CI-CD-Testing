@@ -45,15 +45,15 @@ class _FakeSb:
         return _FakeRpc({"data": self._data})
 
 
-def test_section_calls_named_rpc_with_days(monkeypatch):
+async def test_section_calls_named_rpc_with_days(monkeypatch):
     fake = _FakeSb(data={"dau": 5})
     monkeypatch.setattr(ins, "_sb", lambda: fake)
-    out = ins.overview(days=7)
+    out = await ins.overview(days=7)
     assert fake.calls == [("finder_fn_overview", {"days": 7})]
     assert out == {"dau": 5}
 
 
-def test_section_degrades_on_error(monkeypatch):
+async def test_section_degrades_on_error(monkeypatch):
     monkeypatch.setattr(ins, "_sb", lambda: _FakeSb(raise_=True))
-    out = ins.overview(days=30)
+    out = await ins.overview(days=30)
     assert out == {} or "error" in out  # empty/{error} default, never raises

@@ -62,7 +62,7 @@ def _vibe_reason(doc: dict, q) -> str | None:
     g = (doc.get("sources") or {}).get("google") or {}
     area = doc.get("area") or "Mumbai"
     rating = g.get("rating")
-    rating_bit = f", {rating}" if rating else ""
+    rating_bit = f", {rating}★" if rating else ""
     amb = [a for a in (attrs.get("ambience") or []) if isinstance(a, str) and a.strip()]
     serves = [str(s).lower() for s in (attrs.get("serves_as") or [])]
     occ = [str(o).lower() for o in (attrs.get("indian_occasions") or [])]
@@ -95,7 +95,7 @@ def why_line(doc: dict, q=None) -> str:
     cuisine = _clean_cuisine(doc.get("cuisines") or [])
     dishes = [d for d in (attrs.get("signature_dishes") or []) if isinstance(d, str) and d.strip()]
     ambience = [a for a in (attrs.get("ambience") or []) if isinstance(a, str) and a.strip()]
-    rating_bit = f", {rating}" if rating else ""
+    rating_bit = f", {rating}★" if rating else ""
     _vibe = _vibe_reason(doc, q)
     if _vibe:
         base = _vibe
@@ -104,7 +104,7 @@ def why_line(doc: dict, q=None) -> str:
     elif ambience:
         base = f"{ambience[0]} {cuisine} in {area}{rating_bit}"
     elif rating:
-        base = f"{cuisine} in {area}, {rating}"
+        base = f"{cuisine} in {area}, {rating}★"
     else:
         base = f"{cuisine} in {area}, {price}-priced"
     if float(attrs.get("gem_signal") or 0.0) >= _GEM_WHY_THRESHOLD:

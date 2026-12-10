@@ -76,9 +76,12 @@ def _headers():
 
 @patch("src.services.finder.orchestrator._log_recommendation")
 @patch("src.services.finder.orchestrator._db")
-def test_smoke_karaoke_returns_no_match_when_no_karaoke_data(mock_db, mock_log):
+def test_smoke_karaoke_returns_no_match_when_no_karaoke_data(mock_db, mock_log, monkeypatch):
     """Query: 'best karaoke nights in mira bhayander'
     Catalog has only takeaway joints with no activities[] → no_match expected."""
+    monkeypatch.setenv("FINDER_RANKING_V2", "0")
+    monkeypatch.setenv("FINDER_RANKING_V3", "0")
+
     async def fake_log(*a, **kw):
         return 1
     mock_log.side_effect = fake_log

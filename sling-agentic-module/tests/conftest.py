@@ -166,6 +166,7 @@ def client(fake_mongo_client, fake_pool):
     if TestClient is None:
         pytest.skip("FastAPI not installed; skipping integration tests")
     with (
+        patch("src.config.database._mongo_client", new=fake_mongo_client),
         patch("src.config.database.get_mongo_client", return_value=fake_mongo_client),
         patch("src.services.supabase_client._get_pool", new_callable=AsyncMock, return_value=fake_pool),
         # Patch anthropic to avoid real API calls

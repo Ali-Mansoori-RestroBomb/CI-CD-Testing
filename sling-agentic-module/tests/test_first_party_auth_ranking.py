@@ -195,7 +195,11 @@ def test_trending_tag_counts_ignores_null_auth_user_id():
     fake_sb.table.return_value = chain
 
     with _patch("supabase.create_client", return_value=fake_sb), \
-         _patch.dict("os.environ", {"SUPABASE_URL": "http://fake", "SUPABASE_SERVICE_KEY": "fake-key"}):
+         _patch.dict("os.environ", {
+             "SUPABASE_URL": "http://fake",
+             "SUPABASE_SERVICE_KEY": "fake-key",
+             "FINDER_ANALYTICS_STORE": "supabase",
+         }):
         # asyncio.run gives a fresh loop — isolation-safe under pytest-asyncio's
         # managed loop (get_event_loop().run_until_complete pollutes the batch).
         counts = asyncio.run(
