@@ -3,7 +3,6 @@ import { precacheAndRoute, createHandlerBoundToURL } from 'workbox-precaching';
 import { registerRoute, NavigationRoute } from 'workbox-routing';
 import { CacheFirst } from 'workbox-strategies';
 import { ExpirationPlugin } from 'workbox-expiration';
-console.log(1)
 precacheAndRoute(self.__WB_MANIFEST);
 
 // Lazily-loaded bundles that vite.config.js deliberately keeps out of the precache

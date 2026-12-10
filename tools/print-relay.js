@@ -59,7 +59,7 @@ for (const envPath of [resolve(__dirname, '.env'), resolve(process.cwd(), '.env'
     /* missing or unreadable */
   }
 }
-
+//Clean this comment
 const API_URL = process.env.API_URL?.replace(/\/$/, '');
 const BEARER_TOKEN = (process.env.PRINT_RELAY_KEY || process.env.AUTH_TOKEN || '').trim();
 const PRINTER_IP = process.env.PRINTER_IP;

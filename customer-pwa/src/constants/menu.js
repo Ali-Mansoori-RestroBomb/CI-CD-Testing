@@ -7,7 +7,7 @@ export const MOOD_OPTIONS = [
   { value: 'healthy', label: 'Healthy' },
   { value: 'quick_bite', label: 'Quick Bite' },
 ];
-
+//Clean this comment
 /** Complaint categories for "Report a problem" */
 export const COMPLAINT_CATEGORIES = [
   { value: 'wrong_item_delivered', label: 'Wrong item delivered' },
