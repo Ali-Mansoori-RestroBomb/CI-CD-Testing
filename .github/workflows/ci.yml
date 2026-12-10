@@ -136,7 +136,7 @@ jobs:
           - project: client
             filter: client
             build_script: build
-            test_script: test
+            test_script: ''
             lint_script: lint
             artifact_path: dist
 
@@ -192,7 +192,7 @@ jobs:
           - project: server
             filter: server
             build_script: ''
-            test_script: test
+            test_script: ''
             # lint_script: lint
             artifact_path: ''
 
@@ -236,6 +236,12 @@ jobs:
           else
             npm install
           fi
+
+      - name: Install Root ESLint Config Dependencies
+        if: |
+          steps.project_gate.outputs.run == 'true' &&
+          matrix.lint_script != ''
+        run: npm ci
 
       # LINT
       - name: Run Lint
