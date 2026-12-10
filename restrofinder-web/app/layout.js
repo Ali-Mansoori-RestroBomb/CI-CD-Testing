@@ -1,7 +1,5 @@
 import { Bricolage_Grotesque, Hanken_Grotesk, Permanent_Marker } from "next/font/google";
 import "./globals.css";
-console.log(1);
-
 // Display — characterful, oversized poster headlines (Gen-Z, not generic)
 const display = Bricolage_Grotesque({
   subsets: ["latin"],

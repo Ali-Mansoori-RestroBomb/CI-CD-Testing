@@ -2,8 +2,6 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import * as bt from '../src/printers/bluetooth.js';
 
-console.log(1);
-
 describe('bluetooth driver — API surface', () => {
   test('exports discoverBluetoothPrinters function', () => {
     assert.equal(typeof bt.discoverBluetoothPrinters, 'function');

@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-console.log(1);
 
 /**
  * RestroBomb Print Relay Agent

@@ -7,7 +7,7 @@ export function useCustomerSession() {
   if (!ctx) throw new Error('useCustomerSession must be used within CustomerSessionProvider');
   return ctx;
 }
-console.log(1);
+
 
 export function useCustomerSessionOptional() {
   return useContext(CustomerSessionContext);
