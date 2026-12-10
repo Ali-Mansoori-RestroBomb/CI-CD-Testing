@@ -28,7 +28,11 @@ from src.models.finder import (
 )
 from src.services.finder.card_enrich import why_line, diverse_alternates, card_stamps
 from src.services.finder.photos import hosted_or_raw_photos
-from src.services.finder.confidence import explain_no_match, has_acceptable_match
+from src.services.finder.confidence import (
+    explain_no_match,
+    has_acceptable_match,
+    has_strict_signal,
+)
 from src.services.finder.explainer import explain
 from src.services.finder.query_understanding import understand
 from src.services.finder.scoring import (
@@ -1868,11 +1872,6 @@ async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False)
             -((d.get("_score") or {}).get("score") or 0.0),
         ))
 
-    top = ranked[0]
-    top_score_val = top["_score"]["score"]
-
-    scores_summary = {r["finderSlug"]: r["_score"] for r in ranked[:10]}
-
     # Confidence floor — demand a real positive signal ONLY for SOFT asks
     # (dish/specialty/activity are soft-scored, so a no-signal top pick would be
     # a guess). Hard-filter asks (bar/seating/dietary) already guarantee every
@@ -1881,10 +1880,26 @@ async def recommend(req: RecommendRequest, device_id: str, no_llm: bool = False)
     floor_strict = bool(
         q.signature_dish_tokens or q.specialty_cuisine_token or q.activity_tokens
     )
+    use_score_floor = _os.environ.get("FINDER_RANKING_V2") != "1"
+    strict_signal_found = (
+        not floor_strict
+        or not use_score_floor
+        or any(has_strict_signal(candidate, q) for candidate in ranked)
+    )
+    if use_score_floor and strict_signal_found and floor_strict:
+        ranked = [candidate for candidate in ranked if has_strict_signal(candidate, q)]
+
+    top = ranked[0]
+    top_score_val = top["_score"]["score"]
+
+    scores_summary = {r["finderSlug"]: r["_score"] for r in ranked[:10]}
+
     # v2 owns its no_match decision via the relevance-set gate above; the v1
     # score-magnitude floor (STRICT_MIN_SCORE) is calibrated for v1's additive
     # scale and would wrongly reject v2's relevant-but-modest-score picks.
-    if _os.environ.get("FINDER_RANKING_V2") != "1" and not has_acceptable_match(top_score_val, floor_strict):
+    if use_score_floor and (
+        not strict_signal_found or not has_acceptable_match(top_score_val, floor_strict)
+    ):
         alternatives = ranked[:3]
         rec_id = await _log_recommendation(
             device_id, q, ranked, None,

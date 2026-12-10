@@ -54,6 +54,35 @@ def has_acceptable_match(top_score: float, strict_mode: bool) -> bool:
     return top_score >= threshold
 
 
+def has_strict_signal(doc: dict, q: StructuredQuery) -> bool:
+    """Whether a candidate contains evidence for one of the query's strict axes."""
+    attrs = doc.get("attributes") or {}
+    dishes = {
+        str(value).strip().lower()
+        for value in (attrs.get("signature_dishes") or [])
+    }
+    activities = {
+        str(value).strip().lower()
+        for value in (attrs.get("activities") or [])
+    }
+    query_dishes = {str(value).strip().lower() for value in q.signature_dish_tokens or []}
+    query_activities = {str(value).strip().lower() for value in q.activity_tokens or []}
+
+    if dishes & query_dishes or activities & query_activities:
+        return True
+
+    specialty = q.specialty_cuisine_token
+    if specialty:
+        specialty = specialty.strip().lower()
+        strengths = attrs.get("specialty_strength") or {}
+        strength = strengths.get(specialty) if isinstance(strengths, dict) else None
+        return (
+            str(attrs.get("specialty_cuisine") or "").strip().lower() == specialty
+            or isinstance(strength, (int, float)) and strength > 0
+        )
+    return False
+
+
 def _humanise_token(t: str) -> str:
     """karaoke_night -> 'karaoke night'."""
     return t.replace("_", " ").strip()

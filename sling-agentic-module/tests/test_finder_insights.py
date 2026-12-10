@@ -47,6 +47,7 @@ class _FakeSb:
 
 async def test_section_calls_named_rpc_with_days(monkeypatch):
     fake = _FakeSb(data={"dau": 5})
+    monkeypatch.setattr("src.services.finder.analytics_store.store_backend", lambda: "supabase")
     monkeypatch.setattr(ins, "_sb", lambda: fake)
     out = await ins.overview(days=7)
     assert fake.calls == [("finder_fn_overview", {"days": 7})]
@@ -54,6 +55,7 @@ async def test_section_calls_named_rpc_with_days(monkeypatch):
 
 
 async def test_section_degrades_on_error(monkeypatch):
+    monkeypatch.setattr("src.services.finder.analytics_store.store_backend", lambda: "supabase")
     monkeypatch.setattr(ins, "_sb", lambda: _FakeSb(raise_=True))
     out = await ins.overview(days=30)
     assert out == {} or "error" in out  # empty/{error} default, never raises
