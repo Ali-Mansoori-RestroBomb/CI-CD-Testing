@@ -204,9 +204,12 @@ def test_smoke_malvani_specialty_match(mock_db, mock_log):
 
 @patch("src.services.finder.orchestrator._log_recommendation")
 @patch("src.services.finder.orchestrator._db")
-def test_smoke_office_lunch_occasion_fit(mock_db, mock_log):
+def test_smoke_office_lunch_occasion_fit(mock_db, mock_log, monkeypatch):
     """v3 (2026-05-28): per-audience scoring weight dropped in favour of
     indian_occasion fit. This test verifies the new code path."""
+    monkeypatch.setenv("FINDER_RANKING_V2", "1")
+    monkeypatch.setenv("FINDER_RANKING_V3", "1")
+
     async def fake_log(*a, **kw):
         return 1
     mock_log.side_effect = fake_log
