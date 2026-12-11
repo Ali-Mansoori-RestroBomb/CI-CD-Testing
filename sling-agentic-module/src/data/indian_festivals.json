@@ -1,0 +1,23 @@
+[
+  {"name":"Makar Sankranti / Pongal","date":"2026-01-14","regions":["national"],"food":"til-gud sweets, pongal, chikki"},
+  {"name":"Republic Day","date":"2026-01-26","regions":["national"],"food":"tricolor specials, family thali"},
+  {"name":"Maha Shivratri","date":"2026-02-15","regions":["national"],"food":"vrat / falahar — sabudana, fruit, no onion-garlic"},
+  {"name":"Holi","date":"2026-03-03","regions":["national"],"food":"thandai, gujiya, snacks, cold drinks"},
+  {"name":"Ugadi / Gudi Padwa","date":"2026-03-19","regions":["south","maharashtra"],"food":"festive thali, puran poli"},
+  {"name":"Eid-ul-Fitr","date":"2026-03-21","regions":["national"],"food":"biryani, sheer khurma, kebabs, haleem"},
+  {"name":"Baisakhi","date":"2026-04-13","regions":["punjab","north"],"food":"punjabi thali, lassi, chole-bhature"},
+  {"name":"Eid-ul-Adha (Bakrid)","date":"2026-05-27","regions":["national"],"food":"mutton biryani, kebabs, korma"},
+  {"name":"Raksha Bandhan","date":"2026-08-28","regions":["national"],"food":"sweets, family meals, gift boxes"},
+  {"name":"Janmashtami","date":"2026-09-04","regions":["national"],"food":"makhan-mishri, vrat food, panjiri"},
+  {"name":"Ganesh Chaturthi","date":"2026-09-14","regions":["maharashtra","west"],"food":"modak, festive thali, laddoo"},
+  {"name":"Navratri (start)","date":"2026-10-11","regions":["national"],"food":"vrat / falahar — sabudana, kuttu, no onion-garlic"},
+  {"name":"Dussehra","date":"2026-10-20","regions":["national"],"food":"jalebi, festive sweets, fafda"},
+  {"name":"Karva Chauth","date":"2026-10-29","regions":["north"],"food":"sargi thali, festive sweets"},
+  {"name":"Dhanteras","date":"2026-11-06","regions":["national"],"food":"mithai, dry fruits, gift boxes"},
+  {"name":"Diwali","date":"2026-11-08","regions":["national"],"food":"mithai, dry-fruit boxes, festive thali, snacks"},
+  {"name":"Bhai Dooj","date":"2026-11-10","regions":["national"],"food":"sweets, family lunch"},
+  {"name":"Chhath Puja","date":"2026-11-15","regions":["bihar","east"],"food":"thekua, prasad, seasonal fruit"},
+  {"name":"Christmas","date":"2026-12-25","regions":["national"],"food":"plum cake, roast, desserts, hot chocolate"},
+  {"name":"New Year's Eve","date":"2026-12-31","regions":["national"],"food":"party platters, combos, cocktails/mocktails"},
+  {"name":"Makar Sankranti / Pongal","date":"2027-01-14","regions":["national"],"food":"til-gud sweets, pongal, chikki"}
+]

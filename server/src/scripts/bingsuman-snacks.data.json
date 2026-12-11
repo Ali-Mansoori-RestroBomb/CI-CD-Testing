@@ -1,0 +1,72 @@
+{
+  "menu": [
+    { "category": "Twister Potato", "name": "Peri Peri Twister", "price": 99, "course": 1, "sortOrder": 1 },
+    { "category": "Twister Potato", "name": "Cheese Twister", "price": 99, "course": 1, "sortOrder": 2 },
+    { "category": "Twister Potato", "name": "Chipotle Twister", "price": 99, "course": 1, "sortOrder": 3 },
+    { "category": "Twister Potato", "name": "Tandoori Twister", "price": 99, "course": 1, "sortOrder": 4 },
+    { "category": "Twister Potato", "name": "Jalapeño Twister", "price": 99, "course": 1, "sortOrder": 5 },
+
+    { "category": "Korean Corn Dog", "name": "Classic Korean Dog", "price": 160, "course": 1, "sortOrder": 1 },
+    { "category": "Korean Corn Dog", "name": "Potato Korean Dog", "price": 170, "course": 1, "sortOrder": 2 },
+    { "category": "Korean Corn Dog", "name": "Ramen Korean Dog", "price": 170, "course": 1, "sortOrder": 3 },
+
+    { "category": "French Fries", "name": "Salted + Peri Peri Fries", "price": 99, "course": 1, "sortOrder": 1 },
+    { "category": "French Fries", "name": "Peri Peri Cheese Fries", "price": 130, "course": 1, "sortOrder": 2, "board": "Peri Peri Cheese" },
+    { "category": "French Fries", "name": "Chipotle Cheese Fries", "price": 130, "course": 1, "sortOrder": 3, "board": "Chipotle Cheese" },
+    { "category": "French Fries", "name": "Tandoori Cheese Fries", "price": 130, "course": 1, "sortOrder": 4, "board": "Tandoori Cheese" },
+    { "category": "French Fries", "name": "Jalapeño Fries", "price": 130, "course": 1, "sortOrder": 5, "board": "Jalapeños" },
+
+    { "category": "Mozzarella Cheese Stick", "name": "Peri Peri Salted", "price": 120, "course": 1, "sortOrder": 1, "description": "5 pieces" },
+    { "category": "Mozzarella Cheese Stick", "name": "Chipotle Cheese Stick", "price": 130, "course": 1, "sortOrder": 2, "description": "5 pieces", "board": "Chipotle Cheese" },
+    { "category": "Mozzarella Cheese Stick", "name": "Peri Peri Cheese Stick", "price": 130, "course": 1, "sortOrder": 3, "description": "5 pieces", "board": "Peri Peri Cheese" },
+    { "category": "Mozzarella Cheese Stick", "name": "Tandoori Cheese Stick", "price": 130, "course": 1, "sortOrder": 4, "description": "5 pieces", "board": "Tandoori Cheese" },
+    { "category": "Mozzarella Cheese Stick", "name": "Jalapeño Cheese Stick", "price": 130, "course": 1, "sortOrder": 5, "description": "5 pieces", "board": "Jalapeños" },
+
+    { "category": "Ice Cream Bowls", "name": "London Strawberry", "price": 160, "course": 4, "sortOrder": 7 },
+    { "category": "Ice Cream Bowls", "name": "Brownie Strawberry", "price": 160, "course": 4, "sortOrder": 8 },
+    { "category": "Ice Cream Bowls", "name": "Strawberry Cream", "price": 160, "course": 4, "sortOrder": 9 }
+  ],
+
+  "suppliers": ["Arif", "Market Point", "Rajshree"],
+
+  "ingredients": [
+    { "supplier": "Arif", "name": "Brownie", "unit": "piece", "category": "Bakery", "raw": "BROWINE" },
+    { "supplier": "Arif", "name": "Milk Chocolate", "unit": "kg", "category": "Chocolate", "raw": "MILK CHOCLATE" },
+    { "supplier": "Arif", "name": "Dark Chocolate", "unit": "kg", "category": "Chocolate", "raw": "DARK CHOCLATE" },
+    { "supplier": "Arif", "name": "White Chocolate", "unit": "kg", "category": "Chocolate", "raw": "WHITE CHOCLATE" },
+    { "supplier": "Arif", "name": "Pristine", "unit": "kg", "category": "Chocolate", "raw": "PRISTINE" },
+    { "supplier": "Arif", "name": "Chocolate Syrup", "unit": "litre", "category": "Chocolate", "raw": "CHOCLATE SYRUP" },
+    { "supplier": "Arif", "name": "Biscoff Spread", "unit": "kg", "category": "Spreads", "raw": "BISCOFF SPREAD" },
+    { "supplier": "Arif", "name": "Nutella Spread", "unit": "kg", "category": "Spreads", "raw": "NUTELLA SPREAD" },
+    { "supplier": "Arif", "name": "Hazelnut Paste", "unit": "kg", "category": "Spreads", "raw": "HASULNUT PASTE" },
+    { "supplier": "Arif", "name": "Nutella Pistachio Spread", "unit": "kg", "category": "Spreads", "raw": "NUTELLA PISTACHO SPREAD" },
+    { "supplier": "Arif", "name": "White Choco Chips", "unit": "kg", "category": "Chocolate", "raw": "WHITE CHOCO CHIPS" },
+    { "supplier": "Arif", "name": "Dark Choco Chips", "unit": "kg", "category": "Chocolate", "raw": "DARK CHOCO CHIPS" },
+
+    { "supplier": "Market Point", "name": "Oreo Biscuit", "unit": "kg", "category": "Biscuits & Confectionery", "raw": "OREO BISKIT" },
+    { "supplier": "Market Point", "name": "KitKat", "unit": "piece", "category": "Biscuits & Confectionery", "raw": "KITKAT" },
+    { "supplier": "Market Point", "name": "Happy Happy Biscuit", "unit": "kg", "category": "Biscuits & Confectionery", "raw": "HAPPY HAPPY BISKIT" },
+    { "supplier": "Market Point", "name": "Biscoff Biscuit", "unit": "kg", "category": "Biscuits & Confectionery", "raw": "BISCOF BISCUT" },
+    { "supplier": "Market Point", "name": "Milkmaid", "unit": "kg", "category": "Dairy", "raw": "MILK MAID" },
+    { "supplier": "Market Point", "name": "Coffee", "unit": "kg", "category": "Grocery", "raw": "COFFEE" },
+    { "supplier": "Market Point", "name": "Sugar", "unit": "kg", "category": "Grocery", "raw": "SUGAR" },
+    { "supplier": "Market Point", "name": "Oil", "unit": "litre", "category": "Grocery", "raw": "OIL" },
+    { "supplier": "Market Point", "name": "Maida", "unit": "kg", "category": "Grocery", "raw": "MAIDA" },
+    { "supplier": "Market Point", "name": "Cornflour", "unit": "kg", "category": "Grocery", "raw": "CORNFLOWER" },
+    { "supplier": "Market Point", "name": "Milk", "unit": "litre", "category": "Dairy", "raw": "MILK" },
+
+    { "supplier": "Rajshree", "name": "French Fries", "unit": "kg", "category": "Frozen", "raw": "FRENCH FIRES" },
+    { "supplier": "Rajshree", "name": "Mozzarella Cheese Stick", "unit": "piece", "category": "Frozen", "raw": "MOZZRELA CHEESE STICK" },
+    { "supplier": "Rajshree", "name": "Cheese Sauce", "unit": "kg", "category": "Sauces", "raw": "CHEESE SAUCE" },
+    { "supplier": "Rajshree", "name": "Peri Peri Sauce", "unit": "kg", "category": "Sauces", "raw": "PERI PERI SAUCE" },
+    { "supplier": "Rajshree", "name": "Tandoori Sauce", "unit": "kg", "category": "Sauces", "raw": "TANDOORI SAUCE" },
+    { "supplier": "Rajshree", "name": "Chipotle Sauce", "unit": "kg", "category": "Sauces", "raw": "CHIPOTLE SAUCE" },
+    { "supplier": "Rajshree", "name": "Mustard Sauce", "unit": "kg", "category": "Sauces", "raw": "MUSTURD SAUCE" },
+    { "supplier": "Rajshree", "name": "Jalapeño Sauce", "unit": "kg", "category": "Sauces", "raw": "JALPANO SAUCE" },
+    { "supplier": "Rajshree", "name": "Sitaphal", "unit": "kg", "category": "Fruit Pulp", "raw": "SITAPHAL" },
+    { "supplier": "Rajshree", "name": "Jamun", "unit": "kg", "category": "Fruit Pulp", "raw": "JAMUN" },
+    { "supplier": "Rajshree", "name": "Mango", "unit": "kg", "category": "Fruit Pulp", "raw": "MANGO" },
+    { "supplier": "Rajshree", "name": "Whipping Cream", "unit": "litre", "category": "Dairy", "raw": "WIP CREAM" },
+    { "supplier": "Rajshree", "name": "Butter", "unit": "kg", "category": "Dairy", "raw": "BUTTER" }
+  ]
+}

@@ -1,0 +1,3 @@
+
+# jsPDF writes here when doc.save() runs under jsdom in tests
+*.pdf

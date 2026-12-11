@@ -1,0 +1,8 @@
+<resources>
+    <!-- The dashboard's primary orange, so the TV reads as the same product. -->
+    <color name="primary">#EA580C</color>
+    <color name="background">#0F172A</color>
+    <color name="surface">#1E293B</color>
+    <color name="text">#F8FAFC</color>
+    <color name="text_muted">#94A3B8</color>
+</resources>

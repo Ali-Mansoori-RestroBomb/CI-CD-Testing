@@ -1,0 +1,503 @@
+{
+  "capturedFromSha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+  "frames": {
+    "floor/01-map": {
+      "src": "/frames/floor/01-map.webp",
+      "width": 1180,
+      "height": 664,
+      "bytes": 37288,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The live floor grouped into AC and non-AC spots, with the delivery lane and takeaway token above and Free, Running and Bill filters",
+      "caption": "Your whole floor on one screen",
+      "hotspot": {
+        "x": 0.7441,
+        "y": 0.8311
+      }
+    },
+    "floor/02-spot": {
+      "src": "/frames/floor/02-spot.webp",
+      "width": 1180,
+      "height": 664,
+      "bytes": 58360,
+      "quality": 70,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "Spot 4 opened: the menu as number-keyed tiles grouped by category, with an empty order panel and keyboard shortcuts along the bottom",
+      "caption": "Tap a spot — the menu opens against it",
+      "hotspot": {
+        "x": 0.5237,
+        "y": 0.7439
+      }
+    },
+    "floor/03-items": {
+      "src": "/frames/floor/03-items.webp",
+      "width": 1180,
+      "height": 664,
+      "bytes": 60978,
+      "quality": 64,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "Two items on the Spot 4 order with GST broken out and a running total, beside suggested add-ons for the customer",
+      "caption": "Items, tax and total add themselves up — with an upsell suggested",
+      "hotspot": {
+        "x": 0.8955,
+        "y": 0.9383
+      }
+    },
+    "floor/04-settle": {
+      "src": "/frames/floor/04-settle.webp",
+      "width": 1180,
+      "height": 664,
+      "bytes": 34542,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The settle sheet for Spot 4 itemising the bill with GST, offering cash, UPI, card or split payment and printed or WhatsApp bills",
+      "caption": "Bill it — cash, UPI, card or split, printed or on WhatsApp",
+      "hotspot": {
+        "x": 0.5519,
+        "y": 0.7611
+      }
+    },
+    "floor/05-kitchen": {
+      "src": "/frames/floor/05-kitchen.webp",
+      "width": 1180,
+      "height": 664,
+      "bytes": 27788,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The kitchen board showing the same order queued to make now, with each item tickable and a done-all action",
+      "caption": "And the kitchen already has it",
+      "hotspot": {
+        "x": 0.2518,
+        "y": 0.6778
+      }
+    },
+    "guest/01-menu": {
+      "src": "/frames/guest/01-menu.webp",
+      "width": 420,
+      "height": 909,
+      "bytes": 32950,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The guest menu on a phone showing the cafe name, its rating, a live wait estimate, category chips and photo dish cards",
+      "caption": "Scan the QR — the menu opens on the guest’s own phone",
+      "hotspot": {
+        "x": 0.2718,
+        "y": 0.7227
+      }
+    },
+    "guest/02-added": {
+      "src": "/frames/guest/02-added.webp",
+      "width": 420,
+      "height": 909,
+      "bytes": 40144,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "An upsell sheet offering tonight’s special and two other dishes, each with its price and an add button, over the menu",
+      "caption": "It upsells for you — every table, every order, without being asked",
+      "hotspot": {
+        "x": 0.2205,
+        "y": 0.8851
+      }
+    },
+    "guest/03-cart": {
+      "src": "/frames/guest/03-cart.webp",
+      "width": 420,
+      "height": 909,
+      "bytes": 26060,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The guest cart itemising the order with a promo code field, bill details, a kitchen note and today’s recommendations",
+      "caption": "Their cart, their promo code, their note for the kitchen",
+      "hotspot": {
+        "x": 0.5,
+        "y": 0.9028
+      }
+    },
+    "guest/04-placed": {
+      "src": "/frames/guest/04-placed.webp",
+      "width": 420,
+      "height": 909,
+      "bytes": 24056,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The confirmation screen with the order number, a received-to-picked-up progress rail and a ready-in estimate",
+      "caption": "Placed. They watch it cook — nobody has to ask a waiter",
+      "hotspot": {
+        "x": 0.5,
+        "y": 0.3104
+      }
+    },
+    "kiosk/01-attract": {
+      "src": "/frames/kiosk/01-attract.webp",
+      "width": 520,
+      "height": 693,
+      "bytes": 7058,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The kiosk attract screen carrying the cafe name and an invitation to tap anywhere to order",
+      "caption": "A tablet at the counter, waiting",
+      "hotspot": {
+        "x": 0.5,
+        "y": 0.5667
+      }
+    },
+    "kiosk/02-menu": {
+      "src": "/frames/kiosk/02-menu.webp",
+      "width": 520,
+      "height": 693,
+      "bytes": 25886,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The kiosk menu with category rails down the side, a search field, a suggest-me button and large dish cards",
+      "caption": "They pick dine-in or takeaway, then order it themselves",
+      "hotspot": {
+        "x": 0.9289,
+        "y": 0.6225
+      }
+    },
+    "kiosk/03-cart": {
+      "src": "/frames/kiosk/03-cart.webp",
+      "width": 520,
+      "height": 693,
+      "bytes": 21634,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The kiosk cart with per-item notes, an optional tip, further suggestions and the tax split out of the total",
+      "caption": "It upsells, it takes a tip, it splits the tax",
+      "hotspot": {
+        "x": 0.5,
+        "y": 0.9633
+      }
+    },
+    "kiosk/04-token": {
+      "src": "/frames/kiosk/04-token.webp",
+      "width": 520,
+      "height": 693,
+      "bytes": 3638,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The kiosk token screen showing the order token, the amount to pay at the counter and a countdown before it resets",
+      "caption": "Token up, order in the kitchen, queue gone",
+      "hotspot": {
+        "x": 0.6283,
+        "y": 0.6167
+      }
+    },
+    "marketing/01-move": {
+      "src": "/frames/marketing/01-move.webp",
+      "width": 1180,
+      "height": 664,
+      "bytes": 29438,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The Marketing Kit home with today’s move written against today’s weather, a ready-to-send WhatsApp message and the daily special field",
+      "caption": "Every morning it hands you the one thing to post",
+      "hotspot": {
+        "x": 0.7442,
+        "y": 0.3367
+      }
+    },
+    "marketing/02-campaigns": {
+      "src": "/frames/marketing/02-campaigns.webp",
+      "width": 1180,
+      "height": 664,
+      "bytes": 25824,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The campaigns screen with audiences for everyone, regulars and lapsed customers, and a WhatsApp offer being written",
+      "caption": "Your own customers, segmented — not an ad you rent",
+      "hotspot": {
+        "x": 0.5247,
+        "y": 0.5706
+      }
+    },
+    "marketing/03-reviews": {
+      "src": "/frames/marketing/03-reviews.webp",
+      "width": 1180,
+      "height": 664,
+      "bytes": 35682,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The reviews screen listing reviews captured from table QR codes, each tagged with what the guest praised and whether they posted it to Google",
+      "caption": "Every review your QR caught — and who took it to Google",
+      "hotspot": {
+        "x": 0.2444,
+        "y": 0.0792
+      }
+    },
+    "floor-m/01-map": {
+      "src": "/frames/floor-m/01-map.webp",
+      "width": 420,
+      "height": 909,
+      "bytes": 31702,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The floor on a phone: takeaway and delivery lanes above a grid of spots, each showing whether it is free or running",
+      "caption": "Your whole floor, in your pocket",
+      "hotspot": {
+        "x": 0.1442,
+        "y": 0.8122
+      }
+    },
+    "floor-m/02-spot": {
+      "src": "/frames/floor-m/02-spot.webp",
+      "width": 420,
+      "height": 909,
+      "bytes": 36998,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "A spot opened on the phone with dine-in, takeaway and delivery tabs, category chips and photo tiles for each dish",
+      "caption": "Tap a spot — the menu opens against it",
+      "hotspot": {
+        "x": 0.2788,
+        "y": 0.6337
+      }
+    },
+    "floor-m/03-cart": {
+      "src": "/frames/floor-m/03-cart.webp",
+      "width": 420,
+      "height": 909,
+      "bytes": 21766,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The order sheet sliding up over the menu with both dishes, a dish to suggest to the customer, the tax split out and a punch action",
+      "caption": "It totals it, taxes it, and tells you what to upsell",
+      "hotspot": {
+        "x": 0.5893,
+        "y": 0.8868
+      }
+    },
+    "floor-m/04-kitchen": {
+      "src": "/frames/floor-m/04-kitchen.webp",
+      "width": 420,
+      "height": 909,
+      "bytes": 16596,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The kitchen board on a phone, filtered by channel, each ticket tickable item by item with a done-all action",
+      "caption": "And the kitchen already has it",
+      "hotspot": {
+        "x": 0.5038,
+        "y": 0.7459
+      }
+    },
+    "marketing-m/01-move": {
+      "src": "/frames/marketing-m/01-move.webp",
+      "width": 420,
+      "height": 909,
+      "bytes": 28100,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The Marketing Kit on a phone with today’s move written against today’s weather and a ready-to-send WhatsApp message",
+      "caption": "Every morning it hands you the one thing to post",
+      "hotspot": {
+        "x": 0.8121,
+        "y": 0.3768
+      }
+    },
+    "marketing-m/02-campaigns": {
+      "src": "/frames/marketing-m/02-campaigns.webp",
+      "width": 420,
+      "height": 909,
+      "bytes": 20838,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The campaigns screen on a phone with audiences for everyone, regulars and lapsed customers, and a WhatsApp offer being written",
+      "caption": "Your own customers, segmented — not an ad you rent",
+      "hotspot": {
+        "x": 0.5,
+        "y": 0.9419
+      }
+    },
+    "marketing-m/03-reviews": {
+      "src": "/frames/marketing-m/03-reviews.webp",
+      "width": 420,
+      "height": 909,
+      "bytes": 35084,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "Reviews captured from table QR codes listed on a phone, each tagged with what the guest praised and whether they posted it to Google",
+      "caption": "Every review your QR caught — and who took it to Google",
+      "hotspot": {
+        "x": 0.284,
+        "y": 0.1182
+      }
+    },
+    "delivery/01-assign": {
+      "src": "/frames/delivery/01-assign.webp",
+      "width": 420,
+      "height": 909,
+      "bytes": 18568,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The delivery lane on the owner’s phone with a sheet open listing every rider on the team and their number",
+      "caption": "Every rider on your team, one tap away",
+      "hotspot": {
+        "x": 0.2276,
+        "y": 0.6232
+      }
+    },
+    "delivery/02-sendout": {
+      "src": "/frames/delivery/02-sendout.webp",
+      "width": 420,
+      "height": 909,
+      "bytes": 29578,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The same lane with the rider’s name against the order and a send-out action beside it, next to the other runs already out",
+      "caption": "Their name goes on the order, beside the runs already out",
+      "hotspot": {
+        "x": 0.3472,
+        "y": 0.4701
+      }
+    },
+    "delivery/03-rider": {
+      "src": "/frames/delivery/03-rider.webp",
+      "width": 420,
+      "height": 909,
+      "bytes": 21094,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The rider app listing runs to collect with their delivery addresses, above the ones already delivered",
+      "caption": "Their runs to collect, and the ones already dropped",
+      "hotspot": {
+        "x": 0.2003,
+        "y": 0.1742
+      }
+    },
+    "delivery/04-run": {
+      "src": "/frames/delivery/04-run.webp",
+      "width": 420,
+      "height": 909,
+      "bytes": 14388,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "A single delivery run showing the address, a call button, every item on the order and the total to collect",
+      "caption": "The address, every item, and the total to collect",
+      "hotspot": {
+        "x": 0.5,
+        "y": 0.5142
+      }
+    },
+    "kds/01-make": {
+      "src": "/frames/kds/01-make.webp",
+      "width": 1180,
+      "height": 664,
+      "bytes": 28686,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The kitchen board in make-next mode, each dish grouped across every ticket that needs it, with a done-all action per group",
+      "caption": "Make next: every ticket that needs the same dish, in one group",
+      "hotspot": {
+        "x": 0.2518,
+        "y": 0.6778
+      }
+    },
+    "kds/02-queue": {
+      "src": "/frames/kds/02-queue.webp",
+      "width": 1180,
+      "height": 664,
+      "bytes": 30370,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The same orders shown as a queue of tickets in the order they arrived, each with its items and a time on the pass",
+      "caption": "Queue board: the tickets, in the order they came in",
+      "hotspot": {
+        "x": 0.4261,
+        "y": 0.2811
+      }
+    },
+    "kds/03-rail": {
+      "src": "/frames/kds/03-rail.webp",
+      "width": 1180,
+      "height": 664,
+      "bytes": 20198,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The rail view with what is firing now, what is queued behind it and what is ready to go, filterable to one station",
+      "caption": "Rail: firing now, queued, ready — filtered to one station if you want"
+    },
+    "analytics/01-day": {
+      "src": "/frames/analytics/01-day.webp",
+      "width": 1180,
+      "height": 664,
+      "bytes": 20990,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The analytics page calling out which dishes are selling well and which need a look, with revenue day by day beneath",
+      "caption": "Opens on what is selling and what is not"
+    },
+    "analytics/02-money": {
+      "src": "/frames/analytics/02-money.webp",
+      "width": 1180,
+      "height": 664,
+      "bytes": 22186,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "Dishes ranked by what they actually earn, with margin per dish rather than revenue alone",
+      "caption": "Ranked by what they earn, not what they sell"
+    },
+    "analytics/03-who": {
+      "src": "/frames/analytics/03-who.webp",
+      "width": 1180,
+      "height": 664,
+      "bytes": 28996,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "Every dish with what it sells for, what it costs to make and what is left over, ranked by the margin it actually earns",
+      "caption": "And what is left after the dish costs you something"
+    },
+    "inv/01-home": {
+      "src": "/frames/inv/01-home.webp",
+      "width": 1180,
+      "height": 664,
+      "bytes": 17610,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The inventory hub as a set of jobs — take today’s stock, restock, log waste, all stock, order supplies, recipes and reports — with the restock tile flagging six items running low",
+      "caption": "Not ten tabs. The jobs, and which one needs you today",
+      "hotspot": {
+        "x": 0.3006,
+        "y": 0.3189
+      }
+    },
+    "inv/02-take": {
+      "src": "/frames/inv/02-take.webp",
+      "width": 1180,
+      "height": 664,
+      "bytes": 19266,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "Today’s stock take part way through, grouped by category, each ingredient showing what the system has against a box to count into, with seven of twenty counted",
+      "caption": "Count once a day — it tracks how far you got",
+      "hotspot": {
+        "x": 0.9327,
+        "y": 0.9667
+      }
+    },
+    "inv/03-restock": {
+      "src": "/frames/inv/03-restock.webp",
+      "width": 1180,
+      "height": 664,
+      "bytes": 26386,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "The restock list: every ingredient below its par level with current stock, par, the shortfall and a suggested order quantity, above a list of what expires soonest",
+      "caption": "What is short, by how much, and how much to buy",
+      "hotspot": {
+        "x": 0.92,
+        "y": 0.2056
+      }
+    },
+    "inv/04-recipes": {
+      "src": "/frames/inv/04-recipes.webp",
+      "width": 1180,
+      "height": 664,
+      "bytes": 37120,
+      "quality": 82,
+      "sha": "a6019a4d040b6f80da8a47afb0852f94f35a87fc",
+      "alt": "Recipe cards for each dish showing what it is made of, what those ingredients cost and the margin left, with a low margin called out in amber",
+      "caption": "And every dish knows what it costs you to make"
+    }
+  }
+}

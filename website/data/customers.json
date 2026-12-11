@@ -1,0 +1,37 @@
+{
+  "names": [
+    "9 Teas",
+    "K-Town",
+    "Kebabji",
+    "Sip & Kush",
+    "Shreenath Dosa and Pudla Sandwich",
+    "Crunchiz101",
+    "Mystery Eatery",
+    "Benne Podi",
+    "Luscious",
+    "Bestie Toastie",
+    "Misal Mantra",
+    "Radhe Desserts",
+    "The Crusty Bites Pizza",
+    "Affocarto",
+    "Kill Your Cravings",
+    "Zaatar",
+    "Open Bao",
+    "Maa Cold Coco"
+  ],
+  "cities": [
+    "Borivali",
+    "Goregaon",
+    "Kandivali",
+    "Malad",
+    "Mira Road (East)",
+    "Mira road",
+    "Mumbai",
+    "Nalasopara",
+    "Vasai",
+    "Virar",
+    "bhyander"
+  ],
+  "criteria": "not one of ours, active plan, not suspended, at least one order in the last 30 days",
+  "fetchedAt": "2026-08-15T08:56:10.379Z"
+}

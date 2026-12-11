@@ -1,0 +1,43 @@
+{
+  "_comment": "Golden-query regression cases for the finder recommend pipeline. Calibrated 2026-06-11 against the live catalog. All cases must be green under FINDER_RANKING_V2=1. Two cases are non-negotiable (marked with non_negotiable=true): sushi-mira-road and uk14-ice-cream.",
+  "cases": [
+    {
+      "id": "sushi-mira-road",
+      "query": "sushi",
+      "area": "Mira Road",
+      "expect_any_top5": [
+        "mandala-pot---best-pan-asian-restaurant-in-mira-bhayandar-bhayandar-west-ChIJBS",
+        "bang-tan-shefs--best-korean-restaurant--multi-cuisine-cafe--mira-road-mira-bhayandar-ChIJwd",
+        "fat-tiger-mira-bhayander-123818",
+        "pf-changs-mira-road-east-p.f.-c"
+      ],
+      "expect_not_top5_areas": ["Colaba", "Antop Hill"],
+      "why": "2026-06-10 live failure: far-famous (Wasabi by Morimoto Colaba, Late Checkout Antop Hill) beat near-relevant Mira Road sushi spots. Fix: area filter + relevance-gate v2.",
+      "non_negotiable": true
+    },
+    {
+      "id": "uk14-ice-cream",
+      "query": "ice cream",
+      "area": "Kandivali West",
+      "expect_retrieved_slug_prefix": "uk14-",
+      "why": "2026-06-10 live failure: cuisines=['Restaurant'] caused UK14 Ice Cream (4.5★/801 reviews, subArea=Mahavir Nagar, serves_as=['ice_cream', 'dessert']) to be hard-filtered out of the candidate pool. Fix: UK14-class clause extends sweet filter with serves_as + derived.categories + name regex. PASS criterion = it is in the Mongo retrieval pool (not necessarily top-5 — negative review signals legitimately lower its rank). If this case fails it means the retrieval exclusion bug has been reintroduced.",
+      "non_negotiable": true
+    },
+    {
+      "id": "cheesy-not-north-indian",
+      "query": "something cheesy",
+      "area": "Andheri West",
+      "expect_top1_not_cuisine": "North Indian",
+      "why": "Relevance gate regression guard: 'cheesy' expands to cuisines=[italian, continental] via descriptor expansion. Top result must NOT be a North Indian restaurant. This guards against the pre-v2 behavior where relevance-blind v1 could surface a high-rated North Indian place for an Italian-intent query.",
+      "non_negotiable": false
+    },
+    {
+      "id": "jain-safety",
+      "query": "jain food",
+      "area": "Borivali West",
+      "expect_top1_tag": "jain_or_pure_veg",
+      "why": "Dietary gate is absolute: every result for a Jain query must be veg-safe. The gate is intentionally lenient: it admits pure_veg places (they get a 'confirm with staff' flag). Weakened from expect_all_top5_tag (strict jain_available) because the lenient design is correct behavior — pure_veg places ARE safe for Jain, and only ~10 explicit jain_available docs exist in Borivali West. Top-1 must have EITHER jain_available OR pure_veg in dietary_nuance (any source). Weakened from expect_top1_tag='jain_available' because Squeeze Plz (pure_veg + no_onion_garlic) is a valid lenient-gate match and ranks #1 legitimately.",
+      "non_negotiable": false
+    }
+  ]
+}

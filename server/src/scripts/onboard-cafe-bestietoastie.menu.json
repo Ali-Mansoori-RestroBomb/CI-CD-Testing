@@ -1,0 +1,1109 @@
+[
+{
+"category": "Avocado Love Story",
+"profile": "full",
+"course": 3,
+"name": "Avocado On Toast With Micro Greens",
+"price": 210,
+"online": 320,
+"description": "Golden toasted bread layered with smooth guacamole and finished with fresh microgreens."
+},
+{
+"category": "Avocado Love Story",
+"profile": "full",
+"course": 3,
+"name": "Avocado Exotic Veg On Toast",
+"price": 240,
+"online": 359,
+"description": "Fresh avocado spread topped with bell peppers, zucchini, lettuce, mushrooms, and sweet corn."
+},
+{
+"category": "Avocado Love Story",
+"profile": "full",
+"course": 3,
+"name": "Avocado Paneer On Toast",
+"price": 235,
+"online": 350,
+"description": "Creamy avocado spread on crisp toast topped with soft spiced paneer."
+},
+{
+"category": "Avocado Love Story",
+"profile": "full",
+"course": 3,
+"name": "Whipped Avocado Cheese Pull on Toast",
+"price": 230,
+"online": 345,
+"description": "Whipped avocado layered on toast with melted cheese for a rich cheese pull."
+},
+{
+"category": "Avocado Love Story",
+"profile": "full",
+"course": 3,
+"name": "Avocado Strawberry / Mango on Toast",
+"price": 250,
+"online": 360,
+"description": "Fresh avocado paired with juicy strawberries or mango for a sweet-savory twist."
+},
+{
+"category": "Avocado Love Story",
+"profile": "full",
+"course": 3,
+"name": "Avocado Mushroom On Toast",
+"price": 250,
+"online": 375,
+"description": "Avocado-topped toast finished with sautéed mushrooms and subtle herbs."
+},
+{
+"category": "Avocado Love Story",
+"profile": "full",
+"course": 3,
+"name": "Avocado Burrata On Toast",
+"price": 275,
+"online": 399,
+"description": "Smooth avocado spread crowned with rich creamy burrata."
+},
+{
+"category": "Baby Burrata Kisses",
+"profile": "full",
+"course": 3,
+"name": "Burrata Cherry Tomato Confit On Toast",
+"price": 275,
+"online": 379,
+"description": "Creamy burrata on toasted bread topped with slow-roasted cherry tomato confit."
+},
+{
+"category": "Baby Burrata Kisses",
+"profile": "full",
+"course": 3,
+"name": "Burrata Spiced Corns On Toast",
+"price": 260,
+"online": 389,
+"description": "Crunchy spiced corn combined with creamy burrata on crisp toast."
+},
+{
+"category": "Baby Burrata Kisses",
+"profile": "full",
+"course": 3,
+"name": "Burrata-Nachos Fusion Chaat",
+"price": 280,
+"online": 299,
+"description": "Melty burrata mixed with crispy nachos, tangy chutneys, and spices."
+},
+{
+"category": "Magical Feta",
+"profile": "full",
+"course": 3,
+"name": "Roasted Cherry Tomato Feta On toast",
+"price": 250,
+"online": 375,
+"description": "Toast topped with roasted cherry tomatoes, crumbled feta, herbs, and olive oil."
+},
+{
+"category": "Magical Feta",
+"profile": "full",
+"course": 3,
+"name": "Feta & Exotic Grilled Vegetables On Toast",
+"price": 250,
+"online": 375,
+"description": "Feta crumbles with grilled bell peppers, zucchini, and carrots on toast."
+},
+{
+"category": "Magical Feta",
+"profile": "full",
+"course": 3,
+"name": "Avo Beeta-Feta On Toast",
+"price": 280,
+"online": 399,
+"description": "Avocado base topped with feta crumbles and beetroot for a colourful bite."
+},
+{
+"category": "BT Signature Sandwiches",
+"profile": "full",
+"course": 3,
+"name": "Avo Cheese Grilled Sandwich",
+"price": 250,
+"online": 375,
+"description": "Creamy smashed avocado and melted cheese grilled between toasted bread."
+},
+{
+"category": "BT Signature Sandwiches",
+"profile": "full",
+"course": 3,
+"name": "Burrata Caprese Sandwich",
+"price": 300,
+"online": 399,
+"description": "Fresh burrata, avocado, cherry tomatoes, and basil in toasted bread."
+},
+{
+"category": "BT Signature Sandwiches",
+"profile": "full",
+"course": 3,
+"name": "Avo-Feta Cheese Exotic Veg. Grilled Sandwich",
+"price": 325,
+"online": 380,
+"description": "Avocado, feta, and grilled exotic vegetables in a crispy sandwich."
+},
+{
+"category": "BT Signature Sandwiches",
+"profile": "full",
+"course": 3,
+"name": "Basil Tomato Mozzarella Sandwich",
+"price": 275,
+"online": 350,
+"description": "Juicy tomatoes, fresh basil, and mozzarella in an Italian-style grilled sandwich."
+},
+{
+"category": "BT Signature Sandwiches",
+"profile": "full",
+"course": 3,
+"name": "Pesto Avocado cheese Sandwich",
+"price": 345,
+"online": 380,
+"description": "Creamy avocado layered with aromatic basil pesto and gooey melted cheese, grilled to perfection for a rich, herby, and indulgent bite."
+},
+{
+"category": "BT Signature Sandwiches",
+"profile": "full",
+"course": 3,
+"name": "Chipotle Paneer and Mozarrella Sandwich",
+"price": 275,
+"online": 389,
+"description": "Smoky chipotle-marinated paneer paired with molten mozzarella, grilled till golden for a bold, spicy, and irresistibly cheesy sandwich."
+},
+{
+"category": "BT Signature Sandwiches",
+"profile": "full",
+"course": 3,
+"name": "Spicy cheessy Mushroom with Exotic veggies Sandwich",
+"price": 275,
+"online": 389,
+"description": "Juicy sautéed mushrooms and colourful exotic vegetables tossed in spicy seasoning, layered with melted cheese and grilled into a hearty, flavour-packed sandwich"
+},
+{
+"category": "Smoothie & Salads",
+"profile": "noBread",
+"course": 3,
+"name": "Avocado Crunch Salad",
+"price": 250,
+"online": 375,
+"description": "Fresh greens tossed with avocado, crunchy toppings, and house dressing."
+},
+{
+"category": "Smoothie & Salads",
+"profile": "noBread",
+"course": 3,
+"name": "Spicy Paneer & Avocado salad",
+"price": 280,
+"online": 389,
+"description": "Spiced paneer with avocado and crisp vegetables in a zesty dressing."
+},
+{
+"category": "Smoothie & Salads",
+"profile": "noBread",
+"course": 3,
+"name": "Avocado Smoothie",
+"price": 300,
+"online": 399,
+"description": "Thick and creamy avocado blended with milk for a nourishing drink."
+},
+{
+"category": "Smoothie & Salads",
+"profile": "noBread",
+"course": 3,
+"name": "Strawberry/Mango Bliss Smoothie",
+"price": 280,
+"online": 369,
+"description": "Fresh strawberries or mango blended into a refreshing smoothie."
+},
+{
+"category": "No Bread Sandwiches",
+"profile": "noBread",
+"course": 3,
+"name": "Avocado Feta Cucumber Boats",
+"price": 250,
+"online": 375,
+"description": "Cucumber boats filled with avocado mash, feta, and herbs."
+},
+{
+"category": "No Bread Sandwiches",
+"profile": "noBread",
+"course": 3,
+"name": "Grilled Paneer with Exotic Veggies",
+"price": 260,
+"online": 350,
+"description": "Soft grilled paneer served with colourful exotic vegetables."
+},
+{
+"category": "No Bread Sandwiches",
+"profile": "noBread",
+"course": 3,
+"name": "Avo-Gerbur",
+"price": 300,
+"online": 385,
+"description": "Bun-less avocado burger layered with veggies, herbs, and signature sauces."
+},
+{
+"category": "No Bread Sandwiches",
+"profile": "noBread",
+"course": 3,
+"name": "Crispy Potato Avo on Toast",
+"price": 250,
+"online": 350,
+"description": "Golden crispy potatoes layered over creamy avocado on sourdough."
+},
+{
+"category": "Crispy Toast Sandwiches",
+"profile": "full",
+"course": 3,
+"name": "Aloo Masala Toast",
+"price": 120,
+"online": 170,
+"description": "Spiced mashed potatoes layered between crispy toasted bread, grilled till golden and crunchy on the outside."
+},
+{
+"category": "Crispy Toast Sandwiches",
+"profile": "full",
+"course": 3,
+"name": "Cheese Chilli Toast",
+"price": 140,
+"online": 190,
+"description": "A fiery mix of green ,capsium chillies and melted cheese on crisp toast — spicy, cheesy, and addictive."
+},
+{
+"category": "Crispy Toast Sandwiches",
+"profile": "full",
+"course": 3,
+"name": "Cheesy Corn Spinach Toast",
+"price": 160,
+"online": 200,
+"description": "Sweet corn, fresh spinach, and gooey cheese grilled together for a comforting, wholesome crunch."
+},
+{
+"category": "Crispy Toast Sandwiches",
+"profile": "full",
+"course": 3,
+"name": "Tangy Tandoori Toast",
+"price": 150,
+"online": 189,
+"description": "Tandoori-spiced veggies and cheese packed into crispy toast for a bold, desi kick."
+},
+{
+"category": "Crispy Toast Sandwiches",
+"profile": "full",
+"course": 3,
+"name": "Nutty Chocolate Toast",
+"price": 140,
+"online": 199,
+"description": "Crisp toast layered with chocolate spread and crunchy nuts — a perfect sweet treat."
+},
+{
+"category": "Crispy Toast Sandwiches",
+"profile": "full",
+"course": 3,
+"name": "Banana Crush Toast",
+"price": 135,
+"online": 189,
+"description": "Spiced mashed banana layered between crispy toasted bread, grilled till golden and crunchy on the outside."
+},
+{
+"category": "Crispy Toast Sandwiches",
+"profile": "full",
+"course": 3,
+"name": "Only Cheese Toast",
+"price": 120,
+"online": 150,
+"description": "Classic, crispy toast loaded with melted cheese — simple and satisfying."
+},
+{
+"category": "Crispy Toast Sandwiches",
+"profile": "full",
+"course": 3,
+"name": "Butter Toast",
+"price": 80,
+"online": 95,
+"description": "Golden toasted bread brushed generously with butter — light, crisp, and comforting."
+},
+{
+"category": "Crispy Toast Sandwiches",
+"profile": "full",
+"course": 3,
+"name": "Jam Toast",
+"price": 80,
+"online": 95,
+"description": "Crunchy toast topped with sweet, fruity jam — a timeless favourite."
+},
+{
+"category": "Jumbo Grilled Sandwiches",
+"profile": "full",
+"course": 3,
+"name": "Bombay Veg Grill",
+"price": 200,
+"online": 255,
+"description": "A Mumbai classic packed with spiced potatoes, fresh veggies, green chutney, and butter — grilled to perfection."
+},
+{
+"category": "Jumbo Grilled Sandwiches",
+"profile": "full",
+"course": 3,
+"name": "Veg Aloo Masala Cheese Grill",
+"price": 220,
+"online": 299,
+"description": "Masala potatoes layered with melted cheese, grilled till crispy and flavour-packed."
+},
+{
+"category": "Jumbo Grilled Sandwiches",
+"profile": "full",
+"course": 3,
+"name": "BT Special Mexican Paneer Grill",
+"price": 260,
+"online": 360,
+"description": "Spicy Mexican-style paneer, veggies, and cheese grilled into a bold, filling sandwich."
+},
+{
+"category": "Jumbo Grilled Sandwiches",
+"profile": "full",
+"course": 3,
+"name": "Paneer Makhani Grill",
+"price": 260,
+"online": 340,
+"description": "Soft paneer tossed in rich makhani gravy, layered with cheese and grilled for creamy indulgence."
+},
+{
+"category": "Jumbo Grilled Sandwiches",
+"profile": "full",
+"course": 3,
+"name": "Only Cheese Grill",
+"price": 200,
+"online": 285,
+"description": "A jumbo grilled sandwich filled edge-to-edge with molten cheese — rich, crispy, and comforting."
+},
+{
+"category": "Plain Sandwiches",
+"profile": "full",
+"course": 3,
+"name": "Veg Sandwich (6 Pcs)",
+"price": 100,
+"online": 150,
+"description": "Freshly cut veggies layered with chutney in soft bread — light, simple, and refreshing."
+},
+{
+"category": "Plain Sandwiches",
+"profile": "full",
+"course": 3,
+"name": "Bombay Maha Veggie (9 Pcs)",
+"price": 150,
+"online": 199,
+"description": "Extra-loaded Bombay-style veggie sandwich cut into 9 pieces — perfect for sharing."
+},
+{
+"category": "Plain Sandwiches",
+"profile": "full",
+"course": 3,
+"name": "Veggie Mayo Sandwich",
+"price": 140,
+"online": 210,
+"description": "Crunchy veggies mixed with creamy mayo for a smooth, balanced bite."
+},
+{
+"category": "Plain Sandwiches",
+"profile": "full",
+"course": 3,
+"name": "Maha veg Cheese Sandwich",
+"price": 180,
+"online": 220,
+"description": "Loaded veggies and cheese together for a richer, fuller sandwich experience."
+},
+{
+"category": "Plain Sandwiches",
+"profile": "full",
+"course": 3,
+"name": "Bread Butter",
+"price": 80,
+"online": 90,
+"description": "Soft bread slices layered with butter — simple and comforting."
+},
+{
+"category": "Plain Sandwiches",
+"profile": "full",
+"course": 3,
+"name": "Jam Sandwich",
+"price": 80,
+"online": 90,
+"description": "Soft bread with sweet jam filling — a classic all-time favourite."
+},
+{
+"category": "Plain Sandwiches",
+"profile": "full",
+"course": 3,
+"name": "Chutney Sandwich",
+"price": 80,
+"online": 90,
+"description": "Fresh green chutney spread generously between soft bread — light, herby, and flavourful."
+},
+{
+"category": "Plain Sandwiches",
+"profile": "full",
+"course": 3,
+"name": "Potato Cheese Sandwich",
+"price": 100,
+"online": 120,
+"description": "Spiced potato filling paired with cheese for a comforting, desi sandwich."
+},
+{
+"category": "Plain Sandwiches",
+"profile": "full",
+"course": 3,
+"name": "Only Cheese Sandwich",
+"price": 100,
+"online": 130,
+"description": "Soft bread stuffed with cheese — simple, cheesy, and satisfying."
+},
+{
+"category": "Wrap-o-cado",
+"profile": "full",
+"course": 3,
+"name": "Avocado Feta Fiesta Wrap",
+"price": 275,
+"online": 299,
+"description": "Creamy avocado, tangy feta, and crunchy veggies wrapped in a soft tortilla."
+},
+{
+"category": "Wrap-o-cado",
+"profile": "full",
+"course": 3,
+"name": "Avocado Burrata Hug Wrap",
+"price": 300,
+"online": 350,
+"description": "Buttery avocado and soft burrata hugged with crisp greens in a wrap."
+},
+{
+"category": "Wrap-o-cado",
+"profile": "full",
+"course": 3,
+"name": "Spicy Avo-Paneer Wrap",
+"price": 250,
+"online": 379,
+"description": "Spicy paneer cubes with creamy avocado and fresh vegetables in a wrap."
+},
+{
+"category": "French Toast",
+"profile": "none",
+"course": 5,
+"name": "Caramel Banana French Toast",
+"price": 300,
+"online": 350,
+"description": "Soft brioche French toast topped with creamy matcha swirl and whipped cream."
+},
+{
+"category": "French Toast",
+"profile": "none",
+"course": 5,
+"name": "Hazelnut French Toast",
+"price": 289,
+"online": 369,
+"description": "Fluffy French toast layered with rich hazelnut spread."
+},
+{
+"category": "French Toast",
+"profile": "none",
+"course": 5,
+"name": "Matcha Swril",
+"price": 399,
+"online": 389,
+"description": "Golden French toast topped with caramelized bananas and crunchy walnuts."
+},
+{
+"category": "French Toast",
+"profile": "none",
+"course": 5,
+"name": "Tiramisu French Toast",
+"price": 350,
+"online": 399,
+"description": "Coffee-infused French toast with mascarpone cream and cocoa dusting."
+},
+{
+"category": "French Toast",
+"profile": "none",
+"course": 5,
+"name": "Strawberry/Mango French Toast",
+"price": 350,
+"online": 350,
+"description": "French toast topped with fruit compote, cream, and seasonal freshness."
+},
+{
+"category": "French Toast",
+"profile": "none",
+"course": 5,
+"name": "Lemon Curd Marshmellow",
+"price": 380,
+"online": 389,
+"description": "Crispy French toast topped with tangy lemon curd and toasted marshmallows."
+},
+{
+"category": "Curly Tales",
+"profile": "noBread",
+"course": 3,
+"name": "Simply Maggi",
+"price": 100,
+"online": 150,
+"description": "Classic comfort Maggi cooked the simple way — warm, nostalgic, and satisfying."
+},
+{
+"category": "Curly Tales",
+"profile": "noBread",
+"course": 3,
+"name": "Veg. Maggi",
+"price": 120,
+"online": 180,
+"description": "Maggi tossed with fresh veggies and mild spices for a wholesome, flavourful bowl."
+},
+{
+"category": "Curly Tales",
+"profile": "noBread",
+"course": 3,
+"name": "Cheese Oregano Maggi",
+"price": 150,
+"online": 225,
+"description": "Creamy, cheesy Maggi finished with oregano for an extra indulgent twist."
+},
+{
+"category": "Curly Tales",
+"profile": "noBread",
+"course": 3,
+"name": "Veg. Panner Cheese Maggi",
+"price": 170,
+"online": 255,
+"description": "Loaded with veggies, soft paneer, and melted cheese for a rich, filling Maggi experience."
+},
+{
+"category": "Korean Touch",
+"profile": "noBread",
+"course": 3,
+"name": "100 Bucks Corn Dog",
+"price": 100,
+"online": 160,
+"description": "Crispy golden corn dog — crunchy on the outside, soft and delicious inside."
+},
+{
+"category": "Korean Touch",
+"profile": "noBread",
+"course": 3,
+"name": "Classic Corn Dog",
+"price": 200,
+"online": 250,
+"description": "Korean-style corn dog with a perfectly crisp coating and satisfying bite."
+},
+{
+"category": "Korean Touch",
+"profile": "noBread",
+"course": 3,
+"name": "Potato Pull Corn Dog",
+"price": 230,
+"online": 280,
+"description": "Corn dog coated with crispy potato cubes for an extra crunchy, indulgent bite."
+},
+{
+"category": "Korean Touch",
+"profile": "noBread",
+"course": 3,
+"name": "Ramen Corn Dog",
+"price": 250,
+"online": 300,
+"description": "Crunchy ramen-coated corn dog for bold texture and ultimate street-food fun."
+},
+{
+"category": "Korean Touch",
+"profile": "noBread",
+"course": 3,
+"name": "Sweet Chilli Doritos",
+"price": 250,
+"online": 300,
+"description": "Crispy Doritos tossed in sweet chilli seasoning — crunchy, spicy, and addictive."
+},
+{
+"category": "Hot Beverages",
+"profile": "none",
+"course": 4,
+"name": "Honey Lemon Black Tea (Serves 2)",
+"price": 100,
+"online": 125,
+"description": "Soothing black tea infused with honey and lemon — light, refreshing, and calming."
+},
+{
+"category": "Hot Beverages",
+"profile": "none",
+"course": 4,
+"name": "Masala Tea (Serves 2)",
+"price": 120,
+"online": 150,
+"description": "Traditional Indian chai brewed with aromatic spices — strong, warm, and comforting."
+},
+{
+"category": "Hot Beverages",
+"profile": "none",
+"course": 4,
+"name": "Jaggery Tea (Serves 2)",
+"price": 130,
+"online": 160,
+"description": "Tea sweetened with jaggery for a rich, earthy flavour and natural sweetness."
+},
+{
+"category": "Hot Beverages",
+"profile": "none",
+"course": 4,
+"name": "Black Coffee (Serves 2)",
+"price": 100,
+"online": 125,
+"description": "Strong, bold black coffee brewed fresh for pure coffee lovers."
+},
+{
+"category": "Hot Beverages",
+"profile": "none",
+"course": 4,
+"name": "Simple Coffee (Serves 2)",
+"price": 100,
+"online": 125,
+"description": "Smooth and balanced classic coffee — light, comforting, and familiar."
+},
+{
+"category": "Hot Beverages",
+"profile": "none",
+"course": 4,
+"name": "Honey Cinnamon Coffee (Serves 2)",
+"price": 150,
+"online": 180,
+"description": "Warm coffee blended with honey and cinnamon for a mildly sweet, aromatic finish."
+},
+{
+"category": "Iced Tea",
+"profile": "none",
+"course": 4,
+"name": "Mojito",
+"price": 150,
+"online": 195,
+"description": "Refreshing minty cooler with citrusy freshness — light and energizing."
+},
+{
+"category": "Iced Tea",
+"profile": "none",
+"course": 4,
+"name": "Lemon Ice Tea",
+"price": 150,
+"online": 195,
+"description": "Classic lemon iced tea with a perfect balance of tang and sweetness."
+},
+{
+"category": "Iced Tea",
+"profile": "none",
+"course": 4,
+"name": "Peach Fusion",
+"price": 180,
+"online": 234,
+"description": "Fruity peach-infused iced tea — refreshing, smooth, and vibrant."
+},
+{
+"category": "Iced Tea",
+"profile": "none",
+"course": 4,
+"name": "Chilli Guava",
+"price": 180,
+"online": 234,
+"description": "A bold blend of guava sweetness and chilli heat for a desi refresher."
+},
+{
+"category": "Iced Tea",
+"profile": "none",
+"course": 4,
+"name": "Cranberry Hibiscus",
+"price": 200,
+"online": 260,
+"description": "Tart cranberry paired with floral hibiscus for a refreshing, exotic iced tea."
+},
+{
+"category": "Signature Shakes",
+"profile": "none",
+"course": 4,
+"name": "Chocolate / Oreo Shake",
+"price": 180,
+"online": 234,
+"description": "Thick, creamy chocolate shake blended with Oreo for a rich, indulgent sip."
+},
+{
+"category": "Signature Shakes",
+"profile": "none",
+"course": 4,
+"name": "Kitkat Shake",
+"price": 180,
+"online": 234,
+"description": "Chocolatey shake blended with crunchy KitKat for a classic favourite."
+},
+{
+"category": "Signature Shakes",
+"profile": "none",
+"course": 4,
+"name": "Rose Gulabo Shake",
+"price": 175,
+"online": 227.5,
+"description": "Floral rose-flavoured shake inspired by gulab notes — refreshing and unique."
+},
+{
+"category": "Signature Shakes",
+"profile": "none",
+"course": 4,
+"name": "Nutella Shake",
+"price": 180,
+"online": 234,
+"description": "Rich Nutella blended into a creamy shake for pure chocolate indulgence."
+},
+{
+"category": "Classic Cold Coffee",
+"profile": "none",
+"course": 4,
+"name": "Classic Iced Coffee",
+"price": 160,
+"online": 208,
+"description": "Chilled coffee blended smooth for a refreshing caffeine kick."
+},
+{
+"category": "Classic Cold Coffee",
+"profile": "none",
+"course": 4,
+"name": "Vietnamese Cold Coffee",
+"price": 180,
+"online": 234,
+"description": "Strong Vietnamese-style coffee with creamy sweetness — bold and energizing."
+},
+{
+"category": "Classic Cold Coffee",
+"profile": "none",
+"course": 4,
+"name": "Café Mocha Frappe",
+"price": 200,
+"online": 260,
+"description": "Cold coffee blended with chocolate for a smooth, dessert-like treat."
+},
+{
+"category": "Classic Cold Coffee",
+"profile": "none",
+"course": 4,
+"name": "Hazelnut Cold Coffee",
+"price": 220,
+"online": 260,
+"description": "Cold coffee infused with nutty hazelnut flavour — smooth and aromatic."
+},
+{
+"category": "French Fries",
+"profile": "noBread",
+"course": 3,
+"name": "Peri Peri Fries",
+"price": 150,
+"online": 220,
+"description": "Crispy fries tossed in spicy peri peri seasoning — bold and addictive."
+},
+{
+"category": "French Fries",
+"profile": "noBread",
+"course": 3,
+"name": "Classic Salted Crispy Fries",
+"price": 120,
+"online": 180,
+"description": "Golden, crispy fries lightly salted for the perfect crunch."
+},
+{
+"category": "French Fries",
+"profile": "noBread",
+"course": 3,
+"name": "Cheezy Chilli Crispy Fries",
+"price": 170,
+"online": 225,
+"description": "Crispy fries loaded with melted cheese and chilli for a spicy-cheesy bite."
+},
+{
+"category": "French Fries",
+"profile": "noBread",
+"course": 3,
+"name": "Tandoori Mayo Crispy Fries",
+"price": 189,
+"online": 215,
+"description": "Crispy fries tossed with tandoori mayo for a smoky, creamy flavour punch."
+},
+{
+"category": "Steam Momos",
+"profile": "noBread",
+"course": 3,
+"name": "Veg Momos",
+"price": 120,
+"online": 150,
+"description": "Soft, delicate momos filled with finely chopped fresh vegetables, lightly seasoned and perfectly steamed for a clean, comforting bite."
+},
+{
+"category": "Steam Momos",
+"profile": "noBread",
+"course": 3,
+"name": "Schezwan Momos",
+"price": 130,
+"online": 160,
+"description": "Classic steamed veg momos tossed or served with bold Schezwan flavours — spicy, garlicky, and full of desi-Chinese punch."
+},
+{
+"category": "Steam Momos",
+"profile": "noBread",
+"course": 3,
+"name": "Paneer Chatkara",
+"price": 140,
+"online": 170,
+"description": "Crumbled paneer mixed with chatpata Indian spices, giving every bite a spicy, tangy kick with a soft, melt-in-mouth texture."
+},
+{
+"category": "Steam Momos",
+"profile": "noBread",
+"course": 3,
+"name": "Double Cheese Momos",
+"price": 160,
+"online": 190,
+"description": "A crowd favourite! Steamed momos stuffed with gooey, addictive cheese that melts inside — simple, indulgent, and totally satisfying."
+},
+{
+"category": "Fries Momos",
+"profile": "noBread",
+"course": 3,
+"name": "Veg Momos",
+"price": 140,
+"online": 170,
+"description": "Soft, delicate momos filled with finely chopped fresh vegetables, lightly seasoned and perfectly steamed for a clean, comforting bite."
+},
+{
+"category": "Fries Momos",
+"profile": "noBread",
+"course": 3,
+"name": "Schezwan Momos",
+"price": 150,
+"online": 180,
+"description": "Classic steamed veg momos tossed or served with bold Schezwan flavours — spicy, garlicky, and full of desi-Chinese punch."
+},
+{
+"category": "Fries Momos",
+"profile": "noBread",
+"course": 3,
+"name": "Paneer Chatkara",
+"price": 160,
+"online": 190,
+"description": "Crumbled paneer mixed with chatpata Indian spices, giving every bite a spicy, tangy kick with a soft, melt-in-mouth texture."
+},
+{
+"category": "Fries Momos",
+"profile": "noBread",
+"course": 3,
+"name": "Double Cheese Momos",
+"price": 180,
+"online": 210,
+"description": "A crowd favourite! Steamed momos stuffed with gooey, addictive cheese that melts inside — simple, indulgent, and totally satisfying."
+},
+{
+"category": "Kurkure Momos",
+"profile": "noBread",
+"course": 3,
+"name": "Veg Momos",
+"price": 190,
+"online": 220,
+"description": "Crispy on the outside, juicy on the inside — classic veg momos coated and fried to golden perfection."
+},
+{
+"category": "Kurkure Momos",
+"profile": "noBread",
+"course": 3,
+"name": "Schezwan Momos",
+"price": 200,
+"online": 230,
+"description": "Crunchy fried momos tossed in spicy Schezwan masala for those who love bold flavours with a crunchy bite."
+},
+{
+"category": "Kurkure Momos",
+"profile": "noBread",
+"course": 3,
+"name": "Paneer Chatkara Momos",
+"price": 200,
+"online": 230,
+"description": "Crisp-fried momos packed with spicy paneer filling — crunchy outside, chatpata inside."
+},
+{
+"category": "Kurkure Momos",
+"profile": "noBread",
+"course": 3,
+"name": "Double Cheese Momos",
+"price": 220,
+"online": 250,
+"description": "Ultra-crispy momos with a molten cheese centre — rich, addictive, and impossible to stop at one."
+},
+{
+"category": "Gravy Momos",
+"profile": "noBread",
+"course": 3,
+"name": "Tandoori Veg Momos",
+"price": 200,
+"online": 220,
+"description": "Steamed veg momos drenched in smoky tandoori gravy — mildly spicy, aromatic, and full of Indian flavours"
+},
+{
+"category": "Gravy Momos",
+"profile": "noBread",
+"course": 3,
+"name": "Bhutanese Momo",
+"price": 200,
+"online": 230,
+"description": "Creamy, rich Afghani-style gravy with subtle spices, making these momos smooth, indulgent, and royal."
+},
+{
+"category": "Gravy Momos",
+"profile": "noBread",
+"course": 3,
+"name": "Mexican Veg Momos",
+"price": 200,
+"online": 230,
+"description": "A unique fusion! Veg momos served in a tangy, spicy Mexican-style sauce with herby and zesty notes."
+},
+{
+"category": "Pasta",
+"profile": "noBread",
+"course": 3,
+"name": "White Rich Creamy Pasta",
+"price": 179,
+"online": null,
+"description": "A luxuriously smooth, cheesy white sauce pasta that’s rich, comforting, and classic."
+},
+{
+"category": "Pasta",
+"profile": "noBread",
+"course": 3,
+"name": "Red sauce pasta",
+"price": 175,
+"online": null,
+"description": "Tangy tomato-based pasta cooked with Italian herbs for a bold, zesty flavour."
+},
+{
+"category": "Pasta",
+"profile": "noBread",
+"course": 3,
+"name": "Pink Sauce Pasta",
+"price": 199,
+"online": null,
+"description": "The perfect balance of creamy white sauce and tangy red sauce in one comforting bowl."
+},
+{
+"category": "Pasta",
+"profile": "noBread",
+"course": 3,
+"name": "Peri Peri Fries Pasta",
+"price": 219,
+"online": null,
+"description": "Spicy peri peri pasta loaded with crispy fries for a fiery, indulgent twist."
+},
+{
+"category": "Pasta",
+"profile": "noBread",
+"course": 3,
+"name": "Aglio e Oilo in Penne",
+"price": 165,
+"online": null,
+"description": "Light yet flavourful penne tossed in olive oil, chilli flakes, and Italian herbs."
+},
+{
+"category": "Pasta",
+"profile": "noBread",
+"course": 3,
+"name": "Mushroom Creamy Pasta",
+"price": 179,
+"online": null,
+"description": "Sautéed mushrooms folded into a velvety cream sauce for a rich café-style pasta."
+},
+{
+"category": "Dessert Croffles",
+"profile": "dessertCroffle",
+"course": 5,
+"name": "Honey Cinnamon Croffle",
+"price": 149,
+"online": null,
+"description": null
+},
+{
+"category": "Savory Croffles",
+"profile": "noBread",
+"course": 3,
+"name": "Avocado Croffle",
+"price": 209,
+"online": null,
+"description": null
+},
+{
+"category": "Dessert Croffles",
+"profile": "dessertCroffle",
+"course": 5,
+"name": "Trio Chocolate Croffle",
+"price": 199,
+"online": null,
+"description": null
+},
+{
+"category": "Savory Croffles",
+"profile": "noBread",
+"course": 3,
+"name": "Mushroom Cream Cheese",
+"price": 199,
+"online": null,
+"description": null
+},
+{
+"category": "Dessert Croffles",
+"profile": "dessertCroffle",
+"course": 5,
+"name": "Hazelnut (Nutella) Croffle",
+"price": 199,
+"online": null,
+"description": null
+},
+{
+"category": "Savory Croffles",
+"profile": "noBread",
+"course": 3,
+"name": "Cheese chilli Toast",
+"price": 199,
+"online": null,
+"description": null
+},
+{
+"category": "Dessert Croffles",
+"profile": "dessertCroffle",
+"course": 5,
+"name": "Tiramisu Croffle",
+"price": 199,
+"online": null,
+"description": null
+},
+{
+"category": "Savory Croffles",
+"profile": "noBread",
+"course": 3,
+"name": "Cheese Spinach Corn",
+"price": 199,
+"online": null,
+"description": null
+},
+{
+"category": "Dessert Croffles",
+"profile": "dessertCroffle",
+"course": 5,
+"name": "Cookies and Cream",
+"price": 199,
+"online": null,
+"description": null
+},
+{
+"category": "Savory Croffles",
+"profile": "noBread",
+"course": 3,
+"name": "Paneer Tikka",
+"price": 199,
+"online": null,
+"description": null
+}
+]

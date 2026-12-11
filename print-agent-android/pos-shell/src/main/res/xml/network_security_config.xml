@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  READ THIS BEFORE "TIGHTENING" IT.
+
+  cleartextTrafficPermitted is true here on purpose, and it cannot be narrowed in
+  this file. Android's network-security-config matches <domain> entries by exact
+  host or by DNS suffix. It has no CIDR form, no wildcards and no numeric ranges.
+  The hub is a Windows machine on the shop's own LAN whose address is handed out
+  by that shop's router (10.x, 172.16-31.x or 192.168.x) and is discovered at
+  runtime, per shop, per DHCP lease. There is no finite set of hosts to enumerate,
+  so there is no honest way to express "any RFC1918 address, port 7180" here.
+
+  The restriction is therefore in code, where it can actually be dynamic:
+  UrlPolicy.kt refuses every navigation that is not (a) the configured HTTPS cloud
+  origin or (b) plain http to a parsed, strictly-validated RFC1918 literal on the
+  hub port. That check runs on every URL the WebView is asked to load, including
+  redirects, and it parses the host rather than pattern-matching the string —
+  the web side of this feature shipped a defect where an unanchored regex let
+  "192.168.1.1@evil.com" through into location.assign, and UrlPolicyTest keeps
+  that exact input failing here.
+
+  Writing cleartextTrafficPermitted="false" would not add safety; it would stop
+  the shell reaching any hub at all, which is the one thing it exists to do.
+
+  Also worth knowing: this app sets android:usesCleartextTraffic="true" in the
+  manifest as well. On API 24-27 the platform reads that attribute and ignores
+  this file's base-config cleartext flag, so both have to say the same thing or
+  older tablets silently refuse the hub.
+
+  The trust-anchors block is copied from ../../../app/src/main/res/xml (the print
+  agent) and is unrelated to cleartext. It bundles Let's Encrypt's ISRG Root X1
+  next to the system CAs because some Android versions' path-builder picks a chain
+  through the long-expired DST Root CA X3 cross-sign and reports
+  CertificateExpiredException against a perfectly valid server chain. System CAs
+  stay trusted, so cloud HTTPS and the update probe keep working normally.
+
+  (Spec note: docs/superpowers/specs/2026-09-02-offline-hub-design.md §11 says the
+  print agent's config "already permits cleartext to private ranges". It does not
+  — that file sets cleartextTrafficPermitted="false" and exists only for the
+  certificate above. This module needed its own config for exactly that reason.)
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="@raw/isrg_root_x1" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

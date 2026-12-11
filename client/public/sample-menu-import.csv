@@ -1,0 +1,13 @@
+name,category,description,price,isVeg,spiceLevel,prepTime,sortOrder,price_non_ac,price_ac
+Paneer Tikka,Starters,Grilled cottage cheese with spices,100,yes,mild,12,0,100,120
+Chicken 65,Starters,Crispy fried chicken with curry leaves,150,no,hot,15,1,150,180
+Veg Spring Rolls,Starters,Crispy rolls with mixed vegetables,80,yes,none,10,2,80,95
+Butter Chicken,Mains,Creamy tomato gravy with tender chicken,220,no,medium,25,3,220,260
+Dal Makhani,Mains,Creamy black lentils slow cooked,120,yes,mild,20,4,120,140
+Veg Biryani,Mains,Basmati rice with mixed vegetables,180,yes,medium,22,5,180,210
+Chicken Biryani,Mains,Spiced rice with chicken,200,no,medium,25,6,200,240
+Garlic Naan,Breads,Leavened bread with garlic,60,yes,none,5,7,60,70
+Plain Rice,Sides,Steamed basmati rice,80,yes,none,8,8,80,90
+Mango Lassi,Beverages,Sweet yogurt drink with mango,60,yes,none,3,9,60,60
+Masala Chai,Beverages,Spiced Indian tea with milk,40,yes,medium,5,10,40,40
+Chocolate Brownie,Desserts,Warm brownie with vanilla ice cream,120,yes,none,8,11,120,120

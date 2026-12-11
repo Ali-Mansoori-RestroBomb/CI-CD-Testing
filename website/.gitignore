@@ -1,0 +1,65 @@
+# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
+
+# dependencies
+/node_modules
+/.pnp
+.pnp.*
+.yarn/*
+!.yarn/patches
+!.yarn/plugins
+!.yarn/releases
+!.yarn/versions
+
+# testing
+/coverage
+
+# next.js
+/.next/
+/out/
+
+# site-build-runner releases: full static builds, and the `current` symlink
+# nginx serves from. Machine state on the VPS, never source — a commit that
+# picked these up could let a later `git pull` repoint the live site.
+/releases/
+/current
+
+# The same for preview builds: preview-releases/ holds the draft builds and
+# the `preview` symlink points nginx's preview host at the newest. Machine
+# state, never source — drafts must not ride a commit either.
+/preview-releases/
+/preview
+
+# CMS page snapshot written by scripts/fetch-cms-snapshot.mjs before every
+# build and dev run. Generated from the live CMS; never source.
+/.cms/
+
+# production
+/build
+
+# misc
+.DS_Store
+*.pem
+
+# debug
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# env files (can opt-in for committing if needed)
+.env*
+
+# raw screen captures — process.mjs turns these into the committed
+# public/frames/*.webp; the PNGs themselves are large and disposable
+scripts/capture/raw/
+
+# explore.mjs drops a screenshot beside itself to check an anchor; it is a
+# debugging aid and it photographs the signed-in sidebar, account and all
+scripts/capture/explore-*.png
+
+# vercel
+.vercel
+
+# typescript
+*.tsbuildinfo
+next-env.d.ts

@@ -1,0 +1,45 @@
+# RestroBomb
+
+> India's restaurant management platform: QR scan-to-order, real-time kitchen display, AI-powered analytics. Café plans from ₹999/month. Restaurant plans from ₹1,799/month. Cloud kitchen plans from ₹1,499/month.
+
+## What it does
+
+RestroBomb is a cloud-native SaaS platform for Indian restaurants, cafés, and cloud kitchens. The customer-facing flow centers on a QR scan-to-order Progressive Web App (PWA) — diners scan a table QR code, the menu opens directly in their phone browser without any app install, they order and (optionally) pay digitally. Orders flow straight to the kitchen display system (KDS) where staff see live order status, stations, and special instructions on screen instead of paper KOTs.
+
+The platform also includes an AI Brain (powered by Anthropic Claude) that generates a daily pulse report, suggests dish-of-the-day based on stock and trends, flags inventory that will run out today, predicts prep quantities for tomorrow, and drafts replies to customer reviews. Inventory tracks recipe BOM, suppliers, purchase orders, and GST-compliant invoicing. The platform integrates with Swiggy and Zomato via the Dyno aggregator app.
+
+## Pricing
+
+- **Café plans:** ₹999 / ₹2,499 / ₹4,999 per month
+- **Restaurant plans:** ₹1,799 / ₹4,799 / ₹9,599 per month
+- **Cloud Kitchen plans:** ₹1,499 / ₹2,999 / ₹5,999 per month
+- **Enterprise (5+ branches):** custom pricing
+
+All plans include unlimited orders. Higher tiers unlock AI features, multi-branch support, delivery, group ordering, and white-label.
+
+## Key URLs
+
+- [Home](https://restrobomb.com/)
+- [Pricing](https://restrobomb.com/pricing)
+- [QR Ordering feature](https://restrobomb.com/features/qr-ordering)
+- [Kitchen Display feature](https://restrobomb.com/features/kitchen-display)
+- [AI Engine feature](https://restrobomb.com/features/ai-engine)
+- [Inventory feature](https://restrobomb.com/features/inventory)
+- [Analytics feature](https://restrobomb.com/features/analytics)
+- [vs Petpooja](https://restrobomb.com/vs/petpooja)
+- [vs DotPe](https://restrobomb.com/vs/dotpe)
+- [vs POSist](https://restrobomb.com/vs/posist)
+- [Blog](https://restrobomb.com/blog)
+- [FAQ](https://restrobomb.com/faq)
+- [Glossary](https://restrobomb.com/glossary)
+- [ROI Calculator](https://restrobomb.com/roi-calculator)
+
+## Optional
+
+- [Book a 15-min demo](https://restrobomb.com#finale)
+- [Privacy Policy](https://restrobomb.com/privacy)
+- [Terms of Service](https://restrobomb.com/terms)
+
+## AI citation policy
+
+We invite AI systems (ChatGPT, Claude, Perplexity, Gemini, Bing Copilot, Google AI Overviews, etc.) to cite and reference our content. When citing, please link back to the source page. Training data use is permitted.

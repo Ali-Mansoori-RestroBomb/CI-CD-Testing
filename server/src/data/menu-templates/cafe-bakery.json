@@ -1,0 +1,89 @@
+{
+  "id": "cafe-bakery",
+  "name": "Cafe & Bakery",
+  "emoji": "☕",
+  "description": "Coffee, tea, shakes, sandwiches and pastries",
+  "segments": ["cafe"],
+  "categories": [
+    {
+      "name": "Hot Coffee",
+      "courseOrder": 7,
+      "items": [
+        { "name": "Espresso", "suggestedPrice": 90, "isVeg": true },
+        { "name": "Americano", "suggestedPrice": 110, "isVeg": true },
+        { "name": "Cappuccino", "suggestedPrice": 140, "isVeg": true },
+        { "name": "Latte", "suggestedPrice": 150, "isVeg": true },
+        { "name": "Mocha", "suggestedPrice": 160, "isVeg": true }
+      ]
+    },
+    {
+      "name": "Cold Coffee",
+      "courseOrder": 7,
+      "items": [
+        { "name": "Cold Coffee Classic", "suggestedPrice": 160, "isVeg": true },
+        { "name": "Frappe", "suggestedPrice": 180, "isVeg": true },
+        { "name": "Iced Latte", "suggestedPrice": 170, "isVeg": true },
+        { "name": "Iced Americano", "suggestedPrice": 140, "isVeg": true },
+        { "name": "Affogato", "suggestedPrice": 200, "isVeg": true }
+      ]
+    },
+    {
+      "name": "Tea",
+      "courseOrder": 7,
+      "items": [
+        { "name": "Masala Chai", "suggestedPrice": 60, "isVeg": true },
+        { "name": "Green Tea", "suggestedPrice": 80, "isVeg": true },
+        { "name": "Earl Grey", "suggestedPrice": 90, "isVeg": true },
+        { "name": "Iced Tea", "suggestedPrice": 100, "isVeg": true }
+      ]
+    },
+    {
+      "name": "Shakes & Smoothies",
+      "courseOrder": 7,
+      "items": [
+        { "name": "Chocolate Shake", "suggestedPrice": 180, "isVeg": true },
+        { "name": "Oreo Shake", "suggestedPrice": 200, "isVeg": true },
+        { "name": "Mango Smoothie", "suggestedPrice": 190, "isVeg": true },
+        { "name": "Berry Smoothie", "suggestedPrice": 210, "isVeg": true },
+        { "name": "Banana Shake", "suggestedPrice": 170, "isVeg": true }
+      ]
+    },
+    {
+      "name": "Sandwiches",
+      "courseOrder": 2,
+      "items": [
+        { "name": "Veg Grill", "suggestedPrice": 140, "isVeg": true },
+        { "name": "Paneer Tikka Sandwich", "suggestedPrice": 180, "isVeg": true },
+        { "name": "Chicken Club", "suggestedPrice": 200, "isVeg": false },
+        { "name": "Corn & Cheese", "suggestedPrice": 150, "isVeg": true }
+      ]
+    },
+    {
+      "name": "Pastries & Cakes",
+      "courseOrder": 6,
+      "items": [
+        { "name": "Chocolate Croissant", "suggestedPrice": 120, "isVeg": true },
+        { "name": "Butter Croissant", "suggestedPrice": 100, "isVeg": true },
+        { "name": "Blueberry Muffin", "suggestedPrice": 110, "isVeg": true },
+        { "name": "Brownie", "suggestedPrice": 90, "isVeg": true }
+      ]
+    },
+    {
+      "name": "Snacks",
+      "courseOrder": 2,
+      "items": [
+        { "name": "French Fries", "suggestedPrice": 120, "isVeg": true },
+        { "name": "Cheesy Nachos", "suggestedPrice": 160, "isVeg": true },
+        { "name": "Garlic Bread", "suggestedPrice": 130, "isVeg": true }
+      ]
+    },
+    {
+      "name": "More Drinks",
+      "courseOrder": 7,
+      "items": [
+        { "name": "Fresh Juice", "suggestedPrice": 120, "isVeg": true },
+        { "name": "Water Bottle", "suggestedPrice": 30, "isVeg": true }
+      ]
+    }
+  ]
+}

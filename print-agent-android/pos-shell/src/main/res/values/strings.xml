@@ -1,0 +1,36 @@
+<resources>
+    <!-- What staff see under the icon. "POS", not "Shell" — nobody at a counter
+         should have to know this is a wrapper around a web page. -->
+    <string name="app_name">RestroBomb POS</string>
+
+    <!--
+      Shown across the top for as long as the till is running off the shop's own
+      hub. Says what is true and what still works, in that order: staff need to know
+      orders are being taken, and a manager needs to know why the dashboard is thin.
+      No emoji, no icon — this is read at a glance across a counter.
+    -->
+    <string name="local_mode_banner">Local mode — running on the shop hub. Orders are being taken and will sync when the internet returns.</string>
+
+    <!-- The retry screen: the cloud did not load AND the hub did not answer. -->
+    <string name="retry_title">No connection</string>
+    <string name="retry_message">This tablet cannot reach the internet, and the shop hub is not answering either.\n\nCheck the Wi-Fi, and check that the counter PC is switched on and running the RestroBomb agent. This screen keeps trying on its own.</string>
+    <string name="retry_button">Try again now</string>
+    <string name="retry_setup_button">Server address</string>
+
+    <!-- Setup. Reached from the retry screen; not on the normal path. -->
+    <string name="setup_title">Server address</string>
+    <string name="setup_help">Leave this alone unless you were told to change it. It must start with https:// and must be the address your dashboard is on. Clear the box and press Save to go back to the standard address.</string>
+    <string name="setup_url_hint">https://app.restrobomb.com</string>
+    <string name="setup_save">Save</string>
+    <!-- %1$s = the address actually stored, after trimming. Echoing what was SAVED
+         rather than what was typed is the point: it shows a trailing slash or a
+         stray space being removed, and it shows the default coming back. -->
+    <string name="setup_saved">Saved. This tablet will use %1$s.</string>
+    <!-- %1$s = e.g. "1.0.0-debug" -->
+    <string name="setup_version">App version %1$s</string>
+    <!-- %1$s = the published version, e.g. "1.2.0". -->
+    <string name="update_available">Install POS update (%1$s)</string>
+    <!-- %1$s = the APK URL, so someone can type it into another device if this tablet
+         has nothing that can open a link. -->
+    <string name="update_no_handler">This tablet has nothing that can open a download link. Install the update from another device: %1$s</string>
+</resources>

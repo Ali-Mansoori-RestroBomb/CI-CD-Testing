@@ -1,0 +1,79 @@
+{
+  "id": "qsr-fast-food",
+  "name": "QSR / Fast Food",
+  "emoji": "🍔",
+  "description": "Burgers, wraps, fries, combos and quick bites",
+  "segments": ["qsr"],
+  "categories": [
+    {
+      "name": "Burgers",
+      "courseOrder": 2,
+      "items": [
+        { "name": "Classic Veg Burger", "suggestedPrice": 99, "isVeg": true },
+        { "name": "Paneer King Burger", "suggestedPrice": 149, "isVeg": true },
+        { "name": "Crispy Chicken Burger", "suggestedPrice": 159, "isVeg": false },
+        { "name": "Double Patty Burger", "suggestedPrice": 199, "isVeg": false },
+        { "name": "Spicy Aloo Tikki", "suggestedPrice": 79, "isVeg": true }
+      ]
+    },
+    {
+      "name": "Wraps & Rolls",
+      "courseOrder": 2,
+      "items": [
+        { "name": "Paneer Roll", "suggestedPrice": 120, "isVeg": true },
+        { "name": "Chicken Seekh Roll", "suggestedPrice": 140, "isVeg": false },
+        { "name": "Veg Kathi Roll", "suggestedPrice": 99, "isVeg": true },
+        { "name": "Egg Roll", "suggestedPrice": 89, "isVeg": false }
+      ]
+    },
+    {
+      "name": "Fries & Sides",
+      "courseOrder": 2,
+      "items": [
+        { "name": "French Fries", "suggestedPrice": 79, "isVeg": true },
+        { "name": "Peri Peri Fries", "suggestedPrice": 99, "isVeg": true },
+        { "name": "Cheesy Fries", "suggestedPrice": 119, "isVeg": true },
+        { "name": "Chicken Nuggets (6pc)", "suggestedPrice": 149, "isVeg": false }
+      ]
+    },
+    {
+      "name": "Combos",
+      "courseOrder": 2,
+      "items": [
+        { "name": "Burger + Fries + Drink", "suggestedPrice": 199, "isVeg": true },
+        { "name": "Family Bucket", "suggestedPrice": 499, "isVeg": false },
+        { "name": "Veg Combo Meal", "suggestedPrice": 179, "isVeg": true },
+        { "name": "Student Meal", "suggestedPrice": 149, "isVeg": true }
+      ]
+    },
+    {
+      "name": "Momos",
+      "courseOrder": 1,
+      "items": [
+        { "name": "Veg Steamed Momo", "suggestedPrice": 99, "isVeg": true },
+        { "name": "Chicken Fried Momo", "suggestedPrice": 129, "isVeg": false },
+        { "name": "Paneer Momo", "suggestedPrice": 119, "isVeg": true }
+      ]
+    },
+    {
+      "name": "Pizzas",
+      "courseOrder": 3,
+      "items": [
+        { "name": "Margherita 7\"", "suggestedPrice": 149, "isVeg": true },
+        { "name": "Farmhouse 7\"", "suggestedPrice": 199, "isVeg": true },
+        { "name": "Pepperoni 7\"", "suggestedPrice": 219, "isVeg": false },
+        { "name": "Veg Supreme 10\"", "suggestedPrice": 349, "isVeg": true }
+      ]
+    },
+    {
+      "name": "Beverages",
+      "courseOrder": 7,
+      "items": [
+        { "name": "Soft Drink", "suggestedPrice": 60, "isVeg": true },
+        { "name": "Cold Coffee", "suggestedPrice": 89, "isVeg": true },
+        { "name": "Masala Coke", "suggestedPrice": 79, "isVeg": true },
+        { "name": "Water", "suggestedPrice": 20, "isVeg": true }
+      ]
+    }
+  ]
+}

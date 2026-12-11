@@ -1,0 +1,111 @@
+# Page snapshot
+
+```yaml
+- generic [ref=e3]:
+  - complementary [ref=e4]:
+    - generic [ref=e6]: TableOS
+    - navigation [ref=e7]:
+      - link "Dashboard" [ref=e8] [cursor=pointer]:
+        - /url: /dashboard
+        - img [ref=e9]
+        - generic [ref=e11]: Dashboard
+      - link "Menu" [ref=e12] [cursor=pointer]:
+        - /url: /menu
+        - img [ref=e13]
+        - generic [ref=e15]: Menu
+      - link "Offers" [ref=e16] [cursor=pointer]:
+        - /url: /offers
+        - generic [ref=e17]: Offers
+      - link "Orders" [ref=e18] [cursor=pointer]:
+        - /url: /orders
+        - img [ref=e19]
+        - generic [ref=e21]: Orders
+      - link "Take order" [ref=e22] [cursor=pointer]:
+        - /url: /take-order
+        - img [ref=e23]
+        - generic [ref=e25]: Take order
+      - link "Tables" [ref=e26] [cursor=pointer]:
+        - /url: /tables
+        - img [ref=e27]
+        - generic [ref=e29]: Tables
+      - link "Table map" [ref=e30] [cursor=pointer]:
+        - /url: /table-map
+        - img [ref=e31]
+        - generic [ref=e33]: Table map
+      - link "Reviews" [ref=e34] [cursor=pointer]:
+        - /url: /reviews
+        - img [ref=e35]
+        - generic [ref=e37]: Reviews
+      - link "Complaints" [ref=e38] [cursor=pointer]:
+        - /url: /complaints
+        - img [ref=e39]
+        - generic [ref=e41]: Complaints
+      - link "Setup" [ref=e42] [cursor=pointer]:
+        - /url: /onboarding
+        - img [ref=e43]
+        - generic [ref=e45]: Setup
+      - link "Kitchen" [ref=e46] [cursor=pointer]:
+        - /url: /kitchen
+        - img [ref=e47]
+        - generic [ref=e49]: Kitchen
+      - link "Team" [ref=e50] [cursor=pointer]:
+        - /url: /staff
+        - img [ref=e51]
+        - generic [ref=e53]: Team
+    - generic [ref=e54]:
+      - generic [ref=e56]: e2e-manager@test.com
+      - button "Log out" [ref=e57] [cursor=pointer]:
+        - img [ref=e58]
+        - text: Log out
+  - main [ref=e60]:
+    - generic [ref=e62]:
+      - generic [ref=e64]:
+        - heading "Team" [level=1] [ref=e65]
+        - paragraph [ref=e66]: Manage managers, supervisors, kitchen, and cashiers. Owner can create managers; managers can create any role.
+      - alert [ref=e67]: Email already used for this restaurant
+      - button "Cancel" [ref=e69] [cursor=pointer]
+      - generic [ref=e70]:
+        - heading "New staff member" [level=3] [ref=e71]
+        - generic [ref=e72]:
+          - generic [ref=e73]:
+            - generic [ref=e74]: Email
+            - textbox "Email" [ref=e75]:
+              - /placeholder: staff@example.com
+              - text: e2e-kitchen@test.com
+          - generic [ref=e76]:
+            - generic [ref=e77]: Password
+            - textbox "Password" [ref=e78]:
+              - /placeholder: ••••••••
+              - text: E2EKitchenPass1
+          - generic [ref=e79]:
+            - generic [ref=e80]: Name (optional)
+            - textbox "Name (optional)" [ref=e81]:
+              - /placeholder: Full name
+          - generic [ref=e82]:
+            - generic [ref=e83]: Role
+            - combobox [ref=e84]:
+              - option "Manager"
+              - option "Kitchen" [selected]
+              - option "Cashier"
+        - button "Add" [ref=e85] [cursor=pointer]
+      - table [ref=e87]:
+        - rowgroup [ref=e88]:
+          - row "Name Email Role Actions" [ref=e89]:
+            - columnheader "Name" [ref=e90]
+            - columnheader "Email" [ref=e91]
+            - columnheader "Role" [ref=e92]
+            - columnheader "Actions" [ref=e93]
+        - rowgroup [ref=e94]:
+          - row "— e2e-kitchen@test.com Kitchen Remove" [ref=e95]:
+            - cell "—" [ref=e96]
+            - cell "e2e-kitchen@test.com" [ref=e97]
+            - cell "Kitchen" [ref=e98]
+            - cell "Remove" [ref=e99]:
+              - button "Remove" [ref=e100] [cursor=pointer]
+          - row "— e2e-manager@test.com Manager Remove" [ref=e101]:
+            - cell "—" [ref=e102]
+            - cell "e2e-manager@test.com" [ref=e103]
+            - cell "Manager" [ref=e104]
+            - cell "Remove" [ref=e105]:
+              - button "Remove" [ref=e106] [cursor=pointer]
+```

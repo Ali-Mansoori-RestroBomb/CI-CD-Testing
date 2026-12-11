@@ -1,0 +1,49 @@
+{
+  "statusCode": 0,
+  "data": {
+    "cards": [
+      {
+        "card": {
+          "card": {
+            "info": {
+              "id": "12345",
+              "name": "Bombay Canteen",
+              "latLong": "19.0144,72.8260",
+              "areaName": "Lower Parel",
+              "cuisines": ["Indian", "Modern Indian"],
+              "avgRating": "4.5",
+              "totalRatingsString": "10K+ ratings"
+            }
+          }
+        }
+      },
+      {
+        "card": {
+          "card": {
+            "info": {
+              "id": "67890",
+              "name": "Olive Bar & Kitchen",
+              "latLong": "19.0664,72.8244",
+              "areaName": "Bandra West",
+              "cuisines": ["Mediterranean", "European"],
+              "avgRating": 4.3,
+              "totalRatingsString": "5K+ ratings"
+            }
+          }
+        }
+      },
+      {
+        "card": {
+          "card": {
+            "info": {
+              "id": "00000",
+              "name": "Missing Coords",
+              "latLong": "",
+              "areaName": "Worli"
+            }
+          }
+        }
+      }
+    ]
+  }
+}

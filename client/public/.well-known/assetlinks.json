@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.restrobomb.kds",
+      "sha256_cert_fingerprints": [
+        "B2:3A:FB:1D:32:14:39:59:45:A8:27:66:01:42:D7:EE:B9:3C:8B:F7:C7:32:CC:07:15:93:8B:95:75:F8:A3:4A"
+      ]
+    }
+  }
+]

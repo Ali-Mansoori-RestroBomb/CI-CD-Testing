@@ -1,0 +1,12 @@
+<resources>
+    <!-- The dashboard's primary orange, so the till reads as the same product. -->
+    <color name="primary">#EA580C</color>
+    <color name="background">#0F172A</color>
+    <color name="surface">#1E293B</color>
+    <color name="text">#F8FAFC</color>
+    <color name="text_muted">#94A3B8</color>
+    <!-- The local-mode banner. Amber, not red: local mode is degraded, not broken,
+         and a red bar across a working till reads to staff as "stop taking orders". -->
+    <color name="banner">#B45309</color>
+    <color name="banner_text">#FFFFFF</color>
+</resources>

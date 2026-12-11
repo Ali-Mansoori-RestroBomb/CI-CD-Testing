@@ -1,0 +1,9 @@
+# Build output
+/build/
+
+# Signing material never belongs in the repo. keystore.properties and *.keystore are
+# already ignored at the android root (see ../../.gitignore); repeated here so the
+# module stays safe if it is ever moved or built standalone.
+keystore.properties
+*.keystore
+*.jks

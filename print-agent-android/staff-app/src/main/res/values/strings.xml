@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">RestroBomb Staff</string>
+    <!-- %1$s = the published version, e.g. "1.2.0". -->
+    <string name="update_available">Install app update (%1$s)</string>
+    <!-- %1$s = the APK URL, for typing into another device. -->
+    <string name="update_no_handler">This phone has nothing that can open a download link. Install the update from another device: %1$s</string>
+    <string name="notification_channel">Staff notifications</string>
+    <string name="notification_default_title">RestroBomb</string>
+    <string name="load_failed">Could not load the staff app. Check your connection.</string>
+    <string name="retry_button">Try again</string>
+</resources>

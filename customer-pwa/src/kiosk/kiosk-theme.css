@@ -1,0 +1,26 @@
+/* Kiosk brand accent.
+ * Applied only when the owner has set a brandColor: KioskApp adds the
+ * `.kiosk-themed` class and a `--kiosk-accent` CSS variable on its root. These
+ * scoped overrides recolor the primary accent utilities the kiosk screens use
+ * (buttons, highlights, borders) so the whole kiosk follows the brand color.
+ * With no brandColor set there is no `.kiosk-themed` class, so the default
+ * orange theme applies unchanged. AttractScreen themes itself via inline styles
+ * and is unaffected by these rules. */
+.kiosk-themed .bg-primary-500,
+.kiosk-themed .bg-primary-600,
+.kiosk-themed .bg-primary-700 {
+  background-color: var(--kiosk-accent) !important;
+}
+.kiosk-themed .text-primary-500,
+.kiosk-themed .text-primary-600,
+.kiosk-themed .text-primary-700 {
+  color: var(--kiosk-accent) !important;
+}
+.kiosk-themed .border-primary-400,
+.kiosk-themed .border-primary-500,
+.kiosk-themed .border-primary-600 {
+  border-color: var(--kiosk-accent) !important;
+}
+.kiosk-themed .ring-primary-500 {
+  --tw-ring-color: var(--kiosk-accent) !important;
+}

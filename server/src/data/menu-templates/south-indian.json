@@ -1,0 +1,95 @@
+{
+  "id": "south-indian",
+  "name": "South Indian",
+  "emoji": "🥘",
+  "description": "Dosas, idli, uttapam, rice meals and filter coffee",
+  "segments": ["restro", "restro_hotel"],
+  "categories": [
+    {
+      "name": "Dosa",
+      "courseOrder": 2,
+      "items": [
+        { "name": "Plain Dosa", "suggestedPrice": 80, "isVeg": true },
+        { "name": "Masala Dosa", "suggestedPrice": 120, "isVeg": true },
+        { "name": "Mysore Masala Dosa", "suggestedPrice": 140, "isVeg": true },
+        { "name": "Rava Dosa", "suggestedPrice": 110, "isVeg": true },
+        { "name": "Set Dosa (3pc)", "suggestedPrice": 130, "isVeg": true },
+        { "name": "Onion Rava Dosa", "suggestedPrice": 120, "isVeg": true },
+        { "name": "Paper Roast", "suggestedPrice": 160, "isVeg": true },
+        { "name": "Paneer Dosa", "suggestedPrice": 180, "isVeg": true }
+      ]
+    },
+    {
+      "name": "Idli & Vada",
+      "courseOrder": 1,
+      "items": [
+        { "name": "Idli (2pc)", "suggestedPrice": 60, "isVeg": true },
+        { "name": "Medu Vada (2pc)", "suggestedPrice": 70, "isVeg": true },
+        { "name": "Idli Vada Combo", "suggestedPrice": 100, "isVeg": true },
+        { "name": "Rava Idli", "suggestedPrice": 90, "isVeg": true },
+        { "name": "Podi Idli", "suggestedPrice": 85, "isVeg": true }
+      ]
+    },
+    {
+      "name": "Uttapam",
+      "courseOrder": 2,
+      "items": [
+        { "name": "Onion Uttapam", "suggestedPrice": 120, "isVeg": true },
+        { "name": "Tomato Uttapam", "suggestedPrice": 120, "isVeg": true },
+        { "name": "Mixed Veg Uttapam", "suggestedPrice": 140, "isVeg": true },
+        { "name": "Podi Uttapam", "suggestedPrice": 130, "isVeg": true }
+      ]
+    },
+    {
+      "name": "Rice Meals",
+      "courseOrder": 3,
+      "items": [
+        { "name": "Curd Rice", "suggestedPrice": 100, "isVeg": true },
+        { "name": "Lemon Rice", "suggestedPrice": 110, "isVeg": true },
+        { "name": "Sambar Rice", "suggestedPrice": 120, "isVeg": true },
+        { "name": "South Indian Thali", "suggestedPrice": 220, "isVeg": true }
+      ]
+    },
+    {
+      "name": "Curries",
+      "courseOrder": 3,
+      "items": [
+        { "name": "Sambar", "suggestedPrice": 60, "isVeg": true },
+        { "name": "Rasam", "suggestedPrice": 50, "isVeg": true },
+        { "name": "Poriyal", "suggestedPrice": 70, "isVeg": true },
+        { "name": "Kootu", "suggestedPrice": 90, "isVeg": true },
+        { "name": "Chicken Chettinad", "suggestedPrice": 240, "isVeg": false },
+        { "name": "Mutton Curry", "suggestedPrice": 320, "isVeg": false }
+      ]
+    },
+    {
+      "name": "Chutneys & Sides",
+      "courseOrder": 1,
+      "items": [
+        { "name": "Coconut Chutney", "suggestedPrice": 30, "isVeg": true },
+        { "name": "Tomato Chutney", "suggestedPrice": 30, "isVeg": true },
+        { "name": "Gunpowder Podi", "suggestedPrice": 40, "isVeg": true },
+        { "name": "Extra Ghee", "suggestedPrice": 30, "isVeg": true }
+      ]
+    },
+    {
+      "name": "Desserts",
+      "courseOrder": 6,
+      "items": [
+        { "name": "Payasam", "suggestedPrice": 80, "isVeg": true },
+        { "name": "Kesari Bath", "suggestedPrice": 70, "isVeg": true },
+        { "name": "Sweet Pongal", "suggestedPrice": 90, "isVeg": true }
+      ]
+    },
+    {
+      "name": "Beverages",
+      "courseOrder": 7,
+      "items": [
+        { "name": "Filter Coffee", "suggestedPrice": 50, "isVeg": true },
+        { "name": "South Indian Tea", "suggestedPrice": 40, "isVeg": true },
+        { "name": "Buttermilk", "suggestedPrice": 45, "isVeg": true },
+        { "name": "Fresh Lime", "suggestedPrice": 50, "isVeg": true }
+      ]
+    }
+  ]
+}

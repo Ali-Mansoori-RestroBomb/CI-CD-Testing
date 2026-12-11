@@ -1,0 +1,33 @@
+[
+  { "category": "Open Baos", "course": 2, "name": "Classic Bao", "price": 220, "jain": true, "variantType": "portion",
+    "variants": [{ "key": "veg", "label": "Veg (2 Pcs)", "price": 220 }, { "key": "paneer", "label": "Paneer (2 Pcs)", "price": 240 }] },
+  { "category": "Open Baos", "course": 2, "name": "Mexican Cheese Bao", "price": 250, "jain": true, "bestseller": true, "variantType": "portion",
+    "variants": [{ "key": "veg", "label": "Veg (2 Pcs)", "price": 250 }, { "key": "paneer", "label": "Paneer (2 Pcs)", "price": 270 }] },
+  { "category": "Open Baos", "course": 2, "name": "Schezwan Bao", "price": 250, "jain": true, "variantType": "portion",
+    "variants": [{ "key": "veg", "label": "Veg (2 Pcs)", "price": 250 }, { "key": "paneer", "label": "Paneer (2 Pcs)", "price": 270 }] },
+  { "category": "Open Baos", "course": 2, "name": "Peri Peri Spicy Bao", "price": 250, "bestseller": true, "variantType": "portion",
+    "variants": [{ "key": "veg", "label": "Veg (2 Pcs)", "price": 250 }, { "key": "paneer", "label": "Paneer (2 Pcs)", "price": 270 }] },
+  { "category": "Open Baos", "course": 2, "name": "Chipotle Bao", "price": 250, "variantType": "portion",
+    "variants": [{ "key": "veg", "label": "Veg (2 Pcs)", "price": 250 }, { "key": "paneer", "label": "Paneer (2 Pcs)", "price": 270 }] },
+
+  { "category": "Close Baos", "course": 2, "name": "Teriyaki Mushroom Bao", "price": 120, "bestseller": true, "description": "3 Pcs" },
+
+  { "category": "Momos", "course": 1, "name": "Veg Momos", "price": 100, "variantType": "custom",
+    "variants": [{ "key": "steam", "label": "Steam", "price": 100 }, { "key": "fried", "label": "Fried", "price": 120 }] },
+  { "category": "Momos", "course": 1, "name": "Jain Veg Momos", "price": 100, "variantType": "custom",
+    "variants": [{ "key": "steam", "label": "Steam", "price": 100 }, { "key": "fried", "label": "Fried", "price": 120 }] },
+  { "category": "Momos", "course": 1, "name": "Paneer Momos", "price": 120, "variantType": "custom",
+    "variants": [{ "key": "steam", "label": "Steam", "price": 120 }, { "key": "fried", "label": "Fried", "price": 140 }] },
+  { "category": "Momos", "course": 1, "name": "Chilli Cheese Momos", "price": 120, "bestseller": true, "variantType": "custom",
+    "variants": [{ "key": "steam", "label": "Steam", "price": 120 }, { "key": "fried", "label": "Fried", "price": 140 }] },
+
+  { "category": "Dimsums", "course": 1, "name": "Wild Mushrooms Dimsum", "price": 280, "bestseller": true, "description": "6 Pcs" },
+  { "category": "Dimsums", "course": 1, "name": "Veg Crystal Dimsum", "price": 280, "description": "6 Pcs" },
+  { "category": "Dimsums", "course": 1, "name": "Waterchestnut & Corn", "price": 280, "description": "6 Pcs" },
+  { "category": "Dimsums", "course": 1, "name": "Broccoli Cheese Dimsum", "price": 300, "bestseller": true, "description": "6 Pcs" },
+  { "category": "Dimsums", "course": 1, "name": "Spicy Choo Chow Dimsum", "price": 300, "description": "6 Pcs" },
+  { "category": "Dimsums", "course": 1, "name": "Truffle Edamame Dimsum", "price": 320, "description": "6 Pcs" },
+  { "category": "Dimsums", "course": 1, "name": "Philly Cheese Dimsum", "price": 320, "bestseller": true, "description": "6 Pcs" },
+  { "category": "Dimsums", "course": 1, "name": "Assorted Dimsums (6 Pcs)", "price": 320 },
+  { "category": "Dimsums", "course": 1, "name": "Assorted Dimsums (7 Pcs)", "price": 350 }
+]
