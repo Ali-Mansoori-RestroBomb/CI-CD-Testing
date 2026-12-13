@@ -1,7 +1,6 @@
 import axios from './axiosInstance.js';
 
 const base = (rid) => `/restaurants/${rid}/aggregator`;
-// 1
 export const getStatus = (rid) => axios.get(`${base(rid)}/status`);
 export const connect = (rid, body) => axios.post(`${base(rid)}/connect`, body);
 export const testVendor = (rid, vendor) => axios.post(`${base(rid)}/test/${vendor}`);

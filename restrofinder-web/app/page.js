@@ -15,7 +15,7 @@ import JsonLd from "@/components/seo/JsonLd";
 import { organizationLd, websiteLd, faqPageLd, howToLd } from "@/lib/schema";
 import { FAQ, HOW } from "@/content/copy";
 
-export default function Home() {
+export default function Home() { //
   return (
     <>
       <JsonLd data={organizationLd()} />

@@ -29,7 +29,7 @@ import { fileURLToPath } from 'url';
 
 // ── Load .env: tools/.env then cwd/.env; later file fills missing or whitespace-only values ──
 const __dirname = dirname(fileURLToPath(import.meta.url));
-
+//q
 function applyDotEnvContent(raw) {
   let text = raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw;
   for (const line of text.split(/\r?\n/)) {

@@ -7,7 +7,7 @@ const COURSE_LABELS = {
   4: 'Serve Later',
   5: 'Serve Last',
 };
-// 1
+
 const COURSE_EMOJI = {
   1: '1️⃣',
   2: '2️⃣',
