@@ -10,7 +10,7 @@
  * `finder_analytics` gated 10 routes for months while missing from the enum,
  * so it could never be granted and Finder Insights was silently root-only.
  */
-// a
+
 export const ADMIN_PERMISSIONS = [
   'dashboard',
   'leads',
