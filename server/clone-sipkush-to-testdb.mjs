@@ -9,7 +9,7 @@ import mongoose from 'mongoose';
 const RID = '69a9a9afd8c7faa0e4f76bf3'; // Sip & Kush
 const SRC = process.env.MONGODB_URI;
 const DST = process.env.MONGODB_URI_DEV;
-
+// 1
 if (!SRC || !DST) { console.error('Missing MONGODB_URI or MONGODB_URI_DEV'); process.exit(1); }
 if (!/restrobomb_test/.test(DST)) { console.error('SAFETY: MONGODB_URI_DEV must target restrobomb_test'); process.exit(1); }
 if (SRC === DST) { console.error('SAFETY: source and dest are identical'); process.exit(1); }

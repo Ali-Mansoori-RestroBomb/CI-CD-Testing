@@ -11,7 +11,7 @@ import StructuredData from '../../components/StructuredData';
 import { getPage } from '../../lib/content.js';
 import { breadcrumbSchema, faqPageSchema } from '../../lib/seo/schema';
 import { pageMetadata } from '../../lib/seo/meta.js';
-
+//
 export const generateMetadata = () => pageMetadata('/faq');
 
 export default function FaqPage() {

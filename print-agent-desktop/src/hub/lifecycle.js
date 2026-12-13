@@ -213,6 +213,9 @@ export function startHub({
       // and a stalled fetch on either side must block a re-entrant run of both — not
       // just the half that stalled.
       const refresh = () => {
+        if (myGeneration !== generation) {
+          return Promise.resolve();
+        }
         if (syncInFlight) {
           console.log('[main] Hub sync already in flight — skipping this refresh');
           return Promise.resolve();
@@ -299,13 +302,17 @@ export function startHub({
       };
 
       const first = refresh();
-      // Hourly (or whatever intervalMs a test injects). The bundle only changes on a
-      // deploy, and a hub that checks constantly is load on an already-strained
-      // cluster for no benefit.
-      activeTimer = setInterval(refresh, intervalMs);
-      activeTimer.unref?.();
-
-      return first.then(() => ({ started: true, port: server.port }));
+      // Start the cadence only after the immediate refresh settles. Starting it
+      // before that creates overlapping ticks for slow downloads and makes a
+      // re-entrant start easy to observe through stale timers.
+      return first.then(() => {
+        if (myGeneration !== generation || activeServer !== server) {
+          return { started: false, error: 'superseded' };
+        }
+        activeTimer = setInterval(refresh, intervalMs);
+        activeTimer.unref?.();
+        return { started: true, port: server.port };
+      });
     })
     .catch((e) => {
       if (myGeneration === generation) {

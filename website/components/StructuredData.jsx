@@ -7,4 +7,4 @@ export default function StructuredData({ data }) {
   );
 }
 
-// 
+//1

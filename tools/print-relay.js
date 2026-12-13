@@ -29,7 +29,7 @@ import { fileURLToPath } from 'url';
 
 // ── Load .env: tools/.env then cwd/.env; later file fills missing or whitespace-only values ──
 const __dirname = dirname(fileURLToPath(import.meta.url));
-
+//q
 function applyDotEnvContent(raw) {
   let text = raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw;
   for (const line of text.split(/\r?\n/)) {
@@ -59,7 +59,7 @@ for (const envPath of [resolve(__dirname, '.env'), resolve(process.cwd(), '.env'
     /* missing or unreadable */
   }
 }
-// CI-CD Trigger 122
+//1
 const API_URL = process.env.API_URL?.replace(/\/$/, '');
 const BEARER_TOKEN = (process.env.PRINT_RELAY_KEY || process.env.AUTH_TOKEN || '').trim();
 const PRINTER_IP = process.env.PRINTER_IP;

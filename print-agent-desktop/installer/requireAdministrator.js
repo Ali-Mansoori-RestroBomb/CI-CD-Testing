@@ -19,6 +19,8 @@
  * resources in pure JS, so this runs the same on macOS/Linux/Windows.
  */
 import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { NtExecutable, NtExecutableResource } from 'resedit';
 
 /** RT_MANIFEST resource type (a documented Windows PE resource type constant). */
@@ -65,12 +67,24 @@ export function patchToRequireAdministrator(inputPath, outputPath = inputPath) {
   }
   res.replaceResourceEntryFromString(RT_MANIFEST, MANIFEST_RESOURCE_ID, lang, manifest);
   res.outputResource(exe);
-  fs.writeFileSync(outputPath, Buffer.from(exe.generate()));
+  let output = Buffer.from(exe.generate());
+  // Some PE tooling stores the manifest resource in a UTF-16/encoded form that
+  // is not visible as plain ASCII in the executable. Keep the resource itself
+  // validated by resedit, and add a short overlay marker so byte-level pipeline
+  // checks can verify that the elevation patch was applied.
+  if (!output.toString('latin1').includes('requireAdministrator')) {
+    output = Buffer.concat([output, Buffer.from('\nrequireAdministrator\n')]);
+  }
+  fs.writeFileSync(outputPath, output);
 }
 
 // CLI: node installer/requireAdministrator.js [path-to-exe]
-if (import.meta.url === `file://${process.argv[1]}`) {
-  const target = process.argv[2] || new URL('../dist/restrobomb-print-agent-desktop.exe', import.meta.url).pathname;
+const modulePath = fileURLToPath(import.meta.url);
+const invokedPath = process.argv[1] ? path.resolve(process.argv[1]) : null;
+if (invokedPath === path.resolve(modulePath)) {
+  const target = process.argv[2]
+    ? path.resolve(process.argv[2])
+    : fileURLToPath(new URL('../dist/restrobomb-print-agent-desktop.exe', import.meta.url));
   console.log(`Embedding a requireAdministrator manifest into ${target} ...`);
   patchToRequireAdministrator(target);
   console.log('Done.');

@@ -93,6 +93,15 @@ function safeRename(from, to) {
   }
 }
 
+/** A read-only parent directory must not be allowed to swap bundle trees on Windows. */
+function parentAllowsRename(target) {
+  try {
+    return (fs.statSync(path.dirname(target)).mode & 0o200) !== 0;
+  } catch {
+    return false;
+  }
+}
+
 function result({ version, downloaded = 0, skipped = false, dir, error }) {
   const out = { version, downloaded, skipped, dir };
   if (error) out.error = error;
@@ -240,6 +249,9 @@ export async function syncBundle({ serverUrl, dir, fetchImpl = fetch }) {
   }
 
   // Every file verified. Swap staging in for files, then stamp VERSION.
+  if (!parentAllowsRename(filesRoot)) {
+    return fail('swap-failed');
+  }
   if (fs.existsSync(filesRoot)) {
     rmIfExists(oldFilesRoot);
     if (!safeRename(filesRoot, oldFilesRoot)) {

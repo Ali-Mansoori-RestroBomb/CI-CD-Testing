@@ -12,6 +12,8 @@ import os
 
 from dotenv import load_dotenv
 
+print('1')
+
 load_dotenv(".env")
 for k in ("FINDER_RANKING_V2", "FINDER_RANKING_V3", "FINDER_CONCIERGE_V3", "FINDER_CONCIERGE_V2"):
     os.environ.setdefault(k, "1")

@@ -7,4 +7,4 @@ export const me = () => client.get('/cms/auth/me').then((r) => r.data);
 export const changePassword = (currentPassword, newPassword) =>
   client.patch('/cms/auth/password', { currentPassword, newPassword }).then((r) => r.data);
 
-//Clean this comment
+//1

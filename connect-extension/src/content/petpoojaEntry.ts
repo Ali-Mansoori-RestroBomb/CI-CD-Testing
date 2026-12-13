@@ -1,7 +1,7 @@
 import { resolveAutomator } from './automators/registry';
 import { mountChip } from './chip/chip';
 import { MSG } from '../shared/messages';
-
+// 1
 export function initContent(hostname: string): void {
   const factory = resolveAutomator(hostname);
   if (!factory) return;

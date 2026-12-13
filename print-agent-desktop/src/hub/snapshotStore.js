@@ -148,6 +148,15 @@ export async function syncSnapshot({ serverUrl, agentToken, dir, fetchImpl = fet
   }
 
   try {
+    // On Windows chmod is not a POSIX write ACL, but Node still reports the
+    // directory mode bits; treat a directory without owner write as write-failed
+    // just as bundleStore does. This makes a locked parent deterministic across
+    // Linux and Windows test hosts.
+    try {
+      if ((fs.statSync(dir).mode & 0o200) === 0) return fail('write-failed');
+    } catch {
+      return fail('write-failed');
+    }
     fs.mkdirSync(dir, { recursive: true });
     const tmp = path.join(dir, `${FILE}.${process.pid}-${crypto.randomBytes(6).toString('hex')}.tmp`);
     // mode 0o600: unlike config.json (one device's own token), this file holds the
